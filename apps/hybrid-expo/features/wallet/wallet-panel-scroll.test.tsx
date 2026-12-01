@@ -148,6 +148,7 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     '@/features/wallet/components/ChainRow': { ChainRow: () => null },
     '@/features/wallet/components/LegalLinks': { LegalLinks: () => null },
     '@/features/wallet/components/SendPanel': { SendPanel: () => null },
+    '@/features/wallet/components/MovePanel': { MovePanel: () => null },
     '@/features/wallet/components/PortfolioSection': { PortfolioSection: () => null },
     '@/features/wallet/app-view/AppView': { AppView: () => null },
     // #771: the app-view shell never renders in this harness (nothing selects

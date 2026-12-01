@@ -25,7 +25,17 @@ function host(name: string, imperative?: (props: RenderProps) => Record<string, 
   return Component;
 }
 
-function loadSwitch() {
+/** #813 moved Move to enabled, so no built-in mode stays disabled and Send
+ * must not be re-disabled: the Coming soon tests run against this local
+ * disabled-move fixture instead of the built-in table. */
+const DISABLED_MOVE_FIXTURE = [
+  { id: 'swap', label: 'Swap', enabled: true },
+  { id: 'move', label: 'Move', enabled: false },
+  { id: 'send', label: 'Send', enabled: true },
+  { id: 'receive', label: 'Receive', enabled: true },
+];
+
+function loadSwitch(modes?: { id: string; label: string; enabled: boolean }[]) {
   const transpile = (file: string) => ts.transpileModule(
     readFileSync(new URL(file, import.meta.url), 'utf8'),
     {
@@ -42,6 +52,9 @@ function loadSwitch() {
   // against the real constants instead of a mock.
   const modeModule: Record<string, unknown> = {};
   runInNewContext(transpile('./wallet-mode.ts'), { exports: modeModule }, { filename: 'wallet-mode.fixture.js' });
+  // A caller-provided fixture replaces the built-in mode table before the
+  // switch module evaluates.
+  if (modes) modeModule.WALLET_ACTION_MODES = modes;
 
   const View = host('View');
   const Text = host('Text');
@@ -103,7 +116,7 @@ async function renderSwitch(loaded: ReturnType<typeof loadSwitch>, extra: Render
   return { renderer, selected };
 }
 
-test('wallet mode shell: four modes in order, Swap, Send and Receive enabled, fixed 430 body', () => {
+test('wallet mode shell: four modes in order, all four enabled, fixed 430 body', () => {
   const loaded = loadSwitch();
   // The mode constants come from the fixture's vm realm: JSON round-trip so
   // deepStrictEqual compares same-realm objects.
@@ -111,7 +124,7 @@ test('wallet mode shell: four modes in order, Swap, Send and Receive enabled, fi
     JSON.parse(JSON.stringify(loaded.modes.WALLET_ACTION_MODES)),
     [
       { id: 'swap', label: 'Swap', enabled: true },
-      { id: 'move', label: 'Move', enabled: false },
+      { id: 'move', label: 'Move', enabled: true },
       { id: 'send', label: 'Send', enabled: true },
       { id: 'receive', label: 'Receive', enabled: true },
     ],
@@ -138,13 +151,13 @@ test('the switch renders the four labels in order with Swap selected on load', a
   );
   assert.deepEqual(
     segments.map((segment) => segment.props.accessibilityHint),
-    ['Switch to this mode', 'Coming soon', 'Switch to this mode', 'Switch to this mode'],
+    ['Switch to this mode', 'Switch to this mode', 'Switch to this mode', 'Switch to this mode'],
   );
   assert.deepEqual(selected, []);
 });
 
 test('tapping a disabled mode shows "Coming soon" and never switches', async () => {
-  const loaded = loadSwitch();
+  const loaded = loadSwitch(DISABLED_MOVE_FIXTURE);
   const { renderer, selected } = await renderSwitch(loaded);
 
   const move = renderer.root.find(
@@ -166,11 +179,13 @@ test('tapping a disabled mode shows "Coming soon" and never switches', async () 
   });
 });
 
-test('tapping Receive and Send switches mode; Move stays Coming soon', async () => {
+test('tapping Move, Receive and Send switches mode', async () => {
   const loaded = loadSwitch();
   const { renderer, selected } = await renderSwitch(loaded);
 
-  for (const label of ['Receive', 'Send', 'Move']) {
+  // Every built-in mode is enabled (#813 moved Move out of the placeholder
+  // set): each tap switches and no "Coming soon" tooltip appears.
+  for (const label of ['Move', 'Receive', 'Send']) {
     const segment = renderer.root.find(
       (node) => node.type === loaded.Pressable && node.props.accessibilityLabel === label,
     );
@@ -178,12 +193,13 @@ test('tapping Receive and Send switches mode; Move stays Coming soon', async () 
       segment.props.onPress();
     });
   }
-  assert.deepEqual(selected, ['receive', 'send']);
-  // A "Coming soon" tooltip is showing for the placeholder mode; unmount
-  // before the real auto-dismiss timer fires outside act().
-  assert.ok(renderer.root.find(
-    (node) => node.type === loaded.Text && node.props.children === 'Coming soon',
-  ));
+  assert.deepEqual(selected, ['move', 'receive', 'send']);
+  assert.deepEqual(
+    renderer.root.findAll(
+      (node) => node.type === loaded.Text && node.props.children === 'Coming soon',
+    ),
+    [],
+  );
   await act(async () => {
     renderer.unmount();
   });
@@ -191,8 +207,8 @@ test('tapping Receive and Send switches mode; Move stays Coming soon', async () 
 
 test('tapping Swap selects swap; locked pressings do nothing', async () => {
   const loaded = loadSwitch();
-  // A selected segment does not re-select itself, so drive the only enabled
-  // path from a placeholder mode: Move is not switchable, Swap is.
+  // A selected segment does not re-select itself, so drive the press from an
+  // initially-selected Move into Swap.
   const { renderer, selected } = await renderSwitch(loaded, { mode: 'move' });
 
   const swap = renderer.root.find(
@@ -226,7 +242,7 @@ test('the "Coming soon" tooltip auto-dismisses', async (t) => {
   // Mocked timers must install before loadSwitch() captures setTimeout for
   // the component sandbox.
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const loaded = loadSwitch();
+  const loaded = loadSwitch(DISABLED_MOVE_FIXTURE);
   const { renderer } = await renderSwitch(loaded);
 
   const move = renderer.root.find(
