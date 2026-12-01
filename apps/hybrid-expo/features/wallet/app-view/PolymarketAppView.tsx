@@ -38,7 +38,6 @@ import { usePrivyWallet } from '@/hooks/usePrivyWallet';
 import { useOddsFormat } from '@/hooks/useOddsFormat';
 import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
 import {
-  formatProfileCurrency,
   maskEmail,
 } from '@/features/portfolio/polymarket/polymarket.format';
 import { usePolymarketPortfolioData } from '@/features/portfolio/polymarket/usePolymarketPortfolioData';
@@ -145,10 +144,6 @@ export function PolymarketAppView({ solana, evm }: { solana: string | null; evm:
       : privyAuthMethod === 'wallet'
         ? 'Wallet'
         : null;
-  const formatProfileMoney = useCallback(
-    (value: number | null | undefined) => formatProfileCurrency(value, settings.currencyFormat, settings.usdToInrRate),
-    [settings.currencyFormat, settings.usdToInrRate],
-  );
 
   const handleDisconnectPolymarket = useCallback(() => {
     Alert.alert(
@@ -204,7 +199,8 @@ export function PolymarketAppView({ solana, evm }: { solana: string | null; evm:
     cashBalance,
     accountState,
   });
-  const { quotes: sellQuotes, booksByAsset: sellQuoteBooks } = usePositionSellQuotes(positions);
+  // `refresh` reloads every open quote; the cash-out sheet's Retry uses it (#846).
+  const { quotes: sellQuotes, booksByAsset: sellQuoteBooks, refresh: refreshSellQuotes } = usePositionSellQuotes(positions);
 
   const cashOut = usePolymarketCashOut({
     poly,
@@ -385,7 +381,7 @@ export function PolymarketAppView({ solana, evm }: { solana: string | null; evm:
         quoteError={cashOut.cashOutPosition?.asset ? sellQuoteBooks[cashOut.cashOutPosition.asset]?.error ?? null : null}
         onClose={cashOut.clearCashOutPosition}
         onConfirm={cashOut.handleConfirmCashOut}
-        formatMoney={formatProfileMoney}
+        onRetryQuote={refreshSellQuotes}
       />
 
       <PolymarketSettingsSheet

@@ -157,10 +157,6 @@ export function PolymarketPortfolioScreen() {
       : walletAddress
         ? truncate(walletAddress, 4, 4)
         : 'Not connected';
-  const formatProfileMoney = useCallback(
-    (value: number | null | undefined) => formatProfileCurrency(value, settings.currencyFormat, settings.usdToInrRate),
-    [settings.currencyFormat, settings.usdToInrRate],
-  );
 
   const handleDisconnectPolymarket = useCallback(() => {
     Alert.alert(
@@ -518,7 +514,6 @@ export function PolymarketPortfolioScreen() {
                 quoteError={cashOut.cashOutPosition?.asset ? sellQuoteBooks[cashOut.cashOutPosition.asset]?.error ?? null : null}
                 onClose={cashOut.clearCashOutPosition}
                 onConfirm={cashOut.handleConfirmCashOut}
-                formatMoney={formatProfileMoney}
               />
 
               {sheetOverlay}
