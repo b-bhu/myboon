@@ -9,6 +9,12 @@
  * and the tab bar shared with `VenuePortfolioScreen` — nothing is copied from
  * the old screen. The old route `/markets/polymarket/profile` is untouched;
  * the settings stay reachable from the gear above the tabs.
+ *
+ * #772 adds `PolymarketAppTop` (the three headline figures and the Deposit |
+ * Withdraw strip) as the first child of this scroll, above the gear and the
+ * tab bar, so all three scroll together. #774 passes the `solana`/`evm`
+ * addresses from AppView when it mounts this view; until then it stays
+ * unmounted, so the props have no caller yet.
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -21,6 +27,7 @@ import { DepositModal } from '@/components/polymarket/DepositModal';
 import { CashOutConfirmModal } from '@/features/polymarket/components/CashOutConfirmModal';
 import { WithdrawModal } from '@/components/polymarket/WithdrawModal';
 import { getPolymarketMarketHref } from '@/features/polymarket/polymarket.navigation';
+import { PolymarketAppTop } from './PolymarketAppTop';
 import {
   buildPolymarketActivityItems,
 } from '@/features/polymarket/polymarketActivityState';
@@ -54,7 +61,7 @@ import type {
 } from '@/features/portfolio/VenuePortfolioScreen';
 import { semantic } from '@/theme';
 
-export function PolymarketAppView() {
+export function PolymarketAppView({ solana, evm }: { solana: string | null; evm: string | null }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   // Same reads as the venue screen: Solana is only a withdrawal destination —
@@ -122,6 +129,13 @@ export function PolymarketAppView() {
     dismissSettings: settings.dismissSettings,
     openWithdrawModal,
   });
+
+  // Deposit opens only when the account is ready (the same gate as the old
+  // profile screen, #772): the modal is not mounted unless poly.polygonAddress
+  // and poly.client are set, and the tap does nothing before that.
+  const handleDepositPress = useCallback(() => {
+    if (accountState === 'ready') setDepositOpen(true);
+  }, [accountState]);
 
   const maskedIdentity = maskEmail(privy.identityEmail);
   const authLabel = privyAuthMethod === 'google'
@@ -318,6 +332,15 @@ export function PolymarketAppView() {
           <RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} tintColor={semantic.text.accentDim} />
         }
       >
+        {/* Top block + Deposit | Withdraw strip, scrolling with the tabs (#772);
+            the addresses arrive from AppView with #774. */}
+        <PolymarketAppTop
+          solana={solana}
+          evm={evm}
+          onDeposit={handleDepositPress}
+          onWithdraw={handleWithdrawPress}
+        />
+
         {/* The Polymarket settings stay reachable from the app view (#773). */}
         <View style={styles.gearRow}>
           <AppTopBarIconButton
