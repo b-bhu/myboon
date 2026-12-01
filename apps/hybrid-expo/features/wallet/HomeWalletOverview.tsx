@@ -431,8 +431,9 @@ export function HomeWalletOverview({
           </Animated.View>
         </Animated.ScrollView>
         {/* App view shell (#771) covers the Portfolio until back is pressed.
-            The Meteora row selects it (#856); the other rows and the Map
-            tiles follow later (#855, #857, #774, #871). */}
+            Every Portfolio app row selects it (#856, #855, #857, #774) —
+            Table, Map and Cards share the one dispatcher; onSelectApp
+            dispatches `select`. */}
         {appView.selectedApp ? (
           <AppView
             app={appView.selectedApp}
