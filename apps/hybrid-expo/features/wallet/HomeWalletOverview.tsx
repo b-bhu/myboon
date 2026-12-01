@@ -34,6 +34,7 @@ import {
 import { ReceivePanel } from '@/features/wallet/components/ReceivePanel';
 import { WalletNotConnectedPanel } from '@/features/wallet/components/WalletNotConnectedPanel';
 import { SendPanel } from '@/features/wallet/components/SendPanel';
+import { MovePanel } from '@/features/wallet/components/MovePanel';
 import { PortfolioSection } from '@/features/wallet/components/PortfolioSection';
 import { ChainRow } from '@/features/wallet/components/ChainRow';
 import { LegalLinks } from '@/features/wallet/components/LegalLinks';
@@ -362,6 +363,10 @@ export function HomeWalletOverview({
                 evmAddress={chainAddress('evm')}
                 chains={chains}
               />
+            ) : mode === 'move' ? (
+              // Move (#813): the two-column From/To body on PairPanel; the
+              // composer below stays Swap-only.
+              <MovePanel solanaAddress={chainAddress('solana')} evmAddress={chainAddress('evm')} />
             ) : (
               <MemoActionPanel
                 active={actionActive}
