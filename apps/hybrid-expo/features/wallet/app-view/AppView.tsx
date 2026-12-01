@@ -3,11 +3,12 @@
  *
  * The shell mounts over the Portfolio panel when an app is selected: a back
  * control that returns to the Portfolio list and the app's title. The app
- * view header (back control + title) sits over the app's content:
- * the top block, then for Meteora (#902) the shared Positions | Orders |
- * History tab row with its bodies. Nothing dispatches `select` yet (#856),
- * so the shell never shows on screen for now; the Meteora (#852) and
- * Phoenix (#848) app views carry their top blocks already.
+ * view header (back control + title) sits over the app's content: the top
+ * block, then the shared Positions | Orders | History tab row with its
+ * bodies. The Portfolio rows dispatch `select` (#856, #857, #774): Meteora
+ * (#852) and Phoenix (#848) scroll inside the shell's ScrollView; Polymarket
+ * (#774) mounts PolymarketAppView, which scrolls on its own, so the shell
+ * must not wrap it in a second ScrollView.
  *
  * Generic by app id: today's ids are the Wallet protocol ids
  * (`WalletProtocolId`), and an unknown id falls back to the raw id for the
@@ -31,6 +32,7 @@ import { MeteoraPositionsTab } from './MeteoraPositionsTab';
 import { PhoenixAppTop } from './PhoenixAppTop';
 import { PhoenixOrdersTab } from './PhoenixOrdersTab';
 import { PhoenixPositionsTab } from './PhoenixPositionsTab';
+import { PolymarketAppView } from './PolymarketAppView';
 import { SpotTokenList } from './SpotTokenList';
 import { usePhoenixOrders } from './usePhoenixOrders';
 import { useMeteoraPositions } from './useMeteoraPositions';
@@ -170,8 +172,9 @@ export const AppView = memo(function AppView({
       </View>
       {/* Meteora (#902): top block, then the shared tab row with its bodies —
           Positions through MeteoraPositionsTab, Orders and History through
-          the shared body. Phoenix (#848) keeps its top block; the others
-          follow. */}
+          the shared body. Phoenix (#848) keeps its top block in this scroll;
+          Polymarket (#774) mounts below with its own scroll instead.
+          #774 passes the same solana/evm the shell received. */}
       {app === 'meteora' ? (
         <ScrollView
           style={styles.meteoraScroll}
@@ -213,6 +216,11 @@ export const AppView = memo(function AppView({
             <PortfolioTabBody tabKey={activeTab} tab={phoenixTabRecord[activeTab]} />
           )}
         </ScrollView>
+      ) : app === 'polymarket' ? (
+        // #774: PolymarketAppView owns its ScrollView (top block, strip and
+        // tabs scroll together), so it is not wrapped here. The shell's back
+        // control and title above stay as they are.
+        <PolymarketAppView solana={solana} evm={evm} />
       ) : app === 'spot' && onSwapFromSpot ? (
         <SpotTokenList solana={solana} evm={evm} onSwap={onSwapFromSpot} />
 

@@ -75,6 +75,7 @@ import {
 import { PortfolioCards, type PortfolioCardItem } from '@/features/wallet/components/PortfolioCards';
 import { PortfolioMap, type PortfolioMapItem } from '@/features/wallet/components/PortfolioMap';
 import { pnlChipText, portfolioCardPnl } from '@/features/wallet/portfolio-cards';
+import { portfolioRowOpen, type PortfolioAppSelectKey } from '@/features/wallet/portfolio-row-open';
 import {
   DEFAULT_PORTFOLIO_VIEW,
   ENABLED_PORTFOLIO_VIEWS,
@@ -150,7 +151,7 @@ export const PortfolioSection = memo(function PortfolioSection({
   onOpenPhoenix: () => void;
   onOpenPacifica: () => void;
   onOpenMeteora: () => void;
-  onSelectApp?: (app: 'meteora' | 'phoenix' | 'pacifica' | 'spot') => void;
+  onSelectApp?: (app: PortfolioAppSelectKey) => void;
   onOpenSpot: () => void;
 }) {
   const { summary, loading, error, errorStatus, retry } = useWalletSummary(solana, evm);
@@ -228,17 +229,20 @@ export const PortfolioSection = memo(function PortfolioSection({
   // reads the newest closure here, so a drag-time re-render never rebuilds
   // the table.
   const openAppRef = useRef<Partial<Record<PortfolioAppKey, () => void>>>({});
+  // #855, #857, #856, #774: every app row resolves through portfolioRowOpen —
+  // with onSelectApp it dispatches `select` and the Wallet app view mounts
+  // (Polymarket included); without it the row keeps its old route. Table,
+  // Map and Cards all call the one openAppRow dispatcher below. The Spot row
+  // does its own select-or-legacy below (#844).
+  const openRow = (app: PortfolioAppKey, legacy: () => void) => {
+    const action = portfolioRowOpen(app, onSelectApp !== undefined);
+    return action.type === 'select' ? () => onSelectApp?.(action.app) : legacy;
+  };
   openAppRef.current = {
-    polymarket: onOpenPolymarket,
-    // #855: like Meteora, the Phoenix row opens the Wallet's app view when
-    // the screen passes onSelectApp; without it the old profile route.
-    phoenix: onSelectApp ? () => onSelectApp('phoenix') : onOpenPhoenix,
-    // #857: the Pacifica row opens the app view the same way.
-    pacifica: onSelectApp ? () => onSelectApp('pacifica') : onOpenPacifica,
-    // #856: when the screen passes onSelectApp, the Meteora row opens the
-    // Wallet's app view (dispatches `select`); without it the row keeps the
-    // old profile route.
-    meteora: onSelectApp ? () => onSelectApp('meteora') : onOpenMeteora,
+    polymarket: openRow('polymarket', onOpenPolymarket),
+    phoenix: openRow('phoenix', onOpenPhoenix),
+    pacifica: openRow('pacifica', onOpenPacifica),
+    meteora: openRow('meteora', onOpenMeteora),
   };
   const openSpotRef = useRef(onOpenSpot);
   // #844: with onSelectApp the Solana Spot row opens the Spot app view; without
