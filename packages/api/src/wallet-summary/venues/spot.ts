@@ -36,6 +36,9 @@ export const spotVenue = {
           // The token count with decimals applied; a non-finite upstream
           // number answers null, so GET /wallet/summary never serves one.
           balance: Number.isFinite(token.uiAmount) ? token.uiAmount : null,
+          // The upstream price (null when Helius reports none) passes
+          // through unchanged (#956).
+          priceUsd: token.priceUsd,
           valueUsd: token.valueUsd,
         })),
       },

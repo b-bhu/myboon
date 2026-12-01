@@ -4,10 +4,11 @@
  *
  * Reads the `spot` slot of the wallet summary: one row per token above $1
  * (dust hidden), largest first, plus the header figures. Each row also
- * carries the token's balance in the frame's `fq` quantity format (#955);
- * an unknown balance draws no line. `valueUsd` of the slot is the chain's
- * total. Plain module, no React: unit-tested with tsx --test
- * (spot-token-list.test.ts).
+ * carries the frame's small mono line "{balance} · {price}": the balance in
+ * the `fq` quantity format (#955), the price in `formatSpotPrice` (#956);
+ * an unknown half drops that half alone, and both unknown draw no line.
+ * `valueUsd` of the slot is the chain's total. Plain module, no React:
+ * unit-tested with tsx --test (spot-token-list.test.ts).
  */
 
 import { NO_DATA } from '@/lib/format';
@@ -21,8 +22,14 @@ export interface SpotTokenRow {
   mint: string;
   symbol: string;
   iconUrl: string | null;
-  /** The frame's `fq` quantity string, or null when the balance is unknown. */
+  /** The frame's `fq` quantity string — the balance half of `line`; null when the balance is unknown. */
   balance: string | null;
+  /**
+   * The frame's small mono line under the symbol: "{balance} · {price}"
+   * (#955, #956), each half alone when the other is unknown; null when
+   * both are unknown (or a summary predates the field).
+   */
+  line: string | null;
   /** `usd` format, e.g. "$1,250.00". */
   value: string;
 }
@@ -49,6 +56,15 @@ export function formatSpotQuantity(balance: number): string {
   return String(balance);
 }
 
+/**
+ * The frame's price format: 1 or more is `usd` money — 2 decimals with
+ * thousands commas ("$157.42", "$1.00"); under 1 is "$" and the plain
+ * number as written ("$0.62", "$0.000025").
+ */
+export function formatSpotPrice(priceUsd: number): string {
+  return priceUsd >= 1 ? usd(priceUsd) : `$${priceUsd}`;
+}
+
 /** Null while there is no spot data to show (no summary, or the slot has no tokens answer). */
 export function spotTokenList(summary: WalletSummary | null): SpotTokenList | null {
   const slot = summary?.apps.spot;
@@ -56,14 +72,21 @@ export function spotTokenList(summary: WalletSummary | null): SpotTokenList | nu
   const rows = slot.summary.tokens
     .filter((token) => token.valueUsd !== null && token.valueUsd >= SPOT_DUST_USD)
     .sort((a, b) => (b.valueUsd ?? 0) - (a.valueUsd ?? 0))
-    .map((token) => ({
-      mint: token.mint,
-      symbol: token.symbol ?? token.mint.slice(0, 4),
-      iconUrl: token.iconUrl,
-      // A summary served before #955 (or an unknown balance) draws no line.
-      balance: token.balance != null ? formatSpotQuantity(token.balance) : null,
-      value: usd(token.valueUsd ?? 0),
-    }));
+    .map((token) => {
+      const balance = token.balance != null ? formatSpotQuantity(token.balance) : null;
+      const price = token.priceUsd != null ? formatSpotPrice(token.priceUsd) : null;
+      return {
+        mint: token.mint,
+        symbol: token.symbol ?? token.mint.slice(0, 4),
+        iconUrl: token.iconUrl,
+        // A summary served before #955 (or an unknown balance) has no
+        // balance half; before #956 (or an unknown price), no price half.
+        // Both halves unknown (neither field) draws no line.
+        balance,
+        line: [balance, price].filter(Boolean).join(' · ') || null,
+        value: usd(token.valueUsd ?? 0),
+      };
+    });
   return {
     countLine: `${rows.length} ${rows.length === 1 ? 'token' : 'tokens'} · dust hidden`,
     total: slot.valueUsd === null ? NO_DATA : usd(slot.valueUsd),

@@ -7,7 +7,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { spotTokenList } from './spot-token-list';
+import { spotTokenList, formatSpotPrice } from './spot-token-list';
 import { NO_DATA } from '@/lib/format';
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
 
@@ -67,6 +67,43 @@ describe('spotTokenList', () => {
     );
   });
 
+  it('pairs the fq balance and the frame price into the small mono line (#956)', () => {
+    const list = spotTokenList(
+      summaryWithSpot({
+        status: 'ok',
+        valueUsd: 7155.3,
+        summary: {
+          tokenCount: 4,
+          tokens: [
+            { mint: 'SOLMINT', symbol: 'SOL', iconUrl: null, balance: 12, priceUsd: 157.42, valueUsd: 1889.04 },
+            { mint: 'USDCMINT', symbol: 'USDC', iconUrl: null, balance: 4180.3, priceUsd: 1, valueUsd: 4180.3 },
+            { mint: 'JUPMINT', symbol: 'JUP', iconUrl: null, balance: 1420, priceUsd: 0.62, valueUsd: 880.4 },
+            { mint: 'BONKMINT', symbol: 'BONK', iconUrl: null, balance: 8222400, priceUsd: 0.000025, valueUsd: 205.56 },
+          ],
+        },
+      }),
+    );
+    // Frame "8. App view > Spot · token list": price at 1 or more is `usd`
+    // money (2 decimals, thousands commas), under 1 "$" + the plain number.
+    // Rows stay sorted by valueUsd largest first.
+    assert.deepEqual(
+      list?.rows.map((row) => [row.symbol, row.line]),
+      [
+        ['USDC', '4,180 · $1.00'],
+        ['SOL', '12 · $157.42'],
+        ['JUP', '1,420 · $0.62'],
+        ['BONK', '8,222,400 · $0.000025'],
+      ],
+    );
+  });
+
+  it('formats the price half: usd money at 1 or more, plain dollars under 1 (#956)', () => {
+    assert.deepEqual(
+      [157.42, 1, 0.62, 0.000025].map(formatSpotPrice),
+      ['$157.42', '$1.00', '$0.62', '$0.000025'],
+    );
+  });
+
   it('gives no balance when unknown: null, or a summary served before the field existed', () => {
     const list = spotTokenList(
       summaryWithSpot({
@@ -85,6 +122,37 @@ describe('spotTokenList', () => {
       ['NOBAL', null, '$12.50'],
       ['OLD', null, '$12.50'],
     ]);
+  });
+
+  it('drops the unknown half of the line: balance alone, price alone, or none (#956)', () => {
+    const list = spotTokenList(
+      summaryWithSpot({
+        status: 'ok',
+        valueUsd: 37.5,
+        summary: {
+          tokenCount: 4,
+          tokens: [
+            // Price unknown: the line is the balance alone.
+            { mint: 'M1', symbol: 'NOPRICE', iconUrl: null, balance: 12, priceUsd: null, valueUsd: 25 },
+            // A summary served before #956 (no priceUsd field) answers the same.
+            { mint: 'M2', symbol: 'OLDBAL', iconUrl: null, balance: 12, valueUsd: 6.25 },
+            // Balance unknown: the line is the price alone.
+            { mint: 'M3', symbol: 'NOBAL', iconUrl: null, balance: null, priceUsd: 0.62, valueUsd: 3.75 },
+            // Both unknown: no line.
+            { mint: 'M4', symbol: 'NEITHER', iconUrl: null, balance: null, priceUsd: null, valueUsd: 2.5 },
+          ],
+        },
+      }),
+    );
+    assert.deepEqual(
+      list?.rows.map((row) => [row.symbol, row.line]),
+      [
+        ['NOPRICE', '12'],
+        ['OLDBAL', '12'],
+        ['NOBAL', '$0.62'],
+        ['NEITHER', null],
+      ],
+    );
   });
 
   it('falls back to a mint prefix for a missing symbol and to NO_DATA for an unknown total', () => {
