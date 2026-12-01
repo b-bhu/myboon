@@ -213,6 +213,16 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     expect((await fails('service_role', `insert into atlas.admin_actions (caller, action, before, after) values ('bibhu', 'edit_entity', '{}', '{}')`)).code).toBe('42501');
   });
 
+  it('atlas_analyst gets permission denied reading the log table and the view (DB Guy, PR #962)', async () => {
+    for (const rel of ['atlas.admin_actions', 'atlas.admin_actions_log']) {
+      const [r] = await q(`select has_table_privilege('atlas_analyst', $1, 'select') ok`, [rel]);
+      expect(r!.ok, rel).toBe(false);
+      const err = await fails('atlas_analyst', `select count(*) from ${rel}`);
+      expect(err.code, rel).toBe('42501');
+      expect(err.message, rel).toMatch(/permission denied/);
+    }
+  });
+
   it('admin_actions_log shows undone_by for undone actions', async () => {
     const e = await newEntity();
     const [a] = await edit(e.slug as string, { name: 'A' });

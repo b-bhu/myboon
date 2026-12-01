@@ -10,7 +10,8 @@
 -- Fixed SQLSTATEs, mapped by the API: MBA00 bad input -> 400, MBA04 not found -> 404,
 -- MBA09 rule broken -> 409. p_caller is the authenticated key name, never request input.
 -- Grants: execute on the three actions to service_role only; select on the log and view to
--- service_role; no table write grant to anyone but the owner (the migration role).
+-- service_role (atlas_analyst's default-ACL select is revoked); no table write grant to anyone
+-- but the owner (the migration role).
 -- Part 2 (#961) action names are allowed by the check so it can log without altering the table.
 -- Rollback: supabase/rollbacks/20261201053000_atlas_admin_actions.down.sql
 begin;
@@ -238,5 +239,8 @@ revoke all on function atlas.admin_undo(text, bigint, text) from public, anon, a
 grant execute on function atlas.admin_edit_entity(text, text, jsonb, text) to service_role;
 grant execute on function atlas.admin_review_entity(text, text, text, text) to service_role;
 grant execute on function atlas.admin_undo(text, bigint, text) to service_role;
+-- The atlas default ACL grants atlas_analyst select on every new table and view; the log is
+-- read by service_role only (GET /internal/atlas/actions), so take it back (DB Guy, PR #962).
+revoke select on table atlas.admin_actions, atlas.admin_actions_log from atlas_analyst;
 
 commit;
