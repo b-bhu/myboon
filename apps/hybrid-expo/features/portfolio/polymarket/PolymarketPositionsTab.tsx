@@ -3,14 +3,15 @@
  * `polymarket.portfolio.tsx`: the Ready-to-collect (redeemable) and Open
  * positions row builders that feed the shared venue shell's positions tab.
  * A plain builder — the screen keeps the redeem, cash-out and sell-quote
- * hooks and passes their state in. Pure move — no behaviour change.
+ * hooks and passes their state in. Pure move — no behaviour change. The
+ * redeem action labels (Redeem / Redeeming… / Retry) are #845.
  */
 
 import type { SecureClient } from '@polymarket/client';
 
 import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { formatPolymarketTitle } from '@/features/polymarket/formatPolymarketTitle';
-import { getPositionSellQuote, type PositionSellQuoteMap } from '@/features/polymarket/positionSellQuotes';
+import { getPositionSellQuote, type PositionSellQuoteMap } from '@/features/polymarket/positionSellQuoteMap';
 import type { PortfolioPosition } from '@/features/polymarket/polymarket.api';
 import { positionKey } from '@/features/portfolio/polymarket/polymarket.format';
 import type { VenuePortfolioRow } from '@/features/portfolio/venue-portfolio.contract';
@@ -53,8 +54,10 @@ export function buildPolymarketPositionsTab({
     value: truncateUsd(position.currentValue),
     actionLabel:
       redeemingId === positionKey(position)
-        ? 'Collecting…'
-        : `Collect ${truncateUsd(position.currentValue)}`,
+        ? 'Redeeming…'
+        : redeemError?.id === positionKey(position)
+          ? 'Retry'
+          : `Redeem ${truncateUsd(position.currentValue)}`,
     actionPending: redeemingId === positionKey(position),
     actionDisabled: actionsDisabled || !polyClient,
     onActionPress: () => void onCollect(position),
