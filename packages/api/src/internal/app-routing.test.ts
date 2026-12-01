@@ -56,3 +56,43 @@ test('routes catalog writes to their dedicated credential before broad internal 
     code: 'catalog_validation_error',
   })
 })
+
+test('createApp mounts /internal/atlas behind caller keys (#958)', async () => {
+  const originalSetInterval = globalThis.setInterval
+  globalThis.setInterval = (() => 0) as unknown as typeof globalThis.setInterval
+  const { createApp } = await import('../bootstrap/create-app.js')
+  globalThis.setInterval = originalSetInterval
+
+  const readToken = 'r'.repeat(48)
+  const app = createApp({
+    supabaseUrl: 'https://project.supabase.co',
+    supabaseServiceRoleKey: 'service-role-key',
+    internalDashboardToken: readToken,
+    port: 3000,
+    host: '127.0.0.1',
+    hyperliquidPricesTtlMs: 30_000,
+    polymarketClobHost: 'https://clob.polymarket.com',
+    polymarketRelayerUrl: 'https://relayer-v2.polymarket.com',
+    polymarketBridgeUrl: 'https://bridge.polymarket.com',
+    polymarketBuilderCode: '0xda0aa9e10ba50d0077e25e94cf9e4d9ef749821528acf6fc758df962d67b63ed',
+    tokenIdentityEnabled: false,
+    tokenRegistryEnabled: false,
+    tokenRegistryLruMax: 100,
+    tokenRegistryFoundTtlMs: 60_000,
+    tokenRegistryMissTtlMs: 60_000,
+    tokenRegistryStaleAfterMs: 60_000,
+    tokenUpstreamMaxConcurrency: 1,
+    tokenUpstreamRpm: 60,
+    tokenUpstreamCooldownMs: 1_000,
+    tokenUpstreamMaxPerRequest: 10,
+    tokenUpstreamRequestBudgetMs: 1_000,
+    tokenUpstreamQueueMax: 10,
+  } satisfies ApiConfig)
+
+  const anonymous = await app.request('/internal/atlas/signals')
+  assert.equal(anonymous.status, 401)
+  assert.deepEqual(await anonymous.json(), { error: 'Unauthorized' })
+  const index = await app.request('/internal/atlas', { headers: { Authorization: `Bearer ${readToken}` } })
+  assert.equal(index.status, 200)
+  assert.equal(((await index.json()) as { resources: unknown[] }).resources.length, 6)
+})

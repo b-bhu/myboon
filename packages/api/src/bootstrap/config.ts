@@ -11,6 +11,8 @@ export type ApiConfig = {
   supabaseUrl: string
   supabaseServiceRoleKey: string
   internalDashboardToken?: string
+  /** #958: `name:role:sha256hex` entries, comma-separated; see docs/DEPLOY.md. */
+  internalApiKeys?: string
   internalPolymarketCatalogWriteToken?: string
   port: number
   host: string
@@ -130,6 +132,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     supabaseUrl: supabaseUrl!,
     supabaseServiceRoleKey: supabaseServiceRoleKey!,
     internalDashboardToken: env.INTERNAL_DASHBOARD_TOKEN,
+    internalApiKeys: env.INTERNAL_API_KEYS,
     internalPolymarketCatalogWriteToken: env.INTERNAL_POLYMARKET_CATALOG_WRITE_TOKEN,
     port: parseInt(env.PORT ?? '3000', 10),
     host: env.HOST ?? '0.0.0.0',

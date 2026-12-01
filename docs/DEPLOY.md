@@ -227,9 +227,68 @@ SUPABASE_URL=
 SUPABASE_SERVICE_ROLE_KEY=
 TOKENS_API_KEY=
 INTERNAL_DASHBOARD_TOKEN=
+INTERNAL_API_KEYS=
 INTERNAL_POLYMARKET_CATALOG_WRITE_TOKEN=
 PORT=3000
 ```
+
+### Internal Atlas API (`/internal/atlas`, #958)
+
+Read-only access to the pipeline's tables for Bibhu and the internal bots:
+`signals`, `analyst` (decisions), `entities`, `entity-items`,
+`latest-updates` and `aliases`. `GET /internal/atlas` lists every resource
+with its columns and filters. Every route needs a caller key.
+
+**Keys.** Each caller has its own key and a role, `read` or `write`. Only the
+SHA-256 of a key is configured, never the key itself. Bibhu makes and sets keys;
+nobody else does:
+
+```bash
+KEY=$(openssl rand -base64 48)                 # give this to the caller privately
+printf %s "$KEY" | sha256sum | cut -d' ' -f1    # this hash goes in env
+```
+
+`INTERNAL_API_KEYS` in `packages/api/.env` holds comma-separated
+`name:role:sha256hex` entries, for example
+`bibhu:write:<hash>,content-producer:read:<hash>`. Names are 2–40 characters
+of `a-z`, `0-9` and `-`. A malformed entry is skipped with a startup warning
+naming its position. A duplicate name or key means the whole value is ignored.
+
+The existing `INTERNAL_DASHBOARD_TOKEN` also works as the read-only caller
+`shared-bots`. The shared computer's `/home/box/bin/atlas` uses it, until
+Bibhu gives each bot its own key.
+
+Responses: no callers configured gives 503, a missing or wrong key gives 401,
+and a read key on a write route gives 403. The API logs one line per request,
+`[internal] caller=<name> <METHOD> <path> <status>`, without the key or query
+values.
+
+**Reading.** On the shared computer:
+
+```bash
+atlas resources
+atlas entity-items --entity aave --limit 5
+atlas signals --since 24h --q governance
+atlas analyst --decision ignore --all          # follows pages, at most 20
+```
+
+Common flags: `--since`, `--until` (`30m`, `24h`, `7d`, `2w` or ISO),
+`--limit` (default 50, max 200), `--cursor`, `--order asc|desc` and `--fields a,b`.
+On `signals`, `--q` needs a window of 7 days or less. A non-2xx response
+exits 1, and a usage error exits 2. Outside the wrapper, set `MYBOON_API_URL`
+and `INTERNAL_API_KEY` and run
+`npx --prefix packages/api tsx scripts/atlas-browse.ts <resource> ...` from
+the repo root.
+
+**Deploy.** No migration is needed. After merge, pull `main` on the VPS and
+restart only the API, keeping `STORIES_SOURCE=atlas`:
+
+```bash
+pm2 restart ecosystem.config.cjs --only myboon-api --update-env
+```
+
+Then run `git pull` in `/home/box/work/myboon` on the shared computer, and check that
+`atlas entity-items --limit 1` exits 0.
 
 ### Internal dashboard web environment
 
