@@ -40,6 +40,13 @@ export interface VenuePortfolioRow {
   subValue?: string;
   subValueTone?: PortfolioRowTone;
   /**
+   * Optional order fill display (#847): a 4px progress bar at `fillPercent`%
+   * width with the `fillLabel` caption ("{n}% filled") under the row. Rows
+   * without both fields render exactly as before.
+   */
+  fillPercent?: number;
+  fillLabel?: string;
+  /**
    * The venue-actions slot on the row — one adapter-defined action
    * ('TP/SL', 'Cash out', 'Redeem', 'Rebalance', 'Cancel'…). Rendered in gold
    * on the right; the shell never interprets it.
