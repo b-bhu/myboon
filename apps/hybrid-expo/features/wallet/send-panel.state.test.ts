@@ -22,7 +22,7 @@ function summaryWithUsdc(valueUsd: number | null): WalletSummary {
     valueUsd: 500,
     summary: {
       tokenCount: 1,
-      tokens: [{ mint: SEND_USDC_MINT, symbol: 'USDC', iconUrl: null, balance: null, valueUsd }],
+      tokens: [{ mint: SEND_USDC_MINT, symbol: 'USDC', iconUrl: null, balance: null, priceUsd: null, valueUsd }],
     },
   };
   return base;

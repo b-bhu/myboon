@@ -78,10 +78,10 @@ test('maps the /spot balances answer into the summary shape, tokens largest firs
     assert.deepEqual(slot.summary, {
       tokenCount: 4,
       tokens: [
-        { mint: SOL_MINT, symbol: 'SOL', iconUrl: null, balance: 2, valueUsd: 300 },
-        { mint: AAA_MINT, symbol: 'AAA', iconUrl: 'https://img.test/aaa.png', balance: 5, valueUsd: 10 },
-        { mint: BBB_MINT, symbol: 'BBB', iconUrl: null, balance: 7.5, valueUsd: 7.5 },
-        { mint: CCC_MINT, symbol: 'CCC', iconUrl: 'https://img.test/ccc.png', balance: 10, valueUsd: null },
+        { mint: SOL_MINT, symbol: 'SOL', iconUrl: null, balance: 2, priceUsd: 150, valueUsd: 300 },
+        { mint: AAA_MINT, symbol: 'AAA', iconUrl: 'https://img.test/aaa.png', balance: 5, priceUsd: 2, valueUsd: 10 },
+        { mint: BBB_MINT, symbol: 'BBB', iconUrl: null, balance: 7.5, priceUsd: null, valueUsd: 7.5 },
+        { mint: CCC_MINT, symbol: 'CCC', iconUrl: 'https://img.test/ccc.png', balance: 10, priceUsd: null, valueUsd: null },
       ],
     })
 
@@ -97,6 +97,7 @@ test('maps the /spot balances answer into the summary shape, tokens largest firs
         symbol: token.symbol,
         iconUrl: token.icon,
         balance: Number.isFinite(token.uiAmount) ? token.uiAmount : null,
+        priceUsd: token.priceUsd,
         valueUsd: token.valueUsd,
       })),
     )
@@ -148,6 +149,12 @@ test('a token whose uiAmount is missing or not a finite number maps to balance n
     assert.deepEqual(
       slot.summary!.tokens.map((token) => token.balance),
       [null, null],
+    )
+    // The upstream price passes through: a known price stays, an upstream
+    // without one answers null (#956).
+    assert.deepEqual(
+      slot.summary!.tokens.map((token) => token.priceUsd),
+      [2, null],
     )
   } finally {
     configureSpotBalances(createSpotBalances({ heliusRpcUrl: 'https://example.test/helius' }))
