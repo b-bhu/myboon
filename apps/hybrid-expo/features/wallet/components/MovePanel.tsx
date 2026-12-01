@@ -13,6 +13,7 @@ import {
 } from '../move-slider-copy';
 import type { MoveQuoteInput } from '../useMoveQuote';
 import { useMoveQuote } from '../useMoveQuote';
+import { moveNoRouteFix, moveNoRouteCopy } from '../move-no-route';
 import { movePanelLists, type MovePanelChain, type MovePanelSide } from '../move-panel-lists';
 import { useWalletSummary } from '../useWalletSummary';
 
@@ -30,7 +31,9 @@ import { useWalletSummary } from '../useWalletSummary';
  * comes from `moveSliderCopy`, and while a quote is live the reusable Swap
  * `SwipeToConfirm` carries the lines (its i button gives the fee-split flip).
  * Off — loading, failed, or nothing to quote — it is a static 54-tall track
- * (SendSlider's shape), tapped to retry only after a failed request. Swiping
+ * (SendSlider's shape), tapped to retry only after a failed request, or — on a
+ * rejected route with a fix chain (#819) — tapped to put the fix chain on the
+ * From dial. Swiping
  * does not submit anything yet: #816 wires the completed swipe to the signing
  * step. The Move composer (typed amount, tokens) lands separately; until it
  * does there is no amount to quote, so the hook rests at `idle` and the legs
@@ -100,13 +103,15 @@ export function MovePanel({
 
   const address = (chain: MovePanelChain): string | null => (chain === 'solana' ? solanaAddress : evmAddress);
 
+  const sourceChainId = MOVE_RELAY_CHAIN_IDS[chains.from];
+  const destinationChainId = MOVE_RELAY_CHAIN_IDS[chains.to];
   const quoteInput: MoveQuoteInput = {
     source: {
-      chainId: MOVE_RELAY_CHAIN_IDS[chains.from],
+      chainId: sourceChainId,
       currency: chains.from === 'solana' ? SOLANA_QUOTE_CURRENCY : BASE_QUOTE_CURRENCY,
     },
     destination: {
-      chainId: MOVE_RELAY_CHAIN_IDS[chains.to],
+      chainId: destinationChainId,
       currency: chains.to === 'solana' ? SOLANA_QUOTE_CURRENCY : BASE_QUOTE_CURRENCY,
     },
     // The Move composer (typed amount) lands separately; without an amount
@@ -116,7 +121,17 @@ export function MovePanel({
     recipientAddress: address(chains.to),
   };
   const move = useMoveQuote(quoteInput);
-  const copy = moveSliderCopy(move.status, move.quote);
+  // The no-route fix (#819): a rejected route taps through to the fix chain
+  // on the From dial — the lists update at once (selectChain) and the changed
+  // route refires the quote (the hook keys on the chain ids). When there is
+  // no fix the tap does nothing and the track stays static.
+  const noRouteFix =
+    move.status === 'route_not_supported' ? moveNoRouteFix(sourceChainId, destinationChainId) : null;
+  const applyNoRouteFix = noRouteFix === null ? undefined : () => selectChain('from', noRouteFix);
+  const copy =
+    move.status === 'route_not_supported'
+      ? moveNoRouteCopy(sourceChainId, destinationChainId, move.reason ?? '')
+      : moveSliderCopy(move.status, move.quote);
   // #816 wires the completed swipe to move-submit; nothing submits in #815.
   const onSwipe = useCallback(() => undefined, []);
 
@@ -128,7 +143,7 @@ export function MovePanel({
           {`${line.label} · ${line.address}`}
         </Text>
       ))}
-      <MoveSlider copy={copy} onRetry={move.retry} onSwipe={onSwipe} />
+      <MoveSlider copy={copy} onRetry={move.retry} onSwipe={onSwipe} onApplyFix={applyNoRouteFix} />
     </View>
   );
 }
@@ -137,9 +152,21 @@ export function MovePanel({
  * MoveSlider — the Move mode's slider row. A quoted move renders the reusable
  * Swap `SwipeToConfirm` through its `slider` copy input (the strong line also
  * keys its thumb reset, so a new quote starts the swipe over); every off state
- * is the static track, tappable only when the quote request failed.
+ * is the static track, tapped only when a tap does something: retry the quote
+ * request after a failure, or apply the no-route fix chain (#819).
  */
-function MoveSlider({ copy, onRetry, onSwipe }: { copy: MoveSliderCopy; onRetry: () => void; onSwipe: () => void }) {
+function MoveSlider({
+  copy,
+  onRetry,
+  onSwipe,
+  onApplyFix,
+}: {
+  copy: MoveSliderCopy;
+  onRetry: () => void;
+  onSwipe: () => void;
+  /** No route with a fix chain: the off track is a tap that flips the From dial. */
+  onApplyFix?: () => void;
+}) {
   if (!copy.off) {
     return (
       <SwipeToConfirm
@@ -150,11 +177,12 @@ function MoveSlider({ copy, onRetry, onSwipe }: { copy: MoveSliderCopy; onRetry:
       />
     );
   }
+  const onTap = copy.retryOnTap ? onRetry : onApplyFix;
   const track = (
     <View
-      accessible={!copy.retryOnTap}
+      accessible={onTap === undefined}
       accessibilityLabel={copy.small}
-      accessibilityState={copy.retryOnTap ? undefined : { disabled: true }}
+      accessibilityState={onTap === undefined ? { disabled: true } : undefined}
       style={styles.slider}
     >
       <Text style={styles.sliderSmall} numberOfLines={1}>
@@ -167,9 +195,9 @@ function MoveSlider({ copy, onRetry, onSwipe }: { copy: MoveSliderCopy; onRetry:
       ) : null}
     </View>
   );
-  if (!copy.retryOnTap) return track;
+  if (onTap === undefined) return track;
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={copy.small} onPress={onRetry} hitSlop={6}>
+    <Pressable accessibilityRole="button" accessibilityLabel={copy.small} onPress={onTap} hitSlop={6}>
       {track}
     </Pressable>
   );
