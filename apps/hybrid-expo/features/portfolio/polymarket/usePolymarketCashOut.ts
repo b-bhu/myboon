@@ -47,6 +47,8 @@ export function usePolymarketCashOut({
   const [cashOutSubmitting, setCashOutSubmitting] = useState(false);
 
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  // Per-order cancel failure (#847), same shape as redeemError: { id, message }.
+  const [cancelError, setCancelError] = useState<{ id: string; message: string } | null>(null);
 
   // Redeem flow state, lifted from the retired ProfilePortfolioTabs component.
   const [redeemingId, setRedeemingId] = useState<string | null>(null);
@@ -106,7 +108,8 @@ export function usePolymarketCashOut({
   }, [cashOutPosition, cashOutSubmitting, loadPortfolio, poly]);
 
   const handleCancel = useCallback(async (orderId: string) => {
-    if (!poly.client) return;
+    if (!poly.client || cancellingId) return;
+    setCancelError(null);
     setCancellingId(orderId);
     try {
       const result = await cancelOrder(poly.client, orderId);
@@ -124,14 +127,14 @@ export function usePolymarketCashOut({
             }));
           });
       } else {
-        Alert.alert('Cancel failed', result.error ?? 'Unknown error');
+        setCancelError({ id: orderId, message: result.error ?? 'Unknown error' });
       }
     } catch {
-      Alert.alert('Cancel failed', 'Network error');
+      setCancelError({ id: orderId, message: 'Network error' });
     } finally {
       setCancellingId(null);
     }
-  }, [poly.client, setActivityFreshness, setOpenOrders]);
+  }, [cancellingId, poly.client, setActivityFreshness, setOpenOrders]);
 
   async function collect(position: PortfolioPosition) {
     const id = positionKey(position);
@@ -159,6 +162,7 @@ export function usePolymarketCashOut({
     handleCashOut,
     handleConfirmCashOut,
     cancellingId,
+    cancelError,
     handleCancel,
     redeemingId,
     redeemError,

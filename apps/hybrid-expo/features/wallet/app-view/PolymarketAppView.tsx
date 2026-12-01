@@ -25,6 +25,7 @@ import { useRouter } from 'expo-router';
 import { AppTopBarIconButton } from '@/components/AppTopBar';
 import { DepositModal } from '@/components/polymarket/DepositModal';
 import { CashOutConfirmModal } from '@/features/polymarket/components/CashOutConfirmModal';
+import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { WithdrawModal } from '@/components/polymarket/WithdrawModal';
 import { getPolymarketMarketHref } from '@/features/polymarket/polymarket.navigation';
 import { PolymarketAppTop } from './PolymarketAppTop';
@@ -244,12 +245,24 @@ export function PolymarketAppView({ solana, evm }: { solana: string | null; evm:
     onOpenMarket: handleOpenMarket,
   });
 
-  const { orderRows, reservedNote } = buildPolymarketOrdersTab({
+  const { orderRows, reservedTotal } = buildPolymarketOrdersTab({
     sortedOrders,
     cancellingId: cashOut.cancellingId,
+    cancelError: cashOut.cancelError,
     actionsDisabled,
     onCancel: cashOut.handleCancel,
   });
+
+  const reservedNote = useMemo(
+    () => (reservedTotal === null
+      ? null
+      : (
+        <Text style={polyStyles.showingNote}>
+          Reserved for these orders: {truncateUsd(reservedTotal)} pUSD
+        </Text>
+      )),
+    [reservedTotal],
+  );
 
   const [activeTab, setActiveTab] = useState<PortfolioTabKey>('positions');
 

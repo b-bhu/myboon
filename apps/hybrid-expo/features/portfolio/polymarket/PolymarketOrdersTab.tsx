@@ -1,35 +1,39 @@
 /**
- * Polymarket portfolio Orders tab model (#736), moved verbatim from
- * `polymarket.portfolio.tsx`: the open-orders row builder and the reserved
- * note shown under the tab. A plain builder — the screen keeps the cancel
- * callback and the sorted orders. Pure move — no behaviour change.
+ * Polymarket portfolio Orders tab model (#736, moved verbatim from
+ * `polymarket.portfolio.tsx`): the open-orders row builder and the reserved
+ * total shown under the tab. A plain builder — the screen keeps the cancel
+ * callback and the sorted orders (#847 shows "{n}% filled" with Cancel order /
+ * Retry labels). Stays react-native-free (no Text import, like the sibling
+ * PositionsTab) so `tsx --test` can load it: the reserved note node is
+ * rendered by the two screens that own this tab, from `reservedTotal`.
  */
 
-import type { ReactNode } from 'react';
-import { Text } from 'react-native';
-
 import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
-import { getPolymarketActivityStatusLabel } from '@/features/polymarket/polymarketActivityState';
 import type { OpenOrder } from '@/features/polymarket/polymarket.api';
 import { formatAge, orderCost } from '@/features/portfolio/polymarket/polymarket.format';
-import { styles } from '@/features/portfolio/polymarket/polymarket.portfolio.styles';
+import { orderFillProgress } from '@/features/portfolio/polymarket/order-fill-progress';
+import { getPolymarketActivityStatusLabel } from '@/features/polymarket/polymarketActivityStatus';
 import type { VenuePortfolioRow } from '@/features/portfolio/venue-portfolio.contract';
 
 export interface PolymarketOrdersTabProps {
   sortedOrders: OpenOrder[];
   cancellingId: string | null;
+  /** The last failed cancel, same shape as redeemError (#847); null when idle. */
+  cancelError: { id: string; message: string } | null;
   actionsDisabled: boolean;
   onCancel: (orderId: string) => Promise<void>;
 }
 
 export interface PolymarketOrdersTabRows {
   orderRows: VenuePortfolioRow[];
-  reservedNote: ReactNode;
+  /** Reserved pUSD across the open orders; null means "no open orders, no note". */
+  reservedTotal: number | null;
 }
 
 export function buildPolymarketOrdersTab({
   sortedOrders,
   cancellingId,
+  cancelError,
   actionsDisabled,
   onCancel,
 }: PolymarketOrdersTabProps): PolymarketOrdersTabRows {
@@ -40,6 +44,9 @@ export function buildPolymarketOrdersTab({
       : order.status === 'local-pending'
         ? getPolymarketActivityStatusLabel('syncing')
         : getPolymarketActivityStatusLabel('waiting_to_match');
+    const fill = orderFillProgress(order);
+    const inFlight = cancellingId === order.id;
+    const cancelRequested = order.status === 'cancel_requested';
     return {
       key: order.id,
       title: order.market || 'Polymarket',
@@ -50,20 +57,25 @@ export function buildPolymarketOrdersTab({
         formatAge(order.created_at),
       ].filter(Boolean).join(' · '),
       value: waitingLabel,
-      actionLabel:
-        cancellingId === order.id ? 'Cancelling…' : order.status === 'cancel_requested' ? 'Requested' : 'Cancel',
-      actionPending: cancellingId === order.id,
-      actionDisabled: actionsDisabled || order.status === 'cancel_requested',
+      fillPercent: fill?.percent,
+      fillLabel: fill?.label,
+      actionLabel: inFlight
+        ? 'Cancelling…'
+        : cancelRequested
+          ? 'Requested'
+          : cancelError?.id === order.id
+            ? 'Retry'
+            : 'Cancel order',
+      actionPending: inFlight,
+      actionDisabled: actionsDisabled || cancelRequested,
       onActionPress: () => void onCancel(order.id),
       onPress: undefined,
     };
   });
 
-  const reservedNote = sortedOrders.length > 0 ? (
-    <Text style={styles.showingNote}>
-      Reserved for these orders: {truncateUsd(sortedOrders.reduce((sum, order) => sum + (orderCost(order) ?? 0), 0))} pUSD
-    </Text>
-  ) : null;
+  const reservedTotal = sortedOrders.length > 0
+    ? sortedOrders.reduce((sum, order) => sum + (orderCost(order) ?? 0), 0)
+    : null;
 
-  return { orderRows, reservedNote };
+  return { orderRows, reservedTotal };
 }

@@ -265,12 +265,19 @@ export function PolymarketPortfolioScreen() {
     onOpenMarket: handleOpenMarket,
   });
 
-  const { orderRows, reservedNote } = buildPolymarketOrdersTab({
+  const { orderRows, reservedTotal } = buildPolymarketOrdersTab({
     sortedOrders,
     cancellingId: cashOut.cancellingId,
+    cancelError: cashOut.cancelError,
     actionsDisabled,
     onCancel: cashOut.handleCancel,
   });
+
+  const reservedNote = reservedTotal === null ? null : (
+    <Text style={styles.showingNote}>
+      Reserved for these orders: {truncateUsd(reservedTotal)} pUSD
+    </Text>
+  );
 
   const moneyCard = (
     <PolymarketMoneyCard

@@ -343,49 +343,63 @@ export function PortfolioRowView({ row }: { row: VenuePortfolioRow }) {
       onPress={row.onPress}
       disabled={!row.onPress}
       accessibilityRole={row.onPress ? 'button' : undefined}
-      accessibilityLabel={[row.title, row.subtitle, row.value].filter(Boolean).join(', ')}
+      accessibilityLabel={[row.title, row.subtitle, row.value, row.fillLabel].filter(Boolean).join(', ')}
     >
-      <View style={styles.rowLead}>
-        {row.titleAccent ? (
-          <Text style={styles.rowTitle}>
-            {row.titleAccent} <Text style={styles.rowTitlePlain}>{row.title}</Text>
-          </Text>
-        ) : (
-          <Text style={styles.rowTitlePlain} numberOfLines={1}>
-            {row.title}
-          </Text>
-        )}
-        {row.subtitle ? (
-          <Text style={styles.rowSubtitle} numberOfLines={1}>
-            {row.subtitle}
-          </Text>
-        ) : null}
-      </View>
-      <View style={styles.rowRight}>
-        <View style={styles.rowValues}>
-          <Text style={[styles.rowValue, valueToneStyle(row.valueTone)]} numberOfLines={1}>
-            {row.value}
-          </Text>
-          {row.subValue ? (
-            <Text style={[styles.rowSubValue, valueToneStyle(row.subValueTone)]} numberOfLines={1}>
-              {row.subValue}
+      <View style={styles.rowMain}>
+        <View style={styles.rowLead}>
+          {row.titleAccent ? (
+            <Text style={styles.rowTitle}>
+              {row.titleAccent} <Text style={styles.rowTitlePlain}>{row.title}</Text>
+            </Text>
+          ) : (
+            <Text style={styles.rowTitlePlain} numberOfLines={1}>
+              {row.title}
+            </Text>
+          )}
+          {row.subtitle ? (
+            <Text style={styles.rowSubtitle} numberOfLines={1}>
+              {row.subtitle}
             </Text>
           ) : null}
         </View>
-        {row.actionLabel ? (
-          <Pressable
-            onPress={row.actionDisabled || row.actionPending ? undefined : row.onActionPress}
-            disabled={row.actionDisabled || row.actionPending || !row.onActionPress}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={row.actionLabel}
-          >
-            <Text style={[styles.rowAction, row.actionDisabled && styles.rowActionDisabled]}>
-              {row.actionPending ? '…' : row.actionLabel}
+        <View style={styles.rowRight}>
+          <View style={styles.rowValues}>
+            <Text style={[styles.rowValue, valueToneStyle(row.valueTone)]} numberOfLines={1}>
+              {row.value}
             </Text>
-          </Pressable>
-        ) : null}
+            {row.subValue ? (
+              <Text style={[styles.rowSubValue, valueToneStyle(row.subValueTone)]} numberOfLines={1}>
+                {row.subValue}
+              </Text>
+            ) : null}
+          </View>
+          {row.actionLabel ? (
+            <Pressable
+              onPress={row.actionDisabled || row.actionPending ? undefined : row.onActionPress}
+              disabled={row.actionDisabled || row.actionPending || !row.onActionPress}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={row.actionLabel}
+            >
+              <Text style={[styles.rowAction, row.actionDisabled && styles.rowActionDisabled]}>
+                {row.actionPending ? '…' : row.actionLabel}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
+      {row.fillPercent != null ? (
+        <View style={styles.rowFill}>
+          <View style={styles.rowFillTrack}>
+            <View style={[styles.rowFillBar, { width: `${row.fillPercent}%` }]} />
+          </View>
+          {row.fillLabel ? (
+            <Text style={styles.rowFillLabel} numberOfLines={1}>
+              {row.fillLabel}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -495,14 +509,18 @@ const styles = StyleSheet.create({
     backgroundColor: semantic.background.surface,
   },
   row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
     paddingHorizontal: 12,
     paddingVertical: 11,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: semantic.border.muted,
+  },
+  // Row content — identical layout to the pre-#847 flat row for every row
+  // without fill data; the optional fill block renders under it.
+  rowMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
   },
   rowLead: { flex: 1, gap: 2, flexShrink: 1 },
   rowTitle: { color: semantic.text.primary, fontSize: 13, fontWeight: '700', flexShrink: 1 },
@@ -514,6 +532,23 @@ const styles = StyleSheet.create({
   rowSubValue: { color: semantic.text.faint, fontSize: 11, fontVariant: ['tabular-nums'] },
   rowAction: { color: tokens.colors.accent, fontSize: 12, fontWeight: '700' },
   rowActionDisabled: { color: semantic.text.faint },
+  // Open-order fill block (#847): wallet.html frame "Polymarket · Orders",
+  // 4px .prog track (screen background) with the accent fill at percent width,
+  // mono caption 4px below.
+  rowFill: { marginTop: 12 },
+  rowFillTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: semantic.background.screen,
+    overflow: 'hidden',
+  },
+  rowFillBar: { height: 4, borderRadius: 2, backgroundColor: tokens.colors.accent },
+  rowFillLabel: {
+    color: semantic.text.dim,
+    fontSize: 11,
+    fontFamily: 'monospace',
+    marginTop: 4,
+  },
   textPos: { color: semantic.sentiment.positive },
   textNeg: { color: semantic.sentiment.negative },
   textAccent: { color: tokens.colors.accent },
