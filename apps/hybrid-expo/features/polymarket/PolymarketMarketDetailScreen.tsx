@@ -41,6 +41,7 @@ import type { EventOddsFormat } from '@/features/polymarket/components/EventOutc
 import { DetailPicksPanel } from '@/features/polymarket/components/DetailPicksPanel';
 import { CashOutConfirmModal } from '@/features/polymarket/components/CashOutConfirmModal';
 import { DetailPositionSheet } from '@/features/polymarket/components/DetailPositionSheet';
+import { MarketPositionStrip } from '@/features/polymarket/components/MarketPositionStrip';
 import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { buildExecutableBuyQuote, getBestAsk } from '@/features/polymarket/orderbookQuote';
 import { getMinimumOrderGuardrail } from '@/features/polymarket/minimumOrderSize';
@@ -874,6 +875,11 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
         ? 'Syncing pick...'
         : 'Placing order...';
   const activePosition = [...marketPositions].sort((a, b) => b.currentValue - a.currentValue)[0] ?? null;
+  // #866: the strip's skeleton covers only the first positions load, while no
+  // position exists yet. A failed load keeps the strip hidden (the screen's
+  // existing error handling is unchanged); a refresh over loaded positions
+  // keeps them, so the skeleton shows on the first load only.
+  const stripFirstLoad = picksLoading && marketPositions.length === 0;
 
   // Headline price: the outcome the user would buy. Binary = Yes price in
   // cents; event mode = the selected ladder rung (or the first outcome).
@@ -1023,6 +1029,20 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
           </Pressable>
         </View>
       )}
+
+      {/* #866 "Your position here" strip. The frame draws the strip below the
+          outcome buttons and above the amount entry; here the outcome buttons
+          are the pinned trade bar and the amount entry is the composer sheet
+          (both shared sections), so the strip takes the last scroll slot,
+          directly above that bar. Hidden while no Polymarket wallet is
+          connected, with no position, or on a failed positions load. */}
+      {poly.signer && (stripFirstLoad || activePosition) ? (
+        <MarketPositionStrip
+          position={activePosition}
+          loading={stripFirstLoad}
+          onOpenInWallet={() => router.navigate({ pathname: '/', params: { openApp: 'polymarket' } })}
+        />
+      ) : null}
     </View>
   );
 

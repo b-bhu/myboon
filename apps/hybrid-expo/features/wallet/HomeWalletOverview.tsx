@@ -17,6 +17,7 @@ import Animated, {
   useSharedValue,
 } from 'react-native-reanimated';
 import type { Chain } from '@/features/chain/chain.contract';
+import { openAppSelect } from '@/features/home/open-app-param';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import { WalletModeSwitch } from '@/features/wallet/components/WalletModeSwitch';
 import {
@@ -122,6 +123,8 @@ export function HomeWalletOverview({
   dormantNotices,
   prefillMint,
   onPrefillHandled,
+  openApp,
+  onOpenAppHandled,
 }: {
   active: boolean;
   surfaceVersion: number;
@@ -146,6 +149,9 @@ export function HomeWalletOverview({
   /** #807: `prefillMint` route param from the Spot row's Swap button; opens Swap with it. */
   prefillMint?: string;
   onPrefillHandled?: () => void;
+  /** #866: `openApp` route param from a market screen's strip; opens that app's view once. */
+  openApp?: string;
+  onOpenAppHandled?: () => void;
 }) {
   const [mode, setModeState] = useState<WalletActionMode>('swap');
   // #906: a Spot token the Swap mode opens with as its pay card. Any mode
@@ -225,6 +231,16 @@ export function HomeWalletOverview({
   useEffect(() => {
     appViewDispatch({ type: 'wallet-change', walletId });
   }, [walletId]);
+
+  // #866: a market screen's strip comes back to Home with `openApp`; the
+  // Wallet opens that app's view once and Home clears the param, so going
+  // back does not reopen it. Same shape as `prefillMint` above.
+  useEffect(() => {
+    const action = openAppSelect(openApp);
+    if (!action) return;
+    appViewDispatch(action);
+    onOpenAppHandled?.();
+  }, [openApp, appViewDispatch, onOpenAppHandled]);
 
   const panelRest = Math.max(0, upperHeight - color.panelOverlap);
   // Drag used to animate `top`, which resized this scroller on every frame and
