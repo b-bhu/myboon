@@ -1,9 +1,30 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Modal, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+/**
+ * CashOutConfirmModal — the Polymarket cash-out sheet (issue #846, design
+ * wallet.html "8. App views > Polymarket · Cash out sheet" at d39cd349).
+ *
+ * A bottom sheet over whatever is open: grab handle, "Cash out" title, the
+ * position's question · outcome sub, four rows (Position, Sell at market,
+ * Fee and slippage, You receive), the note, then swipe-to-confirm and Keep
+ * position. The rows come from `cashOutSheetLines` (#846); the swipe is the
+ * Wallet sheets' shared SwipeToConfirm (MeteoraManageSheet's pattern).
+ *
+ * The trade path is unchanged (#738): completing the swipe calls
+ * `onConfirm(size, limitPrice)` → the hook's `placeBet` SELL FOK. Keep
+ * position, the scrim and the system back just close — a close without a
+ * completed swipe places no order. The percent slider is gone: the frame has
+ * none and cash out sells the whole position; `canConfirm` plus the quote
+ * gate (`cashOutSheetLines().swipeEnabled`) decide whether the swipe arms.
+ */
+
+import { useCallback } from 'react';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { cashOutSheetLines } from '@/features/polymarket/cash-out-sheet';
+import { buildPositionSellQuote } from '@/features/polymarket/positionSellQuotes';
+import { SwipeToConfirm } from '@/features/markets/action/SwipeToConfirm';
 import type { PortfolioPosition } from '@/features/polymarket/polymarket.api';
 import type { Orderbook } from '@/features/polymarket/polymarket.types';
-import { makeSignedMoneyFormatter, truncateUsd, type MoneyFormatter } from '@/features/polymarket/formatPolymarketMoney';
-import { buildPositionSellQuote } from '@/features/polymarket/positionSellQuotes';
 import { semantic, tokens } from '@/theme';
 
 interface CashOutConfirmModalProps {
@@ -15,7 +36,8 @@ interface CashOutConfirmModalProps {
   quoteError?: string | null;
   onClose: () => void;
   onConfirm: (size: number, limitPrice: number) => void;
-  formatMoney?: MoneyFormatter;
+  /** Reloads the quote after an error (the app view's sell-quote refresh). */
+  onRetryQuote?: () => void;
 }
 
 export function CashOutConfirmModal({
@@ -27,43 +49,31 @@ export function CashOutConfirmModal({
   quoteError = null,
   onClose,
   onConfirm,
-  formatMoney = truncateUsd,
+  onRetryQuote,
 }: CashOutConfirmModalProps) {
-  const [percent, setPercent] = useState(100);
-  const [sliderWidth, setSliderWidth] = useState(1);
+  const insets = useSafeAreaInsets();
 
-  useEffect(() => {
-    if (visible) setPercent(100);
-  }, [visible, position?.asset, position?.conditionId, position?.outcomeIndex]);
-
-  const updatePercentFromX = useCallback((x: number) => {
-    const next = Math.max(0, Math.min(100, Math.round((x / sliderWidth) * 100)));
-    setPercent(next);
-  }, [sliderWidth]);
-
-  const panResponder = useMemo(() => PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: () => true,
-    onPanResponderGrant: (event) => updatePercentFromX(event.nativeEvent.locationX),
-    onPanResponderMove: (event) => updatePercentFromX(event.nativeEvent.locationX),
-  }), [updatePercentFromX]);
-
-  const selectedRatio = percent / 100;
-  const selectedSize = position ? position.size * selectedRatio : 0;
+  // Full-position sell: the frame has no amount model. canConfirm keeps the
+  // hook's trade gating semantics (executable quote, a limit price, size > 0).
   const quote = position
-    ? buildPositionSellQuote(position, orderbook, selectedSize, quoteLoading, quoteError)
+    ? buildPositionSellQuote(position, orderbook, position.size, quoteLoading, quoteError)
     : null;
-  const cashOutValue = quote?.estimatedProceeds ?? null;
-  const pnl = quote?.cashPnl ?? null;
-  const avgPrice = quote?.averagePrice ?? quote?.bestBid ?? null;
-  const canConfirm = !!position && selectedSize > 0 && !!quote?.executable && quote.limitPrice !== null && !submitting;
-  const formatSignedMoney = makeSignedMoneyFormatter(formatMoney);
-  const quoteMessage = quoteLoading
+  const lines = position ? cashOutSheetLines(position, quote) : null;
+  const canConfirm =
+    !!position && position.size > 0 && !!quote?.executable && quote.limitPrice !== null && !submitting;
+  const swipeDisabled = !canConfirm || !(lines?.swipeEnabled ?? false);
+
+  const handleSwipeComplete = useCallback(() => {
+    if (!position || quote?.limitPrice === null || quote?.limitPrice === undefined) return;
+    onConfirm(position.size, quote.limitPrice);
+  }, [onConfirm, position, quote]);
+
+  const statusMessage = quoteLoading
     ? 'Refreshing live bid quote...'
-    : quoteError
-      ? 'Could not load a live cashout quote.'
-      : quote && quote.unfilledShares > 0.01
-        ? `Only ${quote.filledShares.toFixed(2)} of ${selectedSize.toFixed(2)} shares can sell at current bids.`
+    : lines?.quoteError
+      ? null
+      : quote && quote.unfilledShares > 0.01 && position
+        ? `Only ${quote.filledShares.toFixed(2)} of ${position.size.toFixed(2)} shares can sell at current bids.`
         : null;
 
   return (
@@ -75,253 +85,214 @@ export function CashOutConfirmModal({
           style={StyleSheet.absoluteFill}
           onPress={onClose}
         />
-        <View style={styles.card} accessibilityViewIsModal>
-          <Text style={styles.eyebrow}>Cash out</Text>
-          <Text style={styles.title}>Are you sure?</Text>
-          <Text style={styles.copy}>
-            You are cashing out {position?.outcome || 'this pick'}.
-          </Text>
-          <View style={styles.percentHeader}>
-            <Text style={styles.amountLabel}>Cash out amount</Text>
-            <Text style={styles.percentValue}>{percent}%</Text>
-          </View>
+        {lines && (
           <View
-            style={styles.slider}
-            accessible
-            accessibilityRole="adjustable"
-            accessibilityLabel="Cash out amount"
-            accessibilityValue={{ min: 0, max: 100, now: percent, text: `${percent}%` }}
-            accessibilityActions={[
-              { name: 'increment', label: 'Increase cash out amount' },
-              { name: 'decrement', label: 'Decrease cash out amount' },
-            ]}
-            onAccessibilityAction={(event) => {
-              if (event.nativeEvent.actionName === 'increment') {
-                setPercent((current) => Math.min(100, current + 10));
-              }
-              if (event.nativeEvent.actionName === 'decrement') {
-                setPercent((current) => Math.max(0, current - 10));
-              }
-            }}
-            onLayout={(event) => setSliderWidth(Math.max(1, event.nativeEvent.layout.width))}
-            {...panResponder.panHandlers}
+            style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 24) }]}
+            accessibilityViewIsModal
           >
-            <View style={styles.sliderTrack} />
-            <View style={[styles.sliderFill, { width: `${percent}%` }]} />
-            <View style={[styles.sliderThumb, { left: `${percent}%` }]} />
-          </View>
-          <View style={styles.sliderScale}>
-            <Text style={styles.sliderScaleText}>0%</Text>
-            <Text style={styles.sliderScaleText}>100%</Text>
-          </View>
-          <View style={styles.amountRow}>
-            <Text style={styles.amountLabel}>You will get</Text>
-            <Text style={styles.amountValue}>{cashOutValue === null ? '--' : formatMoney(cashOutValue)}</Text>
-          </View>
-          <View style={styles.amountRow}>
-            <Text style={styles.amountLabel}>Avg sell price</Text>
-            <Text style={styles.amountValue}>{avgPrice === null ? '--' : `${Math.round(avgPrice * 100)}%`}</Text>
-          </View>
-          <View style={styles.amountRow}>
-            <Text style={styles.amountLabel}>Live P/L</Text>
-            <Text style={[styles.amountValue, (pnl ?? 0) > 0 ? styles.pnlPositive : (pnl ?? 0) < 0 ? styles.pnlNegative : styles.pnlFlat]}>
-              {pnl === null ? '--' : formatSignedMoney(pnl)}
+            <View style={styles.grab} pointerEvents="none">
+              <View style={styles.grabBar} />
+            </View>
+            <Text accessibilityRole="header" style={styles.title}>
+              {lines.title}
             </Text>
-          </View>
-          {quoteMessage && <Text style={styles.quoteMessage}>{quoteMessage}</Text>}
-          <View style={styles.actions}>
+            <Text style={styles.sub}>{lines.sub}</Text>
+
+            {/* Mock ".sheet .rr": label left, mono value right, hairline under all but the last. */}
+            <SheetRow label="Position" value={lines.position} />
+            <SheetRow label="Sell at market" value={lines.sellAtMarket} />
+            <SheetRow label="Fee and slippage" value={lines.feeAndSlippage} />
+            <SheetRow
+              label="You receive"
+              value={lines.youReceive}
+              valueUp={lines.youReceiveUp}
+              last
+            />
+
+            {statusMessage && <Text style={styles.statusText}>{statusMessage}</Text>}
+            {lines.quoteError !== null && (
+              <View style={styles.errorRow}>
+                <Text style={styles.errorText}>{lines.quoteError}</Text>
+                {onRetryQuote && (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry cash out quote"
+                    hitSlop={8}
+                    onPress={onRetryQuote}
+                  >
+                    <Text style={styles.retryText}>{'Retry →'}</Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+
+            <Text style={styles.note}>{lines.note}</Text>
+
+            <Text style={styles.swipeCaption}>{lines.swipeCaption}</Text>
+            <SwipeToConfirm
+              testID="cash-out-swipe"
+              label={lines.swipeStrong}
+              accent="pos"
+              disabled={swipeDisabled}
+              onComplete={handleSwipeComplete}
+            />
+
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Not now"
+              accessibilityLabel="Keep position"
               accessibilityState={{ disabled: submitting }}
-              style={styles.secondaryAction}
+              style={styles.keepButton}
               onPress={onClose}
-              disabled={submitting}>
-              <Text style={styles.secondaryActionText}>Not now</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={submitting ? 'Cashing out' : 'Cash out'}
-              accessibilityState={{ disabled: !canConfirm, busy: submitting }}
-              style={[styles.primaryAction, !canConfirm && styles.primaryActionDisabled]}
-              onPress={() => {
-                if (quote?.limitPrice !== null && quote?.limitPrice !== undefined) onConfirm(selectedSize, quote.limitPrice);
-              }}
-              disabled={!canConfirm}>
-              <Text style={styles.primaryActionText}>{submitting ? 'Cashing out...' : 'Cash out'}</Text>
+              disabled={submitting}
+            >
+              <Text style={styles.keepText}>{'Keep position'}</Text>
             </Pressable>
           </View>
-        </View>
+        )}
       </View>
     </Modal>
   );
 }
 
+function SheetRow({
+  label,
+  value,
+  valueUp = false,
+  last = false,
+}: {
+  label: string;
+  value: string;
+  valueUp?: boolean;
+  last?: boolean;
+}) {
+  return (
+    <View style={[styles.row, !last && styles.rowUnderline]}>
+      <Text style={styles.rowLabel}>{label}</Text>
+      <Text style={[styles.rowValue, valueUp && styles.rowValueUp]}>{value}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  // Mock ".scrim" + ".sheet": bottom sheet over a dark scrim, top radius 12.
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.62)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 22,
+    justifyContent: 'flex-end',
   },
-  card: {
+  sheet: {
     width: '100%',
-    maxWidth: 340,
-    borderRadius: 18,
-    borderWidth: 1,
+    borderTopLeftRadius: 14,
+    borderTopRightRadius: 14,
+    borderTopWidth: 1,
     borderColor: semantic.border.muted,
     backgroundColor: tokens.colors.ground,
-    padding: 18,
+    paddingHorizontal: 16,
+    paddingTop: 4,
   },
-  eyebrow: {
-    fontFamily: 'monospace',
-    fontSize: 8,
-    letterSpacing: 1.4,
-    textTransform: 'uppercase',
-    color: semantic.text.faint,
-  },
-  title: {
-    marginTop: 6,
-    fontSize: 20,
-    fontWeight: '800',
-    color: semantic.text.primary,
-  },
-  copy: {
-    marginTop: 6,
-    fontSize: 12,
-    lineHeight: 17,
-    color: semantic.text.dim,
-  },
-  percentHeader: {
-    marginTop: 14,
-    flexDirection: 'row',
+  // Mock ".grab": centred 36×4 handle.
+  grab: {
+    height: 20,
     alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  percentValue: {
-    fontFamily: 'monospace',
-    fontSize: 14,
-    fontWeight: '800',
-    color: tokens.colors.viridian,
-  },
-  slider: {
-    height: 30,
     justifyContent: 'center',
   },
-  sliderTrack: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: 6,
-    borderRadius: 999,
+  grabBar: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
     backgroundColor: semantic.border.muted,
   },
-  sliderFill: {
-    position: 'absolute',
-    left: 0,
-    height: 6,
-    borderRadius: 999,
-    backgroundColor: tokens.colors.viridian,
+  // Mock ".sheet h3": 18/600, then ".sub": dim 14 above the rows.
+  title: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: semantic.text.primary,
   },
-  sliderThumb: {
-    position: 'absolute',
-    width: 18,
-    height: 18,
-    marginLeft: -9,
-    borderRadius: 9,
-    backgroundColor: tokens.colors.viridian,
-    borderWidth: 3,
-    borderColor: tokens.colors.ground,
+  sub: {
+    marginTop: 2,
+    marginBottom: 12,
+    fontSize: 14,
+    lineHeight: 19,
+    color: semantic.text.dim,
   },
-  sliderScale: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  sliderScaleText: {
-    fontFamily: 'monospace',
-    fontSize: 8,
-    color: semantic.text.faint,
-  },
-  amountRow: {
-    marginTop: 12,
-    minHeight: 42,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: semantic.border.muted,
-    backgroundColor: semantic.background.surface,
-    paddingHorizontal: 12,
+  row: {
+    minHeight: 36,
+    paddingVertical: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
   },
-  amountLabel: {
-    fontFamily: 'monospace',
-    fontSize: 8,
-    color: semantic.text.faint,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
+  rowUnderline: {
+    borderBottomWidth: 1,
+    borderBottomColor: semantic.border.muted,
   },
-  amountValue: {
+  rowLabel: {
+    flexShrink: 1,
+    fontSize: 13,
+    color: semantic.text.dim,
+  },
+  rowValue: {
     fontFamily: 'monospace',
-    fontSize: 14,
-    fontWeight: '800',
+    fontSize: 12.5,
+    fontWeight: '500',
     color: semantic.text.primary,
+    fontVariant: ['tabular-nums'],
   },
-  quoteMessage: {
-    marginTop: 10,
-    fontFamily: 'monospace',
-    fontSize: 9,
-    lineHeight: 14,
-    color: semantic.text.faint,
-  },
-  pnlPositive: {
+  // Mock ".rr b.up": the up colour on the You receive amount.
+  rowValueUp: {
     color: tokens.colors.viridian,
   },
-  pnlNegative: {
-    color: tokens.colors.vermillion,
-  },
-  pnlFlat: {
-    color: semantic.text.faint,
-  },
-  actions: {
-    marginTop: 16,
-    flexDirection: 'row',
-    gap: 8,
-  },
-  secondaryAction: {
-    flex: 1,
-    minHeight: 42,
-    borderRadius: 11,
-    borderWidth: 1,
-    borderColor: semantic.border.muted,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  secondaryActionText: {
-    fontFamily: 'monospace',
-    fontSize: 9,
-    fontWeight: '800',
+  statusText: {
+    marginTop: 8,
+    fontSize: 11.5,
+    lineHeight: 16,
     color: semantic.text.dim,
-    textTransform: 'uppercase',
   },
-  primaryAction: {
-    flex: 1,
-    minHeight: 42,
-    borderRadius: 11,
-    backgroundColor: tokens.colors.viridian,
+  errorRow: {
+    marginTop: 8,
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 6,
+  },
+  errorText: {
+    fontSize: 12,
+    textAlign: 'center',
+    color: semantic.sentiment.negative,
+  },
+  retryText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: tokens.colors.primaryDim,
+  },
+  // Mock ".note": 11.5 dim.
+  note: {
+    marginTop: 10,
+    fontSize: 11.5,
+    lineHeight: 16,
+    color: semantic.text.dim,
+  },
+  // MeteoraManageSheet's caption: mono 10.5 dim caps ahead of the swipe.
+  swipeCaption: {
+    marginTop: 12,
+    marginBottom: 4,
+    fontFamily: 'monospace',
+    fontSize: 10.5,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    color: semantic.text.dim,
+  },
+  // Mock ".sheet .keep": full-width quiet 40px text button.
+  keepButton: {
+    width: '100%',
+    height: 40,
+    marginTop: 6,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  primaryActionDisabled: {
-    opacity: 0.65,
-  },
-  primaryActionText: {
-    fontFamily: 'monospace',
-    fontSize: 9,
-    fontWeight: '800',
-    color: tokens.colors.backgroundDark,
-    textTransform: 'uppercase',
+  keepText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: semantic.text.dim,
   },
 });
