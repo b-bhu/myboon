@@ -108,10 +108,14 @@ export default function HomeScreen() {
   const focused = useIsFocused();
   const [destination, setDestination] = useState<HomeDestination>('feed');
   // #807: the Spot row's Swap button comes back here with the token to prefill.
-  const { prefillMint } = useLocalSearchParams<{ prefillMint?: string }>();
+  // #866: a market screen's strip comes back here with the app to open.
+  const { prefillMint, openApp } = useLocalSearchParams<{ prefillMint?: string; openApp?: string }>();
   useEffect(() => {
     if (prefillMint) setDestination('wallet');
   }, [prefillMint]);
+  useEffect(() => {
+    if (openApp) setDestination('wallet');
+  }, [openApp]);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [surfaceVersion, setSurfaceVersion] = useState(0);
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -358,6 +362,8 @@ export default function HomeScreen() {
           onOpenSpot={() => router.push('/spot' as never)}
           prefillMint={prefillMint}
           onPrefillHandled={() => router.setParams({ prefillMint: undefined })}
+          openApp={openApp}
+          onOpenAppHandled={() => router.setParams({ openApp: undefined })}
           onConnect={() => {
             Keyboard.dismiss();
             setSurfaceVersion((key) => key + 1);
