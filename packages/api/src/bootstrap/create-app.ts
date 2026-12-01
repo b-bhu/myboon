@@ -8,6 +8,8 @@ import { MarketHeatmapService } from '../market-heatmap/service.js'
 import { createWalletActivityRoutes, createWalletActivityService } from '../wallet-activity/index.js'
 import { createClobRoutes } from '../clob.js'
 import { createInternalPolymarketCatalogRoutes } from '../internal/polymarket-catalog.js'
+import { createInternalAtlasRoutes } from '../internal/atlas-routes.js'
+import { buildCallerRegistry } from '../internal/callers.js'
 import { createLatestUpdateRoutes } from '../latest-updates/routes.js'
 import { configurePacificaClient } from '../pacifica/client.js'
 import { createPacificaRoutes } from '../pacifica/routes.js'
@@ -102,7 +104,13 @@ export function createApp(config: ApiConfig, options: { rpcRateLimiter?: RpcRate
     if (c.req.path === '/internal' || c.req.path.startsWith('/internal/')) return next()
     return publicCors(c, next)
   })
-  app.use('*', logger())
+  // /internal/atlas writes its own path-only line with the caller name (#958), so
+  // search terms in its query strings stay out of the shared request log.
+  const requestLogger = logger()
+  app.use('*', async (c, next) => {
+    if (c.req.path === '/internal/atlas' || c.req.path.startsWith('/internal/atlas/')) return next()
+    return requestLogger(c, next)
+  })
 
   if (!config.internalDashboardToken || Buffer.byteLength(config.internalDashboardToken, 'utf8') < 32) {
     console.warn('[api] INTERNAL_DASHBOARD_TOKEN must be at least 32 bytes; /internal routes will return 503.')
@@ -111,6 +119,14 @@ export function createApp(config: ApiConfig, options: { rpcRateLimiter?: RpcRate
     console.warn('[api] INTERNAL_POLYMARKET_CATALOG_WRITE_TOKEN must be at least 32 bytes; Polymarket catalog writes will return 503.')
   }
 
+  app.route('/internal/atlas', createInternalAtlasRoutes({
+    supabaseUrl: config.supabaseUrl,
+    serviceRoleKey: config.supabaseServiceRoleKey,
+    callers: buildCallerRegistry({
+      apiKeys: config.internalApiKeys,
+      legacyToken: config.internalDashboardToken,
+    }),
+  }))
   app.route('/internal/polymarket/collections', createInternalPolymarketCatalogRoutes({
     internalReadToken: config.internalDashboardToken,
     internalWriteToken: config.internalPolymarketCatalogWriteToken,

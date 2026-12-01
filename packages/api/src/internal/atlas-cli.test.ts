@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildUrl, parseArgs, runCli } from '../../../../scripts/atlas-browse.ts'
+import { buildUrl, parseArgs, runCli } from './atlas-cli.js'
 
 const KEY = 'k'.repeat(48)
 const BASE = 'https://api.example.test/'
