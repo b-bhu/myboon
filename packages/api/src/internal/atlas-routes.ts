@@ -1,10 +1,12 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { requireCaller, type CallerEnv, type CallerRegistry } from './callers.js'
+import { createInternalAtlasActionRoutes } from './atlas-actions.js'
 
 /**
- * Read-only internal Atlas API (#958, D60): the pipeline's useful tables for
- * Bibhu and the internal bots, behind per-caller keys. Rebuild of #552's reads.
+ * Internal Atlas API (#958, D60): the pipeline's useful tables for Bibhu and the
+ * internal bots, behind per-caller keys. Rebuild of #552's reads. Writes (#959) are
+ * named actions in atlas-actions.ts, mounted at /actions behind `write` keys.
  * Plain fetch over PostgREST with the service role and the atlas profile, like
  * stories/; every resource has an explicit column allowlist (never select *).
  */
@@ -13,8 +15,8 @@ type Row = Record<string, unknown>
 
 interface FilterSpec {
   name: string
-  /** eq: free value; enum: one of `values`; bool: true/false; entity: slug → id on `column`; targets: slug inside decisions.targets; q: contains search. */
-  kind: 'eq' | 'enum' | 'bool' | 'entity' | 'targets' | 'q'
+  /** eq: free value; enum: one of `values`; bool: true/false; present: true/false on `column` being set; entity: slug → id on `column`; targets: slug inside decisions.targets; q: contains search. */
+  kind: 'eq' | 'enum' | 'bool' | 'present' | 'entity' | 'targets' | 'q'
   column?: string
   values?: readonly string[]
   /** q only: columns searched (OR). */
@@ -123,6 +125,20 @@ export const ATLAS_RESOURCES: readonly ResourceSpec[] = [
       { name: 'q', kind: 'q', searchColumns: ['alias'] },
     ],
   },
+  {
+    // #959: the append-only admin action log, through the view that adds undone_by.
+    name: 'actions',
+    table: 'admin_actions_log',
+    sortColumn: 'created_at',
+    idColumn: 'id',
+    columns: ['id', 'caller', 'action', 'target', 'params', 'reason', 'before', 'after', 'undo_of', 'undone_by', 'created_at'],
+    responseKey: 'actions',
+    filters: [
+      { name: 'caller', kind: 'eq', column: 'caller' },
+      { name: 'action', kind: 'enum', column: 'action', values: ['edit_entity', 'merge_entities', 'move_item', 'review_entity', 'rerun_signal', 'undo'] },
+      { name: 'undone', kind: 'present', column: 'undone_by' },
+    ],
+  },
 ]
 
 const COMMON_PARAMS = ['since', 'until', 'limit', 'cursor', 'order', 'fields'] as const
@@ -194,7 +210,16 @@ export function createInternalAtlasRoutes(config: InternalAtlasRoutesConfig): Ho
     c.header('Referrer-Policy', 'no-referrer')
     c.header('Vary', 'Authorization')
   })
-  app.use('*', requireCaller(config.callers, 'read', { log: config.log }))
+  // GET reads need any key; every other method is a write (#959) and needs a `write` key,
+  // checked here before a body is read or anything upstream is called.
+  const readAuth = requireCaller(config.callers, 'read', { log: config.log })
+  const writeAuth = requireCaller(config.callers, 'write', { log: config.log })
+  app.use('*', (c, next) => (c.req.method === 'GET' || c.req.method === 'HEAD' ? readAuth : writeAuth)(c, next))
+  app.route('/actions', createInternalAtlasActionRoutes({
+    supabaseUrl: config.supabaseUrl,
+    serviceRoleKey: config.serviceRoleKey,
+    fetchImpl,
+  }))
 
   app.get('/', (c) => c.json({
     resources: ATLAS_RESOURCES.map((spec) => ({
@@ -318,6 +343,10 @@ function parseListQuery(spec: ResourceSpec, search: URLSearchParams, nowMs: numb
         if (value !== 'true' && value !== 'false') throw new BadRequest(`Invalid ${filter.name} (true or false)`)
         query.params.append(filter.column!, `eq.${value}`)
         break
+      case 'present':
+        if (value !== 'true' && value !== 'false') throw new BadRequest(`Invalid ${filter.name} (true or false)`)
+        query.params.append(filter.column!, value === 'true' ? 'not.is.null' : 'is.null')
+        break
       case 'entity':
         if (!SLUG_RE.test(value)) throw new BadRequest(`Invalid ${filter.name}`)
         query.entity = { column: filter.column!, slug: value }
@@ -380,7 +409,9 @@ function decodeCursor(input: string): { t: string; id: string } | null {
 
 function cursorFor(row: Row | undefined, spec: ResourceSpec): string | null {
   const t = row?.[spec.sortColumn]
-  const id = row?.[spec.idColumn]
+  const raw = row?.[spec.idColumn]
+  // bigint ids (actions) arrive as JSON numbers.
+  const id = typeof raw === 'number' && Number.isSafeInteger(raw) ? String(raw) : raw
   if (typeof t !== 'string' || !isTimestamp(t)) return null
   if (typeof id !== 'string' || !CURSOR_ID_RE.test(id)) return null
   return Buffer.from(JSON.stringify({ t, id }), 'utf8').toString('base64url')

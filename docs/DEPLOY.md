@@ -290,6 +290,54 @@ pm2 restart ecosystem.config.cjs --only myboon-api --update-env
 Then run `git pull` in `/home/box/work/myboon` on the shared computer, and check that
 `atlas entity-items --limit 1` exits 0.
 
+**Writing (#959, Part 1).** Named actions only, never open table edits. Each
+action changes the rows and appends one row to `atlas.admin_actions` (caller,
+action, target, params, reason, the full rows before and after) in one
+transaction. Nothing is ever hard-deleted. Only a `write` key can write: the
+shared `atlas` wrapper carries the read-only `shared-bots` key, so writes
+through it get 403. Bibhu runs writes with his own key:
+
+```bash
+export MYBOON_API_URL=... INTERNAL_API_KEY=<Bibhu's write key>
+# Edit an entity: only name, summary and show_in_carousel can change.
+atlas action edit-entity --slug aave --patch '{"name":"Aave"}' --reason "typo"
+# Approve (proposed -> active) or reject (proposed -> retired) a proposed entity.
+atlas action review-entity --slug new-thing --verdict approve
+# Undo any earlier action by its log id: restores the rows exactly as they were.
+atlas action undo --id 42 --reason "wrong entity"
+```
+
+HTTP: `POST /internal/atlas/actions/edit-entity` `{slug, patch, reason?}`,
+`POST /internal/atlas/actions/review-entity` `{slug, verdict, reason?}`,
+`POST /internal/atlas/actions/<id>/undo` `{reason?}`. Bodies are JSON, at most
+16 KB; `reason` is at most 500 characters. A success returns the log row.
+Bad input gives 400, an unknown entity or action id 404, and a broken rule 409
+with the reason (the entity is not `proposed`; the action is already undone or
+is itself an undo; a row changed since the action, so nothing was undone).
+Undo restores every column except `updated_at`, which records the undo time.
+Merge, move and re-run come in Part 2 (#961) and return 404 until then.
+
+**Reading the log.** Any key:
+
+```bash
+atlas actions                                   # newest first
+atlas actions --caller bibhu --action edit_entity
+atlas actions --undone false                    # actions still in effect
+```
+
+`undone_by` on each row is the id of the undo that reversed it, or null.
+
+**Migration gate.** Writes need migration
+`supabase/migrations/20261201053000_atlas_admin_actions.sql` (rollback:
+`supabase/rollbacks/20261201053000_atlas_admin_actions.down.sql`). It goes to
+production only after Bibhu's explicit yes on #959, in this order: DB Guy
+reviews the migration and rollback on the PR; apply and roll back on a
+throwaway local database and paste the output on the PR; back up
+`atlas.entities`; apply to production; keep the tested rollback ready. Then
+Bibhu adds his `write` key hash to `INTERNAL_API_KEYS` himself, and the API is
+restarted with the `--only myboon-api --update-env` command above. Until the
+migration is applied, write calls return 502 and change nothing.
+
 ### Internal dashboard web environment
 
 The public web deployment may host
