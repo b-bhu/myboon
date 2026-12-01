@@ -12,11 +12,11 @@ function io() {
 }
 
 function fakeFetch(handler: (url: URL, headers: Record<string, string>) => Response) {
-  const calls: Array<{ url: URL; headers: Record<string, string> }> = []
+  const calls: Array<{ url: URL; headers: Record<string, string>; method: string; body?: unknown }> = []
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input))
     const headers = (init?.headers ?? {}) as Record<string, string>
-    calls.push({ url, headers })
+    calls.push({ url, headers, method: init?.method ?? 'GET', body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined })
     return handler(url, headers)
   }) as typeof fetch
   return { calls, fetchImpl }
@@ -100,4 +100,62 @@ test('a resource outside the built-in list is checked against the index; unknown
   assert.match(a.err.join(''), /usage: atlas/)
   assert.equal(await runCli(['actions'], env, { ...io(), fetchImpl }), 0)
   assert.equal(calls.at(-1)!.url.pathname, '/internal/atlas/actions')
+})
+
+// #959 Part 1 writes
+const OWN = { MYBOON_API_URL: BASE, INTERNAL_API_KEY: 'o'.repeat(48) }
+const logRow = () => new Response(JSON.stringify({ id: 7, action: 'edit_entity' }), { status: 200 })
+
+test('action edit-entity POSTs the flags as a JSON body; --patch is parsed as JSON', async () => {
+  const { calls, fetchImpl } = fakeFetch(logRow)
+  const a = io()
+  const code = await runCli(['action', 'edit-entity', '--slug', 'aave', '--patch', '{"name":"Aave","show_in_carousel":true}', '--reason', 'typo'], OWN, { ...a, fetchImpl })
+  assert.equal(code, 0)
+  assert.equal(calls[0].method, 'POST')
+  assert.equal(calls[0].url.toString(), 'https://api.example.test/internal/atlas/actions/edit-entity')
+  assert.equal(calls[0].headers['Content-Type'], 'application/json')
+  assert.deepEqual(calls[0].body, { slug: 'aave', patch: { name: 'Aave', show_in_carousel: true }, reason: 'typo' })
+  assert.deepEqual(JSON.parse(a.out.join('')), { id: 7, action: 'edit_entity' })
+})
+
+test('action review-entity and action undo --id N', async () => {
+  const { calls, fetchImpl } = fakeFetch(logRow)
+  assert.equal(await runCli(['action', 'review-entity', '--slug', 'new-thing', '--verdict', 'approve'], OWN, { ...io(), fetchImpl }), 0)
+  assert.equal(await runCli(['action', 'undo', '--id', '7', '--reason', 'wrong'], OWN, { ...io(), fetchImpl }), 0)
+  assert.equal(calls[0].url.pathname, '/internal/atlas/actions/review-entity')
+  assert.deepEqual(calls[0].body, { slug: 'new-thing', verdict: 'approve' })
+  assert.equal(calls[1].url.pathname, '/internal/atlas/actions/7/undo')
+  assert.deepEqual(calls[1].body, { reason: 'wrong' })
+})
+
+test('action usage errors exit 2 with no request: bad --patch JSON, undo without a numeric --id, no name', async () => {
+  const { calls, fetchImpl } = fakeFetch(logRow)
+  for (const argv of [
+    ['action', 'edit-entity', '--slug', 'aave', '--patch', '{name:'],
+    ['action', 'undo'],
+    ['action', 'undo', '--id', 'abc'],
+    ['action'],
+    ['action', 'Bad Name'],
+  ]) {
+    const a = io()
+    assert.equal(await runCli(argv, OWN, { ...a, fetchImpl }), 2, argv.join(' '))
+    assert.match(a.err.join(''), /usage: atlas action/)
+  }
+  assert.equal(calls.length, 0)
+})
+
+test('a write through the shared read key gets 403: printed to stderr, exit 1, key never printed', async () => {
+  const { fetchImpl } = fakeFetch(() => new Response('{"error":"Forbidden"}', { status: 403 }))
+  const a = io()
+  assert.equal(await runCli(['action', 'review-entity', '--slug', 'x', '--verdict', 'reject'], { MYBOON_API_URL: BASE, INTERNAL_DASHBOARD_TOKEN: KEY }, { ...a, fetchImpl }), 1)
+  assert.equal(a.out.length, 0)
+  assert.match(a.err.join(''), /HTTP 403/)
+  assert.ok(!a.err.join('').includes(KEY))
+})
+
+test('actions lists the log with filters, without an index lookup', async () => {
+  const { calls, fetchImpl } = fakeFetch(() => new Response('{"actions":[],"nextCursor":null}', { status: 200 }))
+  assert.equal(await runCli(['actions', '--undone', 'false', '--caller', 'bibhu'], OWN, { ...io(), fetchImpl }), 0)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url.toString(), 'https://api.example.test/internal/atlas/actions?undone=false&caller=bibhu')
 })

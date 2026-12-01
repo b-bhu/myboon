@@ -1,0 +1,135 @@
+import { Hono } from 'hono'
+import type { Context } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import type { CallerEnv } from './callers.js'
+
+/**
+ * Write side of the internal Atlas API, Part 1 (#959, D60): named actions only, each one
+ * atlas.admin_* function = one transaction that also appends to atlas.admin_actions.
+ * Mounted under /internal/atlas/actions by atlas-routes.ts, whose auth middleware already
+ * required a `write` key for every non-GET request, so a read key never reaches this file.
+ * Merge, move and re-run (#961) are not here, so their names 404.
+ */
+
+type Row = Record<string, unknown>
+
+const MAX_BODY_BYTES = 16 * 1024
+const MAX_REASON = 500
+const REQUEST_TIMEOUT_MS = 10_000
+const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/
+const ACTION_ID_RE = /^[1-9]\d{0,14}$/
+/** SQLSTATEs raised by the atlas.admin_* functions; anything else is an upstream failure (502). */
+const SQLSTATE_STATUS = { MBA00: 400, MBA04: 404, MBA09: 409 } as const
+
+class BadRequest extends Error {}
+
+export interface InternalAtlasActionRoutesConfig {
+  supabaseUrl: string
+  serviceRoleKey: string
+  fetchImpl?: typeof fetch
+}
+
+/** Each action: its RPC and how the JSON body becomes the function's arguments (besides p_caller). */
+const ACTIONS: Record<string, { fn: string; args: (body: Row) => Row }> = {
+  'edit-entity': {
+    fn: 'admin_edit_entity',
+    args: (body) => {
+      const patch = body.patch
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new BadRequest('patch must be an object, e.g. {"name":"Aave"}')
+      return { p_slug: slugOf(body), p_patch: patch }
+    },
+  },
+  'review-entity': {
+    fn: 'admin_review_entity',
+    args: (body) => {
+      if (body.verdict !== 'approve' && body.verdict !== 'reject') throw new BadRequest('verdict must be approve or reject')
+      return { p_slug: slugOf(body), p_verdict: body.verdict }
+    },
+  },
+}
+
+export function createInternalAtlasActionRoutes(config: InternalAtlasActionRoutesConfig): Hono<CallerEnv> {
+  const app = new Hono<CallerEnv>()
+  const fetchImpl = config.fetchImpl ?? globalThis.fetch
+  const rpcBase = `${config.supabaseUrl.replace(/\/$/, '')}/rest/v1/rpc`
+
+  app.use('*', bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: 'Body too large (16 KB max)' }, 413) }))
+
+  app.post('/:id/undo', async (c) => {
+    const id = c.req.param('id')
+    return run(c, 'admin_undo', async () => {
+      if (!ACTION_ID_RE.test(id)) throw new BadRequest('Invalid action id')
+      return { p_action_id: Number(id) }
+    })
+  })
+
+  app.post('/:action', async (c) => {
+    const action = ACTIONS[c.req.param('action')]
+    if (!action) return c.json({ error: 'Unknown action', actions: [...Object.keys(ACTIONS), 'undo'] }, 404)
+    return run(c, action.fn, async (body) => action.args(body))
+  })
+
+  async function run(c: Context<CallerEnv>, fn: string, args: (body: Row) => Promise<Row>): Promise<Response> {
+    let payload: Row
+    try {
+      const body = await readBody(c)
+      payload = { p_caller: c.get('caller').name, ...(await args(body)), p_reason: reasonOf(body) }
+    } catch (err) {
+      if (err instanceof BadRequest) return c.json({ error: err.message }, 400)
+      throw err
+    }
+    let response: Response
+    try {
+      response = await fetchImpl(`${rpcBase}/${fn}`, {
+        method: 'POST',
+        headers: {
+          apikey: config.serviceRoleKey,
+          Authorization: `Bearer ${config.serviceRoleKey}`,
+          'Content-Profile': 'atlas',
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
+    } catch (err) {
+      console.error(`[internal/atlas] POST rpc/${fn} failed`, err instanceof Error ? err.name : 'unknown error')
+      return c.json({ error: 'Upstream write failed' }, 502)
+    }
+    const parsed = await response.json().catch(() => undefined) as Row | undefined
+    if (response.ok && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return c.json(parsed, 200)
+    const code = typeof parsed?.code === 'string' ? parsed.code : ''
+    if (code in SQLSTATE_STATUS) {
+      // The message comes from our own atlas.admin_* function (e.g. which row changed), not from Postgres internals.
+      const message = typeof parsed?.message === 'string' ? parsed.message : 'Action refused'
+      return c.json({ error: message }, SQLSTATE_STATUS[code as keyof typeof SQLSTATE_STATUS])
+    }
+    console.error(`[internal/atlas] POST rpc/${fn} failed: ${response.status} ${code || 'no code'}`)
+    return c.json({ error: 'Upstream write failed' }, 502)
+  }
+
+  return app
+}
+
+async function readBody(c: Context<CallerEnv>): Promise<Row> {
+  const text = await c.req.text()
+  let body: unknown
+  try {
+    body = text.trim() ? JSON.parse(text) : {}
+  } catch {
+    throw new BadRequest('Body must be JSON')
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequest('Body must be a JSON object')
+  return body as Row
+}
+
+function slugOf(body: Row): string {
+  if (typeof body.slug !== 'string' || !SLUG_RE.test(body.slug) || body.slug.length > 200) throw new BadRequest('Invalid slug')
+  return body.slug
+}
+
+function reasonOf(body: Row): string | null {
+  if (body.reason === undefined || body.reason === null) return null
+  if (typeof body.reason !== 'string' || body.reason.length > MAX_REASON) throw new BadRequest('reason must be text of at most 500 characters')
+  return body.reason
+}

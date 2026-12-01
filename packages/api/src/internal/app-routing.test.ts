@@ -57,7 +57,7 @@ test('routes catalog writes to their dedicated credential before broad internal 
   })
 })
 
-test('createApp mounts /internal/atlas behind caller keys (#958)', async () => {
+test('createApp mounts /internal/atlas behind caller keys (#958, #959 writes)', async () => {
   const originalSetInterval = globalThis.setInterval
   globalThis.setInterval = (() => 0) as unknown as typeof globalThis.setInterval
   const { createApp } = await import('../bootstrap/create-app.js')
@@ -94,5 +94,12 @@ test('createApp mounts /internal/atlas behind caller keys (#958)', async () => {
   assert.deepEqual(await anonymous.json(), { error: 'Unauthorized' })
   const index = await app.request('/internal/atlas', { headers: { Authorization: `Bearer ${readToken}` } })
   assert.equal(index.status, 200)
-  assert.equal(((await index.json()) as { resources: unknown[] }).resources.length, 6)
+  assert.equal(((await index.json()) as { resources: unknown[] }).resources.length, 7)
+  // #959: writes are mounted on the same app; the shared read key is refused before any upstream call.
+  const write = await app.request('/internal/atlas/actions/edit-entity', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${readToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ slug: 'aave', patch: { name: 'Aave' } }),
+  })
+  assert.equal(write.status, 403)
 })

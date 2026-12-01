@@ -96,7 +96,7 @@ cp packages/api/.env.example packages/api/.env
 pnpm --filter @myboon/api start
 ```
 
-Internal bots and Bibhu read the pipeline's tables through the key-guarded internal Atlas API, for example `atlas entity-items --entity aave --limit 5`. Keys, resources and flags are in [docs/DEPLOY.md](docs/DEPLOY.md#internal-atlas-api-internalatlas-958).
+Internal bots and Bibhu read the pipeline's tables through the key-guarded internal Atlas API, for example `atlas entity-items --entity aave --limit 5`. Keys, resources and flags are in [docs/DEPLOY.md](docs/DEPLOY.md#internal-atlas-api-internalatlas-958). Bibhu's write key can also fix data through named actions, `atlas action edit-entity|review-entity|undo`, and `atlas actions` lists every write (#959).
 
 ### Run the mobile app
 

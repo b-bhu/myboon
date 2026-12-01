@@ -39,7 +39,7 @@ function signalRows(count: number, startMs = NOW.getTime()): Row[] {
   }))
 }
 
-const RESOURCES = ['signals', 'analyst', 'entities', 'entity-items', 'latest-updates', 'aliases']
+const RESOURCES = ['signals', 'analyst', 'entities', 'entity-items', 'latest-updates', 'aliases', 'actions']
 
 test('no or wrong key on every route gives 401 Unauthorized and never reads upstream', async () => {
   const { app, calls } = setup()
@@ -195,7 +195,7 @@ test('an upstream failure gives 502 with no upstream detail', async () => {
   assert.equal(await res.text(), '{"error":"Upstream read failed"}')
 })
 
-test('GET / lists all six resources with their columns and filters', async () => {
+test('GET / lists all seven resources with their columns and filters', async () => {
   const { app } = setup()
   const body = await (await app.request('/', auth)).json() as { resources: Array<{ name: string; columns: string[]; filters: string[] }> }
   assert.deepEqual(body.resources.map((r) => r.name), RESOURCES)
