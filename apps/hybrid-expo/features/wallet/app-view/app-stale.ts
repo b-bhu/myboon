@@ -14,8 +14,8 @@
 
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
 
-/** The app-view apps a top block exists for (Polymarket has none yet, #714). */
-export type AppViewApp = 'phoenix' | 'pacifica' | 'meteora';
+/** The app-view apps a top block exists for (Polymarket's top is #772). */
+export type AppViewApp = 'phoenix' | 'pacifica' | 'meteora' | 'polymarket';
 
 /**
  * The age of a held summary, for the banner's "{age}" slot: whole minutes

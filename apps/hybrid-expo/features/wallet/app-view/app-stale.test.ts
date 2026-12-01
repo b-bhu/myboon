@@ -4,7 +4,8 @@
  * staleAgeText: the six minute counts the issue names (0, 1, 2, 59, 60,
  * 120), the never-below-0 rule and an unparsable date. appIsStale: the
  * rule's inputs — held with a value, held without a value, no summary —
- * plus no error and the named-slot check across the three app views.
+ * plus no error and the named-slot check across the four app views
+ * (Polymarket's top block is #772).
  *
  * Run: pnpm --filter hybrid-expo test:wallet
  */
@@ -13,6 +14,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { appIsStale, staleAgeText } from './app-stale';
+import type { AppViewApp } from './app-stale';
 import type { AppSummary, VenueStatus, WalletSummary } from '@myboon/shared/wallet-summary';
 
 const NOW = Date.parse('2026-11-23T12:00:00Z');
@@ -33,16 +35,13 @@ const empty = {
 };
 
 /** A summary where exactly the named app view's app holds `valueUsd`. */
-function summaryWith(
-  app: 'phoenix' | 'pacifica' | 'meteora',
-  valueUsd: number | null,
-): WalletSummary {
+function summaryWith(app: AppViewApp, valueUsd: number | null): WalletSummary {
   return {
     solana: 'SolanaAddr',
     evm: null,
     fetchedAt: at(2),
     apps: {
-      polymarket: empty,
+      polymarket: app === 'polymarket' ? withValue(valueUsd) : empty,
       phoenix: app === 'phoenix' ? withValue(valueUsd) : empty,
       pacifica: app === 'pacifica' ? withValue(valueUsd) : empty,
       meteora: app === 'meteora' ? withValue(valueUsd) : empty,
@@ -102,6 +101,15 @@ describe('appIsStale', () => {
 
   it('held with the error cleared (a retry succeeded) is not stale', () => {
     assert.equal(appIsStale(summaryWith('phoenix', 1250), null, 'phoenix'), false);
+  });
+
+  it('held Polymarket value with a hook error is stale (#772)', () => {
+    assert.equal(appIsStale(summaryWith('polymarket', 292), 'Network failed', 'polymarket'), true);
+  });
+
+  it('held Polymarket without a value, or none held, is not stale', () => {
+    assert.equal(appIsStale(summaryWith('polymarket', null), 'Network failed', 'polymarket'), false);
+    assert.equal(appIsStale(null, 'Network failed', 'polymarket'), false);
   });
 
   it('checks exactly the named app slot, on all three app views', () => {
