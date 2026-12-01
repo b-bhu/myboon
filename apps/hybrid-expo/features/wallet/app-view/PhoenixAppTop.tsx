@@ -3,9 +3,8 @@
  * "Phoenix · Positions", "Top block" / AppStats).
  *
  * Two cells under the app view header: "Balance" and "Cash available", from
- * the Phoenix slot of the wallet summary with phoenix-top.ts. The view makes
- * its own useWalletSummary call — the server caches the summary (#764), so
- * the Portfolio's first call and this second one are both accepted. The
+ * the Phoenix slot of the wallet summary with phoenix-top.ts. AppView owns
+ * the one summary call and passes it down as `summaryState` (#942). The
  * Deposit | Withdraw strip is cut from launch (owner decision, #848): the
  * block shows the numbers only.
  *
@@ -25,7 +24,7 @@ import { memo } from 'react';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { useWalletSummary } from '@/features/wallet/useWalletSummary';
+import type { UseWalletSummaryResult } from '@/features/wallet/useWalletSummary';
 import { semantic, tokens } from '@/theme';
 import { NO_DATA } from '@/lib/format';
 import { phoenixTopFigures } from './phoenix-top';
@@ -34,19 +33,16 @@ import { AppUpdatingBanner } from './AppUpdatingBanner';
 import type { PerpVenue } from './perp-positions';
 
 export const PhoenixAppTop = memo(function PhoenixAppTop({
-  solana,
-  evm,
+  summaryState,
   venue = 'phoenix',
 }: {
-  /** Solana address the summary route expects (#744). */
-  solana: string | null;
-  /** EVM address the summary route expects; unused by Phoenix itself. */
-  evm: string | null;
+  /** The app view's one summary call, passed down by AppView (#942). */
+  summaryState: UseWalletSummaryResult;
   /** Which perps app the block shows; Pacifica reuses this view (#857). */
   venue?: PerpVenue;
 }) {
   const name = venue === 'pacifica' ? 'Pacifica' : 'Phoenix';
-  const { summary, loading, error, retry } = useWalletSummary(solana, evm);
+  const { summary, loading, error, retry } = summaryState;
 
   // One retry at a time: tapping Retry while a retry runs does nothing.
   const retryOnce = () => {

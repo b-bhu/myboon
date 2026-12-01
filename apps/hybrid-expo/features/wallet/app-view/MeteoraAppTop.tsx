@@ -4,9 +4,8 @@
  *
  * Three cells under the app view header: "Pool value", "Unclaimed fees" and
  * "Total P&L", from the Meteora slot of the wallet summary with
- * meteora-top.ts. The view makes its own useWalletSummary call — the server
- * caches the summary (#764), so the Portfolio's first call and this second
- * one are both accepted.
+ * meteora-top.ts. AppView owns the one summary call and passes it down as
+ * `summaryState` (#942).
  *
  * States (issue #865): loading with no summary yet → a skeleton block, no
  * numbers. Failed with no summary, or the Meteora slot unavailable with no
@@ -23,7 +22,7 @@ import { memo } from 'react';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { useWalletSummary } from '@/features/wallet/useWalletSummary';
+import type { UseWalletSummaryResult } from '@/features/wallet/useWalletSummary';
 import { semantic, tokens } from '@/theme';
 import { NO_DATA } from '@/lib/format';
 import { meteoraTopFigures } from './meteora-top';
@@ -31,15 +30,12 @@ import { appIsStale, staleAgeText } from './app-stale';
 import { AppUpdatingBanner } from './AppUpdatingBanner';
 
 export const MeteoraAppTop = memo(function MeteoraAppTop({
-  solana,
-  evm,
+  summaryState,
 }: {
-  /** Solana address behind Meteora (chainAddress('solana'), #852). */
-  solana: string | null;
-  /** EVM address the summary route expects; unused by Meteora itself. */
-  evm: string | null;
+  /** The app view's one summary call, passed down by AppView (#942). */
+  summaryState: UseWalletSummaryResult;
 }) {
-  const { summary, loading, error, retry } = useWalletSummary(solana, evm);
+  const { summary, loading, error, retry } = summaryState;
 
   // One retry at a time: tapping Retry while a retry runs does nothing.
   const retryOnce = () => {
