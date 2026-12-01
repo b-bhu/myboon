@@ -198,6 +198,8 @@ export interface WalletSpotToken {
   mint: string
   symbol: string | null
   iconUrl: string | null
+  /** Token count with decimals applied (the upstream `uiAmount`); null when unknown. */
+  balance: number | null
   valueUsd: number | null
 }
 

@@ -33,6 +33,9 @@ export const spotVenue = {
           mint: token.mint,
           symbol: token.symbol,
           iconUrl: token.icon,
+          // The token count with decimals applied; a non-finite upstream
+          // number answers null, so GET /wallet/summary never serves one.
+          balance: Number.isFinite(token.uiAmount) ? token.uiAmount : null,
           valueUsd: token.valueUsd,
         })),
       },

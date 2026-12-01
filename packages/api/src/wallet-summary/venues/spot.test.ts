@@ -15,6 +15,9 @@ const { spotVenue } = await import('./spot.js')
 const WALLET_MAPPED = '7iNJ7CLNT8UBPANxkkrsURjzaktbomCVa93N1sKcVo9C'
 const WALLET_EMPTY = 'DjVE6JNiYqPL2QXyCUUh8rNjHrbz9hXHNYt99MQ59qw1'
 const WALLET_DOWN = 'EYj9xKw6ZszwpyNibHY7JD5o3QgTVrSdcBp1fMJhrR9o'
+// Own address for the non-finite uiAmount test: it swaps in a stub balances
+// instance, so nothing these tests do can share cached state anyway.
+const WALLET_NAN = 'FqVE6JNiYqPL2QXyCUUh8rNjHrbz9hXHNYt99MQ59qw1'
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112'
 
@@ -75,10 +78,10 @@ test('maps the /spot balances answer into the summary shape, tokens largest firs
     assert.deepEqual(slot.summary, {
       tokenCount: 4,
       tokens: [
-        { mint: SOL_MINT, symbol: 'SOL', iconUrl: null, valueUsd: 300 },
-        { mint: AAA_MINT, symbol: 'AAA', iconUrl: 'https://img.test/aaa.png', valueUsd: 10 },
-        { mint: BBB_MINT, symbol: 'BBB', iconUrl: null, valueUsd: 7.5 },
-        { mint: CCC_MINT, symbol: 'CCC', iconUrl: 'https://img.test/ccc.png', valueUsd: null },
+        { mint: SOL_MINT, symbol: 'SOL', iconUrl: null, balance: 2, valueUsd: 300 },
+        { mint: AAA_MINT, symbol: 'AAA', iconUrl: 'https://img.test/aaa.png', balance: 5, valueUsd: 10 },
+        { mint: BBB_MINT, symbol: 'BBB', iconUrl: null, balance: 7.5, valueUsd: 7.5 },
+        { mint: CCC_MINT, symbol: 'CCC', iconUrl: 'https://img.test/ccc.png', balance: 10, valueUsd: null },
       ],
     })
 
@@ -93,11 +96,61 @@ test('maps the /spot balances answer into the summary shape, tokens largest firs
         mint: token.mint,
         symbol: token.symbol,
         iconUrl: token.icon,
+        balance: Number.isFinite(token.uiAmount) ? token.uiAmount : null,
         valueUsd: token.valueUsd,
       })),
     )
   } finally {
     globalThis.fetch = originalFetch
+  }
+})
+
+test('a token whose uiAmount is missing or not a finite number maps to balance null', async () => {
+  // The venue owns the summary shape: balance carries the upstream uiAmount
+  // when it is a finite number, null otherwise — GET /wallet/summary never
+  // serves a non-finite number. The stub replaces the shared balances
+  // instance so no Helius call is made.
+  configureSpotBalances({
+    fetchWalletBalances: async (wallet: string) => ({
+      wallet,
+      totalValueUsd: 17.5,
+      tokens: [
+        {
+          mint: AAA_MINT,
+          symbol: 'AAA',
+          name: 'Token A',
+          icon: null,
+          decimals: 0,
+          amount: '5',
+          uiAmount: Number.NaN,
+          priceUsd: 2,
+          valueUsd: 10,
+        },
+        {
+          // An upstream that omits the field entirely answers the same null.
+          mint: BBB_MINT,
+          symbol: 'BBB',
+          name: 'Token B',
+          icon: null,
+          decimals: 2,
+          amount: '750',
+          uiAmount: undefined as unknown as number,
+          priceUsd: null,
+          valueUsd: 7.5,
+        },
+      ],
+    }),
+  })
+
+  try {
+    const slot = await spotVenue.fetch(context(WALLET_NAN))
+    assert.equal(slot.status, 'ok')
+    assert.deepEqual(
+      slot.summary!.tokens.map((token) => token.balance),
+      [null, null],
+    )
+  } finally {
+    configureSpotBalances(createSpotBalances({ heliusRpcUrl: 'https://example.test/helius' }))
   }
 })
 
