@@ -82,7 +82,7 @@ describe('applyMeteoraPositionsResponse', () => {
     assert.deepEqual(next, { positions: [], totalPools: 0, hasMore: false, error: null });
   });
 
-  it('unavailable: empty list and the response error text', () => {
+  it('unavailable keeps the held list and counts, with the response error text', () => {
     const next = applyMeteoraPositionsResponse(LOADED, {
       status: 'unavailable',
       positions: [],
@@ -90,17 +90,22 @@ describe('applyMeteoraPositionsResponse', () => {
       hasMore: false,
       error: 'upstream failed',
     });
-    assert.deepEqual(next, { positions: [], totalPools: 0, hasMore: false, error: 'upstream failed' });
+    assert.deepEqual(next, { ...LOADED, error: 'upstream failed' });
   });
 
-  it('unavailable without an error text uses the standard message', () => {
+  it('unavailable before any good load stays null and uses the standard message', () => {
     const next = applyMeteoraPositionsResponse(INITIAL, {
       status: 'unavailable',
       positions: [],
       totalPools: 0,
       hasMore: false,
     });
-    assert.deepEqual(next, { positions: [], totalPools: 0, hasMore: false, error: 'Meteora positions are unavailable.' });
+    assert.deepEqual(next, {
+      positions: null,
+      totalPools: 0,
+      hasMore: false,
+      error: 'Meteora positions are unavailable.',
+    });
   });
 
   it('a failed refresh with an error body keeps the held list', () => {
