@@ -51,11 +51,19 @@ id, source, type, priority, times, `text`, `numbers`, `link`, `raw_ids`
 (`image`, `author`, `feed_source`, `outlet`, `handle`, `coingecko`, plus any
 other key), `unusual_score`, `excerpt`, `raw_hash`. Scout stores no article
 body: `text` is the article title or the full post. `PgHandoffSink` stores it in
-one `atlas.decisions` insert: `handoff` (the AnalystHandoff JSON snapshot),
+one `atlas.decisions` upsert: `handoff` (the AnalystHandoff JSON snapshot),
 `handoff_version` (1) and `em_status` (`pending` for every keep, entity null =
-growth path; `none` for ignore/unclear), the entity manager's claim queue. The
-columns and the analyst_worker grants come from DB Guy's migration
-`20261105150000_atlas_em_handoff.sql` (#581), which must be applied first.
+growth path; `none` for ignore/unclear), the entity manager's claim queue.
+First-time saves insert. When the admin API re-runs a signal (#978), the same
+signal is analysed again and the upsert replaces the row in place, keeping its
+`id`, but only while `em_status` is `none`: a decision the entity manager has
+touched (any other `em_status`, including a legacy null) is never overwritten.
+The analyst's own eight columns (schema_version, analyst_version, decision,
+reason, targets, handoff, handoff_version, em_status) are the only ones the
+upsert may write. The columns and the analyst_worker grants come from DB Guy's
+migrations `20261105150000_atlas_em_handoff.sql` (#581) and
+`20261202120000_atlas_admin_rerun_signal.sql` (#978), which must be applied
+first (the #978 one adds the update grants and an analyst_worker UPDATE policy).
 
 ## Entity matching (#567, shortlist + one pick)
 

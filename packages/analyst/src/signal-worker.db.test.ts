@@ -257,6 +257,43 @@ describe.skipIf(ADMIN_URL === '')('#504 D36 analyst worker (local Postgres)', ()
     expect(await itemCount()).toBe(0);
   });
 
+  it('#978 a re-analysed signal (em_status none) overwrites the decision in place and keeps its id', async () => {
+    const r = await processNextD36(svcPool, opts({ sink: new PgHandoffSink(svcPool), primary: scripted('jev', () => 'ignore') }));
+    const first = (await pool.query('select id, em_status, reason from atlas.decisions where signal_id = $1', [KALSHI.signal_id])).rows[0];
+    expect(first.em_status).toBe('none');
+    await new PgHandoffSink(svcPool).save({ ...r!.handoff!, reason: 'Second take' });
+    const rows = await pool.query('select id, em_status, reason from atlas.decisions where signal_id = $1', [KALSHI.signal_id]);
+    expect(rows.rows).toHaveLength(1);
+    expect(rows.rows[0].id).toBe(first.id);
+    expect(rows.rows[0]).toMatchObject({ em_status: 'none', reason: 'Second take' });
+  });
+
+  it('#978 a pending row the entity manager owns is never overwritten by a second save', async () => {
+    const r = await processNextD36(svcPool, opts({ sink: new PgHandoffSink(svcPool) }));
+    const first = (await pool.query('select id, em_status, reason from atlas.decisions where signal_id = $1', [KALSHI.signal_id])).rows[0];
+    expect(first.em_status).toBe('pending');
+    await new PgHandoffSink(svcPool).save({ ...r!.handoff!, reason: 'Second take' });
+    const rows = await pool.query('select id, em_status, reason from atlas.decisions where signal_id = $1', [KALSHI.signal_id]);
+    expect(rows.rows).toHaveLength(1);
+    expect(rows.rows[0]).toMatchObject({ id: first.id, em_status: 'pending', reason: first.reason });
+  });
+
+  it('#978 a story row is never overwritten by a second save; a first-time save still inserts', async () => {
+    const r = await processNextD36(svcPool, opts({ sink: new PgHandoffSink(svcPool) }));
+    const first = (await pool.query('select id, em_status, reason from atlas.decisions where signal_id = $1', [KALSHI.signal_id])).rows[0];
+    await pool.query("update atlas.decisions set em_status = 'story' where signal_id = $1", [KALSHI.signal_id]);
+    await new PgHandoffSink(svcPool).save({ ...r!.handoff!, reason: 'Second take' });
+    const rows = await pool.query('select id, em_status, reason from atlas.decisions where signal_id = $1', [KALSHI.signal_id]);
+    expect(rows.rows).toHaveLength(1);
+    expect(rows.rows[0]).toMatchObject({ id: first.id, em_status: 'story', reason: first.reason });
+    // A first-time save (no row for the signal) still inserts — a keep handoff is pending.
+    await pool.query('delete from atlas.decisions');
+    await new PgHandoffSink(svcPool).save({ ...r!.handoff!, reason: 'Fresh start' });
+    const fresh = await pool.query('select id, em_status, reason from atlas.decisions where signal_id = $1', [KALSHI.signal_id]);
+    expect(fresh.rows).toHaveLength(1);
+    expect(fresh.rows[0]).toMatchObject({ em_status: 'pending', reason: 'Fresh start' });
+  });
+
   it('#571 ignore and unclear hand over no entity and write no items', async () => {
     const r = await processNextD36(svcPool, opts({ sink: new PgHandoffSink(svcPool), primary: scripted('jev', () => 'ignore') }));
     expect(r?.handoff).toMatchObject({ decision: 'ignore', reason: 'Not interesting.', entity: null });

@@ -57,11 +57,15 @@ export function emStatusFor(h: AnalystHandoff): 'pending' | 'none' {
 }
 
 /**
- * Persists the handoff in one atlas.decisions insert (#571, migration 20261105150000): decision,
- * reason, the one entity pick in targets, summary null, the full AnalystHandoff snapshot in
- * `handoff`, its `handoff_version`, and `em_status` (pending for keep, none otherwise) so the
- * entity manager claims it via atlas.em_claim. `on conflict (signal_id) do nothing` makes a second
- * save of the same signal a no-op.
+ * Persists the handoff in one atlas.decisions upsert (#571, #978): decision, reason, the one
+ * entity pick in targets, summary null, the full AnalystHandoff snapshot in `handoff`, its
+ * `handoff_version`, and `em_status` (pending for keep, none otherwise) so the entity manager
+ * claims it via atlas.em_claim. First-time saves insert. A re-analysed signal (#978
+ * admin_rerun_signal) overwrites the row in place — keeping its id, so
+ * entity_context.decision_id stays valid — only while em_status='none'; a row the entity
+ * manager has touched (pending, claimed, story, or any other status, including legacy null) is
+ * never overwritten. The #978 migration grants the update on the analyst's eight columns and
+ * adds an analyst_worker UPDATE policy (using em_status='none', check none/pending).
  */
 export class PgHandoffSink implements HandoffSink {
   constructor(private readonly db: Db) {}
@@ -72,7 +76,16 @@ export class PgHandoffSink implements HandoffSink {
       `insert into atlas.decisions
          (schema_version, signal_id, analyst_version, decision_type, summary, decision, reason, targets, handoff, handoff_version, em_status)
        values ($1, $2, $3, 'file', null, $4, $5, $6::jsonb, $7::jsonb, $8, $9)
-       on conflict (signal_id) do nothing`,
+       on conflict (signal_id) do update set
+         schema_version = excluded.schema_version,
+         analyst_version = excluded.analyst_version,
+         decision = excluded.decision,
+         reason = excluded.reason,
+         targets = excluded.targets,
+         handoff = excluded.handoff,
+         handoff_version = excluded.handoff_version,
+         em_status = excluded.em_status
+       where atlas.decisions.em_status = 'none'`,
       [h.schema_version, h.signal_id, h.analyst_version, h.decision, h.reason, JSON.stringify(targets), JSON.stringify(h), h.schema_version, emStatusFor(h)],
     );
   }

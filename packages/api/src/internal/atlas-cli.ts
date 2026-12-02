@@ -10,6 +10,7 @@
  *   atlas action edit-entity --slug aave --patch '{"name":"Aave"}' --reason "typo"
  *   atlas action review-entity --slug new-thing --verdict approve|reject
  *   atlas action move-item --item-id <uuid> --to aave [--reason "..."]
+ *   atlas action rerun-signal --signal-id <id> [--reason "..."]
  *   atlas action undo --id 42
  *
  * Writes need a `write` key in INTERNAL_API_KEY; the shared read key gets HTTP 403.
@@ -31,9 +32,9 @@ export type Parsed =
   | { ok: true; resource: string; params: URLSearchParams; all: boolean }
   | { ok: false; code: 0 | 2 }
 
-const USAGE = `usage: atlas <${KNOWN.join('|')}|resources> [--since 24h] [--until ISO] [--limit N] [--cursor C] [--order asc|desc] [--fields a,b] [--all] [--<filter> value]\n       atlas action <edit-entity|review-entity|move-item|undo> --key value ... (needs a write key)`
+const USAGE = `usage: atlas <${KNOWN.join('|')}|resources> [--since 24h] [--until ISO] [--limit N] [--cursor C] [--order asc|desc] [--fields a,b] [--all] [--<filter> value]\n       atlas action <edit-entity|review-entity|move-item|rerun-signal|undo> --key value ... (needs a write key)`
 
-const ACTION_USAGE = `usage: atlas action <edit-entity|review-entity|move-item|undo> [--slug S] [--patch '{"name":"..."}'] [--verdict approve|reject] [--item-id <uuid> --to <slug>] [--id N] [--reason "..."]`
+const ACTION_USAGE = `usage: atlas action <edit-entity|review-entity|move-item|rerun-signal|undo> [--slug S] [--patch '{"name":"..."}'] [--verdict approve|reject] [--item-id <uuid> --to <slug>] [--signal-id S] [--id N] [--reason "..."]`
 const ACTION_ID_RE = /^[1-9]\d{0,14}$/
 
 export type ParsedAction =

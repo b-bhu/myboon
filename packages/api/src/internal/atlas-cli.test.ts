@@ -139,6 +139,16 @@ test('#977 action move-item POSTs the underscored body: --item-id becomes item_i
   assert.deepEqual(calls[1].body, { item_id: ITEM_ID, to: 'governance' })
 })
 
+test('#978 action rerun-signal POSTs the body with --signal-id as signal_id; --reason is optional', async () => {
+  const { calls, fetchImpl } = fakeFetch(logRow)
+  assert.equal(await runCli(['action', 'rerun-signal', '--signal-id', 'sig-abc', '--reason', 'bad take'], OWN, { ...io(), fetchImpl }), 0)
+  assert.equal(calls[0].url.pathname, '/internal/atlas/actions/rerun-signal')
+  assert.equal(calls[0].method, 'POST')
+  assert.deepEqual(calls[0].body, { signal_id: 'sig-abc', reason: 'bad take' })
+  assert.equal(await runCli(['action', 'rerun-signal', '--signal-id', 'sig-abc'], OWN, { ...io(), fetchImpl }), 0)
+  assert.deepEqual(calls[1].body, { signal_id: 'sig-abc' })
+})
+
 test('action usage errors exit 2 with no request: bad --patch JSON, undo without a numeric --id, no name', async () => {
   const { calls, fetchImpl } = fakeFetch(logRow)
   for (const argv of [

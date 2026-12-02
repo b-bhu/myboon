@@ -4,11 +4,11 @@ import { bodyLimit } from 'hono/body-limit'
 import type { CallerEnv } from './callers.js'
 
 /**
- * Write side of the internal Atlas API (#959 Part 1, #977 Part 2a move-item): named actions
- * only, each one atlas.admin_* function = one transaction that also appends to
- * atlas.admin_actions. Mounted under /internal/atlas/actions by atlas-routes.ts, whose auth
- * middleware already required a `write` key for every non-GET request, so a read key never
- * reaches this file. Merge and re-run (#979, #978) are not here, so their names 404.
+ * Write side of the internal Atlas API (#959 Part 1, #977 Part 2a move-item, #978 Part 2b
+ * rerun-signal): named actions only, each one atlas.admin_* function = one transaction that
+ * also appends to atlas.admin_actions. Mounted under /internal/atlas/actions by atlas-routes.ts,
+ * whose auth middleware already required a `write` key for every non-GET request, so a read key
+ * never reaches this file. Merge (#979) is not here, so its name 404s.
  */
 
 type Row = Record<string, unknown>
@@ -53,6 +53,14 @@ const ACTIONS: Record<string, { fn: string; args: (body: Row) => Row }> = {
     args: (body) => {
       if (body.verdict !== 'approve' && body.verdict !== 'reject') throw new BadRequest('verdict must be approve or reject')
       return { p_slug: slugOf(body), p_verdict: body.verdict }
+    },
+  },
+  'rerun-signal': {
+    fn: 'admin_rerun_signal',
+    args: (body) => {
+      const signalId = body.signal_id
+      if (typeof signalId !== 'string' || !signalId || signalId.length > 200) throw new BadRequest('signal_id must be text of at most 200 characters')
+      return { p_signal_id: signalId }
     },
   },
 }

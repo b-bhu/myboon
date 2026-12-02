@@ -305,6 +305,9 @@ atlas action edit-entity --slug aave --patch '{"name":"Aave"}' --reason "typo"
 atlas action review-entity --slug new-thing --verdict approve
 # Move an active item onto another active or proposed entity, by that entity's slug.
 atlas action move-item --item-id <uuid> --to governance --reason "wrong entity"
+# Re-run the analyst on a signal that has no decision yet, or one whose decision
+# the entity manager has not touched (em_status none).
+atlas action rerun-signal --signal-id <id> --reason "bad take"
 # Undo any earlier action by its log id: restores the rows exactly as they were.
 atlas action undo --id 42 --reason "wrong entity"
 ```
@@ -312,16 +315,23 @@ atlas action undo --id 42 --reason "wrong entity"
 HTTP: `POST /internal/atlas/actions/edit-entity` `{slug, patch, reason?}`,
 `POST /internal/atlas/actions/review-entity` `{slug, verdict, reason?}`,
 `POST /internal/atlas/actions/move-item` `{item_id, to, reason?}`,
-`POST /internal/atlas/actions/<id>/undo` `{reason?}`. Bodies are JSON, at most
+`POST /internal/atlas/actions/rerun-signal` `{signal_id, reason?}`,
+`POST /internal/atlas/actions/<id>/undo` `{reason?}`. `signal_id` is a
+non-empty string of at most 200 characters. Bodies are JSON, at most
 16 KB; `reason` is at most 500 characters. A success returns the log row.
-Bad input gives 400, an unknown entity or action id 404, and a broken rule 409
-with the reason (the entity is not `proposed`; the item is not `active` or the
-target is not `active`/`proposed` or already has that `signal_id`; the action
-is already undone or is itself an undo; a row changed since the action, so
-nothing was undone).
+Bad input gives 400, an unknown entity, signal or action id 404, and a broken
+rule 409 with the reason (the entity is not `proposed`; the item is not
+`active` or the target is not `active`/`proposed` or already has that
+`signal_id`; the signal is deleted, currently claimed, or has entity work
+already done — its decision is not `none`; the action is already undone or is
+itself an undo; a row changed since the action, so nothing was undone).
 Undo restores every column except `updated_at`, which records the undo time.
-Merge (#979) and re-run (#978) come in later parts of #961 and return 404 until
-then.
+Undoing a re-run is special: it refuses a currently claimed signal and any
+entity work beyond the analyst's own (a decision not at `none`/`pending`, or
+entity items for the signal, or a decision that appeared after a re-run that
+logged none), and otherwise restores the signal and its logged decision even
+if the analyst has since picked the signal up again.
+Merge (#979) comes in a later part of #961 and returns 404 until then.
 
 **Reading the log.** Any key:
 
@@ -335,15 +345,19 @@ atlas actions --undone false                    # actions still in effect
 
 **Migration gate.** Writes need migration
 `supabase/migrations/20261201053000_atlas_admin_actions.sql` (rollback:
-`supabase/rollbacks/20261201053000_atlas_admin_actions.down.sql`), and moving
+`supabase/rollbacks/20261201053000_atlas_admin_actions.down.sql`), moving
 items additionally needs
 `supabase/migrations/20261202113000_atlas_admin_move_item.sql` (rollback:
-`supabase/rollbacks/20261202113000_atlas_admin_move_item.down.sql`), applied on
-top of the Part 1 migration. Each goes to production only after Bibhu's
-explicit yes on its issue, in this order: DB Guy reviews the migration and
-rollback on the PR; apply and roll back on a throwaway local database and
-paste the output on the PR; back up `atlas.entities` (for moves, back up
-`atlas.entity_items`); apply to production; keep the tested rollback ready.
+`supabase/rollbacks/20261202113000_atlas_admin_move_item.down.sql`), and
+re-running signals additionally needs
+`supabase/migrations/20261202120000_atlas_admin_rerun_signal.sql` (rollback:
+`supabase/rollbacks/20261202120000_atlas_admin_rerun_signal.down.sql`), each
+applied on top of the ones before it. Each goes to production only after
+Bibhu's explicit yes on its issue, in this order: DB Guy reviews the migration
+and rollback on the PR; apply and roll back on a throwaway local database and
+paste the output on the PR; back up `atlas.entities` (for moves,
+`atlas.entity_items`; for re-runs, `atlas.signals` and `atlas.decisions`);
+apply to production; keep the tested rollback ready.
 Then Bibhu adds his `write` key hash to `INTERNAL_API_KEYS` himself, and the API is
 restarted with the `--only myboon-api --update-env` command above. Until the
 migration is applied, write calls return 502 and change nothing.
