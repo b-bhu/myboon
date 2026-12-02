@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CONFIRM_AT, initialSlider, sliderReducer, type SliderEvent, type SliderState } from './slider'
 import { curve } from './route'
-import { appTiles } from './data'
+import { appTiles, agentResources, AGENT_API_BASE, AGENT_CLI, AGENT_GUIDE_URL, AGENT_PROMPT } from './data'
 
 const run = (evs: SliderEvent[], s: SliderState = initialSlider) => evs.reduce(sliderReducer, s)
 
@@ -45,4 +45,11 @@ test('apps: 7 tiles on desktop, 5 on mobile, tilts -18..14, sizes 56..88 desktop
     assert.ok(a.d.w >= 56 && a.d.w <= 88, a.name)
   }
   assert.equal(appTiles.filter((a) => a.node).length, 1)
+})
+
+test('agent copy points at the x402 guide and the four resources', () => {
+  assert.ok(AGENT_PROMPT.includes(AGENT_GUIDE_URL))
+  assert.equal(AGENT_GUIDE_URL, AGENT_API_BASE + '/guide.md')
+  assert.ok(AGENT_CLI.includes(AGENT_API_BASE))
+  assert.deepEqual(agentResources.map((r) => r.path), ['/entities', '/entity-items', '/latest-updates', '/analyst'])
 })
