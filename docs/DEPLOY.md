@@ -438,10 +438,35 @@ spl-token create-account 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU --owner <X
 spl-token accounts --owner <X402_PAY_TO> --url devnet
 ```
 
-The second command should list the USDC account. The paid calls are not logged
-by the request logger (`/x402/` paths are skipped), so buyer query values stay
-out of the logs. Switching the flag on in production needs its own approval
-(#986 D6); this section does not change the VPS environment.
+The second command should list the USDC account. The request logger skips `/x402/` paths, so buyer query values stay out of the
+shared request log. The x402 lines below are the only record of these calls.
+Switching the flag on in production needs its own approval (#986 D6); this section
+does not change the VPS environment.
+
+**Logs and usage (#991).** Each call to a paid resource writes one line to the API's
+PM2 out log (default `~/.pm2/logs/myboon-api-out.log`), with PM2's date in front.
+No line holds a query value, a header, a payment payload or a key.
+
+```
+[x402] paid resource=entities amount_usd=0.01 network=solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1 payer=<address> tx=<signature> rows=50 ms=12
+[x402] unpaid resource=entities reason=missing
+[x402] failed resource=entities status=400
+```
+
+- `paid`: the payment settled and the data was sent. `rows` is how many items came back; `ms` is how long the read took.
+- `unpaid`: a 402 was sent. `reason=missing` means the call had no payment (a price probe). `reason=invalid` means a payment was sent but was malformed or refused.
+- `failed`: a payment was sent but the read failed (4xx or 5xx), so nothing was charged.
+
+Add up a date range with:
+
+```
+pnpm --filter @myboon/api x402:usage -- ~/.pm2/logs/myboon-api-out.log --from 2026-12-01 --to 2026-12-02
+```
+
+It prints, per resource and in total, the paid count, the USD sum, the number of
+distinct payers, and the unpaid and failed counts. `--from` and `--to` are inclusive
+and match the date PM2 wrote on each line (the VPS clock). Without them the whole
+file counts. Rotated log files are separate files: pass each one you need.
 
 **Try it on devnet.** `x402:pay` is an agent-style client: it reads the free menu,
 prints the price, pays once, and prints the data and the settlement transaction.

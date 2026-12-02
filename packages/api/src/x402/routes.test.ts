@@ -48,14 +48,16 @@ function fakeFacilitator(): FakeFacilitator {
 
 interface Upstream { url: URL; table: string }
 
-function buildApp(options: { facilitator?: FakeFacilitator; upstreamStatus?: number } = {}) {
+/** Every x402 log line the app writes (#991) goes to `lines`; `rows` sets how many rows the upstream returns. */
+function buildApp(options: { facilitator?: FakeFacilitator; upstreamStatus?: number; rows?: number } = {}) {
   const facilitator = options.facilitator ?? fakeFacilitator()
   const upstream: Upstream[] = []
+  const lines: string[] = []
   const fetchImpl = (async (input: string | URL | Request) => {
     const url = new URL(String(input))
     upstream.push({ url, table: url.pathname.replace('/rest/v1/', '') })
     if (options.upstreamStatus) return new Response('boom', { status: options.upstreamStatus })
-    return Response.json([ROW])
+    return Response.json(Array.from({ length: options.rows ?? 1 }, (_, i) => ({ ...ROW, id: `row-${i + 1}` })))
   }) as typeof fetch
   const root = new Hono()
   root.route('/x402/v1', createX402Routes({
@@ -67,8 +69,9 @@ function buildApp(options: { facilitator?: FakeFacilitator; upstreamStatus?: num
     serviceRoleKey: 'service-role-key',
     facilitator,
     fetchImpl,
+    log: (line) => { lines.push(line) },
   }))
-  return { app: root, facilitator, upstream }
+  return { app: root, facilitator, upstream, lines }
 }
 
 function decodeHeader(value: string | null): Record<string, any> {
@@ -303,7 +306,7 @@ test('the prefix sends access-control-expose-headers for PAYMENT-REQUIRED and PA
 })
 
 test('no log line carries a buyer query value, a payment header value or a key', async () => {
-  const { app } = buildApp({ upstreamStatus: 500 })
+  const { app, lines: x402Lines } = buildApp({ upstreamStatus: 500 })
   const c = await challenge(app, '/x402/v1/entities')
   const lines = await captureLogs(async () => {
     await paid(app, '/x402/v1/entities?q=BUYERQUERYMARK', paymentHeader(c, 'logs'))
@@ -311,10 +314,134 @@ test('no log line carries a buyer query value, a payment header value or a key',
   })
   // Six-character prefixes: a leaked fragment of either value (V8 quotes about ten characters
   // of a JSON parse error) would show up as one of these.
-  const joined = lines.join('\n')
+  const joined = [...lines, ...x402Lines].join('\n')
+  assert.ok(x402Lines.length > 0, 'the #991 log lines were written')
   assert.ok(!joined.includes('BUYERQ'))
   assert.ok(!joined.includes('PAYHDR'))
   assert.ok(!joined.includes('service-role-key'), 'the service role key is never logged')
+})
+
+test('a settled call writes exactly one paid line with resource, amount, network, payer, tx, rows and ms', async () => {
+  const { app, lines } = buildApp({ rows: 2 })
+  const c = await challenge(app, '/x402/v1/entities')
+  lines.splice(0)
+  const res = await paid(app, '/x402/v1/entities', paymentHeader(c, 'paid-line'))
+  assert.equal(res.status, 200)
+  assert.equal(lines.length, 1, lines.join('\n'))
+  assert.match(
+    lines[0],
+    new RegExp(`^\\[x402\\] paid resource=entities amount_usd=0\\.01 network=${NETWORK} payer=${PAYER} tx=fake-sig-1 rows=2 ms=\\d+$`),
+  )
+})
+
+test('a 402 without a payment writes one unpaid line with reason missing', async () => {
+  const { app, lines } = buildApp()
+  const res = await app.request('/x402/v1/analyst')
+  assert.equal(res.status, 402)
+  assert.deepEqual(lines, ['[x402] unpaid resource=analyst reason=missing'])
+})
+
+test('a malformed PAYMENT-SIGNATURE writes one unpaid line with reason invalid', async () => {
+  const { app, lines } = buildApp()
+  const res = await paid(app, '/x402/v1/entities', 'not-a-real-payment!!')
+  assert.equal(res.status, 402)
+  assert.deepEqual(lines, ['[x402] unpaid resource=entities reason=invalid'])
+})
+
+test('a payment the facilitator rejects writes one unpaid line with reason invalid and no paid line', async () => {
+  const facilitator = fakeFacilitator()
+  const { app, lines } = buildApp({ facilitator })
+  const c = await challenge(app, '/x402/v1/entities')
+  lines.splice(0)
+  facilitator.isValid = false
+  const res = await paid(app, '/x402/v1/entities', paymentHeader(c, 'rejected-line'))
+  assert.equal(res.status, 402)
+  assert.deepEqual(lines, ['[x402] unpaid resource=entities reason=invalid'])
+})
+
+test('a paid call with a bad query writes one failed line with the status and no paid line', async () => {
+  const { app, lines } = buildApp()
+  const c = await challenge(app, '/x402/v1/entities')
+  lines.splice(0)
+  const header = paymentHeader(c, 'bad-query-line')
+  const bad = await paid(app, '/x402/v1/entities?status=retired', header)
+  assert.equal(bad.status, 400)
+  assert.deepEqual(lines, ['[x402] failed resource=entities status=400'])
+  // The same payment then settles and writes its own paid line; nothing was logged twice.
+  lines.splice(0)
+  assert.equal((await paid(app, '/x402/v1/entities?limit=5', header)).status, 200)
+  assert.equal(lines.length, 1)
+  assert.match(lines[0], /^\[x402\] paid resource=entities .* tx=fake-sig-1 /)
+})
+
+test('a paid call whose upstream read fails writes one failed line with status 502 and no paid line', async () => {
+  const { app, lines } = buildApp({ upstreamStatus: 500 })
+  const c = await challenge(app, '/x402/v1/entities')
+  lines.splice(0)
+  const res = await paid(app, '/x402/v1/entities', paymentHeader(c, 'upstream-line'))
+  assert.equal(res.status, 502)
+  assert.deepEqual(lines, ['[x402] failed resource=entities status=502'])
+})
+
+test('the resource name comes from the path and the buyer query never reaches the line', async () => {
+  const { app, lines } = buildApp()
+  const c = await challenge(app, '/x402/v1/entities')
+  lines.splice(0)
+  const res = await paid(app, '/x402/v1/entities?q=SECRETQUERY', paymentHeader(c, 'query-line'))
+  assert.equal(res.status, 200)
+  assert.equal(lines.length, 1)
+  assert.ok(lines[0].includes(' resource=entities '))
+  assert.ok(!lines.join('\n').includes('SECRETQUERY'))
+})
+
+test('the free index and an unknown resource write no line', async () => {
+  const { app, lines } = buildApp()
+  assert.equal((await app.request('/x402/v1')).status, 200)
+  assert.equal((await app.request('/x402/v1/signals')).status, 404)
+  assert.deepEqual(lines, [])
+})
+
+test('two identical payments in flight: one paid line and one unpaid invalid line', async () => {
+  const { app, lines } = buildApp()
+  const c = await challenge(app, '/x402/v1/entities')
+  lines.splice(0)
+  const header = paymentHeader(c, 'concurrent-line')
+  await Promise.all([paid(app, '/x402/v1/entities', header), paid(app, '/x402/v1/entities', header)])
+  assert.equal(lines.filter((l) => l.includes(' paid ')).length, 1, lines.join('\n'))
+  assert.equal(lines.filter((l) => l === '[x402] unpaid resource=entities reason=invalid').length, 1, lines.join('\n'))
+  assert.equal(lines.length, 2)
+})
+
+test('concurrent paid calls to two resources each log their own resource name', async () => {
+  const { app, lines } = buildApp({ rows: 3 })
+  const entities = await challenge(app, '/x402/v1/entities')
+  const analyst = await challenge(app, '/x402/v1/analyst')
+  lines.splice(0)
+  await Promise.all([
+    paid(app, '/x402/v1/entities', paymentHeader(entities, 'multi-a')),
+    paid(app, '/x402/v1/analyst', paymentHeader(analyst, 'multi-b')),
+  ])
+  assert.equal(lines.length, 2, lines.join('\n'))
+  assert.ok(lines.some((l) => /^\[x402\] paid resource=entities .* rows=3 ms=\d+$/.test(l)), lines.join('\n'))
+  assert.ok(lines.some((l) => /^\[x402\] paid resource=analyst .* rows=3 ms=\d+$/.test(l)), lines.join('\n'))
+})
+
+test('with no log option the lines go to console.log', async () => {
+  const root = new Hono()
+  root.route('/x402/v1', createX402Routes({
+    network: NETWORK,
+    payTo: PAY_TO,
+    facilitatorUrl: 'https://facilitator.invalid',
+    priceUsd: '0.01',
+    supabaseUrl: 'https://project.supabase.co',
+    serviceRoleKey: 'service-role-key',
+    facilitator: fakeFacilitator(),
+    fetchImpl: (async () => Response.json([ROW])) as typeof fetch,
+  }))
+  const lines = await captureLogs(async () => {
+    await root.request('/x402/v1/entities')
+  })
+  assert.deepEqual(lines, ['[x402] unpaid resource=entities reason=missing'])
 })
 
 test('the public resource list is the four resources from the #988 table', () => {
