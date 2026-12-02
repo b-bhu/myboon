@@ -482,7 +482,12 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
   /** A parked context row for (entity, signal). The signal's decision is created when it has none. */
   async function newContext(entityId: unknown, signalId: unknown): Promise<Row> {
     const found = await q('select id from atlas.decisions where signal_id = $1', [signalId]);
-    const decisionId = found[0] ? found[0].id : (await newDecision(signalId, 'parked')).id;
+    // The insert guard allows only null, pending or none; parked is set the way the entity manager sets it.
+    let decisionId = found[0]?.id
+    if (!decisionId) {
+      decisionId = (await newDecision(signalId, 'pending')).id
+      await q(`update atlas.decisions set em_status = 'parked' where id = $1`, [decisionId])
+    }
     return (await q(
       `insert into atlas.entity_context (entity_id, signal_id, decision_id, reason)
        values ($1, $2, $3, 'parked for the merge tests') returning *`,
