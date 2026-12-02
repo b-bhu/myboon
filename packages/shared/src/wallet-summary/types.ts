@@ -200,6 +200,8 @@ export interface WalletSpotToken {
   iconUrl: string | null
   /** Token count with decimals applied (the upstream `uiAmount`); null when unknown. */
   balance: number | null
+  /** Price of one token in USD from the upstream (#956); null when unknown. */
+  priceUsd: number | null
   valueUsd: number | null
 }
 

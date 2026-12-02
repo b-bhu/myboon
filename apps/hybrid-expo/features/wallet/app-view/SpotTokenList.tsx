@@ -9,8 +9,9 @@
  * note. Loading shows skeleton rows; a failed summary with nothing to show
  * says "Nothing to show until Spot loads." (the banner and retry are #865).
  * The balance half of the frame's "balance and price" line is drawn under
- * each symbol (#955): a small mono quantity line, omitted when the summary
- * has no balance. The price half is not in the summary yet (#956).
+ * each symbol (#955); #956 adds the price half, so the small mono line reads
+ * "{balance} · {price}" — balance alone, price alone, or no line when the
+ * summary has neither.
  */
 
 import { memo } from 'react';
@@ -70,8 +71,8 @@ export const SpotTokenList = memo(function SpotTokenList({
                 )}
                 <View style={styles.tokenCopy}>
                   <Text numberOfLines={1} style={styles.symbol}>{row.symbol}</Text>
-                  {row.balance != null ? (
-                    <Text numberOfLines={1} style={styles.balance}>{row.balance}</Text>
+                  {row.line != null ? (
+                    <Text numberOfLines={1} style={styles.subLine}>{row.line}</Text>
                   ) : null}
                 </View>
               </View>
@@ -130,8 +131,8 @@ const styles = StyleSheet.create({
   symbol: { flexShrink: 1, color: color.text, fontSize: 15, fontWeight: '700' },
   // Design ".tokl .hr-l span": symbol over the small mono line, 4 gap.
   tokenCopy: { flexShrink: 1, minWidth: 0, gap: 4 },
-  // Design ".hr-l small": mono 11 dim — the balance half of the line (the price half is #956).
-  balance: { color: color.dim, fontSize: 11, fontFamily: 'monospace' },
+  // Design ".hr-l small": mono 11 dim — the "{balance} · {price}" line (#955, #956).
+  subLine: { color: color.dim, fontSize: 11, fontFamily: 'monospace' },
   value: { color: color.text, fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
   swap: { minHeight: 32, minWidth: 56, borderRadius: 6, borderWidth: 1, borderColor: color.gold, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   swapLabel: { color: color.gold, fontSize: 12, fontWeight: '700' },

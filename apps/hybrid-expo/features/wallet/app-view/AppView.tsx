@@ -34,6 +34,8 @@ import { PhoenixOrdersTab } from './PhoenixOrdersTab';
 import { PhoenixPositionsTab } from './PhoenixPositionsTab';
 import { PolymarketAppView } from './PolymarketAppView';
 import { SpotTokenList } from './SpotTokenList';
+import { appIsStale, type AppViewApp } from './app-stale';
+import { appViewOwnsSummary, tabBodyOpacity } from './tab-body-dim';
 import { usePhoenixOrders } from './usePhoenixOrders';
 import { useMeteoraPositions } from './useMeteoraPositions';
 import { usePerpPositions } from './usePerpPositions';
@@ -133,15 +135,26 @@ export const AppView = memo(function AppView({
 }) {
   const [activeTab, setActiveTab] = useState<PortfolioTabKey>('positions');
 
-  // The Meteora tabs' data (#902): one summary call for the pools, and the
-  // positions hook (#901). Addresses are gated to the meteora view — the
-  // shell is generic by app, so any other app leaves both hooks idle (no
-  // calls). MeteoraAppTop keeps its own summary call (#852); the second
-  // request is accepted for v1.
+  // #942: one summary call for the whole app-view tree — Phoenix, Pacifica
+  // and Meteora — passed down as `summaryState` so the top block and the
+  // pools share one state. Addresses are null for any other app, so no call
+  // (the gate's shape, like the Meteora one before).
   const isMeteora = app === 'meteora';
-  const { summary } = useWalletSummary(isMeteora ? solana : null, isMeteora ? evm : null);
+  const ownsSummary = appViewOwnsSummary(app);
+  const summaryState = useWalletSummary(ownsSummary ? solana : null, ownsSummary ? evm : null);
+
+  // The Meteora tabs' data (#902): the pools come from the same summary, and
+  // the positions hook (#901) stays its own call.
   const { positions, loading, error, retry } = useMeteoraPositions(isMeteora ? solana : null);
-  const pools = useMemo(() => summary?.apps.meteora.summary?.pools ?? [], [summary]);
+  const pools = useMemo(
+    () => summaryState.summary?.apps.meteora.summary?.pools ?? [],
+    [summaryState.summary],
+  );
+
+  // The stale rule (#864) drives the tab body's dim (#942). The cast is
+  // guarded by ownsSummary — the three owned apps are all AppViewApp.
+  const stale =
+    ownsSummary && appIsStale(summaryState.summary, summaryState.error, app as AppViewApp);
   const tabs = useMemo(() => meteoraTabs(positions), [positions]);
 
   // The Phoenix tabs' data (#849): gated to the phoenix view like Meteora's.
@@ -181,13 +194,17 @@ export const AppView = memo(function AppView({
           contentContainerStyle={styles.meteoraContent}
           showsVerticalScrollIndicator={false}
         >
-          <MeteoraAppTop solana={solana} evm={evm} />
+          <MeteoraAppTop summaryState={summaryState} />
           <PortfolioTabBar tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
-          {activeTab === 'positions' ? (
-            <MeteoraPositionsTab positions={positions} loading={loading} error={error} retry={retry} pools={pools} />
-          ) : (
-            <PortfolioTabBody tabKey={activeTab} tab={tabs[activeTab]} />
-          )}
+          {/* #942: the body below the tab row dims while the summary is
+              stale; the tab row itself stays full strength and tappable. */}
+          <View style={{ opacity: tabBodyOpacity(stale) }}>
+            {activeTab === 'positions' ? (
+              <MeteoraPositionsTab positions={positions} loading={loading} error={error} retry={retry} pools={pools} />
+            ) : (
+              <PortfolioTabBody tabKey={activeTab} tab={tabs[activeTab]} />
+            )}
+          </View>
         </ScrollView>
       ) : isPerps ? (
         <ScrollView
@@ -195,26 +212,30 @@ export const AppView = memo(function AppView({
           contentContainerStyle={styles.meteoraContent}
           showsVerticalScrollIndicator={false}
         >
-          <PhoenixAppTop solana={solana} evm={evm} venue={perpVenue} />
+          <PhoenixAppTop summaryState={summaryState} venue={perpVenue} />
           <PortfolioTabBar tabs={phoenixTabRecord} activeTab={activeTab} onChange={setActiveTab} />
-          {activeTab === 'positions' ? (
-            <PhoenixPositionsTab
-              positions={perp.positions}
-              loading={perp.loading}
-              error={perp.error}
-              retry={perp.retry}
-              venue={perpVenue}
-            />
-          ) : activeTab === 'orders' && isPhoenix ? (
-            <PhoenixOrdersTab
-              orders={phoenixOrders.orders}
-              loading={phoenixOrders.loading}
-              error={phoenixOrders.error}
-              retry={phoenixOrders.retry}
-            />
-          ) : (
-            <PortfolioTabBody tabKey={activeTab} tab={phoenixTabRecord[activeTab]} />
-          )}
+          {/* #942: the body below the tab row dims while the summary is
+              stale; the tab row itself stays full strength and tappable. */}
+          <View style={{ opacity: tabBodyOpacity(stale) }}>
+            {activeTab === 'positions' ? (
+              <PhoenixPositionsTab
+                positions={perp.positions}
+                loading={perp.loading}
+                error={perp.error}
+                retry={perp.retry}
+                venue={perpVenue}
+              />
+            ) : activeTab === 'orders' && isPhoenix ? (
+              <PhoenixOrdersTab
+                orders={phoenixOrders.orders}
+                loading={phoenixOrders.loading}
+                error={phoenixOrders.error}
+                retry={phoenixOrders.retry}
+              />
+            ) : (
+              <PortfolioTabBody tabKey={activeTab} tab={phoenixTabRecord[activeTab]} />
+            )}
+          </View>
         </ScrollView>
       ) : app === 'polymarket' ? (
         // #774: PolymarketAppView owns its ScrollView (top block, strip and
