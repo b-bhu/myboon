@@ -3,139 +3,153 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MyBoon for agents — page mock</title>
-<!-- Mock for the human-facing x402 page (apps/web route /agents). Look only; behavior lives in the issue.
-     Numbered badges (.m) mark the elements the issue's acceptance list refers to. They are not part of the page. -->
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<title>Landing · Agents chapter mock</title>
+<!-- Mock for the x402 "Agents" chapter on the existing landing page (apps/web/src/components/landing).
+     Frame A: the hero's bottom, with the new agent copy line under the existing CTAs.
+     Frame B: the new Agents chapter, between Wallet and the end section.
+     Red badges are review markers only. Everything else reuses landing.module.css patterns:
+     .words/.echo big word, .tl floating tilted .card, .tag/.pill, .row, .line. -->
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
-    --c-walletCore:#031F2C; --c-ground:#063343; --c-surface:#083D50; --c-lift:#0A4A60;
+    --c-walletCore:#031F2C; --c-backgroundDark:#073B4C; --c-ground:#063343; --c-surface:#083D50;
     --c-borderMuted:#185A70; --c-bone:#F5FAFC; --c-textDim:#9CB8C2; --c-textFaint:#6B95A1;
-    --c-viridian:#06D6A0; --c-accent:#FFD166; --c-primary:#118AB2; --usdc:#2775CA; --solana:#9945FF;
+    --c-viridian:#06D6A0; --c-vermillion:#EF476F; --c-accent:#FFD166; --c-primary:#118AB2; --c-usdc:#2775CA;
+    --h:'Space Grotesk',system-ui,sans-serif; --b:'Inter',system-ui,sans-serif; --m:'JetBrains Mono',ui-monospace,monospace;
+    --shadow: rgb(0 0 0 / .55);
   }
   * { box-sizing:border-box; margin:0; padding:0; }
-  body { background:var(--c-walletCore); color:var(--c-bone); font-family:'Space Grotesk',system-ui,sans-serif; -webkit-font-smoothing:antialiased; }
-  .mono { font-family:'JetBrains Mono',monospace; }
-  .nav { padding:22px 40px; display:flex; justify-content:space-between; align-items:center; }
-  .wordmark { font-weight:700; font-size:24px; letter-spacing:-0.03em; }
-  .nav a { color:var(--c-textDim); font-size:14px; text-decoration:none; }
-  .wrap { max-width:880px; margin:0 auto; padding:24px 24px 72px; }
-  .kicker { font-family:'JetBrains Mono',monospace; font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--c-accent); }
-  h1 { margin-top:10px; font-size:48px; font-weight:700; letter-spacing:-0.04em; line-height:1.05; }
-  .lede { margin-top:14px; font-size:17px; line-height:1.6; color:var(--c-textDim); max-width:640px; }
-  h2 { margin-top:56px; font-size:22px; font-weight:700; letter-spacing:-0.02em; }
-  .sub { margin-top:6px; color:var(--c-textDim); font-size:15px; }
-  .handoff { margin-top:28px; padding:20px; border-radius:16px; background:var(--c-ground); border:1px solid var(--c-viridian); }
-  .handoff .label { font-size:13px; color:var(--c-textDim); }
-  .copyrow { margin-top:10px; display:flex; gap:10px; align-items:stretch; }
-  .copyrow code { flex:1; padding:12px 14px; border-radius:10px; background:var(--c-walletCore); border:1px solid var(--c-borderMuted); font-family:'JetBrains Mono',monospace; font-size:13.5px; line-height:1.5; color:var(--c-bone); overflow-wrap:anywhere; }
-  .btn { padding:0 16px; border-radius:10px; border:0; background:var(--c-viridian); color:var(--c-walletCore); font:600 14px 'Space Grotesk'; cursor:pointer; }
-  .btn.ghost { background:transparent; color:var(--c-bone); border:1px solid var(--c-borderMuted); }
-  .facts { margin-top:16px; display:flex; flex-wrap:wrap; gap:8px; }
-  .chip { display:inline-flex; align-items:center; gap:6px; padding:6px 10px; border-radius:999px; background:var(--c-surface); font-size:13px; color:var(--c-textDim); }
-  .dot { width:8px; height:8px; border-radius:50%; }
-  .grid { margin-top:20px; display:grid; grid-template-columns:1fr 1fr; gap:14px; }
-  .card { padding:18px; border-radius:14px; background:var(--c-ground); border:1px solid var(--c-borderMuted); display:flex; flex-direction:column; gap:10px; }
-  .card .top { display:flex; justify-content:space-between; align-items:baseline; }
-  .card h3 { font-size:17px; font-weight:700; }
-  .price { font-family:'JetBrains Mono',monospace; font-size:13px; color:var(--c-accent); }
-  .card p { font-size:14px; line-height:1.55; color:var(--c-textDim); }
-  pre { padding:12px; border-radius:10px; background:var(--c-walletCore); border:1px solid var(--c-borderMuted); font:12px/1.55 'JetBrains Mono',monospace; color:var(--c-textDim); white-space:pre-wrap; word-break:break-word; max-height:150px; overflow:hidden; position:relative; }
-  pre .k { color:var(--c-primary); } pre .s { color:var(--c-bone); }
-  .path { font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--c-textFaint); }
-  .steps { margin-top:20px; display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
-  .step { padding:18px; border-radius:14px; background:var(--c-surface); }
-  .step .n { font-family:'JetBrains Mono',monospace; color:var(--c-viridian); font-size:13px; }
-  .step h4 { margin-top:8px; font-size:16px; }
-  .step p { margin-top:6px; font-size:14px; line-height:1.55; color:var(--c-textDim); }
-  .links { margin-top:20px; display:flex; flex-wrap:wrap; gap:10px; }
-  .links a { padding:10px 14px; border-radius:10px; border:1px solid var(--c-borderMuted); color:var(--c-bone); text-decoration:none; font-size:14px; }
-  .links a span { color:var(--c-textFaint); font-family:'JetBrains Mono',monospace; font-size:12px; margin-left:6px; }
-  footer { border-top:1px solid var(--c-borderMuted); padding:22px 40px; display:flex; gap:20px; font-size:13px; color:var(--c-textFaint); }
-  .m { display:inline-grid; place-items:center; width:22px; height:22px; border-radius:50%; background:#EF476F; color:#fff; font:700 11px 'JetBrains Mono'; vertical-align:middle; margin-left:8px; box-shadow:0 0 0 3px var(--c-walletCore); }
-  @media (max-width:640px) {
-    .nav, footer { padding:18px 16px; } .wrap { padding:16px 16px 56px; }
-    h1 { font-size:34px; } .grid, .steps { grid-template-columns:1fr; } .copyrow { flex-direction:column; } .btn { padding:12px; }
+  body { background:var(--c-walletCore); color:var(--c-bone); font-family:var(--h); -webkit-font-smoothing:antialiased; overflow-x:clip; }
+  .frame-label { font:500 11px var(--m); letter-spacing:.1em; text-transform:uppercase; color:var(--c-textFaint); padding:14px 24px; border-top:1px dashed var(--c-borderMuted); }
+
+  /* Frame A: hero bottom (existing CTAs + new copy line) */
+  .heroTail { padding:56px 24px 72px; text-align:center; }
+  .ctas { display:flex; flex-wrap:wrap; gap:12px; justify-content:center; }
+  .store { display:inline-flex; align-items:center; gap:12px; background:var(--c-accent); color:var(--c-walletCore); padding:10px 20px 10px 14px; border-radius:14px; text-decoration:none; text-align:left; box-shadow:0 10px 30px -10px color-mix(in srgb, var(--c-accent) 53%, transparent); }
+  .store i { width:30px; height:30px; background:var(--c-walletCore); border-radius:8px; }
+  .store small { display:block; font-size:12px; font-weight:500; line-height:1; }
+  .store b { display:block; font-size:17px; line-height:1.2; }
+  .try { display:inline-flex; align-items:center; gap:8px; padding:14px 18px; border-radius:14px; border:1px solid var(--c-borderMuted); color:var(--c-bone); text-decoration:none; font-weight:500; }
+  .agentLine { margin-top:18px; display:inline-flex; align-items:center; gap:10px; background:none; border:0; cursor:pointer; font:13px var(--m); color:var(--c-textDim); }
+  .agentLine .dollar { color:var(--c-textFaint); }
+  .agentLine .cp { width:15px; height:15px; stroke:currentColor; fill:none; stroke-width:1.8; }
+  .agentLine:hover { color:var(--c-bone); }
+
+  /* Frame B: Agents chapter */
+  .sec { position:relative; height:100vh; min-height:820px; overflow:hidden; --c:var(--c-vermillion); }
+  .words { position:absolute; left:0; right:0; top:46%; transform:translateY(-50%); text-align:center; line-height:.82; font-weight:700; letter-spacing:-.06em; white-space:nowrap; pointer-events:none; font-size:min(21vw,360px); }
+  .w { display:block; width:max-content; margin:0 auto; }
+  .main { color:var(--c); position:relative; z-index:2; }
+  .echo { color:transparent; -webkit-text-stroke:2px var(--c-borderMuted); background:radial-gradient(circle, var(--c-borderMuted) 1.3px, transparent 1.6px) 0 0/7px 7px; -webkit-background-clip:text; background-clip:text; -webkit-mask-image:linear-gradient(black 20%, transparent 95%); mask-image:linear-gradient(black 20%, transparent 95%); }
+  .tl { position:absolute; z-index:4; left:var(--x); top:var(--y); width:var(--w); transform:translate(-50%,-50%) rotate(var(--r)); }
+  .card { background:var(--c-backgroundDark); border:1px solid var(--c-borderMuted); border-radius:18px; padding:16px; box-shadow:0 30px 60px -20px var(--shadow); font-family:var(--b); color:var(--c-bone); }
+  .tag { font:12px var(--m); color:var(--c-textDim); display:flex; align-items:center; justify-content:space-between; gap:6px; }
+  .pill { font:12px var(--m); padding:3px 8px; border-radius:99px; background:var(--c-ground); border:1px solid var(--c-borderMuted); color:var(--c-textDim); }
+
+  /* card 1: the agent's call, step by step */
+  .log { margin-top:12px; display:grid; gap:8px; font:12.5px/1.45 var(--m); }
+  .log div { display:flex; gap:10px; align-items:baseline; background:var(--c-walletCore); border-radius:10px; padding:9px 11px; }
+  .log .t { color:var(--c-textFaint); flex:none; }
+  .log .q { color:var(--c-bone); }
+  .log .k402 { color:var(--c-accent); }
+  .log .ok { color:var(--c-viridian); }
+
+  /* card 2: what came back */
+  .story .title { font-family:var(--h); font-size:18px; line-height:1.25; margin:10px 0 8px; letter-spacing:-.01em; font-weight:700; }
+  .story p { font-size:13px; color:var(--c-textDim); line-height:1.45; }
+  .why { margin-top:12px; display:flex; gap:6px; flex-wrap:wrap; }
+  .why span { font:12px var(--m); padding:4px 8px; border-radius:8px; background:var(--c-walletCore); color:var(--c-accent); }
+
+  /* card 3: receipt */
+  .row { display:flex; align-items:center; justify-content:space-between; background:var(--c-walletCore); border-radius:12px; padding:10px 12px; margin-top:10px; }
+  .row b { font-family:var(--h); font-size:26px; }
+  .row > span { font-size:13px; color:var(--c-textDim); display:flex; gap:6px; align-items:center; }
+  .usdc { width:20px; height:20px; border-radius:50%; background:var(--c-usdc); color:var(--c-bone); font:700 12px/20px var(--h); text-align:center; font-style:normal; }
+  .meta { margin-top:10px; display:flex; justify-content:space-between; font:12px var(--m); color:var(--c-textFaint); }
+  .meta .ok { color:var(--c-viridian); }
+
+  /* chapter line + copy line, like Wallet's .line */
+  .line { position:absolute; left:0; right:0; bottom:64px; text-align:center; z-index:6; padding:0 24px; }
+  .line p { font-size:18px; line-height:1.5; color:var(--c-textDim); }
+  .line b { color:var(--c-bone); font-weight:600; }
+  .line .agentLine { margin-top:12px; }
+
+  .m { display:inline-grid; place-items:center; width:22px; height:22px; border-radius:50%; background:#EF476F; color:#fff; font:700 11px var(--m); margin-left:8px; vertical-align:middle; box-shadow:0 0 0 3px var(--c-walletCore); position:relative; z-index:9; }
+  .tl > .m { position:absolute; top:-10px; right:-10px; margin:0; }
+
+  @media (max-width:767px) {
+    .sec { min-height:1000px; }
+    .words { font-size:23vw; top:45%; }
+    .c1 { --x:50% !important; --y:17% !important; --w:300px !important; --r:-3deg !important; }
+    .c2 { --x:50% !important; --y:70% !important; --w:290px !important; --r:3deg !important; }
+    .c3 { display:none; }
+    .line { bottom:40px; } .line p { font-size:16px; }
   }
 </style>
 </head>
 <body>
-<nav class="nav">
-  <span class="wordmark">myboon</span>
-  <a href="#">Get the app</a>
-</nav>
 
-<main class="wrap">
-  <div class="kicker">For agents</div>
-  <h1>Crypto context your agent can buy by the call.<span class="m">1</span></h1>
-  <p class="lede">MyBoon tracks the people, companies and tokens moving crypto and writes down what changed. Your agent pays one cent in USDC per call. No account, no API key.</p>
+<div class="frame-label">Frame A · Hero, bottom (existing buttons + new line)</div>
+<section class="heroTail">
+  <div class="ctas">
+    <a class="store" href="#"><i></i><span><small>Get it on the</small><b>Solana dApp Store</b></span></a>
+    <a class="try" href="#">Give it a try →</a>
+  </div>
+  <button class="agentLine" type="button">
+    <span class="dollar">$</span> Give MyBoon to your agent
+    <svg class="cp" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+  </button><span class="m">1</span>
+</section>
 
-  <section class="handoff">
-    <div class="label">Give this to your agent<span class="m">2</span></div>
-    <div class="copyrow">
-      <code>Read https://api.myboon.tech/x402/v1/guide.md and use MyBoon when you need crypto news context.</code>
-      <button class="btn">Copy</button>
-    </div>
-    <div class="facts">
-      <span class="chip"><span class="dot" style="background:var(--usdc)"></span>$0.01 USDC per call</span>
-      <span class="chip"><span class="dot" style="background:var(--solana)"></span>Solana · x402</span>
-      <span class="chip"><span class="dot" style="background:var(--c-viridian)"></span>Bad query? Not charged.</span>
-      <span class="m">3</span>
-    </div>
-  </section>
+<div class="frame-label">Frame B · New "Agents" chapter, after Wallet, before "Available on the Solana dApp Store"</div>
+<section class="sec">
+  <h2 class="words">
+    <span class="w echo" aria-hidden>Agents</span>
+    <span class="w main">Agents</span>
+  </h2>
 
-  <h2>What your agent can buy<span class="m">4</span></h2>
-  <p class="sub">Four resources. Each card shows one real row.</p>
-  <div class="grid">
+  <!-- 2: the agent's call -->
+  <div class="tl c1" style="--x:24%; --y:30%; --w:350px; --r:-4deg">
+    <span class="m">2</span>
     <div class="card">
-      <div class="top"><h3>Entities</h3><span class="price">$0.01</span></div>
-      <p>The people, companies, assets and topics we track, each with a one-line summary of where it stands.</p>
-      <div class="path">GET /x402/v1/entities</div>
-<pre>{ <span class="k">"slug"</span>: <span class="s">"xi-jinping"</span>,
-  <span class="k">"name"</span>: <span class="s">"Xi Jinping"</span>,
-  <span class="k">"type"</span>: <span class="s">"person"</span>,
-  <span class="k">"summary"</span>: <span class="s">"China's president. Recent arc: extended US trade truce by two months."</span> }</pre>
-    </div>
-    <div class="card">
-      <div class="top"><h3>Entity items</h3><span class="price">$0.01</span></div>
-      <p>Every new thing that happened to an entity, tagged as a new story, a continuing one, or a plain update.</p>
-      <div class="path">GET /x402/v1/entity-items?entity=broadcom</div>
-<pre>{ <span class="k">"title"</span>: <span class="s">"Anthropic could become Broadcom's top custom chip customer by 2027"</span>,
-  <span class="k">"angle"</span>: <span class="s">"existing_story"</span>,
-  <span class="k">"entity"</span>: { <span class="k">"slug"</span>: <span class="s">"broadcom"</span> } }</pre>
-    </div>
-    <div class="card">
-      <div class="top"><h3>Latest updates</h3><span class="price">$0.01</span></div>
-      <p>Written briefings: what happened, how we got here, what to watch next.</p>
-      <div class="path">GET /x402/v1/latest-updates</div>
-<pre>{ <span class="k">"headline"</span>: <span class="s">"Nasdaq opens down 0.59% after November's 4% slide"</span>,
-  <span class="k">"what_happened"</span>: <span class="s">"US stocks started Wednesday's session in the red…"</span> }</pre>
-    </div>
-    <div class="card">
-      <div class="top"><h3>Analyst</h3><span class="price">$0.01</span></div>
-      <p>Why a signal matters and which entity it moves. Only calls that name an entity.</p>
-      <div class="path">GET /x402/v1/analyst?entity=broadcom</div>
-<pre>{ <span class="k">"decision"</span>: <span class="s">"keep"</span>,
-  <span class="k">"reason"</span>: <span class="s">"Extends Broadcom's AI custom-chip expansion story…"</span>,
-  <span class="k">"targets"</span>: [{ <span class="k">"entity"</span>: <span class="s">"broadcom"</span>, <span class="k">"angle"</span>: <span class="s">"existing_story"</span> }] }</pre>
+      <div class="tag"><span>● your-agent</span><span class="pill">Example</span></div>
+      <div class="log">
+        <div><span class="t">09:14</span><span class="q">GET /analyst?entity=broadcom</span></div>
+        <div><span class="t">09:14</span><span class="k402">402 · $0.01 USDC</span></div>
+        <div><span class="t">09:14</span><span class="ok">paid · 200 OK</span></div>
+      </div>
     </div>
   </div>
 
-  <h2>How paying works<span class="m">5</span></h2>
-  <div class="steps">
-    <div class="step"><div class="n">01</div><h4>Agent asks</h4><p>It calls a resource and gets back a price instead of data.</p></div>
-    <div class="step"><div class="n">02</div><h4>Agent pays</h4><p>It signs one USDC payment on Solana. We never hold its keys.</p></div>
-    <div class="step"><div class="n">03</div><h4>Agent reads</h4><p>The same call returns the data and a receipt. A bad query is never charged.</p></div>
+  <!-- 3: what came back -->
+  <div class="tl c2" style="--x:77%; --y:26%; --w:330px; --r:4deg">
+    <span class="m">3</span>
+    <article class="card story">
+      <div class="tag"><span>● Analyst call</span><span class="pill">Sample</span></div>
+      <p class="title">Broadcom's custom-chip story keeps growing</p>
+      <p>Anthropic could become its top custom chip customer by 2027. Still a projection, not a deal.</p>
+      <div class="why"><span>broadcom</span><span>existing story</span></div>
+    </article>
   </div>
 
-  <h2>For the builder<span class="m">6</span></h2>
-  <div class="links">
-    <a href="#">Agent guide <span>guide.md</span></a>
-    <a href="#">OpenAPI <span>openapi.json</span></a>
-    <a href="#">Live menu <span>/x402/v1</span></a>
+  <!-- 4: the receipt -->
+  <div class="tl c3" style="--x:73%; --y:72%; --w:280px; --r:-3deg">
+    <span class="m">4</span>
+    <div class="card">
+      <div class="tag"><span>Paid per call</span><span class="pill">Example</span></div>
+      <div class="row"><b>0.01</b><span><i class="usdc">$</i>USDC</span></div>
+      <div class="meta"><span>Solana · x402</span><span class="ok">settled</span></div>
+    </div>
   </div>
-</main>
 
-<footer><span>© 2026 MyBoon</span><span>Get MyBoon</span><span>Privacy</span><span>Terms</span><span>Support</span></footer>
+  <div class="line">
+    <p><b>Your agent can read MyBoon too.</b> A cent a call in USDC. No account, no API key.<span class="m">5</span></p>
+    <button class="agentLine" type="button">
+      <span class="dollar">$</span> Give MyBoon to your agent
+      <svg class="cp" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+    </button>
+  </div>
+</section>
+
 </body>
 </html>
