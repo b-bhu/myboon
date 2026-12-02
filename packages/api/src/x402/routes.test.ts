@@ -225,6 +225,8 @@ test('each public resource sends its fixed param upstream and only the public se
   }
   const entities = upstream.find((u) => u.table === 'entities')!
   assert.equal(entities.url.searchParams.get('select'), 'id,slug,name,type,aliases,summary,updated_at')
+  const decisions = upstream.find((u) => u.table === 'decisions')!
+  assert.equal(decisions.url.searchParams.get('targets'), 'neq.[]', 'analyst only sells decisions that name an entity')
   const items = upstream.find((u) => u.table === 'entity_items')!
   assert.ok(items.url.searchParams.get('select')?.includes('entity:entities!entity_items_main_entity_id_fkey(slug,name)'))
 })
@@ -461,7 +463,7 @@ test('the public resource list is the four resources from the #988 table', () =>
     { status: 'eq.active' },
     { status: 'eq.active' },
     { visibility: 'eq.live' },
-    { decision: 'eq.keep' },
+    { decision: 'eq.keep', targets: 'neq.[]' },
   ])
 })
 

@@ -57,6 +57,7 @@ export const PUBLIC_ATLAS_RESOURCES: readonly ResourceSpec[] = [
     filters: [
       { name: 'entity', kind: 'targets' },
     ],
-    fixed: { decision: 'eq.keep' },
+    // Only decisions that name at least one entity: an empty or missing targets list isn't worth selling.
+    fixed: { decision: 'eq.keep', targets: 'neq.[]' },
   },
 ]
