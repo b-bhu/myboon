@@ -1,0 +1,31 @@
+{
+  "name": "poc-x402-devnet",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Spike: run an x402 v2 paid Hono route end to end on Solana devnet with a facilitator. Nothing here is wired into packages/, CI, or the database.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "fund": "tsx fund.ts",
+    "server": "tsx server.ts",
+    "client": "tsx client.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.19.11",
+    "@solana/kit": "^8.6.0",
+    "@solana/spl-token": "^0.4.13",
+    "@x402/fetch": "2.33.0",
+    "@x402/hono": "2.33.0",
+    "@x402/paywall": "2.33.0",
+    "@x402/svm": "2.33.0",
+    "hono": "^4.13.23"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  }
+}
