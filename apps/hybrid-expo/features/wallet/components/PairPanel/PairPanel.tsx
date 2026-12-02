@@ -75,6 +75,9 @@ export interface PairSideProps {
   /** Assets for the selected chain, as provided by the caller. */
   assets: PairAssetOption[];
   selectedAssetId: string | null;
+  /** The row carrying a side tag (Move's "Prefilled" row, #820); null when a
+   * side has none. The caller owns the semantics — this only renders it. */
+  taggedAssetId?: string | null;
   onChainChange?: (chainId: string) => void;
   onAssetChange?: (assetId: string) => void;
 }
@@ -177,12 +180,14 @@ function ChainDial({ chains, selectedId, onSelect, fadeColor }: {
 function AssetList({
   assets,
   selectedAssetId,
+  taggedAssetId,
   onSelect,
   onScroll,
   listRef,
 }: {
   assets: PairAssetOption[];
   selectedAssetId: string | null;
+  taggedAssetId?: string | null;
   onSelect?: (assetId: string) => void;
   onScroll: (scrollTopPx: number) => void;
   listRef: RefObject<ScrollView | null>;
@@ -217,6 +222,8 @@ function AssetList({
           <OptionMark uri={asset.iconUri} label={asset.name} size={24} ringed={false} />
           {/* No ticker text where an icon works. */}
           {!asset.iconUri && <Text style={styles.rowName} numberOfLines={1}>{asset.name}</Text>}
+          {/* The caller's side tag ("Prefilled", #820): gold mono caps, mock `.pf`. */}
+          {asset.id === taggedAssetId && <Text style={styles.rowTag}>Prefilled</Text>}
         </Pressable>
       ))}
     </ScrollView>
@@ -264,6 +271,7 @@ export function PairPanel({ left, right, fadeColor = color.navy }: PairPanelProp
       <AssetList
         assets={props.assets}
         selectedAssetId={props.selectedAssetId}
+        taggedAssetId={props.taggedAssetId}
         onSelect={props.onAssetChange}
         onScroll={(scrollTopPx) => setScroll((state) => ({ ...state, [side]: scrollTopPx }))}
         listRef={listRef}
@@ -321,6 +329,8 @@ const styles = StyleSheet.create({
   // Selected row: gold 1.5 inset plus #FFD16618 (mock `.mv-row.on`).
   rowOn: { borderWidth: 1.5, borderColor: color.gold, backgroundColor: 'rgba(255,209,102,0.09)' },
   rowName: { fontSize: 13, fontWeight: '600', color: color.text },
+  // Move's "Prefilled" tag (#820): gold mono caps 10, letterspaced (mock `.pf`).
+  rowTag: { fontSize: 10, fontFamily: 'monospace', letterSpacing: 0.8, textTransform: 'uppercase', color: color.gold },
   wires: { position: 'absolute', left: 0, top: 0 },
   mark: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: color.card },
   markImage: { width: '100%', height: '100%' },

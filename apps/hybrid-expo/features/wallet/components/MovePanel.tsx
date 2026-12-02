@@ -15,6 +15,7 @@ import type { MoveQuoteInput } from '../useMoveQuote';
 import { useMoveQuote } from '../useMoveQuote';
 import { moveNoRouteFix, moveNoRouteCopy } from '../move-no-route';
 import { movePanelLists, type MovePanelChain, type MovePanelSide } from '../move-panel-lists';
+import { applyMovePrefill, clearMovePrefillSide, type MovePrefillState, type MovePrefill, type MovePrefillSideState } from '../move-prefill';
 import { useWalletSummary } from '../useWalletSummary';
 
 /**
@@ -26,6 +27,14 @@ import { useWalletSummary } from '../useWalletSummary';
  * tapping or dragging a dial changes that side's chain and its lists at once
  * (PairPanel does the switching). A Base side shows the connected EVM address
  * and no rows (decision A, fed by movePanelLists).
+ *
+ * #820: Move can also open with a side already set (Deposit fills To,
+ * Withdraw fills From — the app view's Deposit / Withdraw buttons are a
+ * later issue and no caller passes a prefill yet). An optional `prefill`
+ * names a launch chain or a Solana app per side; move-prefill.ts turns it
+ * into the starting chain, selected row and "Prefilled" tag. The dial and
+ * the lists stay usable: the first dial or row change on a side clears its
+ * tag and the selection follows the person.
  *
  * Under the columns sits the Move slider, wired to `useMoveQuote`: the copy
  * comes from `moveSliderCopy`, and while a quote is live the reusable Swap
@@ -62,63 +71,84 @@ type Side = 'from' | 'to';
 export function MovePanel({
   solanaAddress,
   evmAddress,
+  prefill,
 }: {
   solanaAddress: string | null;
   evmAddress: string | null;
+  prefill?: MovePrefill;
 }) {
   const { summary } = useWalletSummary(solanaAddress, evmAddress);
-  const [chains, setChains] = useState<Record<Side, MovePanelChain>>({ from: 'solana', to: 'base' });
-  const [assets, setAssets] = useState<Record<Side, string | null>>({ from: null, to: null });
+  // One state answers both sides' chain, selected row and "Prefilled" tag.
+  // The prefill is the starting state only (#820): read once, on mount.
+  const [sides, setSides] = useState<MovePrefillState>(() => applyMovePrefill(prefill));
+
+  // The person's change lands on the named side; the other side stays put.
+  const updateSide = (side: Side, update: (sideState: MovePrefillSideState) => MovePrefillSideState) => {
+    setSides((state) => ({
+      from: side === 'from' ? update(state.from) : state.from,
+      to: side === 'to' ? update(state.to) : state.to,
+    }));
+  };
 
   const selectChain = (side: Side, chainId: string) => {
     // Only the launch chains sit in MOVE_CHAINS, so anything else cannot be
     // sent by PairPanel — still, a wrong id never picks a side's chain.
-    const next: MovePanelChain = chainId === 'base' ? 'base' : chainId === 'solana' ? 'solana' : chains[side];
-    if (next === chains[side]) return;
-    setChains((state) => ({ ...state, [side]: next }));
-    // The selection belonged to the previous chain's lists.
-    setAssets((state) => ({ ...state, [side]: null }));
+    const next: MovePanelChain = chainId === 'base' ? 'base' : chainId === 'solana' ? 'solana' : sides[side].chain;
+    if (next === sides[side].chain) return;
+    // The selection belonged to the previous chain's lists; the dial change
+    // also clears that side's "Prefilled" tag (#820).
+    updateSide(side, (sideState) => clearMovePrefillSide({ ...sideState, chain: next, selectedRow: null }));
   };
 
-  const sides: Record<Side, MovePanelSide> = {
-    from: movePanelLists(summary, chains.from),
-    to: movePanelLists(summary, chains.to),
+  const pickRow = (side: Side, rowId: string) => {
+    // A row pick keeps the person's pick and clears that side's tag;
+    // re-picking the already-selected row changes nothing (#820).
+    updateSide(side, (sideState) =>
+      sideState.selectedRow === rowId ? sideState : clearMovePrefillSide({ ...sideState, selectedRow: rowId }));
+  };
+
+  const lists: Record<Side, MovePanelSide> = {
+    from: movePanelLists(summary, sides.from.chain),
+    to: movePanelLists(summary, sides.to.chain),
   };
 
   const column = (side: Side): PairSideProps => ({
     label: side === 'from' ? 'From' : 'To',
     chains: MOVE_CHAINS,
-    selectedChainId: chains[side],
-    assets: [...sides[side].chainRows, ...sides[side].appRows],
-    selectedAssetId: assets[side],
+    selectedChainId: sides[side].chain,
+    assets: [...lists[side].chainRows, ...lists[side].appRows],
+    selectedAssetId: sides[side].selectedRow,
+    // The "Prefilled" tag rides the prefilled side's selected row (#820); a
+    // side with no selected row (a chain prefill) has nothing to tag.
+    taggedAssetId: sides[side].prefilled ? sides[side].selectedRow : null,
     onChainChange: (chainId) => selectChain(side, chainId),
-    onAssetChange: (assetId) => setAssets((state) => ({ ...state, [side]: assetId })),
+    onAssetChange: (assetId) => pickRow(side, assetId),
   });
 
   // Base side: the connected EVM address under that column (decision A); a
   // missing address leaves the column with empty lists and no line.
   const addressLines = (['from', 'to'] as const)
-    .map((side) => ({ label: side === 'from' ? 'From' : 'To', address: sides[side].address }))
+    .map((side) => ({ label: side === 'from' ? 'From' : 'To', address: lists[side].address }))
     .filter((line) => line.address !== null);
 
   const address = (chain: MovePanelChain): string | null => (chain === 'solana' ? solanaAddress : evmAddress);
 
-  const sourceChainId = MOVE_RELAY_CHAIN_IDS[chains.from];
-  const destinationChainId = MOVE_RELAY_CHAIN_IDS[chains.to];
+  const sourceChainId = MOVE_RELAY_CHAIN_IDS[sides.from.chain];
+  const destinationChainId = MOVE_RELAY_CHAIN_IDS[sides.to.chain];
   const quoteInput: MoveQuoteInput = {
     source: {
       chainId: sourceChainId,
-      currency: chains.from === 'solana' ? SOLANA_QUOTE_CURRENCY : BASE_QUOTE_CURRENCY,
+      currency: sides.from.chain === 'solana' ? SOLANA_QUOTE_CURRENCY : BASE_QUOTE_CURRENCY,
     },
     destination: {
       chainId: destinationChainId,
-      currency: chains.to === 'solana' ? SOLANA_QUOTE_CURRENCY : BASE_QUOTE_CURRENCY,
+      currency: sides.to.chain === 'solana' ? SOLANA_QUOTE_CURRENCY : BASE_QUOTE_CURRENCY,
     },
     // The Move composer (typed amount) lands separately; without an amount
     // the hook refuses to send and rests at `idle`.
     amount: null,
-    userAddress: address(chains.from),
-    recipientAddress: address(chains.to),
+    userAddress: address(sides.from.chain),
+    recipientAddress: address(sides.to.chain),
   };
   const move = useMoveQuote(quoteInput);
   // The no-route fix (#819): a rejected route taps through to the fix chain
