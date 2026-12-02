@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Hono } from 'hono'
 import type { WalletSummary } from '@myboon/shared/wallet-summary'
-import { unavailableApp, type WalletVenue } from './service.js'
+import { APP_FAILED_ERROR, APP_TIMED_OUT_ERROR, notConnectedApp, type WalletVenue } from './service.js'
 
 // These route tests make no upstream calls either: spot is a real venue as
 // of #742, so every test that reaches the service injects the venue list
@@ -28,6 +28,32 @@ const unavailable = {
   summary: null,
   error: 'not_available_yet',
 } as const
+
+const appFailed = {
+  status: 'unavailable',
+  valueUsd: null,
+  summary: null,
+  error: APP_FAILED_ERROR,
+} as const
+
+const appTimedOut = {
+  status: 'unavailable',
+  valueUsd: null,
+  summary: null,
+  error: APP_TIMED_OUT_ERROR,
+} as const
+
+const ok = { status: 'ok', valueUsd: 42, summary: null } as const
+
+// The other four venues for full-registry tests: not_connected keeps a
+// summary healthy ('ok' or 'not_connected' => 15 second TTL, #1011), so a
+// 15 second or eviction test cannot rely on missing-registry stub seeds.
+const notConnectedVenues: WalletVenue[] = [
+  { id: 'polymarket', fetch: async () => notConnectedApp() },
+  { id: 'phoenix', fetch: async () => notConnectedApp() },
+  { id: 'pacifica', fetch: async () => notConnectedApp() },
+  { id: 'meteora', fetch: async () => notConnectedApp() },
+]
 
 test('GET /wallet/summary without any address returns 400', async () => {
   const response = await app().request('/wallet/summary')
@@ -100,7 +126,9 @@ test('GET /wallet/summary still answers when one venue throws', async () => {
     const body = await response.json() as WalletSummary
     assert.equal(body.solana, SOL)
     assert.equal(body.evm, EVM)
-    assert.deepEqual(body.apps.phoenix, unavailable)
+    // The wire gets the short reason; the raw thrown message never leaves.
+    assert.deepEqual(body.apps.phoenix, appFailed)
+    assert.ok(!JSON.stringify(body).includes('phoenix upstream 503'))
     // The failing app is one slot among five — never the whole response.
     // Polymarket has an evm address here, so it answers unavailable too.
     assert.deepEqual(body.apps.polymarket, unavailable)
@@ -116,10 +144,12 @@ test('GET /wallet/summary still answers when one venue throws', async () => {
 test('a second call inside 15 seconds does not call upstream, and same-key calls share one fetch', async () => {
   const clock = { ms: 0 }
   const calls: string[] = []
-  const venues: WalletVenue[] = [{
-    id: 'spot',
-    fetch: async (ctx) => { calls.push(ctx.solana ?? ''); return unavailableApp() },
-  }]
+  // A healthy summary (every app ok or not_connected — stub seeds count as
+  // unavailable #1011, so the injected registry must be full): 15 seconds.
+  const venues: WalletVenue[] = [
+    ...notConnectedVenues,
+    { id: 'spot', fetch: async (ctx) => { calls.push(ctx.solana ?? ''); return ok } },
+  ]
   const service = createWalletSummaryService({ venues, now: () => new Date(clock.ms) })
 
   // Two requests for the same key at the same time share one fetch.
@@ -143,16 +173,69 @@ test('a second call inside 15 seconds does not call upstream, and same-key calls
   assert.equal(calls.length, 3)
 })
 
+test('one unavailable app: stored summary at 2,999 ms, rebuilt after 3 seconds', async () => {
+  const clock = { ms: 0 }
+  const calls: string[] = []
+  // Full registry, exactly one app unavailable (the seeded stubs count as
+  // unavailable too #1011, so this builds a production-shaped summary).
+  const venues: WalletVenue[] = [
+    ...notConnectedVenues,
+    { id: 'spot', fetch: async (ctx) => { calls.push(ctx.solana ?? ''); return { status: 'unavailable', valueUsd: null, summary: null, error: 'spot down' } } },
+  ]
+  const service = createWalletSummaryService({ venues, now: () => new Date(clock.ms) })
+
+  const first = await service.getSummary({ solana: SOL, evm: null })
+  assert.equal(calls.length, 1)
+  // Inside the 3 second window the stored summary answers (no new venue call).
+  clock.ms = 2_999
+  const inside = await service.getSummary({ solana: SOL, evm: null })
+  assert.equal(calls.length, 1)
+  assert.equal(inside.fetchedAt, first.fetchedAt)
+  // After it the venue runs again: the retry sees a fresh answer (#1011).
+  clock.ms = 3_001
+  const rebuilt = await service.getSummary({ solana: SOL, evm: null })
+  assert.equal(calls.length, 2)
+  assert.notEqual(rebuilt.fetchedAt, inside.fetchedAt)
+})
+
+test('a healthy summary is still served at 14,999 ms and rebuilt after 15 seconds', async () => {
+  const clock = { ms: 0 }
+  const calls: string[] = []
+  // A healthy registry (stub seeds count as unavailable #1011), so the
+  // healthy TTL did not shrink with the unavailable one.
+  const venues: WalletVenue[] = [
+    ...notConnectedVenues,
+    { id: 'spot', fetch: async (ctx) => { calls.push(ctx.solana ?? ''); return ok } },
+  ]
+  const service = createWalletSummaryService({ venues, now: () => new Date(clock.ms) })
+
+  const first = await service.getSummary({ solana: SOL, evm: null })
+  assert.equal(calls.length, 1)
+  clock.ms = 14_999
+  const inside = await service.getSummary({ solana: SOL, evm: null })
+  assert.equal(calls.length, 1)
+  assert.equal(inside.fetchedAt, first.fetchedAt)
+  clock.ms = 15_001
+  const rebuilt = await service.getSummary({ solana: SOL, evm: null })
+  assert.equal(calls.length, 2)
+  assert.notEqual(rebuilt.fetchedAt, inside.fetchedAt)
+})
+
 test('the 501st key evicts the oldest cache entry', async () => {
   const hits = new Map<string, number>()
-  const venues: WalletVenue[] = [{
-    id: 'spot',
-    fetch: async (ctx) => {
-      const key = ctx.solana ?? ''
-      hits.set(key, (hits.get(key) ?? 0) + 1)
-      return unavailableApp()
+  // Healthy entries (stub seeds count as unavailable #1011): the 500 entry
+  // cap with oldest-first eviction is about the cache size, not the TTL.
+  const venues: WalletVenue[] = [
+    ...notConnectedVenues,
+    {
+      id: 'spot',
+      fetch: async (ctx) => {
+        const key = ctx.solana ?? ''
+        hits.set(key, (hits.get(key) ?? 0) + 1)
+        return ok
+      },
     },
-  }]
+  ]
   const service = createWalletSummaryService({ venues, now: () => new Date(0) })
   const key = (index: number) => `address-${index}`
 
@@ -182,7 +265,7 @@ test('a slow app becomes unavailable and the others return', async () => {
     assert.equal(response.status, 200)
     const body = await response.json() as WalletSummary
     // The timed-out app is the only `unavailable` slot; the others returned.
-    assert.deepEqual(body.apps.phoenix, unavailable)
+    assert.deepEqual(body.apps.phoenix, appTimedOut)
     assert.equal(body.apps.spot.error, 'spot answered')
     // Apps absent from the injected registry list stay the seeded stub.
     assert.deepEqual(body.apps.pacifica, unavailable)
