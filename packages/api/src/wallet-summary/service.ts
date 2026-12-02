@@ -9,9 +9,10 @@
  * Guards (#743): each app is raced against an 8 second timeout via
  * `AbortController` — the signal rides in the fetch context so a venue can
  * cancel its own upstream calls, and a timed-out app alone answers
- * `unavailable`. The whole summary is cached for 15 seconds keyed by both
- * addresses; the cache holds at most 500 entries and drops the oldest
- * (unlike the spot.ts / phoenix.ts caches, which never evict), and
+ * unavailable`. The whole summary is cached for 15 seconds when every app
+ * is ok or not_connected, or 3 seconds when any app is unavailable, keyed
+ * by both addresses; the cache holds at most 500 entries and drops the
+ * oldest (unlike the spot.ts / phoenix.ts caches, which never evict), and
  * concurrent requests for the same key share one fetch.
  */
 import type {
@@ -27,12 +28,20 @@ import { walletVenues } from './venues/index.js'
 
 /** Error string every app serves until its own issue lands. */
 export const NOT_AVAILABLE_YET = 'not_available_yet'
+/** Wire text for a venue fetch that threw: short copy, never the raw message (#1011). */
+export const APP_FAILED_ERROR = 'Could not load this app. Try again.'
+/** Wire text for a venue fetch that hit the per-app deadline (#1011). */
+export const APP_TIMED_OUT_ERROR = 'This app took too long to load. Try again.'
 
 /** Per-app timeout (#743): a slow app answers `unavailable`, the rest return. */
 const APP_TIMEOUT_MS = 8_000
 /** Whole-summary cache (#743): 15 second TTL, 500 entries, oldest dropped. */
 const CACHE_TTL_MS = 15_000
+/** Whole-summary cache TTL (#1011) while any app answers `unavailable`. */
+const UNAVAILABLE_CACHE_TTL_MS = 3_000
 const CACHE_MAX_ENTRIES = 500
+/** Rejection message raceAppTimeout uses; getSummary keys a timeout off it (#1011). */
+const APP_TIMEOUT_REJECTION = 'app timed out'
 
 export type VenueId = keyof WalletSummary['apps']
 
@@ -58,6 +67,8 @@ export interface WalletSummaryServiceOptions {
   timeoutMs?: number
   /** Whole-summary cache TTL in milliseconds (#743). */
   cacheTtlMs?: number
+  /** Cache TTL in milliseconds while any app is unavailable (#1011). */
+  cacheUnavailableTtlMs?: number
   /** Whole-summary cache entry cap (#743). */
   cacheMaxEntries?: number
 }
@@ -82,6 +93,11 @@ export function notConnectedApp(): AppSummary<never> {
   return { status: 'not_connected', valueUsd: null, summary: null }
 }
 
+/** A venue fetch that threw or timed out: unavailable with a short reason (#1011). */
+function venueUnavailable(error: string): AppSummary<never> {
+  return { status: 'unavailable', valueUsd: null, summary: null, error }
+}
+
 /** One app race (#743): the timer aborts the controller and its listener
  * rejects the lane, so the deadline unblocks the response while the
  * controller's signal is available to the venue's own upstream calls. */
@@ -96,7 +112,7 @@ async function raceAppTimeout(
     return await Promise.race([
       venue.fetch({ ...query, signal: controller.signal }),
       new Promise<never>((_, reject) => {
-        controller.signal.addEventListener('abort', () => reject(new Error('app timed out')), { once: true })
+        controller.signal.addEventListener('abort', () => reject(new Error(APP_TIMEOUT_REJECTION)), { once: true })
       }),
     ])
   } finally {
@@ -111,12 +127,13 @@ export function createWalletSummaryService(
   const now = options.now ?? (() => new Date())
   const timeoutMs = options.timeoutMs ?? APP_TIMEOUT_MS
   const cacheTtlMs = options.cacheTtlMs ?? CACHE_TTL_MS
+  const cacheUnavailableTtlMs = options.cacheUnavailableTtlMs ?? UNAVAILABLE_CACHE_TTL_MS
   const cacheMaxEntries = options.cacheMaxEntries ?? CACHE_MAX_ENTRIES
 
   // Whole-summary cache and in-flight fetch table (#743). Map keys keep
   // insertion order and hits do not reorder, so eviction at the cap drops
   // the oldest entry first.
-  const cache = new Map<string, { at: number; value: WalletSummary }>()
+  const cache = new Map<string, { at: number; ttlMs: number; value: WalletSummary }>()
   const inFlight = new Map<string, Promise<WalletSummary>>()
   const keyFor = (query: WalletSummaryQuery): string => `${query.solana ?? ''}|${query.evm ?? ''}`
 
@@ -125,7 +142,7 @@ export function createWalletSummaryService(
       const key = keyFor(query)
       const cached = cache.get(key)
       if (cached) {
-        if (now().getTime() - cached.at < cacheTtlMs) return cached.value
+        if (now().getTime() - cached.at < cached.ttlMs) return cached.value
         cache.delete(key) // past the TTL: recompute
       }
       // Two requests for the same key at the same time share one fetch.
@@ -151,9 +168,12 @@ export function createWalletSummaryService(
             gathered[venue.id] = outcome.value
             return
           }
-          // One app failing never fails the response; the log keeps the detail.
+          // One app failing never fails the response; the log keeps the detail,
+          // the wire gets one of the short reasons instead of the raw message (#1011).
           if (outcome.reason instanceof Error) console.error(`[api] wallet-summary ${venue.id} failed:`, outcome.reason)
           else console.error(`[api] wallet-summary ${venue.id} failed: ${String(outcome.reason)}`)
+          const timedOut = outcome.reason instanceof Error && outcome.reason.message === APP_TIMEOUT_REJECTION
+          gathered[venue.id] = venueUnavailable(timedOut ? APP_TIMED_OUT_ERROR : APP_FAILED_ERROR)
         })
 
         return {
@@ -173,7 +193,10 @@ export function createWalletSummaryService(
       inFlight.set(key, build)
       try {
         const summary = await build
-        cache.set(key, { at: now().getTime(), value: summary })
+        // Unavailable apps keep the entry short-lived (#1011): a retry after
+        // 3 seconds rebuilds, healthy summaries hold the full 15.
+        const healthy = Object.values(summary.apps).every((app) => app.status !== 'unavailable')
+        cache.set(key, { at: now().getTime(), ttlMs: healthy ? cacheTtlMs : cacheUnavailableTtlMs, value: summary })
         while (cache.size > cacheMaxEntries) {
           const oldest = cache.keys().next().value
           if (oldest === undefined) break
