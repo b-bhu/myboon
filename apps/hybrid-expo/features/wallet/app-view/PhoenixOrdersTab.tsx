@@ -4,12 +4,13 @@
  *
  * One card per take-profit or stop-loss order in the order `usePhoenixOrders`
  * returned them, with the legend above. Card strings come from
- * ./phoenix-orders. "Cancel conditional order" happens here: it builds the
- * cancel transaction, signs and sends it with the wallet (the old profile
- * screen's handleCancelOrder flow, phoenix.portfolio.tsx), then refetches.
- * While one runs the buttons show busy and a second tap does nothing; a
- * failure leaves the row, shows the error under the list and the button
- * works again.
+ * ./phoenix-orders. "Cancel conditional order" lives in usePhoenixCancel,
+ * called by AppView (#1010): this body only renders the state it is passed —
+ * the flow itself, its in-flight `cancellingId` and the refresh of both
+ * tabs' data after a sent cancel must survive tab switches, which an
+ * unmounted tab body cannot. While one cancel runs its button shows busy and
+ * a second tap does nothing; a failure leaves the row, shows the error under
+ * the list and the button works again.
  *
  * States: loading with no list yet → three skeleton cards (#859); loaded and
  * empty → the plain note, no button (shared empty block is #860); failed
@@ -17,15 +18,12 @@
  */
 
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { memo, useCallback, useRef, useState } from 'react';
+import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { buildPhoenixCancelConditionalOrder } from '@/features/perps/phoenix.api';
-import { sendPhoenixBuiltTransaction } from '@/features/perps/phoenix.execution';
 import { semantic, tokens } from '@/theme';
 import { AppSkeletonCards } from './AppSkeletonCards';
 import { phoenixOrderFigures } from './phoenix-orders';
-import { usePhoenixSigner } from './usePhoenixSigner';
 import type { WalletPhoenixOrder } from '@myboon/shared/wallet-summary';
 
 export const PhoenixOrdersTab = memo(function PhoenixOrdersTab({
@@ -33,65 +31,23 @@ export const PhoenixOrdersTab = memo(function PhoenixOrdersTab({
   loading,
   error,
   retry,
+  cancel,
+  cancellingId,
+  cancelError,
 }: {
   /** Orders from the last good load; null before it. */
   orders: WalletPhoenixOrder[] | null;
   loading: boolean;
   error: string | null;
-  /** One new request for the same address. */
+  /** One new request for the same address (the error-state Retry button only). */
   retry: () => void;
+  /** Send the cancel for one order: usePhoenixCancel in AppView owns the flow (#1010). */
+  cancel: (order: WalletPhoenixOrder) => void;
+  /** The order id whose cancel is running; null when none. */
+  cancellingId: string | null;
+  /** Error text of the last failed cancel; null when none. */
+  cancelError: string | null;
 }) {
-  const wallet = usePhoenixSigner();
-  const signAndSend = wallet.signAndSend;
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
-  const [cancelError, setCancelError] = useState<string | null>(null);
-  // A second tap in the same frame must not send twice, before state lands.
-  const runningRef = useRef(false);
-
-  const cancel = useCallback(
-    async (order: WalletPhoenixOrder) => {
-      if (runningRef.current) return;
-      if (!order.canCancel || order.conditionalOrderIndex === null || !order.executionDirection || order.traderPdaIndex === null) {
-        setCancelError('This Phoenix order cannot be canceled from this screen yet.');
-        return;
-      }
-      if (!wallet.address || !wallet.connection) {
-        setCancelError('Phoenix order cancel requires a connected Solana wallet.');
-        return;
-      }
-      if (!signAndSend) {
-        setCancelError('This wallet cannot send Phoenix Solana transactions from the app.');
-        return;
-      }
-
-      runningRef.current = true;
-      setCancellingId(order.id);
-      setCancelError(null);
-      try {
-        const builtTransaction = await buildPhoenixCancelConditionalOrder({
-          authority: wallet.address,
-          symbol: order.symbol,
-          executionDirection: order.executionDirection,
-          conditionalOrderIndex: order.conditionalOrderIndex,
-          traderPdaIndex: order.traderPdaIndex,
-          ...(order.traderSubaccountIndex === null ? {} : { traderSubaccountIndex: order.traderSubaccountIndex }),
-        });
-        await sendPhoenixBuiltTransaction({
-          builtTransaction,
-          connection: wallet.connection,
-          walletAddress: wallet.address,
-          signAndSendTransaction: signAndSend,
-        });
-        retry();
-      } catch (err) {
-        setCancelError(err instanceof Error ? err.message : 'Phoenix cancel failed.');
-      } finally {
-        runningRef.current = false;
-        setCancellingId(null);
-      }
-    },
-    [retry, signAndSend, wallet.address, wallet.connection],
-  );
 
   // Loading with none held: three skeleton cards (#859). Nothing to fetch
   // at all (no Solana address — the hook made no call): no card.

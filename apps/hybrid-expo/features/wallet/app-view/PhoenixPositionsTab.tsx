@@ -33,6 +33,7 @@ export const PhoenixPositionsTab = memo(function PhoenixPositionsTab({
   loading,
   error,
   retry,
+  onUpdated,
   venue = 'phoenix',
 }: {
   /** Open positions from the last good load; null before it. */
@@ -41,8 +42,10 @@ export const PhoenixPositionsTab = memo(function PhoenixPositionsTab({
   loading: boolean;
   /** Error text of the failed request; null when the list is usable. */
   error: string | null;
-  /** One new request for the same address. */
+  /** One new request for the same address (the error-state Retry button only). */
   retry: () => void;
+  /** After the TP/SL sheet sent its update: refresh both tabs' data (#1010). */
+  onUpdated: () => void;
   /** Pacifica reuses this tab (#857): no TP/SL line, no Edit TP/SL, its own copy and market route. */
   venue?: PerpVenue;
 }) {
@@ -100,7 +103,7 @@ export const PhoenixPositionsTab = memo(function PhoenixPositionsTab({
       ))}
 
       {venue === 'phoenix' ? (
-        <PhoenixTpslSheet position={editing} onClose={() => setEditing(null)} onUpdated={retry} />
+        <PhoenixTpslSheet position={editing} onClose={() => setEditing(null)} onUpdated={onUpdated} />
       ) : null}
     </View>
   );
