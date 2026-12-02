@@ -43,6 +43,18 @@ export interface MoveProgressLabel {
 const STEP_ONE_STATUSES: ReadonlySet<WalletMoveStatus['relayStatus']> = new Set(['waiting', 'depositing']);
 
 /**
+ * The #817 mapping's numbers on their own: the step the move is on (n, never
+ * above N) and the step count (N, the quote's steps or 2). The failed copy
+ * (#818) reuses them for its step line and tap line.
+ */
+export function moveStepNumbers(status: WalletMoveStatus, quote: Pick<WalletMoveQuote, 'step'> | null): { n: number; of: number } {
+  const steps = quote?.step;
+  const of = Array.isArray(steps) ? steps.length : 2;
+  const baseStep = STEP_ONE_STATUSES.has(status.relayStatus) ? 1 : 2;
+  return { n: Math.min(baseStep, of), of };
+}
+
+/**
  * The in-progress slider's lines: "Step n of N" over the step name in
  * sentence case, or "Still running" on the strong line once the cap passed.
  * A quote-less call (the kept id outlives its quote) counts as missing steps,
@@ -53,11 +65,9 @@ export function moveStepLabel(
   quote: Pick<WalletMoveQuote, 'step'> | null,
   elapsedMs = 0,
 ): MoveProgressLabel {
-  const steps = quote?.step;
-  const of = Array.isArray(steps) ? steps.length : 2;
-  const baseStep = STEP_ONE_STATUSES.has(status.relayStatus) ? 1 : 2;
+  const { n, of } = moveStepNumbers(status, quote);
   return {
-    small: `Step ${Math.min(baseStep, of)} of ${of}`,
+    small: `Step ${n} of ${of}`,
     strong: elapsedMs >= MOVE_POLL_CAP_MS ? MOVE_STILL_RUNNING : sentenceCase(status.relayStatus),
   };
 }

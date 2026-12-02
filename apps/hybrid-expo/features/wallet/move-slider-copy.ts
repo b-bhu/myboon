@@ -79,6 +79,14 @@ const usd = (amount: number): string =>
   `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /**
+ * #815's fee total on the small line: execution + app + swap, usd format.
+ * The done receipt's "Done · {fees} fees" (#818) sums the same three.
+ */
+export function moveQuoteFeesTotal(quote: Pick<WalletMoveQuote, 'fees'>): string {
+  return usd(usdAmount(quote.fees.executionUsd) + usdAmount(quote.fees.appUsd) + usdAmount(quote.fees.swapUsd));
+}
+
+/**
  * Nothing to quote (`idle`, or `route_not_supported`, whose plain answer is
  * #819's): the slider is off and stays quiet about a price it never got.
  */
@@ -109,9 +117,8 @@ export function moveSliderCopy(
   const execution = usd(usdAmount(quote.fees.executionUsd));
   const app = usd(usdAmount(quote.fees.appUsd));
   const swap = usd(usdAmount(quote.fees.swapUsd));
-  const fees = usd(usdAmount(quote.fees.executionUsd) + usdAmount(quote.fees.appUsd) + usdAmount(quote.fees.swapUsd));
   return {
-    small: `${route} · ${fees} fees · ~${quote.timeEstimateSeconds} s`,
+    small: `${route} · ${moveQuoteFeesTotal(quote)} fees · ~${quote.timeEstimateSeconds} s`,
     strong: `Swipe to ${verb} ${usd(usdAmount(quote.source.amountUsd))} → ≈${usd(usdAmount(quote.destination.amountUsd))}`,
     feeSplit: { execution, app, swap },
     off: false,

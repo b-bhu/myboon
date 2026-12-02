@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Connection, type VersionedTransaction } from '@solana/web3.js';
 import { tokens } from '@/theme';
 import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
+import { swapReceiptLine } from '@/features/swap/swap.display';
 import type { SwapToken } from '@/features/swap/swap.types';
 import { swapTheme } from '@/features/swap/swap.theme';
 import { SOLANA_RPC, SOLANA_RPC_WS } from '@/features/perps/pacific.config';
@@ -22,6 +23,7 @@ import { applyMovePrefill, clearMovePrefillSide, type MovePrefillState, type Mov
 import { useWalletSummary } from '../useWalletSummary';
 import { submitMoveQuote, signMoveStep } from '../move-submit';
 import { MOVE_STILL_RUNNING, type MoveProgressLabel } from '../move-status';
+import { moveEndCopy, type MoveEndCopy } from '../move-end-copy';
 import { useMoveStatus } from '../useMoveStatus';
 
 /**
@@ -57,9 +59,17 @@ import { useMoveStatus } from '../useMoveStatus';
  * confirmed send (#817) `useMoveStatus` polls `GET /wallet/move/status` every
  * 3 seconds: the slider shows "Step n of N" over the step name — "Still
  * running" once the 10-minute cap stopped a poll that never saw `final` —
- * and the locks stay on until #818 replaces the stand-in with done or
- * failed screens. A fail shows the "Signing failed" stand-in until #818
- * replaces it — no retry beyond the next quote. The Move
+ * and #818 ends it: a done move turns the slider green, the small line
+ * "Done · {fees} fees · took {elapsed}" over "+{received} USDC in
+ * {destination}" (`moveEndCopy`), the chips line above it a one-line
+ * receipt, and a failed move names the last known step — "money is safe"
+ * for Relay `refund`, "refund failed" when the refund itself failed — and
+ * is tapped to retry: a fresh quote for the same From / To / amount
+ * (`useMoveQuote`'s retry), never a re-sign of the expired one; when the
+ * fresh quote answers `quoted` the slider is back on #815's idle copy. The
+ * locked controls release once the move is done or failed, and the local
+ * submit failure keeps its "Signing failed" stand-in line but taps out the
+ * same fresh-quote recovery (#816 handed the retry to this issue). The Move
  * composer (typed amount, tokens) lands separately; until it does there is no
  * amount to quote, so the hook rests at `idle`, the legs below are never sent
  * and no swipe can start.
@@ -84,8 +94,8 @@ const SWIPE_TOKEN: SwapToken = { address: 'move-slider', symbol: 'USDC', name: '
 
 type Side = 'from' | 'to';
 
-/** What MoveSlider renders: the quote's copy, or this issue's stand-ins. */
-type MoveSliderStage = 'idle' | 'signing' | 'progress' | 'capped' | 'failed';
+/** What MoveSlider renders: the quote's copy, the sign-and-submit stand-ins, or the #818 end screens. */
+type MoveSliderStage = 'idle' | 'signing' | 'progress' | 'capped' | 'submit-failed' | 'failed' | 'done';
 
 export function MovePanel({
   solanaAddress,
@@ -122,6 +132,13 @@ export function MovePanel({
   const [runningMove, setRunningMove] = useState<string | null>(null);
   const [failedRequestId, setFailedRequestId] = useState<string | null>(null);
   const [submittedRequestId, setSubmittedRequestId] = useState<string | null>(null);
+  // #818's frozen end instant: the wall clock when the final status landed.
+  // The receipt's "took" and its clock-of-day both derive from it against the
+  // submit instant, so re-renders never tick a frozen receipt.
+  const submittedAtRef = useRef<number | null>(null);
+  const [endAtMs, setEndAtMs] = useState<number | null>(null);
+  const endElapsedMs =
+    endAtMs !== null && submittedAtRef.current !== null ? Math.max(0, endAtMs - submittedAtRef.current) : null;
   const liveMove = runningMove !== null;
 
   const wallet = useWallet();
@@ -213,6 +230,30 @@ export function MovePanel({
       setFailedRequestId(null);
     }
   }, [failedRequestId, move.status, move.quote?.requestId]);
+  // #818's end screens belong to the quote they were submitted from: a fresh
+  // quote (the retry's, a different request id) or the quote going away
+  // returns the slider to #815's idle copy. A move still polling outlives its
+  // quote (#817) — the reset waits for that move's `final`.
+  useEffect(() => {
+    if (submittedRequestId === null) return;
+    const last = moveStatus.lastStatus;
+    if (last === null || !last.final) return;
+    if (move.status !== 'quoted' || move.quote?.requestId !== submittedRequestId) {
+      submittedAtRef.current = null;
+      setEndAtMs(null);
+      setSubmittedRequestId(null);
+    }
+  }, [submittedRequestId, moveStatus.lastStatus, move.status, move.quote?.requestId]);
+  // The final status lands (#817 stops the poll; the answer stays on screen):
+  // the receipt's clock freezes, and the locked controls release — done or
+  // failed, the move is over.
+  useEffect(() => {
+    const last = moveStatus.lastStatus;
+    if (last === null || !last.final || endAtMs !== null || submittedAtRef.current === null) return;
+    if (last.state !== 'done' && last.state !== 'failed') return;
+    setEndAtMs(Date.now());
+    setRunningMove(null);
+  }, [moveStatus.lastStatus, endAtMs]);
   // The no-route fix (#819): a rejected route taps through to the fix chain
   // on the From dial — the lists update at once (selectChain) and the changed
   // route refires the quote (the hook keys on the chain ids). When there is
@@ -224,21 +265,46 @@ export function MovePanel({
     move.status === 'route_not_supported'
       ? moveNoRouteCopy(sourceChainId, destinationChainId, move.reason ?? '')
       : moveSliderCopy(move.status, move.quote);
-  // The slider's stage: a failed submit the failed stand-in, the submitted
-  // move its polled progress — "Still running" once capped — a move still
-  // being signed the locked "Signing" stand-in, everything else the quote's
-  // copy. The stand-in stays up until the poller's first answer: before that
-  // there is no real step to show.
+  // The ended move's copy (#818): from the last polled status against the
+  // frozen end instant, while the quote it was submitted from is still the one
+  // on the slider. `moveEndCopy` is null while the poll still runs — the last
+  // progress line holds the row until the end copies exist.
+  const endStatus =
+    moveStatus.lastStatus !== null && moveStatus.lastStatus.final && moveStatus.lastStatus.state !== 'pending'
+      ? moveStatus.lastStatus
+      : null;
+  const endCopy =
+    submittedRequestId !== null &&
+    move.quote !== null &&
+    move.quote.requestId === submittedRequestId &&
+    endStatus !== null &&
+    endElapsedMs !== null
+      ? moveEndCopy(endStatus, move.quote, endElapsedMs)
+      : null;
+  // The receipt line's clock of day, the moment the final status landed.
+  const endReceipt = endCopy !== null && endCopy.kind === 'done' && endCopy.receipt !== null ? endCopy.receipt : null;
+  const receiptClock =
+    endAtMs === null
+      ? ''
+      : new Date(endAtMs).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+  // The slider's stage: a failed submit its "Signing failed" stand-in (tapped
+  // for a fresh quote, #818), the ended move its receipt or failed retry
+  // screens, the submitted move its polled progress — "Still running" once
+  // capped — a move still being signed the locked "Signing" stand-in,
+  // everything else the quote's copy. The stand-in stays up until the
+  // poller's first answer: before that there is no real step to show.
   const sliderStage: MoveSliderStage =
     failedRequestId !== null
-      ? 'failed'
-      : moveStatus.capped
-        ? 'capped'
-        : moveStatus.progress !== null
-          ? 'progress'
-          : liveMove
-            ? 'signing'
-            : 'idle';
+      ? 'submit-failed'
+      : endCopy !== null
+        ? endCopy.kind
+        : moveStatus.capped
+          ? 'capped'
+          : moveStatus.progress !== null
+            ? 'progress'
+            : liveMove
+              ? 'signing'
+              : 'idle';
   // The completed swipe (#815) on an idle, quoted move (#816): sign the
   // quote's step through the #812 path and submit it. The swipe seeds the
   // running move with the quote's Relay request id; a confirmed send keeps it
@@ -257,7 +323,10 @@ export function MovePanel({
       (result) => {
         if (result.ok) {
           // The send was confirmed: the kept id stays standing (#816) and
-          // starts the status poller (#817).
+          // starts the status poller (#817); the receipt's clock starts here
+          // and runs to the final status (#818).
+          submittedAtRef.current = Date.now();
+          setEndAtMs(null);
           setSubmittedRequestId(quote.requestId);
           return;
         }
@@ -277,6 +346,17 @@ export function MovePanel({
           {`${line.label} · ${line.address}`}
         </Text>
       ))}
+      {endReceipt !== null ? (
+        // The chips become a one-line receipt while the move is done (#818,
+        // mock frame "Done (receipt)"); the amounts come frozen from the copy.
+        <Text
+          accessibilityLabel={swapReceiptLine({ sent: endReceipt.sent, got: endReceipt.got, time: receiptClock })}
+          numberOfLines={1}
+          style={styles.receipt}
+        >
+          {swapReceiptLine({ sent: endReceipt.sent, got: endReceipt.got, time: receiptClock })}
+        </Text>
+      ) : null}
       <MoveSlider
         copy={copy}
         onRetry={move.retry}
@@ -284,6 +364,7 @@ export function MovePanel({
         onApplyFix={applyNoRouteFix}
         stage={sliderStage}
         progress={moveStatus.progress}
+        end={endCopy}
       />
     </View>
   );
@@ -294,7 +375,8 @@ export function MovePanel({
 // in flight, and after a confirmed send until #817's poller answers.
 const SIGNING_SMALL = 'Step 1 of 1';
 const SIGNING_STRONG = 'Signing';
-// The failed stand-in's line, the copy #818 replaces with its retry state.
+// The failed stand-in's line, kept from #816: a local submit failure has no
+// polled step to name; #818 gives the track its tap — a fresh quote.
 const FAILED_SMALL = 'Signing failed';
 
 /**
@@ -315,6 +397,7 @@ function MoveSlider({
   onApplyFix,
   stage,
   progress,
+  end,
 }: {
   copy: MoveSliderCopy;
   onRetry: () => void;
@@ -324,11 +407,35 @@ function MoveSlider({
   stage: MoveSliderStage;
   /** The poller's lines (#817); null while no status has landed yet. */
   progress: MoveProgressLabel | null;
+  /** The ended move's copy (#818); non-null only when stage is 'done' or 'failed'. */
+  end: MoveEndCopy | null;
 }) {
-  if (stage === 'signing' || stage === 'failed') {
-    return staticSlider(
-      stage === 'signing' ? SIGNING_SMALL : FAILED_SMALL,
-      stage === 'signing' ? SIGNING_STRONG : '',
+  if (stage === 'signing') {
+    return staticSlider(SIGNING_SMALL, SIGNING_STRONG);
+  }
+  if (stage === 'submit-failed') {
+    // The local submit failure keeps #816's stand-in line; the tap is #818's
+    // — ask for a fresh quote for the same From / To / amount.
+    return (
+      <Pressable accessibilityRole="button" accessibilityLabel={FAILED_SMALL} onPress={onRetry} hitSlop={6}>
+        {staticSlider(FAILED_SMALL, '', false)}
+      </Pressable>
+    );
+  }
+  if (stage === 'done' || stage === 'failed') {
+    // The ended move (#818). A done end is the green receipt track; a failed
+    // end is the error track whose tap is the copy's own fresh-quote retry.
+    // An end without renderable copy holds on the poller's last line.
+    if (end === null || stage !== end.kind) {
+      return staticSlider(progress?.small ?? '', progress?.strong ?? '');
+    }
+    if (stage === 'done') {
+      return staticSlider(end.small, end.strong, true, 'done');
+    }
+    return (
+      <Pressable accessibilityRole="button" accessibilityLabel={end.small} onPress={onRetry} hitSlop={6}>
+        {staticSlider(end.small, end.strong, false, 'failed')}
+      </Pressable>
     );
   }
   if (stage === 'progress' || stage === 'capped') {
@@ -354,8 +461,8 @@ function MoveSlider({
   );
 }
 
-/** The two-line static track: the off states, the signing lock, the polled progress and the failed stand-in. */
-function staticSlider(small: string, strong: string, locked = true) {
+/** The two-line static track: the quote's off states, the stand-ins, the polled progress and the #818 end screens. */
+function staticSlider(small: string, strong: string, locked = true, tone: 'neutral' | 'done' | 'failed' = 'neutral') {
   return (
     <View
       // A tappable off track stays silent itself — its wrapping Pressable
@@ -363,7 +470,10 @@ function staticSlider(small: string, strong: string, locked = true) {
       accessible={locked}
       accessibilityLabel={small !== '' ? small : strong}
       accessibilityState={locked ? { disabled: true } : undefined}
-      style={styles.slider}
+      style={[
+        styles.slider,
+        tone === 'done' ? styles.sliderDone : tone === 'failed' ? styles.sliderFailed : null,
+      ]}
     >
       {small !== '' ? (
         <Text style={styles.sliderSmall} numberOfLines={1}>
@@ -371,7 +481,10 @@ function staticSlider(small: string, strong: string, locked = true) {
         </Text>
       ) : null}
       {strong !== '' ? (
-        <Text style={styles.sliderStrong} numberOfLines={1}>
+        <Text
+          style={[styles.sliderStrong, tone === 'done' ? styles.sliderDoneStrong : tone === 'failed' ? styles.sliderFailedStrong : null]}
+          numberOfLines={1}
+        >
           {strong}
         </Text>
       ) : null}
@@ -386,4 +499,13 @@ const styles = StyleSheet.create({
   slider: { marginTop: 12, height: 54, borderRadius: 10, borderWidth: 1, borderColor: swapTheme.gold, backgroundColor: swapTheme.navy, alignItems: 'center', justifyContent: 'center', gap: 3 },
   sliderSmall: { fontSize: 10, fontWeight: '500', color: swapTheme.dim },
   sliderStrong: { fontSize: 12, fontWeight: '700', color: swapTheme.text },
+  // #818's end screens: the done track fills the mock's green tint (positive
+  // at 0x1A), the failed track borrows the error border, and both recolour the
+  // strong line accordingly.
+  sliderDone: { borderColor: swapTheme.positive, backgroundColor: `${swapTheme.positive}1A` },
+  sliderDoneStrong: { color: swapTheme.positive },
+  sliderFailed: { borderColor: swapTheme.error },
+  sliderFailedStrong: { color: swapTheme.error },
+  // The one-line receipt that replaces the chips while the move is done.
+  receipt: { marginTop: 12, marginHorizontal: 8, fontSize: 10, color: swapTheme.dim },
 });
