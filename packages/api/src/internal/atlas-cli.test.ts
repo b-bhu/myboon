@@ -187,3 +187,21 @@ test('#978 action usage names rerun-signal and --signal-id', async () => {
   assert.match(usage.err.join(''), /rerun-signal/)
   assert.match(usage.err.join(''), /--signal-id/)
 })
+
+test('#979 action merge-entities POSTs --winner and --loser as winner and loser; --reason is optional', async () => {
+  const { calls, fetchImpl } = fakeFetch(logRow)
+  assert.equal(await runCli(['action', 'merge-entities', '--winner', 'aave', '--loser', 'aave-old', '--reason', 'duplicate'], OWN, { ...io(), fetchImpl }), 0)
+  assert.equal(calls[0].url.pathname, '/internal/atlas/actions/merge-entities')
+  assert.equal(calls[0].method, 'POST')
+  assert.deepEqual(calls[0].body, { winner: 'aave', loser: 'aave-old', reason: 'duplicate' })
+  assert.equal(await runCli(['action', 'merge-entities', '--winner', 'aave', '--loser', 'aave-old'], OWN, { ...io(), fetchImpl }), 0)
+  assert.deepEqual(calls[1].body, { winner: 'aave', loser: 'aave-old' })
+})
+
+test('#979 action usage names merge-entities, --winner and --loser', async () => {
+  const usage = io()
+  assert.equal(await runCli(['action'], OWN, { ...usage, fetchImpl: fakeFetch(logRow).fetchImpl }), 2)
+  assert.match(usage.err.join(''), /merge-entities/)
+  assert.match(usage.err.join(''), /--winner/)
+  assert.match(usage.err.join(''), /--loser/)
+})

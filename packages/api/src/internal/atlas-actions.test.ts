@@ -4,8 +4,9 @@ import { buildCallerRegistry, sha256 } from './callers.js'
 import { createInternalAtlasRoutes } from './atlas-routes.js'
 
 /**
- * Write side (#959 Part 1, #977 move-item): POST /internal/atlas/actions/* behind write keys,
- * and the GET /internal/atlas/actions log. PostgREST is a stubbed fetch.
+ * Write side (#959 Part 1, #977 move-item, #978 rerun-signal, #979 merge-entities): POST
+ * /internal/atlas/actions/* behind write keys, and the GET /internal/atlas/actions log.
+ * PostgREST is a stubbed fetch.
  */
 const SHARED = 's'.repeat(48)
 const BOT = 'b'.repeat(48)
@@ -52,6 +53,7 @@ const WRITES: Array<[string, Row]> = [
   ['/actions/review-entity', { slug: 'aave', verdict: 'approve' }],
   ['/actions/move-item', { item_id: ITEM_ID, to: 'aave' }],
   ['/actions/rerun-signal', { signal_id: 'sig-1' }],
+  ['/actions/merge-entities', { winner: 'aave', loser: 'aave-old' }],
   ['/actions/7/undo', {}],
 ]
 
@@ -129,6 +131,18 @@ test('#978 rerun-signal calls the RPC with p_caller from the key, ignoring a cal
   ])
 })
 
+test('#979 merge-entities calls the RPC with p_caller from the key, ignoring a caller in the body; reason defaults to null', async () => {
+  const { post, calls } = setup()
+  const res = await post('/actions/merge-entities', { winner: 'aave', loser: 'aave-old', reason: 'duplicate', caller: 'someone-else' }, BIBHU)
+  assert.equal(res.status, 200)
+  assert.deepEqual(await res.json(), LOG_ROW)
+  assert.equal((await post('/actions/merge-entities', { winner: 'aave', loser: 'aave-old' }, BIBHU)).status, 200)
+  assert.deepEqual(calls.map((c) => [c.path, c.method, c.headers['Content-Profile'], c.body]), [
+    ['rpc/admin_merge_entities', 'POST', 'atlas', { p_caller: 'bibhu', p_winner_slug: 'aave', p_loser_slug: 'aave-old', p_reason: 'duplicate' }],
+    ['rpc/admin_merge_entities', 'POST', 'atlas', { p_caller: 'bibhu', p_winner_slug: 'aave', p_loser_slug: 'aave-old', p_reason: null }],
+  ])
+})
+
 test('a body over 16 KB gives 413 with no upstream call', async () => {
   const { post, calls } = setup()
   const res = await post('/actions/edit-entity', { slug: 'aave', patch: { summary: 'x'.repeat(17_000) } }, BIBHU)
@@ -164,6 +178,15 @@ test('bad input gives 400 with no upstream call', async () => {
     ['/actions/rerun-signal', { signal_id: 'x'.repeat(201) }],
     ['/actions/rerun-signal', { signal_id: 'sig-1', reason: 'r'.repeat(501) }],
     ['/actions/rerun-signal', { signal_id: 'sig-1', reason: 7 }],
+    ['/actions/merge-entities', { loser: 'aave-old' }],
+    ['/actions/merge-entities', { winner: 'aave' }],
+    ['/actions/merge-entities', { winner: 'aave', loser: '' }],
+    ['/actions/merge-entities', { winner: 'Aave', loser: 'aave-old' }],
+    ['/actions/merge-entities', { winner: 'aave', loser: 'aave-old-' }],
+    ['/actions/merge-entities', { winner: 'aave', loser: 'x'.repeat(201) }],
+    ['/actions/merge-entities', { winner: 7, loser: 'aave-old' }],
+    ['/actions/merge-entities', { winner: 'aave', loser: 'aave-old', reason: 'r'.repeat(501) }],
+    ['/actions/merge-entities', { winner: 'aave', loser: 'aave-old', reason: 7 }],
     ['/actions/abc/undo', {}],
     ['/actions/0/undo', {}],
   ]
@@ -177,6 +200,7 @@ test('each mapped SQLSTATE gives its status with the function message; anything 
     ['/actions/7/undo', {}],
     ['/actions/move-item', { item_id: ITEM_ID, to: 'aave' }],
     ['/actions/rerun-signal', { signal_id: 'sig-1' }],
+    ['/actions/merge-entities', { winner: 'aave', loser: 'aave-old' }],
   ]
   for (const [code, status] of cases) {
     const { post } = setup(() => new Response(JSON.stringify({ code, message: `msg ${code}`, details: null, hint: null }), { status: 400 }))
@@ -202,9 +226,9 @@ test('each mapped SQLSTATE gives its status with the function message; anything 
   assert.equal(await res.text(), '{"error":"Upstream write failed"}')
 })
 
-test('merge-entities (not built yet) and unknown names give 404 with no upstream call', async () => {
+test('unknown action names (including merge_entities with an underscore) give 404 with no upstream call', async () => {
   const { post, calls } = setup()
-  for (const name of ['merge-entities', 'delete-entity', 'edit_entity']) {
+  for (const name of ['delete-entity', 'edit_entity', 'merge_entities']) {
     assert.equal((await post(`/actions/${name}`, { slug: 'aave' }, BIBHU)).status, 404, name)
   }
   assert.equal(calls.length, 0)
