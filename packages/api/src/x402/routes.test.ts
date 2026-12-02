@@ -467,6 +467,14 @@ test('the public resource list is the four resources from the #988 table', () =>
   ])
 })
 
+test('behind the TLS proxy the 402 resource url uses the forwarded https scheme and host, and keeps the query', async () => {
+  const { app } = buildApp()
+  const res = await app.request('http://127.0.0.1:3000/x402/v1/entities?limit=2', { headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'api.myboon.tech' } })
+  assert.equal(res.status, 402)
+  const required = decodeHeader(res.headers.get('PAYMENT-REQUIRED')) as { resource: { url: string } }
+  assert.equal(required.resource.url, 'https://api.myboon.tech/x402/v1/entities?limit=2')
+})
+
 test('behind the TLS proxy the menu links use the forwarded https scheme and host', async () => {
   const { app } = buildApp()
   const res = await app.request('http://127.0.0.1:3000/x402/v1', { headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'api.myboon.tech' } })
