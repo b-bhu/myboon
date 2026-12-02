@@ -343,7 +343,8 @@ winner. Both must be the same type. The winner may be `active` or `proposed`.
 Active items move to the winner. An item whose signal the winner already has
 stays on the loser as a tombstone (`merged`) that points at the winner's item.
 Aliases move to the winner with their ids. Context rows move unless the winner
-already has that signal; those stay on the loser unchanged. The winner's
+already has that signal; those stay on the loser unchanged. Stories (open and
+closed) move to the winner with their ids. The winner's
 `aliases` gains the loser's name and aliases, skipping values it already has.
 `entity_markets`, `latest_updates`, `latest_update_runs` and `event_releases`
 stay on the loser, and their counts are in `params.left_on_loser`. Undo is the

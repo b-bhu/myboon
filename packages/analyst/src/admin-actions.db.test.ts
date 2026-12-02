@@ -479,6 +479,13 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
        select e.id, e.type, $2 from atlas.entities e where e.id = $1 returning *`,
       [entityId, alias]))[0]!;
   }
+  /** A story on an entity (#979: a merge moves the loser's stories). */
+  async function newStory(entityId: unknown, status: 'open' | 'closed' = 'open'): Promise<Row> {
+    return (await q(
+      `insert into atlas.stories (slug, title, entity_id, status) values ($1, 'Merge test story', $2, $3) returning *`,
+      [`merge-story-${suffix()}`, entityId, status]))[0]!;
+  }
+  const storyRow = async (id: unknown) => (await q('select * from atlas.stories where id = $1', [id]))[0]!;
   /** A parked context row for (entity, signal). The signal's decision is created when it has none. */
   async function newContext(entityId: unknown, signalId: unknown): Promise<Row> {
     const found = await q('select id from atlas.decisions where signal_id = $1', [signalId]);
@@ -513,6 +520,9 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     const sigShared = await newSignal();
     const ctxClash = await newContext(loser.id, sigShared);
     await newContext(winner.id, sigShared);
+    const storyOpen = await newStory(loser.id, 'open');
+    const storyClosed = await newStory(loser.id, 'closed');
+    const storyWinner = await newStory(winner.id);
     // Rows the merge leaves on the loser, so the counts in params.left_on_loser are not all zero.
     await q(`insert into atlas.entity_markets (entity_id, rank, symbol, set_by) values ($1, 1, 'BTC', 'manual')`, [loser.id]);
     await q(`insert into atlas.event_releases (entity_id, source_event_id, source_title, country, release_date)
@@ -538,12 +548,18 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     // before and after: only changed rows, keyed by table then id, and no non-table keys.
     const before = row!.before as Row;
     const after = row!.after as Row;
-    expect(Object.keys(before).sort()).toEqual(['atlas.entities', 'atlas.entity_aliases', 'atlas.entity_context', 'atlas.entity_items']);
+    expect(Object.keys(before).sort()).toEqual(['atlas.entities', 'atlas.entity_aliases', 'atlas.entity_context', 'atlas.entity_items', 'atlas.stories']);
     expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
     expect(Object.keys(before['atlas.entities'] as Row).sort()).toEqual([winner.id, loser.id].map(String).sort());
     expect(Object.keys(before['atlas.entity_items'] as Row).sort()).toEqual([itemMoves.id, itemNoSignal.id, itemClash.id].map(String).sort());
     expect(Object.keys(before['atlas.entity_aliases'] as Row).sort()).toEqual([aliasA.id, aliasB.id].map(String).sort());
     expect(Object.keys(before['atlas.entity_context'] as Row)).toEqual([ctxMoves.id]);
+    expect(Object.keys(before['atlas.stories'] as Row).sort()).toEqual([storyOpen.id, storyClosed.id].map(String).sort());
+
+    // stories: open and closed both move to the winner with the same id; the winner's own story is untouched.
+    expect(comparable(await storyRow(storyOpen.id))).toEqual(comparable({ ...storyOpen, entity_id: winner.id }));
+    expect(comparable(await storyRow(storyClosed.id))).toEqual(comparable({ ...storyClosed, entity_id: winner.id }));
+    expect(await storyRow(storyWinner.id)).toEqual(storyWinner);
 
     // items: non-clashing move; the clash tombstones into the winner's item for that signal; the old tombstone is untouched.
     expect(comparable(await itemRow(itemMoves.id))).toEqual(comparable({ ...itemMoves, main_entity_id: winner.id }));
@@ -622,8 +638,10 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     const clashWinner = await newItem(winner.id, { signalId: sig });
     const alias = await newAlias(loser.id, `Undo Alias ${suffix()}`);
     const ctx = await newContext(loser.id, await newSignal());
+    const story = await newStory(loser.id);
     const [action] = await merge(winner.slug, loser.slug);
     expect(comparable(await entity(loser.slug as string))).not.toEqual(comparable(loser));
+    expect((await storyRow(story.id)).entity_id).toBe(winner.id);
 
     const [u] = await undo(action!.id);
     expect(u).toMatchObject({ caller: 'bibhu', action: 'undo', undo_of: action!.id, reason: 'oops' });
@@ -634,6 +652,7 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     expect(comparable(await itemRow(clashWinner.id))).toEqual(comparable(clashWinner));
     expect(await aliasRow(alias.id)).toEqual(alias);
     expect(await contextRow(ctx.id)).toEqual(ctx);
+    expect(comparable(await storyRow(story.id))).toEqual(comparable(story));
     await expect(undo(action!.id)).rejects.toMatchObject({ code: 'MBA09' });
   });
 

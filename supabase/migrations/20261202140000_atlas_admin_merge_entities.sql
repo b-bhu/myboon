@@ -16,6 +16,8 @@
 --       key is global, so no alias can clash.
 --     - entity_context on the loser: entity_id moves to the winner, unless the winner already has
 --       that signal_id. A clash stays on the loser unchanged and is not logged.
+--     - stories on the loser (open and closed): entity_id moves to the winner, same id. Bibhu,
+--       2 Dec 2026, on PR #1001. stories_touch re-stamps updated_at on the move and on undo.
 --     - entities.aliases on the winner: the loser's name, then the loser's aliases, are appended
 --       in that order, skipping values already present (exact match). Winner status is unchanged.
 --     - the loser becomes status 'retired'.
@@ -52,6 +54,10 @@ declare
   v_alias_after atlas.entity_aliases;
   v_ctx atlas.entity_context;
   v_ctx_after atlas.entity_context;
+  v_story atlas.stories;
+  v_story_after atlas.stories;
+  v_story_before_j jsonb := '{}'::jsonb;
+  v_story_after_j jsonb := '{}'::jsonb;
   v_candidates text[];
   v_aliases text[];
   v_val text;
@@ -141,6 +147,15 @@ begin
     v_ctx_after_j := v_ctx_after_j || jsonb_build_object(v_ctx.id::text, to_jsonb(v_ctx_after));
   end loop;
 
+  -- Stories: every story of the loser moves to the winner, keeping its id.
+  for v_story in
+    select * from atlas.stories where entity_id = v_loser.id order by id for update
+  loop
+    update atlas.stories set entity_id = v_winner.id where id = v_story.id returning * into v_story_after;
+    v_story_before_j := v_story_before_j || jsonb_build_object(v_story.id::text, to_jsonb(v_story));
+    v_story_after_j := v_story_after_j || jsonb_build_object(v_story.id::text, to_jsonb(v_story_after));
+  end loop;
+
   -- Winner aliases array: loser name first, then the loser's aliases, each only if not already there.
   v_aliases := coalesce(v_winner.aliases, '{}'::text[]);
   v_candidates := array[v_loser.name] || coalesce(v_loser.aliases, '{}'::text[]);
@@ -183,6 +198,11 @@ begin
   if v_ctx_before <> '{}'::jsonb then
     v_before := v_before || jsonb_build_object('atlas.entity_context', v_ctx_before);
     v_after := v_after || jsonb_build_object('atlas.entity_context', v_ctx_after_j);
+  end if;
+
+  if v_story_before_j <> '{}'::jsonb then
+    v_before := v_before || jsonb_build_object('atlas.stories', v_story_before_j);
+    v_after := v_after || jsonb_build_object('atlas.stories', v_story_after_j);
   end if;
 
   insert into atlas.admin_actions (caller, action, target, params, reason, before, after)
