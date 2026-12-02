@@ -69,21 +69,24 @@ export class PgHandoffSink implements HandoffSink {
 
   async save(h: AnalystHandoff): Promise<void> {
     const targets = h.entity ? [{ entity: h.entity.slug, kind: 'existing', type: h.entity.type, angle: h.entity.angle, note: h.entity.note }] : [];
-    await this.db.query(
+    const params = [h.schema_version, h.signal_id, h.analyst_version, h.decision, h.reason, JSON.stringify(targets), JSON.stringify(h), h.schema_version, emStatusFor(h)];
+    const inserted = await this.db.query(
       `insert into atlas.decisions
          (schema_version, signal_id, analyst_version, decision_type, summary, decision, reason, targets, handoff, handoff_version, em_status)
        values ($1, $2, $3, 'file', null, $4, $5, $6::jsonb, $7::jsonb, $8, $9)
-       on conflict (signal_id) do update set
-         schema_version = excluded.schema_version,
-         analyst_version = excluded.analyst_version,
-         decision = excluded.decision,
-         reason = excluded.reason,
-         targets = excluded.targets,
-         handoff = excluded.handoff,
-         handoff_version = excluded.handoff_version,
-         em_status = excluded.em_status
-       where atlas.decisions.em_status = 'none'`,
-      [h.schema_version, h.signal_id, h.analyst_version, h.decision, h.reason, JSON.stringify(targets), JSON.stringify(h), h.schema_version, emStatusFor(h)],
+       on conflict (signal_id) do nothing`,
+      params,
+    );
+    if (inserted.rowCount) return;
+    // A re-run (#978): a plain UPDATE, not ON CONFLICT DO UPDATE. Postgres checks the UPDATE
+    // policy against the conflicting row before the conflict WHERE and raises on a pending or
+    // story row; a plain UPDATE under the em_status = 'none' policy just matches no row.
+    await this.db.query(
+      `update atlas.decisions set
+         schema_version = $1, analyst_version = $3, decision = $4, reason = $5,
+         targets = $6::jsonb, handoff = $7::jsonb, handoff_version = $8, em_status = $9
+       where signal_id = $2 and em_status = 'none'`,
+      params,
     );
   }
 }
