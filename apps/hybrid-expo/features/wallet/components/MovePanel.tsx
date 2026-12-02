@@ -21,6 +21,8 @@ import { movePanelLists, type MovePanelChain, type MovePanelSide } from '../move
 import { applyMovePrefill, clearMovePrefillSide, type MovePrefillState, type MovePrefill, type MovePrefillSideState } from '../move-prefill';
 import { useWalletSummary } from '../useWalletSummary';
 import { submitMoveQuote, signMoveStep } from '../move-submit';
+import { MOVE_STILL_RUNNING, type MoveProgressLabel } from '../move-status';
+import { useMoveStatus } from '../useMoveStatus';
 
 /**
  * MovePanel — the Move mode body (issue #813, mock frame "Move"; the slider is
@@ -48,11 +50,16 @@ import { submitMoveQuote, signMoveStep } from '../move-submit';
  * rejected route with a fix chain (#819) — tapped to put the fix chain on the
  * From dial. A completed swipe on an idle, quoted move (#816) calls
  * `submitMoveQuote`: the phone signs the quote's step through the #812 path
- * and sends it, keeping the Relay request id for #817's poller. While signing
- * and submitting the dials and lists lock (PairPanel's `locked`), the slider
- * shows the locked "Signing" lines, and a cancelled signature returns to the
- * plain swipe with the quote still shown. A fail shows the "Signing failed"
- * stand-in until #818 replaces it — no retry beyond the next quote. The Move
+ * and sends it, keeping the Relay request id for the poller that starts.
+ * While signing and submitting the dials and lists lock (PairPanel's
+ * `locked`), the slider shows the locked "Signing" lines, and a cancelled
+ * signature returns to the plain swipe with the quote still shown. After the
+ * confirmed send (#817) `useMoveStatus` polls `GET /wallet/move/status` every
+ * 3 seconds: the slider shows "Step n of N" over the step name — "Still
+ * running" once the 10-minute cap stopped a poll that never saw `final` —
+ * and the locks stay on until #818 replaces the stand-in with done or
+ * failed screens. A fail shows the "Signing failed" stand-in until #818
+ * replaces it — no retry beyond the next quote. The Move
  * composer (typed amount, tokens) lands separately; until it does there is no
  * amount to quote, so the hook rests at `idle`, the legs below are never sent
  * and no swipe can start.
@@ -78,7 +85,7 @@ const SWIPE_TOKEN: SwapToken = { address: 'move-slider', symbol: 'USDC', name: '
 type Side = 'from' | 'to';
 
 /** What MoveSlider renders: the quote's copy, or this issue's stand-ins. */
-type MoveSliderStage = 'idle' | 'signing' | 'failed';
+type MoveSliderStage = 'idle' | 'signing' | 'progress' | 'capped' | 'failed';
 
 export function MovePanel({
   solanaAddress,
@@ -109,8 +116,12 @@ export function MovePanel({
   // clears it again, so nothing to keep is ever left behind (the pure helper
   // enforces the same never-store rule on its result). `failedRequestId`
   // carries the local failed stand-in until #818 replaces it.
+  // `submittedRequestId` receives the id once the send itself confirmed
+  // (#817): it starts the status poller, and a signing attempt still in
+  // flight polls nothing.
   const [runningMove, setRunningMove] = useState<string | null>(null);
   const [failedRequestId, setFailedRequestId] = useState<string | null>(null);
+  const [submittedRequestId, setSubmittedRequestId] = useState<string | null>(null);
   const liveMove = runningMove !== null;
 
   const wallet = useWallet();
@@ -188,6 +199,10 @@ export function MovePanel({
     recipientAddress: address(sides.to.chain),
   };
   const move = useMoveQuote(quoteInput);
+  // The status poller (#817): polls only once the confirmed send handed it a
+  // request id; the quote's passed-through Relay steps give N (a quote that
+  // went away falls back to N = 2).
+  const moveStatus = useMoveStatus({ requestId: submittedRequestId, quote: move.quote });
   // A new quote (a different request id) or a quote that went away resets the
   // failed stand-in to idle — its only way back; the stand-in has no retry UI
   // beyond that (#818 owns retry). A running move's kept id outlives its
@@ -209,10 +224,21 @@ export function MovePanel({
     move.status === 'route_not_supported'
       ? moveNoRouteCopy(sourceChainId, destinationChainId, move.reason ?? '')
       : moveSliderCopy(move.status, move.quote);
-  // The slider's stage: the live move shows the locked "Signing" stand-in, a
-  // failed submit the failed stand-in, everything else the quote's copy.
+  // The slider's stage: a failed submit the failed stand-in, the submitted
+  // move its polled progress — "Still running" once capped — a move still
+  // being signed the locked "Signing" stand-in, everything else the quote's
+  // copy. The stand-in stays up until the poller's first answer: before that
+  // there is no real step to show.
   const sliderStage: MoveSliderStage =
-    failedRequestId !== null ? 'failed' : liveMove ? 'signing' : 'idle';
+    failedRequestId !== null
+      ? 'failed'
+      : moveStatus.capped
+        ? 'capped'
+        : moveStatus.progress !== null
+          ? 'progress'
+          : liveMove
+            ? 'signing'
+            : 'idle';
   // The completed swipe (#815) on an idle, quoted move (#816): sign the
   // quote's step through the #812 path and submit it. The swipe seeds the
   // running move with the quote's Relay request id; a confirmed send keeps it
@@ -229,7 +255,12 @@ export function MovePanel({
     setRunningMove(quote.requestId);
     void submitMoveQuote(quote, signMoveStep({ connection, signTransaction, userAddress: solanaAddress })).then(
       (result) => {
-        if (result.ok) return; // the send was confirmed: the kept id stays
+        if (result.ok) {
+          // The send was confirmed: the kept id stays standing (#816) and
+          // starts the status poller (#817).
+          setSubmittedRequestId(quote.requestId);
+          return;
+        }
         setRunningMove(null);
         if (result.reason === 'failed') {
           setFailedRequestId(quote.requestId);
@@ -246,14 +277,21 @@ export function MovePanel({
           {`${line.label} · ${line.address}`}
         </Text>
       ))}
-      <MoveSlider copy={copy} onRetry={move.retry} onSwipe={onSwipe} onApplyFix={applyNoRouteFix} stage={sliderStage} />
+      <MoveSlider
+        copy={copy}
+        onRetry={move.retry}
+        onSwipe={onSwipe}
+        onApplyFix={applyNoRouteFix}
+        stage={sliderStage}
+        progress={moveStatus.progress}
+      />
     </View>
   );
 }
 
 // #816's locked in-flight copy (the decision): the one step this issue signs,
-// labelled "Signing" — the mock's in-progress slider shape with this issue's
-// locked label. #817's poller replaces the whole stand-in with the real steps.
+// labelled "Signing". The stand-in holds the slider row while the attempt is
+// in flight, and after a confirmed send until #817's poller answers.
 const SIGNING_SMALL = 'Step 1 of 1';
 const SIGNING_STRONG = 'Signing';
 // The failed stand-in's line, the copy #818 replaces with its retry state.
@@ -265,8 +303,10 @@ const FAILED_SMALL = 'Signing failed';
  * keys its thumb reset, so a new quote starts the swipe over); every off state
  * is the static track, tapped only when a tap does something: retry the quote
  * request after a failure, or apply the no-route fix chain (#819). The
- * sign-and-submit stages (#816) are static tracks too: "Signing" while the
- * move is in flight, "Signing failed" after a failure — never tappable.
+ * sign-and-submit stage (#816) is a static track: "Signing" while the move is
+ * in flight; the polling stages (#817, mock frame "In progress") show the
+ * polled "Step n of N" over the step name, or the plain "Still running" line
+ * once the cap stopped the poll — never tappable.
  */
 function MoveSlider({
   copy,
@@ -274,6 +314,7 @@ function MoveSlider({
   onSwipe,
   onApplyFix,
   stage,
+  progress,
 }: {
   copy: MoveSliderCopy;
   onRetry: () => void;
@@ -281,12 +322,17 @@ function MoveSlider({
   /** No route with a fix chain: the off track is a tap that flips the From dial. */
   onApplyFix?: () => void;
   stage: MoveSliderStage;
+  /** The poller's lines (#817); null while no status has landed yet. */
+  progress: MoveProgressLabel | null;
 }) {
   if (stage === 'signing' || stage === 'failed') {
     return staticSlider(
       stage === 'signing' ? SIGNING_SMALL : FAILED_SMALL,
       stage === 'signing' ? SIGNING_STRONG : '',
     );
+  }
+  if (stage === 'progress' || stage === 'capped') {
+    return staticSlider(progress?.small ?? '', stage === 'capped' ? MOVE_STILL_RUNNING : progress?.strong ?? '');
   }
   if (!copy.off) {
     return (
@@ -308,20 +354,22 @@ function MoveSlider({
   );
 }
 
-/** The two-line static track: the off states, the signing lock and the failed stand-in. */
+/** The two-line static track: the off states, the signing lock, the polled progress and the failed stand-in. */
 function staticSlider(small: string, strong: string, locked = true) {
   return (
     <View
       // A tappable off track stays silent itself — its wrapping Pressable
       // carries the button role; locked tracks read out as disabled.
       accessible={locked}
-      accessibilityLabel={small}
+      accessibilityLabel={small !== '' ? small : strong}
       accessibilityState={locked ? { disabled: true } : undefined}
       style={styles.slider}
     >
-      <Text style={styles.sliderSmall} numberOfLines={1}>
-        {small}
-      </Text>
+      {small !== '' ? (
+        <Text style={styles.sliderSmall} numberOfLines={1}>
+          {small}
+        </Text>
+      ) : null}
       {strong !== '' ? (
         <Text style={styles.sliderStrong} numberOfLines={1}>
           {strong}
