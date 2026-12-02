@@ -98,6 +98,8 @@ pnpm --filter @myboon/api start
 
 Internal bots and Bibhu read the pipeline's tables through the key-guarded internal Atlas API, for example `atlas entity-items --entity aave --limit 5`. Keys, resources and flags are in [docs/DEPLOY.md](docs/DEPLOY.md#internal-atlas-api-internalatlas-958). Bibhu's write key can also fix data through named actions, `atlas action edit-entity|review-entity|undo`, and `atlas actions` lists every write (#959).
 
+A daily "vibes" report for the content producer (yesterday's totals, top entities, latest updates, example headlines) comes from `scripts/atlas-daily-report.ts`; usage, env and schedule are in [docs/DEPLOY.md](docs/DEPLOY.md#daily-vibes-report-content-producer).
+
 ### Run the mobile app
 
 ```bash

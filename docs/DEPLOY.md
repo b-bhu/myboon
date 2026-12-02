@@ -348,6 +348,68 @@ Then Bibhu adds his `write` key hash to `INTERNAL_API_KEYS` himself, and the API
 restarted with the `--only myboon-api --update-env` command above. Until the
 migration is applied, write calls return 502 and change nothing.
 
+### Daily vibes report (content producer)
+
+`scripts/atlas-daily-report.ts` reads one IST day from the internal Atlas read
+API and writes a short report the content producer can read before it starts.
+It only sends `GET` requests, so a `read` key is enough, and a write key is
+never needed. It writes nothing to the database and changes no API route. Code
+and tests: `packages/api/src/internal/atlas-daily-report.ts` (run by the api CI
+job).
+
+```bash
+# from the repo root, with the env below set
+npx --prefix packages/api tsx scripts/atlas-daily-report.ts                    # yesterday (IST)
+npx --prefix packages/api tsx scripts/atlas-daily-report.ts --date 2026-12-01  # one named day, safe to rerun
+npx --prefix packages/api tsx scripts/atlas-daily-report.ts --dry-run          # print the markdown, write nothing
+```
+
+**Env.** Keep it in the job's own file outside the repo (for example
+`/home/ubuntu/secrets/atlas-report.env`, mode 600), never in the API's `.env`.
+
+| Variable | Needed | Meaning |
+| --- | --- | --- |
+| `ATLAS_REPORT_KEY` | yes | A `read` key for `/internal/atlas`. Best is its own caller, for example `atlas-report:read:<sha256hex>` in `INTERNAL_API_KEYS` (Bibhu makes it, see Keys above). Until then the shared `shared-bots` token works, since it is read-only. Never a write key. |
+| `MYBOON_API_URL` | no | API base URL. Default `http://localhost:3000`, the API's own default `PORT`. |
+| `ATLAS_REPORT_OUT_DIR` | no | Output folder, default `~/shared/atlas-daily` (on the VPS `/home/ubuntu/shared/atlas-daily`). Created if missing. `--out-dir` overrides it. |
+
+**What it covers.** The day is 00:00 to 24:00 IST (`--date`, default yesterday).
+It pages every list (200 rows a page, one request at a time, 4 tries with
+backoff on 429/5xx or a dropped connection) and keeps nothing partial: on any
+API failure it logs a plain message (never the key), writes no file and exits 1.
+Exit 2 means bad flags or env.
+
+**Output.** `<OUT_DIR>/<YYYY-MM-DD>.json` and `<YYYY-MM-DD>.md`, each written to
+a temp file and renamed, so a reader never sees half a file. The `.json` is
+written first: when the `.md` for a day exists, the `.json` is complete.
+Rerunning a day overwrites the same two files. Old days are not deleted.
+
+- `.md`: totals, top 10 entities by new signals with change against the day
+  before (rising, cooling, steady or new), latest updates published, example
+  signal headlines, and a short "Data gaps" list.
+- `.json`: the same data with `schema_version` (now `1`) and `kind:
+  "atlas-daily-report"`. A change that removes or renames a field raises the
+  version. Fields: `date`, `window{start,end}` (UTC ISO), `generated_at`,
+  `totals{signals,decisions,entity_items,latest_updates,new_entities}`,
+  `top_entities[]`, `latest_updates[]`, `example_signals[]`, `new_entities[]`,
+  `data_gaps[]`.
+
+An entity's count is the number of distinct signals the analyst kept that name
+it. Rising is at least 1.5 times the day before and at least 2 more; cooling is
+at most two thirds and at least 2 fewer; new means none the day before.
+
+**Schedule (systems manager, after merge).** Run it daily at 07:00 IST so the
+content producer's routine finds yesterday's files. The VPS clock is UTC, so
+07:00 IST is 01:30 UTC:
+
+```
+30 1 * * * cd /home/ubuntu/myboon && set -a && . /home/ubuntu/secrets/atlas-report.env && set +a && npx --prefix packages/api tsx scripts/atlas-daily-report.ts >> /home/ubuntu/logs/atlas-daily-report.log 2>&1
+```
+
+No deploy or API restart is needed, only `git pull` on the VPS. Check it with a
+`--dry-run`, then a real run, then `ls` the output folder. A missing file for
+yesterday after 07:15 IST means the job failed; the log says why.
+
 ### Internal dashboard web environment
 
 The public web deployment may host
