@@ -92,6 +92,11 @@ export function toPhoenixPositionDetails(traders: PhoenixTraderRecord[]): Wallet
           ? (unrealizedPnlUsd / divisor) * 100
           : null
       const leverage = toNumber(record.leverage)
+      // Phoenix writes -1 when no liquidation boundary can be computed (its
+      // get-trader-state contract): a value <= 0 is no price at all, so the
+      // row sends null and the phone shows "—" instead of "-1.00" (#1012).
+      const liquidationPrice = toUsd(record.liquidationPrice)
+      const liquidationPriceUsd = liquidationPrice !== null && liquidationPrice > 0 ? liquidationPrice : null
 
       rows.push({
         symbol,
@@ -101,7 +106,7 @@ export function toPhoenixPositionDetails(traders: PhoenixTraderRecord[]): Wallet
         valueUsd,
         entryPriceUsd,
         markPriceUsd: toUsd(record.markPrice ?? record.oraclePrice),
-        liquidationPriceUsd: toUsd(record.liquidationPrice),
+        liquidationPriceUsd,
         unrealizedPnlUsd,
         pnlPct,
         takeProfitPriceUsd: toUsd(record.takeProfitPrice),
