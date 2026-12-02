@@ -17,6 +17,7 @@
     "test:wallet-summary": "tsx --test src/wallet-summary/*.test.ts src/wallet-summary/venues/*.test.ts",
     "test:phoenix": "tsx --test src/phoenix/*.test.ts",
     "tokens:icons": "tsx scripts/fetch-token-icons.ts",
+    "x402:pay": "tsx scripts/x402-pay.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
@@ -42,6 +43,7 @@
     "@types/node": "^25.3.5",
     "@types/pg": "8.15.5",
     "@types/ws": "^8.18.2",
+    "@x402/fetch": "2.33.0",
     "tsx": "^4.0.0",
     "typescript": "^5.0.0"
   }
