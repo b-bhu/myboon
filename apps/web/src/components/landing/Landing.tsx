@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { PolicyLinks } from '@/components/policy/PolicyLinks'
 import { colors, colorVars, usdcBlue } from '@/lib/tokens'
 import { Strip, Story, Tiles, WalletFlow, TICK_MS, nextTick } from './clarity'
-import { appTiles, crops, STORE_URL, X_URL, type Place } from './data'
+import { AGENT_API_BASE, AGENT_CLI, AGENT_GUIDE_URL, AGENT_PROMPT, agentResources, appTiles, crops, STORE_URL, X_URL, type Place } from './data'
 import { curve, type Pt } from './route'
 import { initialSlider, RESET_MS, sliderReducer } from './slider'
 import s from './landing.module.css'
@@ -60,6 +60,160 @@ function Ctas() {
 const Pill = ({ children = 'Example' }: { children?: ReactNode }) => <span className={s.pill}>{children}</span>
 const Usdc = () => <i className={`${s.tk} ${s.usdc}`} aria-hidden>$</i>
 const Sol = () => <Image className={s.tk} src="/wallet-mock/solana.svg" alt="" width={20} height={20} unoptimized />
+
+/* ── Connect your agent (issue #1003): hero pill + #agents section ── */
+
+const COPY_MS = 2000
+const CopyIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden>
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15V5a2 2 0 0 1 2-2h10" />
+  </svg>
+)
+
+/** Clipboard helper for the agent pill and prompt box: `Copied` / `Copy failed. Try again.` for two seconds. */
+function useCopy(): [string | null, (text: string) => void] {
+  const [msg, setMsg] = useState<string | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const copy = (text: string) => {
+    const set = (m: string) => {
+      setMsg(m)
+      timer.current = window.setTimeout(() => setMsg(null), COPY_MS)
+    }
+    window.clearTimeout(timer.current)
+    const p = navigator.clipboard ? navigator.clipboard.writeText(text) : null
+    if (p) p.then(() => set('Copied'), () => set('Copy failed. Try again.'))
+    else set('Copy failed. Try again.')
+  }
+  return [msg, copy]
+}
+
+/** Prompt text with URLs and the GET path in accent, as in the mock. */
+const accent = (text: string): ReactNode =>
+  text.split(/(https:\/\/[^\s"]+|GET \S+)/g).map((part, i) =>
+    /^(https:\/\/|GET )/.test(part) ? <span key={i} className={s.agAccent}>{part}</span> : part,
+  )
+
+/** Hero pill under the CTAs — one tap hands the paid API to an agent. */
+function AgentPill() {
+  const [msg, copy] = useCopy()
+  return (
+    <button type="button" className={s.agPill} onClick={() => copy(AGENT_GUIDE_URL)}>
+      <span className={s.agFaces} aria-hidden>
+        <i className={s.agFaceC}>C</i>
+        <i className={s.agFaceG}>G</i>
+        <i className={s.agFaceCu}>Cu</i>
+      </span>
+      <span className={s.agLong}>Give your agent MyBoon:</span> <b>{msg ?? 'guide.md'}</b>
+      <CopyIcon />
+    </button>
+  )
+}
+
+/** The #agents section between Wallet and the end section — static, no network calls. */
+function ConnectAgents() {
+  const [sel, setSel] = useState(0) // 0 = Prompt tab, 1 = pay CLI tab
+  const [msg, copy] = useCopy()
+  const tabs = useRef<(HTMLButtonElement | null)[]>([])
+  const select = (i: number) => {
+    setSel(i)
+    tabs.current[i]?.focus()
+  }
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    const nav = { ArrowRight: (i + 1) % 2, ArrowLeft: (i + 1) % 2, Home: 0, End: 1 } as const
+    const n = nav[e.key as keyof typeof nav]
+    if (n !== undefined) {
+      e.preventDefault()
+      select(n)
+    }
+  }
+  const text = sel === 0 ? AGENT_PROMPT : AGENT_CLI
+  return (
+    <section className={s.agents} id="agents">
+      <p className={s.agKicker}>For agents</p>
+      <h2>
+        One prompt. <span>Your agent reads MyBoon and pays a cent a call.</span>
+      </h2>
+      <div className={s.agGrid}>
+        <div className={s.agBox}>
+          <div className={s.agBar}>
+            <div className={s.agTabs} role="tablist" aria-label="Agent start command">
+              {['Prompt', 'pay CLI'].map((label, i) => (
+                <button
+                  key={label}
+                  type="button"
+                  role="tab"
+                  id={`agt-${i}`}
+                  aria-controls="agtp"
+                  aria-selected={sel === i}
+                  tabIndex={sel === i ? 0 : -1}
+                  ref={(el) => {
+                    tabs.current[i] = el
+                  }}
+                  className={sel === i ? s.agOn : undefined}
+                  onClick={() => setSel(i)}
+                  onKeyDown={(e) => onKey(e, i)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button type="button" className={s.agCopyBtn} onClick={() => copy(text)}>
+              <CopyIcon />
+              {msg ?? 'Copy'}
+            </button>
+          </div>
+          <div id="agtp" role="tabpanel" aria-labelledby={`agt-${sel}`}>
+            <p className={s.agHint}>
+              {sel === 0 ? 'Paste this into Claude, ChatGPT, Cursor or any agent that can pay.' : 'Run it in a terminal with the pay CLI from pay.sh. It pays for you.'}
+            </p>
+            <pre className={s.agPrompt}>{accent(text)}</pre>
+          </div>
+        </div>
+        <div className={s.agBox}>
+          <div className={s.agHead}>
+            <div className={s.agLogo} aria-hidden>
+              B
+            </div>
+            <div>
+              <b>MyBoon API</b>
+              <small>{AGENT_API_BASE.replace('https://', '')}</small>
+            </div>
+          </div>
+          <div className={s.agGate}>
+            <span>Paid per call</span>
+            <span className={s.agCoinRow}>
+              <i className={s.agCoin} aria-hidden>$</i>USDC · Solana
+            </span>
+          </div>
+          <ul className={s.agEp}>
+            {agentResources.map((r) => (
+              <li key={r.path}>
+                <span className={s.agVerb}>GET</span>
+                <span>
+                  {r.path}
+                  <span className={s.agWhat}>{r.desc}</span>
+                </span>
+                <span className={s.agCost}>$0.01</span>
+              </li>
+            ))}
+          </ul>
+          <p className={s.agFoot}>No account, no API key. A bad query is never charged.</p>
+        </div>
+      </div>
+      <div className={s.agLinks}>
+        <h3>For AI agents</h3>
+        <p>Everything an agent needs to find, price and call MyBoon on its own.</p>
+        <ul>
+          <li><a href={AGENT_GUIDE_URL} target="_blank" rel="noreferrer">Agent guide <span>The one file to read first</span><em>›</em></a></li>
+          <li><a href={AGENT_API_BASE} target="_blank" rel="noreferrer">Live menu <span>Resources, prices and payment details</span><em>›</em></a></li>
+          <li><a href={`${AGENT_API_BASE}/openapi.json`} target="_blank" rel="noreferrer">OpenAPI <span>Every resource, its filters and fields</span><em>›</em></a></li>
+        </ul>
+      </div>
+    </section>
+  )
+}
 
 /** Slide-to-confirm: drag the knob, or focus it and press Enter or Space. Resets after a moment. */
 function Slider({ label, ok }: { label: string; ok: string }) {
@@ -281,6 +435,7 @@ function Hero({ reduced, tick }: { reduced: boolean; tick: number }) {
       <p className={s.v2Tag}>MyBoon sticks market context to the next action — understand why it moved, then act in the same app.</p>
       <div className={s.copy}>
         <Ctas />
+        <AgentPill />
       </div>
     </section>
   )
@@ -473,6 +628,8 @@ export default function Landing() {
         <Tl d={{ x: 85, y: 66, w: 290, r: 4, dp: 0.2 }} m={{ x: 50, y: 73, w: 300, r: 3 }} node="d"><MoveCard /></Tl>
         <p className={s.line}><b>MyBoon sticks market context to the next action — understand why it moved, then act in the same app.</b></p>
       </section>
+
+      <ConnectAgents />
 
       <section className={s.end} id="try">
         <h2>
