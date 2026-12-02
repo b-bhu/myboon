@@ -423,10 +423,51 @@ With the flag off, `/x402/v1` is a plain 404 and none of these variables is read
 | `X402_PAY_TO` | none (required when on) | Public Solana address that receives payments. Never a private key. |
 | `X402_NETWORK` | `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (devnet) | Network the payment must use. |
 | `X402_FACILITATOR_URL` | `https://x402.org/facilitator` | Service that verifies and settles payments. |
-| `X402_PRICE_USD` | `0.01` | Price per paid call, the same for every resource. |
+| `X402_PRICE_USD` | `0.01` | Fallback price per paid call, for a resource with no entry in `packages/api/src/x402/pricing.ts`. |
+| `X402_BAZAAR_ENABLED` | off | Only the exact value `true` declares the x402 Bazaar discovery extension on each paid route. Nothing is listed while it is off. |
 
 If the flag is on but `X402_PAY_TO` is missing or not a valid address, the API
 logs one warning, keeps running, and `/x402/v1` stays a 404.
+
+**Prices (#990).** Each resource's price and description live in
+`packages/api/src/x402/pricing.ts`. Today every resource is $0.01:
+
+| Resource | Price per call |
+| --- | --- |
+| `entities` | $0.01 |
+| `entity-items` | $0.01 |
+| `latest-updates` | $0.01 |
+| `analyst` | $0.01 |
+
+A table price that is zero, negative or not a number is a code error, not a
+setting: the API logs one warning at startup, that resource is not sold (its path
+is a 404) and the other resources keep working.
+
+**Free agent pages.** These need no payment and write no log line:
+`GET /x402/v1` (the menu: prices, network, asset, pay-to and an example URL for
+each resource), `GET /x402/v1/guide.md` (the plain-text guide for agents, with the
+live origin, network and prices filled in) and `GET /x402/v1/openapi.json` (OpenAPI
+3.1, generated from the same table). The origin in these pages is the origin of
+the request that reached the API process.
+
+**Listing (pay-skills and Bazaar).** `docs/modules/x402/pay-skills/PAY.md` is the
+ready-to-submit pay-skills entry, and `docs/modules/x402/pay-skills/openapi.json`
+beside it is a snapshot. Regenerate the snapshot after any price or resource change:
+
+```
+pnpm --filter @myboon/api x402:openapi
+```
+
+Submitting the PAY.md entry to pay-skills is not done yet: pay-skills lists only
+endpoints that take mainnet payments.
+
+**Going from devnet to mainnet.** This section does not do any of these steps.
+Each one needs Bibhu's yes (#986 D6) and a CTO-approved VPS change first:
+
+1. Set up a mainnet facilitator account and key (for example Coinbase CDP). `X402_FACILITATOR_URL` then points at it.
+2. Make sure `X402_PAY_TO` has a USDC token account on mainnet (USDC mint `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`).
+3. Set `X402_NETWORK=solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` (mainnet). The menu, guide and OpenAPI follow it.
+4. Only then submit `PAY.md` to pay-skills, and set `X402_BAZAAR_ENABLED=true` if the Bazaar listing is wanted.
 
 **One-time setup for the pay-to wallet.** The facilitator rejects every payment
 until the pay-to address has a USDC token account on the network. Create it once,

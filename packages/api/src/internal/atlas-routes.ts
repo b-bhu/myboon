@@ -305,7 +305,8 @@ export function createInternalAtlasRoutes(config: InternalAtlasRoutesConfig): Ho
   return app
 }
 
-function allowedFields(spec: ResourceSpec): string[] {
+/** The columns a caller may name: the resource's columns plus its flattened entity fields (#990 reuses this for the menu and OpenAPI). */
+export function allowedFields(spec: ResourceSpec): string[] {
   return [...spec.columns, ...(spec.embed?.fields.map((f) => `entity_${f}`) ?? [])]
 }
 

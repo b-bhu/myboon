@@ -19,6 +19,7 @@
     "tokens:icons": "tsx scripts/fetch-token-icons.ts",
     "x402:pay": "tsx scripts/x402-pay.ts",
     "x402:usage": "tsx scripts/x402-usage.ts",
+    "x402:openapi": "tsx scripts/x402-openapi.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
@@ -28,6 +29,7 @@
     "@solana/kit": "8.6.0",
     "@supabase/supabase-js": "2.98.0",
     "@x402/core": "2.33.0",
+    "@x402/extensions": "2.33.0",
     "@x402/hono": "2.33.0",
     "@x402/svm": "2.33.0",
     "dotenv": "^16.0.0",

@@ -6,6 +6,7 @@ import type { FacilitatorClient } from '@x402/core/server'
 import { loadApiConfig } from '../bootstrap/config.js'
 import { parseX402Config } from './config.js'
 import { createX402Routes } from './routes.js'
+import { PRICING, type PriceTable } from './pricing.js'
 import { PUBLIC_ATLAS_RESOURCES } from './public-resources.js'
 
 // Fixed fake values. PAY_TO is a valid base58 address; nothing here touches the network.
@@ -49,7 +50,7 @@ function fakeFacilitator(): FakeFacilitator {
 interface Upstream { url: URL; table: string }
 
 /** Every x402 log line the app writes (#991) goes to `lines`; `rows` sets how many rows the upstream returns. */
-function buildApp(options: { facilitator?: FakeFacilitator; upstreamStatus?: number; rows?: number } = {}) {
+function buildApp(options: { facilitator?: FakeFacilitator; upstreamStatus?: number; rows?: number; pricing?: PriceTable; priceUsd?: string; bazaarEnabled?: boolean } = {}) {
   const facilitator = options.facilitator ?? fakeFacilitator()
   const upstream: Upstream[] = []
   const lines: string[] = []
@@ -64,12 +65,14 @@ function buildApp(options: { facilitator?: FakeFacilitator; upstreamStatus?: num
     network: NETWORK,
     payTo: PAY_TO,
     facilitatorUrl: 'https://facilitator.invalid',
-    priceUsd: '0.01',
+    priceUsd: options.priceUsd ?? '0.01',
+    bazaarEnabled: options.bazaarEnabled ?? false,
     supabaseUrl: 'https://project.supabase.co',
     serviceRoleKey: 'service-role-key',
     facilitator,
     fetchImpl,
     log: (line) => { lines.push(line) },
+    pricing: options.pricing,
   }))
   return { app: root, facilitator, upstream, lines }
 }
@@ -127,7 +130,9 @@ test('parseX402Config: off unless enabled, names a bad pay-to or price, applies 
     payTo: PAY_TO,
     facilitatorUrl: 'https://x402.org/facilitator',
     priceUsd: '0.01',
+    bazaarEnabled: false,
   })
+  assert.equal((parseX402Config({ x402Enabled: true, x402PayTo: PAY_TO, x402BazaarEnabled: true }) as { bazaarEnabled: boolean }).bazaarEnabled, true)
 })
 
 test('loadApiConfig reads the X402_* values only when X402_ENABLED is exactly true', () => {
@@ -138,6 +143,11 @@ test('loadApiConfig reads the X402_* values only when X402_ENABLED is exactly tr
   const on = loadApiConfig({ ...base, X402_ENABLED: 'true', X402_PAY_TO: ` ${PAY_TO} ` })
   assert.equal(on.x402Enabled, true)
   assert.equal(on.x402PayTo, PAY_TO)
+  // X402_BAZAAR_ENABLED (#990) is read only when X402_ENABLED is on, and only the exact value `true` counts.
+  assert.equal(on.x402BazaarEnabled, false)
+  assert.equal(loadApiConfig({ ...base, X402_ENABLED: 'true', X402_PAY_TO: PAY_TO, X402_BAZAAR_ENABLED: 'true' }).x402BazaarEnabled, true)
+  assert.equal(loadApiConfig({ ...base, X402_ENABLED: 'true', X402_PAY_TO: PAY_TO, X402_BAZAAR_ENABLED: '1' }).x402BazaarEnabled, false)
+  assert.equal(loadApiConfig({ ...base, X402_BAZAAR_ENABLED: 'true' }).x402BazaarEnabled, undefined)
 })
 
 test('GET /x402/v1 is free and lists exactly the four public resources with public columns and buyer filters', async () => {
@@ -433,6 +443,7 @@ test('with no log option the lines go to console.log', async () => {
     payTo: PAY_TO,
     facilitatorUrl: 'https://facilitator.invalid',
     priceUsd: '0.01',
+    bazaarEnabled: false,
     supabaseUrl: 'https://project.supabase.co',
     serviceRoleKey: 'service-role-key',
     facilitator: fakeFacilitator(),
@@ -452,4 +463,130 @@ test('the public resource list is the four resources from the #988 table', () =>
     { visibility: 'eq.live' },
     { decision: 'eq.keep' },
   ])
+})
+
+test('behind the TLS proxy the menu links use the forwarded https scheme and host', async () => {
+  const { app } = buildApp()
+  const res = await app.request('http://127.0.0.1:3000/x402/v1', { headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'api.myboon.tech' } })
+  const body = await res.json() as { guide: string }
+  assert.equal(body.guide, 'https://api.myboon.tech/x402/v1/guide.md')
+})
+
+test('GET /x402/v1 is free and returns the #990 menu with payment details and each resource price, description and example', async () => {
+  const { app, facilitator, upstream } = buildApp()
+  const res = await app.request('https://api.test/x402/v1')
+  assert.equal(res.status, 200)
+  const body = await res.json() as { name: string; guide: string; payment: Record<string, unknown>; resources: Array<Record<string, unknown>> }
+  assert.equal(body.name, 'MyBoon')
+  assert.equal(body.guide, 'https://api.test/x402/v1/guide.md')
+  assert.deepEqual(body.payment, { x402Version: 2, scheme: 'exact', network: NETWORK, asset: USDC_DEVNET, payTo: PAY_TO })
+  assert.deepEqual(body.resources.map((r) => r.name), RESOURCES)
+  const entities = body.resources[0]
+  assert.deepEqual(Object.keys(entities), ['name', 'description', 'priceUsd', 'sort', 'columns', 'filters', 'example'])
+  assert.equal(entities.description, PRICING.entities.description)
+  assert.equal(entities.priceUsd, 0.01)
+  assert.equal(entities.sort, 'updated_at')
+  assert.equal(entities.example, 'https://api.test/x402/v1/entities?since=24h&limit=10')
+  assert.equal(upstream.length, 0)
+  assert.equal(facilitator.verifies, 0)
+})
+
+test('GET /x402/v1/guide.md is free, text/markdown, with the origin, network and prices filled in, sections in order', async () => {
+  const { app, facilitator, upstream, lines } = buildApp()
+  const res = await app.request('https://api.test/x402/v1/guide.md')
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('content-type'), 'text/markdown; charset=utf-8')
+  const text = await res.text()
+  assert.doesNotMatch(text, /\{\{/, 'no placeholder is left')
+  assert.ok(text.includes('https://api.test/x402/v1'))
+  assert.ok(text.includes(NETWORK))
+  assert.ok(text.includes('`entities` ($0.01 per call)'))
+  assert.ok(text.includes('- `entities`: `type`, `q`'), 'each resource lists its filters')
+  const headings = ['## What MyBoon sells', '## How to pay', '## Query parameters', '## Client example', '## Failed reads', '## The command-line client']
+  const positions = headings.map((h) => text.indexOf(h))
+  assert.ok(positions.every((p) => p >= 0), 'every section is present')
+  assert.deepEqual(positions, [...positions].sort((a, b) => a - b), 'sections are in order')
+  const code = text.split('```ts')[1].split('```')[0].trim().split('\n')
+  assert.ok(code.length <= 15, `client example is ${code.length} lines`)
+  assert.match(text, /x402:pay/)
+  assert.equal(upstream.length, 0)
+  assert.equal(facilitator.verifies, 0)
+  assert.deepEqual(lines, [])
+})
+
+test('GET /x402/v1/openapi.json is free, OpenAPI 3.1, for the request origin, one operation per resource', async () => {
+  const { app, facilitator, lines } = buildApp()
+  const res = await app.request('https://api.test/x402/v1/openapi.json')
+  assert.equal(res.status, 200)
+  const doc = await res.json() as { openapi: string; servers: unknown; paths: Record<string, { get: { responses: Record<string, unknown> } }> }
+  assert.equal(doc.openapi, '3.1.0')
+  assert.deepEqual(doc.servers, [{ url: 'https://api.test' }])
+  assert.deepEqual(Object.keys(doc.paths), RESOURCES.map((n) => `/x402/v1/${n}`))
+  for (const path of Object.keys(doc.paths)) assert.ok(doc.paths[path].get.responses['402'], path)
+  assert.equal(facilitator.verifies, 0)
+  assert.deepEqual(lines, [])
+})
+
+test('the menu, guide and OpenAPI file write no log line and are never checked for payment', async () => {
+  const { app, facilitator, lines } = buildApp()
+  for (const path of ['/x402/v1', '/x402/v1/guide.md', '/x402/v1/openapi.json']) {
+    assert.equal((await app.request(path)).status, 200, path)
+  }
+  assert.equal(facilitator.verifies, 0)
+  assert.deepEqual(lines, [])
+})
+
+test('each paid 402 carries its own description and mimeType application/json', async () => {
+  const { app } = buildApp()
+  for (const name of RESOURCES) {
+    const res = await app.request(`/x402/v1/${name}`)
+    const required = decodeHeader(res.headers.get('PAYMENT-REQUIRED'))
+    assert.equal(required.resource.description, PRICING[name].description, name)
+    assert.equal(required.resource.mimeType, 'application/json', name)
+  }
+})
+
+test('a table price wins; a table entry without a price, or a missing entry, uses X402_PRICE_USD', async () => {
+  const { app } = buildApp({
+    priceUsd: '0.02',
+    pricing: {
+      entities: { priceUsd: '0.05', description: PRICING.entities.description },
+      'entity-items': PRICING['entity-items'],
+      'latest-updates': PRICING['latest-updates'],
+    },
+  })
+  assert.equal((await challenge(app, '/x402/v1/entities')).accepted.amount, '50000')
+  assert.equal((await challenge(app, '/x402/v1/entity-items')).accepted.amount, '20000')
+  const analyst = await challenge(app, '/x402/v1/analyst')
+  assert.equal(analyst.accepted.amount, '20000')
+  assert.equal(analyst.resource.description, 'Atlas analyst')
+})
+
+test('a zero table price writes one warning, that resource is 404 and never served, and the others still answer 402', async () => {
+  let built!: ReturnType<typeof buildApp>
+  const warnings = await captureLogs(async () => {
+    built = buildApp({ pricing: { ...PRICING, entities: { priceUsd: '0', description: 'x' } } })
+  })
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /^\[x402\] price for entities/)
+  const { app, upstream } = built
+  assert.equal((await app.request('/x402/v1/entities')).status, 404)
+  assert.equal(upstream.length, 0)
+  for (const name of ['entity-items', 'latest-updates', 'analyst']) {
+    assert.equal((await app.request(`/x402/v1/${name}`)).status, 402, name)
+  }
+  const menu = await (await app.request('/x402/v1')).json() as { resources: Array<{ name: string }> }
+  assert.deepEqual(menu.resources.map((r) => r.name), ['entity-items', 'latest-updates', 'analyst'])
+  const openapi = await (await app.request('/x402/v1/openapi.json')).json() as { paths: Record<string, unknown> }
+  assert.ok(!('/x402/v1/entities' in openapi.paths))
+})
+
+test('the Bazaar discovery extension is declared on the 402 only when X402_BAZAAR_ENABLED is on', async () => {
+  const off = buildApp()
+  const offRequired = decodeHeader((await off.app.request('/x402/v1/entities')).headers.get('PAYMENT-REQUIRED'))
+  assert.equal(offRequired.extensions, undefined)
+  const on = buildApp({ bazaarEnabled: true })
+  const onRequired = decodeHeader((await on.app.request('/x402/v1/entities')).headers.get('PAYMENT-REQUIRED'))
+  assert.ok(onRequired.extensions?.bazaar, 'bazaar extension present')
+  assert.equal(onRequired.extensions.bazaar.info.input.type, 'http')
 })
