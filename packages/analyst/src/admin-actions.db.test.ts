@@ -1,8 +1,9 @@
 /**
- * #959 Internal API (B) Part 1 + #977 Part 2a (move-item): the atlas.admin_* functions and the
- * append-only atlas.admin_actions log, on a throwaway LOCAL Postgres (ANALYST_TEST_ADMIN_URL;
- * skipped when unset). createThrowawayDatabase applies every migration, so both this issue's
- * and #959's are on the database. Functions run as service_role, the role the API uses.
+ * #959 Internal API (B) Part 1, #977 Part 2a (move-item) and #978 Part 2b (rerun-signal): the
+ * atlas.admin_* functions and the append-only atlas.admin_actions log, on a throwaway LOCAL
+ * Postgres (ANALYST_TEST_ADMIN_URL; skipped when unset). createThrowawayDatabase applies every
+ * migration, so #959's, #977's and this issue's are all on the database. Functions run as
+ * service_role, the role the API uses.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { join } from 'node:path';
@@ -15,11 +16,14 @@ const MIGRATION = '20261201053000_atlas_admin_actions.sql';
 const ROLLBACK = '20261201053000_atlas_admin_actions.down.sql';
 const MOVE_MIGRATION = '20261202113000_atlas_admin_move_item.sql';
 const MOVE_ROLLBACK = '20261202113000_atlas_admin_move_item.down.sql';
+const RERUN_MIGRATION = '20261202130000_atlas_admin_rerun_signal.sql';
+const RERUN_ROLLBACK = '20261202130000_atlas_admin_rerun_signal.down.sql';
 const FUNCTIONS = [
   'atlas.admin_edit_entity(text,text,jsonb,text)',
   'atlas.admin_review_entity(text,text,text,text)',
   'atlas.admin_undo(text,bigint,text)',
   'atlas.admin_move_item(text,uuid,text,text)',
+  'atlas.admin_rerun_signal(text,text,text)',
 ];
 
 type Row = Record<string, unknown>;
@@ -62,6 +66,9 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
   /** #977: p_to_slug by slug; p_item_id cast from text like PostgREST's JSON round-trip does. */
   const move = (itemId: unknown, toSlug: string) =>
     as('service_role', 'select * from atlas.admin_move_item($1, $2::uuid, $3, $4)', ['bibhu', itemId, toSlug, 'wrong entity']);
+  /** #978: p_signal_id as the API sends it (text), reason as given. */
+  const rerun = (signalId: unknown, reason: string | null = 'analyst missed it') =>
+    as('service_role', 'select * from atlas.admin_rerun_signal($1, $2, $3)', ['bibhu', signalId, reason]);
 
   async function newSignal(): Promise<string> {
     const id = `sig-${randomBytes(6).toString('hex')}`;
@@ -309,6 +316,153 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     }
   });
 
+  // #978 rerun-signal: reset a signal so the analyst claims it again, and the undo special case.
+  const signalRow = async (id: unknown) => (await q('select * from atlas.signals where signal_id = $1', [id]))[0]!;
+  /** The signal row and its decision row (or null) as jsonb, to compare before and after. */
+  const snapshot = async (id: unknown) => (await q(
+    `select (select to_jsonb(s) from atlas.signals s where s.signal_id = $1) as signal,
+            (select to_jsonb(d) from atlas.decisions d where d.signal_id = $1) as decision`, [id]))[0]!;
+  /** A decision as PgHandoffSink writes it: keep = pending, ignore/unclear = none; emStatus null = a legacy row. */
+  async function newDecision(signalId: unknown, emStatus: string | null, decision = 'ignore'): Promise<Row> {
+    return (await q(
+      `insert into atlas.decisions (schema_version, signal_id, analyst_version, decision, reason, targets, handoff, handoff_version, em_status)
+       values (1, $1, 'analyst-test', $2, 'first pass', '[]'::jsonb, '{"decision":"x"}'::jsonb, 1, $3) returning *`,
+      [signalId, decision, emStatus]))[0]!;
+  }
+  /** A live claim (or an expired one with a negative interval), as signal_claim sets it. */
+  const claimSignal = (id: unknown, expiresIn = '5 minutes') => q(
+    `update atlas.signals set claimed_by = 'worker-test', claim_token = gen_random_uuid(), claim_expires_at = now() + $2::interval where signal_id = $1`,
+    [id, expiresIn]);
+
+  it('#978 rerun with no decision: one log row, before and after hold only the signal, and the signal is reset to received', async () => {
+    const id = await newSignal();
+    await q(`update atlas.signals set status = 'parked', parked_reason = 'unclear: test', attempts = 2, last_error = 'boom',
+             next_attempt_at = now() + interval '1 day' where signal_id = $1`, [id]);
+    const beforeSignal = (await snapshot(id)).signal;
+    const [row] = await rerun(id);
+    expect(row).toMatchObject({
+      caller: 'bibhu', action: 'rerun_signal', reason: 'analyst missed it', undo_of: null,
+      target: { signal_id: id }, params: { signal_id: id },
+    });
+    expect(Object.keys(row!.before as Row)).toEqual(['atlas.signals']);
+    expect(Object.keys(row!.after as Row)).toEqual(['atlas.signals']);
+    expect((row!.before as Row)['atlas.signals']).toEqual({ [id as string]: beforeSignal });
+    expect(Object.keys((row!.after as Row)['atlas.signals'] as Row)).toEqual([id]);
+    expect(await signalRow(id)).toMatchObject({
+      status: 'received', attempts: 0, parked_reason: null, last_error: null, claim_token: null, claim_expires_at: null, claimed_by: null,
+    });
+    expect((await q('select next_attempt_at <= now() ok from atlas.signals where signal_id = $1', [id]))[0]!.ok).toBe(true);
+    expect((await snapshot(id)).decision).toBeNull();
+  });
+
+  it('#978 rerun with a none decision: the decision is in before and after, unchanged, and keeps its id', async () => {
+    const id = await newSignal();
+    const d = await newDecision(id, 'none');
+    const before = await snapshot(id);
+    const [row] = await rerun(id);
+    expect(Object.keys(row!.before as Row).sort()).toEqual(['atlas.decisions', 'atlas.signals']);
+    expect(Object.keys(row!.after as Row).sort()).toEqual(['atlas.decisions', 'atlas.signals']);
+    expect((row!.before as Row)['atlas.decisions']).toEqual({ [d.id as string]: before.decision });
+    expect((row!.after as Row)['atlas.decisions']).toEqual((row!.before as Row)['atlas.decisions']);
+    expect(await snapshot(id)).toEqual({ signal: expect.objectContaining({ status: 'received' }), decision: before.decision });
+  });
+
+  it('#978 rerun is 409 (MBA09) for a pending, story or legacy null decision, a deleted signal, or a claimed signal; nothing changes and nothing is logged', async () => {
+    const pending = await newSignal();
+    await newDecision(pending, 'pending', 'keep');
+    const story = await newSignal();
+    await newDecision(story, 'pending', 'keep');
+    await q(`update atlas.decisions set em_status = 'story' where signal_id = $1`, [story]);
+    const legacy = await newSignal();
+    await newDecision(legacy, null);
+    const deleted = await newSignal();
+    await q(`update atlas.signals set status = 'deleted' where signal_id = $1`, [deleted]);
+    const claimed = await newSignal();
+    await claimSignal(claimed);
+    const n = await logCount();
+    for (const id of [pending, story, legacy, deleted, claimed]) {
+      const before = await snapshot(id);
+      await expect(rerun(id), id as string).rejects.toMatchObject({ code: 'MBA09' });
+      expect(await snapshot(id), id as string).toEqual(before);
+    }
+    expect(await logCount()).toBe(n);
+  });
+
+  it('#978 rerun of an unknown signal gives MBA04 (404); a missing, blank or over-200-character signal id gives MBA00 (400)', async () => {
+    const call = (id: unknown) => fails('service_role', 'select * from atlas.admin_rerun_signal($1, $2, $3)', ['bibhu', id, null]);
+    expect((await call('no-such-signal')).code).toBe('MBA04');
+    for (const bad of [null, '', '   ', 'x'.repeat(201)]) {
+      expect((await call(bad)).code, JSON.stringify(bad).slice(0, 12)).toBe('MBA00');
+    }
+  });
+
+  it('#978 an expired claim is not a claim: the re-run goes ahead and clears the claim fields', async () => {
+    const id = await newSignal();
+    await claimSignal(id, '-1 minute');
+    const [row] = await rerun(id);
+    expect(row).toMatchObject({ action: 'rerun_signal' });
+    expect(await signalRow(id)).toMatchObject({ status: 'received', claimed_by: null, claim_token: null, claim_expires_at: null });
+  });
+
+  it('#978 undo before the analyst picks the re-run up restores the signal and the none decision exactly as before', async () => {
+    const id = await newSignal();
+    await newDecision(id, 'none');
+    await q(`update atlas.signals set status = 'analysed', attempts = 1 where signal_id = $1`, [id]);
+    const before = await snapshot(id);
+    const [action] = await rerun(id);
+    const [u] = await undo(action!.id);
+    expect(u).toMatchObject({ caller: 'bibhu', action: 'undo', undo_of: action!.id, reason: 'oops' });
+    expect(await snapshot(id)).toEqual(before);
+  });
+
+  it('#978 undo after the analyst upserted the none decision to pending (no items) restores the signal and the decision to before; the id is kept', async () => {
+    const id = await newSignal();
+    const d = await newDecision(id, 'none');
+    await q(`update atlas.signals set status = 'analysed' where signal_id = $1`, [id]);
+    const before = await snapshot(id);
+    const [action] = await rerun(id);
+    // The analyst's second save, in place (what the #978 upsert does for a none row).
+    await q(`update atlas.signals set status = 'analysed', attempts = 1 where signal_id = $1`, [id]);
+    await q(`update atlas.decisions set decision = 'keep', reason = 'second pass', targets = '[]'::jsonb,
+             handoff = '{"decision":"keep"}'::jsonb, em_status = 'pending' where signal_id = $1`, [id]);
+    expect((await q('select id from atlas.decisions where signal_id = $1', [id]))[0]!.id).toBe(d.id);
+    await undo(action!.id);
+    expect(await snapshot(id)).toEqual(before);
+  });
+
+  it('#978 undo is 409 (MBA09, nothing changes) when the decision moved past none/pending, when entity items exist, when the signal is claimed, when a decision appeared after a no-decision re-run, or when undone twice', async () => {
+    const moved = await newSignal();
+    await newDecision(moved, 'none');
+    const [movedAction] = await rerun(moved);
+    await q(`update atlas.decisions set decision = 'keep', em_status = 'pending', targets = '[]'::jsonb, handoff = '{"decision":"keep"}'::jsonb where signal_id = $1`, [moved]);
+    await q(`update atlas.decisions set em_status = 'story' where signal_id = $1`, [moved]);
+
+    const withItems = await newSignal();
+    await newDecision(withItems, 'none');
+    const [itemsAction] = await rerun(withItems);
+    await newItem((await newEntity()).id, { signalId: withItems });
+
+    const claimedNow = await newSignal();
+    await newDecision(claimedNow, 'none');
+    const [claimedAction] = await rerun(claimedNow);
+    await claimSignal(claimedNow);
+
+    const appeared = await newSignal();
+    const [appearedAction] = await rerun(appeared);
+    await newDecision(appeared, 'pending', 'keep');
+
+    const twice = await newSignal();
+    await newDecision(twice, 'none');
+    const [twiceAction] = await rerun(twice);
+    await undo(twiceAction!.id);
+
+    for (const [id, action] of [[moved, movedAction], [withItems, itemsAction], [claimedNow, claimedAction], [appeared, appearedAction], [twice, twiceAction]] as const) {
+      const before = await snapshot(id);
+      await expect(undo(action!.id), id as string).rejects.toMatchObject({ code: 'MBA09' });
+      expect(await snapshot(id), id as string).toEqual(before);
+    }
+  });
+
   it('update, delete and truncate on atlas.admin_actions raise errors, even for the owner', async () => {
     const e = await newEntity();
     const [action] = await edit(e.slug as string, { name: 'Logged' });
@@ -329,7 +483,8 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
 
   it('anon and authenticated cannot execute any admin_* function; service_role has no write grants on the log', async () => {
     for (const fn of FUNCTIONS) {
-      for (const role of ['anon', 'authenticated', 'public']) {
+      // analyst_worker writes decisions through its own grants, never through the admin functions (#978).
+      for (const role of ['anon', 'authenticated', 'public', 'analyst_worker']) {
         const [r] = await q(`select has_function_privilege($1, $2, 'execute') ok`, [role, fn]);
         expect(r!.ok, `${role} ${fn}`).toBe(false);
       }
@@ -341,6 +496,9 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     expect((await fails('authenticated', `select * from atlas.admin_edit_entity('bibhu', $1, '{"name":"x"}', null)`, [e.slug])).code).toBe('42501');
     expect((await fails('anon', `select * from atlas.admin_move_item('bibhu', '00000000-0000-7000-8000-000000000000', 'x', null)`)).code).toBe('42501');
     expect((await fails('authenticated', `select * from atlas.admin_move_item('bibhu', '00000000-0000-7000-8000-000000000000', 'x', null)`)).code).toBe('42501');
+    expect((await fails('anon', `select * from atlas.admin_rerun_signal('bibhu', 'no-such-signal', null)`)).code).toBe('42501');
+    expect((await fails('authenticated', `select * from atlas.admin_rerun_signal('bibhu', 'no-such-signal', null)`)).code).toBe('42501');
+    expect((await fails('anon', `select * from atlas.admin_undo('bibhu', 1, null)`)).code).toBe('42501');
     for (const priv of ['insert', 'update', 'delete', 'truncate']) {
       const [r] = await q(`select has_table_privilege('service_role', 'atlas.admin_actions', $1) ok`, [priv]);
       expect(r!.ok, priv).toBe(false);
@@ -379,16 +537,21 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
        order by 1`)).rows.map((r) => r.n as string);
     try {
       const up = await objects();
-      expect(up).toEqual(expect.arrayContaining(['rel admin_actions', 'rel admin_actions_log', 'fn admin_edit_entity', 'fn admin_review_entity', 'fn admin_undo', 'fn admin_move_item']));
-      // Rollbacks run in reverse order of the migrations: admin_move_item RETURNS
-      // atlas.admin_actions, so the #959 down can only drop the table after the move function is gone.
+      expect(up).toEqual(expect.arrayContaining(['rel admin_actions', 'rel admin_actions_log', 'fn admin_edit_entity', 'fn admin_review_entity', 'fn admin_undo', 'fn admin_move_item', 'fn admin_rerun_signal']));
+      // Rollbacks run in reverse order of the migrations: admin_move_item and admin_rerun_signal RETURN
+      // atlas.admin_actions, so the #959 down can only drop the table after both functions are gone.
+      // The rerun down also puts admin_undo back to its #959 body while the table still exists.
+      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, RERUN_ROLLBACK));
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MOVE_ROLLBACK));
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, ROLLBACK));
       expect(await objects()).toEqual([]);
+      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, RERUN_ROLLBACK)); // idempotent, also after the #959 down
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MOVE_ROLLBACK)); // idempotent
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, ROLLBACK)); // idempotent
+      expect(await objects()).toEqual([]);
       await applySqlFile(fresh.url, join(MIGRATIONS_DIR, MIGRATION));
       await applySqlFile(fresh.url, join(MIGRATIONS_DIR, MOVE_MIGRATION));
+      await applySqlFile(fresh.url, join(MIGRATIONS_DIR, RERUN_MIGRATION));
       expect(await objects()).toEqual(up);
     } finally {
       await c.end();

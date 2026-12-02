@@ -170,3 +170,20 @@ test('actions lists the log with filters, without an index lookup', async () => 
   assert.equal(calls.length, 1)
   assert.equal(calls[0].url.toString(), 'https://api.example.test/internal/atlas/actions?undone=false&caller=bibhu')
 })
+
+test('#978 action rerun-signal POSTs --signal-id as signal_id; --reason is optional', async () => {
+  const { calls, fetchImpl } = fakeFetch(logRow)
+  assert.equal(await runCli(['action', 'rerun-signal', '--signal-id', 'sig-abc', '--reason', 'analyst missed it'], OWN, { ...io(), fetchImpl }), 0)
+  assert.equal(calls[0].url.pathname, '/internal/atlas/actions/rerun-signal')
+  assert.equal(calls[0].method, 'POST')
+  assert.deepEqual(calls[0].body, { signal_id: 'sig-abc', reason: 'analyst missed it' })
+  assert.equal(await runCli(['action', 'rerun-signal', '--signal-id', 'sig-abc'], OWN, { ...io(), fetchImpl }), 0)
+  assert.deepEqual(calls[1].body, { signal_id: 'sig-abc' })
+})
+
+test('#978 action usage names rerun-signal and --signal-id', async () => {
+  const usage = io()
+  assert.equal(await runCli(['action'], OWN, { ...usage, fetchImpl: fakeFetch(logRow).fetchImpl }), 2)
+  assert.match(usage.err.join(''), /rerun-signal/)
+  assert.match(usage.err.join(''), /--signal-id/)
+})

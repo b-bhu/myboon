@@ -30,7 +30,12 @@ tables: everything it touches is created by
   summaries**: its work ends at the handoff (below). `PgHandoffSink` records
   the `atlas.decisions` row (decision, reason, the one entity pick in
   `targets`, `summary` null); other targets are dropped with a
-  `target_dropped` log line, and no entity is ever created (#567). `pgCandidateLookup` is
+  `target_dropped` log line, and no entity is ever created (#567). A re-run
+  (#978, `rerun-signal`) saves the same signal again: the existing row is
+  replaced in place only while its `em_status` is `none`, and keeps its `id`
+  (so `entity_context.decision_id` stays valid). A row the entity manager has
+  touched (`pending`, `claimed`, `story`, ... or null) is never overwritten, and
+  the save does nothing to it. `pgCandidateLookup` is
   the read-only #566 candidate fetch.
 - `src/session.ts` — the analyst session and type-first matching (#567, see
   below).
@@ -55,7 +60,10 @@ one `atlas.decisions` insert: `handoff` (the AnalystHandoff JSON snapshot),
 `handoff_version` (1) and `em_status` (`pending` for every keep, entity null =
 growth path; `none` for ignore/unclear), the entity manager's claim queue. The
 columns and the analyst_worker grants come from DB Guy's migration
-`20261105150000_atlas_em_handoff.sql` (#581), which must be applied first.
+`20261105150000_atlas_em_handoff.sql` (#581), which must be applied first. The
+re-run upsert (#978) needs `20261202130000_atlas_admin_rerun_signal.sql`: its
+update grant on the eight analyst columns and its UPDATE policy, which only
+lets the analyst write rows whose `em_status` is `none`.
 
 ## Entity matching (#567, shortlist + one pick)
 

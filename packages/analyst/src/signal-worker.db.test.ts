@@ -5,11 +5,13 @@
  * setup only (truncate, seed entities/signals, resets) and assertion reads. Claim and finish use the
  * existing atlas.signal_* functions (#478/#479). The handoff goes to a HandoffSink: the
  * in-memory sink, and PgHandoffSink writing the atlas.decisions row only (#571: no items). The LLM, Jev and Clef are scripted (answers, errors, timeouts).
+ * The #978 upsert (a second save over a none decision) runs on analystPool, connected as analyst_worker, the role the analyst uses in
+ * production, so the migration grants and the UPDATE policy are what is tested. The LLM, Jev and Clef are scripted (answers, errors, timeouts).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { Pool } from 'pg';
 import { createThrowawayDatabase, type ThrowawayDatabase } from '@myboon/atlas-schema';
-import { ANALYST_OUTPUT_SCHEMA_VERSION, parseAnalystHandoff, parseAnalystOutput } from '@myboon/contracts';
+import { ANALYST_OUTPUT_SCHEMA_VERSION, parseAnalystHandoff, parseAnalystOutput, type AnalystHandoff } from '@myboon/contracts';
 
 import { DeciderError, type Decider, type DecisionCase } from './deciders.js';
 import {
@@ -62,6 +64,8 @@ describe.skipIf(ADMIN_URL === '')('#504 D36 analyst worker (local Postgres)', ()
   let pool: Pool;
   /** The worker/sink pool: same throwaway DB with every connection running as service_role. */
   let svcPool: Pool;
+  /** The analyst's own role (analyst_worker, #512): the PgHandoffSink upsert tests run here (#978). */
+  let analystPool: Pool;
   let sink: InMemoryHandoffSink;
   const logs: JevLogEntry[] = [];
   const opts = (o: Partial<D36Options>): D36Options => ({
@@ -77,8 +81,10 @@ describe.skipIf(ADMIN_URL === '')('#504 D36 analyst worker (local Postgres)', ()
     pool = new Pool({ connectionString: db.url, max: 4 });
     svcPool = new Pool({ connectionString: db.url, max: 4 });
     svcPool.on('connect', (c) => c.query('set role service_role'));
+    analystPool = new Pool({ connectionString: db.url, max: 4 });
+    analystPool.on('connect', (c) => c.query('set role analyst_worker'));
   });
-  afterAll(async () => { await pool?.end(); await svcPool?.end(); await db?.drop(); });
+  afterAll(async () => { await pool?.end(); await svcPool?.end(); await analystPool?.end(); await db?.drop(); });
   beforeEach(async () => {
     logs.length = 0;
     sink = new InMemoryHandoffSink();
@@ -250,9 +256,10 @@ describe.skipIf(ADMIN_URL === '')('#504 D36 analyst worker (local Postgres)', ()
   });
 
   it('#571 the same signal processed twice gives one atlas.decisions row and no items', async () => {
-    await processNextD36(svcPool, opts({ sink: new PgHandoffSink(svcPool) }));
+    // Both saves run as analyst_worker: the second one is the #978 upsert, which service_role has no grant for.
+    await processNextD36(svcPool, opts({ sink: new PgHandoffSink(analystPool) }));
     await pool.query("update atlas.signals set status = 'received', next_attempt_at = now() where signal_id = $1", [KALSHI.signal_id]);
-    await processNextD36(svcPool, opts({ sink: new PgHandoffSink(svcPool) }));
+    await processNextD36(svcPool, opts({ sink: new PgHandoffSink(analystPool) }));
     expect((await pool.query('select count(*)::int n from atlas.decisions where signal_id = $1', [KALSHI.signal_id])).rows[0].n).toBe(1);
     expect(await itemCount()).toBe(0);
   });
@@ -297,6 +304,70 @@ describe.skipIf(ADMIN_URL === '')('#504 D36 analyst worker (local Postgres)', ()
       { event: 'target_dropped', signal_id: KALSHI.signal_id, entity: 'coinbase', reason: 'one main entity per signal (#567)' },
     ]);
     expect((await pool.query('select count(*)::int n from atlas.entities')).rows[0].n).toBe(before);
+  });
+
+  describe('#978 re-run: the analyst upsert over a none decision (PgHandoffSink.save as analyst_worker)', () => {
+    const analystSink = () => new PgHandoffSink(analystPool);
+    /** The one decision row for the Kalshi signal, with its id. */
+    const stored = async () => (await pool.query(
+      'select id, decision, reason, em_status, handoff from atlas.decisions where signal_id = $1', [KALSHI.signal_id])).rows[0];
+    let keep: AnalystHandoff;
+    let ignore: AnalystHandoff;
+    beforeEach(async () => {
+      // A keep and an ignore handoff for the same signal, each from a real analysis run (the second run re-queues the signal).
+      keep = (await processNextD36(svcPool, opts({})))!.handoff!;
+      await pool.query("update atlas.signals set status = 'received', next_attempt_at = now() where signal_id = $1", [KALSHI.signal_id]);
+      ignore = (await processNextD36(svcPool, opts({ primary: scripted('jev', () => 'ignore') })))!.handoff!;
+    });
+
+    it('a first-time save inserts the row as before: a keep is pending', async () => {
+      await analystSink().save(keep);
+      expect(await stored()).toMatchObject({ decision: 'keep', reason: keep.reason, em_status: 'pending' });
+      expect(parseAnalystHandoff((await stored()).handoff)).toEqual(keep);
+    });
+
+    it('a second save over a none decision replaces it in place: same id, the new decision, pending for a keep', async () => {
+      await analystSink().save(ignore);
+      const first = await stored();
+      expect(first).toMatchObject({ decision: 'ignore', em_status: 'none' });
+      await analystSink().save(keep);
+      const second = await stored();
+      expect(second.id).toBe(first.id);
+      expect(second).toMatchObject({ decision: 'keep', reason: keep.reason, em_status: 'pending' });
+      expect(parseAnalystHandoff(second.handoff)).toEqual(keep);
+      expect((await pool.query('select count(*)::int n from atlas.decisions')).rows[0].n).toBe(1);
+    });
+
+    it('a pending row is not overwritten: the save resolves, changes nothing and keeps the id', async () => {
+      await analystSink().save(keep);
+      const before = await stored();
+      await expect(analystSink().save({ ...ignore, reason: 'must not land' })).resolves.toBeUndefined();
+      expect(await stored()).toEqual(before);
+    });
+
+    it('a story row and a legacy row with em_status null are not overwritten', async () => {
+      await analystSink().save(keep);
+      await pool.query("update atlas.decisions set em_status = 'story' where signal_id = $1", [KALSHI.signal_id]);
+      const story = await stored();
+      await analystSink().save(ignore);
+      expect(await stored()).toEqual(story);
+      await pool.query('update atlas.decisions set em_status = null where signal_id = $1', [KALSHI.signal_id]);
+      const legacy = await stored();
+      await analystSink().save(ignore);
+      expect(await stored()).toEqual(legacy);
+    });
+
+    it('analyst_worker can update a none row but not a pending row (UPDATE policy), and not an entity-manager column (grant)', async () => {
+      await analystSink().save(ignore);
+      const none = await analystPool.query("update atlas.decisions set reason = 'edited in place' where signal_id = $1", [KALSHI.signal_id]);
+      expect(none.rowCount).toBe(1);
+      await analystSink().save(keep);
+      const hidden = await analystPool.query("update atlas.decisions set reason = 'not allowed' where signal_id = $1", [KALSHI.signal_id]);
+      expect(hidden.rowCount).toBe(0);
+      await expect(analystPool.query('update atlas.decisions set em_claim_token = gen_random_uuid() where signal_id = $1', [KALSHI.signal_id]))
+        .rejects.toMatchObject({ code: '42501' });
+      expect((await stored()).reason).toBe(keep.reason);
+    });
   });
 
   describe('#567 pgCandidateLookup shortlist on the #566 tables', () => {
