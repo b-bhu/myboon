@@ -172,6 +172,11 @@ export function createX402Routes(config: X402RoutesConfig): Hono {
   // Drop a header that does not decode before the library sees it: it then answers the same
   // 402 with a fresh PAYMENT-REQUIRED, and no part of the header reaches the log.
   app.use('*', async (c, next) => {
+    // The library copies the request URL into the 402's resource.url. Behind the TLS proxy that
+    // URL is http://127.0.0.1:3000/..., so rebuild it from the forwarded scheme and host first.
+    const origin = publicOrigin(c.req.raw)
+    const url = new URL(c.req.url)
+    if (origin !== url.origin) c.req.raw = new Request(origin + url.pathname + url.search, c.req.raw)
     const header = c.req.header('PAYMENT-SIGNATURE')
     if (header !== undefined) {
       try {
