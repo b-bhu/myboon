@@ -443,6 +443,31 @@ by the request logger (`/x402/` paths are skipped), so buyer query values stay
 out of the logs. Switching the flag on in production needs its own approval
 (#986 D6); this section does not change the VPS environment.
 
+**Try it on devnet.** `x402:pay` is an agent-style client: it reads the free menu,
+prints the price, pays once, and prints the data and the settlement transaction.
+It needs a running API with the flag on.
+
+1. Get a devnet wallet. Fund it with devnet SOL at faucet.solana.com (GitHub login)
+   and test USDC at faucet.circle.com (choose Solana Devnet).
+2. Export its 64-byte secret key, either the base58 string from Phantom or Solflare,
+   or the JSON array `solana-keygen` writes. Load it into your shell without
+   putting it in history or in a file: `read -s SVM_PRIVATE_KEY && export SVM_PRIVATE_KEY`.
+3. Run it against the API:
+
+```
+pnpm --filter @myboon/api x402:pay -- --base <API origin> --resource latest-updates --query "since=24h&limit=10"
+```
+
+Flags: `--max-usd` (default `0.05`) refuses any price above it. `--network devnet`
+is the default; mainnet needs `--allow-mainnet` as well. Exit codes: `0` paid and
+printed, `1` error (no payment, unless it failed after paying), `2` price over
+`--max-usd` (no payment).
+
+A good run prints the menu, then `Price: $0.01 (10000 base units)`, the network,
+the asset and the pay-to address, then `Paid. Status 200.`, a `Settlement tx:` line,
+an explorer link ending `?cluster=devnet`, up to 3 rows and `nextCursor`. The key is
+never printed.
+
 ### Internal dashboard web environment
 
 The public web deployment may host
