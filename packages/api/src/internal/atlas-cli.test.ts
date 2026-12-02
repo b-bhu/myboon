@@ -104,6 +104,7 @@ test('a resource outside the built-in list is checked against the index; unknown
 
 // #959 Part 1 writes
 const OWN = { MYBOON_API_URL: BASE, INTERNAL_API_KEY: 'o'.repeat(48) }
+const ITEM_ID = '0197a4f2-8c3d-7e5f-9a1b-2c3d4e5f6a7b'
 const logRow = () => new Response(JSON.stringify({ id: 7, action: 'edit_entity' }), { status: 200 })
 
 test('action edit-entity POSTs the flags as a JSON body; --patch is parsed as JSON', async () => {
@@ -126,6 +127,16 @@ test('action review-entity and action undo --id N', async () => {
   assert.deepEqual(calls[0].body, { slug: 'new-thing', verdict: 'approve' })
   assert.equal(calls[1].url.pathname, '/internal/atlas/actions/7/undo')
   assert.deepEqual(calls[1].body, { reason: 'wrong' })
+})
+
+test('#977 action move-item POSTs the underscored body: --item-id becomes item_id; --reason is optional', async () => {
+  const { calls, fetchImpl } = fakeFetch(logRow)
+  assert.equal(await runCli(['action', 'move-item', '--item-id', ITEM_ID, '--to', 'governance', '--reason', 'wrong entity'], OWN, { ...io(), fetchImpl }), 0)
+  assert.equal(calls[0].url.pathname, '/internal/atlas/actions/move-item')
+  assert.equal(calls[0].method, 'POST')
+  assert.deepEqual(calls[0].body, { item_id: ITEM_ID, to: 'governance', reason: 'wrong entity' })
+  assert.equal(await runCli(['action', 'move-item', '--item-id', ITEM_ID, '--to', 'governance'], OWN, { ...io(), fetchImpl }), 0)
+  assert.deepEqual(calls[1].body, { item_id: ITEM_ID, to: 'governance' })
 })
 
 test('action usage errors exit 2 with no request: bad --patch JSON, undo without a numeric --id, no name', async () => {

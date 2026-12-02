@@ -9,6 +9,7 @@
  *   atlas actions --undone false          the admin action log (#959)
  *   atlas action edit-entity --slug aave --patch '{"name":"Aave"}' --reason "typo"
  *   atlas action review-entity --slug new-thing --verdict approve|reject
+ *   atlas action move-item --item-id <uuid> --to aave [--reason "..."]
  *   atlas action undo --id 42
  *
  * Writes need a `write` key in INTERNAL_API_KEY; the shared read key gets HTTP 403.
@@ -30,16 +31,16 @@ export type Parsed =
   | { ok: true; resource: string; params: URLSearchParams; all: boolean }
   | { ok: false; code: 0 | 2 }
 
-const USAGE = `usage: atlas <${KNOWN.join('|')}|resources> [--since 24h] [--until ISO] [--limit N] [--cursor C] [--order asc|desc] [--fields a,b] [--all] [--<filter> value]\n       atlas action <edit-entity|review-entity|undo> --key value ... (needs a write key)`
+const USAGE = `usage: atlas <${KNOWN.join('|')}|resources> [--since 24h] [--until ISO] [--limit N] [--cursor C] [--order asc|desc] [--fields a,b] [--all] [--<filter> value]\n       atlas action <edit-entity|review-entity|move-item|undo> --key value ... (needs a write key)`
 
-const ACTION_USAGE = `usage: atlas action <edit-entity|review-entity|undo> [--slug S] [--patch '{"name":"..."}'] [--verdict approve|reject] [--id N] [--reason "..."]`
+const ACTION_USAGE = `usage: atlas action <edit-entity|review-entity|move-item|undo> [--slug S] [--patch '{"name":"..."}'] [--verdict approve|reject] [--item-id <uuid> --to <slug>] [--id N] [--reason "..."]`
 const ACTION_ID_RE = /^[1-9]\d{0,14}$/
 
 export type ParsedAction =
   | { ok: true; path: string; body: Record<string, unknown> }
   | { ok: false }
 
-/** `action <name> --key value ...`: flags become the JSON body; --patch is JSON; undo takes --id. */
+/** `action <name> --key value ...`: flags become the JSON body with hyphens to underscores (--item-id -> item_id); --patch is JSON; undo takes --id. */
 export function parseAction(argv: string[]): ParsedAction {
   const [name, ...rest] = argv
   if (!name || !RESOURCE_RE.test(name)) return { ok: false }
@@ -48,7 +49,7 @@ export function parseAction(argv: string[]): ParsedAction {
     const flag = rest[i]
     const value = rest[i + 1]
     if (!flag.startsWith('--') || flag.length < 3 || value === undefined || value.startsWith('--')) return { ok: false }
-    body[flag.slice(2)] = value
+    body[flag.slice(2).replace(/-/g, '_')] = value
   }
   if (typeof body.patch === 'string') {
     try {
