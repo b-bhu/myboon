@@ -67,6 +67,12 @@ export type ApiConfig = {
   solanaWsRpcUrl?: string
   solanaDevnetWsRpcUrl?: string
   trustProxyHeaders?: boolean
+  /** X402_ENABLED (#988): only the exact value `true` turns the paid API on. The four below are read only then. */
+  x402Enabled?: boolean
+  x402Network?: string
+  x402PayTo?: string
+  x402FacilitatorUrl?: string
+  x402PriceUsd?: string
 }
 
 export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
@@ -128,7 +134,18 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     ? BigInt(configuredPriorityFee).toString()
     : '1000000'
 
+  // X402_* (#988): nothing else is read unless the flag is exactly `true`.
+  const x402Enabled = env.X402_ENABLED === 'true'
+  const x402Settings = x402Enabled ? {
+    x402Network: env.X402_NETWORK?.trim() || undefined,
+    x402PayTo: env.X402_PAY_TO?.trim() || undefined,
+    x402FacilitatorUrl: env.X402_FACILITATOR_URL?.trim() || undefined,
+    x402PriceUsd: env.X402_PRICE_USD?.trim() || undefined,
+  } : {}
+
   return {
+    ...x402Settings,
+    x402Enabled,
     supabaseUrl: supabaseUrl!,
     supabaseServiceRoleKey: supabaseServiceRoleKey!,
     internalDashboardToken: env.INTERNAL_DASHBOARD_TOKEN,

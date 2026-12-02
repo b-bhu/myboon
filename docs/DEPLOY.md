@@ -410,6 +410,39 @@ No deploy or API restart is needed, only `git pull` on the VPS. Check it with a
 `--dry-run`, then a real run, then `ls` the output folder. A missing file for
 yesterday after 07:15 IST means the job failed; the log says why.
 
+### x402 paid API (`/x402/v1`, #988)
+
+Off unless `X402_ENABLED=true`. When it is on, `GET /x402/v1` lists the Atlas
+resources for sale (`entities`, `entity-items`, `latest-updates`, `analyst`) for
+free, and each `GET /x402/v1/<resource>` takes one USDC payment on Solana devnet.
+With the flag off, `/x402/v1` is a plain 404 and none of these variables is read.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `X402_ENABLED` | off | Only the exact value `true` turns the paid API on. |
+| `X402_PAY_TO` | none (required when on) | Public Solana address that receives payments. Never a private key. |
+| `X402_NETWORK` | `solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1` (devnet) | Network the payment must use. |
+| `X402_FACILITATOR_URL` | `https://x402.org/facilitator` | Service that verifies and settles payments. |
+| `X402_PRICE_USD` | `0.01` | Price per paid call, the same for every resource. |
+
+If the flag is on but `X402_PAY_TO` is missing or not a valid address, the API
+logs one warning, keeps running, and `/x402/v1` stays a 404.
+
+**One-time setup for the pay-to wallet.** The facilitator rejects every payment
+until the pay-to address has a USDC token account on the network. Create it once,
+before the flag is switched on. For devnet, from a machine with the Solana CLI and
+a funded wallet (rent is about 0.002 SOL):
+
+```
+spl-token create-account 4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU --owner <X402_PAY_TO> --url devnet
+spl-token accounts --owner <X402_PAY_TO> --url devnet
+```
+
+The second command should list the USDC account. The paid calls are not logged
+by the request logger (`/x402/` paths are skipped), so buyer query values stay
+out of the logs. Switching the flag on in production needs its own approval
+(#986 D6); this section does not change the VPS environment.
+
 ### Internal dashboard web environment
 
 The public web deployment may host

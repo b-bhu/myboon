@@ -50,9 +50,16 @@ import { configureJupiterSearch } from '../tokens/jupiter-tokens.js'
 import { configureClobBase } from '../polymarket/read/market-read.js'
 import { createTokenRoutes } from '../tokens/routes.js'
 import { createRpcRoutes, createRpcRateLimiter, type RpcRateLimiter } from '../rpc/routes.js'
+import { createX402Routes } from '../x402/routes.js'
+import { parseX402Config } from '../x402/config.js'
+import type { FacilitatorClient } from '@x402/core/server'
 import type { ApiConfig } from './config.js'
 
-export function createApp(config: ApiConfig, options: { rpcRateLimiter?: RpcRateLimiter } = {}): Hono {
+export function createApp(config: ApiConfig, options: {
+  rpcRateLimiter?: RpcRateLimiter
+  /** Tests inject a fake facilitator and upstream fetch for the paid API (#988); production leaves these out. */
+  x402?: { facilitator?: FacilitatorClient; fetchImpl?: typeof fetch }
+} = {}): Hono {
   // Env-derived settings arrive only through ApiConfig (#833): the venue
   // modules take their values from here instead of reading the raw env.
   configureTokenIdentityFlag(config.tokenIdentityEnabled)
@@ -105,10 +112,12 @@ export function createApp(config: ApiConfig, options: { rpcRateLimiter?: RpcRate
     return publicCors(c, next)
   })
   // /internal/atlas writes its own path-only line with the caller name (#958), so
-  // search terms in its query strings stay out of the shared request log.
+  // search terms in its query strings stay out of the shared request log. /x402/ (#988)
+  // is skipped the same way, so a buyer's query values never reach the log.
   const requestLogger = logger()
   app.use('*', async (c, next) => {
     if (c.req.path === '/internal/atlas' || c.req.path.startsWith('/internal/atlas/')) return next()
+    if (c.req.path.startsWith('/x402/')) return next()
     return requestLogger(c, next)
   })
 
@@ -232,6 +241,21 @@ export function createApp(config: ApiConfig, options: { rpcRateLimiter?: RpcRate
     catalogStore: polymarketCatalogStore,
     upDownService,
   }))
+
+  // The paid Atlas API (#988): off unless X402_ENABLED=true. A bad setting logs one warning
+  // and the prefix stays unregistered, so the rest of the API keeps running.
+  const x402 = parseX402Config(config)
+  if ('invalid' in x402) {
+    console.warn(`[api] ${x402.invalid}; /x402/v1 is not registered.`)
+  } else if (!('disabled' in x402)) {
+    app.route('/x402/v1', createX402Routes({
+      ...x402,
+      supabaseUrl: config.supabaseUrl,
+      serviceRoleKey: config.supabaseServiceRoleKey,
+      facilitator: options.x402?.facilitator,
+      fetchImpl: options.x402?.fetchImpl,
+    }))
+  }
 
   return app
 }

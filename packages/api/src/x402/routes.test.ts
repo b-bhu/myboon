@@ -1,0 +1,328 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { format } from 'node:util'
+import { Hono } from 'hono'
+import type { FacilitatorClient } from '@x402/core/server'
+import { loadApiConfig } from '../bootstrap/config.js'
+import { parseX402Config } from './config.js'
+import { createX402Routes } from './routes.js'
+import { PUBLIC_ATLAS_RESOURCES } from './public-resources.js'
+
+// Fixed fake values. PAY_TO is a valid base58 address; nothing here touches the network.
+const NETWORK = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1'
+const USDC_DEVNET = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'
+const PAY_TO = 'EJsTg56WsE9rtx1chzduaZvhRdKLZz7u92UztXjUg1hf'
+const FEE_PAYER = 'CKPKJWNdJEqa81x7CkZ14BVPiY6y16Sxs7owznqtWYp5'
+const PAYER = 'FakePayer11111111111111111111111111111111'
+const RESOURCES = ['entities', 'entity-items', 'latest-updates', 'analyst']
+const ROW = { id: 'row-1', slug: 'aave', name: 'Aave', type: 'protocol', summary: 'Lending', updated_at: '2026-12-01T00:00:00.000Z' }
+
+interface FakeFacilitator extends FacilitatorClient {
+  verifies: number
+  settles: number
+  isValid: boolean
+}
+
+/** A facilitator that answers from memory and counts calls. */
+function fakeFacilitator(): FakeFacilitator {
+  const fake: FakeFacilitator = {
+    verifies: 0,
+    settles: 0,
+    isValid: true,
+    async verify() {
+      fake.verifies++
+      return fake.isValid
+        ? { isValid: true, payer: PAYER }
+        : { isValid: false, invalidReason: 'fake_invalid', payer: PAYER }
+    },
+    async settle() {
+      fake.settles++
+      return { success: true, transaction: `fake-sig-${fake.settles}`, network: NETWORK, payer: PAYER }
+    },
+    async getSupported() {
+      return { kinds: [{ x402Version: 2, scheme: 'exact', network: NETWORK, extra: { feePayer: FEE_PAYER } }], extensions: [], signers: {} }
+    },
+  }
+  return fake
+}
+
+interface Upstream { url: URL; table: string }
+
+function buildApp(options: { facilitator?: FakeFacilitator; upstreamStatus?: number } = {}) {
+  const facilitator = options.facilitator ?? fakeFacilitator()
+  const upstream: Upstream[] = []
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = new URL(String(input))
+    upstream.push({ url, table: url.pathname.replace('/rest/v1/', '') })
+    if (options.upstreamStatus) return new Response('boom', { status: options.upstreamStatus })
+    return Response.json([ROW])
+  }) as typeof fetch
+  const root = new Hono()
+  root.route('/x402/v1', createX402Routes({
+    network: NETWORK,
+    payTo: PAY_TO,
+    facilitatorUrl: 'https://facilitator.invalid',
+    priceUsd: '0.01',
+    supabaseUrl: 'https://project.supabase.co',
+    serviceRoleKey: 'service-role-key',
+    facilitator,
+    fetchImpl,
+  }))
+  return { app: root, facilitator, upstream }
+}
+
+function decodeHeader(value: string | null): Record<string, any> {
+  assert.ok(value, 'expected a payment header')
+  return JSON.parse(Buffer.from(value, 'base64').toString('utf8'))
+}
+
+/** The 402 for a path: the accepted requirement and resource to build a payment from. */
+async function challenge(app: Hono, path: string) {
+  const res = await app.request(path)
+  assert.equal(res.status, 402)
+  const required = decodeHeader(res.headers.get('PAYMENT-REQUIRED'))
+  return { resource: required.resource, accepted: required.accepts[0] }
+}
+
+/** A payment payload with a unique message, so each call is a new payment unless the nonce repeats. */
+function paymentHeader(c: { resource: unknown; accepted: unknown }, nonce: string): string {
+  const message = Buffer.concat([Buffer.from(nonce), Buffer.alloc(200, 1)])
+  const transaction = Buffer.concat([Buffer.from([1]), Buffer.alloc(64), message]).toString('base64')
+  return Buffer.from(JSON.stringify({ x402Version: 2, resource: c.resource, accepted: c.accepted, payload: { transaction } })).toString('base64')
+}
+
+function paid(app: Hono, path: string, header: string, init: RequestInit = {}) {
+  return app.request(path, { ...init, headers: { ...(init.headers ?? {}), 'PAYMENT-SIGNATURE': header } })
+}
+
+/** Collects everything written to the console while `run` executes. */
+async function captureLogs(run: () => Promise<void>): Promise<string[]> {
+  const lines: string[] = []
+  const saved = { log: console.log, info: console.info, warn: console.warn, error: console.error }
+  const sink = (...args: unknown[]) => { lines.push(format(...args)) }
+  console.log = sink
+  console.info = sink
+  console.warn = sink
+  console.error = sink
+  try {
+    await run()
+  } finally {
+    Object.assign(console, saved)
+  }
+  return lines
+}
+
+test('parseX402Config: off unless enabled, names a bad pay-to or price, applies the defaults', () => {
+  assert.deepEqual(parseX402Config({ x402Enabled: false, x402PayTo: PAY_TO }), { disabled: true })
+  assert.deepEqual(parseX402Config({}), { disabled: true })
+  assert.match((parseX402Config({ x402Enabled: true }) as { invalid: string }).invalid, /X402_PAY_TO/)
+  // "0", "O", "I" and "l" are not base58 characters.
+  assert.match((parseX402Config({ x402Enabled: true, x402PayTo: '0OIl0OIl0OIl0OIl0OIl0OIl0OIl0OIl' }) as { invalid: string }).invalid, /X402_PAY_TO/)
+  assert.match((parseX402Config({ x402Enabled: true, x402PayTo: PAY_TO, x402PriceUsd: '0' }) as { invalid: string }).invalid, /X402_PRICE_USD/)
+  assert.deepEqual(parseX402Config({ x402Enabled: true, x402PayTo: PAY_TO }), {
+    network: NETWORK,
+    payTo: PAY_TO,
+    facilitatorUrl: 'https://x402.org/facilitator',
+    priceUsd: '0.01',
+  })
+})
+
+test('loadApiConfig reads the X402_* values only when X402_ENABLED is exactly true', () => {
+  const base = { SUPABASE_URL: 'https://project.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'k', JUP_API_KEY: 'j' }
+  const off = loadApiConfig({ ...base, X402_ENABLED: '1', X402_PAY_TO: PAY_TO })
+  assert.equal(off.x402Enabled, false)
+  assert.equal(off.x402PayTo, undefined)
+  const on = loadApiConfig({ ...base, X402_ENABLED: 'true', X402_PAY_TO: ` ${PAY_TO} ` })
+  assert.equal(on.x402Enabled, true)
+  assert.equal(on.x402PayTo, PAY_TO)
+})
+
+test('GET /x402/v1 is free and lists exactly the four public resources with public columns and buyer filters', async () => {
+  const { app, facilitator, upstream } = buildApp()
+  const res = await app.request('/x402/v1')
+  assert.equal(res.status, 200)
+  const body = await res.json() as { resources: Array<{ name: string; columns: string[]; filters: string[] }> }
+  assert.deepEqual(body.resources.map((r) => r.name), RESOURCES)
+  const entities = body.resources[0]
+  assert.deepEqual(entities.columns, ['id', 'slug', 'name', 'type', 'aliases', 'summary', 'updated_at'])
+  assert.deepEqual(entities.filters, ['since', 'until', 'limit', 'cursor', 'order', 'fields', 'type', 'q'])
+  const analyst = body.resources[3]
+  assert.ok(analyst.filters.includes('entity'))
+  assert.ok(!analyst.filters.includes('decision'), 'buyers cannot filter on the fixed decision')
+  assert.equal(upstream.length, 0)
+  assert.equal(facilitator.verifies, 0)
+})
+
+test('each public resource without a payment returns 402 with a decodable PAYMENT-REQUIRED for devnet USDC', async () => {
+  const { app, facilitator, upstream } = buildApp()
+  for (const name of RESOURCES) {
+    const res = await app.request(`/x402/v1/${name}`)
+    assert.equal(res.status, 402, name)
+    assert.equal(res.headers.get('cache-control'), 'no-store', name)
+    const required = decodeHeader(res.headers.get('PAYMENT-REQUIRED'))
+    assert.equal(required.x402Version, 2)
+    const accepted = required.accepts[0]
+    assert.equal(accepted.scheme, 'exact', name)
+    assert.equal(accepted.network, NETWORK, name)
+    assert.equal(accepted.asset, USDC_DEVNET, name)
+    assert.equal(accepted.amount, '10000', name)
+    assert.equal(accepted.payTo, PAY_TO, name)
+  }
+  assert.equal(upstream.length, 0)
+  assert.equal(facilitator.settles, 0)
+})
+
+test('an unknown resource is 404 without a payment and is never charged', async () => {
+  const { app, facilitator, upstream } = buildApp()
+  const res = await app.request('/x402/v1/signals')
+  assert.equal(res.status, 404)
+  assert.equal(upstream.length, 0)
+  assert.equal(facilitator.verifies, 0)
+})
+
+test('a valid payment returns the engine body with PAYMENT-RESPONSE and settles exactly once', async () => {
+  const { app, facilitator } = buildApp()
+  const c = await challenge(app, '/x402/v1/entities')
+  const res = await paid(app, '/x402/v1/entities', paymentHeader(c, 'once'))
+  assert.equal(res.status, 200)
+  const body = await res.json() as { entities: Array<Record<string, unknown>> }
+  assert.equal(body.entities[0].slug, 'aave')
+  assert.equal(decodeHeader(res.headers.get('PAYMENT-RESPONSE')).success, true)
+  assert.equal(facilitator.settles, 1)
+  assert.equal(res.headers.get('cache-control'), 'no-store')
+})
+
+test('each public resource sends its fixed param upstream and only the public select columns', async () => {
+  const { app, upstream } = buildApp()
+  const fixed: Record<string, [string, string]> = {
+    entities: ['entities', 'status=eq.active'],
+    'entity-items': ['entity_items', 'status=eq.active'],
+    'latest-updates': ['latest_updates', 'visibility=eq.live'],
+    analyst: ['decisions', 'decision=eq.keep'],
+  }
+  for (const name of RESOURCES) {
+    const c = await challenge(app, `/x402/v1/${name}`)
+    const res = await paid(app, `/x402/v1/${name}`, paymentHeader(c, `fixed-${name}`))
+    assert.equal(res.status, 200, name)
+    const call = upstream[upstream.length - 1]
+    const [table, param] = fixed[name]
+    assert.equal(call.table, table, name)
+    assert.ok(call.url.searchParams.toString().includes(param), `${name} upstream has ${param}`)
+    assert.ok(!call.url.searchParams.get('select')?.includes('status'), `${name} select omits internal status`)
+  }
+  const entities = upstream.find((u) => u.table === 'entities')!
+  assert.equal(entities.url.searchParams.get('select'), 'id,slug,name,type,aliases,summary,updated_at')
+  const items = upstream.find((u) => u.table === 'entity_items')!
+  assert.ok(items.url.searchParams.get('select')?.includes('entity:entities!entity_items_main_entity_id_fkey(slug,name)'))
+})
+
+test('a paid call with a bad query returns 400, is not settled, and the same payment works after a fix', async () => {
+  const { app, facilitator, upstream } = buildApp()
+  const c = await challenge(app, '/x402/v1/entities')
+  const header = paymentHeader(c, 'retry')
+  const bad = await paid(app, '/x402/v1/entities?status=retired', header)
+  assert.equal(bad.status, 400)
+  const badFields = await paid(app, '/x402/v1/entities?fields=last_error', header)
+  assert.equal(badFields.status, 400)
+  assert.equal(facilitator.settles, 0)
+  assert.equal(upstream.length, 0)
+  // The reservation was released on the 400, so the corrected call with the same payment settles.
+  const fixed = await paid(app, '/x402/v1/entities?limit=5', header)
+  assert.equal(fixed.status, 200)
+  assert.equal(facilitator.settles, 1)
+})
+
+test('an invalid payment returns 402, never 500, and a payment the facilitator rejects is not settled', async () => {
+  const facilitator = fakeFacilitator()
+  const { app } = buildApp({ facilitator })
+  const garbage = await paid(app, '/x402/v1/entities', 'not-a-real-payment!!')
+  assert.equal(garbage.status, 402)
+  const notJson = await paid(app, '/x402/v1/entities', Buffer.from('not json at all').toString('base64'))
+  assert.equal(notJson.status, 402)
+  assert.ok(notJson.headers.get('PAYMENT-REQUIRED'))
+
+  const c = await challenge(app, '/x402/v1/entities')
+  const header = paymentHeader(c, 'rejected')
+  facilitator.isValid = false
+  const rejected = await paid(app, '/x402/v1/entities', header)
+  assert.equal(rejected.status, 402)
+  assert.equal(facilitator.settles, 0)
+  // The rejected verify released its reservation, so the same payment works once the facilitator accepts it.
+  facilitator.isValid = true
+  const accepted = await paid(app, '/x402/v1/entities', header)
+  assert.equal(accepted.status, 200)
+  assert.equal(facilitator.settles, 1)
+})
+
+test('the same payment sent twice is settled at most once; the replay gets a 402 and no data', async () => {
+  const { app, facilitator } = buildApp()
+  const c = await challenge(app, '/x402/v1/entities')
+  const header = paymentHeader(c, 'twice')
+  const first = await paid(app, '/x402/v1/entities', header)
+  assert.equal(first.status, 200)
+  const replay = await paid(app, '/x402/v1/entities', header)
+  assert.equal(replay.status, 402)
+  assert.ok(replay.headers.get('PAYMENT-REQUIRED'))
+  assert.equal(facilitator.settles, 1)
+})
+
+test('two identical payments in flight at once: one is served, the other is refused', async () => {
+  const { app, facilitator } = buildApp()
+  const c = await challenge(app, '/x402/v1/entities')
+  const header = paymentHeader(c, 'concurrent')
+  const [a, b] = await Promise.all([
+    paid(app, '/x402/v1/entities', header),
+    paid(app, '/x402/v1/entities', header),
+  ])
+  assert.deepEqual([a.status, b.status].sort(), [200, 402])
+  assert.equal(facilitator.settles, 1)
+})
+
+test('a paid call whose upstream read fails returns 502 and is not settled', async () => {
+  const { app, facilitator } = buildApp({ upstreamStatus: 500 })
+  const c = await challenge(app, '/x402/v1/entities')
+  const res = await paid(app, '/x402/v1/entities', paymentHeader(c, 'down'))
+  assert.equal(res.status, 502)
+  assert.deepEqual(await res.json(), { error: 'Upstream read failed' })
+  assert.equal(facilitator.settles, 0)
+})
+
+test('the prefix sends access-control-expose-headers for PAYMENT-REQUIRED and PAYMENT-RESPONSE', async () => {
+  const { app } = buildApp()
+  const origin = { Origin: 'https://buyer.example' }
+  const unpaid = await app.request('/x402/v1/entities', { headers: origin })
+  assert.equal(unpaid.status, 402)
+  const c = await challenge(app, '/x402/v1/entities')
+  const ok = await paid(app, '/x402/v1/entities', paymentHeader(c, 'cors'), { headers: origin })
+  assert.equal(ok.status, 200)
+  for (const res of [unpaid, ok]) {
+    const exposed = (res.headers.get('access-control-expose-headers') ?? '').toLowerCase().split(',').map((h) => h.trim())
+    assert.ok(exposed.includes('payment-required'))
+    assert.ok(exposed.includes('payment-response'))
+  }
+})
+
+test('no log line carries a buyer query value, a payment header value or a key', async () => {
+  const { app } = buildApp({ upstreamStatus: 500 })
+  const c = await challenge(app, '/x402/v1/entities')
+  const lines = await captureLogs(async () => {
+    await paid(app, '/x402/v1/entities?q=BUYERQUERYMARK', paymentHeader(c, 'logs'))
+    await paid(app, '/x402/v1/entities', Buffer.from('PAYHDRMARK not json').toString('base64'))
+  })
+  // Six-character prefixes: a leaked fragment of either value (V8 quotes about ten characters
+  // of a JSON parse error) would show up as one of these.
+  const joined = lines.join('\n')
+  assert.ok(!joined.includes('BUYERQ'))
+  assert.ok(!joined.includes('PAYHDR'))
+  assert.ok(!joined.includes('service-role-key'), 'the service role key is never logged')
+})
+
+test('the public resource list is the four resources from the #988 table', () => {
+  assert.deepEqual(PUBLIC_ATLAS_RESOURCES.map((r) => r.name), RESOURCES)
+  assert.deepEqual(PUBLIC_ATLAS_RESOURCES.map((r) => r.fixed), [
+    { status: 'eq.active' },
+    { status: 'eq.active' },
+    { visibility: 'eq.live' },
+    { decision: 'eq.keep' },
+  ])
+})
