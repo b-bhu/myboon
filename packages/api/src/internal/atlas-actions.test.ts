@@ -4,8 +4,8 @@ import { buildCallerRegistry, sha256 } from './callers.js'
 import { createInternalAtlasRoutes } from './atlas-routes.js'
 
 /**
- * #959 write side, Part 1: POST /internal/atlas/actions/* behind write keys, and the
- * GET /internal/atlas/actions log. PostgREST is a stubbed fetch.
+ * Write side (#959 Part 1, #977 move-item): POST /internal/atlas/actions/* behind write keys,
+ * and the GET /internal/atlas/actions log. PostgREST is a stubbed fetch.
  */
 const SHARED = 's'.repeat(48)
 const BOT = 'b'.repeat(48)
@@ -16,6 +16,7 @@ type Row = Record<string, unknown>
 interface Call { path: string; method: string; params: URLSearchParams; headers: Record<string, string>; body: Row | undefined }
 
 const LOG_ROW = { id: 7, caller: 'bibhu', action: 'edit_entity', target: { slug: 'aave' }, before: {}, after: {}, undo_of: null }
+const ITEM_ID = '0197a4f2-8c3d-7e5f-9a1b-2c3d4e5f6a7b'
 
 function setup(respond: (path: string, body: Row | undefined) => Response = () => new Response(JSON.stringify(LOG_ROW), { status: 200 })) {
   const calls: Call[] = []
@@ -49,6 +50,7 @@ function setup(respond: (path: string, body: Row | undefined) => Response = () =
 const WRITES: Array<[string, Row]> = [
   ['/actions/edit-entity', { slug: 'aave', patch: { name: 'Aave' } }],
   ['/actions/review-entity', { slug: 'aave', verdict: 'approve' }],
+  ['/actions/move-item', { item_id: ITEM_ID, to: 'aave' }],
   ['/actions/7/undo', {}],
 ]
 
@@ -101,6 +103,19 @@ test('review-entity and undo call their RPCs; reason defaults to null', async ()
   ])
 })
 
+test('move-item calls the RPC with p_caller from the key, ignoring a caller in the body', async () => {
+  const { post, calls } = setup()
+  const res = await post('/actions/move-item', { item_id: ITEM_ID, to: 'governance', reason: 'wrong entity', caller: 'someone-else' }, BIBHU)
+  assert.equal(res.status, 200)
+  assert.deepEqual(await res.json(), LOG_ROW)
+  assert.equal(calls.length, 1)
+  const call = calls[0]
+  assert.equal(call.path, 'rpc/admin_move_item')
+  assert.equal(call.method, 'POST')
+  assert.equal(call.headers['Content-Profile'], 'atlas')
+  assert.deepEqual(call.body, { p_caller: 'bibhu', p_item_id: ITEM_ID, p_to_slug: 'governance', p_reason: 'wrong entity' })
+})
+
 test('a body over 16 KB gives 413 with no upstream call', async () => {
   const { post, calls } = setup()
   const res = await post('/actions/edit-entity', { slug: 'aave', patch: { summary: 'x'.repeat(17_000) } }, BIBHU)
@@ -120,6 +135,15 @@ test('bad input gives 400 with no upstream call', async () => {
     ['/actions/edit-entity', { slug: 'aave', patch: { name: 'x' }, reason: 'r'.repeat(501) }],
     ['/actions/edit-entity', { slug: 'aave', patch: { name: 'x' }, reason: 5 }],
     ['/actions/review-entity', { slug: 'aave', verdict: 'maybe' }],
+    ['/actions/move-item', { to: 'aave' }],
+    ['/actions/move-item', { item_id: 'nope', to: 'aave' }],
+    ['/actions/move-item', { item_id: 123, to: 'aave' }],
+    ['/actions/move-item', { item_id: ITEM_ID }],
+    ['/actions/move-item', { item_id: ITEM_ID, to: 'Aave' }],
+    ['/actions/move-item', { item_id: ITEM_ID, to: 'aave-' }],
+    ['/actions/move-item', { item_id: ITEM_ID, to: `${'a'.repeat(201)}` }],
+    ['/actions/move-item', { item_id: ITEM_ID, to: 'aave', reason: 'r'.repeat(501) }],
+    ['/actions/move-item', { item_id: ITEM_ID, to: 'aave', reason: 7 }],
     ['/actions/abc/undo', {}],
     ['/actions/0/undo', {}],
   ]
@@ -129,11 +153,17 @@ test('bad input gives 400 with no upstream call', async () => {
 
 test('each mapped SQLSTATE gives its status with the function message; anything else gives 502 with no upstream text', async () => {
   const cases: Array<[string, number]> = [['MBA00', 400], ['MBA04', 404], ['MBA09', 409]]
+  const writeBodies: Array<[string, Row]> = [
+    ['/actions/7/undo', {}],
+    ['/actions/move-item', { item_id: ITEM_ID, to: 'aave' }],
+  ]
   for (const [code, status] of cases) {
     const { post } = setup(() => new Response(JSON.stringify({ code, message: `msg ${code}`, details: null, hint: null }), { status: 400 }))
-    const res = await post('/actions/7/undo', {}, BIBHU)
-    assert.equal(res.status, status, code)
-    assert.deepEqual(await res.json(), { error: `msg ${code}` })
+    for (const [path, body] of writeBodies) {
+      const res = await post(path, body, BIBHU)
+      assert.equal(res.status, status, `${path} ${code}`)
+      assert.deepEqual(await res.json(), { error: `msg ${code}` })
+    }
   }
   for (const upstream of [
     new Response(JSON.stringify({ code: '42501', message: 'permission denied for secret_table' }), { status: 403 }),
@@ -151,9 +181,9 @@ test('each mapped SQLSTATE gives its status with the function message; anything 
   assert.equal(await res.text(), '{"error":"Upstream write failed"}')
 })
 
-test('Part 2 action names and unknown actions give 404 with no upstream call', async () => {
+test('Part 2 actions not built yet (merge-entities, rerun-signal) and unknown names give 404 with no upstream call', async () => {
   const { post, calls } = setup()
-  for (const name of ['merge-entities', 'move-item', 'rerun-signal', 'delete-entity', 'edit_entity']) {
+  for (const name of ['merge-entities', 'rerun-signal', 'delete-entity', 'edit_entity']) {
     assert.equal((await post(`/actions/${name}`, { slug: 'aave' }, BIBHU)).status, 404, name)
   }
   assert.equal(calls.length, 0)

@@ -1,7 +1,8 @@
 /**
- * #959 Internal API (B) Part 1: the atlas.admin_* functions and the append-only
- * atlas.admin_actions log, on a throwaway LOCAL Postgres (ANALYST_TEST_ADMIN_URL;
- * skipped when unset). Functions run as service_role, the role the API uses.
+ * #959 Internal API (B) Part 1 + #977 Part 2a (move-item): the atlas.admin_* functions and the
+ * append-only atlas.admin_actions log, on a throwaway LOCAL Postgres (ANALYST_TEST_ADMIN_URL;
+ * skipped when unset). createThrowawayDatabase applies every migration, so both this issue's
+ * and #959's are on the database. Functions run as service_role, the role the API uses.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { join } from 'node:path';
@@ -12,10 +13,13 @@ import { MIGRATIONS_DIR, ROLLBACKS_DIR, applySqlFile, createThrowawayDatabase, t
 const ADMIN_URL = process.env.ANALYST_TEST_ADMIN_URL?.trim() ?? '';
 const MIGRATION = '20261201053000_atlas_admin_actions.sql';
 const ROLLBACK = '20261201053000_atlas_admin_actions.down.sql';
+const MOVE_MIGRATION = '20261202113000_atlas_admin_move_item.sql';
+const MOVE_ROLLBACK = '20261202113000_atlas_admin_move_item.down.sql';
 const FUNCTIONS = [
   'atlas.admin_edit_entity(text,text,jsonb,text)',
   'atlas.admin_review_entity(text,text,text,text)',
   'atlas.admin_undo(text,bigint,text)',
+  'atlas.admin_move_item(text,uuid,text,text)',
 ];
 
 type Row = Record<string, unknown>;
@@ -55,6 +59,22 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
   const review = (slug: string, verdict: string) =>
     as('service_role', 'select * from atlas.admin_review_entity($1, $2, $3, $4)', ['bibhu', slug, verdict, 'checked']);
   const undo = (id: unknown) => as('service_role', 'select * from atlas.admin_undo($1, $2, $3)', ['bibhu', id, 'oops']);
+  /** #977: p_to_slug by slug; p_item_id cast from text like PostgREST's JSON round-trip does. */
+  const move = (itemId: unknown, toSlug: string) =>
+    as('service_role', 'select * from atlas.admin_move_item($1, $2::uuid, $3, $4)', ['bibhu', itemId, toSlug, 'wrong entity']);
+
+  async function newSignal(): Promise<string> {
+    const id = `sig-${randomBytes(6).toString('hex')}`;
+    await q(`insert into atlas.signals (signal_id, schema_version, source, source_id, type, text, link, occurred_at)
+             values ($1, 1, 'tokens_xyz', $1, 'news', 'a signal for the move tests', null, now())`, [id]);
+    return id;
+  }
+  async function newItem(entityId: unknown, opts: { signalId?: string | null; status?: 'active' | 'merged'; mergedInto?: unknown } = {}): Promise<Row> {
+    return (await q(
+      `insert into atlas.entity_items (item_key, title, summary, main_entity_id, signal_id, angle, status, merged_into_id, occurred_at)
+       values ($1, 'An item', 'A summary', $2, $3, 'plain_update', $4, $5, now()) returning *`,
+      [`item-${randomBytes(6).toString('hex')}`, entityId, opts.signalId ?? null, opts.status ?? 'active', opts.mergedInto ?? null]))[0]!;
+  }
 
   async function newEntity(status = 'active'): Promise<Row> {
     const slug = `e-${randomBytes(4).toString('hex')}`;
@@ -174,6 +194,121 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     expect(await logCount()).toBe(n);
   });
 
+  it('#977 move: sets main_entity_id and logs one row with target {item_id, to, from}, params {item_id, to}, before/after of the item only', async () => {
+    const from = await newEntity();
+    const to = await newEntity();
+    const item = await newItem(from.id as string, { signalId: await newSignal() });
+    const beforeJ = (await q('select to_jsonb(t) j from atlas.entity_items t where id = $1', [item.id]))[0]!.j as Row;
+    const [row] = await move(item.id as string, to.slug as string);
+    expect(row).toMatchObject({
+      caller: 'bibhu', action: 'move_item', reason: 'wrong entity', undo_of: null,
+      target: { item_id: item.id, to: to.slug, from: { id: from.id, slug: from.slug } },
+      params: { item_id: item.id, to: to.slug },
+    });
+    const before = (row!.before as Row)['atlas.entity_items'] as Record<string, Row>;
+    const after = (row!.after as Row)['atlas.entity_items'] as Record<string, Row>;
+    expect(Object.keys(before)).toEqual([item.id as string]);
+    expect(Object.keys(after)).toEqual([item.id as string]);
+    expect(Object.keys(row!.before as Row)).toEqual(['atlas.entity_items']);
+    expect(Object.keys(row!.after as Row)).toEqual(['atlas.entity_items']);
+    expect(before[item.id as string]!).toEqual(beforeJ);
+    expect(after[item.id as string]!).toEqual((await q('select to_jsonb(t) j from atlas.entity_items t where id = $1', [item.id]))[0]!.j as Row);
+    expect(after[item.id as string]!.main_entity_id).toBe(to.id);
+  });
+
+  it('#977 move onto a proposed, differently-typed entity works, as does a signal-less item', async () => {
+    const from = await newEntity();
+    const to = (await q(
+      `insert into atlas.entities (slug, name, type, status) values ($1, 'Cross Type', 'place', 'proposed') returning *`,
+      [`t-${randomBytes(4).toString('hex')}`]))[0]!;
+    const item = await newItem(from.id as string);
+    const [row] = await move(item.id as string, to.slug as string);
+    expect(row!.action).toBe('move_item');
+    expect((await q('select main_entity_id from atlas.entity_items where id = $1', [item.id]))[0]!.main_entity_id).toBe(to.id);
+  });
+
+  it('#977 move rule 409s: target already has the signal, item not active, retired target, already on target — nothing changes, nothing logged', async () => {
+    const clashFrom = await newEntity();
+    const clashTarget = await newEntity();
+    const signalId = await newSignal();
+    const clashItem = await newItem(clashFrom.id, { signalId });
+    await newItem(clashTarget.id, { signalId });
+    const mergedEntity = await newEntity();
+    const tombstone = await newItem(mergedEntity.id, { status: 'merged', mergedInto: (await newItem(mergedEntity.id)).id });
+    const retired = (await q(
+      `insert into atlas.entities (slug, name, type, status) values ($1, 'Gone', 'protocol', 'retired') returning *`,
+      [`t-${randomBytes(4).toString('hex')}`]))[0]!;
+    const own = await newItem(clashFrom.id);
+    const placement = async (itemId: unknown) => (await q('select main_entity_id from atlas.entity_items where id = $1', [itemId]))[0]!.main_entity_id;
+    const cases: Array<[unknown, string, unknown]> = [
+      [clashItem.id, clashTarget.slug as string, clashItem.main_entity_id],
+      [tombstone.id, clashFrom.slug as string, tombstone.main_entity_id],
+      [own.id, retired.slug as string, own.main_entity_id],
+      [own.id, clashFrom.slug as string, own.main_entity_id],
+    ];
+    const n = await logCount();
+    for (const [itemId, toSlug, was] of cases) {
+      await expect(move(itemId, toSlug)).rejects.toMatchObject({ code: 'MBA09' });
+      expect(await placement(itemId), JSON.stringify({ itemId, toSlug })).toBe(was);
+    }
+    expect(await logCount()).toBe(n);
+  });
+
+  it('#977 move 404s: unknown item id and unknown slug give MBA04', async () => {
+    const n = await logCount();
+    await expect(move('00000000-0000-7000-8000-000000000000', 'no-such-target-or-item')).rejects.toMatchObject({ code: 'MBA04' });
+    const from = await newEntity();
+    const item = await newItem(from.id);
+    await expect(move(item.id as string, 'no-such-entity')).rejects.toMatchObject({ code: 'MBA04' });
+    expect((await q('select main_entity_id from atlas.entity_items where id = $1', [item.id]))[0]!.main_entity_id).toBe(from.id);
+    expect(await logCount()).toBe(n);
+  });
+
+  it('#977 undo of a move restores the item exactly; undo twice, or after the item changed, gives MBA09', async () => {
+    const from = await newEntity();
+    const to = await newEntity();
+    const item = await newItem(from.id);
+    const [action] = await move(item.id as string, to.slug as string);
+    const [u] = await undo(action!.id);
+    expect(u).toMatchObject({ caller: 'bibhu', action: 'undo', undo_of: action!.id, reason: 'oops' });
+    expect(comparable((await q('select * from atlas.entity_items where id = $1', [item.id]))[0]!)).toEqual(comparable(item));
+    await expect(undo(action!.id)).rejects.toMatchObject({ code: 'MBA09' });
+
+    const changed = await newItem(from.id);
+    const [moved2] = await move(changed.id as string, to.slug as string);
+    await q(`update atlas.entity_items set title = 'pipeline touched this' where id = $1`, [changed.id]);
+    await expect(undo(moved2!.id)).rejects.toMatchObject({ code: 'MBA09' });
+    const now = (await q('select * from atlas.entity_items where id = $1', [changed.id]))[0]!;
+    expect(now.main_entity_id).toBe(to.id);
+    expect(now.title).toBe('pipeline touched this');
+  });
+
+  it('#977 rollback drops only atlas.admin_move_item; the #959 table and functions remain and the up reapplies cleanly', async () => {
+    const fresh = await createThrowawayDatabase(ADMIN_URL);
+    const c = new pg.Client({ connectionString: fresh.url });
+    await c.connect();
+    const objects = async () => (await c.query(
+      `select 'rel ' || c.relname n from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname = 'atlas' and c.relname like 'admin\\_%'
+       union all select 'fn ' || p.proname from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'atlas' and p.proname like 'admin\\_%'
+       order by 1`)).rows.map((r) => r.n as string);
+    try {
+      const up = await objects();
+      expect(up).toEqual(expect.arrayContaining(['fn admin_move_item', 'rel admin_actions', 'fn admin_undo']));
+      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MOVE_ROLLBACK));
+      const gone = (await objects()).filter((o) => o === 'fn admin_move_item');
+      expect(gone).toEqual([]);
+      expect(await objects()).toEqual(up.filter((o) => o !== 'fn admin_move_item'));
+      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MOVE_ROLLBACK)); // idempotent
+      await applySqlFile(fresh.url, join(MIGRATIONS_DIR, MOVE_MIGRATION));
+      expect(await objects()).toEqual(up);
+      const [r] = (await c.query(`select has_function_privilege('service_role', 'atlas.admin_move_item(text,uuid,text,text)', 'execute') ok`)).rows;
+      expect(r!.ok).toBe(true);
+    } finally {
+      await c.end();
+      await fresh.drop();
+    }
+  });
+
   it('update, delete and truncate on atlas.admin_actions raise errors, even for the owner', async () => {
     const e = await newEntity();
     const [action] = await edit(e.slug as string, { name: 'Logged' });
@@ -204,6 +339,8 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     const e = await newEntity('proposed');
     expect((await fails('anon', `select * from atlas.admin_review_entity('bibhu', $1, 'approve', null)`, [e.slug])).code).toBe('42501');
     expect((await fails('authenticated', `select * from atlas.admin_edit_entity('bibhu', $1, '{"name":"x"}', null)`, [e.slug])).code).toBe('42501');
+    expect((await fails('anon', `select * from atlas.admin_move_item('bibhu', '00000000-0000-7000-8000-000000000000', 'x', null)`)).code).toBe('42501');
+    expect((await fails('authenticated', `select * from atlas.admin_move_item('bibhu', '00000000-0000-7000-8000-000000000000', 'x', null)`)).code).toBe('42501');
     for (const priv of ['insert', 'update', 'delete', 'truncate']) {
       const [r] = await q(`select has_table_privilege('service_role', 'atlas.admin_actions', $1) ok`, [priv]);
       expect(r!.ok, priv).toBe(false);
@@ -242,11 +379,16 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
        order by 1`)).rows.map((r) => r.n as string);
     try {
       const up = await objects();
-      expect(up).toEqual(expect.arrayContaining(['rel admin_actions', 'rel admin_actions_log', 'fn admin_edit_entity', 'fn admin_review_entity', 'fn admin_undo']));
+      expect(up).toEqual(expect.arrayContaining(['rel admin_actions', 'rel admin_actions_log', 'fn admin_edit_entity', 'fn admin_review_entity', 'fn admin_undo', 'fn admin_move_item']));
+      // Rollbacks run in reverse order of the migrations: admin_move_item RETURNS
+      // atlas.admin_actions, so the #959 down can only drop the table after the move function is gone.
+      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MOVE_ROLLBACK));
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, ROLLBACK));
       expect(await objects()).toEqual([]);
+      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MOVE_ROLLBACK)); // idempotent
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, ROLLBACK)); // idempotent
       await applySqlFile(fresh.url, join(MIGRATIONS_DIR, MIGRATION));
+      await applySqlFile(fresh.url, join(MIGRATIONS_DIR, MOVE_MIGRATION));
       expect(await objects()).toEqual(up);
     } finally {
       await c.end();
