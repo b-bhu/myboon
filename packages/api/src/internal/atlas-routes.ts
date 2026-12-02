@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import type { Context } from 'hono'
+import type { Context, Env } from 'hono'
 import { requireCaller, type CallerEnv, type CallerRegistry } from './callers.js'
 import { createInternalAtlasActionRoutes } from './atlas-actions.js'
 
@@ -9,11 +9,14 @@ import { createInternalAtlasActionRoutes } from './atlas-actions.js'
  * named actions in atlas-actions.ts, mounted at /actions behind `write` keys.
  * Plain fetch over PostgREST with the service role and the atlas profile, like
  * stories/; every resource has an explicit column allowlist (never select *).
+ *
+ * The read engine (createAtlasReadRoutes, #993) has no auth; createInternalAtlasRoutes
+ * wraps it with the key gate. Other mounts (the paid layer, #988) wrap it their own way.
  */
 
 type Row = Record<string, unknown>
 
-interface FilterSpec {
+export interface FilterSpec {
   name: string
   /** eq: free value; enum: one of `values`; bool: true/false; present: true/false on `column` being set; entity: slug → id on `column`; targets: slug inside decisions.targets; q: contains search. */
   kind: 'eq' | 'enum' | 'bool' | 'present' | 'entity' | 'targets' | 'q'
@@ -25,7 +28,7 @@ interface FilterSpec {
   maxWindowMs?: number
 }
 
-interface ResourceSpec {
+export interface ResourceSpec {
   name: string
   table: string
   sortColumn: string
@@ -35,6 +38,8 @@ interface ResourceSpec {
   filters: readonly FilterSpec[]
   /** PostgREST embed of the entity, flattened to entity_<field>. */
   embed?: { fk: string; fields: readonly string[] }
+  /** PostgREST params always added to this resource's upstream read (e.g. `{ status: 'eq.active' }`). Not in the index; no query parameter can set or remove them. */
+  fixed?: Readonly<Record<string, string>>
 }
 
 const ENTITY_TYPES = ['organization', 'asset', 'protocol', 'person', 'topic', 'place', 'event', 'product', 'regulation'] as const
@@ -164,17 +169,22 @@ interface ListQuery {
 
 class BadRequest extends Error {}
 
-export interface InternalAtlasRoutesConfig {
+export interface AtlasReadRoutesConfig {
+  resources: readonly ResourceSpec[]
   supabaseUrl: string
   serviceRoleKey: string
-  callers: CallerRegistry
+  /** Upstream-failure log prefix: `[<logLabel>] GET /<logLabel>/<resource> failed`. */
+  logLabel: string
   fetchImpl?: typeof fetch
   now?: () => Date
-  log?: (line: string) => void
 }
 
-export function createInternalAtlasRoutes(config: InternalAtlasRoutesConfig): Hono<CallerEnv> {
-  const app = new Hono<CallerEnv>()
+/**
+ * The Atlas read engine: GET / (index) and GET /:resource for the given resources.
+ * No auth, no headers, no actions. The caller wraps it with whatever gate it needs.
+ */
+export function createAtlasReadRoutes<E extends Env = Env>(config: AtlasReadRoutesConfig): Hono<E> {
+  const app = new Hono<E>()
   const fetchImpl = config.fetchImpl ?? globalThis.fetch
   const now = config.now ?? (() => new Date())
   const restBase = `${config.supabaseUrl.replace(/\/$/, '')}/rest/v1`
@@ -201,6 +211,70 @@ export function createInternalAtlasRoutes(config: InternalAtlasRoutesConfig): Ho
     return typeof id === 'string' && id ? id : undefined
   }
 
+  app.get('/', (c) => c.json({
+    resources: config.resources.map((spec) => ({
+      name: spec.name,
+      sort: spec.sortColumn,
+      columns: allowedFields(spec),
+      filters: [...COMMON_PARAMS, ...spec.filters.map((f) => f.name)],
+    })),
+  }))
+
+  app.get('/:resource', async (c) => {
+    const spec = config.resources.find((r) => r.name === c.req.param('resource'))
+    if (!spec) return c.json({ error: 'Unknown resource', resources: config.resources.map((r) => r.name) }, 404)
+    let query: ListQuery
+    try {
+      query = parseListQuery(spec, new URL(c.req.url).searchParams, now().getTime())
+    } catch (err) {
+      if (err instanceof BadRequest) return c.json({ error: err.message }, 400)
+      throw err
+    }
+    try {
+      if (query.entity) {
+        const id = await entityIdForSlug(query.entity.slug)
+        if (!id) return c.json({ [spec.responseKey]: [], nextCursor: null })
+        query.params.append(query.entity.column, `eq.${id}`)
+      }
+      return await respondPage(c, spec, query)
+    } catch (err) {
+      console.error(`[${config.logLabel}] GET /${config.logLabel}/${spec.name} failed`, err instanceof Error ? err.message : 'unknown error')
+      return c.json({ error: 'Upstream read failed' }, 502)
+    }
+  })
+
+  async function respondPage(c: Context<E>, spec: ResourceSpec, query: ListQuery): Promise<Response> {
+    const params = query.params
+    const dir = query.ascending ? 'asc' : 'desc'
+    params.set('select', selectFor(spec, query.fields))
+    params.set('order', `${spec.sortColumn}.${dir},${spec.idColumn}.${dir}`)
+    // One extra row decides whether a next page exists.
+    params.set('limit', String(query.limit + 1))
+    if (query.orGroups.length === 1) params.set('or', query.orGroups[0])
+    if (query.orGroups.length > 1) params.set('and', `(${query.orGroups.map((g) => `or${g}`).join(',')})`)
+    // Fixed params go last and are never read from the query string (see ResourceSpec.fixed).
+    for (const [key, value] of Object.entries(spec.fixed ?? {})) params.append(key, value)
+    const rows = await readRows(spec.table, params)
+    const page = rows.slice(0, query.limit)
+    const nextCursor = rows.length > query.limit ? cursorFor(page[page.length - 1], spec) : null
+    return c.json({ [spec.responseKey]: page.map((row) => shapeRow(spec, row, query.fields)), nextCursor })
+  }
+
+  return app
+}
+
+export interface InternalAtlasRoutesConfig {
+  supabaseUrl: string
+  serviceRoleKey: string
+  callers: CallerRegistry
+  fetchImpl?: typeof fetch
+  now?: () => Date
+  log?: (line: string) => void
+}
+
+export function createInternalAtlasRoutes(config: InternalAtlasRoutesConfig): Hono<CallerEnv> {
+  const app = new Hono<CallerEnv>()
+  const fetchImpl = config.fetchImpl ?? globalThis.fetch
   app.use('*', async (c, next) => {
     await next()
     c.header('Cache-Control', 'private, no-store, max-age=0')
@@ -220,54 +294,14 @@ export function createInternalAtlasRoutes(config: InternalAtlasRoutesConfig): Ho
     serviceRoleKey: config.serviceRoleKey,
     fetchImpl,
   }))
-
-  app.get('/', (c) => c.json({
-    resources: ATLAS_RESOURCES.map((spec) => ({
-      name: spec.name,
-      sort: spec.sortColumn,
-      columns: allowedFields(spec),
-      filters: [...COMMON_PARAMS, ...spec.filters.map((f) => f.name)],
-    })),
+  app.route('/', createAtlasReadRoutes<CallerEnv>({
+    resources: ATLAS_RESOURCES,
+    supabaseUrl: config.supabaseUrl,
+    serviceRoleKey: config.serviceRoleKey,
+    logLabel: 'internal/atlas',
+    fetchImpl,
+    now: config.now,
   }))
-
-  app.get('/:resource', async (c) => {
-    const spec = ATLAS_RESOURCES.find((r) => r.name === c.req.param('resource'))
-    if (!spec) return c.json({ error: 'Unknown resource', resources: ATLAS_RESOURCES.map((r) => r.name) }, 404)
-    let query: ListQuery
-    try {
-      query = parseListQuery(spec, new URL(c.req.url).searchParams, now().getTime())
-    } catch (err) {
-      if (err instanceof BadRequest) return c.json({ error: err.message }, 400)
-      throw err
-    }
-    try {
-      if (query.entity) {
-        const id = await entityIdForSlug(query.entity.slug)
-        if (!id) return c.json({ [spec.responseKey]: [], nextCursor: null })
-        query.params.append(query.entity.column, `eq.${id}`)
-      }
-      return await respondPage(c, spec, query)
-    } catch (err) {
-      console.error(`[internal/atlas] GET /internal/atlas/${spec.name} failed`, err instanceof Error ? err.message : 'unknown error')
-      return c.json({ error: 'Upstream read failed' }, 502)
-    }
-  })
-
-  async function respondPage(c: Context<CallerEnv>, spec: ResourceSpec, query: ListQuery): Promise<Response> {
-    const params = query.params
-    const dir = query.ascending ? 'asc' : 'desc'
-    params.set('select', selectFor(spec, query.fields))
-    params.set('order', `${spec.sortColumn}.${dir},${spec.idColumn}.${dir}`)
-    // One extra row decides whether a next page exists.
-    params.set('limit', String(query.limit + 1))
-    if (query.orGroups.length === 1) params.set('or', query.orGroups[0])
-    if (query.orGroups.length > 1) params.set('and', `(${query.orGroups.map((g) => `or${g}`).join(',')})`)
-    const rows = await readRows(spec.table, params)
-    const page = rows.slice(0, query.limit)
-    const nextCursor = rows.length > query.limit ? cursorFor(page[page.length - 1], spec) : null
-    return c.json({ [spec.responseKey]: page.map((row) => shapeRow(spec, row, query.fields)), nextCursor })
-  }
-
   return app
 }
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildCallerRegistry } from './callers.js'
-import { createInternalAtlasRoutes } from './atlas-routes.js'
+import { createAtlasReadRoutes, createInternalAtlasRoutes, type ResourceSpec } from './atlas-routes.js'
 
 const TOKEN = 't'.repeat(48)
 const NOW = new Date('2026-12-01T03:00:00.000Z')
@@ -221,4 +221,72 @@ test('latest-updates and aliases read their tables with the entity embed', async
   await app.request('/aliases?q=aav', auth)
   assert.equal(calls[2].table, 'entity_aliases')
   assert.equal(calls[2].params.get('alias'), 'ilike.*aav*')
+})
+
+/** Read engine only (#993): no key gate, so the stub just records upstream calls. */
+function readOnly(resources: readonly ResourceSpec[], respond: (table: string, params: URLSearchParams) => Row[] = () => []) {
+  const calls: Call[] = []
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input))
+    const table = url.pathname.replace('/rest/v1/', '')
+    calls.push({ table, params: url.searchParams, headers: (init?.headers ?? {}) as Record<string, string> })
+    return new Response(JSON.stringify(respond(table, url.searchParams)), { status: 200 })
+  }) as typeof fetch
+  const app = createAtlasReadRoutes({
+    resources,
+    supabaseUrl: 'https://project.supabase.co',
+    serviceRoleKey: 'service-role-key',
+    logLabel: 'paid/atlas',
+    fetchImpl,
+    now: () => NOW,
+  })
+  return { app, calls }
+}
+
+const SIGNALS_ONLY: ResourceSpec = {
+  name: 'signals',
+  table: 'signals',
+  sortColumn: 'created_at',
+  idColumn: 'signal_id',
+  columns: ['signal_id', 'created_at', 'text'],
+  responseKey: 'signals',
+  filters: [],
+}
+
+const ACTIVE_ENTITIES: ResourceSpec = {
+  name: 'active-entities',
+  table: 'entities',
+  sortColumn: 'updated_at',
+  idColumn: 'id',
+  columns: ['id', 'slug', 'status', 'updated_at'],
+  responseKey: 'entities',
+  filters: [{ name: 'type', kind: 'enum', column: 'type', values: ['organization', 'asset'] }],
+  fixed: { status: 'eq.active' },
+}
+
+test('the read engine mounted with no auth returns rows without a key', async () => {
+  const { app, calls } = readOnly([SIGNALS_ONLY], () => signalRows(2))
+  const res = await app.request('/signals')
+  assert.equal(res.status, 200)
+  assert.equal(((await res.json()) as { signals: Row[] }).signals.length, 2)
+  assert.equal(calls.length, 1)
+})
+
+test('fixed params reach the upstream read and a query parameter cannot override them', async () => {
+  const { app, calls } = readOnly([ACTIVE_ENTITIES], () => [{ id: 'e1', slug: 'aave', status: 'active', updated_at: NOW.toISOString() }])
+  const res = await app.request('/active-entities?type=organization')
+  assert.equal(res.status, 200)
+  assert.equal(calls[0].params.get('status'), 'eq.active')
+  assert.equal(calls[0].params.get('type'), 'eq.organization')
+  const bad = await app.request('/active-entities?status=retired')
+  assert.equal(bad.status, 400)
+  assert.match((await bad.json() as { error: string }).error, /status/)
+  assert.equal(calls.length, 1)
+})
+
+test('the index of the read engine does not list fixed params', async () => {
+  const { app } = readOnly([ACTIVE_ENTITIES])
+  const body = await (await app.request('/')).json() as { resources: Array<{ name: string; filters: string[] }> }
+  assert.deepEqual(body.resources[0].filters, ['since', 'until', 'limit', 'cursor', 'order', 'fields', 'type'])
+  assert.ok(!JSON.stringify(body).includes('eq.active'))
 })
