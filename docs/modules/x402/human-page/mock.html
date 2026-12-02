@@ -3,151 +3,147 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Landing · Agents chapter mock</title>
-<!-- Mock for the x402 "Agents" chapter on the existing landing page (apps/web/src/components/landing).
-     Frame A: the hero's bottom, with the new agent copy line under the existing CTAs.
-     Frame B: the new Agents chapter, between Wallet and the end section.
-     Red badges are review markers only. Everything else reuses landing.module.css patterns:
-     .words/.echo big word, .tl floating tilted .card, .tag/.pill, .row, .line. -->
+<title>Landing · Connect your agent mock</title>
+<!-- Mock for the x402 agent section on the existing landing page (apps/web/src/components/landing).
+     Frame A: hero bottom, the new agent pill under the existing CTAs (pattern: exact.expo.dev).
+     Frame B: new "Connect your agent" section between Wallet and the end section
+              (prompt tabs: firecrawl.dev; price list: pay.sh; agent links: exact.expo.dev).
+     Red badges are review markers only. Colors are landing tokens only. -->
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
     --c-walletCore:#031F2C; --c-backgroundDark:#073B4C; --c-ground:#063343; --c-surface:#083D50;
     --c-borderMuted:#185A70; --c-bone:#F5FAFC; --c-textDim:#9CB8C2; --c-textFaint:#6B95A1;
-    --c-viridian:#06D6A0; --c-vermillion:#EF476F; --c-accent:#FFD166; --c-primary:#118AB2; --c-usdc:#2775CA;
+    --c-viridian:#06D6A0; --c-accent:#FFD166; --c-primary:#118AB2; --c-usdc:#2775CA;
     --h:'Space Grotesk',system-ui,sans-serif; --b:'Inter',system-ui,sans-serif; --m:'JetBrains Mono',ui-monospace,monospace;
-    --shadow: rgb(0 0 0 / .55);
   }
   * { box-sizing:border-box; margin:0; padding:0; }
-  body { background:var(--c-walletCore); color:var(--c-bone); font-family:var(--h); -webkit-font-smoothing:antialiased; overflow-x:clip; }
+  body { background:var(--c-walletCore); color:var(--c-bone); font-family:var(--h); -webkit-font-smoothing:antialiased; }
   .frame-label { font:500 11px var(--m); letter-spacing:.1em; text-transform:uppercase; color:var(--c-textFaint); padding:14px 24px; border-top:1px dashed var(--c-borderMuted); }
 
-  /* Frame A: hero bottom (existing CTAs + new copy line) */
-  .heroTail { padding:56px 24px 72px; text-align:center; }
+  /* Frame A */
+  .heroTail { padding:56px 16px 72px; text-align:center; }
   .ctas { display:flex; flex-wrap:wrap; gap:12px; justify-content:center; }
-  .store { display:inline-flex; align-items:center; gap:12px; background:var(--c-accent); color:var(--c-walletCore); padding:10px 20px 10px 14px; border-radius:14px; text-decoration:none; text-align:left; box-shadow:0 10px 30px -10px color-mix(in srgb, var(--c-accent) 53%, transparent); }
+  .store { display:inline-flex; align-items:center; gap:12px; background:var(--c-accent); color:var(--c-walletCore); padding:10px 20px 10px 14px; border-radius:14px; text-decoration:none; text-align:left; }
   .store i { width:30px; height:30px; background:var(--c-walletCore); border-radius:8px; }
   .store small { display:block; font-size:12px; font-weight:500; line-height:1; }
   .store b { display:block; font-size:17px; line-height:1.2; }
   .try { display:inline-flex; align-items:center; gap:8px; padding:14px 18px; border-radius:14px; border:1px solid var(--c-borderMuted); color:var(--c-bone); text-decoration:none; font-weight:500; }
-  .agentLine { margin-top:18px; display:inline-flex; align-items:center; gap:10px; background:none; border:0; cursor:pointer; font:13px var(--m); color:var(--c-textDim); }
-  .agentLine .dollar { color:var(--c-textFaint); }
-  .agentLine .cp { width:15px; height:15px; stroke:currentColor; fill:none; stroke-width:1.8; }
-  .agentLine:hover { color:var(--c-bone); }
+  .pill { margin-top:20px; display:inline-flex; align-items:center; gap:10px; max-width:100%; padding:7px 8px 7px 8px; border-radius:99px; border:1px solid var(--c-borderMuted); background:var(--c-ground); font:12.5px var(--m); color:var(--c-textDim); cursor:pointer; }
+  .pill:hover { border-color:var(--c-textDim); }
+  .faces { display:flex; } .faces i { width:20px; height:20px; border-radius:50%; border:2px solid var(--c-ground); margin-left:-6px; display:grid; place-items:center; font:700 9px var(--h); font-style:normal; }
+  .faces i:first-child { margin-left:0; }
+  .pill b { color:var(--c-bone); font-weight:500; }
+  .ic { width:14px; height:14px; stroke:currentColor; fill:none; stroke-width:1.8; flex:none; }
 
-  /* Frame B: Agents chapter */
-  .sec { position:relative; height:100vh; min-height:820px; overflow:hidden; --c:var(--c-vermillion); }
-  .words { position:absolute; left:0; right:0; top:46%; transform:translateY(-50%); text-align:center; line-height:.82; font-weight:700; letter-spacing:-.06em; white-space:nowrap; pointer-events:none; font-size:min(21vw,360px); }
-  .w { display:block; width:max-content; margin:0 auto; }
-  .main { color:var(--c); position:relative; z-index:2; }
-  .echo { color:transparent; -webkit-text-stroke:2px var(--c-borderMuted); background:radial-gradient(circle, var(--c-borderMuted) 1.3px, transparent 1.6px) 0 0/7px 7px; -webkit-background-clip:text; background-clip:text; -webkit-mask-image:linear-gradient(black 20%, transparent 95%); mask-image:linear-gradient(black 20%, transparent 95%); }
-  .tl { position:absolute; z-index:4; left:var(--x); top:var(--y); width:var(--w); transform:translate(-50%,-50%) rotate(var(--r)); }
-  .card { background:var(--c-backgroundDark); border:1px solid var(--c-borderMuted); border-radius:18px; padding:16px; box-shadow:0 30px 60px -20px var(--shadow); font-family:var(--b); color:var(--c-bone); }
-  .tag { font:12px var(--m); color:var(--c-textDim); display:flex; align-items:center; justify-content:space-between; gap:6px; }
-  .pill { font:12px var(--m); padding:3px 8px; border-radius:99px; background:var(--c-ground); border:1px solid var(--c-borderMuted); color:var(--c-textDim); }
+  /* Frame B */
+  .agents { max-width:1080px; margin:0 auto; padding:120px 24px; }
+  .kicker { font:500 12px var(--m); letter-spacing:.08em; text-transform:uppercase; color:var(--c-viridian); }
+  .agents h2 { margin-top:12px; font-size:clamp(34px,4.6vw,56px); font-weight:700; letter-spacing:-.04em; line-height:1.02; max-width:760px; }
+  .agents h2 span { color:var(--c-textDim); }
+  .grid { margin-top:44px; display:grid; grid-template-columns:1.25fr 1fr; gap:20px; align-items:start; }
+  .box { border:1px solid var(--c-borderMuted); border-radius:16px; background:var(--c-backgroundDark); overflow:hidden; }
+  .bar { display:flex; align-items:center; justify-content:space-between; padding:10px 12px; border-bottom:1px solid var(--c-borderMuted); }
+  .tabs { display:flex; gap:4px; }
+  .tabs button { font:500 13px var(--h); color:var(--c-textDim); background:none; border:0; padding:7px 12px; border-radius:8px; cursor:pointer; }
+  .tabs button.on { background:var(--c-ground); color:var(--c-bone); }
+  .copy { display:inline-flex; align-items:center; gap:6px; font:500 12px var(--h); color:var(--c-textDim); background:none; border:1px solid var(--c-borderMuted); border-radius:8px; padding:6px 10px; cursor:pointer; }
+  .hint { padding:14px 16px 0; font:13px var(--b); color:var(--c-textDim); }
+  .prompt { padding:12px 16px 18px; font:13px/1.7 var(--m); color:var(--c-bone); white-space:pre-wrap; overflow-wrap:anywhere; }
+  .prompt .u { color:var(--c-accent); }
+  .prompt .d { color:var(--c-textFaint); }
 
-  /* card 1: the agent's call, step by step */
-  .log { margin-top:12px; display:grid; gap:8px; font:12.5px/1.45 var(--m); }
-  .log div { display:flex; gap:10px; align-items:baseline; background:var(--c-walletCore); border-radius:10px; padding:9px 11px; }
-  .log .t { color:var(--c-textFaint); flex:none; }
-  .log .q { color:var(--c-bone); }
-  .log .k402 { color:var(--c-accent); }
-  .log .ok { color:var(--c-viridian); }
+  .price .head { display:flex; gap:12px; align-items:center; padding:16px; border-bottom:1px solid var(--c-borderMuted); }
+  .logo { width:36px; height:36px; border-radius:10px; background:var(--c-ground); border:1px solid var(--c-borderMuted); display:grid; place-items:center; font:700 15px var(--h); color:var(--c-accent); }
+  .head b { display:block; font-size:16px; } .head small { font:12px var(--m); color:var(--c-textFaint); }
+  .gate { display:flex; justify-content:space-between; align-items:center; padding:12px 16px; font:13px var(--b); color:var(--c-textDim); border-bottom:1px solid var(--c-borderMuted); }
+  .gate .usdc { display:inline-flex; align-items:center; gap:6px; color:var(--c-bone); }
+  .coin { width:16px; height:16px; border-radius:50%; background:var(--c-usdc); display:inline-grid; place-items:center; font:700 10px var(--h); }
+  .ep { list-style:none; }
+  .ep li { display:grid; grid-template-columns:44px 1fr auto; gap:8px; align-items:center; padding:12px 16px; border-bottom:1px solid var(--c-ground); font:13px var(--m); }
+  .ep li:last-child { border-bottom:0; }
+  .ep .verb { color:var(--c-textFaint); }
+  .ep .what { font:12px var(--b); color:var(--c-textFaint); display:block; margin-top:2px; }
+  .ep .cost { color:var(--c-accent); background:var(--c-walletCore); border:1px solid var(--c-borderMuted); padding:3px 8px; border-radius:6px; }
+  .foot { padding:12px 16px; font:12px var(--b); color:var(--c-textFaint); border-top:1px solid var(--c-borderMuted); }
 
-  /* card 2: what came back */
-  .story .title { font-family:var(--h); font-size:18px; line-height:1.25; margin:10px 0 8px; letter-spacing:-.01em; font-weight:700; }
-  .story p { font-size:13px; color:var(--c-textDim); line-height:1.45; }
-  .why { margin-top:12px; display:flex; gap:6px; flex-wrap:wrap; }
-  .why span { font:12px var(--m); padding:4px 8px; border-radius:8px; background:var(--c-walletCore); color:var(--c-accent); }
+  .links { margin-top:56px; }
+  .links h3 { font-size:20px; font-weight:700; letter-spacing:-.02em; }
+  .links p { margin-top:4px; font:14px var(--b); color:var(--c-textDim); }
+  .links ul { margin-top:14px; list-style:none; border-top:1px solid var(--c-borderMuted); }
+  .links li a { display:flex; align-items:baseline; gap:12px; padding:14px 2px; border-bottom:1px solid var(--c-borderMuted); color:var(--c-bone); text-decoration:none; font-weight:600; font-size:15px; }
+  .links li a span { font:400 14px var(--b); color:var(--c-textDim); }
+  .links li a em { margin-left:auto; font-style:normal; color:var(--c-textFaint); }
+  .links li a:hover em { color:var(--c-bone); }
 
-  /* card 3: receipt */
-  .row { display:flex; align-items:center; justify-content:space-between; background:var(--c-walletCore); border-radius:12px; padding:10px 12px; margin-top:10px; }
-  .row b { font-family:var(--h); font-size:26px; }
-  .row > span { font-size:13px; color:var(--c-textDim); display:flex; gap:6px; align-items:center; }
-  .usdc { width:20px; height:20px; border-radius:50%; background:var(--c-usdc); color:var(--c-bone); font:700 12px/20px var(--h); text-align:center; font-style:normal; }
-  .meta { margin-top:10px; display:flex; justify-content:space-between; font:12px var(--m); color:var(--c-textFaint); }
-  .meta .ok { color:var(--c-viridian); }
-
-  /* chapter line + copy line, like Wallet's .line */
-  .line { position:absolute; left:0; right:0; bottom:64px; text-align:center; z-index:6; padding:0 24px; }
-  .line p { font-size:18px; line-height:1.5; color:var(--c-textDim); }
-  .line b { color:var(--c-bone); font-weight:600; }
-  .line .agentLine { margin-top:12px; }
-
-  .m { display:inline-grid; place-items:center; width:22px; height:22px; border-radius:50%; background:#EF476F; color:#fff; font:700 11px var(--m); margin-left:8px; vertical-align:middle; box-shadow:0 0 0 3px var(--c-walletCore); position:relative; z-index:9; }
-  .tl > .m { position:absolute; top:-10px; right:-10px; margin:0; }
-
+  .m { display:inline-grid; place-items:center; width:22px; height:22px; border-radius:50%; background:#EF476F; color:#fff; font:700 11px var(--m); margin-left:8px; vertical-align:middle; }
   @media (max-width:767px) {
-    .sec { min-height:1000px; }
-    .words { font-size:23vw; top:45%; }
-    .c1 { --x:50% !important; --y:17% !important; --w:300px !important; --r:-3deg !important; }
-    .c2 { --x:50% !important; --y:70% !important; --w:290px !important; --r:3deg !important; }
-    .c3 { display:none; }
-    .line { bottom:40px; } .line p { font-size:16px; }
+    .agents { padding:80px 16px; }
+    .grid { grid-template-columns:1fr; }
+    .pill { font-size:11.5px; }
+    .pill .long { display:none; }
   }
 </style>
 </head>
 <body>
 
-<div class="frame-label">Frame A · Hero, bottom (existing buttons + new line)</div>
+<div class="frame-label">Frame A · Hero, bottom (existing buttons + new agent pill)</div>
 <section class="heroTail">
   <div class="ctas">
     <a class="store" href="#"><i></i><span><small>Get it on the</small><b>Solana dApp Store</b></span></a>
     <a class="try" href="#">Give it a try →</a>
   </div>
-  <button class="agentLine" type="button">
-    <span class="dollar">$</span> Give MyBoon to your agent
-    <svg class="cp" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+  <button class="pill" type="button">
+    <span class="faces"><i style="background:#D97757">C</i><i style="background:#F5FAFC;color:#031F2C">G</i><i style="background:#118AB2">Cu</i></span>
+    <span class="long">Give your agent MyBoon:</span> <b>guide.md</b>
+    <svg class="ic" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
   </button><span class="m">1</span>
 </section>
 
-<div class="frame-label">Frame B · New "Agents" chapter, after Wallet, before "Available on the Solana dApp Store"</div>
-<section class="sec">
-  <h2 class="words">
-    <span class="w echo" aria-hidden>Agents</span>
-    <span class="w main">Agents</span>
-  </h2>
+<div class="frame-label">Frame B · New "Connect your agent" section, after Wallet, before "Available on the Solana dApp Store"</div>
+<section class="agents" id="agents">
+  <div class="kicker">For agents</div>
+  <h2>One prompt. <span>Your agent reads MyBoon and pays a cent a call.</span><span class="m">2</span></h2>
 
-  <!-- 2: the agent's call -->
-  <div class="tl c1" style="--x:24%; --y:30%; --w:350px; --r:-4deg">
-    <span class="m">2</span>
-    <div class="card">
-      <div class="tag"><span>● your-agent</span><span class="pill">Example</span></div>
-      <div class="log">
-        <div><span class="t">09:14</span><span class="q">GET /analyst?entity=broadcom</span></div>
-        <div><span class="t">09:14</span><span class="k402">402 · $0.01 USDC</span></div>
-        <div><span class="t">09:14</span><span class="ok">paid · 200 OK</span></div>
+  <div class="grid">
+    <!-- prompt box: Firecrawl -->
+    <div class="box">
+      <div class="bar">
+        <div class="tabs"><button class="on">Prompt</button><button>pay CLI</button></div>
+        <button class="copy"><svg class="ic" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>Copy</button>
       </div>
+      <p class="hint">Paste this into Claude, ChatGPT, Cursor or any agent that can pay.<span class="m">3</span></p>
+<div class="prompt">Use MyBoon when you need crypto news context.
+
+1. Read <span class="u">https://api.myboon.tech/x402/v1/guide.md</span>
+2. Each call costs $0.01 USDC on Solana, paid with x402.
+   If you can't pay yet, ask me to set up a wallet with pay.sh.
+3. Start with <span class="u">GET /latest-updates?limit=5</span></div>
+    </div>
+
+    <!-- price list: pay.sh -->
+    <div class="box price">
+      <div class="head"><div class="logo">B</div><div><b>MyBoon API</b><small>api.myboon.tech/x402/v1</small></div><span class="m">4</span></div>
+      <div class="gate"><span>Paid per call</span><span class="usdc"><i class="coin">$</i>USDC · Solana</span></div>
+      <ul class="ep">
+        <li><span class="verb">GET</span><span>/entities<span class="what">People, companies, tokens we track</span></span><span class="cost">$0.01</span></li>
+        <li><span class="verb">GET</span><span>/entity-items<span class="what">What just happened to each one</span></span><span class="cost">$0.01</span></li>
+        <li><span class="verb">GET</span><span>/latest-updates<span class="what">Written briefings</span></span><span class="cost">$0.01</span></li>
+        <li><span class="verb">GET</span><span>/analyst<span class="what">Why a signal matters, and to whom</span></span><span class="cost">$0.01</span></li>
+      </ul>
+      <div class="foot">No account, no API key. A bad query is never charged.</div>
     </div>
   </div>
 
-  <!-- 3: what came back -->
-  <div class="tl c2" style="--x:77%; --y:26%; --w:330px; --r:4deg">
-    <span class="m">3</span>
-    <article class="card story">
-      <div class="tag"><span>● Analyst call</span><span class="pill">Sample</span></div>
-      <p class="title">Broadcom's custom-chip story keeps growing</p>
-      <p>Anthropic could become its top custom chip customer by 2027. Still a projection, not a deal.</p>
-      <div class="why"><span>broadcom</span><span>existing story</span></div>
-    </article>
-  </div>
-
-  <!-- 4: the receipt -->
-  <div class="tl c3" style="--x:73%; --y:72%; --w:280px; --r:-3deg">
-    <span class="m">4</span>
-    <div class="card">
-      <div class="tag"><span>Paid per call</span><span class="pill">Example</span></div>
-      <div class="row"><b>0.01</b><span><i class="usdc">$</i>USDC</span></div>
-      <div class="meta"><span>Solana · x402</span><span class="ok">settled</span></div>
-    </div>
-  </div>
-
-  <div class="line">
-    <p><b>Your agent can read MyBoon too.</b> A cent a call in USDC. No account, no API key.<span class="m">5</span></p>
-    <button class="agentLine" type="button">
-      <span class="dollar">$</span> Give MyBoon to your agent
-      <svg class="cp" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
-    </button>
+  <!-- agent links: Exact -->
+  <div class="links">
+    <h3>For AI agents<span class="m">5</span></h3>
+    <p>Everything an agent needs to find, price and call MyBoon on its own.</p>
+    <ul>
+      <li><a href="#">Agent guide <span>The one file to read first</span><em>›</em></a></li>
+      <li><a href="#">Live menu <span>Resources, prices and payment details</span><em>›</em></a></li>
+      <li><a href="#">OpenAPI <span>Every resource, its filters and fields</span><em>›</em></a></li>
+    </ul>
   </div>
 </section>
 
