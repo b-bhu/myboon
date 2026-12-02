@@ -1,9 +1,12 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Connection, type VersionedTransaction } from '@solana/web3.js';
 import { tokens } from '@/theme';
 import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
 import type { SwapToken } from '@/features/swap/swap.types';
 import { swapTheme } from '@/features/swap/swap.theme';
+import { SOLANA_RPC, SOLANA_RPC_WS } from '@/features/perps/pacific.config';
+import { useWallet } from '@/hooks/useWallet';
 import { SEND_USDC_MINT } from '../send-panel.state';
 import { PairPanel, type PairChainOption, type PairSideProps } from './PairPanel/PairPanel';
 import {
@@ -16,6 +19,7 @@ import { useMoveQuote } from '../useMoveQuote';
 import { moveNoRouteFix, moveNoRouteCopy } from '../move-no-route';
 import { movePanelLists, type MovePanelChain, type MovePanelSide } from '../move-panel-lists';
 import { useWalletSummary } from '../useWalletSummary';
+import { submitMoveQuote, signMoveStep } from '../move-submit';
 
 /**
  * MovePanel — the Move mode body (issue #813, mock frame "Move"; the slider is
@@ -33,11 +37,16 @@ import { useWalletSummary } from '../useWalletSummary';
  * Off — loading, failed, or nothing to quote — it is a static 54-tall track
  * (SendSlider's shape), tapped to retry only after a failed request, or — on a
  * rejected route with a fix chain (#819) — tapped to put the fix chain on the
- * From dial. Swiping
- * does not submit anything yet: #816 wires the completed swipe to the signing
- * step. The Move composer (typed amount, tokens) lands separately; until it
- * does there is no amount to quote, so the hook rests at `idle` and the legs
- * below are never sent.
+ * From dial. A completed swipe on an idle, quoted move (#816) calls
+ * `submitMoveQuote`: the phone signs the quote's step through the #812 path
+ * and sends it, keeping the Relay request id for #817's poller. While signing
+ * and submitting the dials and lists lock (PairPanel's `locked`), the slider
+ * shows the locked "Signing" lines, and a cancelled signature returns to the
+ * plain swipe with the quote still shown. A fail shows the "Signing failed"
+ * stand-in until #818 replaces it — no retry beyond the next quote. The Move
+ * composer (typed amount, tokens) lands separately; until it does there is no
+ * amount to quote, so the hook rests at `idle`, the legs below are never sent
+ * and no swipe can start.
  */
 
 const MOVE_CHAINS: PairChainOption[] = [
@@ -59,6 +68,9 @@ const SWIPE_TOKEN: SwapToken = { address: 'move-slider', symbol: 'USDC', name: '
 
 type Side = 'from' | 'to';
 
+/** What MoveSlider renders: the quote's copy, or this issue's stand-ins. */
+type MoveSliderStage = 'idle' | 'signing' | 'failed';
+
 export function MovePanel({
   solanaAddress,
   evmAddress,
@@ -69,6 +81,28 @@ export function MovePanel({
   const { summary } = useWalletSummary(solanaAddress, evmAddress);
   const [chains, setChains] = useState<Record<Side, MovePanelChain>>({ from: 'solana', to: 'base' });
   const [assets, setAssets] = useState<Record<Side, string | null>>({ from: null, to: null });
+
+  // #816's sign-and-submit state. `runningMove` is the move in flight: it
+  // seeds the quote's Relay request id when the swipe completes, so the lock
+  // and the pending slider hold at once, and the confirmed send leaves it
+  // standing — the kept id #817's poller reads. A cancelled or failed attempt
+  // clears it again, so nothing to keep is ever left behind (the pure helper
+  // enforces the same never-store rule on its result). `failedRequestId`
+  // carries the local failed stand-in until #818 replaces it.
+  const [runningMove, setRunningMove] = useState<string | null>(null);
+  const [failedRequestId, setFailedRequestId] = useState<string | null>(null);
+  const liveMove = runningMove !== null;
+
+  const wallet = useWallet();
+  // Privy hands over no Connection (only MWA sessions carry one); the send
+  // side builds the send connection the same way (useSendTransfer).
+  const connection = useMemo(
+    () => wallet.connection ?? new Connection(SOLANA_RPC, { commitment: 'confirmed', wsEndpoint: SOLANA_RPC_WS }),
+    [wallet.connection],
+  );
+  const signTransaction = wallet.signTransaction as
+    | ((transaction: VersionedTransaction) => Promise<VersionedTransaction>)
+    | null;
 
   const selectChain = (side: Side, chainId: string) => {
     // Only the launch chains sit in MOVE_CHAINS, so anything else cannot be
@@ -93,6 +127,9 @@ export function MovePanel({
     selectedAssetId: assets[side],
     onChainChange: (chainId) => selectChain(side, chainId),
     onAssetChange: (assetId) => setAssets((state) => ({ ...state, [side]: assetId })),
+    // The in-flight lock (mock group 3, "In progress"): dials, lists and
+    // chips freeze while the move runs (#816).
+    locked: liveMove,
   });
 
   // Base side: the connected EVM address under that column (decision A); a
@@ -121,6 +158,16 @@ export function MovePanel({
     recipientAddress: address(chains.to),
   };
   const move = useMoveQuote(quoteInput);
+  // A new quote (a different request id) or a quote that went away resets the
+  // failed stand-in to idle — its only way back; the stand-in has no retry UI
+  // beyond that (#818 owns retry). A running move's kept id outlives its
+  // quote: the move is live on Relay whether or not the panel still shows it.
+  useEffect(() => {
+    if (failedRequestId === null) return;
+    if (move.status !== 'quoted' || move.quote?.requestId !== failedRequestId) {
+      setFailedRequestId(null);
+    }
+  }, [failedRequestId, move.status, move.quote?.requestId]);
   // The no-route fix (#819): a rejected route taps through to the fix chain
   // on the From dial — the lists update at once (selectChain) and the changed
   // route refires the quote (the hook keys on the chain ids). When there is
@@ -132,8 +179,34 @@ export function MovePanel({
     move.status === 'route_not_supported'
       ? moveNoRouteCopy(sourceChainId, destinationChainId, move.reason ?? '')
       : moveSliderCopy(move.status, move.quote);
-  // #816 wires the completed swipe to move-submit; nothing submits in #815.
-  const onSwipe = useCallback(() => undefined, []);
+  // The slider's stage: the live move shows the locked "Signing" stand-in, a
+  // failed submit the failed stand-in, everything else the quote's copy.
+  const sliderStage: MoveSliderStage =
+    failedRequestId !== null ? 'failed' : liveMove ? 'signing' : 'idle';
+  // The completed swipe (#815) on an idle, quoted move (#816): sign the
+  // quote's step through the #812 path and submit it. The swipe seeds the
+  // running move with the quote's Relay request id; a confirmed send keeps it
+  // standing for #817, the person turning the signature down sends nothing
+  // and returns the slider to the quote's swipe, and a failure shows the
+  // stand-in. A running or failed move is the lock: a second swipe cannot
+  // start from it.
+  const onSwipe = useCallback(() => {
+    if (runningMove !== null || failedRequestId !== null) return;
+    // A Solana-origin session address is the quote's side address; a live
+    // quote (which the hook refuses without it) implies it is present.
+    if (move.status !== 'quoted' || move.quote === null || solanaAddress === null) return;
+    const quote = move.quote;
+    setRunningMove(quote.requestId);
+    void submitMoveQuote(quote, signMoveStep({ connection, signTransaction, userAddress: solanaAddress })).then(
+      (result) => {
+        if (result.ok) return; // the send was confirmed: the kept id stays
+        setRunningMove(null);
+        if (result.reason === 'failed') {
+          setFailedRequestId(quote.requestId);
+        }
+      },
+    );
+  }, [runningMove, failedRequestId, move.status, move.quote, connection, signTransaction, solanaAddress]);
 
   return (
     <View style={styles.body} testID="move-panel">
@@ -143,30 +216,48 @@ export function MovePanel({
           {`${line.label} · ${line.address}`}
         </Text>
       ))}
-      <MoveSlider copy={copy} onRetry={move.retry} onSwipe={onSwipe} onApplyFix={applyNoRouteFix} />
+      <MoveSlider copy={copy} onRetry={move.retry} onSwipe={onSwipe} onApplyFix={applyNoRouteFix} stage={sliderStage} />
     </View>
   );
 }
+
+// #816's locked in-flight copy (the decision): the one step this issue signs,
+// labelled "Signing" — the mock's in-progress slider shape with this issue's
+// locked label. #817's poller replaces the whole stand-in with the real steps.
+const SIGNING_SMALL = 'Step 1 of 1';
+const SIGNING_STRONG = 'Signing';
+// The failed stand-in's line, the copy #818 replaces with its retry state.
+const FAILED_SMALL = 'Signing failed';
 
 /**
  * MoveSlider — the Move mode's slider row. A quoted move renders the reusable
  * Swap `SwipeToConfirm` through its `slider` copy input (the strong line also
  * keys its thumb reset, so a new quote starts the swipe over); every off state
  * is the static track, tapped only when a tap does something: retry the quote
- * request after a failure, or apply the no-route fix chain (#819).
+ * request after a failure, or apply the no-route fix chain (#819). The
+ * sign-and-submit stages (#816) are static tracks too: "Signing" while the
+ * move is in flight, "Signing failed" after a failure — never tappable.
  */
 function MoveSlider({
   copy,
   onRetry,
   onSwipe,
   onApplyFix,
+  stage,
 }: {
   copy: MoveSliderCopy;
   onRetry: () => void;
   onSwipe: () => void;
   /** No route with a fix chain: the off track is a tap that flips the From dial. */
   onApplyFix?: () => void;
+  stage: MoveSliderStage;
 }) {
+  if (stage === 'signing' || stage === 'failed') {
+    return staticSlider(
+      stage === 'signing' ? SIGNING_SMALL : FAILED_SMALL,
+      stage === 'signing' ? SIGNING_STRONG : '',
+    );
+  }
   if (!copy.off) {
     return (
       <SwipeToConfirm
@@ -178,28 +269,35 @@ function MoveSlider({
     );
   }
   const onTap = copy.retryOnTap ? onRetry : onApplyFix;
-  const track = (
-    <View
-      accessible={onTap === undefined}
-      accessibilityLabel={copy.small}
-      accessibilityState={onTap === undefined ? { disabled: true } : undefined}
-      style={styles.slider}
-    >
-      <Text style={styles.sliderSmall} numberOfLines={1}>
-        {copy.small}
-      </Text>
-      {copy.strong !== '' ? (
-        <Text style={styles.sliderStrong} numberOfLines={1}>
-          {copy.strong}
-        </Text>
-      ) : null}
-    </View>
-  );
+  const track = staticSlider(copy.small, copy.strong, onTap === undefined);
   if (onTap === undefined) return track;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={copy.small} onPress={onTap} hitSlop={6}>
       {track}
     </Pressable>
+  );
+}
+
+/** The two-line static track: the off states, the signing lock and the failed stand-in. */
+function staticSlider(small: string, strong: string, locked = true) {
+  return (
+    <View
+      // A tappable off track stays silent itself — its wrapping Pressable
+      // carries the button role; locked tracks read out as disabled.
+      accessible={locked}
+      accessibilityLabel={small}
+      accessibilityState={locked ? { disabled: true } : undefined}
+      style={styles.slider}
+    >
+      <Text style={styles.sliderSmall} numberOfLines={1}>
+        {small}
+      </Text>
+      {strong !== '' ? (
+        <Text style={styles.sliderStrong} numberOfLines={1}>
+          {strong}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 
