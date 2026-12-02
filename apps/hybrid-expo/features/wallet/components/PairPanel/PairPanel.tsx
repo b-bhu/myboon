@@ -80,6 +80,11 @@ export interface PairSideProps {
   taggedAssetId?: string | null;
   onChainChange?: (chainId: string) => void;
   onAssetChange?: (assetId: string) => void;
+  /**
+   * #816: locked while a move is in flight — the dial drags nowhere and list
+   * taps do nothing (the mock's in-progress frame: dials, lists, chips lock).
+   */
+  locked?: boolean;
 }
 
 export interface PairPanelProps {
@@ -109,9 +114,10 @@ function OptionMark({ uri, label, size, ringed }: {
 }
 
 /** The 100x34 chain dial: drag and it snaps so the centred chain is selected. */
-function ChainDial({ chains, selectedId, onSelect, fadeColor }: {
+function ChainDial({ chains, selectedId, locked, onSelect, fadeColor }: {
   chains: PairChainOption[];
   selectedId: string;
+  locked?: boolean;
   onSelect?: (id: string) => void;
   fadeColor: string;
 }) {
@@ -134,12 +140,13 @@ function ChainDial({ chains, selectedId, onSelect, fadeColor }: {
         showsHorizontalScrollIndicator={false}
         snapToInterval={DIAL_ITEM_PX}
         scrollEventThrottle={16}
+        scrollEnabled={!locked}
         onScrollBeginDrag={() => { dragging.current = true; }}
         onScrollEndDrag={() => { dragging.current = false; }}
         onMomentumScrollEnd={() => { dragging.current = false; }}
         onScroll={(event) => {
           // Live selection: the centred chain counts, even mid-drag (mock dialV).
-          if (!dragging.current) return;
+          if (!dragging.current || locked) return;
           const chain = chains[centredDialIndex(event.nativeEvent.contentOffset.x, chains.length)];
           if (chain && chain.id !== selectedId) onSelect?.(chain.id);
         }}
@@ -149,7 +156,7 @@ function ChainDial({ chains, selectedId, onSelect, fadeColor }: {
             key={chain.id}
             accessibilityRole="button"
             accessibilityLabel={chain.name}
-            onPress={() => onSelect?.(chain.id)}
+            onPress={locked ? undefined : () => onSelect?.(chain.id)}
             style={[styles.dialItem, i === idx && styles.markOpacityOn]}
           >
             <OptionMark uri={chain.iconUri} label={chain.name} size={i === idx ? 26 : 20} ringed={i === idx} />
@@ -180,6 +187,7 @@ function ChainDial({ chains, selectedId, onSelect, fadeColor }: {
 function AssetList({
   assets,
   selectedAssetId,
+  locked,
   taggedAssetId,
   onSelect,
   onScroll,
@@ -187,6 +195,7 @@ function AssetList({
 }: {
   assets: PairAssetOption[];
   selectedAssetId: string | null;
+  locked?: boolean;
   taggedAssetId?: string | null;
   onSelect?: (assetId: string) => void;
   onScroll: (scrollTopPx: number) => void;
@@ -208,6 +217,7 @@ function AssetList({
       contentContainerStyle={styles.listContent}
       showsVerticalScrollIndicator={false}
       scrollEventThrottle={16}
+      scrollEnabled={!locked}
       onScroll={(event) => onScroll(Math.round(event.nativeEvent.contentOffset.y))}
     >
       {assets.map((asset) => (
@@ -216,7 +226,7 @@ function AssetList({
           accessibilityRole="button"
           accessibilityLabel={asset.name}
           accessibilityState={{ selected: asset.id === selectedAssetId }}
-          onPress={() => onSelect?.(asset.id)}
+          onPress={locked ? undefined : () => onSelect?.(asset.id)}
           style={[styles.row, asset.id === selectedAssetId && styles.rowOn]}
         >
           <OptionMark uri={asset.iconUri} label={asset.name} size={24} ringed={false} />
@@ -264,6 +274,7 @@ export function PairPanel({ left, right, fadeColor = color.navy }: PairPanelProp
         <ChainDial
           chains={props.chains}
           selectedId={props.selectedChainId}
+          locked={props.locked}
           onSelect={props.onChainChange}
           fadeColor={fadeColor}
         />
@@ -271,6 +282,7 @@ export function PairPanel({ left, right, fadeColor = color.navy }: PairPanelProp
       <AssetList
         assets={props.assets}
         selectedAssetId={props.selectedAssetId}
+        locked={props.locked}
         taggedAssetId={props.taggedAssetId}
         onSelect={props.onAssetChange}
         onScroll={(scrollTopPx) => setScroll((state) => ({ ...state, [side]: scrollTopPx }))}
