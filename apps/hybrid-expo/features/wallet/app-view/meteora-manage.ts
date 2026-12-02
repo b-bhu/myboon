@@ -14,6 +14,12 @@
  * with no fabricated fields (unlike the market sheet's portfolio-pool
  * stand-in).
  *
+ * `manageOutcome` maps the position-action adapter's result onto what the
+ * Manage sheet does with it (#1007): only a confirmed action closes the
+ * sheet and reloads; a cancelled approval reloads nothing and re-arms the
+ * slider on "Retry →"; syncing, partial and submitted reload and lock the
+ * slider.
+ *
  * Type-only imports keep this file framework-free and runnable under plain
  * tsx.
  */
@@ -23,7 +29,10 @@ import type {
   MeteoraPoolDetail,
 } from '@myboon/shared/meteora';
 import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
-import type { MeteoraPrepareContext } from '@/features/meteora/meteora.form';
+import type {
+  MeteoraExecuteResult,
+  MeteoraPrepareContext,
+} from '@/features/meteora/meteora.form';
 import type { MeteoraPositionSummary } from '@/features/meteora/meteora.position-actions';
 import type { useWallet } from '@/hooks/useWallet';
 
@@ -60,4 +69,38 @@ export function buildMeteoraPrepareContext(
         : null,
     },
   };
+}
+
+/** What the Manage sheet does with an action result (#1007). */
+export interface ManageSheetOutcome {
+  /** Close the sheet; only a confirmed action says yes. */
+  close: boolean;
+  /** Reload the wallet lists — something may have changed on chain. */
+  reload: boolean;
+  /** The adapter's message for the note slot; null only for confirmed. */
+  message: string | null;
+  /** Keep the slider disabled (syncing, partial, submitted, cancelled). */
+  lock: boolean;
+}
+
+/**
+ * Maps an action result onto the sheet's outcome (#1007). The adapter throws
+ * for the real failures, so a returned result is one of five states: only
+ * `confirmed` closes the sheet. `cancelled` means the wallet refused before
+ * anything signed — the position is unchanged, so no reload, and the sheet's
+ * "Retry →" re-arms the slider. `syncing`, `partial` and `submitted` may
+ * have changed the position on chain — reload the lists, show the adapter's
+ * message, and keep the slider locked so it cannot be swiped a second time.
+ */
+export function manageOutcome(result: MeteoraExecuteResult): ManageSheetOutcome {
+  switch (result.state) {
+    case 'confirmed':
+      return { close: true, reload: true, message: null, lock: false };
+    case 'cancelled':
+      return { close: false, reload: false, message: result.message, lock: true };
+    case 'syncing':
+    case 'partial':
+    case 'submitted':
+      return { close: false, reload: true, message: result.message, lock: true };
+  }
 }

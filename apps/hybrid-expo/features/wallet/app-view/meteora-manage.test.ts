@@ -1,5 +1,6 @@
 /**
- * Pure tests for the Meteora Manage context helpers (issue #917).
+ * Pure tests for the Meteora Manage context helpers (issue #917) and the
+ * Manage sheet's outcome mapping (issue #1007).
  *
  * meteora-manage.ts imports types only, so these run under plain tsx next to
  * the other app-view tests — no React, no meteora client, no native modules.
@@ -15,7 +16,8 @@ import assert from 'node:assert/strict';
 import type { MeteoraPoolDetail } from '@myboon/shared/meteora';
 import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
 import type { useWallet } from '@/hooks/useWallet';
-import { buildMeteoraPrepareContext, toMeteoraPositionSummary } from './meteora-manage';
+import type { MeteoraExecuteResult } from '@/features/meteora/meteora.form';
+import { buildMeteoraPrepareContext, manageOutcome, toMeteoraPositionSummary } from './meteora-manage';
 
 type WalletHook = ReturnType<typeof useWallet>;
 
@@ -147,5 +149,37 @@ describe('buildMeteoraPrepareContext', () => {
     assert.equal(context.wallet.source, 'privy');
     assert.equal(context.wallet.isPreparing, true);
     assert.equal(context.walletAddress, null);
+  });
+});
+
+describe('manageOutcome', () => {
+  const cancelled = 'Wallet approval was cancelled. Your position is unchanged.';
+  const syncing = 'Confirmed on-chain — syncing Meteora state.';
+  const partial = 'An earlier transaction confirmed, but the remaining steps need recovery.';
+  const submitted = 'Transaction submitted; confirmation is still being checked.';
+
+  it('confirmed closes the sheet and reloads, with no note', () => {
+    const result: MeteoraExecuteResult = { state: 'confirmed', message: 'Claimed fees.' };
+    assert.deepEqual(manageOutcome(result), { close: true, reload: true, message: null, lock: false });
+  });
+
+  it('cancelled keeps the sheet open with the message, no reload, locked until Retry', () => {
+    const result: MeteoraExecuteResult = { state: 'cancelled', message: cancelled };
+    assert.deepEqual(manageOutcome(result), { close: false, reload: false, message: cancelled, lock: true });
+  });
+
+  it('syncing keeps the sheet open with the message, reloads and locks', () => {
+    const result: MeteoraExecuteResult = { state: 'syncing', message: syncing };
+    assert.deepEqual(manageOutcome(result), { close: false, reload: true, message: syncing, lock: true });
+  });
+
+  it('partial keeps the sheet open with the message, reloads and locks', () => {
+    const result: MeteoraExecuteResult = { state: 'partial', message: partial };
+    assert.deepEqual(manageOutcome(result), { close: false, reload: true, message: partial, lock: true });
+  });
+
+  it('submitted keeps the sheet open with the message, reloads and locks', () => {
+    const result: MeteoraExecuteResult = { state: 'submitted', message: submitted };
+    assert.deepEqual(manageOutcome(result), { close: false, reload: true, message: submitted, lock: true });
   });
 });

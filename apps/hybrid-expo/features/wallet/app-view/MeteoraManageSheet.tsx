@@ -11,6 +11,11 @@
  *
  * The sheet is mounted only while a position is being managed, so the pool
  * loads on open and closing without a swipe calls no adapter action.
+ *
+ * Only a confirmed action closes the sheet (#1007): `manageOutcome` maps the
+ * adapter result, so a cancelled approval or a thrown error keeps the sheet
+ * open with "Retry →", and the syncing, partial and submitted states reload
+ * the lists but lock the slider until the user closes the sheet.
  */
 
 import { useCallback, useState } from 'react';
@@ -23,7 +28,8 @@ import { useWallet } from '@/hooks/useWallet';
 import { NO_DATA } from '@/lib/format';
 import { semantic, tokens } from '@/theme';
 import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
-import { buildMeteoraPrepareContext, toMeteoraPositionSummary } from './meteora-manage';
+import type { MeteoraExecuteResult } from '@/features/meteora/meteora.form';
+import { buildMeteoraPrepareContext, manageOutcome, toMeteoraPositionSummary } from './meteora-manage';
 import { usd } from './meteora-top';
 import { useMeteoraPool } from './useMeteoraPool';
 
@@ -60,6 +66,11 @@ export function MeteoraManageSheet({
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // The non-success result note (#1007): Retry is offered only for a
+  // cancelled approval; the syncing, partial and submitted states keep the
+  // slider locked because the position may have changed on chain.
+  const [actionNote, setActionNote] = useState<{ message: string; retry: boolean } | null>(null);
+  const [locked, setLocked] = useState(false);
 
   const feesUsd = position.poolUnclaimedFeesUsd;
   const fees = feesUsd === null ? NO_DATA : usd(feesUsd);
@@ -78,20 +89,26 @@ export function MeteoraManageSheet({
         ? `Remove ${preset}% · ${removed}`
         : `Claim and close · ${closeValue}`;
 
-  // "Retry →" only clears the error so the slider is armed again; every
-  // action needs a fresh swipe on the option and preset chosen at that time.
+  // "Retry →" clears the note (a thrown error or a cancelled approval) and
+  // re-arms the slider; every action needs a fresh swipe on the option and
+  // preset chosen at that time. The syncing, partial and submitted outcomes
+  // get no Retry: the slider stays locked, so the position cannot be swiped
+  // a second time after it may have changed on chain (#1007).
   const run = useCallback(async () => {
     if (!pool || !freshness || running) return;
     setRunning(true);
     setActionError(null);
+    setActionNote(null);
+    setLocked(false);
     setProgress(null);
     const onProgress = (update: { message: string }) => setProgress(update.message);
     try {
       const context = buildMeteoraPrepareContext(pool, freshness, wallet);
       const summary = toMeteoraPositionSummary(position);
+      let result: MeteoraExecuteResult;
       if (option === 'claim') {
         const preview = await meteoraPositionActionsAdapter.prepareClaim(context, summary);
-        await meteoraPositionActionsAdapter.executeClaim(context, preview, onProgress);
+        result = await meteoraPositionActionsAdapter.executeClaim(context, preview, onProgress);
       } else {
         const claimAndClose = option === 'close';
         const preview = await meteoraPositionActionsAdapter.prepareRemove(
@@ -100,11 +117,20 @@ export function MeteoraManageSheet({
           claimAndClose ? 10_000 : preset * 100,
           claimAndClose,
         );
-        await meteoraPositionActionsAdapter.executeRemove(context, preview, onProgress);
+        result = await meteoraPositionActionsAdapter.executeRemove(context, preview, onProgress);
       }
+      const outcome = manageOutcome(result);
       setRunning(false);
-      onChanged();
-      onClose();
+      if (outcome.reload) onChanged();
+      if (outcome.close) {
+        onClose();
+      } else {
+        setProgress(null);
+        setLocked(outcome.lock);
+        if (outcome.message !== null) {
+          setActionNote({ message: outcome.message, retry: result.state === 'cancelled' });
+        }
+      }
     } catch (error) {
       setRunning(false);
       setProgress(null);
@@ -200,11 +226,30 @@ export function MeteoraManageSheet({
             </View>
           )}
 
+          {actionNote === null ? null : (
+            <View style={styles.note}>
+              <Text style={styles.errorText}>{actionNote.message}</Text>
+              {actionNote.retry ? (
+                <Pressable
+                  onPress={() => {
+                    setActionNote(null);
+                    setLocked(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Retry action"
+                  hitSlop={8}
+                >
+                  <Text style={styles.retryLabel}>{'Retry →'}</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          )}
+
           <Text style={styles.swipeCaption}>{'Swipe to confirm'}</Text>
           <SwipeToConfirm
             label={running && progress !== null ? progress : bigLine}
             accent="accent"
-            disabled={running}
+            disabled={running || locked}
             onComplete={() => void run()}
           />
         </>
