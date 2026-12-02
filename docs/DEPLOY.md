@@ -307,6 +307,8 @@ atlas action review-entity --slug new-thing --verdict approve
 atlas action move-item --item-id <uuid> --to governance --reason "wrong entity"
 # Re-run the analyst on a signal the entity manager has not touched yet (#978).
 atlas action rerun-signal --signal-id <id> --reason "analyst missed it"
+# Merge a duplicate into another entity of the same type; the loser is retired (#979).
+atlas action merge-entities --winner aave --loser aave-old --reason "duplicate"
 # Undo any earlier action by its log id: restores the rows exactly as they were.
 atlas action undo --id 42 --reason "wrong entity"
 ```
@@ -315,13 +317,16 @@ HTTP: `POST /internal/atlas/actions/edit-entity` `{slug, patch, reason?}`,
 `POST /internal/atlas/actions/review-entity` `{slug, verdict, reason?}`,
 `POST /internal/atlas/actions/move-item` `{item_id, to, reason?}`,
 `POST /internal/atlas/actions/rerun-signal` `{signal_id, reason?}`,
+`POST /internal/atlas/actions/merge-entities` `{winner, loser, reason?}`,
 `POST /internal/atlas/actions/<id>/undo` `{reason?}`. Bodies are JSON, at most
 16 KB; `reason` is at most 500 characters. A success returns the log row.
 Bad input gives 400, an unknown entity, signal or action id 404, and a broken rule 409
 with the reason (the entity is not `proposed`; the item is not `active` or the
 target is not `active`/`proposed` or already has that `signal_id`; the signal
-has entity work already, is deleted or is claimed; the action is already undone
-or is itself an undo; a row changed since the action, so nothing was undone).
+has entity work already, is deleted or is claimed; the two entities are the same
+or of different types, or either entity is `retired`; the action
+is already undone or is itself an undo; a row changed since the action, so nothing
+was undone).
 Undo restores every column except `updated_at`, which records the undo time.
 
 **Re-run (#978).** `rerun-signal` puts a signal back to `received` (attempts 0,
@@ -331,8 +336,19 @@ the decision row is never changed. Undoing a re-run restores the signal, and
 the logged decision if one existed, to their before rows. Undo is refused (409)
 when the decision has moved past `none`/`pending`, when entity items exist for
 the signal, when the signal is claimed now, or when a decision appeared after a
-re-run that found none. Merge (#979) comes in a later part of #961 and returns
-404 until then.
+re-run that found none.
+
+**Merge (#979).** `merge-entities` retires the loser and moves its rows to the
+winner. Both must be the same type. The winner may be `active` or `proposed`.
+Active items move to the winner. An item whose signal the winner already has
+stays on the loser as a tombstone (`merged`) that points at the winner's item.
+Aliases move to the winner with their ids. Context rows move unless the winner
+already has that signal; those stay on the loser unchanged. The winner's
+`aliases` gains the loser's name and aliases, skipping values it already has.
+`entity_markets`, `latest_updates`, `latest_update_runs` and `event_releases`
+stay on the loser, and their counts are in `params.left_on_loser`. Undo is the
+existing generic undo: it restores every changed row, and is refused (409) if
+any of them changed since.
 
 **Reading the log.** Any key:
 
@@ -355,13 +371,17 @@ re-running a signal additionally needs
 `supabase/rollbacks/20261202130000_atlas_admin_rerun_signal.down.sql`), applied
 on top of the Part 1 and move-item migrations. That one also changes what the
 analyst may write: `analyst_worker` gets an update grant on its own decision
-columns and an UPDATE policy limited to `em_status` `none` rows. Each goes to
-production only after Bibhu's explicit yes on its issue, in this order: DB Guy
-reviews the migration and rollback on the PR; apply and roll back on a
-throwaway local database and paste the output on the PR; back up
+columns and an UPDATE policy limited to `em_status` `none` rows. Merging
+entities additionally needs
+`supabase/migrations/20261202140000_atlas_admin_merge_entities.sql` (rollback:
+`supabase/rollbacks/20261202140000_atlas_admin_merge_entities.down.sql`), applied
+last. Each goes to production only after Bibhu's explicit yes on its issue, in
+this order: DB Guy reviews the migration and rollback on the PR; apply and roll
+back on a throwaway local database and paste the output on the PR; back up
 `atlas.entities` (for moves, back up `atlas.entity_items`; for re-runs, back up
-`atlas.signals` and `atlas.decisions`); apply to production; keep the tested
-rollback ready.
+`atlas.signals` and `atlas.decisions`; for merges, back up `atlas.entities`,
+`atlas.entity_items`, `atlas.entity_aliases` and `atlas.entity_context`); apply
+to production; keep the tested rollback ready.
 Then Bibhu adds his `write` key hash to `INTERNAL_API_KEYS` himself, and the API is
 restarted with the `--only myboon-api --update-env` command above. Until the
 migration is applied, write calls return 502 and change nothing.

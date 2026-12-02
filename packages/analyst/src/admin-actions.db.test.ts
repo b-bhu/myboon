@@ -1,9 +1,9 @@
 /**
- * #959 Internal API (B) Part 1, #977 Part 2a (move-item) and #978 Part 2b (rerun-signal): the
- * atlas.admin_* functions and the append-only atlas.admin_actions log, on a throwaway LOCAL
- * Postgres (ANALYST_TEST_ADMIN_URL; skipped when unset). createThrowawayDatabase applies every
- * migration, so #959's, #977's and this issue's are all on the database. Functions run as
- * service_role, the role the API uses.
+ * #959 Internal API (B) Part 1, #977 Part 2a (move-item), #978 Part 2b (rerun-signal) and #979
+ * Part 2c (merge-entities): the atlas.admin_* functions and the append-only atlas.admin_actions
+ * log, on a throwaway LOCAL Postgres (ANALYST_TEST_ADMIN_URL; skipped when unset).
+ * createThrowawayDatabase applies every migration, so all of them are on the database. Functions
+ * run as service_role, the role the API uses.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { join } from 'node:path';
@@ -18,12 +18,15 @@ const MOVE_MIGRATION = '20261202113000_atlas_admin_move_item.sql';
 const MOVE_ROLLBACK = '20261202113000_atlas_admin_move_item.down.sql';
 const RERUN_MIGRATION = '20261202130000_atlas_admin_rerun_signal.sql';
 const RERUN_ROLLBACK = '20261202130000_atlas_admin_rerun_signal.down.sql';
+const MERGE_MIGRATION = '20261202140000_atlas_admin_merge_entities.sql';
+const MERGE_ROLLBACK = '20261202140000_atlas_admin_merge_entities.down.sql';
 const FUNCTIONS = [
   'atlas.admin_edit_entity(text,text,jsonb,text)',
   'atlas.admin_review_entity(text,text,text,text)',
   'atlas.admin_undo(text,bigint,text)',
   'atlas.admin_move_item(text,uuid,text,text)',
   'atlas.admin_rerun_signal(text,text,text)',
+  'atlas.admin_merge_entities(text,text,text,text)',
 ];
 
 type Row = Record<string, unknown>;
@@ -463,6 +466,212 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     }
   });
 
+  // #979 merge-entities: move the loser's rows to the winner, retire the loser, undo with the generic undo.
+  /** p_winner_slug and p_loser_slug as the API sends them (text), reason as given. */
+  const merge = (winnerSlug: unknown, loserSlug: unknown, reason: string | null = 'duplicate entity') =>
+    as('service_role', 'select * from atlas.admin_merge_entities($1, $2, $3, $4)', ['bibhu', winnerSlug, loserSlug, reason]);
+  const itemRow = async (id: unknown) => (await q('select * from atlas.entity_items where id = $1', [id]))[0]!;
+  const aliasRow = async (id: unknown) => (await q('select * from atlas.entity_aliases where id = $1', [id]))[0]!;
+  const contextRow = async (id: unknown) => (await q('select * from atlas.entity_context where id = $1', [id]))[0]!;
+  async function newAlias(entityId: unknown, alias: string): Promise<Row> {
+    return (await q(
+      `insert into atlas.entity_aliases (entity_id, type, alias)
+       select e.id, e.type, $2 from atlas.entities e where e.id = $1 returning *`,
+      [entityId, alias]))[0]!;
+  }
+  /** A parked context row for (entity, signal). The signal's decision is created when it has none. */
+  async function newContext(entityId: unknown, signalId: unknown): Promise<Row> {
+    const found = await q('select id from atlas.decisions where signal_id = $1', [signalId]);
+    const decisionId = found[0] ? found[0].id : (await newDecision(signalId, 'parked')).id;
+    return (await q(
+      `insert into atlas.entity_context (entity_id, signal_id, decision_id, reason)
+       values ($1, $2, $3, 'parked for the merge tests') returning *`,
+      [entityId, signalId, decisionId]))[0]!;
+  }
+  const suffix = () => randomBytes(3).toString('hex');
+
+  it('#979 merge: active items move, a clash tombstones into the winner item, aliases keep their ids, context moves except a clash, the loser retires, and one log row is written', async () => {
+    const winner = await newEntity('active');
+    await q(`update atlas.entities set aliases = '{Alpha,two}' where id = $1`, [winner.id]);
+    const loser = await newEntity('active');
+    const sigClash = await newSignal();
+    const itemMoves = await newItem(loser.id, { signalId: await newSignal() });
+    const itemNoSignal = await newItem(loser.id);
+    const itemClash = await newItem(loser.id, { signalId: sigClash });
+    const itemWinnerSame = await newItem(winner.id, { signalId: sigClash });
+    const itemOther = await newItem(winner.id);
+    const itemOldTombstone = await newItem(loser.id, { status: 'merged', mergedInto: itemOther.id });
+    const oldTombstoneBefore = comparable(await itemRow(itemOldTombstone.id));
+    const aliasA = await newAlias(loser.id, `Loser A ${suffix()}`);
+    const aliasB = await newAlias(loser.id, `Loser B ${suffix()}`);
+    const ctxMoves = await newContext(loser.id, await newSignal());
+    const sigShared = await newSignal();
+    const ctxClash = await newContext(loser.id, sigShared);
+    await newContext(winner.id, sigShared);
+    // Rows the merge leaves on the loser, so the counts in params.left_on_loser are not all zero.
+    await q(`insert into atlas.entity_markets (entity_id, rank, symbol, set_by) values ($1, 1, 'BTC', 'manual')`, [loser.id]);
+    await q(`insert into atlas.event_releases (entity_id, source_event_id, source_title, country, release_date)
+             values ($1, 'backpack:economic:' || substr(md5(random()::text), 1, 24), 'CPI', 'US', '2026-12-01')`, [loser.id]);
+    const run = (await q(
+      `insert into atlas.latest_update_runs (entity_id, newest_entity_item_id, decision, attempt) values ($1, $2, 'published', 1) returning id`,
+      [loser.id, itemMoves.id]))[0]!;
+    await q(`insert into atlas.latest_updates (entity_id, headline, what_happened, how_we_got_here, what_to_watch, newest_entity_item_id, editor_version, model, run_id)
+             values ($1, 'Headline', 'What', 'How', 'Watch', $2, 'editor-test', 'model-test', $3)`, [loser.id, itemMoves.id, run.id]);
+    const n = await logCount();
+
+    const [row] = await merge(winner.slug, loser.slug, 'duplicate entity');
+    expect(row).toMatchObject({
+      caller: 'bibhu', action: 'merge_entities', reason: 'duplicate entity', undo_of: null,
+      target: { winner: { slug: winner.slug, id: winner.id }, loser: { slug: loser.slug, id: loser.id } },
+      params: {
+        winner: winner.slug, loser: loser.slug,
+        left_on_loser: { entity_markets: 1, latest_updates: 1, latest_update_runs: 1, event_releases: 1 },
+      },
+    });
+    expect(await logCount()).toBe(n + 1);
+
+    // before and after: only changed rows, keyed by table then id, and no non-table keys.
+    const before = row!.before as Row;
+    const after = row!.after as Row;
+    expect(Object.keys(before).sort()).toEqual(['atlas.entities', 'atlas.entity_aliases', 'atlas.entity_context', 'atlas.entity_items']);
+    expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort());
+    expect(Object.keys(before['atlas.entities'] as Row).sort()).toEqual([winner.id, loser.id].map(String).sort());
+    expect(Object.keys(before['atlas.entity_items'] as Row).sort()).toEqual([itemMoves.id, itemNoSignal.id, itemClash.id].map(String).sort());
+    expect(Object.keys(before['atlas.entity_aliases'] as Row).sort()).toEqual([aliasA.id, aliasB.id].map(String).sort());
+    expect(Object.keys(before['atlas.entity_context'] as Row)).toEqual([ctxMoves.id]);
+
+    // items: non-clashing move; the clash tombstones into the winner's item for that signal; the old tombstone is untouched.
+    expect(comparable(await itemRow(itemMoves.id))).toEqual(comparable({ ...itemMoves, main_entity_id: winner.id }));
+    expect(comparable(await itemRow(itemNoSignal.id))).toEqual(comparable({ ...itemNoSignal, main_entity_id: winner.id }));
+    expect(comparable(await itemRow(itemClash.id))).toEqual(comparable({ ...itemClash, status: 'merged', merged_into_id: itemWinnerSame.id }));
+    expect(comparable(await itemRow(itemOldTombstone.id))).toEqual(oldTombstoneBefore);
+
+    // aliases: same ids, now on the winner.
+    expect(await aliasRow(aliasA.id)).toEqual({ ...aliasA, entity_id: winner.id });
+    expect(await aliasRow(aliasB.id)).toEqual({ ...aliasB, entity_id: winner.id });
+
+    // context: the non-clashing row moves; the clashing row stays on the loser unchanged.
+    expect(await contextRow(ctxMoves.id)).toEqual({ ...ctxMoves, entity_id: winner.id });
+    expect(await contextRow(ctxClash.id)).toEqual(ctxClash);
+
+    // winner aliases: loser name first, then the loser's aliases, skipping 'two' which the winner already had.
+    expect((await entity(winner.slug as string)).aliases).toEqual(['Alpha', 'two', loser.name, 'one']);
+    expect((await entity(winner.slug as string)).status).toBe('active');
+    expect(comparable(await entity(loser.slug as string))).toEqual(comparable({ ...loser, status: 'retired' }));
+  });
+
+  it('#979 merge: a proposed winner and a proposed loser can merge, and the winner keeps its proposed status', async () => {
+    const winner = await newEntity('proposed');
+    const loser = await newEntity('proposed');
+    const [row] = await merge(winner.slug, loser.slug);
+    expect(row!.action).toBe('merge_entities');
+    expect((await entity(winner.slug as string)).status).toBe('proposed');
+    expect((await entity(loser.slug as string)).status).toBe('retired');
+  });
+
+  it('#979 merge 409s (MBA09): same entity, different types, retired winner, retired loser; nothing changes and nothing is logged', async () => {
+    const a = await newEntity('active');
+    const b = await newEntity('active');
+    const place = (await q(`insert into atlas.entities (slug, name, type, status) values ($1, 'Place', 'place', 'active') returning *`, [`t-${suffix()}`]))[0]!;
+    const retiredWinner = (await q(`insert into atlas.entities (slug, name, type, status) values ($1, 'Gone', 'protocol', 'retired') returning *`, [`t-${suffix()}`]))[0]!;
+    const retiredLoser = (await q(`insert into atlas.entities (slug, name, type, status) values ($1, 'Gone', 'protocol', 'retired') returning *`, [`t-${suffix()}`]))[0]!;
+    const all = [a, b, place, retiredWinner, retiredLoser];
+    const rows = async () => Promise.all(all.map(async (e) => comparable(await entity(e.slug as string))));
+    const beforeRows = await rows();
+    const n = await logCount();
+    const cases: Array<[unknown, unknown]> = [
+      [a.slug, a.slug],
+      [a.slug, place.slug],
+      [retiredWinner.slug, b.slug],
+      [b.slug, retiredLoser.slug],
+    ];
+    for (const [winnerSlug, loserSlug] of cases) {
+      await expect(merge(winnerSlug, loserSlug), `${String(winnerSlug)} into ${String(loserSlug)}`).rejects.toMatchObject({ code: 'MBA09' });
+    }
+    expect(await rows()).toEqual(beforeRows);
+    expect(await logCount()).toBe(n);
+  });
+
+  it('#979 merge 404s (MBA04) for an unknown slug, and 400s (MBA00) for a missing or blank slug; nothing changes', async () => {
+    const e = await newEntity('active');
+    const other = await newEntity('active');
+    const n = await logCount();
+    await expect(merge('no-such-entity', e.slug)).rejects.toMatchObject({ code: 'MBA04' });
+    await expect(merge(e.slug, 'no-such-entity')).rejects.toMatchObject({ code: 'MBA04' });
+    for (const bad of [null, '', '   ']) {
+      await expect(merge(bad, other.slug), JSON.stringify(bad)).rejects.toMatchObject({ code: 'MBA00' });
+      await expect(merge(e.slug, bad), JSON.stringify(bad)).rejects.toMatchObject({ code: 'MBA00' });
+    }
+    await expect(merge(e.slug, other.slug, 'r'.repeat(501))).rejects.toMatchObject({ code: 'MBA00' });
+    expect(comparable(await entity(e.slug as string))).toEqual(comparable(e));
+    expect(comparable(await entity(other.slug as string))).toEqual(comparable(other));
+    expect(await logCount()).toBe(n);
+  });
+
+  it('#979 undo of a merge restores every logged row exactly (the tombstone and the alias id included); undo twice gives MBA09', async () => {
+    const winner = await newEntity('active');
+    const loser = await newEntity('active');
+    const sig = await newSignal();
+    const moved = await newItem(loser.id, { signalId: await newSignal() });
+    const clashLoser = await newItem(loser.id, { signalId: sig });
+    const clashWinner = await newItem(winner.id, { signalId: sig });
+    const alias = await newAlias(loser.id, `Undo Alias ${suffix()}`);
+    const ctx = await newContext(loser.id, await newSignal());
+    const [action] = await merge(winner.slug, loser.slug);
+    expect(comparable(await entity(loser.slug as string))).not.toEqual(comparable(loser));
+
+    const [u] = await undo(action!.id);
+    expect(u).toMatchObject({ caller: 'bibhu', action: 'undo', undo_of: action!.id, reason: 'oops' });
+    expect(comparable(await entity(winner.slug as string))).toEqual(comparable(winner));
+    expect(comparable(await entity(loser.slug as string))).toEqual(comparable(loser));
+    expect(comparable(await itemRow(moved.id))).toEqual(comparable(moved));
+    expect(comparable(await itemRow(clashLoser.id))).toEqual(comparable(clashLoser));
+    expect(comparable(await itemRow(clashWinner.id))).toEqual(comparable(clashWinner));
+    expect(await aliasRow(alias.id)).toEqual(alias);
+    expect(await contextRow(ctx.id)).toEqual(ctx);
+    await expect(undo(action!.id)).rejects.toMatchObject({ code: 'MBA09' });
+  });
+
+  it('#979 undo after a later change to the winner gives MBA09 and changes nothing', async () => {
+    const winner = await newEntity('active');
+    const loser = await newEntity('active');
+    const [action] = await merge(winner.slug, loser.slug);
+    await q(`update atlas.entities set summary = 'edited later' where id = $1`, [winner.id]);
+    const winnerNow = await entity(winner.slug as string);
+    const loserNow = await entity(loser.slug as string);
+    const n = await logCount();
+    const err = await undo(action!.id).then(() => null, (e: PgError) => e);
+    expect(err?.code).toBe('MBA09');
+    expect(err?.message).toContain(`atlas.entities:${winner.id as string}`);
+    expect(await entity(winner.slug as string)).toEqual(winnerNow);
+    expect(await entity(loser.slug as string)).toEqual(loserNow);
+    expect(await logCount()).toBe(n);
+  });
+
+  it('#979 rollback drops only atlas.admin_merge_entities; the #959 table and the #977 / #978 functions remain, and the up reapplies cleanly', async () => {
+    const fresh = await createThrowawayDatabase(ADMIN_URL);
+    const c = new pg.Client({ connectionString: fresh.url });
+    await c.connect();
+    const objects = async () => (await c.query(
+      `select 'rel ' || c.relname n from pg_class c join pg_namespace s on s.oid = c.relnamespace where s.nspname = 'atlas' and c.relname like 'admin\\_%'
+       union all select 'fn ' || p.proname from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'atlas' and p.proname like 'admin\\_%'
+       order by 1`)).rows.map((r) => r.n as string);
+    try {
+      const up = await objects();
+      expect(up).toEqual(expect.arrayContaining(['fn admin_merge_entities', 'rel admin_actions', 'fn admin_undo', 'fn admin_move_item', 'fn admin_rerun_signal']));
+      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MERGE_ROLLBACK));
+      expect(await objects()).toEqual(up.filter((o) => o !== 'fn admin_merge_entities'));
+      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MERGE_ROLLBACK)); // idempotent
+      await applySqlFile(fresh.url, join(MIGRATIONS_DIR, MERGE_MIGRATION));
+      expect(await objects()).toEqual(up);
+      const [r] = (await c.query(`select has_function_privilege('service_role', 'atlas.admin_merge_entities(text,text,text,text)', 'execute') ok`)).rows;
+      expect(r!.ok).toBe(true);
+    } finally {
+      await c.end();
+      await fresh.drop();
+    }
+  });
+
   it('update, delete and truncate on atlas.admin_actions raise errors, even for the owner', async () => {
     const e = await newEntity();
     const [action] = await edit(e.slug as string, { name: 'Logged' });
@@ -498,6 +707,8 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     expect((await fails('authenticated', `select * from atlas.admin_move_item('bibhu', '00000000-0000-7000-8000-000000000000', 'x', null)`)).code).toBe('42501');
     expect((await fails('anon', `select * from atlas.admin_rerun_signal('bibhu', 'no-such-signal', null)`)).code).toBe('42501');
     expect((await fails('authenticated', `select * from atlas.admin_rerun_signal('bibhu', 'no-such-signal', null)`)).code).toBe('42501');
+    expect((await fails('anon', `select * from atlas.admin_merge_entities('bibhu', 'a', 'b', null)`)).code).toBe('42501');
+    expect((await fails('authenticated', `select * from atlas.admin_merge_entities('bibhu', 'a', 'b', null)`)).code).toBe('42501');
     expect((await fails('anon', `select * from atlas.admin_undo('bibhu', 1, null)`)).code).toBe('42501');
     for (const priv of ['insert', 'update', 'delete', 'truncate']) {
       const [r] = await q(`select has_table_privilege('service_role', 'atlas.admin_actions', $1) ok`, [priv]);
@@ -537,14 +748,17 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
        order by 1`)).rows.map((r) => r.n as string);
     try {
       const up = await objects();
-      expect(up).toEqual(expect.arrayContaining(['rel admin_actions', 'rel admin_actions_log', 'fn admin_edit_entity', 'fn admin_review_entity', 'fn admin_undo', 'fn admin_move_item', 'fn admin_rerun_signal']));
-      // Rollbacks run in reverse order of the migrations: admin_move_item and admin_rerun_signal RETURN
-      // atlas.admin_actions, so the #959 down can only drop the table after both functions are gone.
-      // The rerun down also puts admin_undo back to its #959 body while the table still exists.
+      expect(up).toEqual(expect.arrayContaining(['rel admin_actions', 'rel admin_actions_log', 'fn admin_edit_entity', 'fn admin_review_entity', 'fn admin_undo', 'fn admin_move_item', 'fn admin_rerun_signal', 'fn admin_merge_entities']));
+      // Rollbacks run in reverse order of the migrations: admin_move_item, admin_rerun_signal and
+      // admin_merge_entities RETURN atlas.admin_actions, so the #959 down can only drop the table after
+      // all three functions are gone. The rerun down also puts admin_undo back to its #959 body while
+      // the table still exists.
+      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MERGE_ROLLBACK));
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, RERUN_ROLLBACK));
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MOVE_ROLLBACK));
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, ROLLBACK));
       expect(await objects()).toEqual([]);
+      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MERGE_ROLLBACK)); // idempotent, also after the #959 down
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, RERUN_ROLLBACK)); // idempotent, also after the #959 down
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MOVE_ROLLBACK)); // idempotent
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, ROLLBACK)); // idempotent
@@ -552,6 +766,7 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
       await applySqlFile(fresh.url, join(MIGRATIONS_DIR, MIGRATION));
       await applySqlFile(fresh.url, join(MIGRATIONS_DIR, MOVE_MIGRATION));
       await applySqlFile(fresh.url, join(MIGRATIONS_DIR, RERUN_MIGRATION));
+      await applySqlFile(fresh.url, join(MIGRATIONS_DIR, MERGE_MIGRATION));
       expect(await objects()).toEqual(up);
     } finally {
       await c.end();
