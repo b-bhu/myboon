@@ -1,14 +1,18 @@
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { paymentMiddleware, x402ResourceServer } from '@x402/hono'
 import { HTTPFacilitatorClient, type FacilitatorClient, type RoutesConfig } from '@x402/core/server'
 import { decodePaymentSignatureHeader } from '@x402/core/http'
+import { bazaarResourceServerExtension, declareDiscoveryExtension } from '@x402/extensions/bazaar'
 import { ExactSvmScheme } from '@x402/svm/exact/server'
-import { SettlementCache } from '@x402/svm'
-import { createAtlasReadRoutes } from '../internal/atlas-routes.js'
+import { getUsdcAddress, SettlementCache } from '@x402/svm'
+import { allowedFields, createAtlasReadRoutes, type ResourceSpec } from '../internal/atlas-routes.js'
 import { PUBLIC_ATLAS_RESOURCES } from './public-resources.js'
+import { PRICING, priceResources, type PaidResource, type PriceTable } from './pricing.js'
+import { buildOpenApi, queryProperties } from './openapi.js'
 import { formatFailed, formatPaid, formatUnpaid, formatUsd } from './usage-log.js'
 import type { X402Settings } from './config.js'
 
@@ -21,6 +25,8 @@ export interface X402RoutesConfig extends X402Settings {
   fetchImpl?: typeof fetch
   /** One `[x402] ...` line per paid, unpaid or failed call (#991). Defaults to console.log. */
   log?: (line: string) => void
+  /** Per-resource prices and descriptions (#990). Tests pass their own table; production uses PRICING. */
+  pricing?: PriceTable
 }
 
 const RESOURCE_PATH_PREFIX = '/x402/v1/'
@@ -48,9 +54,10 @@ interface PaidAttempt {
 }
 
 /**
- * The paid Atlas API (#988). Mount it at `/x402/v1`: the payment middleware keys its routes
- * by the full path (`GET /x402/v1/entities`). `GET /x402/v1` (the index) is free; each public
- * resource is paid. Settlement happens only when the engine answers below 400.
+ * The paid Atlas API (#988, #990). Mount it at `/x402/v1`: the payment middleware keys its routes
+ * by the full path (`GET /x402/v1/entities`). These are free: the menu (`/`), the agent guide
+ * (`/guide.md`) and the OpenAPI file (`/openapi.json`). Each public resource is paid, at its own
+ * price from pricing.ts. Settlement happens only when the engine answers below 400.
  */
 export function createX402Routes(config: X402RoutesConfig): Hono {
   const network = config.network
@@ -59,11 +66,19 @@ export function createX402Routes(config: X402RoutesConfig): Hono {
   const log = config.log ?? ((line: string) => console.log(line))
   const attempts = new AsyncLocalStorage<PaidAttempt>()
 
-  const routes: RoutesConfig = Object.fromEntries(PUBLIC_ATLAS_RESOURCES.map((spec) => [
+  // A resource with an invalid price is dropped here: it is not routed, listed or served (its path is 404).
+  const { paid, invalid } = priceResources(PUBLIC_ATLAS_RESOURCES, config.priceUsd, config.pricing ?? PRICING)
+  for (const message of invalid) console.warn(`[x402] ${message}`)
+  const guideTemplate = readFileSync(new URL('./guide.md', import.meta.url), 'utf8')
+  if (config.bazaarEnabled) server.registerExtension(bazaarResourceServerExtension)
+
+  const routes: RoutesConfig = Object.fromEntries(paid.map(({ spec, priceUsd, description }) => [
     `GET /x402/v1/${spec.name}`,
     {
-      accepts: { scheme: 'exact', price: `$${config.priceUsd}`, network, payTo: config.payTo, maxTimeoutSeconds: 60 },
-      description: `Atlas ${spec.name}`,
+      accepts: { scheme: 'exact', price: `$${priceUsd}`, network, payTo: config.payTo, maxTimeoutSeconds: 60 },
+      description,
+      mimeType: 'application/json',
+      ...(config.bazaarEnabled ? { extensions: bazaarFor(spec) } : {}),
     },
   ]))
 
@@ -177,14 +192,75 @@ export function createX402Routes(config: X402RoutesConfig): Hono {
     attempt.handlerMs = Math.round(performance.now() - started)
     attempt.rows = c.res.status < 400 ? await countRows(c.res) : 0
   })
+  // Free routes (#990). They are not keys in `routes`, so the payment middleware does not gate
+  // them, and their paths do not name a resource, so the log wrapper writes nothing for them.
+  // They are registered before the engine mount, so they win over the engine's `/` and `/:resource`.
+  app.get('/', (c) => {
+    const origin = publicOrigin(c.req.raw)
+    return c.json({
+      name: 'MyBoon',
+      guide: `${origin}/x402/v1/guide.md`,
+      payment: { x402Version: 2, scheme: 'exact', network, asset: getUsdcAddress(network), payTo: config.payTo },
+      resources: paid.map(({ spec, priceUsd, description }) => ({
+        name: spec.name,
+        description,
+        priceUsd: Number(priceUsd),
+        sort: spec.sortColumn,
+        columns: allowedFields(spec),
+        filters: Object.keys(queryProperties(spec)),
+        example: `${origin}/x402/v1/${spec.name}?since=24h&limit=10`,
+      })),
+    })
+  })
+  app.get('/guide.md', (c) => c.text(
+    fillGuide(guideTemplate, { origin: publicOrigin(c.req.raw), network, paid }),
+    200,
+    { 'Content-Type': 'text/markdown; charset=utf-8' },
+  ))
+  app.get('/openapi.json', (c) => c.json(buildOpenApi(paid, publicOrigin(c.req.raw))))
   app.route('/', createAtlasReadRoutes({
-    resources: PUBLIC_ATLAS_RESOURCES,
+    resources: paid.map(({ spec }) => spec),
     supabaseUrl: config.supabaseUrl,
     serviceRoleKey: config.serviceRoleKey,
     logLabel: 'x402/v1',
     fetchImpl: config.fetchImpl,
   }))
   return app
+}
+
+/** The Bazaar discovery extension for one GET resource (#990). Declared only when X402_BAZAAR_ENABLED=true. */
+function bazaarFor(spec: ResourceSpec) {
+  return declareDiscoveryExtension({
+    input: { since: '24h', limit: 10 },
+    inputSchema: { properties: queryProperties(spec) },
+  })
+}
+
+/** The agent guide with its placeholders filled in (#990). Function replacements keep `$` in prices literal. */
+/**
+ * The origin buyers should use in links. Behind the TLS-ending proxy the API sees http://,
+ * so the forwarded scheme and host win when present. A spoofed header only changes the links
+ * shown to the same caller.
+ */
+function publicOrigin(req: Request): string {
+  const url = new URL(req.url)
+  const proto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim()
+  const host = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim()
+  return `${proto === 'https' || proto === 'http' ? proto : url.protocol.replace(':', '')}://${host || url.host}`
+}
+
+function fillGuide(template: string, values: { origin: string; network: string; paid: PaidResource[] }): string {
+  const resources = values.paid
+    .map(({ spec, priceUsd, description }) => `- \`${spec.name}\` ($${priceUsd} per call): ${description}`)
+    .join('\n')
+  const filters = values.paid
+    .map(({ spec }) => `- \`${spec.name}\`: ${spec.filters.map((f) => `\`${f.name}\``).join(', ') || 'none'}`)
+    .join('\n')
+  return template
+    .replaceAll('{{origin}}', () => values.origin)
+    .replaceAll('{{network}}', () => values.network)
+    .replaceAll('{{resources}}', () => resources)
+    .replaceAll('{{filters}}', () => filters)
 }
 
 /** Rows in a list response: the length of its one array field (`{ entities: [...], nextCursor }`). */

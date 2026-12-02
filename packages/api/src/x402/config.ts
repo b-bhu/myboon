@@ -1,12 +1,13 @@
 import { validateSvmAddress } from '@x402/svm'
 
-/** The five X402_* settings (#988) as ApiConfig carries them. bootstrap/config.ts reads the env. */
+/** The X402_* settings (#988, #990) as ApiConfig carries them. bootstrap/config.ts reads the env. */
 export interface X402ConfigInput {
   x402Enabled?: boolean
   x402Network?: string
   x402PayTo?: string
   x402FacilitatorUrl?: string
   x402PriceUsd?: string
+  x402BazaarEnabled?: boolean
 }
 
 export interface X402Settings {
@@ -14,6 +15,8 @@ export interface X402Settings {
   payTo: string
   facilitatorUrl: string
   priceUsd: string
+  /** X402_BAZAAR_ENABLED (#990): declare the Bazaar discovery extension on each paid route. Default off. */
+  bazaarEnabled: boolean
 }
 
 export const X402_DEFAULT_NETWORK = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1'
@@ -21,7 +24,8 @@ export const X402_DEFAULT_FACILITATOR_URL = 'https://x402.org/facilitator'
 export const X402_DEFAULT_PRICE_USD = '0.01'
 
 const SOLANA_NETWORK_RE = /^solana:[1-9A-HJ-NP-Za-km-z]{32}$/
-const PRICE_USD_RE = /^\d+(\.\d{1,6})?$/
+/** A USD price: digits with up to six decimals. Shared with pricing.ts (#990). */
+export const PRICE_USD_RE = /^\d+(\.\d{1,6})?$/
 
 /**
  * `disabled` when X402_ENABLED is not on; `invalid` when it is on but a setting is wrong
@@ -41,5 +45,6 @@ export function parseX402Config(input: X402ConfigInput): { disabled: true } | { 
     payTo,
     facilitatorUrl: input.x402FacilitatorUrl || X402_DEFAULT_FACILITATOR_URL,
     priceUsd,
+    bazaarEnabled: input.x402BazaarEnabled === true,
   }
 }

@@ -115,7 +115,7 @@ myboon is currently pre-revenue.
 
 - **Prediction market actions** — Polymarket builder affiliate %
 - **Perps / swap routes** — fee share
-- **Context API / intelligence** — x402 micropayments *(post-MVP)*
+- **Context API / intelligence** — x402 micropayments, paid per call. Agent guide: [`/x402/v1/guide.md`](https://api.myboon.tech/x402/v1/guide.md)
 
 ---
 

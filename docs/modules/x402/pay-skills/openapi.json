@@ -1,0 +1,521 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MyBoon paid Atlas API",
+    "version": "1.0.0",
+    "description": "Pay per call in USDC on Solana (x402). The free menu is GET /x402/v1 and the agent guide is GET /x402/v1/guide.md."
+  },
+  "servers": [
+    {
+      "url": "https://api.myboon.tech"
+    }
+  ],
+  "paths": {
+    "/x402/v1/entities": {
+      "get": {
+        "operationId": "get_entities",
+        "summary": "MyBoon entities: the organizations, assets, protocols, people and topics we track, with a one-paragraph summary each.",
+        "description": "MyBoon entities: the organizations, assets, protocols, people and topics we track, with a one-paragraph summary each. Costs $0.01 USDC per call on Solana.",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Start of the window: a duration such as 24h or 7d, or an ISO date."
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "End of the window, same formats as since."
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50,
+              "description": "Rows per page, 1 to 200."
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "nextCursor from the previous page."
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "desc"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated subset of: id, slug, name, type, aliases, summary, updated_at."
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "organization",
+                "asset",
+                "protocol",
+                "person",
+                "topic",
+                "place",
+                "event",
+                "product",
+                "regulation"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 100,
+              "description": "Contains search, case-insensitive."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The public rows, one page at a time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "entities": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {},
+                          "slug": {},
+                          "name": {},
+                          "type": {},
+                          "aliases": {},
+                          "summary": {},
+                          "updated_at": {}
+                        }
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment required. The PAYMENT-REQUIRED header carries the price and the payment details."
+          }
+        }
+      }
+    },
+    "/x402/v1/entity-items": {
+      "get": {
+        "operationId": "get_entity_items",
+        "summary": "Dated events attached to an entity, each with a title, summary and angle.",
+        "description": "Dated events attached to an entity, each with a title, summary and angle. Costs $0.01 USDC per call on Solana.",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Start of the window: a duration such as 24h or 7d, or an ISO date."
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "End of the window, same formats as since."
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50,
+              "description": "Rows per page, 1 to 200."
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "nextCursor from the previous page."
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "desc"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated subset of: id, title, summary, angle, occurred_at, created_at, image_url, entity_slug, entity_name."
+            }
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Entity slug, for example aave."
+            }
+          },
+          {
+            "name": "angle",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "new_story",
+                "existing_story",
+                "plain_update"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The public rows, one page at a time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {},
+                          "title": {},
+                          "summary": {},
+                          "angle": {},
+                          "occurred_at": {},
+                          "created_at": {},
+                          "image_url": {},
+                          "entity_slug": {},
+                          "entity_name": {}
+                        }
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment required. The PAYMENT-REQUIRED header carries the price and the payment details."
+          }
+        }
+      }
+    },
+    "/x402/v1/latest-updates": {
+      "get": {
+        "operationId": "get_latest_updates",
+        "summary": "MyBoon's written briefings per entity: what happened, how we got here, what to watch.",
+        "description": "MyBoon's written briefings per entity: what happened, how we got here, what to watch. Costs $0.01 USDC per call on Solana.",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Start of the window: a duration such as 24h or 7d, or an ISO date."
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "End of the window, same formats as since."
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50,
+              "description": "Rows per page, 1 to 200."
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "nextCursor from the previous page."
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "desc"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated subset of: id, headline, what_happened, how_we_got_here, what_to_watch, published_at, created_at, entity_slug, entity_name."
+            }
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Entity slug, for example aave."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The public rows, one page at a time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "latestUpdates": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {},
+                          "headline": {},
+                          "what_happened": {},
+                          "how_we_got_here": {},
+                          "what_to_watch": {},
+                          "published_at": {},
+                          "created_at": {},
+                          "entity_slug": {},
+                          "entity_name": {}
+                        }
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment required. The PAYMENT-REQUIRED header carries the price and the payment details."
+          }
+        }
+      }
+    },
+    "/x402/v1/analyst": {
+      "get": {
+        "operationId": "get_analyst",
+        "summary": "The analyst's kept decisions: why a signal matters, which entities it touches, and how confident it is.",
+        "description": "The analyst's kept decisions: why a signal matters, which entities it touches, and how confident it is. Costs $0.01 USDC per call on Solana.",
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Start of the window: a duration such as 24h or 7d, or an ISO date."
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "End of the window, same formats as since."
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50,
+              "description": "Rows per page, 1 to 200."
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "nextCursor from the previous page."
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "desc"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated subset of: id, signal_id, decision, reason, targets, confidence, created_at."
+            }
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Entity slug, for example aave."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The public rows, one page at a time.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "decisions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {},
+                          "signal_id": {},
+                          "decision": {},
+                          "reason": {},
+                          "targets": {},
+                          "confidence": {},
+                          "created_at": {}
+                        }
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment required. The PAYMENT-REQUIRED header carries the price and the payment details."
+          }
+        }
+      }
+    }
+  }
+}
