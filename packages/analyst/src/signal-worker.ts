@@ -60,8 +60,9 @@ export function emStatusFor(h: AnalystHandoff): 'pending' | 'none' {
  * Persists the handoff in one atlas.decisions insert (#571, migration 20261105150000): decision,
  * reason, the one entity pick in targets, summary null, the full AnalystHandoff snapshot in
  * `handoff`, its `handoff_version`, and `em_status` (pending for keep, none otherwise) so the
- * entity manager claims it via atlas.em_claim. `on conflict (signal_id) do nothing` makes a second
- * save of the same signal a no-op.
+ * entity manager claims it via atlas.em_claim. A second save of the same signal (a re-run, #978)
+ * replaces the analyst's columns in place only while the row is still em_status 'none', and keeps
+ * its id. A row the entity manager has touched (pending, claimed, story, ...) is never overwritten.
  */
 export class PgHandoffSink implements HandoffSink {
   constructor(private readonly db: Db) {}
@@ -72,7 +73,16 @@ export class PgHandoffSink implements HandoffSink {
       `insert into atlas.decisions
          (schema_version, signal_id, analyst_version, decision_type, summary, decision, reason, targets, handoff, handoff_version, em_status)
        values ($1, $2, $3, 'file', null, $4, $5, $6::jsonb, $7::jsonb, $8, $9)
-       on conflict (signal_id) do nothing`,
+       on conflict (signal_id) do update set
+         schema_version = excluded.schema_version,
+         analyst_version = excluded.analyst_version,
+         decision = excluded.decision,
+         reason = excluded.reason,
+         targets = excluded.targets,
+         handoff = excluded.handoff,
+         handoff_version = excluded.handoff_version,
+         em_status = excluded.em_status
+       where atlas.decisions.em_status = 'none'`,
       [h.schema_version, h.signal_id, h.analyst_version, h.decision, h.reason, JSON.stringify(targets), JSON.stringify(h), h.schema_version, emStatusFor(h)],
     );
   }

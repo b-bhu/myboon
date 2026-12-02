@@ -51,6 +51,7 @@ const WRITES: Array<[string, Row]> = [
   ['/actions/edit-entity', { slug: 'aave', patch: { name: 'Aave' } }],
   ['/actions/review-entity', { slug: 'aave', verdict: 'approve' }],
   ['/actions/move-item', { item_id: ITEM_ID, to: 'aave' }],
+  ['/actions/rerun-signal', { signal_id: 'sig-1' }],
   ['/actions/7/undo', {}],
 ]
 
@@ -116,6 +117,18 @@ test('move-item calls the RPC with p_caller from the key, ignoring a caller in t
   assert.deepEqual(call.body, { p_caller: 'bibhu', p_item_id: ITEM_ID, p_to_slug: 'governance', p_reason: 'wrong entity' })
 })
 
+test('#978 rerun-signal calls the RPC with p_caller from the key, ignoring a caller in the body; reason defaults to null', async () => {
+  const { post, calls } = setup()
+  const res = await post('/actions/rerun-signal', { signal_id: 'sig-1', reason: 'analyst missed it', caller: 'someone-else' }, BIBHU)
+  assert.equal(res.status, 200)
+  assert.deepEqual(await res.json(), LOG_ROW)
+  assert.equal((await post('/actions/rerun-signal', { signal_id: 'sig-2' }, BIBHU)).status, 200)
+  assert.deepEqual(calls.map((c) => [c.path, c.method, c.headers['Content-Profile'], c.body]), [
+    ['rpc/admin_rerun_signal', 'POST', 'atlas', { p_caller: 'bibhu', p_signal_id: 'sig-1', p_reason: 'analyst missed it' }],
+    ['rpc/admin_rerun_signal', 'POST', 'atlas', { p_caller: 'bibhu', p_signal_id: 'sig-2', p_reason: null }],
+  ])
+})
+
 test('a body over 16 KB gives 413 with no upstream call', async () => {
   const { post, calls } = setup()
   const res = await post('/actions/edit-entity', { slug: 'aave', patch: { summary: 'x'.repeat(17_000) } }, BIBHU)
@@ -144,6 +157,13 @@ test('bad input gives 400 with no upstream call', async () => {
     ['/actions/move-item', { item_id: ITEM_ID, to: `${'a'.repeat(201)}` }],
     ['/actions/move-item', { item_id: ITEM_ID, to: 'aave', reason: 'r'.repeat(501) }],
     ['/actions/move-item', { item_id: ITEM_ID, to: 'aave', reason: 7 }],
+    ['/actions/rerun-signal', {}],
+    ['/actions/rerun-signal', { signal_id: '' }],
+    ['/actions/rerun-signal', { signal_id: '   ' }],
+    ['/actions/rerun-signal', { signal_id: 7 }],
+    ['/actions/rerun-signal', { signal_id: 'x'.repeat(201) }],
+    ['/actions/rerun-signal', { signal_id: 'sig-1', reason: 'r'.repeat(501) }],
+    ['/actions/rerun-signal', { signal_id: 'sig-1', reason: 7 }],
     ['/actions/abc/undo', {}],
     ['/actions/0/undo', {}],
   ]
@@ -156,6 +176,7 @@ test('each mapped SQLSTATE gives its status with the function message; anything 
   const writeBodies: Array<[string, Row]> = [
     ['/actions/7/undo', {}],
     ['/actions/move-item', { item_id: ITEM_ID, to: 'aave' }],
+    ['/actions/rerun-signal', { signal_id: 'sig-1' }],
   ]
   for (const [code, status] of cases) {
     const { post } = setup(() => new Response(JSON.stringify({ code, message: `msg ${code}`, details: null, hint: null }), { status: 400 }))
@@ -181,9 +202,9 @@ test('each mapped SQLSTATE gives its status with the function message; anything 
   assert.equal(await res.text(), '{"error":"Upstream write failed"}')
 })
 
-test('Part 2 actions not built yet (merge-entities, rerun-signal) and unknown names give 404 with no upstream call', async () => {
+test('merge-entities (not built yet) and unknown names give 404 with no upstream call', async () => {
   const { post, calls } = setup()
-  for (const name of ['merge-entities', 'rerun-signal', 'delete-entity', 'edit_entity']) {
+  for (const name of ['merge-entities', 'delete-entity', 'edit_entity']) {
     assert.equal((await post(`/actions/${name}`, { slug: 'aave' }, BIBHU)).status, 404, name)
   }
   assert.equal(calls.length, 0)
