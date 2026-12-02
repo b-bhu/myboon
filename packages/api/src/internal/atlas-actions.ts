@@ -4,11 +4,11 @@ import { bodyLimit } from 'hono/body-limit'
 import type { CallerEnv } from './callers.js'
 
 /**
- * Write side of the internal Atlas API, Part 1 (#959, D60): named actions only, each one
- * atlas.admin_* function = one transaction that also appends to atlas.admin_actions.
- * Mounted under /internal/atlas/actions by atlas-routes.ts, whose auth middleware already
- * required a `write` key for every non-GET request, so a read key never reaches this file.
- * Merge, move and re-run (#961) are not here, so their names 404.
+ * Write side of the internal Atlas API (#959 Part 1, #977 Part 2a move-item): named actions
+ * only, each one atlas.admin_* function = one transaction that also appends to
+ * atlas.admin_actions. Mounted under /internal/atlas/actions by atlas-routes.ts, whose auth
+ * middleware already required a `write` key for every non-GET request, so a read key never
+ * reaches this file. Merge and re-run (#979, #978) are not here, so their names 404.
  */
 
 type Row = Record<string, unknown>
@@ -17,6 +17,7 @@ const MAX_BODY_BYTES = 16 * 1024
 const MAX_REASON = 500
 const REQUEST_TIMEOUT_MS = 10_000
 const SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ACTION_ID_RE = /^[1-9]\d{0,14}$/
 /** SQLSTATEs raised by the atlas.admin_* functions; anything else is an upstream failure (502). */
 const SQLSTATE_STATUS = { MBA00: 400, MBA04: 404, MBA09: 409 } as const
@@ -37,6 +38,14 @@ const ACTIONS: Record<string, { fn: string; args: (body: Row) => Row }> = {
       const patch = body.patch
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new BadRequest('patch must be an object, e.g. {"name":"Aave"}')
       return { p_slug: slugOf(body), p_patch: patch }
+    },
+  },
+  'move-item': {
+    fn: 'admin_move_item',
+    args: (body) => {
+      const itemId = body.item_id
+      if (typeof itemId !== 'string' || !UUID_RE.test(itemId)) throw new BadRequest('item_id must be a UUID')
+      return { p_item_id: itemId, p_to_slug: slugOf(body, 'to') }
     },
   },
   'review-entity': {
@@ -123,9 +132,11 @@ async function readBody(c: Context<CallerEnv>): Promise<Row> {
   return body as Row
 }
 
-function slugOf(body: Row): string {
-  if (typeof body.slug !== 'string' || !SLUG_RE.test(body.slug) || body.slug.length > 200) throw new BadRequest('Invalid slug')
-  return body.slug
+/** A slug-shaped field of at most 200 characters: `slug` for the entity actions, `to` for move-item. */
+function slugOf(body: Row, key = 'slug'): string {
+  const value = body[key]
+  if (typeof value !== 'string' || !SLUG_RE.test(value) || value.length > 200) throw new BadRequest('Invalid slug')
+  return value
 }
 
 function reasonOf(body: Row): string | null {

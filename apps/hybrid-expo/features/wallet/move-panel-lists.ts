@@ -34,8 +34,9 @@ export interface MovePanelSide {
   address: string | null;
 }
 
-/** The Solana apps with a wallet summary slot, in the issue's fixed order. */
-const SOLANA_APPS = ['phoenix', 'pacifica', 'meteora'] as const;
+/** The Solana apps with a wallet summary slot, in the issue's fixed order
+ * (#813's lists and #820's prefill targets both derive from this). */
+export const SOLANA_APPS = ['phoenix', 'pacifica', 'meteora'] as const;
 
 const SOLANA_APP_NAMES: Record<(typeof SOLANA_APPS)[number], string> = {
   phoenix: 'Phoenix',
