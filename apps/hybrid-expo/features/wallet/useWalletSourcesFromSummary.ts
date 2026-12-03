@@ -2,9 +2,11 @@
  * useWalletSourcesFromSummary — Home's Wallet section from the wallet summary
  * (issue #912).
  *
- * Calls `useWalletSummary` with the Solana address and the Polymarket deposit
- * wallet Home resolves as `evm` (#912, #1005) and maps the answer per app with
- * mapping is held in a ref (reset when either address changes) so a newer
+ * Takes the wallet summary Home already fetched with `useWalletSummary` —
+ * one `GET /wallet/summary` for Home and the Portfolio together (#1013; the
+ * Solana address plus the Polymarket deposit wallet resolved as `evm`,
+ * #912, #1005) — and maps the answer per app. The mapping is held in a ref
+ * (reset when either address changes) so a newer
  * answer that marks an app unavailable turns it stale — it keeps its last
  * value — instead of blanking it, as the Portfolio does (#778 review note 1).
  *
@@ -17,7 +19,7 @@
 
 import { useMemo, useRef } from 'react';
 
-import { useWalletSummary } from '@/features/wallet/useWalletSummary';
+import type { UseWalletSummaryResult } from '@/features/wallet/useWalletSummary';
 import { walletSourcesFromSummary } from '@/features/wallet/wallet-sources-from-summary';
 import {
   mapWalletSummaryApps,
@@ -47,8 +49,11 @@ type NullStatesStatus = 'loading' | 'idle' | 'failed';
 export function useWalletSourcesFromSummary(
   solana: string | null,
   evm: string | null,
+  // Home's own `useWalletSummary` result (#1013): this hook owns the mapping
+  // only, no server call of its own.
+  summaryState: UseWalletSummaryResult,
 ): UseWalletSourcesFromSummaryResult {
-  const { summary, error, retry } = useWalletSummary(solana, evm);
+  const { summary, error, retry } = summaryState;
 
   const identityKey = `${solana ?? ''}|${evm ?? ''}`;
   // Refresh carry-over: `previous` holds the mapping of the summary the screen
