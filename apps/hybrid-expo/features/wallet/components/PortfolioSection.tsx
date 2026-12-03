@@ -429,11 +429,11 @@ export const PortfolioSection = memo(function PortfolioSection({
   });
 
   // Map view (#871): the same top entries as the Table drawn as treemap
-  // tiles — a failed app has no tile, the "+N more" sum is the frame's dim
-  // "Other N" tile with no tap. A stale app keeps its last-value tile unmarked,
-  // and the layout drops a 0 value, so a Spot value unknown yet draws
-  // nothing. Names follow the rows: APP_NAME, "Spot · Solana" (v1 lists
-  // Solana only, #770), "Other N".
+  // tiles — a failed app has no tile (the line under the map names it, #1016),
+  // the "+N more" sum is the frame's dim "Other N" tile with no tap. A stale
+  // app keeps its last-value tile, dimmed (#1016), and the layout drops a 0
+  // value, so a Spot value unknown yet draws nothing. Names follow the rows:
+  // APP_NAME, "Spot · Solana" (v1 lists Solana only, #770), "Other N".
   const mapItems: PortfolioMapItem[] = [];
   for (const entry of top) {
     if (entry.kind === 'appError' || entry.kind === 'spotError') continue;
@@ -444,6 +444,7 @@ export const PortfolioSection = memo(function PortfolioSection({
         valueUsd: entry.valueUsd,
         valueText: formatUsd(entry.valueUsd),
         other: false,
+        stale: state?.byApp.spot.status === 'stale',
         accessibilityLabel: 'Open Spot',
         onPress: openSpotRow,
       });
@@ -456,6 +457,7 @@ export const PortfolioSection = memo(function PortfolioSection({
       valueUsd: entry.valueUsd,
       valueText: formatUsd(entry.valueUsd),
       other: false,
+      stale: entry.stale,
       accessibilityLabel: `Open ${name} portfolio`,
       onPress: () => openAppRow(entry.appKey),
     });
@@ -467,10 +469,25 @@ export const PortfolioSection = memo(function PortfolioSection({
       valueUsd: hiddenSum,
       valueText: formatUsd(hiddenSum),
       other: true,
+      stale: false,
       accessibilityLabel: `Other ${moreCount} holdings`,
       onPress: null,
     });
   }
+  // #1016: the Map's failure line names every unavailable or stale venue in
+  // the segment, in the Table's order (apps, then Spot). The Spot segment
+  // lists Spot only; the Apps segment also names Spot, as the total note does.
+  const mapFailedNames = state
+    ? [
+        ...(seg === 'apps'
+          ? PORTFOLIO_APP_KEYS.filter((key) => ['unavailable', 'stale'].includes(state.byApp[key].status)).map(
+              (key) => APP_NAME[key],
+            )
+          : []),
+        ...(['unavailable', 'stale'].includes(state.byApp.spot.status) ? ['Spot'] : []),
+      ]
+    : [];
+  const mapFailedLabel = mapFailedNames.join(', ');
 
   return (
     <View style={styles.section}>
@@ -554,9 +571,27 @@ export const PortfolioSection = memo(function PortfolioSection({
             // #871 first load: one skeleton block in place of the box (the
             // frame's .sk.skmap), 260 high, radius 8, nothing spinning.
             <View style={[styles.mapSkeleton, styles.skeleton]} />
-          ) : list.length > 0 ? (
-            <PortfolioMap items={mapItems} totalUsd={total} />
-          ) : null
+          ) : (
+            <>
+              {/* #1016: no tiles (all failed) draws no 260-high box, only the line. */}
+              {mapItems.length > 0 ? <PortfolioMap items={mapItems} totalUsd={total} /> : null}
+              {mapFailedNames.length > 0 ? (
+                <View style={styles.failRow}>
+                  <Text style={styles.failNote}>{`Couldn't load ${mapFailedLabel} · the rest are fine`}</Text>
+                  {loading ? <RetrySpinner /> : null}
+                  <Pressable
+                    onPress={retry}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Retry ${mapFailedLabel}`}
+                    hitSlop={8}
+                    style={({ pressed }) => [styles.retryBtn, pressed && styles.rowPressed]}
+                  >
+                    <Text style={styles.retryLabel}>Retry</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </>
+          )
         ) : view === 'cards' ? (
           <PortfolioCards
             items={cardItems}
