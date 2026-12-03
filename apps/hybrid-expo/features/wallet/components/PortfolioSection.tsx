@@ -320,7 +320,9 @@ export const PortfolioSection = memo(function PortfolioSection({
     | { kind: 'app'; appKey: PortfolioAppKey; row: AppPortfolioRow; valueUsd: number; stale: boolean }
     // valueUsd is 0: a never-loaded app carries no value.
     | { kind: 'appError'; appKey: PortfolioAppKey; error: string | null; valueUsd: number }
-    | { kind: 'spot'; row: SpotPortfolioRow; valueUsd: number };
+    | { kind: 'spot'; row: SpotPortfolioRow; valueUsd: number }
+    // #1015: Spot never loaded (unavailable, nothing held); like appError, no value.
+    | { kind: 'spotError'; valueUsd: number };
 
   const list: ListRow[] = [];
   if (state) {
@@ -346,6 +348,8 @@ export const PortfolioSection = memo(function PortfolioSection({
       // `?? 0` is for the sort only, like the failed app rows above; the
       // row's own value slot shows the no-data glyph for null (#770).
       for (const row of state.spotRows) list.push({ kind: 'spot', row, valueUsd: row.valueUsd ?? 0 });
+      // #1015: an unavailable Spot is one error row, as an unavailable app is (#862).
+      if (state.byApp.spot.status === 'unavailable') list.push({ kind: 'spotError', valueUsd: 0 });
     }
   }
   const limit = showAll ? Math.max(list.length, 1) : 5;
@@ -354,7 +358,11 @@ export const PortfolioSection = memo(function PortfolioSection({
     ? sumUsd(list.slice(list.length - moreCount).map((entry) => entry.valueUsd))
     : 0;
   const failedNames = state
-    ? PORTFOLIO_APP_KEYS.filter((key) => state.byApp[key].status === 'unavailable').map((key) => APP_NAME[key])
+    ? [
+        ...PORTFOLIO_APP_KEYS.filter((key) => state.byApp[key].status === 'unavailable').map((key) => APP_NAME[key]),
+        // #1015: an unavailable Spot joins the note, after the apps.
+        ...(state.byApp.spot.status === 'unavailable' ? ['Spot'] : []),
+      ]
     : [];
   // The spot value dims only in the spot segment while the venue is stale —
   // computed once so the memo'd spot row sees a plain boolean (#843).
@@ -363,6 +371,24 @@ export const PortfolioSection = memo(function PortfolioSection({
   // Cards view (#842): the same top entries as the Table, drawn as cards. The
   // chip comes from the live summary, so a stale card (no live numbers) has none.
   const cardItems: PortfolioCardItem[] = top.map((entry) => {
+    if (entry.kind === 'spotError') {
+      // #1015: the error card, as an unavailable app's card is.
+      return {
+        key: 'spot:error',
+        name: 'Spot',
+        mark: { uri: null, letter: 'S' },
+        color: tokens.walletBrand.spot,
+        state: 'error',
+        value: '',
+        chip: null,
+        chipNegative: false,
+        age: ageLabel(state?.byApp.spot.asOf ?? null),
+        accessibilityLabel: 'Open Spot',
+        onOpen: openSpotRow,
+        onRetry: retry,
+        spinner: loading ? <RetrySpinner /> : null,
+      };
+    }
     if (entry.kind === 'spot') {
       const stale = state?.byApp.spot.status === 'stale';
       return {
@@ -410,7 +436,7 @@ export const PortfolioSection = memo(function PortfolioSection({
   // Solana only, #770), "Other N".
   const mapItems: PortfolioMapItem[] = [];
   for (const entry of top) {
-    if (entry.kind === 'appError') continue;
+    if (entry.kind === 'appError' || entry.kind === 'spotError') continue;
     if (entry.kind === 'spot') {
       mapItems.push({
         key: `spot:${entry.row.chain}`,
@@ -517,7 +543,7 @@ export const PortfolioSection = memo(function PortfolioSection({
               <View style={[styles.countSkeleton, styles.skeleton]} />
             </View>
           ) : (
-            <Text style={[styles.segLabel, seg === 'spot' && styles.segLabelOn]}>{`Spot · ${state ? state.spotRows.length : 0}`}</Text>
+            <Text style={[styles.segLabel, seg === 'spot' && styles.segLabelOn]}>{`Spot · ${state ? state.spotRows.length + (state.byApp.spot.status === 'unavailable' ? 1 : 0) : 0}`}</Text>
           )}
         </Pressable>
       </View>
@@ -557,9 +583,20 @@ export const PortfolioSection = memo(function PortfolioSection({
               />
             );
           }
+          if (entry.kind === 'spotError') {
+            return (
+              <PortfolioAppErrorRow key="err:spot" name="Spot" color={tokens.walletBrand.spot} spin={loading} retry={retry} />
+            );
+          }
           if (entry.kind === 'appError') {
             return (
-              <PortfolioAppErrorRow key={`err:${entry.appKey}`} appKey={entry.appKey} spin={loading} retry={retry} />
+              <PortfolioAppErrorRow
+                key={`err:${entry.appKey}`}
+                name={APP_NAME[entry.appKey]}
+                color={tokens.walletBrand[entry.appKey]}
+                spin={loading}
+                retry={retry}
+              />
             );
           }
           return (
@@ -673,19 +710,20 @@ const PortfolioSpotRow = memo(function PortfolioSpotRow({
 });
 
 const PortfolioAppErrorRow = memo(function PortfolioAppErrorRow({
-  appKey,
+  name,
+  color,
   spin,
   retry,
 }: {
-  appKey: PortfolioAppKey;
+  name: string;
+  color: string;
   spin: boolean;
   retry: () => void;
 }) {
-  const name = APP_NAME[appKey];
   return (
     <View style={styles.row}>
       <View style={[styles.rowMain, styles.nameCol]}>
-        <Text numberOfLines={1} style={[styles.name, { color: tokens.walletBrand[appKey] }]}>
+        <Text numberOfLines={1} style={[styles.name, { color }]}>
           {name}
         </Text>
         {/* #862: a failing app row always shows the frame retry line. */}
