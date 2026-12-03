@@ -11,6 +11,16 @@ export function safeNum(val: unknown): number {
 }
 
 /**
+ * Parses like safeNum (parseFloat(String(val))) but answers null where
+ * safeNum answers 0: an unparsable Pacifica value is unknown, not zero.
+ * The phone keeps using safeNum; the server reports unknown as null.
+ */
+export function parseNum(val: unknown): number | null {
+  const n = parseFloat(String(val));
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
  * Pacifica unrealized P&L for one position: (mark - entry) * size * direction
  * (direction 1 = long, -1 = short). Same rounding as the app: plain float
  * multiplication, no normalization.

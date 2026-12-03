@@ -16,7 +16,7 @@
  * serves for a missing `evm` address (#725).
  */
 import type { AppSummary, PacificaSummary, PerpPositionsResponse, WalletPerpPosition, WalletPerpPositionDetail } from '@myboon/shared/wallet-summary'
-import { pacificaUnrealizedPnl, safeNum } from '@myboon/shared/wallet-summary'
+import { pacificaUnrealizedPnl, parseNum } from '@myboon/shared/wallet-summary'
 import { PacificaApiError, pacificaGetJson } from '../../pacifica/client.js'
 import { notConnectedApp, type WalletFetchContext, type WalletVenue } from '../service.js'
 
@@ -55,28 +55,39 @@ export const pacificaVenue = {
     const accountPath = `/account?account=${encodeURIComponent(solana)}`
     try {
       const account = await pacificaGetJson<RawAccountInfo>(accountPath)
+      const equityUsd = parseNum(account.account_equity)
+      // Unknown equity (missing or unparsable) is not a $0 balance: report the
+      // app `unavailable` instead of a made-up zero. A real '0' stays ok.
+      if (equityUsd === null) throw new Error('Pacifica equity unavailable')
+
       const [positions, prices] = await Promise.all([
         pacificaGetJson<RawPosition[]>(`/positions?account=${encodeURIComponent(solana)}`),
         pacificaGetJson<RawPriceInfo[]>('/info/prices'),
       ])
 
-      const markBySymbol = new Map(prices.map((price) => [price.symbol, safeNum(price.mark)]))
-      const mapped: WalletPerpPosition[] = positions.map((position) => {
-        const entry = safeNum(position.entry_price)
-        const mark = markBySymbol.get(position.symbol) ?? entry
-        const size = safeNum(position.amount)
+      const markBySymbol = new Map(prices.map((price) => [price.symbol, parseNum(price.mark)]))
+      const mapped: WalletPerpPosition[] = positions.flatMap((position) => {
+        // Zero or unparsable size is not a position: drop it, like Phoenix does.
+        const size = parseNum(position.amount)
+        if (size === null || size === 0) return []
+        const entry = parseNum(position.entry_price)
+        const mark = markBySymbol.get(position.symbol) ?? null
         const direction = position.side === 'bid' ? 1 : -1
-        return { symbol: position.symbol, size, unrealizedPnlUsd: pacificaUnrealizedPnl(entry, mark, size, direction) }
+        // Unknown entry or mark: unknown P&L, never a fallback to the entry price.
+        const unrealizedPnlUsd = entry === null || mark === null ? null : pacificaUnrealizedPnl(entry, mark, size, direction)
+        return { symbol: position.symbol, size, unrealizedPnlUsd }
       })
 
-      const equityUsd = safeNum(account.account_equity)
+      // The total sums only the rows whose P&L is known: 0 with no rows,
+      // unknown (null) when rows exist but none has a known P&L.
+      const knownPnl = mapped.flatMap((position) => (position.unrealizedPnlUsd === null ? [] : [position.unrealizedPnlUsd]))
       return {
         status: 'ok',
         valueUsd: equityUsd,
         summary: {
           equityUsd,
-          availableToSpendUsd: safeNum(account.available_to_spend),
-          unrealizedPnlUsd: mapped.reduce((sum, position) => sum + (position.unrealizedPnlUsd ?? 0), 0),
+          availableToSpendUsd: parseNum(account.available_to_spend),
+          unrealizedPnlUsd: mapped.length === 0 ? 0 : knownPnl.length === 0 ? null : knownPnl.reduce((sum, pnl) => sum + pnl, 0),
           positionCount: mapped.length,
           positions: mapped,
         },
@@ -97,31 +108,34 @@ export const pacificaVenue = {
  * One row per open position in the same shape as Phoenix's position detail
  * (#868). Entry, side, size and mark come from the same raw answers the
  * summary reads, and `unrealizedPnlUsd` is computed exactly as the summary
- * does (mark falls back to entry), so the two numbers always match. The
- * Pacifica answers used here carry no leverage, liquidation, TP/SL or trader
- * index: those are null. Sorted by |valueUsd| descending, null counting as 0.
+ * does (null when the entry or mark is unknown), so the two numbers always
+ * match. The Pacifica answers used here carry no leverage, liquidation,
+ * TP/SL or trader index: those are null. Sorted by |valueUsd| descending,
+ * null counting as 0.
  */
 export function toPacificaPositionDetails(positions: RawPosition[], prices: RawPriceInfo[]): WalletPerpPositionDetail[] {
-  const markBySymbol = new Map(prices.map((price) => [price.symbol, safeNum(price.mark)]))
-  const rows = positions.map((position) => {
-    const entry = safeNum(position.entry_price)
+  const markBySymbol = new Map(prices.map((price) => [price.symbol, parseNum(price.mark)]))
+  const rows = positions.flatMap((position) => {
+    // Zero or unparsable size is not a position: drop it, like Phoenix does.
+    const size = parseNum(position.amount)
+    if (size === null || size === 0) return []
+    const entry = parseNum(position.entry_price)
     const mark = markBySymbol.get(position.symbol) ?? null
-    const size = safeNum(position.amount)
     const direction = position.side === 'bid' ? 1 : -1
-    const unrealizedPnlUsd = pacificaUnrealizedPnl(entry, mark ?? entry, size, direction)
-    const divisor = entry * size
-    const valueUsd = mark !== null ? mark * size : null
+    // Unknown entry or mark: unknown P&L and value, never an entry-price fallback.
+    const unrealizedPnlUsd = entry === null || mark === null ? null : pacificaUnrealizedPnl(entry, mark, size, direction)
+    const divisor = entry === null ? null : entry * size
     const detail: WalletPerpPositionDetail = {
       symbol: position.symbol,
       side: direction === 1 ? 'long' : 'short',
       size,
       leverage: null,
-      valueUsd,
+      valueUsd: mark !== null ? mark * size : null,
       entryPriceUsd: entry,
       markPriceUsd: mark,
       liquidationPriceUsd: null,
       unrealizedPnlUsd,
-      pnlPct: divisor !== 0 ? (unrealizedPnlUsd / divisor) * 100 : null,
+      pnlPct: unrealizedPnlUsd !== null && divisor !== null && divisor !== 0 ? (unrealizedPnlUsd / divisor) * 100 : null,
       takeProfitPriceUsd: null,
       stopLossPriceUsd: null,
       traderPdaIndex: null,
