@@ -116,7 +116,7 @@
 .try:hover { border-color: var(--c-bone); background: var(--c-ground); }
 .try svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; transition: transform 0.2s; }
 .try:hover svg { transform: translateX(3px); }
-.store:focus-visible, .try:focus-visible, .knob:focus-visible, .gt:focus-visible, .nx:focus-visible, .footer a:focus-visible, .agPill:focus-visible, .agTabs button:focus-visible, .agCopyBtn:focus-visible, .agLinks li a:focus-visible { outline: 2px solid var(--c-bone); outline-offset: 3px; }
+.store:focus-visible, .try:focus-visible, .knob:focus-visible, .gt:focus-visible, .nx:focus-visible, .footer a:focus-visible { outline: 2px solid var(--c-bone); outline-offset: 3px; }
 
 /* Apps */
 .burst {
@@ -300,77 +300,4 @@
 
 @media (prefers-reduced-motion: reduce) {
   .v2Step, .v2Lbl, .v2Ph, .v2Fr img, .v2Rail b, .v2Chip, .v2More, .v2Plus, .v2TlStep, .v2TlStep::before, .v2TlTime, .v2Mfr img, .v2Tick { transition: none; }
-}
-
-/* ── Connect your agent (issue #1003): hero agent pill + #agents section ── */
-.agPill {
-  margin-top: 20px; display: inline-flex; align-items: center; gap: 10px; max-width: 100%;
-  padding: 7px 8px; border-radius: 99px; border: 1px solid var(--c-borderMuted); background: var(--c-ground);
-  font: 12.5px var(--m); color: var(--c-textDim); cursor: pointer; transition: border-color 0.2s;
-}
-.agPill:hover { border-color: var(--c-textDim); }
-.agPill b { color: var(--c-bone); font-weight: 500; }
-.agPill svg, .agCopyBtn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; flex: none; }
-.agFaces { display: flex; }
-.agFaces i {
-  width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--c-ground); margin-left: -6px;
-  display: grid; place-items: center; font: 700 9px var(--h); font-style: normal;
-}
-.agFaces i:first-child { margin-left: 0; }
-/* Plain round initials for the three agent marks — placeholder faces, no logos. */
-.agFaceC { background: var(--c-accent); color: var(--c-walletCore); }
-.agFaceG { background: var(--c-bone); color: var(--c-walletCore); }
-.agFaceCu { background: var(--c-primary); color: var(--c-bone); }
-
-/* The #agents section: a normal-flow block, not a .sec chapter. */
-.agents { position: relative; z-index: 4; max-width: 1080px; margin: 0 auto; padding: 120px 24px; }
-.agKicker { margin: 0; font: 500 12px var(--m); letter-spacing: 0.08em; text-transform: uppercase; color: var(--c-viridian); }
-.agents h2 { margin: 12px 0 0; font-size: clamp(34px, 4.6vw, 56px); font-weight: 700; letter-spacing: -0.04em; line-height: 1.02; max-width: 760px; }
-.agents h2 span { color: var(--c-textDim); }
-.agGrid { margin-top: 44px; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; align-items: start; }
-.agBox { border: 1px solid var(--c-borderMuted); border-radius: 16px; background: var(--c-backgroundDark); overflow: hidden; min-width: 0; }
-.agBar { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid var(--c-borderMuted); }
-.agTabs { display: flex; gap: 4px; }
-.agTabs button { font: 500 13px var(--h); color: var(--c-textDim); background: none; border: 0; padding: 7px 12px; border-radius: 8px; cursor: pointer; }
-.agOn { background: var(--c-ground); color: var(--c-bone); }
-.agCopyBtn { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--h); color: var(--c-textDim); background: none; border: 1px solid var(--c-borderMuted); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
-.agHint { margin: 14px 0 0; padding: 0 16px; font: 13px var(--b); color: var(--c-textDim); }
-.agPrompt { margin: 12px 0 0; padding: 0 16px 18px; font: 13px/1.7 var(--m); color: var(--c-bone); white-space: pre-wrap; overflow-wrap: anywhere; }
-.agAccent { color: var(--c-accent); }
-
-/* Price card */
-.agHead { display: flex; gap: 12px; align-items: center; padding: 16px; border-bottom: 1px solid var(--c-borderMuted); }
-.agLogo { flex: none; width: 36px; height: 36px; border-radius: 10px; background: var(--c-ground); border: 1px solid var(--c-borderMuted); display: grid; place-items: center; font: 700 15px var(--h); color: var(--c-accent); }
-.agHead b { display: block; font-size: 16px; }
-.agHead small { font: 12px var(--m); color: var(--c-textFaint); }
-.agGate { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; font: 13px var(--b); color: var(--c-textDim); border-bottom: 1px solid var(--c-borderMuted); }
-.agCoinRow { display: inline-flex; align-items: center; gap: 6px; color: var(--c-bone); }
-.agCoin { width: 16px; height: 16px; border-radius: 50%; background: var(--c-usdc); display: inline-grid; place-items: center; font: 700 10px var(--h); font-style: normal; }
-.agEp { list-style: none; margin: 0; padding: 0; }
-.agEp li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--c-ground); font: 13px var(--m); }
-.agEp li:last-child { border-bottom: 0; }
-.agVerb { color: var(--c-textFaint); }
-.agWhat { font: 12px var(--b); color: var(--c-textFaint); display: block; margin-top: 2px; }
-.agCost { color: var(--c-accent); background: var(--c-walletCore); border: 1px solid var(--c-borderMuted); padding: 3px 8px; border-radius: 6px; }
-.agFoot { margin: 0; padding: 12px 16px; font: 12px var(--b); color: var(--c-textFaint); border-top: 1px solid var(--c-borderMuted); }
-
-/* For AI agents list */
-.agLinks { margin-top: 56px; }
-.agLinks h3 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
-.agLinks p { margin: 4px 0 0; font: 14px var(--b); color: var(--c-textDim); }
-.agLinks ul { list-style: none; margin: 14px 0 0; padding: 0; border-top: 1px solid var(--c-borderMuted); }
-.agLinks li a { display: flex; align-items: baseline; gap: 12px; padding: 14px 2px; border-bottom: 1px solid var(--c-borderMuted); color: var(--c-bone); text-decoration: none; font-weight: 600; font-size: 15px; }
-.agLinks li a span { font: 400 14px var(--b); color: var(--c-textDim); }
-.agLinks li a em { margin-left: auto; font-style: normal; color: var(--c-textFaint); transition: color 0.2s; }
-.agLinks li a:hover em { color: var(--c-bone); }
-
-@media (max-width: 767px) {
-  .agents { padding: 80px 16px; }
-  .agGrid { grid-template-columns: 1fr; }
-  .agPill { font-size: 11.5px; }
-  .agLong { display: none; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .agPill, .agLinks li a em { transition: none; }
 }

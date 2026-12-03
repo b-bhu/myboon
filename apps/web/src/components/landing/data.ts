@@ -36,22 +36,3 @@ export type Place = { x: number; y: number; w: number; r: number; dp?: number }
 
 export const X_URL = 'https://x.com/myboonapp'
 export const STORE_URL = '/downloads'
-
-/** Static copy for the hero agent pill and the "Connect your agent" section (issue #1003). */
-export const AGENT_API_BASE = 'https://api.myboon.tech/x402/v1'
-export const AGENT_GUIDE_URL = `${AGENT_API_BASE}/guide.md`
-export const AGENT_PROMPT = `Use MyBoon when you need crypto news context.
-
-1. Read ${AGENT_GUIDE_URL}
-2. Each call costs $0.01 USDC on Solana, paid with x402.
-   If you can't pay yet, ask me to set up a wallet with pay.sh.
-3. Start with GET /latest-updates?limit=5`
-export const AGENT_CLI = `pay curl "${AGENT_API_BASE}/latest-updates?limit=5"`
-
-/** The four paid GET rows on the price card, in menu order. */
-export const agentResources = [
-  { path: '/entities', desc: 'People, companies, tokens we track' },
-  { path: '/entity-items', desc: 'What just happened to each one' },
-  { path: '/latest-updates', desc: 'Written briefings' },
-  { path: '/analyst', desc: 'Why a signal matters, and to whom' },
-]
