@@ -1,0 +1,126 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+reports
+# Build outputs
+dist/
+build/
+.next/
+out/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# TypeScript
+*.tsbuildinfo
+
+# Testing
+coverage/
+.nyc_output/
+
+# Generated analysis artifacts
+artifacts/
+packages/*/artifacts/
+
+.data/
+
+# Host-local collector database and SQLite sidecars
+/news.sqlite
+/news.sqlite-wal
+/news.sqlite-shm
+
+# Cache
+.cache/
+.turbo/
+.eslintcache
+
+# Misc
+*.local
+packages/brain/reports/narratives.csv
+reports/world-cup/
+docs/specs/world-cup-x-campaign.md
+docs/scripts/
+docs/x_posts_snapshot.json
+
+# Lockfiles (keep pnpm-lock.yaml committed — needed for EAS builds)
+package-lock.json
+packages/*/package-lock.json
+.claude/skills/
+.gstack/
+.hermes/
+
+# POC packages (not for main)
+packages/polymarket-poc/
+
+# ---------------------------------------------------------------------------
+# EAS upload rules. EAS reads this file INSTEAD of every .gitignore in the
+# repo (root and nested), so the root .gitignore is copied above and the
+# nested ones are repeated below with their folder prefix. Keep them in sync.
+# ---------------------------------------------------------------------------
+
+# apps/hybrid-expo/.gitignore
+apps/hybrid-expo/.expo/
+apps/hybrid-expo/web-build/
+apps/hybrid-expo/expo-env.d.ts
+apps/hybrid-expo/.kotlin/
+apps/hybrid-expo/**/*.orig.*
+apps/hybrid-expo/**/*.jks
+apps/hybrid-expo/**/*.p8
+apps/hybrid-expo/**/*.p12
+apps/hybrid-expo/**/*.key
+apps/hybrid-expo/**/*.mobileprovision
+apps/hybrid-expo/.metro-health-check*
+apps/hybrid-expo/**/*.pem
+apps/hybrid-expo/.env*.local
+apps/hybrid-expo/app-example
+# generated native folders: EAS must run prebuild itself
+apps/hybrid-expo/ios/
+apps/hybrid-expo/android/
+
+# apps/newsroom/.gitignore
+apps/newsroom/episodes/**/*.mp4
+apps/newsroom/episodes/**/*.mp3
+apps/newsroom/episodes/**/*.wav
+apps/newsroom/episodes/**/*.mov
+apps/newsroom/episodes/**/visuals/
+apps/newsroom/review-export.json
+apps/newsroom/holds-export.json
+
+# scripts/*/.gitignore
+scripts/**/__pycache__/
+scripts/**/results/
+
+# Not needed by the app build (pnpm only needs the other apps' package.json)
+/.worktrees/
+/.claude/
+/.codex/
+/.agents/
+/.design/
+/.maestro/
+/docs/
+/spikes/
+/supabase/
+/infra/
+apps/hybrid-expo/test-results/
+apps/newsroom/locked/
+apps/newsroom/episodes/
