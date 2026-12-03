@@ -6,6 +6,23 @@ function assertDecimals(decimals: number): void {
   }
 }
 
+/**
+ * Clean typed or pasted Pay/Send amount text before it reaches state
+ * (issue #1006): a comma counts as a decimal point, every character that is
+ * not a digit or a point is dropped, all but the first point are dropped and
+ * their digits join the fraction, and the fraction is cut to `decimals`
+ * digits (0 decimals drops the point and everything after it). A leading
+ * point and a trailing point stay so typing flows; `parseUiAmountToAtomic`
+ * still rejects a leading point without a digit in front of it.
+ */
+export function sanitizeAmountInput(text: string, decimals: number): string {
+  assertDecimals(decimals);
+  const cleaned = text.replace(/,/g, '.').replace(/[^\d.]/g, '');
+  const [whole = '', ...rest] = cleaned.split('.');
+  if (rest.length === 0 || decimals === 0) return whole;
+  return `${whole}.${rest.join('').slice(0, decimals)}`;
+}
+
 export function parseUiAmountToAtomic(value: string, decimals: number): string {
   assertDecimals(decimals);
   const normalized = value.trim();

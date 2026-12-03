@@ -3,6 +3,7 @@ import { Image } from 'expo-image';
 import type { ReactNode, RefObject } from 'react';
 import { useState } from 'react';
 import { Animated, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { sanitizeAmountInput } from '@/features/swap/swap.math';
 import { formatBalance } from '@/features/swap/swap.display';
 import { useSwapValueAnimation } from '@/features/swap/swap.motion';
 import { swapTheme as color } from '@/features/swap/swap.theme';
@@ -200,7 +201,7 @@ export function AssetSwap({
             <TextInput
               ref={payInputRef}
               value={amount}
-              onChangeText={(next) => onAmount(next.replace(/[^\d.]/g, ''))}
+              onChangeText={(next) => onAmount(sanitizeAmountInput(next, token.decimals))}
               editable={!busy}
               keyboardType="decimal-pad"
               returnKeyType="done"

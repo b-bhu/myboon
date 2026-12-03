@@ -12,7 +12,12 @@
  */
 
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
-import { formatAtomicAmount, parseUiAmountToAtomic, percentageOfAtomic } from '../swap/swap.math';
+import {
+  formatAtomicAmount,
+  parseUiAmountToAtomic,
+  percentageOfAtomic,
+  sanitizeAmountInput,
+} from '../swap/swap.math';
 
 export const SEND_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export const SEND_USDC_DECIMALS = 6;
@@ -54,10 +59,7 @@ export function balanceText(balanceAtomic: string): string {
 
 /** Keep typed amount text to digits and one decimal point, at most 6 decimals. */
 export function sanitizeAmountText(text: string): string {
-  const cleaned = text.replace(',', '.').replace(/[^\d.]/g, '');
-  const [whole = '', ...rest] = cleaned.split('.');
-  if (rest.length === 0) return whole;
-  return `${whole}.${rest.join('').slice(0, SEND_USDC_DECIMALS)}`;
+  return sanitizeAmountInput(text, SEND_USDC_DECIMALS);
 }
 
 // Slider states and copy — issue #825 (frames "Send · empty", "Send",
