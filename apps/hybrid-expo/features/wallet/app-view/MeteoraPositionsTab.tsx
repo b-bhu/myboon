@@ -40,6 +40,7 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
   loading,
   error,
   retry,
+  onChanged,
   pools,
 }: {
   /** Open positions from the last good load; null before it (#901). */
@@ -48,8 +49,10 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
   loading: boolean;
   /** Error text of the failed request; null when the list is usable. */
   error: string | null;
-  /** One new request for the same address. */
+  /** One new request for the same address (the error branch's Retry). */
   retry: () => void;
+  /** One reload of positions and summary after the Manage sheet reports a confirmed change (#1017); the summary reload keeps the existing stale handling on failure. */
+  onChanged: () => void;
   /** Pools behind the cards, from the summary call AppView makes. */
   pools: WalletMeteoraPool[];
 }) {
@@ -127,7 +130,7 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
           position={managed}
           valueUsd={poolValueUsd(pools, managed.poolName)}
           onClose={() => setManaged(null)}
-          onChanged={retry}
+          onChanged={onChanged}
         />
       )}
     </View>
