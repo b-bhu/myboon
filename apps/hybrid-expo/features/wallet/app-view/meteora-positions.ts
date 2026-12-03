@@ -11,7 +11,8 @@
  * its body is an error object without a `status` (400/429/5xx), or there is
  * no body at all (network drop, timeout) — so `payload` here is the parsed
  * body or null, and anything without a `status` is the failure transition:
- * keep the previous list and counts, set the error text.
+ * keep the previous list and counts, set the error text. An `unavailable`
+ * response (upstream could not answer, #1009) takes the same transition.
  *
  * Plain module: no React, no fetch — unit-tested with tsx --test
  * (meteora-positions.test.ts).
@@ -42,10 +43,10 @@ export function meteoraPositionsUrl(baseUrl: string, solana: string | null): str
 }
 
 /**
- * Fold one response into the state. A 2xx body decides by its `status`
- * (`ok` takes the list; `not_connected` and `unavailable` end with an empty
- * list); a body without a `status` — or null, when the request never
- * produced a body — is a failed refresh that keeps the held list.
+ * Fold one response into the state. `ok` takes the list and `not_connected`
+ * ends with an empty list; `unavailable` and a body without a `status` — or
+ * null, when the request never produced a body — are failed refreshes that
+ * keep the held list and set the error text.
  */
 export function applyMeteoraPositionsResponse(
   previous: MeteoraPositionsState,
@@ -62,17 +63,16 @@ export function applyMeteoraPositionsResponse(
   if (payload && payload.status === 'not_connected') {
     return { positions: [], totalPools: payload.totalPools, hasMore: payload.hasMore, error: null };
   }
-  if (payload && payload.status === 'unavailable') {
-    return {
-      positions: [],
-      totalPools: payload.totalPools,
-      hasMore: payload.hasMore,
-      error: payload.error || 'Meteora positions are unavailable.',
-    };
-  }
-  // Failed refresh (non-2xx body, unparseable body or no body at all).
+  // Failed refresh: `unavailable` (upstream could not answer) or a body
+  // without a `status` (non-2xx, unparseable) or no body at all. Keep the
+  // held list and counts, set the error — a first load keeps positions null
+  // so the tab shows its error-and-Retry branch (#1009).
+  const fallback =
+    payload && payload.status === 'unavailable'
+      ? 'Meteora positions are unavailable.'
+      : 'Meteora positions request failed.';
   return {
     ...previous,
-    error: (payload && payload.error) || 'Meteora positions request failed.',
+    error: (payload && payload.error) || fallback,
   };
 }

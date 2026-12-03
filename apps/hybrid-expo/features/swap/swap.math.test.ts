@@ -5,6 +5,7 @@ import {
   parseSlippagePercentToBps,
   parseUiAmountToAtomic,
   percentageOfAtomic,
+  sanitizeAmountInput,
 } from './swap.math';
 
 test('parses decimal UI amounts without floating point', () => {
@@ -27,4 +28,16 @@ test('converts bounded custom slippage to basis points exactly', () => {
   assert.equal(parseSlippagePercentToBps('15.25'), 1525);
   assert.equal(parseSlippagePercentToBps('50'), 5000);
   assert.throws(() => parseSlippagePercentToBps('50.01'));
+});
+
+// Issue #1006: one sanitizer for every Pay amount keystroke or paste.
+test('sanitizes amount text to digits and one point, cut to token decimals', () => {
+  assert.equal(sanitizeAmountInput('1,5', 9), '1.5');
+  assert.equal(sanitizeAmountInput('1.2.3', 9), '1.23');
+  assert.equal(sanitizeAmountInput('0.1234567', 6), '0.123456');
+  assert.equal(sanitizeAmountInput('1,5', 0), '1');
+  assert.equal(sanitizeAmountInput('.5', 6), '.5');
+  assert.equal(sanitizeAmountInput('1.', 6), '1.');
+  assert.equal(sanitizeAmountInput('', 6), '');
+  assert.equal(sanitizeAmountInput('12a', 6), '12');
 });

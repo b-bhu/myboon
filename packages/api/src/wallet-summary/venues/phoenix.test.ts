@@ -237,6 +237,125 @@ test('toPhoenixPositionDetails maps every open position with full detail', () =>
   ])
 })
 
+// Real Phoenix rows carry money fields as {value, decimals, ui} records:
+// liquidationPrice writes -1 when no boundary can be computed
+// (get-trader-state); 0 and a missing field are no price either, and a
+// positive one passes through as parsed from ui (#1012).
+test('a liquidation price of -1, 0 or missing is null, a positive one passes through', () => {
+  const traders = [
+    {
+      traderPdaIndex: 0,
+      traderSubaccountIndex: 0,
+      positions: [
+        {
+          symbol: 'BTC-PERP',
+          positionSize: { value: 500000, decimals: 6, ui: '0.5' },
+          positionValue: { value: 16875000000, decimals: 6, ui: '16875' },
+          liquidationPrice: { value: 35333000, decimals: 6, ui: '35.333000' },
+        },
+        {
+          symbol: 'SOL-PERP',
+          positionSize: { value: 2000000, decimals: 6, ui: '2' },
+          positionValue: { value: 125000000, decimals: 6, ui: '125' },
+          liquidationPrice: { value: -1, decimals: 0, ui: '-1' },
+        },
+      ],
+    },
+    {
+      traderPdaIndex: 1,
+      traderSubaccountIndex: 0,
+      positions: [
+        {
+          symbol: 'ETH-PERP',
+          positionSize: { value: 3000000, decimals: 6, ui: '3' },
+          positionValue: { value: 9000000, decimals: 6, ui: '9' },
+          // liquidationPrice missing entirely: null, never 0.
+        },
+      ],
+    },
+    {
+      traderPdaIndex: 0,
+      traderSubaccountIndex: 0,
+      positions: [
+        {
+          symbol: 'JUP-PERP',
+          positionSize: { value: 100000000, decimals: 6, ui: '100' },
+          positionValue: { value: 6000000, decimals: 6, ui: '6' },
+          liquidationPrice: { value: 0, decimals: 0, ui: '0' },
+        },
+      ],
+    },
+  ]
+
+  assert.deepEqual(toPhoenixPositionDetails(traders), [
+    // Sorted by absolute valueUsd, largest first.
+    {
+      symbol: 'BTC-PERP',
+      side: 'long',
+      size: 0.5,
+      leverage: null,
+      valueUsd: 16875,
+      entryPriceUsd: null,
+      markPriceUsd: null,
+      liquidationPriceUsd: 35.333,
+      unrealizedPnlUsd: null,
+      pnlPct: null,
+      takeProfitPriceUsd: null,
+      stopLossPriceUsd: null,
+      traderPdaIndex: 0,
+      traderSubaccountIndex: 0,
+    },
+    {
+      symbol: 'SOL-PERP',
+      side: 'long',
+      size: 2,
+      leverage: null,
+      valueUsd: 125,
+      entryPriceUsd: null,
+      markPriceUsd: null,
+      liquidationPriceUsd: null,
+      unrealizedPnlUsd: null,
+      pnlPct: null,
+      takeProfitPriceUsd: null,
+      stopLossPriceUsd: null,
+      traderPdaIndex: 0,
+      traderSubaccountIndex: 0,
+    },
+    {
+      symbol: 'ETH-PERP',
+      side: 'long',
+      size: 3,
+      leverage: null,
+      valueUsd: 9,
+      entryPriceUsd: null,
+      markPriceUsd: null,
+      liquidationPriceUsd: null,
+      unrealizedPnlUsd: null,
+      pnlPct: null,
+      takeProfitPriceUsd: null,
+      stopLossPriceUsd: null,
+      traderPdaIndex: 1,
+      traderSubaccountIndex: 0,
+    },
+    {
+      symbol: 'JUP-PERP',
+      side: 'long',
+      size: 100,
+      leverage: null,
+      valueUsd: 6,
+      entryPriceUsd: null,
+      markPriceUsd: null,
+      liquidationPriceUsd: null,
+      unrealizedPnlUsd: null,
+      pnlPct: null,
+      takeProfitPriceUsd: null,
+      stopLossPriceUsd: null,
+      traderPdaIndex: 0,
+      traderSubaccountIndex: 0,
+    },
+  ])
+})
+
 // GET /wallet/phoenix/positions (#899): the reader on a stubbed upstream,
 // behind the real route (address check, limiter).
 test('GET /wallet/phoenix/positions answers every state', async () => {

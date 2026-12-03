@@ -44,6 +44,6 @@ export {
   toUsd,
 } from './phoenix.js';
 export type { PhoenixAccountSummary, PhoenixTraderRecord } from './phoenix.js';
-export { pacificaUnrealizedPnl, safeNum } from './pacifica.js';
+export { pacificaUnrealizedPnl, parseNum, safeNum } from './pacifica.js';
 export { polymarketValueUsd } from './polymarket-value.js';
 export type { PolymarketValueInput } from './polymarket-value.js';

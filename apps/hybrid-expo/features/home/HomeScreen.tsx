@@ -35,6 +35,7 @@ import {
   observeChains,
   reportFundedDormantChains,
 } from '@/features/wallet/dormantBalance';
+import { summaryEvmAddress } from '@/features/wallet/wallet-summary-evm';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { useEvmBalance } from '@/features/wallet/useEvmBalance';
 import { useWalletSourcesFromSummary } from '@/features/wallet/useWalletSourcesFromSummary';
@@ -129,13 +130,18 @@ export default function HomeScreen() {
   const connectSheet = useWalletSheet();
   const walletAddress = wallet.connected ? wallet.address : null;
   // Home's total comes from the wallet summary — one `GET /wallet/summary` for
-  // every app, with the same addresses `chainAddress` returns (#912) — not
-  // from the phone-side fetchers (CombinedPortfolioScreen still uses those).
+  // every app, keyed on the Solana address plus the Polymarket deposit wallet
+  // as `evm` (#912, #1005) — not from the phone-side fetchers
+  // (CombinedPortfolioScreen still uses those).
+  // `summaryEvm` is the deposit wallet `usePolymarketWallet` resolves; null
+  // until restored/enabled (server then answers Polymarket `not_connected`).
+  // The owner address stays on `chainAddress`: chain row, Receive, Move.
+  const summaryEvm = summaryEvmAddress(polymarket.tradingAddress);
   const {
     totals: walletTotals,
     sources: walletSources,
     retry: retryWalletSummary,
-  } = useWalletSourcesFromSummary(walletAddress, evm.address);
+  } = useWalletSourcesFromSummary(walletAddress, summaryEvm);
   const walletSectionVisible = focused && destination === 'wallet';
   const [walletRefreshing, setWalletRefreshing] = useState(false);
 
@@ -348,6 +354,7 @@ export default function HomeScreen() {
           chains={displayChains}
           chainAddress={chainAddress}
           chainBalance={chainBalance}
+          summaryEvm={summaryEvm}
           solanaConnected={wallet.connected}
           onDisconnectChain={handleDisconnectChain}
           walletTotals={walletTotals}
