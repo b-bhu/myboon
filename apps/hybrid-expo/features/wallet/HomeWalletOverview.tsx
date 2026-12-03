@@ -38,6 +38,7 @@ import { MovePanel } from '@/features/wallet/components/MovePanel';
 import { PortfolioSection } from '@/features/wallet/components/PortfolioSection';
 import { ChainRow } from '@/features/wallet/components/ChainRow';
 import { LegalLinks } from '@/features/wallet/components/LegalLinks';
+import type { UseWalletSummaryResult } from '@/features/wallet/useWalletSummary';
 import {
   type WalletProtocolId,
   type WalletSourcesState,
@@ -112,6 +113,7 @@ export function HomeWalletOverview({
   chainAddress,
   chainBalance,
   summaryEvm,
+  walletSummary,
   solanaConnected,
   onDisconnectChain,
   walletRefreshing,
@@ -135,6 +137,10 @@ export function HomeWalletOverview({
   chainBalance: (chain: Chain) => number | null;
   /** Summary calls' `evm`: the Polymarket deposit wallet, null until resolved (#1005). */
   summaryEvm: string | null;
+  /** The one `useWalletSummary` result (#1013): Home owns the summary call;
+   *  forwarded to PortfolioSection as `summaryState`, so pull-to-refresh and
+   *  any Retry (either view, any row) refetch both from the same state. */
+  walletSummary: UseWalletSummaryResult;
   solanaConnected: boolean;
   onDisconnectChain: (chain: Chain) => void;
   walletTotals: WalletTotals;
@@ -420,6 +426,7 @@ export function HomeWalletOverview({
             <PortfolioSection
               solana={chainAddress('solana')}
               evm={summaryEvm}
+              summaryState={walletSummary}
               onOpenPolymarket={onOpenPolymarket}
               onOpenPhoenix={onOpenPhoenix}
               onOpenPacifica={onOpenPacifica}

@@ -2,9 +2,10 @@
  * Portfolio table and allocation bar for the Home Wallet (issue #769).
  *
  * Design: docs/design/wallet.html at commit 37e0a51, frames "Slide-up and
- * Portfolio" and "States". The section only renders what #767's hook
- * (`useWalletSummary`) and #768's pure module (`wallet-portfolio.rows`)
- * give it — no fetching and no value maths here; the only arithmetic is
+ * Portfolio" and "States". The section only renders the `summaryState` prop
+ * (#1013: Home's one `useWalletSummary` call travels down through
+ * HomeWalletOverview) and what #768's pure module (`wallet-portfolio.rows`)
+ * gives it — no fetching and no value maths here; the only arithmetic is
  * `sumUsd`, glue for the design's bar/total, in this file.
  *
  * Trust rule (wallet.html "Stale value held, retrying"): a failed refresh
@@ -20,7 +21,7 @@
  * for `/wallet/summary` and nothing real is held. Any other first-load
  * failure shows no numbers — a short "Couldn't load your portfolio" line
  * with one Retry in the Portfolio area. No addresses at all renders nothing
- * (the hook makes no call).
+ * (no `GET /wallet/summary` is made for them).
  *
  * While that first summary call is in flight (#858, frame "Portfolio
  * loading") the table shows five skeleton rows — icon block, two text bars
@@ -52,7 +53,7 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { semantic, tokens } from '@/theme';
 import { NO_DATA } from '@/lib/format';
 import { walletSummaryFixture, type WalletSummary } from '@myboon/shared/wallet-summary';
-import { useWalletSummary } from '@/features/wallet/useWalletSummary';
+import type { UseWalletSummaryResult } from '@/features/wallet/useWalletSummary';
 import {
   mapWalletSummaryApps,
   shouldShowDemo,
@@ -138,6 +139,7 @@ interface MappedPortfolio {
 export const PortfolioSection = memo(function PortfolioSection({
   solana,
   evm,
+  summaryState,
   onOpenPolymarket,
   onOpenPhoenix,
   onOpenPacifica,
@@ -147,6 +149,8 @@ export const PortfolioSection = memo(function PortfolioSection({
 }: {
   solana: string | null;
   evm: string | null;
+  /** Home's one `useWalletSummary` result (#1013): this section fetches nothing. */
+  summaryState: UseWalletSummaryResult;
   onOpenPolymarket: () => void;
   onOpenPhoenix: () => void;
   onOpenPacifica: () => void;
@@ -154,7 +158,7 @@ export const PortfolioSection = memo(function PortfolioSection({
   onSelectApp?: (app: PortfolioAppSelectKey) => void;
   onOpenSpot: () => void;
 }) {
-  const { summary, loading, error, errorStatus, retry } = useWalletSummary(solana, evm);
+  const { summary, loading, error, errorStatus, retry } = summaryState;
   const [seg, setSeg] = useState<'apps' | 'spot'>('apps');
   const [showAll, setShowAll] = useState(false);
   // The remembered view (#840): Table first open, the stored choice once the

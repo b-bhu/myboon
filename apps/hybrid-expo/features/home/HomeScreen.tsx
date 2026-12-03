@@ -39,6 +39,7 @@ import { summaryEvmAddress } from '@/features/wallet/wallet-summary-evm';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { useEvmBalance } from '@/features/wallet/useEvmBalance';
 import { useWalletSourcesFromSummary } from '@/features/wallet/useWalletSourcesFromSummary';
+import { useWalletSummary } from '@/features/wallet/useWalletSummary';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { activeChains, useChainActivation } from '@/features/chain/activation';
 import type { Chain } from '@/features/chain/chain.contract';
@@ -137,11 +138,16 @@ export default function HomeScreen() {
   // until restored/enabled (server then answers Polymarket `not_connected`).
   // The owner address stays on `chainAddress`: chain row, Receive, Move.
   const summaryEvm = summaryEvmAddress(polymarket.tradingAddress);
+  // #1013: the one `useWalletSummary` call for Home and the Portfolio — the
+  // result feeds the sources mapping below and travels down through
+  // HomeWalletOverview to PortfolioSection, so pull-to-refresh and any Retry
+  // (either view, any row) refetch both from the same state.
+  const walletSummary = useWalletSummary(walletAddress, summaryEvm);
   const {
     totals: walletTotals,
     sources: walletSources,
     retry: retryWalletSummary,
-  } = useWalletSourcesFromSummary(walletAddress, summaryEvm);
+  } = useWalletSourcesFromSummary(walletAddress, summaryEvm, walletSummary);
   const walletSectionVisible = focused && destination === 'wallet';
   const [walletRefreshing, setWalletRefreshing] = useState(false);
 
@@ -355,6 +361,7 @@ export default function HomeScreen() {
           chainAddress={chainAddress}
           chainBalance={chainBalance}
           summaryEvm={summaryEvm}
+          walletSummary={walletSummary}
           solanaConnected={wallet.connected}
           onDisconnectChain={handleDisconnectChain}
           walletTotals={walletTotals}
