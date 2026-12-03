@@ -17,9 +17,10 @@
  *
  * Presentational only (like PortfolioCards): PortfolioSection picks the
  * entries, names and taps; this measures its width with onLayout and draws
- * the tiles. A failed app reaches this as no item at all (PortfolioSection
- * names it in a line under the map, #1016), and a 0/negative
- * value (a Spot value unknown yet) is dropped by the layout — no tile.
+ * the tiles. A failed app reaches this as no item at all, and a 0/negative
+ * value (a Spot value unknown yet) is dropped by the layout — no tile. A
+ * stale entry (#1016) keeps its tile and tap but its name and value draw
+ * dim, like the Other tile.
  */
 
 import { useMemo, useState } from 'react';
@@ -43,7 +44,8 @@ export interface PortfolioMapItem {
   valueText: string;
   /** The "Other N" tile: --bg fill, hairline edge, dim text, no tap. */
   other: boolean;
-  /** #1016: the app's last refresh failed; name and value draw dim, fill and tap stay. */
+  /** #1016: the entry's last load is held stale — name and value draw dim,
+   * the tile fill and the tap stay. */
   stale: boolean;
   /** Pressable label; never read for the untappable Other tile. */
   accessibilityLabel: string;
@@ -91,19 +93,17 @@ export function PortfolioMap({
           item.valueUsd,
           totalUsd,
         );
-        // Other keeps its own look; a stale tile is the ordinary name with the dim colour.
-        const dim = item.other || item.stale;
         const copy = (
           <>
             <Text
               numberOfLines={1}
-              style={[item.other ? styles.nameDim : styles.name, item.stale && styles.nameDim, !detail && styles.nameSmall]}
+              style={[item.other || item.stale ? styles.nameDim : styles.name, !detail && styles.nameSmall]}
             >
               {item.name}
             </Text>
             {detail ? (
               <Text>
-                <Text style={dim ? styles.valueDim : styles.value}>{item.valueText}</Text>
+                <Text style={item.other || item.stale ? styles.valueDim : styles.value}>{item.valueText}</Text>
                 <Text style={styles.percent}>{` ${percent}%`}</Text>
               </Text>
             ) : null}
