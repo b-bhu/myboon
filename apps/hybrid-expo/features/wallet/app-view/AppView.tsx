@@ -153,6 +153,18 @@ export const AppView = memo(function AppView({
     [summaryState.summary],
   );
 
+  // #1017: after the Manage sheet reports a confirmed change, both data
+  // sources reload together — the positions list from the positions hook,
+  // and the one summary call (#942) whose pools feed MeteoraAppTop and each
+  // card's value. The held summary stays on screen while it reloads and a
+  // failed reload keeps the existing stale handling. `retry` stays for the
+  // positions error branch, which reloads the positions only.
+  const summaryRetry = summaryState.retry;
+  const onChanged = useCallback(() => {
+    retry();
+    summaryRetry();
+  }, [retry, summaryRetry]);
+
   // The stale rule (#864) drives the tab body's dim (#942). The cast is
   // guarded by ownsSummary — the three owned apps are all AppViewApp.
   const stale =
@@ -235,7 +247,14 @@ export const AppView = memo(function AppView({
               stale; the tab row itself stays full strength and tappable. */}
           <View style={{ opacity: tabBodyOpacity(stale) }}>
             {activeTab === 'positions' ? (
-              <MeteoraPositionsTab positions={positions} loading={loading} error={error} retry={retry} pools={pools} />
+              <MeteoraPositionsTab
+                positions={positions}
+                loading={loading}
+                error={error}
+                retry={retry}
+                onChanged={onChanged}
+                pools={pools}
+              />
             ) : (
               <PortfolioTabBody tabKey={activeTab} tab={tabs[activeTab]} />
             )}
