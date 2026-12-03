@@ -111,6 +111,7 @@ export function HomeWalletOverview({
   chains,
   chainAddress,
   chainBalance,
+  summaryEvm,
   solanaConnected,
   onDisconnectChain,
   walletRefreshing,
@@ -132,6 +133,8 @@ export function HomeWalletOverview({
   chains: readonly Chain[];
   chainAddress: (chain: Chain) => string | null;
   chainBalance: (chain: Chain) => number | null;
+  /** Summary calls' `evm`: the Polymarket deposit wallet, null until resolved (#1005). */
+  summaryEvm: string | null;
   solanaConnected: boolean;
   onDisconnectChain: (chain: Chain) => void;
   walletTotals: WalletTotals;
@@ -416,7 +419,7 @@ export function HomeWalletOverview({
             {/* Portfolio table (#769): the only account list the Wallet shows. */}
             <PortfolioSection
               solana={chainAddress('solana')}
-              evm={chainAddress('evm')}
+              evm={summaryEvm}
               onOpenPolymarket={onOpenPolymarket}
               onOpenPhoenix={onOpenPhoenix}
               onOpenPacifica={onOpenPacifica}
@@ -443,7 +446,7 @@ export function HomeWalletOverview({
           <AppView
             app={appView.selectedApp}
             solana={chainAddress('solana')}
-            evm={chainAddress('evm')}
+            evm={summaryEvm}
             onBack={() => appViewDispatch({ type: 'back' })}
             onSwapFromSpot={(mint) => {
               appViewDispatch({ type: 'back' });

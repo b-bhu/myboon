@@ -48,7 +48,7 @@ export const PolymarketAppTop = memo(function PolymarketAppTop({
 }: {
   /** Solana address the summary route expects; Polymarket itself is EVM. */
   solana: string | null;
-  /** EVM address behind Polymarket (chainAddress('evm'), #772). */
+  /** Polymarket deposit wallet the summary route expects (#729, #1005). */
   evm: string | null;
   /** Open the existing DepositModal — PolymarketAppView gates it on ready. */
   onDeposit: () => void;

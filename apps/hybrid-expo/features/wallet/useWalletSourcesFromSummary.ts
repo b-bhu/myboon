@@ -2,8 +2,8 @@
  * useWalletSourcesFromSummary — Home's Wallet section from the wallet summary
  * (issue #912).
  *
- * Calls `useWalletSummary` with the same addresses Home gives `chainAddress`
- * and maps the answer per app with `mapWalletSummaryApps`. The previous
+ * Calls `useWalletSummary` with the Solana address and the Polymarket deposit
+ * wallet Home resolves as `evm` (#912, #1005) and maps the answer per app with
  * mapping is held in a ref (reset when either address changes) so a newer
  * answer that marks an app unavailable turns it stale — it keeps its last
  * value — instead of blanking it, as the Portfolio does (#778 review note 1).
