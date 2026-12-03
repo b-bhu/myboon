@@ -15,7 +15,7 @@
  * title so a future app cannot crash the shell.
  */
 
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
@@ -35,7 +35,9 @@ import { PhoenixPositionsTab } from './PhoenixPositionsTab';
 import { PolymarketAppView } from './PolymarketAppView';
 import { SpotTokenList } from './SpotTokenList';
 import { appIsStale, type AppViewApp } from './app-stale';
+import { createPerpRefresher, type PerpRefresher } from './perp-refresh';
 import { appViewOwnsSummary, tabBodyOpacity } from './tab-body-dim';
+import { usePhoenixCancel } from './usePhoenixCancel';
 import { usePhoenixOrders } from './usePhoenixOrders';
 import { useMeteoraPositions } from './useMeteoraPositions';
 import { usePerpPositions } from './usePerpPositions';
@@ -167,6 +169,39 @@ export const AppView = memo(function AppView({
   const phoenixOrders = usePhoenixOrders(isPhoenix ? solana : null);
   const phoenixTabRecord = useMemo(() => phoenixTabs(perp.positions), [perp.positions]);
 
+  // #1010: after a Phoenix TP/SL edit or cancel, one refresh action refreshes
+  // both tabs' data — perp.retry and phoenixOrders.retry right away, once
+  // more after PERP_REFRESH_DELAY_MS (the same delay phoenix.execution.ts
+  // gives the market screen after a sent transaction, refreshAfterMs: 1500).
+  // The refresher is built once and reads the latest retry functions through
+  // refs: rebuilding it per render would let the immediate refetch's own
+  // re-render dispose the delayed call it just scheduled. Pacifica never
+  // reaches refreshPerp (no TP/SL sheet, #857) and a phoenixOrders.retry()
+  // call there is harmless anyway: its address is null, so it makes no call.
+  const perpRetryRef = useRef(perp.retry);
+  perpRetryRef.current = perp.retry;
+  const ordersRetryRef = useRef(phoenixOrders.retry);
+  ordersRetryRef.current = phoenixOrders.retry;
+  const perpRefresherRef = useRef<PerpRefresher | null>(null);
+  if (perpRefresherRef.current === null) {
+    perpRefresherRef.current = createPerpRefresher([
+      () => perpRetryRef.current(),
+      () => ordersRetryRef.current(),
+    ]);
+  }
+  // One pending delayed call at most; it never fires after the view unmounts.
+  useEffect(() => {
+    const refresher = perpRefresherRef.current;
+    return () => refresher?.dispose();
+  }, []);
+  const refreshPerp = useCallback(() => perpRefresherRef.current?.run(), []);
+
+  // #1010: the cancel flow moved up from the Orders tab so `cancellingId` and
+  // its one-send-at-a-time ref survive tab switches (AppView unmounts a tab
+  // body when another tab is selected); a sent cancel refreshes both tabs'
+  // data through refreshPerp. The Orders tab keeps rendering the state.
+  const { cancel, cancellingId, cancelError } = usePhoenixCancel(refreshPerp);
+
   return (
     <View style={[styles.shell, style]}>
       <View style={styles.header}>
@@ -223,6 +258,7 @@ export const AppView = memo(function AppView({
                 loading={perp.loading}
                 error={perp.error}
                 retry={perp.retry}
+                onUpdated={refreshPerp}
                 venue={perpVenue}
               />
             ) : activeTab === 'orders' && isPhoenix ? (
@@ -231,6 +267,9 @@ export const AppView = memo(function AppView({
                 loading={phoenixOrders.loading}
                 error={phoenixOrders.error}
                 retry={phoenixOrders.retry}
+                cancel={cancel}
+                cancellingId={cancellingId}
+                cancelError={cancelError}
               />
             ) : (
               <PortfolioTabBody tabKey={activeTab} tab={phoenixTabRecord[activeTab]} />
