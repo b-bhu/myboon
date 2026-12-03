@@ -55,6 +55,7 @@ import { NO_DATA } from '@/lib/format';
 import { walletSummaryFixture, type WalletSummary } from '@myboon/shared/wallet-summary';
 import type { UseWalletSummaryResult } from '@/features/wallet/useWalletSummary';
 import {
+  holdStaleOnFailedRefresh,
   mapWalletSummaryApps,
   shouldShowDemo,
   type WalletAppSourceStates,
@@ -186,6 +187,10 @@ export const PortfolioSection = memo(function PortfolioSection({
   const isMock = shouldShowDemo(summary, loading, errorStatus);
   const display: WalletSummary | null = summary ?? (isMock ? walletSummaryFixture : null);
   const currentIdentity = `${summary ? 'live' : isMock ? 'mock' : 'none'}:${identityKey}`;
+  // #1014, the #864 rule: a failed refresh marks the held values stale only
+  // while a real summary is held; with nothing held it is the first-load
+  // failure path (#780), and the mock never goes stale.
+  const refreshError = summary !== null ? error : null;
 
   const [mapped, setMapped] = useState<MappedPortfolio | null>(null);
   useEffect(() => {
@@ -195,7 +200,14 @@ export const PortfolioSection = memo(function PortfolioSection({
       // failed venue shows its last value as stale; a different wallet or the
       // mock → live handover resets the chain instead of carrying values.
       const prev = previous && previous.identity === currentIdentity ? previous : null;
-      const byApp = mapWalletSummaryApps(display, prev ? prev.byApp : null);
+      // The #864 rule as the mapping sees it: on a failed refresh while a
+      // whole summary is held (#1014), every value that answer resolved with
+      // holds as stale so the rows dim, age and Retry instead of reading
+      // fresh; the mapping reruns because `refreshError` is a dep.
+      const byApp = holdStaleOnFailedRefresh(
+        mapWalletSummaryApps(display, prev ? prev.byApp : null),
+        refreshError,
+      );
       const current = portfolioRows(display);
       const appRows: Partial<Record<PortfolioAppKey, AppPortfolioRow>> = {};
       for (const key of PORTFOLIO_APP_KEYS) {
@@ -203,16 +215,22 @@ export const PortfolioSection = memo(function PortfolioSection({
         if (status === 'ok') {
           const row = current.apps.find((entry) => entry.id === key);
           if (row) appRows[key] = row;
-        } else if (status === 'stale' && prev) {
-          appRows[key] = prev.appRows[key];
+        } else if (status === 'stale') {
+          // The stale row shows the held row: the last listed one, or the
+          // current summary's row when there is no previous row (#1014 — the
+          // mapping can first run while a refresh has already failed).
+          appRows[key] = (prev ? prev.appRows[key] : undefined)
+            ?? current.apps.find((entry) => entry.id === key);
         }
       }
       const spotRows = byApp.spot.status === 'ok'
         ? current.spot
-        : byApp.spot.status === 'stale' && prev ? prev.spotRows : [];
+        : byApp.spot.status === 'stale'
+          ? (prev && prev.spotRows.length > 0 ? prev.spotRows : current.spot)
+          : [];
       return { identity: currentIdentity, byApp, appRows, spotRows };
     });
-  }, [display, currentIdentity]);
+  }, [display, currentIdentity, refreshError]);
 
   const selectSeg = useCallback((next: 'apps' | 'spot') => {
     setShowAll(false);

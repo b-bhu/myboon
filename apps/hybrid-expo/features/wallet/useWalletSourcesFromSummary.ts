@@ -22,6 +22,7 @@ import { useMemo, useRef } from 'react';
 import type { UseWalletSummaryResult } from '@/features/wallet/useWalletSummary';
 import { walletSourcesFromSummary } from '@/features/wallet/wallet-sources-from-summary';
 import {
+  holdStaleOnFailedRefresh,
   mapWalletSummaryApps,
   type WalletAppSourceStates,
 } from '@/features/wallet/wallet-summary.mapping';
@@ -42,7 +43,8 @@ export interface UseWalletSourcesFromSummaryResult {
  * Where nothing is mapped yet: no addresses means nothing to fetch (idle); a
  * first answer that failed with nothing held is failed; otherwise the request
  * is in flight (loading). With a summary held this is ignored — the held
- * values show, and a failed refresh keeps them unchanged.
+ * values show, and a failed refresh marks them stale (#1014) without
+ * blanking them.
  */
 type NullStatesStatus = 'loading' | 'idle' | 'failed';
 
@@ -54,6 +56,11 @@ export function useWalletSourcesFromSummary(
   summaryState: UseWalletSummaryResult,
 ): UseWalletSourcesFromSummaryResult {
   const { summary, error, retry } = summaryState;
+
+  // #1014, the #864 rule: while a summary is held a failed refresh marks its
+  // held values stale without blanking them; with nothing held the failure is
+  // the first-load status below (#780).
+  const refreshError = summary !== null ? error : null;
 
   const identityKey = `${solana ?? ''}|${evm ?? ''}`;
   // Refresh carry-over: `previous` holds the mapping of the summary the screen
@@ -69,10 +76,17 @@ export function useWalletSourcesFromSummary(
 
   const mapped = useMemo(() => {
     if (summary === null) return null;
-    const byApp = mapWalletSummaryApps(summary, previousRef.current);
+    // #1014: while the held summary's refresh fails, every value that answer
+    // resolved with turns stale (value kept, `error` carries the failure) so
+    // Home's sources dim and the total reads partial; a success returns the
+    // same states as before, and a retried success re-maps to fresh `ok`.
+    const byApp = holdStaleOnFailedRefresh(
+      mapWalletSummaryApps(summary, previousRef.current),
+      refreshError,
+    );
     previousRef.current = byApp;
     return byApp;
-  }, [summary]);
+  }, [summary, refreshError]);
 
   const status: NullStatesStatus =
     solana === null && evm === null ? 'idle'

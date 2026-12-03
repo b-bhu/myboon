@@ -2,7 +2,9 @@
  * Pure tests for the wallet source-state mapping (issue #767): ok,
  * unavailable, not connected, and the rule that a failed refresh never blanks
  * the value a previous response delivered — it becomes stale and keeps it.
- * The sample-data gate `shouldShowDemo` (issue #780) is covered too.
+ * The sample-data gate `shouldShowDemo` (issue #780) is covered too. A
+ * failed whole-call refresh marks the held ok values stale
+ * (`holdStaleOnFailedRefresh`, issue #1014).
  *
  * Only the mapping is tested here; the hook and the screens are verified by
  * review and on device, per the issue. Never blanked also means a stale state
@@ -18,7 +20,11 @@ import assert from 'node:assert/strict';
 import { walletSummaryFixture } from '@myboon/shared/wallet-summary';
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
 
-import { mapWalletSummaryApps, shouldShowDemo } from './wallet-summary.mapping';
+import {
+  holdStaleOnFailedRefresh,
+  mapWalletSummaryApps,
+  shouldShowDemo,
+} from './wallet-summary.mapping';
 import type { WalletAppSourceStates } from './wallet-summary.mapping';
 
 function cloneWith(mutate: (summary: WalletSummary) => void): WalletSummary {
@@ -138,6 +144,75 @@ describe('mapWalletSummaryApps', () => {
     assert.equal(fresh.meteora.valueUsd, 10600);
     assert.equal(fresh.meteora.asOf, recovered.fetchedAt);
     assert.equal(fresh.meteora.error, null);
+  });
+});
+
+describe('holdStaleOnFailedRefresh (#1014)', () => {
+  const FAILURE = 'Wallet summary request failed.';
+
+  it('returns the states unchanged when there is no refresh error', () => {
+    const states = mapWalletSummaryApps(walletSummaryFixture);
+    assert.deepEqual(holdStaleOnFailedRefresh(states, null), states);
+
+    // The same after a mapping pass that already carries stale states.
+    const failing = cloneWith((summary) => {
+      summary.apps.meteora = { status: 'unavailable', valueUsd: null, summary: null, error: 'HTTP_502' };
+    });
+    const mixed = mapWalletSummaryApps(failing, states);
+    assert.deepEqual(holdStaleOnFailedRefresh(mixed, null), mixed);
+  });
+
+  it('turns ok apps with a value into stale, keeping value, summary and asOf and carrying the error', () => {
+    const states = mapWalletSummaryApps(walletSummaryFixture);
+    const held = holdStaleOnFailedRefresh(states, FAILURE);
+
+    const keys = ['polymarket', 'phoenix', 'pacifica', 'meteora', 'spot'] as const;
+    for (const key of keys) {
+      const state = held[key] as WalletAppSourceStates['polymarket'];
+      const before = states[key] as WalletAppSourceStates['polymarket'];
+      assert.equal(state.status, 'stale', key);
+      assert.equal(state.valueUsd, before.valueUsd, key);
+      assert.deepEqual(state.summary, before.summary, key);
+      assert.equal(state.asOf, before.asOf, key);
+      assert.equal(state.error, FAILURE, key);
+    }
+    // The input states were never mutated — the function is pure.
+    assert.equal(states.spot.status, 'ok');
+  });
+
+  it('leaves the server-reported unavailable and not_connected apps untouched', () => {
+    const failed = cloneWith((summary) => {
+      summary.apps.spot = { status: 'unavailable', valueUsd: null, summary: null, error: 'HTTP_502' };
+      summary.apps.phoenix = { status: 'not_connected', valueUsd: null, summary: null };
+    });
+    const states = mapWalletSummaryApps(failed);
+    const held = holdStaleOnFailedRefresh(states, FAILURE);
+
+    assert.deepEqual(held.spot, {
+      status: 'unavailable',
+      valueUsd: null,
+      summary: null,
+      asOf: null,
+      error: 'HTTP_502',
+    });
+    assert.deepEqual(held.phoenix, {
+      status: 'not_connected',
+      valueUsd: null,
+      summary: null,
+      asOf: null,
+      error: null,
+    });
+    // The apps the held answer did resolve with a value still turn stale.
+    assert.equal(held.meteora.status, 'stale');
+  });
+
+  it('leaves an ok app with a null value as is', () => {
+    const states = mapWalletSummaryApps(walletSummaryFixture);
+    const input = { ...states, spot: { ...states.spot, valueUsd: null } };
+    const held = holdStaleOnFailedRefresh(input, FAILURE);
+    assert.deepEqual(held.spot, input.spot);
+    // A valued app next to it still goes stale.
+    assert.equal(held.meteora.status, 'stale');
   });
 });
 

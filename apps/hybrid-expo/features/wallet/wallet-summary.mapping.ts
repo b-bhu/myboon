@@ -106,6 +106,49 @@ export function mapWalletSummaryApps(
 }
 
 /**
+ * One app slot of `holdStaleOnFailedRefresh`: the app an answer resolved with
+ * a value stops reading fresh and holds that value as stale instead.
+ */
+function holdStaleApp<S>(
+  state: WalletAppSourceState<S>,
+  refreshError: string,
+): WalletAppSourceState<S> {
+  if (state.status !== 'ok' || state.valueUsd === null) return state;
+  return {
+    status: 'stale',
+    valueUsd: state.valueUsd,
+    summary: state.summary,
+    asOf: state.asOf,
+    error: refreshError,
+  };
+}
+
+/**
+ * A failed whole-call refresh must not read as fresh (#1014): while a summary
+ * is held, `refreshError` is the hook's `error` from the failed attempt and
+ * every app that answer resolved with a value turns `stale` — value, summary
+ * and `asOf` stay and `error` carries the refresh failure, so the rows dim
+ * with their age and their own Retry (#863) until a refresh succeeds.
+ * `refreshError` follows the #864 rule `summary !== null ? error : null`; with
+ * nothing held the failure is the first-load state (#780), not a stale-hold.
+ * Apps the server itself reported (`stale`, `unavailable`, `not_connected`)
+ * and `ok` apps without a value are returned untouched. Pure, no React.
+ */
+export function holdStaleOnFailedRefresh(
+  states: WalletAppSourceStates,
+  refreshError: string | null,
+): WalletAppSourceStates {
+  if (refreshError === null) return states;
+  return {
+    polymarket: holdStaleApp(states.polymarket, refreshError),
+    phoenix: holdStaleApp(states.phoenix, refreshError),
+    pacifica: holdStaleApp(states.pacifica, refreshError),
+    meteora: holdStaleApp(states.meteora, refreshError),
+    spot: holdStaleApp(states.spot, refreshError),
+  };
+}
+
+/**
  * Whether the Portfolio's sample balances show for this hook state (#780).
  * Sample data is a "not deployed yet" placeholder only: it stands in exactly
  * when the server answered HTTP 404 for `GET /wallet/summary` and no real
