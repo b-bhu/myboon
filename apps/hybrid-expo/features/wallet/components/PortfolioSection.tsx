@@ -364,6 +364,26 @@ export const PortfolioSection = memo(function PortfolioSection({
         ...(state.byApp.spot.status === 'unavailable' ? ['Spot'] : []),
       ]
     : [];
+  // #1016: the Map's failure line names, per segment, what the map is
+  // missing — an unavailable entry has no tile and a stale one draws dim.
+  // The Apps segment names the apps and, after them, Spot (#1015's order);
+  // the Spot segment names Spot only.
+  const mapFailNames: string[] = [];
+  if (state) {
+    if (seg === 'spot') {
+      if (state.byApp.spot.status === 'unavailable' || state.byApp.spot.status === 'stale') {
+        mapFailNames.push('Spot');
+      }
+    } else {
+      for (const key of PORTFOLIO_APP_KEYS) {
+        const status = state.byApp[key].status;
+        if (status === 'unavailable' || status === 'stale') mapFailNames.push(APP_NAME[key]);
+      }
+      if (state.byApp.spot.status === 'unavailable' || state.byApp.spot.status === 'stale') {
+        mapFailNames.push('Spot');
+      }
+    }
+  }
   // The spot value dims only in the spot segment while the venue is stale —
   // computed once so the memo'd spot row sees a plain boolean (#843).
   const spotStale = !!(seg === 'spot' && state?.byApp.spot.status === 'stale');
@@ -430,10 +450,10 @@ export const PortfolioSection = memo(function PortfolioSection({
 
   // Map view (#871): the same top entries as the Table drawn as treemap
   // tiles — a failed app has no tile, the "+N more" sum is the frame's dim
-  // "Other N" tile with no tap. A stale app keeps its last-value tile unmarked,
-  // and the layout drops a 0 value, so a Spot value unknown yet draws
-  // nothing. Names follow the rows: APP_NAME, "Spot · Solana" (v1 lists
-  // Solana only, #770), "Other N".
+  // "Other N" tile with no tap. A stale app keeps its last-value tile but
+  // the name and value dim (#1016), and the layout drops a 0 value, so a
+  // Spot value unknown yet draws nothing. Names follow the rows: APP_NAME,
+  // "Spot · Solana" (v1 lists Solana only, #770), "Other N".
   const mapItems: PortfolioMapItem[] = [];
   for (const entry of top) {
     if (entry.kind === 'appError' || entry.kind === 'spotError') continue;
@@ -443,6 +463,7 @@ export const PortfolioSection = memo(function PortfolioSection({
         name: 'Spot · Solana',
         valueUsd: entry.valueUsd,
         valueText: formatUsd(entry.valueUsd),
+        stale: state?.byApp.spot.status === 'stale',
         other: false,
         accessibilityLabel: 'Open Spot',
         onPress: openSpotRow,
@@ -455,6 +476,7 @@ export const PortfolioSection = memo(function PortfolioSection({
       name,
       valueUsd: entry.valueUsd,
       valueText: formatUsd(entry.valueUsd),
+      stale: entry.stale,
       other: false,
       accessibilityLabel: `Open ${name} portfolio`,
       onPress: () => openAppRow(entry.appKey),
@@ -466,6 +488,7 @@ export const PortfolioSection = memo(function PortfolioSection({
       name: `Other ${moreCount}`,
       valueUsd: hiddenSum,
       valueText: formatUsd(hiddenSum),
+      stale: false,
       other: true,
       accessibilityLabel: `Other ${moreCount} holdings`,
       onPress: null,
@@ -554,9 +577,31 @@ export const PortfolioSection = memo(function PortfolioSection({
             // #871 first load: one skeleton block in place of the box (the
             // frame's .sk.skmap), 260 high, radius 8, nothing spinning.
             <View style={[styles.mapSkeleton, styles.skeleton]} />
-          ) : list.length > 0 ? (
-            <PortfolioMap items={mapItems} totalUsd={total} />
-          ) : null
+          ) : (
+            <>
+              {mapItems.length > 0 ? <PortfolioMap items={mapItems} totalUsd={total} /> : null}
+              {mapFailNames.length > 0 ? (
+                // #1016: the frame's "One app failing" copy with the existing
+                // failure-row styles, under the map; empty tiles draw no box,
+                // and the one summary retry spins while a refresh is in flight.
+                <View style={styles.failRow}>
+                  <Text style={styles.failNote}>
+                    {`Couldn't load ${mapFailNames.join(', ')} · the rest are fine`}
+                  </Text>
+                  {loading ? <RetrySpinner /> : null}
+                  <Pressable
+                    onPress={retry}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Retry ${mapFailNames.join(', ')}`}
+                    hitSlop={8}
+                    style={({ pressed }) => [styles.retryBtn, pressed && styles.rowPressed]}
+                  >
+                    <Text style={styles.retryLabel}>Retry</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </>
+          )
         ) : view === 'cards' ? (
           <PortfolioCards
             items={cardItems}
