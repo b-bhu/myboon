@@ -173,7 +173,7 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     paddingLeft: 54,
     paddingRight: 10,
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'center',
     gap: 3,
   },
