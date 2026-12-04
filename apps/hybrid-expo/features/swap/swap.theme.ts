@@ -7,6 +7,8 @@ export const swapTheme = {
   card: tokens.colors.surface,
   text: tokens.colors.bone,
   dim: tokens.colors.textDim,
+  /** Placeholder text in empty inputs: dim enough not to read as a typed value. */
+  placeholder: '#9CB8C24D',
   border: tokens.colors.borderMuted,
   error: tokens.colors.vermillion,
   positive: tokens.colors.viridian,

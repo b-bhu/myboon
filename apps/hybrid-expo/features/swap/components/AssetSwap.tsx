@@ -1,13 +1,24 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import type { ReactNode, RefObject } from 'react';
-import { useState } from 'react';
-import { Animated, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
 import { sanitizeAmountInput } from '@/features/swap/swap.math';
-import { formatBalance } from '@/features/swap/swap.display';
+import { amountFontSize, formatBalance } from '@/features/swap/swap.display';
+import { formatUsd } from '@/features/swap/swap.format';
 import { useSwapValueAnimation } from '@/features/swap/swap.motion';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import type { SwapSide, SwapToken } from '@/features/swap/swap.types';
+
+// Chrome draws its own focus ring for `outline-style: auto` whatever the width;
+// the mock shows only the caret. React Native's types have no 'none' value.
+const webNoFocusRing = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as TextStyle) : null;
+
+/** Mock .composer at 390 x 844: the action panel is one fixed height. */
+export const SWAP_PANEL_HEIGHT = 430;
+export const SWAP_CARD_HEIGHT = 148;
+export const SWAP_FACTS_HEIGHT = 40;
+export const SWAP_SLIDER_HEIGHT = 54;
+const PANEL_PADDING = 12;
 
 export function SwapTokenAvatar({ token, size = 25 }: { token: SwapToken; size?: number }) {
   const avatarStyle = { width: size, height: size, borderRadius: size / 2 };
@@ -16,101 +27,6 @@ export function SwapTokenAvatar({ token, size = 25 }: { token: SwapToken; size?:
   ) : (
     <View style={[styles.avatar, styles.avatarFallback, avatarStyle]}>
       <Text style={[styles.avatarLetter, { fontSize: Math.max(8, size * 0.55) }]}>{token.symbol.slice(0, 1)}</Text>
-    </View>
-  );
-}
-
-function fiat(value: number | null) {
-  return value === null || !Number.isFinite(value)
-    ? 'Unavailable'
-    : value.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
-}
-
-function BalanceShortcuts({
-  available,
-  busy,
-  expanded,
-  onExpand,
-  onClose,
-  onBalancePercent,
-  symbol,
-}: {
-  available: boolean;
-  busy: boolean;
-  expanded: boolean;
-  onExpand: () => void;
-  onClose: () => void;
-  onBalancePercent: (percent: number) => void;
-  symbol: string;
-}) {
-  const disabled = busy || !available;
-  const choose = (percent: number) => {
-    onBalancePercent(percent);
-    onClose();
-  };
-  return (
-    <View style={styles.shortcutGroup} accessibilityLabel={`${symbol} balance shortcuts`}>
-      <Pressable
-        disabled={disabled}
-        onPress={() => choose(100)}
-        style={styles.shortcutButtonMax}
-        accessibilityRole="button"
-        accessibilityLabel={`Use maximum available ${symbol} balance`}
-        accessibilityState={{ disabled }}
-      >
-        <Text style={styles.shortcutText}>Max</Text>
-      </Pressable>
-      <Text style={styles.shortcutSeparator} accessibilityElementsHidden>
-        ·
-      </Text>
-      {!expanded ? (
-        <Pressable
-          disabled={disabled}
-          onPress={onExpand}
-          style={styles.shortcutButtonPercent}
-          accessibilityRole="button"
-          accessibilityLabel="Show percentage shortcuts"
-          accessibilityState={{ disabled, expanded: false }}
-        >
-          <Text style={styles.shortcutText}>%</Text>
-        </Pressable>
-      ) : (
-        <>
-          <Pressable
-            disabled={disabled}
-            onPress={() => choose(50)}
-            style={styles.shortcutButtonValue}
-            accessibilityRole="button"
-            accessibilityLabel={`Use 50 percent of available ${symbol} balance`}
-            accessibilityState={{ disabled }}
-          >
-            <Text style={styles.shortcutText}>50%</Text>
-          </Pressable>
-          <Text style={styles.shortcutSeparator} accessibilityElementsHidden>
-            ·
-          </Text>
-          <Pressable
-            disabled={disabled}
-            onPress={() => choose(25)}
-            style={styles.shortcutButtonValue}
-            accessibilityRole="button"
-            accessibilityLabel={`Use 25 percent of available ${symbol} balance`}
-            accessibilityState={{ disabled }}
-          >
-            <Text style={styles.shortcutText}>25%</Text>
-          </Pressable>
-          <Pressable
-            disabled={disabled}
-            onPress={onClose}
-            style={styles.shortcutClose}
-            accessibilityRole="button"
-            accessibilityLabel="Close percentage shortcuts"
-            accessibilityState={{ disabled }}
-          >
-            <MaterialIcons name="close" size={16} color={color.dim} />
-          </Pressable>
-        </>
-      )}
     </View>
   );
 }
@@ -125,7 +41,11 @@ export function AssetSwap({
   outputUsd,
   inputBalance,
   outputBalance,
+  connected,
+  balancesResolved,
   busy,
+  receiveDimmed = false,
+  fixed = false,
   onAmount,
   onAmountFocus,
   onAmountBlur,
@@ -138,6 +58,7 @@ export function AssetSwap({
   canReverse = true,
   payTag,
   children,
+  footer,
 }: {
   inputToken: SwapToken;
   outputToken: SwapToken;
@@ -147,7 +68,14 @@ export function AssetSwap({
   outputUsd: number | null;
   inputBalance?: string;
   outputBalance?: string;
+  /** A connected wallet shows balances; before they load the line is a short skeleton. */
+  connected: boolean;
+  balancesResolved: boolean;
   busy: boolean;
+  /** The receive number is from an older quote: show it dimmed until the new one lands. */
+  receiveDimmed?: boolean;
+  /** The Wallet panel: fixed 430 high, cards 148, facts 40, slider pinned 12 from the bottom. */
+  fixed?: boolean;
   onAmount: (amount: string) => void;
   onAmountFocus: () => void;
   onAmountBlur: () => void;
@@ -160,130 +88,175 @@ export function AssetSwap({
   canReverse?: boolean;
   /** Small tag after the pay label, e.g. "From Spot" (wallet.html .pf2). */
   payTag?: string;
+  /** The facts row. */
   children?: ReactNode;
+  /** The slider. */
+  footer?: ReactNode;
 }) {
-  const [percentExpanded, setPercentExpanded] = useState(false);
   const payMotion = useSwapValueAnimation(amount);
   const receiveMotion = useSwapValueAnimation(outputAmount);
 
-  const renderAsset = (
+  // The receive side shows a dim "0" until a quote arrives, never a dash.
+  const receiveEmpty = outputAmount === '' || outputAmount === '—';
+  const receiveShown = receiveEmpty ? '0' : outputAmount;
+
+  const renderCard = (
     side: SwapSide,
     token: SwapToken,
-    value: string,
     usd: number | null,
     balance: string | undefined,
     locked: boolean,
-  ) => (
-    <View style={styles.assetBlock}>
-      <View style={styles.assetRow}>
-        <View style={styles.identity}>
-          <Text style={styles.label}>
-            {side === 'input' ? 'You pay' : 'You receive'}
-            {side === 'input' && payTag ? <Text style={styles.payTag}>{`  ${payTag}  `}</Text> : null}
-          </Text>
+  ) => {
+    const isPay = side === 'input';
+    const shown = isPay ? amount : receiveShown;
+    const fontSize = amountFontSize(shown);
+    const known = connected && balancesResolved;
+    const balanceText = !connected ? '' : balance !== undefined ? formatBalance(balance, token.decimals) : known ? '0' : '';
+    const hasBalance = balanceText !== '' && balanceText !== '—';
+    const balanceLoading = connected && !balancesResolved && balance === undefined;
+    const canMax = hasBalance && balance !== undefined && /^\d+$/.test(balance) && BigInt(balance) > 0n;
+    const fiatText = formatUsd(isPay ? (amount === '' ? null : usd) : receiveEmpty ? null : usd);
+    const disabledPick = busy || locked;
+    return (
+      <View style={[styles.assetCard, fixed && styles.assetCardFixed, isPay && styles.payCard]}>
+        <View style={styles.cardTop}>
+          <Text style={styles.label}>{isPay ? 'YOU PAY' : 'YOU RECEIVE'}</Text>
+          {isPay && payTag ? <Text style={styles.payTag}>{payTag}</Text> : null}
+        </View>
+        <View style={styles.midRow}>
           <Pressable
             onPress={() => onPicker(side)}
-            disabled={busy || locked}
-            style={[styles.picker, locked && styles.pickerLocked]}
+            disabled={disabledPick}
+            style={[styles.pill, locked && styles.pickerLocked]}
             accessibilityRole="button"
-            accessibilityLabel={`Choose ${side === 'input' ? 'Pay' : 'Receive'} asset, ${token.symbol}`}
-            accessibilityState={{ disabled: busy || locked }}
+            accessibilityLabel={`Choose ${isPay ? 'Pay' : 'Receive'} asset, ${token.symbol}`}
+            accessibilityState={{ disabled: disabledPick }}
           >
-            <SwapTokenAvatar token={token} />
+            <SwapTokenAvatar token={token} size={28} />
             <Text style={styles.symbol} numberOfLines={1}>
               {token.symbol}
             </Text>
             {!locked ? <MaterialIcons name="expand-more" size={18} color={color.dim} /> : null}
           </Pressable>
+          <Animated.View style={[styles.amountColumn, isPay ? payMotion : receiveMotion]}>
+            {isPay ? (
+              <TextInput
+                ref={payInputRef}
+                value={amount}
+                onChangeText={(next) => onAmount(sanitizeAmountInput(next, token.decimals))}
+                editable={!busy}
+                keyboardType="decimal-pad"
+                returnKeyType="done"
+                onFocus={onAmountFocus}
+                onBlur={onAmountBlur}
+                onSubmitEditing={() => { onAmountBlur(); Keyboard.dismiss(); }}
+                placeholder="0"
+                placeholderTextColor={color.dim}
+                style={[styles.amount, { fontSize }, webNoFocusRing]}
+                accessibilityLabel="You pay amount"
+              />
+            ) : (
+              <Text
+                selectable
+                style={[styles.output, { fontSize }, receiveEmpty && styles.outputEmpty, receiveDimmed && !receiveEmpty && styles.dimmed]}
+                numberOfLines={1}
+                accessibilityLabel={`You receive ${shown} ${token.symbol}`}
+              >
+                {shown}
+              </Text>
+            )}
+          </Animated.View>
         </View>
-        <Animated.View style={[styles.amountColumn, side === 'input' ? payMotion : receiveMotion]}>
-          {side === 'input' ? (
-            <TextInput
-              ref={payInputRef}
-              value={amount}
-              onChangeText={(next) => onAmount(sanitizeAmountInput(next, token.decimals))}
-              editable={!busy}
-              keyboardType="decimal-pad"
-              returnKeyType="done"
-              onFocus={onAmountFocus}
-              onBlur={onAmountBlur}
-              onSubmitEditing={() => { onAmountBlur(); Keyboard.dismiss(); }}
-              placeholder="0"
-              placeholderTextColor={color.dim}
-              style={styles.amount}
-              accessibilityLabel="You pay amount"
-            />
-          ) : (
-            <Text
-              selectable
-              style={styles.output}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.65}
-              accessibilityLabel={`You receive ${value} ${token.symbol}`}
-            >
-              {value}
-            </Text>
-          )}
-          <Text selectable style={styles.fiat}>
-            {value === '' || value === '—' ? '—' : fiat(usd)}
-          </Text>
-        </Animated.View>
+        <View style={styles.bottomRow}>
+          <View style={styles.balanceGroup}>
+            {balanceLoading ? <View accessibilityLabel="Loading balance" style={styles.balanceSkeleton} /> : null}
+            {hasBalance ? (
+              <Text
+                selectable
+                numberOfLines={1}
+                style={styles.balanceText}
+                accessibilityLabel={`${isPay ? 'Pay' : 'Receive'} balance ${balanceText} ${token.symbol}`}
+              >
+                {`${balanceText} ${token.symbol}`}
+              </Text>
+            ) : null}
+            {isPay && canMax ? <Text style={styles.balanceText}>{' · '}</Text> : null}
+            {isPay && canMax ? (
+              <Pressable
+                disabled={busy}
+                onPress={() => onBalancePercent(100)}
+                style={styles.maxButton}
+                accessibilityRole="button"
+                accessibilityLabel={`Use maximum available ${token.symbol} balance`}
+                accessibilityState={{ disabled: busy }}
+              >
+                <Text style={styles.maxText}>Max</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {fiatText ? (
+            <Text selectable style={[styles.fiat, !isPay && receiveDimmed && styles.dimmed]}>{fiatText.startsWith('<') ? fiatText : `≈ ${fiatText}`}</Text>
+          ) : null}
+        </View>
       </View>
-      <View style={[styles.balanceRow, side === 'output' && styles.receiveBalanceRow]}>
-        <Text
-          selectable
-          numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.65}
-          style={styles.balanceText}
-          accessibilityLabel={`${side === 'input' ? 'Pay' : 'Receive'} balance ${formatBalance(balance, token.decimals)} ${token.symbol}`}
-        >
-          {formatBalance(balance, token.decimals)}
-        </Text>
-        {side === 'input' ? (
-          <BalanceShortcuts
-            available={balance !== undefined}
-            busy={busy}
-            expanded={percentExpanded}
-            onExpand={() => setPercentExpanded(true)}
-            onClose={() => setPercentExpanded(false)}
-            onBalancePercent={onBalancePercent}
-            symbol={token.symbol}
-          />
-        ) : null}
-      </View>
-    </View>
-  );
+    );
+  };
 
   return (
-    <View style={styles.card}>
-      {renderAsset('input', inputToken, amount, inputUsd, inputBalance, inputLocked)}
+    <View style={[styles.stack, fixed && styles.stackFixed]}>
+      {renderCard('input', inputToken, inputUsd, inputBalance, inputLocked)}
       <View style={styles.seam}>
-        <View style={styles.line} />
         <Pressable
           disabled={busy || !canReverse}
           onPress={onReverse}
-          style={[styles.reverse, (!canReverse || busy) && styles.reverseDisabled]}
+          style={[styles.flip, (!canReverse || busy) && styles.reverseDisabled]}
           accessibilityRole="button"
           accessibilityLabel="Reverse pair"
           accessibilityHint="Reverses the selected swap pair"
           accessibilityState={{ disabled: busy || !canReverse }}
         >
-          <MaterialIcons name="swap-vert" size={21} color={color.navy} />
+          <MaterialIcons name="swap-vert" size={16} color={color.gold} />
         </Pressable>
       </View>
-      {renderAsset('output', outputToken, outputAmount, outputUsd, outputBalance, outputLocked)}
-      {children}
+      {renderCard('output', outputToken, outputUsd, outputBalance, outputLocked)}
+      {fixed ? (
+        <>
+          <View style={styles.factsFixed}>{children}</View>
+          <View style={styles.footerFixed}>{footer}</View>
+        </>
+      ) : (
+        <View style={styles.below}>
+          {children}
+          {footer}
+        </View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: color.navy, padding: 12, borderRadius: color.composerRadius, gap: 3 },
-  assetBlock: { minWidth: 0 },
-  assetRow: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  identity: { flex: 1, minWidth: 110, maxWidth: '50%' },
+  // One dark panel holds both cards, the facts row and the slider (mock "Swap (default)").
+  stack: { backgroundColor: color.navy, borderRadius: color.composerRadius, padding: PANEL_PADDING, gap: 0 },
+  stackFixed: { height: SWAP_PANEL_HEIGHT, overflow: 'hidden' },
+  assetCard: {
+    backgroundColor: color.card,
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  assetCardFixed: { height: SWAP_CARD_HEIGHT, paddingVertical: 12, gap: 0, justifyContent: 'space-between' },
+  payCard: { marginBottom: 8 },
+  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 16 },
+  label: {
+    fontFamily: 'monospace',
+    fontSize: 11,
+    lineHeight: 16,
+    letterSpacing: 0.6,
+    color: color.dim,
+  },
   payTag: {
     color: color.gold,
     fontSize: 10,
@@ -291,9 +264,22 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#FFD16666',
     borderRadius: 4,
+    paddingHorizontal: 4,
   },
-  label: { fontSize: 12, lineHeight: 16, color: color.dim, fontWeight: '600' },
-  picker: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  midRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  pill: {
+    height: 40,
+    maxWidth: '56%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 6,
+    paddingRight: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: color.border,
+    backgroundColor: color.navy,
+  },
   pickerLocked: { opacity: 0.82 },
   avatar: { backgroundColor: color.card },
   avatarFallback: {
@@ -303,84 +289,70 @@ const styles = StyleSheet.create({
     borderColor: color.border,
   },
   avatarLetter: { color: color.gold, fontSize: 14, fontWeight: '700' },
-  symbol: { flexShrink: 1, color: color.text, fontSize: 17, fontWeight: '700' },
+  symbol: { flexShrink: 1, color: color.text, fontSize: 15, fontWeight: '600' },
   amountColumn: { flex: 1, minWidth: 0, alignItems: 'flex-end' },
   amount: {
     minHeight: 44,
     width: '100%',
     color: color.text,
-    fontSize: 30,
     fontWeight: '600',
     textAlign: 'right',
     padding: 0,
-    fontVariant: ['tabular-nums'],
+    fontFamily: 'monospace',
+    // Web draws a white focus box around the field; the mock shows only the caret.
+    outlineWidth: 0,
   },
   output: {
     minHeight: 40,
     width: '100%',
     color: color.text,
-    fontSize: 30,
     fontWeight: '600',
     textAlign: 'right',
-    fontVariant: ['tabular-nums'],
+    fontFamily: 'monospace',
   },
-  fiat: { color: color.dim, fontSize: 11, fontVariant: ['tabular-nums'] },
-  balanceRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 0 },
-  receiveBalanceRow: { minHeight: 20 },
+  outputEmpty: { color: color.dim },
+  dimmed: { opacity: 0.5 },
+  bottomRow: { minHeight: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  balanceGroup: { flexDirection: 'row', alignItems: 'center', flexShrink: 1 },
+  balanceSkeleton: { width: 72, height: 10, borderRadius: 3, backgroundColor: color.border },
   balanceText: {
     flexShrink: 1,
     color: color.dim,
     fontSize: 11,
+    fontFamily: 'monospace',
     fontVariant: ['tabular-nums'],
   },
-  shortcutGroup: { flexShrink: 0, flexDirection: 'row', alignItems: 'center' },
-  shortcutButtonMax: {
-    minWidth: 44,
-    minHeight: 44,
-    paddingHorizontal: 3,
-    paddingRight: 6,
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-    borderRadius: 5,
-  },
-  shortcutButtonPercent: {
-    minWidth: 44,
-    minHeight: 44,
-    paddingHorizontal: 3,
-    paddingLeft: 8,
-    alignItems: 'flex-start',
-    justifyContent: 'center',
-    borderRadius: 5,
-  },
-  shortcutButtonValue: {
-    minWidth: 44,
-    minHeight: 44,
-    paddingHorizontal: 3,
+  maxButton: { minHeight: 24, justifyContent: 'center', paddingHorizontal: 2 },
+  maxText: { color: color.gold, fontSize: 11, fontWeight: '600', fontFamily: 'monospace' },
+  fiat: { color: color.dim, fontSize: 11, fontFamily: 'monospace', fontVariant: ['tabular-nums'] },
+  seam: {
+    height: 34,
+    marginTop: -21,
+    marginBottom: -13,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 5,
+    zIndex: 2,
   },
-  shortcutClose: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 5,
-  },
-  shortcutText: { color: color.gold, fontSize: 11, fontWeight: '600' },
-  shortcutSeparator: { width: 6, color: color.border, fontSize: 12, textAlign: 'center' },
-  seam: { height: 44, marginVertical: -6, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
-  line: { height: 1, width: '100%', backgroundColor: color.border },
-  reverse: {
-    position: 'absolute',
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 4,
-    borderColor: color.navy,
-    backgroundColor: color.gold,
+  flip: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: color.gold,
+    backgroundColor: color.navy,
     alignItems: 'center',
     justifyContent: 'center',
   },
   reverseDisabled: { opacity: 0.6 },
+  below: { marginTop: 8 },
+  // Facts row: always there, always 40, whatever it says.
+  factsFixed: { height: SWAP_FACTS_HEIGHT, marginTop: 8, overflow: 'hidden', justifyContent: 'center' },
+  // The slider sits 12 from the panel bottom whatever else changes.
+  footerFixed: {
+    position: 'absolute',
+    left: PANEL_PADDING,
+    right: PANEL_PADDING,
+    bottom: PANEL_PADDING,
+    height: SWAP_SLIDER_HEIGHT,
+  },
 });

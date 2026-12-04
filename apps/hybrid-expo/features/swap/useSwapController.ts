@@ -10,14 +10,24 @@ import {
   executeSwap,
   fetchTokenPrices,
   searchSwapTokens,
-  SwapApiError,
 } from '@/features/swap/swap.api';
+import {
+  describeSwapError,
+  plainSwapError,
+  SwapExecutionError,
+  SwapPriceChangedError,
+  warnSwapError,
+  type PlainSwapError,
+} from '@/features/swap/swap.errors';
+import { formatTokenAtomic } from '@/features/swap/swap.format';
 import {
   formatAtomicAmount,
   isAtomicAmountAtLeast,
   parseSlippagePercentToBps,
   parseUiAmountToAtomic,
+  sanitizeAmountInput,
 } from '@/features/swap/swap.math';
+import { createSwapPairMemory } from '@/features/swap/swap.pair-memory';
 import {
   createSwapPendingStore,
   isPendingSwapExpired,
@@ -63,10 +73,22 @@ export const USDC: SwapToken = {
   logoURI: `${resolveApiBaseUrl()}/tokens/icon/usdc`,
 };
 export const SOL_FEE_RESERVE_LAMPORTS = 5_000_000n;
-const pendingStore = createSwapPendingStore({
-  getItem: (key) => AsyncStorage.getItem(key),
-  setItem: (key, value) => AsyncStorage.setItem(key, value),
-});
+/** Quotes follow typing after this pause. */
+export const QUOTE_DEBOUNCE_MS = 300;
+/** An idle screen with a valid amount re-quotes this often. */
+export const QUOTE_REFRESH_MS = 10_000;
+/** A quote older than this is fetched again, silently, when Swap is pressed. */
+export const QUOTE_STALE_MS = 15_000;
+/** How long the Done receipt stays before the form starts fresh. */
+export const DONE_RESET_MS = 3_000;
+/** Remote token search follows typing after this pause. */
+export const TOKEN_SEARCH_DEBOUNCE_MS = 250;
+const asyncStorage = {
+  getItem: (key: string) => AsyncStorage.getItem(key),
+  setItem: (key: string, value: string) => AsyncStorage.setItem(key, value),
+};
+const pendingStore = createSwapPendingStore(asyncStorage);
+const pairMemory = createSwapPairMemory(asyncStorage);
 const activeIntents = new Set<string>();
 
 export type SlippageMode = 'auto' | 'fixed' | 'custom';
@@ -76,11 +98,8 @@ export function modeFrom(value: string | string[] | undefined): SwapEntryMode {
   return item === 'buy' || item === 'sell' ? item : 'swap';
 }
 
+/** Raw error text for logs and for state that never reaches the screen. */
 export function errorMessage(error: unknown): string {
-  if (error instanceof SwapApiError)
-    return error.code === 'ORDER_PROVIDER_INVALID'
-      ? 'The quote changed while preparing your trade. Refresh and try again.'
-      : error.message;
   return error instanceof Error ? error.message : 'The trade could not be completed.';
 }
 
@@ -95,14 +114,18 @@ export function maximumReviewedInput(
     order.fees.providerFeeMint === order.inputMint ? order.fees.providerFeeAtomic : null,
   );
 }
+/**
+ * The SOL the server disclosed for network cost (signature, priority fee, account
+ * rent). When it disclosed none of them, the SOL the app already asks the user to
+ * keep for fees is the limit, so a route is not refused for a missing number.
+ */
 export function maximumReviewedNetworkCost(
   order: Extract<SwapOrderResponse, { kind: 'signable' }>,
 ): string {
-  return sumAtomicStrings(
-    order.fees.signatureFeeLamports,
-    order.fees.priorityFeeLamports,
-    order.fees.rentFeeLamports,
-  );
+  const { signatureFeeLamports, priorityFeeLamports, rentFeeLamports } = order.fees;
+  if (signatureFeeLamports === null && priorityFeeLamports === null && rentFeeLamports === null)
+    return SOL_FEE_RESERVE_LAMPORTS.toString();
+  return sumAtomicStrings(signatureFeeLamports, priorityFeeLamports, rentFeeLamports);
 }
 
 async function reconcileSubmittedSignature(
@@ -133,11 +156,27 @@ export interface SwapControllerOptions {
   requestedMint?: string;
   /** Explicit disposable seams used only by the native verification fixture. */
   controllerOptions?: SwapControllerDependencies;
+  /**
+   * Keeps the Swap form (pay/receive tokens and amount) while the Wallet shows
+   * another mode. The owner keeps the object alive across the unmount.
+   */
+  formMemory?: SwapFormMemory;
 }
+
+/** The Swap form the Wallet remembers for one wallet session. */
+export type SwapFormDraft = {
+  walletKey: string;
+  inputToken: SwapToken;
+  outputToken: SwapToken;
+  amount: string;
+};
+export type SwapFormMemory = { current: SwapFormDraft | null };
 
 export interface SwapController {
   mode: SwapEntryMode;
   wallet: ReturnType<typeof useWallet>;
+  /** The connected wallet's name when the wallet layer knows it ("Solflare"), else null. */
+  walletName: string | null;
   inputToken: SwapToken;
   outputToken: SwapToken;
   selectedToken: SwapToken | null;
@@ -145,29 +184,37 @@ export interface SwapController {
   phase: SwapExecutionPhase;
   pickerSide: SwapSide;
   tokenQuery: string;
+  /** Remote token rows. They answer `tokenResultsFor`, which may lag the query while a search runs. */
   tokenResults: SwapToken[];
+  tokenResultsFor: string;
   tokenLoading: boolean;
-  tokenError: string | null;
+  tokenError: boolean;
+  /** What the wallet holds, sorted by USD value. Empty until balances are loaded. */
+  heldTokens: SwapToken[];
   balances: Record<string, string>;
   balancesResolved: boolean;
   balancesError: string | null;
   pendingReady: boolean;
   pendingError: string | null;
   prices: Record<string, number | null>;
+  /** The latest quote. It stays on screen, dimmed, while a newer one is on its way. */
   quote: SwapOrderResponse | null;
-  quoteExpired: boolean;
-  quoteError: string | null;
-  reviewOrder: Extract<SwapOrderResponse, { kind: 'signable' }> | null;
-  simulationWarning: string | null;
-  simulationWarningAccepted: boolean;
+  /** The quote is for the pair, amount and slippage on screen right now. */
+  quoteCurrent: boolean;
+  quoteRefreshing: boolean;
+  quoteError: PlainSwapError | null;
+  /** The signable order a Swap press is running (receipt and fees read from it). */
+  activeOrder: Extract<SwapOrderResponse, { kind: 'signable' }> | null;
   slippageMode: SlippageMode;
   customSlippage: string;
   customSlippageError: string | null;
   slippageBps: number | undefined;
   extremeConfirmation: string;
-  failure: string | null;
+  failure: PlainSwapError | null;
   unknownRequestId: string | null;
   resultMessage: string | null;
+  /** What actually arrived once a swap confirmed, in atomic units of the receive token. */
+  receivedAtomic: string | null;
   amountAtomic: string | null;
   inputUsd: number | null;
   outputUi: string;
@@ -180,24 +227,52 @@ export interface SwapController {
   isExtremeSlippage: boolean;
   interactionBusy: boolean;
   tradeInteractionBusy: boolean;
-  prepareReview: () => Promise<void>;
-  confirmTrade: () => Promise<void>;
+  /** Build the order, check it, ask the wallet to sign, send it. The only place a transaction is built. */
+  swap: () => Promise<void>;
   invalidatePreparedTrade: () => boolean;
   setManualAmount: (value: string) => void;
   openPicker: (side: SwapSide) => void;
   selectToken: (token: SwapToken) => void;
   cancelPicker: () => void;
   setTokenQuery: (value: string) => void;
+  retryTokenSearch: () => void;
   reversePair: () => void;
   retry: () => void;
   retryBalances: () => Promise<void>;
   setSlippageMode: (mode: SlippageMode) => void;
   setCustomSlippage: (value: string) => void;
   setExtremeConfirmation: (value: string) => void;
-  setSimulationWarningAccepted: (value: boolean) => void;
   balancePercent: (percent: number) => void;
   setBalancePercent: (percent: number) => void;
   reconcilePending: () => Promise<void>;
+}
+
+/** Held tokens from the wallet's balances, biggest USD value first. */
+export function heldTokensFromBalances(
+  tokens: {
+    mint: string;
+    symbol: string | null;
+    name: string | null;
+    iconUrl: string | null;
+    decimals: number;
+    amount: string;
+    valueUsd: number | null;
+  }[],
+  iconUrl: (url: string | null) => string | undefined = () => undefined,
+): SwapToken[] {
+  return tokens
+    .filter((token) => /^\d+$/.test(token.amount ?? '') && BigInt(token.amount) > 0n && Number.isInteger(token.decimals))
+    .map((token) => ({
+      address: token.mint,
+      symbol: token.symbol ?? `${token.mint.slice(0, 4)}…`,
+      name: token.name ?? token.symbol ?? token.mint,
+      decimals: token.decimals,
+      // The balance feed sends no logo for native SOL; use the app's own.
+      logoURI: iconUrl(token.iconUrl) ?? (token.mint === SOL.address ? SOL.logoURI : undefined),
+      balanceAtomic: token.amount,
+      usdValue: token.valueUsd,
+    }))
+    .sort((left, right) => (right.usdValue ?? -1) - (left.usdValue ?? -1) || left.symbol.localeCompare(right.symbol));
 }
 
 export function useSwapController({
@@ -205,6 +280,7 @@ export function useSwapController({
   active = true,
   requestedMint,
   controllerOptions,
+  formMemory,
 }: SwapControllerOptions = {}): SwapController {
   // Call the real hooks on every render so hook ordering and production context
   // behavior remain unchanged. The fixture may then replace their returned
@@ -241,16 +317,25 @@ export function useSwapController({
       (() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)),
     [controllerOptions?.notifySuccess],
   );
+  const formWalletKey = wallet.sessionKey ?? wallet.address ?? 'disconnected';
+  const walletName = (wallet as { walletName?: string | null }).walletName ?? null;
+  // Only the plain Wallet Swap form (no Spot prefill) is remembered across a mode switch.
+  const remembersForm = !!formMemory && mode === 'swap' && !requestedMint;
+  const rememberedForm =
+    remembersForm && formMemory?.current?.walletKey === formWalletKey ? formMemory.current : null;
   const [selectedToken, setSelectedToken] = useState<SwapToken | null>(null);
-  const [inputToken, setInputToken] = useState<SwapToken>(SOL);
-  const [outputToken, setOutputToken] = useState<SwapToken>(USDC);
-  const [amount, setAmount] = useState('');
+  const [inputToken, setInputToken] = useState<SwapToken>(rememberedForm?.inputToken ?? SOL);
+  const [outputToken, setOutputToken] = useState<SwapToken>(rememberedForm?.outputToken ?? USDC);
+  const [amount, setAmount] = useState(rememberedForm?.amount ?? '');
   const [phase, setPhase] = useState<SwapExecutionPhase>('compose');
   const [pickerSide, setPickerSide] = useState<SwapSide>('input');
   const [tokenQuery, setTokenQueryState] = useState('');
   const [tokenResults, setTokenResults] = useState<SwapToken[]>([]);
+  const [tokenResultsFor, setTokenResultsFor] = useState<string | null>(null);
   const [tokenLoading, setTokenLoading] = useState(false);
-  const [tokenError, setTokenError] = useState<string | null>(null);
+  const [tokenError, setTokenError] = useState(false);
+  const [tokenRetryKey, setTokenRetryKey] = useState(0);
+  const [heldTokens, setHeldTokens] = useState<SwapToken[]>([]);
   const [balances, setBalances] = useState<Record<string, string>>({});
   const [balancesResolved, setBalancesResolved] = useState(false);
   const [balancesError, setBalancesError] = useState<string | null>(null);
@@ -258,27 +343,31 @@ export function useSwapController({
   const [pendingError, setPendingError] = useState<string | null>(null);
   const [prices, setPrices] = useState<Record<string, number | null>>({});
   const [quote, setQuote] = useState<SwapOrderResponse | null>(null);
-  const [clock, setClock] = useState(() => Date.now());
-  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteRefreshing, setQuoteRefreshing] = useState(false);
+  const [quoteError, setQuoteError] = useState<PlainSwapError | null>(null);
   const [quoteRefreshKey, setQuoteRefreshKey] = useState(0);
-  const [reviewOrder, setReviewOrder] = useState<Extract<
+  const [activeOrder, setActiveOrder] = useState<Extract<
     SwapOrderResponse,
     { kind: 'signable' }
   > | null>(null);
-  const [simulationWarning, setSimulationWarning] = useState<string | null>(null);
-  const [simulationWarningAccepted, setSimulationWarningAccepted] = useState(false);
   const [slippageMode, setSlippageModeState] = useState<SlippageMode>('auto');
   const [customSlippage, setCustomSlippageState] = useState('0.5');
   const [extremeConfirmation, setExtremeConfirmationState] = useState('');
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<PlainSwapError | null>(null);
   const [, setTerminalSignature] = useState<string | null>(null);
   const [unknownRequestId, setUnknownRequestId] = useState<string | null>(null);
   const [resultMessage, setResultMessage] = useState<string | null>(null);
+  const [receivedAtomic, setReceivedAtomic] = useState<string | null>(null);
+  const [pairReady, setPairReady] = useState(false);
   const preparingReviewRef = useRef(false);
   const preparationSequenceRef = useRef(0);
   const sessionRef = useRef(createSwapSession());
   const preparedWalletRef = useRef<{ address: string; sessionKey?: string } | null>(null);
-  const reviewOrderRef = useRef<Extract<SwapOrderResponse, { kind: 'signable' }> | null>(null);
+  const quoteRef = useRef<SwapOrderResponse | null>(null);
+  const quoteAtRef = useRef(0);
+  const immediateQuoteRef = useRef(false);
+  const tokenResultsForRef = useRef<string | null>(null);
+  const pairTouchedRef = useRef(false);
   const draftRef = useRef({
     inputMint: inputToken.address,
     outputMint: outputToken.address,
@@ -319,7 +408,7 @@ export function useSwapController({
   walletAddressRef.current = wallet.address;
   walletSessionRef.current = wallet.sessionKey;
   phaseRef.current = phase;
-  reviewOrderRef.current = reviewOrder;
+  quoteRef.current = quote;
   draftRef.current = {
     inputMint: inputToken.address,
     outputMint: outputToken.address,
@@ -329,9 +418,7 @@ export function useSwapController({
   pendingReadyRef.current = pendingReady;
   pendingErrorRef.current = pendingError;
   tradeBusyRef.current =
-    phase === 'ordering' ||
-    phase === 'validating' ||
-    phase === 'simulating' ||
+    phase === 'preparing' ||
     phase === 'awaiting_signature' ||
     phase === 'executing' ||
     phase === 'unknown';
@@ -343,14 +430,11 @@ export function useSwapController({
       preparationSequenceRef.current += 1;
       sessionRef.current = invalidatePreparedSession(sessionRef.current);
       preparedWalletRef.current = null;
-      if (forceBoundary) {
-        setSimulationWarning(null);
-        setSimulationWarningAccepted(false);
-      }
+      if (forceBoundary) preparingReviewRef.current = false;
       if (forceBoundary && !preserveSubmittedRecovery && phaseRef.current === 'unknown') {
         phaseRef.current = 'compose';
         tradeBusyRef.current = false;
-        setReviewOrder(null);
+        setActiveOrder(null);
         setUnknownRequestId(null);
         setFailure(null);
         setResultMessage(null);
@@ -359,15 +443,11 @@ export function useSwapController({
       }
       if (
         forceBoundary &&
-        (phaseRef.current === 'ordering' ||
-          phaseRef.current === 'validating' ||
-          phaseRef.current === 'simulating' ||
-          phaseRef.current === 'awaiting_signature')
+        (phaseRef.current === 'preparing' || phaseRef.current === 'awaiting_signature')
       ) {
-        preparingReviewRef.current = false;
         phaseRef.current = 'compose';
         tradeBusyRef.current = false;
-        setReviewOrder(null);
+        setActiveOrder(null);
         setPhase('compose');
         return false;
       }
@@ -384,19 +464,18 @@ export function useSwapController({
           phaseRef.current = 'compose';
           tradeBusyRef.current = false;
           setPendingReady(false);
-          setReviewOrder(null);
+          setActiveOrder(null);
           setPhase('compose');
         }
         return false;
       }
       if (tradeInteractionBusy() || preparingReviewRef.current) return false;
-      setReviewOrder(null);
-      setSimulationWarning(null);
-      setSimulationWarningAccepted(false);
+      setActiveOrder(null);
       setFailure(null);
       setTerminalSignature(null);
       setUnknownRequestId(null);
       setResultMessage(null);
+      setReceivedAtomic(null);
       if (nextPhase && phase !== 'picker') setPhase(nextPhase);
       return true;
     },
@@ -410,20 +489,23 @@ export function useSwapController({
       const sessionKey = wallet.sessionKey;
       if (!wallet.connected || !address) {
         setBalances({});
+        setHeldTokens([]);
         setBalancesResolved(false);
         setBalancesError(null);
         return null;
       }
       if (force) spotClient.clearCache();
       try {
-        const next = getWalletBalances
-          ? await getWalletBalances(address)
-          : Object.fromEntries(
-              (await spotClient.getWalletBalances(address)).data.tokens.map((token) => [
-                token.mint,
-                token.amount,
-              ]),
-            );
+        let next: Record<string, string>;
+        let held: SwapToken[] | null = null;
+        if (getWalletBalances) next = await getWalletBalances(address);
+        else {
+          const loaded = (await spotClient.getWalletBalances(address)).data.tokens;
+          next = Object.fromEntries(loaded.map((token) => [token.mint, token.amount]));
+          // Held tokens use the balance feed's own logo link, as the Spot screen does;
+          // the same-origin rule would drop every one and leave letter placeholders.
+          held = heldTokensFromBalances(loaded, (url) => url ?? undefined);
+        }
         if (
           mountedRef.current &&
           activeRef.current &&
@@ -432,6 +514,7 @@ export function useSwapController({
           walletSessionRef.current === sessionKey
         ) {
           setBalances(next);
+          if (held) setHeldTokens(held);
           setBalancesResolved(true);
           setBalancesError(null);
         }
@@ -487,7 +570,7 @@ export function useSwapController({
           setSelectedToken(found.find((token) => token.address === requestedMint) ?? null);
       })
       .catch((error) => {
-        if (!cancelled) setFailure(errorMessage(error));
+        if (!cancelled) warnSwapError('load requested token', error);
       });
     return () => {
       cancelled = true;
@@ -520,31 +603,33 @@ export function useSwapController({
       cancelled = true;
     };
   }, [active, inputToken.address, outputToken.address, requestTokenPrices]);
+  // Quote while typing (spec 3.2): follows the amount after a short pause, keeps
+  // the previous quote on screen until the new one lands, and never builds a
+  // transaction. Only a Swap press builds one.
   useEffect(() => {
     if (!active || phase !== 'compose') return;
-    const sequence = ++quoteSequence.current;
-    if (customSlippageState.error) {
-      setQuote(null);
-      setQuoteError(customSlippageState.error);
-      return;
-    }
     let amountAtomic: string;
     try {
       amountAtomic = parseUiAmountToAtomic(amount, inputToken.decimals);
     } catch {
+      quoteSequence.current += 1;
       setQuote(null);
       setQuoteError(null);
+      setQuoteRefreshing(false);
       return;
     }
-    if (inputToken.address === outputToken.address) {
+    if (customSlippageState.error || inputToken.address === outputToken.address) {
+      quoteSequence.current += 1;
       setQuote(null);
-      setQuoteError('Choose two different assets.');
+      setQuoteError(null);
+      setQuoteRefreshing(false);
       return;
     }
-    setQuote(null);
-    setQuoteError(null);
-    setFailure(null);
+    const sequence = ++quoteSequence.current;
     const controller = new AbortController();
+    const delay = immediateQuoteRef.current ? 0 : QUOTE_DEBOUNCE_MS;
+    immediateQuoteRef.current = false;
+    setQuoteRefreshing(true);
     const timer = setTimeout(() => {
       void requestSwapOrder(
         {
@@ -556,21 +641,20 @@ export function useSwapController({
         controller.signal,
       )
         .then((nextQuote) => {
-          if (sequence === quoteSequence.current && mountedRef.current) setQuote(nextQuote);
+          if (controller.signal.aborted || sequence !== quoteSequence.current || !mountedRef.current) return;
+          quoteAtRef.current = Date.now();
+          setQuote(nextQuote);
+          setQuoteError(null);
+          setQuoteRefreshing(false);
         })
         .catch((error) => {
           if (controller.signal.aborted || sequence !== quoteSequence.current) return;
+          warnSwapError('quote', error);
           setQuote(null);
-          setQuoteError(
-            error instanceof SwapApiError &&
-              (error.code === 'UPSTREAM_RATE_LIMITED' || error.code === 'RATE_LIMITED')
-              ? 'Price is refreshing. Try again in a moment.'
-              : error instanceof SwapApiError && error.code === 'TRADING_PAUSED'
-                ? 'Trading is temporarily paused.'
-                : errorMessage(error),
-          );
+          setQuoteError(describeSwapError(error, 'quote'));
+          setQuoteRefreshing(false);
         });
-    }, 450);
+    }, delay);
     return () => {
       clearTimeout(timer);
       controller.abort();
@@ -588,31 +672,28 @@ export function useSwapController({
     slippageBps,
   ]);
 
-  const quoteExpired = !!quote?.expiresAt && Date.parse(quote.expiresAt) <= clock;
-  useEffect(() => {
-    if (!quote?.expiresAt) return;
-    const remaining = Date.parse(quote.expiresAt) - Date.now();
-    if (remaining <= 0) {
-      setClock(Date.now());
-      return;
+  const amountAtomic = useMemo(() => {
+    try {
+      return parseUiAmountToAtomic(amount, inputToken.decimals);
+    } catch {
+      return null;
     }
-    const timer = setTimeout(() => setClock(Date.now()), remaining + 1);
-    return () => clearTimeout(timer);
-  }, [quote?.expiresAt]);
+  }, [amount, inputToken.decimals]);
+  const quoteCurrent =
+    !!quote &&
+    quote.inputMint === inputToken.address &&
+    quote.outputMint === outputToken.address &&
+    quote.inAmountAtomic === amountAtomic &&
+    (slippageBps === undefined || quote.slippageBps === slippageBps);
+  // An idle screen with a valid amount keeps its price fresh.
   useEffect(() => {
-    if (!quoteExpired) return;
-    if (reviewOrder && phase === 'reviewing') {
-      preparationSequenceRef.current += 1;
-      sessionRef.current = invalidatePreparedSession(sessionRef.current);
-      setReviewOrder(null);
-      setSimulationWarning(null);
-      setSimulationWarningAccepted(false);
-      setFailure('This quote expired. Refresh it before continuing.');
-      setPhase('failed');
-    }
-    setQuote(null);
-    setQuoteError('Price expired — refresh and try again.');
-  }, [phase, quoteExpired, reviewOrder]);
+    if (!active || phase !== 'compose' || !quoteCurrent) return;
+    const timer = setInterval(() => {
+      immediateQuoteRef.current = true;
+      setQuoteRefreshKey((value) => value + 1);
+    }, QUOTE_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [active, phase, quoteCurrent, quote?.requestId]);
 
   const reconcilePending = useCallback(async () => {
     const sequence = ++pendingSequenceRef.current;
@@ -663,7 +744,7 @@ export function useSwapController({
             if (!isCurrent()) return;
             setPendingReady(true);
             setTerminalSignature(item.signature);
-            setFailure('The previous swap failed on Solana.');
+            setFailure(describeSwapError(new SwapExecutionError('The previous swap failed on Solana.', null), 'send'));
             setResultMessage(
               'The previous swap failed on Solana. Review a fresh quote before trying again.',
             );
@@ -799,30 +880,57 @@ export function useSwapController({
     clearPrepared('compose', true, true);
   }, [active, clearPrepared]);
 
-  const prepareReview = useCallback(async () => {
+  useEffect(() => {
+    if (!remembersForm || !formMemory) return;
+    formMemory.current = { walletKey: formWalletKey, inputToken, outputToken, amount };
+  }, [remembersForm, formMemory, formWalletKey, inputToken, outputToken, amount]);
+
+  // The only place a transaction is built (spec 3.7). Preparing: an order for
+  // this wallet, a check of the transaction, a simulation. Then the wallet signs
+  // and the signed transaction is sent. The cards lock for the whole run.
+  const swap = useCallback(async () => {
     if (!active) return;
     if (!wallet.connected || !wallet.address) {
       walletSheet.open('solana');
       return;
     }
-    if (!pendingReady || phaseRef.current === 'unknown' || tradeBusyRef.current) return;
+    if (!pendingReady || pendingError || phaseRef.current !== 'compose' || tradeBusyRef.current) return;
     if (preparingReviewRef.current || tradeInteractionBusy()) return;
+    if (
+      customSlippageState.error ||
+      (isExtremeSlippage && extremeConfirmation.trim().toUpperCase() !== 'CONFIRM')
+    )
+      return;
+    let amountAtomicNow: string;
+    try {
+      amountAtomicNow = parseUiAmountToAtomic(amount, inputToken.decimals);
+    } catch {
+      return;
+    }
+    const signTransaction = wallet.signTransaction as
+      | ((transaction: VersionedTransaction) => Promise<VersionedTransaction>)
+      | null;
+    if (!signTransaction) {
+      setFailure(plainSwapError('other'));
+      phaseRef.current = 'failed';
+      setPhase('failed');
+      return;
+    }
     preparingReviewRef.current = true;
-    const preparationSequence = ++preparationSequenceRef.current;
-    const preparationWalletAddress = wallet.address;
-    const preparationWalletSession = wallet.sessionKey;
-    const isCurrentPreparation = () =>
-      preparationSequence === preparationSequenceRef.current &&
+    const sequence = ++preparationSequenceRef.current;
+    const executionWalletAddress = wallet.address;
+    const executionWalletSession = wallet.sessionKey;
+    const isCurrent = () =>
+      sequence === preparationSequenceRef.current &&
       activeRef.current &&
       mountedRef.current &&
-      walletAddressRef.current === preparationWalletAddress &&
-      walletSessionRef.current === preparationWalletSession;
-    const movePreparationPhase = (next: SwapExecutionPhase) => {
+      phaseRef.current !== 'unknown' &&
+      walletAddressRef.current === executionWalletAddress &&
+      walletSessionRef.current === executionWalletSession;
+    const movePhase = (next: SwapExecutionPhase) => {
       phaseRef.current = next;
       tradeBusyRef.current =
-        next === 'ordering' ||
-        next === 'validating' ||
-        next === 'simulating' ||
+        next === 'preparing' ||
         next === 'awaiting_signature' ||
         next === 'executing' ||
         next === 'unknown';
@@ -832,88 +940,259 @@ export function useSwapController({
     setTerminalSignature(null);
     setUnknownRequestId(null);
     setResultMessage(null);
-    setReviewOrder(null);
-    setSimulationWarning(null);
-    setSimulationWarningAccepted(false);
+    setReceivedAtomic(null);
+    setActiveOrder(null);
+    movePhase('preparing');
+    let step: 'quote' | 'build' | 'sign' | 'send' = 'build';
+    let order: Extract<SwapOrderResponse, { kind: 'signable' }> | null = null;
+    let intentId: string | null = null;
+    let executionStarted = false;
+    let submittedPending: PendingSwapExecution | null = null;
     try {
-      if (quoteExpired) throw new Error('This quote expired. Refresh it before continuing.');
-      if (customSlippageState.error) throw new Error(customSlippageState.error);
-      const amountAtomic = parseUiAmountToAtomic(amount, inputToken.decimals);
-      if (isExtremeSlippage && extremeConfirmation.trim().toUpperCase() !== 'CONFIRM')
-        throw new Error('Type CONFIRM to use slippage above 15%.');
-      movePreparationPhase('ordering');
       const latestBalances = await loadBalances(true);
+      if (!isCurrent()) return;
       const latestBalance = latestBalances?.[inputToken.address];
-      if (!isCurrentPreparation()) return;
-      if (!isAtomicAmountAtLeast(latestBalance, amountAtomic))
-        throw new Error(`Your ${inputToken.symbol} balance is lower than this amount.`);
       if (
-        inputToken.address === SOL.address &&
-        BigInt(latestBalance ?? '0') - BigInt(amountAtomic) < SOL_FEE_RESERVE_LAMPORTS
-      )
-        throw new Error('Keep at least 0.005 SOL for network and account-creation costs.');
-      const order = await requestSwapOrder({
+        !isAtomicAmountAtLeast(latestBalance, amountAtomicNow) ||
+        (inputToken.address === SOL.address &&
+          BigInt(latestBalance ?? '0') - BigInt(amountAtomicNow) < SOL_FEE_RESERVE_LAMPORTS)
+      ) {
+        // The slider already says why (not enough, keep SOL for fees); nothing to build.
+        movePhase('compose');
+        return;
+      }
+      const quoteRequest = {
         inputMint: inputToken.address,
         outputMint: outputToken.address,
-        amountAtomic,
-        taker: wallet.address,
+        amountAtomic: amountAtomicNow,
         ...(slippageBps === undefined ? {} : { slippageBps }),
-      });
-      if (!isCurrentPreparation()) return;
-      if (order.kind !== 'signable')
+      };
+      // What the user is looking at. A quote older than ~30 s is fetched again first, silently.
+      const onScreen = quoteRef.current;
+      let seen =
+        onScreen &&
+        onScreen.inputMint === quoteRequest.inputMint &&
+        onScreen.outputMint === quoteRequest.outputMint &&
+        onScreen.inAmountAtomic === amountAtomicNow
+          ? onScreen
+          : null;
+      if (!seen || Date.now() - quoteAtRef.current > QUOTE_STALE_MS) {
+        step = 'quote';
+        const fresh = await requestSwapOrder(quoteRequest);
+        if (!isCurrent()) return;
+        quoteAtRef.current = Date.now();
+        quoteRef.current = fresh;
+        setQuote(fresh);
+        if (seen && BigInt(fresh.outAmountAtomic) < BigInt(seen.minimumOutAmountAtomic))
+          throw new SwapPriceChangedError();
+        seen = fresh;
+        step = 'build';
+      }
+      const built = await requestSwapOrder({ ...quoteRequest, taker: executionWalletAddress });
+      if (!isCurrent()) return;
+      if (built.kind !== 'signable')
         throw new Error('The server did not return a signable transaction.');
-      setQuote(order);
-      movePreparationPhase('validating');
+      if (
+        built.inputMint !== quoteRequest.inputMint ||
+        built.outputMint !== quoteRequest.outputMint ||
+        built.inAmountAtomic !== amountAtomicNow ||
+        built.taker !== executionWalletAddress
+      )
+        throw new Error('The order does not match the swap on screen.');
+      // The price the user saw is the price they agreed to: worse than its minimum means ask again.
+      if (BigInt(built.outAmountAtomic) < BigInt(seen.minimumOutAmountAtomic)) {
+        quoteAtRef.current = Date.now();
+        quoteRef.current = built;
+        setQuote(built);
+        throw new SwapPriceChangedError();
+      }
+      order = built;
+      const id = `${executionWalletAddress}:${built.requestId}`;
+      if (activeIntents.has(id)) return;
+      activeIntents.add(id);
+      intentId = id;
+      setActiveOrder(built);
+      sessionRef.current = { ...sessionRef.current, preparedRequestId: built.requestId };
+      preparedWalletRef.current = {
+        address: executionWalletAddress,
+        sessionKey: executionWalletSession,
+      };
       const validated = await requestValidateTransaction({
-        transactionBase64: order.transaction,
-        walletAddress: wallet.address,
-        inputMint: order.inputMint,
-        outputMint: order.outputMint,
-        inAmountAtomic: order.inAmountAtomic,
-        minimumOutAmountAtomic: order.minimumOutAmountAtomic,
-        maximumNetworkCostLamports: maximumReviewedNetworkCost(order),
-        connection: rpc,
+        transactionBase64: built.transaction,
+        walletAddress: executionWalletAddress,
       });
-      if (!isCurrentPreparation()) return;
-      movePreparationPhase('simulating');
-      const simulation = await requestSimulateTransaction({
+      if (!isCurrent()) return;
+      await requestSimulateTransaction({
         transaction: validated.transaction,
         connection: rpc,
-        walletAddress: wallet.address,
-        inputMint: order.inputMint,
-        outputMint: order.outputMint,
-        inputAmountAtomic: order.inAmountAtomic,
-        maximumInputAmountAtomic: maximumReviewedInput(order),
-        maximumNetworkCostLamports: maximumReviewedNetworkCost(order),
-        minimumOutAmountAtomic: order.minimumOutAmountAtomic,
-        inputDecimals: inputToken.decimals,
-        outputDecimals: outputToken.decimals,
+        walletAddress: executionWalletAddress,
+        inputMint: built.inputMint,
+        outputMint: built.outputMint,
+        inputAmountAtomic: built.inAmountAtomic,
+        maximumInputAmountAtomic: maximumReviewedInput(built),
+        maximumNetworkCostLamports: maximumReviewedNetworkCost(built),
+        minimumOutAmountAtomic: built.minimumOutAmountAtomic,
       });
-      if (!isCurrentPreparation()) return;
-      setSimulationWarning(simulation.unavailableWarning ?? null);
-      sessionRef.current = { ...sessionRef.current, preparedRequestId: order.requestId };
-      preparedWalletRef.current = {
-        address: preparationWalletAddress,
-        sessionKey: preparationWalletSession,
+      if (!isCurrent()) return;
+      const currentBlockHeight = await rpc.getBlockHeight('confirmed');
+      if (!isCurrent()) return;
+      if (BigInt(currentBlockHeight) + 10n >= BigInt(built.lastValidBlockHeight))
+        throw new SwapPriceChangedError('The order is too close to expiry to sign.');
+
+      step = 'sign';
+      movePhase('awaiting_signature');
+      const unsigned = VersionedTransaction.deserialize(Buffer.from(built.transaction, 'base64'));
+      const walletSigned = await signTransaction(unsigned);
+      if (!isCurrent()) return;
+      step = 'send';
+      const signed = await requestFinalizeTransaction({
+        reviewedTransactionBase64: built.transaction,
+        signedTransaction: walletSigned,
+        walletAddress: executionWalletAddress,
+        connection: rpc,
+      });
+      if (!isCurrent()) return;
+      const localSignature = bs58.encode(signed.signatures[0]);
+      const signedBase64 = Buffer.from(signed.serialize()).toString('base64');
+      const now = new Date().toISOString();
+      submittedPending = {
+        version: 1,
+        requestId: built.requestId,
+        walletAddress: executionWalletAddress,
+        inputMint: built.inputMint,
+        outputMint: built.outputMint,
+        inAmountAtomic: built.inAmountAtomic,
+        minimumOutAmountAtomic: built.minimumOutAmountAtomic,
+        signature: localSignature,
+        lastValidBlockHeight: built.lastValidBlockHeight,
+        outcome: 'submitted',
+        createdAt: now,
+        updatedAt: now,
       };
-      setReviewOrder(order);
-      movePreparationPhase('reviewing');
+      await swapPendingStore.save(submittedPending);
+      if (!isCurrent()) {
+        if (!executionStarted) await swapPendingStore.remove(built.requestId).catch(() => null);
+        return;
+      }
+      setTerminalSignature(localSignature);
+      movePhase('executing');
+      executionStarted = true;
+      const result = await requestExecuteSwap({
+        signedTransaction: signedBase64,
+        requestId: built.requestId,
+        lastValidBlockHeight: built.lastValidBlockHeight,
+      });
+      if (!isCurrent()) {
+        await swapPendingStore
+          .save({ ...submittedPending, outcome: 'unknown', updatedAt: new Date().toISOString() })
+          .catch(() => null);
+        return;
+      }
+      setTerminalSignature(result.signature ?? localSignature);
+      setResultMessage(result.message);
+      const settleConfirmed = async (balancesCopy: string) => {
+        await swapPendingStore.remove(built.requestId);
+        if (!isCurrent()) return false;
+        spotClient.clearCache();
+        const refreshed = await loadBalances(true)
+          .then((next) => next !== null)
+          .catch(() => false);
+        if (!isCurrent()) return false;
+        refreshWalletData();
+        setResultMessage(refreshed ? balancesCopy : 'Swap confirmed. Refresh Wallet to update balances.');
+        setReceivedAtomic(result.outputAmountResultAtomic ?? result.totalOutputAmountAtomic ?? null);
+        await Promise.resolve(notifySuccess()).catch(() => null);
+        if (!isCurrent()) return false;
+        setPendingReady(true);
+        movePhase('confirmed');
+        return true;
+      };
+      if (result.outcome === 'confirmed') {
+        await settleConfirmed('Balances have been refreshed.');
+      } else if (result.outcome === 'failed') {
+        await swapPendingStore.remove(built.requestId);
+        if (!isCurrent()) return;
+        const executionError = new SwapExecutionError(
+          result.message ?? 'The transaction failed on Solana.',
+          result.code,
+        );
+        warnSwapError('execute', executionError);
+        setPendingReady(true);
+        setFailure(describeSwapError(executionError, 'send'));
+        setActiveOrder(null);
+        movePhase('failed');
+      } else {
+        await swapPendingStore.save({
+          ...submittedPending,
+          signature: result.signature ?? localSignature,
+          outcome: 'unknown',
+          updatedAt: new Date().toISOString(),
+        });
+        if (!isCurrent()) return;
+        const reconciled = await reconcileSubmittedSignature(rpc, result.signature ?? localSignature);
+        if (!isCurrent()) return;
+        if (reconciled === 'confirmed') {
+          await settleConfirmed('The transaction was confirmed and balances have been refreshed.');
+        } else if (reconciled === 'failed') {
+          await swapPendingStore.remove(built.requestId);
+          if (!isCurrent()) return;
+          const executionError = new SwapExecutionError('The transaction failed on Solana.', null);
+          warnSwapError('execute', executionError);
+          setPendingReady(true);
+          setFailure(describeSwapError(executionError, 'send'));
+          setActiveOrder(null);
+          movePhase('failed');
+        } else {
+          setPendingReady(false);
+          setUnknownRequestId(built.requestId);
+          movePhase('unknown');
+        }
+      }
     } catch (error) {
-      if (isCurrentPreparation()) {
-        setFailure(errorMessage(error));
-        movePreparationPhase('failed');
+      if (!isCurrent()) {
+        if (executionStarted && submittedPending) {
+          await swapPendingStore
+            .save({ ...submittedPending, outcome: 'unknown', updatedAt: new Date().toISOString() })
+            .catch(() => null);
+        }
+        return;
+      }
+      if (executionStarted && submittedPending && order) {
+        // The request went out and the answer was lost: it may have landed.
+        warnSwapError('send', error);
+        await swapPendingStore
+          .save({ ...submittedPending, outcome: 'unknown', updatedAt: new Date().toISOString() })
+          .catch(() => null);
+        setPendingReady(false);
+        setFailure(null);
+        setUnknownRequestId(order.requestId);
+        setResultMessage(
+          'The submission response was interrupted. This swap may have landed; do not submit it again.',
+        );
+        movePhase('unknown');
+      } else {
+        warnSwapError(step, error);
+        const plain = describeSwapError(error, step);
+        setPendingReady(true);
+        setActiveOrder(null);
+        if (plain.kind === 'rejected') {
+          // Closing or rejecting the wallet popup is not an error: back to ready.
+          setFailure(null);
+          movePhase('compose');
+        } else {
+          setFailure(plain);
+          movePhase('failed');
+        }
       }
     } finally {
-      if (preparationSequence === preparationSequenceRef.current)
-        preparingReviewRef.current = false;
+      if (intentId) activeIntents.delete(intentId);
+      if (sequence === preparationSequenceRef.current) preparingReviewRef.current = false;
       if (
-        preparationSequence === preparationSequenceRef.current &&
+        sequence === preparationSequenceRef.current &&
         mountedRef.current &&
-        (phaseRef.current === 'ordering' ||
-          phaseRef.current === 'validating' ||
-          phaseRef.current === 'simulating')
+        (phaseRef.current as SwapExecutionPhase) === 'preparing'
       )
-        movePreparationPhase('compose');
+        movePhase('compose');
     }
   }, [
     active,
@@ -922,285 +1201,28 @@ export function useSwapController({
     extremeConfirmation,
     inputToken.address,
     inputToken.decimals,
-    inputToken.symbol,
     isExtremeSlippage,
     loadBalances,
+    notifySuccess,
     outputToken.address,
-    outputToken.decimals,
+    pendingError,
     pendingReady,
-    quoteExpired,
+    refreshWalletData,
+    requestExecuteSwap,
+    requestFinalizeTransaction,
     requestSimulateTransaction,
     requestSwapOrder,
     requestValidateTransaction,
     rpc,
     slippageBps,
+    spotClient,
+    swapPendingStore,
     tradeInteractionBusy,
     wallet.address,
     wallet.connected,
     wallet.sessionKey,
-    walletSheet,
-  ]);
-
-  const acknowledgeSimulationWarning = useCallback((value: boolean) => {
-    sessionRef.current = { ...sessionRef.current, simulationWarningAccepted: value };
-    setSimulationWarningAccepted(value);
-  }, []);
-
-  const confirmTrade = useCallback(async () => {
-    if (!activeRef.current || phaseRef.current !== 'reviewing') return;
-    if (!pendingReadyRef.current || pendingErrorRef.current) return;
-    const currentDraft = draftRef.current;
-    let currentAmountAtomic: string | null = null;
-    try {
-      currentAmountAtomic = parseUiAmountToAtomic(currentDraft.amount, currentDraft.inputDecimals);
-    } catch {
-      currentAmountAtomic = null;
-    }
-    if (
-      !reviewOrder ||
-      reviewOrderRef.current !== reviewOrder ||
-      sessionRef.current.preparedRequestId !== reviewOrder.requestId
-    )
-      return;
-    if (
-      !wallet.address ||
-      reviewOrder.taker !== wallet.address ||
-      !wallet.signTransaction
-    ) {
-      setFailure('The active Solana wallet cannot sign this transaction.');
-      setPhase('failed');
-      return;
-    }
-    const preparedWallet = preparedWalletRef.current;
-    const reviewMatchesDraft =
-      reviewOrder.inputMint === currentDraft.inputMint &&
-      reviewOrder.outputMint === currentDraft.outputMint &&
-      reviewOrder.inAmountAtomic === currentAmountAtomic;
-    const reviewMatchesWallet =
-      !!wallet.address &&
-      wallet.address === walletAddressRef.current &&
-      wallet.sessionKey === walletSessionRef.current &&
-      preparedWallet?.address === wallet.address &&
-      preparedWallet.sessionKey === wallet.sessionKey;
-    if (!reviewMatchesDraft || !reviewMatchesWallet) {
-      clearPrepared('compose');
-      return;
-    }
-    if (simulationWarning && !simulationWarningAccepted) {
-      acknowledgeSimulationWarning(true);
-      return;
-    }
-    const intentId = `${wallet.address}:${reviewOrder.requestId}`;
-    if (activeIntents.has(intentId)) return;
-    activeIntents.add(intentId);
-    const executionWalletAddress = wallet.address;
-    const executionWalletSession = wallet.sessionKey;
-    const executionRequestId = reviewOrder.requestId;
-    const isCurrentExecution = () =>
-      mountedRef.current &&
-      activeRef.current &&
-      phaseRef.current !== 'unknown' &&
-      walletAddressRef.current === executionWalletAddress &&
-      walletSessionRef.current === executionWalletSession &&
-      sessionRef.current.preparedRequestId === executionRequestId;
-    phaseRef.current = 'awaiting_signature';
-    tradeBusyRef.current = true;
-    const now = new Date().toISOString();
-    const pending: PendingSwapExecution = {
-      version: 1,
-      requestId: reviewOrder.requestId,
-      walletAddress: wallet.address,
-      inputMint: reviewOrder.inputMint,
-      outputMint: reviewOrder.outputMint,
-      inAmountAtomic: reviewOrder.inAmountAtomic,
-      minimumOutAmountAtomic: reviewOrder.minimumOutAmountAtomic,
-      signature: null,
-      lastValidBlockHeight: reviewOrder.lastValidBlockHeight,
-      outcome: 'submitted',
-      createdAt: now,
-      updatedAt: now,
-    };
-    let executionStarted = false;
-    let submittedPending = pending;
-    try {
-      setFailure(null);
-      if (reviewOrder.expiresAt && Date.parse(reviewOrder.expiresAt) <= Date.now())
-        throw new Error('This quote expired. Refresh it before opening your wallet.');
-      setPhase('awaiting_signature');
-      const currentBlockHeight = await rpc.getBlockHeight('confirmed');
-      if (!isCurrentExecution()) return;
-      if (BigInt(currentBlockHeight) + 10n >= BigInt(reviewOrder.lastValidBlockHeight))
-        throw new Error(
-          'This transaction is too close to expiry. Refresh the quote before signing.',
-        );
-      const unsigned = VersionedTransaction.deserialize(
-        Buffer.from(reviewOrder.transaction, 'base64'),
-      );
-      const signTransaction = wallet.signTransaction as (
-        transaction: VersionedTransaction,
-      ) => Promise<VersionedTransaction>;
-      const walletSigned = await signTransaction(unsigned);
-      if (!isCurrentExecution()) return;
-      phaseRef.current = 'validating';
-      tradeBusyRef.current = true;
-      setPhase('validating');
-      const signed = await requestFinalizeTransaction({
-        reviewedTransactionBase64: reviewOrder.transaction,
-        signedTransaction: walletSigned,
-        walletAddress: executionWalletAddress,
-        inputMint: reviewOrder.inputMint,
-        outputMint: reviewOrder.outputMint,
-        inputAmountAtomic: reviewOrder.inAmountAtomic,
-        maximumInputAmountAtomic: maximumReviewedInput(reviewOrder),
-        maximumNetworkCostLamports: maximumReviewedNetworkCost(reviewOrder),
-        minimumOutAmountAtomic: reviewOrder.minimumOutAmountAtomic,
-        connection: rpc,
-      });
-      if (!isCurrentExecution()) return;
-      const localSignature = bs58.encode(signed.signatures[0]);
-      const signedBase64 = Buffer.from(signed.serialize()).toString('base64');
-      submittedPending = {
-        ...pending,
-        signature: localSignature,
-        updatedAt: new Date().toISOString(),
-      };
-      await swapPendingStore.save(submittedPending);
-      if (!isCurrentExecution()) {
-        if (!executionStarted) await swapPendingStore.remove(reviewOrder.requestId).catch(() => null);
-        return;
-      }
-      setTerminalSignature(localSignature);
-      setPhase('executing');
-      phaseRef.current = 'executing';
-      tradeBusyRef.current = true;
-      executionStarted = true;
-      const result = await requestExecuteSwap({
-        signedTransaction: signedBase64,
-        requestId: reviewOrder.requestId,
-        lastValidBlockHeight: reviewOrder.lastValidBlockHeight,
-      });
-      if (!isCurrentExecution()) {
-        await swapPendingStore
-          .save({ ...submittedPending, outcome: 'unknown', updatedAt: new Date().toISOString() })
-          .catch(() => null);
-        return;
-      }
-      setTerminalSignature(result.signature ?? localSignature);
-      setResultMessage(result.message);
-      if (result.outcome === 'confirmed') {
-        await swapPendingStore.remove(reviewOrder.requestId);
-        if (!isCurrentExecution()) return;
-        spotClient.clearCache();
-        const refreshed = await loadBalances(true)
-          .then((next) => next !== null)
-          .catch(() => false);
-        if (!isCurrentExecution()) return;
-        refreshWalletData();
-        setResultMessage(
-          refreshed
-            ? 'Balances have been refreshed.'
-            : 'Swap confirmed. Refresh Wallet to update balances.',
-        );
-        await Promise.resolve(notifySuccess()).catch(() => null);
-        if (!isCurrentExecution()) return;
-        setPendingReady(true);
-        setPhase('confirmed');
-      } else if (result.outcome === 'failed') {
-        await swapPendingStore.remove(reviewOrder.requestId);
-        if (!isCurrentExecution()) return;
-        setPendingReady(true);
-        setFailure(result.message ?? 'The transaction failed on Solana.');
-        setReviewOrder(null);
-        setPhase('failed');
-      } else {
-        await swapPendingStore.save({
-          ...submittedPending,
-          signature: result.signature ?? localSignature,
-          outcome: 'unknown',
-          updatedAt: new Date().toISOString(),
-        });
-        if (!isCurrentExecution()) return;
-        const reconciled = await reconcileSubmittedSignature(
-          rpc,
-          result.signature ?? localSignature,
-        );
-        if (!isCurrentExecution()) return;
-        if (reconciled === 'confirmed') {
-          await swapPendingStore.remove(reviewOrder.requestId);
-          if (!isCurrentExecution()) return;
-          spotClient.clearCache();
-          const refreshed = await loadBalances(true)
-            .then((next) => next !== null)
-            .catch(() => false);
-          if (!isCurrentExecution()) return;
-          refreshWalletData();
-          setResultMessage(
-            refreshed
-              ? 'The transaction was confirmed and balances have been refreshed.'
-              : 'The transaction was confirmed. Refresh Wallet to update balances.',
-          );
-          setPendingReady(true);
-          setPhase('confirmed');
-        } else if (reconciled === 'failed') {
-          await swapPendingStore.remove(reviewOrder.requestId);
-          if (!isCurrentExecution()) return;
-          setPendingReady(true);
-          setFailure('The transaction failed on Solana. Review a fresh quote before trying again.');
-          setReviewOrder(null);
-          setPhase('failed');
-        } else {
-          setPendingReady(false);
-          setUnknownRequestId(reviewOrder.requestId);
-          setPhase('unknown');
-        }
-      }
-    } catch (error) {
-      if (!isCurrentExecution()) {
-        if (executionStarted) {
-          await swapPendingStore
-            .save({ ...submittedPending, outcome: 'unknown', updatedAt: new Date().toISOString() })
-            .catch(() => null);
-        }
-        return;
-      }
-      if (executionStarted) {
-        await swapPendingStore
-          .save({ ...submittedPending, outcome: 'unknown', updatedAt: new Date().toISOString() })
-          .catch(() => null);
-        setPendingReady(false);
-        setFailure(null);
-        setUnknownRequestId(reviewOrder.requestId);
-        setResultMessage(
-          'The submission response was interrupted. This swap may have landed; do not submit it again.',
-        );
-        setPhase('unknown');
-      } else {
-        const rejected = /reject|declin|denied|cancel/i.test(errorMessage(error));
-        setPendingReady(true);
-        setFailure(rejected ? 'The wallet approval was cancelled.' : errorMessage(error));
-        setReviewOrder(null);
-        setPhase('failed');
-      }
-    } finally {
-      activeIntents.delete(intentId);
-    }
-  }, [
-    acknowledgeSimulationWarning,
-    clearPrepared,
-    loadBalances,
-    reviewOrder,
-    rpc,
-    simulationWarning,
-    simulationWarningAccepted,
-    refreshWalletData,
-    requestExecuteSwap,
-    requestFinalizeTransaction,
-    spotClient,
-    swapPendingStore,
-    notifySuccess,
-    wallet.address,
-    wallet.sessionKey,
     wallet.signTransaction,
+    walletSheet,
   ]);
 
   const invalidatePreparedTrade = useCallback(() => clearPrepared('compose'), [clearPrepared]);
@@ -1210,6 +1232,20 @@ export function useSwapController({
     },
     [invalidatePreparedTrade],
   );
+  // Done stays on screen for DONE_RESET_MS, then the form starts fresh. Any edit
+  // before that starts fresh at once (the edit paths above). Balances are read
+  // again here because the balance feed often lags the confirmation by seconds.
+  useEffect(() => {
+    if (phase !== 'confirmed' || !active) return;
+    const timer = setTimeout(() => {
+      if (phaseRef.current !== 'confirmed') return;
+      if (invalidatePreparedTrade()) setAmount('');
+      spotClient.clearCache();
+      void loadBalances(true).catch(() => null);
+      refreshWalletData();
+    }, DONE_RESET_MS);
+    return () => clearTimeout(timer);
+  }, [active, invalidatePreparedTrade, loadBalances, phase, refreshWalletData, spotClient]);
   const openPicker = useCallback(
     (side: SwapSide) => {
       if (
@@ -1219,9 +1255,9 @@ export function useSwapController({
       )
         return;
       setPickerSide(side);
+      // The rows from the last open stay until new ones arrive: the list never blanks.
       setTokenQueryState('');
-      setTokenResults([]);
-      setTokenError(null);
+      setTokenError(false);
       setPhase('picker');
     },
     [invalidatePreparedTrade, mode],
@@ -1232,34 +1268,43 @@ export function useSwapController({
   const selectToken = useCallback(
     (token: SwapToken) => {
       if (!invalidatePreparedTrade()) return;
-      if (pickerSide === 'input') {
-        if (token.address === outputToken.address) setOutputToken(inputToken);
-        setInputToken(token);
-      } else {
-        if (token.address === inputToken.address) setInputToken(outputToken);
-        setOutputToken(token);
-      }
-      setAmount('');
+      // Picking the token that is on the other side swaps the two. The typed amount stays.
+      const nextInput =
+        pickerSide === 'input' ? token : token.address === inputToken.address ? outputToken : inputToken;
+      const nextOutput =
+        pickerSide === 'output' ? token : token.address === outputToken.address ? inputToken : outputToken;
+      pairTouchedRef.current = true;
+      setInputToken(nextInput);
+      setOutputToken(nextOutput);
+      setAmount((typed) => sanitizeAmountInput(typed, nextInput.decimals));
       setQuote(null);
+      setQuoteError(null);
       setPhase('compose');
     },
     [inputToken, invalidatePreparedTrade, outputToken, pickerSide],
   );
   const reversePair = useCallback(() => {
     if (!invalidatePreparedTrade()) return;
+    // Flip keeps the typed number in the pay field (0.3 USDC to SOL becomes 0.3 SOL to USDC).
+    pairTouchedRef.current = true;
     setInputToken(outputToken);
     setOutputToken(inputToken);
-    setAmount('');
+    setAmount((typed) => sanitizeAmountInput(typed, outputToken.decimals));
     setQuote(null);
+    setQuoteError(null);
   }, [inputToken, invalidatePreparedTrade, outputToken]);
   const retry = useCallback(() => {
     if (phase === 'unknown' || !invalidatePreparedTrade()) return;
-    setQuote(null);
     setQuoteError(null);
-    setPhase('compose');
+    immediateQuoteRef.current = true;
     setQuoteRefreshKey((value) => value + 1);
   }, [invalidatePreparedTrade, phase]);
   const setTokenQuery = useCallback((value: string) => setTokenQueryState(value), []);
+  const retryTokenSearch = useCallback(() => {
+    tokenResultsForRef.current = null;
+    setTokenError(false);
+    setTokenRetryKey((value) => value + 1);
+  }, []);
   const setSlippageMode = useCallback(
     (value: SlippageMode) => {
       if (invalidatePreparedTrade()) {
@@ -1301,6 +1346,7 @@ export function useSwapController({
             ? balance - SOL_FEE_RESERVE_LAMPORTS
             : 0n
           : balance;
+      // Max (100) fills the exact spendable balance, so no dust is left behind.
       setManualAmount(
         formatAtomicAmount(
           ((spendable * BigInt(percent)) / 100n).toString(),
@@ -1311,36 +1357,79 @@ export function useSwapController({
     },
     [balances, inputToken.address, inputToken.decimals, setManualAmount],
   );
+  // Token search (spec 3.4): the empty query is the Popular list, fetched once;
+  // a typed query follows after a short pause. Rows are never cleared, only replaced.
   useEffect(() => {
     if (phase !== 'picker' || !active) return;
+    const query = tokenQuery.trim();
+    if (query === '' && tokenResultsForRef.current === '') {
+      setTokenLoading(false);
+      return;
+    }
     let cancelled = false;
-    const timer = setTimeout(() => {
-      setTokenLoading(true);
-      setTokenError(null);
-      void requestSearchTokens(tokenQuery)
-        .then((results) => {
-          if (!cancelled) setTokenResults(results);
-        })
-        .catch((error) => {
-          if (!cancelled) setTokenError(errorMessage(error));
-        })
-        .finally(() => {
-          if (!cancelled) setTokenLoading(false);
-        });
-    }, 320);
+    setTokenLoading(true);
+    const timer = setTimeout(
+      () => {
+        void requestSearchTokens(query)
+          .then((results) => {
+            if (cancelled) return;
+            tokenResultsForRef.current = query;
+            setTokenResults(results);
+            setTokenResultsFor(query);
+            setTokenError(false);
+          })
+          .catch((error) => {
+            if (cancelled) return;
+            warnSwapError('token search', error);
+            setTokenError(true);
+          })
+          .finally(() => {
+            if (!cancelled) setTokenLoading(false);
+          });
+      },
+      query === '' ? 0 : TOKEN_SEARCH_DEBOUNCE_MS,
+    );
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [active, phase, requestSearchTokens, tokenQuery]);
+  }, [active, phase, requestSearchTokens, tokenQuery, tokenRetryKey]);
 
-  const amountAtomic = useMemo(() => {
-    try {
-      return parseUiAmountToAtomic(amount, inputToken.decimals);
-    } catch {
-      return null;
-    }
-  }, [amount, inputToken.decimals]);
+  // A swap that may have landed keeps checking the chain until it can say how it ended.
+  useEffect(() => {
+    if (!active || phase !== 'unknown') return;
+    const timer = setInterval(() => {
+      void reconcilePending().catch(() => null);
+    }, 5_000);
+    return () => clearInterval(timer);
+  }, [active, phase, reconcilePending]);
+
+  // The last pair a wallet used comes back next time (spec 3.1).
+  const remembersPair = mode === 'swap' && !requestedMint;
+  useEffect(() => {
+    setPairReady(false);
+    if (!active || !wallet.address || !remembersPair) return;
+    let cancelled = false;
+    void pairMemory.load(wallet.address).then((pair) => {
+      if (cancelled) return;
+      const atDefaults =
+        draftRef.current.inputMint === SOL.address && draftRef.current.outputMint === USDC.address;
+      if (pair && atDefaults && !pairTouchedRef.current) {
+        setInputToken(pair.input);
+        setOutputToken(pair.output);
+        setAmount((typed) => sanitizeAmountInput(typed, pair.input.decimals));
+      }
+      setPairReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, remembersPair, wallet.address]);
+  useEffect(() => {
+    if (!pairReady || !wallet.address || !remembersPair) return;
+    void pairMemory.save(wallet.address, { input: inputToken, output: outputToken });
+  }, [pairReady, remembersPair, wallet.address, inputToken, outputToken]);
+
   const inputBalanceAtomic = balances[inputToken.address];
   const outputBalanceAtomic = balances[outputToken.address];
   const inputUsd =
@@ -1348,17 +1437,20 @@ export function useSwapController({
       ? Number(formatAtomicAmount(amountAtomic, inputToken.decimals, inputToken.decimals)) *
         (prices[inputToken.address] ?? 0)
       : null;
-  const outputUi = quote ? formatAtomicAmount(quote.outAmountAtomic, outputToken.decimals, 8) : '—';
-  const outputUsd = quote?.outUsdValue ?? null;
+  const quoteForPair =
+    quote && quote.inputMint === inputToken.address && quote.outputMint === outputToken.address
+      ? quote
+      : null;
+  const outputUi = quoteForPair ? formatTokenAtomic(quoteForPair.outAmountAtomic, outputToken.decimals) : '—';
+  const outputUsd = quoteForPair?.outUsdValue ?? null;
   const balanceError = useMemo(() => {
     if (!wallet.connected || !balancesResolved || !amountAtomic) return null;
-    if (!isAtomicAmountAtLeast(inputBalanceAtomic, amountAtomic))
-      return `Your ${inputToken.symbol} balance is lower than this amount.`;
+    if (!isAtomicAmountAtLeast(inputBalanceAtomic, amountAtomic)) return `Not enough ${inputToken.symbol}`;
     if (
       inputToken.address === SOL.address &&
       BigInt(inputBalanceAtomic ?? '0') - BigInt(amountAtomic) < SOL_FEE_RESERVE_LAMPORTS
     )
-      return 'Keep at least 0.005 SOL for network and account-creation costs.';
+      return 'Keep 0.005 SOL for fees';
     return null;
   }, [
     amountAtomic,
@@ -1368,14 +1460,13 @@ export function useSwapController({
     inputToken.symbol,
     wallet.connected,
   ]);
-  const receiveAtLeast = reviewOrder
-    ? formatAtomicAmount(reviewOrder.minimumOutAmountAtomic, outputToken.decimals, 4)
-    : quote
-      ? formatAtomicAmount(quote.minimumOutAmountAtomic, outputToken.decimals, 4)
-      : '0';
+  const receiveAtLeast = quoteForPair
+    ? formatTokenAtomic(quoteForPair.minimumOutAmountAtomic, outputToken.decimals)
+    : '0';
   return {
     mode,
     wallet,
+    walletName,
     inputToken,
     outputToken,
     selectedToken,
@@ -1384,20 +1475,21 @@ export function useSwapController({
     pickerSide,
     tokenQuery,
     tokenResults,
+    tokenResultsFor: tokenResultsFor ?? '',
     tokenLoading,
     tokenError,
+    heldTokens,
     balances,
     balancesResolved,
     balancesError,
     pendingReady,
     pendingError,
     prices,
-    quote,
-    quoteExpired,
+    quote: quoteForPair,
+    quoteCurrent,
+    quoteRefreshing,
     quoteError,
-    reviewOrder,
-    simulationWarning,
-    simulationWarningAccepted,
+    activeOrder,
     slippageMode,
     customSlippage,
     customSlippageError: customSlippageState.error,
@@ -1406,6 +1498,7 @@ export function useSwapController({
     failure,
     unknownRequestId,
     resultMessage,
+    receivedAtomic,
     amountAtomic,
     inputUsd,
     outputUi,
@@ -1418,14 +1511,14 @@ export function useSwapController({
     isExtremeSlippage,
     interactionBusy: tradeInteractionBusy(),
     tradeInteractionBusy: tradeInteractionBusy(),
-    prepareReview,
-    confirmTrade,
+    swap,
     invalidatePreparedTrade,
     setManualAmount,
     openPicker,
     selectToken,
     cancelPicker,
     setTokenQuery,
+    retryTokenSearch,
     reversePair,
     retry,
     retryBalances: async () => {
@@ -1435,7 +1528,6 @@ export function useSwapController({
     setSlippageMode,
     setCustomSlippage,
     setExtremeConfirmation,
-    setSimulationWarningAccepted: acknowledgeSimulationWarning,
     balancePercent,
     setBalancePercent: balancePercent,
   };

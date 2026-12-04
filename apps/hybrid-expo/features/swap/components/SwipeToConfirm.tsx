@@ -14,7 +14,8 @@ import type { SwapToken } from '@/features/swap/swap.types';
 import { swapSliderCopy, type SwapSliderCopyInput } from '@/features/swap/swap.display';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 
-const SWIPE_THUMB_SIZE = 42;
+// Mock (wallet.html .swipe): 54 tall, 46 thumb at a 4px inset, 12 radius.
+const SWIPE_THUMB_SIZE = 46;
 const SWIPE_INSET = 4;
 const SWIPE_THRESHOLD = 0.82;
 
@@ -23,10 +24,13 @@ export function SwipeToConfirm({
   outputToken,
   onComplete,
   slider,
+  disabled = false,
 }: {
   receiveAmount: string;
   outputToken: SwapToken;
   onComplete: () => void;
+  /** Shown dimmed and ignores press and swipe, e.g. while a newer quote is on its way. */
+  disabled?: boolean;
   /** Slider copy state; defaults to an idle swap derived from the receive amount. */
   slider?: SwapSliderCopyInput;
 }) {
@@ -41,6 +45,8 @@ export function SwipeToConfirm({
   const maxTravelRef = useRef(0);
   const completedRef = useRef(false);
   const mountedRef = useRef(true);
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
   const reset = useCallback(() => {
     completedRef.current = false;
     Animated.spring(translateX, {
@@ -51,7 +57,7 @@ export function SwipeToConfirm({
     }).start();
   }, [translateX]);
   const complete = useCallback(() => {
-    if (completedRef.current || maxTravelRef.current <= 0) return;
+    if (disabledRef.current || completedRef.current || maxTravelRef.current <= 0) return;
     completedRef.current = true;
     Animated.timing(translateX, {
       toValue: maxTravelRef.current,
@@ -68,8 +74,9 @@ export function SwipeToConfirm({
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponder: (_, gesture) =>
-          maxTravelRef.current > 0 && gesture.dx > 5 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
+        // Capture: a drag that starts on the press layer still moves the thumb.
+        onMoveShouldSetPanResponderCapture: (_, gesture) =>
+          !disabledRef.current && maxTravelRef.current > 0 && gesture.dx > 5 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
         onPanResponderTerminationRequest: () => true,
         onPanResponderMove: (_, gesture) => {
           if (!completedRef.current)
@@ -109,19 +116,21 @@ export function SwipeToConfirm({
       accessible
       accessibilityRole="button"
       accessibilityLabel={copy.strong}
-      accessibilityHint="Review the details above, then swipe right to open your wallet"
-      accessibilityActions={[{ name: 'activate', label: 'Open wallet' }]}
+      accessibilityHint="Swipe right or press to swap"
+      accessibilityState={{ disabled }}
+      accessibilityActions={[{ name: 'activate', label: 'Swap' }]}
       onAccessibilityAction={(event) => {
         if (event.nativeEvent.actionName === 'activate') complete();
       }}
       onLayout={onLayout}
-      style={styles.track}
+      style={[styles.track, disabled && styles.trackDisabled]}
       {...responder.panHandlers}
     >
       <Animated.View
         style={[
           styles.fill,
-          { width: Animated.add(translateX, SWIPE_THUMB_SIZE + SWIPE_INSET * 2) },
+          // At rest the fill ends under the thumb's middle, so no block shows behind it.
+          { width: Animated.add(translateX, SWIPE_INSET + SWIPE_THUMB_SIZE / 2) },
         ]}
       />
       <View pointerEvents="none" style={[styles.copy, copy.feeSplit ? styles.copyWithInfo : null]}>
@@ -132,6 +141,16 @@ export function SwipeToConfirm({
           {copy.strong}
         </Text>
       </View>
+      <Animated.View style={[styles.thumb, { transform: [{ translateX }] }]}>
+        <MaterialIcons name="arrow-forward" size={22} color={color.navy} />
+      </Animated.View>
+      {/* Press anywhere on the slider to swap, the same as swiping it. */}
+      <Pressable
+        onPress={complete}
+        disabled={disabled}
+        accessible={false}
+        style={StyleSheet.absoluteFill}
+      />
       {copy.feeSplit ? (
         <Pressable
           accessibilityRole="button"
@@ -144,9 +163,6 @@ export function SwipeToConfirm({
           <Text style={styles.infoText}>i</Text>
         </Pressable>
       ) : null}
-      <Animated.View style={[styles.thumb, { transform: [{ translateX }] }]}>
-        <MaterialIcons name="chevron-right" size={24} color={color.navy} />
-      </Animated.View>
     </View>
   );
 }
@@ -157,11 +173,13 @@ const styles = StyleSheet.create({
     height: 54,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: color.gold,
-    borderRadius: 10,
+    borderColor: color.border,
+    borderRadius: 12,
     borderCurve: 'continuous',
-    backgroundColor: color.navy,
+    // Same surface as the cards and the other slider states (mock: var(--card)).
+    backgroundColor: color.card,
   },
+  trackDisabled: { opacity: 0.55 },
   fill: {
     position: 'absolute',
     top: 0,
@@ -171,9 +189,9 @@ const styles = StyleSheet.create({
   },
   copy: {
     ...StyleSheet.absoluteFillObject,
-    paddingLeft: 54,
-    paddingRight: 10,
-    alignItems: 'center',
+    paddingLeft: 62,
+    paddingRight: 12,
+    alignItems: 'flex-start',
     justifyContent: 'center',
     gap: 3,
   },
@@ -195,11 +213,13 @@ const styles = StyleSheet.create({
   text: {
     flexShrink: 1,
     color: color.dim,
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: '500',
-    textAlign: 'center',
+    fontFamily: 'monospace',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
   },
-  amount: { fontSize: 12, color: color.text, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  amount: { fontSize: 14, color: color.text, fontWeight: '600', fontVariant: ['tabular-nums'] },
   avatar: {
     width: 17,
     height: 17,
@@ -217,7 +237,7 @@ const styles = StyleSheet.create({
     height: SWIPE_THUMB_SIZE,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 8,
+    borderRadius: 10,
     borderCurve: 'continuous',
     backgroundColor: color.gold,
   },

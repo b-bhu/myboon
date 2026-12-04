@@ -59,7 +59,8 @@ test('send chips: no Spot USDC means no balance (chips disabled)', () => {
 });
 
 test('send amount text: digits and one point, six decimals at most', () => {
-  assert.equal(sanitizeAmountText('12a.5.5'), '12.55');
+  // A second point ends the number (shared rule with Swap): no invented digits.
+  assert.equal(sanitizeAmountText('12a.5.5'), '12.5');
   assert.equal(sanitizeAmountText('1,5'), '1.5');
   assert.equal(sanitizeAmountText('0.1234567'), '0.123456');
   assert.equal(sanitizeAmountText(''), '');

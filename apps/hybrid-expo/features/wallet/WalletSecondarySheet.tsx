@@ -60,7 +60,8 @@ export function WalletSecondarySheet({
       statusBarTranslucent
       navigationBarTranslucent
       onShow={() => {
-        if (!dialog) return;
+        // findNodeHandle is native-only; web skips the accessibility-focus move.
+        if (!dialog || Platform.OS === 'web') return;
         const heading = findNodeHandle(headingRef.current);
         if (heading !== null) AccessibilityInfo.setAccessibilityFocus(heading);
       }}

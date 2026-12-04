@@ -27,7 +27,7 @@ export class SwapApiError extends Error {
   }
 }
 
-function sameOriginIconUrl(iconUrl: string | null): string | undefined {
+export function sameOriginIconUrl(iconUrl: string | null): string | undefined {
   if (!iconUrl) return undefined;
   if (iconUrl.startsWith('/')) return `${resolveApiBaseUrl()}${iconUrl}`;
   try {
@@ -48,6 +48,7 @@ function toSwapToken(row: SpotTokenSummary): SwapToken | null {
     name: identity.name,
     decimals: identity.decimals,
     logoURI: sameOriginIconUrl(identity.iconUrl),
+    verified: row.warnings?.verification === 'verified',
   };
 }
 

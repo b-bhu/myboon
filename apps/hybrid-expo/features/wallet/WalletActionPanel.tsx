@@ -2,11 +2,20 @@ import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import type { TextInput, View } from 'react-native';
 import { SwapComposer } from '@/features/swap/components/SwapComposer';
-import { useSwapController, type SwapControllerOptions } from '@/features/swap/useSwapController';
+import {
+  useSwapController,
+  type SwapControllerOptions,
+  type SwapFormMemory,
+} from '@/features/swap/useSwapController';
 import { nextSwapPrefillStep } from '@/features/wallet/swap-prefill';
 
 // Wallet and every routed Spot trade render the same controlled composer.
 export { SwapComposer as WalletActionPanelView } from '@/features/swap/components/SwapComposer';
+
+// The Wallet unmounts this panel for Move, Send and Receive. Keeping the Swap
+// form here (outside the component) lets it come back with the same pay/receive
+// tokens and amount.
+const walletSwapForm: SwapFormMemory = { current: null };
 
 /** A Spot token the Wallet's Swap mode opens with as the pay card (#906). */
 export type SwapPrefill = { mint: string; source: 'spot' };
@@ -28,6 +37,7 @@ export function WalletActionPanel({ active, controllerActive = active, surfaceKe
     active: controllerActive,
     requestedMint: prefillMint ?? undefined,
     controllerOptions,
+    formMemory: walletSwapForm,
   });
   // The hook loads the token for requestedMint; move it into the pay side once.
   const appliedMint = useRef<string | null>(null);

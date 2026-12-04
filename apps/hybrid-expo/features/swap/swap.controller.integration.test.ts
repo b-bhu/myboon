@@ -7,9 +7,18 @@ import {
   fixtureSol,
   fixtureUsdc,
 } from './swap.controller.fixture';
-import type { SwapOrderResponse } from './swap.types';
+import type { SwapExecuteResponse, SwapOrderResponse } from './swap.types';
+import type { SwapController } from './useSwapController';
 
-test('inline and routed modes start empty; quote resolves without preparing/signing/submitting', async (t) => {
+const PAST_DEBOUNCE = 350;
+const code = (value: string, extra: Record<string, unknown> = {}) => Object.assign(new Error(`raw ${value}`), { code: value, ...extra });
+const executeResult = (over: Partial<SwapExecuteResponse> = {}): SwapExecuteResponse => ({
+  outcome: 'confirmed', signature: 'fixture-signature', slot: '123', code: null, message: null,
+  totalInputAmountAtomic: '1000000000', totalOutputAmountAtomic: '150000000',
+  inputAmountResultAtomic: '1000000000', outputAmountResultAtomic: '150000000', ...over,
+});
+
+test('inline and routed modes start empty; a quote resolves without building, signing or submitting', async (t) => {
   for (const mode of ['swap', 'buy', 'sell'] as const) {
     const h = await createControllerFixture({
       mode,
@@ -17,11 +26,11 @@ test('inline and routed modes start empty; quote resolves without preparing/sign
     });
     t.after(() => h.dispose());
     assert.equal(h.current.amount, '');
-    assert.equal(h.current.reviewOrder, null);
+    assert.equal(h.current.activeOrder, null);
     if (mode === 'buy') assert.equal(h.current.outputToken.address, fixtureUsdc);
     if (mode === 'sell') assert.equal(h.current.inputToken.address, fixtureUsdc);
     await h.run((c) => c.setManualAmount('1'));
-    await h.settle(470);
+    await h.settle(PAST_DEBOUNCE);
     assert.equal(h.current.quote?.kind, 'quote');
     assert.equal(h.current.phase, 'compose');
     assert.equal(h.fixture.calls.orders.length, 0);
@@ -30,84 +39,136 @@ test('inline and routed modes start empty; quote resolves without preparing/sign
   }
 });
 
-test('explicit review validates/simulates, approval executes once, and confirmed refreshes', async (t) => {
+test('one press builds, checks, signs and sends once; a second press while it runs does nothing; balances refresh', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
-  assert.equal(h.current.phase, 'reviewing');
-  assert.equal(h.fixture.calls.validate, 1);
-  assert.equal(h.fixture.calls.simulate, 1);
-  assert.equal(h.fixture.calls.sign, 0);
+  await h.settle(PAST_DEBOUNCE);
+  const phases: string[] = [];
   await h.run(async (c) => {
-    await Promise.all([c.confirmTrade(), c.confirmTrade()]);
+    const running = Promise.all([c.swap(), c.swap()]);
+    phases.push(h.current.phase);
+    await running;
   });
   assert.equal(h.current.phase, 'confirmed');
+  assert.equal(h.fixture.calls.orders.length, 1);
+  assert.equal(h.fixture.calls.orders[0].taker, h.fixture.wallet.address);
+  assert.equal(h.fixture.calls.validate, 1);
+  assert.equal(h.fixture.calls.simulate, 1);
   assert.equal(h.fixture.calls.sign, 1);
   assert.equal(h.fixture.calls.execute, 1);
   assert.equal(h.fixture.calls.refresh, 1);
   assert.deepEqual(await h.fixture.store.list(h.fixture.wallet.address!), []);
+  assert.equal(h.current.receivedAtomic, '150000000');
 });
 
-test('confirmation keeps the entered amount and completed receive visible after balance refresh', async (t) => {
+test('the cards are locked while the swap runs, one step at a time', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
-  const reviewedRequestId = h.current.reviewOrder?.requestId;
-  const reviewedReceive = h.current.outputUi;
-  const reviewedMinimum = h.current.receiveAtLeast;
+  await h.settle(PAST_DEBOUNCE);
+  const order = deferred<SwapOrderResponse>();
+  h.fixture.orderRequest = () => order.promise;
+  let running!: Promise<void>;
+  await h.run((c) => { running = c.swap(); });
+  assert.equal(h.current.phase, 'preparing');
+  assert.equal(h.current.interactionBusy, true);
+  order.resolve(h.baseOrder({ inputMint: fixtureSol, outputMint: fixtureUsdc, amountAtomic: '1000000000', taker: h.fixture.wallet.address! }));
+  const approval = deferred<VersionedTransaction>();
+  h.fixture.signRequest = () => approval.promise;
+  await h.settle(20);
+  assert.equal(h.current.phase, 'awaiting_signature');
+  const response = deferred<SwapExecuteResponse>();
+  h.fixture.executeRequest = () => response.promise;
+  approval.resolve(VersionedTransaction.deserialize(Buffer.from(h.current.activeOrder!.transaction, 'base64')));
+  await h.settle(20);
+  assert.equal(h.current.phase, 'executing');
+  response.resolve(executeResult());
+  await h.run(() => running);
+  assert.equal(h.current.phase, 'confirmed');
+});
 
+test('confirmation keeps the entered amount and the receive number, and the next edit starts fresh', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  const receive = h.current.outputUi;
   h.fixture.balances = { [fixtureSol]: '1500000000', [fixtureUsdc]: '1200000000' };
-  await h.run((c) => c.confirmTrade());
-
+  await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'confirmed');
   assert.equal(h.current.amount, '1');
-  assert.equal(h.current.reviewOrder?.requestId, reviewedRequestId);
-  assert.equal(h.current.outputUi, reviewedReceive);
-  assert.equal(h.current.receiveAtLeast, reviewedMinimum);
+  assert.equal(h.current.outputUi, receive);
   assert.equal(h.current.inputBalanceAtomic, '1500000000');
-  assert.equal(h.fixture.calls.sign, 1);
-  assert.equal(h.fixture.calls.execute, 1);
-  await h.run((c) => c.confirmTrade());
-  assert.equal(h.fixture.calls.sign, 1);
-  assert.equal(h.fixture.calls.execute, 1);
-});
-
-test('editing a confirmed amount creates a fresh order and waits for the next confirmation', async (t) => {
-  const h = await createControllerFixture();
-  t.after(() => h.dispose());
-  await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
-  const firstRequestId = h.current.reviewOrder?.requestId;
-  await h.run((c) => c.confirmTrade());
-  assert.equal(h.current.phase, 'confirmed');
+  const firstRequestId = h.current.activeOrder?.requestId;
+  // A press on a finished swap does not send it again.
+  await h.run((c) => c.swap());
   assert.equal(h.fixture.calls.sign, 1);
   assert.equal(h.fixture.calls.execute, 1);
 
-  await h.run((c) => c.setManualAmount('2'));
+  await h.run((c) => c.setManualAmount('1.2'));
   assert.equal(h.current.phase, 'compose');
-  assert.equal(h.current.reviewOrder, null);
+  assert.equal(h.current.activeOrder, null);
   assert.equal(h.current.resultMessage, null);
-  assert.equal(h.fixture.calls.sign, 1);
-  assert.equal(h.fixture.calls.execute, 1);
-  await h.settle(470);
-  assert.equal(h.current.quote?.inAmountAtomic, '2000000000');
-
-  await h.run((c) => c.prepareReview());
-  assert.equal(h.current.phase, 'reviewing');
-  assert.notEqual((h.current.reviewOrder as SwapOrderResponse | null)?.requestId, firstRequestId);
-  assert.equal(h.fixture.calls.orders.at(-1)?.amountAtomic, '2000000000');
-  assert.equal(h.fixture.calls.sign, 1);
-  assert.equal(h.fixture.calls.execute, 1);
-  await h.run((c) => c.confirmTrade());
+  await h.settle(PAST_DEBOUNCE);
+  assert.equal(h.current.quote?.inAmountAtomic, '1200000000');
+  await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'confirmed');
-  assert.equal(h.current.amount, '2');
+  assert.notEqual((h.current as SwapController).activeOrder?.requestId, firstRequestId);
+  assert.equal(h.fixture.calls.orders.at(-1)?.amountAtomic, '1200000000');
   assert.equal(h.fixture.calls.sign, 2);
   assert.equal(h.fixture.calls.execute, 2);
 });
 
-test('same-tick review blocks reverse/input and leaving Wallet discards a late preparation', async (t) => {
+test('a press needs no earlier quote: it fetches one, then builds for this wallet', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  await h.run((c) => c.setManualAmount('1'));
+  await h.run((c) => c.swap());
+  assert.equal(h.fixture.calls.quotes.length, 1);
+  assert.equal(h.fixture.calls.orders.length, 1);
+  assert.equal(h.current.phase, 'confirmed');
+});
+
+test('a quote older than 30 seconds is fetched again, silently, when Swap is pressed', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  assert.equal(h.fixture.calls.quotes.length, 1);
+  // A fresh quote is not fetched again.
+  await h.run((c) => c.swap());
+  assert.equal(h.fixture.calls.quotes.length, 1);
+  assert.equal(h.current.phase, 'confirmed');
+
+  await h.run((c) => c.setManualAmount('2'));
+  await h.settle(PAST_DEBOUNCE);
+  const quotes = h.fixture.calls.quotes.length;
+  const realNow = Date.now;
+  t.mock.method(Date, 'now', () => realNow() + 31_000);
+  await h.run((c) => c.swap());
+  assert.equal(h.fixture.calls.quotes.length, quotes + 1);
+  assert.equal(h.current.phase, 'confirmed');
+  assert.equal(h.current.failure, null);
+});
+
+test('a price that fell below the minimum the user saw asks again instead of building a worse swap', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  h.fixture.orderRequest = async (request) => ({ ...h.baseOrder(request), outAmountAtomic: '140000000', minimumOutAmountAtomic: '139300000' });
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'failed');
+  assert.equal(h.current.failure?.kind, 'price-changed');
+  assert.equal(h.fixture.calls.sign, 0);
+  assert.equal(h.current.quote?.outAmountAtomic, '140000000', 'the new price is what is on screen now');
+  await h.run((c) => c.retry());
+  assert.equal(h.current.phase, 'compose');
+  assert.equal(h.current.failure, null);
+});
+
+test('same-tick press blocks reverse and input, and leaving the Wallet discards a late preparation', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   const balance = deferred<Record<string, string>>();
@@ -115,7 +176,7 @@ test('same-tick review blocks reverse/input and leaving Wallet discards a late p
   h.fixture.balanceRequest = () => balance.promise;
   let preparation!: Promise<void>;
   await h.run((c) => {
-    preparation = c.prepareReview();
+    preparation = c.swap();
     c.reversePair();
     c.setManualAmount('2');
   });
@@ -126,11 +187,10 @@ test('same-tick review blocks reverse/input and leaving Wallet discards a late p
   await h.run(async () => {
     await preparation;
   });
-  assert.equal(h.current.reviewOrder, null);
+  assert.equal(h.current.activeOrder, null);
   assert.equal(h.fixture.calls.orders.length, 0);
   await h.update({ active: true });
   assert.equal(h.current.amount, '1');
-  assert.equal(h.current.reviewOrder, null);
   assert.equal(h.current.phase, 'compose');
   await h.run((c) => c.setManualAmount('2'));
   assert.equal(h.current.amount, '2');
@@ -143,9 +203,9 @@ test('a stale quote cannot overwrite a newer input, including clearing invalid i
   h.fixture.quoteRequest = async (request) =>
     request.amountAtomic === '1000000000' ? old.promise : h.baseOrder(request);
   await h.run((c) => c.setManualAmount('1'));
-  await h.settle(470);
+  await h.settle(PAST_DEBOUNCE);
   await h.run((c) => c.setManualAmount('2'));
-  await h.settle(470);
+  await h.settle(PAST_DEBOUNCE);
   assert.equal(h.current.quote?.inAmountAtomic, '2000000000');
   await h.run((c) => c.setManualAmount(''));
   old.resolve(
@@ -153,87 +213,58 @@ test('a stale quote cannot overwrite a newer input, including clearing invalid i
   );
   await h.settle();
   assert.equal(h.current.quote, null);
-  assert.equal(h.current.reviewOrder, null);
+  assert.equal(h.current.activeOrder, null);
 });
 
-test('elevated slippage and acknowledgements reset across sessions without restoring a prepared order', async (t) => {
+test('slippage above 15% needs CONFIRM before a press builds anything, and resets across sessions', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
   await h.run((c) => c.setSlippageMode('custom'));
   await h.run((c) => c.setCustomSlippage('20'));
-  await h.run((c) => c.prepareReview());
+  await h.run((c) => c.swap());
   assert.equal(h.fixture.calls.orders.length, 0);
-  assert.match(h.current.failure ?? '', /CONFIRM/);
+  assert.equal(h.current.phase, 'compose');
   await h.run((c) => c.setExtremeConfirmation('CONFIRM'));
-  await h.run((c) => c.prepareReview());
-  assert.equal(h.current.reviewOrder?.slippageBps, 2000);
+  await h.run((c) => c.swap());
+  assert.equal(h.current.activeOrder?.slippageBps, 2000);
   await h.update({ active: false });
   await h.update({ active: true });
   assert.equal(h.current.slippageMode, 'auto');
   assert.equal(h.current.extremeConfirmation, '');
-  assert.equal(h.current.simulationWarningAccepted, false);
-  assert.equal(h.current.reviewOrder, null);
+  assert.equal(h.current.activeOrder, null);
   assert.equal(h.current.amount, '1');
 });
 
-test('invalidation makes an old confirmation callback unable to sign', async (t) => {
+test('an unresolved pending status check blocks a press', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
-  const oldConfirm = h.current.confirmTrade;
-  await h.run((c) => c.setManualAmount('2'));
-  await h.run(() => oldConfirm());
-  assert.equal(h.fixture.calls.sign, 0);
-  assert.equal(h.fixture.calls.execute, 0);
-  assert.equal(h.current.reviewOrder, null);
-});
-
-test('a pending status check cannot sign a visible review while reconciliation is unresolved', async (t) => {
-  const h = await createControllerFixture();
-  t.after(() => h.dispose());
-  await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
   h.fixture.storageReadError = new Error('Fixture pending status is still unavailable');
   await h.run((c) => c.reconcilePending());
-  assert.equal(h.current.phase, 'reviewing');
   assert.equal(h.current.pendingReady, false);
-  const review = h.current.reviewOrder;
-  await h.run((c) => c.confirmTrade());
-  assert.equal(h.current.reviewOrder?.requestId, review?.requestId);
+  await h.run((c) => c.swap());
+  assert.equal(h.fixture.calls.orders.length, 0);
   assert.equal(h.fixture.calls.sign, 0);
   assert.equal(h.fixture.calls.execute, 0);
 });
 
-test('a stale review callback cannot sign after a new prepared order replaces it', async (t) => {
-  const h = await createControllerFixture();
-  t.after(() => h.dispose());
-  await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
-  const oldConfirm = h.current.confirmTrade;
-  await h.run((c) => c.setManualAmount('2'));
-  await h.run((c) => c.prepareReview());
-  assert.equal(h.current.phase, 'reviewing');
-  const currentRequestId = h.current.reviewOrder?.requestId;
-  await h.run(() => oldConfirm());
-  assert.equal(h.current.phase, 'reviewing');
-  assert.equal(h.current.reviewOrder?.requestId, currentRequestId);
-  assert.equal(h.fixture.calls.sign, 0);
-  assert.equal(h.fixture.calls.execute, 0);
-});
-
-test('balance failure and fee reserve block review; retry keeps safe input', async (t) => {
+test('not enough balance or SOL for fees builds nothing and the slider says why; a balance outage is plain words', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('2.996'));
-  await h.run((c) => c.prepareReview());
-  assert.match(h.current.failure ?? '', /0.005 SOL/);
+  assert.equal(h.current.balanceError, 'Keep 0.005 SOL for fees');
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'compose');
   assert.equal(h.fixture.calls.orders.length, 0);
-  h.fixture.balanceError = new Error('Fixture balance unavailable');
-  await h.run((c) => c.retry());
+  await h.run((c) => c.setManualAmount('4'));
+  assert.equal(h.current.balanceError, 'Not enough SOL');
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
+  h.fixture.balanceError = new Error('Fixture balance unavailable');
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'failed');
+  assert.equal(h.current.failure?.kind, 'other');
+  assert.doesNotMatch(JSON.stringify(h.current.failure), /Fixture balance/);
   assert.equal(h.current.balancesResolved, false);
   assert.match(h.current.balancesError ?? '', /unavailable/);
   h.fixture.balanceError = null;
@@ -242,43 +273,64 @@ test('balance failure and fee reserve block review; retry keeps safe input', asy
   assert.equal(h.current.balancesResolved, true);
 });
 
-test('simulation refusal blocks signing; unavailable simulation requires acknowledgement', async (t) => {
+test('a refused check never reaches the wallet; an unavailable simulation is refused, not skipped', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
-  h.fixture.simulationError = new Error('Fixture minimum received violation');
-  await h.run((c) => c.prepareReview());
-  assert.equal(h.current.reviewOrder, null);
+  h.fixture.simulationError = code('SIMULATED_OUTPUT_BELOW_MINIMUM');
+  await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'failed');
+  assert.equal(h.current.failure?.kind, 'price-changed');
   assert.equal(h.fixture.calls.sign, 0);
-  h.fixture.simulationError = null;
-  h.fixture.simulationWarning = 'Fixture simulation unavailable';
+
+  h.fixture.simulationError = code('SIMULATION_DATA_UNAVAILABLE');
   await h.run((c) => c.retry());
-  await h.run((c) => c.prepareReview());
-  assert.equal(h.current.phase, 'reviewing');
-  await h.run((c) => c.confirmTrade());
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'failed');
+  assert.equal(h.current.failure?.kind, 'unavailable');
   assert.equal(h.fixture.calls.sign, 0);
-  await h.run((c) => c.setSimulationWarningAccepted(true));
-  await h.run((c) => c.confirmTrade());
+
+  h.fixture.simulationError = null;
+  h.fixture.validationError = code('WRONG_FEE_PAYER');
+  await h.run((c) => c.retry());
+  await h.run((c) => c.swap());
+  assert.equal(h.current.failure?.kind, 'other');
+  assert.doesNotMatch(JSON.stringify(h.current.failure), /FEE_PAYER|raw/);
+  assert.equal(h.fixture.calls.sign, 0);
+
+  h.fixture.validationError = null;
+  await h.run((c) => c.retry());
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'confirmed');
   assert.equal(h.fixture.calls.sign, 1);
 });
 
-test('wallet rejection and definite execution failure never report confirmed', async (t) => {
+test('closing the wallet popup goes back to ready with no error; a failed swap on chain says why in plain words', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
-  h.fixture.signError = new Error('User rejected');
-  await h.run((c) => c.confirmTrade());
-  assert.equal(h.current.phase, 'failed');
+  h.fixture.signError = new Error('User rejected the request.');
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'compose');
+  assert.equal(h.current.failure, null);
+  assert.equal(h.fixture.calls.sign, 1);
   assert.equal(h.fixture.calls.execute, 0);
+  assert.equal(h.current.pendingReady, true);
+  assert.deepEqual(await h.fixture.store.list(h.fixture.wallet.address!), []);
+
   h.fixture.signError = null;
-  h.fixture.executionOutcome = 'failed';
-  await h.run((c) => c.retry());
-  await h.run((c) => c.prepareReview());
-  await h.run((c) => c.confirmTrade());
+  h.fixture.executeRequest = async () => executeResult({ outcome: 'failed', code: 6001, message: 'Price moved beyond the reviewed slippage limit.', signature: null });
+  await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'failed');
+  assert.equal((h.current as SwapController).failure?.kind, 'slippage');
   assert.equal(h.fixture.calls.execute, 1);
+
+  h.fixture.executeRequest = async () => executeResult({ outcome: 'failed', code: null, message: 'Fixture execution failed', signature: null });
+  await h.run((c) => c.retry());
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'failed');
+  assert.equal((h.current as SwapController).failure?.kind, 'other');
+  assert.doesNotMatch(JSON.stringify(h.current.failure), /Fixture execution/);
 });
 
 test('unknown execution persists reviewed parameters across navigation and reconciles on resume', async (t) => {
@@ -287,10 +339,9 @@ test('unknown execution persists reviewed parameters across navigation and recon
   h.fixture.executionOutcome = 'unknown';
   h.fixture.statusError = new Error('Fixture RPC offline');
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
-  await h.run((c) => c.confirmTrade());
+  await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'unknown');
-  assert.equal(h.current.reviewOrder?.requestId, h.current.unknownRequestId);
+  assert.equal(h.current.activeOrder?.requestId, h.current.unknownRequestId);
   const before = await h.fixture.store.list(h.fixture.wallet.address!);
   assert.equal(before.length, 1);
   await h.update({ active: false });
@@ -313,6 +364,23 @@ test('unknown execution persists reviewed parameters across navigation and recon
   assert.equal((await h.fixture.store.list(h.fixture.wallet.address!)).length, 0);
 });
 
+test('an unknown outcome keeps checking the chain by itself', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  h.fixture.executionOutcome = 'unknown';
+  h.fixture.statusError = new Error('Fixture RPC offline');
+  await h.run((c) => c.setManualAmount('1'));
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'unknown');
+  h.fixture.statusError = null;
+  h.fixture.signatureStatus = { err: null, confirmationStatus: 'confirmed' };
+  await h.run(() => t.mock.timers.tick(5_000));
+  await h.settle(30);
+  assert.equal(h.current.phase, 'confirmed');
+  assert.equal(h.fixture.calls.execute, 1);
+});
+
 test('guest entry offers Solana connection; locked routed sides cannot open pickers', async (t) => {
   const guest = await createControllerFixture({ active: false });
   t.after(() => guest.dispose());
@@ -323,7 +391,7 @@ test('guest entry offers Solana connection; locked routed sides cannot open pick
     sessionKey: 'disconnected',
   } as typeof guest.fixture.wallet;
   await guest.update({ active: true });
-  await guest.run((c) => c.prepareReview());
+  await guest.run((c) => c.swap());
   assert.equal(guest.fixture.calls.connect, 1);
   assert.equal(Object.keys(guest.current.balances).length, 0);
   assert.equal(guest.fixture.calls.sign, 0);
@@ -335,49 +403,37 @@ test('guest entry offers Solana connection; locked routed sides cannot open pick
   }
 });
 
-test('blocked mutations during preparation leave the in-flight review intact', async (t) => {
+test('blocked changes while a swap runs leave the in-flight order intact', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
   await h.run(async (c) => {
-    const preparation = c.prepareReview();
+    const running = c.swap();
     c.reversePair();
     c.setManualAmount('2');
     c.openPicker('output');
     c.setSlippageMode('custom');
-    await preparation;
+    await running;
   });
   assert.equal(h.current.amount, '1');
-  assert.equal(h.current.slippageMode, 'auto');
-  assert.equal(h.current.reviewOrder?.inAmountAtomic, '1000000000');
-  assert.equal(h.current.phase, 'reviewing');
-});
-
-test('same-tick confirmation blocks changes to reviewed composition', async (t) => {
-  const h = await createControllerFixture();
-  t.after(() => h.dispose());
-  await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
-  await h.run(async (c) => {
-    const confirming = c.confirmTrade();
-    c.reversePair();
-    c.setManualAmount('2');
-    c.setSlippageMode('custom');
-    await confirming;
-  });
   assert.equal(h.current.inputToken.address, fixtureSol);
-  assert.equal(h.current.amount, '1');
   assert.equal(h.current.slippageMode, 'auto');
+  assert.equal(h.current.activeOrder?.inAmountAtomic, '1000000000');
   assert.equal(h.fixture.calls.execute, 1);
   assert.equal(h.current.phase, 'confirmed');
 });
 
-test('wallet change discards old balances, prepared review and old signing callback', async (t) => {
+test('a wallet change during signing discards the old order and its late signature', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
-  const oldConfirm = h.current.confirmTrade;
+  const approval = deferred<VersionedTransaction>();
+  h.fixture.signRequest = () => approval.promise;
+  let running!: Promise<void>;
+  await h.run((c) => { running = c.swap(); });
+  await h.settle(20);
+  assert.equal(h.current.phase, 'awaiting_signature');
+  const signed = VersionedTransaction.deserialize(Buffer.from(h.current.activeOrder!.transaction, 'base64'));
   const address = Keypair.generate().publicKey.toBase58();
   h.fixture.wallet = {
     ...h.fixture.wallet,
@@ -386,9 +442,10 @@ test('wallet change discards old balances, prepared review and old signing callb
     source: 'privy',
   } as typeof h.fixture.wallet;
   await h.update();
-  await h.run(() => oldConfirm());
-  assert.equal(h.current.reviewOrder, null);
-  assert.equal(h.fixture.calls.sign, 0);
+  approval.resolve(signed);
+  await h.run(() => running);
+  assert.equal(h.current.activeOrder, null);
+  assert.equal(h.current.phase, 'compose');
   assert.equal(h.fixture.calls.execute, 0);
 });
 
@@ -412,7 +469,7 @@ test('previous wallet balance response cannot replace current wallet balances', 
   assert.equal(h.current.inputBalanceAtomic, '5000000000');
 });
 
-test('pending startup blocks fresh preparation, expiry reconciliation releases the gate', async (t) => {
+test('pending startup blocks a press; expiry reconciliation releases the gate', async (t) => {
   const h = await createControllerFixture({ active: false });
   t.after(() => h.dispose());
   await h.fixture.store.save({
@@ -431,7 +488,7 @@ test('pending startup blocks fresh preparation, expiry reconciliation releases t
   });
   await h.update({ active: true });
   assert.equal(h.current.phase, 'unknown');
-  await h.run((c) => c.prepareReview());
+  await h.run((c) => c.swap());
   assert.equal(h.fixture.calls.orders.length, 0);
   h.fixture.blockHeight = 151;
   await h.resume();
@@ -441,50 +498,12 @@ test('pending startup blocks fresh preparation, expiry reconciliation releases t
   assert.equal((await h.fixture.store.list(h.fixture.wallet.address!)).length, 0);
 });
 
-test('quote expiry becomes an explicit stale state without authorizing signing', async (t) => {
-  const h = await createControllerFixture();
-  t.after(() => h.dispose());
-  h.fixture.quoteRequest = async (request) => ({
-    ...h.baseOrder(request),
-    expiresAt: new Date(Date.now() + 20).toISOString(),
-  });
-  await h.run((c) => c.setManualAmount('1'));
-  await h.settle(470);
-  await h.settle(40);
-  assert.equal(h.current.quote, null);
-  assert.match(h.current.quoteError ?? '', /expir/i);
-  assert.equal(h.fixture.calls.orders.length, 0);
-  assert.equal(h.fixture.calls.sign, 0);
-});
-
-test('picker search ignores late responses; same-mint selection reverses identity and clears amount', async (t) => {
-  const h = await createControllerFixture();
-  t.after(() => h.dispose());
-  const old = deferred<typeof h.fixture.tokens>();
-  h.fixture.searchRequest = async (query) =>
-    query === '' ? old.promise : h.fixture.tokens.filter((token) => token.symbol === 'USDC');
-  await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.openPicker('input'));
-  await h.settle(340);
-  await h.run((c) => c.setTokenQuery('USDC'));
-  await h.settle(340);
-  assert.equal(h.current.tokenResults.length, 1);
-  old.resolve(h.fixture.tokens);
-  await h.settle();
-  assert.equal(h.current.tokenResults.length, 1);
-  await h.run((c) => c.selectToken(h.fixture.tokens[1]));
-  assert.equal(h.current.inputToken.address, fixtureUsdc);
-  assert.equal(h.current.outputToken.address, fixtureSol);
-  assert.equal(h.current.amount, '');
-  assert.equal(h.current.quote, null);
-});
-
 test('strict effect remount keeps balance and quote requests functional', async (t) => {
   const h = await createControllerFixture({}, true);
   t.after(() => h.dispose());
   assert.equal(h.current.balancesResolved, true);
   await h.run((c) => c.setManualAmount('1'));
-  await h.settle(470);
+  await h.settle(PAST_DEBOUNCE);
   assert.equal(h.current.quote?.kind, 'quote');
 });
 
@@ -514,54 +533,43 @@ test('leaving during wallet approval cannot submit a late signature and releases
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
   const approval = deferred<VersionedTransaction>();
   h.fixture.signRequest = () => approval.promise;
+  let running!: Promise<void>;
+  await h.run((c) => { running = c.swap(); });
+  await h.settle(20);
   const transaction = VersionedTransaction.deserialize(
-    Buffer.from(h.current.reviewOrder!.transaction, 'base64'),
+    Buffer.from(h.current.activeOrder!.transaction, 'base64'),
   );
-  let confirming!: Promise<void>;
-  await h.run((c) => {
-    confirming = c.confirmTrade();
-  });
   await h.update({ active: false });
   approval.resolve(transaction);
-  await h.run(() => confirming);
+  await h.run(() => running);
   await h.update({ active: true });
   assert.equal(h.fixture.calls.execute, 0);
   assert.equal(h.current.phase, 'compose');
-  assert.equal(h.current.reviewOrder, null);
+  assert.equal(h.current.activeOrder, null);
   await h.run((c) => c.setManualAmount('2'));
   assert.equal(h.current.amount, '2');
+  // And the draft can be swapped afterwards: nothing is left locked.
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'confirmed');
 });
 
 test('leaving after submission preserves recovery and return never resubmits', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
-  const response = deferred<Awaited<ReturnType<NonNullable<typeof h.fixture.executeRequest>>>>();
+  const response = deferred<SwapExecuteResponse>();
   h.fixture.executeRequest = () => response.promise;
   h.fixture.statusError = new Error('Fixture status unavailable');
-  let confirming!: Promise<void>;
-  await h.run((c) => {
-    confirming = c.confirmTrade();
-  });
+  let running!: Promise<void>;
+  await h.run((c) => { running = c.swap(); });
+  await h.settle(20);
   assert.equal(h.fixture.calls.execute, 1);
   const before = await h.fixture.store.list(h.fixture.wallet.address!);
   await h.update({ active: false });
-  response.resolve({
-    outcome: 'unknown',
-    signature: 'fixture-signature',
-    slot: null,
-    code: null,
-    message: null,
-    totalInputAmountAtomic: null,
-    totalOutputAmountAtomic: null,
-    inputAmountResultAtomic: null,
-    outputAmountResultAtomic: null,
-  });
-  await h.run(() => confirming);
+  response.resolve(executeResult({ outcome: 'unknown', slot: null }));
+  await h.run(() => running);
   await h.update({ active: true });
   assert.equal(h.current.phase, 'unknown');
   assert.equal(h.current.pendingReady, false);
@@ -580,22 +588,20 @@ test('a context change during pending persistence cannot start submission', asyn
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
   const persisted = deferred<void>();
   h.fixture.storageWriteRequest = () => persisted.promise;
-  let confirming!: Promise<void>;
-  await h.run((c) => {
-    confirming = c.confirmTrade();
-  });
+  let running!: Promise<void>;
+  await h.run((c) => { running = c.swap(); });
+  await h.settle(20);
   assert.equal(h.fixture.calls.sign, 1);
   assert.equal(h.fixture.calls.execute, 0);
   await h.update({ active: false });
   h.fixture.storageWriteRequest = null;
   persisted.resolve();
-  await h.run(() => confirming);
+  await h.run(() => running);
   assert.equal(h.fixture.calls.execute, 0);
   await h.update({ active: true });
-  assert.equal(h.current.reviewOrder, null);
+  assert.equal(h.current.activeOrder, null);
   assert.equal(h.current.phase, 'compose');
   assert.equal((await h.fixture.store.list(h.fixture.wallet.address!)).length, 0);
 });
@@ -607,7 +613,7 @@ test('pending-store read failure is visible and a manual status check safely ret
   await h.update({ active: true });
   assert.equal(h.current.pendingReady, false);
   assert.match(h.current.pendingError ?? '', /unavailable/);
-  await h.run((c) => c.prepareReview());
+  await h.run((c) => c.swap());
   assert.equal(h.fixture.calls.orders.length, 0);
   h.fixture.storageReadError = null;
   await h.run((c) => c.reconcilePending());
@@ -619,19 +625,17 @@ test('pending-store read failure is visible and a manual status check safely ret
 test('unmount during wallet approval cannot submit a late signature', async () => {
   const h = await createControllerFixture();
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
   const approval = deferred<VersionedTransaction>();
   h.fixture.signRequest = () => approval.promise;
+  let running!: Promise<void>;
+  await h.run((c) => { running = c.swap(); });
+  await h.settle(20);
   const transaction = VersionedTransaction.deserialize(
-    Buffer.from(h.current.reviewOrder!.transaction, 'base64'),
+    Buffer.from(h.current.activeOrder!.transaction, 'base64'),
   );
-  let confirming!: Promise<void>;
-  await h.run((c) => {
-    confirming = c.confirmTrade();
-  });
   await h.dispose();
   approval.resolve(transaction);
-  await confirming;
+  await running;
   assert.equal(h.fixture.calls.execute, 0);
   assert.equal((await h.fixture.store.list(h.fixture.wallet.address!)).length, 0);
 });
@@ -640,14 +644,13 @@ test('switching wallet during execution isolates recovery and a late response ca
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
   const oldAddress = h.fixture.wallet.address!;
-  const response = deferred<Awaited<ReturnType<NonNullable<typeof h.fixture.executeRequest>>>>();
+  const response = deferred<SwapExecuteResponse>();
   h.fixture.executeRequest = () => response.promise;
-  let confirming!: Promise<void>;
-  await h.run((c) => {
-    confirming = c.confirmTrade();
-  });
+  let running!: Promise<void>;
+  await h.run((c) => { running = c.swap(); });
+  await h.settle(20);
+  assert.equal(h.current.phase, 'executing');
   const address = Keypair.generate().publicKey.toBase58();
   h.fixture.wallet = {
     ...h.fixture.wallet,
@@ -658,36 +661,32 @@ test('switching wallet during execution isolates recovery and a late response ca
   await h.update();
   assert.equal(h.current.phase, 'compose');
   assert.equal(h.current.pendingReady, true);
-  assert.equal(h.current.reviewOrder, null);
-  response.resolve({
-    outcome: 'confirmed',
-    signature: 'fixture-signature',
-    slot: '123',
-    code: null,
-    message: null,
-    totalInputAmountAtomic: '1000000000',
-    totalOutputAmountAtomic: '150000000',
-    inputAmountResultAtomic: '1000000000',
-    outputAmountResultAtomic: '150000000',
-  });
-  await h.run(() => confirming);
+  assert.equal(h.current.activeOrder, null);
+  response.resolve(executeResult());
+  await h.run(() => running);
   assert.equal(h.current.phase, 'compose');
   assert.equal(h.fixture.calls.refresh, 0);
   assert.equal((await h.fixture.store.list(address)).length, 0);
   assert.equal((await h.fixture.store.list(oldAddress)).length, 1);
-  await h.run((c) => c.prepareReview());
-  assert.equal(h.current.phase, 'reviewing');
-  const newWalletReview = { ...h.current }.reviewOrder;
-  assert.equal(newWalletReview?.taker, address);
-  assert.equal(h.fixture.calls.execute, 1);
+  h.fixture.executeRequest = null;
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'confirmed');
+  assert.equal((h.current as SwapController).activeOrder?.taker, address);
+  assert.equal(h.fixture.calls.execute, 2);
 });
 
-test('changing the routed token invalidates locked-side review before any old callback can sign', async (t) => {
+test('changing the routed token during a swap discards it before any late signature can go out', async (t) => {
   const h = await createControllerFixture({ mode: 'buy', requestedMint: fixtureUsdc });
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
-  const oldConfirm = h.current.confirmTrade;
+  const approval = deferred<VersionedTransaction>();
+  h.fixture.signRequest = () => approval.promise;
+  let running!: Promise<void>;
+  await h.run((c) => { running = c.swap(); });
+  await h.settle(20);
+  const transaction = VersionedTransaction.deserialize(
+    Buffer.from(h.current.activeOrder!.transaction, 'base64'),
+  );
   const mint = Keypair.generate().publicKey.toBase58();
   h.fixture.tokens.push({
     address: mint,
@@ -696,18 +695,18 @@ test('changing the routed token invalidates locked-side review before any old ca
     decimals: 6,
   });
   await h.update({ mode: 'buy', requestedMint: mint });
-  await h.run(() => oldConfirm());
-  assert.equal(h.current.reviewOrder, null);
+  approval.resolve(transaction);
+  await h.run(() => running);
+  assert.equal(h.current.activeOrder, null);
   assert.equal(h.current.phase, 'compose');
   assert.equal(h.current.outputToken.address, mint);
   assert.equal(h.current.amount, '');
-  assert.equal(h.fixture.calls.sign, 0);
   assert.equal(h.fixture.calls.execute, 0);
   assert.equal(h.current.pendingReady, true);
+  h.fixture.signRequest = null;
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
-  const newTokenReview = { ...h.current }.reviewOrder;
-  assert.equal(newTokenReview?.outputMint, mint);
+  await h.run((c) => c.swap());
+  assert.equal((h.current as SwapController).activeOrder?.outputMint, mint);
 });
 
 test('a cancelled preparation can stay unresolved without locking the next compose session', async (t) => {
@@ -718,21 +717,21 @@ test('a cancelled preparation can stay unresolved without locking the next compo
   h.fixture.balanceRequest = () => oldBalance.promise;
   let oldPreparation!: Promise<void>;
   await h.run((c) => {
-    oldPreparation = c.prepareReview();
+    oldPreparation = c.swap();
   });
   await h.update({ active: false });
   h.fixture.balanceRequest = null;
   await h.update({ active: true });
   await h.run((c) => c.setManualAmount('2'));
   assert.equal(h.current.amount, '2');
-  await h.run((c) => c.prepareReview());
-  const currentRequestId = h.current.reviewOrder?.requestId;
-  assert.equal(h.current.phase, 'reviewing');
+  await h.run((c) => c.swap());
+  const currentRequestId = h.current.activeOrder?.requestId;
+  assert.equal(h.current.phase, 'confirmed');
   oldBalance.resolve({ [fixtureSol]: '1' });
   await h.run(() => oldPreparation);
-  assert.equal(h.current.phase, 'reviewing');
-  assert.equal(h.current.reviewOrder?.requestId, currentRequestId);
-  assert.equal(h.current.reviewOrder?.inAmountAtomic, '2000000000');
+  assert.equal(h.current.phase, 'confirmed');
+  assert.equal(h.current.activeOrder?.requestId, currentRequestId);
+  assert.equal(h.current.activeOrder?.inAmountAtomic, '2000000000');
 });
 
 test('manual pending-status storage failure is reported without rejecting or authorizing a trade', async (t) => {
@@ -742,7 +741,7 @@ test('manual pending-status storage failure is reported without rejecting or aut
   await h.run((c) => c.reconcilePending());
   assert.equal(h.current.pendingReady, false);
   assert.match(h.current.pendingError ?? '', /manual status storage unavailable/);
-  await h.run((c) => c.prepareReview());
+  await h.run((c) => c.swap());
   assert.equal(h.fixture.calls.orders.length, 0);
   assert.equal(h.fixture.calls.execute, 0);
   h.fixture.storageReadError = null;
@@ -751,15 +750,14 @@ test('manual pending-status storage failure is reported without rejecting or aut
   assert.equal(h.current.pendingError, null);
 });
 
-test('an unresolved swap belongs to its original wallet and cannot restore a review into another wallet', async (t) => {
+test('an unresolved swap belongs to its original wallet and cannot restore itself into another wallet', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   h.fixture.executionOutcome = 'unknown';
   h.fixture.statusError = new Error('Fixture RPC unavailable');
   await h.run((c) => c.setManualAmount('1'));
-  await h.run((c) => c.prepareReview());
   const oldAddress = h.fixture.wallet.address!;
-  await h.run((c) => c.confirmTrade());
+  await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'unknown');
   const originalPending = await h.fixture.store.list(oldAddress);
   const address = Keypair.generate().publicKey.toBase58();
@@ -772,10 +770,19 @@ test('an unresolved swap belongs to its original wallet and cannot restore a rev
   await h.update();
   assert.equal(h.current.phase, 'compose');
   assert.equal(h.current.pendingReady, true);
-  assert.equal(h.current.reviewOrder, null);
+  assert.equal(h.current.activeOrder, null);
   assert.equal(h.current.unknownRequestId, null);
   assert.equal(h.current.resultMessage, null);
   assert.deepEqual(await h.fixture.store.list(oldAddress), originalPending);
   assert.equal((await h.fixture.store.list(address)).length, 0);
   assert.equal(h.fixture.calls.execute, 1);
+});
+
+test('the connected wallet name is passed through to the composer', async (t) => {
+  const h = await createControllerFixture({ active: false });
+  t.after(() => h.dispose());
+  assert.equal(h.current.walletName, null);
+  h.fixture.wallet = { ...h.fixture.wallet, walletName: 'Solflare' } as typeof h.fixture.wallet;
+  await h.update({ active: true });
+  assert.equal(h.current.walletName, 'Solflare');
 });

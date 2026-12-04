@@ -33,7 +33,7 @@ import { createHyperliquidPrices } from '../hyperliquid/prices.js'
 import { createHyperliquidRoutes } from '../hyperliquid/routes.js'
 import { createStoryRoutes } from '../stories/routes.js'
 import { createSwapRoutes } from '../swap/routes.js'
-import { createSqliteSwapExecutionStore } from '../swap/store.js'
+import { createMemorySwapExecutionStore } from '../swap/store.js'
 import {
   iconSourceUrlForAssetId,
   iconSourceUrlForMint,
@@ -231,7 +231,7 @@ export function createApp(config: ApiConfig, options: {
     identity: { resolveRef: resolveTokenRef, warmMintIdentities: registryWarm },
     priorityFeeMaxLamports: config.swapPriorityFeeMaxLamports,
     tradingEnabled: config.swapTradingEnabled,
-    store: createSqliteSwapExecutionStore(config.swapSqlitePath ?? '.data/swap.sqlite'),
+    store: createMemorySwapExecutionStore(),
     observe: (event) => console.info('[swap:event]', JSON.stringify(event)),
   }))
 

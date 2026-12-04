@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
 import test from 'node:test'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { Hono } from 'hono'
 import {
   createMemorySwapExecutionStore,
   createSwapRoutes,
   type SwapIdentityService,
 } from './routes.js'
-import { createSqliteSwapExecutionStore } from './store.js'
 import type { TokenIdentity } from '../tokens/types.js'
 
 const SOL = 'So11111111111111111111111111111111111111112'
@@ -287,6 +283,49 @@ test('signable orders refuse unsupported gasless and JupiterZ signer layouts at 
   }
 })
 
+test('unexpected order failures keep the stable client code and log the cause server-side', async () => {
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    const taker = new URL(String(input)).searchParams.get('taker')
+    return Response.json({
+      requestId: 'provider-request',
+      inputMint: SOL,
+      outputMint: USDC,
+      inAmount: '100',
+      outAmount: '200',
+      otherAmountThreshold: '190',
+      priceImpact: -0.2,
+      feeBps: 5,
+      router: 'metis',
+      routePlan: [{ swapInfo: { label: 'Raydium' }, bps: 10_000 }],
+      prioritizationFeeLamports: '900000',
+      signatureFeeLamports: '5000',
+      slippageBps: 25,
+      expireAt: '2026-08-18T00:01:00.000Z',
+      ...(taker ? { taker, transaction: 'AA==', lastValidBlockHeight: 123 } : { transaction: null }),
+    })
+  }) as typeof fetch
+  // A plain Error from the store is not a SwapGatewayError, so it reaches the catch-all.
+  const store = {
+    saveOrder() { throw new TypeError('disk full') },
+  } as unknown as Parameters<typeof createSwapRoutes>[0]['store']
+  const logged: unknown[][] = []
+  const originalError = console.error
+  console.error = (...args: unknown[]) => { logged.push(args) }
+  try {
+    const response = await buildApp({ fetchImpl, store }).request('/swap/order', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ inputMint: SOL, outputMint: USDC, amountAtomic: '100', taker: WALLET }),
+    })
+    assert.equal(response.status, 502)
+    assert.equal((await response.json() as any).error.code, 'ORDER_UNAVAILABLE')
+  } finally {
+    console.error = originalError
+  }
+  const entry = logged.find((args) => args[0] === '[swap:order:error]')
+  assert.ok(entry, 'expected a [swap:order:error] log line')
+  assert.equal(entry[2], 'TypeError: disk full')
+})
+
 test('order rejects a zero minimum received instead of creating an unbounded trade', async () => {
   const fetchImpl = (async () => Response.json({
     inputMint: SOL,
@@ -496,19 +535,3 @@ test('clients cannot supply Jupiter credentials or routing policy in an order pa
   assert.equal(calls, 0)
 })
 
-test('SQLite execution metadata survives a store reopen without persisting transaction bytes', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'myboon-swap-'))
-  const path = join(dir, 'swap.sqlite')
-  try {
-    const first = createSqliteSwapExecutionStore(path)
-    first.saveOrder({ requestId: 'durable', inputMint: SOL, outputMint: USDC, taker: WALLET, lastValidBlockHeight: '123', createdAt: '2026-08-18T00:00:00.000Z' })
-    first.saveExecution({ requestId: 'durable', outcome: 'unknown', signature: 'sig', slot: null, code: -1001, message: 'unknown', totalInputAmountAtomic: null, totalOutputAmountAtomic: null, inputAmountResultAtomic: null, outputAmountResultAtomic: null, updatedAt: '2026-08-18T00:00:01.000Z' })
-    const reopened = createSqliteSwapExecutionStore(path)
-    assert.equal(reopened.getOrder('durable')?.lastValidBlockHeight, '123')
-    assert.equal(reopened.getExecution('durable')?.outcome, 'unknown')
-    reopened.deleteExecution('durable')
-    assert.equal(reopened.getExecution('durable'), null)
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-})

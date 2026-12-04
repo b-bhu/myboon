@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { exchangeRateValue, formatBalance, formatTook, swapReceiptLine, swapSliderCopy } from './swap.display';
+import { amountFontSize, exchangeRate, exchangeRateValue, formatBalance, formatTook, minimumReceivedLabel, swapReceiptLine, swapSliderCopy } from './swap.display';
 import type { SwapOrderResponse, SwapToken } from './swap.types';
 
 const input: SwapToken = {
@@ -16,12 +16,19 @@ const output: SwapToken = {
   decimals: 9,
 };
 
-test('formatBalance keeps exact atomic values and always shows three decimals', () => {
+test('formatBalance reads atomic values exactly and follows the shared number rule', () => {
   assert.equal(formatBalance(undefined, 6), '—');
-  assert.equal(formatBalance('0', 6), '0.000');
-  assert.equal(formatBalance('123456789', 6), '123.456');
-  assert.equal(formatBalance('1', 6), '0.000');
-  assert.equal(formatBalance('123456789012345678901234567890', 6), '123456789012345678901234.567');
+  assert.equal(formatBalance('0', 6), '0');
+  assert.equal(formatBalance('123456789', 6), '123.4567');
+  assert.equal(formatBalance('1', 6), '0.000001');
+  assert.equal(formatBalance('2995000000', 9), '2.995');
+  assert.equal(formatBalance('123456789012345678901234567890', 6), '123456789012345678901234.5678');
+});
+
+test('exchangeRate uses the shared number rule', () => {
+  const order = { inputMint: input.address, outputMint: output.address, inAmountAtomic: '1000000', outAmountAtomic: '15083333' } as SwapOrderResponse;
+  assert.equal(exchangeRate(order, input, output), '1 IN = 0.01508 OUT');
+  assert.equal(exchangeRate(null, input, output), '—');
 });
 
 test('exchangeRateValue returns a numeric rate only for the matching pair', () => {
@@ -124,11 +131,51 @@ test('swapSliderCopy no-route shows the reason and the suggested chain', () => {
 
 test('swapReceiptLine and formatTook build the done-state copy', () => {
   assert.equal(
-    swapReceiptLine({ sent: '1 SOL', got: '142.3 USDC', time: '5:31 PM IST' }),
-    'Receipt: sent 1 SOL · got 142.3 USDC · 5:31 PM IST',
+    swapReceiptLine({ sent: '1 SOL', got: '142.3 USDC' }),
+    'Receipt: sent 1 SOL · got 142.3 USDC',
   );
   assert.equal(formatTook(4200), '4s');
   assert.equal(formatTook(65000), '1m 5s');
   assert.equal(formatTook(null), '—');
   assert.equal(swapSliderCopy({ state: 'done', fees: '~0.00005 SOL', time: formatTook(4000), received: '142.3 USDC' }).small, 'Done · ~0.00005 SOL fees · took 4s');
+});
+
+function orderFixture(overrides: Partial<SwapOrderResponse>): SwapOrderResponse {
+  return {
+    kind: 'quote',
+    requestId: 'r',
+    inputMint: 'input',
+    outputMint: 'output',
+    taker: null,
+    inAmountAtomic: '1000000',
+    outAmountAtomic: '2000000000',
+    minimumOutAmountAtomic: '2000000000',
+    slippageBps: 50,
+    ...overrides,
+  } as SwapOrderResponse;
+}
+
+test('amountFontSize keeps short amounts at full size and shrinks long ones', () => {
+  assert.equal(amountFontSize('0.5'), 34);
+  assert.equal(amountFontSize('123456'), 34);
+  assert.ok(amountFontSize('1234567890') < amountFontSize('123456789'));
+  assert.ok(amountFontSize('123456789012345678') >= 16);
+  assert.equal(amountFontSize('123456789012345678901234'), 16);
+});
+
+test('minimumReceivedLabel uses the server minimum when it carries a margin', () => {
+  const order = orderFixture({ minimumOutAmountAtomic: '1990000000' });
+  assert.equal(minimumReceivedLabel(order, 9), '1.99');
+  assert.equal(minimumReceivedLabel(orderFixture({ minimumOutAmountAtomic: '4495000' }), 9), '0.004495');
+});
+
+test('minimumReceivedLabel applies the quote slippage when a keyless quote has no margin', () => {
+  // 2 OUT less 0.5% is 1.99 OUT, rounded down.
+  assert.equal(minimumReceivedLabel(orderFixture({ slippageBps: 50 }), 9), '1.99');
+});
+
+test('minimumReceivedLabel falls back to the 0.5% Auto default and never shows the full output', () => {
+  // No slippage on the quote: 2 OUT less 0.5% is 1.99 OUT, shown as an estimate.
+  assert.equal(minimumReceivedLabel(orderFixture({ slippageBps: 0 }), 9), '≈ 1.99');
+  assert.equal(minimumReceivedLabel(null, 9), '—');
 });

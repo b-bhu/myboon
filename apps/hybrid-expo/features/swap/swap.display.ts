@@ -1,4 +1,5 @@
 import { formatAtomicAmount } from '@/features/swap/swap.math';
+import { formatTokenAtomic, formatTokenNumber } from '@/features/swap/swap.format';
 import type { SwapOrderResponse, SwapToken } from '@/features/swap/swap.types';
 
 /** Fee split shown behind the slider's "i" button: execution, app and swap cost. */
@@ -87,8 +88,8 @@ export function swapSliderCopy(input: SwapSliderCopyInput): SwapSliderCopy {
 }
 
 /** One-line receipt shown in place of the facts row after a Swap completes. */
-export function swapReceiptLine(input: { sent: string; got: string; time: string }): string {
-  return `Receipt: sent ${input.sent} · got ${input.got} · ${input.time}`;
+export function swapReceiptLine(input: { sent: string; got: string; time?: string }): string {
+  return `Receipt: sent ${input.sent} · got ${input.got}${input.time ? ` · ${input.time}` : ''}`;
 }
 
 /** "4s" under a minute, "1m 5s" above; "—" when the start was not seen. */
@@ -107,8 +108,31 @@ export function exchangeRate(
     return '—';
   const rate = exchangeRateValue(order, input, output);
   return rate !== null
-    ? `1 ${input.symbol} = ${rate.toLocaleString('en-US', { maximumSignificantDigits: 8 })} ${output.symbol}`
+    ? `1 ${input.symbol} = ${formatTokenNumber(rate)} ${output.symbol}`
     : 'Unavailable';
+}
+
+/** Jupiter's default Auto tolerance, used only when a quote carries no slippage at all. */
+const AUTO_FALLBACK_SLIPPAGE_BPS = 50;
+
+/**
+ * The "Min received" number. Keyless quotes can come back with no slippage
+ * margin (minimum equals the full output), so the minimum is worked out from
+ * the quote's slippage: shown as-is when that is set, or as "≈" with the
+ * 0.5% Auto default when the quote has none. Returns the number only; the
+ * caller adds the symbol. "—" when there is no quote.
+ */
+export function minimumReceivedLabel(order: SwapOrderResponse | null, decimals: number): string {
+  if (!order) return '—';
+  if (order.minimumOutAmountAtomic !== order.outAmountAtomic) {
+    return formatTokenAtomic(order.minimumOutAmountAtomic, decimals);
+  }
+  if (!/^\d+$/.test(order.outAmountAtomic)) return '—';
+  const hasSlippage = order.slippageBps > 0 && order.slippageBps < 10_000;
+  const bps = hasSlippage ? order.slippageBps : AUTO_FALLBACK_SLIPPAGE_BPS;
+  const floored = (BigInt(order.outAmountAtomic) * BigInt(10_000 - bps)) / 10_000n;
+  const number = formatTokenAtomic(floored.toString(), decimals);
+  return hasSlippage ? number : `≈ ${number}`;
 }
 
 /** Returns the pair rate for numeric consumers such as compact inline metrics. */
@@ -126,23 +150,20 @@ export function exchangeRateValue(
   return pay > 0 && Number.isFinite(rate) ? rate : null;
 }
 
-/** Formats an atomic balance without converting it through JavaScript's lossy Number type. */
-export function formatBalance(value: string | undefined, decimals: number): string {
-  if (
-    value === undefined ||
-    !/^\d+$/.test(value) ||
-    !Number.isInteger(decimals) ||
-    decimals < 0 ||
-    decimals > 18
-  ) {
-    return '—';
-  }
+/**
+ * Font size for an amount, so a long one shrinks instead of clipping on the
+ * left. Up to six characters keep the full 34px; each extra character takes a
+ * little off, down to 16px.
+ */
+export function amountFontSize(text: string): number {
+  const length = text.length;
+  if (length <= 6) return 34;
+  return Math.max(16, Math.floor(34 - (length - 6) * 2.4));
+}
 
-  const atomic = BigInt(value);
-  const base = 10n ** BigInt(decimals);
-  const whole = atomic / base;
-  const fraction = (atomic % base).toString().padStart(decimals, '0');
-  return `${whole}.${fraction.slice(0, 3).padEnd(3, '0')}`;
+/** A balance in the shared number format; atomic strings are read exactly, never through Number. */
+export function formatBalance(value: string | undefined, decimals: number): string {
+  return formatTokenAtomic(value, decimals);
 }
 
 export function providerFee(order: SwapOrderResponse, input: SwapToken, output: SwapToken): string {

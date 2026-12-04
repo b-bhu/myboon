@@ -28,12 +28,12 @@ export function HomeNavigation({
           accessibilityLabel={label}
           accessibilityState={{ selected: selected === id }}
           onPress={() => onSelect(id)}
-          style={[styles.destination, selected === id && styles.selected]}
+          style={styles.destination}
         >
           <MaterialIcons
             name={icon}
             size={20}
-            color={selected === id ? tokens.colors.bone : tokens.colors.textDim}
+            color={selected === id ? tokens.colors.primaryDim : tokens.colors.textDim}
           />
           <Text style={[styles.label, selected === id && styles.selectedLabel]}>{label}</Text>
         </Pressable>
@@ -63,7 +63,7 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
     borderRadius: 7,
   },
-  selected: { backgroundColor: tokens.colors.surface, borderColor: tokens.colors.borderMuted },
+  // Active tab: gold icon and label, no box (wallet.html .tabs .on).
   label: { color: tokens.colors.textDim, fontSize: 12, fontWeight: '600' },
-  selectedLabel: { color: tokens.colors.bone },
+  selectedLabel: { color: tokens.colors.primaryDim },
 });

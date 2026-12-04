@@ -10,6 +10,9 @@ import { Keypair, TransactionMessage, VersionedTransaction } from '@solana/web3.
 import * as math from './swap.math';
 import * as pending from './swap.pending';
 import * as core from './swap.controller.core';
+import * as errors from './swap.errors';
+import * as format from './swap.format';
+import * as pairMemory from './swap.pair-memory';
 import type { SwapController, SwapControllerOptions } from './useSwapController';
 import type {
   SwapExecuteResponse,
@@ -78,18 +81,21 @@ export async function createControllerFixture(
   const fixture = {
     calls,
     store,
+    /** The app storage behind pending swaps and the remembered pair. */
+    storage,
     tokens,
     storageReadError: null as Error | null,
     storageWriteRequest: null as null | (() => Promise<void>),
     balances: { [fixtureSol]: '3000000000', [fixtureUsdc]: '1000000000' } as Record<string, string>,
     balanceError: null as Error | null,
+    /** Full balance rows (symbol, decimals, USD value); defaults to mint and amount only. */
+    heldTokens: null as null | Record<string, unknown>[],
     balanceRequest: null as null | (() => Promise<Record<string, string>>),
     quoteRequest: null as null | ((request: SwapOrderRequest) => Promise<SwapOrderResponse>),
     orderRequest: null as null | ((request: SwapOrderRequest) => Promise<SwapOrderResponse>),
     searchRequest: null as null | ((query: string) => Promise<SwapToken[]>),
     validationError: null as Error | null,
     simulationError: null as Error | null,
-    simulationWarning: null as string | null,
     signatureStatus: null as null | { err: unknown; confirmationStatus: string },
     statusError: null as Error | null,
     blockHeight: 100,
@@ -197,6 +203,7 @@ export async function createControllerFixture(
     fetchSwapTokens: async () => tokens,
     searchSwapTokens: async (query: string) =>
       fixture.searchRequest ? fixture.searchRequest(query) : tokens,
+    sameOriginIconUrl: () => undefined,
     fetchTokenPrices: async () => ({
       prices: [
         { mint: fixtureSol, usdPrice: 150 },
@@ -211,7 +218,9 @@ export async function createControllerFixture(
       if (fixture.balanceError) throw fixture.balanceError;
       const values = fixture.balanceRequest ? await fixture.balanceRequest() : fixture.balances;
       return {
-        data: { tokens: Object.entries(values).map(([mint, amount]) => ({ mint, amount })) },
+        data: {
+          tokens: fixture.heldTokens ?? Object.entries(values).map(([mint, amount]) => ({ mint, amount })),
+        },
       };
     }
   }
@@ -235,6 +244,9 @@ export async function createControllerFixture(
     '@/features/swap/swap.math': math,
     '@/features/swap/swap.pending': pending,
     '@/features/swap/swap.controller.core': core,
+    '@/features/swap/swap.errors': errors,
+    '@/features/swap/swap.format': format,
+    '@/features/swap/swap.pair-memory': pairMemory,
     '@/features/swap/swap-transaction-validation': {
       validateSwapTransactionForSigning: async () => {
         calls.validate++;
@@ -244,7 +256,7 @@ export async function createControllerFixture(
       simulateValidatedSwap: async () => {
         calls.simulate++;
         if (fixture.simulationError) throw fixture.simulationError;
-        return { unavailableWarning: fixture.simulationWarning };
+        return { balanceChanges: { nativeLamports: { before: '0', after: '0', delta: '0' }, tokens: [] } };
       },
       finalizeWalletSignedSwapTransaction: async ({
         signedTransaction,
@@ -289,6 +301,8 @@ export async function createControllerFixture(
       Error,
       setTimeout,
       clearTimeout,
+      setInterval,
+      clearInterval,
     },
     { filename: 'useSwapController.fixture.js' },
   );

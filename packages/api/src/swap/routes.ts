@@ -857,6 +857,12 @@ export function createSwapRoutes(config: CreateSwapRoutesConfig): Hono {
       observe({ event: 'order', at: nowIso(), requestId: normalized.requestId, ok: true, durationMs: Date.now() - startedAt, orderKind: normalized.kind })
       return c.json(normalized)
     } catch (error) {
+      // Unexpected failures collapse to ORDER_UNAVAILABLE for the client; keep the
+      // cause in the server log. Name and message only: no body, no transaction bytes.
+      if (!(error instanceof SwapGatewayError)) {
+        const detail = error instanceof Error ? `${error.name}: ${error.message.slice(0, 200)}` : 'non-error value thrown'
+        console.error('[swap:order:error]', requestId, detail)
+      }
       const gatewayError = error instanceof SwapGatewayError ? error : new SwapGatewayError('ORDER_UNAVAILABLE', 'Swap order is unavailable.', 502, true)
       observe({ event: 'order', at: nowIso(), requestId, ok: false, durationMs: Date.now() - startedAt, code: gatewayError.code, orderKind: body.taker ? 'signable' : 'quote' })
       return errorResponse(c, gatewayError, requestId)
