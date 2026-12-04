@@ -79,6 +79,7 @@ function loadSwitch(modes?: { id: string; label: string; enabled: boolean }[]) {
     if (name === '@/features/swap/swap.theme') return { swapTheme: { gold: '#FFD166', navy: '#031F2C' } };
     if (name === 'react') return React;
     if (name === 'react-native') return reactNativeMocks;
+    if (name === '@expo/vector-icons/MaterialIcons') return () => React.createElement('MaterialIcons');
     throw new Error(`unexpected require: ${name}`);
   };
   runInNewContext(

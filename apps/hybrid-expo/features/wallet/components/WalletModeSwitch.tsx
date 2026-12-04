@@ -1,3 +1,4 @@
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useEffect, useRef, useState } from 'react';
 import { Dimensions, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { swapTheme as color } from '@/features/swap/swap.theme';
@@ -5,6 +6,15 @@ import {
   WALLET_ACTION_MODES,
   type WalletActionMode,
 } from '@/features/wallet/wallet-mode';
+
+// Icons from the app's MaterialIcons set, matching the mock's mode glyphs:
+// ⇅ swap, ⇄ move, send arrow, receive download arrow.
+const MODE_ICONS: Record<WalletActionMode, 'swap-vert' | 'swap-horiz' | 'send' | 'download'> = {
+  swap: 'swap-vert',
+  move: 'swap-horiz',
+  send: 'send',
+  receive: 'download',
+};
 
 /**
  * Wallet action mode switch — Swap | Move | Send | Receive (issue #715,
@@ -21,6 +31,7 @@ import {
 
 type SegmentNode = { measureInWindow: (callback: (x: number, y: number, w: number, h: number) => void) => void };
 
+const MODE_LABEL_INK = 'rgba(2,27,38,0.69)';
 const TOOLTIP_AUTO_DISMISS_MS = 1800;
 const TOOLTIP_WIDTH = 104;
 
@@ -98,6 +109,11 @@ export function WalletModeSwitch({
           accessibilityHint={option.enabled ? 'Switch to this mode' : 'Coming soon'}
           style={[styles.segment, mode === option.id && styles.segmentOn]}
         >
+          <MaterialIcons
+            name={MODE_ICONS[option.id]}
+            size={15}
+            color={mode === option.id ? color.gold : MODE_LABEL_INK}
+          />
           <Text style={[styles.label, mode === option.id && styles.labelOn]}>
             {option.label}
           </Text>
@@ -134,6 +150,8 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 34,
     borderRadius: 8,
+    flexDirection: 'row',
+    gap: 5,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -141,7 +159,7 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13,
     fontWeight: '600',
-    color: 'rgba(2,27,38,0.69)',
+    color: MODE_LABEL_INK,
   },
   labelOn: { color: color.gold },
   backdrop: {
