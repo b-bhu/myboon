@@ -36,7 +36,14 @@ export function useWallet() {
   }, [wallet, connected, connect]);
 
   const handleConnect = useCallback(async (walletName?: WalletName | string) => {
-    const targetName = walletName ?? wallets[0]?.adapter.name;
+    // With no wallet named, prefer an installed Solflare over whatever extension
+    // the browser happens to report first (often Backpack), then fall back to
+    // the first installed wallet, then the first wallet listed at all.
+    const installed = wallets.filter(({ readyState }) => readyState === 'Installed');
+    const targetName = walletName
+      ?? installed.find(({ adapter }) => adapter.name.toLowerCase().includes('solflare'))?.adapter.name
+      ?? installed[0]?.adapter.name
+      ?? wallets[0]?.adapter.name;
     if (!targetName) {
       throw new Error('No Solana wallet extension found');
     }
