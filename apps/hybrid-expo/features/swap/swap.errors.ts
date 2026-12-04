@@ -53,6 +53,15 @@ export function plainSwapError(kind: SwapFailureKind): PlainSwapError {
   return { kind, ...COPY[kind] };
 }
 
+/** The price moved past what the user saw, or the quote ran out, before anything was signed. */
+export class SwapPriceChangedError extends Error {
+  readonly code = 'PRICE_CHANGED';
+  constructor(message = 'The price moved beyond the quote the user saw.') {
+    super(message);
+    this.name = 'SwapPriceChangedError';
+  }
+}
+
 /** A transaction that was sent and failed on chain, or that the execute call reported as failed. */
 export class SwapExecutionError extends Error {
   readonly code = 'EXECUTE_FAILED';
@@ -130,7 +139,7 @@ export function describeSwapError(
     return plainSwapError('rejected');
   if (stage === 'quote' && isNoRouteError(error)) return plainSwapError('no-route');
   if (code === 'INSUFFICIENT_SOL_FOR_FEES') return plainSwapError('no-sol');
-  if (code === 'SIMULATED_OUTPUT_BELOW_MINIMUM') return plainSwapError('price-changed');
+  if (code === 'SIMULATED_OUTPUT_BELOW_MINIMUM' || code === 'PRICE_CHANGED') return plainSwapError('price-changed');
   if (code === 'SIMULATION_FAILED') return plainSwapError(chainErrorKind((details as { err?: unknown } | undefined)?.err));
   if (code === 'EXECUTE_FAILED') {
     return plainSwapError(chainErrorKind(typeof providerCode === 'number' ? `code ${providerCode}` : message));

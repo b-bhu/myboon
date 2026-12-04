@@ -11,6 +11,10 @@ export interface SwapToken {
   decimals: number;
   logoURI?: string;
   balanceAtomic?: string;
+  /** USD value of the held balance; only on tokens read from the wallet's balances. */
+  usdValue?: number | null;
+  /** False when the token data does not mark the token verified (shown with a warning badge). */
+  verified?: boolean;
 }
 
 export interface SpotTokenSummary {
@@ -130,11 +134,8 @@ export interface SwapExecuteResponse {
 export type SwapExecutionPhase =
   | 'compose'
   | 'picker'
-  | 'quoting'
-  | 'reviewing'
-  | 'ordering'
-  | 'validating'
-  | 'simulating'
+  /** Building the order, checking it and simulating it: the slider says "Preparing…". */
+  | 'preparing'
   | 'awaiting_signature'
   | 'executing'
   | 'confirmed'

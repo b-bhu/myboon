@@ -336,13 +336,12 @@ export function createNativeSwapFixture(
     },
     simulateValidatedSwap: async () => {
       if (fixtureCase === 'simulation-refused') throw new Error('Fixture simulation refused.');
-      const balanceChanges = {
-        nativeLamports: { before: '0', after: '0', delta: '0' },
-        tokens: [],
+      // The check is never skipped: when the RPC cannot simulate, the swap does not go on.
+      if (fixtureCase === 'simulation-unavailable')
+        throw Object.assign(new Error('Fixture simulation is unavailable.'), { code: 'SIMULATION_DATA_UNAVAILABLE' });
+      return {
+        balanceChanges: { nativeLamports: { before: '0', after: '0', delta: '0' }, tokens: [] },
       };
-      return fixtureCase === 'simulation-unavailable'
-        ? { balanceChanges, unavailableWarning: 'Fixture simulation is unavailable.' }
-        : { balanceChanges };
     },
     finalizeWalletSignedSwapTransaction: async ({ signedTransaction }) => signedTransaction,
     notifyWalletDataChanged: () => { state.refreshCalls += 1; emit(); },
