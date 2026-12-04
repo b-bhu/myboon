@@ -4,13 +4,17 @@
 # public entity-manager dedupe keys, not credentials.
 # #745: PUSD_TOKEN_ADDRESS is a Polygon contract address (a public on-chain
 # identifier), but generic-api-key trips on the "token" + hex-value shape.
+# #1044: wallet.move.runs.v1 is the AsyncStorage key name for saved Move
+# runs, not a credential; generic-api-key trips on the KEY-named const and
+# the PR-history scan keeps flagging the earlier commit.
 title = "myboon"
 
 [extend]
 useDefault = true
 
 [allowlist]
-description = "Catch-up POC item_key values and public Polygon contract addresses, not credentials"
+description = "Catch-up POC item_key values, public Polygon contract addresses, and the Move runs AsyncStorage key name, not credentials"
 paths = ['''(^|/)packages/collectors/artifacts/catch-up-poc/snapshot\.json$''']
 # Matches regardless of whether the captured secret keeps the 0x prefix.
-regexes = ['''(0x)?c011a7e12a19f7b1f670d46f03b03f3342e82dfb''']
+regexes = ['''(0x)?c011a7e12a19f7b1f670d46f03b03f3342e82dfb''',
+  '''wallet\.move\.runs\.v1''']
