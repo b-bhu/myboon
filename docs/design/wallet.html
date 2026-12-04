@@ -293,13 +293,15 @@ const NETS={polymarket:'Polygon',phoenix:'Solana',pacifica:'Solana',meteora:'Sol
 /* ===== Move ===== */
 function route(S){
  const a=S.from,b=S.to,amt=S.amount,ua=unitOf(a),usdIn=amt*priceOf(a);
+ if(amt>BAL(a))return {ok:false,small:`Not possible · Not enough ${isApp(a)?'USDC in '+NAME(a):ua}`,big:'Lower the amount'};
+ if(a==='pacifica'&&usdIn<=1)return {ok:false,small:'Not possible · Pacifica charges $1 to withdraw',big:'Enter more than $1'};
  if(b==='pacifica'&&usdIn<1)return {ok:false,small:'Not possible · Pacifica needs at least $1',big:'Enter $1 or more'};
- const steps=[],locs=[];let here=isApp(a)?NAME(a):'your Solana wallet';
- const add=(t,next)=>{steps.push(t);locs.push(here);here=next};
- if(a==='polymarket')add('Withdrawing from Polymarket','your Solana wallet');
- else if(isApp(a))add('Withdrawing from '+NAME(a),'your Solana wallet');
+ const steps=[],locs=[];let here=isApp(a)?NAME(a):'your Solana wallet',held=[amt,ua];
+ const add=(t,next,nh)=>{steps.push(t);locs.push({where:here,amt:held[0],sym:held[1]});here=next;if(nh)held=nh};
+ if(a==='polymarket')add('Withdrawing from Polymarket','your Solana wallet',[usdIn,'USDC']);
+ else if(isApp(a))add('Withdrawing from '+NAME(a),'your Solana wallet',[usdIn-(a==='pacifica'?1:0),'USDC']);
  const have=isApp(a)?'USDC':ua,need=isApp(b)?'USDC':unitOf(b),swap=have!==need;
- if(swap)add(`Swapping ${have} → ${need}`,'your Solana wallet');
+ if(swap)add(`Swapping ${have} → ${need}`,'your Solana wallet',[held[0]*priceOf(isApp(a)?'t:usdc':a)/(need==='USDC'?1:priceOf('t:'+(TOK.solana.find(t=>t[1]===need)||['usdc'])[0]))*0.997,need]);
  if(b==='polymarket')add('Depositing to Polymarket',NAME(b));
  else if(isApp(b))add('Depositing to '+NAME(b),NAME(b));
  const cross=a==='polymarket'||b==='polymarket',exec=cross?0.18:0.01,app=a==='pacifica'?1:0,swp=swap?+(usdIn*0.003).toFixed(2):0,total=+(exec+app+swp).toFixed(2);
@@ -432,8 +434,8 @@ function colsMid(S){
    sentTxt=`${fmt(P,amt)} ${P[1]}`;gotTxt=`${fmt(G,R.recv)} ${G[1]}`;when='5:31 PM IST'}
  }
  const n=R.ok?R.steps.length:0;
- const body=`<div class="mv-amt"><button class="big${neg?' dn':''}" data-kb="1">${amtTxt}${S.kb?'<i class="caret"></i>':''}<span>${unit}</span></button>${st==='done'&&R.ok?`<div class="rcpt">Receipt: sent <b>${sentTxt}</b> · got <b>${gotTxt}</b>${when?' · '+when:''}</div>`:move&&st==='failed'&&R.ok?`<div class="rcpt">Your <b>${amtTxt} ${unit}</b> is in <b>${R.locs[S.step-1]}</b></div>`:chipsC(S)}</div>`;
- const sw=R.ok?swipe(S,{small,big:strong,done,doneSmall,failSmall:`Step ${S.step} of ${n} failed · money is safe`,qi:1},R)
+ const body=`<div class="mv-amt"><button class="big${neg?' dn':''}" data-kb="1">${amtTxt}${S.kb?'<i class="caret"></i>':''}<span>${unit}</span></button>${st==='done'&&R.ok?`<div class="rcpt">Receipt: sent <b>${sentTxt}</b> · got <b>${gotTxt}</b>${when?' · '+when:''}</div>`:move&&st==='failed'&&R.ok?(L=>`<div class="rcpt">Your <b>${L.sym==='USDC'?n2(L.amt):fq(+L.amt.toFixed(4))} ${L.sym}</b> is in <b>${L.where}</b></div>`)(R.locs[S.step-1]):chipsC(S)}</div>`;
+ const sw=R.ok?swipe(S,{small,big:strong,done,doneSmall,failSmall:`Step ${S.step} of ${n} failed · money is safe`,qi:1,...(move&&S.checking?{pendSmall:`Step ${S.step} of ${n} · checking`,pendBig:'Tap to check again'}:{})},R)
   :move?swipe(S,{off:1,small:R.small,big:R.big}):swipe(S,{off:1,fix:R.side,small:`No route · ${R.bad} not supported yet`,big:`Tap to use ${R.fix.replace('Use ','')}`});
  return bay+body+sw;
 }
@@ -738,7 +740,7 @@ const OPENQ={
  strip:'Does a market screen keep a \u201cyour position here\u201d strip? PRD recommends yes. Drawn here as one frame.'
 };
 const G=[
- {h:'1. Action panel: four modes, one height',cls:' cmp',d:'Swap | Move | Send | Receive, with Swap first and the default. Swap is the vertical layout: You pay card, You receive card, then rate, slippage and minimum received, and the slider. Move is two columns: From on the left, To on the right, each with a chain dial and that chain\u2019s wallet and apps below it; its amount and the 25/50/75/Max chips sit just above the slider. Send and Receive use cards. The panel body is a fixed 430px (gold area 552px = 65% of 844); the dashed line marks its bottom edge and sits at the same place in every frame.',fr:[
+ {h:'1. Action panel: four modes, one height',cls:' cmp',d:'Swap | Move | Send | Receive, with Swap first and the default. Swap is the vertical layout: You pay card, You receive card, then rate, slippage and minimum received, and the slider. Move is two columns: From on the left (what you hold: app cash, then Solana wallet tokens), To on the right (apps, Solana tokens, Other token\u2026), no chain dial; its amount and the 25/50/75/Max chips sit just above the slider. Send and Receive use cards. The panel body is a fixed 430px (gold area 552px = 65% of 844); the dashed line marks its bottom edge and sits at the same place in every frame.',fr:[
   {t:'Swap (default)',c:'You pay, flip, You receive. Rate, slippage and minimum received sit under the cards. Same chain only (Jupiter); moving across chains is Move.',s:{mode:'swap'},rl:1},
   {t:'Move',c:'From | To, no chain dials. From lists what you hold: cash in Polymarket, Phoenix and Pacifica, then the tokens in your Solana wallet. To lists the same apps and Solana tokens, plus Other token\u2026 (the Swap search). The route is worked out for you; the slider shows steps, fees and time.',s:{mode:'move'},rl:1},
   {t:'Send',c:'Card A is the token and amount, card B is the address. Shown filled in.',s:{mode:'send',sendF:1},rl:1,o:'send'},
@@ -756,7 +758,8 @@ const G=[
   {t:'In progress',c:'Slider shows Step 2 of 3 and the step. Dials, lists and chips lock.',s:{mode:'move',stage:'pending',step:2},rl:1},
   {t:'Done (receipt)',c:'Chips become a one-line receipt. The slider turns green with fees and time.',s:{mode:'move',stage:'done'},rl:1},
   {t:'Failed',c:'Slider names the failed step and is a retry from that step. The line above it says where the money is now. Finished steps never run again.',s:{mode:'move',stage:'failed',step:2},rl:1},
-  {t:'Not possible',c:'Below an app minimum. The slider turns off and says why.',s:{mode:'move',from:'t:usdc',to:'pacifica',amount:0.5},rl:1}]},
+  {t:'Not possible',c:'Below an app minimum. The slider turns off and says why.',s:{mode:'move',from:'t:usdc',to:'pacifica',amount:0.5},rl:1},
+  {t:'Checking',c:'The step was sent but its result is not known yet (the app was closed, or the network dropped). Tapping checks the status again; it never signs again.',s:{mode:'move',stage:'pending',step:1,checking:1},rl:1}]},
  {h:'4. Move prefilled from an app',d:'Deposit fills To, Withdraw fills From. The prefilled row is tagged and locked; the other side defaults to USDC in the Solana wallet and can be changed.',fr:[
   {t:'Arriving: the strip',c:'Step 1. On the app view, tap Deposit (or Withdraw).',s:{pull:1,app:'polymarket',hint:'dep'},h:844},
   {t:'Deposit to Polymarket',c:'Step 2. To = Polymarket, prefilled. From = USDC in the Solana wallet.',s:{mode:'move',from:'t:usdc',to:'polymarket',pre:'to'},rl:1,o:'poly'},
