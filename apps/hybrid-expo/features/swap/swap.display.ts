@@ -1,4 +1,5 @@
 import { formatAtomicAmount } from '@/features/swap/swap.math';
+import { formatTokenAtomic, formatTokenNumber } from '@/features/swap/swap.format';
 import type { SwapOrderResponse, SwapToken } from '@/features/swap/swap.types';
 
 /** Fee split shown behind the slider's "i" button: execution, app and swap cost. */
@@ -107,7 +108,7 @@ export function exchangeRate(
     return '—';
   const rate = exchangeRateValue(order, input, output);
   return rate !== null
-    ? `1 ${input.symbol} = ${rate.toLocaleString('en-US', { maximumSignificantDigits: 8 })} ${output.symbol}`
+    ? `1 ${input.symbol} = ${formatTokenNumber(rate)} ${output.symbol}`
     : 'Unavailable';
 }
 
@@ -124,13 +125,13 @@ const AUTO_FALLBACK_SLIPPAGE_BPS = 50;
 export function minimumReceivedLabel(order: SwapOrderResponse | null, decimals: number): string {
   if (!order) return '—';
   if (order.minimumOutAmountAtomic !== order.outAmountAtomic) {
-    return formatAtomicAmount(order.minimumOutAmountAtomic, decimals, 8);
+    return formatTokenAtomic(order.minimumOutAmountAtomic, decimals);
   }
   if (!/^\d+$/.test(order.outAmountAtomic)) return '—';
   const hasSlippage = order.slippageBps > 0 && order.slippageBps < 10_000;
   const bps = hasSlippage ? order.slippageBps : AUTO_FALLBACK_SLIPPAGE_BPS;
   const floored = (BigInt(order.outAmountAtomic) * BigInt(10_000 - bps)) / 10_000n;
-  const number = formatAtomicAmount(floored.toString(), decimals, 8);
+  const number = formatTokenAtomic(floored.toString(), decimals);
   return hasSlippage ? number : `≈ ${number}`;
 }
 
@@ -160,23 +161,9 @@ export function amountFontSize(text: string): number {
   return Math.max(16, Math.floor(34 - (length - 6) * 2.4));
 }
 
-/** Formats an atomic balance without converting it through JavaScript's lossy Number type. */
+/** A balance in the shared number format; atomic strings are read exactly, never through Number. */
 export function formatBalance(value: string | undefined, decimals: number): string {
-  if (
-    value === undefined ||
-    !/^\d+$/.test(value) ||
-    !Number.isInteger(decimals) ||
-    decimals < 0 ||
-    decimals > 18
-  ) {
-    return '—';
-  }
-
-  const atomic = BigInt(value);
-  const base = 10n ** BigInt(decimals);
-  const whole = atomic / base;
-  const fraction = (atomic % base).toString().padStart(decimals, '0');
-  return `${whole}.${fraction.slice(0, 3).padEnd(3, '0')}`;
+  return formatTokenAtomic(value, decimals);
 }
 
 export function providerFee(order: SwapOrderResponse, input: SwapToken, output: SwapToken): string {

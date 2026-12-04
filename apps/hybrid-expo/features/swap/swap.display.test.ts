@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { amountFontSize, exchangeRateValue, formatBalance, formatTook, minimumReceivedLabel, swapReceiptLine, swapSliderCopy } from './swap.display';
+import { amountFontSize, exchangeRate, exchangeRateValue, formatBalance, formatTook, minimumReceivedLabel, swapReceiptLine, swapSliderCopy } from './swap.display';
 import type { SwapOrderResponse, SwapToken } from './swap.types';
 
 const input: SwapToken = {
@@ -16,12 +16,19 @@ const output: SwapToken = {
   decimals: 9,
 };
 
-test('formatBalance keeps exact atomic values and always shows three decimals', () => {
+test('formatBalance reads atomic values exactly and follows the shared number rule', () => {
   assert.equal(formatBalance(undefined, 6), '—');
-  assert.equal(formatBalance('0', 6), '0.000');
-  assert.equal(formatBalance('123456789', 6), '123.456');
-  assert.equal(formatBalance('1', 6), '0.000');
-  assert.equal(formatBalance('123456789012345678901234567890', 6), '123456789012345678901234.567');
+  assert.equal(formatBalance('0', 6), '0');
+  assert.equal(formatBalance('123456789', 6), '123.4567');
+  assert.equal(formatBalance('1', 6), '0.000001');
+  assert.equal(formatBalance('2995000000', 9), '2.995');
+  assert.equal(formatBalance('123456789012345678901234567890', 6), '123456789012345678901234.5678');
+});
+
+test('exchangeRate uses the shared number rule', () => {
+  const order = { inputMint: input.address, outputMint: output.address, inAmountAtomic: '1000000', outAmountAtomic: '15083333' } as SwapOrderResponse;
+  assert.equal(exchangeRate(order, input, output), '1 IN = 0.01508 OUT');
+  assert.equal(exchangeRate(null, input, output), '—');
 });
 
 test('exchangeRateValue returns a numeric rate only for the matching pair', () => {
@@ -159,6 +166,7 @@ test('amountFontSize keeps short amounts at full size and shrinks long ones', ()
 test('minimumReceivedLabel uses the server minimum when it carries a margin', () => {
   const order = orderFixture({ minimumOutAmountAtomic: '1990000000' });
   assert.equal(minimumReceivedLabel(order, 9), '1.99');
+  assert.equal(minimumReceivedLabel(orderFixture({ minimumOutAmountAtomic: '4495000' }), 9), '0.004495');
 });
 
 test('minimumReceivedLabel applies the quote slippage when a keyless quote has no margin', () => {
