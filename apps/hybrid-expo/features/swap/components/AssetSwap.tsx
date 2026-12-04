@@ -198,7 +198,8 @@ export function AssetSwap({
 }
 
 const styles = StyleSheet.create({
-  stack: { gap: 0 },
+  // One dark panel holds both cards, the facts row, the failure line and the slider (mock "Swap (default)").
+  stack: { backgroundColor: color.navy, borderRadius: color.composerRadius, padding: 12, gap: 0 },
   assetCard: {
     backgroundColor: color.card,
     borderWidth: 1,
@@ -259,6 +260,8 @@ const styles = StyleSheet.create({
     textAlign: 'right',
     padding: 0,
     fontFamily: 'monospace',
+    // Web draws a white focus box around the field; the mock shows only the caret.
+    outlineWidth: 0,
   },
   output: {
     minHeight: 40,
