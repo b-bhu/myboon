@@ -9,18 +9,20 @@ function assertDecimals(decimals: number): void {
 /**
  * Clean typed or pasted Pay/Send amount text before it reaches state
  * (issue #1006): a comma counts as a decimal point, every character that is
- * not a digit or a point is dropped, all but the first point are dropped and
- * their digits join the fraction, and the fraction is cut to `decimals`
- * digits (0 decimals drops the point and everything after it). A leading
- * point and a trailing point stay so typing flows; `parseUiAmountToAtomic`
- * still rejects a leading point without a digit in front of it.
+ * not a digit or a point is dropped, a second point ends the text (so "1.2.3"
+ * becomes "1.2"), leading zeros go ("00012" -> "12") while a lone zero before a
+ * point stays ("0.5"), and the fraction is cut to `decimals` digits (0 decimals
+ * drops the point and everything after it). A leading point and a trailing
+ * point stay so typing flows; `parseUiAmountToAtomic` still rejects a leading
+ * point without a digit in front of it.
  */
 export function sanitizeAmountInput(text: string, decimals: number): string {
   assertDecimals(decimals);
   const cleaned = text.replace(/,/g, '.').replace(/[^\d.]/g, '');
-  const [whole = '', ...rest] = cleaned.split('.');
-  if (rest.length === 0 || decimals === 0) return whole;
-  return `${whole}.${rest.join('').slice(0, decimals)}`;
+  const [rawWhole = '', fraction] = cleaned.split('.');
+  const whole = rawWhole.replace(/^0+(?=\d)/, '');
+  if (fraction === undefined || decimals === 0) return whole;
+  return `${whole}.${fraction.slice(0, decimals)}`;
 }
 
 export function parseUiAmountToAtomic(value: string, decimals: number): string {
