@@ -22,7 +22,8 @@ export function sanitizeAmountInput(text: string, decimals: number): string {
   const [rawWhole = '', fraction] = cleaned.split('.');
   const whole = rawWhole.replace(/^0+(?=\d)/, '');
   if (fraction === undefined || decimals === 0) return whole;
-  return `${whole}.${fraction.slice(0, decimals)}`;
+  // ".02" means 0.02: a leading point gets its zero so it quotes like any amount.
+  return `${whole || '0'}.${fraction.slice(0, decimals)}`;
 }
 
 export function parseUiAmountToAtomic(value: string, decimals: number): string {

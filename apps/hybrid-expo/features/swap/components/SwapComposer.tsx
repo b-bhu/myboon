@@ -279,7 +279,7 @@ export function SwapComposer({
   } else if (c.phase === 'confirmed') status = 'Swap complete';
   else if (c.phase === 'unknown') slide = stepCopy('Checking your swap…', 3);
   else if (c.phase === 'preparing') slide = stepCopy('Preparing…', 1);
-  else if (c.phase === 'awaiting_signature') slide = stepCopy(c.walletName ? `Confirm in ${c.walletName}` : 'Confirm in your wallet', 2);
+  else if (c.phase === 'awaiting_signature') slide = stepCopy('Confirming', 2);
   else if (c.phase === 'executing') slide = stepCopy('Swapping…', 3);
   else if (!c.wallet.connected) { status = 'Connect wallet'; statusAction = () => walletSheet.open('solana'); }
   else if (c.pendingError) { status = 'Retry pending status check'; statusAction = () => void c.reconcilePending(); }
@@ -638,12 +638,12 @@ const styles = StyleSheet.create({
   feeLabel: { color: color.dim, fontSize: 13, flex: 1 },
   feeValue: { color: color.text, fontSize: 13, lineHeight: 19, textAlign: 'right', flex: 1.3, fontVariant: ['tabular-nums'] },
   sliderRow: { height: 54 },
-  inlineAction: { height: 54, borderWidth: 1, borderColor: color.border, borderRadius: 10, backgroundColor: color.card, flexDirection: 'row', alignItems: 'center', padding: 4, gap: 6 },
-  slideRow: { height: 54, borderWidth: 1, borderColor: color.border, borderRadius: 10, backgroundColor: color.card, flexDirection: 'row', alignItems: 'center', padding: 4, gap: 8 },
+  inlineAction: { height: 54, borderWidth: 1, borderColor: color.border, borderRadius: 12, backgroundColor: color.card, flexDirection: 'row', alignItems: 'center', padding: 4, gap: 6 },
+  slideRow: { height: 54, borderWidth: 1, borderColor: color.border, borderRadius: 12, backgroundColor: color.card, flexDirection: 'row', alignItems: 'center', padding: 4, gap: 8 },
   slideFailed: { borderColor: color.error },
   slideOff: { opacity: 0.55 },
   slideCopy: { flex: 1, alignItems: 'flex-start', gap: 3, paddingHorizontal: 8 },
-  slideSmall: { color: color.dim, fontSize: 10, fontWeight: '500' },
+  slideSmall: { color: color.dim, fontSize: 10.5, fontWeight: '500', fontFamily: 'monospace', letterSpacing: 0.6, textTransform: 'uppercase' },
   slideBig: { fontSize: 14, fontWeight: '600', color: color.text },
   slideBigError: { color: color.error },
   slideThumbBusy: { backgroundColor: color.card, borderWidth: 1.5, borderColor: color.gold },
@@ -652,10 +652,10 @@ const styles = StyleSheet.create({
   noRouteStrip: { height: 40, borderWidth: 1, borderColor: color.border, borderRadius: 8, backgroundColor: color.card, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12 },
   noRouteText: { flex: 1, color: color.dim, fontSize: 12 },
   inlineSuccess: { borderColor: color.positive },
-  statusThumb: { width: 42, height: 42, borderRadius: 7, backgroundColor: color.gold, alignItems: 'center', justifyContent: 'center' },
+  statusThumb: { width: 46, height: 46, borderRadius: 10, backgroundColor: color.gold, alignItems: 'center', justifyContent: 'center' },
   successThumb: { backgroundColor: color.positive },
-  statusCopy: { flex: 1, alignItems: 'center', gap: 3 },
-  statusLabel: { color: color.dim, fontSize: 11, textAlign: 'center' },
+  statusCopy: { flex: 1, alignItems: 'flex-start', gap: 3, paddingHorizontal: 8 },
+  statusLabel: { color: color.dim, fontSize: 13 },
   // Read out by screen readers, not drawn: it must not add height under the panel.
   srStatus: { position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' },
   feedback: { color: color.navy, paddingVertical: 8, fontSize: 14 },

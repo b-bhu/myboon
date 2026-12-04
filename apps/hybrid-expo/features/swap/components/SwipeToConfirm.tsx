@@ -14,7 +14,8 @@ import type { SwapToken } from '@/features/swap/swap.types';
 import { swapSliderCopy, type SwapSliderCopyInput } from '@/features/swap/swap.display';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 
-const SWIPE_THUMB_SIZE = 42;
+// Mock (wallet.html .swipe): 54 tall, 46 thumb at a 4px inset, 12 radius.
+const SWIPE_THUMB_SIZE = 46;
 const SWIPE_INSET = 4;
 const SWIPE_THRESHOLD = 0.82;
 
@@ -128,7 +129,8 @@ export function SwipeToConfirm({
       <Animated.View
         style={[
           styles.fill,
-          { width: Animated.add(translateX, SWIPE_THUMB_SIZE + SWIPE_INSET * 2) },
+          // At rest the fill ends under the thumb's middle, so no block shows behind it.
+          { width: Animated.add(translateX, SWIPE_INSET + SWIPE_THUMB_SIZE / 2) },
         ]}
       />
       <View pointerEvents="none" style={[styles.copy, copy.feeSplit ? styles.copyWithInfo : null]}>
@@ -140,7 +142,7 @@ export function SwipeToConfirm({
         </Text>
       </View>
       <Animated.View style={[styles.thumb, { transform: [{ translateX }] }]}>
-        <MaterialIcons name="chevron-right" size={24} color={color.navy} />
+        <MaterialIcons name="arrow-forward" size={22} color={color.navy} />
       </Animated.View>
       {/* Press anywhere on the slider to swap, the same as swiping it. */}
       <Pressable
@@ -171,10 +173,11 @@ const styles = StyleSheet.create({
     height: 54,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: color.gold,
-    borderRadius: 10,
+    borderColor: color.border,
+    borderRadius: 12,
     borderCurve: 'continuous',
-    backgroundColor: color.navy,
+    // Same surface as the cards and the other slider states (mock: var(--card)).
+    backgroundColor: color.card,
   },
   trackDisabled: { opacity: 0.55 },
   fill: {
@@ -186,8 +189,8 @@ const styles = StyleSheet.create({
   },
   copy: {
     ...StyleSheet.absoluteFillObject,
-    paddingLeft: 54,
-    paddingRight: 10,
+    paddingLeft: 62,
+    paddingRight: 12,
     alignItems: 'flex-start',
     justifyContent: 'center',
     gap: 3,
@@ -210,11 +213,13 @@ const styles = StyleSheet.create({
   text: {
     flexShrink: 1,
     color: color.dim,
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: '500',
-    textAlign: 'center',
+    fontFamily: 'monospace',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
   },
-  amount: { fontSize: 12, color: color.text, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  amount: { fontSize: 14, color: color.text, fontWeight: '600', fontVariant: ['tabular-nums'] },
   avatar: {
     width: 17,
     height: 17,
@@ -232,7 +237,7 @@ const styles = StyleSheet.create({
     height: SWIPE_THUMB_SIZE,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 8,
+    borderRadius: 10,
     borderCurve: 'continuous',
     backgroundColor: color.gold,
   },

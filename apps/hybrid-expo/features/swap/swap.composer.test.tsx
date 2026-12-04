@@ -304,8 +304,8 @@ test('rate and minimum received use the shared number format', async () => {
 test('each step of a swap has its own slider copy and nothing else on screen changes', async () => {
   const steps: [string, Record<string, unknown>, RegExp][] = [
     ['preparing', {}, /Step 1 of 3.*Preparing…/],
-    ['awaiting_signature', {}, /Step 2 of 3.*Confirm in your wallet/],
-    ['awaiting_signature', { walletName: 'Solflare' }, /Confirm in Solflare/],
+    ['awaiting_signature', {}, /Step 2 of 3.*Confirming/],
+    ['awaiting_signature', { walletName: 'Solflare' }, /Confirming/],
     ['executing', {}, /Step 3 of 3.*Swapping…/],
     ['unknown', {}, /Checking your swap…/],
   ];

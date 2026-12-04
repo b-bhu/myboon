@@ -778,7 +778,7 @@ test('an unresolved swap belongs to its original wallet and cannot restore itsel
   assert.equal(h.fixture.calls.execute, 1);
 });
 
-test('the wallet name is passed through for the "Confirm in Solflare" copy', async (t) => {
+test('the connected wallet name is passed through to the composer', async (t) => {
   const h = await createControllerFixture({ active: false });
   t.after(() => h.dispose());
   assert.equal(h.current.walletName, null);

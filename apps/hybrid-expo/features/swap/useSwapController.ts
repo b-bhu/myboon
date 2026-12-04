@@ -76,9 +76,9 @@ export const SOL_FEE_RESERVE_LAMPORTS = 5_000_000n;
 /** Quotes follow typing after this pause. */
 export const QUOTE_DEBOUNCE_MS = 300;
 /** An idle screen with a valid amount re-quotes this often. */
-export const QUOTE_REFRESH_MS = 20_000;
+export const QUOTE_REFRESH_MS = 10_000;
 /** A quote older than this is fetched again, silently, when Swap is pressed. */
-export const QUOTE_STALE_MS = 30_000;
+export const QUOTE_STALE_MS = 15_000;
 /** Remote token search follows typing after this pause. */
 export const TOKEN_SEARCH_DEBOUNCE_MS = 250;
 const asyncStorage = {

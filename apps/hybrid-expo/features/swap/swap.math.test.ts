@@ -39,7 +39,8 @@ test('sanitizes amount text to digits and one point, cut to token decimals', () 
   assert.equal(sanitizeAmountInput('1.2.3', 0), '1');
   assert.equal(sanitizeAmountInput('0.1234567', 6), '0.123456');
   assert.equal(sanitizeAmountInput('1,5', 0), '1');
-  assert.equal(sanitizeAmountInput('.5', 6), '.5');
+  assert.equal(sanitizeAmountInput('.5', 6), '0.5');
+  assert.equal(sanitizeAmountInput('.', 6), '0.');
   assert.equal(sanitizeAmountInput('1.', 6), '1.');
   assert.equal(sanitizeAmountInput('', 6), '');
   assert.equal(sanitizeAmountInput('12a', 6), '12');
