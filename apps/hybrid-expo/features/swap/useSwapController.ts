@@ -265,7 +265,8 @@ export function heldTokensFromBalances(
       symbol: token.symbol ?? `${token.mint.slice(0, 4)}…`,
       name: token.name ?? token.symbol ?? token.mint,
       decimals: token.decimals,
-      logoURI: iconUrl(token.iconUrl),
+      // The balance feed sends no logo for native SOL; use the app's own.
+      logoURI: iconUrl(token.iconUrl) ?? (token.mint === SOL.address ? SOL.logoURI : undefined),
       balanceAtomic: token.amount,
       usdValue: token.valueUsd,
     }))
