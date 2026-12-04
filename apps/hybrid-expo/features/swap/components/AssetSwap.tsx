@@ -1,12 +1,16 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import type { ReactNode, RefObject } from 'react';
-import { Animated, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
 import { sanitizeAmountInput } from '@/features/swap/swap.math';
 import { amountFontSize, formatBalance } from '@/features/swap/swap.display';
 import { useSwapValueAnimation } from '@/features/swap/swap.motion';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import type { SwapSide, SwapToken } from '@/features/swap/swap.types';
+
+// Chrome draws its own focus ring for `outline-style: auto` whatever the width;
+// the mock shows only the caret. React Native's types have no 'none' value.
+const webNoFocusRing = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as TextStyle) : null;
 
 export function SwapTokenAvatar({ token, size = 25 }: { token: SwapToken; size?: number }) {
   const avatarStyle = { width: size, height: size, borderRadius: size / 2 };
@@ -128,7 +132,7 @@ export function AssetSwap({
                 onSubmitEditing={() => { onAmountBlur(); Keyboard.dismiss(); }}
                 placeholder="0"
                 placeholderTextColor={color.dim}
-                style={[styles.amount, { fontSize }]}
+                style={[styles.amount, { fontSize }, webNoFocusRing]}
                 accessibilityLabel="You pay amount"
               />
             ) : (

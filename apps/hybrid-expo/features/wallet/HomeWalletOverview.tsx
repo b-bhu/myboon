@@ -45,6 +45,8 @@ import {
   type WalletTotals,
 } from '@/features/wallet/wallet.types';
 
+const PANEL_CORNER_RADIUS = 16;
+
 const MemoActionPanel = memo(WalletActionPanel);
 const MemoModeSwitch = memo(WalletModeSwitch);
 
@@ -260,10 +262,12 @@ export function HomeWalletOverview({
     const progress = Math.min(1, Math.max(0, scrollY.value / Math.max(rest, 1)));
     return {
       transform: [{ translateY: -rest * progress }],
-      borderTopLeftRadius: width * 0.14 * (1 - progress),
-      borderTopRightRadius: width * 0.14 * (1 - progress),
+      // Mock (wallet.html .psheet): a 16px corner. A width-based radius grew
+      // past the header's 14px inset and clipped the "P" of "Portfolio".
+      borderTopLeftRadius: PANEL_CORNER_RADIUS * (1 - progress),
+      borderTopRightRadius: PANEL_CORNER_RADIUS * (1 - progress),
     };
-  }, [panelRest, width]);
+  }, [panelRest]);
 
   // Account content travels with the rising panel before scrolling normally.
   const panelLiftStyle = useAnimatedStyle(() => {
