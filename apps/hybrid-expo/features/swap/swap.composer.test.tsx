@@ -627,6 +627,27 @@ test('focused amount defers auto preparation until blur', async () => {
   await h.dispose();
 });
 
+test('pressing Slippage while the amount is focused opens the sheet on the first tap', async () => {
+  const empty = controller({ amount: '', amountAtomic: null, quote: null });
+  const h = await renderComposer(empty.c);
+  await act(async () => h.renderer.root.findByType(h.AssetSwap).props.onAmountFocus());
+  const entered = controller({ amount: '1', amountAtomic: '1000000000', quote: order('quote-slippage-tap') });
+  await h.update(entered.c);
+  await h.settle();
+  const slippageButton = () => h.renderer.root.findAll((node) =>
+    node.props.accessibilityLabel === 'Slippage settings' && typeof node.props.onPress === 'function')[0];
+  // The press starts, the amount field blurs, then the press completes.
+  await act(async () => slippageButton().props.onPressIn());
+  await act(async () => h.renderer.root.findByType(h.AssetSwap).props.onAmountBlur());
+  await h.settle();
+  assert.equal(entered.calls.prepare, 0);
+  await act(async () => slippageButton().props.onPress());
+  await h.settle();
+  const sheet = h.renderer.root.findAll((node) => node.type === 'WalletSecondarySheet')[0];
+  assert.equal(sheet.props.visible, true);
+  await h.dispose();
+});
+
 test('timed success invalidates once, keeps the amount, and starts a fresh read-only preview', async () => {
   const timers = createFakeTimers();
   const initial = controller();
