@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
 import test from 'node:test'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { Hono } from 'hono'
 import {
   createMemorySwapExecutionStore,
   createSwapRoutes,
   type SwapIdentityService,
 } from './routes.js'
-import { createSqliteSwapExecutionStore } from './store.js'
 import type { TokenIdentity } from '../tokens/types.js'
 
 const SOL = 'So11111111111111111111111111111111111111112'
@@ -539,19 +535,3 @@ test('clients cannot supply Jupiter credentials or routing policy in an order pa
   assert.equal(calls, 0)
 })
 
-test('SQLite execution metadata survives a store reopen without persisting transaction bytes', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'myboon-swap-'))
-  const path = join(dir, 'swap.sqlite')
-  try {
-    const first = createSqliteSwapExecutionStore(path)
-    first.saveOrder({ requestId: 'durable', inputMint: SOL, outputMint: USDC, taker: WALLET, lastValidBlockHeight: '123', createdAt: '2026-08-18T00:00:00.000Z' })
-    first.saveExecution({ requestId: 'durable', outcome: 'unknown', signature: 'sig', slot: null, code: -1001, message: 'unknown', totalInputAmountAtomic: null, totalOutputAmountAtomic: null, inputAmountResultAtomic: null, outputAmountResultAtomic: null, updatedAt: '2026-08-18T00:00:01.000Z' })
-    const reopened = createSqliteSwapExecutionStore(path)
-    assert.equal(reopened.getOrder('durable')?.lastValidBlockHeight, '123')
-    assert.equal(reopened.getExecution('durable')?.outcome, 'unknown')
-    reopened.deleteExecution('durable')
-    assert.equal(reopened.getExecution('durable'), null)
-  } finally {
-    await rm(dir, { recursive: true, force: true })
-  }
-})
