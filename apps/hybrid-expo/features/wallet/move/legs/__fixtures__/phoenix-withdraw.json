@@ -1,0 +1,282 @@
+{
+  "venueId": "phoenix",
+  "action": "withdraw",
+  "mode": "solana_instruction_builder",
+  "endpoint": "/tx/withdraw",
+  "instructions": [
+    {
+      "programId": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+      "keys": [
+        {
+          "pubkey": "sp1nLqqjVZ1kTusFjJmHp1xHDpH6M4F7KXCr1iJ3xpX",
+          "isSigner": true,
+          "isWritable": true
+        },
+        {
+          "pubkey": "8dykwYwp8A5RzUG6TdxMjNVk9HXQvgEq66ukvSNNahnf",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "sp1nLqqjVZ1kTusFjJmHp1xHDpH6M4F7KXCr1iJ3xpX",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "pubkey": "PhUsd11YkbjSaWjFncfAAmatntsjx3MgDR9B6g1ks3A",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "pubkey": "11111111111111111111111111111111",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "isSigner": false,
+          "isWritable": false
+        }
+      ],
+      "data": [
+        1
+      ]
+    },
+    {
+      "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "keys": [
+        {
+          "pubkey": "8dykwYwp8A5RzUG6TdxMjNVk9HXQvgEq66ukvSNNahnf",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "6ur7v6AXNpnHeEb6xuk7PyezvZ1i5GrgYyWZkNCpzbRz",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "pubkey": "sp1nLqqjVZ1kTusFjJmHp1xHDpH6M4F7KXCr1iJ3xpX",
+          "isSigner": true,
+          "isWritable": false
+        }
+      ],
+      "data": [
+        4,
+        128,
+        150,
+        152,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "programId": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+      "keys": [
+        {
+          "pubkey": "sp1nLqqjVZ1kTusFjJmHp1xHDpH6M4F7KXCr1iJ3xpX",
+          "isSigner": true,
+          "isWritable": true
+        },
+        {
+          "pubkey": "9HdzASjCG3wwxPQLCofBtJkaJ69WPA5NHUGbXmRSjvvP",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "sp1nLqqjVZ1kTusFjJmHp1xHDpH6M4F7KXCr1iJ3xpX",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "pubkey": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "pubkey": "11111111111111111111111111111111",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "isSigner": false,
+          "isWritable": false
+        }
+      ],
+      "data": [
+        1
+      ]
+    },
+    {
+      "programId": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+      "keys": [
+        {
+          "pubkey": "EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "pubkey": "GdxfTLSsdSY37G6fZoYtdGDSfgFnbT2EmRpuePZxWShS",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "pubkey": "2zskx2iyCvb6Stg7RBZkt1f6MrF4dpYtMG3yMvKwqtUZ",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "sp1nLqqjVZ1kTusFjJmHp1xHDpH6M4F7KXCr1iJ3xpX",
+          "isSigner": true,
+          "isWritable": false
+        },
+        {
+          "pubkey": "DUGirckBgoaW3zoEPhTVVo68pZpXrTKuJrsLBLWcZQo2",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "2nHGAaEw3D5dd4hVueaUNoygkQFmoeKqRQWnSPqSMFUC",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "csZXgw2G58hbiWc9ndxaxrQVYVvqdXgQzYLuznEzHJu",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "8dykwYwp8A5RzUG6TdxMjNVk9HXQvgEq66ukvSNNahnf",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "pubkey": "HCrPXLByGqRh2szQi3gj7oRdRVBNi1gccAyn4CQCT3HK",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "2U32rSzzrQS3eVmGHsnbw5kcqKF3wQXpHGd3hMq5YJok",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "3c3NTwpg7yW91FxijkHBXwVH1xUifun3Z8TC5eW5Si3K",
+          "isSigner": false,
+          "isWritable": true
+        }
+      ],
+      "data": [
+        241,
+        36,
+        29,
+        111,
+        208,
+        31,
+        104,
+        217,
+        128,
+        150,
+        152,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "programId": "EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy",
+      "keys": [
+        {
+          "pubkey": "sp1nLqqjVZ1kTusFjJmHp1xHDpH6M4F7KXCr1iJ3xpX",
+          "isSigner": true,
+          "isWritable": false
+        },
+        {
+          "pubkey": "6ur7v6AXNpnHeEb6xuk7PyezvZ1i5GrgYyWZkNCpzbRz",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "pubkey": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "isSigner": false,
+          "isWritable": false
+        },
+        {
+          "pubkey": "PhUsd11YkbjSaWjFncfAAmatntsjx3MgDR9B6g1ks3A",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "9HdzASjCG3wwxPQLCofBtJkaJ69WPA5NHUGbXmRSjvvP",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "8dykwYwp8A5RzUG6TdxMjNVk9HXQvgEq66ukvSNNahnf",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "FKcEb4TdPDTRuMnQDpSEPQBcrm15S73xiUD6Qf8ZLUkq",
+          "isSigner": false,
+          "isWritable": true
+        },
+        {
+          "pubkey": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "isSigner": false,
+          "isWritable": false
+        }
+      ],
+      "data": [
+        183,
+        18,
+        70,
+        156,
+        148,
+        109,
+        161,
+        34,
+        1,
+        128,
+        150,
+        152,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "raw": {
+    "instructionCount": 5,
+    "named": [
+      "createPhoenixAta",
+      "approveToken",
+      "createUsdcAta",
+      "withdrawFunds",
+      "emberWithdraw"
+    ]
+  },
+  "_source": {
+    "endpoint": "POST https://api.myboon.tech/perps/phoenix/tx/withdraw",
+    "request": {
+      "authority": "sp1nLqqjVZ1kTusFjJmHp1xHDpH6M4F7KXCr1iJ3xpX",
+      "amountUsdc": 10
+    },
+    "authority": "sp1nLqqjVZ1kTusFjJmHp1xHDpH6M4F7KXCr1iJ3xpX",
+    "authorityNote": "public Phoenix perp trader, picked from a mainnet transaction on program EtrnLzgbS7nMMy5fbD42kXiUzGg8XQzJ972Xtk1cjWih (active in the live /trader/state and trades-history at record time, 2026-12-04); never a team member wallet",
+    "recorded": "issue #1047: one live POST through phoenixPost wire shape (Content-Type: application/json, JSON body)"
+  }
+}
