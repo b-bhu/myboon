@@ -133,7 +133,21 @@ export interface SwapControllerOptions {
   requestedMint?: string;
   /** Explicit disposable seams used only by the native verification fixture. */
   controllerOptions?: SwapControllerDependencies;
+  /**
+   * Keeps the Swap form (pay/receive tokens and amount) while the Wallet shows
+   * another mode. The owner keeps the object alive across the unmount.
+   */
+  formMemory?: SwapFormMemory;
 }
+
+/** The Swap form the Wallet remembers for one wallet session. */
+export type SwapFormDraft = {
+  walletKey: string;
+  inputToken: SwapToken;
+  outputToken: SwapToken;
+  amount: string;
+};
+export type SwapFormMemory = { current: SwapFormDraft | null };
 
 export interface SwapController {
   mode: SwapEntryMode;
@@ -205,6 +219,7 @@ export function useSwapController({
   active = true,
   requestedMint,
   controllerOptions,
+  formMemory,
 }: SwapControllerOptions = {}): SwapController {
   // Call the real hooks on every render so hook ordering and production context
   // behavior remain unchanged. The fixture may then replace their returned
@@ -241,10 +256,15 @@ export function useSwapController({
       (() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)),
     [controllerOptions?.notifySuccess],
   );
+  const formWalletKey = wallet.sessionKey ?? wallet.address ?? 'disconnected';
+  // Only the plain Wallet Swap form (no Spot prefill) is remembered across a mode switch.
+  const remembersForm = !!formMemory && mode === 'swap' && !requestedMint;
+  const rememberedForm =
+    remembersForm && formMemory?.current?.walletKey === formWalletKey ? formMemory.current : null;
   const [selectedToken, setSelectedToken] = useState<SwapToken | null>(null);
-  const [inputToken, setInputToken] = useState<SwapToken>(SOL);
-  const [outputToken, setOutputToken] = useState<SwapToken>(USDC);
-  const [amount, setAmount] = useState('');
+  const [inputToken, setInputToken] = useState<SwapToken>(rememberedForm?.inputToken ?? SOL);
+  const [outputToken, setOutputToken] = useState<SwapToken>(rememberedForm?.outputToken ?? USDC);
+  const [amount, setAmount] = useState(rememberedForm?.amount ?? '');
   const [phase, setPhase] = useState<SwapExecutionPhase>('compose');
   const [pickerSide, setPickerSide] = useState<SwapSide>('input');
   const [tokenQuery, setTokenQueryState] = useState('');
@@ -610,6 +630,9 @@ export function useSwapController({
       setFailure('This quote expired. Refresh it before continuing.');
       setPhase('failed');
     }
+    // A failed step keeps the last quote on screen (its values and reason stay
+    // readable); only a composing screen drops an expired quote to refresh it.
+    if (phase !== 'compose') return;
     setQuote(null);
     setQuoteError('Price expired — refresh and try again.');
   }, [phase, quoteExpired, reviewOrder]);
@@ -798,6 +821,11 @@ export function useSwapController({
     quoteSequence.current += 1;
     clearPrepared('compose', true, true);
   }, [active, clearPrepared]);
+
+  useEffect(() => {
+    if (!remembersForm || !formMemory) return;
+    formMemory.current = { walletKey: formWalletKey, inputToken, outputToken, amount };
+  }, [remembersForm, formMemory, formWalletKey, inputToken, outputToken, amount]);
 
   const prepareReview = useCallback(async () => {
     if (!active) return;
@@ -1247,11 +1275,16 @@ export function useSwapController({
   );
   const reversePair = useCallback(() => {
     if (!invalidatePreparedTrade()) return;
+    // The last receive amount becomes the new pay amount when a quote is on screen;
+    // otherwise the typed amount stays.
+    const receiveNow = quote && !quoteExpired
+      ? formatAtomicAmount(quote.outAmountAtomic, outputToken.decimals, Math.min(outputToken.decimals, 8))
+      : null;
     setInputToken(outputToken);
     setOutputToken(inputToken);
-    setAmount('');
+    setAmount(receiveNow ?? amount);
     setQuote(null);
-  }, [inputToken, invalidatePreparedTrade, outputToken]);
+  }, [amount, inputToken, invalidatePreparedTrade, outputToken, quote, quoteExpired]);
   const retry = useCallback(() => {
     if (phase === 'unknown' || !invalidatePreparedTrade()) return;
     setQuote(null);
@@ -1301,11 +1334,12 @@ export function useSwapController({
             ? balance - SOL_FEE_RESERVE_LAMPORTS
             : 0n
           : balance;
+      // Six fraction digits at most; formatAtomicAmount cuts rather than rounds, so the fill never exceeds the balance share.
       setManualAmount(
         formatAtomicAmount(
           ((spendable * BigInt(percent)) / 100n).toString(),
           inputToken.decimals,
-          inputToken.decimals,
+          Math.min(inputToken.decimals, 6),
         ),
       );
     },

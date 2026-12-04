@@ -137,6 +137,7 @@ function loadComposer(timers?: Pick<ComposerTimers, 'setTimeout' | 'clearTimeout
       ActivityIndicator: host('ActivityIndicator'),
       Animated: { View: host('AnimatedView') },
       findNodeHandle: () => null,
+      Platform: { OS: 'ios' },
       Keyboard: { dismiss: () => {}, addListener: () => ({ remove: () => {} }) },
       Pressable: host('Pressable'),
       StyleSheet: { create: (styles: unknown) => styles, absoluteFillObject: {} },
@@ -152,6 +153,9 @@ function loadComposer(timers?: Pick<ComposerTimers, 'setTimeout' | 'clearTimeout
       useSwapValueAnimation: () => ({ opacity: 1, transform: [] }),
     },
     '@/features/swap/swap.display': {
+      // The real copy helpers (swapSliderCopy, swapReceiptLine, formatTook,
+      // minimumReceivedLabel) stay; only the rate and fee lookups are stubbed.
+      ...require('./swap.display'),
       exchangeRate: () => '1 SOL = 1.5 USDC',
       exchangeRateValue: () => 1.5,
       providerFee: () => '0 USDC',
