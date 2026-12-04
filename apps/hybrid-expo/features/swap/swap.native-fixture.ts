@@ -330,9 +330,9 @@ export function createNativeSwapFixture(
       ],
       };
     },
-    validateSwapTransactionForSigning: async (input) => {
+    validateSwapTransactionForSigning: async () => {
       if (fixtureCase === 'validation-refused') throw new Error('Fixture validation refused.');
-      return { transaction, resolvedAddressLookupTableAccounts: [] };
+      return { transaction };
     },
     simulateValidatedSwap: async () => {
       if (fixtureCase === 'simulation-refused') throw new Error('Fixture simulation refused.');

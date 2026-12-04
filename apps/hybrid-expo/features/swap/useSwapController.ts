@@ -95,14 +95,18 @@ export function maximumReviewedInput(
     order.fees.providerFeeMint === order.inputMint ? order.fees.providerFeeAtomic : null,
   );
 }
+/**
+ * The SOL the server disclosed for network cost (signature, priority fee, account
+ * rent). When it disclosed none of them, the SOL the app already asks the user to
+ * keep for fees is the limit, so a route is not refused for a missing number.
+ */
 export function maximumReviewedNetworkCost(
   order: Extract<SwapOrderResponse, { kind: 'signable' }>,
 ): string {
-  return sumAtomicStrings(
-    order.fees.signatureFeeLamports,
-    order.fees.priorityFeeLamports,
-    order.fees.rentFeeLamports,
-  );
+  const { signatureFeeLamports, priorityFeeLamports, rentFeeLamports } = order.fees;
+  if (signatureFeeLamports === null && priorityFeeLamports === null && rentFeeLamports === null)
+    return SOL_FEE_RESERVE_LAMPORTS.toString();
+  return sumAtomicStrings(signatureFeeLamports, priorityFeeLamports, rentFeeLamports);
 }
 
 async function reconcileSubmittedSignature(
@@ -897,12 +901,6 @@ export function useSwapController({
       const validated = await requestValidateTransaction({
         transactionBase64: order.transaction,
         walletAddress: wallet.address,
-        inputMint: order.inputMint,
-        outputMint: order.outputMint,
-        inAmountAtomic: order.inAmountAtomic,
-        minimumOutAmountAtomic: order.minimumOutAmountAtomic,
-        maximumNetworkCostLamports: maximumReviewedNetworkCost(order),
-        connection: rpc,
       });
       if (!isCurrentPreparation()) return;
       movePreparationPhase('simulating');
@@ -916,8 +914,6 @@ export function useSwapController({
         maximumInputAmountAtomic: maximumReviewedInput(order),
         maximumNetworkCostLamports: maximumReviewedNetworkCost(order),
         minimumOutAmountAtomic: order.minimumOutAmountAtomic,
-        inputDecimals: inputToken.decimals,
-        outputDecimals: outputToken.decimals,
       });
       if (!isCurrentPreparation()) return;
       setSimulationWarning(simulation.unavailableWarning ?? null);
@@ -1078,12 +1074,6 @@ export function useSwapController({
         reviewedTransactionBase64: reviewOrder.transaction,
         signedTransaction: walletSigned,
         walletAddress: executionWalletAddress,
-        inputMint: reviewOrder.inputMint,
-        outputMint: reviewOrder.outputMint,
-        inputAmountAtomic: reviewOrder.inAmountAtomic,
-        maximumInputAmountAtomic: maximumReviewedInput(reviewOrder),
-        maximumNetworkCostLamports: maximumReviewedNetworkCost(reviewOrder),
-        minimumOutAmountAtomic: reviewOrder.minimumOutAmountAtomic,
         connection: rpc,
       });
       if (!isCurrentExecution()) return;
