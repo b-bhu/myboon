@@ -17,7 +17,8 @@ function matches(token: SwapToken, needle: string): boolean {
   return (
     token.symbol.toLowerCase().includes(needle) ||
     token.name.toLowerCase().includes(needle) ||
-    token.address.toLowerCase().includes(needle)
+    // A mint matches only when pasted whole; a fragment would match random tokens.
+    token.address.toLowerCase() === needle
   );
 }
 

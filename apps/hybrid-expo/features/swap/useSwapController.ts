@@ -9,7 +9,6 @@ import {
   createSwapOrder,
   executeSwap,
   fetchTokenPrices,
-  sameOriginIconUrl,
   searchSwapTokens,
 } from '@/features/swap/swap.api';
 import {
@@ -500,7 +499,9 @@ export function useSwapController({
         else {
           const loaded = (await spotClient.getWalletBalances(address)).data.tokens;
           next = Object.fromEntries(loaded.map((token) => [token.mint, token.amount]));
-          held = heldTokensFromBalances(loaded, sameOriginIconUrl);
+          // Held tokens use the balance feed's own logo link, as the Spot screen does;
+          // the same-origin rule would drop every one and leave letter placeholders.
+          held = heldTokensFromBalances(loaded, (url) => url ?? undefined);
         }
         if (
           mountedRef.current &&
