@@ -131,8 +131,8 @@ test('swapSliderCopy no-route shows the reason and the suggested chain', () => {
 
 test('swapReceiptLine and formatTook build the done-state copy', () => {
   assert.equal(
-    swapReceiptLine({ sent: '1 SOL', got: '142.3 USDC', time: '5:31 PM IST' }),
-    'Receipt: sent 1 SOL · got 142.3 USDC · 5:31 PM IST',
+    swapReceiptLine({ sent: '1 SOL', got: '142.3 USDC' }),
+    'Receipt: sent 1 SOL · got 142.3 USDC',
   );
   assert.equal(formatTook(4200), '4s');
   assert.equal(formatTook(65000), '1m 5s');

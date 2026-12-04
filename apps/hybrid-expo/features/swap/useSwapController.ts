@@ -79,6 +79,8 @@ export const QUOTE_DEBOUNCE_MS = 300;
 export const QUOTE_REFRESH_MS = 10_000;
 /** A quote older than this is fetched again, silently, when Swap is pressed. */
 export const QUOTE_STALE_MS = 15_000;
+/** How long the Done receipt stays before the form starts fresh. */
+export const DONE_RESET_MS = 3_000;
 /** Remote token search follows typing after this pause. */
 export const TOKEN_SEARCH_DEBOUNCE_MS = 250;
 const asyncStorage = {
@@ -1230,6 +1232,20 @@ export function useSwapController({
     },
     [invalidatePreparedTrade],
   );
+  // Done stays on screen for DONE_RESET_MS, then the form starts fresh. Any edit
+  // before that starts fresh at once (the edit paths above). Balances are read
+  // again here because the balance feed often lags the confirmation by seconds.
+  useEffect(() => {
+    if (phase !== 'confirmed' || !active) return;
+    const timer = setTimeout(() => {
+      if (phaseRef.current !== 'confirmed') return;
+      if (invalidatePreparedTrade()) setAmount('');
+      spotClient.clearCache();
+      void loadBalances(true).catch(() => null);
+      refreshWalletData();
+    }, DONE_RESET_MS);
+    return () => clearTimeout(timer);
+  }, [active, invalidatePreparedTrade, loadBalances, phase, refreshWalletData, spotClient]);
   const openPicker = useCallback(
     (side: SwapSide) => {
       if (

@@ -120,7 +120,7 @@ export function SwapComposer({
   // the moment the swap confirms; cleared as soon as the phase leaves it.
   const swipedAt = useRef<number | null>(null);
   const [receipt, setReceipt] = useState<{
-    sent: string; got: string; time: string; took: number | null; fees: string;
+    sent: string; got: string; took: number | null; fees: string;
   } | null>(null);
 
   const cancelGesture = useCallback(() => gesture.current?.cancel(), []);
@@ -249,7 +249,6 @@ export function SwapComposer({
     setReceipt((current) => current ?? {
       sent: `${formatTokenAtomic(c.activeOrder?.inAmountAtomic ?? c.amountAtomic, c.inputToken.decimals)} ${c.inputToken.symbol}`,
       got: `${c.receivedAtomic ? formatTokenAtomic(c.receivedAtomic, c.outputToken.decimals) : c.outputUi} ${c.outputToken.symbol}`,
-      time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }),
       took: startedAtRef.current === null ? null : Date.now() - startedAtRef.current,
       fees: feeCopy,
     });
@@ -311,7 +310,7 @@ export function SwapComposer({
   ) : c.phase === 'confirmed' && receipt ? (
     <Text accessibilityLabel={swapReceiptLine(receipt)} numberOfLines={1} style={styles.receiptLine}>
       Receipt: sent <Text style={styles.receiptValue}>{receipt.sent}</Text> · got{' '}
-      <Text style={styles.receiptValue}>{receipt.got}</Text> · {receipt.time}
+      <Text style={styles.receiptValue}>{receipt.got}</Text>
     </Text>
   ) : (
     <View style={[styles.quoteStrip, factsDimmed && styles.dimmed]}>

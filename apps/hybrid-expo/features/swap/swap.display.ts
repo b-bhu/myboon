@@ -88,8 +88,8 @@ export function swapSliderCopy(input: SwapSliderCopyInput): SwapSliderCopy {
 }
 
 /** One-line receipt shown in place of the facts row after a Swap completes. */
-export function swapReceiptLine(input: { sent: string; got: string; time: string }): string {
-  return `Receipt: sent ${input.sent} · got ${input.got} · ${input.time}`;
+export function swapReceiptLine(input: { sent: string; got: string; time?: string }): string {
+  return `Receipt: sent ${input.sent} · got ${input.got}${input.time ? ` · ${input.time}` : ''}`;
 }
 
 /** "4s" under a minute, "1m 5s" above; "—" when the start was not seen. */
