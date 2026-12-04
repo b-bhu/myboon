@@ -144,6 +144,17 @@ export function exchangeRateValue(
   return pay > 0 && Number.isFinite(rate) ? rate : null;
 }
 
+/**
+ * Font size for an amount, so a long one shrinks instead of clipping on the
+ * left. Up to six characters keep the full 34px; each extra character takes a
+ * little off, down to 16px.
+ */
+export function amountFontSize(text: string): number {
+  const length = text.length;
+  if (length <= 6) return 34;
+  return Math.max(16, Math.floor(34 - (length - 6) * 2.4));
+}
+
 /** Formats an atomic balance without converting it through JavaScript's lossy Number type. */
 export function formatBalance(value: string | undefined, decimals: number): string {
   if (

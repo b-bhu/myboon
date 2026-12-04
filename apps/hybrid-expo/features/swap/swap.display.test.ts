@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { exchangeRateValue, formatBalance, formatTook, minimumReceivedLabel, swapReceiptLine, swapSliderCopy } from './swap.display';
+import { amountFontSize, exchangeRateValue, formatBalance, formatTook, minimumReceivedLabel, swapReceiptLine, swapSliderCopy } from './swap.display';
 import type { SwapOrderResponse, SwapToken } from './swap.types';
 
 const input: SwapToken = {
@@ -147,6 +147,14 @@ function orderFixture(overrides: Partial<SwapOrderResponse>): SwapOrderResponse 
     ...overrides,
   } as SwapOrderResponse;
 }
+
+test('amountFontSize keeps short amounts at full size and shrinks long ones', () => {
+  assert.equal(amountFontSize('0.5'), 34);
+  assert.equal(amountFontSize('123456'), 34);
+  assert.ok(amountFontSize('1234567890') < amountFontSize('123456789'));
+  assert.ok(amountFontSize('123456789012345678') >= 16);
+  assert.equal(amountFontSize('123456789012345678901234'), 16);
+});
 
 test('minimumReceivedLabel uses the server minimum when it carries a margin', () => {
   const order = orderFixture({ minimumOutAmountAtomic: '1990000000' });
