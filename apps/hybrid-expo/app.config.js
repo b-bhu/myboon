@@ -197,10 +197,25 @@ const BLOCKED_ANDROID_PERMISSIONS = [
   'android.permission.USE_FINGERPRINT',
 ];
 
+/**
+ * Local web dev serves a single-page app instead of app.json's `static` output.
+ *
+ * `static` makes the dev server build a second, server-side bundle to pre-render
+ * every page, which roughly doubles the work of the first `pnpm web` load on a
+ * small machine. Only real exports need it: `expo export` sets NODE_ENV to
+ * production, so static output is kept there. `EXPO_WEB_STATIC=1` opts a dev
+ * server back into static rendering, e.g. to debug a server-render problem.
+ */
+function useSinglePageWebInDev(env, config) {
+  if (isProductionBuild(env) || env.EXPO_WEB_STATIC === '1') return;
+  config.web = { ...(config.web ?? {}), output: 'single' };
+}
+
 module.exports = ({ config }) => {
   assertClientCredentialsAreAbsent(process.env, config);
   assertE2EStubIsFencedOff(process.env);
   assertRequiredEnvIsPresent(process.env);
+  useSinglePageWebInDev(process.env, config);
   config.android = config.android ?? {};
   config.android.blockedPermissions = [
     ...new Set([...(config.android.blockedPermissions ?? []), ...BLOCKED_ANDROID_PERMISSIONS]),

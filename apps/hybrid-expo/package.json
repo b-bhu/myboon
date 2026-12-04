@@ -17,7 +17,7 @@
     "android:aab": "pnpm release:api && eas build --platform android --profile production",
     "android:list-builds": "eas build:list --platform android",
     "ios": "expo run:ios",
-    "web": "node ./scripts/setup-local-api.mjs && node ./scripts/with-node-heap.mjs expo start --web --clear",
+    "web": "node ./scripts/setup-local-api.mjs && node ./scripts/with-node-heap.mjs expo start --web",
     "lint": "expo lint",
     "test:swap": "tsx --test features/swap/swap.math.test.ts",
     "test:chain": "tsx --test features/chain/chain.test.ts features/chain/activation.test.ts features/chain/deferredCreation.test.ts",
