@@ -1,0 +1,58 @@
+{
+  "requestId": "01a24216-41bd-709c-ba30-6c5af556a96d",
+  "inputMint": "So11111111111111111111111111111111111111112",
+  "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "inAmountAtomic": "10000000",
+  "outAmountAtomic": "644667",
+  "minimumOutAmountAtomic": "639509",
+  "inUsdValue": 0.6444739518135955,
+  "outUsdValue": 0.644231976147675,
+  "priceImpactPct": -0.037546229019729746,
+  "slippageBps": 80,
+  "router": "metis",
+  "route": [
+    {
+      "label": "Raydium CLMM",
+      "percent": 25.24
+    },
+    {
+      "label": "Flint",
+      "percent": 100
+    },
+    {
+      "label": "Raydium CLMM",
+      "percent": 50.22
+    },
+    {
+      "label": "Meteora DLMM",
+      "percent": 24.54
+    }
+  ],
+  "fees": {
+    "providerFeeBps": 2,
+    "providerFeeAtomic": null,
+    "providerFeeMint": "So11111111111111111111111111111111111111112",
+    "signatureFeeLamports": "5000",
+    "priorityFeeLamports": "2262",
+    "rentFeeLamports": "0",
+    "myboonFeeAtomic": "0",
+    "gasless": false
+  },
+  "expiresAt": null,
+  "kind": "signable",
+  "taker": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+  "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQAED36MCIdgv94d3c8ywX8gm4JC7lKq8TH6zYjQ6ixtCwbyI8qUPkjk9QZ5brccuVV3OQUwjAjJstE2yV3ToRy9OFst2t61P7hUmdl1U0pLn14eor8WswYd42wGj0FmxF6T2ECVXkcCuwu9969XaRpSh7CoJN3nv8Jgob33fyufIcx9UVXeuWc34pkLBycLJdnQOmF8MY/N6I64LcsqF7Ghu/ptD9983z0ozNLWagqvfEP55ouMUsP3dS7v/p8IKGhFb5gg70Imi0uGInSK4h2Mn3B5IbL4NFahyf+/4q5vi6Y10+qM9aysqM0FIHUSF1xDzvVKXdme3iCha1UlNzjzl9zgTBI9Y353RMJxfobl/G8xhs8xsPjL7KrL19OqhSSEzuEw1HeZRqAS2H/EsFdJ7qycFv0zpoqZDyh/k528TRip6zWq1KtvWHRwPdRMPbkKVc4AnkWRy3pPpK7S1diGGaMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMGRm/lIRcy/+ytunLDm+e8jOW7xfcSayxDmzpAAAAABHnVW/IxwG7udMVuzmgVB/2xst6j9I5RArHNola8E48G3fbh12Whk9nL4UbO63msHLSF7V9bN5E6jPWFfv8AqQWQmekjWtn6h29SFg3RaZJMiO/pAiCbsmQv2GxHlRFWBgwABQI/cwMADAAJAxInAAAAAAAACwIABQwCAAAAgJaYAAAAAAAOAQUBEQ1LJgAFDxAHKCUODiQNDywmKRUPCRITEQ4CFA0tJi4bHQkcEB4ODi0NLCYrHw8QIiMhDgYgAQoNGhYaGRgPECglFxomDg4qGgQDCA0nOdGYU5N8/tjpDoCWmAAAAAAAO9YJAAAAAABQAAIAAAAEAAAAGtwJAAGnAQAQJwEEGp4TAAQmlgkABA4DBQAAAQkFKb+VBypPvwTfcXWT5zi8zCEnKBXCRxqA2fn1VbDUhCUCJjcFACgRAheX3wuMzb/fkbQPqRMBBzUEBgMQ8dF2RxXd2s8pJf/xaQVqZm9paAFsqZ7s0iHpc0tP+mQHyUFBRpTDYaaaf5dCG6yrw+Qvx0QFFBcREA0BFt5fWebUkSLeeTlFPh0XKO7YUxWFW8YkLUb1oChQ6e0/BLBylmEEPjeUb97wYGx1/EPBXTPRMzBp+TsBW+I6xwfdONnsVT9Gw9iIBVtYYmVkAA==",
+  "lastValidBlockHeight": "455467368",
+  "_source": {
+    "endpoint": "POST https://api.myboon.tech/swap/order",
+    "recorded": "issue #1045: one live curl of the app gateway; not a fixture from the team",
+    "request": {
+      "inputMint": "So11111111111111111111111111111111111111112",
+      "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "amountAtomic": "10000000",
+      "taker": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+    },
+    "taker": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
+    "takerNote": "well-known public exchange address (~9.3M SOL on-chain at record time); never a team member wallet"
+  }
+}
