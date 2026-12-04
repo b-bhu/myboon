@@ -7,6 +7,7 @@ import {
   Animated,
   findNodeHandle,
   Keyboard,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -229,7 +230,8 @@ export function SwapComposer({
     requestAnimationFrame(() => {
       if (!latest.current.active) return;
       if (restorePayFocus.current) payInputRef.current?.focus();
-      else {
+      // findNodeHandle is native-only; web has no accessibility-focus API to call.
+      else if (Platform.OS !== 'web') {
         const handle = findNodeHandle(actionHeadingRef.current);
         if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
       }
