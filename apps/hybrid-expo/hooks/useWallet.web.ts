@@ -2,8 +2,13 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useWallet as useSolanaWallet, useConnection } from '@solana/wallet-adapter-react';
 import type { WalletName } from '@solana/wallet-adapter-base';
 import type { Transaction, VersionedTransaction } from '@solana/web3.js';
+import { usePrivyWallet } from '@/hooks/usePrivyWallet';
+import { pickWalletSession, type WalletSource } from '@/hooks/walletSession';
+
+export type { WalletSource };
 
 export function useWallet() {
+  const privy = usePrivyWallet();
   const {
     publicKey,
     connected,
@@ -63,6 +68,18 @@ export function useWallet() {
 
   const addressStr = publicKey?.toBase58() ?? null;
 
+  // Only wallets the user can actually connect to right now. The adapter also
+  // reports `NotDetected` (extension not installed) and `Unsupported` (wrong
+  // platform); listing those gives the user options that fail on tap.
+  // `Loadable` is included — it means available without prior installation.
+  const walletOptions = wallets
+    .filter(({ readyState }) => readyState === 'Installed' || readyState === 'Loadable')
+    .map(({ adapter, readyState }) => ({
+      name: adapter.name,
+      icon: adapter.icon,
+      readyState,
+    }));
+
   if (process.env.EXPO_PUBLIC_PREDICT_E2E === '1') {
     const runtimeAddress = (globalThis as typeof globalThis & {
       __PREDICT_E2E_SOLANA_ADDRESS?: string;
@@ -89,6 +106,47 @@ export function useWallet() {
     };
   }
 
+  // Same pick as native (hooks/walletSession.ts): a Privy user's embedded
+  // wallet wins unless an external wallet-adapter wallet is connected. With no
+  // Privy login this always falls through to the wallet-adapter path below.
+  const session = pickWalletSession({
+    mwaAccountCleared: false,
+    mwaAddress: addressStr,
+    privyIsPrivyUser: privy.isPrivyUser,
+    privyIsPreparing: privy.isPreparing,
+    privyWalletLogin: privy.authMethod === 'wallet',
+    privyConnected: privy.connected,
+    privyAddress: privy.address,
+  });
+
+  if (session.source === 'privy') {
+    return {
+      connected: privy.connected,
+      address: session.address,
+      shortAddress: privy.connected ? privy.shortAddress : null,
+      // Explicit Solana activation for someone already signed into Privy:
+      // creates the embedded wallet. External wallets use `connectExternal`.
+      connect: async (_walletName?: string) => {
+        if (privy.connected) return;
+        await privy.waitForWallet();
+      },
+      connectExternal: handleConnect,
+      disconnect: privy.disconnect,
+      signMessage: privy.connected ? privy.signMessage : null,
+      signTransaction: privy.connected ? privy.signTransaction : null,
+      signAndSendTransaction: null,
+      connection,
+      // Kept (native passes []): web has no MWA sheet, so the adapter options
+      // are how a Privy user still reaches Phantom via `connectExternal`.
+      walletOptions,
+      source: 'privy' as WalletSource,
+      hasMwaAccount: !!addressStr,
+      disconnectMwa: handleDisconnect,
+      isPreparing: privy.isPreparing,
+      sessionKey: privy.connected && privy.address ? `privy:${privy.address}` : 'privy:disconnected',
+    };
+  }
+
   return {
     connected,
     address: addressStr,
@@ -104,17 +162,7 @@ export function useWallet() {
     signTransaction: signTransaction ?? (async () => { throw new Error('signTransaction not supported'); }),
     signAndSendTransaction: handleSignAndSendTransaction,
     connection,
-    // Only wallets the user can actually connect to right now. The adapter also
-    // reports `NotDetected` (extension not installed) and `Unsupported` (wrong
-    // platform); listing those gives the user options that fail on tap.
-    // `Loadable` is included — it means available without prior installation.
-    walletOptions: wallets
-      .filter(({ readyState }) => readyState === 'Installed' || readyState === 'Loadable')
-      .map(({ adapter, readyState }) => ({
-        name: adapter.name,
-        icon: adapter.icon,
-        readyState,
-      })),
+    walletOptions,
     source: 'mwa' as const,
     hasMwaAccount: false,
     disconnectMwa: undefined,

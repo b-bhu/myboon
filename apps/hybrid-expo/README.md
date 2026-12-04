@@ -26,6 +26,12 @@ PREDICT_E2E_DEPOSIT_WALLET_ADDRESS=
 
 The Deposit Wallet address comes from the mobile unified SDK's authenticated `SecureClient.account`; the API does not derive or store it.
 
+## Web Privy setup
+
+The web build (`pnpm web`) logs in with Privy through `@privy-io/react-auth`, using the same `EXPO_PUBLIC_PRIVY_APP_ID` as the phone, so one login is the same Privy user and wallets on both.
+
+In the Privy dashboard, open the app, go to the allowed origins setting and add the origin you serve the web build from, for example `http://localhost:8081`. Without it, login fails on web. The mobile client ID is not used on web.
+
 ## Get started
 
 1. Install dependencies
