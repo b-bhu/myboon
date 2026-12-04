@@ -304,7 +304,7 @@ function route(S){
  else if(isApp(b))add('Depositing to '+NAME(b),NAME(b));
  const cross=a==='polymarket'||b==='polymarket',exec=cross?0.18:0.01,app=a==='pacifica'?1:0,swp=swap?+(usdIn*0.003).toFixed(2):0,total=+(exec+app+swp).toFixed(2);
  const recv=(usdIn-total)/priceOf(b);
- return {ok:true,cross,steps,locs,exec,app,swp,total,recv,unitOut:need,time:cross?'~2 min':steps.length>1?'~20 sec':'~5 sec'};
+ return {ok:true,cross,steps,locs,exec,app,swp,total,recv,unitOut:need,time:(t=>t>=120?`~${Math.round(t/60)} min`:`~${t} sec`)(steps.reduce((x,st)=>x+(/Polymarket/.test(st)?120:20),0))};
 }
 /* ===== Action panel: one height, four modes =====
    The panel body (composer) is a fixed 430px at 390x844. Swap is the vertical layout (You pay, You receive, rate, slippage, minimum received, slider). Move is two columns
