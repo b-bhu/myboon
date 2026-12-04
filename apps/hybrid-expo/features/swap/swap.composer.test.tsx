@@ -643,7 +643,7 @@ test('pressing Slippage while the amount is focused opens the sheet on the first
   assert.equal(entered.calls.prepare, 0);
   await act(async () => slippageButton().props.onPress());
   await h.settle();
-  const sheet = h.renderer.root.findAll((node) => node.type === 'WalletSecondarySheet')[0];
+  const sheet = h.renderer.root.findAll((node) => String(node.type) === 'WalletSecondarySheet')[0];
   assert.equal(sheet.props.visible, true);
   await h.dispose();
 });
