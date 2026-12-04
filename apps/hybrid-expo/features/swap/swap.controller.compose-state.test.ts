@@ -49,6 +49,47 @@ test('Max fills at most six fraction digits and never more than the balance shar
   assert.equal(h.current.amount, '2.995');
 });
 
+for (const action of ['max', 'flip', 'typed', 'slippage'] as const) {
+  test(`after a failed order, ${action} returns to compose, clears the failure and fetches a fresh quote`, async (t) => {
+    const h = await createControllerFixture();
+    t.after(() => h.dispose());
+    await h.run((c) => c.setManualAmount('1'));
+    await h.settle(470);
+    h.fixture.orderRequest = async () => { throw new Error('Swap order is unavailable.'); };
+    await h.run((c) => c.prepareReview());
+    assert.equal(h.current.phase, 'failed');
+    h.fixture.orderRequest = null;
+    const before = h.fixture.calls.quotes.length;
+    if (action === 'max') await h.run((c) => c.balancePercent(100));
+    if (action === 'flip') await h.run((c) => c.reversePair());
+    if (action === 'typed') await h.run((c) => c.setManualAmount('2'));
+    if (action === 'slippage') await h.run((c) => c.setSlippageMode('fixed'));
+    assert.equal(h.current.phase, 'compose');
+    assert.equal(h.current.failure, null);
+    await h.settle(470);
+    assert.equal(h.fixture.calls.quotes.length - before, 1);
+    assert.ok(h.current.quote);
+  });
+}
+
+test('a quote that errors after a failed step shows its reason and keeps the amount', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(470);
+  h.fixture.orderRequest = async () => { throw new Error('Swap order is unavailable.'); };
+  await h.run((c) => c.prepareReview());
+  h.fixture.orderRequest = null;
+  h.fixture.quoteRequest = async () => { throw new Error('Swap order is unavailable.'); };
+  await h.run((c) => c.balancePercent(100));
+  await h.settle(470);
+  assert.equal(h.current.phase, 'compose');
+  assert.equal(h.current.failure, null);
+  assert.equal(h.current.quote, null);
+  assert.equal(h.current.quoteError, 'Swap order is unavailable.');
+  assert.equal(h.current.amount, '2.995');
+});
+
 test('a Swap form survives leaving and returning to the Wallet', async (t) => {
   const memory: SwapFormMemory = { current: null };
   const first = await createControllerFixture({ formMemory: memory });

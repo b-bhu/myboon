@@ -554,11 +554,13 @@ export function useSwapController({
     } catch {
       setQuote(null);
       setQuoteError(null);
+      setFailure(null);
       return;
     }
     if (inputToken.address === outputToken.address) {
       setQuote(null);
       setQuoteError('Choose two different assets.');
+      setFailure(null);
       return;
     }
     setQuote(null);
@@ -1267,7 +1269,7 @@ export function useSwapController({
         if (token.address === inputToken.address) setInputToken(outputToken);
         setOutputToken(token);
       }
-      setAmount('');
+      // The typed amount stays. A pay token that is too small for it shows the balance error.
       setQuote(null);
       setPhase('compose');
     },

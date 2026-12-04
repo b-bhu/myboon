@@ -457,7 +457,7 @@ test('quote expiry becomes an explicit stale state without authorizing signing',
   assert.equal(h.fixture.calls.sign, 0);
 });
 
-test('picker search ignores late responses; same-mint selection reverses identity and clears amount', async (t) => {
+test('picker search ignores late responses; same-mint selection reverses identity and keeps the amount', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   const old = deferred<typeof h.fixture.tokens>();
@@ -475,8 +475,9 @@ test('picker search ignores late responses; same-mint selection reverses identit
   await h.run((c) => c.selectToken(h.fixture.tokens[1]));
   assert.equal(h.current.inputToken.address, fixtureUsdc);
   assert.equal(h.current.outputToken.address, fixtureSol);
-  assert.equal(h.current.amount, '');
-  assert.equal(h.current.quote, null);
+  assert.equal(h.current.amount, '1');
+  await h.settle(470);
+  assert.equal(h.current.quote?.inAmountAtomic, '1000000');
 });
 
 test('strict effect remount keeps balance and quote requests functional', async (t) => {
