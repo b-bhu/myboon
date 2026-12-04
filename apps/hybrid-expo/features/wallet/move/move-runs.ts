@@ -9,7 +9,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { MoveRun } from './move-plan';
 
-const KEY = 'wallet.move.runs.v1';
+const RUNS_STORE = 'wallet.move.runs.v1';
 
 /**
  * Save a run (or forget it: a run with all steps completed is removed).
@@ -45,13 +45,13 @@ export async function removeMoveRun(id: string): Promise<void> {
 }
 
 async function readAll(): Promise<MoveRun[]> {
-  const runs = parseRuns(await AsyncStorage.getItem(KEY));
+  const runs = parseRuns(await AsyncStorage.getItem(RUNS_STORE));
   // A fully completed run has nothing left to do; keep it out of the record.
   return runs.filter((run) => run.completed < run.steps.length);
 }
 
 async function writeAll(runs: MoveRun[]): Promise<void> {
-  await AsyncStorage.setItem(KEY, JSON.stringify(runs));
+  await AsyncStorage.setItem(RUNS_STORE, JSON.stringify(runs));
 }
 
 function parseRuns(raw: string | null): MoveRun[] {

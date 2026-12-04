@@ -22,7 +22,7 @@ import type { WalletSummary } from '@myboon/shared/wallet-summary';
 
 /** The disk, outside the module cache. */
 const disk = new Map<string, string>();
-const RUNS_KEY = 'wallet.move.runs.v1';
+const RUNS_STORE = 'wallet.move.runs.v1';
 
 const asyncStorageId = require.resolve('@react-native-async-storage/async-storage');
 require.cache[asyncStorageId] = {
@@ -390,8 +390,8 @@ describe('Move run persistence', () => {
     const request = runRequest(polymarket, pacifica, 100);
     const run = startRun(request);
     await saveMoveRun(run);
-    assert.ok(disk.get(RUNS_KEY));
-    assert.equal(JSON.parse(disk.get(RUNS_KEY) as string).length, 1);
+    assert.ok(disk.get(RUNS_STORE));
+    assert.equal(JSON.parse(disk.get(RUNS_STORE) as string).length, 1);
     const loaded = await loadMoveRuns();
     assert.equal(loaded.length, 1);
     assert.deepStrictEqual(loaded[0], run);
@@ -451,14 +451,14 @@ describe('Move run persistence', () => {
   });
 
   it('skips unreadable stored data instead of throwing', async () => {
-    disk.set(RUNS_KEY, 'not json');
+    disk.set(RUNS_STORE, 'not json');
     assert.deepStrictEqual(await loadMoveRuns(), []);
-    disk.set(RUNS_KEY, '{"a":1}');
+    disk.set(RUNS_STORE, '{"a":1}');
     assert.deepStrictEqual(await loadMoveRuns(), []);
-    disk.delete(RUNS_KEY);
+    disk.delete(RUNS_STORE);
     assert.deepStrictEqual(await loadMoveRuns(), []);
     await removeMoveRun('anything');
-    assert.ok(disk.get(RUNS_KEY) === undefined);
+    assert.ok(disk.get(RUNS_STORE) === undefined);
   });
 });
 
