@@ -14,7 +14,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { AssetSwap, SwapTokenAvatar } from '@/features/swap/components/AssetSwap';
+import { AssetSwap } from '@/features/swap/components/AssetSwap';
 import { SwapTokenPicker } from '@/features/swap/components/SwapTokenPicker';
 import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
 import { formatAtomicAmount, parseUiAmountToAtomic } from '@/features/swap/swap.math';
@@ -108,6 +108,9 @@ export function SwapComposer({
   const [surface, setSurface] = useState<Surface>(null);
   const [amountFocused, setAmountFocused] = useState(false);
   const attemptedQuote = useRef<string | null>(null);
+  // Set when a press on the slippage control starts, so the blur from the amount
+  // field does not start a prepare that would make the tap do nothing.
+  const skipNextAutoPrepare = useRef(false);
   const reviewSession = useRef(c.wallet.sessionKey ?? c.wallet.address);
   const [comingSoon, setComingSoon] = useState<string | null>(null);
   const payInputRef = useRef<TextInput>(null);
@@ -272,6 +275,9 @@ export function SwapComposer({
   // Preparing an unsigned order only updates the visible inline review. Signing
   // and submission still require a separate, explicit swipe on that exact order.
   useEffect(() => {
+    const skip = skipNextAutoPrepare.current;
+    skipNextAutoPrepare.current = false;
+    if (skip) return;
     if (!active || amountFocused || surface !== null || walletSheet.isOpen || c.phase !== 'compose' ||
         !c.wallet.connected || !c.pendingReady || c.pendingError || c.interactionBusy ||
         !c.amountAtomic || !c.balancesResolved || c.balancesError || c.balanceError ||
@@ -290,7 +296,8 @@ export function SwapComposer({
     catch (failure) { amountError = failure instanceof Error ? failure.message : 'Enter a valid amount.'; }
   }
   const pickerOpen = c.phase === 'picker';
-  const order = c.reviewOrder ?? (!c.quoteExpired ? c.quote : null);
+  // A failed step keeps the last quote's rate and minimum on screen (mock "Failed" frame).
+  const order = c.reviewOrder ?? (c.phase === 'failed' || !c.quoteExpired ? c.quote : null);
   const feeOrder = order?.kind === 'signable' ? order : null;
   const networkFees = feeOrder && [feeOrder.fees.signatureFeeLamports, feeOrder.fees.priorityFeeLamports, feeOrder.fees.rentFeeLamports].every((fee) => fee !== null)
     ? `${formatAtomicAmount(sumAtomicStrings(feeOrder.fees.signatureFeeLamports, feeOrder.fees.priorityFeeLamports, feeOrder.fees.rentFeeLamports), 9, 9)} SOL` : 'Unavailable';
@@ -410,21 +417,34 @@ export function SwapComposer({
         ) : <View style={styles.quoteStrip}>
           <View style={styles.metric}>
             <Text style={styles.metricLabel}>{inWallet ? 'Rate' : 'Exchange rate'}</Text>
-            <View accessible accessibilityLabel={exchangeRate(order, c.inputToken, c.outputToken)} style={styles.compactValue}>
-              <Text style={styles.metricValue}>1</Text><SwapTokenAvatar token={c.inputToken} size={14} />
-              <Text style={styles.metricValue}>= {rate}</Text><SwapTokenAvatar token={c.outputToken} size={14} />
-            </View>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+              accessibilityLabel={exchangeRate(order, c.inputToken, c.outputToken)}
+              style={styles.metricValue}
+            >
+              {numericRate === null ? '' : `1 ${c.inputToken.symbol} = ${rate} ${c.outputToken.symbol}`}
+            </Text>
           </View>
-          <Pressable style={styles.metric} onPress={() => openSurface('slippage')} disabled={c.interactionBusy}
+          <Pressable style={styles.metric}
+            onPressIn={() => { skipNextAutoPrepare.current = true; }}
+            onPress={() => openSurface('slippage')} disabled={c.interactionBusy}
             accessibilityRole="button" accessibilityLabel="Slippage settings" accessibilityState={{ disabled: c.interactionBusy }}>
             <Text style={styles.metricLabel}>Slippage</Text>
             <Text style={styles.metricValue}>{c.slippageMode === 'auto' ? 'Auto' : c.slippageBps === undefined ? 'Invalid' : `${c.slippageBps / 100}%`} ⌄</Text>
           </Pressable>
           <View style={styles.metric}>
             <Text style={styles.metricLabel}>{inWallet ? 'Min received' : 'Minimum received'}</Text>
-            <View accessible accessibilityLabel={`Minimum received ${minimum} ${c.outputToken.symbol}`} style={styles.compactValue}>
-              <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={styles.metricValue}>{minimum}</Text><SwapTokenAvatar token={c.outputToken} size={14} />
-            </View>
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+              accessibilityLabel={`Minimum received ${minimum}${minimum.startsWith('≈') || minimum === '—' ? '' : ` ${c.outputToken.symbol}`}`}
+              style={styles.metricValue}
+            >
+              {minimum === '—' ? '' : minimum.startsWith('≈') ? minimum : `${minimum} ${c.outputToken.symbol}`}
+            </Text>
           </View>
         </View>}
         {/* The Wallet mock has no fee row; the details dialog stays for the routed Buy and Sell screen. */}
@@ -439,18 +459,22 @@ export function SwapComposer({
         {/* Input validation and retry actions belong in the button. Keep raw
             transaction/RPC diagnostics out of the composer. */}
         {c.simulationWarning ? <Text selectable accessibilityRole="alert" style={styles.inlineWarning}>{c.simulationWarning}</Text> : null}
+        {c.phase === 'failed' && c.failure ? (
+          <Text numberOfLines={1} accessibilityRole="alert" style={styles.failureReason}>{c.failure}</Text>
+        ) : null}
         {c.phase === 'unknown' && c.resultMessage ? <Text selectable style={styles.inlineWarning}>{c.resultMessage}</Text> : null}
         {/* #805: this row is the slider the Wallet's keyboard lift measures;
             it covers every slider state (swipe, statuses, while typing). */}
         <View ref={sliderRowRef} collapsable={false} onLayout={onSliderRowLayout}>
         {canConfirm ? <SwipeToConfirm key={c.reviewOrder?.requestId} receiveAmount={c.outputUi} outputToken={c.outputToken}
+          slider={{ state: 'idle', route: 'SWAP', action: `${c.amount} ${c.inputToken.symbol} for ${c.outputUi} ${c.outputToken.symbol}` }}
           onComplete={() => { cancelGesture(); Keyboard.dismiss(); void c.confirmTrade(); }} /> :
           slide ? <SlideStatus slide={slide} /> :
           <Pressable disabled={!statusAction || loading} onPress={() => { Keyboard.dismiss(); statusAction?.(); }}
             accessibilityRole="button" accessibilityLabel={status ?? 'Preparing swap'}
             accessibilityState={{ disabled: !statusAction || loading, busy: loading }}
             style={[styles.inlineAction, c.phase === 'confirmed' && styles.inlineSuccess]}>
-            <View style={[styles.statusThumb, c.phase === 'confirmed' && styles.successThumb]}>
+            <View style={[styles.statusThumb, loading && styles.slideThumbBusy, c.phase === 'confirmed' && styles.successThumb]}>
               {loading ? <ActivityIndicator size="small" color={color.gold} /> : <MaterialIcons name={c.phase === 'confirmed' ? 'check' : 'arrow-forward'} size={21} color={color.navy} />}
             </View>
             <View style={styles.statusCopy}><Text style={styles.statusLabel}>{status}</Text>
@@ -552,8 +576,11 @@ export function SwapComposer({
                 style={styles.slippageInput}
                 accessibilityLabel="Custom slippage percentage"
                 placeholder="0–50%"
-                placeholderTextColor={color.dim}
+                placeholderTextColor={color.placeholder}
               />
+            ) : null}
+            {c.slippageMode === 'custom' && c.slippageBps === 0 ? (
+              <Text style={styles.warning}>0% slippage will likely fail</Text>
             ) : null}
             {c.isDangerousSlippage ? (
               <Text style={styles.warning}>
@@ -574,7 +601,7 @@ export function SwapComposer({
                   style={styles.slippageInput}
                   accessibilityLabel="Type CONFIRM for slippage above 15 percent"
                   placeholder="CONFIRM"
-                  placeholderTextColor={color.dim}
+                  placeholderTextColor={color.placeholder}
                 />
               </>
             ) : null}
@@ -671,9 +698,9 @@ const styles = StyleSheet.create({
   receiptLine: { minHeight: 44, color: color.dim, fontSize: 11, textAlign: 'center', textAlignVertical: 'center', borderTopWidth: 1, borderTopColor: color.border, paddingTop: 6 },
   receiptValue: { color: color.text, fontWeight: '500' },
   metric: { flex: 1, minHeight: 44, justifyContent: 'center', gap: 4 },
-  metricLabel: { color: color.dim, fontSize: 9 },
-  metricValue: { color: color.text, fontSize: 10, fontVariant: ['tabular-nums'], flexShrink: 1 },
-  compactValue: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  metricLabel: { color: color.dim, fontSize: 10, fontFamily: 'monospace', letterSpacing: 0.6, textTransform: 'uppercase' },
+  metricValue: { color: color.text, fontSize: 11, fontFamily: 'monospace', fontVariant: ['tabular-nums'], flexShrink: 1 },
+  failureReason: { color: color.error, fontSize: 12, lineHeight: 17, marginBottom: 8 },
   feeToggle: { minHeight: 44, gap: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   feeText: { color: color.dim, fontSize: 10 },
   feeSummary: { flex: 1 },
