@@ -107,6 +107,7 @@ export function useWallet() {
       connection,
       walletOptions: [],
       source: 'mwa' as const,
+      walletName: null as string | null,
       hasMwaAccount: false,
       disconnectMwa: undefined,
       sessionKey: `mwa:${fakeAddress}`,
@@ -147,6 +148,7 @@ export function useWallet() {
       // are how a Privy user still reaches Phantom via `connectExternal`.
       walletOptions,
       source: 'privy' as WalletSource,
+      walletName: null as string | null,
       hasMwaAccount: !!addressStr,
       disconnectMwa: handleDisconnect,
       isPreparing: privy.isPreparing,
@@ -171,6 +173,8 @@ export function useWallet() {
     connection,
     walletOptions,
     source: 'mwa' as const,
+    // The wallet-adapter wallet the user picked, e.g. "Solflare".
+    walletName: (wallet?.adapter.name ?? null) as string | null,
     hasMwaAccount: false,
     disconnectMwa: undefined,
     sessionKey: addressStr ? `mwa:${addressStr}` : 'mwa:disconnected',
