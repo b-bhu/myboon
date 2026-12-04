@@ -25,6 +25,9 @@ export function walletKeyboardLiftPx({
   amountTopY,
   safeTopY,
 }: WalletKeyboardLiftInput): number {
+  // Runs on the UI thread inside useWalletKeyboardLift's useAnimatedStyle;
+  // without this directive a release build crashes ("Object is not a function").
+  'worklet';
   // Nothing measured, or garbage in: no lift, and never a negative or NaN one.
   if (
     !Number.isFinite(keyboardTopY) ||
