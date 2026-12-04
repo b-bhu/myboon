@@ -287,6 +287,49 @@ test('signable orders refuse unsupported gasless and JupiterZ signer layouts at 
   }
 })
 
+test('unexpected order failures keep the stable client code and log the cause server-side', async () => {
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    const taker = new URL(String(input)).searchParams.get('taker')
+    return Response.json({
+      requestId: 'provider-request',
+      inputMint: SOL,
+      outputMint: USDC,
+      inAmount: '100',
+      outAmount: '200',
+      otherAmountThreshold: '190',
+      priceImpact: -0.2,
+      feeBps: 5,
+      router: 'metis',
+      routePlan: [{ swapInfo: { label: 'Raydium' }, bps: 10_000 }],
+      prioritizationFeeLamports: '900000',
+      signatureFeeLamports: '5000',
+      slippageBps: 25,
+      expireAt: '2026-08-18T00:01:00.000Z',
+      ...(taker ? { taker, transaction: 'AA==', lastValidBlockHeight: 123 } : { transaction: null }),
+    })
+  }) as typeof fetch
+  // A plain Error from the store is not a SwapGatewayError, so it reaches the catch-all.
+  const store = {
+    saveOrder() { throw new TypeError('disk full') },
+  } as unknown as Parameters<typeof createSwapRoutes>[0]['store']
+  const logged: unknown[][] = []
+  const originalError = console.error
+  console.error = (...args: unknown[]) => { logged.push(args) }
+  try {
+    const response = await buildApp({ fetchImpl, store }).request('/swap/order', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ inputMint: SOL, outputMint: USDC, amountAtomic: '100', taker: WALLET }),
+    })
+    assert.equal(response.status, 502)
+    assert.equal((await response.json() as any).error.code, 'ORDER_UNAVAILABLE')
+  } finally {
+    console.error = originalError
+  }
+  const entry = logged.find((args) => args[0] === '[swap:order:error]')
+  assert.ok(entry, 'expected a [swap:order:error] log line')
+  assert.equal(entry[2], 'TypeError: disk full')
+})
+
 test('order rejects a zero minimum received instead of creating an unbounded trade', async () => {
   const fetchImpl = (async () => Response.json({
     inputMint: SOL,
