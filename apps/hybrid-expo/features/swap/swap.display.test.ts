@@ -166,7 +166,8 @@ test('minimumReceivedLabel applies the quote slippage when a keyless quote has n
   assert.equal(minimumReceivedLabel(orderFixture({ slippageBps: 50 }), 9), '1.99');
 });
 
-test('minimumReceivedLabel never shows the full output as the minimum', () => {
-  assert.equal(minimumReceivedLabel(orderFixture({ slippageBps: 0 }), 9), '≈ after slippage at review');
+test('minimumReceivedLabel falls back to the 0.5% Auto default and never shows the full output', () => {
+  // No slippage on the quote: 2 OUT less 0.5% is 1.99 OUT, shown as an estimate.
+  assert.equal(minimumReceivedLabel(orderFixture({ slippageBps: 0 }), 9), '≈ 1.99');
   assert.equal(minimumReceivedLabel(null, 9), '—');
 });

@@ -108,9 +108,25 @@ export function SwapComposer({
   const [surface, setSurface] = useState<Surface>(null);
   const [amountFocused, setAmountFocused] = useState(false);
   const attemptedQuote = useRef<string | null>(null);
-  // Set when a press on the slippage control starts, so the blur from the amount
-  // field does not start a prepare that would make the tap do nothing.
-  const skipNextAutoPrepare = useRef(false);
+  // Leaving the amount field holds the auto-prepare for a moment. A tap on a
+  // control (Slippage) lands in that window, so its sheet opens before a
+  // prepare can start and block it. This is state, not a one-shot ref, so the
+  // order of blur and press events on web does not matter.
+  const [amountBlurHold, setAmountBlurHold] = useState(false);
+  const blurHoldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const AUTO_PREPARE_HOLD_MS = 400;
+  function markAmountBlurred() {
+    setAmountFocused(false);
+    setAmountBlurHold(true);
+    if (blurHoldTimer.current) clearTimeout(blurHoldTimer.current);
+    blurHoldTimer.current = setTimeout(() => {
+      blurHoldTimer.current = null;
+      setAmountBlurHold(false);
+    }, AUTO_PREPARE_HOLD_MS);
+  }
+  useEffect(() => () => {
+    if (blurHoldTimer.current) clearTimeout(blurHoldTimer.current);
+  }, []);
   const reviewSession = useRef(c.wallet.sessionKey ?? c.wallet.address);
   const [comingSoon, setComingSoon] = useState<string | null>(null);
   const payInputRef = useRef<TextInput>(null);
@@ -275,10 +291,7 @@ export function SwapComposer({
   // Preparing an unsigned order only updates the visible inline review. Signing
   // and submission still require a separate, explicit swipe on that exact order.
   useEffect(() => {
-    const skip = skipNextAutoPrepare.current;
-    skipNextAutoPrepare.current = false;
-    if (skip) return;
-    if (!active || amountFocused || surface !== null || walletSheet.isOpen || c.phase !== 'compose' ||
+    if (!active || amountFocused || amountBlurHold || surface !== null || walletSheet.isOpen || c.phase !== 'compose' ||
         !c.wallet.connected || !c.pendingReady || c.pendingError || c.interactionBusy ||
         !c.amountAtomic || !c.balancesResolved || c.balancesError || c.balanceError ||
         c.customSlippageError || c.quoteError || c.quoteExpired || !c.quote ||
@@ -288,7 +301,7 @@ export function SwapComposer({
     reviewSession.current = c.wallet.sessionKey ?? c.wallet.address;
     cancelGesture();
     void c.prepareReview();
-  }, [active, amountFocused, surface, walletSheet.isOpen, c, cancelGesture]);
+  }, [active, amountFocused, amountBlurHold, surface, walletSheet.isOpen, c, cancelGesture]);
 
   let amountError: string | null = null;
   if (c.amount.trim()) {
@@ -360,7 +373,7 @@ export function SwapComposer({
     slide = { kind: 'failed', small: failedCopy.small, big: failedCopy.strong, action: c.retry };
   } else if (isNoRouteQuoteError(c.quoteError)) {
     slide = { kind: 'no-route', small: 'No route', big: 'Try a different amount' };
-  } else if (c.quoteError || c.quoteExpired) { status = 'Refresh quote'; statusAction = c.retry; }
+  } else if (c.quoteError || c.quoteExpired) { status = c.quoteError ?? 'Refresh quote'; statusAction = c.retry; }
   else if (c.balancesError) { status = 'Retry balance'; statusAction = () => void c.retryBalances().catch(() => {}); }
   else if (!c.amountAtomic) status = amountError ?? 'Enter an amount';
   else if (!c.balancesResolved) { status = 'Checking balance…'; loading = true; }
@@ -373,7 +386,9 @@ export function SwapComposer({
     status = 'Acknowledge simulation unavailable'; statusAction = () => c.setSimulationWarningAccepted(true);
   } else if (!canConfirm) { status = 'Preparing your swap…'; loading = true; }
 
-  const heading = c.mode === 'swap' ? 'Swap' : `${c.mode === 'buy' ? 'Buy' : 'Sell'} ${c.selectedToken?.symbol ?? ''}`.trim();
+  // A status with nothing to tap (a validation or balance message) is blocked: dimmed, grey tile.
+  const blocked = !loading && !statusAction && c.phase !== 'confirmed';
+  const heading = c.mode === 'swap' ? 'Swap' :`${c.mode === 'buy' ? 'Buy' : 'Sell'} ${c.selectedToken?.symbol ?? ''}`.trim();
   return (
     <View>
       {!inWallet && <View style={styles.heading}>
@@ -399,7 +414,7 @@ export function SwapComposer({
         inputLocked={c.mode === 'sell' || payFromSpot} outputLocked={c.mode === 'buy'}
         canReverse={c.mode === 'swap' && !payFromSpot} payTag={payFromSpot ? 'From Spot' : undefined}
         onAmount={(value) => { cancelGesture(); attemptedQuote.current = null; c.setManualAmount(value); }}
-        onAmountFocus={() => setAmountFocused(true)} onAmountBlur={() => setAmountFocused(false)}
+        onAmountFocus={() => setAmountFocused(true)} onAmountBlur={markAmountBlurred}
         onPicker={openPicker} onReverse={() => gesture.current?.handleTap()}
         onBalancePercent={(percent) => { cancelGesture(); attemptedQuote.current = null; c.balancePercent(percent); }}
       >
@@ -428,7 +443,6 @@ export function SwapComposer({
             </Text>
           </View>
           <Pressable style={styles.metric}
-            onPressIn={() => { skipNextAutoPrepare.current = true; }}
             onPress={() => openSurface('slippage')} disabled={c.interactionBusy}
             accessibilityRole="button" accessibilityLabel="Slippage settings" accessibilityState={{ disabled: c.interactionBusy }}>
             <Text style={styles.metricLabel}>Slippage</Text>
@@ -440,10 +454,10 @@ export function SwapComposer({
               numberOfLines={1}
               adjustsFontSizeToFit
               minimumFontScale={0.75}
-              accessibilityLabel={`Minimum received ${minimum}${minimum.startsWith('≈') || minimum === '—' ? '' : ` ${c.outputToken.symbol}`}`}
+              accessibilityLabel={minimum === '—' ? 'Minimum received unavailable' : `Minimum received ${minimum} ${c.outputToken.symbol}`}
               style={styles.metricValue}
             >
-              {minimum === '—' ? '' : minimum.startsWith('≈') ? minimum : `${minimum} ${c.outputToken.symbol}`}
+              {minimum === '—' ? '' : `${minimum} ${c.outputToken.symbol}`}
             </Text>
           </View>
         </View>}
@@ -473,11 +487,13 @@ export function SwapComposer({
           <Pressable disabled={!statusAction || loading} onPress={() => { Keyboard.dismiss(); statusAction?.(); }}
             accessibilityRole="button" accessibilityLabel={status ?? 'Preparing swap'}
             accessibilityState={{ disabled: !statusAction || loading, busy: loading }}
-            style={[styles.inlineAction, c.phase === 'confirmed' && styles.inlineSuccess]}>
-            <View style={[styles.statusThumb, loading && styles.slideThumbBusy, c.phase === 'confirmed' && styles.successThumb]}>
-              {loading ? <ActivityIndicator size="small" color={color.gold} /> : <MaterialIcons name={c.phase === 'confirmed' ? 'check' : 'arrow-forward'} size={21} color={color.navy} />}
+            style={[styles.inlineAction, c.phase === 'confirmed' && styles.inlineSuccess, blocked && styles.slideOff]}>
+            <View style={[styles.statusThumb, loading && styles.slideThumbBusy, blocked && styles.slideThumbOff, c.phase === 'confirmed' && styles.successThumb]}>
+              {loading ? <ActivityIndicator size="small" color={color.gold} />
+                : blocked ? <MaterialIcons name="block" size={20} color={color.dim} />
+                : <MaterialIcons name={c.phase === 'confirmed' ? 'check' : 'arrow-forward'} size={21} color={color.navy} />}
             </View>
-            <View style={styles.statusCopy}><Text style={styles.statusLabel}>{status}</Text>
+            <View style={styles.statusCopy}><Text numberOfLines={2} style={styles.statusLabel}>{status}</Text>
               {c.phase === 'confirmed' ? <Text selectable style={styles.successValue}>Received {c.outputUi} {c.outputToken.symbol}</Text> : null}
             </View>
           </Pressable>}

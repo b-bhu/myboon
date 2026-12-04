@@ -111,22 +111,27 @@ export function exchangeRate(
     : 'Unavailable';
 }
 
+/** Jupiter's default Auto tolerance, used only when a quote carries no slippage at all. */
+const AUTO_FALLBACK_SLIPPAGE_BPS = 50;
+
 /**
- * The "Min received" figure. Keyless quotes can come back with no slippage
- * margin (minimum equals the full output), so a margin is derived from the
- * quote's own slippage. With no slippage either, say so instead of showing
- * a number equal to the output.
+ * The "Min received" number. Keyless quotes can come back with no slippage
+ * margin (minimum equals the full output), so the minimum is worked out from
+ * the quote's slippage: shown as-is when that is set, or as "≈" with the
+ * 0.5% Auto default when the quote has none. Returns the number only; the
+ * caller adds the symbol. "—" when there is no quote.
  */
 export function minimumReceivedLabel(order: SwapOrderResponse | null, decimals: number): string {
   if (!order) return '—';
   if (order.minimumOutAmountAtomic !== order.outAmountAtomic) {
     return formatAtomicAmount(order.minimumOutAmountAtomic, decimals, 8);
   }
-  if (order.slippageBps > 0 && order.slippageBps < 10_000 && /^\d+$/.test(order.outAmountAtomic)) {
-    const floored = (BigInt(order.outAmountAtomic) * BigInt(10_000 - order.slippageBps)) / 10_000n;
-    return formatAtomicAmount(floored.toString(), decimals, 8);
-  }
-  return '≈ after slippage at review';
+  if (!/^\d+$/.test(order.outAmountAtomic)) return '—';
+  const hasSlippage = order.slippageBps > 0 && order.slippageBps < 10_000;
+  const bps = hasSlippage ? order.slippageBps : AUTO_FALLBACK_SLIPPAGE_BPS;
+  const floored = (BigInt(order.outAmountAtomic) * BigInt(10_000 - bps)) / 10_000n;
+  const number = formatAtomicAmount(floored.toString(), decimals, 8);
+  return hasSlippage ? number : `≈ ${number}`;
 }
 
 /** Returns the pair rate for numeric consumers such as compact inline metrics. */

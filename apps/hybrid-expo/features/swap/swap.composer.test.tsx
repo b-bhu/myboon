@@ -274,8 +274,11 @@ async function renderComposer(
         );
       });
     },
-    async settle() {
-      await act(async () => { await Promise.resolve(); });
+    async settle(ms = 0) {
+      await act(async () => {
+        if (ms) await new Promise((resolve) => setTimeout(resolve, ms));
+        else await Promise.resolve();
+      });
     },
     async dispose() {
       await act(async () => renderer.unmount());
@@ -621,7 +624,7 @@ test('focused amount defers auto preparation until blur', async () => {
   assert.equal(entered.calls.confirm, 0);
 
   await act(async () => h.renderer.root.findByType(h.AssetSwap).props.onAmountBlur());
-  await h.settle();
+  await h.settle(450);
   assert.equal(entered.calls.prepare, 1);
   assert.equal(entered.calls.confirm, 0);
   await h.dispose();
@@ -636,15 +639,47 @@ test('pressing Slippage while the amount is focused opens the sheet on the first
   await h.settle();
   const slippageButton = () => h.renderer.root.findAll((node) =>
     node.props.accessibilityLabel === 'Slippage settings' && typeof node.props.onPress === 'function')[0];
-  // The press starts, the amount field blurs, then the press completes.
-  await act(async () => slippageButton().props.onPressIn());
+  // The amount field blurs on the way to the tap; the hold keeps the prepare back.
   await act(async () => h.renderer.root.findByType(h.AssetSwap).props.onAmountBlur());
   await h.settle();
   assert.equal(entered.calls.prepare, 0);
   await act(async () => slippageButton().props.onPress());
-  await h.settle();
+  await h.settle(450);
   const sheet = h.renderer.root.findAll((node) => String(node.type) === 'WalletSecondarySheet')[0];
   assert.equal(sheet.props.visible, true);
+  // The hold ends while the sheet is open: still no prepare.
+  assert.equal(entered.calls.prepare, 0);
+  await h.dispose();
+});
+
+test('a blocking balance message is a dimmed, non-tappable status with no gold arrow', async () => {
+  const blocked = controller({
+    amount: '1',
+    amountAtomic: '1000000000',
+    quote: order('quote-blocked'),
+    balanceError: 'Your SOL balance is lower than this amount.',
+  });
+  const h = await renderComposer(blocked.c);
+  await h.settle();
+  const row = h.renderer.root.findAll((node) =>
+    node.props.accessibilityLabel === 'Your SOL balance is lower than this amount.' &&
+    node.props.accessibilityState !== undefined)[0];
+  assert.equal(row.props.accessibilityState.disabled, true);
+  assert.equal(blocked.calls.prepare, 0);
+  await h.dispose();
+});
+
+test('opening Slippage from a failed step opens the sheet and starts no prepare', async () => {
+  const failed = controller({ amount: '1', amountAtomic: '1000000000', quote: order('quote-failed-open'), phase: 'failed', failure: 'Swap order is unavailable.' });
+  const h = await renderComposer(failed.c);
+  await h.settle(450);
+  const slippageButton = h.renderer.root.findAll((node) =>
+    node.props.accessibilityLabel === 'Slippage settings' && typeof node.props.onPress === 'function')[0];
+  await act(async () => slippageButton.props.onPress());
+  await h.settle(450);
+  const sheet = h.renderer.root.findAll((node) => String(node.type) === 'WalletSecondarySheet')[0];
+  assert.equal(sheet.props.visible, true);
+  assert.equal(failed.calls.prepare, 0);
   await h.dispose();
 });
 
