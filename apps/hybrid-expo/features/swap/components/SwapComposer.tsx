@@ -18,7 +18,7 @@ import { AssetSwap, SwapTokenAvatar } from '@/features/swap/components/AssetSwap
 import { SwapTokenPicker } from '@/features/swap/components/SwapTokenPicker';
 import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
 import { formatAtomicAmount, parseUiAmountToAtomic } from '@/features/swap/swap.math';
-import { exchangeRate, exchangeRateValue, formatTook, providerFee, swapReceiptLine, swapSliderCopy } from '@/features/swap/swap.display';
+import { exchangeRate, exchangeRateValue, formatTook, minimumReceivedLabel, providerFee, swapReceiptLine, swapSliderCopy } from '@/features/swap/swap.display';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import { useSwapValueAnimation } from '@/features/swap/swap.motion';
 import type { SwapSide } from '@/features/swap/swap.types';
@@ -310,7 +310,7 @@ export function SwapComposer({
       fees: networkFees === 'Unavailable' ? '—' : `~${networkFees}`,
     });
   }, [phase, c.amount, c.outputUi, c.inputToken.symbol, c.outputToken.symbol, networkFees]);
-  const minimum = order ? formatAtomicAmount(order.minimumOutAmountAtomic, c.outputToken.decimals, 8) : '—';
+  const minimum = minimumReceivedLabel(order, c.outputToken.decimals);
   const numericRate = exchangeRateValue(order, c.inputToken, c.outputToken);
   const rate = numericRate === null ? '—' : numericRate.toLocaleString('en-US', { maximumSignificantDigits: 6 });
   const canConfirm = active && !amountFocused && surface === null && !walletSheet.isOpen &&

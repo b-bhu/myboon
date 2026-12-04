@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { exchangeRateValue, formatBalance, formatTook, swapReceiptLine, swapSliderCopy } from './swap.display';
+import { exchangeRateValue, formatBalance, formatTook, minimumReceivedLabel, swapReceiptLine, swapSliderCopy } from './swap.display';
 import type { SwapOrderResponse, SwapToken } from './swap.types';
 
 const input: SwapToken = {
@@ -131,4 +131,34 @@ test('swapReceiptLine and formatTook build the done-state copy', () => {
   assert.equal(formatTook(65000), '1m 5s');
   assert.equal(formatTook(null), '—');
   assert.equal(swapSliderCopy({ state: 'done', fees: '~0.00005 SOL', time: formatTook(4000), received: '142.3 USDC' }).small, 'Done · ~0.00005 SOL fees · took 4s');
+});
+
+function orderFixture(overrides: Partial<SwapOrderResponse>): SwapOrderResponse {
+  return {
+    kind: 'quote',
+    requestId: 'r',
+    inputMint: 'input',
+    outputMint: 'output',
+    taker: null,
+    inAmountAtomic: '1000000',
+    outAmountAtomic: '2000000000',
+    minimumOutAmountAtomic: '2000000000',
+    slippageBps: 50,
+    ...overrides,
+  } as SwapOrderResponse;
+}
+
+test('minimumReceivedLabel uses the server minimum when it carries a margin', () => {
+  const order = orderFixture({ minimumOutAmountAtomic: '1990000000' });
+  assert.equal(minimumReceivedLabel(order, 9), '1.99');
+});
+
+test('minimumReceivedLabel applies the quote slippage when a keyless quote has no margin', () => {
+  // 2 OUT less 0.5% is 1.99 OUT, rounded down.
+  assert.equal(minimumReceivedLabel(orderFixture({ slippageBps: 50 }), 9), '1.99');
+});
+
+test('minimumReceivedLabel never shows the full output as the minimum', () => {
+  assert.equal(minimumReceivedLabel(orderFixture({ slippageBps: 0 }), 9), '≈ after slippage at review');
+  assert.equal(minimumReceivedLabel(null, 9), '—');
 });
