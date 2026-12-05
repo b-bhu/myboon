@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { SvgXml } from 'react-native-svg';
 import {
@@ -12,7 +12,7 @@ import {
 import { SwapTokenAvatar } from '@/features/swap/components/AssetSwap';
 import { SwapTokenPicker } from '@/features/swap/components/SwapTokenPicker';
 import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
-import { type SwapSliderFeeSplit, amountFontSize } from '@/features/swap/swap.display';
+import { type SwapSliderFeeSplit, amountFontSize, formatTook } from '@/features/swap/swap.display';
 import { formatUsd, formatTokenNumber } from '@/features/swap/swap.format';
 import { formatAtomicAmount, sanitizeAmountInput } from '@/features/swap/swap.math';
 import { searchSwapTokens } from '@/features/swap/swap.api';
@@ -25,6 +25,7 @@ import { WalletNotConnectedPanel } from './WalletNotConnectedPanel';
 import { walletBalanceClient } from '../wallet.balance-client';
 import { WalletSecondarySheet } from '../WalletSecondarySheet';
 import {
+  moneyLocation,
   moveDestinations,
   moveSourcesFrom,
   planMove,
@@ -34,6 +35,8 @@ import {
   type MovePlace,
   type MoveSourceOption,
 } from '../move/move-plan';
+import { moveRunErrorLine } from '../move/move-run-store';
+import { useMoveRun } from '../move/useMoveRun';
 import { useMoveQuote2 } from '../move/useMoveQuote2';
 import type { MoveQuote, MoveQuoteTokens } from '../move/move-quote';
 import { applyMovePrefill, movePrefillVerb, type MovePrefill } from '../move-prefill';
@@ -64,9 +67,14 @@ import { useWalletSummary } from '../useWalletSummary';
  * ~<time>", the ⓘ flips it to the fee split, a planner rejection or a
  * `MoveQuoteUnavailable` turns the slider off with the reason pair, and a
  * failed refresh keeps the last quote with "Couldn't refresh · tap to retry"
- * (a tap gives the plan a fresh identity and the hook re-quotes). A completed
- * swipe or press calls `onStartMove(plan, quote)` — #1050 wires it (progress,
- * done and failed frames); until then a swipe does nothing. The keyboard-lift
+ * (a tap gives the plan a fresh identity and the hook re-quotes). A
+ * completed swipe starts the move in the module-level run store
+ * (move-run-store.ts + useMoveRun.ts, #1050): the run owns the panel from
+ * then on — lists and chips lock, the slider carries the step (Confirming
+ * while the wallet prompt is open), the receipt replaces the chips when it
+ * completes, a failed or stopped step shows where the money is with a retry,
+ * and an unknown step opens the checking state whose tap re-checks. The
+ * keyboard-lift
  * refs are the Wallet's own (#805, as Swap uses them): tapping the amount
  * lifts the panel so the slider stays visible above the keyboard.
  */
@@ -111,17 +119,18 @@ function MoveRow(props: {
   selected: boolean;
   dim: boolean;
   locked: boolean;
+  runLocked?: boolean;
   onSelect: (() => void) | undefined;
 }) {
-  const { side, app, token, name, small, selected, dim, locked, onSelect } = props;
+  const { side, app, token, name, small, selected, dim, locked, runLocked, onSelect } = props;
   return (
     <Pressable
-      disabled={dim}
+      disabled={dim || runLocked === true}
       onPress={onSelect}
       style={[styles.row, selected && styles.rowSelected, dim && styles.rowDim]}
       accessibilityRole="button"
       accessibilityLabel={`${side === 'from' ? 'Move from' : 'Move to'} ${name}`}
-      accessibilityState={{ selected, disabled: dim }}
+      accessibilityState={{ selected, disabled: dim || runLocked === true }}
     >
       {app !== null ? (
         <View style={styles.appMark}>
@@ -209,6 +218,59 @@ function quoteTime(seconds: number): string {
   return seconds >= 120 ? `~${Math.round(seconds / 60)} min` : `~${seconds} sec`;
 }
 
+/** The one move reset, the same as Swap's done state: "after 3 s". */
+const MOVE_DONE_RESET_MS = 3000;
+
+/** The run slider (mock group 3 "In progress", "Done (receipt)", "Failed";
+ * "Checking" — the pending tile with its own tap): the same 54-tall track, 46
+ * thumb and copy shapes as Swap's status slider. The spinner tile is the
+ * step in flight, the check tile says what was received, and the retry tile
+ * carries the failed (or stopped) step; a tappable row is the checking tap
+ * or the retry. */
+function MoveRunSlider({ kind, small, strong, onPress }: {
+  kind: 'pending' | 'done' | 'failed';
+  small: string;
+  strong: string;
+  onPress?: () => void;
+}) {
+  const thumb = kind === 'pending' ? (
+    <View style={[styles.runThumb, styles.runThumbBusy]}>
+      <ActivityIndicator size="small" color={color.gold} />
+    </View>
+  ) : kind === 'done' ? (
+    <View style={[styles.runThumb, styles.runThumbDone]}>
+      <MaterialIcons name="check" size={21} color={color.navy} />
+    </View>
+  ) : (
+    <View style={[styles.runThumb, styles.runThumbFailed]}>
+      <MaterialIcons name="refresh" size={20} color={color.error} />
+    </View>
+  );
+  const copy = (
+    <View style={styles.runCopy}>
+      <Text numberOfLines={2} style={styles.runSmall}>{small}</Text>
+      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={[styles.runStrong, kind === 'failed' && styles.runStrongError]}>
+        {strong}
+      </Text>
+    </View>
+  );
+  return (
+    <Pressable
+      disabled={onPress == null}
+      onPress={onPress}
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={`${small} ${strong}`}
+      accessibilityHint={kind === 'failed' ? 'Tries the step again' : kind === 'pending' && onPress != null ? 'Runs the step\'s status check' : undefined}
+      accessibilityState={kind === 'pending' ? { busy: true, disabled: onPress == null } : { disabled: onPress == null }}
+      style={[styles.runSlider, kind === 'failed' && styles.runSliderFailed, kind === 'done' && styles.runSliderDone]}
+    >
+      {copy}
+      {thumb}
+    </Pressable>
+  );
+}
+
 export function MovePanel({
   solanaAddress,
   evmAddress,
@@ -257,6 +319,15 @@ export function MovePanel({
   const [tokenLoading, setTokenLoading] = useState(false);
   const [tokenError, setTokenError] = useState(false);
   const [tokenRetryKey, setTokenRetryKey] = useState(0);
+
+  // The live move (#1050): the run lives in the module-level store, so leaving
+  // this tab or the Wallet never stops it. While a run is on, the lists and
+  // chips lock, the amount field shows the run's amount, and the slider shows
+  // its step instead of the quote.
+  const mover = useMoveRun({ solanaAddress, wallet, poly });
+  const run = mover.run;
+  const moveHeld = run !== null;
+
   // A tap-requote bumps this, giving the held plan a fresh identity so the
   // quote hook's effect re-runs without changing its content.
   const [reQuote, setReQuote] = useState(0);
@@ -284,7 +355,7 @@ export function MovePanel({
     return () => {
       cancelled = true;
     };
-  }, [wallet.connected, wallet.sessionKey, solanaAddress]);
+  }, [wallet.connected, wallet.sessionKey, solanaAddress, mover.refreshTick]);
 
   // Token search (the swap controller's spec-3.4 pattern): the empty query is
   // the Popular list, fetched once; a typed query follows after a pause.
@@ -477,6 +548,29 @@ export function MovePanel({
   // with the retry line until a tap asks for a fresh quote.
   const refreshFailed = move.quote !== null && move.error !== null && !move.refreshing;
 
+  // The Done phase resets to ready after 3 s, same as Swap; the timer lives
+  // here, so returning to a done panel past its deadline dismisses at once.
+  useEffect(() => {
+    if (mover.phase !== 'done') return;
+    const elapsed = mover.doneAt != null ? Date.now() - mover.doneAt : 0;
+    const timer = setTimeout(mover.dismiss, Math.max(0, MOVE_DONE_RESET_MS - elapsed));
+    return () => clearTimeout(timer);
+  }, [mover.phase, mover.doneAt, mover.dismiss]);
+
+  // The done → ready handover clears the typed amount (the reset rule).
+  const previousPhase = useRef(mover.phase);
+  useEffect(() => {
+    if (previousPhase.current === 'done' && mover.phase === 'ready') setAmount('');
+    previousPhase.current = mover.phase;
+  }, [mover.phase]);
+
+  // Every settled step refreshes the wallet summary; the balances effect
+  // below re-runs on the same tick.
+  const summaryRetry = summary.retry;
+  useEffect(() => {
+    if (mover.refreshTick > 0) summaryRetry();
+  }, [mover.refreshTick, summaryRetry]);
+
   const pickRow = useCallback((side: 'from' | 'to', place: MovePlace, id: string) => {
     setPicks((current) => {
       const selected = current[side];
@@ -538,16 +632,21 @@ export function MovePanel({
 
   const reQuoteTap = useCallback(() => setReQuote((value) => value + 1), []);
 
-  // A completed swipe or press: normally the move start (#1050 wires it), but
-  // after a failed refresh the surface re-quotes instead (the issue's rule:
-  // tap re-quotes, the last quote stays).
+  // A completed swipe or press: normally the move start (the run store takes
+  // the plan, the quote and the picks), but after a failed refresh the
+  // surface re-quotes instead (the issue's rule: tap re-quotes, the last
+  // quote stays).
   const onSliderConfirm = useCallback(() => {
     if (refreshFailed) {
       reQuoteTap();
       return;
     }
-    if (quotePlan.ok && move.quote !== null) onStartMove?.(quotePlan, move.quote);
-  }, [refreshFailed, reQuoteTap, quotePlan, move.quote, onStartMove]);
+    if (quotePlan.ok && move.quote !== null) {
+      // The #1049 seam first (a caller may listen), then the run store starts.
+      onStartMove?.(quotePlan, move.quote);
+      mover.start(quotePlan, move.quote, fromPick.place, toPick.place, Number(amount.trim()));
+    }
+  }, [refreshFailed, reQuoteTap, quotePlan, move.quote, onStartMove, mover, fromPick, toPick, amount]);
 
   const openPicker = useCallback(() => {
     setTokenQuery('');
@@ -580,11 +679,57 @@ export function MovePanel({
         }
       : null;
 
-  // The slider body: the SwipeToConfirm row when the plan can run (quoted, or
-  // waiting for its first quote), the grey ⊘ tile for every off state — a
-  // planner rejection, or a first quote attempt that came back unavailable.
+  // The run's own numbers: where the money sits, the receipt's sent and got.
+  const money = moveHeld && run ? moneyLocation(run) : null;
+  const sentUnit = run != null && run.from.kind === 'token' ? run.from.token.symbol : 'USDC';
+
+  // The slider body: a run shows its own slider (mock group 3: In progress,
+  // Done (receipt), Failed, Checking); the ready panel shows the quote slider
+  // or — for every off state: a planner rejection, or a first quote attempt
+  // that came back unavailable — the grey ⊘ tile.
   let sliderBody: ReactNode;
-  if (quotePlan.ok && move.error === null) {
+  if (run !== null) {
+    const total = Math.max(1, run.steps.length);
+    if (mover.phase === 'done') {
+      const fees = mover.feesUsd != null ? formatUsd(mover.feesUsd) : null;
+      const loc = money ?? { where: '', amountUi: 0, symbol: '' };
+      sliderBody = (
+        <MoveRunSlider
+          kind="done"
+          small={`Done${fees ? ` · ${fees} fees` : ''} · took ${formatTook(mover.ranMs)}`}
+          strong={`+${formatTokenNumber(loc.amountUi)} ${loc.symbol} in ${loc.where}`}
+        />
+      );
+    } else if (run.unknownAt != null) {
+      sliderBody = (
+        <MoveRunSlider
+          kind="pending"
+          small={`Step ${run.unknownAt + 1} of ${total} · checking`}
+          strong="Tap to check again"
+          onPress={() => mover.retry()}
+        />
+      );
+    } else if (run.failedAt != null || run.cancelledAt != null) {
+      const index = run.failedAt ?? run.cancelledAt ?? 0;
+      sliderBody = (
+        <MoveRunSlider
+          kind="failed"
+          small={`Step ${index + 1} of ${total} ${run.failedAt != null ? 'failed' : 'stopped'} · money is safe`}
+          strong={`Tap to retry step ${index + 1}`}
+          onPress={() => mover.retry()}
+        />
+      );
+    } else {
+      const index = Math.min(run.runningStep ?? run.completed, total - 1);
+      sliderBody = (
+        <MoveRunSlider
+          kind="pending"
+          small={`Step ${index + 1} of ${total}`}
+          strong={mover.phase === 'confirming' ? 'Confirming' : run.steps[index].name}
+        />
+      );
+    }
+  } else if (quotePlan.ok && move.error === null) {
     sliderBody = (
       <SwipeToConfirm
         receiveAmount={quote !== null ? formatTokenNumber(quote.receiveUi) : '0'}
@@ -647,7 +792,8 @@ export function MovePanel({
           selected={selected}
           dim={dim}
           locked={locked}
-          onSelect={dim ? undefined : () => pickRow(side, option.place as MovePlace, option.id)}
+          runLocked={moveHeld}
+          onSelect={dim || moveHeld ? undefined : () => pickRow(side, option.place as MovePlace, option.id)}
         />
       );
     });
@@ -683,7 +829,7 @@ export function MovePanel({
             {rowsFor('to', appRowsOf(destinations))}
             <MoveGroup label="SOLANA WALLET" />
             {rowsFor('to', heldTokenRows(destinations))}
-            <MoveOtherRow onOpen={openPicker} />
+            <MoveOtherRow onOpen={moveHeld ? () => undefined : openPicker} />
           </ScrollView>
         </View>
       </View>
@@ -692,8 +838,9 @@ export function MovePanel({
         <View style={styles.amountRow}>
           <TextInput
             ref={amountFieldRef}
-            value={amount}
+            value={run != null ? String(run.amountUi) : amount}
             onChangeText={onAmount}
+            editable={!moveHeld}
             keyboardType="decimal-pad"
             returnKeyType="done"
             placeholder="0"
@@ -703,24 +850,54 @@ export function MovePanel({
           />
           <Text style={styles.unit}>{fromSymbol}</Text>
         </View>
-        <View style={styles.chips}>
-          {[
-            { label: '25%', percent: 25 },
-            { label: '50%', percent: 50 },
-            { label: '75%', percent: 75 },
-            { label: 'Max', percent: 100 },
-          ].map((chip) => (
-            <Pressable
-              key={chip.label}
-              style={styles.chip}
-              accessibilityRole="button"
-              accessibilityLabel={`Move ${chip.label} of the From balance`}
-              onPress={() => fillChip(chip.percent)}
-            >
-              <Text style={styles.chipLabel}>{chip.label}</Text>
-            </Pressable>
-          ))}
-        </View>
+        {run != null && mover.phase === 'done' ? (
+          // The chips become a one-line receipt (mock "Done (receipt)").
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+            accessibilityLabel={`Receipt: sent ${formatTokenNumber(run.amountUi)} ${sentUnit} · got ${money !== null ? formatTokenNumber(money.amountUi) : '0'} ${money?.symbol ?? ''}`}
+            style={styles.runReceipt}
+          >
+            {'Receipt: sent '}
+            <Text style={styles.runReceiptValue}>{`${formatTokenNumber(run.amountUi)} ${sentUnit}`}</Text>
+            {' · got '}
+            <Text style={styles.runReceiptValue}>{`${money !== null ? formatTokenNumber(money.amountUi) : '0'} ${money?.symbol ?? ''}`}</Text>
+          </Text>
+        ) : run != null && (run.failedAt != null || run.cancelledAt != null) ? (
+          // The money line from the run record, and above the slider the
+          // stopped line or the step's plain error message.
+          <View style={styles.runMoney}>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={styles.runMoneyLine}>
+              {'Your '}
+              <Text style={styles.runReceiptValue}>{`${formatTokenNumber(money?.amountUi ?? 0)} ${money?.symbol ?? ''}`}</Text>
+              {' is in '}
+              <Text style={styles.runReceiptValue}>{money?.where ?? ''}</Text>
+            </Text>
+            <Text numberOfLines={2} style={styles.runErrorLine}>{moveRunErrorLine(run)}</Text>
+          </View>
+        ) : (
+          <View style={styles.chips}>
+            {[
+              { label: '25%', percent: 25 },
+              { label: '50%', percent: 50 },
+              { label: '75%', percent: 75 },
+              { label: 'Max', percent: 100 },
+            ].map((chip) => (
+              <Pressable
+                key={chip.label}
+                style={[styles.chip, moveHeld && styles.chipLocked]}
+                accessibilityRole="button"
+                accessibilityLabel={`Move ${chip.label} of the From balance`}
+                accessibilityState={{ disabled: moveHeld }}
+                disabled={moveHeld}
+                onPress={() => fillChip(chip.percent)}
+              >
+                <Text style={styles.chipLabel}>{chip.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
       </View>
 
       {/* The slider row; the wrapper carries the keyboard lift's measurement
@@ -876,6 +1053,36 @@ const styles = StyleSheet.create({
   },
   chipLabel: { color: color.dim, fontSize: 12, fontWeight: '600' },
   sliderRow: { marginTop: 4 },
+  // The run slider (mock .swipe.pending/.done/.failed — the same 54-tall
+  // track, 46 thumb and copy shapes as Swap's status slider).
+  runSlider: {
+    height: 54,
+    borderWidth: 1,
+    borderColor: color.border,
+    borderRadius: 12,
+    backgroundColor: color.card,
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 4,
+    gap: 8,
+  },
+  runSliderFailed: { borderColor: color.error },
+  runSliderDone: { borderColor: color.positive },
+  runCopy: { flex: 1, alignItems: 'flex-start', gap: 3, paddingHorizontal: 8 },
+  runSmall: { color: color.dim, fontSize: 10.5, fontWeight: '500', fontFamily: 'monospace', letterSpacing: 0.6, textTransform: 'uppercase' },
+  runStrong: { fontSize: 14, fontWeight: '600', color: color.text },
+  runStrongError: { color: color.error },
+  runThumb: { width: 46, height: 46, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  runThumbBusy: { backgroundColor: color.card, borderWidth: 1.5, borderColor: color.gold },
+  runThumbDone: { backgroundColor: color.positive },
+  runThumbFailed: { backgroundColor: color.card, borderWidth: 1.5, borderColor: color.error },
+  // The receipt line (mock .rcpt in place of the chips; Swap's receipt row).
+  runReceipt: { color: color.dim, fontSize: 11, fontFamily: 'monospace', marginTop: 8, minHeight: 26, lineHeight: 26, textAlign: 'center' },
+  runReceiptValue: { color: color.text, fontWeight: '500' },
+  runMoney: { gap: 2, marginTop: 8 },
+  runMoneyLine: { color: color.dim, fontSize: 11, fontFamily: 'monospace', minHeight: 13, lineHeight: 13, textAlign: 'center' },
+  runErrorLine: { color: color.dim, fontSize: 10.5, fontFamily: 'monospace', textAlign: 'center' },
+  chipLocked: { opacity: 0.4 },
   // The off slider (mock .swipe.off): the same 54-tall track dimmed, with the
   // slashed thumb on the card colour and the reason pair.
   offSlider: {

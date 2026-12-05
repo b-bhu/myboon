@@ -1,0 +1,626 @@
+/**
+ * Move run store (issue #1050): the module-level machine that takes the Move
+ * panel's swipe and runs the planned steps one by one. Not React state: a run
+ * survives leaving the Move tab, the whole Wallet, and the app itself
+ * (move-runs.ts persists it under `wallet.move.runs.v1` #1044).
+ *
+ * Behaviour contract (issue #1050):
+ * - `start` opens the run (`startMoveRun`), saves it, and drives the loop:
+ *   before each step `beginStep` + save, so a killed app knows a step was in
+ *   flight; every leg reports the three `../move-errors` outcomes. A
+ *   `MoveStepCancelled` on the FIRST step discards the run (panel back to
+ *   ready, no message); on a later step it is a stopped run. A
+ *   `MoveStepFailed` is a failed run (balances refresh). A
+ *   `MoveStepUnknown` marks the step unknown: the panel shows the checking
+ *   state and `retry` runs ONLY that leg's status check, never the leg again.
+ * - Each step's amount is what actually arrived from the previous step (the
+ *   exact output atomic of a swap, or the Solana USDC balance after minus
+ *   before a withdraw) — never the quote. After each step the record is saved
+ *   with what the user now holds, and the panel is told to refresh the wallet
+ *   summary and balances. The last settle removes the run from storage and
+ *   moves to done; the panel auto-resets after 3 s (its own timer) via
+ *   `dismissMoveRun`.
+ * - `retry` on a failed or stopped run clears the marks (`retryRun`) and
+ *   drives from `completed` — a finished step never runs again.
+ * - On app start `ensureMoveRunsLoaded` adopts the saved run in its last
+ *   state: failed/stopped/checking wait for the user; a run at a step
+ *   boundary (nothing in flight, no outcome) continues from `completed`.
+ */
+
+import type { Connection, VersionedTransaction } from '@solana/web3.js';
+import type { SendUsdcSignTransaction } from '@/features/wallet/send-transfer';
+import { MoveStepCancelled, MoveStepFailed, MoveStepUnknown } from './move-errors';
+import {
+  beginStep,
+  cancelStep,
+  completeStep,
+  failStep,
+  markUnknown,
+  retryRun,
+  startMoveRun,
+  type MovePlan,
+  type MovePlace,
+  type MoveRun,
+} from './move-plan';
+import type { MoveQuote } from './move-quote';
+import { loadMoveRuns, removeMoveRun, saveMoveRun } from './move-runs';
+import { depositToPacifica, depositToPhoenix, withdrawFromPacifica, withdrawFromPhoenix, type MoveLegConnection } from './legs/perps';
+import {
+  checkPolymarketDeposit,
+  checkPolymarketWithdrawal,
+  depositSolanaToPolymarket,
+  withdrawPolymarketToSolana,
+  type PolymarketCheckOutcome,
+} from './legs/polymarket';
+import { runSwapStep } from '@/features/swap/swap.step';
+import { USDC_DECIMALS, USDC_MINT } from '@/features/perps/pacific.config';
+
+/** The phases the hook returns (the checking/stopped states ride on the run record). */
+export type MoveRunPhase = 'ready' | 'running' | 'confirming' | 'done' | 'failed';
+
+export interface MoveRunState {
+  run: MoveRun | null;
+  phase: MoveRunPhase;
+  /** The stopped/failed step's plain message; null while it runs or after a reset. */
+  error: string | null;
+  /** The quote's total fee, for the Done line; null after an app restart. */
+  feesUsd: number | null;
+  /** Date.now() when the done phase began; the panel's 3 s reset reads it. */
+  doneAt: number | null;
+  /** The move's whole duration, frozen when the last step settled. */
+  ranMs: number | null;
+  /** Bumped after every settled step and on the done reset: the panel refreshes the wallet summary and balances. */
+  refreshTick: number;
+}
+
+/** A token as the runner needs it: `move-plan` places and SwapTokens fit. */
+export interface MoveRunToken {
+  address: string;
+  decimals: number;
+  symbol: string;
+}
+
+/** Wallet and API surfaces the runner and checks need, built fresh per session by the hook. */
+export interface MoveRunContext {
+  solanaAddress: string;
+  connection: Connection;
+  signTransaction: ((transaction: unknown) => Promise<unknown>) | null;
+  signAndSendTransaction: ((transaction: unknown) => Promise<string>) | null;
+  signMessage: ((message: Uint8Array) => Promise<Uint8Array>) | null;
+  /** `usePolymarketWallet().client`; a withdraw leg needs it, a deposit leg does not. */
+  polymarketClient: unknown;
+  /** `tradingAddress ?? polygonAddress` — the Polymarket deposit wallet. */
+  polymarketDepositWalletAddress: string | null;
+  /** Every Solana token's balance in UI units, by mint; a failure yields an empty map. */
+  readBalances: (address: string) => Promise<Map<string, number>>;
+}
+
+interface MoveRunHeld {
+  amountUi: number;
+  symbol: string;
+}
+
+type BalanceMap = Map<string, number>;
+
+/**
+ * The seam for tests (`deps = {}`; defaults are the production legs above).
+ * The Polymarket and Solana legs, the status checks, the balance reads and
+ * the run storage are all replaceable.
+ */
+export interface MoveRunDependencies {
+  save?: typeof saveMoveRun;
+  load?: typeof loadMoveRuns;
+  remove?: typeof removeMoveRun;
+  runSwapStep?: typeof runSwapStep;
+  withdrawPolymarketToSolana?: typeof withdrawPolymarketToSolana;
+  depositSolanaToPolymarket?: typeof depositSolanaToPolymarket;
+  withdrawFromPhoenix?: typeof withdrawFromPhoenix;
+  depositToPhoenix?: typeof depositToPhoenix;
+  withdrawFromPacifica?: typeof withdrawFromPacifica;
+  depositToPacifica?: typeof depositToPacifica;
+  checkPolymarketWithdrawal?: typeof checkPolymarketWithdrawal;
+  checkPolymarketDeposit?: typeof checkPolymarketDeposit;
+  readBalances?: MoveRunContext['readBalances'];
+  now?: () => number;
+}
+
+interface ResolvedMoveRunDependencies {
+  save: typeof saveMoveRun;
+  load: typeof loadMoveRuns;
+  remove: typeof removeMoveRun;
+  runSwapStep: typeof runSwapStep;
+  withdrawPolymarketToSolana: typeof withdrawPolymarketToSolana;
+  depositSolanaToPolymarket: typeof depositSolanaToPolymarket;
+  withdrawFromPhoenix: typeof withdrawFromPhoenix;
+  depositToPhoenix: typeof depositToPhoenix;
+  withdrawFromPacifica: typeof withdrawFromPacifica;
+  depositToPacifica: typeof depositToPacifica;
+  checkPolymarketWithdrawal: typeof checkPolymarketWithdrawal;
+  checkPolymarketDeposit: typeof checkPolymarketDeposit;
+  readBalances: MoveRunContext['readBalances'];
+  now: () => number;
+}
+
+function resolveDeps(deps: MoveRunDependencies): ResolvedMoveRunDependencies {
+  return {
+    save: deps.save ?? saveMoveRun,
+    load: deps.load ?? loadMoveRuns,
+    remove: deps.remove ?? removeMoveRun,
+    runSwapStep: deps.runSwapStep ?? runSwapStep,
+    withdrawPolymarketToSolana: deps.withdrawPolymarketToSolana ?? withdrawPolymarketToSolana,
+    depositSolanaToPolymarket: deps.depositSolanaToPolymarket ?? depositSolanaToPolymarket,
+    withdrawFromPhoenix: deps.withdrawFromPhoenix ?? withdrawFromPhoenix,
+    depositToPhoenix: deps.depositToPhoenix ?? depositToPhoenix,
+    withdrawFromPacifica: deps.withdrawFromPacifica ?? withdrawFromPacifica,
+    depositToPacifica: deps.depositToPacifica ?? depositToPacifica,
+    checkPolymarketWithdrawal: deps.checkPolymarketWithdrawal ?? checkPolymarketWithdrawal,
+    checkPolymarketDeposit: deps.checkPolymarketDeposit ?? checkPolymarketDeposit,
+    readBalances: deps.readBalances ?? (async () => new Map<string, number>()),
+    now: deps.now ?? (() => Date.now()),
+  };
+}
+
+/** The Solana wallet's USDC: `pacific.config`'s authority, the same mint the Phoenix and Pacifica legs read. */
+const USDC_TOKEN: MoveRunToken = { address: USDC_MINT, decimals: USDC_DECIMALS, symbol: 'USDC' };
+
+/** Plain one-liners the legs do not name themselves. */
+const UNSUPPORTED_WALLET =
+  'This wallet cannot sign this step. Connect a Solana wallet that supports Solana transactions.';
+const POLYMARKET_NOT_CONNECTED = 'Polymarket is not connected. Sign in to Polymarket and try again.';
+const NOTHING_ARRIVED = 'The step moved nothing. The money is still where it was.';
+const UNSPECIFIED_STEP_FAILURE = 'This step failed. Nothing was lost.';
+
+let state: MoveRunState = { run: null, phase: 'ready', error: null, feesUsd: null, doneAt: null, ranMs: null, refreshTick: 0 };
+const listeners = new Set<() => void>();
+
+/** The one snapshot the hook's useSyncExternalStore reads. */
+export function moveRunSnapshot(): MoveRunState {
+  return state;
+}
+
+export function subscribeMoveRun(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function publish(next: Partial<MoveRunState>): void {
+  state = { ...state, ...next };
+  for (const listener of listeners) listener();
+}
+
+function bumpRefresh(): void {
+  publish({ refreshTick: state.refreshTick + 1 });
+}
+
+/**
+ * The 'before' balances of the step in flight, kept for the same session so
+ * an unknown step's check can measure what arrived with a proper diff.
+ * Gone after an app restart — a checked step then keeps its last known hold.
+ */
+let measured: { runId: string; step: number; balances: BalanceMap } | null = null;
+
+let drivingRunId: string | null = null;
+
+/** Open a run on a planned move and drive it. Returns false when a run is already live or the plan was rejected. */
+export async function startMoveRunFromPanel(
+  plan: MovePlan,
+  quote: MoveQuote,
+  from: MovePlace,
+  to: MovePlace,
+  amountUi: number,
+  context: MoveRunContext,
+  deps: MoveRunDependencies = {},
+): Promise<boolean> {
+  if (state.run !== null || !plan.ok || !Number.isFinite(amountUi) || amountUi <= 0) return false;
+  const resolved = resolveDeps(deps);
+  const run = startMoveRun(plan, from, to, amountUi);
+  publish({ run, phase: 'running', error: null, feesUsd: quote.fees.totalUsd, doneAt: null, ranMs: null });
+  await resolved.save(run);
+  void driveRun(run, context, resolved);
+  return true;
+}
+
+/** Retry a failed or stopped run, or run the unknown step's status check only. */
+export async function retryMoveRun(context: MoveRunContext | null, deps: MoveRunDependencies = {}): Promise<void> {
+  const run = state.run;
+  if (!run) return;
+  const resolved = resolveDeps(deps);
+  if (run.unknownAt != null) {
+    await checkUnknownStep(run, context, resolved);
+    return;
+  }
+  if (run.failedAt == null && run.cancelledAt == null) return;
+  retryRun(run);
+  publish({ phase: 'running', error: null });
+  await resolved.save(run);
+  void driveRun(run, context, resolved);
+}
+
+/** The done panel's 3 s reset: forget the run and go back to ready. */
+export function dismissMoveRun(): void {
+  if (state.phase !== 'done') return;
+  publish({ run: null, phase: 'ready', error: null, doneAt: null, ranMs: null, refreshTick: state.refreshTick + 1 });
+}
+
+let runsLoaded = false;
+
+/**
+ * The app-start hook (issue #1050: `loadMoveRuns`): adopt the saved run in
+ * its last state. Safe to call on every Move panel mount — the first call
+ * loads, later ones only resume an adopted boundary run. A run whose record
+ * says a step is running with no outcome arrives as unknown (its fate is
+ * unknown and it is never sent again), which the panel shows as checking.
+ */
+export async function ensureMoveRunsLoaded(context: MoveRunContext | null, deps: MoveRunDependencies = {}): Promise<void> {
+  const resolved = resolveDeps(deps);
+  if (state.run === null && !runsLoaded) {
+    runsLoaded = true;
+    const [saved] = await resolved.load();
+    if (state.run === null && saved) publish({ run: saved, phase: 'running', error: null });
+  }
+  const run = state.run;
+  // A run at a step boundary (nothing in flight, no outcome) continues.
+  if (run && run.unknownAt == null && run.failedAt == null && run.cancelledAt == null && run.runningStep == null && drivingRunId !== run.id) {
+    void driveRun(run, context, resolved);
+  }
+}
+
+// ---- the step loop ---------------------------------------------------------
+
+async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: ResolvedMoveRunDependencies): Promise<void> {
+  if (drivingRunId !== null && drivingRunId !== run.id) return;
+  drivingRunId = run.id;
+  // What the previous step delivered in exact atomic units (a swap's output)
+  // — null after an app restart, when the converted hold is the best known.
+  let arrivedAtomic: string | null = null;
+  try {
+    for (;;) {
+      if (run.unknownAt != null) {
+        // An unknown step is never re-run; only the checking tap decides.
+        publish({ phase: 'failed', error: null });
+        return;
+      }
+      const index = beginStep(run);
+      if (index === null) return;
+      await deps.save(run);
+      const before = await readBalances(run, context, deps);
+      measured = { runId: run.id, step: index, balances: before };
+      publish({ phase: 'running', error: null });
+      try {
+        const settled = await executeStep(run, index, arrivedAtomic, before, context, deps);
+        measured = null;
+        completeStep(run, settled.key, settled.held ?? undefined);
+        // What the next step spends: the exact atomic output when the step
+        // reported one, else the converted hold (never the quote).
+        arrivedAtomic = nextArrivedAtomic(settled, run);
+        await deps.save(run);
+        bumpRefresh();
+        if (run.completed >= run.steps.length) {
+          publish({
+            phase: 'done',
+            error: null,
+            doneAt: deps.now(),
+            ranMs: Math.max(0, deps.now() - run.createdAt),
+          });
+          return;
+        }
+      } catch (error) {
+        if (!(error instanceof MoveStepUnknown)) measured = null;
+        if (error instanceof MoveStepCancelled) {
+          if (index === 0) {
+            // Nothing changed: the run is discarded and the panel goes back
+            // to ready with no message.
+            await deps.remove(run.id);
+            publish({ run: null, phase: 'ready', error: null, doneAt: null, ranMs: null });
+            return;
+          }
+          cancelStep(run);
+          await deps.save(run);
+          publish({ phase: 'failed', error: null });
+          return;
+        }
+        if (error instanceof MoveStepUnknown) {
+          markUnknown(run);
+          // The check-only tap needs the step's tracking key later: the
+          // signature, the relayer transfer id, or '' for a Pacifica
+          // withdrawal (whose check is the balance). Never re-sent.
+          run.stepResults[index] = error.signature;
+          await deps.save(run);
+          publish({ phase: 'failed', error: null });
+          return;
+        }
+        failStep(run);
+        await deps.save(run);
+        bumpRefresh();
+        publish({ phase: 'failed', error: error instanceof MoveStepFailed ? error.message : UNSPECIFIED_STEP_FAILURE });
+        return;
+      }
+    }
+  } finally {
+    if (drivingRunId === run.id) drivingRunId = null;
+  }
+}
+
+/** The failed step's plain message for the money line above the slider. */
+export function moveRunErrorLine(run: MoveRun): string {
+  if (run.cancelledAt != null && run.failedAt == null) return 'You cancelled this step. Nothing was sent.';
+  return state.error ?? UNSPECIFIED_STEP_FAILURE;
+}
+
+/** The next step's arrive amount as an exact atomic string; null when no step follows. */
+interface MoveStepSettled {
+  key: string;
+  held: MoveRunHeld | null;
+  outputAtomic: string | null;
+}
+
+/** The next step's arrive amount as an exact atomic string; null when no step follows. */
+function nextArrivedAtomic(settled: MoveStepSettled, run: MoveRun): string | null {
+  if (run.completed >= run.steps.length) return null;
+  const atomic = settled.outputAtomic != null && /^\d+$/.test(settled.outputAtomic) && BigInt(settled.outputAtomic) > 0n
+    ? settled.outputAtomic
+    : toAtomic(run.heldAmountUi, USDC_DECIMALS);
+  return atomic === '0' ? null : atomic;
+}
+
+/** Run one step: build the leg's input from what actually arrived, run it, and measure what it left. */
+async function executeStep(
+  run: MoveRun,
+  index: number,
+  arrivedAtomic: string | null,
+  before: BalanceMap,
+  context: MoveRunContext | null,
+  deps: ResolvedMoveRunDependencies,
+): Promise<MoveStepSettled> {
+  if (!context) throw new MoveStepFailed(run.steps[index].kind, UNSUPPORTED_WALLET);
+  const step = run.steps[index];
+  switch (step.kind) {
+    case 'withdraw': {
+      // A withdraw always opens the move, so it spends the typed amount from the app's cash.
+      const amountUi = run.amountUi;
+      if (step.app === 'polymarket') {
+        if (!context.polymarketClient) throw new MoveStepFailed('withdraw', POLYMARKET_NOT_CONNECTED);
+        const result = await deps.withdrawPolymarketToSolana({
+          client: context.polymarketClient as never,
+          amountUsd: amountUi,
+          solanaAddress: context.solanaAddress,
+        });
+        return { outputAtomic: null, ...(await walletArrival(result.transactionId, before, context, deps)) };
+      }
+      if (context.signAndSendTransaction == null) throw new MoveStepFailed('withdraw', UNSUPPORTED_WALLET);
+      const wallet = { address: context.solanaAddress, signAndSendTransaction: context.signAndSendTransaction };
+      if (step.app === 'phoenix') {
+        const { signature } = await deps.withdrawFromPhoenix({ amountUi, wallet, connection: legConnection(context) });
+        return { outputAtomic: null, ...(await walletArrival(signature, before, context, deps)) };
+      }
+      if (context.signMessage == null) throw new MoveStepFailed('withdraw', UNSUPPORTED_WALLET);
+      const { requestedAt } = await deps.withdrawFromPacifica({
+        amountUi,
+        wallet,
+        signMessage: context.signMessage,
+        connection: legConnection(context),
+      });
+      return { outputAtomic: null, ...(await walletArrival(String(requestedAt), before, context, deps)) };
+    }
+    case 'swap': {
+      const input = index === 0 && run.from.kind === 'token' ? run.from.token : USDC_TOKEN;
+      const output = run.to.kind === 'token' ? run.to.token : USDC_TOKEN;
+      const amountAtomic = index === 0
+        ? toAtomic(run.amountUi, input.decimals)
+        : arrivedAtomic ?? toAtomic(run.heldAmountUi, USDC_DECIMALS);
+      if (BigInt(amountAtomic) <= 0n) throw new MoveStepFailed('swap', NOTHING_ARRIVED);
+      if (context.signTransaction == null) throw new MoveStepFailed('swap', UNSUPPORTED_WALLET);
+      const result = await deps.runSwapStep({
+        inputMint: input.address,
+        outputMint: output.address,
+        amountAtomic,
+        wallet: {
+          address: context.solanaAddress,
+          // The wallet prompt opens inside this call: the panel shows Confirming.
+          signTransaction: signPromptGate(context.signTransaction) as (transaction: VersionedTransaction) => Promise<VersionedTransaction>,
+        },
+        connection: context.connection,
+      });
+      let held: MoveRunHeld | null = null;
+      if (result.outputAmountAtomic != null && /^\d+$/.test(result.outputAmountAtomic) && BigInt(result.outputAmountAtomic) > 0n) {
+        held = { amountUi: fromAtomic(result.outputAmountAtomic, output.decimals), symbol: output.symbol };
+      }
+      return { key: result.signature, held: held ?? (await balancedDiffHeld(output, before, context, deps)), outputAtomic: result.outputAmountAtomic };
+    }
+    case 'deposit': {
+      if ((arrivedAtomic !== null && BigInt(arrivedAtomic) <= 0n) || (arrivedAtomic === null && run.heldAmountUi <= 0)) {
+        throw new MoveStepFailed('deposit', NOTHING_ARRIVED);
+      }
+      const amountAtomic = arrivedAtomic ?? toAtomic(run.heldAmountUi, USDC_DECIMALS);
+      const amountUi = fromAtomic(amountAtomic, USDC_DECIMALS);
+      if (step.app === 'polymarket') {
+        if (context.polymarketDepositWalletAddress == null || context.signTransaction == null) {
+          throw new MoveStepFailed('deposit', POLYMARKET_NOT_CONNECTED);
+        }
+        const result = await deps.depositSolanaToPolymarket({
+          depositWalletAddress: context.polymarketDepositWalletAddress,
+          amountAtomic,
+          balanceAtomic: toAtomic(before.get(USDC_MINT) ?? 0, USDC_DECIMALS),
+          wallet: {
+            address: context.solanaAddress,
+            signTransaction: signPromptGate(context.signTransaction) as SendUsdcSignTransaction,
+          },
+          connection: context.connection,
+        });
+        return { key: result.signature, held: { amountUi, symbol: 'USDC' }, outputAtomic: null };
+      }
+      if (context.signAndSendTransaction == null) throw new MoveStepFailed('deposit', UNSUPPORTED_WALLET);
+      const wallet = { address: context.solanaAddress, signAndSendTransaction: context.signAndSendTransaction };
+      const leg = step.app === 'phoenix'
+        ? deps.depositToPhoenix({ amountUi, wallet, connection: legConnection(context) })
+        : context.signMessage == null
+          ? Promise.reject(new MoveStepFailed('deposit', UNSUPPORTED_WALLET))
+          : deps.depositToPacifica({ amountUi, wallet, connection: legConnection(context) });
+      const { signature } = await leg;
+      return { key: signature, held: { amountUi, symbol: 'USDC' }, outputAtomic: null };
+    }
+  }
+}
+
+/**
+ * The wallet prompt gate: while the user's sign call is open, the panel
+ * shows 'Confirming' instead of the step name. A Polymarket withdraw signs
+ * inside its bridge flow, which owns its own prompts — the step name stays.
+ */
+function signPromptGate<T, R>(sign: (transaction: T) => Promise<R>): (transaction: T) => Promise<R> {
+  return (transaction) => {
+    publish({ phase: 'confirming' });
+    const settled = sign(transaction);
+    void Promise.resolve(settled).finally(() => {
+      publish({ phase: state.phase === 'confirming' ? 'running' : state.phase });
+    });
+    return settled;
+  };
+}
+
+/** What arrived in the Solana wallet from a withdraw: the USDC after minus before. */
+async function walletArrival(key: string, before: BalanceMap, context: MoveRunContext, deps: ResolvedMoveRunDependencies): Promise<{ key: string; held: MoveRunHeld | null }> {
+  const after = await readBalancesCurrent(context, deps);
+  const diff = (after.get(USDC_MINT) ?? 0) - (before.get(USDC_MINT) ?? 0);
+  return { key, held: diff > 0 ? { amountUi: diff, symbol: 'USDC' } : null };
+}
+
+/** The output token's after-minus-before, the fallback when a swap reported no output amount. */
+async function balancedDiffHeld(token: MoveRunToken, before: BalanceMap, context: MoveRunContext, deps: ResolvedMoveRunDependencies): Promise<MoveRunHeld | null> {
+  const after = await deps.readBalances(context.solanaAddress);
+  const diff = (after.get(token.address) ?? 0) - (before.get(token.address) ?? 0);
+  return diff > 0 ? { amountUi: diff, symbol: token.symbol } : null;
+}
+
+async function readBalances(run: MoveRun, context: MoveRunContext | null, deps: ResolvedMoveRunDependencies): Promise<BalanceMap> {
+  if (!context) return new Map<string, number>();
+  return await deps.readBalances(context.solanaAddress);
+}
+
+async function readBalancesCurrent(context: MoveRunContext, deps: ResolvedMoveRunDependencies): Promise<BalanceMap> {
+  return await deps.readBalances(context.solanaAddress);
+}
+
+// ---- the checking tap ------------------------------------------------------
+
+/**
+ * One status check for the unknown step: Polymarket asks its status feeds,
+ * a Solana step waits for its saved signature's confirmation, and a Pacifica
+ * withdrawal (no signature) checks the wallet's USDC balance. It never signs
+ * or sends again. A confirmed result completes the step and the run
+ * continues; a failed result becomes the failed state; anything else keeps
+ * the checking state.
+ */
+async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, deps: ResolvedMoveRunDependencies): Promise<void> {
+  const index = run.unknownAt;
+  if (index == null) return;
+  const step = run.steps[index];
+  const tracked = run.stepResults[index] ?? '';
+  const before = measured?.runId === run.id && measured.step === index ? measured.balances : null;
+  let outcome: PolymarketCheckOutcome | 'confirmed' | 'failed';
+  let arrival: MoveRunHeld | null = null;
+  if (step.kind !== 'swap' && step.app === 'polymarket') {
+    if (step.kind === 'withdraw') {
+      outcome = !context?.polymarketClient || !tracked
+        ? 'pending'
+        : await deps.checkPolymarketWithdrawal({ client: context.polymarketClient as never, transactionId: tracked });
+      if (outcome === 'confirmed') {
+        arrival = before
+          ? await walletArrival(tracked, before, context as MoveRunContext, deps).then((settled) => settled.held)
+          : null;
+      }
+    } else {
+      // The deposit's sent amount is what the record says the user held.
+      outcome = !context?.polymarketDepositWalletAddress
+        ? 'pending'
+        : await deps.checkPolymarketDeposit({
+          depositWalletAddress: context.polymarketDepositWalletAddress,
+          intendedAmountUi: run.heldAmountUi,
+          startedAt: run.createdAt,
+        });
+    }
+  } else if (step.kind === 'withdraw' && step.app === 'pacifica' && tracked === '') {
+    // The balance check: the leg waits for baseline + amount − the $1 fee, so
+    // a same-session check measures the diff; after a restart, reaching
+    // `amount − 1` USDC means the payout landed.
+    if (before) {
+      arrival = (await walletArrival(tracked, before, context as MoveRunContext, deps)).held;
+      outcome = arrival !== null ? 'confirmed' : 'pending';
+    } else {
+      const balances = context ? await deps.readBalances(context.solanaAddress) : new Map<string, number>();
+      const reached = Math.max(0, run.amountUi - 1);
+      outcome = (balances.get(USDC_MINT) ?? 0) >= reached ? 'confirmed' : 'pending';
+      arrival = { amountUi: run.amountUi - 1, symbol: 'USDC' };
+    }
+  } else if (tracked !== '' && context != null) {
+    // A Solana step with a signature: wait for its confirmation. Still
+    // unsettled keeps the checking state; a rejected wait is the failed state.
+    try {
+      await context.connection.confirmTransaction(tracked as never, 'confirmed');
+      outcome = 'confirmed';
+      arrival = before ? await balancedDiffHeld(arrivalTokenFor(run, index), before, context, deps) : null;
+    } catch (error) {
+      console.warn('[move][check] confirmation wait failed:', error);
+      outcome = 'failed';
+    }
+  } else {
+    outcome = 'pending';
+  }
+
+  if (outcome === 'pending') return;
+  measured = null;
+  if (outcome === 'failed') {
+    run.unknownAt = null;
+    if (run.runningStep == null) run.runningStep = index;
+    failStep(run);
+    run.runningStep = null;
+    await deps.save(run);
+    bumpRefresh();
+    publish({ phase: 'failed', error: 'The step failed. Your money is where the record says.' });
+    return;
+  }
+  // A confirmed result completes the step and the run continues.
+  run.unknownAt = null;
+  if (run.runningStep == null) run.runningStep = index;
+  completeStep(run, tracked, arrival ?? undefined);
+  await deps.save(run);
+  bumpRefresh();
+  if (run.completed >= run.steps.length) {
+    publish({ phase: 'done', error: null, doneAt: deps.now(), ranMs: Math.max(0, deps.now() - run.createdAt) });
+    return;
+  }
+  void driveRun(run, context, deps);
+}
+
+/** The token whose balance grew from this step: the swap's output, or USDC. */
+function arrivalTokenFor(run: MoveRun, index: number): MoveRunToken {
+  const step = run.steps[index];
+  return step.kind === 'swap' ? (run.to.kind === 'token' ? run.to.token : USDC_TOKEN) : USDC_TOKEN;
+}
+
+/** The runner's full connection seen through the legs' narrow surface: the runtime calls match. */
+function legConnection(context: MoveRunContext): MoveLegConnection {
+  return context.connection as unknown as MoveLegConnection;
+}
+
+// ---- numbers ---------------------------------------------------------------
+
+/** A UI amount into an atomic digit string, read exactly (no Number drift below 2^53). */
+function toAtomic(amountUi: number, decimals: number): string {
+  if (!Number.isFinite(amountUi) || amountUi <= 0) return '0';
+  return BigInt(Math.round(amountUi * 10 ** decimals)).toString();
+}
+
+function fromAtomic(atomic: string, decimals: number): number {
+  if (!/^\d+$/.test(atomic)) return 0;
+  return Number(BigInt(atomic)) / 10 ** decimals;
+}
+
+/** The module singleton back to its start, the same reset hook the other stateful modules carry. */
+export function resetMoveRunStateForTests(): void {
+  state = { run: null, phase: 'ready', error: null, feesUsd: null, doneAt: null, ranMs: null, refreshTick: 0 };
+  listeners.clear();
+  measured = null;
+  drivingRunId = null;
+  runsLoaded = false;
+}
