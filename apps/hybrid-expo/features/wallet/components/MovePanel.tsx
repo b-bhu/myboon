@@ -35,7 +35,7 @@ import {
   type MovePlace,
   type MoveSourceOption,
 } from '../move/move-plan';
-import { moveRunErrorLine, NOTHING_TO_CHECK } from '../move/move-run-store';
+import { moveRunErrorLine, moveSignerGap, NOTHING_TO_CHECK } from '../move/move-run-store';
 import { useMoveRun } from '../move/useMoveRun';
 import { useMoveQuote2 } from '../move/useMoveQuote2';
 import type { MoveQuote, MoveQuoteTokens } from '../move/move-quote';
@@ -700,10 +700,21 @@ export function MovePanel({
   const money = moveHeld && run ? moneyLocation(run) : null;
   const sentUnit = run != null && run.from.kind === 'token' ? run.from.token.symbol : 'USDC';
 
+  // The signer gap (#1061): every plan step's signer present, else this
+  // wallet cannot run the move — the slider stays off and says so before the
+  // swipe (a mid-run guard would leave the user holding unasked-for USDC).
+  const signerGap = moveSignerGap(quotePlan, {
+    signTransaction: typeof wallet.signTransaction === 'function',
+    signAndSendTransaction: typeof wallet.signAndSendTransaction === 'function',
+    signMessage: typeof wallet.signMessage === 'function',
+    polymarketClient: poly.client != null,
+  });
+
   // The slider body: a run shows its own slider (mock group 3: In progress,
   // Done (receipt), Failed, Checking); the ready panel shows the quote slider
-  // or — for every off state: a planner rejection, or a first quote attempt
-  // that came back unavailable — the grey ⊘ tile.
+  // or — for every off state: a planner rejection, a first quote attempt that
+  // came back unavailable, or a step this wallet cannot sign (the signer gap,
+  // #1061) — the grey ⊘ tile.
   let sliderBody: ReactNode;
   if (run !== null) {
     const total = Math.max(1, run.steps.length);
@@ -746,7 +757,7 @@ export function MovePanel({
         />
       );
     }
-  } else if (quotePlan.ok && move.error === null) {
+  } else if (quotePlan.ok && move.error === null && signerGap === null) {
     sliderBody = (
       <SwipeToConfirm
         receiveAmount={quote !== null ? formatTokenNumber(quote.receiveUi) : '0'}
@@ -763,6 +774,10 @@ export function MovePanel({
         }}
       />
     );
+  } else if (signerGap !== null) {
+    // The wallet cannot sign a step (#1061): the off tile's two lines, before
+    // the swipe (mock "3. Move" > "Not possible", the same tile, new copy).
+    sliderBody = <MoveSliderOff small="Not possible · This wallet can't sign this move" strong="Connect a different wallet" />;
   } else {
     const reason = quotePlan.ok ? null : quotePlan.reason;
     const small = reason !== null ? reason.line : `Not possible · ${move.error ?? ''}`;

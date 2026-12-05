@@ -14,6 +14,12 @@
  * read and a zero diff after a withdraw (Checking), and the Polymarket
  * deposit's `balanceAtomic` from the real before read.
  *
+ * Issue #1061: a wallet with no `signAndSendTransaction` but a `signTransaction`
+ * (Privy) sends the perps legs through the built sign-and-send
+ * (sign with the wallet, send with `connection.sendRawTransaction`); the
+ * `moveSignerGap` unit names the first step the wallet cannot sign; and a
+ * sent-then-unconfirmed step keeps the #1060 rule (Checking, never a resend).
+ *
  * Run: pnpm --filter hybrid-expo exec tsx --test features/wallet/move/move-run.test.ts features/wallet/move/legs/perps.test.ts
  *
  * AsyncStorage is a native module and cannot run under `tsx`, so it is
@@ -37,6 +43,7 @@ const {
   ensureMoveRunsLoaded,
   moveRunSnapshot,
   moveRunErrorLine,
+  moveSignerGap,
   resetMoveRunStateForTests,
   BALANCE_READ_FAILED,
 } = require('./move-run-store') as typeof import('./move-run-store');
@@ -1051,5 +1058,192 @@ describe('nothing to check and Dismiss (#1060)', () => {
     assert.equal(run.nothingToCheck, undefined);
     // The withdraw landed in the Solana wallet: that is where the money is.
     assert.deepEqual(moneyLocation(run), { where: 'your Solana wallet', amountUi: 49, symbol: 'USDC' });
+  });
+});
+
+describe('the Privy fallback send and the signer gap (#1061)', () => {
+  /** A Privy session: signTransaction signs locally, no signAndSend, sends go over sendRawTransaction. */
+  function privyContext(): { context: MoveRunContext; signed: unknown[]; sent: Uint8Array[] } {
+    const signed: unknown[] = [];
+    const sent: Uint8Array[] = [];
+    const ctx: MoveRunContext = {
+      ...context(),
+      signAndSendTransaction: null,
+      signTransaction: async (transaction: unknown) => {
+        signed.push(transaction);
+        return {
+          serialize: () => new Uint8Array([9]),
+        } as unknown;
+      },
+      connection: {
+        sendRawTransaction: async (raw: Uint8Array) => {
+          sent.push(new Uint8Array(raw));
+          return 'sig-privy';
+        },
+        getSignatureStatuses: async (signatures: string[]) => ({
+          value: signatures.map((signature) => ({ err: null, confirmationStatus: 'confirmed', slot: 1, confirmations: 1 })),
+        }),
+        confirmTransaction: async () => {
+          throw new Error('confirm failed');
+        },
+      } as unknown as Connection,
+    };
+    return { context: ctx, signed, sent };
+  }
+
+  /** The gated signer the store hands a perps leg; throws when the fallback was not built. */
+  function gatedSend(call: unknown): (transaction: unknown) => Promise<string> {
+    const wallet = (call as { wallet?: { signAndSendTransaction?: (transaction: unknown) => Promise<string> } }).wallet;
+    if (!wallet?.signAndSendTransaction) throw new MoveStepFailed('deposit', 'the built send was not handed to the leg');
+    return wallet.signAndSendTransaction;
+  }
+
+  it('moveSignerGap names the first step the wallet cannot sign', () => {
+    const full = { signTransaction: true, signAndSendTransaction: true, signMessage: true, polymarketClient: true };
+    const swap: MoveStep = { kind: 'swap', fromSymbol: 'SOL', toSymbol: 'USDC', name: 'Swapping SOL → USDC' };
+    const polyDeposit: MoveStep = { kind: 'deposit', app: 'polymarket', name: 'Depositing to Polymarket' };
+    const phoenixDeposit: MoveStep = { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' };
+    const pacDeposit: MoveStep = { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' };
+    const phoenixWithdraw: MoveStep = { kind: 'withdraw', app: 'phoenix', name: 'Withdrawing from Phoenix' };
+    const pacWithdraw: MoveStep = { kind: 'withdraw', app: 'pacifica', name: 'Withdrawing from Pacifica' };
+    const polyWithdraw: MoveStep = { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' };
+
+    assert.equal(moveSignerGap(planOf([polyWithdraw, swap, phoenixDeposit]), full), null);
+    // A swap needs a local signer even with the send signer present.
+    assert.equal(moveSignerGap(planOf([swap]), { ...full, signTransaction: false }), swap);
+    // The Polymarket deposit needs the local signer, the withdraw the client.
+    assert.equal(moveSignerGap(planOf([polyDeposit]), { ...full, signTransaction: false }), polyDeposit);
+    assert.equal(moveSignerGap(planOf([polyWithdraw]), { ...full, polymarketClient: false }), polyWithdraw);
+    // The Phoenix and Pacifica sends accept either signer.
+    assert.equal(moveSignerGap(planOf([phoenixWithdraw]), { ...full, signTransaction: false, signAndSendTransaction: false }), phoenixWithdraw);
+    assert.equal(moveSignerGap(planOf([phoenixDeposit, pacDeposit]), { ...full, signAndSendTransaction: false }), null);
+    // The Pacifica withdraw needs the message signer.
+    assert.equal(moveSignerGap(planOf([pacWithdraw]), { ...full, signMessage: false }), pacWithdraw);
+    // A rejecting plan has no steps to check.
+    assert.equal(
+      moveSignerGap({ ok: false as const, reason: { line: 'Enter an amount', strong: '' } }, { ...full, signTransaction: false }),
+      null,
+    );
+  });
+
+  it('Solana USDC → Phoenix: the deposit signs locally, sends raw, and reaches done', async () => {
+    const { context: privy, signed, sent } = privyContext();
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      depositToPhoenix: async (input) => {
+        return { signature: await gatedSend(input)({ tx: 'phoenix-deposit' }) };
+      },
+      now: () => 22_000_000,
+    };
+    await startMoveRunFromPanel(
+      planOf([{ kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' }]),
+      QUOTE as never,
+      solPlace,
+      phoenixPlace,
+      50,
+      privy,
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().phase === 'done', 'the Privy deposit settles');
+    assert.equal(signed.length, 1);
+    assert.deepEqual(Array.from(sent[0] ?? []), [9]); // the serialized bytes, not a signed call
+    const { run } = moveRunSnapshot();
+    assert.ok(run);
+    assert.equal(run.stepResults[0], 'sig-privy');
+    assert.deepEqual(moneyLocation(run), { where: 'Phoenix', amountUi: 50, symbol: 'USDC' });
+  });
+
+  it('Phoenix → Solana USDC: the withdraw signs locally, sends raw, and counts its arrival', async () => {
+    const { context: privy, signed, sent } = privyContext();
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      withdrawFromPhoenix: async (input) => {
+        const signature = await gatedSend(input)({ tx: 'phoenix-withdraw' });
+        balances.set(USDC_MINT, 150); // the withdraw landed its 50 USDC
+        return { signature };
+      },
+      now: () => 23_000_000,
+    };
+    await startMoveRunFromPanel(
+      planOf([{ kind: 'withdraw', app: 'phoenix', name: 'Withdrawing from Phoenix' }]),
+      QUOTE as never,
+      phoenixPlace,
+      solPlace,
+      50,
+      privy,
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().phase === 'done', 'the Privy withdraw settles');
+    assert.equal(signed.length, 1);
+    assert.equal(sent.length, 1);
+    const { run } = moveRunSnapshot();
+    assert.ok(run);
+    assert.deepEqual(moneyLocation(run), { where: 'your Solana wallet', amountUi: 50, symbol: 'USDC' });
+  });
+
+  it('Solana USDC → Pacifica: the deposit also rides the built send', async () => {
+    const { context: privy, signed, sent } = privyContext();
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      depositToPacifica: async (input) => {
+        return { signature: await gatedSend(input)({ tx: 'pacifica-deposit' }) };
+      },
+      now: () => 24_000_000,
+    };
+    await startMoveRunFromPanel(
+      planOf([{ kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' }]),
+      QUOTE as never,
+      solPlace,
+      pacPlace,
+      50,
+      privy,
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().phase === 'done', 'the Privy Pacifica deposit settles');
+    assert.equal(signed.length, 1);
+    assert.equal(sent.length, 1);
+    const { run } = moveRunSnapshot();
+    assert.ok(run);
+    assert.equal(run.stepResults[0], 'sig-privy');
+    assert.deepEqual(moneyLocation(run), { where: 'Pacifica', amountUi: 50, symbol: 'USDC' });
+  });
+
+  it('a send that returns a signature keeps the #1060 rule: a thrown confirm is Checking', async () => {
+    const { context: privy } = privyContext();
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      // The leg's own contract (#1060), reproduced against the built send:
+      // once the send returned a signature, a failed confirm is unknown.
+      depositToPhoenix: async (input) => {
+        const call = input as { wallet?: { signAndSendTransaction?: (transaction: unknown) => Promise<string> }; connection?: { confirmTransaction?: (signature: string) => Promise<unknown> } };
+        const signature = await gatedSend(input)({ tx: 'phoenix-deposit' });
+        try {
+          await call.connection?.confirmTransaction?.(signature);
+        } catch {
+          throw new MoveStepUnknown(signature);
+        }
+        return { signature };
+      },
+      now: () => 25_000_000,
+    };
+    await startMoveRunFromPanel(
+      planOf([{ kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' }]),
+      QUOTE as never,
+      solPlace,
+      phoenixPlace,
+      50,
+      privy,
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().run?.unknownAt != null, 'the sent step goes unknown');
+    const { run } = moveRunSnapshot();
+    assert.ok(run);
+    assert.equal(run.unknownAt, 0);
+    assert.equal(run.stepResults[0], 'sig-privy'); // what the check tap reads
+
+    // The tap: only the status check runs (one read), never the leg a second time.
+    await retryMoveRun(privy, deps);
+    await waitFor(() => moveRunSnapshot().phase === 'done', 'the check settles the run');
+    assert.equal(moveRunSnapshot().run?.completed, 1);
   });
 });
