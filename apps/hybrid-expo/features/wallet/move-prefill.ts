@@ -1,75 +1,66 @@
 /**
- * applyMovePrefill — the Move panel's starting state from a prefill (#820).
+ * The Move panel's prefill input (issue #1049; the #820 launch-chain shape
+ * died with the chain dials).
  *
- * One pure function answers "how does a side of Move start when it is opened
- * with From or To already set" (Deposit fills To, Withdraw fills From; the
- * app view's buttons are a later issue). A launch-scope target sets the
- * side's chain and — for a Solana app — its selected Apps row; the side is
- * tagged so MovePanel marks the selected row "Prefilled". Polymarket /
- * Polygon and unknown names are out of launch scope: that side keeps the
- * #813 default (From = Solana, To = Base, nothing selected or tagged) and
- * Polygon never appears in a dial. Plain module, no React: unit-tested with
- * tsx --test (move-prefill.test.ts).
+ * Move can open with one side already set — Deposit fills To, Withdraw fills
+ * From (app views keep their own modals until #1051 proves Move). A prefill
+ * names one of the three Move apps; the panel picks that app's row, tags it
+ * "Prefilled" with a lock, and keeps it until the user picks another row on
+ * that side. The other side keeps its own default (the panel's pick logic:
+ * From = the highest-USD From option, To = Solana USDC / Phoenix). Names
+ * outside the three apps are out of scope and fall back to the side default.
+ * Plain module, no React: unit-tested with tsx --test (move-prefill.test.ts).
  */
 
-import { SOLANA_APPS, type MovePanelChain } from './move-panel-lists';
-
-/** A prefill target: a launch chain or a Solana app (#820). Polymarket and
- * Polygon are out of launch scope and cannot be named here. */
-export type PrefillTarget = MovePanelChain | (typeof SOLANA_APPS)[number];
+import { MOVE_APPS, type MoveAppKey, type MoveAppPlace } from './move/move-plan';
 
 /** The optional prefill input: Move opened with From or To already set. */
 export interface MovePrefill {
-  from?: PrefillTarget;
-  to?: PrefillTarget;
+  from?: MoveAppKey;
+  to?: MoveAppKey;
 }
 
-/** Where one side starts: its chain, the selected row (a Solana app key, or
- * null — a chain prefill and the #813 default have no row) and whether the
- * "Prefilled" tag still applies (false once the person changes that side). */
-export interface MovePrefillSideState {
-  chain: MovePanelChain;
-  selectedRow: string | null;
+/** One side's prefill pick: the app's place and whether it is still the
+ * prefill (a user pick clears the flag, not the pick). */
+export interface MovePrefillSide {
+  place: MoveAppPlace;
   prefilled: boolean;
 }
 
-/** The starting From/To state MovePanel renders from. */
+/** The starting From/To prefill picks; null means "keep the side default". */
 export interface MovePrefillState {
-  from: MovePrefillSideState;
-  to: MovePrefillSideState;
+  from: MovePrefillSide | null;
+  to: MovePrefillSide | null;
 }
 
-/** The #813 default body: From = Solana, To = Base, nothing selected. */
-const DEFAULT_STATE: MovePrefillState = {
-  from: { chain: 'solana', selectedRow: null, prefilled: false },
-  to: { chain: 'base', selectedRow: null, prefilled: false },
-};
-
-function isSolanaApp(target: PrefillTarget | undefined): target is (typeof SOLANA_APPS)[number] {
-  // A string check against the list, not a type check: the prefill comes from
-  // callers and an out-of-scope name must keep the default, not reach the app rows.
-  return target !== undefined && (SOLANA_APPS as readonly string[]).includes(target);
-}
-
-function sideState(target: PrefillTarget | undefined, fallback: MovePrefillSideState): MovePrefillSideState {
-  // A launch-chain prefill names the dial only (Base shows empty rows, as in #813).
-  if (target === 'solana' || target === 'base') return { chain: target, selectedRow: null, prefilled: true };
-  // An app prefill sets the side's chain to Solana and its app row.
-  if (isSolanaApp(target)) return { chain: 'solana', selectedRow: target, prefilled: true };
-  // undefined, Polymarket, Polygon and unknown names keep the #813 default.
-  return fallback;
-}
-
-/** The Move panel's starting From/To chain, selected row and tag flags. */
+/**
+ * The prefill's app rows, keyed per side and tagged. An out-of-scope name
+ * (`meteora`, `polygon`, anything unlisted) leaves the side at its default,
+ * so a bad caller string can never select an app row.
+ */
 export function applyMovePrefill(prefill: MovePrefill | undefined): MovePrefillState {
-  return {
-    from: sideState(prefill?.from, DEFAULT_STATE.from),
-    to: sideState(prefill?.to, DEFAULT_STATE.to),
-  };
+  return { from: prefilledSide(prefill?.from), to: prefilledSide(prefill?.to) };
 }
 
-/** The person changed a side (dial or row): its "Prefilled" tag goes away and
- * the selection follows the person (#820). What they picked stays. */
-export function clearMovePrefillSide(side: MovePrefillSideState): MovePrefillSideState {
-  return { ...side, prefilled: false };
+function prefilledSide(app: string | undefined): MovePrefillSide | null {
+  if (app === undefined || !(MOVE_APPS as readonly string[]).includes(app)) return null;
+  const place: MoveAppPlace = { kind: 'app', app: app as MoveAppKey };
+  return { place, prefilled: true };
+}
+
+/**
+ * The verb on the strong line (issue contract): `deposit` when To is
+ * prefilled, `withdraw` when From is prefilled, else `move` — mock frames
+ * "Deposit to Polymarket" and "Withdraw from Phoenix"; both prefilled is
+ * To's turn, in the mock's own order. Takes just the `prefilled` flags, so
+ * the panel passes its live side state and the verb follows the flags, not
+ * the launch prop.
+ */
+export function movePrefillVerb(state: {
+  from: { prefilled: boolean } | null;
+  to: { prefilled: boolean } | null;
+}): 'deposit' | 'withdraw' | 'move' {
+  if (state.to?.prefilled) return 'deposit';
+  if (state.from?.prefilled) return 'withdraw';
+  return 'move';
 }

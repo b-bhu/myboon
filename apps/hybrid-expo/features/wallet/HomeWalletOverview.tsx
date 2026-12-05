@@ -377,9 +377,17 @@ export function HomeWalletOverview({
                 chains={chains}
               />
             ) : mode === 'move' ? (
-              // Move (#813): the two-column From/To body on PairPanel; the
-              // composer below stays Swap-only.
-              <MovePanel solanaAddress={chainAddress('solana')} evmAddress={chainAddress('evm')} />
+              // Move (#1049): the two-column From/To body; the keyboard lift
+              // refs ride in exactly as Swap's composer takes them (#805), and
+              // #1050 wires the move start.
+              <MovePanel
+                solanaAddress={chainAddress('solana')}
+                evmAddress={chainAddress('evm')}
+                onConnect={onConnect}
+                sliderRowRef={sliderRowRef}
+                onSliderRowLayout={onSliderRowLayout}
+                amountFieldRef={amountFieldRef}
+              />
             ) : (
               <MemoActionPanel
                 active={actionActive}

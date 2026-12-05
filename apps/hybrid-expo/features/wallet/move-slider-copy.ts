@@ -23,8 +23,15 @@
  */
 
 import type { WalletMoveQuote } from '@myboon/shared/wallet-move';
-import type { MovePanelChain } from './move-panel-lists';
-import type { UseMoveQuoteStatus } from './useMoveQuote';
+
+/**
+ * The old Move shapes this module only ever read: the two launch chains and
+ * the quote request's status. Their modules (#1049 deleted move-panel-lists
+ * and useMoveQuote) lived in the rewrite; these local stand-ins keep the
+ * #818 receipt helpers (`moveChainName`, `moveQuoteFeesTotal`) intact.
+ */
+type MovePanelChain = 'solana' | 'base';
+type UseMoveQuoteStatus = 'idle' | 'loading' | 'quoted' | 'route_not_supported' | 'error';
 
 /**
  * Relay chain ids for the launch chains (shared wallet-move: Solana

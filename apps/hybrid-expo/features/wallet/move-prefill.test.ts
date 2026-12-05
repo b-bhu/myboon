@@ -1,5 +1,5 @@
 /**
- * Pure test for the Move panel's prefill input (issue #820).
+ * Pure test for the Move panel's prefill input (issue #1049).
  *
  * Run: pnpm --filter hybrid-expo exec tsx --test features/wallet/move-prefill.test.ts
  */
@@ -7,57 +7,57 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { applyMovePrefill, clearMovePrefillSide, type MovePrefill } from './move-prefill';
+import { applyMovePrefill, movePrefillVerb, type MovePrefill } from './move-prefill';
 
-/** The #813 default body: From = Solana, To = Base, nothing selected or tagged. */
-const DEFAULT_STATE = {
-  from: { chain: 'solana', selectedRow: null, prefilled: false },
-  to: { chain: 'base', selectedRow: null, prefilled: false },
-};
-
-/** The app view's prefill arrives as a string, so out-of-scope names can reach
- * the panel despite the narrow type. Cast keeps the guard honest and testable. */
+/** The prefill arrives from callers, so out-of-scope names can reach the
+ * function despite the narrow type. The cast keeps the strings testable. */
 function outside(target: string): MovePrefill {
   return { to: target } as MovePrefill;
 }
 
-test('To = Phoenix: Solana with Phoenix selected and tagged; From keeps the #813 default', () => {
+test('applyMovePrefill: each app names its own prefilled side', () => {
   assert.deepEqual(applyMovePrefill({ to: 'phoenix' }), {
-    from: DEFAULT_STATE.from,
-    to: { chain: 'solana', selectedRow: 'phoenix', prefilled: true },
+    from: null,
+    to: { place: { kind: 'app', app: 'phoenix' }, prefilled: true },
+  });
+  assert.deepEqual(applyMovePrefill({ from: 'polymarket' }), {
+    from: { place: { kind: 'app', app: 'polymarket' }, prefilled: true },
+    to: null,
+  });
+  assert.deepEqual(applyMovePrefill({ from: 'pacifica', to: 'polymarket' }), {
+    from: { place: { kind: 'app', app: 'pacifica' }, prefilled: true },
+    to: { place: { kind: 'app', app: 'polymarket' }, prefilled: true },
   });
 });
 
-test('From = Meteora: Solana with Meteora selected and tagged; To keeps the #813 default', () => {
-  assert.deepEqual(applyMovePrefill({ from: 'meteora' }), {
-    from: { chain: 'solana', selectedRow: 'meteora', prefilled: true },
-    to: DEFAULT_STATE.to,
-  });
+test('No prefill, and out-of-scope or unknown names, keep both side defaults', () => {
+  assert.deepEqual(applyMovePrefill(undefined), { from: null, to: null });
+  assert.deepEqual(applyMovePrefill({}), { from: null, to: null });
+  assert.deepEqual(applyMovePrefill(outside('meteora')), { from: null, to: null });
+  assert.deepEqual(applyMovePrefill(outside('polygon')), { from: null, to: null });
+  assert.deepEqual(applyMovePrefill(outside('solana')), { from: null, to: null });
+  assert.deepEqual(applyMovePrefill(outside('jupiter')), { from: null, to: null });
 });
 
-test('To = Base: the Base dial, no app row, tagged', () => {
-  assert.deepEqual(applyMovePrefill({ to: 'base' }), {
-    from: DEFAULT_STATE.from,
-    to: { chain: 'base', selectedRow: null, prefilled: true },
-  });
+test('movePrefillVerb: deposit when To is prefilled, withdraw when From is, else move', () => {
+  assert.equal(movePrefillVerb(applyMovePrefill({ to: 'polymarket' })), 'deposit');
+  assert.equal(movePrefillVerb(applyMovePrefill({ from: 'phoenix' })), 'withdraw');
+  assert.equal(movePrefillVerb(applyMovePrefill(undefined)), 'move');
+  // Both prefilled is To's turn: the mock's own verb order.
+  assert.equal(movePrefillVerb(applyMovePrefill({ from: 'phoenix', to: 'pacifica' })), 'deposit');
+  // The flags drive the verb, not the launch prop: a user pick on a side
+  // drops that side (prefilled: false), the other side keeps its flag.
+  assert.equal(movePrefillVerb({ from: { prefilled: true }, to: { prefilled: false } }), 'withdraw');
+  assert.equal(movePrefillVerb({ from: null, to: { prefilled: true } }), 'deposit');
+  assert.equal(movePrefillVerb({ from: null, to: null }), 'move');
 });
 
-test('Polymarket, Polygon, unknown and no prefill all keep the #813 default, untagged', () => {
-  assert.deepEqual(applyMovePrefill(undefined), DEFAULT_STATE);
-  assert.deepEqual(applyMovePrefill({}), DEFAULT_STATE);
-  assert.deepEqual(applyMovePrefill(outside('polymarket')), DEFAULT_STATE);
-  assert.deepEqual(applyMovePrefill(outside('polygon')), DEFAULT_STATE);
-  assert.deepEqual(applyMovePrefill(outside('jupiter')), DEFAULT_STATE);
-});
-
-test('clearMovePrefillSide: the person changing a side drops its tag; what they picked stays', () => {
-  // MovePanel applies the person's dial change and clears the tag in one update.
-  const dialled = clearMovePrefillSide({ chain: 'base', selectedRow: null, prefilled: true });
-  assert.deepEqual(dialled, { chain: 'base', selectedRow: null, prefilled: false });
-
-  // A side the person has not touched keeps its tag; clearing one side leaves
-  // the other side's flag alone.
-  const state = applyMovePrefill({ from: 'phoenix', to: 'pacifica' });
-  assert.deepEqual(clearMovePrefillSide(state.from), { chain: 'solana', selectedRow: 'phoenix', prefilled: false });
+test('The prefilled side type carries the app place the panel picks', () => {
+  // The panel turns each MovePrefillSide into its Side Pick with the same
+  // flag, so the prefill row stays selected until the user picks another row
+  // on that side.
+  const state = applyMovePrefill({ to: 'phoenix' });
+  assert.ok(state.to);
+  assert.deepEqual(state.to.place, { kind: 'app', app: 'phoenix' });
   assert.equal(state.to.prefilled, true);
 });
