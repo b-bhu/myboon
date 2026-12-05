@@ -1,0 +1,20 @@
+{
+  "_source": {
+    "url": "https://api.myboon.tech/clob/bridge/withdraw",
+    "method": "POST",
+    "body": {
+      "address": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
+      "toChainId": "1151111081099710",
+      "toTokenAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "recipientAddr": "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9"
+    },
+    "address": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
+  },
+  "address": {
+    "evm": "0xf4D9fc5258256b7518673276E72f7211A6b31C69",
+    "svm": "AGVfoZ99gMkNBZcdhN89rV6hsKUY66dmbZiScd4zPMSG",
+    "tron": "TLaTFT3By6B9uDXzAeoXNmaDGPgi2fN8tE",
+    "btc": "bc1qp5lh4vwucywe742hvvx5kjpr7qj50pqws2s8g9"
+  },
+  "note": "Send funds to these addresses to bridge to your destination chain and token."
+}

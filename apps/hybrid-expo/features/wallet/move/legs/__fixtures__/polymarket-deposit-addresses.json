@@ -1,0 +1,14 @@
+{
+  "_source": {
+    "url": "https://api.myboon.tech/clob/deposit/0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
+    "method": "GET",
+    "address": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
+  },
+  "address": {
+    "evm": "0x399FabB60b2425365F13Ae6f46f95Ed9F3f2715c",
+    "svm": "9wXrezeQxrM8hRXKbka1R7Nv74pQjxJJBkV7BCcPwHBs",
+    "tron": "TRHXTpyXtXDbGMZRDdrHbNLA542qfaW21J",
+    "btc": "bc1qd753ar364ncfrcqamh9v0nmtkm97n0kwclhzvl"
+  },
+  "note": "Only certain chains and tokens are supported. See /supported-assets for details."
+}
