@@ -251,6 +251,8 @@ export interface MoveRun {
   /** What the user holds now, wherever the record says it is. */
   heldAmountUi: number;
   heldSymbol: string;
+  /** The failed (never cancelled) step's plain message, recorded when the failure lands so a reopened run keeps its error line. */
+  failedMessage?: string;
 }
 
 /** What moneyLocation answers: the UI renders "Your <amountUi> <symbol> is in <where>". */

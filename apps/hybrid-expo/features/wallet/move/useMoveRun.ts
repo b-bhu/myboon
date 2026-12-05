@@ -1,0 +1,140 @@
+/**
+ * Move run hook (issue #1050): the panel's window into the module-level run
+ * store (`move-run-store.ts`) plus the wallet and API surfaces the loop
+ * needs. The wallet and Polymarket sessions come from the panel's own hook
+ * calls (useWallet / usePolymarketWallet) — the same instances, not new ones.
+ *
+ * Returns the contract the issue names — `{ run, phase, error, start, retry,
+ * dismiss }` — plus what the panel states read: `feesUsd`, `ranMs` and
+ * `doneAt` for the Done slider, and `refreshTick`, bumped after every settled
+ * step and on the done reset, which refreshes the wallet summary and balances.
+ */
+
+import { useCallback, useEffect, useMemo, useSyncExternalStore, useRef } from 'react';
+import { Connection } from '@solana/web3.js';
+import { SOLANA_RPC, SOLANA_RPC_WS } from '@/features/perps/pacific.config';
+import { walletBalanceClient } from '@/features/wallet/wallet.balance-client';
+import type { MovePlace, MovePlan } from './move-plan';
+import type { MoveQuote } from './move-quote';
+import {
+  dismissMoveRun,
+  ensureMoveRunsLoaded,
+  moveRunSnapshot,
+  retryMoveRun,
+  startMoveRunFromPanel,
+  subscribeMoveRun,
+  type MoveRunContext,
+  type MoveRunPhase,
+  type MoveRunState,
+} from './move-run-store';
+
+export type { MoveRunPhase, MoveRunState } from './move-run-store';
+
+/** The wallet call shapes the legs sign with, read from the panel's own useWallet(). */
+interface MoveRunWallet {
+  connected: boolean;
+  /** The wallet session's identity; the adopt effect re-fires only when it changes. */
+  sessionKey: string;
+  connection: Connection | null | undefined;
+  // The wallet adapters' signer identities vary by wallet; the store casts
+  // each call to the leg's own shape after a runtime typeof guard.
+  signTransaction: unknown;
+  signAndSendTransaction: unknown;
+  signMessage: unknown;
+}
+
+/** The Polymarket session the legs need: the client and the deposit wallet address. */
+interface MoveRunPolymarket {
+  client: unknown;
+  depositWalletAddress: string | null;
+}
+
+export function useMoveRun({
+  solanaAddress,
+  wallet,
+  poly,
+}: {
+  solanaAddress: string | null;
+  wallet: MoveRunWallet;
+  poly: MoveRunPolymarket;
+}) {
+  const connected = wallet.connected && solanaAddress !== null;
+
+  const context = useMemo<MoveRunContext | null>(() => {
+    if (!connected || solanaAddress === null) return null;
+    return {
+      solanaAddress,
+      // The connected external wallet's connection when it has one, else the
+      // app RPC — the same choice the swap controller and the perps modals make.
+      connection: wallet.connection ?? new Connection(SOLANA_RPC, { commitment: 'confirmed', wsEndpoint: SOLANA_RPC_WS }),
+      signTransaction: typeof wallet.signTransaction === 'function' ? (wallet.signTransaction as MoveRunContext['signTransaction']) : null,
+      signAndSendTransaction: typeof wallet.signAndSendTransaction === 'function' ? (wallet.signAndSendTransaction as MoveRunContext['signAndSendTransaction']) : null,
+      signMessage: typeof wallet.signMessage === 'function' ? (wallet.signMessage as MoveRunContext['signMessage']) : null,
+      polymarketClient: poly.client,
+      polymarketDepositWalletAddress: poly.depositWalletAddress,
+      readBalances: async (address: string): Promise<Map<string, number>> => {
+        const balances = new Map<string, number>();
+        try {
+          const result = await walletBalanceClient.getWalletBalances(address);
+          for (const token of result.data.tokens) {
+            if (token.uiAmount != null && Number.isFinite(token.uiAmount)) {
+              balances.set(token.mint, token.uiAmount);
+            }
+          }
+        } catch (error) {
+          // A balance read failure leaves an empty map: measured amounts fall
+          // back to the recorded hold and a run never crashes on it.
+          console.warn('[move][run] balance read failed:', error);
+        }
+        return balances;
+      },
+    };
+  }, [connected, solanaAddress, wallet.connection, wallet.signTransaction, wallet.signAndSendTransaction, wallet.signMessage, poly.client, poly.depositWalletAddress]);
+
+  // The surfaces at start/retry/adopt time; a mid-run session change never
+  // reaches into a live loop (its surfaces were captured at its start).
+  const contextRef = useRef<MoveRunContext | null>(context);
+  contextRef.current = context;
+
+  const snapshot = useSyncExternalStore(subscribeMoveRun, moveRunSnapshot);
+
+  // App start (the hook's first mount): adopt the saved run in its last
+  // state, or continue a run that sits at a step boundary. Re-fires only
+  // when the wallet identity changes (e.g. the hydrate completes); the store
+  // latches the load itself.
+  useEffect(() => {
+    if (!connected) return;
+    void ensureMoveRunsLoaded(contextRef.current).catch((error) => {
+      console.warn('[move][run] failed to load saved runs:', error);
+    });
+  }, [connected, wallet.sessionKey, solanaAddress]);
+
+  const start = useCallback((plan: MovePlan, quote: MoveQuote, from: MovePlace, to: MovePlace, amountUi: number) => {
+    if (contextRef.current === null) return;
+    void startMoveRunFromPanel(plan, quote, from, to, amountUi, contextRef.current).catch((error) => {
+      console.warn('[move][run] failed to start:', error);
+    });
+  }, []);
+
+  const retry = useCallback(() => {
+    void retryMoveRun(contextRef.current).catch((error) => {
+      console.warn('[move][run] failed to retry:', error);
+    });
+  }, []);
+
+  const dismiss = dismissMoveRun;
+
+  const state: MoveRunState = snapshot;
+  return {
+    run: state.run,
+    phase: state.phase as MoveRunPhase,
+    error: state.error,
+    feesUsd: state.feesUsd,
+    ranMs: state.ranMs,
+    doneAt: state.doneAt,
+    refreshTick: state.refreshTick,
+    start,
+    retry,
+    dismiss,
+  };
+}

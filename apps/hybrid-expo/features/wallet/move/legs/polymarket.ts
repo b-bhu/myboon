@@ -310,3 +310,63 @@ export async function depositSolanaToPolymarket(
   }
   throw new MoveStepUnknown(signature);
 }
+
+/**
+ * One-shot status checks for the Move checking state (issue #1050): the tap
+ * that re-runs an unknown step calls exactly these, never the leg again. The
+ * same relayer states and the same deposit evidence rules as the legs report
+ * `confirmed`, keep `pending` (the panel stays in the checking state), or
+ * `failed`. Read-only: nothing is signed or sent again.
+ */
+
+export type PolymarketCheckOutcome = 'confirmed' | 'pending' | 'failed';
+
+export async function checkPolymarketWithdrawal(
+  { client, transactionId }: { client: SecureClient; transactionId: string },
+  deps: PolymarketLegDeps = {},
+): Promise<PolymarketCheckOutcome> {
+  if (!transactionId) return 'pending';
+  const resolved = await resolveDeps(deps);
+  try {
+    const status = await resolved.fetchWithdrawalTransferStatus(client, transactionId);
+    if (status.state === RELAYER_SUCCESS) return 'confirmed';
+    if (RELAYER_FAILURES.includes(status.state)) return 'failed';
+    // STATE_NEW / STATE_EXECUTED / STATE_MINED (and unnamed states) keep checking.
+    return 'pending';
+  } catch (err) {
+    console.warn('[move][check] withdrawal status fetch failed:', err);
+    return 'pending';
+  }
+}
+
+export async function checkPolymarketDeposit(
+  { depositWalletAddress, intendedAmountUi, startedAt }: { depositWalletAddress: string; intendedAmountUi: number; startedAt: number },
+  deps: PolymarketLegDeps = {},
+): Promise<PolymarketCheckOutcome> {
+  const resolved = await resolveDeps(deps);
+  try {
+    const addresses = await resolved.fetchDepositAddresses(depositWalletAddress);
+    const svm = addresses.svm ?? '';
+    if (!svm) return 'pending';
+    const transactions = await resolved.fetchDepositStatus(svm);
+    // The baseline transfer keys of the original leg are gone after an app
+    // restart, so the record's `startedAt` is the time bound instead: only a
+    // bridge transaction created after the move began can be this deposit.
+    const evidence: TrackedDepositEvidence = {
+      chainId: resolved.solanaChainId,
+      tokenAddress: resolved.solanaUsdcMint,
+      tokenDecimals: USDC_TOKEN_DECIMALS,
+      destinationChainId: resolved.polygonChainId,
+      destinationTokenAddress: resolved.polymarketPusd,
+      intendedAmount: intendedAmountUi,
+      baselineTransactionKeys: [],
+      hasStatusSnapshot: true,
+      startedAt,
+    };
+    const matching = matchingDepositTransactions(transactions, evidence);
+    return isCompletedDepositEvidence(latestDepositTransaction(matching)) ? 'confirmed' : 'pending';
+  } catch (err) {
+    console.warn('[move][check] deposit status fetch failed:', err);
+    return 'pending';
+  }
+}
