@@ -112,45 +112,50 @@ export function SwipeToConfirm({
     [translateX],
   );
   return (
-    <View
-      accessible
-      accessibilityRole="button"
-      accessibilityLabel={copy.strong}
-      accessibilityHint="Swipe right or press to swap"
-      accessibilityState={{ disabled }}
-      accessibilityActions={[{ name: 'activate', label: 'Swap' }]}
-      onAccessibilityAction={(event) => {
-        if (event.nativeEvent.actionName === 'activate') complete();
-      }}
-      onLayout={onLayout}
-      style={[styles.track, disabled && styles.trackDisabled]}
-      {...responder.panHandlers}
-    >
-      <Animated.View
-        style={[
-          styles.fill,
-          // At rest the fill ends under the thumb's middle, so no block shows behind it.
-          { width: Animated.add(translateX, SWIPE_INSET + SWIPE_THUMB_SIZE / 2) },
-        ]}
-      />
-      <View pointerEvents="none" style={[styles.copy, copy.feeSplit ? styles.copyWithInfo : null]}>
-        <Text style={styles.text} numberOfLines={1}>
-          {showFees && copy.feeSplit ? copy.feeSplit : copy.small}
-        </Text>
-        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={styles.amount}>
-          {copy.strong}
-        </Text>
+    // Plain wrapper: the fee ⓘ button is a sibling of the swipe button, never a
+    // child of it, so web cannot nest a button inside a button.
+    <View style={[styles.wrap, disabled && styles.wrapDisabled]}>
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={copy.strong}
+        accessibilityHint="Swipe right or press to swap"
+        accessibilityState={{ disabled }}
+        accessibilityActions={[{ name: 'activate', label: 'Swap' }]}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === 'activate') complete();
+        }}
+        onLayout={onLayout}
+        style={styles.track}
+        {...responder.panHandlers}
+      >
+        <Animated.View
+          style={[
+            styles.fill,
+            // At rest the fill ends under the thumb's middle, so no block shows behind it.
+            { width: Animated.add(translateX, SWIPE_INSET + SWIPE_THUMB_SIZE / 2) },
+          ]}
+        />
+        <View pointerEvents="none" style={[styles.copy, copy.feeSplit ? styles.copyWithInfo : null]}>
+          <Text style={styles.text} numberOfLines={1}>
+            {showFees && copy.feeSplit ? copy.feeSplit : copy.small}
+          </Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={styles.amount}>
+            {copy.strong}
+          </Text>
+        </View>
+        <Animated.View style={[styles.thumb, { transform: [{ translateX }] }]}>
+          <MaterialIcons name="arrow-forward" size={22} color={color.navy} />
+        </Animated.View>
+        {/* Press anywhere on the slider to swap, the same as swiping it. */}
+        <Pressable
+          onPress={complete}
+          disabled={disabled}
+          accessible={false}
+          style={StyleSheet.absoluteFill}
+        />
       </View>
-      <Animated.View style={[styles.thumb, { transform: [{ translateX }] }]}>
-        <MaterialIcons name="arrow-forward" size={22} color={color.navy} />
-      </Animated.View>
-      {/* Press anywhere on the slider to swap, the same as swiping it. */}
-      <Pressable
-        onPress={complete}
-        disabled={disabled}
-        accessible={false}
-        style={StyleSheet.absoluteFill}
-      />
+      {/* Fee ⓘ: a sibling of the swipe button, so pressing it never starts the swipe. */}
       {copy.feeSplit ? (
         <Pressable
           accessibilityRole="button"
@@ -168,6 +173,10 @@ export function SwipeToConfirm({
 }
 
 const styles = StyleSheet.create({
+  // Plain wrapper over the swipe track and the fee ⓘ sibling button so the
+  // ⓘ is never a child of the track's own button element.
+  wrap: { position: 'relative' },
+  wrapDisabled: { opacity: 0.55 },
   track: {
     position: 'relative',
     height: 54,
@@ -179,7 +188,6 @@ const styles = StyleSheet.create({
     // Same surface as the cards and the other slider states (mock: var(--card)).
     backgroundColor: color.card,
   },
-  trackDisabled: { opacity: 0.55 },
   fill: {
     position: 'absolute',
     top: 0,
