@@ -21,7 +21,16 @@
  *   moves to done; the panel auto-resets after 3 s (its own timer) via
  *   `dismissMoveRun`.
  * - `retry` on a failed or stopped run clears the marks (`retryRun`) and
- *   drives from `completed` — a finished step never runs again.
+ *   drives from `completed` — a finished step never runs again, and a failed
+ *   step whose record still holds a tracking key can only be a chain-reported
+ *   revert (#1060: nothing moved, so re-running it is safe).
+ * - The check tap (#1060) never re-sends: a Solana step with a saved
+ *   signature asks `getSignatureStatuses` — err null and confirmed/finalized
+ *   continues the run, err set is a failed (reverted) step, a missing status
+ *   or a failing read keeps checking. An unknown step with no key any check
+ *   could use flips the record to `nothingToCheck`: the panel shows
+ *   NOTHING_TO_CHECK and a Dismiss. `dismissMoveRun` also clears failed,
+ *   stopped and nothing-to-check runs (the saved record is removed).
  * - Balance reads go through `context.readBalances` (#1059): a read that
  *   fails before anything is signed fails the step (nothing was sent); after
  *   a send it marks the step unknown (Checking), and so does a confirmed
@@ -33,7 +42,7 @@
 
 import type { Connection, VersionedTransaction } from '@solana/web3.js';
 import type { SendUsdcSignTransaction } from '@/features/wallet/send-transfer';
-import { BALANCE_READ_FAILED, MoveStepCancelled, MoveStepFailed, MoveStepUnknown } from './move-errors';
+import { BALANCE_READ_FAILED, MoveStepCancelled, MoveStepFailed, MoveStepUnknown, NOTHING_TO_CHECK } from './move-errors';
 import {
   beginStep,
   cancelStep,
@@ -175,6 +184,9 @@ const CHECK_FAILED_MESSAGE = 'The step failed. Your money is where the record sa
 /** The failed balance-read copy (issue #1059); the string lives in move-errors.ts so the legs share it. */
 export { BALANCE_READ_FAILED };
 
+/** The nothing-to-check copy (issue #1060); the string lives in move-errors.ts, the panel reads it from here. */
+export { NOTHING_TO_CHECK };
+
 let state: MoveRunState = { run: null, phase: 'ready', error: null, feesUsd: null, doneAt: null, ranMs: null, refreshTick: 0 };
 const listeners = new Set<() => void>();
 
@@ -242,9 +254,23 @@ export async function retryMoveRun(context: MoveRunContext | null, deps: MoveRun
   void driveRun(run, context, resolved);
 }
 
-/** The done panel's 3 s reset: forget the run and go back to ready. */
-export function dismissMoveRun(): void {
-  if (state.phase !== 'done') return;
+/**
+ * The done panel's 3 s reset (#1050), and the Dismiss tap of the failed,
+ * stopped and nothing-to-check states (#1060): forget the run and go back to
+ * ready. The saved record is removed — a done run's record is already gone
+ * (saveMoveRun drops it at the last settle), while a failed run's must not
+ * survive, or the panel would refuse every new move. Refreshes the wallet
+ * summary and balances; never signs or sends.
+ */
+export async function dismissMoveRun(deps: MoveRunDependencies = {}): Promise<void> {
+  const run = state.run;
+  // A run in motion is never dismessable; done, failed (failed or stopped,
+  // live or adopted) and the nothingToCheck dead end are.
+  const dismessable = state.phase === 'done' || state.phase === 'failed'
+    || (run !== null && run.unknownAt != null && run.nothingToCheck === true);
+  if (run === null || !dismessable) return;
+  const resolved = resolveDeps(deps);
+  await resolved.remove(run.id);
   publish({ run: null, phase: 'ready', error: null, doneAt: null, ranMs: null, refreshTick: state.refreshTick + 1 });
 }
 
@@ -553,17 +579,39 @@ async function beforeBalances(run: MoveRun, index: number, context: MoveRunConte
 
 /**
  * One status check for the unknown step: Polymarket asks its status feeds,
- * a Solana step waits for its saved signature's confirmation, and a Pacifica
- * withdrawal (no signature) checks the wallet's USDC balance. It never signs
- * or sends again. A confirmed result completes the step and the run
- * continues; a failed result becomes the failed state; anything else keeps
- * the checking state.
+ * a Solana step reads its saved signature's status (`getSignatureStatuses`,
+ * #1060), and a Pacifica withdrawal (no signature) checks the wallet's USDC
+ * balance. It never signs or sends again — not even when the check fails. A
+ * confirmed result completes the step and the run continues; a failed result
+ * (the chain reported a revert) becomes the failed state; anything else keeps
+ * the checking state; a step with no key any check could use flips the
+ * record to nothingToCheck (the NOTHING_TO_CHECK line + Dismiss in the
+ * panel).
  */
 async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, deps: ResolvedMoveRunDependencies): Promise<void> {
   const index = run.unknownAt;
   if (index == null) return;
   const step = run.steps[index];
   const tracked = run.stepResults[index] ?? '';
+  // The dead-end step (#1060): no key any check could use — every non-empty
+  // key below runs its own status check, a Pacifica withdrawal checks the
+  // wallet balance and a Polymarket deposit checks its bridge feed even
+  // without a key. The check tap reveals the dead end: the record carries
+  // nothingToCheck, the panel shows NOTHING_TO_CHECK with a Dismiss, and
+  // nothing is ever sent again.
+  if (
+    tracked === ''
+    && !(step.kind === 'withdraw' && step.app === 'pacifica')
+    && !(step.kind === 'deposit' && step.app === 'polymarket')
+  ) {
+    if (!run.nothingToCheck) {
+      run.nothingToCheck = true;
+      measured = null;
+      await deps.save(run);
+      publish({ run });
+    }
+    return;
+  }
   const before = measured?.runId === run.id && measured.step === index ? measured.balances : null;
   let outcome: PolymarketCheckOutcome | 'confirmed' | 'failed';
   let arrival: MoveRunHeld | null = null;
@@ -622,14 +670,28 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
       }
     }
   } else if (tracked !== '' && context != null) {
-    // A Solana step with a signature: wait for its confirmation. Still
-    // unsettled keeps the checking state; a rejected wait is the failed state.
+    // A Solana step with a signature: read its status once —
+    // getSignatureStatuses with searchTransactionHistory, so a settled
+    // transaction answers even after a restart. The chain's verdict decides
+    // (#1060): err not null → failed, the transaction reverted (nothing
+    // moved, Retry may run the leg); confirmed/finalized with err null →
+    // confirmed, the run continues; a missing status or a failing read keeps
+    // the checking state — confirmTransaction's long wait would turn a
+    // timeout or an RPC outage into the money-safe Failed, whose Retry sends
+    // the step again.
     try {
-      await context.connection.confirmTransaction(tracked as never, 'confirmed');
-      outcome = 'confirmed';
+      const response = await context.connection.getSignatureStatuses([tracked], { searchTransactionHistory: true });
+      const status = response.value[0] ?? null;
+      if (status?.err != null) {
+        outcome = 'failed';
+      } else if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') {
+        outcome = 'confirmed';
+      } else {
+        outcome = 'pending';
+      }
     } catch (error) {
-      console.warn('[move][check] confirmation wait failed:', error);
-      outcome = 'failed';
+      console.warn('[move][check] signature status read failed:', error);
+      outcome = 'pending';
     }
     if (outcome === 'confirmed' && before) {
       // The arrival read is never the thing that fails a step (#1059): after

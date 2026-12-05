@@ -9,7 +9,9 @@
  *   `STATE_CONFIRMED`; `STATE_FAILED`/`STATE_INVALID` are final failure;
  *   `STATE_NEW`/`STATE_EXECUTED`/`STATE_MINED` keep polling. A prompt
  *   rejection is `MoveStepCancelled`; the 10 min cap without a final state is
- *   `MoveStepUnknown` with the relayer transaction id.
+ *   `MoveStepUnknown` with the relayer transaction id, and so is every later
+ *   error once the withdrawal is submitted (#1060) — Retry must never submit
+ *   a second withdrawal after a status-read outage.
  * - `depositSolanaToPolymarket`: read `fetchDepositAddresses(depositWalletAddress).svm`,
  *   snapshot the existing deposit feed, send Solana USDC to it with
  *   `sendUsdcOnSolana`, then poll `fetchDepositStatus(svm)` until a completed
@@ -221,19 +223,31 @@ export async function withdrawPolymarketToSolana(
     const handle = await resolved.submitPreparedWithdrawal(client, prepared);
     const transactionId = handle.transactionId ? String(handle.transactionId) : '';
 
-    for (let poll = 0; poll < POLYMARKET_MAX_POLLS; poll++) {
-      await resolved.delay(POLYMARKET_POLL_MS);
-      const status = await resolved.fetchWithdrawalTransferStatus(client, transactionId);
-      if (status.state === RELAYER_SUCCESS) {
-        return { transactionId: status.transactionId || transactionId };
+    // The withdrawal is submitted (a transaction id is held, #1060): every
+    // later error is MoveStepUnknown(transactionId) — a status-fetch outage
+    // must never surface as the money-safe Failed, whose Retry submits a
+    // second withdrawal. The relayer's own final failure state stays Failed:
+    // the bridge reported a reverted transfer, so nothing moved and Retry
+    // may run the leg.
+    try {
+      for (let poll = 0; poll < POLYMARKET_MAX_POLLS; poll++) {
+        await resolved.delay(POLYMARKET_POLL_MS);
+        const status = await resolved.fetchWithdrawalTransferStatus(client, transactionId);
+        if (status.state === RELAYER_SUCCESS) {
+          return { transactionId: status.transactionId || transactionId };
+        }
+        if (RELAYER_FAILURES.includes(status.state)) {
+          console.warn('[move][withdraw] relayer reports', status.state, status.errorMessage);
+          throw new MoveStepFailed('withdraw', POLYMARKET_WITHDRAW_FAILED_MESSAGE);
+        }
+        // STATE_NEW / STATE_EXECUTED / STATE_MINED (and any unnamed state) keep polling.
       }
-      if (RELAYER_FAILURES.includes(status.state)) {
-        console.warn('[move][withdraw] relayer reports', status.state, status.errorMessage);
-        throw new MoveStepFailed('withdraw', POLYMARKET_WITHDRAW_FAILED_MESSAGE);
-      }
-      // STATE_NEW / STATE_EXECUTED / STATE_MINED (and any unnamed state) keep polling.
+      throw new MoveStepUnknown(transactionId);
+    } catch (err) {
+      if (err instanceof MoveStepFailed || err instanceof MoveStepUnknown) throw err;
+      console.warn('[move][withdraw] status read failed after submit:', err);
+      throw new MoveStepUnknown(transactionId);
     }
-    throw new MoveStepUnknown(transactionId);
   } catch (err) {
     if (err instanceof MoveStepFailed || err instanceof MoveStepUnknown) throw err;
     if (isSignatureRejected(err)) {

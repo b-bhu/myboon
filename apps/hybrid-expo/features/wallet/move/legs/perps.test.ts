@@ -505,3 +505,103 @@ describe('other failures', () => {
     }
   });
 });
+
+describe('a confirm that never settles (#1060)', () => {
+  /** The connection the legs see: the confirm is recorded, then its outcome never settles. */
+  function makeConfirmThrowingConnection(confirmError: unknown): { connection: MoveLegConnection; confirmCalls(): string[] } {
+    const confirmCalls: string[] = [];
+    const connection: MoveLegConnection = {
+      async getLatestBlockhash() {
+        return { blockhash: 'fake-blockhash', lastValidBlockHeight: 1 };
+      },
+      async confirmTransaction(signature) {
+        confirmCalls.push(signature);
+        throw confirmError;
+      },
+      async getTokenAccountBalance() {
+        return { value: null };
+      },
+    };
+    return { connection, confirmCalls: () => confirmCalls };
+  }
+
+  function captureWarnings(): { warnings: string[]; restore(): void } {
+    const original = console.warn;
+    const warnings: string[] = [];
+    console.warn = (...args: unknown[]) => warnings.push(args.map(String).join(' '));
+    return { warnings, restore: () => (console.warn = original) };
+  }
+
+  it('depositToPhoenix whose confirm throws after the send is MoveStepUnknown with the signature', async () => {
+    const { wallet, sent } = makeWallet();
+    const { connection, confirmCalls } = makeConfirmThrowingConnection(new Error('connection lost mid-confirm'));
+    const { restore } = phoenixFetch({});
+    const { warnings, restore: restoreWarnings } = captureWarnings();
+
+    try {
+      await assert.rejects(
+        () => depositToPhoenix({ amountUi: 10, wallet, connection }),
+        (err: unknown) => err instanceof MoveStepUnknown && (err as MoveStepUnknown).signature === 'sig-1',
+      );
+      assert.equal(sent.length, 1); // sent once; its outcome is now the check's job
+      assert.deepEqual(confirmCalls(), ['sig-1']);
+      assert.ok(warnings.some((line) => line.includes('[move][deposit] confirm failed') && line.includes('connection lost mid-confirm')));
+    } finally {
+      restoreWarnings();
+      restore();
+    }
+  });
+
+  it('withdrawFromPhoenix whose confirm throws is MoveStepUnknown too — not the money-in-Phoenix Failed', async () => {
+    const { wallet } = makeWallet();
+    const { connection } = makeConfirmThrowingConnection(new Error('RPC timed out'));
+    const { restore } = phoenixFetch({});
+    const { restore: restoreWarnings } = captureWarnings();
+
+    try {
+      await assert.rejects(
+        () => withdrawFromPhoenix({ amountUi: 10, wallet, connection }),
+        (err: unknown) => err instanceof MoveStepUnknown && (err as MoveStepUnknown).signature === 'sig-1',
+      );
+    } finally {
+      restoreWarnings();
+      restore();
+    }
+  });
+
+  it('depositToPacifica whose confirm throws is MoveStepUnknown with the signature', async () => {
+    const { wallet, sent } = makeWallet();
+    const { connection } = makeConfirmThrowingConnection(new Error('RPC is down'));
+    const { restore } = phoenixFetch({});
+    const { restore: restoreWarnings } = captureWarnings();
+
+    try {
+      await assert.rejects(
+        () => depositToPacifica({ amountUi: 10, wallet, connection }),
+        (err: unknown) => err instanceof MoveStepUnknown && (err as MoveStepUnknown).signature === 'sig-1',
+      );
+      assert.equal(sent.length, 1);
+    } finally {
+      restoreWarnings();
+      restore();
+    }
+  });
+
+  it('once sent, even a rejection-shaped confirm error is unknown — Retry must never re-run the leg', async () => {
+    const { wallet, sent } = makeWallet();
+    const { connection } = makeConfirmThrowingConnection(Object.assign(new Error('User rejected the request'), { code: 4001 }));
+    const { restore } = phoenixFetch({});
+    const { restore: restoreWarnings } = captureWarnings();
+
+    try {
+      await assert.rejects(
+        () => depositToPhoenix({ amountUi: 10, wallet, connection }),
+        (err: unknown) => err instanceof MoveStepUnknown && (err as MoveStepUnknown).signature === 'sig-1',
+      );
+      assert.equal(sent.length, 1);
+    } finally {
+      restoreWarnings();
+      restore();
+    }
+  });
+});

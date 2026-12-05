@@ -39,3 +39,11 @@ export class MoveStepUnknown extends Error {
  * and the legs share the one string; move-run-store.ts re-exports it.
  */
 export const BALANCE_READ_FAILED = "Couldn't read your balances. Nothing was sent.";
+
+/**
+ * The nothing-to-check copy (issue #1060): a checking step with no key the
+ * check could use says this above the slider once its check tap ran — there
+ * is nothing left to resolve, only a Dismiss. Defined here so the store and
+ * the MovePanel share the one string; move-run-store.ts re-exports it.
+ */
+export const NOTHING_TO_CHECK = "We can't tell if this step went through. Check your balances before moving again.";

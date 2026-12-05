@@ -433,9 +433,11 @@ describe('the unknown step and its check-only tap', () => {
     const checkContext: MoveRunContext = {
       ...context(),
       connection: {
-        confirmTransaction: async (signature: string) => {
-          confirmCalls.push(signature);
-          return {};
+        getSignatureStatuses: async (signatures: string[]) => {
+          confirmCalls.push(...signatures);
+          return {
+            value: signatures.map((signature) => ({ err: null, confirmationStatus: 'confirmed', slot: 1, confirmations: 1 })),
+          };
         },
       } as unknown as Connection,
     };
@@ -472,7 +474,7 @@ describe('the unknown step and its check-only tap', () => {
     assert.equal(swapCalls.length, 1);
     assert.equal(depositCalls.length, 0);
 
-    // The tap: only the status check runs (one confirmation wait), and the
+    // The tap: only the status check runs (one signature status read), and the
     // run continues from what the check settled — the deposit spends the 49.
     await retryMoveRun(checkContext, deps);
     await waitFor(() => moveRunSnapshot().phase === 'done', 'the check settles the run');
@@ -749,16 +751,305 @@ describe('real balance reads (#1059)', () => {
     assert.equal(snapshot.error, null); // Checking, not Failed
     assert.equal(snapshot.run.stepResults[0], 'sig-wd');
 
-    // Retry: the tap re-checks (one confirmation wait) and the flat wallet keeps it checking.
+    // Retry: the tap re-checks (one signature status read) and the flat wallet keeps it checking.
     const checkContext: MoveRunContext = {
       ...context(),
       connection: {
-        confirmTransaction: async () => ({}),
+        getSignatureStatuses: async (signatures: string[]) => ({
+          value: signatures.map(() => ({ err: null, confirmationStatus: 'confirmed' })),
+        }),
       } as unknown as Connection,
     };
     await retryMoveRun(checkContext, deps);
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(withdrawCalls, 1);
     assert.equal(moveRunSnapshot().run?.unknownAt, 0);
+  });
+});
+
+describe('the check tap reads signature statuses (#1060)', () => {
+  it('a status with err set fails the run, and Retry may run that leg — the chain said it reverted', async () => {
+    let statusCalls = 0;
+    const checkContext: MoveRunContext = {
+      ...context(),
+      connection: {
+        getSignatureStatuses: async () => {
+          statusCalls += 1;
+          return { value: [{ err: { InstructionError: [0, 'Custom'] }, confirmationStatus: 'finalized' }] };
+        },
+      } as unknown as Connection,
+    };
+    let swapCalls = 0;
+    let depositCalls = 0;
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      runSwapStep: async () => {
+        swapCalls += 1;
+        if (swapCalls === 1) throw new MoveStepUnknown('sig-revert');
+        return { signature: 'sig-swap-2', outputAmountAtomic: '48500000' };
+      },
+      depositToPacifica: async () => {
+        depositCalls += 1;
+        return { signature: 'sig2' };
+      },
+      now: () => 17_000_000,
+    };
+    await startMoveRunFromPanel(
+      planOf([
+        { kind: 'swap', fromSymbol: 'SOL', toSymbol: 'USDC', name: 'Swapping SOL → USDC' },
+        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+      ]),
+      QUOTE as never,
+      solPlace,
+      pacPlace,
+      50,
+      checkContext,
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().run?.unknownAt != null, 'the swap goes unknown');
+    await retryMoveRun(checkContext, deps);
+    await waitFor(() => moveRunSnapshot().phase === 'failed', 'the reverted status fails the run');
+    const snapshot = moveRunSnapshot();
+    assert.ok(snapshot.run);
+    assert.equal(snapshot.run.unknownAt, null);
+    assert.equal(snapshot.run.failedAt, 0);
+    // The check's failed copy, not the leg's: the money is where the record says.
+    assert.equal(moveRunErrorLine(snapshot.run), 'The step failed. Your money is where the record says.');
+    assert.equal(statusCalls, 1);
+    assert.equal(swapCalls, 1); // the first tap never re-ran the leg
+    assert.equal(depositCalls, 0);
+
+    // Retry: the chain reported the revert, so re-running the leg is safe.
+    await retryMoveRun(checkContext, deps);
+    await waitFor(() => moveRunSnapshot().phase === 'done', 'the retry settles');
+    assert.equal(swapCalls, 2);
+    assert.equal(depositCalls, 1);
+  });
+
+  it('a missing status and a failing status read keep Checking, and nothing was ever sent again', async () => {
+    let reads = 0;
+    // First tap: the signature has no status yet (`value[0] === null`).
+    // Second tap: the status read itself fails. Both keep the checking state.
+    const checkContext: MoveRunContext = {
+      ...context(),
+      connection: {
+        getSignatureStatuses: async () => {
+          reads += 1;
+          if (reads === 2) throw new Error('RPC is down');
+          return { value: [null] };
+        },
+      } as unknown as Connection,
+    };
+    let swapCalls = 0;
+    let depositCalls = 0;
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      runSwapStep: async () => {
+        swapCalls += 1;
+        throw new MoveStepUnknown('sig-hang');
+      },
+      depositToPacifica: async () => {
+        depositCalls += 1;
+        return { signature: 'sig2' };
+      },
+      now: () => 18_000_000,
+    };
+    await startMoveRunFromPanel(
+      planOf([
+        { kind: 'swap', fromSymbol: 'SOL', toSymbol: 'USDC', name: 'Swapping SOL → USDC' },
+        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+      ]),
+      QUOTE as never,
+      solPlace,
+      pacPlace,
+      50,
+      checkContext,
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().run?.unknownAt != null, 'the swap goes unknown');
+
+    await retryMoveRun(checkContext, deps);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(swapCalls, 1);
+    assert.equal(depositCalls, 0);
+    assert.equal(moveRunSnapshot().run?.unknownAt, 0);
+    assert.equal(moveRunSnapshot().error, null); // Checking, not Failed
+    assert.equal(reads, 1);
+
+    await retryMoveRun(checkContext, deps);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(swapCalls, 1); // a failing read is still checking, never a resend
+    assert.equal(depositCalls, 0);
+    assert.equal(moveRunSnapshot().run?.unknownAt, 0);
+    assert.equal(reads, 2);
+  });
+});
+
+describe('nothing to check and Dismiss (#1060)', () => {
+  it('a reopened run whose step has no key flips to nothingToCheck on the tap, and Dismiss clears it', async () => {
+    const killed: MoveRun = {
+      id: 'run-dead',
+      createdAt: 900,
+      from: polyPlace,
+      to: pacPlace,
+      amountUi: 50,
+      steps: [{ kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' }],
+      completed: 0,
+      runningStep: 0,
+      failedAt: null,
+      unknownAt: null,
+      cancelledAt: null,
+      stepResults: [''],
+      heldAmountUi: 50,
+      heldSymbol: 'USDC',
+    };
+    disk.set(RUNS_STORE, JSON.stringify([killed]));
+    let depositCalls = 0;
+    const deps: MoveRunDependencies = {
+      depositToPacifica: async () => {
+        depositCalls += 1;
+        throw new Error('a key-less step is never re-run');
+      },
+    };
+    await ensureMoveRunsLoaded(context(), deps);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const adopted = moveRunSnapshot().run;
+    assert.ok(adopted);
+    assert.equal(adopted.unknownAt, 0);
+    assert.equal(adopted.nothingToCheck, undefined); // nothing to reveal before the tap
+    assert.equal(moveRunSnapshot().phase, 'running');
+
+    // The tap: no key any check could use — the dead end is revealed and saved.
+    await retryMoveRun(context(), deps);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const flipped = moveRunSnapshot().run;
+    assert.ok(flipped);
+    assert.equal(flipped.nothingToCheck, true);
+    assert.equal(flipped.unknownAt, 0);
+    assert.equal(depositCalls, 0);
+    const onDisk = JSON.parse(disk.get(RUNS_STORE) ?? '[]') as MoveRun[];
+    assert.equal(onDisk[0]?.nothingToCheck, true);
+
+    // Dismiss: panel ready, the record gone from storage, a new move can start.
+    const tickBefore = moveRunSnapshot().refreshTick;
+    await dismissMoveRun();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(moveRunSnapshot().run, null);
+    assert.equal(moveRunSnapshot().phase, 'ready');
+    assert.deepEqual(JSON.parse(disk.get(RUNS_STORE) ?? '[]'), []);
+    assert.equal(moveRunSnapshot().refreshTick, tickBefore + 1);
+    assert.equal(
+      await startMoveRunFromPanel(
+        planOf([{ kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' }]),
+        QUOTE as never,
+        polyPlace,
+        pacPlace,
+        50,
+        context(),
+        { depositToPacifica: async () => ({ signature: 'sig2' }) },
+      ),
+      true,
+    );
+  });
+
+  it('a failed run dismisses: ready, the record gone, nothing was signed', async () => {
+    let withdrawCalls = 0;
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      withdrawPolymarketToSolana: async () => {
+        withdrawCalls += 1;
+        throw new MoveStepFailed('withdraw', 'Pacifica needs at least $1');
+      },
+      now: () => 19_000_000,
+    };
+    await startMoveRunFromPanel(
+      planOf([
+        { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
+        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+      ]),
+      QUOTE as never,
+      polyPlace,
+      pacPlace,
+      50,
+      context(),
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().phase === 'failed', 'the withdraw fails');
+    const failingRun = moveRunSnapshot().run;
+    assert.ok(failingRun);
+    assert.equal(saved.get(failingRun.id)?.failedAt, 0);
+
+    await dismissMoveRun(storageDeps());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(moveRunSnapshot().run, null);
+    assert.equal(moveRunSnapshot().phase, 'ready');
+    assert.equal(saved.size, 0);
+    assert.equal(withdrawCalls, 1); // dismiss never signs or sends
+  });
+
+  it('a stopped run dismisses the same way', async () => {
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      withdrawPolymarketToSolana: async () => {
+        balances.set(USDC_MINT, 150);
+        return { transactionId: 'tx1' };
+      },
+      depositToPacifica: async () => {
+        throw new MoveStepCancelled();
+      },
+      now: () => 20_000_000,
+    };
+    await startMoveRunFromPanel(
+      planOf([
+        { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
+        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+      ]),
+      QUOTE as never,
+      polyPlace,
+      pacPlace,
+      50,
+      context(),
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().run?.cancelledAt != null, 'the deposit stops the run');
+    await dismissMoveRun(storageDeps());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(moveRunSnapshot().run, null);
+    assert.equal(moveRunSnapshot().phase, 'ready');
+    assert.equal(saved.size, 0);
+  });
+
+  it('a Pacifica withdrawal timeout is not nothing to check: the tap runs its balance check', async () => {
+    let withdrawCalls = 0;
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      withdrawFromPacifica: async () => {
+        withdrawCalls += 1;
+        throw new MoveStepUnknown(''); // the leg's timeout, no signature exists
+      },
+      now: () => 21_000_000,
+    };
+    await startMoveRunFromPanel(
+      planOf([{ kind: 'withdraw', app: 'pacifica', name: 'Withdrawing from Pacifica' }]),
+      QUOTE as never,
+      pacPlace,
+      polyPlace,
+      50,
+      context(),
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().run?.unknownAt != null, 'the withdrawal goes unknown');
+    assert.equal(moveRunSnapshot().run?.nothingToCheck, undefined);
+
+    // The tap reads the wallet's USDC: baseline 100, payout landed 149 (≥ 50 − 1).
+    balances.set(USDC_MINT, 149);
+    await retryMoveRun(context(), deps);
+    await waitFor(() => moveRunSnapshot().phase === 'done', 'the balance check settles the run');
+    assert.equal(withdrawCalls, 1); // never withdrawn twice
+    const { run } = moveRunSnapshot();
+    assert.ok(run);
+    assert.equal(run.nothingToCheck, undefined);
+    // The withdraw landed in the Solana wallet: that is where the money is.
+    assert.deepEqual(moneyLocation(run), { where: 'your Solana wallet', amountUi: 49, symbol: 'USDC' });
   });
 });

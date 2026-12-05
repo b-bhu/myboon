@@ -255,6 +255,12 @@ export interface MoveRun {
   heldSymbol: string;
   /** The failed (never cancelled) step's plain message, recorded when the failure lands so a reopened run keeps its error line. */
   failedMessage?: string;
+  /**
+   * Set by the check tap (#1060) when the unknown step holds no key any check
+   * could use: the panel shows the NOTHING_TO_CHECK line and a Dismiss; the
+   * run is never retried, only dismissed.
+   */
+  nothingToCheck?: boolean;
 }
 
 /** What moneyLocation answers: the UI renders "Your <amountUi> <symbol> is in <where>". */
