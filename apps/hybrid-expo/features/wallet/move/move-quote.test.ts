@@ -281,6 +281,29 @@ test('SOL → Pacifica chains the steps: the deposit gets the swap output', asyn
   assert.equal(quote.timeSeconds, 40);
 });
 
+test('a swap priced above its input adds no negative fee (#1062)', async () => {
+  // The recorded SOL → USDC order with only its two USD values flipped, so
+  // the output prices above the input; everything else stays recorded.
+  const order: SwapOrderResponse = {
+    ...ORDER_FIXTURE,
+    inUsdValue: ORDER_FIXTURE.outUsdValue as number,
+    outUsdValue: ORDER_FIXTURE.inUsdValue as number,
+  };
+  const deps: MoveQuoteDeps = { createSwapOrder: async () => order };
+
+  const quote = await quoteMove(SOL_TO_PHOENIX, 1, deps);
+
+  assert.equal(quote.fees.swapUsd, 0);
+  assert.equal(quote.fees.networkUsd, 0.002);
+  assert.equal(quote.fees.appUsd, 0);
+  assert.equal(quote.fees.totalUsd, quote.fees.networkUsd + quote.fees.appUsd);
+  for (const value of [quote.fees.networkUsd, quote.fees.appUsd, quote.fees.swapUsd, quote.fees.totalUsd]) {
+    assert.ok(value >= 0, `no fee line is negative, got ${value}`);
+  }
+  assert.equal(quote.receiveSymbol, 'USDC');
+  assert.equal(quote.receiveUi, Number(BigInt(order.outAmountAtomic)) / 10 ** 6);
+});
+
 // --- useMoveQuote2 ---
 
 type OrderResolver = (response: SwapOrderResponse) => void;
