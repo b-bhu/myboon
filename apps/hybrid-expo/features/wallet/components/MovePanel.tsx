@@ -35,7 +35,7 @@ import {
   type MovePlace,
   type MoveSourceOption,
 } from '../move/move-plan';
-import { moveRunErrorLine } from '../move/move-run-store';
+import { moveRunErrorLine, NOTHING_TO_CHECK } from '../move/move-run-store';
 import { useMoveRun } from '../move/useMoveRun';
 import { useMoveQuote2 } from '../move/useMoveQuote2';
 import type { MoveQuote, MoveQuoteTokens } from '../move/move-quote';
@@ -267,6 +267,23 @@ function MoveRunSlider({ kind, small, strong, onPress }: {
     >
       {copy}
       {thumb}
+    </Pressable>
+  );
+}
+
+/** The Dismiss text button (#1060): at the right end of the line it sits on
+ * (absolutely positioned inside the run's money block), the same font and
+ * colour as that line, underlined — the mock does not draw it. */
+function MoveRunDismiss({ onDismiss }: { onDismiss: () => void }) {
+  return (
+    <Pressable
+      hitSlop={6}
+      onPress={onDismiss}
+      accessibilityRole="button"
+      accessibilityLabel="Dismiss this move"
+      style={styles.runDismiss}
+    >
+      <Text style={styles.runDismissText}>Dismiss</Text>
     </Pressable>
   );
 }
@@ -866,7 +883,8 @@ export function MovePanel({
           </Text>
         ) : run != null && (run.failedAt != null || run.cancelledAt != null) ? (
           // The money line from the run record, and above the slider the
-          // stopped line or the step's plain error message.
+          // stopped line or the step's plain error message — with the Dismiss
+          // text button at its right end (#1060).
           <View style={styles.runMoney}>
             <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={styles.runMoneyLine}>
               {'Your '}
@@ -875,6 +893,16 @@ export function MovePanel({
               <Text style={styles.runReceiptValue}>{money?.where ?? ''}</Text>
             </Text>
             <Text numberOfLines={2} style={styles.runErrorLine}>{moveRunErrorLine(run)}</Text>
+            <MoveRunDismiss onDismiss={() => mover.dismiss()} />
+          </View>
+        ) : run != null && run.unknownAt != null && run.nothingToCheck === true ? (
+          // The nothing-to-check checking state (#1060): the check tap found
+          // no key any check could use, so the balances are the only answer.
+          // The line replaces the chips; Dismiss clears the dead run and a
+          // new move can start.
+          <View style={styles.runMoney}>
+            <Text numberOfLines={2} style={styles.runErrorLine}>{NOTHING_TO_CHECK}</Text>
+            <MoveRunDismiss onDismiss={() => mover.dismiss()} />
           </View>
         ) : (
           <View style={styles.chips}>
@@ -1082,6 +1110,8 @@ const styles = StyleSheet.create({
   runMoney: { gap: 2, marginTop: 8 },
   runMoneyLine: { color: color.dim, fontSize: 11, fontFamily: 'monospace', minHeight: 13, lineHeight: 13, textAlign: 'center' },
   runErrorLine: { color: color.dim, fontSize: 10.5, fontFamily: 'monospace', textAlign: 'center' },
+  runDismiss: { position: 'absolute', right: 0, bottom: 0 },
+  runDismissText: { color: color.dim, fontSize: 10.5, fontFamily: 'monospace', textDecorationLine: 'underline' },
   chipLocked: { opacity: 0.4 },
   // The off slider (mock .swipe.off): the same 54-tall track dimmed, with the
   // slashed thumb on the card colour and the reason pair.

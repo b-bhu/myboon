@@ -119,7 +119,13 @@ export function useMoveRun({
     });
   }, []);
 
-  const dismiss = dismissMoveRun;
+  // The Dismiss tap (#1060) and the done reset: the store clears the run and
+  // removes its saved record; a failure to remove lands in the console only.
+  const dismiss = useCallback(() => {
+    void dismissMoveRun().catch((error) => {
+      console.warn('[move][run] failed to dismiss:', error);
+    });
+  }, []);
 
   const state: MoveRunState = snapshot;
   return {

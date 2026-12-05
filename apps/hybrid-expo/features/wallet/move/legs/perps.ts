@@ -26,6 +26,10 @@
  * - A Pacifica deposit below $1 (`Pacifica needs at least $1`) or a
  *   withdrawal of $1 or less (`Pacifica charges $1 to withdraw`) is refused
  *   before any wallet prompt.
+ * - Once a leg holds a signature, any later error (#1060) is
+ *   `MoveStepUnknown(signature)` — a failed confirm is a sent transaction whose
+ *   outcome is unknown, never the money-safe `MoveStepFailed` (Retry would
+ *   run the leg a second time); before the send, today's rules stay.
  * - Raw errors go to `console.warn` only; the leg surfaces the Move errors.
  *
  * Fixtures recorded live from the Phoenix API sit next to the test
@@ -143,9 +147,18 @@ export async function depositToPhoenix({ amountUi, wallet, connection }: MovePho
       builtTransaction,
       signAndSendTransaction: wallet.signAndSendTransaction,
     });
-    await connection.confirmTransaction(signature, { commitment: 'confirmed' });
-    return { signature };
+    // The signature exists: the deposit already went out (#1060). A failing
+    // confirm — timeout, RPC down — is an unknown outcome now, never the
+    // money-safe Failed, whose Retry would deposit a second time.
+    try {
+      await connection.confirmTransaction(signature, { commitment: 'confirmed' });
+      return { signature };
+    } catch (err) {
+      console.warn('[move][deposit] confirm failed:', err);
+      throw new MoveStepUnknown(signature);
+    }
   } catch (err) {
+    if (err instanceof MoveStepUnknown) throw err;
     throw moveLegError('deposit', PHOENIX_DEPOSIT_FAILED_MESSAGE, err);
   }
 }
@@ -159,9 +172,18 @@ export async function withdrawFromPhoenix({ amountUi, wallet, connection }: Move
       builtTransaction,
       signAndSendTransaction: wallet.signAndSendTransaction,
     });
-    await connection.confirmTransaction(signature, { commitment: 'confirmed' });
-    return { signature };
+    // The signature exists: the withdraw already went out (#1060). A failing
+    // confirm is an unknown outcome now, never the money-in-Phoenix Failed,
+    // whose Retry would withdraw a second time.
+    try {
+      await connection.confirmTransaction(signature, { commitment: 'confirmed' });
+      return { signature };
+    } catch (err) {
+      console.warn('[move][withdraw] confirm failed:', err);
+      throw new MoveStepUnknown(signature);
+    }
   } catch (err) {
+    if (err instanceof MoveStepUnknown) throw err;
     throw moveLegError('withdraw', PHOENIX_WITHDRAW_FAILED_MESSAGE, err);
   }
 }
@@ -183,9 +205,18 @@ export async function depositToPacifica({ amountUi, wallet, connection }: MovePa
     const sent = await wallet.signAndSendTransaction(transaction);
     const signature = typeof sent === 'string' ? sent : sent?.signature;
     if (!signature) throw new Error('Pacifica deposit send did not return a signature');
-    await connection.confirmTransaction(signature, { commitment: 'confirmed' });
-    return { signature };
+    // The signature exists: the deposit already went out (#1060). A failing
+    // confirm is an unknown outcome now, never the money-safe Failed, whose
+    // Retry would deposit a second time.
+    try {
+      await connection.confirmTransaction(signature, { commitment: 'confirmed' });
+      return { signature };
+    } catch (err) {
+      console.warn('[move][deposit] confirm failed:', err);
+      throw new MoveStepUnknown(signature);
+    }
   } catch (err) {
+    if (err instanceof MoveStepUnknown) throw err;
     throw moveLegError('deposit', PACIFICA_DEPOSIT_FAILED_MESSAGE, err);
   }
 }

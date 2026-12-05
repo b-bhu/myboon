@@ -24,7 +24,7 @@ import {
   simulateValidatedSwap,
   validateSwapTransactionForSigning,
 } from '@/features/swap/swap-transaction-validation';
-import type { SwapOrderRequest, SwapOrderResponse } from '@/features/swap/swap.types';
+import type { SwapExecuteResponse, SwapOrderRequest, SwapOrderResponse } from '@/features/swap/swap.types';
 import {
   MoveStepCancelled,
   MoveStepFailed,
@@ -150,11 +150,22 @@ export async function runSwapStep(
       connection,
     });
     const signature = bs58.encode(signed.signatures[0]);
-    const result = await submitSwap({
-      signedTransaction: Buffer.from(signed.serialize()).toString('base64'),
-      requestId: order.requestId,
-      lastValidBlockHeight: order.lastValidBlockHeight,
-    });
+    // The wallet signed: from here the transaction can only be sent (#1060).
+    // A submit answer that never arrives is MoveStepUnknown(signature) — the
+    // outcome is unknown, never the money-safe Failed, whose Retry builds
+    // and swaps a second order. A definite on-chain failure result below
+    // stays Failed: the chain reported the transaction reverted.
+    let result: SwapExecuteResponse;
+    try {
+      result = await submitSwap({
+        signedTransaction: Buffer.from(signed.serialize()).toString('base64'),
+        requestId: order.requestId,
+        lastValidBlockHeight: order.lastValidBlockHeight,
+      });
+    } catch (submitError) {
+      warnSwapError(stage, submitError);
+      throw new MoveStepUnknown(signature);
+    }
     if (result.outcome === 'confirmed') {
       return {
         signature: result.signature ?? signature,

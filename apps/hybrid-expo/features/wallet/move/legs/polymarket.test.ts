@@ -390,6 +390,25 @@ describe('withdrawPolymarketToSolana', () => {
       restore();
     }
   });
+
+  it('a status fetch that fails after the submit is unknown with the transaction id, never the money-safe Failed (#1060)', async () => {
+    // withdrawStates: [] — every status read throws ('queue exhausted'),
+    // exactly as an API outage would after the withdrawal was submitted.
+    const { deps, state } = replayDeps({ withdrawStates: [] });
+    const { warnings, restore } = captureWarnings();
+
+    try {
+      await assert.rejects(
+        () => withdrawPolymarketToSolana({ client, amountUsd: 25, solanaAddress: PUBLIC_SOLANA_ADDRESS }, deps),
+        (err: unknown) => err instanceof MoveStepUnknown && (err as MoveStepUnknown).signature === 'relayer-tx-1',
+      );
+      assert.equal(state.submitCalls.length, 1); // submitted once; no tap or retry can submit again
+      assert.equal(state.statusRequests.length, 1);
+      assert.ok(warnings.some((line) => line.includes('status read failed after submit')));
+    } finally {
+      restore();
+    }
+  });
 });
 
 describe('depositSolanaToPolymarket', () => {

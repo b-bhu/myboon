@@ -14,6 +14,7 @@ import test from 'node:test';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Connection, VersionedTransaction } from '@solana/web3.js';
+import bs58 from 'bs58';
 
 import {
   MoveStepCancelled as MoveStepCancelledShared,
@@ -52,6 +53,8 @@ interface SeamsOptions {
   order?: SwapOrderResponse;
   simulationRefusal?: SwapValidationRefusal;
   executeResponse?: Partial<SwapExecuteResponse>;
+  /** The execute seam throws instead of answering (the request was lost). */
+  executeError?: unknown;
   amountAtomic?: string;
   slippageBps?: number;
   signRejected?: boolean;
@@ -92,6 +95,7 @@ function createSeams(options: SeamsOptions = {}): SeamsHarness {
     },
     executeSwap: async (req) => {
       calls.push({ seam: 'execute', arg: req });
+      if (options.executeError !== undefined) throw options.executeError;
       return {
         outcome: 'confirmed',
         signature: 'execute-signature-1',
@@ -229,6 +233,55 @@ test('unknown execute outcome: MoveStepUnknown carrying the signature', async ()
     );
     // An unknown outcome is not a failure: nothing was logged.
     assert.equal(warn.lines.length, 0);
+  } finally {
+    warn.restore();
+  }
+});
+
+test('executeSwap throwing after the wallet signed: MoveStepUnknown with the signed transaction signature (#1060)', async () => {
+  const warn = suppressWarn();
+  try {
+    const { seams, input, calls } = createSeams({ executeError: new Error('the execute request was lost') });
+    // The recorded order's signed signature: the key the run records while
+    // the execute outcome stays unknown.
+    const order = fixture as Extract<SwapOrderResponse, { kind: 'signable' }>;
+    const signedSignature = bs58.encode(
+      VersionedTransaction.deserialize(Buffer.from(order.transaction, 'base64')).signatures[0],
+    );
+    await assert.rejects(
+      runSwapStep(input, seams),
+      (error: unknown) =>
+        error instanceof MoveStepUnknown && (error as MoveStepUnknown).signature === signedSignature,
+    );
+    assert.deepEqual(
+      calls.map((call) => call.seam),
+      ['order', 'validate', 'simulate', 'sign', 'finalize', 'execute'],
+    );
+    // The raw error reached console.warn only; the leg surfaces Move words.
+    assert.ok(warn.lines.length >= 1);
+    assert.ok(JSON.stringify(warn.lines).includes('the execute request was lost'));
+  } finally {
+    warn.restore();
+  }
+});
+
+test('a definite on-chain failure result stays MoveStepFailed — nothing moved, Retry may run the leg', async () => {
+  const warn = suppressWarn();
+  try {
+    const { seams, input, calls } = createSeams({
+      executeResponse: { outcome: 'failed', message: 'The transaction failed on Solana.', code: null },
+    });
+    await assert.rejects(
+      runSwapStep(input, seams),
+      (error: unknown) => {
+        const failed = error as MoveStepFailed;
+        assert.ok(failed instanceof MoveStepFailed && failed instanceof MoveStepFailedShared);
+        assert.ok(!(error instanceof MoveStepUnknown));
+        assert.equal(failed.step, 'swap');
+        return true;
+      },
+    );
+    assert.equal(calls.length, 6);
   } finally {
     warn.restore();
   }
