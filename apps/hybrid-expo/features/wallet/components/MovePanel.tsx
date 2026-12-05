@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { SvgXml } from 'react-native-svg';
 import {
@@ -22,6 +33,7 @@ import { useWallet } from '@/hooks/useWallet';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { PACIFICA_MARK_SVG, PHOENIX_MARK_SVG, POLYMARKET_MARK_SVG } from '@/features/home/marketBrandAssets';
 import { WalletNotConnectedPanel } from './WalletNotConnectedPanel';
+import { MoveLinkLine } from './MoveLinkLine';
 import { walletBalanceClient } from '../wallet.balance-client';
 import { WalletSecondarySheet } from '../WalletSecondarySheet';
 import {
@@ -38,6 +50,7 @@ import {
 import { moveRunErrorLine, moveSignerGap, NOTHING_TO_CHECK } from '../move/move-run-store';
 import { useMoveRun } from '../move/useMoveRun';
 import { useMoveQuote2 } from '../move/useMoveQuote2';
+import { moveTokenRows } from '../move/move-token-rows';
 import type { MoveQuote, MoveQuoteTokens } from '../move/move-quote';
 import { applyMovePrefill, movePrefillVerb, type MovePrefill } from '../move-prefill';
 import { useWalletSummary } from '../useWalletSummary';
@@ -73,7 +86,13 @@ import { useWalletSummary } from '../useWalletSummary';
  * then on — lists and chips lock, the slider carries the step (Confirming
  * while the wallet prompt is open), the receipt replaces the chips when it
  * completes, a failed or stopped step shows where the money is with a retry,
- * and an unknown step opens the checking state whose tap re-checks. The
+ * and an unknown step opens the checking state whose tap re-checks. While a
+ * move runs the panel reports it through `onBusyChange` (#1063), and
+ * HomeWalletOverview locks the mode switch on that — the mock's "Locked
+ * while a move is pending." A gold link line (#1063, the mock's `.wire` /
+ * `drawWires`) joins the two picked rows through the 20px gutter, each end
+ * clamped to its list's visible top/bottom edge, with the Move node on the
+ * line halfway between the two ends. The
  * keyboard-lift
  * refs are the Wallet's own (#805, as Swap uses them): tapping the amount
  * lifts the panel so the slider stays visible above the keyboard.
@@ -121,12 +140,15 @@ function MoveRow(props: {
   locked: boolean;
   runLocked?: boolean;
   onSelect: (() => void) | undefined;
+  /** Wire tracking (#1063): the row's box within its list's content. */
+  onLayout?: (event: LayoutChangeEvent) => void;
 }) {
-  const { side, app, token, name, small, selected, dim, locked, runLocked, onSelect } = props;
+  const { side, app, token, name, small, selected, dim, locked, runLocked, onSelect, onLayout } = props;
   return (
     <Pressable
       disabled={dim || runLocked === true}
       onPress={onSelect}
+      onLayout={onLayout}
       style={[styles.row, selected && styles.rowSelected, dim && styles.rowDim]}
       accessibilityRole="button"
       accessibilityLabel={`${side === 'from' ? 'Move from' : 'Move to'} ${name}`}
@@ -292,6 +314,7 @@ export function MovePanel({
   solanaAddress,
   evmAddress,
   onConnect,
+  onBusyChange,
   prefill,
   sliderRowRef,
   onSliderRowLayout,
@@ -304,6 +327,8 @@ export function MovePanel({
   evmAddress: string | null;
   /** The not-connected panel's Connect button. */
   onConnect?: () => void;
+  /** #1063: reports true while a move is running, confirming or checking, false otherwise — HomeWalletOverview locks the mode switch on it, the same seam Swap's `onBusyChange` takes. */
+  onBusyChange?: (busy: boolean) => void;
   /** A side named before Move opened (Deposit fills To, Withdraw fills From). */
   prefill?: MovePrefill;
   /** #805's keyboard-lift refs, the same ones Swap's composer takes. */
@@ -349,6 +374,34 @@ export function MovePanel({
   // quote hook's effect re-runs without changing its content.
   const [reQuote, setReQuote] = useState(0);
   const tokenResultsForRef = useRef('');
+
+  // The link line's live geometry (#1063, the mock's drawWires): the rows
+  // row's size (the line's coordinate space), each list's scroll offset and
+  // every row's box within its list's content. With the picks these give the
+  // two line ends — clamped to their lists' visible edges — on every scroll,
+  // pick and layout.
+  const [rowsGeom, setRowsGeom] = useState({ width: 0, height: 0 });
+  const [listScroll, setListScroll] = useState({ from: 0, to: 0 });
+  const [rowBoxes, setRowBoxes] = useState<Record<string, { y: number; h: number }>>({});
+  const trackRow = useCallback((key: string, box: { y: number; h: number }) => {
+    setRowBoxes((boxes) => {
+      const seen = boxes[key];
+      if (seen != null && seen.y === box.y && seen.h === box.h) return boxes;
+      return { ...boxes, [key]: box };
+    });
+  }, []);
+  const onRowsLayout = useCallback((event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    setRowsGeom((geom) => (geom.width === width && geom.height === height ? geom : { width, height }));
+  }, []);
+  const onFromScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const y = event.nativeEvent.contentOffset.y;
+    setListScroll((scroll) => (scroll.from === y ? scroll : { ...scroll, from: y }));
+  }, []);
+  const onToScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const y = event.nativeEvent.contentOffset.y;
+    setListScroll((scroll) => (scroll.to === y ? scroll : { ...scroll, to: y }));
+  }, []);
 
   // Balances load (the swap controller's loadBalances shape): one request per
   // address/session; a failure leaves the last list, Swap's never-blank rule.
@@ -410,14 +463,18 @@ export function MovePanel({
     };
   }, [pickerOpen, tokenQuery, tokenRetryKey]);
 
-  // The two lists (#1044).
-  const sources = useMemo(
-    () => moveSourcesFrom(summary.summary, heldTokens ?? []),
-    [summary.summary, heldTokens],
-  );
-  const destinations = useMemo(() => moveDestinations(heldTokens ?? []), [heldTokens]);
+  // The two lists (#1044), through Move's own token rule (#1063): the SOLANA
+  // WALLET groups list SOL, USDC, and held tokens worth $0.01 or more,
+  // biggest USD value first — dust and unpriced tokens are reachable only
+  // through "Other token…" search (whose sheet still takes the full held
+  // list). The full `heldTokens` stays for the balances, the quotes and the
+  // picks (Swap's held-token list keeps its behaviour). While the balances
+  // load the lists stay app-only, as shipped.
+  const walletTokens = useMemo(() => (heldTokens === null ? [] : moveTokenRows(heldTokens)), [heldTokens]);
+  const sources = useMemo(() => moveSourcesFrom(summary.summary, walletTokens), [summary.summary, walletTokens]);
+  const destinations = useMemo(() => moveDestinations(walletTokens), [walletTokens]);
   // Solana USDC as a place, held or not (the default To and a prefill's other
-  // side land on it; an un-held USDC simply has no row in the lists).
+  // side land on it; the token rule (#1063) lists USDC either way).
   const usdcPlace = useMemo<MovePlace>(() => {
     const held = heldTokens?.find((token) => token.address === USDC.address);
     return { kind: 'token', token: held ?? USDC };
@@ -461,9 +518,20 @@ export function MovePanel({
     return { place: fromIsUsdc ? { kind: 'app', app: 'phoenix' } : usdcPlace, prefilled: false };
   }, [picks.to, picks.from, fromPick, usdcPlace]);
 
+  // A token picked through "Other token…" (#1063) that the held list does not
+  // carry: it lands at the end of the To token group as a normal token row —
+  // the symbol, "Solana" as the small line — so the pick has its anchor row
+  // and the line has its end.
+  const toList = useMemo<MoveOption[]>(() => {
+    if (picks.to === null || toPick.place.kind !== 'token') return destinations;
+    const token = toPick.place.token;
+    if (destinations.some((option) => option.id === token.address)) return destinations;
+    return [...destinations, { id: token.address, name: token.symbol, place: { kind: 'token', token }, balanceUsd: token.usdValue ?? null }];
+  }, [destinations, picks.to, toPick]);
+
   const dataLoading = heldTokens === null || (summary.summary === null && summary.loading);
-  // Nothing to move: every From balance is 0 (an app's cash, or a token's
-  // balance — a token with a balance but no USD price is still something).
+  // Nothing to move: every From balance is 0 (an app's cash, or a listed
+  // token's balance — #1063 lists only priced tokens, SOL and USDC).
   const nothingToMove = useMemo(
     () =>
       sources.every((option) => {
@@ -581,6 +649,17 @@ export function MovePanel({
     previousPhase.current = mover.phase;
   }, [mover.phase]);
 
+  // #1063: the mode switch locks while a move is pending (mock: "Locked while
+  // a move is pending.") — busy is true while the run is running, confirming
+  // or checking (an unknown step awaiting or running its check), and false
+  // otherwise (ready, done, failed-with-retry). HomeWalletOverview passes
+  // `setTradeBusy`, the same seam Swap's onBusyChange takes.
+  const moveBusy =
+    run !== null && (mover.phase === 'running' || mover.phase === 'confirming' || run.unknownAt != null);
+  useEffect(() => {
+    onBusyChange?.(moveBusy);
+  }, [moveBusy, onBusyChange]);
+
   // Every settled step refreshes the wallet summary; the balances effect
   // below re-runs on the same tick.
   const summaryRetry = summary.retry;
@@ -670,6 +749,28 @@ export function MovePanel({
     tokenResultsForRef.current = '';
     setPickerOpen(true);
   }, []);
+
+  // The link line's two ends (#1063, the mock's drawWires): from the picked
+  // From row's right edge — the column's edge, the rows fill it — to the
+  // picked To row's left edge, at each row's clamped middle height. The mock:
+  // `clamp = y => Math.max(rowsTop + 14, Math.min(height - 4, y))`; ours sits
+  // in the rows row's own space (its top is 0). No line while an end's row is
+  // not on screen: no geometry yet, or a pick the lists do not show.
+  const fromBox = rowBoxes[`from:${idOf(fromPick.place)}`];
+  const toBox = rowBoxes[`to:${idOf(toPick.place)}`];
+  const colWidth = rowsGeom.width > 20 ? (rowsGeom.width - 20) / 2 : 0;
+  const clampEnd = (y: number) => Math.max(14, Math.min(rowsGeom.height - 4, y));
+  const wire =
+    fromBox != null && toBox != null && colWidth > 0 && rowsGeom.height > 0
+      ? {
+          from: { x: colWidth, y: clampEnd(fromBox.y - listScroll.from + fromBox.h / 2) },
+          to: { x: colWidth + 20, y: clampEnd(toBox.y - listScroll.to + toBox.h / 2) },
+        }
+      : null;
+  // The node's seat on the line, halfway between the two ends (the mock's
+  // `((clamp(y1) + clamp(y2)) / 2 - 11)`), centred in the rows row when there
+  // is no line; nothing until the first layout knows the rows row's size.
+  const nodeTop = wire !== null ? (wire.from.y + wire.to.y) / 2 - 11 : rowsGeom.height >= 22 ? (rowsGeom.height - 22) / 2 : null;
 
   if (!wallet.connected) {
     return <WalletNotConnectedPanel onConnect={onConnect ?? (() => undefined)} />;
@@ -826,6 +927,7 @@ export function MovePanel({
           locked={locked}
           runLocked={moveHeld}
           onSelect={dim || moveHeld ? undefined : () => pickRow(side, option.place as MovePlace, option.id)}
+          onLayout={(event) => trackRow(`${side}:${option.id}`, { y: event.nativeEvent.layout.y, h: event.nativeEvent.layout.height })}
         />
       );
     });
@@ -845,24 +947,39 @@ export function MovePanel({
             <Text style={styles.colHeadSub}>WHERE IT GOES</Text>
           </View>
         </View>
-        {/* The rows row: two scrollable columns, the wire node between them. */}
-        <View style={styles.bayRows}>
-          <ScrollView style={styles.rows} showsVerticalScrollIndicator={false}>
+        {/* The rows row: two scrollable columns and the 20px gutter; the link
+            line (#1063) and the node are overlays above the lists, never a
+            touch target, and redraw on scroll, pick and layout. */}
+        <View style={styles.bayRows} onLayout={onRowsLayout}>
+          <ScrollView
+            style={styles.rows}
+            showsVerticalScrollIndicator={false}
+            scrollEventThrottle={16}
+            onScroll={onFromScroll}
+          >
             <MoveGroup label="APPS" />
             {rowsFor('from', appRowsOf(sources))}
             <MoveGroup label="SOLANA WALLET" />
             {rowsFor('from', heldTokenRows(sources))}
           </ScrollView>
-          <View style={styles.wireCol}>
-            <MoveWireNode />
-          </View>
-          <ScrollView style={styles.rows} showsVerticalScrollIndicator={false}>
+          {/* The 20px wire gutter between the columns (the mock's .wire). */}
+          <View style={styles.wireCol} />
+          <ScrollView
+            style={styles.rows}
+            showsVerticalScrollIndicator={false}
+            scrollEventThrottle={16}
+            onScroll={onToScroll}
+          >
             <MoveGroup label="APPS" />
-            {rowsFor('to', appRowsOf(destinations))}
+            {rowsFor('to', appRowsOf(toList))}
             <MoveGroup label="SOLANA WALLET" />
-            {rowsFor('to', heldTokenRows(destinations))}
+            {rowsFor('to', heldTokenRows(toList))}
             <MoveOtherRow onOpen={moveHeld ? () => undefined : openPicker} />
           </ScrollView>
+          {wire !== null ? (
+            <MoveLinkLine width={rowsGeom.width} height={rowsGeom.height} from={wire.from} to={wire.to} />
+          ) : null}
+          <MoveWireNode top={nodeTop} left={rowsGeom.width > 0 ? rowsGeom.width / 2 - 11 : null} />
         </View>
       </View>
 
@@ -975,10 +1092,13 @@ export function MovePanel({
 
 /** The wire node between the columns (mock .wire .node): the gold ring on the
  * panel colour, the sides' link — a link, not a control (the flip action is
- * not in this unit's contract). */
-function MoveWireNode(): ReactNode {
+ * not in this unit's contract). It sits on the link line, halfway between the
+ * two ends (#1063), centred in the rows row when there is no line; nothing
+ * until the first layout has measured the rows row. */
+function MoveWireNode({ top, left }: { top: number | null; left: number | null }): ReactNode | null {
+  if (top == null || left == null) return null;
   return (
-    <View style={styles.node}>
+    <View style={[styles.node, { position: 'absolute', top, left }]}>
       <MaterialIcons name="swap-horiz" size={12} color={color.gold} />
     </View>
   );
@@ -1011,7 +1131,8 @@ const styles = StyleSheet.create({
   colHead: { flex: 1, height: 28, justifyContent: 'center', gap: 1 },
   colHeadName: { color: color.text, fontSize: 13, fontWeight: '600' },
   colHeadSub: { color: color.dim, fontSize: 10, fontFamily: 'monospace', letterSpacing: 0.6 },
-  // The wire column between the rows; the node sits at the rows' natural centre.
+  // The 20px wire gutter between the columns (the mock's .wire); the link
+  // line and the node are overlays of the rows row (`bayRows`), not children.
   wireCol: { width: 20, justifyContent: 'center', alignItems: 'center' },
   // The wire node (mock .node): a 22 circle on the panel colour, gold ring.
   node: {
