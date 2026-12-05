@@ -72,19 +72,16 @@ export function useMoveRun({
       signMessage: typeof wallet.signMessage === 'function' ? (wallet.signMessage as MoveRunContext['signMessage']) : null,
       polymarketClient: poly.client,
       polymarketDepositWalletAddress: poly.depositWalletAddress,
+      // A failed balance read rejects (#1059): the store decides — a read
+      // that fails before a sign fails the step, after a send it marks the
+      // step unknown. A mint missing from a successful read means 0.
       readBalances: async (address: string): Promise<Map<string, number>> => {
+        const result = await walletBalanceClient.getWalletBalances(address);
         const balances = new Map<string, number>();
-        try {
-          const result = await walletBalanceClient.getWalletBalances(address);
-          for (const token of result.data.tokens) {
-            if (token.uiAmount != null && Number.isFinite(token.uiAmount)) {
-              balances.set(token.mint, token.uiAmount);
-            }
+        for (const token of result.data.tokens) {
+          if (token.uiAmount != null && Number.isFinite(token.uiAmount)) {
+            balances.set(token.mint, token.uiAmount);
           }
-        } catch (error) {
-          // A balance read failure leaves an empty map: measured amounts fall
-          // back to the recorded hold and a run never crashes on it.
-          console.warn('[move][run] balance read failed:', error);
         }
         return balances;
       },

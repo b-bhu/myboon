@@ -20,6 +20,9 @@
  *   until it is at least baseline + amountUi − 1 (the $1 fee). Resolves
  *   `{ requestedAt }`; timing out means the funds never became visible —
  *   `MoveStepUnknown` with `signature: ''` (there is no signature).
+ * - Balance reads (#1059): a failed baseline read fails the step with
+ *   `MoveStepFailed` and `BALANCE_READ_FAILED` — nothing was requested; a
+ *   failed poll read skips that poll (the timeout still gives `MoveStepUnknown`).
  * - A Pacifica deposit below $1 (`Pacifica needs at least $1`) or a
  *   withdrawal of $1 or less (`Pacifica charges $1 to withdraw`) is refused
  *   before any wallet prompt.
@@ -39,7 +42,7 @@ import {
 import { buildDepositInstruction } from '@/features/perps/perps.deposit-api';
 import { requestWithdrawal, type SignMessageFn } from '@/features/perps/perps.signed-api';
 import { USDC_MINT } from '@/features/perps/pacific.config';
-import { MoveStepCancelled, MoveStepFailed, MoveStepUnknown } from '../move-errors';
+import { BALANCE_READ_FAILED, MoveStepCancelled, MoveStepFailed, MoveStepUnknown } from '../move-errors';
 
 /** The wallet the legs act with: the funding Solana address plus its signer. */
 export interface MovePerpsWallet {
@@ -198,8 +201,17 @@ export async function withdrawFromPacifica(
     throw new MoveStepFailed('withdraw', PACIFICA_WITHDRAW_FEE_MESSAGE);
   }
 
+  // The baseline read guards the request (#1059): a failed read fails the
+  // step before anything is requested — nothing signed, nothing at risk.
+  let baseline: number;
   try {
-    const baseline = await readWalletUsdc(connection, wallet.address);
+    baseline = await readWalletUsdc(connection, wallet.address);
+  } catch (error) {
+    console.warn('[move][withdraw]', error);
+    throw new MoveStepFailed('withdraw', BALANCE_READ_FAILED);
+  }
+
+  try {
     await requestWithdrawal(amountUi, wallet.address, signMessage);
     const requestedAt = now();
 
@@ -207,7 +219,15 @@ export async function withdrawFromPacifica(
     const deadline = now() + PACIFICA_TIMEOUT_MS;
     for (;;) {
       await sleep(PACIFICA_POLL_MS);
-      if (await readWalletUsdc(connection, wallet.address) >= target) return { requestedAt };
+      let reached = false;
+      try {
+        reached = (await readWalletUsdc(connection, wallet.address)) >= target;
+      } catch (pollError) {
+        // A failed poll read skips that poll: the deadline still ends the
+        // wait as unknown, never as a failed withdraw (#1059).
+        console.warn('[move][withdraw] poll read failed:', pollError);
+      }
+      if (reached) return { requestedAt };
       if (now() >= deadline) throw new MoveStepUnknown('');
     }
   } catch (err) {
@@ -217,15 +237,12 @@ export async function withdrawFromPacifica(
 }
 
 /**
- * The wallet's Solana USDC: the balance of its USDC token account. A missing
- * account means the wallet side is empty, not an error.
+ * The wallet's Solana USDC: the balance of its USDC token account (#1059). A
+ * missing account means the wallet side is empty (a response with no value
+ * reads as 0, not an error); any other read failure throws.
  */
 async function readWalletUsdc(connection: MoveLegConnection, owner: string): Promise<number> {
   const tokenAccount = getAssociatedTokenAddressSync(new PublicKey(USDC_MINT), new PublicKey(owner));
-  try {
-    const response = await connection.getTokenAccountBalance(tokenAccount);
-    return response?.value?.uiAmount ?? 0;
-  } catch {
-    return 0;
-  }
+  const response = await connection.getTokenAccountBalance(tokenAccount);
+  return response?.value?.uiAmount ?? 0;
 }

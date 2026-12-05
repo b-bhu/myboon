@@ -30,7 +30,7 @@ import {
   withdrawFromPhoenix,
 } from './perps';
 import type { MoveLegConnection, MovePerpsWallet } from './perps';
-import { MoveStepCancelled, MoveStepFailed, MoveStepUnknown } from '../move-errors';
+import { BALANCE_READ_FAILED, MoveStepCancelled, MoveStepFailed, MoveStepUnknown } from '../move-errors';
 
 /** The public Phoenix trader the fixtures were recorded with (their `_source`). */
 const TRADER = 'sp1nLqqjVZ1kTusFjJmHp1xHDpH6M4F7KXCr1iJ3xpX';
@@ -288,6 +288,101 @@ describe('withdrawFromPacifica', () => {
       assert.equal(prompt.calls(), 0);
       assert.deepEqual(reads, []);
     } finally {
+      restore();
+    }
+  });
+});
+
+describe('withdrawFromPacifica balance reads (#1059)', () => {
+  /** A connection whose token-account read answers per call: a uiAmount, null (missing account) or a thrown Error. */
+  function makeReadConnection(answer: (callNo: number) => number | null | Error): { connection: MoveLegConnection; readCalls: () => number } {
+    let readCalls = 0;
+    const connection: MoveLegConnection = {
+      async getLatestBlockhash() {
+        return { blockhash: 'fake-blockhash', lastValidBlockHeight: 1 };
+      },
+      async confirmTransaction() {
+        return {};
+      },
+      async getTokenAccountBalance() {
+        readCalls += 1;
+        const value = answer(readCalls);
+        if (value instanceof Error) throw value;
+        return { value: value === null ? null : { uiAmount: value } };
+      },
+    };
+    return { connection, readCalls: () => readCalls };
+  }
+
+  it('a failed baseline read fails with BALANCE_READ_FAILED before any withdrawal request', async () => {
+    const { wallet } = makeWallet();
+    const { connection, readCalls } = makeReadConnection(() => new Error('RPC is down'));
+    const { calls, restore } = stubFetch(() => {
+      throw new Error('no withdrawal should be requested when the baseline read fails');
+    });
+    const failures: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => failures.push(args.map(String).join(' '));
+
+    try {
+      await assert.rejects(
+        () => withdrawFromPacifica({ amountUi: 10, wallet, signMessage: acceptingSignMessage(), connection }),
+        (err: unknown) => err instanceof MoveStepFailed && err.message === BALANCE_READ_FAILED,
+      );
+      assert.equal(calls.length, 0);
+      assert.equal(readCalls(), 1);
+      assert.ok(failures.some((line) => line.includes('RPC is down')));
+    } finally {
+      console.warn = originalWarn;
+      restore();
+    }
+  });
+
+  it('a missing token account still reads as 0, so the withdrawal proceeds', async () => {
+    const { wallet } = makeWallet();
+    // The first read (the baseline) sees no token account (`value: null` → 0); the poll then sees the payout.
+    const { connection, readCalls } = makeReadConnection((call) => (call === 1 ? null : 13.5));
+    const clock = makeClock();
+    const { calls, restore } = stubFetch((url) => {
+      assert.ok(url.includes('/account/withdraw'));
+      return new Response(JSON.stringify({ success: true }), { status: 200 });
+    });
+
+    try {
+      const result = await withdrawFromPacifica(
+        { amountUi: 10, wallet, signMessage: acceptingSignMessage(), connection },
+        { now: clock.now, sleep: clock.sleep },
+      );
+      assert.equal(result.requestedAt, 0);
+      assert.equal(calls.length, 1);
+      assert.equal(readCalls(), 2);
+      assert.equal(clock.tick(), PACIFICA_POLL_MS);
+    } finally {
+      restore();
+    }
+  });
+
+  it('failed poll reads are skipped and the deadline still ends the wait as unknown', async () => {
+    const { wallet } = makeWallet();
+    // One good read (the baseline), then every poll read fails.
+    const { connection, readCalls } = makeReadConnection((call) => (call === 1 ? 5 : new Error('poll read is down')));
+    const clock = makeClock();
+    const { calls, restore } = stubFetch(() => new Response(JSON.stringify({ success: true }), { status: 200 }));
+    const failures: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => failures.push(args.map(String).join(' '));
+
+    try {
+      await assert.rejects(
+        () => withdrawFromPacifica({ amountUi: 10, wallet, signMessage: acceptingSignMessage(), connection }, { now: clock.now, sleep: clock.sleep }),
+        (err: unknown) => err instanceof MoveStepUnknown && (err as MoveStepUnknown).signature === '',
+      );
+      assert.equal(clock.tick(), PACIFICA_TIMEOUT_MS);
+      assert.equal(calls.length, 1); // the withdrawal request itself
+      assert.equal(readCalls(), 61); // the baseline + 60 skipped polls
+      assert.ok(failures.some((line) => line.includes('poll read failed')));
+    } finally {
+      console.warn = originalWarn;
       restore();
     }
   });
