@@ -2,9 +2,11 @@
  * Tests for the Move run store (issue #1050): the step loop over stubbed
  * legs — the order of a two-step move, the arrived amount the next step
  * spends (the withdraw's balance after minus before, the swap's output
- * atomic — never the quote), cancel on step 1 (the run is discarded) vs
- * step 2 (stopped), fail + retry skipping finished steps, the unknown step's
- * check-only tap, and the reload of a run killed mid-step.
+ * atomic — never the quote), Confirming inside the send calls (the swap and
+ * a perps leg), cancel on step 1 (the run is discarded) vs step 2 (stopped),
+ * fail + retry skipping finished steps (the leg's message persists, so a
+ * reopened run keeps its error line), the unknown step's check-only tap,
+ * and the reload of a run killed mid-step.
  *
  * Run: cd apps/hybrid-expo && pnpm exec tsx --test features/wallet/move/move-run.test.ts
  *
@@ -276,6 +278,38 @@ describe('SOL → Phoenix: the swap amount is what actually arrived', () => {
   });
 });
 
+describe('Confirming inside a perps wallet prompt', () => {
+  it('shows Confirming while the Phoenix withdraw send opens and running again after it', async () => {
+    const phasesInside: string[] = [];
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      withdrawFromPhoenix: async (input) => {
+        const call = input as { wallet?: { signAndSendTransaction?: (transaction: unknown) => Promise<string> } };
+        const gate = call.wallet?.signAndSendTransaction?.({ tx: 'phoenix-withdraw' });
+        if (!gate) throw new MoveStepFailed('withdraw', 'the gated signer was not handed to the leg');
+        phasesInside.push(moveRunSnapshot().phase);
+        await gate;
+        phasesInside.push(moveRunSnapshot().phase);
+        return { signature: 'sig-wd' };
+      },
+      readBalances: async () => new Map(balances),
+      now: () => 8_000_000,
+    };
+    await startMoveRunFromPanel(
+      planOf([{ kind: 'withdraw', app: 'phoenix', name: 'Withdrawing from Phoenix' }]),
+      QUOTE as never,
+      polyPlace,
+      pacPlace,
+      50,
+      context(),
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().phase === 'done', 'the withdraw settles');
+    // Confirming while the wallet prompt is open, back to running after it.
+    assert.deepEqual(phasesInside, ['confirming', 'running']);
+  });
+});
+
 describe('cancel, stop and fail', () => {
   it('discards the run on a step-1 cancel: ready again, nothing saved', async () => {
     const deps: MoveRunDependencies = {
@@ -374,6 +408,8 @@ describe('cancel, stop and fail', () => {
     assert.equal(run.failedAt, 1);
     assert.equal(error, 'Pacifica needs at least $1');
     assert.equal(moveRunErrorLine(run), 'Pacifica needs at least $1');
+    // The leg's message persists with the failure: a reopened run keeps it.
+    assert.equal(saved.get(run.id)?.failedMessage, 'Pacifica needs at least $1');
     assert.equal(saved.get(run.id)?.failedAt, 1);
     const tickOnFail = moveRunSnapshot().refreshTick;
     assert.ok(tickOnFail >= 1);
@@ -507,6 +543,7 @@ describe('the app reload', () => {
       completed: 1,
       runningStep: null,
       failedAt: 1,
+      failedMessage: 'Pacifica needs at least $1',
       unknownAt: null,
       cancelledAt: null,
       stepResults: ['tx1', ''],
@@ -524,5 +561,7 @@ describe('the app reload', () => {
     const { run } = moveRunSnapshot();
     assert.ok(run);
     assert.equal(run.failedAt, 1);
+    // The reopened run shows the leg's message, not the generic fallback.
+    assert.equal(moveRunErrorLine(run), 'Pacifica needs at least $1');
   });
 });

@@ -169,6 +169,7 @@ const UNSUPPORTED_WALLET =
 const POLYMARKET_NOT_CONNECTED = 'Polymarket is not connected. Sign in to Polymarket and try again.';
 const NOTHING_ARRIVED = 'The step moved nothing. The money is still where it was.';
 const UNSPECIFIED_STEP_FAILURE = 'This step failed. Nothing was lost.';
+const CHECK_FAILED_MESSAGE = 'The step failed. Your money is where the record says.';
 
 let state: MoveRunState = { run: null, phase: 'ready', error: null, feesUsd: null, doneAt: null, ranMs: null, refreshTick: 0 };
 const listeners = new Set<() => void>();
@@ -231,6 +232,7 @@ export async function retryMoveRun(context: MoveRunContext | null, deps: MoveRun
   }
   if (run.failedAt == null && run.cancelledAt == null) return;
   retryRun(run);
+  run.failedMessage = undefined;
   publish({ phase: 'running', error: null });
   await resolved.save(run);
   void driveRun(run, context, resolved);
@@ -329,10 +331,13 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
           publish({ phase: 'failed', error: null });
           return;
         }
+        const message = error instanceof MoveStepFailed ? error.message : UNSPECIFIED_STEP_FAILURE;
         failStep(run);
+        // The leg's plain message rides the record: a reopened run keeps its error line.
+        run.failedMessage = message;
         await deps.save(run);
         bumpRefresh();
-        publish({ phase: 'failed', error: error instanceof MoveStepFailed ? error.message : UNSPECIFIED_STEP_FAILURE });
+        publish({ phase: 'failed', error: message });
         return;
       }
     }
@@ -344,7 +349,7 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
 /** The failed step's plain message for the money line above the slider. */
 export function moveRunErrorLine(run: MoveRun): string {
   if (run.cancelledAt != null && run.failedAt == null) return 'You cancelled this step. Nothing was sent.';
-  return state.error ?? UNSPECIFIED_STEP_FAILURE;
+  return run.failedMessage ?? state.error ?? UNSPECIFIED_STEP_FAILURE;
 }
 
 /** The next step's arrive amount as an exact atomic string; null when no step follows. */
@@ -388,7 +393,8 @@ async function executeStep(
         return { outputAtomic: null, ...(await walletArrival(result.transactionId, before, context, deps)) };
       }
       if (context.signAndSendTransaction == null) throw new MoveStepFailed('withdraw', UNSUPPORTED_WALLET);
-      const wallet = { address: context.solanaAddress, signAndSendTransaction: context.signAndSendTransaction };
+      // The Phoenix (and Pacifica) send prompt opens inside this call: Confirming.
+      const wallet = { address: context.solanaAddress, signAndSendTransaction: signPromptGate(context.signAndSendTransaction) };
       if (step.app === 'phoenix') {
         const { signature } = await deps.withdrawFromPhoenix({ amountUi, wallet, connection: legConnection(context) });
         return { outputAtomic: null, ...(await walletArrival(signature, before, context, deps)) };
@@ -397,7 +403,8 @@ async function executeStep(
       const { requestedAt } = await deps.withdrawFromPacifica({
         amountUi,
         wallet,
-        signMessage: context.signMessage,
+        // The Pacifica withdrawal's prompt is the message signer: gate it too.
+        signMessage: signPromptGate(context.signMessage),
         connection: legConnection(context),
       });
       return { outputAtomic: null, ...(await walletArrival(String(requestedAt), before, context, deps)) };
@@ -450,7 +457,8 @@ async function executeStep(
         return { key: result.signature, held: { amountUi, symbol: 'USDC' }, outputAtomic: null };
       }
       if (context.signAndSendTransaction == null) throw new MoveStepFailed('deposit', UNSUPPORTED_WALLET);
-      const wallet = { address: context.solanaAddress, signAndSendTransaction: context.signAndSendTransaction };
+      // The Phoenix/Pacifica deposit prompt opens inside this call: Confirming.
+      const wallet = { address: context.solanaAddress, signAndSendTransaction: signPromptGate(context.signAndSendTransaction) };
       const leg = step.app === 'phoenix'
         ? deps.depositToPhoenix({ amountUi, wallet, connection: legConnection(context) })
         : context.signMessage == null
@@ -464,8 +472,10 @@ async function executeStep(
 
 /**
  * The wallet prompt gate: while the user's sign call is open, the panel
- * shows 'Confirming' instead of the step name. A Polymarket withdraw signs
- * inside its bridge flow, which owns its own prompts — the step name stays.
+ * shows 'Confirming' instead of the step name. Every leg's sign goes through
+ * it — the swap, the Polymarket deposit, the Phoenix/Pacifica sends, and the
+ * Pacifica withdrawal's message prompt. A Polymarket withdraw signs inside
+ * its bridge flow, which owns its own prompts — the step name stays.
  */
 function signPromptGate<T, R>(sign: (transaction: T) => Promise<R>): (transaction: T) => Promise<R> {
   return (transaction) => {
@@ -573,10 +583,11 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
     run.unknownAt = null;
     if (run.runningStep == null) run.runningStep = index;
     failStep(run);
+    run.failedMessage = CHECK_FAILED_MESSAGE;
     run.runningStep = null;
     await deps.save(run);
     bumpRefresh();
-    publish({ phase: 'failed', error: 'The step failed. Your money is where the record says.' });
+    publish({ phase: 'failed', error: CHECK_FAILED_MESSAGE });
     return;
   }
   // A confirmed result completes the step and the run continues.
