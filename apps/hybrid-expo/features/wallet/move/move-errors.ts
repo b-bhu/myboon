@@ -31,3 +31,11 @@ export class MoveStepUnknown extends Error {
     this.signature = signature;
   }
 }
+
+/**
+ * The failed balance-read copy (issue #1059): a read that broke before
+ * anything was signed fails the step with it (the run store's step-open
+ * read, the Pacifica leg's baseline read). Defined here so both the store
+ * and the legs share the one string; move-run-store.ts re-exports it.
+ */
+export const BALANCE_READ_FAILED = "Couldn't read your balances. Nothing was sent.";

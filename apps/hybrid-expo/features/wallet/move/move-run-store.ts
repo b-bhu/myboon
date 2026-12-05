@@ -22,6 +22,10 @@
  *   `dismissMoveRun`.
  * - `retry` on a failed or stopped run clears the marks (`retryRun`) and
  *   drives from `completed` — a finished step never runs again.
+ * - Balance reads go through `context.readBalances` (#1059): a read that
+ *   fails before anything is signed fails the step (nothing was sent); after
+ *   a send it marks the step unknown (Checking), and so does a confirmed
+ *   withdraw whose wallet shows nothing arrived.
  * - On app start `ensureMoveRunsLoaded` adopts the saved run in its last
  *   state: failed/stopped/checking wait for the user; a run at a step
  *   boundary (nothing in flight, no outcome) continues from `completed`.
@@ -29,7 +33,7 @@
 
 import type { Connection, VersionedTransaction } from '@solana/web3.js';
 import type { SendUsdcSignTransaction } from '@/features/wallet/send-transfer';
-import { MoveStepCancelled, MoveStepFailed, MoveStepUnknown } from './move-errors';
+import { BALANCE_READ_FAILED, MoveStepCancelled, MoveStepFailed, MoveStepUnknown } from './move-errors';
 import {
   beginStep,
   cancelStep,
@@ -91,7 +95,7 @@ export interface MoveRunContext {
   polymarketClient: unknown;
   /** `tradingAddress ?? polygonAddress` — the Polymarket deposit wallet. */
   polymarketDepositWalletAddress: string | null;
-  /** Every Solana token's balance in UI units, by mint; a failure yields an empty map. */
+  /** Every Solana token's balance in UI units, by mint; a failed read rejects (#1059) — the run then fails or goes unknown. */
   readBalances: (address: string) => Promise<Map<string, number>>;
 }
 
@@ -104,8 +108,8 @@ type BalanceMap = Map<string, number>;
 
 /**
  * The seam for tests (`deps = {}`; defaults are the production legs above).
- * The Polymarket and Solana legs, the status checks, the balance reads and
- * the run storage are all replaceable.
+ * The Polymarket and Solana legs, the status checks and the run storage are
+ * all replaceable; the balance reads ride the context (issue #1059).
  */
 export interface MoveRunDependencies {
   save?: typeof saveMoveRun;
@@ -120,7 +124,6 @@ export interface MoveRunDependencies {
   depositToPacifica?: typeof depositToPacifica;
   checkPolymarketWithdrawal?: typeof checkPolymarketWithdrawal;
   checkPolymarketDeposit?: typeof checkPolymarketDeposit;
-  readBalances?: MoveRunContext['readBalances'];
   now?: () => number;
 }
 
@@ -137,7 +140,6 @@ interface ResolvedMoveRunDependencies {
   depositToPacifica: typeof depositToPacifica;
   checkPolymarketWithdrawal: typeof checkPolymarketWithdrawal;
   checkPolymarketDeposit: typeof checkPolymarketDeposit;
-  readBalances: MoveRunContext['readBalances'];
   now: () => number;
 }
 
@@ -155,7 +157,6 @@ function resolveDeps(deps: MoveRunDependencies): ResolvedMoveRunDependencies {
     depositToPacifica: deps.depositToPacifica ?? depositToPacifica,
     checkPolymarketWithdrawal: deps.checkPolymarketWithdrawal ?? checkPolymarketWithdrawal,
     checkPolymarketDeposit: deps.checkPolymarketDeposit ?? checkPolymarketDeposit,
-    readBalances: deps.readBalances ?? (async () => new Map<string, number>()),
     now: deps.now ?? (() => Date.now()),
   };
 }
@@ -170,6 +171,9 @@ const POLYMARKET_NOT_CONNECTED = 'Polymarket is not connected. Sign in to Polyma
 const NOTHING_ARRIVED = 'The step moved nothing. The money is still where it was.';
 const UNSPECIFIED_STEP_FAILURE = 'This step failed. Nothing was lost.';
 const CHECK_FAILED_MESSAGE = 'The step failed. Your money is where the record says.';
+
+/** The failed balance-read copy (issue #1059); the string lives in move-errors.ts so the legs share it. */
+export { BALANCE_READ_FAILED };
 
 let state: MoveRunState = { run: null, phase: 'ready', error: null, feesUsd: null, doneAt: null, ranMs: null, refreshTick: 0 };
 const listeners = new Set<() => void>();
@@ -285,10 +289,14 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
       const index = beginStep(run);
       if (index === null) return;
       await deps.save(run);
-      const before = await readBalances(run, context, deps);
-      measured = { runId: run.id, step: index, balances: before };
       publish({ phase: 'running', error: null });
       try {
+        // The step's 'before' read is part of the step (#1059): a failed read
+        // fails the run before anything was signed, while after a send the
+        // arrival reads inside executeStep turn a failed read — or a withdraw
+        // that measurably arrived nothing — into MoveStepUnknown (Checking).
+        const before = await beforeBalances(run, index, context);
+        measured = { runId: run.id, step: index, balances: before };
         const settled = await executeStep(run, index, arrivedAtomic, before, context, deps);
         measured = null;
         completeStep(run, settled.key, settled.held ?? undefined);
@@ -390,14 +398,14 @@ async function executeStep(
           amountUsd: amountUi,
           solanaAddress: context.solanaAddress,
         });
-        return { outputAtomic: null, ...(await walletArrival(result.transactionId, before, context, deps)) };
+        return { outputAtomic: null, ...(await walletArrival(result.transactionId, before, context)) };
       }
       if (context.signAndSendTransaction == null) throw new MoveStepFailed('withdraw', UNSUPPORTED_WALLET);
       // The Phoenix (and Pacifica) send prompt opens inside this call: Confirming.
       const wallet = { address: context.solanaAddress, signAndSendTransaction: signPromptGate(context.signAndSendTransaction) };
       if (step.app === 'phoenix') {
         const { signature } = await deps.withdrawFromPhoenix({ amountUi, wallet, connection: legConnection(context) });
-        return { outputAtomic: null, ...(await walletArrival(signature, before, context, deps)) };
+        return { outputAtomic: null, ...(await walletArrival(signature, before, context)) };
       }
       if (context.signMessage == null) throw new MoveStepFailed('withdraw', UNSUPPORTED_WALLET);
       const { requestedAt } = await deps.withdrawFromPacifica({
@@ -407,7 +415,7 @@ async function executeStep(
         signMessage: signPromptGate(context.signMessage),
         connection: legConnection(context),
       });
-      return { outputAtomic: null, ...(await walletArrival(String(requestedAt), before, context, deps)) };
+      return { outputAtomic: null, ...(await walletArrival(String(requestedAt), before, context)) };
     }
     case 'swap': {
       const input = index === 0 && run.from.kind === 'token' ? run.from.token : USDC_TOKEN;
@@ -432,7 +440,7 @@ async function executeStep(
       if (result.outputAmountAtomic != null && /^\d+$/.test(result.outputAmountAtomic) && BigInt(result.outputAmountAtomic) > 0n) {
         held = { amountUi: fromAtomic(result.outputAmountAtomic, output.decimals), symbol: output.symbol };
       }
-      return { key: result.signature, held: held ?? (await balancedDiffHeld(output, before, context, deps)), outputAtomic: result.outputAmountAtomic };
+      return { key: result.signature, held: held ?? (await balancedDiffHeld(output, before, context, result.signature)), outputAtomic: result.outputAmountAtomic };
     }
     case 'deposit': {
       if ((arrivedAtomic !== null && BigInt(arrivedAtomic) <= 0n) || (arrivedAtomic === null && run.heldAmountUi <= 0)) {
@@ -488,27 +496,57 @@ function signPromptGate<T, R>(sign: (transaction: T) => Promise<R>): (transactio
   };
 }
 
-/** What arrived in the Solana wallet from a withdraw: the USDC after minus before. */
-async function walletArrival(key: string, before: BalanceMap, context: MoveRunContext, deps: ResolvedMoveRunDependencies): Promise<{ key: string; held: MoveRunHeld | null }> {
-  const after = await readBalancesCurrent(context, deps);
+/**
+ * What arrived in the Solana wallet from a withdraw: the USDC after minus
+ * before, in the wallet's UI units (#1059). The send already happened — a
+ * failed read marks the step unknown (Checking), and so does a confirmed
+ * withdraw whose wallet shows nothing (or less) arrived: Retry can never
+ * withdraw twice.
+ */
+async function walletArrival(key: string, before: BalanceMap, context: MoveRunContext): Promise<{ key: string; held: MoveRunHeld }> {
+  let after: BalanceMap;
+  try {
+    after = await context.readBalances(context.solanaAddress);
+  } catch (error) {
+    console.warn('[move][run] arrival read failed:', error);
+    throw new MoveStepUnknown(key);
+  }
   const diff = (after.get(USDC_MINT) ?? 0) - (before.get(USDC_MINT) ?? 0);
-  return { key, held: diff > 0 ? { amountUi: diff, symbol: 'USDC' } : null };
+  if (diff <= 0) throw new MoveStepUnknown(key);
+  return { key, held: { amountUi: diff, symbol: 'USDC' } };
 }
 
-/** The output token's after-minus-before, the fallback when a swap reported no output amount. */
-async function balancedDiffHeld(token: MoveRunToken, before: BalanceMap, context: MoveRunContext, deps: ResolvedMoveRunDependencies): Promise<MoveRunHeld | null> {
-  const after = await deps.readBalances(context.solanaAddress);
+/**
+ * The output token's after-minus-before, the fallback when a swap reported
+ * no output amount. The send already happened (#1059): a failed read marks
+ * the step unknown (Checking); a read that shows the diff stayed flat keeps
+ * the null the run already turns into its recorded hold.
+ */
+async function balancedDiffHeld(token: MoveRunToken, before: BalanceMap, context: MoveRunContext, sent: string): Promise<MoveRunHeld | null> {
+  let after: BalanceMap;
+  try {
+    after = await context.readBalances(context.solanaAddress);
+  } catch (error) {
+    console.warn('[move][run] arrival read failed:', error);
+    throw new MoveStepUnknown(sent);
+  }
   const diff = (after.get(token.address) ?? 0) - (before.get(token.address) ?? 0);
   return diff > 0 ? { amountUi: diff, symbol: token.symbol } : null;
 }
 
-async function readBalances(run: MoveRun, context: MoveRunContext | null, deps: ResolvedMoveRunDependencies): Promise<BalanceMap> {
+/**
+ * The step's 'before' balances, read through the context only. No wallet
+ * context yields the empty map the no-sign guard needs; a failed read fails
+ * the step before anything was signed (#1059).
+ */
+async function beforeBalances(run: MoveRun, index: number, context: MoveRunContext | null): Promise<BalanceMap> {
   if (!context) return new Map<string, number>();
-  return await deps.readBalances(context.solanaAddress);
-}
-
-async function readBalancesCurrent(context: MoveRunContext, deps: ResolvedMoveRunDependencies): Promise<BalanceMap> {
-  return await deps.readBalances(context.solanaAddress);
+  try {
+    return await context.readBalances(context.solanaAddress);
+  } catch (error) {
+    console.warn('[move][run] balance read failed:', error);
+    throw new MoveStepFailed(run.steps[index].kind, BALANCE_READ_FAILED);
+  }
 }
 
 // ---- the checking tap ------------------------------------------------------
@@ -534,10 +572,15 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
       outcome = !context?.polymarketClient || !tracked
         ? 'pending'
         : await deps.checkPolymarketWithdrawal({ client: context.polymarketClient as never, transactionId: tracked });
-      if (outcome === 'confirmed') {
-        arrival = before
-          ? await walletArrival(tracked, before, context as MoveRunContext, deps).then((settled) => settled.held)
-          : null;
+      // A confirmed withdraw must measurably have landed (#1059): a failed
+      // arrival read or a flat wallet keeps the step checking.
+      if (outcome === 'confirmed' && before && context) {
+        try {
+          arrival = (await walletArrival(tracked, before, context)).held;
+        } catch (readError) {
+          console.warn('[move][check] arrival read failed:', readError);
+          outcome = 'pending';
+        }
       }
     } else {
       // The deposit's sent amount is what the record says the user held.
@@ -553,14 +596,30 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
     // The balance check: the leg waits for baseline + amount − the $1 fee, so
     // a same-session check measures the diff; after a restart, reaching
     // `amount − 1` USDC means the payout landed.
-    if (before) {
-      arrival = (await walletArrival(tracked, before, context as MoveRunContext, deps)).held;
-      outcome = arrival !== null ? 'confirmed' : 'pending';
+    if (before && context) {
+      try {
+        arrival = (await walletArrival(tracked, before, context)).held;
+        outcome = 'confirmed';
+      } catch (readError) {
+        console.warn('[move][check] arrival read failed:', readError);
+        outcome = 'pending';
+      }
     } else {
-      const balances = context ? await deps.readBalances(context.solanaAddress) : new Map<string, number>();
-      const reached = Math.max(0, run.amountUi - 1);
-      outcome = (balances.get(USDC_MINT) ?? 0) >= reached ? 'confirmed' : 'pending';
-      arrival = { amountUi: run.amountUi - 1, symbol: 'USDC' };
+      let balances: BalanceMap | null = null;
+      if (context) {
+        try {
+          balances = await context.readBalances(context.solanaAddress);
+        } catch (readError) {
+          console.warn('[move][check] balance read failed:', readError);
+        }
+      }
+      if (balances === null) {
+        outcome = 'pending';
+      } else {
+        const reached = Math.max(0, run.amountUi - 1);
+        outcome = (balances.get(USDC_MINT) ?? 0) >= reached ? 'confirmed' : 'pending';
+        arrival = { amountUi: run.amountUi - 1, symbol: 'USDC' };
+      }
     }
   } else if (tracked !== '' && context != null) {
     // A Solana step with a signature: wait for its confirmation. Still
@@ -568,10 +627,23 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
     try {
       await context.connection.confirmTransaction(tracked as never, 'confirmed');
       outcome = 'confirmed';
-      arrival = before ? await balancedDiffHeld(arrivalTokenFor(run, index), before, context, deps) : null;
     } catch (error) {
       console.warn('[move][check] confirmation wait failed:', error);
       outcome = 'failed';
+    }
+    if (outcome === 'confirmed' && before) {
+      // The arrival read is never the thing that fails a step (#1059): after
+      // a confirmed wait it only keeps the step checking, and a withdraw
+      // that measurably arrived nothing stays checking too — nothing to
+      // book until the payout lands.
+      try {
+        arrival = step.kind === 'withdraw'
+          ? (await walletArrival(tracked, before, context)).held
+          : await balancedDiffHeld(arrivalTokenFor(run, index), before, context, tracked);
+      } catch (readError) {
+        console.warn('[move][check] arrival read failed:', readError);
+        outcome = 'pending';
+      }
     }
   } else {
     outcome = 'pending';

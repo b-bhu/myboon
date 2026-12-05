@@ -8,7 +8,13 @@
  * reopened run keeps its error line), the unknown step's check-only tap,
  * and the reload of a run killed mid-step.
  *
- * Run: cd apps/hybrid-expo && pnpm exec tsx --test features/wallet/move/move-run.test.ts
+ * Issue #1059: the balance reads ride the context's `readBalances` (the deps
+ * no longer carry any reader) and it rejects on failure — the tests below
+ * cover the failed read before a sign (Failed, nothing sent), the failed
+ * read and a zero diff after a withdraw (Checking), and the Polymarket
+ * deposit's `balanceAtomic` from the real before read.
+ *
+ * Run: pnpm --filter hybrid-expo exec tsx --test features/wallet/move/move-run.test.ts features/wallet/move/legs/perps.test.ts
  *
  * AsyncStorage is a native module and cannot run under `tsx`, so it is
  * replaced in `require.cache` before the store is imported (same pattern as
@@ -32,12 +38,14 @@ const {
   moveRunSnapshot,
   moveRunErrorLine,
   resetMoveRunStateForTests,
+  BALANCE_READ_FAILED,
 } = require('./move-run-store') as typeof import('./move-run-store');
 
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const SOL_TOKEN = { address: 'So11111111111111111111111111111111111111112', symbol: 'SOL', name: 'Solana', decimals: 9 };
 
 const polyPlace: MovePlace = { kind: 'app', app: 'polymarket' };
+const phoenixPlace: MovePlace = { kind: 'app', app: 'phoenix' };
 const pacPlace: MovePlace = { kind: 'app', app: 'pacifica' };
 const solPlace: MovePlace = { kind: 'token', token: SOL_TOKEN };
 
@@ -89,7 +97,8 @@ const asyncStorageStub = {
 /** The wallet's Solana balances by mint; the stubs move entries straight. */
 const balances = new Map<string, number>([[USDC_MINT, 100]]);
 
-function context(): MoveRunContext {
+/** The run's wallet; its `readBalances` is the one balance seam now (#1059). */
+function context(readBalances?: MoveRunContext['readBalances']): MoveRunContext {
   return {
     solanaAddress: 'W',
     connection: {} as unknown as Connection,
@@ -98,7 +107,7 @@ function context(): MoveRunContext {
     signMessage: async (message: Uint8Array) => message,
     polymarketClient: { kind: 'client' },
     polymarketDepositWalletAddress: '0xdw',
-    readBalances: async () => new Map(balances),
+    readBalances: readBalances ?? (async () => new Map(balances)),
   };
 }
 
@@ -157,7 +166,6 @@ describe('the step loop (Polymarket → Pacifica 50)', () => {
       depositToPacifica: async () => {
         return { signature: 'sig2' };
       },
-      readBalances: async () => new Map(balances),
       now: () => 1_000_000 + (ticks += 1),
     };
     const started = await startMoveRunFromPanel(
@@ -204,7 +212,6 @@ describe('the step loop (Polymarket → Pacifica 50)', () => {
         assert.equal(call.amountUi, 49);
         return { signature: 'sig2' };
       },
-      readBalances: async () => new Map(balances),
       now: () => 2_000_000,
     };
     await startMoveRunFromPanel(
@@ -248,7 +255,6 @@ describe('SOL → Phoenix: the swap amount is what actually arrived', () => {
         depositCalls.push(input as { amountUi?: number });
         return { signature: 'sig2' };
       },
-      readBalances: async () => new Map(balances),
       now: () => 3_000_000,
     };
     await startMoveRunFromPanel(
@@ -290,9 +296,9 @@ describe('Confirming inside a perps wallet prompt', () => {
         phasesInside.push(moveRunSnapshot().phase);
         await gate;
         phasesInside.push(moveRunSnapshot().phase);
+        balances.set(USDC_MINT, 150); // the withdraw landed its 50 USDC
         return { signature: 'sig-wd' };
       },
-      readBalances: async () => new Map(balances),
       now: () => 8_000_000,
     };
     await startMoveRunFromPanel(
@@ -347,7 +353,6 @@ describe('cancel, stop and fail', () => {
       depositToPacifica: async () => {
         throw new MoveStepCancelled();
       },
-      readBalances: async () => new Map(balances),
       now: () => 4_000_000,
     };
     await startMoveRunFromPanel(
@@ -387,7 +392,6 @@ describe('cancel, stop and fail', () => {
         }
         return { signature: 'sig2' };
       },
-      readBalances: async () => new Map(balances),
       now: () => 5_000_000,
     };
     await startMoveRunFromPanel(
@@ -446,7 +450,6 @@ describe('the unknown step and its check-only tap', () => {
         depositCalls.push(input);
         return { signature: 'sig2' };
       },
-      readBalances: async () => new Map(balances),
       now: () => 6_000_000,
     };
     await startMoveRunFromPanel(
@@ -563,5 +566,199 @@ describe('the app reload', () => {
     assert.equal(run.failedAt, 1);
     // The reopened run shows the leg's message, not the generic fallback.
     assert.equal(moveRunErrorLine(run), 'Pacifica needs at least $1');
+  });
+});
+
+describe('real balance reads (#1059)', () => {
+  it('deposits what the withdraw landed and checks the Polymarket deposit against the real balance', async () => {
+    // The wallet reads 10 USDC before the withdraw and 15 after — 5 arrived.
+    let reads = 0;
+    const readBalances = async (): Promise<Map<string, number>> => {
+      reads += 1;
+      return new Map([[USDC_MINT, reads === 1 ? 10 : 15]]);
+    };
+    const depositInputs: { amountAtomic?: string; balanceAtomic?: string }[] = [];
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      withdrawFromPhoenix: async () => ({ signature: 'sig-wd' }),
+      depositSolanaToPolymarket: async (input) => {
+        depositInputs.push(input as { amountAtomic?: string; balanceAtomic?: string });
+        return { signature: 'sig-dep' };
+      },
+      now: () => 12_000_000,
+    };
+    await startMoveRunFromPanel(
+      planOf([
+        { kind: 'withdraw', app: 'phoenix', name: 'Withdrawing from Phoenix' },
+        { kind: 'deposit', app: 'polymarket', name: 'Depositing to Polymarket' },
+      ]),
+      QUOTE as never,
+      phoenixPlace,
+      polyPlace,
+      5,
+      context(readBalances),
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().phase === 'done', 'both steps settle');
+    // The deposit is called with the 5 that arrived, and its balanceAtomic is the wallet's real 15.
+    assert.equal(depositInputs.length, 1);
+    assert.equal(depositInputs[0].amountAtomic, '5000000');
+    assert.equal(depositInputs[0].balanceAtomic, '15000000');
+    const { run } = moveRunSnapshot();
+    assert.ok(run);
+    assert.deepEqual(moneyLocation(run), { where: 'Polymarket', amountUi: 5, symbol: 'USDC' });
+  });
+
+  it('a deposit-only move into Polymarket passes the real wallet balance as balanceAtomic', async () => {
+    const depositInputs: { amountAtomic?: string; balanceAtomic?: string }[] = [];
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      depositSolanaToPolymarket: async (input) => {
+        depositInputs.push(input as { amountAtomic?: string; balanceAtomic?: string });
+        return { signature: 'sig-dep' };
+      },
+      now: () => 13_000_000,
+    };
+    const usdcPlace: MovePlace = { kind: 'token', token: { address: USDC_MINT, symbol: 'USDC', name: 'USD Coin', decimals: 6 } };
+    await startMoveRunFromPanel(
+      planOf([{ kind: 'deposit', app: 'polymarket', name: 'Depositing to Polymarket' }]),
+      QUOTE as never,
+      usdcPlace,
+      polyPlace,
+      5,
+      context(async () => new Map([[USDC_MINT, 10]])),
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().phase === 'done', 'the deposit settles');
+    // The typed 5 USDC is sent; the deposit's balance check sees the wallet's real 10.
+    assert.equal(depositInputs.length, 1);
+    assert.equal(depositInputs[0].amountAtomic, '5000000');
+    assert.equal(depositInputs[0].balanceAtomic, '10000000');
+  });
+
+  it('a failed read before the first step fails the run with the copy, and nothing is signed', async () => {
+    let withdrawCalls = 0;
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      withdrawPolymarketToSolana: async () => {
+        withdrawCalls += 1;
+        return { transactionId: 'tx1' };
+      },
+      now: () => 14_000_000,
+    };
+    await startMoveRunFromPanel(
+      planOf([
+        { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
+        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+      ]),
+      QUOTE as never,
+      polyPlace,
+      pacPlace,
+      50,
+      context(async () => {
+        throw new Error('balance API down');
+      }),
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().phase === 'failed', 'the run fails on the read');
+    const snapshot = moveRunSnapshot();
+    assert.ok(snapshot.run);
+    assert.equal(snapshot.error, BALANCE_READ_FAILED);
+    assert.equal(moveRunErrorLine(snapshot.run), BALANCE_READ_FAILED);
+    assert.equal(snapshot.run.failedAt, 0);
+    assert.equal(saved.get(snapshot.run.id)?.failedMessage, BALANCE_READ_FAILED);
+    assert.equal(withdrawCalls, 0);
+  });
+
+  it('a withdraw confirmed but the arrival read failing leaves Checking, and Retry runs the check only', async () => {
+    let reads = 0;
+    const readBalances = async (): Promise<Map<string, number>> => {
+      reads += 1;
+      if (reads === 1) return new Map([[USDC_MINT, 100]]);
+      throw new Error('balance API down');
+    };
+    let withdrawCalls = 0;
+    let depositCalls = 0;
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      withdrawPolymarketToSolana: async () => {
+        withdrawCalls += 1;
+        return { transactionId: 'tx1' };
+      },
+      depositToPacifica: async () => {
+        depositCalls += 1;
+        return { signature: 'sig2' };
+      },
+      checkPolymarketWithdrawal: async () => 'confirmed',
+      now: () => 15_000_000,
+    };
+    await startMoveRunFromPanel(
+      planOf([
+        { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
+        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+      ]),
+      QUOTE as never,
+      polyPlace,
+      pacPlace,
+      50,
+      context(readBalances),
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().run?.unknownAt != null, 'the withdraw goes unknown');
+    const snapshot = moveRunSnapshot();
+    assert.ok(snapshot.run);
+    assert.equal(snapshot.run.unknownAt, 0);
+    assert.equal(snapshot.error, null); // Checking, not Failed
+    assert.equal(snapshot.run.failedMessage, undefined);
+    assert.equal(withdrawCalls, 1);
+
+    // The checking tap: the read recovers and sees the 50 land on the 100 before.
+    await retryMoveRun(context(async () => new Map([[USDC_MINT, 150]])), deps);
+    await waitFor(() => moveRunSnapshot().phase === 'done', 'the check settles the run');
+    assert.equal(withdrawCalls, 1); // never withdrawn twice
+    assert.equal(depositCalls, 1); // and the move continued to its deposit
+    const { run } = moveRunSnapshot();
+    assert.ok(run);
+    assert.deepEqual(moneyLocation(run), { where: 'Pacifica', amountUi: 50, symbol: 'USDC' });
+  });
+
+  it('a confirmed withdraw whose wallet shows nothing arrived stays Checking', async () => {
+    let withdrawCalls = 0;
+    const deps: MoveRunDependencies = {
+      ...storageDeps(),
+      withdrawFromPhoenix: async () => {
+        withdrawCalls += 1;
+        return { signature: 'sig-wd' };
+      },
+      now: () => 16_000_000,
+    };
+    // The read never sees the payout land: 100 before, 100 after.
+    await startMoveRunFromPanel(
+      planOf([{ kind: 'withdraw', app: 'phoenix', name: 'Withdrawing from Phoenix' }]),
+      QUOTE as never,
+      phoenixPlace,
+      polyPlace,
+      50,
+      context(),
+      deps,
+    );
+    await waitFor(() => moveRunSnapshot().run?.unknownAt != null, 'the withdraw goes unknown');
+    const snapshot = moveRunSnapshot();
+    assert.ok(snapshot.run);
+    assert.equal(snapshot.run.unknownAt, 0);
+    assert.equal(snapshot.error, null); // Checking, not Failed
+    assert.equal(snapshot.run.stepResults[0], 'sig-wd');
+
+    // Retry: the tap re-checks (one confirmation wait) and the flat wallet keeps it checking.
+    const checkContext: MoveRunContext = {
+      ...context(),
+      connection: {
+        confirmTransaction: async () => ({}),
+      } as unknown as Connection,
+    };
+    await retryMoveRun(checkContext, deps);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(withdrawCalls, 1);
+    assert.equal(moveRunSnapshot().run?.unknownAt, 0);
   });
 });
