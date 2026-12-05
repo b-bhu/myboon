@@ -275,6 +275,18 @@ describe('Move planner routes', () => {
       assert.ok(expectOk(planRequest(sol, phoenix, { amountUi: 0.4, amountUsd: 0.4, solBalanceUi: 0.41 })).length >= 1);
     });
 
+    it('Max on SOL plans: the rule counts whole lamports, not floating point (#1062)', () => {
+      // Holding 0.092155777 SOL and tapping Max (From = SOL): the user keeps
+      // exactly 5_000_000 lamports, so the move plans — even though
+      // 0.092155777 − 0.087155777 is 0.004999999999… in floating point.
+      expectOk(planRequest(sol, phoenix, { amountUi: 0.087155777, fromBalanceUi: 0.092155777, solBalanceUi: 0.092155777 }));
+      // One more lamport typed: 92_155_777 − 8_720_000 leaves 4_955_777 lamports.
+      expectReject(planRequest(sol, phoenix, { amountUi: 0.0872, fromBalanceUi: 0.092155777, solBalanceUi: 0.092155777 }), {
+        line: 'Not possible · Add a little SOL for network fees',
+        strong: 'Keep 0.005 SOL in your wallet',
+      });
+    });
+
     it('a plan of only a Polymarket withdraw needs no SOL at all', () => {
       assert.deepStrictEqual(expectOk(planRequest(polymarket, usdc, { solBalanceUi: 0.0001 })).map(describeStep), ['withdraw polymarket']);
     });

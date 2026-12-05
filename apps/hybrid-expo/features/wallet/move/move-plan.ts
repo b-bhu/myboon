@@ -44,8 +44,8 @@ const APP_NAMES: Record<MoveAppKey, string> = {
   pacifica: 'Pacifica',
 };
 
-/** A wallet needs a little SOL for every Solana leg but a Polymarket one. */
-const MIN_SOL_UI = 0.005;
+/** A wallet needs a little SOL for every Solana leg but a Polymarket one: 0.005 SOL in lamports. */
+const MIN_SOL_LAMPORTS = 5_000_000;
 /** Native SOL, the same mint the Swap controller pins as `SOL.address`. */
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
 const USDC_SYMBOL = 'USDC';
@@ -195,7 +195,9 @@ export function planMove(input: MovePlanInput): MovePlan {
   const solOnly = steps.every((step) => step.kind === 'withdraw' && step.app === 'polymarket');
   if (input.solBalanceUi != null && !solOnly) {
     const moved = isNativeSol(input.from) ? amount : 0;
-    if (input.solBalanceUi - moved < MIN_SOL_UI) {
+    // Whole lamports: in floating point balance − (balance − 0.005) can land
+    // just under 0.005 and wrongly refuse Max (issue #1062).
+    if (Math.round(input.solBalanceUi * 10 ** 9) - Math.round(moved * 10 ** 9) < MIN_SOL_LAMPORTS) {
       return { ok: false, reason: { line: 'Not possible · Add a little SOL for network fees', strong: 'Keep 0.005 SOL in your wallet' } };
     }
   }

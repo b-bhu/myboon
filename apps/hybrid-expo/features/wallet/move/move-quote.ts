@@ -5,8 +5,9 @@
  * input of the next:
  *
  * - `swap` step — `createSwapOrder` without `taker` (features/swap/swap.api);
- *   what the chain keeps = its `outAmountAtomic`; `swapUsd` += its input USD
- *   minus its output USD.
+ *   what the chain keeps = its `outAmountAtomic`; `swapUsd` += max(0, its
+ *   input USD minus its output USD) — output priced above input is a gain
+ *   the user keeps, never a negative fee (#1062).
  * - `withdraw` Polymarket — `fetchWithdrawalQuote(amountUsd, solanaAddress)`;
  *   its fee breakdown prices the step (appFeeUsd + fillCostUsd → appUsd,
  *   gasUsd → networkUsd) and its errors come out as `MoveQuoteUnavailable`
@@ -239,7 +240,9 @@ async function quoteStep(step: MoveStep, chain: ChainAmount, deps: MoveQuoteDeps
   if (order.inUsdValue == null || order.outUsdValue == null) {
     throw new MoveQuoteUnavailable('The swap quote did not include prices. Try again.');
   }
-  quote.fees.swapUsd += order.inUsdValue - order.outUsdValue;
+  // A swap priced above its input is a gain the user keeps, not a fee: the
+  // step can never pull swapUsd below zero (#1062).
+  quote.fees.swapUsd += Math.max(0, order.inUsdValue - order.outUsdValue);
   return { amount: Number(BigInt(order.outAmountAtomic)) / 10 ** to.decimals, symbol: step.toSymbol };
 }
 
@@ -268,6 +271,12 @@ export async function quoteMove(plan: MovePlan, amount: number | string, deps: M
   }
   quote.receiveUi = chain.amount;
   quote.receiveSymbol = chain.symbol;
+  // No fee line ever shows a negative number: every step's additions are
+  // non-negative (the swap step clamps its own), and the returned quote
+  // clamps what an external breakdown left behind (#1062).
+  quote.fees.networkUsd = Math.max(0, quote.fees.networkUsd);
+  quote.fees.appUsd = Math.max(0, quote.fees.appUsd);
+  quote.fees.swapUsd = Math.max(0, quote.fees.swapUsd);
   quote.fees.totalUsd = quote.fees.networkUsd + quote.fees.appUsd + quote.fees.swapUsd;
   return quote;
 }
