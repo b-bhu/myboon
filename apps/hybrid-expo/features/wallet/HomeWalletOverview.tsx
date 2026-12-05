@@ -379,11 +379,13 @@ export function HomeWalletOverview({
             ) : mode === 'move' ? (
               // Move (#1049): the two-column From/To body; the keyboard lift
               // refs ride in exactly as Swap's composer takes them (#805), and
-              // #1050 wires the move start.
+              // #1050 wires the move start. #1063: a running move locks the
+              // mode switch, the same seam Swap's onBusyChange takes.
               <MovePanel
                 solanaAddress={chainAddress('solana')}
                 evmAddress={chainAddress('evm')}
                 onConnect={onConnect}
+                onBusyChange={setTradeBusy}
                 sliderRowRef={sliderRowRef}
                 onSliderRowLayout={onSliderRowLayout}
                 amountFieldRef={amountFieldRef}
