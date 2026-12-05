@@ -7,14 +7,18 @@
 # #1044: wallet.move.runs.v1 is the AsyncStorage key name for saved Move
 # runs, not a credential; generic-api-key trips on the KEY-named const and
 # the PR-history scan keeps flagging the earlier commit.
+# #1046: EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v is the public Solana
+# USDC.e SPL mint, not a credential; generic-api-key trips on the
+# "toTokenAddress"-keyed fixture line + base58 entropy.
 title = "myboon"
 
 [extend]
 useDefault = true
 
 [allowlist]
-description = "Catch-up POC item_key values, public Polygon contract addresses, and the Move runs AsyncStorage key name, not credentials"
+description = "Catch-up POC item_key values, public Polygon/Solana contract and mint addresses, and the Move runs AsyncStorage key name, not credentials"
 paths = ['''(^|/)packages/collectors/artifacts/catch-up-poc/snapshot\.json$''']
 # Matches regardless of whether the captured secret keeps the 0x prefix.
 regexes = ['''(0x)?c011a7e12a19f7b1f670d46f03b03f3342e82dfb''',
-  '''wallet\.move\.runs\.v1''']
+  '''wallet\.move\.runs\.v1''',
+  '''EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v''']

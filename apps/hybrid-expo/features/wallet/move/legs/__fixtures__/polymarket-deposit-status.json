@@ -1,0 +1,9 @@
+{
+  "_source": {
+    "url": "https://api.myboon.tech/clob/deposit-status/9wXrezeQxrM8hRXKbka1R7Nv74pQjxJJBkV7BCcPwHBs",
+    "method": "GET",
+    "address": "9wXrezeQxrM8hRXKbka1R7Nv74pQjxJJBkV7BCcPwHBs"
+  },
+  "transactions": [],
+  "nextCursor": null
+}
