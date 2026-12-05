@@ -35,6 +35,10 @@
  *   fails before anything is signed fails the step (nothing was sent); after
  *   a send it marks the step unknown (Checking), and so does a confirmed
  *   withdraw whose wallet shows nothing arrived.
+ * - A wallet session with no `signAndSendTransaction` but a `signTransaction`
+ *   (#1061, Privy) sends the perps legs through a built sign-and-send: sign
+ *   with the wallet, send with `connection.sendRawTransaction`. The panel's
+ *   `moveSignerGap` tells an unsignable wallet before the swipe.
  * - On app start `ensureMoveRunsLoaded` adopts the saved run in its last
  *   state: failed/stopped/checking wait for the user; a run at a step
  *   boundary (nothing in flight, no outcome) continues from `completed`.
@@ -54,6 +58,7 @@ import {
   type MovePlan,
   type MovePlace,
   type MoveRun,
+  type MoveStep,
 } from './move-plan';
 import type { MoveQuote } from './move-quote';
 import { loadMoveRuns, removeMoveRun, saveMoveRun } from './move-runs';
@@ -172,6 +177,46 @@ function resolveDeps(deps: MoveRunDependencies): ResolvedMoveRunDependencies {
 
 /** The Solana wallet's USDC: `pacific.config`'s authority, the same mint the Phoenix and Pacifica legs read. */
 const USDC_TOKEN: MoveRunToken = { address: USDC_MINT, decimals: USDC_DECIMALS, symbol: 'USDC' };
+
+/** The wallet session's signing abilities, as booleans (#1061): the panel builds it from its useWallet(). */
+export interface MoveSigners {
+  signTransaction: boolean;
+  signAndSendTransaction: boolean;
+  signMessage: boolean;
+  polymarketClient: boolean;
+}
+
+/**
+ * The first step the wallet session cannot sign (#1061), or null when every
+ * step has its signer. A swap and the Polymarket deposit need a local signer;
+ * the Phoenix and Pacifica sends need either signer — the store builds a
+ * sign-and-send from `signTransaction` (#1061) —; the Pacifica withdraw needs
+ * the message signer; a Polymarket withdraw needs the client. The panel turns
+ * the slider off before the swipe; the run store keeps its per-step guards.
+ */
+export function moveSignerGap(plan: MovePlan, signers: MoveSigners): MoveStep | null {
+  if (!plan.ok) return null;
+  for (const step of plan.steps) {
+    if (step.kind === 'swap') {
+      if (!signers.signTransaction) return step;
+      continue;
+    }
+    if (step.kind === 'withdraw') {
+      if (step.app === 'polymarket') {
+        if (!signers.polymarketClient) return step;
+      } else if (step.app === 'pacifica' ? !signers.signMessage : !signers.signTransaction && !signers.signAndSendTransaction) {
+        return step;
+      }
+      continue;
+    }
+    if (step.app === 'polymarket') {
+      if (!signers.signTransaction) return step;
+    } else if (!signers.signTransaction && !signers.signAndSendTransaction) {
+      return step;
+    }
+  }
+  return null;
+}
 
 /** Plain one-liners the legs do not name themselves. */
 const UNSUPPORTED_WALLET =
@@ -402,6 +447,24 @@ function nextArrivedAtomic(settled: MoveStepSettled, run: MoveRun): string | nul
   return atomic === '0' ? null : atomic;
 }
 
+/**
+ * The send the perps legs act through (#1061): the wallet's own
+ * `signAndSendTransaction`, or — a Privy embedded wallet exposes none — one
+ * built from `signTransaction`: sign with the wallet, then send the signed
+ * bytes with the context's connection and return the signature string. The
+ * legs are unchanged: once the send returns, their #1060 rule owns the
+ * outcome (any later error is `MoveStepUnknown`).
+ */
+function contextSignAndSend(context: MoveRunContext): ((transaction: unknown) => Promise<string>) | null {
+  if (context.signAndSendTransaction != null) return context.signAndSendTransaction;
+  const sign = context.signTransaction;
+  if (sign == null) return null;
+  return async (transaction: unknown): Promise<string> => {
+    const signed = (await sign(transaction)) as { serialize(): Uint8Array };
+    return context.connection.sendRawTransaction(signed.serialize());
+  };
+}
+
 /** Run one step: build the leg's input from what actually arrived, run it, and measure what it left. */
 async function executeStep(
   run: MoveRun,
@@ -426,9 +489,13 @@ async function executeStep(
         });
         return { outputAtomic: null, ...(await walletArrival(result.transactionId, before, context)) };
       }
-      if (context.signAndSendTransaction == null) throw new MoveStepFailed('withdraw', UNSUPPORTED_WALLET);
+      // The perps withdraw acts through the wallet's send, or (#1061) the
+      // Privy fallback built from `signTransaction`; without either signer
+      // the step fails before anything was built.
+      const send = contextSignAndSend(context);
+      if (send == null) throw new MoveStepFailed('withdraw', UNSUPPORTED_WALLET);
       // The Phoenix (and Pacifica) send prompt opens inside this call: Confirming.
-      const wallet = { address: context.solanaAddress, signAndSendTransaction: signPromptGate(context.signAndSendTransaction) };
+      const wallet = { address: context.solanaAddress, signAndSendTransaction: signPromptGate(send) };
       if (step.app === 'phoenix') {
         const { signature } = await deps.withdrawFromPhoenix({ amountUi, wallet, connection: legConnection(context) });
         return { outputAtomic: null, ...(await walletArrival(signature, before, context)) };
@@ -490,9 +557,13 @@ async function executeStep(
         });
         return { key: result.signature, held: { amountUi, symbol: 'USDC' }, outputAtomic: null };
       }
-      if (context.signAndSendTransaction == null) throw new MoveStepFailed('deposit', UNSUPPORTED_WALLET);
+      // The perps deposit acts through the wallet's send, or (#1061) the
+      // Privy fallback built from `signTransaction`; without either signer
+      // the step fails before anything was built.
+      const send = contextSignAndSend(context);
+      if (send == null) throw new MoveStepFailed('deposit', UNSUPPORTED_WALLET);
       // The Phoenix/Pacifica deposit prompt opens inside this call: Confirming.
-      const wallet = { address: context.solanaAddress, signAndSendTransaction: signPromptGate(context.signAndSendTransaction) };
+      const wallet = { address: context.solanaAddress, signAndSendTransaction: signPromptGate(send) };
       const leg = step.app === 'phoenix'
         ? deps.depositToPhoenix({ amountUi, wallet, connection: legConnection(context) })
         : context.signMessage == null
