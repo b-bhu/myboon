@@ -1,0 +1,44 @@
+{
+  "_source": {
+    "url": "https://api.myboon.tech/swap/order",
+    "method": "POST",
+    "body": {
+      "inputMint": "So11111111111111111111111111111111111111112",
+      "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "amountAtomic": "1000000000"
+    },
+    "note": "no taker; SOL->USDC, 1 SOL; anonymous public quote"
+  },
+  "requestId": "01a243dd-e6d3-75dc-92a5-3b4b16573ca2",
+  "inputMint": "So11111111111111111111111111111111111111112",
+  "outputMint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "inAmountAtomic": "1000000000",
+  "outAmountAtomic": "55280666",
+  "minimumOutAmountAtomic": "55280666",
+  "inUsdValue": 55.2725253816938,
+  "outUsdValue": 55.24794561831086,
+  "priceImpactPct": -0.04447012907986129,
+  "slippageBps": 0,
+  "router": "metis",
+  "route": [
+    {
+      "label": "Obsidian",
+      "percent": 100
+    }
+  ],
+  "fees": {
+    "providerFeeBps": 2,
+    "providerFeeAtomic": null,
+    "providerFeeMint": "So11111111111111111111111111111111111111112",
+    "signatureFeeLamports": "0",
+    "priorityFeeLamports": "0",
+    "rentFeeLamports": "0",
+    "myboonFeeAtomic": "0",
+    "gasless": false
+  },
+  "expiresAt": null,
+  "kind": "quote",
+  "taker": null,
+  "transaction": null,
+  "lastValidBlockHeight": null
+}

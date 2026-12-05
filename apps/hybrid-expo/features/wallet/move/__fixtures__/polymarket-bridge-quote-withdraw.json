@@ -1,0 +1,34 @@
+{
+  "_source": {
+    "url": "https://api.myboon.tech/clob/bridge/quote",
+    "method": "POST",
+    "body": {
+      "fromAmountBaseUnit": "10000000",
+      "fromChainId": "137",
+      "fromTokenAddress": "0xc011a7e12a19f7b1f670d46f03b03f3342e82dfb",
+      "recipientAddress": "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9",
+      "toChainId": "1151111081099710",
+      "toTokenAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    },
+    "address": "5tzFkiKscXHK5ZXCGbXZxdw7gTjjD1mBwuoFbhUvuAi9"
+  },
+  "estCheckoutTimeMs": 26000,
+  "estFeeBreakdown": {
+    "appFeeLabel": "Instant liquidity cost",
+    "appFeePercent": 0,
+    "appFeeUsd": 0,
+    "fillCostPercent": 0,
+    "fillCostUsd": 0,
+    "gasUsd": 0.002752,
+    "maxSlippage": 0,
+    "minReceived": 9.796028,
+    "swapImpact": 0.017734043361886512,
+    "swapImpactUsd": 0.001773,
+    "totalImpact": 0.017734043361886512,
+    "totalImpactUsd": 0.001773
+  },
+  "estInputUsd": 9.99772,
+  "estOutputUsd": 9.995947,
+  "estToTokenBaseUnit": "9997777",
+  "quoteId": "0x1796434953f7b7be90d834ecb83a852f877d199a92e43294a8093c46eab60183"
+}
