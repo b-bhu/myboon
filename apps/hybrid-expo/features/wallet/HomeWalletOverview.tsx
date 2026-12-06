@@ -175,6 +175,12 @@ export function HomeWalletOverview({
   // Withdraw). MovePanel reads it at mount; any mode switch clears it, so
   // leaving Move and coming back opens Move without it.
   const [movePrefill, setMovePrefill] = useState<MovePrefill | null>(null);
+  // Review fix (#1065): MovePanel reads `prefill` only at mount, but the panel
+  // stays mounted — merely style-hidden — under the App view overlay. The
+  // hand-off counter rides in as MovePanel's `key`, so every not-busy tap from
+  // the App view remounts the panel onto the fresh prefill; a running move
+  // bumps nothing and the mounted run is left untouched.
+  const [moveHandoff, setMoveHandoff] = useState(0);
   const setMode = useCallback((next: WalletActionMode) => {
     setSwapPrefill(null);
     setMovePrefill(null);
@@ -269,7 +275,12 @@ export function HomeWalletOverview({
   // (#1063): the tap still closes the view onto it, and the prefill is
   // ignored rather than overriding the run's picks.
   const openMoveWithPrefill = useCallback((pre: MovePrefill) => {
-    if (!tradeBusy) setMovePrefill(pre);
+    if (!tradeBusy) {
+      setMovePrefill(pre);
+      // Remount the (already-mounted, style-hidden) MovePanel so the
+      // mount-time prefill is actually consumed on this hand-off.
+      setMoveHandoff((n) => n + 1);
+    }
     setModeState('move');
   }, [tradeBusy]);
 
@@ -401,8 +412,12 @@ export function HomeWalletOverview({
               // #1050 wires the move start. #1063: a running move locks the
               // mode switch, the same seam Swap's onBusyChange takes. #1065:
               // the prefill rides in at mount and is used once (setMode
-              // clears it on any mode switch).
+              // clears it on any mode switch). Review fix #1065: the
+              // hand-off counter is the key, so an App-view tap onto an
+              // already-mounted, idle Move tab remounts it and consumes
+              // that tap's prefill; a busy run keeps its mounted panel.
               <MovePanel
+                key={moveHandoff}
                 solanaAddress={chainAddress('solana')}
                 evmAddress={chainAddress('evm')}
                 onConnect={onConnect}
