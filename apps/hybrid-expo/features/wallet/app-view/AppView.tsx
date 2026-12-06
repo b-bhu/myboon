@@ -27,6 +27,7 @@ import {
   type VenuePortfolioScreenTab,
 } from '@/features/portfolio/VenuePortfolioScreen';
 import { useWalletSummary } from '@/features/wallet/useWalletSummary';
+import type { MovePrefill } from '@/features/wallet/move-prefill';
 import { MeteoraAppTop } from './MeteoraAppTop';
 import { MeteoraPositionsTab } from './MeteoraPositionsTab';
 import { PhoenixAppTop } from './PhoenixAppTop';
@@ -121,6 +122,7 @@ export const AppView = memo(function AppView({
   evm,
   onBack,
   onSwapFromSpot,
+  onOpenMove,
   style,
 }: {
   /** The selected app id; titles resolve from it so callers stay generic. */
@@ -132,6 +134,10 @@ export const AppView = memo(function AppView({
   onBack: () => void;
   /** Spot token row's Swap (#844): fills the Swap pay card and selects Swap (#906). */
   onSwapFromSpot?: (mint: string) => void;
+  /** #1065: the Polymarket strip's Deposit/Withdraw hand Move a prefill
+   *  (`{ to: 'polymarket' }` / `{ from: 'polymarket' }`); the Wallet closes
+   *  the app view and opens Move with it. */
+  onOpenMove?: (prefill: MovePrefill) => void;
   /** Positioning from the mount point — the shell overlays the Portfolio. */
   style?: StyleProp<ViewStyle>;
 }) {
@@ -299,7 +305,7 @@ export const AppView = memo(function AppView({
         // #774: PolymarketAppView owns its ScrollView (top block, strip and
         // tabs scroll together), so it is not wrapped here. The shell's back
         // control and title above stay as they are.
-        <PolymarketAppView solana={solana} evm={evm} />
+        <PolymarketAppView solana={solana} evm={evm} onOpenMove={onOpenMove} />
       ) : app === 'spot' && onSwapFromSpot ? (
         <SpotTokenList solana={solana} evm={evm} onSwap={onSwapFromSpot} />
 

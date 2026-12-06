@@ -15,6 +15,13 @@
  * tab bar, so all three scroll together. #774 passes the `solana`/`evm`
  * addresses from AppView when it mounts this view; until then it stays
  * unmounted, so the props have no caller yet.
+ *
+ * #1065: the strip's Deposit and Withdraw taps no longer open Polymarket's
+ * own sheets from here — they hand a Move prefill (`{ to: 'polymarket' }` /
+ * `{ from: 'polymarket' }`) to the Wallet through `onOpenMove`, which closes
+ * the app view and opens Move. The sheets keep their other entry points: the
+ * settings sheet still runs handleWithdrawPress, and the old profile screen
+ * still mounts DepositModal and WithdrawModal.
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -23,11 +30,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
 import { AppTopBarIconButton } from '@/components/AppTopBar';
-import { DepositModal } from '@/components/polymarket/DepositModal';
 import { CashOutConfirmModal } from '@/features/polymarket/components/CashOutConfirmModal';
 import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { WithdrawModal } from '@/components/polymarket/WithdrawModal';
 import { getPolymarketMarketHref } from '@/features/polymarket/polymarket.navigation';
+import type { MovePrefill } from '@/features/wallet/move-prefill';
 import { PolymarketAppTop } from './PolymarketAppTop';
 import {
   buildPolymarketActivityItems,
@@ -61,7 +68,16 @@ import type {
 } from '@/features/portfolio/VenuePortfolioScreen';
 import { semantic } from '@/theme';
 
-export function PolymarketAppView({ solana, evm }: { solana: string | null; evm: string | null }) {
+export function PolymarketAppView({
+  solana,
+  evm,
+  onOpenMove,
+}: {
+  solana: string | null;
+  evm: string | null;
+  /** #1065: the strip hands Move the Polymarket prefill; AppView passes the Wallet's open-Move path. */
+  onOpenMove?: (prefill: MovePrefill) => void;
+}) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   // Same reads as the venue screen: Solana is only a withdrawal destination —
@@ -77,7 +93,6 @@ export function PolymarketAppView({ solana, evm }: { solana: string | null; evm:
     : 'disconnected';
   const { format: oddsFormat, setFormat: setOddsFormat } = useOddsFormat();
   const [busy, setBusy] = useState(false);
-  const [depositOpen, setDepositOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const openWithdrawModal = useCallback(() => setWithdrawOpen(true), []);
 
@@ -130,12 +145,19 @@ export function PolymarketAppView({ solana, evm }: { solana: string | null; evm:
     openWithdrawModal,
   });
 
-  // Deposit opens only when the account is ready (the same gate as the old
-  // profile screen, #772): the modal is not mounted unless poly.polygonAddress
-  // and poly.client are set, and the tap does nothing before that.
-  const handleDepositPress = useCallback(() => {
-    if (accountState === 'ready') setDepositOpen(true);
-  }, [accountState]);
+  // #1065: the strip hands Deposit and Withdraw to Move instead of the app's
+  // own sheets — the Wallet closes the app view and opens Move with
+  // Polymarket prefilled (Deposit fills To, Withdraw fills From). The sheets
+  // keep their other entry points: the settings sheet still runs
+  // handleWithdrawPress, and the old profile screen still mounts both modals.
+  const handleOpenMoveDeposit = useCallback(
+    () => onOpenMove?.({ to: 'polymarket' }),
+    [onOpenMove],
+  );
+  const handleOpenMoveWithdraw = useCallback(
+    () => onOpenMove?.({ from: 'polymarket' }),
+    [onOpenMove],
+  );
 
   const maskedIdentity = maskEmail(privy.identityEmail);
   const authLabel = privyAuthMethod === 'google'
@@ -342,12 +364,13 @@ export function PolymarketAppView({ solana, evm }: { solana: string | null; evm:
         }
       >
         {/* Top block + Deposit | Withdraw strip, scrolling with the tabs (#772);
-            the addresses arrive from AppView with #774. */}
+            the addresses arrive from AppView with #774. #1065: the strip's
+            taps open Move prefilled instead of the app's own sheets. */}
         <PolymarketAppTop
           solana={solana}
           evm={evm}
-          onDeposit={handleDepositPress}
-          onWithdraw={handleWithdrawPress}
+          onDeposit={handleOpenMoveDeposit}
+          onWithdraw={handleOpenMoveWithdraw}
         />
 
         {/* The Polymarket settings stay reachable from the app view (#773). */}
@@ -362,17 +385,6 @@ export function PolymarketAppView({ solana, evm }: { solana: string | null; evm:
         <PortfolioTabBar tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
         <PortfolioTabBody tabKey={activeTab} tab={tabs[activeTab]} />
       </ScrollView>
-
-      {poly.polygonAddress && poly.client && (
-        <DepositModal
-          isOpen={depositOpen}
-          onClose={() => setDepositOpen(false)}
-          polygonAddress={poly.polygonAddress}
-          client={poly.client}
-          depositWalletAddress={poly.tradingAddress ?? poly.polygonAddress}
-          onFundsAvailable={loadPortfolio}
-        />
-      )}
 
       {poly.polygonAddress && poly.client && solanaAddress && (
         <WithdrawModal

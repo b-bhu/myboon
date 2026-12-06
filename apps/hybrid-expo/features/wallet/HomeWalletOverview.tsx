@@ -35,6 +35,7 @@ import { ReceivePanel } from '@/features/wallet/components/ReceivePanel';
 import { WalletNotConnectedPanel } from '@/features/wallet/components/WalletNotConnectedPanel';
 import { SendPanel } from '@/features/wallet/components/SendPanel';
 import { MovePanel } from '@/features/wallet/components/MovePanel';
+import type { MovePrefill } from '@/features/wallet/move-prefill';
 import { PortfolioSection } from '@/features/wallet/components/PortfolioSection';
 import { ChainRow } from '@/features/wallet/components/ChainRow';
 import { LegalLinks } from '@/features/wallet/components/LegalLinks';
@@ -169,13 +170,21 @@ export function HomeWalletOverview({
   // #906: a Spot token the Swap mode opens with as its pay card. Any mode
   // switch clears it, so a later Swap starts empty.
   const [swapPrefill, setSwapPrefill] = useState<SwapPrefill | null>(null);
+  // #1065: the Polymarket app view's strip hands Move a one-time prefill
+  // (`{ to: 'polymarket' }` for Deposit, `{ from: 'polymarket' }` for
+  // Withdraw). MovePanel reads it at mount; any mode switch clears it, so
+  // leaving Move and coming back opens Move without it.
+  const [movePrefill, setMovePrefill] = useState<MovePrefill | null>(null);
   const setMode = useCallback((next: WalletActionMode) => {
     setSwapPrefill(null);
+    setMovePrefill(null);
     setModeState(next);
   }, []);
-  // Called by the Spot token row's Swap action (#844).
+  // Called by the Spot token row's Swap action (#844). #1065: it also clears
+  // any Move prefill — leaving Move through the Spot hand-off ends it.
   const setSwapFromSpot = useCallback((mint: string) => {
     setSwapPrefill({ mint, source: 'spot' });
+    setMovePrefill(null);
     setModeState('swap');
   }, []);
   useEffect(() => {
@@ -253,6 +262,16 @@ export function HomeWalletOverview({
     appViewDispatch(action);
     onOpenAppHandled?.();
   }, [openApp, appViewDispatch, onOpenAppHandled]);
+
+  // #1065: the Polymarket app view's strip (via AppView's onOpenMove) opens
+  // Move with the prefill and the view closes alongside (the inline handler
+  // dispatches `back`). While a move runs, the Move body already is that run
+  // (#1063): the tap still closes the view onto it, and the prefill is
+  // ignored rather than overriding the run's picks.
+  const openMoveWithPrefill = useCallback((pre: MovePrefill) => {
+    if (!tradeBusy) setMovePrefill(pre);
+    setModeState('move');
+  }, [tradeBusy]);
 
   const panelRest = Math.max(0, upperHeight - color.panelOverlap);
   // Drag used to animate `top`, which resized this scroller on every frame and
@@ -380,12 +399,15 @@ export function HomeWalletOverview({
               // Move (#1049): the two-column From/To body; the keyboard lift
               // refs ride in exactly as Swap's composer takes them (#805), and
               // #1050 wires the move start. #1063: a running move locks the
-              // mode switch, the same seam Swap's onBusyChange takes.
+              // mode switch, the same seam Swap's onBusyChange takes. #1065:
+              // the prefill rides in at mount and is used once (setMode
+              // clears it on any mode switch).
               <MovePanel
                 solanaAddress={chainAddress('solana')}
                 evmAddress={chainAddress('evm')}
                 onConnect={onConnect}
                 onBusyChange={setTradeBusy}
+                prefill={movePrefill ?? undefined}
                 sliderRowRef={sliderRowRef}
                 onSliderRowLayout={onSliderRowLayout}
                 amountFieldRef={amountFieldRef}
@@ -472,6 +494,10 @@ export function HomeWalletOverview({
             onSwapFromSpot={(mint) => {
               appViewDispatch({ type: 'back' });
               setSwapFromSpot(mint);
+            }}
+            onOpenMove={(prefill) => {
+              appViewDispatch({ type: 'back' });
+              openMoveWithPrefill(prefill);
             }}
             style={styles.appViewOverlay}
           />
