@@ -389,6 +389,7 @@ export function SwapComposer({
         inputToken={c.inputToken} outputToken={c.outputToken} amount={c.amount}
         outputAmount={c.outputUi} inputUsd={c.inputUsd} outputUsd={c.outputUsd}
         inputBalance={c.inputBalanceAtomic} outputBalance={c.outputBalanceAtomic}
+        outputBalanceWait={c.outputBalanceWait}
         connected={c.wallet.connected} balancesResolved={c.balancesResolved}
         receiveDimmed={factsDimmed}
         fixed={inWallet}

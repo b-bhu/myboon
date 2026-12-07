@@ -81,6 +81,21 @@ export const QUOTE_REFRESH_MS = 10_000;
 export const QUOTE_STALE_MS = 15_000;
 /** How long the Done receipt stays before the form starts fresh. */
 export const DONE_RESET_MS = 3_000;
+/** After a confirmed swap the received token's balance feed is read again this often. */
+export const SWAP_BALANCE_POLL_MS = 3_000;
+/** The read-again poll stops this long after the swap confirmed: the receive line then says to pull to refresh. */
+export const SWAP_BALANCE_POLL_LIMIT_MS = 30_000;
+/** A confirmed swap waiting for the receive token's balance feed to catch up. */
+interface SwapBalanceWaitState {
+  /** The received token. */
+  mint: string;
+  /** Its atomic balance when the swap was submitted; null when the wallet had none. */
+  baseline: string | null;
+  /** Milliseconds at confirmation; the poll stops SWAP_BALANCE_POLL_LIMIT_MS later. */
+  startedAt: number;
+  /** True once the limit passed without a change: the receive line says to pull to refresh. */
+  still: boolean;
+}
 /** Remote token search follows typing after this pause. */
 export const TOKEN_SEARCH_DEBOUNCE_MS = 250;
 const asyncStorage = {
@@ -244,6 +259,11 @@ export interface SwapController {
   receiveAtLeast: string;
   inputBalanceAtomic?: string;
   outputBalanceAtomic?: string;
+  /** The received token's balance just after a confirmed swap, while the feed still shows the old
+      value: 'polling' while the controller reads the balance again, 'waiting' past
+      SWAP_BALANCE_POLL_LIMIT_MS when the receive line asks the user to pull to refresh, and null
+      the rest of the time. */
+  outputBalanceWait: null | 'polling' | 'waiting';
   isDangerousSlippage: boolean;
   isExtremeSlippage: boolean;
   interactionBusy: boolean;
@@ -382,6 +402,7 @@ export function useSwapController({
   const [unknownRequestId, setUnknownRequestId] = useState<string | null>(null);
   const [resultMessage, setResultMessage] = useState<string | null>(null);
   const [receivedAtomic, setReceivedAtomic] = useState<string | null>(null);
+  const [balanceWait, setBalanceWait] = useState<SwapBalanceWaitState | null>(null);
   const [pairReady, setPairReady] = useState(false);
   const preparingReviewRef = useRef(false);
   const preparationSequenceRef = useRef(0);
@@ -407,6 +428,8 @@ export function useSwapController({
   const tradeBusyRef = useRef(false);
   const balanceRequestRef = useRef(0);
   const pendingSequenceRef = useRef(0);
+  // Mirrors balanceWait for code that runs outside a render (interval ticks, reads in flight).
+  const balanceWaitRef = useRef<SwapBalanceWaitState | null>(null);
   const walletAddressRef = useRef(wallet.address);
   const walletSessionRef = useRef(wallet.sessionKey);
   const previousModeRef = useRef(mode);
@@ -506,6 +529,18 @@ export function useSwapController({
     [phase, tradeInteractionBusy],
   );
 
+  const setBalanceWaitCurrent = useCallback((next: SwapBalanceWaitState | null) => {
+    balanceWaitRef.current = next;
+    setBalanceWait(next);
+  }, []);
+  const stopBalanceWait = useCallback(() => setBalanceWaitCurrent(null), [setBalanceWaitCurrent]);
+  /** Record what the wallet held before the swap: the bar the balance feed must rise above. */
+  const startBalanceWait = useCallback(
+    (mint: string, baseline: string | null) =>
+      setBalanceWaitCurrent({ mint, baseline, startedAt: Date.now(), still: false }),
+    [setBalanceWaitCurrent],
+  );
+
   const loadBalances = useCallback(
     async (force = false) => {
       const request = ++balanceRequestRef.current;
@@ -581,6 +616,22 @@ export function useSwapController({
     setBalancesError(null);
     void loadBalances().catch(() => null);
   }, [active, loadBalances]);
+  // The balance catch-up ends when any balance read shows the received token above its
+  // recorded pre-swap balance: the same read also tells the Wallet surfaces to re-read
+  // so the received token appears in the portfolio.
+  useEffect(() => {
+    const wait = balanceWaitRef.current;
+    if (!wait) return;
+    const moved = balances[wait.mint];
+    if (moved !== undefined && (wait.baseline === null || BigInt(moved) > BigInt(wait.baseline))) {
+      refreshWalletData();
+      stopBalanceWait();
+    }
+  }, [balanceWait, balances, refreshWalletData, stopBalanceWait]);
+  // A balance catch-up belongs to the wallet that confirmed the swap.
+  useEffect(() => {
+    stopBalanceWait();
+  }, [stopBalanceWait, wallet.address, wallet.sessionKey]);
   useEffect(() => {
     if (!active) return;
     if (!requestedMint || (requestedMint === SOL.address && mode !== 'swap')) {
@@ -987,6 +1038,8 @@ export function useSwapController({
     setResultMessage(null);
     setReceivedAtomic(null);
     setActiveOrder(null);
+    // A new swap is its own catch-up: the previous one stops when this one starts.
+    stopBalanceWait();
     movePhase('preparing');
     let step: 'quote' | 'build' | 'sign' | 'send' = 'build';
     let order: Extract<SwapOrderResponse, { kind: 'signable' }> | null = null;
@@ -997,6 +1050,9 @@ export function useSwapController({
       const latestBalances = await loadBalances(true);
       if (!isCurrent()) return;
       const latestBalance = latestBalances?.[inputToken.address];
+      // What the receive token showed before the swap: the bar a confirmed swap waits
+      // for the balance feed to rise above.
+      const receivedBalanceBefore = latestBalances?.[outputToken.address] ?? null;
       if (
         !isAtomicAmountAtLeast(latestBalance, amountAtomicNow) ||
         (inputToken.address === SOL.address &&
@@ -1150,6 +1206,9 @@ export function useSwapController({
         if (!isCurrent()) return false;
         setPendingReady(true);
         movePhase('confirmed');
+        // The balance feed often lags the confirmation: keep reading until the received
+        // token shows more than it did before the swap, or for at most SWAP_BALANCE_POLL_LIMIT_MS.
+        startBalanceWait(built.outputMint, receivedBalanceBefore);
         return true;
       };
       if (result.outcome === 'confirmed') {
@@ -1258,6 +1317,8 @@ export function useSwapController({
     requestSimulateTransaction,
     requestSwapOrder,
     requestValidateTransaction,
+    startBalanceWait,
+    stopBalanceWait,
     rpc,
     slippageBps,
     spotClient,
@@ -1273,9 +1334,13 @@ export function useSwapController({
   const invalidatePreparedTrade = useCallback(() => clearPrepared('compose'), [clearPrepared]);
   const setManualAmount = useCallback(
     (value: string) => {
-      if (invalidatePreparedTrade()) setAmount(value);
+      if (invalidatePreparedTrade()) {
+        // An edit ends the confirmed swap's balance catch-up.
+        stopBalanceWait();
+        setAmount(value);
+      }
     },
-    [invalidatePreparedTrade],
+    [invalidatePreparedTrade, stopBalanceWait],
   );
   // Done stays on screen for DONE_RESET_MS, then the form starts fresh. Any edit
   // before that starts fresh at once (the edit paths above). Balances are read
@@ -1291,6 +1356,25 @@ export function useSwapController({
     }, DONE_RESET_MS);
     return () => clearTimeout(timer);
   }, [active, invalidatePreparedTrade, loadBalances, phase, refreshWalletData, spotClient]);
+  // After a confirmed swap the balance feed often lags the confirmation by seconds:
+  // read again every SWAP_BALANCE_POLL_MS until the receive token's rise is seen or
+  // SWAP_BALANCE_POLL_LIMIT_MS passes; past the limit the receive line says the balance
+  // is still updating and the user can pull to refresh. A read that shows the change
+  // stops the wait (the effect above it); the limit flag flips on the tick at the limit
+  // while that final read is still in flight, and the read itself can still end the wait.
+  // An edit or a new swap ends it at once instead.
+  useEffect(() => {
+    if (!balanceWait || balanceWait.still) return;
+    const wait = balanceWait;
+    const timer = setInterval(() => {
+      // A cleared or replaced wait has no poll: its interval is on the way out.
+      if (balanceWaitRef.current !== wait) return;
+      void loadBalances(true).catch(() => null);
+      if (Date.now() - wait.startedAt >= SWAP_BALANCE_POLL_LIMIT_MS)
+        setBalanceWaitCurrent({ ...wait, still: true });
+    }, SWAP_BALANCE_POLL_MS);
+    return () => clearInterval(timer);
+  }, [balanceWait, loadBalances, setBalanceWaitCurrent]);
   const openPicker = useCallback(
     (side: SwapSide) => {
       if (
@@ -1313,6 +1397,7 @@ export function useSwapController({
   const selectToken = useCallback(
     (token: SwapToken) => {
       if (!invalidatePreparedTrade()) return;
+      stopBalanceWait();
       // Picking the token that is on the other side swaps the two. The typed amount stays.
       const nextInput =
         pickerSide === 'input' ? token : token.address === inputToken.address ? outputToken : inputToken;
@@ -1326,10 +1411,11 @@ export function useSwapController({
       setQuoteError(null);
       setPhase('compose');
     },
-    [inputToken, invalidatePreparedTrade, outputToken, pickerSide],
+    [inputToken, invalidatePreparedTrade, outputToken, pickerSide, stopBalanceWait],
   );
   const reversePair = useCallback(() => {
     if (!invalidatePreparedTrade()) return;
+    stopBalanceWait();
     // Flip keeps the typed number in the pay field (0.3 USDC to SOL becomes 0.3 SOL to USDC).
     pairTouchedRef.current = true;
     setInputToken(outputToken);
@@ -1337,13 +1423,14 @@ export function useSwapController({
     setAmount((typed) => sanitizeAmountInput(typed, outputToken.decimals));
     setQuote(null);
     setQuoteError(null);
-  }, [inputToken, invalidatePreparedTrade, outputToken]);
+  }, [inputToken, invalidatePreparedTrade, outputToken, stopBalanceWait]);
   const retry = useCallback(() => {
     if (phase === 'unknown' || !invalidatePreparedTrade()) return;
+    stopBalanceWait();
     setQuoteError(null);
     immediateQuoteRef.current = true;
     setQuoteRefreshKey((value) => value + 1);
-  }, [invalidatePreparedTrade, phase]);
+  }, [invalidatePreparedTrade, phase, stopBalanceWait]);
   const setTokenQuery = useCallback((value: string) => setTokenQueryState(value), []);
   const retryTokenSearch = useCallback(() => {
     tokenResultsForRef.current = null;
@@ -1477,6 +1564,13 @@ export function useSwapController({
 
   const inputBalanceAtomic = balances[inputToken.address];
   const outputBalanceAtomic = balances[outputToken.address];
+  // What the receive line does about its balance after the latest confirmed swap.
+  const outputBalanceWait: null | 'polling' | 'waiting' =
+    balanceWait && balanceWait.mint === outputToken.address
+      ? balanceWait.still
+        ? 'waiting'
+        : 'polling'
+      : null;
   const inputUsd =
     amountAtomic && prices[inputToken.address] != null
       ? Number(formatAtomicAmount(amountAtomic, inputToken.decimals, inputToken.decimals)) *
@@ -1552,6 +1646,7 @@ export function useSwapController({
     receiveAtLeast,
     inputBalanceAtomic,
     outputBalanceAtomic,
+    outputBalanceWait,
     isDangerousSlippage,
     isExtremeSlippage,
     interactionBusy: tradeInteractionBusy(),

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { Keypair, VersionedTransaction } from '@solana/web3.js';
 import {
   createControllerFixture,
@@ -786,3 +786,141 @@ test('the connected wallet name is passed through to the composer', async (t) =>
   await h.update({ active: true });
   assert.equal(h.current.walletName, 'Solflare');
 });
+
+// The issue's numbers: after a confirmed swap the receive token's balance is read
+// again every 3 s, for at most 30 s.
+const RECEIVED_POLL_MS = 3_000;
+const RECEIVED_POLL_LIMIT_MS = 30_000;
+
+/**
+ * Mocks the interval clock the balance poll runs on and shifts Date.now: `shift(ms)`
+ * says how many milliseconds past confirmation the next tick runs at. The fixtures
+ * capture the sandbox globals when they are created, so this reads first.
+ */
+function mockSwapClock(t: TestContext) {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const realNow = Date.now;
+  let timeShiftMs = 0;
+  t.mock.method(Date, 'now', () => realNow() + timeShiftMs);
+  return (ms: number) => {
+    timeShiftMs = ms;
+  };
+}
+
+test('a confirmed swap re-reads the receive balance until it rises above what the wallet had', async (t) => {
+  const shiftClock = mockSwapClock(t);
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  // The confirm read answers the pre-swap balances: the feed is behind.
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'confirmed');
+  assert.equal(h.current.outputBalanceWait, 'polling');
+  const readsAtConfirm = h.fixture.calls.balance;
+  const refreshAtConfirm = h.fixture.calls.refresh;
+  // A later read shows the received token above its recorded pre-swap balance.
+  h.fixture.balances = { [fixtureSol]: '2000000000', [fixtureUsdc]: '1150000000' };
+  shiftClock(3_100);
+  await h.run(() => t.mock.timers.tick(RECEIVED_POLL_MS));
+  await h.settle(30);
+  assert.equal(h.current.outputBalanceWait, null);
+  assert.equal(h.current.outputBalanceAtomic, '1150000000');
+  assert.equal(h.fixture.calls.balance, readsAtConfirm + 1);
+  assert.equal(h.fixture.calls.refresh, refreshAtConfirm + 1, 'the Wallet surfaces are told to re-read');
+  shiftClock(6_100);
+  await h.run(() => t.mock.timers.tick(RECEIVED_POLL_MS));
+  await h.settle(30);
+  assert.equal(h.fixture.calls.balance, readsAtConfirm + 1, 'the poll stopped after the change');
+  assert.equal(h.current.outputBalanceWait, null);
+});
+
+test('every read within the limit still shows the old balance: the receive line says the balance is still updating', async (t) => {
+  const shiftClock = mockSwapClock(t);
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  // The wallet had none of the receive token before the swap and no read produces one.
+  h.fixture.balances = { [fixtureSol]: '3000000000' };
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'confirmed');
+  assert.equal(h.current.outputBalanceWait, 'polling');
+  // The read is behind: the line keeps a loading state instead of a made-up "0".
+  assert.equal(h.current.balancesResolved, true);
+  assert.equal(h.current.outputBalanceAtomic, undefined);
+  const readsAtConfirm = h.fixture.calls.balance;
+  for (let at = RECEIVED_POLL_MS; at < RECEIVED_POLL_LIMIT_MS; at += RECEIVED_POLL_MS) {
+    shiftClock(at + 100);
+    await h.run(() => t.mock.timers.tick(RECEIVED_POLL_MS));
+    await h.settle(30);
+    assert.equal(h.current.outputBalanceWait, 'polling');
+  }
+  assert.equal(h.fixture.calls.balance, readsAtConfirm + 9);
+  shiftClock(RECEIVED_POLL_LIMIT_MS + 100);
+  await h.run(() => t.mock.timers.tick(RECEIVED_POLL_MS));
+  await h.settle(30);
+  assert.equal(h.current.outputBalanceWait, 'waiting');
+  const readsAtLimit = h.fixture.calls.balance;
+  shiftClock(RECEIVED_POLL_LIMIT_MS * 3);
+  await h.run(() => t.mock.timers.tick(RECEIVED_POLL_MS * 2));
+  await h.settle(30);
+  assert.equal(h.fixture.calls.balance, readsAtLimit, 'the poll stopped at the limit');
+  assert.equal(h.current.outputBalanceWait, 'waiting');
+  // The screen is still usable: a later read that shows the token ends the wait.
+  h.fixture.balances = { [fixtureSol]: '2000000000', [fixtureUsdc]: '1150000000' };
+  await h.run((c) => c.retryBalances());
+  assert.equal(h.current.outputBalanceWait, null);
+  assert.equal(h.current.outputBalanceAtomic, '1150000000');
+});
+
+test('an edit while the receive balance is catching up stops the catch-up', async (t) => {
+  const shiftClock = mockSwapClock(t);
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'confirmed');
+  assert.equal(h.current.outputBalanceWait, 'polling');
+  shiftClock(3_100);
+  await h.run(() => t.mock.timers.tick(RECEIVED_POLL_MS));
+  await h.settle(30);
+  const readsAfterFirstTick = h.fixture.calls.balance;
+  assert.equal(h.current.outputBalanceWait, 'polling');
+  await h.run((c) => c.setManualAmount('1.2'));
+  assert.equal(h.current.outputBalanceWait, null);
+  shiftClock(6_100);
+  await h.run(() => t.mock.timers.tick(RECEIVED_POLL_MS));
+  await h.settle(30);
+  assert.equal(h.fixture.calls.balance, readsAfterFirstTick, 'the catch-up poll stopped with the edit');
+  assert.equal(h.current.outputBalanceWait, null);
+});
+
+test('a failed balance read keeps the refresh-wallet line while the catch-up polls on', async (t) => {
+  const shiftClock = mockSwapClock(t);
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  // The pre-swap read succeeds; every read from the one after the swap onwards fails.
+  let balanceReads = 0;
+  h.fixture.balanceRequest = async () => {
+    balanceReads += 1;
+    if (balanceReads >= 2) throw new Error('Fixture balance feed is unavailable');
+    return h.fixture.balances;
+  };
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'confirmed');
+  assert.equal(h.current.resultMessage, 'Swap confirmed. Refresh Wallet to update balances.');
+  assert.equal(h.current.outputBalanceWait, 'polling');
+  h.fixture.balanceRequest = null;
+  h.fixture.balances = { [fixtureSol]: '2000000000', [fixtureUsdc]: '1150000000' };
+  shiftClock(3_100);
+  await h.run(() => t.mock.timers.tick(RECEIVED_POLL_MS));
+  await h.settle(30);
+  assert.equal(h.current.outputBalanceWait, null);
+  assert.equal(h.current.outputBalanceAtomic, '1150000000');
+  assert.equal(h.current.resultMessage, 'Swap confirmed. Refresh Wallet to update balances.');
+});
+

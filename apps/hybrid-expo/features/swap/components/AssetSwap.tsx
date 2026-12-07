@@ -41,6 +41,10 @@ export function AssetSwap({
   outputUsd,
   inputBalance,
   outputBalance,
+  /** The receive line's state after the latest confirmed swap: 'polling' while the feed is read
+      again (a missing row is loading, not a real zero), 'waiting' past the limit (the line says
+      the balance is still updating), null the rest of the time. */
+  outputBalanceWait = null,
   connected,
   balancesResolved,
   busy,
@@ -68,6 +72,8 @@ export function AssetSwap({
   outputUsd: number | null;
   inputBalance?: string;
   outputBalance?: string;
+  /** The receive line's state after the latest confirmed swap, see the prop above. */
+  outputBalanceWait?: null | 'polling' | 'waiting';
   /** A connected wallet shows balances; before they load the line is a short skeleton. */
   connected: boolean;
   balancesResolved: boolean;
@@ -111,9 +117,20 @@ export function AssetSwap({
     const shown = isPay ? amount : receiveShown;
     const fontSize = amountFontSize(shown);
     const known = connected && balancesResolved;
-    const balanceText = !connected ? '' : balance !== undefined ? formatBalance(balance, token.decimals) : known ? '0' : '';
+    // The receive line after a confirmed swap: while the controller reads the lagging feed
+    // again a missing row is loading, not a real zero; past the limit the line says so.
+    const receiveWait = isPay ? null : outputBalanceWait;
+    const balanceText =
+      !connected
+        ? ''
+        : balance !== undefined
+          ? formatBalance(balance, token.decimals)
+          : known && !receiveWait
+            ? '0'
+            : '';
     const hasBalance = balanceText !== '' && balanceText !== '—';
-    const balanceLoading = connected && !balancesResolved && balance === undefined;
+    const balanceLoading =
+      connected && balance === undefined && (!balancesResolved || receiveWait === 'polling');
     const canMax = hasBalance && balance !== undefined && /^\d+$/.test(balance) && BigInt(balance) > 0n;
     const fiatText = formatUsd(isPay ? (amount === '' ? null : usd) : receiveEmpty ? null : usd);
     const disabledPick = busy || locked;
@@ -169,17 +186,31 @@ export function AssetSwap({
         </View>
         <View style={styles.bottomRow}>
           <View style={styles.balanceGroup}>
-            {balanceLoading ? <View accessibilityLabel="Loading balance" style={styles.balanceSkeleton} /> : null}
-            {hasBalance ? (
+            {/* The receive balance past the limit: the line itself says the feed is behind. */}
+            {receiveWait === 'waiting' ? (
               <Text
                 selectable
                 numberOfLines={1}
                 style={styles.balanceText}
-                accessibilityLabel={`${isPay ? 'Pay' : 'Receive'} balance ${balanceText} ${token.symbol}`}
+                accessibilityLabel="Receive balance is still updating"
               >
-                {`${balanceText} ${token.symbol}`}
+                {'Balance is still updating. Pull down to refresh.'}
               </Text>
-            ) : null}
+            ) : (
+              <>
+                {balanceLoading ? <View accessibilityLabel="Loading balance" style={styles.balanceSkeleton} /> : null}
+                {hasBalance ? (
+                  <Text
+                    selectable
+                    numberOfLines={1}
+                    style={styles.balanceText}
+                    accessibilityLabel={`${isPay ? 'Pay' : 'Receive'} balance ${balanceText} ${token.symbol}`}
+                  >
+                    {`${balanceText} ${token.symbol}`}
+                  </Text>
+                ) : null}
+              </>
+            )}
             {isPay && canMax ? <Text style={styles.balanceText}>{' · '}</Text> : null}
             {isPay && canMax ? (
               <Pressable
