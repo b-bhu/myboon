@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { availableOptions, BACKEND_OPTIONS } from './connect.options';
+import { availableOptions, BACKEND_OPTIONS, signedOutEntryOptions, type ConnectOption } from './connect.options';
 import { CHAIN_BACKENDS } from '@/features/chain/chain.contract';
 
 describe('availableOptions', () => {
@@ -45,5 +45,31 @@ describe('availableOptions', () => {
   it('returns options in a stable order across calls', () => {
     assert.deepEqual(availableOptions('solana'), availableOptions('solana'));
     assert.deepEqual([...availableOptions('solana')], ['email', 'google', 'external_wallet']);
+  });
+});
+
+describe('signedOutEntryOptions (#1079)', () => {
+  it('the signed-out EVM entry adds the wallet row alongside email and Google', () => {
+    // A Polymarket gate opens an 'evm' sheet with no session: Sign-In With
+    // Solana can sign in there, so `external_wallet` joins the rows even
+    // though CHAIN_BACKENDS.evm still has no external transport.
+    assert.deepEqual([...signedOutEntryOptions('evm')], ['email', 'google', 'external_wallet']);
+  });
+
+  it('the signed-out Solana entry is the existing list — it already offered the row', () => {
+    assert.deepEqual([...signedOutEntryOptions('solana')], ['email', 'google', 'external_wallet']);
+    assert.deepEqual([...signedOutEntryOptions('solana')], [...availableOptions('solana')]);
+  });
+
+  it('is availableOptions plus the wallet row — no second hardcoded list', () => {
+    for (const chain of ['solana', 'evm'] as const) {
+      const expected = new Set<ConnectOption>(availableOptions(chain));
+      expected.add('external_wallet');
+      assert.deepEqual(new Set(signedOutEntryOptions(chain)), expected, chain);
+    }
+  });
+
+  it('never mutates the backend-derived answer — signed-in sheets keep no wallet row on EVM', () => {
+    assert.equal(availableOptions('evm').includes('external_wallet'), false);
   });
 });

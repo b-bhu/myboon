@@ -48,3 +48,19 @@ export function availableOptions(chain: Chain): readonly ConnectOption[] {
   }
   return OPTION_ORDER.filter((option) => offered.has(option));
 }
+
+/**
+ * Options the entry step offers when there is no Privy session (#1079).
+ *
+ * The backend-derived list plus the Sign-In With Solana row: signed out, the
+ * external wallet can *sign in* — it becomes the Privy account — so the wallet
+ * row stands alongside email and Google on every sheet the Polymarket gates
+ * open, including `'evm'`. `CHAIN_BACKENDS` and `availableOptions` are
+ * untouched: no external EVM transport exists, `external_mwa` still cannot
+ * reach EVM, and the wallet row stays out of every signed-in `'evm'` sheet.
+ */
+export function signedOutEntryOptions(chain: Chain): readonly ConnectOption[] {
+  const offered = new Set<ConnectOption>(availableOptions(chain));
+  offered.add('external_wallet');
+  return OPTION_ORDER.filter((option) => offered.has(option));
+}

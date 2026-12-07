@@ -223,10 +223,15 @@ describe('external wallet is the shared adapter and never Privy', () => {
     assert.equal(externalConnectBackend(), 'external_mwa');
     assert.equal(CONNECT_COPY.connectExternal, 'Connect external wallet');
     assert.equal(CONNECT_COPY.externalWallet, 'External wallet');
+    // #1079: the Google row and the missing-extension message are part of the
+    // sheet's own copy — never a wallet provider list.
+    assert.equal(CONNECT_COPY.continueWithGoogle, 'Continue with Google');
+    assert.equal(CONNECT_COPY.externalInstall, 'Install Phantom or Solflare to sign in with a wallet.');
     assert.equal(JSON.stringify(CONNECT_COPY).includes('Solana Wallet'), false);
-    assert.equal(JSON.stringify(CONNECT_COPY).includes('Google'), false);
     assert.equal(JSON.stringify(CONNECT_COPY).includes('Seeker'), false);
-    assert.equal(JSON.stringify(CONNECT_COPY).includes('Phantom'), false);
+    assert.equal((JSON.stringify(CONNECT_COPY).match(/Phantom/g) ?? []).length, 1, 'Phantom may appear only in the install message');
+    assert.equal(JSON.stringify(CONNECT_COPY).includes('Create a new wallet'), false);
+    assert.equal(JSON.stringify(CONNECT_COPY).includes('I already have a wallet'), false);
   });
 
   it('a cancelled or failed external connect returns to the email form and does not create Privy', () => {
@@ -458,14 +463,17 @@ describe('ConnectionSheet wires the external path off Privy', () => {
 
   const sources = scanSources();
 
-  it('does not offer a generic Solana Wallet row, Google, or the Privy-creating connect()', () => {
+  it('does not offer a generic Solana Wallet row, or the Privy-creating connect()', () => {
+    // #1079 deliberately drops the loginWithGoogle / "Continue with Google"
+    // ban from this scan: the entry step now offers the Google row, and its
+    // handler calls privy.loginWithGoogle() from useWalletSetup.ts. The
+    // email-code-request scan below still forbids it there.
     for (const { file, text } of sources) {
       assert.equal(text.includes('Solana Wallet'), false, `${file}: generic Solana Wallet row`);
-      assert.equal(text.includes('loginWithGoogle'), false, `${file}: Google login`);
       assert.equal(text.includes('solana.connect('), false, `${file}: Privy-creating connect()`);
       assert.equal(text.includes('482193'), false, `${file}: demo pin`);
       assert.equal(
-        /Continue with Google|Create a new wallet|I already have a wallet/.test(text),
+        /Create a new wallet|I already have a wallet/.test(text),
         false,
         `${file}: mock row copy`,
       );
@@ -482,13 +490,24 @@ describe('ConnectionSheet wires the external path off Privy', () => {
       let end = text.indexOf('const handleContinue', start);
       if (end < 0) end = text.length;
       const body = text.slice(start, end);
-      const banned = /waitForWallet|\.provision\(|loginWith|sendEmailOTP|Phantom|Seeker/.test(body);
+      const banned = /waitForWallet|\.create\(|loginWith|sendEmailOTP|Phantom|Seeker/.test(body);
       assert.equal(banned, false, `${file}: the external handler waits for or creates a Privy wallet`);
       assert.match(body, /connectExternal\(\)/);
       // #948: SIWS is what makes the wallet the Privy account — the only
       // sign-in the external path may run, chosen inside hooks/usePrivySiws.
       assert.match(body, /siws\.authenticate\(/);
       assert.match(body, /external_mwa|activate\('solana'\)/);
+      // #1079: an EVM-opened sheet provisions the embedded EVM wallet — but
+      // only after SIWS has signed the Privy session in, and only when the
+      // sheet chain is 'evm'. Solana sheets never provision here.
+      const provisionAt = body.indexOf('.provision(');
+      if (provisionAt >= 0) {
+        assert.match(body, /chain === 'evm'/, `${file}: the EVM provision must be gated on the opened chain`);
+        assert.ok(
+          body.indexOf('authenticate(') < provisionAt,
+          `${file}: the external handler provisions EVM before SIWS signs the wallet in`,
+        );
+      }
     }
     assert.ok(found, 'no scanned module contains the external wallet handler');
   });

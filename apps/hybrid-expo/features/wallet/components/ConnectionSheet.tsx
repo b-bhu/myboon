@@ -1,12 +1,15 @@
 /**
  * ConnectionSheet — the one connection surface in the product.
  *
- * The first step is an email field and Continue (Privy email OTP), with
- * Connect external wallet underneath on Solana. That action calls
- * `connectExternal` (Mobile Wallet Adapter) and then signs the Privy session
- * in with that wallet via SIWS (#948) — one Privy account keyed to the wallet
- * address, never an embedded Solana wallet. Login and wallet setup are
- * separate tries: a bad code stays on the code step, and a failed
+ * The first step is an email field and Continue (Privy email OTP), Continue
+ * with Google, and Connect external wallet underneath when the signed-out
+ * entry list offers it. That wallet action calls `connectExternal` (Mobile
+ * Wallet Adapter on the phone, the selected extension on web) and then signs
+ * the Privy session in with that wallet via SIWS (#948) — one Privy account
+ * keyed to the wallet address, never an embedded Solana wallet. From a sheet a
+ * Polymarket gate opened for 'evm', the same wallet sign-in then provisions
+ * that account's embedded EVM wallet silently (#1079). Login and wallet setup
+ * are separate tries: a bad code stays on the code step, and a failed
  * `waitForWallet` / `create()` retries only the wallet.
  *
  * Visual language follows the connect mock (`docs/mockups/wallet-connect`)
@@ -34,7 +37,7 @@ import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import type { Chain } from '@/features/chain/chain.contract';
 import { useChainActivation } from '@/features/chain/activation';
 import { usePrivyEvmWallet } from '@/features/chain/usePrivyEvmWallet';
-import { availableOptions } from '@/features/wallet/components/connect.options';
+import { availableOptions, signedOutEntryOptions } from '@/features/wallet/components/connect.options';
 import {
   CONNECT_COPY,
   canGoBack,
@@ -116,7 +119,7 @@ export function ConnectionSheet({
     onClose();
   }, [keyboardLift, onClose]);
 
-  const { runWalletSetup, handleExternalWallet, handleRetryWallet } = useWalletSetup({
+  const { runWalletSetup, handleGoogle, handleExternalWallet, handleRetryWallet } = useWalletSetup({
     chain,
     dispatch,
     privy,
@@ -152,8 +155,14 @@ export function ConnectionSheet({
     handleVerifyOTP,
   } = useEmailOtp({ flow, dispatch, privy, busy, setBusy, setActionError, runWalletSetup });
 
-  const options = availableOptions(chain);
+  // The entry step's row list. With no Privy session the wallet row offers
+  // Sign-In With Solana on every sheet (#1079); signed in, the list stays
+  // backend-derived and `external_mwa` cannot reach EVM.
+  const options = flow.step.kind === 'entry' && !privy.isPrivyUser
+    ? signedOutEntryOptions(chain)
+    : availableOptions(chain);
   const emailAvailable = options.includes('email');
+  const googleAvailable = options.includes('google');
   const externalAvailable = options.includes('external_wallet');
   const chrome = sheetChrome(flow, { email: sentEmail });
 
@@ -259,6 +268,7 @@ export function ConnectionSheet({
               <EntryStep
                 flow={flow}
                 emailAvailable={emailAvailable}
+                googleAvailable={googleAvailable}
                 externalAvailable={externalAvailable}
                 busy={busy}
                 emailField={emailField}
@@ -266,7 +276,9 @@ export function ConnectionSheet({
                 emailError={emailError}
                 emailFocused={emailFocused}
                 otpSession={otpSession}
+                googleError={actionError}
                 handleContinue={handleContinue}
+                handleGoogle={handleGoogle}
                 handleExternalWallet={handleExternalWallet}
                 setEmailInput={setEmailInput}
                 setEmailError={setEmailError}

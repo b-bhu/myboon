@@ -174,3 +174,24 @@ export function WalletMark({ color, size = 20 }: { color: string; size?: number 
     </Svg>
   );
 }
+
+/** Monochrome mark for the Continue with Google row (#1079). */
+export function GoogleMark({ color, size = 20 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M20.25 12A8.25 8.25 0 1 0 12 20.25"
+        stroke={color}
+        strokeWidth={1.75}
+        strokeLinecap="round"
+      />
+      <Path
+        d="M20.25 12H11.5v3.25"
+        stroke={color}
+        strokeWidth={1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}

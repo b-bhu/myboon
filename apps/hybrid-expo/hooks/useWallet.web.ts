@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useWallet as useSolanaWallet, useConnection } from '@solana/wallet-adapter-react';
 import type { WalletName } from '@solana/wallet-adapter-base';
 import type { Transaction, VersionedTransaction } from '@solana/web3.js';
+import { CONNECT_COPY } from '@/features/wallet/components/connect.flow';
 import { usePrivyWallet } from '@/hooks/usePrivyWallet';
 import { pickWalletSession, type WalletSource } from '@/hooks/walletSession';
 
@@ -81,8 +82,13 @@ export function useWallet() {
       ?? installed.find(({ adapter }) => adapter.name.toLowerCase().includes('solflare'))?.adapter.name
       ?? installed[0]?.adapter.name
       ?? wallets[0]?.adapter.name;
-    if (!targetName) {
-      throw new Error('No Solana wallet extension found');
+    // #1079: with no Solana extension on the machine (nothing listed, or
+    // nothing installed or loadable) the sheet must say so plainly — the
+    // adapter would otherwise hang on a not-detected selection or throw its
+    // raw error. The installer-facing copy lives in CONNECT_COPY once.
+    const installable = wallets.some(({ readyState }) => readyState === 'Installed' || readyState === 'Loadable');
+    if (!targetName || !installable) {
+      throw new Error(CONNECT_COPY.externalInstall);
     }
 
     connectingRef.current = true;
