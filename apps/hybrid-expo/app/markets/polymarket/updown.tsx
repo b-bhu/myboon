@@ -46,6 +46,8 @@ import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
 import { useConnectionSheet } from '@/features/wallet/components/useConnectionSheet';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
+import { usePrivyWallet } from '@/hooks/usePrivyWallet';
+import { planPolymarketEntry, POLYMARKET_PROVISION_ERROR } from '@/features/polymarket/polymarketConnect';
 import { semantic, tokens } from '@/theme';
 
 type Asset = 'btc' | 'eth';
@@ -199,6 +201,7 @@ export default function PolymarketUpDownScreen() {
   const insets = useSafeAreaInsets();
   const { width: viewportWidth } = useWindowDimensions();
   const poly = usePolymarketWallet();
+  const privy = usePrivyWallet();
   const connectSheet = useConnectionSheet('evm');
   const { quickAmounts } = usePolymarketQuickAmounts();
 
@@ -407,9 +410,26 @@ export default function PolymarketUpDownScreen() {
     setSelectedSide(side);
     setAmount(String(quickAmounts[0] ?? 5));
     if (!poly.signer) {
+      if (planPolymarketEntry({ hasSigner: false, isPrivyUser: privy.isPrivyUser }).kind === 'open_sheet') {
+        // No Privy session: the email/Google sheet stays the entry, and the
+        // ready effect below finishes the composer once setup lands.
+        setPendingComposerSide(side);
+        connectSheet.open('evm');
+        return;
+      }
+      // Signed in (#1073): provision EVM on this same Privy account — the
+      // sheet is never the entry — then fall through to the setup path.
       setPendingComposerSide(side);
-      connectSheet.open('evm');
-      return;
+      setSetupSubmitting(true);
+      try {
+        await poly.connectSigner();
+      } catch {
+        setPendingComposerSide(null);
+        Alert.alert(POLYMARKET_PROVISION_ERROR.title, POLYMARKET_PROVISION_ERROR.body);
+        return;
+      } finally {
+        setSetupSubmitting(false);
+      }
     }
     if (!poly.isReady) {
       setPendingComposerSide(side);

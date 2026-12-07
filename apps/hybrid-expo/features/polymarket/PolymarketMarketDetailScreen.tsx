@@ -27,6 +27,8 @@ import type { ActivityItem, ClosedPortfolioPosition, OpenOrder, PortfolioPositio
 import type { GeopoliticsMarketDetail, Orderbook, PricePoint } from '@/features/polymarket/polymarket.types';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
+import { usePrivyWallet } from '@/hooks/usePrivyWallet';
+import { planPolymarketEntry, POLYMARKET_PROVISION_ERROR } from '@/features/polymarket/polymarketConnect';
 import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
 import { useConnectionSheet } from '@/features/wallet/components/useConnectionSheet';
 import { semantic, tokens } from '@/theme';
@@ -162,6 +164,7 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
   const COMPOSER_V2 = COMPOSER_V2_DEFAULT && urlParams.composer !== 'legacy';
   const router = useRouter();
   const poly = usePolymarketWallet();
+  const privy = usePrivyWallet();
   const connectSheet = useConnectionSheet('evm');
   const { width: screenWidth } = useWindowDimensions();
 
@@ -558,10 +561,28 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
       // requirement is EVM. The effect below resumes session setup once the
       // signer resolves.
       setSetupAfterConnect(true);
-      connectSheet.open('evm');
+      if (planPolymarketEntry({ hasSigner: false, isPrivyUser: privy.isPrivyUser }).kind === 'open_sheet') {
+        // No Privy session: the email/Google sheet stays the entry.
+        connectSheet.open('evm');
+        return;
+      }
+      // Signed in (#1073): provision EVM on this same Privy account — the
+      // email/Google sheet is never the entry for them. On success the
+      // resume effect runs the existing setup; on failure one Alert and a
+      // retry by tapping again.
+      void provisionPolymarketEvm();
       return;
     }
     void runPolymarketSetup();
+  }
+
+  async function provisionPolymarketEvm() {
+    try {
+      await poly.connectSigner();
+    } catch {
+      setSetupAfterConnect(false);
+      Alert.alert(POLYMARKET_PROVISION_ERROR.title, POLYMARKET_PROVISION_ERROR.body);
+    }
   }
 
   useEffect(() => {

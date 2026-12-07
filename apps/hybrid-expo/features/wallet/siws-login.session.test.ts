@@ -1,20 +1,27 @@
 /**
- * siws-login.session — the #948 behaviour tests.
+ * siws-login.session — the #948 behaviour tests, extended by #1073.
  *
- * Covers, per the issue:
+ * Covers, per the issues:
  * - a wallet sign-in (SIWS login) creates one Privy account keyed to the
  *   external address and never touches the embedded-Solana path
  *   (`waitForWallet()` / `create()` are not on the flow);
  * - opening Polymarket / EVM connect provisions on that same Privy account
  *   with `evm.provision()`, and does not start a new login;
  * - an already-authenticated email user gets the wallet linked
- *   (`useLinkWithSiws`'s `link`), never a second login.
+ *   (`useLinkWithSiws`'s `link`), never a second login;
+ * - #1073: every Polymarket entry point provisions a signed-in user's EVM
+ *   wallet silently (no email sheet), while a user with no Privy session
+ *   still gets the sheet; a failed provision shows one Alert and the same
+ *   control retries (copy in features/polymarket/polymarketConnect);
+ * - #1073: an opaque web SIWS failure keeps the standing external_failed
+ *   copy and never opens the email sheet.
  *
  * The pure paths run against `hooks/siwsAuthentication`; the hook behaviours
  * run under the vm-context fixture loader (`signOut.mwa.test.ts` pattern),
- * with the real `useWalletSetup` / `useChainSigner` transpiled into a sandbox
- * so CI stays renderer-free. Privy SIWS on a device is untested and iOS is
- * out of scope; CI is the gate.
+ * with the real `useWalletSetup` / `useChainSigner` /
+ * `usePolymarketAccountSetup` transpiled into a sandbox so CI stays
+ * renderer-free. Privy SIWS on a device is untested and iOS is out of scope;
+ * CI is the gate.
  *
  * Run: pnpm --filter hybrid-expo test:wallet
  */
@@ -158,12 +165,15 @@ test('a signature failure propagates and submits nothing', async () => {
   assert.deepEqual(submissions, []);
 });
 
-// --- Flow machine: a wallet-login open never lands on the fail_setup screen. ---
+// --- Flow machine: a wallet-login open never reaches the forbidden fail_setup retry. ---
 
-test('a wallet-login open goes to entry, whose retry never creates the forbidden embedded wallet', () => {
+test('a wallet-login open never lands on the fail_setup retry that creates the forbidden embedded wallet', () => {
   // The fail_setup retry runs chain-solana wallet setup — `waitForWallet()` /
-  // `create()` — which a SIWS account must never do (D57). Entry is the honest
-  // step: reconnect links the wallet onto the same account.
+  // `create()` — which a SIWS account must never do (D57). #1073: the
+  // Polymarket entry rule now provisions signed-in users before the sheet is
+  // ever opened for them (tested below), so what locks here is only the
+  // invariant that a wallet-login open is never routed INTO the fail_setup
+  // retry, and that an email/Google session with no embedded wallet keeps it.
   const walletLogin = reduceConnectFlow(INITIAL_CONNECT_FLOW, {
     type: 'open',
     linked: null,
@@ -171,7 +181,7 @@ test('a wallet-login open goes to entry, whose retry never creates the forbidden
     hasEmbeddedWallet: false,
     walletLogin: true,
   });
-  assert.equal(walletLogin.step.kind, 'entry');
+  assert.notEqual(walletLogin.step.kind, 'fail_setup');
 
   // Control — an email/Google session with no embedded wallet keeps the
   // fail_setup behaviour this issue must not change.
@@ -445,6 +455,28 @@ test('a failed SIWS sign-in surfaces the message and stays connectable', async (
   assert.equal(closedRef.closed, false);
 });
 
+test('a web SIWS failure with no error message surfaces the standing copy, never the email sheet', async () => {
+  // #1073: the web hook now supplies a real authenticate, so an opaque web
+  // failure lands on the existing external_failed copy ("Could not connect
+  // that wallet." when there is no error message) and must not fall through
+  // to the email/Google sheet.
+  const { useWalletSetup, vmError } = loadWalletSetup();
+  const events: { type: string; message?: string }[] = [];
+  const { calls, closedRef, deps } = walletSetupDeps({
+    authenticate: async () => { throw new vmError(''); },
+  });
+  const { handleExternalWallet } = useWalletSetup({ ...deps, dispatch: (event: unknown) => events.push(hostSnapshot(event as { type: string; message?: string })) });
+
+  await handleExternalWallet();
+
+  assert.deepEqual(events, [
+    { type: 'choose_external' },
+    { type: 'external_failed', message: 'Could not connect that wallet.' },
+  ]);
+  assert.ok(!calls.includes('activate(solana)'));
+  assert.equal(closedRef.closed, false);
+});
+
 test('an unreadable address never reaches SIWS and is reported, not swallowed', async () => {
   const { useWalletSetup } = loadWalletSetup();
   const events: { type: string; message?: string }[] = [];
@@ -540,4 +572,182 @@ test('an already-provisioned EVM chain activates without creating anything', asy
   assert.deepEqual(state.calls, ['activate(evm)']);
   const after = useChainSigner(POLYMARKET_REQUIREMENT as unknown as Record<string, unknown>);
   assert.equal(after.status, 'ready');
+});
+
+// --- Polymarket entry points (#1073): signed in provisions, signed out sees the sheet. ---
+
+type AccountSetupHook = (deps: Record<string, unknown>) => {
+  handleConnectPolymarketAccount: () => void;
+};
+
+interface EntryScratch {
+  alerts: { title: string; body: string | undefined }[];
+  sheetOpenCalls: string[];
+}
+
+/**
+ * Load the real usePolymarketAccountSetup: react shimmed, react-native's
+ * Alert and the connection sheet recorded, profile-state and the pure
+ * polymarketConnect rule running for real.
+ */
+function loadPolymarketAccountSetup(scratch: EntryScratch): AccountSetupHook {
+  const sandboxConsole = { warn: () => {}, error: (...args: unknown[]) => console.error(...args) };
+  const profileStateExports: Record<string, unknown> = {};
+  runInNewContext(
+    transpile('../polymarket/portfolio/profile-state.ts'),
+    { exports: profileStateExports, console: sandboxConsole },
+    { filename: 'profile-state.fixture.js' },
+  );
+  const connectHelperExports: Record<string, unknown> = {};
+  runInNewContext(
+    transpile('../polymarket/polymarketConnect.ts'),
+    { exports: connectHelperExports, console: sandboxConsole },
+    { filename: 'polymarketConnect.fixture.js' },
+  );
+  const exports: Record<string, unknown> = {};
+  const requireShim = (name: string): unknown => {
+    if (name === 'react') {
+      return {
+        useCallback: (fn: unknown) => fn,
+        useEffect: () => {},
+        useRef: (init: unknown) => ({ current: init }),
+        useState: (init: unknown) => {
+          let value = init;
+          return [value, (next: unknown) => { value = typeof next === 'function' ? (next as (v: unknown) => unknown)(value) : next; }];
+        },
+      };
+    }
+    if (name === 'react-native') {
+      return { Alert: { alert: (title: string, body?: string) => scratch.alerts.push({ title, body }) } };
+    }
+    if (name === '@/features/polymarket/portfolio/profile-state') return profileStateExports;
+    if (name === '@/features/polymarket/polymarketConnect') return connectHelperExports;
+    if (name === '@/features/wallet/components/useConnectionSheet') {
+      return {
+        useConnectionSheet: (chain: string) => ({
+          open: (opened: string) => scratch.sheetOpenCalls.push(opened),
+          close: () => {},
+          visible: false,
+          chain,
+        }),
+      };
+    }
+    throw new Error(`unexpected require: ${name}`);
+  };
+  runInNewContext(
+    transpile('../portfolio/polymarket/usePolymarketAccountSetup.ts'),
+    { exports, require: requireShim, console: sandboxConsole },
+    { filename: 'usePolymarketAccountSetup.fixture.js' },
+  );
+  return exports.usePolymarketAccountSetup as AccountSetupHook;
+}
+
+function polymarketSetupDeps(overrides: {
+  isPrivyUser?: boolean;
+  connectSigner?: () => Promise<void>;
+} = {}) {
+  const calls: string[] = [];
+  const deps: Record<string, unknown> = {
+    poly: {
+      // No EVM signer yet — the state the entry rule decides in.
+      signer: null as null | { descriptor: { address: string } },
+      signerStatus: 'needs_connection',
+      sessionExpired: false,
+      isLoading: false,
+      isReady: false,
+      enable: async () => { calls.push('poly.enable'); },
+      connectSigner: overrides.connectSigner ?? (async () => { calls.push('poly.connectSigner'); }),
+    },
+    walletAddress: null,
+    isEnabled: false,
+    busy: false,
+    isPrivyUser: overrides.isPrivyUser ?? true,
+    setBusy: () => {},
+    loadPortfolio: async () => { calls.push('loadPortfolio'); },
+    setPolymarketUnavailable: () => {},
+    solanaAddress: null,
+    dismissSettings: () => {},
+    openWithdrawModal: () => {},
+  };
+  return { calls, deps };
+}
+
+/** The provision path is fire-and-forget; let its async branch settle. */
+async function flushAsync(): Promise<void> {
+  await new Promise((resolve) => setImmediate(resolve));
+}
+
+test('a wallet-login user tapping sign in to Polymarket provisions EVM on their own account, with no email sheet', async () => {
+  const scratch: EntryScratch = { alerts: [], sheetOpenCalls: [] };
+  const usePolymarketAccountSetup = loadPolymarketAccountSetup(scratch);
+  const { calls, deps } = polymarketSetupDeps({ isPrivyUser: true });
+  const { handleConnectPolymarketAccount } = usePolymarketAccountSetup(deps);
+
+  handleConnectPolymarketAccount();
+  await flushAsync();
+
+  assert.deepEqual(calls, ['poly.connectSigner']);
+  // The email/Google sheet is never the entry for a signed-in user.
+  assert.deepEqual(scratch.sheetOpenCalls, []);
+  assert.ok(!calls.includes('privy.waitForWallet'));
+  assert.ok(!calls.includes('poly.enable'));
+});
+
+test('a user with no Privy session still opens the email sheet and never provisions', async () => {
+  const scratch: EntryScratch = { alerts: [], sheetOpenCalls: [] };
+  const usePolymarketAccountSetup = loadPolymarketAccountSetup(scratch);
+  const { calls, deps } = polymarketSetupDeps({ isPrivyUser: false });
+  const { handleConnectPolymarketAccount } = usePolymarketAccountSetup(deps);
+
+  handleConnectPolymarketAccount();
+  await flushAsync();
+
+  assert.deepEqual(scratch.sheetOpenCalls, ['evm']);
+  assert.deepEqual(calls, []);
+});
+
+test('a failed EVM provision shows one Alert — no sheet — and the same control retries', async () => {
+  const scratch: EntryScratch = { alerts: [], sheetOpenCalls: [] };
+  const usePolymarketAccountSetup = loadPolymarketAccountSetup(scratch);
+  let attempts = 0;
+  const { deps } = polymarketSetupDeps({
+    isPrivyUser: true,
+    connectSigner: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('provision failed');
+    },
+  });
+  const { handleConnectPolymarketAccount } = usePolymarketAccountSetup(deps);
+
+  handleConnectPolymarketAccount();
+  await flushAsync();
+
+  assert.deepEqual(scratch.alerts, [
+    { title: "Couldn't create your Polymarket wallet", body: 'Try again in a moment.' },
+  ]);
+  assert.deepEqual(scratch.sheetOpenCalls, []);
+
+  // Tap the same control again: provision is retried, no sheet appeared.
+  handleConnectPolymarketAccount();
+  await flushAsync();
+  assert.equal(attempts, 2);
+  assert.deepEqual(scratch.sheetOpenCalls, []);
+});
+
+test('with a signer present the existing Polymarket setup path continues unchanged', async () => {
+  const scratch: EntryScratch = { alerts: [], sheetOpenCalls: [] };
+  const usePolymarketAccountSetup = loadPolymarketAccountSetup(scratch);
+  const { calls, deps } = polymarketSetupDeps({ isPrivyUser: true });
+  (deps as Record<string, unknown>).poly = {
+    ...(deps as Record<string, unknown>).poly as object,
+    signer: { descriptor: { address: EVM_ADDRESS } },
+  };
+  const { handleConnectPolymarketAccount } = usePolymarketAccountSetup(deps);
+
+  handleConnectPolymarketAccount();
+  await flushAsync();
+
+  // The normal enable path — not provision, not the sheet, no alert.
+  assert.deepEqual(calls, ['poly.enable']);
+  assert.deepEqual(scratch.alerts, []);
 });
