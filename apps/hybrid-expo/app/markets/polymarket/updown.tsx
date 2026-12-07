@@ -352,6 +352,20 @@ export default function PolymarketUpDownScreen() {
     setComposerOpen(true);
   }, [pendingComposerSide, poly.isReady, quickAmounts]);
 
+  useEffect(() => {
+    // Sheet resume: the wallet/Google/email sheet resolved into a signer, so
+    // finish the enable() the tapped pick started — it gates isReady, and the
+    // ready effect above then opens the composer with no second tap.
+    if (!pendingComposerSide || poly.isReady || !poly.signer || setupSubmitting) return;
+    setSetupSubmitting(true);
+    poly.enable()
+      .catch((error: unknown) => {
+        setPendingComposerSide(null);
+        Alert.alert('Polymarket setup failed', error instanceof Error ? error.message : 'Try again in a moment.');
+      })
+      .finally(() => setSetupSubmitting(false));
+  }, [pendingComposerSide, poly, setupSubmitting]);
+
   const { booksByAsset: sellBooks } = usePositionSellQuotes(positions);
   const activePosition = useMemo(
     () => [...positions].sort((a, b) => b.currentValue - a.currentValue)[0] ?? null,
