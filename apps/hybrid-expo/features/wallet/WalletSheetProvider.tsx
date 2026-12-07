@@ -19,6 +19,7 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
 import { useActivationReconciler } from '@/features/chain/useActivationReconciler';
+import { useMissingWalletBackfill } from '@/features/wallet/useMissingWalletBackfill';
 import type { Chain } from '@/features/chain/chain.contract';
 
 interface WalletSheetContextValue {
@@ -44,6 +45,9 @@ export function WalletSheetProvider({ children }: { children: React.ReactNode })
 
   // Mounted once, app-wide: a live connection becomes an activation record.
   useActivationReconciler();
+  // App-open backfill (#1073): an email/Google user missing one of their two
+  // embedded wallets gets it silently here, once per app open.
+  useMissingWalletBackfill();
 
   const open = useCallback((next: Chain = 'solana') => {
     setChain(next);

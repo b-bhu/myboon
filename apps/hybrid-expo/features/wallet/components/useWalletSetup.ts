@@ -59,8 +59,14 @@ export function useWalletSetup({
    * setup failure, never an "Invalid code".
    */
   const runWalletSetup = useCallback(async () => {
-    if (chain === 'solana') await privy.waitForWallet();
-    else if (!evm.isProvisioned) await evm.provision();
+    // An email or Google sign-in ends with BOTH embedded wallets (#1073),
+    // whichever chain the sheet was opened for: the embedded Solana wallet is
+    // waited for (created if dormant) and the embedded EVM wallet provisioned.
+    // Both are idempotent, so a retry after a failure never duplicates. The
+    // SIWS / wallet-login path never comes through here — external users keep
+    // the handleExternalWallet flow below.
+    await privy.waitForWallet();
+    if (!evm.isProvisioned) await evm.provision();
     await activate(chain);
     finishActivated('privy');
   }, [activate, chain, evm, finishActivated, privy]);

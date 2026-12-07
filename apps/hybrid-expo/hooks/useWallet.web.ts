@@ -26,6 +26,15 @@ export function useWallet() {
 
   // Track whether we initiated a connect so we can finish it after select settles
   const connectingRef = useRef(false);
+  // The caller awaiting a fresh wallet-adapter connect (web SIWS, #1073):
+  // settled with the extension's address once the selected adapter reports
+  // one, or rejected when that wallet is cleared again (a failed connect).
+  const connectWaiterRef = useRef<{
+    name: string;
+    seen: boolean;
+    resolve: (address: string | null) => void;
+    reject: (error: Error) => void;
+  } | null>(null);
 
   // Once a wallet is selected (state updated), fire connect()
   useEffect(() => {
@@ -35,10 +44,38 @@ export function useWallet() {
     }
   }, [wallet, connected, connect]);
 
-  const handleConnect = useCallback(async (walletName?: WalletName | string) => {
+  // Settle the awaited connect off live wallet state. The provider attaches
+  // the newly selected wallet itself (autoConnect), so the adapter's own
+  // publicKey — not context state timing — is the completion signal.
+  useEffect(() => {
+    const pending = connectWaiterRef.current;
+    if (!pending) return;
+    if (wallet && wallet.adapter.name === pending.name) {
+      pending.seen = true;
+      const address = wallet.adapter.publicKey?.toBase58() ?? null;
+      if (address) {
+        connectWaiterRef.current = null;
+        pending.resolve(address);
+      }
+      return;
+    }
+    if (!wallet && pending.seen) {
+      connectWaiterRef.current = null;
+      pending.reject(new Error('Could not connect that wallet.'));
+    }
+  }, [wallet, connected, publicKey]);
+
+  // Drop a dangling waiter when this instance goes away.
+  useEffect(() => () => {
+    connectWaiterRef.current = null;
+  }, []);
+
+  const handleConnect = useCallback(async (walletName?: WalletName | string): Promise<string | null> => {
     // With no wallet named, prefer an installed Solflare over whatever extension
     // the browser happens to report first (often Backpack), then fall back to
     // the first installed wallet, then the first wallet listed at all.
+    // The picker itself is unchanged (#1073); only the completion changed —
+    // the returned address is what SIWS signs the Privy session with.
     const installed = wallets.filter(({ readyState }) => readyState === 'Installed');
     const targetName = walletName
       ?? installed.find(({ adapter }) => adapter.name.toLowerCase().includes('solflare'))?.adapter.name
@@ -53,10 +90,27 @@ export function useWallet() {
     if (wallet?.adapter.name === targetName) {
       connectingRef.current = false;
       await connect();
-      return;
+      return wallet.adapter.publicKey?.toBase58() ?? null;
     }
 
-    select(targetName as WalletName);
+    // A fresh selection: resolve when the selected adapter reports its
+    // address (the wallet-attach effect above), so the caller gets the
+    // connected extension rather than a void.
+    return await new Promise<string | null>((resolve, reject) => {
+      connectWaiterRef.current = {
+        name: targetName,
+        seen: false,
+        resolve: (address) => {
+          connectingRef.current = false;
+          resolve(address);
+        },
+        reject: (error) => {
+          connectingRef.current = false;
+          reject(error);
+        },
+      };
+      select(targetName as WalletName);
+    });
   }, [wallets, wallet, connect, select]);
 
   const handleDisconnect = useCallback(async () => {

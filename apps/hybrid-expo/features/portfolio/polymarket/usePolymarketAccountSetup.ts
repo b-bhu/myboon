@@ -18,6 +18,7 @@ import {
 } from '@/features/polymarket/portfolio/profile-state';
 import { useConnectionSheet } from '@/features/wallet/components/useConnectionSheet';
 import type { PolymarketWallet } from '@/hooks/usePolymarketWallet';
+import { planPolymarketEntry, POLYMARKET_PROVISION_ERROR } from '@/features/polymarket/polymarketConnect';
 
 interface UsePolymarketAccountSetupOptions {
   poly: PolymarketWallet;
@@ -91,20 +92,38 @@ export function usePolymarketAccountSetup({
     }
   }, [poly, setBusy, setPolymarketUnavailable]);
 
+  const connectEvmForPolymarket = useCallback(async () => {
+    // Signed-in Polymarket entry (#1073): provision EVM on the existing
+    // Privy account — never the sheet. On success the resume effect below
+    // runs the existing setup; on failure one Alert and a retry by tapping
+    // the same control again.
+    try {
+      await poly.connectSigner();
+    } catch {
+      setSetupAfterConnect(false);
+      Alert.alert(POLYMARKET_PROVISION_ERROR.title, POLYMARKET_PROVISION_ERROR.body);
+    }
+  }, [poly]);
+
   const handleConnectPolymarketAccount = useCallback(() => {
-    // Polymarket signs on Polygon, so the requirement is EVM. When the resolver
-    // has no signer yet, the shared connection sheet is the entry point and the
-    // effect below resumes setup once the signer lands — signing in and setting
-    // up Polymarket is one user action, not two.
+    // Polymarket signs on Polygon, so the requirement is EVM. A signed-in
+    // user (email, Google or SIWS wallet-login, #1073) provisions EVM on
+    // their existing Privy account and never sees the connection sheet,
+    // which is email/Google only.
     if (!poly.signer) {
-      setConnectionIntent('polymarket');
+      if (planPolymarketEntry({ hasSigner: false, isPrivyUser }).kind === 'open_sheet') {
+        setConnectionIntent('polymarket');
+        setSetupAfterConnect(true);
+        connectSheet.open('evm');
+        return;
+      }
       setSetupAfterConnect(true);
-      connectSheet.open('evm');
+      void connectEvmForPolymarket();
       return;
     }
 
     void connectPolymarketAccount();
-  }, [connectPolymarketAccount, connectSheet, poly.signer]);
+  }, [connectEvmForPolymarket, connectPolymarketAccount, connectSheet, isPrivyUser, poly.signer]);
 
   const handleWithdrawPress = useCallback(() => {
     if (accountState !== 'ready') return;
