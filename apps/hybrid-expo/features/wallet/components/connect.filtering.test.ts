@@ -19,7 +19,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { availableOptions, BACKEND_OPTIONS, type ConnectOption } from './connect.options';
+import { availableOptions, BACKEND_OPTIONS, signedOutEntryOptions, type ConnectOption } from './connect.options';
 import {
   CHAIN_BACKENDS,
   CHAINS,
@@ -177,5 +177,32 @@ describe('TC-MODAL-004: adding an external EVM transport is a rule change only',
     // Nothing about the rendering path participates in the decision.
     const current = optionsFrom(CHAIN_BACKENDS, 'evm');
     assert.deepEqual([...current], [...availableOptions('evm')]);
+  });
+});
+
+describe('the signed-out entry list (#1079)', () => {
+  it('a signed-out EVM entry includes the wallet row and email', () => {
+    // The Polymarket gates open 'evm' sheets; with no Privy session the sheet
+    // offers Sign-In With Solana there, next to email.
+    const entry = signedOutEntryOptions('evm');
+    assert.ok(entry.includes('external_wallet'), 'the signed-out EVM entry must offer the wallet row');
+    assert.ok(entry.includes('email'), 'the signed-out EVM entry must still offer email');
+  });
+
+  it('the flagged list does not touch the backend-derived answer', () => {
+    // availableOptions is what signed-in sheets render; MWA still cannot reach
+    // EVM and the shipped table is unchanged.
+    assert.equal(availableOptions('evm').includes('external_wallet'), false);
+    assert.deepEqual([...signedOutEntryOptions('evm')], ['email', 'google', 'external_wallet']);
+  });
+
+  it('the signed-out entry keeps a duplicate-free list', () => {
+    // One row per option — the same no-dead-end, no-duplicate rule
+    // availableOptions obeys.
+    for (const chain of ['solana', 'evm'] as const) {
+      const entry = signedOutEntryOptions(chain);
+      assert.equal(new Set(entry).size, entry.length, `${chain} has a duplicate row`);
+      assert.ok(entry.length >= availableOptions(chain).length);
+    }
   });
 });

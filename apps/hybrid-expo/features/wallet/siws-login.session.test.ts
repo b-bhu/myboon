@@ -216,14 +216,23 @@ type WalletSetupHook = (deps: Record<string, unknown>) => {
 /**
  * Load the real useWalletSetup: react's useCallback is shimmed to identity and
  * expo-haptics is stubbed; connect.flow is the real, dependency-free module.
+ * #1079 adds two imports the sheet needs: react-native's Alert (failed
+ * provision, shimmed to a recorder) and the provision-error copy.
  */
 function loadWalletSetup(): LoadedWalletSetup {
   const sandboxConsole = { warn: () => {}, error: (...args: unknown[]) => console.error(...args) };
+  const alerts: { title: string; body: string }[] = [];
   const flowExports: Record<string, unknown> = {};
   runInNewContext(
     transpile('./components/connect.flow.ts'),
     { exports: flowExports, console: sandboxConsole },
     { filename: 'connect.flow.fixture.js' },
+  );
+  const polyExports: Record<string, unknown> = {};
+  runInNewContext(
+    transpile('../polymarket/polymarketConnect.ts'),
+    { exports: polyExports, console: sandboxConsole },
+    { filename: 'polymarketConnect.fixture.js' },
   );
 
   const exports: Record<string, unknown> = {};
@@ -232,7 +241,11 @@ function loadWalletSetup(): LoadedWalletSetup {
     if (name === 'expo-haptics') {
       return { notificationAsync: async () => {}, NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' } };
     }
+    if (name === 'react-native') {
+      return { Alert: { alert: (title: string, body?: string) => alerts.push({ title, body: body ?? '' }) } };
+    }
     if (name === '@/features/wallet/components/connect.flow') return flowExports;
+    if (name === '@/features/polymarket/polymarketConnect') return polyExports;
     throw new Error(`unexpected require: ${name}`);
   };
   const context: Record<string, unknown> = { exports, require: requireShim, console: sandboxConsole };

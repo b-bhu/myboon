@@ -41,7 +41,9 @@ type WalletSetupHook = (deps: Record<string, unknown>) => {
 
 /**
  * Load the real useWalletSetup: react's useCallback shimmed, expo-haptics
- * stubbed, connect.flow real.
+ * stubbed, connect.flow real. #1079 adds react-native's Alert (failed
+ * provision, recorder kept for that path's own file) and the provision-error
+ * copy module to the shim.
  */
 function loadWalletSetup(): WalletSetupHook {
   const sandboxConsole = { warn: () => {}, error: (...args: unknown[]) => console.error(...args) };
@@ -51,13 +53,23 @@ function loadWalletSetup(): WalletSetupHook {
     { exports: flowExports, console: sandboxConsole },
     { filename: 'connect.flow.fixture.js' },
   );
+  const polyExports: Record<string, unknown> = {};
+  runInNewContext(
+    transpile('../polymarket/polymarketConnect.ts'),
+    { exports: polyExports, console: sandboxConsole },
+    { filename: 'polymarketConnect.fixture.js' },
+  );
   const exports: Record<string, unknown> = {};
   const requireShim = (name: string): unknown => {
     if (name === 'react') return { useCallback: (fn: unknown) => fn };
     if (name === 'expo-haptics') {
       return { notificationAsync: async () => {}, NotificationFeedbackType: { Success: 'success', Warning: 'warning', Error: 'error' } };
     }
+    if (name === 'react-native') {
+      return { Alert: { alert: () => {} } };
+    }
     if (name === '@/features/wallet/components/connect.flow') return flowExports;
+    if (name === '@/features/polymarket/polymarketConnect') return polyExports;
     throw new Error(`unexpected require: ${name}`);
   };
   const context: Record<string, unknown> = { exports, require: requireShim, console: sandboxConsole };
