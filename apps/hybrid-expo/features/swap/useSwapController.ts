@@ -169,8 +169,29 @@ export type SwapFormDraft = {
   inputToken: SwapToken;
   outputToken: SwapToken;
   amount: string;
+  /** The slippage control's choice, remembered with the pair and amount (#1081). */
+  slippageMode: SlippageMode;
+  customSlippage: string;
 };
 export type SwapFormMemory = { current: SwapFormDraft | null };
+
+/** The seeded slippage mode and the custom value behind it. */
+function rememberedSlippageChoice(remembered: {
+  slippageMode: SlippageMode;
+  customSlippage: string;
+}): Pick<SwapFormDraft, 'slippageMode' | 'customSlippage'> {
+  let customSlippage = remembered.customSlippage;
+  let valid = true;
+  try {
+    parseSlippagePercentToBps(customSlippage);
+  } catch {
+    valid = false;
+    customSlippage = '0.5';
+  }
+  // A custom value that was not valid when the user left is never restored.
+  const slippageMode = remembered.slippageMode === 'custom' && !valid ? 'auto' : remembered.slippageMode;
+  return { slippageMode, customSlippage };
+}
 
 export interface SwapController {
   mode: SwapEntryMode;
@@ -323,6 +344,7 @@ export function useSwapController({
   const remembersForm = !!formMemory && mode === 'swap' && !requestedMint;
   const rememberedForm =
     remembersForm && formMemory?.current?.walletKey === formWalletKey ? formMemory.current : null;
+  const rememberedSlippage = rememberedForm ? rememberedSlippageChoice(rememberedForm) : null;
   const [selectedToken, setSelectedToken] = useState<SwapToken | null>(null);
   const [inputToken, setInputToken] = useState<SwapToken>(rememberedForm?.inputToken ?? SOL);
   const [outputToken, setOutputToken] = useState<SwapToken>(rememberedForm?.outputToken ?? USDC);
@@ -350,8 +372,10 @@ export function useSwapController({
     SwapOrderResponse,
     { kind: 'signable' }
   > | null>(null);
-  const [slippageMode, setSlippageModeState] = useState<SlippageMode>('auto');
-  const [customSlippage, setCustomSlippageState] = useState('0.5');
+  const [slippageMode, setSlippageModeState] = useState<SlippageMode>(
+    rememberedSlippage?.slippageMode ?? 'auto',
+  );
+  const [customSlippage, setCustomSlippageState] = useState(rememberedSlippage?.customSlippage ?? '0.5');
   const [extremeConfirmation, setExtremeConfirmationState] = useState('');
   const [failure, setFailure] = useState<PlainSwapError | null>(null);
   const [, setTerminalSignature] = useState<string | null>(null);
@@ -873,17 +897,38 @@ export function useSwapController({
   useEffect(() => {
     if (active) return;
     sessionRef.current = endSwapSession(sessionRef.current);
-    setSlippageModeState('auto');
-    setCustomSlippageState('0.5');
+    // Leaving stops here: the slippage choice survives (memory seeds it back),
+    // only the extreme confirmation and the prepared order do not. A custom
+    // value that was not valid when the user left is not kept either.
     setExtremeConfirmationState('');
+    if (slippageMode === 'custom' && customSlippageState.error) {
+      setSlippageModeState('auto');
+      setCustomSlippageState('0.5');
+    }
     quoteSequence.current += 1;
     clearPrepared('compose', true, true);
-  }, [active, clearPrepared]);
+  }, [active, clearPrepared, customSlippageState.error, slippageMode]);
 
   useEffect(() => {
     if (!remembersForm || !formMemory) return;
-    formMemory.current = { walletKey: formWalletKey, inputToken, outputToken, amount };
-  }, [remembersForm, formMemory, formWalletKey, inputToken, outputToken, amount]);
+    formMemory.current = {
+      walletKey: formWalletKey,
+      inputToken,
+      outputToken,
+      amount,
+      slippageMode,
+      customSlippage,
+    };
+  }, [
+    remembersForm,
+    formMemory,
+    formWalletKey,
+    inputToken,
+    outputToken,
+    amount,
+    slippageMode,
+    customSlippage,
+  ]);
 
   // The only place a transaction is built (spec 3.7). Preparing: an order for
   // this wallet, a check of the transaction, a simulation. Then the wallet signs
