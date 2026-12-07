@@ -33,6 +33,18 @@ export class MoveStepUnknown extends Error {
 }
 
 /**
+ * The "Not possible" small line above the off slider for a quote that failed.
+ * The line is one short row, so the long swap-impact sentence (which stays
+ * whole in the Withdraw modal) shrinks to "Cost 0.150% too high" here; every
+ * other message passes through as it was.
+ */
+export function moveNotPossibleLine(error: string | null | undefined): string {
+  const text = error ?? '';
+  const impact = /^Bridge swap impact is ([\d.]+)%/u.exec(text);
+  return impact ? `Not possible · Cost ${impact[1]}% too high` : `Not possible · ${text}`;
+}
+
+/**
  * The failed balance-read copy (issue #1059): a read that broke before
  * anything was signed fails the step with it (the run store's step-open
  * read, the Pacifica leg's baseline read). Defined here so both the store

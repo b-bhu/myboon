@@ -27,6 +27,7 @@ import type { Activity, Position } from '@polymarket/client';
 import { resolveApiBaseUrl, fetchWithTimeout } from '@/lib/api';
 import { normalizePolymarketError } from './polymarket.errors';
 import { POLYMARKET_BUILDER_CODE } from './polymarket.signing';
+import { withdrawalImpactError } from './withdraw-impact';
 import {
   mapSdkPosition,
   mergeHeldPositions,
@@ -1035,7 +1036,7 @@ export const SOLANA_CHAIN_ID = '1151111081099710';
 export const POLYGON_USDC = '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359';
 export const SOLANA_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export const POLYMARKET_PUSD = '0xc011a7e12a19f7b1f670d46f03b03f3342e82dfb';
-export const MAX_WITHDRAW_BRIDGE_IMPACT_PERCENT = 0.1; // 10 basis points
+export { MAX_WITHDRAW_BRIDGE_IMPACT_PERCENT } from './withdraw-impact';
 
 async function bridgeJson(path: string, init?: RequestInit): Promise<Record<string, unknown>> {
   const response = await fetchWithTimeout(`${resolveApiBaseUrl()}${path}`, init);
@@ -1537,13 +1538,12 @@ export async function fetchWithdrawalQuote(
   });
   // The documented <10bp offramp rule applies to the pUSD -> native USDC
   // swap, not total bridge cost (which also includes fixed fill/gas costs).
+  // On small amounts the percent alone misleads, so withdraw-impact.ts also
+  // looks at the dollar cost.
   const impact = quote.estFeeBreakdown.swapImpact;
   if (impact === null) throw new Error('Bridge quote did not include swap impact.');
-  if (impact >= MAX_WITHDRAW_BRIDGE_IMPACT_PERCENT) {
-    throw new Error(
-      `Bridge swap impact is ${impact.toFixed(3)}%; it must stay below ${MAX_WITHDRAW_BRIDGE_IMPACT_PERCENT.toFixed(2)}%.`,
-    );
-  }
+  const refusal = withdrawalImpactError(impact, amount);
+  if (refusal) throw new Error(refusal);
   return { asset, quote };
 }
 

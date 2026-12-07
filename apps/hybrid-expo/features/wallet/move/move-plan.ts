@@ -27,14 +27,10 @@ export interface MoveTokenPlace {
   kind: 'token';
   token: SwapToken;
 }
-/** The To dial's final row: a prompt for the Swap token picker, not a place. */
-export interface MoveOtherPlace {
-  kind: 'other';
-}
 /** A From/To place: an app or a held Solana token. */
 export type MovePlace = MoveAppPlace | MoveTokenPlace;
-/** A To pick, including the `other` row; planMove treats `other` as "choose another To". */
-export type MoveDestination = MovePlace | MoveOtherPlace;
+/** A To pick: any place (the To list itself only offers the three apps, SOL and USDC). */
+export type MoveDestination = MovePlace;
 
 export const MOVE_APPS: readonly MoveAppKey[] = ['polymarket', 'phoenix', 'pacifica'] as const;
 
@@ -48,6 +44,8 @@ const APP_NAMES: Record<MoveAppKey, string> = {
 const MIN_SOL_LAMPORTS = 5_000_000;
 /** Native SOL, the same mint the Swap controller pins as `SOL.address`. */
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
+/** Solana USDC, the other token a move may end in. */
+const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const USDC_SYMBOL = 'USDC';
 
 /** Movable USD cash: Polymarket cash, Phoenix collateral, Pacifica availableToSpend. */
@@ -59,9 +57,9 @@ const APP_CASH: Record<MoveAppKey, (summary: WalletSummary) => number | null> = 
 
 /** One From/To list row; `place` is what a pick resolves to. */
 export interface MoveOption {
-  /** The app key, the token mint, or 'other'. */
+  /** The app key or the token mint. */
   id: string;
-  /** Row label: 'Polymarket' / 'Phoenix' / 'Pacifica' / token symbol / 'Other token…'. */
+  /** Row label: 'Polymarket' / 'Phoenix' / 'Pacifica' / token symbol. */
   name: string;
   place: MoveDestination;
   /** Apps: movable USD cash (0 when missing or zero). Tokens: the balance's USD value (null when unknown). */
@@ -96,9 +94,10 @@ export function moveSourcesFrom(summary: WalletSummary | null, heldTokens: SwapT
 }
 
 /**
- * To options: the three apps, then the held Solana tokens, then the final
- * `other` row ("Other token…") that opens the Swap token picker; a token
- * picked there is passed to planMove as `{ kind: 'token', token }`.
+ * To options: the three apps, then SOL and USDC, and nothing else. A move can
+ * start from any held token, but it only ends in an app, SOL or USDC: there is
+ * no "Other token…" row and no other held token in this list. (The caller's
+ * `heldTokens` already carries SOL and USDC; see move-token-rows.ts.)
  */
 export function moveDestinations(heldTokens: SwapToken[]): MoveOption[] {
   const appOptions: MoveOption[] = MOVE_APPS.map((app) => ({
@@ -107,7 +106,8 @@ export function moveDestinations(heldTokens: SwapToken[]): MoveOption[] {
     place: { kind: 'app', app },
     balanceUsd: null,
   }));
-  return [...appOptions, ...tokenOptions(heldTokens), { id: 'other', name: 'Other token…', place: { kind: 'other' }, balanceUsd: null }];
+  const endingTokens = heldTokens.filter((token) => token.address === SOL_MINT || token.address === USDC_MINT);
+  return [...appOptions, ...tokenOptions(endingTokens)];
 }
 
 function tokenOptions(heldTokens: SwapToken[]): MoveOption[] {
@@ -132,6 +132,12 @@ export type MoveStep =
 export interface MoveReason {
   line: string;
   strong: string;
+  /**
+   * The wallet has too little SOL for a Solana fee. The tile then shows the
+   * wallet's address with a copy button in place of `line` (the user's next
+   * step is to send SOL there); `line` stays as the plain-text fallback.
+   */
+  needsSol?: true;
 }
 
 /** A plan that can run. */
@@ -198,14 +204,13 @@ export function planMove(input: MovePlanInput): MovePlan {
     // Whole lamports: in floating point balance − (balance − 0.005) can land
     // just under 0.005 and wrongly refuse Max (issue #1062).
     if (Math.round(input.solBalanceUi * 10 ** 9) - Math.round(moved * 10 ** 9) < MIN_SOL_LAMPORTS) {
-      return { ok: false, reason: { line: 'Not possible · Add a little SOL for network fees', strong: 'Keep 0.005 SOL in your wallet' } };
+      return { ok: false, reason: { line: 'No SOL for network fees', strong: 'Keep 0.005 SOL in your wallet', needsSol: true } };
     }
   }
   return { ok: true, steps };
 }
 
 function samePlace(from: MovePlace, to: MoveDestination): boolean {
-  if (to.kind === 'other') return true;
   if (from.kind === 'app' && to.kind === 'app') return from.app === to.app;
   if (from.kind === 'token' && to.kind === 'token') return from.token.address === to.token.address;
   return false;

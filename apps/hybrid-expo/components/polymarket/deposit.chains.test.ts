@@ -36,7 +36,9 @@ describe('deposit sheet exact route allowlist', () => {
 
   it('enforces the documented sub-10bp offramp swap rule', () => {
     assert.match(API_SOURCE, /quote\.estFeeBreakdown\.swapImpact/);
-    assert.match(API_SOURCE, /impact >= MAX_WITHDRAW_BRIDGE_IMPACT_PERCENT/);
+    // The rule itself (percent limit plus dollar floor) is tested in
+    // features/polymarket/withdraw-impact.test.ts; the quote must feed it.
+    assert.match(API_SOURCE, /withdrawalImpactError\(impact, amount\)/);
     assert.doesNotMatch(API_SOURCE, /const impact = quote\.estFeeBreakdown\.totalImpact/);
   });
 });

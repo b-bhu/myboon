@@ -17,16 +17,13 @@ import {
   heldTokensFromBalances,
   SOL,
   SOL_FEE_RESERVE_LAMPORTS,
-  TOKEN_SEARCH_DEBOUNCE_MS,
   USDC,
 } from '@/features/swap/useSwapController';
 import { SwapTokenAvatar } from '@/features/swap/components/AssetSwap';
-import { SwapTokenPicker } from '@/features/swap/components/SwapTokenPicker';
 import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
 import { type SwapSliderFeeSplit, amountFontSize, formatTook } from '@/features/swap/swap.display';
 import { formatUsd, formatTokenNumber } from '@/features/swap/swap.format';
 import { formatAtomicAmount, sanitizeAmountInput } from '@/features/swap/swap.math';
-import { searchSwapTokens } from '@/features/swap/swap.api';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import type { SwapToken } from '@/features/swap/swap.types';
 import { useWallet } from '@/hooks/useWallet';
@@ -34,8 +31,9 @@ import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { PACIFICA_MARK_SVG, PHOENIX_MARK_SVG, POLYMARKET_MARK_SVG } from '@/features/home/marketBrandAssets';
 import { WalletNotConnectedPanel } from './WalletNotConnectedPanel';
 import { MoveLinkLine } from './MoveLinkLine';
+import { truncateAddress } from './ChainRow';
+import { useCopyAddress } from './useCopyAddress';
 import { walletBalanceClient } from '../wallet.balance-client';
-import { WalletSecondarySheet } from '../WalletSecondarySheet';
 import {
   moneyLocation,
   moveDestinations,
@@ -50,7 +48,8 @@ import {
 import { moveRunErrorLine, moveSignerGap, NOTHING_TO_CHECK } from '../move/move-run-store';
 import { useMoveRun } from '../move/useMoveRun';
 import { useMoveQuote2 } from '../move/useMoveQuote2';
-import { moveTokenRows } from '../move/move-token-rows';
+import { moveTokenRows, walletSolBalanceUi } from '../move/move-token-rows';
+import { moveNotPossibleLine } from '../move/move-errors';
 import type { MoveQuote, MoveQuoteTokens } from '../move/move-quote';
 import { applyMovePrefill, movePrefillVerb, type MovePrefill } from '../move-prefill';
 import { useWalletSummary } from '../useWalletSummary';
@@ -64,8 +63,8 @@ import { useWalletSummary } from '../useWalletSummary';
  *
  * Two columns with no chain dial: From ("WHAT YOU HOLD") lists the movable
  * app cash then the held Solana tokens (`moveSourcesFrom`, #1044), To ("WHERE
- * IT GOES") the same apps and tokens plus the "Other token…" row that opens
- * the Swap token sheet (`moveDestinations`). A row equal to the other side's
+ * IT GOES") the three apps plus SOL and USDC only (`moveDestinations`; no
+ * "Other token…" row, a move ends in an app, SOL or USDC). A row equal to the other side's
  * pick, or a From row with balance 0, is dimmed and not tappable. Defaults:
  * From = the From option with the highest USD balance, To = Solana USDC (or
  * Phoenix when From is Solana USDC); a prefilled app row (move-prefill.ts,
@@ -174,31 +173,6 @@ function MoveRow(props: {
   );
 }
 
-/** The To list's final prompt row (mock: "Other token…", Search) — opens the
- * Swap token sheet; picking a token there sets To to it. */
-function MoveOtherRow({ onOpen }: { onOpen: () => void }) {
-  return (
-    <Pressable
-      style={styles.row}
-      accessibilityRole="button"
-      accessibilityLabel="Move to another token"
-      onPress={onOpen}
-    >
-      <View style={[styles.appMark, styles.otherMark]}>
-        <MaterialIcons name="add" size={14} color={color.dim} />
-      </View>
-      <View style={styles.rowText}>
-        <Text style={styles.rowName} numberOfLines={1}>
-          Other token…
-        </Text>
-        <Text style={styles.rowSmall} numberOfLines={1}>
-          Search
-        </Text>
-      </View>
-    </Pressable>
-  );
-}
-
 /** The group label over a column's rows (mock .mv-grp: 10px mono uppercase
  * dim with a hairline after). */
 function MoveGroup({ label }: { label: string }) {
@@ -212,14 +186,36 @@ function MoveGroup({ label }: { label: string }) {
 
 /** The off slider: the grey ⊘ tile with the reason pair (mock .swipe.off:
  * the same 54-tall track dimmed, thumb on the card colour, dim slash). */
-function MoveSliderOff({ small, strong }: { small: string; strong: string }) {
+function MoveSliderOff({ small, strong, copyAddress }: { small: string; strong: string; copyAddress?: string }) {
+  const { copiedKey, handleCopy } = useCopyAddress();
+  const copied = copiedKey === 'move-fee';
   return (
-    <View accessible accessibilityLabel={small || strong} accessibilityState={{ disabled: true }} style={styles.offSlider}>
+    <View
+      accessible={copyAddress === undefined}
+      accessibilityLabel={small || strong}
+      accessibilityState={{ disabled: true }}
+      style={styles.offSlider}
+    >
       <View style={styles.offThumb}>
         <MaterialIcons name="block" size={22} color={color.dim} />
       </View>
       <View style={styles.offCopy}>
-        {small !== '' ? (
+        {copyAddress !== undefined ? (
+          // No SOL for fees: the user's next step is to send SOL here, so the
+          // small line is the wallet's address with a copy button.
+          <Pressable
+            onPress={() => void handleCopy('move-fee', copyAddress)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Copy your Solana wallet address"
+            style={styles.offAddress}
+          >
+            <Text numberOfLines={1} style={styles.offSmall}>
+              {truncateAddress(copyAddress)}
+            </Text>
+            <MaterialIcons name={copied ? 'check' : 'content-copy'} size={11} color={copied ? color.gold : color.dim} />
+          </Pressable>
+        ) : small !== '' ? (
           <Text numberOfLines={1} style={styles.offSmall}>
             {small}
           </Text>
@@ -352,15 +348,6 @@ export function MovePanel({
     const pre = applyMovePrefill(prefill);
     return { from: pre.from, to: pre.to };
   });
-  // The "Other token…" sheet and its search — the same "Your tokens" /
-  // search behaviour as Swap's picker.
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [tokenQuery, setTokenQuery] = useState('');
-  const [tokenResults, setTokenResults] = useState<SwapToken[]>([]);
-  const [tokenResultsFor, setTokenResultsFor] = useState('');
-  const [tokenLoading, setTokenLoading] = useState(false);
-  const [tokenError, setTokenError] = useState(false);
-  const [tokenRetryKey, setTokenRetryKey] = useState(0);
 
   // The live move (#1050): the run lives in the module-level store, so leaving
   // this tab or the Wallet never stops it. While a run is on, the lists and
@@ -373,7 +360,6 @@ export function MovePanel({
   // A tap-requote bumps this, giving the held plan a fresh identity so the
   // quote hook's effect re-runs without changing its content.
   const [reQuote, setReQuote] = useState(0);
-  const tokenResultsForRef = useRef('');
 
   // The link line's live geometry (#1063, the mock's drawWires): the rows
   // row's size (the line's coordinate space), each list's scroll offset and
@@ -427,47 +413,10 @@ export function MovePanel({
     };
   }, [wallet.connected, wallet.sessionKey, solanaAddress, mover.refreshTick]);
 
-  // Token search (the swap controller's spec-3.4 pattern): the empty query is
-  // the Popular list, fetched once; a typed query follows after a pause.
-  useEffect(() => {
-    if (!pickerOpen) return;
-    const query = tokenQuery.trim();
-    if (query === '' && tokenResultsForRef.current === '') {
-      setTokenLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setTokenLoading(true);
-    const timer = setTimeout(
-      () => {
-        void searchSwapTokens(query)
-          .then((results) => {
-            if (cancelled) return;
-            tokenResultsForRef.current = query;
-            setTokenResults(results);
-            setTokenResultsFor(query);
-            setTokenError(false);
-          })
-          .catch(() => {
-            if (!cancelled) setTokenError(true);
-          })
-          .finally(() => {
-            if (!cancelled) setTokenLoading(false);
-          });
-      },
-      query === '' ? 0 : TOKEN_SEARCH_DEBOUNCE_MS,
-    );
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [pickerOpen, tokenQuery, tokenRetryKey]);
-
-  // The two lists (#1044), through Move's own token rule (#1063): the SOLANA
-  // WALLET groups list SOL, USDC, and held tokens worth $0.01 or more,
-  // biggest USD value first — dust and unpriced tokens are reachable only
-  // through "Other token…" search (whose sheet still takes the full held
-  // list). The full `heldTokens` stays for the balances, the quotes and the
+  // The two lists (#1044), through Move's own token rule (#1063): From lists
+  // SOL, USDC, and held tokens worth $0.01 or more, biggest USD value first;
+  // To lists the three apps plus SOL and USDC only — a move ends in an app, SOL
+  // or USDC. The full `heldTokens` stays for the balances, the quotes and the
   // picks (Swap's held-token list keeps its behaviour). While the balances
   // load the lists stay app-only, as shipped.
   const walletTokens = useMemo(() => (heldTokens === null ? [] : moveTokenRows(heldTokens)), [heldTokens]);
@@ -498,8 +447,6 @@ export function MovePanel({
   // whenever the lists change; a picked side (never null again) never moves.
   // A side that carries a prefill pins the OTHER side's default to Solana
   // USDC (the issue's prefill rule), ahead of the usual highest-USD pick.
-  // (The lists' places are app or token; only the To list's `other` row is a
-  // mere prompt, so the assertions below never see it.)
   const fromPick = useMemo<SidePick>(
     () =>
       picks.from ??
@@ -517,17 +464,6 @@ export function MovePanel({
     const fromIsUsdc = fromPick.place.kind === 'token' && fromPick.place.token.address === USDC.address;
     return { place: fromIsUsdc ? { kind: 'app', app: 'phoenix' } : usdcPlace, prefilled: false };
   }, [picks.to, picks.from, fromPick, usdcPlace]);
-
-  // A token picked through "Other token…" (#1063) that the held list does not
-  // carry: it lands at the end of the To token group as a normal token row —
-  // the symbol, "Solana" as the small line — so the pick has its anchor row
-  // and the line has its end.
-  const toList = useMemo<MoveOption[]>(() => {
-    if (picks.to === null || toPick.place.kind !== 'token') return destinations;
-    const token = toPick.place.token;
-    if (destinations.some((option) => option.id === token.address)) return destinations;
-    return [...destinations, { id: token.address, name: token.symbol, place: { kind: 'token', token }, balanceUsd: token.usdValue ?? null }];
-  }, [destinations, picks.to, toPick]);
 
   const dataLoading = heldTokens === null || (summary.summary === null && summary.loading);
   // Nothing to move: every From balance is 0 (an app's cash, or a listed
@@ -571,11 +507,11 @@ export function MovePanel({
     return amountValue * (fromHolding.usdValue / balance);
   }, [amount, fromPick, fromHolding]);
 
-  // The wallet's SOL, as typed; the planner's fee check reads it.
-  const solBalanceUi = useMemo<number | null>(
-    () => holdingUi(heldTokens?.find((token) => token.address === SOL.address)),
-    [heldTokens],
-  );
+  // The wallet's SOL, as typed; the planner's fee check reads it. Null only
+  // while the balances load: a wallet with no SOL entry holds 0, and the check
+  // must refuse then, not skip (a move needing a Solana fee would start and
+  // fail halfway).
+  const solBalanceUi = useMemo<number | null>(() => walletSolBalanceUi(heldTokens), [heldTokens]);
 
   const plan = useMemo<MovePlan>(() => {
     if (dataLoading) return { ok: false, reason: { line: 'Enter an amount', strong: '' } };
@@ -682,13 +618,6 @@ export function MovePanel({
       setAmount((typed) => sanitizeAmountInput(typed, decimals));
     }
   }, []);
-  const pickOtherToken = useCallback((token: SwapToken) => {
-    setPicks((current) => {
-      if (current.to && idOf(current.to.place) === token.address) return current;
-      return { ...current, to: { place: { kind: 'token', token }, prefilled: false } };
-    });
-  }, []);
-
   const onAmount = useCallback(
     (typed: string) => setAmount(sanitizeAmountInput(typed, fromToken.decimals)),
     [fromToken.decimals],
@@ -743,12 +672,6 @@ export function MovePanel({
       mover.start(quotePlan, move.quote, fromPick.place, toPick.place, Number(amount.trim()));
     }
   }, [refreshFailed, reQuoteTap, quotePlan, move.quote, onStartMove, mover, fromPick, toPick, amount]);
-
-  const openPicker = useCallback(() => {
-    setTokenQuery('');
-    tokenResultsForRef.current = '';
-    setPickerOpen(true);
-  }, []);
 
   // The link line's two ends (#1063, the mock's drawWires): from the picked
   // From row's right edge — the column's edge, the rows fill it — to the
@@ -881,9 +804,12 @@ export function MovePanel({
     sliderBody = <MoveSliderOff small="Not possible · This wallet can't sign this move" strong="Connect a different wallet" />;
   } else {
     const reason = quotePlan.ok ? null : quotePlan.reason;
-    const small = reason !== null ? reason.line : `Not possible · ${move.error ?? ''}`;
+    const small = reason !== null ? reason.line : moveNotPossibleLine(move.error);
     const strong = reason !== null ? reason.strong : 'Try a different amount';
-    sliderBody = <MoveSliderOff small={small} strong={strong} />;
+    // A plan refused for lack of SOL shows the wallet's address with a copy
+    // button where the small line would be.
+    const copyAddress = reason?.needsSol && solanaAddress ? solanaAddress : undefined;
+    sliderBody = <MoveSliderOff small={small} strong={strong} copyAddress={copyAddress} />;
   }
 
   // A list's rows for one side: the groups (mock), each row's small line,
@@ -971,10 +897,9 @@ export function MovePanel({
             onScroll={onToScroll}
           >
             <MoveGroup label="APPS" />
-            {rowsFor('to', appRowsOf(toList))}
+            {rowsFor('to', appRowsOf(destinations))}
             <MoveGroup label="SOLANA WALLET" />
-            {rowsFor('to', heldTokenRows(toList))}
-            <MoveOtherRow onOpen={moveHeld ? () => undefined : openPicker} />
+            {rowsFor('to', heldTokenRows(destinations))}
           </ScrollView>
           {wire !== null ? (
             <MoveLinkLine width={rowsGeom.width} height={rowsGeom.height} from={wire.from} to={wire.to} />
@@ -1065,27 +990,6 @@ export function MovePanel({
       <View ref={sliderRowRef} onLayout={onSliderRowLayout} style={styles.sliderRow}>
         {sliderBody}
       </View>
-
-      <WalletSecondarySheet
-        visible={pickerOpen}
-        title="Choose Move asset"
-        onClose={() => setPickerOpen(false)}
-      >
-        <SwapTokenPicker
-          query={tokenQuery}
-          onQuery={setTokenQuery}
-          loading={tokenLoading}
-          error={tokenError}
-          held={heldTokens ?? []}
-          remote={tokenResults}
-          remoteFor={tokenResultsFor}
-          onRetry={() => setTokenRetryKey((value) => value + 1)}
-          onSelect={(token) => {
-            setPickerOpen(false);
-            pickOtherToken(token);
-          }}
-        />
-      </WalletSecondarySheet>
     </View>
   );
 }
@@ -1184,7 +1088,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  otherMark: { borderRadius: 12, borderWidth: 0.5, borderColor: color.border },
   rowText: { flex: 1, minWidth: 0, gap: 1 },
   rowName: { color: color.text, fontSize: 13, fontWeight: '600' },
   rowSmall: { color: color.dim, fontSize: 10.5, fontFamily: 'monospace' },
@@ -1279,5 +1182,6 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   offSmall: { color: color.dim, fontSize: 10.5, fontWeight: '500', fontFamily: 'monospace', letterSpacing: 0.6 },
+  offAddress: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
   offStrong: { color: color.dim, fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
 });
