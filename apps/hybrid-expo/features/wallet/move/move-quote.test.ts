@@ -124,9 +124,10 @@ const SOL_TO_PACIFICA: MovePlan = planMove({
   fromBalanceUi: null,
   solBalanceUi: null,
 });
+// A rejected plan (the same place on both sides): there is nothing to quote.
 const UNPICKED_PLAN: MovePlan = planMove({
   from: { kind: 'token', token: USDC_TOKEN },
-  to: { kind: 'other' },
+  to: { kind: 'token', token: USDC_TOKEN },
   amountUi: 10,
   amountUsd: 10,
   fromBalanceUi: null,

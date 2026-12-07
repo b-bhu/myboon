@@ -2,10 +2,10 @@
  * Move's own Solana-wallet token rule (issue #1063; mock frames
  * "1. Action panel: four modes, one height" > "Move" — the SOLANA WALLET
  * groups): the groups list SOL, USDC, and held tokens worth $0.01 or more,
- * biggest USD value first. Spam, dust and unpriced tokens are reachable only
- * through the "Other token…" search, which already shows Swap's unverified
- * badge. Swap's held-token list (`heldTokensFromBalances`) keeps its
- * behaviour — this rule runs on top of its output and is Move's alone.
+ * biggest USD value first. Spam, dust and unpriced tokens are not listed (the
+ * "Other token…" search is gone from Move's To list; a move ends only in an
+ * app, SOL or USDC). Swap's held-token list (`heldTokensFromBalances`) keeps
+ * its behaviour — this rule runs on top of its output and is Move's alone.
  *
  * Pure module, no React, no network. SOL and USDC are listed even when the
  * balances feed has no entry for them (a wallet with neither still shows the
@@ -36,6 +36,21 @@ const FEATURED_ROWS: readonly SwapToken[] = [SOL_ROW, USDC_ROW];
  * the two featured rows without a balance entry -- sorts last, with the
  * held feed's own symbol tie-break).
  */
+/**
+ * The wallet's SOL for the planner's fee check, in SOL. `null` only while the
+ * balances are still loading. Once they are loaded, a wallet that holds no SOL
+ * has no SOL entry in the feed, and that is 0 — not "unknown": reading it as
+ * unknown skipped the check, so a move needing a Solana fee could start with
+ * nothing to pay it and fail halfway. An entry that cannot be read also counts
+ * as 0, so the check refuses rather than passes.
+ */
+export function walletSolBalanceUi(heldTokens: SwapToken[] | null): number | null {
+  if (heldTokens === null) return null;
+  const sol = heldTokens.find((token) => token.address === SOL_MINT);
+  if (sol === undefined || sol.balanceAtomic === undefined || !/^\d+$/.test(sol.balanceAtomic)) return 0;
+  return Number(BigInt(sol.balanceAtomic)) / 10 ** sol.decimals;
+}
+
 export function moveTokenRows(heldTokens: SwapToken[]): SwapToken[] {
   const listed = heldTokens.filter(
     (token) =>

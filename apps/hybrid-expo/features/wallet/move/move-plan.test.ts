@@ -82,6 +82,8 @@ const PLACES: readonly MovePlace[] = [polymarket, phoenix, pacifica, usdc, sol, 
 const PLACE_NAMES = ['Polymarket', 'Phoenix', 'Pacifica', 'USDC', 'SOL', 'JUP'];
 
 const SAME_PLACE: MoveReason = { line: 'Not possible · Pick two different places', strong: 'Choose another To' };
+/** Too little SOL for a Solana fee: the tile shows the wallet address + copy in place of the small line. */
+const NEEDS_SOL: MoveReason = { line: 'No SOL for network fees', strong: 'Keep 0.005 SOL in your wallet', needsSol: true };
 
 /** The issue's route table, as literal cells; null marks "not possible (same place)". */
 const ROUTE_TABLE: (readonly string[] | null)[][] = [
@@ -175,15 +177,23 @@ describe('Move planner routes', () => {
   });
 
   describe('moveDestinations', () => {
-    it('ends with the Other token… row', () => {
+    it('offers the three apps, SOL and USDC — no Other token… row', () => {
       const destinations = moveDestinations([SOL_TOKEN, USDC_TOKEN]);
       assert.deepStrictEqual(
         destinations.map((opt) => opt.id),
-        ['polymarket', 'phoenix', 'pacifica', SOL_MINT, USDC_MINT, 'other'],
+        ['polymarket', 'phoenix', 'pacifica', SOL_MINT, USDC_MINT],
       );
-      const last = destinations[destinations.length - 1];
-      assert.deepStrictEqual(last.place, { kind: 'other' });
-      assert.equal(last.name, 'Other token…');
+      assert.ok(destinations.every((opt) => opt.place.kind === 'app' || opt.place.kind === 'token'));
+      assert.ok(!destinations.some((opt) => opt.name === 'Other token…'));
+    });
+
+    it('does not offer any other held token as a destination, though it can still be a source', () => {
+      const held = [JUP_TOKEN, SOL_TOKEN, USDC_TOKEN];
+      assert.deepStrictEqual(
+        moveDestinations(held).map((opt) => opt.id),
+        ['polymarket', 'phoenix', 'pacifica', SOL_MINT, USDC_MINT],
+      );
+      assert.ok(moveSourcesFrom(summaryFixture(1, 1, 1), held).some((opt) => opt.id === JUP_MINT));
     });
   });
 
@@ -262,15 +272,11 @@ describe('Move planner routes', () => {
     });
 
     it('SOL below 0.005 left over rejects the Solana legs', () => {
-      expectReject(planRequest(usdc, sol, { solBalanceUi: 0.0049 }), {
-        line: 'Not possible · Add a little SOL for network fees',
-        strong: 'Keep 0.005 SOL in your wallet',
-      });
+      // `needsSol` tells the tile to show the wallet address and a copy button
+      // in place of the small line.
+      expectReject(planRequest(usdc, sol, { solBalanceUi: 0.0049 }), NEEDS_SOL);
       // A SOL source pays the fees out of what it is moving.
-      expectReject(planRequest(sol, phoenix, { amountUi: 0.4, amountUsd: 0.4, solBalanceUi: 0.404 }), {
-        line: 'Not possible · Add a little SOL for network fees',
-        strong: 'Keep 0.005 SOL in your wallet',
-      });
+      expectReject(planRequest(sol, phoenix, { amountUi: 0.4, amountUsd: 0.4, solBalanceUi: 0.404 }), NEEDS_SOL);
       assert.ok(expectOk(planRequest(usdc, sol, { solBalanceUi: 0.005 })).length >= 1);
       assert.ok(expectOk(planRequest(sol, phoenix, { amountUi: 0.4, amountUsd: 0.4, solBalanceUi: 0.41 })).length >= 1);
     });
@@ -281,10 +287,7 @@ describe('Move planner routes', () => {
       // 0.092155777 − 0.087155777 is 0.004999999999… in floating point.
       expectOk(planRequest(sol, phoenix, { amountUi: 0.087155777, fromBalanceUi: 0.092155777, solBalanceUi: 0.092155777 }));
       // One more lamport typed: 92_155_777 − 8_720_000 leaves 4_955_777 lamports.
-      expectReject(planRequest(sol, phoenix, { amountUi: 0.0872, fromBalanceUi: 0.092155777, solBalanceUi: 0.092155777 }), {
-        line: 'Not possible · Add a little SOL for network fees',
-        strong: 'Keep 0.005 SOL in your wallet',
-      });
+      expectReject(planRequest(sol, phoenix, { amountUi: 0.0872, fromBalanceUi: 0.092155777, solBalanceUi: 0.092155777 }), NEEDS_SOL);
     });
 
     it('a plan of only a Polymarket withdraw needs no SOL at all', () => {
@@ -299,10 +302,6 @@ describe('Move planner routes', () => {
       });
     });
 
-    it('the Other token… row stays a prompt until the picker resolves it', () => {
-      expectReject(planRequest(polymarket, { kind: 'other' }), SAME_PLACE);
-      expectReject(planRequest(sol, { kind: 'other' }), SAME_PLACE);
-    });
   });
 });
 

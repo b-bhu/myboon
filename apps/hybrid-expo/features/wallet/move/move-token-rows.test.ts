@@ -11,7 +11,9 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { moveTokenRows } from './move-token-rows';
+import { moveTokenRows, walletSolBalanceUi } from './move-token-rows';
+import { planMove } from './move-plan';
+import type { MovePlace } from './move-plan';
 import type { SwapToken } from '@/features/swap/swap.types';
 
 /** The two featured mints, exactly as the rule pins them. */
@@ -81,5 +83,70 @@ describe('moveTokenRows (#1063: SOLANA WALLET lists SOL, USDC and tokens worth $
 
   it('answers an empty feed with the two featured rows', () => {
     assert.deepEqual(symbolsOf(moveTokenRows([])), ['SOL', 'USDC']);
+  });
+});
+
+describe('walletSolBalanceUi + planMove: a wallet with no SOL cannot start a move that needs a Solana fee', () => {
+  const polymarket: MovePlace = { kind: 'app', app: 'polymarket' };
+  const phoenix: MovePlace = { kind: 'app', app: 'phoenix' };
+  const sol: MovePlace = { kind: 'token', token: { address: SOL_MINT, symbol: 'SOL', name: 'Solana', decimals: 9 } };
+  const usdc: MovePlace = { kind: 'token', token: { address: USDC_MINT, symbol: 'USDC', name: 'USD Coin', decimals: 6 } };
+  const jup: MovePlace = { kind: 'token', token: held({ symbol: 'JUP', usdValue: 3 }) };
+  const REFUSED = 'No SOL for network fees';
+
+  const plan = (from: MovePlace, to: MovePlace, solBalanceUi: number | null) =>
+    planMove({ from, to, amountUi: 3, amountUsd: 3, fromBalanceUi: 100, solBalanceUi });
+
+  it('is unknown only while the balances load', () => {
+    assert.equal(walletSolBalanceUi(null), null);
+  });
+
+  it('reads a missing SOL entry (a wallet that holds none) as 0, not unknown', () => {
+    assert.equal(walletSolBalanceUi([]), 0);
+    assert.equal(walletSolBalanceUi([USDC_HOLD]), 0);
+  });
+
+  it('reads an unreadable SOL entry as 0, so the check refuses instead of passing', () => {
+    assert.equal(walletSolBalanceUi([held({ address: SOL_MINT, symbol: 'SOL', decimals: 9, balanceAtomic: 'oops' })]), 0);
+    assert.equal(walletSolBalanceUi([held({ address: SOL_MINT, symbol: 'SOL', decimals: 9 })]), 0);
+  });
+
+  it('reads the SOL a wallet holds', () => {
+    assert.equal(walletSolBalanceUi([held({ address: SOL_MINT, symbol: 'SOL', decimals: 9, balanceAtomic: '10000000' })]), 0.01);
+  });
+
+  it('with 0 SOL, every route that has a Solana step is refused up front', () => {
+    const solBalance = walletSolBalanceUi([]);
+    for (const [from, to] of [
+      [polymarket, sol], // withdraw, then a swap
+      [usdc, sol], // a swap
+      [usdc, phoenix], // a deposit
+      [polymarket, phoenix], // withdraw, then a deposit
+      [phoenix, usdc], // a withdraw
+      [jup, usdc], // a swap
+    ] as [MovePlace, MovePlace][]) {
+      const answer = plan(from, to, solBalance);
+      assert.equal(answer.ok, false);
+      if (!answer.ok) {
+        assert.equal(answer.reason.line, REFUSED);
+        assert.equal(answer.reason.needsSol, true); // the tile shows the address + copy button
+        assert.equal(answer.reason.strong, 'Keep 0.005 SOL in your wallet');
+      }
+    }
+  });
+
+  it('with 0 SOL, Polymarket → Solana USDC is still allowed (a gasless withdraw, no Solana step)', () => {
+    assert.equal(plan(polymarket, usdc, walletSolBalanceUi([])).ok, true);
+  });
+
+  it('while the balances still load, the check does not refuse (the panel waits on the data)', () => {
+    assert.equal(plan(usdc, sol, walletSolBalanceUi(null)).ok, true);
+  });
+
+  it('with enough SOL the same routes go ahead', () => {
+    const solBalance = walletSolBalanceUi([held({ address: SOL_MINT, symbol: 'SOL', decimals: 9, balanceAtomic: '50000000' })]);
+    assert.equal(solBalance, 0.05);
+    assert.equal(plan(polymarket, sol, solBalance).ok, true);
+    assert.equal(plan(usdc, phoenix, solBalance).ok, true);
   });
 });

@@ -33,6 +33,7 @@ import type { SendUsdcSignTransaction } from '@/features/wallet/send-transfer';
 import { depositSolanaToPolymarket, POLYMARKET_MAX_POLLS, POLYMARKET_POLL_MS, POLYMARKET_TIMEOUT_MS, withdrawPolymarketToSolana } from './polymarket';
 import type { PolymarketLegDeps } from './polymarket';
 import { MoveStepCancelled, MoveStepFailed, MoveStepUnknown } from '../move-errors';
+import { withdrawalImpactError } from '@/features/polymarket/withdraw-impact';
 
 const fixturesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '__fixtures__');
 const loadFixture = <T>(name: string): T => JSON.parse(readFileSync(path.join(fixturesDir, name), 'utf8')) as T;
@@ -83,12 +84,6 @@ const SOLANA_USDC_MINT = bridgeQuoteFixture._source.body.toTokenAddress;
 const PUBLIC_POLYGON_ADDRESS = depositAddressesFixture._source.address;
 const PUBLIC_SOLANA_ADDRESS = bridgeQuoteFixture._source.body.recipientAddress;
 const SVM_DEPOSIT = depositAddressesFixture.address.svm;
-
-/**
- * The recorded quote's swap impact (0.027…) passes the cap the modals
- * enforce; mirrors MAX_WITHDRAW_BRIDGE_IMPACT_PERCENT of polymarket.api.
- */
-const MAX_IMPACT_LIMIT = 0.1;
 
 const solanaUsdcAsset = supportedAssetsFixture.supportedAssets.find(
   (asset) => asset.chainId === SOLANA_CHAIN_ID && asset.token.address === SOLANA_USDC_MINT,
@@ -166,9 +161,9 @@ function replayDeps(options: ReplayOptions = {}): { deps: PolymarketLegDeps; sta
         throw new Error(`Minimum withdrawal is $${solanaUsdcAsset.minCheckoutUsd.toFixed(2)} USDC.`);
       }
       const impact = options.impactOverride ?? (recordedQuote.estFeeBreakdown.swapImpact as number);
-      if (impact >= MAX_IMPACT_LIMIT) {
-        throw new Error(`Bridge swap impact is ${impact.toFixed(3)}%; it must stay below ${MAX_IMPACT_LIMIT.toFixed(2)}%.`);
-      }
+      // The real rule (percent limit plus dollar floor), not a copy of it.
+      const refusal = withdrawalImpactError(impact, params.amount);
+      if (refusal) throw new Error(refusal);
       return {
         amount: params.amount,
         solanaAddress: params.solanaAddress,
@@ -334,14 +329,24 @@ describe('withdrawPolymarketToSolana', () => {
   });
 
   it('surfaces the swap-impact refusal message', async () => {
+    // 0.15% of $500 is 75 cents: over the limit and over the dollar floor.
     const { deps, state } = replayDeps({ impactOverride: 0.15 });
 
     await assert.rejects(
-      () => withdrawPolymarketToSolana({ client, amountUsd: 25, solanaAddress: PUBLIC_SOLANA_ADDRESS }, deps),
+      () => withdrawPolymarketToSolana({ client, amountUsd: 500, solanaAddress: PUBLIC_SOLANA_ADDRESS }, deps),
       (err: unknown) => err instanceof MoveStepFailed
-        && err.message === `Bridge swap impact is 0.150%; it must stay below ${MAX_IMPACT_LIMIT.toFixed(2)}%.`,
+        && err.message === withdrawalImpactError(0.15, 500)
+        && err.message.startsWith('Bridge swap impact is 0.150%'),
     );
     assert.equal(state.submitCalls.length, 0);
+  });
+
+  it('a small amount over the percent limit still goes ahead (cents, not dollars)', async () => {
+    // 0.5% of $3 is about a cent and a half: the quote is accepted.
+    const { deps, state } = replayDeps({ impactOverride: 0.51, withdrawStates: ['STATE_CONFIRMED'] });
+
+    await withdrawPolymarketToSolana({ client, amountUsd: 3, solanaAddress: PUBLIC_SOLANA_ADDRESS }, deps);
+    assert.equal(state.submitCalls.length, 1);
   });
 
   it('a final failure state rejects with the money-safe message and warns the raw text', async () => {
