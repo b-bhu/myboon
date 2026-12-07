@@ -15,6 +15,7 @@ import { tokens } from '@/theme/tokens';
 import { meteoraClient } from '@/features/meteora/meteora.client';
 import type { MeteoraExecutionUpdate, MeteoraOperationState } from '@/features/meteora/meteora.form';
 import { meteoraPositionActionsAdapter } from '@/features/meteora/meteora.position-actions';
+import { meteoraContextWallet } from '@/features/meteora/meteora.wallet-send';
 import type {
   MeteoraClaimPreview,
   MeteoraPositionSummary,
@@ -162,29 +163,9 @@ export function MeteoraPositionActionSheet({
       },
       poolFreshness: { state: 'fresh' as const, source: 'meteora_data_api' as const, servedAt: new Date().toISOString(), ageMs: 0 },
       walletAddress: wallet.address,
-      wallet: {
-        connected: wallet.connected,
-        address: wallet.address,
-        source: wallet.source,
-        isPreparing: 'isPreparing' in wallet ? wallet.isPreparing : false,
-        signAndSendTransaction: typeof wallet.signAndSendTransaction === 'function'
-          ? (transaction: unknown) => (
-            wallet.signAndSendTransaction as (value: unknown) => Promise<unknown>
-          )(transaction)
-          : null,
-      },
+      wallet: meteoraContextWallet(wallet),
       connection: wallet.connection,
-      getWalletSnapshot: () => ({
-        connected: wallet.connected,
-        address: wallet.address,
-        source: wallet.source,
-        isPreparing: 'isPreparing' in wallet ? wallet.isPreparing : false,
-        signAndSendTransaction: typeof wallet.signAndSendTransaction === 'function'
-          ? (transaction: unknown) => (
-            wallet.signAndSendTransaction as (value: unknown) => Promise<unknown>
-          )(transaction)
-          : null,
-      }),
+      getWalletSnapshot: () => meteoraContextWallet(wallet),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pool, wallet.address, wallet.connected, wallet.source, wallet.connection]);

@@ -120,6 +120,8 @@ export interface MeteoraPrepareContext {
     source?: string;
     isPreparing?: boolean;
     signAndSendTransaction?: ((transaction: unknown) => Promise<unknown>) | null;
+    /** Sign only (an email or Google wallet has no send): Meteora signs, then sends itself (#1083). */
+    signTransaction?: ((transaction: unknown) => Promise<unknown>) | null;
   };
   connection: unknown;
   getWalletSnapshot?: () => MeteoraPrepareContext['wallet'];
