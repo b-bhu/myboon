@@ -48,6 +48,7 @@ import { MeteoraPositionReviewSheet } from '@/features/meteora/components/meteor
 import { isMeteoraReviewCurrent, type MeteoraPositionReview } from '@/features/meteora/meteora.review';
 import { estimateAutoFillAmounts } from '@/features/meteora/meteora.auto-fill';
 import { createMeteoraRecoveryCoordinator } from '@/features/meteora/meteora.recovery';
+import { meteoraContextWallet, walletCanSend } from '@/features/meteora/meteora.wallet-send';
 import { getMeteoraPreviewBlocker, getMeteoraPreviewCta } from '@/features/meteora/meteora.preview-cta';
 import { isEmptyTokenAmount, validateMeteoraPositionDraft } from '@/features/meteora/meteora.position-validation';
 import { applyDefaultTokenRange, getPositionTokenMode } from '@/features/meteora/meteora.position-range';
@@ -722,7 +723,6 @@ export function MeteoraPoolPhaseTwoScreen({
       !pool
       || !freshness
       || !walletReady
-      || wallet.source === 'privy'
       || !adapter.recoverPending
       || executionRunningRef.current
     ) {
@@ -1251,7 +1251,7 @@ export function MeteoraPoolPhaseTwoScreen({
       await onRefresh();
       return;
     }
-    if (wallet.source === 'privy' || typeof wallet.signAndSendTransaction !== 'function') {
+    if (!walletCanSend(wallet)) {
       setOperationState('error');
       setOperationMessage('This wallet can view Meteora, but it cannot sign Solana transactions.');
       return;
@@ -1378,8 +1378,7 @@ export function MeteoraPoolPhaseTwoScreen({
     previewExpired,
     stalePool: !!stalePool,
     walletConnected: walletReady,
-    walletSupported: wallet.source !== 'privy'
-      && typeof wallet.signAndSendTransaction === 'function',
+    walletSupported: walletCanSend(wallet),
     operationState,
     addMode: !!addModePosition,
   });
@@ -2143,17 +2142,7 @@ async function prepareAddModePreview(
 }
 
 function executionWallet(wallet: ReturnType<typeof useWallet>) {
-  return {
-    connected: wallet.connected,
-    address: wallet.address,
-    source: wallet.source,
-    isPreparing: 'isPreparing' in wallet ? wallet.isPreparing : false,
-    signAndSendTransaction: typeof wallet.signAndSendTransaction === 'function'
-      ? (transaction: unknown) => (
-        wallet.signAndSendTransaction as (value: unknown) => Promise<unknown>
-      )(transaction)
-      : null,
-  };
+  return meteoraContextWallet(wallet);
 }
 
 const styles = StyleSheet.create({

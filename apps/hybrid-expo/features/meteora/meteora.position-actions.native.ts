@@ -3,6 +3,7 @@ import type { Connection, Transaction } from '@solana/web3.js';
 import { METEORA_RPC_URL, METEORA_RPC_WS_URL } from './meteora.config';
 import { PACIFIC_ENV } from '@/features/perps/pacific.config';
 import { assertMeteoraWalletNetwork } from './meteora.network';
+import { sendFor } from './meteora.wallet-send';
 import {
   createMeteoraExecutionController,
   createMeteoraPendingStore,
@@ -158,32 +159,31 @@ async function runExecution(
 ): Promise<MeteoraExecuteResult> {
   assertMeteoraWalletNetwork(PACIFIC_ENV === 'testnet' ? 'devnet' : 'mainnet-beta');
   if (!context.walletAddress) throw new Error('Connect a Solana wallet before continuing.');
+  const connection = isExecutionConnection(context.connection) ? context.connection : sdk.connection;
+  // An email or Google wallet has no send: sign with it, then send here (#1083).
+  const send = sendFor(context.wallet, connection);
   const wallet = {
     connected: context.wallet.connected,
     address: context.wallet.address,
     source: context.wallet.source === 'privy' ? 'privy' as const : 'mwa' as const,
     isPreparing: context.wallet.isPreparing,
-    signAndSendTransaction: context.wallet.signAndSendTransaction
-      ? async (transaction: Transaction) => normalizeWalletResult(
-        await context.wallet.signAndSendTransaction?.(transaction),
-      )
+    signAndSendTransaction: send
+      ? async (transaction: Transaction) => normalizeWalletResult(await send(transaction))
       : undefined,
   };
-  const connection = isExecutionConnection(context.connection) ? context.connection : sdk.connection;
   const controller = createMeteoraExecutionController({
     connection,
     pendingStore,
     getWalletSnapshot: () => {
       const current = context.getWalletSnapshot?.() ?? context.wallet;
+      const currentSend = sendFor(current, connection);
       return {
         connected: current.connected,
         address: current.address,
         source: current.source === 'privy' ? 'privy' : 'mwa',
         isPreparing: current.isPreparing,
-        signAndSendTransaction: current.signAndSendTransaction
-          ? async (transaction: Transaction) => normalizeWalletResult(
-            await current.signAndSendTransaction?.(transaction),
-          )
+        signAndSendTransaction: currentSend
+          ? async (transaction: Transaction) => normalizeWalletResult(await currentSend(transaction))
           : undefined,
       };
     },
