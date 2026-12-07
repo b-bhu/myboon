@@ -13,7 +13,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { computeWalletTotals, isTotalPartial } from './wallet.totals';
+import { computeSolanaChainTotal, computeWalletTotals, isTotalPartial } from './wallet.totals';
 import type {
   WalletProtocolId,
   WalletSourceState,
@@ -59,6 +59,37 @@ function sources(overrides: Partial<Record<WalletProtocolId, WalletSourceState>>
     ...overrides,
   };
 }
+
+describe('computeSolanaChainTotal (the Solana chain row)', () => {
+  it('does not count Polymarket: its cash is on Polygon, not Solana', () => {
+    // The reported case: $3 in Polymarket, nothing on Solana.
+    const state = sources({
+      spot: resolved(0),
+      meteora: resolved(0),
+      phoenix: resolved(0),
+      pacifica: resolved(0),
+      polymarket: resolved(3),
+    });
+    assert.equal(computeSolanaChainTotal(state), 0);
+    assert.equal(computeWalletTotals(state).totalUsd, 3); // the portfolio still counts it once
+  });
+
+  it('adds the Solana venues together', () => {
+    assert.equal(
+      computeSolanaChainTotal(sources({ spot: resolved(100), phoenix: resolved(300), polymarket: resolved(100) })),
+      400,
+    );
+  });
+
+  it('is null while no Solana venue has a value, even if Polymarket does', () => {
+    assert.equal(computeSolanaChainTotal(sources({ polymarket: resolved(3) })), null);
+    assert.equal(computeSolanaChainTotal(sources({ spot: loadingCold(), pacifica: failedCold() })), null);
+  });
+
+  it('keeps a stale or retrying venue\'s last value, like the portfolio total', () => {
+    assert.equal(computeSolanaChainTotal(sources({ spot: stale(50), phoenix: loadingWarm(25) })), 75);
+  });
+});
 
 describe('computeWalletTotals', () => {
   it('sums every venue that holds a value, and the mix shares add to 1', () => {
