@@ -419,7 +419,7 @@ export function HomeWalletOverview({
               <MovePanel
                 key={moveHandoff}
                 solanaAddress={chainAddress('solana')}
-                evmAddress={chainAddress('evm')}
+                evmAddress={summaryEvm}
                 onConnect={onConnect}
                 onBusyChange={setTradeBusy}
                 prefill={movePrefill ?? undefined}
@@ -461,8 +461,16 @@ export function HomeWalletOverview({
           showsVerticalScrollIndicator={false}
           scrollEventThrottle={16}
           refreshControl={
-            refreshAllowed ? (
+            // Android: mounting or unmounting the control re-wraps the list in a
+            // new native view and silently resets its scroll offset to 0, while
+            // the sheet's shared scroll value still says "fully raised" — so the
+            // panel went blank right after a scroll (the empty block above
+            // Portfolio). Keep it mounted and only switch it on at the top.
+            // iOS has no `enabled`, and re-mounting there keeps the offset, so it
+            // keeps the mount-only-when-allowed rule (#843).
+            Platform.OS === 'android' || refreshAllowed ? (
               <RefreshControl
+                enabled={refreshAllowed}
                 refreshing={walletRefreshing}
                 onRefresh={onWalletRefresh}
                 tintColor={color.gold}

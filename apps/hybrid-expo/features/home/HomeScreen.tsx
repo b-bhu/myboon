@@ -36,6 +36,7 @@ import {
   reportFundedDormantChains,
 } from '@/features/wallet/dormantBalance';
 import { summaryEvmAddress } from '@/features/wallet/wallet-summary-evm';
+import { computeSolanaChainTotal } from '@/features/wallet/wallet.totals';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { useEvmBalance } from '@/features/wallet/useEvmBalance';
 import { useWalletSourcesFromSummary } from '@/features/wallet/useWalletSourcesFromSummary';
@@ -136,7 +137,8 @@ export default function HomeScreen() {
   // (CombinedPortfolioScreen still uses those).
   // `summaryEvm` is the deposit wallet `usePolymarketWallet` resolves; null
   // until restored/enabled (server then answers Polymarket `not_connected`).
-  // The owner address stays on `chainAddress`: chain row, Receive, Move.
+  // The owner address stays on `chainAddress`: chain row, Receive. Move's
+  // balances read the summary, so Move takes `summaryEvm` too.
   const summaryEvm = summaryEvmAddress(polymarket.tradingAddress);
   // #1013: the one `useWalletSummary` call for Home and the Portfolio — the
   // result feeds the sources mapping below and travels down through
@@ -191,12 +193,15 @@ export default function HomeScreen() {
     [wallet.connected, wallet.address, evm.address],
   );
 
-  // Solana is the combined protocol total; EVM is USDC collateral on Polygon.
-  // Null means unknown — still loading, or the read failed — and renders the
-  // unavailable marker rather than a zero we did not measure.
+  // Solana is what sits on Solana (Spot, Meteora, Phoenix, Pacifica); EVM is the
+  // Polymarket cash on Polygon. Polymarket is not counted under Solana, so the
+  // same dollars never show under both chains (the portfolio total still counts
+  // every venue once). Null means unknown — still loading, or the read failed —
+  // and renders the unavailable marker rather than a zero we did not measure.
+  const solanaChainUsd = useMemo(() => computeSolanaChainTotal(walletSources), [walletSources]);
   const chainBalance = useCallback(
-    (chain: Chain): number | null => (chain === 'solana' ? walletTotals.totalUsd : evmBalanceUsd),
-    [walletTotals.totalUsd, evmBalanceUsd],
+    (chain: Chain): number | null => (chain === 'solana' ? solanaChainUsd : evmBalanceUsd),
+    [solanaChainUsd, evmBalanceUsd],
   );
 
   // Only chains with a real address render. An active chain whose wallet has not
@@ -231,7 +236,7 @@ export default function HomeScreen() {
             evm: evm.address,
           },
           balancesUsd: {
-            solana: walletTotals.totalUsd,
+            solana: solanaChainUsd,
             evm: evmBalanceUsd,
           },
         }),
@@ -242,7 +247,7 @@ export default function HomeScreen() {
       wallet.address,
       evm.isProvisioned,
       evm.address,
-      walletTotals.totalUsd,
+      solanaChainUsd,
       evmBalanceUsd,
     ],
   );

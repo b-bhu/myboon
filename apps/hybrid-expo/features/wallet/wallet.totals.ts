@@ -45,6 +45,22 @@ export function isTotalPartial(sources: WalletSourcesState): boolean {
   });
 }
 
+/**
+ * What the Solana chain row shows: only the venues whose money sits on Solana
+ * (Spot, Meteora, Phoenix, Pacifica). Polymarket's cash lives on Polygon and
+ * belongs to the Polygon row; counting it here showed the same dollars under
+ * both chains. The portfolio total (`computeWalletTotals`) still counts every
+ * venue once.
+ *
+ * Null when none of those venues has a value yet — unknown, never a zero we
+ * did not measure.
+ */
+export function computeSolanaChainTotal(sources: WalletSourcesState): number | null {
+  const onSolana = WALLET_PROTOCOL_IDS.filter((id) => id !== 'polymarket' && hasValue(sources, id));
+  if (onSolana.length === 0) return null;
+  return onSolana.reduce((sum, id) => sum + (sources[id].valueUsd ?? 0), 0);
+}
+
 export function computeWalletTotals(sources: WalletSourcesState): WalletTotals {
   const resolved = WALLET_PROTOCOL_IDS.filter((id) => hasValue(sources, id));
   if (resolved.length === 0) {
