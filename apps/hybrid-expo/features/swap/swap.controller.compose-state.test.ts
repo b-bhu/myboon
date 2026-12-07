@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { VersionedTransaction } from '@solana/web3.js';
 import { createControllerFixture, deferred, fixtureSol, fixtureUsdc } from './swap.controller.fixture';
 import type { SwapFormMemory } from './useSwapController';
 import type { SwapOrderResponse } from './swap.types';
@@ -159,6 +160,132 @@ test('a Swap form survives leaving and returning to the Wallet', async (t) => {
   assert.equal(second.current.inputToken.address, pay);
   assert.equal(second.current.outputToken.address, receive);
   assert.equal(second.current.amount, first.current.amount);
+});
+
+test('the slippage choice survives leaving Swap and coming back', async (t) => {
+  // The same composer that stays mounted under another tab.
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  await h.run((c) => c.setSlippageMode('fixed'));
+  assert.equal(h.current.slippageMode, 'fixed');
+  await h.update({ active: false });
+  await h.update({ active: true });
+  assert.equal(h.current.slippageMode, 'fixed');
+  // A composer that unmounted and mounts again from the Wallet's memory.
+  const memory: SwapFormMemory = { current: null };
+  const first = await createControllerFixture({ formMemory: memory });
+  t.after(() => first.dispose());
+  await first.run((c) => c.setSlippageMode('fixed'));
+  await first.dispose();
+  const second = await createControllerFixture({
+    formMemory: memory,
+    controllerOptions: { wallet: first.fixture.wallet },
+  });
+  t.after(() => second.dispose());
+  assert.equal(second.current.slippageMode, 'fixed');
+  assert.equal(second.current.customSlippage, '0.5');
+});
+
+test('a custom slippage of 1.2 is remembered across leaving and returning', async (t) => {
+  const memory: SwapFormMemory = { current: null };
+  const first = await createControllerFixture({ formMemory: memory });
+  t.after(() => first.dispose());
+  await first.run((c) => c.setSlippageMode('custom'));
+  await first.run((c) => c.setCustomSlippage('1.2'));
+  assert.equal(first.current.slippageMode, 'custom');
+  assert.equal(first.current.customSlippage, '1.2');
+  await first.dispose();
+  const second = await createControllerFixture({
+    formMemory: memory,
+    controllerOptions: { wallet: first.fixture.wallet },
+  });
+  t.after(() => second.dispose());
+  assert.equal(second.current.slippageMode, 'custom');
+  assert.equal(second.current.customSlippage, '1.2');
+  assert.equal(second.current.slippageBps, 120);
+  assert.equal(second.current.isExtremeSlippage, false);
+});
+
+test('a different wallet starts at Auto even when the memory holds a choice', async (t) => {
+  const memory: SwapFormMemory = { current: null };
+  const first = await createControllerFixture({ formMemory: memory });
+  t.after(() => first.dispose());
+  await first.run((c) => c.setSlippageMode('custom'));
+  await first.run((c) => c.setCustomSlippage('1.2'));
+  await first.dispose();
+  // A new fixture means a new wallet: the memory is not this wallet's form.
+  const second = await createControllerFixture({ formMemory: memory });
+  t.after(() => second.dispose());
+  assert.equal(second.current.slippageMode, 'auto');
+  assert.equal(second.current.customSlippage, '0.5');
+  assert.equal(second.current.inputToken.address, fixtureSol);
+  assert.equal(second.current.outputToken.address, fixtureUsdc);
+});
+
+test('a custom value that was not valid when the user left restores Auto', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  await h.run((c) => c.setSlippageMode('custom'));
+  await h.run((c) => c.setCustomSlippage('77'));
+  assert.equal(h.current.customSlippageError, 'Slippage must be between 0% and 50%.');
+  await h.update({ active: false });
+  await h.update({ active: true });
+  assert.equal(h.current.slippageMode, 'auto');
+  assert.equal(h.current.customSlippage, '0.5');
+  // The Wallet's memory cannot carry an invalid value into a fresh composer.
+  const memory: SwapFormMemory = {
+    current: {
+      walletKey: h.fixture.wallet.sessionKey!,
+      inputToken: { address: fixtureSol, symbol: 'SOL', name: 'Solana', decimals: 9 },
+      outputToken: { address: fixtureUsdc, symbol: 'USDC', name: 'USD Coin', decimals: 6 },
+      amount: '',
+      slippageMode: 'custom',
+      customSlippage: '77',
+    },
+  };
+  const fresh = await createControllerFixture({
+    formMemory: memory,
+    controllerOptions: { wallet: h.fixture.wallet },
+  });
+  t.after(() => fresh.dispose());
+  assert.equal(fresh.current.slippageMode, 'auto');
+  assert.equal(fresh.current.customSlippage, '0.5');
+});
+
+test('leaving still throws away the prepared order while the slippage choice stays', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  await h.run((c) => c.setSlippageMode('fixed'));
+  const approval = deferred<VersionedTransaction>();
+  h.fixture.signRequest = () => approval.promise;
+  // The wallet never signs; the promise stays pending and nobody reads it again.
+  await h.run((c) => { void c.swap(); });
+  await h.settle(20);
+  assert.equal(h.current.phase, 'awaiting_signature');
+  assert.ok(h.current.activeOrder);
+  await h.update({ active: false });
+  assert.equal(h.current.phase, 'compose');
+  assert.equal(h.current.activeOrder, null);
+  await h.update({ active: true });
+  assert.equal(h.current.slippageMode, 'fixed');
+});
+
+test('leaving clears the extreme-slippage confirmation text but keeps the choice', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  await h.run((c) => c.setSlippageMode('custom'));
+  await h.run((c) => c.setCustomSlippage('20'));
+  assert.equal(h.current.isExtremeSlippage, true);
+  await h.run((c) => c.setExtremeConfirmation('CONFIRM'));
+  assert.equal(h.current.extremeConfirmation, 'CONFIRM');
+  await h.update({ active: false });
+  assert.equal(h.current.extremeConfirmation, '');
+  await h.update({ active: true });
+  assert.equal(h.current.extremeConfirmation, '');
+  assert.equal(h.current.slippageMode, 'custom');
+  assert.equal(h.current.customSlippage, '20');
 });
 
 const PAIR_KEY = '@myboon/swap/last-pair/v1';
