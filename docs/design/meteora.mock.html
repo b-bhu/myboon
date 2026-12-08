@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MyBoon Apps: Meteora, mock</title>
+<style>
+/* v3. Colour rule, one job per variable (audit at the bottom of the page):
+   ink/dim/faint = text; edge = the only border colour; walletCore/screen/ground/card/lift = the surface ladder;
+   gold = actions (buttons, swipe, links, favourite star); sel (the app's blue) = selection and nothing else;
+   up/down = rising/falling and in/out of range only; appHint = Meteora's small hint, never on buttons or borders.
+   All values come from apps/hybrid-expo/theme/tokens.ts, except appHint (Meteora's own orange, per Bibhu). */
+:root{
+  --walletCore:#031F2C; --screen:#073B4C; --ground:#063343; --card:#083D50; --lift:#0A4A60; --edge:#185A70;
+  --ink:#F5FAFC; --dim:#9CB8C2; --faint:#6B95A1;
+  --gold:#FFD166;
+  --sel:#118AB2; --selBg:rgba(17,138,178,.18);
+  --up:#06D6A0; --down:#EF476F;
+  --appHint:#F54B00;
+  --page:#0B0F12; --mark:rgba(245,250,252,.75);
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace; --sans:-apple-system,"Segoe UI",Roboto,system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:inherit}
+body{background:var(--page);color:var(--ink);font:14px/1.3 var(--sans);padding:0 0 64px}
+.dim{color:var(--dim)} .faint{color:var(--faint)} .up{color:var(--up)} .down{color:var(--down)} .gold{color:var(--gold)}
+
+/* page chrome (outside the phone) */
+.top{position:sticky;top:0;z-index:50;background:var(--walletCore);border-bottom:1px solid var(--edge);padding:8px 16px}
+.top .r{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center}
+.top b{font:600 11px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--ink)}
+.top .g{display:flex;flex-wrap:wrap;gap:2px 4px;align-items:center}
+.top .g span{font:600 11px var(--mono);letter-spacing:.6px;text-transform:uppercase;color:var(--faint);margin-right:4px}
+.top a{font:600 11px var(--mono);color:var(--dim);text-decoration:none;padding:4px 8px;border:1px solid transparent;border-radius:6px}
+.top a:hover{color:var(--ink);border-color:var(--edge)}
+.top .tg{margin-left:auto;border:1px solid var(--edge);border-radius:6px;padding:4px 8px;font:600 11px var(--mono);color:var(--dim);text-transform:uppercase}
+.top .tg.on{color:var(--ink);border-color:var(--ink)}
+.intro{max-width:1100px;margin:24px 32px 0;color:var(--dim)}
+.intro h1{font-size:28px;color:var(--ink);margin-bottom:8px}
+.legend{display:flex;flex-wrap:wrap;gap:16px;margin:16px 32px 0;font:11px var(--mono);text-transform:uppercase;color:var(--dim)}
+.legend i{display:inline-block;width:28px;height:14px;vertical-align:middle;margin-right:8px;border-radius:4px}
+.lg-b{border-bottom:2px solid var(--mark)} .lg-p{outline:1.5px dashed var(--mark);outline-offset:1px}
+h2.grp{font:600 11px var(--mono);letter-spacing:1.2px;text-transform:uppercase;color:var(--ink);margin:32px 32px 8px;padding-top:24px;border-top:1px solid var(--edge)}
+.frames{display:flex;flex-wrap:wrap;gap:32px;padding:0 32px;align-items:flex-start}
+.frame{width:390px;scroll-margin-top:80px}
+.cap{font-size:14px;margin-bottom:8px}
+.notes{margin-top:8px;font-size:12px;color:var(--dim);line-height:1.45}
+.notes div{margin-top:4px}
+.notes .t{font:600 11px var(--mono);letter-spacing:.8px;text-transform:uppercase;color:var(--ink)}
+body.marks [data-p]{outline:1.5px dashed var(--mark);outline-offset:-1px}
+body.marks [data-b]{box-shadow:inset 0 -2px 0 0 var(--mark)}
+.audit{max-width:1100px;margin:48px 32px 0;border-top:1px solid var(--edge);padding-top:24px}
+.audit h2{font-size:20px;margin-bottom:8px}
+.audit table{border-collapse:collapse;width:100%;font-size:12px}
+.audit td,.audit th{border-bottom:1px solid var(--edge);padding:6px 8px;text-align:left;vertical-align:top}
+.audit th{font:600 11px var(--mono);text-transform:uppercase;color:var(--faint)}
+.audit .sw{display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid var(--edge);vertical-align:middle;margin-right:8px}
+
+/* phone: fixed 844, clipped */
+.phone{width:390px;height:844px;background:var(--screen);border-radius:28px;overflow:hidden;position:relative;outline:1px solid var(--edge);display:flex;flex-direction:column}
+.status{height:24px;display:flex;justify-content:space-between;align-items:center;padding:0 20px;font:600 11px var(--mono);color:var(--dim);flex:0 0 auto}
+.status em{font-style:normal;color:var(--dim);border:1px solid var(--edge);border-radius:4px;padding:0 4px;line-height:14px}
+.body{flex:1;position:relative;overflow:hidden;display:flex;flex-direction:column}
+.pad{padding:0 12px}
+
+/* header: back left, profile right; 48 tall */
+.hdr{display:flex;align-items:center;gap:8px;height:48px;padding:0 12px;flex:0 0 auto}
+.ib{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:0 0 auto;margin-left:-8px}
+.ib svg{width:20px;height:20px;stroke:var(--ink);fill:none;stroke-width:1.6;stroke-linecap:square}
+.hdr h1{font-size:20px;font-weight:600;letter-spacing:-.2px;white-space:nowrap;display:flex;align-items:center;gap:8px}
+.hdr .sp{flex:1}
+.pfb{position:relative;width:40px;height:40px;border:1px solid var(--edge);border-radius:50%;display:grid;place-items:center;flex:0 0 auto}
+.pfb svg{width:22px;height:22px}
+.bdg{position:absolute;top:-4px;right:-4px;min-width:16px;height:16px;border-radius:8px;background:var(--ink);color:var(--walletCore);font:700 11px/16px var(--mono);text-align:center;padding:0 4px}
+.mk16{width:16px;height:16px;flex:0 0 auto}
+.search{flex:1;display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;background:var(--card);border:1px solid var(--edge);border-radius:8px;color:var(--faint);font-size:14px;min-width:0}
+.search svg{width:16px;height:16px;stroke:var(--faint);fill:none;stroke-width:1.6;flex:0 0 auto}
+.search .v{color:var(--ink)}
+
+/* selection = the app's blue, only here */
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;border:1px solid var(--edge);border-radius:6px;padding:2px;gap:2px;height:40px}
+.seg button{border-radius:4px;font-size:14px;font-weight:600;color:var(--dim);text-align:center;white-space:nowrap}
+.seg button.on{background:var(--selBg);color:var(--ink);box-shadow:inset 0 0 0 1px var(--sel)}
+.seg.s12 button{font-size:12px}
+.chip{display:inline-flex;align-items:center;justify-content:center;height:40px;padding:0 12px;border:1px solid var(--edge);border-radius:6px;font:600 12px var(--mono);color:var(--dim);white-space:nowrap}
+.chip.on{background:var(--selBg);color:var(--ink);border-color:var(--sel)}
+.chip.sm{height:32px;padding:0 8px;border-radius:4px}
+.cb{height:40px;display:flex;align-items:center;flex:0 0 auto}
+
+/* row 1: segments (8 of 12 columns) + window + filter */
+.r1{display:flex;align-items:center;gap:4px;padding:0 12px 4px;height:44px;flex:0 0 auto}
+.r1 .segw{flex:0 0 244px}
+.car{flex:0 0 auto}
+.car .ct{display:flex;align-items:center;gap:8px;height:24px;padding:0 12px}
+.car .ct b{font-size:12px;font-weight:600;color:var(--ink)} .car .ct small{font:11px var(--mono);color:var(--faint)} .car .ct .sp{flex:1}
+.pbars{display:flex;gap:3px;align-items:center}.pbars i{display:block;width:8px;height:3px;background:var(--edge)}.pbars i.on{width:16px;background:var(--sel)}
+.trk{display:flex;gap:8px;padding:0 0 0 12px;height:72px;margin-bottom:8px;overflow:hidden}
+.cc{flex:0 0 168px;height:72px;border:1px solid var(--edge);border-radius:8px;background:var(--card);padding:12px 12px 0;position:relative}
+.cc .l1{display:flex;align-items:baseline;gap:6px;height:20px;white-space:nowrap}
+.cc .l1 b{font-size:15px;font-weight:600} .cc .l1 span{font:11px var(--mono);color:var(--faint)}
+.cc .l2{display:flex;align-items:baseline;gap:8px;margin-top:4px}
+.cc .l2 b{font:700 18px/24px var(--mono)} .cc .l2 span{font:12px var(--mono);color:var(--dim)}
+.dd{display:flex;align-items:center;justify-content:center;gap:4px;height:40px;width:68px;border:1px solid var(--edge);border-radius:6px;font:600 14px var(--mono);flex:0 0 auto}
+.dd svg{width:10px;height:6px;stroke:var(--ink);fill:none;stroke-width:1.6}
+.fb{position:relative;width:40px;height:40px;border:1px solid var(--edge);border-radius:6px;display:grid;place-items:center;flex:0 0 auto}
+.fb svg{width:18px;height:18px;stroke:var(--ink);fill:none;stroke-width:1.6}
+.r2{display:flex;padding:0 12px 4px;height:44px;flex:0 0 auto}
+
+/* pool ledger: 52 tall rows */
+.colh{display:grid;grid-template-columns:36px 1fr 50px 50px 50px 50px;height:36px;align-items:center;padding:0 12px;border-bottom:1px solid var(--edge);flex:0 0 auto}
+.colh span{text-align:right;line-height:1.15} .colh span:nth-child(1),.colh span:nth-child(2){text-align:left}
+.colh b{display:block;font:600 11px var(--mono);color:var(--faint);text-transform:uppercase;font-weight:600}
+.colh i{display:block;font:11px var(--mono);color:var(--faint);font-style:normal}
+.colh span.on b{color:var(--ink);text-decoration:underline;text-decoration-color:var(--sel);text-decoration-thickness:2px;text-underline-offset:3px}
+.prow{display:grid;grid-template-columns:36px 1fr 50px 50px 50px 50px;height:52px;align-items:center;padding:0 12px;border-bottom:1px solid var(--edge);flex:0 0 auto}
+.prow .st{height:52px;display:grid;place-items:center;margin-left:-8px;width:40px}
+.prow .st svg{width:16px;height:16px;stroke:var(--faint);fill:none;stroke-width:1.6}
+.prow .st.on svg{stroke:var(--gold);fill:var(--gold)}
+.prow .nm{min-width:0;padding-left:4px}
+.prow .nm b{display:block;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:20px}
+.prow .nm small{display:block;font:11px/16px var(--mono);color:var(--faint);white-space:nowrap}
+.prow .n{font:600 12px var(--mono);text-align:right;color:var(--dim)}
+.prow .n.k{color:var(--ink);font-weight:700}
+.tg2{font:600 11px var(--mono);border:1px solid var(--edge);border-radius:4px;padding:0 4px;margin-left:4px;color:var(--ink)}
+.tiers{color:var(--dim);margin:0 6px 1px 6px;display:inline-block;vertical-align:middle}
+.yd{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--appHint);margin-left:6px;vertical-align:middle}
+.sk{background:linear-gradient(90deg,var(--lift),var(--card),var(--lift));background-size:200% 100%;animation:sh 1.4s linear infinite;border-radius:4px}
+@keyframes sh{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.sk{animation:none}}
+.note-row{display:flex;align-items:center;gap:12px;min-height:48px;padding:8px 12px;border-bottom:1px solid var(--edge);background:var(--card);flex:0 0 auto;font-size:14px}
+.note-row .tx{flex:1;line-height:1.3} .note-row b{display:block} .note-row small{display:block;color:var(--dim);font-size:12px}
+
+/* buttons: exactly the app's own. Primary = 1px gold outline + gold text, 6 corners, 48 tall. Secondary = hairline outline, bone text. */
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;height:48px;border-radius:6px;border:1px solid var(--gold);color:var(--gold);font-size:15px;font-weight:600;width:100%}
+.btn.s{height:40px;font-size:14px;width:auto;padding:0 12px;white-space:nowrap}
+.btn.ghost{border-color:var(--edge);color:var(--ink)}
+.btn.dis{border-color:var(--edge);color:var(--faint)}
+.link{color:var(--gold);font-size:12px;font-weight:600}
+
+/* sheets, sticky */
+.scrim{position:absolute;inset:0;background:rgba(3,31,44,.6);z-index:5}
+.sheet{position:absolute;left:0;right:0;bottom:0;z-index:6;background:var(--card);border-top:1px solid var(--edge);border-radius:12px 12px 0 0;padding:8px 12px 24px}
+.grab{width:36px;height:4px;border-radius:4px;background:var(--edge);margin:0 auto 8px}
+.sheet h3{font-size:18px;font-weight:600;line-height:24px}
+.sticky{position:absolute;left:0;right:0;bottom:0;z-index:4;padding:8px 12px 20px;background:linear-gradient(180deg,rgba(7,59,76,0),var(--screen) 18%)}
+.sticky p{font-size:12px;color:var(--dim);margin-bottom:8px}
+.swipe{position:relative;height:52px;border-radius:6px;border:1px solid var(--gold);display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:600;margin-top:12px}
+.swipe .kn{position:absolute;left:3px;top:3px;width:44px;height:44px;border-radius:4px;background:var(--gold);display:grid;place-items:center}
+.swipe .kn svg{width:18px;height:18px;stroke:var(--walletCore);fill:none;stroke-width:2}
+.swipe.lock{border-color:var(--edge);color:var(--faint)} .swipe.lock .kn{background:var(--lift)} .swipe.lock .kn svg{stroke:var(--faint)}
+.pop{position:absolute;z-index:6;right:56px;top:118px;width:176px;background:var(--card);border:1px solid var(--edge);border-radius:8px;padding:4px}
+.pop button{display:flex;align-items:center;justify-content:space-between;width:100%;height:40px;padding:0 12px;border-radius:4px;font:600 14px var(--mono);color:var(--dim)}
+.pop button.on{background:var(--selBg);color:var(--ink);box-shadow:inset 0 0 0 1px var(--sel)}
+.pop button small{font:11px var(--mono);color:var(--faint)}
+.pop p{font-size:11px;color:var(--faint);padding:4px 12px 8px;line-height:1.35}
+
+/* detail */
+.px{display:flex;align-items:center;gap:8px;padding:0 12px;height:48px;flex:0 0 auto}
+.px .pr{font:700 28px/32px var(--mono);letter-spacing:-.3px}
+.px small{font:11px var(--mono);color:var(--faint);line-height:1.2}
+.four{display:grid;grid-template-columns:repeat(4,1fr);padding:0 12px;height:44px;flex:0 0 auto;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge);align-items:center}
+.four div{padding:0 4px}.four small{display:block;font:11px var(--mono);color:var(--faint)}.four b{display:block;font:700 15px/20px var(--mono)}
+.mini{display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;font-size:12px;color:var(--dim);flex:0 0 auto}
+.mini .sp{flex:1}.mini .lk{color:var(--gold);font-weight:600;font-size:12px;display:flex;align-items:center;height:40px}
+svg.ch{display:block;width:100%}
+.lrow{display:flex;align-items:center;gap:8px;height:48px;padding:0 12px;border-top:1px solid var(--edge);flex:0 0 auto}
+.lrow .a{flex:1;font:600 13px var(--mono)} .lrow .b{font:12px var(--mono);color:var(--dim)}
+.tag{font:600 11px var(--mono);border:1px solid var(--edge);border-radius:4px;padding:0 4px;color:var(--dim);line-height:16px;white-space:nowrap}
+.tag.ok{border-color:var(--up);color:var(--up)} .tag.bad{border-color:var(--down);color:var(--down)}
+.sech{display:flex;align-items:center;justify-content:space-between;height:32px;padding:0 12px;font:600 11px var(--mono);color:var(--faint);text-transform:uppercase;flex:0 0 auto}
+
+/* create */
+.costb{margin:0 12px 8px;border:1px solid var(--edge);background:var(--card);border-radius:8px;padding:8px 12px;flex:0 0 auto}
+.costb b{display:block;font-size:14px}.costb small{font-size:12px;color:var(--dim)}
+.costb .r{display:flex;align-items:center;gap:8px}.costb .r div{flex:1}
+.amt{margin:0 12px;border:1px solid var(--edge);border-radius:8px;background:var(--card);flex:0 0 auto}
+.amt .row{display:flex;align-items:center;gap:8px;height:56px;padding:0 12px}
+.amt .row+.row{border-top:1px solid var(--edge)}
+.amt .tk{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;min-width:64px}
+.dot{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font:700 11px var(--sans);color:var(--walletCore);background:var(--dim)}
+.amt .q{display:flex;gap:4px;flex:1}
+.amt .v{text-align:right;margin-left:auto}.amt .v b{display:block;font:700 18px/20px var(--mono)}.amt .v small{display:block;font:11px/14px var(--mono);color:var(--faint)}
+.lbl2{display:flex;align-items:center;justify-content:space-between;height:32px;padding:0 12px;font:600 11px var(--mono);color:var(--faint);text-transform:uppercase;flex:0 0 auto}
+.lbl2 .lk{display:flex;align-items:center;gap:8px;text-transform:none;font:600 12px var(--sans);color:var(--dim)}
+.toggle{width:36px;height:20px;border-radius:12px;background:var(--lift);position:relative;border:1px solid var(--edge)}
+.toggle:after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--dim)}
+.toggle.on{background:var(--selBg);border-color:var(--sel)}.toggle.on:after{left:18px;background:var(--ink)}
+.shapes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:0 12px;flex:0 0 auto}
+.shape{border:1px solid var(--edge);border-radius:8px;padding:8px;background:var(--card);height:92px;display:block}
+.shape.on{border-color:var(--sel);background:var(--selBg)}
+.shape svg{display:block;width:28px;height:16px;margin-bottom:4px}
+.shape b{display:block;font-size:14px;line-height:16px}.shape span{display:block;font-size:11px;line-height:13px;color:var(--dim);margin-top:2px}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 12px;flex:0 0 auto}
+.fld{height:40px;border:1px solid var(--edge);border-radius:8px;background:var(--card);display:flex;align-items:center;justify-content:space-between;padding:0 12px;font:12px var(--mono);color:var(--faint)}
+.fld b{font:700 15px var(--mono);color:var(--ink)} .fld span{text-align:right}
+.sentence{font-size:12px;color:var(--dim);padding:8px 12px 0;line-height:1.35;flex:0 0 auto}
+.kv{display:flex;justify-content:space-between;align-items:center;gap:12px;height:36px;border-bottom:1px solid var(--edge);font-size:14px}
+.kv:last-of-type{border-bottom:0}
+.kv .k{color:var(--dim)}.kv .v{font:14px var(--mono);text-align:right}.kv .v small{font:11px var(--mono);color:var(--dim);margin-left:8px}
+.fsec{padding:8px 0;border-bottom:1px solid var(--edge)}
+.fsec .h{display:flex;justify-content:space-between;align-items:center;height:24px;font-size:14px;font-weight:600}
+.fsec .h small{font:11px var(--mono);color:var(--faint);font-weight:400}
+.fsec .cs{display:flex;gap:4px;margin-top:4px}
+.fsec .cs .chip{flex:1;min-width:0;padding:0 2px;font-size:12px}
+
+/* wallet shell */
+.wh{background:var(--gold);color:var(--walletCore);height:52px;display:flex;align-items:center;gap:12px;padding:0 16px;flex:0 0 auto}
+.wh .wm{font:900 20px var(--sans);letter-spacing:-.5px}.wh .wm small{font:600 11px var(--mono)}
+.wh .ph{flex:1;border:1px dashed var(--walletCore);border-radius:6px;padding:4px 8px;font:11px var(--mono);text-align:center;opacity:.7}
+.panel{background:var(--walletCore);flex:1;border-radius:12px 12px 0 0;margin-top:-8px;position:relative;display:flex;flex-direction:column;overflow:hidden;padding-top:4px}
+.tot{display:grid;grid-template-columns:1fr 1fr 1fr 40px;align-items:center;gap:0;height:52px;margin:0 12px 4px;border:1px solid var(--edge);border-radius:8px;background:var(--ground);padding-left:12px;flex:0 0 auto}
+.tot small{display:block;font:11px var(--mono);color:var(--faint)}.tot b{display:block;font:700 15px/20px var(--mono)}
+.tot .i{height:40px;display:grid;place-items:center;color:var(--dim);font:700 14px var(--mono)}
+.grow{display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border-top:1px solid var(--edge);flex:0 0 auto;margin-top:4px}
+.grow b{font-size:15px}.grow small{font:11px var(--mono);color:var(--faint)}.grow .sp{flex:1}
+.grow .val{text-align:right;font:700 15px var(--mono)}.grow .val small{display:block;font-weight:400;line-height:12px}
+.prw{display:flex;align-items:center;gap:8px;padding:6px 12px;min-height:60px;border-top:1px solid var(--edge);flex:0 0 auto}
+.prw .l{flex:1;min-width:0}
+.prw .l1{display:flex;align-items:center;gap:8px;font:600 12px var(--mono);height:20px;white-space:nowrap}
+.prw .l1 .y{margin-left:auto;font:11px var(--mono);color:var(--faint);font-weight:400}
+.prw .why{font-size:11px;color:var(--dim);line-height:14px;margin-top:2px}
+.prw .a{display:flex;gap:4px;flex:0 0 auto}
+.rbar{position:relative;height:6px;background:var(--lift);border-radius:4px;margin:8px 0 4px}
+.rbar .f{position:absolute;top:0;bottom:0;background:var(--dim);border-radius:4px}
+.rbar .mk{position:absolute;top:-5px;width:2px;height:16px;background:var(--ink)}
+.empty{padding:16px 12px 8px;flex:0 0 auto}.empty h3{font-size:18px;margin-bottom:2px}.empty p{color:var(--dim);font-size:14px;margin-bottom:12px}
+.opts{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:8px 0}
+.opts button{height:40px;border:1px solid var(--edge);border-radius:6px;font-size:14px;font-weight:600;color:var(--dim);text-align:center}
+.opts button.on{border-color:var(--sel);color:var(--ink);background:var(--selBg)}
+.pre{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:8px 0}
+.pre button{height:40px;border:1px solid var(--edge);border-radius:4px;font:600 14px var(--mono);color:var(--dim);text-align:center}
+.pre button.on{border-color:var(--sel);color:var(--ink);background:var(--selBg)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.two div{border:1px solid var(--edge);border-radius:8px;padding:8px 12px;background:var(--ground)}
+.two small{display:block;font:11px var(--mono);color:var(--faint)}.two b{font:700 18px var(--mono)}
+.mnote{font-size:12px;color:var(--dim);margin-top:4px}
+</style>
+</head>
+<body class="marks">
+<div class="top"><div class="r" id="nav"></div></div>
+<div class="intro">
+  <h1>Meteora: mock v4, carousel on Pools</h1>
+  <p>Same as v3 (header, row 1, colours, audit) plus one change: a compact carousel on Pools, right after the search row, with the table below it. The carousel copies the Feed&#39;s "Today" carousel: fixed-width cards, an 8px gap, a peek of the next card, snap, and short page bars. It scrolls away with the list; the controls and the column header stay. Every number is <b>sample</b>. Frames are 844 tall and clip, so you see the real first view.</p>
+</div>
+<div class="legend"><span><i class="lg-b"></i>Bibhu decided</span><span><i class="lg-p"></i>Proposed: Bibhu to confirm or change</span><span>No mark: the seed form that exists today</span></div>
+<div id="out"></div>
+<div class="audit" id="audit"></div>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s);
+const ICO={
+ back:'<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
+ star:'<svg viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg>',
+ search:'<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M16 16l5 5"/></svg>',
+ arrow:'<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+ chev:'<svg viewBox="0 0 10 6"><path d="M1 1l4 4 4-4"/></svg>',
+ filter:'<svg viewBox="0 0 24 24"><path d="M4 6h16l-6 7v5l-4 2v-7z"/></svg>'
+};
+const MK='<svg class="mk16" viewBox="0 0 24 24"><path d="M3 21L14 10" stroke="var(--appHint)" stroke-width="2.4" stroke-linecap="round"/><circle cx="16.5" cy="7.5" r="4.5" fill="var(--appHint)"/></svg>';
+const stat=()=>`<div class="status"><span>9:41</span><em>SAMPLE NUMBERS</em><span></span></div>`;
+const phone=(inner,extra)=>`<div class="phone">${stat()}<div class="body">${inner}${extra||''}</div></div>`;
+const profile=n=>`<button class="pfb" data-b aria-label="Meteora profile, ${n} open positions"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6" fill="var(--appHint)"/><path d="M5 20c0-4 3-6 7-6s7 2 7 6" fill="none" stroke="var(--ink)" stroke-width="1.6"/></svg><b class="bdg">${n}</b></button>`;
+const back=`<button class="ib">${ICO.back}</button>`;
+const hdr=(mid,right)=>`<div class="hdr">${back}${mid||''}<span class="sp"></span>${right||''}</div>`;
+const seg=(items,on,c)=>`<div class="seg ${c||''}">${items.map((t,i)=>`<button class="${i===on?'on':''}">${t}</button>`).join('')}</div>`;
+const sheet=i=>`<div class="scrim"></div><div class="sheet"><div class="grab"></div>${i}</div>`;
+const swipe=(l,lock)=>`<div class="swipe ${lock?'lock':''}"><div class="kn">${ICO.arrow}</div>${l}</div>`;
+const tag=(t,c)=>`<span class="tag ${c||''}">${t}</span>`;
+
+/* ---- pool ledger ---- */
+const POOLS=[
+ {pair:'STRK / SOL',fee:'0.2%',bin:80,f:'$203',r:'0.17%',v:'$109K',t:'$123K',fav:1},
+ {pair:'FIGHT / USDC',fee:'0.2%',bin:20,f:'$200',r:'0.16%',v:'$94K',t:'$123K'},
+ {pair:'ANT / USDC',fee:'0.03%',bin:2,f:'$1.05K',r:'0.16%',v:'$2.64M',t:'$648K',tiers:2},
+ {pair:'ANT / USDC',fee:'0.5%',bin:50,f:'$470',r:'0.10%',v:'$102K',t:'$480K',tiers:2,isnew:1},
+ {pair:'Bonk / USDC',fee:'0.2%',bin:80,f:'$181',r:'0.10%',v:'$88K',t:'$186K'},
+ {pair:'SOL / USDC',fee:'0.01%',bin:1,f:'$123',r:'0.09%',v:'$907K',t:'$139K',tiers:15},
+ {pair:'CARDS / SOL',fee:'0.2%',bin:20,f:'$215',r:'0.08%',v:'$112K',t:'$262K',fav:1},
+ {pair:'HYPE / USDC',fee:'0.2%',bin:20,f:'$210',r:'0.05%',v:'$480K',t:'$1.16M'},
+ {pair:'WBTC / SOL',fee:'0.03%',bin:5,f:'$118',r:'0.04%',v:'$510K',t:'$270K',tiers:3},
+ {pair:'cbBTC / USDC',fee:'0.04%',bin:4,f:'$176',r:'0.03%',v:'$1.1M',t:'$1.48M'},
+ {pair:'SOL / USDC',fee:'0.04%',bin:4,f:'$1.1K',r:'0.03%',v:'$2.9M',t:'$3.68M',tiers:15,mine:1},
+ {pair:'STRK / USDC',fee:'0.2%',bin:100,f:'$140',r:'0.07%',v:'$610K',t:'$203K'},
+ {pair:'JUP / SOL',fee:'0.1%',bin:10,f:'$96',r:'0.03%',v:'$320K',t:'$310K'},
+ {pair:'WIF / USDC',fee:'0.25%',bin:25,f:'$88',r:'0.04%',v:'$240K',t:'$220K'},
+ {pair:'PYTH / SOL',fee:'0.2%',bin:20,f:'$72',r:'0.03%',v:'$190K',t:'$240K'}
+];
+const prow=p=>`<div class="prow">
+  <button class="st ${p.fav?'on':''}" data-p aria-label="Favourite">${ICO.star}</button>
+  <div class="nm"><b>${p.pair}${p.mine?'<i class="yd" data-p></i>':''}</b><small>${p.fee} · bin ${p.bin}${p.tiers?`<svg class="tiers" data-p viewBox="0 0 10 6" width="10" height="6" aria-label="${p.tiers} fee tiers"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`:''}${p.isnew?'<span class="tg2" data-p>New</span>':''}</small></div>
+  <span class="n k">${p.f}</span><span class="n k">${p.r}</span><span class="n">${p.v}</span><span class="n">${p.t}</span></div>`;
+const colh=(on,w)=>`<div class="colh" data-b><span></span><span><b>Pool</b></span>${[['Fees',w],['Fee/TVL',w],['Vol',w],['TVL','now']].map((t,i)=>`<span class="${i===on?'on':''}"><b>${t[0]}</b><i>${t[1]}</i></span>`).join('')}</div>`;
+const CAR=[
+ {pair:'SOL / USDC',fee:'0.04%',f:'$23.1K',r:'0.64%',mine:1},
+ {pair:'ANT / USDC',fee:'0.03%',f:'$11.0K',r:'1.71%'},
+ {pair:'SOL / USDC',fee:'0.1%',f:'$5.5K',r:'0.26%'},
+ {pair:'STRK / SOL',fee:'0.2%',f:'$5.1K',r:'4.37%'},
+ {pair:'HYPE / SOL',fee:'0.2%',f:'$4.6K',r:'0.29%'}
+];
+const bars5=on=>`<div class="pbars" aria-label="Pool ${on+1} of 5">${[0,1,2,3,4].map(i=>`<i class="${i===on?'on':''}"></i>`).join('')}</div>`;
+const carousel=(skel)=>`<div class="car" data-p><div class="ct"><b>Top fees · 24h</b><small>fees · fee/TVL</small><span class="sp"></span>${bars5(0)}</div><div class="trk">${skel
+  ?[1,2,3].map(()=>`<div class="cc"><div class="sk" style="height:14px;width:60%;margin-bottom:10px"></div><div class="sk" style="height:18px;width:80%"></div></div>`).join('')
+  :CAR.map(c=>`<div class="cc"><div class="l1"><b>${c.pair}</b><span>${c.fee}</span>${c.mine?'<i class="yd" data-p></i>':''}</div><div class="l2"><b>${c.f}</b><span>${c.r}</span></div></div>`).join('')}</div></div>`;
+function poolsTop(o={}){
+  const w=o.w||'2h';
+  return hdr('',profile(5))
+   +`<div class="r1"><div class="segw" data-p>${seg(['Earning','Top fees','Favorites'],o.seg||0,'s12')}</div><button class="dd" data-p aria-label="Window">${w}${ICO.chev}</button><button class="fb" data-p aria-label="Filters">${ICO.filter}<b class="bdg">${o.fc==null?1:o.fc}</b></button></div>`
+   +`<div class="r2"><div class="search" data-p>${ICO.search}${o.q?`<span class="v">${o.q}</span>`:'<span>Search pools or tokens</span>'}</div></div>`
+   +(o.car===false?'':carousel(o.skel))
+   +colh(o.col!=null?o.col:1,w);
+}
+
+/* ---- charts: only var() colours ---- */
+function dualChart(h=336){
+  const W=366,px=252,lo=58.2,hi=61.6,y=v=>(h-8)-(v-lo)/(hi-lo)*(h-16)+4;
+  const pts=[];for(let i=0;i<60;i++){pts.push(59.88+0.55*Math.sin(i*.28)+0.28*Math.cos(i*.11+1));}const off=pts[59]-59.88;
+  const line=pts.map((v,i)=>`${(i*(px-34)/59+30).toFixed(1)},${y(v-off).toFixed(1)}`).join(' ');
+  let bars='';const n=28;for(let j=0;j<n;j++){const v=lo+(j+0.5)*(hi-lo)/n;const a=Math.exp(-Math.pow((v-59.9)/0.55,2))*0.85+0.06+((Math.sin(j*2.1)+1)*0.04);
+    const bw=a*(W-px-8);const col=v<=59.88?'var(--ink)':'var(--dim)';bars+=`<rect x="${W-bw}" y="${(y(v)-(h-16)/n/2+1).toFixed(1)}" width="${bw.toFixed(1)}" height="${((h-16)/n-1.5).toFixed(1)}" fill="${col}" opacity="${v<=59.88?.75:.55}"/>`;}
+  const band=`<rect x="0" y="${y(61.31).toFixed(1)}" width="${W}" height="${(y(59.66)-y(61.31)).toFixed(1)}" fill="var(--appHint)" opacity=".08"/><line x1="0" x2="${W}" y1="${y(61.31).toFixed(1)}" y2="${y(61.31).toFixed(1)}" stroke="var(--appHint)" stroke-width="1.5"/><line x1="0" x2="${W}" y1="${y(59.66).toFixed(1)}" y2="${y(59.66).toFixed(1)}" stroke="var(--appHint)" stroke-width="1.5"/>`;
+  const ticks=[58.5,59.5,60.5,61.5].map(v=>`<text x="0" y="${y(v)+4}" font-family="ui-monospace,monospace" font-size="11" fill="var(--faint)">${v.toFixed(1)}</text><line x1="30" x2="${px}" y1="${y(v)}" y2="${y(v)}" stroke="var(--edge)" stroke-dasharray="2 5"/>`).join('');
+  return `<svg class="ch" viewBox="0 0 ${W} ${h}" role="img" aria-label="Price over time with the liquidity distribution on the same price axis, sample">${band}${ticks}<polyline points="${line}" fill="none" stroke="var(--ink)" stroke-width="1.6"/>${bars}
+   <line x1="30" x2="${W}" y1="${y(59.88)}" y2="${y(59.88)}" stroke="var(--ink)" stroke-width="1" stroke-dasharray="4 3"/>
+   <rect x="${W-44}" y="${y(59.88)-9}" width="44" height="18" rx="3" fill="var(--walletCore)" stroke="var(--edge)"/><text x="${W-22}" y="${y(59.88)+4}" text-anchor="middle" font-family="ui-monospace,monospace" font-size="11" fill="var(--ink)">59.88</text></svg>`;
+}
+function bars(n,c,w,h,o={}){const bw=w/n;let s='';for(let i=0;i<n;i++){const d=(i-c)/6.5;let v=Math.exp(-d*d)*0.85+((Math.sin(i*2.3)+1)*0.05)+0.03;const bh=Math.max(3,v*h);const inR=!o.range||(i>=o.range[0]&&i<=o.range[1]);s+=`<rect x="${(i*bw+1).toFixed(1)}" y="${(h-bh).toFixed(1)}" width="${(bw-2).toFixed(1)}" height="${bh.toFixed(1)}" fill="var(--dim)" opacity="${inR?0.85:0.3}" rx="1"/>`;}return s;}
+function formRange(r){r=r||[10,21];const w=366,h=150,n=48,c=24;return `<svg class="ch" viewBox="0 0 ${w} ${h+28}" role="img" aria-label="Your range over the liquidity, sample">${bars(n,c,w,h,{range:r})}
+  <line x1="${(c+.5)*w/n}" x2="${(c+.5)*w/n}" y1="0" y2="${h}" stroke="var(--ink)" stroke-width="1.5"/>
+  <rect x="${r[0]*w/n}" y="${h+6}" width="${(r[1]-r[0]+1)*w/n}" height="6" rx="3" fill="var(--appHint)"/>
+  <circle cx="${r[0]*w/n}" cy="${h+9}" r="9" fill="var(--ink)" stroke="var(--screen)" stroke-width="2"/><circle cx="${(r[1]+1)*w/n}" cy="${h+9}" r="9" fill="var(--ink)" stroke="var(--screen)" stroke-width="2"/>
+  <text x="${(c+.5)*w/n+6}" y="11" font-family="ui-monospace,monospace" font-size="11" fill="var(--ink)">59.88</text></svg>`;}
+const glyph=k=>{const a={spot:[10,10,10,10,10,10,10],curve:[3,6,10,14,10,6,3],bid:[14,9,5,3,5,9,14]}[k];return `<svg viewBox="0 0 28 16">${a.map((v,i)=>`<rect x="${i*4}" y="${16-v}" width="3" height="${v}" fill="var(--dim)"/>`).join('')}</svg>`;};
+function rbar(min,max,price){const w=max-min,d0=min-w*.5,d1=max+w*.5;const pc=v=>Math.max(0,Math.min(100,(v-d0)/(d1-d0)*100));
+  return `<div class="rbar"><div class="f" style="left:${pc(min)}%;width:${pc(max)-pc(min)}%"></div><div class="mk" style="left:${pc(price)}%"></div></div>`;}
+
+/* ---- frames ---- */
+const F=[];const frame=(g,n,b,o)=>F.push({g,n,b,o:o||{}});
+
+frame('Pools','list',()=>phone(poolsTop()+POOLS.map(prow).join('')),{
+ s:'10 full pool rows in the first view with the carousel at the top, and 12 once it has scrolled away (see Pools > list scrolled). The carousel is 104px: a 24px title line, 72px cards, 8px below. It copies the Feed&#39;s Today carousel (fixed-width cards, 8px gap, snap, a peek of the next card, short page bars) and scrolls away with the list; the controls and the column header stay. The header is only back and the Meteora profile, with the open-position count. Row 1 holds the three segments (8 of 12 columns, short labels), the window dropdown and the filter button; the filter button carries a count, and no filter shows as a loose chip. Row 2 is search. The column header names the window ("2h") because the dropdown hides it; TVL says "now" because it is not windowed. One tap away: window options, every filter, other fee tiers (the chevron), favourites (the star). A carousel card opens that pool, the same as a row.',
+ b:'The four numbers on every pool: fees, fee/TVL, volume, TVL. Header: back on the left, profile on the right, no title.',
+ p:'Segments Earning / Top fees / Favorites, window dropdown with 1h/2h/4h/24h, filter button with a count, the dot for "you have money here", the New tag, the tiers chevron. Carousel "Top fees · 24h" (five pools): it does not follow the window dropdown, it follows the liquidity filter, and it shows only on the Earning segment.'});
+frame('Pools','window dropdown',()=>phone(poolsTop()+POOLS.slice(0,13).map(prow).join(''),`<div class="pop" data-p><button>1h</button><button class="on">2h<small>default</small></button><button>4h</button><button>24h</button><p>Fees, fee/TVL and volume use this window. TVL is always current.</p></div>`),{
+ s:'The carousel stays (it is always 24h, so the dropdown does not change it, and the popover says which columns it changes). The dropdown is a 176px popover anchored under its button, four rows of 40px and one line of help; the list stays visible behind it. Choosing a window changes three columns and the header labels, so there is nothing to explain elsewhere.',
+ p:'Options 1h, 2h, 4h, 24h; 2h is the default.'});
+frame('Pools','filters',()=>phone(poolsTop({fc:2})+POOLS.slice(0,10).map(prow).join(''),sheet(`<div style="display:flex;align-items:center;height:32px"><h3 style="flex:1">Filters</h3><span class="link">Reset</span></div>
+ <div class="fsec" data-p><div class="h">Minimum liquidity <small>TVL</small></div><div class="cs"><span class="chip">$10k</span><span class="chip">$50k</span><span class="chip on">$100k</span><span class="chip">All sizes</span></div></div>
+ <div class="fsec" data-p><div class="h">Fee tier <small>pick any</small></div><div class="cs"><span class="chip">≤0.05%</span><span class="chip">0.1–0.3%</span><span class="chip on">0.4–1%</span><span class="chip">>1%</span></div></div>
+ <div class="fsec" style="border:0" data-p><div class="h">Only pools with farm rewards<span class="toggle"></span></div></div>
+ <button class="btn" style="margin-top:8px">Show 38 pools</button>`)),{
+ s:'The carousel stays and follows the liquidity filter. All filters live here, so the list screen carries no chips. The sheet is about 330px: one row per filter (a label and its options), a reset link and one button that says how many pools will show. The list behind stays visible, and the count badge on the button matches the number of active filters (2 here).',
+ b:'Active filters are not shown as loose chips; they live behind the filter button.',
+ p:'Minimum liquidity with "All sizes" (the floor; $100k default). Fee tier and farm-only are my additions, not on the page yet.'});
+frame('Pools','loading',()=>phone(poolsTop({skel:1})+Array.from({length:10},()=>`<div class="prow"><div></div><div class="nm"><div class="sk" style="height:14px;width:70%;margin-bottom:6px"></div><div class="sk" style="height:10px;width:50%"></div></div><div class="sk" style="height:12px;margin-left:8px"></div><div class="sk" style="height:12px;margin-left:8px"></div><div class="sk" style="height:12px;margin-left:8px"></div><div class="sk" style="height:12px;margin-left:8px"></div></div>`).join('')),{
+ s:'The skeleton keeps the layout with the carousel: three skeleton cards (the third is a peek) and 10 skeleton rows, so nothing jumps when data arrives. The header and controls stay live while it loads.',p:'Skeleton on the same grid as a row.'});
+frame('Pools','empty search',()=>phone(poolsTop({q:'xyz',car:false})+`<div class="note-row"><div class="tx"><b>No pools match "xyz"</b><small>3 smaller pools match, hidden by the liquidity filter</small></div><button class="btn s" data-p>Show all sizes</button></div><div class="sech">Meanwhile: earning now</div>`+POOLS.slice(0,7).map(prow).join('')),{
+ s:'The carousel is hidden while a search is active, because the results are the point and the 104px go to the table. The empty state is one 56px row that says why and offers the fix in one tap, then the rest of the screen shows the top earning pools. A neutral strip, no colour: the colour budget is for up/down and selection.',p:'Hint under an empty search plus the "Meanwhile" rows.'});
+frame('Pools','could not load',()=>phone(poolsTop({car:false})+`<div class="note-row"><div class="tx"><b>Could not load pools</b><small>Showing the list from 2 min ago</small></div><button class="btn s">Retry</button></div><div style="opacity:.55">${POOLS.slice(0,11).map(prow).join('')}</div>`),{
+ s:'The carousel is hidden on an error: the strip already says the data is old, and the 104px go back to the last good rows. One 56px strip replaces the error card, and the last good list stays (dimmed), so the screen is never empty. Retry is the one primary action on the screen.',p:'Keep last good rows, plain words.'});
+frame('Pools','same pair',()=>phone(poolsTop()+POOLS.slice(2,10).map(prow).join(''),sheet(`<h3>ANT / USDC <span class="dim" style="font-size:14px;font-weight:400">2 tiers · window 2h</span></h3>
+ <div class="colh" style="padding:0;margin-top:4px;grid-template-columns:1fr 50px 50px 50px 50px"><span><b>Tier</b></span><span><b>Fees</b><i>2h</i></span><span><b>Fee/TVL</b><i>2h</i></span><span><b>Vol</b><i>2h</i></span><span><b>TVL</b><i>now</i></span></div>
+ ${[['0.03% · bin 2','$1.05K','0.16%','$2.64M','$648K','best fee/TVL'],['0.5% · bin 50','$470','0.10%','$102K','$480K','new']].map(r=>`<div class="prow" style="padding:0;grid-template-columns:1fr 50px 50px 50px 50px"><div class="nm" style="padding:0"><b style="font-size:14px">${r[0]}</b><small>${r[5]}</small></div><span class="n k">${r[1]}</span><span class="n k">${r[2]}</span><span class="n">${r[3]}</span><span class="n">${r[4]}</span></div>`).join('')}`)),{
+ s:'The carousel stays behind the sheet. The sheet is two rows because the pair has two tiers; it reuses the list columns, window labels included, so there is nothing new to learn. The list stays visible behind it.',p:'Same-pair sheet.'});
+
+frame('Pools','list scrolled',()=>phone(poolsTop({car:false})+POOLS.slice(2).map(prow).join('')),{
+ s:'Once the list has scrolled past the carousel, the table gets the whole screen: 12 full rows (10 with the carousel showing). Only the header, row 1, search and the column header stay; the carousel is not sticky. A frame of the same screen scrolled about 150px.',
+ p:'The carousel scrolls away with the list; it does not stick.'});
+frame('Pools','top fees segment',()=>phone(poolsTop({seg:1,col:0,car:false})+POOLS.slice().sort((a,b)=>{const v=s=>{const m=s.replace('$','');return parseFloat(m)*(m.includes('K')?1000:m.includes('M')?1e6:1)};return v(b.f)-v(a.f)}).map(prow).join('')),{
+ s:'On Top fees the carousel hides: the list is now sorted by fees in the chosen window, so a "top fees" carousel would only repeat the first rows. The 104px go back to the table. On Favorites it hides too, because it is a different set. The Fees column is the active sort (underlined).',
+ p:'The carousel shows on Earning only; it hides on Top fees and Favorites.'});
+/* Pool detail */
+frame('Pool detail','top',()=>phone(
+ hdr(`<h1>SOL / USDC</h1><span class="tag">0.04% · bin 4</span>`,`<button class="ib" style="margin:0" aria-label="Favourite" data-p><svg viewBox="0 0 24 24" style="stroke:var(--gold);fill:var(--gold)"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg></button>${profile(5)}`)
+ +`<div class="px"><div class="pr">59.88</div><small>USDC<br>per SOL</small><span style="flex:1"></span><button class="dd" data-p aria-label="Window">2h${ICO.chev}</button></div>`
+ +`<div class="four" data-b><div><small>Fees 2h</small><b>$1.1K</b></div><div><small>Fee/TVL 2h</small><b>0.03%</b></div><div><small>Volume 2h</small><b>$2.9M</b></div><div><small>TVL now</small><b>$3.68M</b></div></div>`
+ +`<div class="mini" data-p><span>Fee 0.04% base, 0.0402% now · no farm</span><span class="sp"></span><button class="lk">More ${ICO.chev.replace('<svg','<svg style="width:10px;height:6px;stroke:var(--gold);fill:none;stroke-width:1.6;margin-left:4px"')}</button></div>`
+ +`<div data-p style="padding:0 12px;flex:0 0 auto">${dualChart(300)}</div>`
+ +`<div class="sech" data-p><span>Your positions here</span><span>2</span></div>`
+ +`<div class="lrow" data-p style="border-top:0"><span class="a">59.66 – 61.31</span>${tag('In range','ok')}<span class="b">$8.11</span><span class="b">›</span></div>`
+ +`<div class="lrow" data-p><span class="a">55.00 – 58.00</span>${tag('Out of range','bad')}<span class="b">$4.29</span><span class="b">›</span></div>`
+ +`<div class="lrow" data-p style="height:40px"><span class="link">Other SOL / USDC tiers (14) ›</span></div>`,
+ `<div class="sticky"><p data-p>Needs about 0.044 SOL, 0.042 comes back when you close.</p><button class="btn">Create position</button></div>`),{
+ s:'The header keeps the pair (this screen needs a title) with back on the left and the Meteora profile on the right; the star sits beside the profile. The window is the same dropdown as the list. Labels carry their window ("Fees 2h", "TVL now"). The chart is 300px (v2: 336) to pay for the taller header; the numbers, chart, your positions and Create position all still fit. The orange hint appears twice: the profile icon, and the band that shows your own range on the chart.',
+ b:'The four numbers on the pool screen.',p:'Liquidity beside the chart on one price axis with your range as a band; "More" collapse; your positions rows; other-tiers link; sticky Create position with cost line.'});
+
+/* Create */
+const costOK=`<div class="costb" data-p><b>Needs about 0.044 SOL, 0.042 comes back</b><small>Your wallet: 0 SOL · 2.91 USDC</small></div>`;
+const shapes=`<div class="shapes" data-p><button class="shape on">${glyph('spot')}<b>Spot</b><span>Even across your range</span></button><button class="shape">${glyph('curve')}<b>Curve</b><span>Most near the middle</span></button><button class="shape">${glyph('bid')}<b>Bid Ask</b><span>More at the edges</span></button></div>`;
+const createHdr=hdr('<h1>Create position</h1>',`<span class="tag">SOL / USDC</span>`);
+const amtCard=(sol,usdc,balS,balU,q)=>`<div class="lbl2"><span>Amount</span><span class="lk">Auto-Fill <span class="toggle"></span></span></div>
+  <div class="amt"><div class="row"><div class="tk"><span class="dot">S</span>SOL</div><div class="v"><b class="faint">${sol}</b><small>balance ${balS}</small></div></div>
+  <div class="row"><div class="tk"><span class="dot">$</span>USDC</div><div class="q"><span class="cb"><span class="chip sm">50%</span></span><span class="cb"><span class="chip sm">MAX</span></span></div><div class="v"><b ${usdc==='0.00'?'class="faint"':''}>${usdc}</b><small>balance ${balU}</small></div></div></div>`;
+frame('Create position','before amount',()=>phone(createHdr+costOK+amtCard('0.00','0.00','0','2.91')
+  +`<div class="lbl2"><span>Shape</span><span></span></div>${shapes}
+  <div class="lbl2"><span>Your range</span><span style="text-transform:none">69 bins</span></div><div style="padding:0 12px;flex:0 0 auto">${formRange()}</div>
+  <div class="fields"><div class="fld"><span>Min</span><b>58.70</b><span>−1.97%</span></div><div class="fld"><span>Max</span><b>61.31</b><span>+2.39%</span></div></div><p class="sentence" data-p>Below 58.70 you hold only SOL. Above 61.31 you hold only USDC. No fees while the price is outside your range.</p>`,
+ `<div class="sticky"><button class="btn dis">Enter an amount</button></div>`),{
+ s:'Unchanged from v2 in space: the whole form fits with no scroll. Colour changes only: the selected shape is blue (selection), your range is the orange hint (the one place Meteora shows here), the handles are neutral, and the disabled button is a plain hairline.',
+ p:'Cost banner first; one line per shape; "if price leaves your range" sentence; no presets in round one.'});
+frame('Create position','blocked',()=>phone(createHdr+`<div class="costb" data-p><div class="r"><div><b>You need 0.031 more SOL</b><small>This sets aside 0.044, your wallet has 0.013</small></div><button class="btn s">Swap USDC for SOL</button></div></div>`
+ +amtCard('0.00','2.00','0.013','2.91')+`<div class="lbl2"><span>Shape</span><span></span></div>${shapes}
+  <div class="lbl2"><span>Your range · USDC only</span><span style="text-transform:none">69 bins</span></div><div style="padding:0 12px;flex:0 0 auto">${formRange([6,23])}</div>
+  <div class="fields"><div class="fld"><span>Min</span><b>57.20</b><span>−4.47%</span></div><div class="fld"><span>Max</span><b>59.88</b><span>0.00%</span></div></div>`,
+ `<div class="sticky"><button class="btn dis" data-p>Add 0.031 SOL to continue</button></div>`),{
+ s:'The reason, the amount and the fix are one neutral banner where the cost banner was. No red: a blocked step is not a price falling, so it stays in the text. The one primary on the screen is the Swap button; the main button is disabled.',
+ p:'Plain reason with the amount and a Swap action.'});
+frame('Create position','review before signing',()=>phone(createHdr+amtCard('0.00','2.00','0.05','2.91')+`<div class="lbl2"><span>Shape</span><span></span></div>${shapes}<div class="lbl2"><span>Your range · USDC only</span><span></span></div><div style="padding:0 12px;flex:0 0 auto">${formRange([6,23])}</div>`,sheet(`<h3>Review</h3>
+ <div class="kv"><span class="k">You put in</span><span class="v">2.00 USDC</span></div>
+ <div class="kv"><span class="k">Range</span><span class="v">57.20 – 59.88</span></div>
+ <div class="kv"><span class="k">Shape</span><span class="v">Spot · 69 bins</span></div>
+ <div class="kv"><span class="k">Position deposit</span><span class="v">0.0419 SOL<small>comes back</small></span></div>
+ <div class="kv"><span class="k">Token account</span><span class="v">0.0020 SOL</span></div>
+ <div class="kv"><span class="k">Network fee, at most</span><span class="v">0.00001 SOL</span></div>
+ <div class="kv"><span class="k"><b>Set aside</b></span><span class="v"><b>0.0439 SOL</b><small>0.0419 comes back</small></span></div>${swipe('Swipe to confirm')}`)),{
+ s:'One line per fact, 36px each. The swipe is the app\'s own: a gold outline track with a solid gold knob. "Comes back" is plain dim text, not green: green is kept for up/down.',p:'Deposit that comes back and the most the fee can be.'});
+frame('Create position','done',()=>phone(createHdr+`<div class="note-row"><div class="tx"><b>Position created</b><small>2.00 USDC in SOL / USDC, live now</small></div></div>
+ <div style="padding:12px;flex:0 0 auto"><div class="lrow" style="border:0;padding:0"><span class="a">57.20 – 59.88</span>${tag('In range','ok')}</div>${rbar(57.2,59.88,59.88)}<div style="height:12px"></div><button class="btn" data-p>View position</button><div style="height:8px"></div><button class="btn ghost">Back to pool</button></div><div class="sech" data-p><span>More earning now · 2h</span><span>filter: 1</span></div>${colh(1,'2h')}${POOLS.slice(0,7).map(prow).join('')}`),{
+ s:'Success is a 48px neutral strip plus the one thing the LP wants next. No big icon, no green fill. The rest of the screen is the top earning pools.',p:'"View position" opens the Wallet\'s Meteora view.'});
+
+/* Your Meteora */
+const shell=(inner,extra)=>`<div class="phone">${stat()}<div class="wh"><div class="wm">my<small>BOON</small></div><div class="ph">wallet action panel: unchanged</div></div><div class="panel">${inner}</div>${extra||''}</div>`;
+const mHdr=hdr(`<h1 data-p>${MK}Meteora</h1>`);
+const totals=(a,b,c,z)=>`<div class="tot"><div><small>Value</small><b>${a}</b></div><div><small>Fees</small><b>${b}</b></div><div data-p><small>P&amp;L</small><b class="${z?'':'up'}">${c}</b></div><button class="i" aria-label="What these count">ⓘ</button></div>`;
+const posRow=(min,max,price,inR,yld,why)=>`<div class="prw" data-p><div class="l"><div class="l1"><span>${min.toFixed(2)}–${max.toFixed(2)}</span>${tag(inR?'In range':'Out of range',inR?'ok':'bad')}<span class="y">${yld}</span></div>${rbar(min,max,price)}${why?`<div class="why">${why}</div>`:''}</div><div class="a"><button class="btn s ghost" style="padding:0 8px">Manage</button><button class="btn s ghost" style="padding:0;width:40px" aria-label="Add liquidity">＋</button></div></div>`;
+const grp=(n,meta,val,fee)=>`<div class="grow" data-p><b>${n}</b><small>${meta}</small><span class="sp"></span><div class="val">${val}<small>fees ${fee}</small></div></div>`;
+const posList=()=>grp('SOL / USDC','0.04% · 2 pos · now 59.88','$12.40','$0.09')+posRow(59.66,61.31,59.88,true,'0.2% / 24h')+posRow(55,58,59.88,false,'no fees','Price 59.88 is above your range: you hold only USDC and earn no fees.')
+ +grp('ANT / USDC','0.5% · 2 pos · now 115.90','$7.75','$0.12')+posRow(112,118,115.9,true,'0.5% / 24h')+posRow(105,111,115.9,false,'no fees','Price 115.90 is above your range: you hold only USDC and earn no fees.')
+ +grp('STRK / SOL','0.2% · 1 pos · now 0.00088','$4.10','$0.02');
+frame('Your Meteora','with positions',()=>shell(mHdr+totals('$20.15','$0.21','+$0.44')+posList()+posRow(0.00082,0.00094,0.000880,true,'0.3% / 24h').replace('0.00–0.00','0.00082–0.00094')
+ +`<div class="grow" style="justify-content:center;height:56px"><button class="btn s" style="width:100%" data-p>Browse pools</button></div>`),{
+ s:'This is the Meteora profile: the Wallet\'s Meteora view, reached from the profile icon on Pools and Pool detail. Same density as v2 (four pools, five positions). The title is "Meteora" with the orange mark (the hint), and positions are neutral: a bone price marker on a dim range bar. Green and red appear only on in range / out of range and on P&L. Manage and Add are secondary (hairline); "Browse pools" is the one primary.',
+ b:'Positions live in the Wallet; the Meteora profile is the Wallet\'s Meteora view.',p:'Card per pool with positions under it; range in prices; current-price marker; 24h yield; ⓘ for notes.'});
+frame('Your Meteora','empty',()=>shell(mHdr+totals('$0.00','—','—',1)
+ +`<div class="empty"><h3>No positions yet</h3><p>Pick a pool that is earning and open a position.</p><button class="btn" data-p>Browse pools</button></div><div class="sech" data-p><span>Earning now · 2h</span><span>filter: 1</span></div>`+colh(1,'2h')+POOLS.slice(0,9).map(prow).join('')),{
+ s:'The empty state is a message and one primary button, left aligned at the top, and the space below is the top nine earning pools, so an empty profile leads into a decision. Same ledger rows as Pools.',p:'Browse pools plus a short "Earning now" list on the empty view.'});
+
+/* Manage */
+function mgSheet(kind,o={}){
+  const on={claim:0,remove:1,close:2}[kind];
+  const head=`<div style="display:flex;align-items:center;gap:8px;height:32px"><h3 style="flex:1">Manage</h3><span style="font:13px var(--mono)">59.66–61.31</span>${tag('In range','ok')}</div>`;
+  const opts=`<div class="opts">${['Claim fees','Remove','Claim and close'].map((t,i)=>`<button class="${i===on?'on':''}">${t}</button>`).join('')}</div>`;
+  let b='';
+  if(kind==='claim') b=`<div class="two"><div><small>You get SOL</small><b>0.0008</b></div><div><small>You get USDC</small><b>0.04</b></div></div><p class="mnote">About $0.09</p>`;
+  if(kind==='remove') b=`<div class="pre">${[25,50,75,100].map(v=>`<button class="${v===50?'on':''}">${v===100?'Max':v+'%'}</button>`).join('')}</div><div class="two"><div><small>You get SOL</small><b>0.0350</b></div><div><small>You get USDC</small><b>1.96</b></div></div><p class="mnote" data-p>About $4.05 from this position. Unclaimed fees stay until you claim them.</p>`;
+  if(kind==='close') b=`<div class="two"><div><small>You get SOL</small><b>0.0709</b></div><div><small>You get USDC</small><b>3.95</b></div></div><div class="kv" style="margin-top:4px"><span class="k">Deposit back</span><span class="v">0.0419 SOL</span></div><p class="mnote" data-p>About $8.20 from this position, plus fees and the deposit.</p>`;
+  const strip=(t,m)=>`<div class="note-row" style="margin:8px -12px 0"><div class="tx"><b>${t}</b><small>${m}</small></div></div>`;
+  let st='';
+  if(o.state==='done') st=strip('Done',o.msg);
+  if(o.state==='failed') st=strip('Nothing changed',o.msg);
+  if(o.state==='partly') st=strip('Partly done',o.msg);
+  let tail=swipe(o.label||'Swipe to confirm');
+  if(o.state==='done') tail=`<div style="height:12px"></div><button class="btn ghost">Close</button>`;
+  if(o.state==='failed') tail=`<div style="height:12px"></div><div style="display:flex;gap:8px"><button class="btn">Retry</button><button class="btn ghost">Close</button></div>`;
+  if(o.state==='partly') tail=`<div style="height:8px"></div><button class="btn ghost" style="height:40px">Close and check the position</button>${swipe('Locked until you close',true)}`;
+  return head+opts+st+(o.state?'':b)+tail;
+}
+function mgFrame(name,kind,o,meta){frame('Manage',name,()=>{
+  const bg=shell(mHdr+totals('$20.15','$0.21','+$0.44')+posList());
+  return bg.replace(/<\/div>$/,`${sheet(mgSheet(kind,o))}</div>`);},meta);}
+mgFrame('claim','claim',{label:'Swipe to claim'},{s:'About 250px: the three options in one row, per-token amounts in two cells, one line of "about $", and the swipe. The profile stays visible above. The selected option is blue; the swipe is gold.',p:'Fees per token.'});
+mgFrame('remove','remove',{label:'Swipe to remove 50%'},{s:'Remove adds one row of presets (selected = blue) and keeps the two token cells. About 300px high.',p:'Per-token amounts; dollar value of this position.'});
+mgFrame('claim and close','close',{label:'Swipe to claim and close'},{s:'Same shape as remove; the deposit that comes back is one extra line.',p:'Refundable deposit named.'});
+mgFrame('remove > done','remove',{state:'done',msg:'Removed 50%: 0.0350 SOL and 1.96 USDC are in your wallet.'},{s:'A neutral 56px strip at the top of the sheet; the body collapses, so the sheet gets shorter.',p:'Confirmed only.'});
+mgFrame('remove > failed','remove',{state:'failed',msg:'You cancelled in your wallet. Your money is safe.'},{s:'Same strip. Retry is the one gold outline; Close is hairline. No red: nothing went wrong with price, and the words carry it.',p:'Money safe, retry.'});
+mgFrame('remove > partly done','remove',{state:'partly',msg:'Fees claimed (0.0008 SOL, 0.04 USDC). Liquidity not removed yet.'},{s:'The strip says what finished; the swipe stays but locked (hairline, faint), so the sheet keeps the same shape.',p:'Locked until the sheet is closed.'});
+
+/* ---- render ---- */
+const groups=[...new Set(F.map(f=>f.g))];
+const slug=(g,n)=>(g+'-'+n).toLowerCase().replace(/[^a-z0-9]+/g,'-');
+$('#nav').innerHTML=`<b>Meteora mock</b>`+groups.map(g=>`<span class="g"><span>${g}</span>${F.filter(f=>f.g===g).map(f=>`<a href="#${slug(g,f.n)}">${f.n}</a>`).join('')}</span>`).join('')+`<button class="tg on" id="tg">Marks: on</button>`;
+$('#out').innerHTML=groups.map(g=>`<h2 class="grp">${g}</h2><div class="frames">${F.filter(f=>f.g===g).map(f=>{const o=f.o;return `<div class="frame" id="${slug(g,f.n)}"><div class="cap"><b>${g} &gt; ${f.n}</b></div>${f.b()}<div class="notes">${o.s?`<div><span class="t">Space</span> ${o.s}</div>`:''}${o.b?`<div><span class="t">Bibhu decided</span> ${o.b}</div>`:''}${o.p?`<div><span class="t">Proposed</span> ${o.p}</div>`:''}</div></div>`;}).join('')}</div>`).join('');
+
+/* colour audit, built from the same variables used above */
+const AUD=[
+ ['--walletCore','#031F2C','Deepest surface: Wallet panel, badge text, knob arrow, scrim base'],
+ ['--screen','#073B4C','Screen background'],
+ ['--ground','#063343','Inset surface on the Wallet panel (totals strip, token cells)'],
+ ['--card','#083D50','Raised surface: search, inputs, sheets, banners, shape tiles'],
+ ['--lift','#0A4A60','Tracks and skeletons: range bar track, toggle track, locked knob'],
+ ['--edge','#185A70','The one border and hairline colour, on everything'],
+ ['--ink','#F5FAFC','Primary text, price line, price marker, badge fill, selected text'],
+ ['--dim','#9CB8C2','Secondary text, range bar fill, liquidity bars above the price'],
+ ['--faint','#6B95A1','Captions, column labels, disabled text'],
+ ['--gold','#FFD166','Actions only: primary button outline and text, the swipe, text links, the favourite star. (Also the Wallet header, which is the Wallet\'s own.)'],
+ ['--sel / --selBg','#118AB2 / 18% tint','Selection only: selected segment, chip, shape tile, preset, option, window choice, active sort underline, toggle on, the active carousel page bar'],
+ ['--up','#06D6A0','Up and in range only: "In range" tag, positive P&L'],
+ ['--down','#EF476F','Down and out of range only: "Out of range" tag'],
+ ['--appHint','#F54B00','Meteora\'s hint, small, never on buttons or borders: the mark in the profile icon and the title, the dot on a pool or carousel card where you have money, your range on the chart and in the form'],
+ ['rgba literals','derived','Two, both made from a token: the scrim over a sheet (walletCore at 60%) and the fade above the sticky bar (screen colour, transparent to solid). No new hue'],
+ ['--page / --mark','#0B0F12 / ink 75%','Mock page only (outside the phone): the page background and the dashed "proposed" outline. Not part of the app']
+];
+$('#audit').innerHTML=`<h2>Colour audit</h2><p class="dim" style="margin-bottom:12px">Every colour in this file is one of these variables. Each has one job. Violet is removed. Buttons, links and the swipe are gold. The app's blue is selection. Green and red are only up/down and in/out of range.</p><table><tr><th>Variable</th><th>Value</th><th>The one job</th></tr>${AUD.map(r=>`<tr><td><span class="sw" style="background:${r[1].split(' ')[0]}"></span>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</table>`;
+
+document.addEventListener('click',e=>{
+ const b=e.target.closest('.seg button, .opts button, .pre button, .pop button, .shapes .shape');if(b){const p=b.parentElement;p.querySelectorAll(':scope > button').forEach(x=>x.classList.remove('on'));b.classList.add('on');return;}
+ const c=e.target.closest('.fsec .chip');if(c){c.classList.toggle('on');return;}
+ const s=e.target.closest('.st');if(s){s.classList.toggle('on');return;}
+ const t=e.target.closest('#tg');if(t){const on=document.body.classList.toggle('marks');t.classList.toggle('on',on);t.textContent='Marks: '+(on?'on':'off');}
+});
+</script>
+</body>
+</html>
+
+
+
+
+
+
+
+
