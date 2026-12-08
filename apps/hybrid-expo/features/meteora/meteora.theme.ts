@@ -20,6 +20,7 @@ export const METEORA_COLORS = {
   warning: tokens.colors.accent,
   tokenX: tokens.colors.textDim,
   tokenY: tokens.colors.accent,
+  hint: '#F54B00',
 } as const;
 
 function translucent(color: string, opacity: number): string {
