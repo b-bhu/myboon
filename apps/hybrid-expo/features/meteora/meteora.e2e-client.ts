@@ -52,6 +52,8 @@ const pool: MeteoraPoolDetail = {
   collectFeeMode: 0,
   rewardMintX: null,
   rewardMintY: null,
+  farmAprPct: null,
+  farmApyPct: null,
   createdAt: '2024-03-30T03:27:42.000Z',
 };
 

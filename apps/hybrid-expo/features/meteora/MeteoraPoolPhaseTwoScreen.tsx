@@ -119,6 +119,7 @@ import { notifyWalletDataChanged, subscribeWalletDataChanged } from '@/features/
 import { MarketScreen } from '@/features/markets/MarketScreen';
 import { AppProfileButton } from '@/components/AppProfileButton';
 import { MeteoraPoolNumbers } from '@/features/meteora/components/MeteoraPoolNumbers';
+import { MeteoraPoolMore } from '@/features/meteora/components/MeteoraPoolMore';
 import { METEORA_SCREEN_MARGIN } from '@/features/meteora/meteora.layout';
 import { useMeteoraPositionCount } from '@/features/meteora/useMeteoraPositionCount';
 import {
@@ -219,6 +220,9 @@ export function MeteoraPoolPhaseTwoScreen({
   // #1095: the pool detail reading window behind the three windowed
   // numbers — the same control and default as Pools (#1091).
   const [poolWindow, setPoolWindow] = useState<MeteoraWindow>(METEORA_DEFAULT_WINDOW);
+  // #1123: the More section under the fee line — collapsed when the screen
+  // opens, kept (open or closed) while the screen stays mounted.
+  const [moreOpen, setMoreOpen] = useState(false);
   // #1095 header: the favourite star renders here; #1093 stores the
   // star on the shared device-local favourites store, so the Pools list,
   // its Favorites segment and this header show the same stars at once.
@@ -1475,7 +1479,25 @@ export function MeteoraPoolPhaseTwoScreen({
   // the legend stay inside the METEORA_SCREEN_MARGIN gutter.
   const chartBody = (
     <View style={styles.fullWidthChart}>
-      <MeteoraPoolNumbers pool={pool} window={poolWindow} loading={!pool} />
+      <MeteoraPoolNumbers
+        pool={pool}
+        window={poolWindow}
+        loading={!pool}
+        moreOpen={moreOpen}
+        onToggleMore={() => setMoreOpen((open) => !open)}
+      />
+      {/* #1123: the More section sits under the fee line and pushes the
+          chart down exactly like the mock frame; the chart itself is
+          unchanged (hand-built by Bibhu, not this unit). */}
+      {pool && moreOpen ? (
+        <MeteoraPoolMore
+          pool={pool}
+          window={poolWindow}
+          iconX={tokenXIconUrl}
+          iconY={tokenYIconUrl}
+          iconReloadKey={iconReloadKey}
+        />
+      ) : null}
       {pool ? (
         <MeteoraPriceChart
           poolAddress={pool.address}

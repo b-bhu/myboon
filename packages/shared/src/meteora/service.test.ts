@@ -384,8 +384,53 @@ async function testFilterParametersComposeFilterBy(): Promise<void> {
   assert.equal(floorAndTiersAndFarm.data.total, 0)
 }
 
+/**
+ * #1123: farm_apr / farm_apy ride on the pool detail (null when the API
+ * sends neither); the pools-list summary still strips them, so its callers
+ * are unchanged.
+ */
+async function testFarmAprApyRideOnPoolDetail(): Promise<void> {
+  const withFarm = { ...pool, has_farm: true, farm_apr: 12.34, farm_apy: 15.67 }
+  const fetcher: typeof fetch = async () =>
+    new Response(JSON.stringify(withFarm), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+
+  const client = new MeteoraDataApiClient({ fetch: fetcher })
+  const detail = (await client.getPool(pool.address)).data
+  assert.equal(detail.farmAprPct, '12.34')
+  assert.equal(detail.farmApyPct, '15.67')
+
+  // Absent fields stay honestly null, not zero (a separate client: the same
+  // client would serve the cached entry).
+  const bareClient = new MeteoraDataApiClient({
+    fetch: async () => new Response(JSON.stringify(pool), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  })
+  const bare = (await bareClient.getPool(pool.address)).data
+  assert.equal('farm_apr' in pool, false)
+  assert.equal(bare.farmAprPct, null)
+  assert.equal(bare.farmApyPct, null)
+
+  // The pools list keeps its summary shape: detail-only fields stripped.
+  const listClient = new MeteoraDataApiClient({
+    fetch: async () => new Response(
+      JSON.stringify({ total: 1, pages: 1, current_page: 1, page_size: 20, data: [pool] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    ),
+  })
+  const summary = (await listClient.listPools()).data.items[0]
+  assert.ok(summary)
+  assert.equal('farmAprPct' in summary, false)
+  assert.equal('farmApyPct' in summary, false)
+}
+
 await testDefaultFetchKeepsGlobalReceiver()
 await testPoolNormalizationAndCache()
+await testFarmAprApyRideOnPoolDetail()
 await testWindowedSummaryMapping()
 await testUnofferedWindowsStayUnmapped()
 await testWindowSeparatesCacheEntries()
