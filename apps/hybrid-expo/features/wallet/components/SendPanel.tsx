@@ -1,17 +1,14 @@
 /**
  * SendPanel — the Wallet's Send mode body (issue #822, design wallet.html
- * frames "Send" and "Send · empty").
+ * frames "Send" and "Send · empty"; the dark panel and card look in #1121).
  *
- * Card A is the amount (USDC on Solana) with the 25 / 50 / 75 / Max chips
- * under the pair of cards; card B is the address with a Paste button. Launch
- * scope is Solana USDC only. The address is format-checked as it is typed or
- * pasted (#823, pure rules in ../send-address) and shows a plain error line
- * under the input while it is wrong. The slider (#825, ./SendSlider) runs the
- * #824 transfer on a swipe and shows pending, done and failed.
- *
- * The chips read the Spot USDC balance from the wallet summary
- * (`useWalletSummary`); with no balance they are disabled but the amount can
- * still be typed. Pure rules: ../send-panel.state.
+ * One dark panel, like Swap and Move: the amount card (YOU SEND, the USDC pill,
+ * Bal · Max in the header), a down arrow, the address card (To, Paste, the
+ * valid-address line), the 25 / 50 / 75 / Max chips, the strip and the slider.
+ * Launch scope is Solana USDC only. The address is trimmed and format-checked
+ * as it is typed or pasted (#823, #1120). The slider (#825, ./SendSlider) runs
+ * the #824 transfer on a swipe. The strip (./SendStrip) shows the send's
+ * progress and receipt. Pure rules: ../send-panel.state.
  */
 
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -20,15 +17,17 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
 import { tokens } from '@/theme';
+import { swapTheme as color } from '@/features/swap/swap.theme';
+import { SwapTokenAvatar } from '@/features/swap/components/AssetSwap';
+import { USDC } from '@/features/swap/useSwapController';
 import { WALLET_ACTION_BODY_HEIGHT } from '@/features/wallet/wallet-mode';
 import { useWalletSummary } from '@/features/wallet/useWalletSummary';
 import {
-  SEND_CHECKING_STRIP,
   SEND_CHIPS,
+  SEND_USDC_DECIMALS,
   balanceText,
   chipAmountText,
   sanitizeAmountText,
-  rentLineText,
   sendInputsLocked,
   sendAmountAtomic,
   sendAmountLabel,
@@ -39,6 +38,7 @@ import {
 import { sendAddressError, trimSendAddress } from '@/features/wallet/send-address';
 import { useSendTransfer } from '@/features/wallet/useSendTransfer';
 import { SendSlider } from '@/features/wallet/components/SendSlider';
+import { SendStrip } from '@/features/wallet/components/SendStrip';
 
 export function SendPanel({
   solanaAddress,
@@ -125,18 +125,36 @@ export function SendPanel({
   }, [handleAddress]);
 
   const chipsDisabled = balanceAtomic === null || balanceAtomic === '0' || locked;
+  // Issue #1121: the typed amount turns the error colour above the balance.
+  const overBalance =
+    amountAtomic !== null && balanceAtomic !== null && BigInt(amountAtomic) > BigInt(balanceAtomic);
+  const addressValid = toAddress !== null;
+  // The USD line shows the typed amount to two cents (the mock's "≈ $" line).
+  const usdText =
+    amountAtomic === null ? '0.00' : (Number(amountAtomic) / 10 ** SEND_USDC_DECIMALS).toFixed(2);
 
   return (
-    <View style={styles.body}>
+    <View style={styles.panel}>
       <View style={styles.card}>
         <View style={styles.top}>
-          <Text style={styles.cap}>You send</Text>
-          {balanceAtomic !== null ? (
-            <Text style={styles.cap}>Bal {balanceText(balanceAtomic)}</Text>
-          ) : null}
+          <Text style={styles.label}>YOU SEND</Text>
+          <View style={styles.topRight}>
+            {balanceAtomic !== null ? <Text style={styles.label}>{`Bal ${balanceText(balanceAtomic)} · `}</Text> : null}
+            <Pressable
+              onPress={() => handleChip(100)}
+              disabled={chipsDisabled}
+              accessibilityRole="button"
+              accessibilityLabel="Send the full balance"
+              accessibilityState={{ disabled: chipsDisabled }}
+              hitSlop={8}
+            >
+              <Text style={[styles.maxLabel, chipsDisabled && styles.dimmed]}>Max</Text>
+            </Pressable>
+          </View>
         </View>
         <View style={styles.mid}>
           <View style={styles.pill}>
+            <SwapTokenAvatar token={USDC} size={28} />
             <Text style={styles.pillLabel}>USDC</Text>
           </View>
           <TextInput
@@ -147,15 +165,22 @@ export function SendPanel({
             placeholderTextColor={tokens.colors.textFaint}
             keyboardType="decimal-pad"
             accessibilityLabel="Amount to send in USDC"
-            style={styles.amount}
+            style={[styles.amount, overBalance && styles.amountOver]}
           />
         </View>
-        <Text style={styles.cap}>USDC on Solana</Text>
+        <View style={styles.bottom}>
+          <Text style={styles.label}>Solana</Text>
+          <Text style={styles.label}>{`≈ $${usdText}`}</Text>
+        </View>
       </View>
 
-      <View style={styles.card}>
+      <View style={styles.arrow}>
+        <MaterialIcons name="arrow-downward" size={16} color={color.dim} />
+      </View>
+
+      <View style={[styles.card, addressValid && styles.cardValid]}>
         <View style={styles.top}>
-          <Text style={styles.cap}>To</Text>
+          <Text style={styles.label}>TO</Text>
           <Pressable
             onPress={handlePaste}
             disabled={locked}
@@ -177,13 +202,20 @@ export function SendPanel({
           accessibilityLabel="Recipient Solana address"
           style={styles.address}
         />
-        {addressError ? (
-          <Text style={styles.cardError} accessibilityLabel="Address error">
-            {addressError}
-          </Text>
-        ) : (
-          <Text style={styles.cap}>Solana address</Text>
-        )}
+        <View style={styles.bottom}>
+          {addressError ? (
+            <Text style={styles.cardError} accessibilityLabel="Address error">
+              {addressError}
+            </Text>
+          ) : addressValid ? (
+            <View style={styles.validRow}>
+              <MaterialIcons name="check" size={12} color={color.positive} />
+              <Text style={styles.validLabel}>Valid Solana address</Text>
+            </View>
+          ) : (
+            <Text style={styles.label}>Solana address</Text>
+          )}
+        </View>
       </View>
 
       <View style={[styles.chips, chipsDisabled && styles.chipsOff]}>
@@ -202,11 +234,12 @@ export function SendPanel({
         ))}
       </View>
 
-      {transfer.stage === 'checking' ? (
-        <Text style={styles.rent}>{SEND_CHECKING_STRIP}</Text>
-      ) : transfer.rentLamports !== null && (transfer.stage === 'idle' || transfer.stage === 'done') ? (
-        <Text style={styles.rent}>{rentLineText(transfer.rentLamports)}</Text>
-      ) : null}
+      <SendStrip
+        stage={transfer.stage}
+        amountLabel={amountAtomic ? sendAmountLabel(amountAtomic) : ''}
+        address={address}
+        rentLamports={transfer.rentLamports}
+      />
       <SendSlider
         input={{
           stage: transfer.canSign || transfer.stage !== 'idle' ? transfer.stage : 'idle',
@@ -224,39 +257,63 @@ export function SendPanel({
 }
 
 const styles = StyleSheet.create({
-  // The fixed 430px action body (design `.composer`: 10/12/12 padding, 8 gap);
-  // an explicit height because the scroll content above it has no height to fill.
-  body: { height: WALLET_ACTION_BODY_HEIGHT, paddingTop: 10, paddingBottom: 12, gap: 8 },
-  // Design `.pcard`: the two cards share the free height.
+  // The dark action panel, Swap's and Move's shape: the fixed 430px body
+  // (mock `.composer`: 10 top, 12 sides and bottom, 8 gap, 14 radius).
+  panel: {
+    height: WALLET_ACTION_BODY_HEIGHT,
+    borderRadius: color.composerRadius,
+    backgroundColor: color.navy,
+    paddingTop: 10,
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+    gap: 8,
+  },
+  // Mock `.pcard`: a card on the card colour with a hairline edge; the two
+  // cards share the free height.
   card: {
     flex: 1,
+    minHeight: 0,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: tokens.colors.borderMuted,
-    backgroundColor: tokens.colors.ground,
+    borderColor: color.border,
+    backgroundColor: color.card,
     padding: 12,
     justifyContent: 'space-between',
   },
-  top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 28 },
-  cap: {
+  // The address card's edge is tinted while the address is valid (mock `.pcard.pre`).
+  cardValid: { borderColor: '#FFD16699' },
+  top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 16 },
+  topRight: { flexDirection: 'row', alignItems: 'center' },
+  label: {
     fontSize: 11,
     fontFamily: 'monospace',
     letterSpacing: 0.6,
-    color: tokens.colors.textDim,
+    color: color.dim,
   },
-  mid: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  // Design `.pick`: 40-tall pill with the token name.
+  maxLabel: {
+    fontSize: 11,
+    fontFamily: 'monospace',
+    letterSpacing: 0.6,
+    color: color.gold,
+    fontWeight: '600',
+  },
+  dimmed: { opacity: 0.4 },
+  mid: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 44 },
+  // Mock `.pick`: a 40-tall pill with the token icon and name.
   pill: {
     height: 40,
-    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 6,
+    paddingRight: 12,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: tokens.colors.borderMuted,
-    backgroundColor: tokens.colors.walletCore,
-    justifyContent: 'center',
+    borderColor: color.border,
+    backgroundColor: color.navy,
   },
-  pillLabel: { fontSize: 15, fontWeight: '600', color: tokens.colors.bone },
-  // Design `.amtn`: 34px mono, right aligned.
+  pillLabel: { fontSize: 15, fontWeight: '600', color: color.text },
+  // Mock `.amtn`: 34px mono, right aligned.
   amount: {
     flex: 1,
     minWidth: 0,
@@ -266,30 +323,54 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontFamily: 'monospace',
     letterSpacing: -1.5,
-    color: tokens.colors.bone,
+    color: color.text,
   },
-  // Design `.addrf`: 15px mono.
+  // Mock `.amtn.dn`: the typed amount above the balance.
+  amountOver: { color: color.error },
+  bottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 16 },
+  // Mock `.addrf`: 15px mono.
   address: {
     padding: 0,
     fontSize: 15,
     fontFamily: 'monospace',
-    color: tokens.colors.bone,
+    color: color.text,
   },
-  // Issue #823: the plain address error, in the card's bottom caption slot
-  // (the mock swaps that slot for address status) while the text is invalid.
+  validRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  validLabel: {
+    fontSize: 11,
+    fontFamily: 'monospace',
+    letterSpacing: 0.6,
+    color: color.positive,
+  },
+  // Issue #823: the plain address error, in the card's bottom line while the text is invalid.
   cardError: {
     fontSize: 11,
     fontFamily: 'monospace',
     letterSpacing: 0.6,
-    color: tokens.colors.vermillion,
+    color: color.error,
   },
-  // Design `.mini`: 28-tall hairline button.
+  // Mock `.flipb`: the 34px down arrow between the cards, overlapping them.
+  arrow: {
+    alignSelf: 'center',
+    width: 34,
+    height: 34,
+    marginVertical: -21,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: color.border,
+    backgroundColor: color.navy,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+    elevation: 2,
+  },
+  // Mock `.mini`: 28-tall hairline button.
   mini: {
     height: 28,
     paddingHorizontal: 12,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: tokens.colors.borderMuted,
+    borderColor: color.border,
     justifyContent: 'center',
   },
   miniLabel: {
@@ -297,9 +378,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontFamily: 'monospace',
     letterSpacing: 0.5,
-    color: tokens.colors.bone,
+    color: color.text,
   },
-  // Design `.chips.eq`: four equal 32-tall chips, 8 gap.
+  // Mock `.chips.eq`: four equal 32-tall chips, 8 gap.
   chips: { flexDirection: 'row', gap: 8, height: 32 },
   chipsOff: { opacity: 0.4 },
   chip: {
@@ -307,13 +388,12 @@ const styles = StyleSheet.create({
     height: 32,
     borderRadius: 6,
     borderWidth: 1,
-    borderColor: tokens.colors.borderMuted,
+    borderColor: color.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  chipOn: { borderColor: tokens.colors.accent },
-  chipLabel: { fontSize: 12, fontWeight: '600', color: tokens.colors.textDim },
-  chipLabelOn: { color: tokens.colors.accent },
-  rent: { fontSize: 10.5, fontFamily: 'monospace', letterSpacing: 0.6, color: tokens.colors.textDim },
+  chipOn: { borderColor: color.gold },
+  chipLabel: { fontSize: 12, fontWeight: '600', color: color.text },
+  chipLabelOn: { color: color.gold },
   pressed: { opacity: 0.7 },
 });
