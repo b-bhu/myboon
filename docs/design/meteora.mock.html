@@ -234,6 +234,21 @@ svg.ch{display:block;width:100%}
 .two div{border:1px solid var(--edge);border-radius:8px;padding:8px 12px;background:var(--ground)}
 .two small{display:block;font:11px var(--mono);color:var(--faint)}.two b{font:700 18px var(--mono)}
 .mnote{font-size:12px;color:var(--dim);margin-top:4px}
+/* pool detail: the More section (one row per fact, no boxes) and states */
+.mg{display:flex;align-items:center;height:24px;padding:0 12px;border-top:1px solid var(--edge);font:600 11px var(--mono);color:var(--faint);text-transform:uppercase;flex:0 0 auto}
+.mrow{display:flex;align-items:center;gap:8px;height:28px;padding:0 12px;font-size:12px;color:var(--dim);flex:0 0 auto}
+.mrow.t{height:40px}
+.mrow .k{flex:1}
+.mrow .v{font:600 12px var(--mono);color:var(--ink);text-align:right}
+.mrow .ic{width:14px;height:14px;stroke:var(--dim);fill:none;stroke-width:1.6;flex:0 0 auto}
+.mrow .ok{width:12px;height:12px;stroke:var(--ink);fill:none;stroke-width:2;flex:0 0 auto}
+.mrow .sym{font-size:14px;font-weight:600;color:var(--ink)}
+.mrow .ad{font:12px var(--mono);color:var(--dim)}
+.mrow.ln{color:var(--gold);font-weight:600}
+.mrow.ln .ic{stroke:var(--gold)}
+.center{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:0 32px 96px;text-align:center}
+.center h3{font-size:18px;font-weight:600}
+.center p{font-size:14px;color:var(--dim)}
 /* sliding table: the pool is pinned on the left, the value columns slide; header row pinned on top */
 .slidew{position:relative;flex:0 0 auto}
 .slide{overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
@@ -427,6 +442,63 @@ frame('Pool detail','top',()=>phone(
  s:'The header keeps the pair (this screen needs a title) with back on the left and the Meteora profile on the right; the star sits beside the profile. The window is the same dropdown as the list. Labels carry their window ("Fees 2h", "TVL now"). The chart is 300px (v2: 336) to pay for the taller header; the numbers, chart, your positions and Create position all still fit. The orange hint appears twice: the profile icon, and the band that shows your own range on the chart.',
  b:'The four numbers on the pool screen.',p:'Liquidity beside the chart on one price axis with your range as a band; "More" collapse; your positions rows; other-tiers link; sticky Create position with cost line.'});
 
+/* ---- pool detail: More open, other tiers, loading, could not load ---- */
+const ICOX={copy:'<svg class="ic" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M5 15V6a1 1 0 011-1h9"/></svg>',tick:'<svg class="ok" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',ext:'<svg class="ic" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></svg>'};
+const dStar=`<button class="ib" style="margin:0" aria-label="Favourite" data-p><svg viewBox="0 0 24 24" style="stroke:var(--gold);fill:var(--gold)"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg></button>`;
+const dHdr=()=>hdr(`<h1>SOL / USDC</h1><span class="tag">0.04% · bin 4</span>`,dStar+profile(5));
+const dPx=()=>`<div class="px"><div class="pr">59.88</div><small>USDC<br>per SOL</small><span style="flex:1"></span><button class="dd" data-p aria-label="Window">2h${ICO.chev}</button></div>`;
+const dFour=()=>`<div class="four" data-b><div><small>Fees 2h</small><b>$1.1K</b></div><div><small>Fee/TVL 2h</small><b>0.03%</b></div><div><small>Volume 2h</small><b>$2.9M</b></div><div><small>TVL now</small><b>$3.68M</b></div></div>`;
+const dMini=open=>`<div class="mini" data-p><span>Fee 0.04% base, 0.0402% now · no farm</span><span class="sp"></span><button class="lk">${open?'Less':'More'} ${ICO.chev.replace('<svg','<svg style="width:10px;height:6px;stroke:var(--gold);fill:none;stroke-width:1.6;margin-left:4px'+(open?';transform:rotate(180deg)':'')+'"')}</button></div>`;
+const dBody=()=>`<div data-p style="padding:0 12px;flex:0 0 auto">${dualChart(300)}</div>`
+ +`<div class="sech" data-p><span>Your positions here</span><span>2</span></div>`
+ +`<div class="lrow" data-p style="border-top:0"><span class="a">59.66 – 61.31</span>${tag('In range','ok')}<span class="b">$8.11</span><span class="b">›</span></div>`
+ +`<div class="lrow" data-p><span class="a">55.00 – 58.00</span>${tag('Out of range','bad')}<span class="b">$4.29</span><span class="b">›</span></div>`
+ +`<div class="lrow" data-p style="height:40px"><span class="link">Other SOL / USDC tiers (14) ›</span></div>`;
+const dCta=(dis,line)=>`<div class="sticky"><p data-p>${line||'Needs about 0.044 SOL, 0.042 comes back when you close.'}</p><button class="btn ${dis?'dis':''}">Create position</button></div>`;
+const tokRow=(l,sym,ad,res)=>`<div class="mrow t" data-p><span class="dot">${l}</span><span class="sym">${sym}</span>${ICOX.tick}<span class="ad">${ad}</span>${ICOX.copy}<span class="k"></span><span class="v">${res}</span></div>`;
+const moreSection=()=>`<div class="mg" data-p>Fees</div>
+ <div class="mrow"><span class="k">Base fee</span><span class="v">0.04%</span></div>
+ <div class="mrow"><span class="k">Dynamic fee now</span><span class="v">0.0002%</span></div>
+ <div class="mrow"><span class="k">Max fee</span><span class="v">10%</span></div>
+ <div class="mrow"><span class="k">Protocol fee</span><span class="v">0.0040%</span></div>
+ <div class="mg" data-p>Farm and rewards</div>
+ <div class="mrow"><span class="k">Farm</span><span class="v">none</span></div>
+ <div class="mg" data-p>Tokens <span style="margin-left:auto">in the pool</span></div>
+ ${tokRow('S','SOL','So11…1112','32.42K')}${tokRow('$','USDC','EPjF…Dt1v','1.54M')}
+ <div class="mrow" data-p style="border-top:1px solid var(--edge)"><span class="k">Turnover, 2h (volume ÷ TVL)</span><span class="v">0.8×</span></div>
+ <div class="mg" data-p>Pool</div>
+ <div class="mrow t" data-p><span class="k">Address</span><span class="ad">5rCf…AS6</span>${ICOX.copy}</div>
+ <div class="mrow"><span class="k">Created</span><span class="v">12 Apr 2024</span></div>
+ <div class="mrow t ln" data-p><span class="k">Open on meteora.ag</span>${ICOX.ext}</div>`;
+frame('Pool detail','more',()=>phone(dHdr()+dPx()+dFour()+dMini(true)+moreSection()+dBody(),dCta(false)),{
+ s:'The More section is open and pushes the chart down; the frame is clipped at 844, so what you see is the header, price, the four numbers, the fee line and the whole More section (about 450px, one 28px row per fact, 40px rows only where a tap does something: the two token rows, the pool address and the meteora.ag link). The chart starts at the bottom edge and everything under it (your positions, the other-tiers row) scrolls; Create position stays pinned. Groups are plain labelled rows, not boxes. If a pool has a farm, the Farm row reads "12% APR · JUP, MET" instead of "none".',
+ b:'A More section exists on the pool screen. [Bibhu decided: 2026-12-09]',
+ p:'The exact rows: fees (base, dynamic, max, protocol), farm and rewards, the two tokens (symbol, verified tick, short address with copy, reserve), turnover for the window, pool address with copy, created date, and the meteora.ag link. All from data the pool detail already has.'});
+const tierRows=[['0.01% · bin 1','$123','0.09%','$907K','$139K',''],['0.05% · bin 50','$61','0.06%','$210K','$110K',''],['0.1% · bin 10','$1.07K','0.05%','$2.1M','$2.15M',''],['0.2% · bin 20','$520','0.04%','$262K','$1.31M',''],['0.04% · bin 4','$1.1K','0.03%','$2.9M','$3.68M','this pool'],['0.3% · bin 30','$14','0.02%','$31K','$70K','']];
+frame('Pool detail','other tiers',()=>phone(dHdr()+dPx()+dFour()+dMini(false)+dBody(),sheet(`<h3>SOL / USDC <span class="dim" style="font-size:14px;font-weight:400">15 tiers · window 2h</span></h3>
+ <div class="colh" style="padding:0;margin-top:4px;grid-template-columns:1fr 50px 50px 50px 50px"><span><b>Tier</b></span><span><b>Fees</b><i>2h</i></span><span class="on"><b>Fee/TVL</b><i>2h</i></span><span><b>Vol</b><i>2h</i></span><span><b>TVL</b><i>now</i></span></div>
+ ${tierRows.map(r=>`<div class="prow" style="padding:0;grid-template-columns:1fr 50px 50px 50px 50px;${r[5]?'background:var(--selBg);':''}"><div class="nm" style="padding:0 0 0 ${r[5]?'8':'0'}px"><b style="font-size:14px">${r[0]}</b><small>${r[5]?'<span style="color:var(--ink)">this pool</span>':'&nbsp;'}</small></div><span class="n k">${r[1]}</span><span class="n k">${r[2]}</span><span class="n">${r[3]}</span><span class="n">${r[4]}</span></div>`).join('')}`)),{
+ s:'The sheet is the same component as Pools > same pair (same columns, window labels and rows), opened here from the "Other SOL / USDC tiers" row and on the list from the ▾ mark. Rows are sorted by fee/TVL for the window, and this pool is marked "this pool" with the selection fill. About 380px high: six rows show, the other nine scroll inside the sheet. The pool screen stays visible behind it. Tapping another tier opens that pool.',
+ b:'An other-tiers row on the pool screen. [Bibhu decided: 2026-12-09]',
+ p:'The sort (fee/TVL for the window) and the "this pool" mark.'});
+const skRow=()=>`<div class="lrow" style="border-top:1px solid var(--edge)"><div class="sk" style="height:14px;width:42%"></div><span style="flex:1"></span><div class="sk" style="height:14px;width:20%"></div></div>`;
+frame('Pool detail','loading',()=>phone(dHdr()
+ +`<div class="px"><div class="sk" style="height:28px;width:128px"></div><span style="flex:1"></span><div class="sk" style="height:40px;width:68px"></div></div>`
+ +`<div class="four">${[1,2,3,4].map(()=>`<div><div class="sk" style="height:10px;width:60%;margin-bottom:6px"></div><div class="sk" style="height:16px;width:80%"></div></div>`).join('')}</div>`
+ +`<div class="mini"><div class="sk" style="height:12px;width:55%"></div></div>`
+ +`<div style="padding:0 12px;flex:0 0 auto"><div class="sk" style="height:300px;border-radius:8px"></div></div>`
+ +`<div class="sech"><span>Your positions here</span></div>${skRow()}${skRow()}`,
+ `<div class="sticky"><p><span class="sk" style="display:inline-block;height:12px;width:60%"></span></p><button class="btn dis">Create position</button></div>`),{
+ s:'The header is real because the pair and tier come from the route (and the star and profile do not need the pool). Everything else is skeleton rows in the exact places and sizes of the loaded screen, so nothing jumps: price, window, the four numbers, the fee line, a 300px chart block and two position rows. No spinner. Create position is shown but disabled.',
+ p:'Skeleton on the same layout as the loaded screen. Create stays disabled until the pool loads.'});
+frame('Pool detail','could not load',()=>phone(dHdr()+`<div class="note-row"><div class="tx"><b>Could not load this pool</b><small>Showing the last data from 2 min ago</small></div><button class="btn s">Retry</button></div><div style="opacity:.55;display:flex;flex-direction:column;flex:1;overflow:hidden">${dPx()+dFour()+dMini(false)+dBody()}</div>`,dCta(true,'Refresh the pool to continue.')),{
+ s:'When there is earlier data it stays on screen, dimmed, under one 48px strip that says what happened and how old the data is, with Retry. Create position is disabled until a refresh succeeds, because the price and liquidity may have moved. Dragging down on the screen refreshes it; a quiet "Updated 12s ago" caption (11px, faint) appears under the Create bar or in the header area only while it refreshes, and goes away after.',
+ b:'A could-not-load state for the pool screen. [Bibhu decided: 2026-12-09]',
+ p:'Last data kept, dimmed; 48px strip with Retry; Create disabled; pull to refresh with a transient "Updated 12s ago" caption.'});
+frame('Pool detail','could not load, no data yet',()=>phone(dHdr()+`<div class="center"><h3>Could not load this pool</h3><p>Check your connection and try again.</p><button class="btn s">Retry</button></div>`),{
+ s:'With no earlier data there is nothing to dim: the real header (pair and tier from the route) and one short message with Retry, centred in the space that is left. No Create bar, because there is nothing to create against. Pull to refresh works here too.',
+ b:'A could-not-load state for the pool screen. [Bibhu decided: 2026-12-09]',
+ p:'The exact wording and the centred layout.'});
 /* Create */
 const costOK=`<div class="costb" data-p><b>Needs about 0.044 SOL, 0.042 comes back</b><small>Your wallet: 0 SOL · 2.91 USDC</small></div>`;
 const shapes=`<div class="shapes" data-p><button class="shape on">${glyph('spot')}<b>Spot</b><span>Even across your range</span></button><button class="shape">${glyph('curve')}<b>Curve</b><span>Most near the middle</span></button><button class="shape">${glyph('bid')}<b>Bid Ask</b><span>More at the edges</span></button></div>`;
