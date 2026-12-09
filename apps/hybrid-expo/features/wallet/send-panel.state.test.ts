@@ -3,6 +3,7 @@ import test from 'node:test';
 import { walletSummaryFixture } from '@myboon/shared/wallet-summary';
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
 import {
+  SEND_CHECKING_STRIP,
   SEND_USDC_MINT,
   balanceText,
   rentLineText,
@@ -147,7 +148,23 @@ test('send helpers: amount to atomic, rent line', () => {
   assert.equal(rentLineText(2039280), 'Includes ~0.002 SOL to create their USDC account');
 });
 
-test('send inputs lock only while a send is pending', () => {
+test('send inputs lock while a send is pending or being checked', () => {
   assert.equal(sendInputsLocked('pending'), true);
+  assert.equal(sendInputsLocked('checking'), true);
   for (const stage of ['idle', 'done', 'failed'] as const) assert.equal(sendInputsLocked(stage), false);
+});
+
+// Issue #1122: the checking state uses Move's wording and the strip line.
+test('send slider copy: checking, with the Move wording', () => {
+  const base = { ready: true, amount: '12.5', address: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU' };
+  assert.deepEqual(sendSliderCopy({ ...base, stage: 'checking' }), {
+    small: 'Step 1 of 1 · checking',
+    strong: 'Tap to check again',
+  });
+  assert.equal(SEND_CHECKING_STRIP, 'Checking your send. It may still arrive.');
+  assert.equal(
+    sendSliderCopy({ ...base, stage: 'failed' }).small,
+    'Send failed · money is safe',
+    'a failure before the network accepted the send keeps the money-is-safe line',
+  );
 });

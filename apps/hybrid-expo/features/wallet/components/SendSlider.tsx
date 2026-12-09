@@ -8,7 +8,7 @@
  * static 54-tall tracks with the same shape.
  */
 
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
 import { swapTheme } from '@/features/swap/swap.theme';
 import {
@@ -20,7 +20,16 @@ import {
 
 const USDC = { address: SEND_USDC_MINT, symbol: 'USDC', name: 'USD Coin', decimals: SEND_USDC_DECIMALS };
 
-export function SendSlider({ input, onSwipe }: { input: SendSliderInput; onSwipe: () => void }) {
+export function SendSlider({
+  input,
+  onSwipe,
+  onCheck,
+}: {
+  input: SendSliderInput;
+  onSwipe: () => void;
+  /** Checks an unknown send on the chain; never sends (#1122). */
+  onCheck: () => void;
+}) {
   const copy = sendSliderCopy(input);
   const swipeable = input.stage === 'failed' || (input.stage === 'idle' && input.ready);
   if (swipeable) {
@@ -32,6 +41,23 @@ export function SendSlider({ input, onSwipe }: { input: SendSliderInput; onSwipe
         onComplete={onSwipe}
         slider={{ state: 'idle', route: copy.small, action: copy.strong }}
       />
+    );
+  }
+  if (input.stage === 'checking') {
+    return (
+      <Pressable
+        onPress={onCheck}
+        accessibilityRole="button"
+        accessibilityLabel={copy.strong}
+        style={styles.track}
+      >
+        <Text style={styles.small} numberOfLines={1}>
+          {copy.small}
+        </Text>
+        <Text style={styles.strong} numberOfLines={1}>
+          {copy.strong}
+        </Text>
+      </Pressable>
     );
   }
   const done = input.stage === 'done';

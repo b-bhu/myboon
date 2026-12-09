@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SOLANA_RPC, SOLANA_RPC_WS } from '@/features/perps/pacific.config';
 import { useWallet } from '@/hooks/useWallet';
 import { notifyWalletDataChanged } from '@/features/wallet/wallet.refresh';
-import { planSendUsdc, sendUsdcOnSolana } from '@/features/wallet/send-transfer';
+import { checkUnresolvedSend, planSendUsdc, sendUsdcOnSolana } from '@/features/wallet/send-transfer';
 import type { SendStage } from '@/features/wallet/send-panel.state';
 
 export interface SendTransferInputs {
@@ -71,9 +71,10 @@ export function useSendTransfer({
   }, [amountAtomic, connection, fromAddress, toAddress]);
 
   // Only a user edit (amount, address, chip, paste) calls this, so a receipt
-  // stays up while the balance refetches (#1120).
+  // stays up while the balance refetches (#1120). A pending or checking send
+  // is never reset from here (#1122).
   const reset = useCallback(() => {
-    if (!runningRef.current) setStage('idle');
+    setStage((current) => (current === 'done' || current === 'failed' ? 'idle' : current));
   }, []);
 
   const signTransaction = wallet.signTransaction as
@@ -112,6 +113,9 @@ export function useSendTransfer({
       } else if (result.status === 'cancelled') {
         // The person turned the signature down: nothing was sent, back to the swipe.
         setStage('idle');
+      } else if (result.status === 'unknown') {
+        // The network may have the transfer: check it, never send it again (#1122).
+        setStage('checking');
       } else {
         setStage('failed');
       }
@@ -122,5 +126,26 @@ export function useSendTransfer({
     }
   }, [amountAtomic, balanceAtomic, connection, fromAddress, onConfirmed, ready, signTransaction, toAddress]);
 
-  return { stage, send, reset, tookSeconds, rentLamports, canSign: signTransaction !== null };
+  // The check tap (#1122): asks the chain about the unresolved send. It never
+  // builds, signs or sends. Still unknown keeps the checking state.
+  const check = useCallback(async () => {
+    if (runningRef.current || !fromAddress || !toAddress || !amountAtomic) return;
+    runningRef.current = true;
+    try {
+      const result = await checkUnresolvedSend({ fromAddress, toAddress, amountAtomic, connection });
+      if (result?.status === 'confirmed') {
+        setStage('done');
+        onConfirmed?.();
+        notifyWalletDataChanged();
+      } else if (result?.status === 'failed') {
+        setStage('failed');
+      }
+    } catch {
+      // The check never throws by design; if it somehow does, stay checking.
+    } finally {
+      runningRef.current = false;
+    }
+  }, [amountAtomic, connection, fromAddress, onConfirmed, toAddress]);
+
+  return { stage, send, check, reset, tookSeconds, rentLamports, canSign: signTransaction !== null };
 }

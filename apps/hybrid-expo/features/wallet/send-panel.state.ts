@@ -80,11 +80,15 @@ export function sanitizeAmountText(text: string): string {
 // Slider states and copy — issue #825 (frames "Send · empty", "Send",
 // "Send · in progress", "Send · done", "Send · failed").
 
-export type SendStage = 'idle' | 'pending' | 'done' | 'failed';
+/** `checking` (#1122): the send's result is unknown; a tap checks the chain, never sends. */
+export type SendStage = 'idle' | 'pending' | 'checking' | 'done' | 'failed';
 
-/** The cards, chips and Paste are locked while a send is pending. */
+/** The strip line shown while a send is being checked (#1122). */
+export const SEND_CHECKING_STRIP = 'Checking your send. It may still arrive.';
+
+/** The cards, chips, Paste and the mode switch are locked while a send is pending or being checked. */
 export function sendInputsLocked(stage: SendStage): boolean {
-  return stage === 'pending';
+  return stage === 'pending' || stage === 'checking';
 }
 
 /** Typed amount text to atomic units, or null while it is empty, zero or malformed. */
@@ -160,6 +164,7 @@ export interface SendSliderCopy {
 export function sendSliderCopy(input: SendSliderInput): SendSliderCopy {
   const { stage, ready, offReason = 'incomplete', amount, address, tookSeconds = 1 } = input;
   if (stage === 'pending') return { small: 'Step 1 of 1', strong: 'Sending...' };
+  if (stage === 'checking') return { small: 'Step 1 of 1 · checking', strong: 'Tap to check again' };
   if (stage === 'done') {
     return { small: `Done · ~$0.001 fees · took ${tookSeconds}s`, strong: `Sent · ${amount} USDC` };
   }
