@@ -2075,13 +2075,14 @@ export function MeteoraPoolPhaseTwoScreen({
           connectReason: 'Connect your Solana wallet to create Meteora positions',
           onConnect: () => connectSheet.open('solana'),
           buttons: [
-            { label: 'Create position', variant: 'primary' as const },
+            // #1125: this bar is the app's gold-outline button, not 'primary'.
+            { label: 'Create position', variant: 'outline' as const },
           ],
         }
       : {
           connected: true as const,
           buttons: [
-            { label: addModePosition ? 'Add liquidity' : 'Create position', variant: 'primary' as const, disabled: executionBusy },
+            { label: addModePosition ? 'Add liquidity' : 'Create position', variant: 'outline' as const, disabled: executionBusy },
           ],
         },
     actionSheet,
