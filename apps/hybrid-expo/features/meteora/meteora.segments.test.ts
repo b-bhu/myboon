@@ -39,9 +39,9 @@ describe('meteora.segments', () => {
     assert.equal(meteoraSegmentSort('topFees'), 'fees');
   });
 
-  it('Favorites has no sort of its own until #1093 brings the starred pools', () => {
-    assert.equal(meteoraSegment('favorites').sort, null);
-    assert.equal(meteoraSegmentSort('favorites'), null);
+  it('Favorites seeds the fees sort, highest first (#1093)', () => {
+    assert.equal(meteoraSegment('favorites').sort, 'fees');
+    assert.equal(meteoraSegmentSort('favorites'), 'fees');
   });
 
   it('defaults to Earning and never fails an id lookup', () => {
@@ -50,8 +50,8 @@ describe('meteora.segments', () => {
     assert.equal(meteoraSegment(METEORA_DEFAULT_SEGMENT).id, 'earning');
   });
 
-  it('the Favorites empty state is the one copy the issue fixes', () => {
+  it('the Favorites empty state is the one copy #1093 fixes', () => {
     assert.equal(METEORA_FAVORITES_EMPTY_TITLE, 'No favourites yet');
-    assert.equal(METEORA_FAVORITES_EMPTY_MESSAGE, 'Your starred pools will show up here.');
+    assert.equal(METEORA_FAVORITES_EMPTY_MESSAGE, 'Tap the star on a pool to keep it here.');
   });
 });

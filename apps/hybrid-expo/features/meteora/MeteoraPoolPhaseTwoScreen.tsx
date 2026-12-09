@@ -46,6 +46,7 @@ import {
   TokenAmountField,
 } from '@/features/meteora/components/MeteoraExecutionControls';
 import { METEORA_COLORS, METEORA_TINTS } from '@/features/meteora/meteora.theme';
+import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
 import { MeteoraPositionReviewSheet } from '@/features/meteora/components/meteora-position-review-sheet';
 import { isMeteoraReviewCurrent, type MeteoraPositionReview } from '@/features/meteora/meteora.review';
@@ -216,9 +217,12 @@ export function MeteoraPoolPhaseTwoScreen({
   // #1095: the pool detail reading window behind the three windowed
   // numbers — the same control and default as Pools (#1091).
   const [poolWindow, setPoolWindow] = useState<MeteoraWindow>(METEORA_DEFAULT_WINDOW);
-  // #1095 header: the favourite star renders here; its backing store is
-  // #1093's wiring (not this unit), so until then the choice is only visual.
-  const [favouriteStarred, setFavouriteStarred] = useState(false);
+  // #1095 header: the favourite star renders here; #1093 stores the
+  // star on the shared device-local favourites store, so the Pools list,
+  // its Favorites segment and this header show the same stars at once.
+  const { isFavorite: isFavoritePool, toggleFavorite: toggleFavoritePool } =
+    useMeteoraFavorites();
+  const favouriteStarred = pool ? isFavoritePool(pool.address) : false;
 
   // Meteora's API carries no icon field, so identity is the only icon source
   // for a pool's tokens here — same as on the pools list. Non-blocking: the
@@ -1879,7 +1883,7 @@ export function MeteoraPoolPhaseTwoScreen({
   const poolHeaderActions = (
     <View style={styles.headerActions}>
       <Pressable
-        onPress={() => setFavouriteStarred(!favouriteStarred)}
+        onPress={() => toggleFavoritePool(pool?.address ?? '')}
         accessibilityRole="button"
         accessibilityLabel="Favourite"
         accessibilityState={{ selected: favouriteStarred }}
@@ -1888,8 +1892,9 @@ export function MeteoraPoolPhaseTwoScreen({
       >
         <MaterialIcons
           name={favouriteStarred ? 'star' : 'star-border'}
+          // #1093: gold when on, hairline when off.
           size={20}
-          color={METEORA_COLORS.accent}
+          color={favouriteStarred ? METEORA_COLORS.accent : METEORA_COLORS.textFaint}
         />
       </Pressable>
       <View style={styles.headerProfile}>
