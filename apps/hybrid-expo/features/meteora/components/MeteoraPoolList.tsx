@@ -237,7 +237,9 @@ export function MeteoraPoolList({
   const handleHScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       hXRef.current = event.nativeEvent.contentOffset.x;
-      applyFade(hXRef.current, event.nativeEvent.contentSize.width || TABLE_CONTENT_WIDTH);
+      // The fade's viewport is the scroller's visible width — the content
+      // width here would make maxOffset 0 and kill the fade for the session.
+      applyFade(hXRef.current, event.nativeEvent.layoutMeasurement.width);
     },
     [applyFade],
   );
