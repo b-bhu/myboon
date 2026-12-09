@@ -1,5 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { MeteoraPoolSummary } from '@myboon/shared/meteora';
+import { METEORA_MAX_PAGE_SIZE } from '@myboon/shared/meteora';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -12,33 +13,33 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppProfileButton } from '@/components/AppProfileButton';
-import {
-  DiscoveryBottomSheet,
-} from '@/features/discovery/DiscoveryBottomSheet';
 import { DiscoverySearchField } from '@/features/discovery/DiscoverySearchField';
-import { METEORA_COLORS, METEORA_TINTS } from '@/features/meteora/meteora.theme';
-import { MarketList } from '@/features/markets/MarketList';
-import { METEORA_COLUMNS, METEORA_THEME, meteoraToRow } from '@/features/meteora/meteora.rows';
+import { MeteoraPoolList } from '@/features/meteora/components/MeteoraPoolList';
+import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
+import {
+  meteoraToRow,
+  type MeteoraPoolRow,
+  type MeteoraPoolSortKey,
+} from '@/features/meteora/meteora.rows';
+import { hasOtherFeeTiers, poolTierGroups } from '@/features/meteora/meteora.pool-tiers';
 import { meteoraClient } from '@/features/meteora/meteora.client';
 import { resolveTokenIdentities, useTokenIdentities } from '@/lib/token-identity';
 import { mintRef } from '@/lib/token-identity.core';
 import { useWallet } from '@/hooks/useWallet';
 import { tokens } from '@/theme/tokens';
 
-import type { ColumnSpec, MarketListRow } from '@/features/markets/venue.contract';
+const METEORA = METEORA_COLORS;
 
 const PAGE_SIZE = 30;
 const SEARCH_DELAY_MS = 300;
 
-const METEORA = METEORA_COLORS;
-
-type PoolSort = 'volume' | 'fees' | 'tvl';
-
-const SORT_OPTIONS: { id: PoolSort; label: string; apiValue: string; columnKey: string }[] = [
-  { id: 'volume', label: '24h volume', apiValue: 'volume_24h:desc', columnKey: 'volume' },
-  { id: 'fees', label: '24h fees', apiValue: 'fee_24h:desc', columnKey: 'fees' },
-  { id: 'tvl', label: 'Liquidity', apiValue: 'tvl:desc', columnKey: 'tvl' },
-];
+/** Server-side sort for each column; highest first. `fee_tvl_ratio_24h` accepted by the Data API (7 Dec 2026). */
+const SORT_API_VALUES: Record<MeteoraPoolSortKey, string> = {
+  fees: 'fee_24h:desc',
+  feeTvl: 'fee_tvl_ratio_24h:desc',
+  volume: 'volume_24h:desc',
+  tvl: 'tvl:desc',
+};
 
 export function MeteoraPoolsScreen() {
   const router = useRouter();
@@ -57,10 +58,12 @@ export function MeteoraPoolsScreen() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [searchText, setSearchText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeSort, setActiveSort] = useState<PoolSort>('volume');
-  const [sortOpen, setSortOpen] = useState(false);
+  // Tapping a column title sorts the list by that number, highest first.
+  const [activeSort, setActiveSort] = useState<MeteoraPoolSortKey>('volume');
+  // Pool addresses the connected wallet has an open position in (the hint dot).
+  const [positionPools, setPositionPools] = useState<Set<string>>(() => new Set());
 
-  const currentSort = SORT_OPTIONS.find((option) => option.id === activeSort) ?? SORT_OPTIONS[0];
+  const sortBy = SORT_API_VALUES[activeSort];
 
   useEffect(() => {
     const timeout = setTimeout(() => setSearchQuery(searchText.trim()), SEARCH_DELAY_MS);
@@ -88,7 +91,7 @@ export function MeteoraPoolsScreen() {
         page: 1,
         pageSize: PAGE_SIZE,
         query: searchQuery || undefined,
-        sortBy: currentSort.apiValue,
+        sortBy,
       });
 
       if (requestId.current !== nextRequestId) return;
@@ -106,7 +109,7 @@ export function MeteoraPoolsScreen() {
         setLoading(false);
       }
     }
-  }, [currentSort.apiValue, searchQuery]);
+  }, [searchQuery, sortBy]);
 
   useFocusEffect(useCallback(() => {
     void loadFirstPage({ showLoading: false });
@@ -122,17 +125,46 @@ export function MeteoraPoolsScreen() {
   }, [pools]);
   const identities = useTokenIdentities(identityRefs);
 
-  const rows: MarketListRow[] = useMemo(
-    () => pools.map((pool) => meteoraToRow(pool, identities)),
-    [pools, identities],
-  );
+  const tierGroups = useMemo(() => poolTierGroups(pools), [pools]);
 
-  const columns = useMemo<[ColumnSpec, ColumnSpec, ColumnSpec]>(
-    () => METEORA_COLUMNS.map((column) => ({
-      ...column,
-      active: column.key === currentSort.columnKey,
-    })) as [ColumnSpec, ColumnSpec, ColumnSpec],
-    [currentSort.columnKey],
+  // The wallet's open pools, for the orange hint dot. An unreadable
+  // positions call shows no dots and raises no error — the list is the
+  // pool directory, not a position report.
+  const wallet = useWallet();
+  const walletAddress = wallet.connected ? wallet.address : null;
+
+  useEffect(() => {
+    if (!walletAddress) {
+      setPositionPools(new Set());
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await meteoraClient.getOpenPortfolio(walletAddress, {
+          pageSize: METEORA_MAX_PAGE_SIZE.portfolio,
+        });
+        if (cancelled) return;
+        setPositionPools(new Set(
+          result.data.pools
+            .map((pool) => pool.poolAddress)
+            .filter((address): address is string => address.length > 0),
+        ));
+      } catch {
+        if (!cancelled) setPositionPools(new Set());
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [walletAddress]);
+
+  const rows: MeteoraPoolRow[] = useMemo(
+    () => pools.map((pool) => meteoraToRow(pool, identities, {
+      hasOtherTiers: hasOtherFeeTiers(pool, tierGroups),
+      hasPosition: positionPools.has(pool.address),
+    })),
+    [pools, identities, tierGroups, positionPools],
   );
 
   const onRefresh = useCallback(async () => {
@@ -153,7 +185,7 @@ export function MeteoraPoolsScreen() {
         page: nextPage,
         pageSize: PAGE_SIZE,
         query: searchQuery || undefined,
-        sortBy: currentSort.apiValue,
+        sortBy,
       });
       if (requestId.current !== id) return;
       void resolveTokenIdentities(poolTokenRefs(result.data.items));
@@ -169,23 +201,26 @@ export function MeteoraPoolsScreen() {
       }
     }
   }, [
-    currentSort.apiValue,
     errorMessage,
     hasNext,
     loading,
     loadingMore,
     page,
     searchQuery,
+    sortBy,
   ]);
 
-  const onPressRow = useCallback((row: MarketListRow) => {
+  const onPressRow = useCallback((row: MeteoraPoolRow) => {
     router.push({
       pathname: '/markets/meteora/[poolAddress]',
       params: { poolAddress: row.key },
     });
   }, [router]);
 
-  const wallet = useWallet();
+  // Column titles are the only sorter; the SortSheet is gone (#1089).
+  const onPressColumn = useCallback((key: MeteoraPoolSortKey) => {
+    setActiveSort(key);
+  }, []);
 
   const openProfile = useCallback(() => {
     router.push('/markets/meteora/profile');
@@ -223,22 +258,18 @@ export function MeteoraPoolsScreen() {
       <PoolsToolbar
         searchText={searchText}
         onSearchTextChange={setSearchText}
-        sortLabel={currentSort.label}
-        onOpenSort={() => setSortOpen(true)}
       />
 
-      <MarketList
+      <MeteoraPoolList
         rows={rows}
+        activeSort={activeSort}
+        onSortChange={onPressColumn}
         iconReloadKey={iconReloadKey}
-        columns={columns}
-        leadColumnLabel="Pool"
-        theme={METEORA_THEME}
         loading={loading}
         refreshing={refreshing}
         onRefresh={onRefresh}
         error={errorMessage ? { message: errorMessage, onRetry: () => void loadFirstPage() } : undefined}
         empty={!errorMessage ? { searching: hasQuery, onReset: resetDiscovery } : undefined}
-        searchBar={null}
         footer={loadingMore ? (
           <View style={styles.loadingMore}>
             <ActivityIndicator size="small" color={METEORA.primary} />
@@ -247,16 +278,6 @@ export function MeteoraPoolsScreen() {
         onEndReached={() => void loadMore()}
         onPressRow={onPressRow}
         displayName="Meteora"
-      />
-
-      <SortSheet
-        visible={sortOpen}
-        value={activeSort}
-        onClose={() => setSortOpen(false)}
-        onChange={(sort) => {
-          setActiveSort(sort);
-          setSortOpen(false);
-        }}
       />
     </View>
   );
@@ -269,92 +290,31 @@ function poolTokenRefs(pools: readonly MeteoraPoolSummary[]): string[] {
 function PoolsToolbar({
   searchText,
   onSearchTextChange,
-  sortLabel,
-  onOpenSort,
 }: {
   searchText: string;
   onSearchTextChange: (value: string) => void;
-  sortLabel: string;
-  onOpenSort: () => void;
 }) {
   return (
     <View style={styles.toolbar}>
-      <View style={styles.discoveryRow}>
-        <View style={styles.searchBar}>
-          <DiscoverySearchField
-            value={searchText}
-            onChangeText={onSearchTextChange}
-            placeholder="Search pools or tokens"
-            placeholderTextColor={METEORA.textFaint}
-            autoCapitalize="characters"
-            autoCorrect={false}
-            style={styles.searchInput}
-            accessibilityLabel="Search Meteora pools"
-            icon={{ size: 18, color: METEORA.textDim }}
-            clear={{
-              onPress: () => onSearchTextChange(''),
-              icon: { name: 'close', size: 17, color: METEORA.textDim },
-              accessibilityLabel: 'Clear pool search',
-            }}
-          />
-        </View>
-
-        <Pressable
-          onPress={onOpenSort}
-          style={({ pressed }) => [styles.sortButton, pressed && styles.pressed]}
-          accessibilityRole="button"
-          accessibilityLabel={`Sort pools by ${sortLabel}`}
-        >
-          <MaterialIcons name="sort" size={19} color={METEORA.text} />
-        </Pressable>
+      <View style={styles.searchBar}>
+        <DiscoverySearchField
+          value={searchText}
+          onChangeText={onSearchTextChange}
+          placeholder="Search pools or tokens"
+          placeholderTextColor={METEORA.textFaint}
+          autoCapitalize="characters"
+          autoCorrect={false}
+          style={styles.searchInput}
+          accessibilityLabel="Search Meteora pools"
+          icon={{ size: 18, color: METEORA.textDim }}
+          clear={{
+            onPress: () => onSearchTextChange(''),
+            icon: { name: 'close', size: 17, color: METEORA.textDim },
+            accessibilityLabel: 'Clear pool search',
+          }}
+        />
       </View>
     </View>
-  );
-}
-
-function SortSheet({
-  visible,
-  value,
-  onClose,
-  onChange,
-}: {
-  visible: boolean;
-  value: PoolSort;
-  onClose: () => void;
-  onChange: (value: PoolSort) => void;
-}) {
-  return (
-    <DiscoveryBottomSheet
-      visible={visible}
-      onClose={onClose}
-      title="Sort pools"
-      animationType="fade"
-      rootStyle={styles.modalRoot}
-      backdropStyle={styles.modalBackdrop}
-      sheetStyle={styles.sortSheet}
-      grabberStyle={styles.sortHandle}
-      titleStyle={styles.sortTitle}
-    >
-      {SORT_OPTIONS.map((option) => {
-        const selected = value === option.id;
-        return (
-          <Pressable
-            key={option.id}
-            onPress={() => onChange(option.id)}
-            accessibilityRole="button"
-            accessibilityState={{ selected }}
-            style={[styles.sortOption, selected && styles.sortOptionActive]}
-          >
-            <Text style={[styles.sortOptionText, selected && styles.sortOptionTextActive]}>
-              {option.label}
-            </Text>
-            {selected ? (
-              <MaterialIcons name="check" size={19} color={METEORA.accent} />
-            ) : null}
-          </Pressable>
-        );
-      })}
-    </DiscoveryBottomSheet>
   );
 }
 
@@ -403,12 +363,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingBottom: 8,
   },
-  discoveryRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
   searchBar: {
-    flex: 1,
     minHeight: 46,
     flexDirection: 'row',
     alignItems: 'center',
@@ -426,74 +381,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     paddingVertical: 0,
   },
-  sortButton: {
-    width: 46,
-    height: 46,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: tokens.radius.md,
-    borderWidth: 1,
-    borderColor: METEORA.border,
-    backgroundColor: METEORA.surface,
-  },
-  pressed: {
-    opacity: 0.72,
-  },
   loadingMore: {
     paddingVertical: 22,
-  },
-  modalRoot: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  modalBackdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: METEORA_TINTS.backdrop,
-  },
-  sortSheet: {
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderColor: METEORA.border,
-    backgroundColor: METEORA.surface,
-    paddingHorizontal: 18,
-    paddingTop: 10,
-    paddingBottom: 32,
-  },
-  sortHandle: {
-    width: 38,
-    height: 4,
-    alignSelf: 'center',
-    borderRadius: 2,
-    backgroundColor: METEORA.border,
-    marginBottom: 16,
-  },
-  sortTitle: {
-    color: METEORA.text,
-    fontSize: 18,
-    lineHeight: 22,
-    fontWeight: '800',
-    marginBottom: 10,
-  },
-  sortOption: {
-    minHeight: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderTopWidth: 1,
-    borderTopColor: METEORA.border,
-    paddingHorizontal: 4,
-  },
-  sortOptionActive: {
-    backgroundColor: METEORA_TINTS.selected,
-  },
-  sortOptionText: {
-    color: METEORA.textDim,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  sortOptionTextActive: {
-    color: METEORA.text,
   },
 });

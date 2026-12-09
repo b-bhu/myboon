@@ -1,7 +1,14 @@
 /**
- * Pure row-building logic for the Meteora venue adapter. Colors come from
- * MyBoon's shared theme, while token icons retain the venue fallback behind
- * shared token identity. No React Native imports or fetching.
+ * Pure row-building logic for the Meteora pool list (#1089). Colors come
+ * from MyBoon's shared theme, while token icons retain the venue fallback
+ * behind shared token identity. No React Native imports or fetching.
+ *
+ * The row model is Meteora-specific — four number columns (Fees, Fee/TVL,
+ * Vol, TVL) plus the two-line composition (pair line with the New word,
+ * ▾ tier mark and the position dot; fee/bin step line) — because the shared
+ * `MarketListRow` contract is capped at `cells: [Cell, Cell, Cell]` and
+ * stays that way for Polymarket, Phoenix and Pacifica. `MeteoraPoolList`
+ * renders this model; `MeteoraPoolsScreen` builds it.
  */
 
 import { formatFee, formatUsdAccessible, formatUsdCompact } from '@/lib/format';
@@ -9,21 +16,70 @@ import { DEFAULT_MARKET_LIST_THEME } from '@/features/markets/venue.theme';
 import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
 
 import type { MeteoraPoolSummary } from '@myboon/shared/meteora';
-import type { ColumnSpec, MarketListRow, MarketListTheme } from '@/features/markets/venue.contract';
+import type { Cell, MarketLead, MarketListTheme } from '@/features/markets/venue.contract';
 import { mintRef, type TokenIdentity } from '@/lib/token-identity.core';
 
-export const METEORA_COLUMNS: [ColumnSpec, ColumnSpec, ColumnSpec] = [
-  { key: 'fees', label: 'Fees', width: 58 },
-  { key: 'tvl', label: 'TVL', width: 58 },
-  { key: 'volume', label: 'Volume', width: 62, active: true },
+/** Sort keys of the four pool columns; the column header taps into these. */
+export type MeteoraPoolSortKey = 'fees' | 'feeTvl' | 'volume' | 'tvl';
+
+export interface MeteoraColumnSpec {
+  key: MeteoraPoolSortKey;
+  label: string;
+  /** Header sub-label: the window ('24h') on windowed columns, 'now' on TVL. */
+  window: string;
+  width: number;
+}
+
+/**
+ * The four number columns. The header names the window ("Fees 24h" and so
+ * on); TVL says "now" because it is not windowed. `apr` is deliberately
+ * NOT a column — Fee/TVL is `feeTvl24hPct`, the percent of the pool's
+ * liquidity earned in fees for the window.
+ */
+export const METEORA_COLUMNS: readonly MeteoraColumnSpec[] = [
+  { key: 'fees', label: 'Fees', window: '24h', width: 50 },
+  { key: 'feeTvl', label: 'Fee/TVL', window: '24h', width: 52 },
+  { key: 'volume', label: 'Vol', window: '24h', width: 46 },
+  { key: 'tvl', label: 'TVL', window: 'now', width: 46 },
 ];
 
 export const METEORA_THEME: MarketListTheme = DEFAULT_MARKET_LIST_THEME;
 
+/** Per-row marks the screen derives from list context (tiers, wallet positions). */
+export interface MeteoraPoolRowMarks {
+  /** ▾ mark: this pool's mint pair has other listed fee tiers. */
+  hasOtherTiers?: boolean;
+  /** Orange hint dot next to the pair name: the wallet has an open position here. */
+  hasPosition?: boolean;
+}
+
+export interface MeteoraPoolRow {
+  key: string;
+  lead: Extract<MarketLead, { kind: 'pair' }>;
+  title: string;
+  /** "New" word: the Data API tagged the pool `new`. */
+  isNew: boolean;
+  subtitle: string;
+  /** Orange hint dot next to the pair name: an open wallet position. */
+  hasPosition: boolean;
+  /** ▾ mark: this pool's mint pair has other listed fee tiers. */
+  hasOtherTiers: boolean;
+  cells: [Cell, Cell, Cell, Cell];
+  href: string;
+  /** Required — cannot be skipped. */
+  a11yLabel: string;
+}
+
+/** The pool listing's `tags` is the only "new" signal the Data API carries. */
+function isNewPool(pool: MeteoraPoolSummary): boolean {
+  return pool.tags.some((tag) => tag.toLowerCase() === 'new');
+}
+
 export function meteoraToRow(
   pool: MeteoraPoolSummary,
   identities: ReadonlyMap<string, TokenIdentity>,
-): MarketListRow {
+  marks: MeteoraPoolRowMarks = {},
+): MeteoraPoolRow {
   const xRef = mintRef(pool.tokenX.address);
   const yRef = mintRef(pool.tokenY.address);
   const xIdentity = identities.get(xRef);
@@ -51,20 +107,28 @@ export function meteoraToRow(
       },
     },
     title: `${pool.tokenX.symbol} / ${pool.tokenY.symbol}`,
-    subtitle: `${formatFee(pool.baseFeePct)} fee${pool.hasFarm ? ' · Farm' : ''}`,
+    isNew: isNewPool(pool),
+    subtitle: `${formatFee(pool.baseFeePct)} · bin ${pool.binStep}${pool.hasFarm ? ' · Farm' : ''}`,
+    hasPosition: marks.hasPosition ?? false,
+    hasOtherTiers: marks.hasOtherTiers ?? false,
     cells: [
       { text: formatUsdCompact(pool.fees24hUsd), width: METEORA_COLUMNS[0].width },
-      { text: formatUsdCompact(pool.tvlUsd), width: METEORA_COLUMNS[1].width },
-      { text: formatUsdCompact(pool.volume24hUsd), width: METEORA_COLUMNS[2].width },
+      { text: formatFee(pool.feeTvl24hPct), width: METEORA_COLUMNS[1].width },
+      { text: formatUsdCompact(pool.volume24hUsd), tone: 'dim', width: METEORA_COLUMNS[2].width },
+      { text: formatUsdCompact(pool.tvlUsd), tone: 'dim', width: METEORA_COLUMNS[3].width },
     ],
     href: `/markets/meteora/${pool.address}`,
-    // Ported verbatim from MeteoraPoolsScreen.tsx PoolRow (lines 85-91).
     a11yLabel: [
       `Open ${pool.tokenX.symbol} ${pool.tokenY.symbol} Meteora pool.`,
-      `${formatFee(pool.baseFeePct)} base fee.`,
+      `${formatFee(pool.baseFeePct)} base fee, bin step ${pool.binStep}.`,
       `${formatUsdAccessible(pool.fees24hUsd)} fees in 24 hours.`,
+      pool.feeTvl24hPct === null
+        ? null
+        : `${formatFee(pool.feeTvl24hPct)} of liquidity earned in fees in 24 hours.`,
       `${formatUsdAccessible(pool.tvlUsd)} total liquidity.`,
       `${formatUsdAccessible(pool.volume24hUsd)} volume in 24 hours.`,
-    ].join(' '),
+      marks.hasPosition ? 'You have an open position in this pool.' : null,
+      marks.hasOtherTiers ? 'Other fee tiers of this pair exist.' : null,
+    ].filter((part): part is string => part !== null).join(' '),
   };
 }
