@@ -33,19 +33,30 @@ export function TopBarSection({ vm }: { vm: MarketDetailTopBarVM }) {
       <Pressable hitSlop={12} onPress={vm.onBack} style={styles.backButton}>
         <Text style={styles.backGlyph}>&#8249;</Text>
       </Pressable>
-      <Text style={styles.marketName} numberOfLines={1}>
-        {vm.marketName}
-      </Text>
-      <View style={styles.badgeRowWrap}>
-        <View style={styles.venueBadge}>
-          <Text style={styles.venueBadgeText}>{vm.venueBadge}</Text>
-        </View>
-        {vm.onInfoPress ? (
-          <Pressable hitSlop={12} onPress={vm.onInfoPress} style={styles.infoButton}>
-            <Text style={styles.infoGlyph}>i</Text>
-          </Pressable>
+      <View style={styles.titleRow}>
+        <Text numberOfLines={1} style={vm.tag ? styles.marketNameTagged : styles.marketName}>
+          {vm.marketName}
+        </Text>
+        {vm.tag ? (
+          <View style={styles.titleTag}>
+            <Text style={styles.titleTagText}>{vm.tag}</Text>
+          </View>
         ) : null}
       </View>
+      {vm.actions ? (
+        vm.actions
+      ) : (
+        <View style={styles.badgeRowWrap}>
+          <View style={styles.venueBadge}>
+            <Text style={styles.venueBadgeText}>{vm.venueBadge}</Text>
+          </View>
+          {vm.onInfoPress ? (
+            <Pressable hitSlop={12} onPress={vm.onInfoPress} style={styles.infoButton}>
+              <Text style={styles.infoGlyph}>i</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      )}
     </View>
   );
 }
@@ -54,6 +65,7 @@ export function PriceRowSection({ vm }: { vm: MarketDetailPriceRowVM }) {
   return (
     <View style={styles.priceRow}>
       <Text style={styles.priceBig}>{vm.price}</Text>
+      {vm.caption ? <Text style={styles.priceCaption}>{vm.caption}</Text> : null}
       {vm.change ? <Text style={[styles.changeText, toneStyle(vm.change.tone)]}>{vm.change.text}</Text> : null}
       {vm.live ? <View style={styles.liveDotRow} /> : null}
       {vm.secondaryStat ? (
@@ -62,6 +74,7 @@ export function PriceRowSection({ vm }: { vm: MarketDetailPriceRowVM }) {
           <Text style={styles.secondaryStatValue}>{vm.secondaryStat.value}</Text>
         </View>
       ) : null}
+      {vm.trailing ? <View style={styles.priceTrailing}>{vm.trailing}</View> : null}
     </View>
   );
 }
@@ -237,6 +250,32 @@ const styles = StyleSheet.create({
     fontSize: tokens.fontSize.lg,
     fontWeight: '700',
   },
+  // Name + tag row (#1095): when a tag is present, the name sizes to its
+  // content (and truncates) so the tag sits right after it, mock-style.
+  titleRow: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: tokens.spacing.xs,
+  },
+  marketNameTagged: {
+    flexShrink: 1,
+    color: semantic.text.primary,
+    fontSize: tokens.fontSize.lg,
+    fontWeight: '700',
+  },
+  titleTag: {
+    paddingHorizontal: tokens.spacing.sm,
+    paddingVertical: 2,
+    borderRadius: tokens.radius.full,
+    backgroundColor: semantic.background.lift,
+  },
+  titleTagText: {
+    color: semantic.text.dim,
+    fontSize: tokens.fontSize.xs,
+    fontWeight: '600',
+  },
   badgeRowWrap: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -281,6 +320,16 @@ const styles = StyleSheet.create({
     color: semantic.text.primary,
     fontSize: tokens.fontSize.xl,
     fontWeight: '700',
+  },
+  priceCaption: {
+    color: semantic.text.dim,
+    fontSize: tokens.fontSize.sm,
+  },
+  // Trailing control (#1095): vertically centered — a baseline-aligned
+  // bordered control next to the tall price would ride on the text baseline.
+  priceTrailing: {
+    alignSelf: 'center',
+    marginLeft: 'auto',
   },
   changeText: {
     fontSize: tokens.fontSize.md,

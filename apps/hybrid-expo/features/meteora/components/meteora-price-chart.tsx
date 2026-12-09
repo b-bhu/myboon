@@ -56,15 +56,18 @@ export function MeteoraPriceChart({
   height = CHART_HEIGHT,
   onRsiData,
 }: MeteoraPriceChartProps) {
-  const [expandedPoolAddress, setExpandedPoolAddress] = useState<string | null>(null);
+  // Open by default (#1095): the chart body mounts with the screen so the
+  // view never opens on the folded "Price Chart" line; the trigger stays so
+  // the LP can collapse it and give the form room.
+  const [collapsed, setCollapsed] = useState(false);
   const [timeframe, setTimeframe] = useState(TIMEFRAMES[1]);
   const [mode, setMode] = useState<MarketChartMode>(defaultMode);
-  const expanded = expandedPoolAddress === poolAddress;
+  const expanded = !collapsed;
 
   return (
     <View style={styles.container}>
       <Pressable
-        onPress={() => setExpandedPoolAddress(expanded ? null : poolAddress)}
+        onPress={() => setCollapsed(!collapsed)}
         accessibilityRole="button"
         accessibilityState={{ expanded }}
         accessibilityLabel="Price chart"
