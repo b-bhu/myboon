@@ -108,12 +108,14 @@ function fakeWire(overrides: Partial<WireHandlers> = {}): {
   return { connection, calls, handlers };
 }
 
-const signingHarness = (mode: 'sign' | 'reject' | 'unserializable' = 'sign') => {
+const signingHarness = (mode: 'sign' | 'reject' | 'unserializable' | 'no-signature' = 'sign') => {
   const unsigned: Transaction[] = [];
   const signTransaction = async (transaction: Transaction): Promise<Transaction> => {
     unsigned.push(transaction);
     if (mode === 'reject') throw new Error('user rejected the signature');
     if (mode === 'unserializable') return {} as unknown as Transaction; // no serialize, no signature
+    // 'no-signature': serializes fine but exposes no `.signature` (Move's test harness does this).
+    if (mode === 'no-signature') return { serialize: () => WIRE } as unknown as Transaction;
     return { serialize: () => WIRE, signature: SIG_BYTES } as unknown as Transaction;
   };
   return { signTransaction, unsigned };
@@ -291,6 +293,45 @@ test('send refused by the RPC: failed at send, a retry builds and sends again', 
   assert.equal(unsigned.length, 1);
 
   refuse = false;
+  const retry = await sendUsdcOnSolana({ ...input, signTransaction });
+  assert.deepEqual(retry, { status: 'confirmed', signature: 'sig-1' });
+  assert.equal(calls.send, 2);
+  assert.equal(unsigned.length, 2);
+});
+
+// A signer that gives no `.signature` (Move's deposit harness does this) still
+// sends: the signature comes back from the RPC, so nothing is checked later.
+test('signed transaction with no signature: a good send still returns confirmed', async () => {
+  const { connection, calls } = fakeWire();
+  const { signTransaction, unsigned } = signingHarness('no-signature');
+
+  const result = await sendUsdcOnSolana({ ...baseInput('330000', connection), signTransaction });
+
+  assert.deepEqual(result, { status: 'confirmed', signature: 'sig-1' });
+  assert.equal(calls.send, 1);
+  assert.equal(unsigned.length, 1);
+});
+
+// With no signature there is nothing to check later, so a send that threw
+// without an RPC rejection is a plain failure at send, and nothing is saved.
+test('signed transaction with no signature: a send error that is not a rejection is failed at send, nothing saved', async () => {
+  let dropped = true;
+  const { connection, calls } = fakeWire({
+    send: () => {
+      if (dropped) throw new Error('fetch failed');
+      return 'sig-1';
+    },
+  });
+  const { signTransaction, unsigned } = signingHarness('no-signature');
+  const input = baseInput('340000', connection);
+
+  const first = asFailed(await sendUsdcOnSolana({ ...input, signTransaction }));
+  assert.equal(first.status, 'failed');
+  assert.equal(first.step, 'send');
+  assert.equal(calls.send, 1);
+
+  // Nothing was saved, so the retry builds and sends again rather than checking.
+  dropped = false;
   const retry = await sendUsdcOnSolana({ ...input, signTransaction });
   assert.deepEqual(retry, { status: 'confirmed', signature: 'sig-1' });
   assert.equal(calls.send, 2);

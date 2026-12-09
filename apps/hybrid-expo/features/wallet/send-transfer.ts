@@ -127,6 +127,16 @@ const unresolvedSends = new Map<string, UnresolvedSend>();
 
 export type SavedSendVerdict = 'confirmed' | 'failed' | 'unknown';
 
+/** The signed transaction's first signature as base58, or null when the signer gives none. */
+function firstSignatureText(signed: Transaction): string | null {
+  try {
+    const first = signed.signature;
+    return first ? bs58.encode(first) : null;
+  } catch {
+    return null;
+  }
+}
+
 function sendKey(fromAddress: string, toAddress: string, amountAtomic: string): string {
   return `${fromAddress}|${toAddress}|${amountAtomic}`;
 }
@@ -274,16 +284,14 @@ export async function sendUsdcOnSolana({
   }
 
   let wire: Uint8Array;
-  let expectedSignature: string;
   try {
     wire = signed.serialize();
-    // The first signature names the transaction, so it is known before the network is asked.
-    const firstSignature = signed.signature;
-    if (!firstSignature) throw new Error('The signed transaction has no signature.');
-    expectedSignature = bs58.encode(firstSignature);
   } catch (error) {
     return failAt('sign', error);
   }
+  // The first signature names the transaction, when the signer gives one. It
+  // is known before the network is asked; without it there is nothing to check.
+  const expectedSignature = firstSignatureText(signed);
 
   let signature: string;
   try {
@@ -292,6 +300,8 @@ export async function sendUsdcOnSolana({
   } catch (error) {
     // The RPC refused it outright, so it was never accepted and cannot land.
     if (error instanceof SendTransactionError) return failAt('send', error);
+    // No signature to check later: a plain failure, as before.
+    if (expectedSignature === null) return failAt('send', error);
     // Anything else (a timeout, a dropped connection) may still have reached
     // the network: the outcome is unknown, so it is checked, never sent again.
     unresolvedSends.set(retryKey, { signature: expectedSignature, lastValidBlockHeight });
