@@ -15,6 +15,13 @@
  * toggles; tapping the row itself still opens the pool. The star is
  * Meteora-only: the prop stays optional and no other app passes it.
  *
+ * #1094: the scroll is a ScrollView (not a FlatList) so the screen's
+ * "Top fees · 24h" carousel can sit ABOVE the column header and scroll away
+ * with the list while the header stays pinned (stickyHeaderIndices — the
+ * FlatList variant has no sticky support). Pagination keeps the same
+ * 0.4-viewport threshold through onScroll; the row, column header, state
+ * cards, RefreshControl, footer and skeleton markup are untouched.
+ *
  * One intended difference from the mock frames: the headers read "24h"
  * here (the frames draw the 2h window); the default window is 24h (#1091
  * adds the other windows).
@@ -25,17 +32,17 @@
  * are props from the screen.
  */
 
-import { memo, useMemo, type ReactNode } from 'react';
+import { memo, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import {
-  FlatList,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   View,
-  type ListRenderItemInfo,
 } from 'react-native';
+import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 
 import { TokenPairIcon } from '@/components/TokenIcon';
 import { DiscoveryStateCard } from '@/features/discovery/DiscoveryStateCard';
@@ -94,6 +101,17 @@ export interface MeteoraPoolListProps {
   onToggleFavorite?: (poolAddress: string) => void;
   /** Venue label for the state cards, as in MarketList. */
   displayName: string;
+  /**
+   * #1094: the "Top fees · 24h" carousel, first in the scroll content so it
+   * sits right after the search row, ABOVE the column header, and scrolls
+   * away with the list — the column header stays (it is a sticky child of
+   * the scroll: without a sticky variant, a FlatList cannot carry the
+   * block above its header, so the rows render through a ScrollView; the
+   * row and header markup are untouched by that swap). The screen passes
+   * the node only when meteora.carousel's rules let it show; `undefined`
+   * collapses the block and the space goes to the table.
+   */
+  header?: ReactNode;
 }
 
 const SKELETON_ROWS = Array.from({ length: 10 }, (_, index) => index);
@@ -130,6 +148,7 @@ export function MeteoraPoolList({
   favoriteKeys,
   onToggleFavorite,
   displayName,
+  header,
 }: MeteoraPoolListProps) {
   const styles = useMemo(() => makeStyles(METEORA_LIST_THEME), []);
 
@@ -137,25 +156,32 @@ export function MeteoraPoolList({
   // "Could not load": the last good rows stay, dimmed, with a Retry strip.
   const hasErrorStrip = !loading && !!error && visibleRows.length > 0;
 
-  const renderItem = useMemo(
-    () =>
-      // Named so react/display-name passes; FlatList only calls it with one arg.
-      function MeteoraPoolRowItem({ item }: ListRenderItemInfo<MeteoraPoolRow>) {
-        return (
-          <PoolRow
-            row={item}
-            styles={styles}
-            onPress={onPressRow}
-            iconReloadKey={iconReloadKey}
-            favorite={favoriteKeys?.has(item.key) ?? false}
-            onToggleFavorite={onToggleFavorite}
-          />
-        );
-      },
-    [styles, onPressRow, iconReloadKey, favoriteKeys, onToggleFavorite],
-  );
+  // #1094: the carousel rides the scroll as `header`; the column header is
+  // a sticky child (child 1 with a header above it, 0 without). The error
+  // strip and the empty states render after the header and stay in place —
+  // the strip slides away under the pinned header when the rows continue.
+  const stickyHeaderIndices = useMemo(() => [header ? 1 : 0], [header]);
 
-  const keyExtractor = useMemo(() => (row: MeteoraPoolRow) => row.key, []);
+  // Pagination without a FlatList: the same 0.4-viewport threshold,
+  // re-armed whenever the scroll pulls back outside it. The screen's load
+  // guards (loading/loadingMore/in-flight) stay the re-entry backstop.
+  const endReachedRef = useRef(false);
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { contentSize, contentOffset, layoutMeasurement } = event.nativeEvent;
+      const distanceToEnd = contentSize.height - contentOffset.y - layoutMeasurement.height;
+      const threshold = layoutMeasurement.height * 0.4;
+      if (distanceToEnd < threshold) {
+        if (!endReachedRef.current && contentSize.height > layoutMeasurement.height) {
+          endReachedRef.current = true;
+          onEndReached?.();
+        }
+      } else {
+        endReachedRef.current = false;
+      }
+    },
+    [onEndReached],
+  );
 
   const listEmptyComponent = loading ? (
     <PoolListSkeleton styles={styles} />
@@ -218,66 +244,17 @@ export function MeteoraPoolList({
 
   return (
     <View style={styles.container}>
-      <View style={styles.columnHeader}>
-        <Text style={[styles.th, styles.thLead]} numberOfLines={1}>
-          Pool
-        </Text>
-        {METEORA_COLUMNS.map((column) => (
-          <Pressable
-            key={column.key}
-            onPress={() => onSortChange(column.key)}
-            accessibilityRole="button"
-            accessibilityLabel={`Sort pools by ${column.label}${column.windowed ? ` (${window})` : ''}`}
-            accessibilityState={{ selected: column.key === activeSort }}
-            style={({ pressed }) => [styles.columnSlot, { width: column.width }, pressed && styles.columnPressed]}
-          >
-            <Text
-              style={[styles.th, column.key === activeSort && styles.thActive]}
-              numberOfLines={1}
-            >
-              {column.label}
-            </Text>
-            <Text style={styles.thWindow}>{column.windowed ? window : 'now'}</Text>
-          </Pressable>
-        ))}
-      </View>
-
-      {hasErrorStrip && error ? (
-        <View style={styles.errorStrip}>
-          <View style={styles.errorStripText}>
-            <Text style={styles.errorStripTitle} numberOfLines={1}>
-              Could not load pools
-            </Text>
-            <Text style={styles.errorStripMessage} numberOfLines={1}>
-              {error.message}
-            </Text>
-          </View>
-          <Pressable
-            onPress={error.onRetry}
-            accessibilityRole="button"
-            accessibilityLabel={`Try loading ${displayName} again`}
-            style={({ pressed }) => [styles.retryButton, pressed && styles.retryPressed]}
-          >
-            <Text style={styles.retryText}>Retry</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      <View style={[styles.listWrap, hasErrorStrip && styles.dimmed]}>
-        <FlatList
-          data={visibleRows}
-          keyExtractor={keyExtractor}
-          renderItem={renderItem}
+      <View style={styles.listWrap}>
+        <ScrollView
           style={styles.list}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[
             styles.listContent,
             visibleRows.length === 0 && styles.listContentEmpty,
           ]}
-          ListFooterComponent={footer as React.ReactElement | undefined}
-          ListEmptyComponent={listEmptyComponent ?? undefined}
-          onEndReached={onEndReached}
-          onEndReachedThreshold={0.4}
+          stickyHeaderIndices={stickyHeaderIndices}
+          scrollEventThrottle={16}
+          onScroll={handleScroll}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -286,7 +263,71 @@ export function MeteoraPoolList({
               colors={[METEORA_LIST_THEME.accent]}
             />
           }
-        />
+        >
+          {header}
+
+          <View style={styles.columnHeader}>
+            <Text style={[styles.th, styles.thLead]} numberOfLines={1}>
+              Pool
+            </Text>
+            {METEORA_COLUMNS.map((column) => (
+              <Pressable
+                key={column.key}
+                onPress={() => onSortChange(column.key)}
+                accessibilityRole="button"
+                accessibilityLabel={`Sort pools by ${column.label}${column.windowed ? ` (${window})` : ''}`}
+                accessibilityState={{ selected: column.key === activeSort }}
+                style={({ pressed }) => [styles.columnSlot, { width: column.width }, pressed && styles.columnPressed]}
+              >
+                <Text
+                  style={[styles.th, column.key === activeSort && styles.thActive]}
+                  numberOfLines={1}
+                >
+                  {column.label}
+                </Text>
+                <Text style={styles.thWindow}>{column.windowed ? window : 'now'}</Text>
+              </Pressable>
+            ))}
+          </View>
+
+          {hasErrorStrip && error ? (
+            <View style={styles.errorStrip}>
+              <View style={styles.errorStripText}>
+                <Text style={styles.errorStripTitle} numberOfLines={1}>
+                  Could not load pools
+                </Text>
+                <Text style={styles.errorStripMessage} numberOfLines={1}>
+                  {error.message}
+                </Text>
+              </View>
+              <Pressable
+                onPress={error.onRetry}
+                accessibilityRole="button"
+                accessibilityLabel={`Try loading ${displayName} again`}
+                style={({ pressed }) => [styles.retryButton, pressed && styles.retryPressed]}
+              >
+                <Text style={styles.retryText}>Retry</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {visibleRows.map((row) => (
+            <PoolRow
+              key={row.key}
+              row={row}
+              styles={styles}
+              onPress={onPressRow}
+              iconReloadKey={iconReloadKey}
+              favorite={favoriteKeys?.has(row.key) ?? false}
+              onToggleFavorite={onToggleFavorite}
+              dimmed={hasErrorStrip}
+            />
+          ))}
+
+          {footer as React.ReactElement | undefined}
+
+          {listEmptyComponent ?? undefined}
+        </ScrollView>
       </View>
     </View>
   );
@@ -299,6 +340,7 @@ const PoolRow = memo(function PoolRow({
   iconReloadKey,
   favorite,
   onToggleFavorite,
+  dimmed,
 }: {
   row: MeteoraPoolRow;
   styles: Styles;
@@ -308,13 +350,18 @@ const PoolRow = memo(function PoolRow({
   favorite?: boolean;
   /** #1093: the star's toggle — the star tap must never open the pool. */
   onToggleFavorite?: (poolAddress: string) => void;
+  /**
+   * "Could not load" with last-good rows (#pools-could-not-load): the row
+   * is dimmed individually — the column header and the strip stay bright.
+   */
+  dimmed?: boolean;
 }) {
   return (
     <Pressable
       onPress={() => onPress(row)}
       accessibilityRole="button"
       accessibilityLabel={row.a11yLabel}
-      style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+      style={({ pressed }) => [styles.row, pressed && styles.rowPressed, dimmed && styles.dimmed]}
     >
       {onToggleFavorite ? (
         // #pools-list: the favourite star leads every row — hairline when
@@ -420,6 +467,8 @@ function makeStyles(theme: MarketListTheme) {
     listWrap: {
       flex: 1,
     },
+    // The "could not load" dim (#pools-could-not-load), per row now that
+    // the column header is a sticky child of the scroll and stays bright.
     dimmed: {
       opacity: 0.55,
     },

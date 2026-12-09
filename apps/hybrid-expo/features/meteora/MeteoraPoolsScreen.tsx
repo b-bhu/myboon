@@ -12,7 +12,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DiscoveryStateCard } from '@/features/discovery/DiscoveryStateCard';
 import { MeteoraPoolsHeader } from '@/features/meteora/components/MeteoraPoolsHeader';
 import { MeteoraPoolList } from '@/features/meteora/components/MeteoraPoolList';
+import { MeteoraTopFeesCarousel } from '@/features/meteora/components/MeteoraTopFeesCarousel';
 import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
+import {
+  meteoraCarouselPools,
+  meteoraCarouselVisible,
+  METEORA_CAROUSEL_SIZE,
+  METEORA_CAROUSEL_SORT,
+} from '@/features/meteora/meteora.carousel';
 import {
   keepFavoritePools,
   METEORA_FAVORITES_LIMIT,
@@ -99,6 +106,13 @@ export function MeteoraPoolsScreen() {
   const [hiddenByFloorCount, setHiddenByFloorCount] = useState<number | null>(null);
   // Pool addresses the connected wallet has an open position in (the hint dot).
   const [positionPools, setPositionPools] = useState<Set<string>>(() => new Set());
+
+  // #1094: the "Top fees · 24h" carousel — its own five-pool read, always
+  // the 24h window, always cached with the list (the client's shared
+  // cache; a pull-to-refresh clearCache reloads both).
+  const [carouselPools, setCarouselPools] = useState<MeteoraPoolSummary[]>([]);
+  const [carouselLoading, setCarouselLoading] = useState(true);
+  const [carouselFailed, setCarouselFailed] = useState(false);
 
   // #1093: the favourite pools — one device-local store shared with the
   // pool detail header, so a star flips in both places at once.
@@ -267,6 +281,71 @@ export function MeteoraPoolsScreen() {
     };
   }, [loadFirstPage]));
 
+  // #1094: the carousel's read — one extra listPools call: pageSize five,
+  // the 24h-fees sort (`fee_24h:desc` — never follows the window dropdown,
+  // #1091) and the current liquidity floor, the only filter it shares
+  // (#1092; mock #pools-filters: the carousel follows the liquidity
+  // filter, not the fee tiers or farm-only). The read waits on
+  // meteoraCarouselVisible: hidden (another segment, an active search, a
+  // failed load) it does not run, and it re-fires when the block shows
+  // again — the client's shared cache keeps the return instant.
+  const carouselRequestId = useRef(0);
+  const carouselPoolsRef = useRef(carouselPools);
+  carouselPoolsRef.current = carouselPools;
+  const carouselFloor = filters.minTvlUsd === null ? undefined : String(filters.minTvlUsd);
+  const loadCarousel = useCallback(async () => {
+    const nextId = carouselRequestId.current + 1;
+    carouselRequestId.current = nextId;
+    // Skeletons only while the block has nothing to show yet (cold entry);
+    // a refresh or a floor change swaps the cards in place, like the
+    // list's showLoading:false refetches do.
+    setCarouselLoading(carouselPoolsRef.current.length === 0);
+    try {
+      const result = await meteoraClient.listPools({
+        page: 1,
+        pageSize: METEORA_CAROUSEL_SIZE,
+        sortBy: METEORA_CAROUSEL_SORT,
+        minTvlUsd: carouselFloor,
+      });
+      if (carouselRequestId.current !== nextId) return;
+      void resolveTokenIdentities(poolTokenRefs(result.data.items));
+      setCarouselPools(result.data.items);
+      setCarouselFailed(false);
+    } catch {
+      if (carouselRequestId.current !== nextId) return;
+      // A failed read hides the block (meteora.carousel's failed input,
+      // together with the list's own failures); the list's error surface
+      // stays the screen's only failure UI. A segment round-trip or a
+      // pull-to-refresh retries the read.
+      setCarouselFailed(true);
+    } finally {
+      if (carouselRequestId.current === nextId) setCarouselLoading(false);
+    }
+  }, [carouselFloor]);
+  // The loader rides a ref: the refresh's else-branch calls the latest one
+  // without re-firing on every floor change (the effect below owns those).
+  const carouselLoaderRef = useRef(loadCarousel);
+  carouselLoaderRef.current = loadCarousel;
+
+  const hasQuery = searchQuery.length > 0;
+  // #1094: the carousel's show rule (meteora.carousel) — Earning only, no
+  // active search, and both reads fine; the hidden space goes to the table.
+  const carouselVisible = meteoraCarouselVisible({
+    segment,
+    hasQuery,
+    failed: errorMessage !== null || carouselFailed,
+  });
+  // The five: by 24h fees, highest first (meteoraCarouselPools).
+  const carouselTop = useMemo(
+    () => meteoraCarouselPools(carouselPools),
+    [carouselPools],
+  );
+
+  useEffect(() => {
+    if (!carouselVisible) return;
+    void loadCarousel();
+  }, [carouselVisible, loadCarousel]);
+
   const identityRefs = useMemo(() => {
     return poolTokenRefs(pools);
   }, [pools]);
@@ -340,6 +419,9 @@ export function MeteoraPoolsScreen() {
       await favoriteLoaderRef.current({ clearCache: true });
     } else {
       await loadFirstPage({ showLoading: false, clearCache: true });
+      // #1094: the pull clears the client's whole cache, so the carousel's
+      // five reload with the list — the spinner does not wait for it.
+      carouselLoaderRef.current();
     }
     setRefreshing(false);
   }, [loadFirstPage]);
@@ -390,6 +472,15 @@ export function MeteoraPoolsScreen() {
     router.push({
       pathname: '/markets/meteora/[poolAddress]',
       params: { poolAddress: row.key },
+    });
+  }, [router]);
+
+  // #1094: a carousel card opens that pool's detail, exactly like a
+  // pool-row tap — the same route push, on the pool's address.
+  const onPressPool = useCallback((pool: MeteoraPoolSummary) => {
+    router.push({
+      pathname: '/markets/meteora/[poolAddress]',
+      params: { poolAddress: pool.address },
     });
   }, [router]);
 
@@ -525,8 +616,6 @@ export function MeteoraPoolsScreen() {
     };
   }, [filters, hiddenNoteQuery, poolWindow, searchQuery, sortBy]);
 
-  const hasQuery = searchQuery.length > 0;
-
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <MeteoraPoolsHeader
@@ -565,6 +654,18 @@ export function MeteoraPoolsScreen() {
           loading={loading}
           refreshing={refreshing}
           onRefresh={onRefresh}
+          // #1094: the "Top fees · 24h" carousel, first in the scroll —
+          // under the search row, above the column header, gone with a
+          // scroll. Its five are the list's 24h-window-independent read;
+          // the wallet's open positions drive the hint dot.
+          header={carouselVisible ? (
+            <MeteoraTopFeesCarousel
+              pools={carouselTop}
+              positionPools={positionPools}
+              loading={carouselLoading}
+              onPoolPress={onPressPool}
+            />
+          ) : undefined}
           error={errorMessage ? { message: errorMessage, onRetry: () => void loadFirstPage() } : undefined}
           empty={!errorMessage && !favoriteMode ? {
             searching: hasQuery,
