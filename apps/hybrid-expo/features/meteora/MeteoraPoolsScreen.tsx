@@ -1,21 +1,25 @@
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { MeteoraPoolSummary } from '@myboon/shared/meteora';
 import { METEORA_MAX_PAGE_SIZE } from '@myboon/shared/meteora';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Pressable,
   StyleSheet,
-  Text,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppProfileButton } from '@/components/AppProfileButton';
-import { DiscoverySearchField } from '@/features/discovery/DiscoverySearchField';
+import { DiscoveryStateCard } from '@/features/discovery/DiscoveryStateCard';
+import { MeteoraPoolsHeader } from '@/features/meteora/components/MeteoraPoolsHeader';
 import { MeteoraPoolList } from '@/features/meteora/components/MeteoraPoolList';
 import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
+import {
+  meteoraSegmentSort,
+  METEORA_DEFAULT_SEGMENT,
+  METEORA_FAVORITES_EMPTY_MESSAGE,
+  METEORA_FAVORITES_EMPTY_TITLE,
+  type MeteoraSegmentId,
+} from '@/features/meteora/meteora.segments';
 import {
   meteoraToRow,
   type MeteoraPoolRow,
@@ -25,8 +29,8 @@ import { hasOtherFeeTiers, poolTierGroups } from '@/features/meteora/meteora.poo
 import { meteoraClient } from '@/features/meteora/meteora.client';
 import { resolveTokenIdentities, useTokenIdentities } from '@/lib/token-identity';
 import { mintRef } from '@/lib/token-identity.core';
+import { useMeteoraPositionCount } from '@/features/meteora/useMeteoraPositionCount';
 import { useWallet } from '@/hooks/useWallet';
-import { tokens } from '@/theme/tokens';
 
 const METEORA = METEORA_COLORS;
 
@@ -59,11 +63,20 @@ export function MeteoraPoolsScreen() {
   const [searchText, setSearchText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   // Tapping a column title sorts the list by that number, highest first.
-  const [activeSort, setActiveSort] = useState<MeteoraPoolSortKey>('volume');
+  // The segments (#1090) seed the sort: Earning is the default and sorts by
+  // fee/TVL; a column tap overrides it inside the segment.
+  const [activeSort, setActiveSort] = useState<MeteoraPoolSortKey>('feeTvl');
+  // #1090: Earning / Top fees sort the list; Favorites is the starred pools
+  // (#1093) — before that issue it shows its empty state and loads nothing.
+  const [segment, setSegment] = useState<MeteoraSegmentId>(METEORA_DEFAULT_SEGMENT);
   // Pool addresses the connected wallet has an open position in (the hint dot).
   const [positionPools, setPositionPools] = useState<Set<string>>(() => new Set());
 
   const sortBy = SORT_API_VALUES[activeSort];
+  // #1090: on Favorites the list is the user's starred pools (#1093); until
+  // that issue the segment shows its empty state and asks the client for
+  // nothing.
+  const favoriteMode = segment === 'favorites';
 
   useEffect(() => {
     const timeout = setTimeout(() => setSearchQuery(searchText.trim()), SEARCH_DELAY_MS);
@@ -84,8 +97,18 @@ export function MeteoraPoolsScreen() {
     setLoadingMore(false);
     if (showLoading) setLoading(true);
     setErrorMessage(null);
-    if (clearCache) meteoraClient.clearCache();
 
+    // Favorites before #1093: no starred pools to load, show its empty state.
+    if (favoriteMode) {
+      firstPagePendingRef.current = false;
+      setLoading(false);
+      setPools([]);
+      setPage(1);
+      setHasNext(false);
+      return;
+    }
+
+    if (clearCache) meteoraClient.clearCache();
     try {
       const poolResult = await meteoraClient.listPools({
         page: 1,
@@ -109,7 +132,7 @@ export function MeteoraPoolsScreen() {
         setLoading(false);
       }
     }
-  }, [searchQuery, sortBy]);
+  }, [favoriteMode, searchQuery, sortBy]);
 
   useFocusEffect(useCallback(() => {
     void loadFirstPage({ showLoading: false });
@@ -132,6 +155,11 @@ export function MeteoraPoolsScreen() {
   // pool directory, not a position report.
   const wallet = useWallet();
   const walletAddress = wallet.connected ? wallet.address : null;
+
+  // The header badge's count (#1090): the wallet's open Meteora positions,
+  // read from the wallet's existing Meteora positions summary (#867) — no
+  // new API. A null or unreadable count shows no badge on the icon.
+  const positionCount = useMeteoraPositionCount(walletAddress);
 
   useEffect(() => {
     if (!walletAddress) {
@@ -174,7 +202,7 @@ export function MeteoraPoolsScreen() {
   }, [loadFirstPage]);
 
   const loadMore = useCallback(async () => {
-    if (!hasNext || loading || loadingMore || errorMessage
+    if (!hasNext || favoriteMode || loading || loadingMore || errorMessage
       || firstPagePendingRef.current || loadMoreRequestRef.current !== null) return;
     const id = requestId.current;
     loadMoreRequestRef.current = id;
@@ -208,6 +236,7 @@ export function MeteoraPoolsScreen() {
     page,
     searchQuery,
     sortBy,
+    favoriteMode,
   ]);
 
   const onPressRow = useCallback((row: MeteoraPoolRow) => {
@@ -217,13 +246,29 @@ export function MeteoraPoolsScreen() {
     });
   }, [router]);
 
-  // Column titles are the only sorter; the SortSheet is gone (#1089).
+  // Column titles are the only in-list sorter; the SortSheet is gone (#1089).
   const onPressColumn = useCallback((key: MeteoraPoolSortKey) => {
     setActiveSort(key);
   }, []);
 
-  const openProfile = useCallback(() => {
-    router.push('/markets/meteora/profile');
+  // A segment seeds the sort it runs (#1090); a column tap can override it
+  // inside the segment, and re-selecting the segment restores it. Favorites
+  // has no sort of its own until #1093.
+  const onPressSegment = useCallback((id: MeteoraSegmentId) => {
+    const changed = id !== segment;
+    setSegment(id);
+    if (changed) {
+      const sort = meteoraSegmentSort(id);
+      if (sort) setActiveSort(sort);
+    }
+  }, [segment]);
+
+  // The profile icon opens the Wallet's Meteora view the same way the app's
+  // `openApp=meteora` flow does (#866): Home picks the param up and the
+  // Wallet selects the app view. The old /markets/meteora/profile route is
+  // not part of this flow any more (retired with the Wallet view rebuild).
+  const openWalletMeteora = useCallback(() => {
+    router.navigate({ pathname: '/', params: { openApp: 'meteora' } });
   }, [router]);
 
   const resetDiscovery = useCallback(() => {
@@ -234,88 +279,55 @@ export function MeteoraPoolsScreen() {
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
-      <View style={styles.header}>
-        <View style={styles.headerTitleRow}>
-          <Pressable
-            onPress={() => router.back()}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-            hitSlop={8}
-            style={styles.headerBack}
-          >
-            <MaterialIcons name="arrow-back" size={19} color={METEORA.text} />
-          </Pressable>
-          <Text style={styles.headerTitle}>Pools</Text>
-        </View>
-        <AppProfileButton
-          onPress={openProfile}
-          connected={wallet.connected}
-          label="Open Meteora profile"
-          hint="View your Meteora positions, orders, and history"
-        />
-      </View>
-
-      <PoolsToolbar
+      <MeteoraPoolsHeader
+        onBack={() => router.back()}
+        connected={wallet.connected}
+        positionCount={positionCount}
+        onOpenProfile={openWalletMeteora}
+        segment={segment}
+        onSegmentPress={onPressSegment}
         searchText={searchText}
         onSearchTextChange={setSearchText}
       />
 
-      <MeteoraPoolList
-        rows={rows}
-        activeSort={activeSort}
-        onSortChange={onPressColumn}
-        iconReloadKey={iconReloadKey}
-        loading={loading}
-        refreshing={refreshing}
-        onRefresh={onRefresh}
-        error={errorMessage ? { message: errorMessage, onRetry: () => void loadFirstPage() } : undefined}
-        empty={!errorMessage ? { searching: hasQuery, onReset: resetDiscovery } : undefined}
-        footer={loadingMore ? (
-          <View style={styles.loadingMore}>
-            <ActivityIndicator size="small" color={METEORA.primary} />
-          </View>
-        ) : undefined}
-        onEndReached={() => void loadMore()}
-        onPressRow={onPressRow}
-        displayName="Meteora"
-      />
+      {favoriteMode ? (
+        <View style={styles.favoritesState}>
+          <DiscoveryStateCard
+            containerStyle={styles.favoritesCard}
+            icon={{ name: 'star-outline', size: 23, color: METEORA_COLORS.textDim, wrapStyle: styles.favoritesIcon }}
+            title={METEORA_FAVORITES_EMPTY_TITLE}
+            titleStyle={styles.favoritesTitle}
+            message={METEORA_FAVORITES_EMPTY_MESSAGE}
+            messageStyle={styles.favoritesMessage}
+          />
+        </View>
+      ) : (
+        <MeteoraPoolList
+          rows={rows}
+          activeSort={activeSort}
+          onSortChange={onPressColumn}
+          iconReloadKey={iconReloadKey}
+          loading={loading}
+          refreshing={refreshing}
+          onRefresh={onRefresh}
+          error={errorMessage ? { message: errorMessage, onRetry: () => void loadFirstPage() } : undefined}
+          empty={!errorMessage ? { searching: hasQuery, onReset: resetDiscovery } : undefined}
+          footer={loadingMore ? (
+            <View style={styles.loadingMore}>
+              <ActivityIndicator size="small" color={METEORA.primary} />
+            </View>
+          ) : undefined}
+          onEndReached={() => void loadMore()}
+          onPressRow={onPressRow}
+          displayName="Meteora"
+        />
+      )}
     </View>
   );
 }
 
 function poolTokenRefs(pools: readonly MeteoraPoolSummary[]): string[] {
   return Array.from(new Set(pools.flatMap((pool) => [mintRef(pool.tokenX.address), mintRef(pool.tokenY.address)])));
-}
-
-function PoolsToolbar({
-  searchText,
-  onSearchTextChange,
-}: {
-  searchText: string;
-  onSearchTextChange: (value: string) => void;
-}) {
-  return (
-    <View style={styles.toolbar}>
-      <View style={styles.searchBar}>
-        <DiscoverySearchField
-          value={searchText}
-          onChangeText={onSearchTextChange}
-          placeholder="Search pools or tokens"
-          placeholderTextColor={METEORA.textFaint}
-          autoCapitalize="characters"
-          autoCorrect={false}
-          style={styles.searchInput}
-          accessibilityLabel="Search Meteora pools"
-          icon={{ size: 18, color: METEORA.textDim }}
-          clear={{
-            onPress: () => onSearchTextChange(''),
-            icon: { name: 'close', size: 17, color: METEORA.textDim },
-            accessibilityLabel: 'Clear pool search',
-          }}
-        />
-      </View>
-    </View>
-  );
 }
 
 function mergePools(
@@ -331,55 +343,40 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: METEORA.screen,
   },
-  headerTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+  // Favorites before #1093: the same state-card look the pool list's
+  // error/empty states use (DiscoveryStateCard, centered on the screen).
+  favoritesState: {
+    flex: 1,
   },
-  header: {
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 4,
-  },
-  headerBack: {
-    width: 30,
-    height: 30,
+  favoritesCard: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 15,
-    backgroundColor: METEORA.surfaceRaised,
+    padding: 28,
   },
-  headerTitle: {
-    color: METEORA.text,
-    fontSize: 19,
-    lineHeight: 23,
-    fontWeight: '800',
-  },
-  toolbar: {
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    paddingBottom: 8,
-  },
-  searchBar: {
-    minHeight: 46,
-    flexDirection: 'row',
+  favoritesIcon: {
+    width: 48,
+    height: 48,
     alignItems: 'center',
-    gap: 9,
-    borderRadius: tokens.radius.md,
-    borderWidth: 1,
-    borderColor: METEORA.border,
+    justifyContent: 'center',
+    borderRadius: 24,
     backgroundColor: METEORA.surface,
-    paddingHorizontal: 12,
+    marginBottom: 14,
   },
-  searchInput: {
-    flex: 1,
-    minWidth: 0,
+  favoritesTitle: {
     color: METEORA.text,
-    fontSize: 14,
-    paddingVertical: 0,
+    fontSize: 18,
+    lineHeight: 22,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  favoritesMessage: {
+    maxWidth: 280,
+    color: METEORA.textDim,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+    marginTop: 7,
   },
   loadingMore: {
     paddingVertical: 22,
