@@ -6,8 +6,8 @@
  *
  * Money formatting reuses the wallet area's existing format —
  * toLocaleString('en-US', { style: 'currency', currency: 'USD', 2 fixed
- * decimals }), the exact config of WalletHero.formatUsd and
- * CombinedPortfolioScreen.formatUsd — with the sign prefix in front of P&L
+ * decimals }), the exact config of WalletHero.formatUsd — with the sign
+ * prefix in front of P&L
  * (the app's signed-money convention: lib/format.ts formatPercent and the
  * Polymarket detail screen treat zero as non-negative, so it shows +$0.00).
  * Unknown (null) amounts render the app-wide NO_DATA glyph.

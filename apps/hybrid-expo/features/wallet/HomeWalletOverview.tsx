@@ -122,11 +122,6 @@ export function HomeWalletOverview({
   onDisconnectChain,
   walletRefreshing,
   onWalletRefresh,
-  onOpenMeteora,
-  onOpenPhoenix,
-  onOpenPacifica,
-  onOpenPolymarket,
-  onOpenSpot,
   onConnect,
   dormantNotices,
   prefillMint,
@@ -152,12 +147,6 @@ export function HomeWalletOverview({
   walletRefreshing: boolean;
   onWalletRefresh: () => void;
   onRetrySource: (id: WalletProtocolId) => void;
-  onOpenMeteora: () => void;
-  onOpenPhoenix: () => void;
-  onOpenPacifica: () => void;
-  /** The Polymarket profile route the Portfolio row still opens (#769). */
-  onOpenPolymarket: () => void;
-  onOpenSpot: () => void;
   onConnect: () => void;
   dormantNotices?: React.ReactNode;
   /** #807: `prefillMint` route param from the Spot row's Swap button; opens Swap with it. */
@@ -513,12 +502,7 @@ export function HomeWalletOverview({
               solana={chainAddress('solana')}
               evm={summaryEvm}
               summaryState={walletSummary}
-              onOpenPolymarket={onOpenPolymarket}
-              onOpenPhoenix={onOpenPhoenix}
-              onOpenPacifica={onOpenPacifica}
-              onOpenMeteora={onOpenMeteora}
               onSelectApp={(app) => appViewDispatch({ type: 'select', app })}
-              onOpenSpot={onOpenSpot}
             />
             <AccountBody
               dormantNotices={dormantNotices}

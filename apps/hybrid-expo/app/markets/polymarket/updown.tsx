@@ -567,7 +567,7 @@ export default function PolymarketUpDownScreen() {
             <AppTopBarIconButton
               icon="person-outline"
               accessibilityLabel="Open Polymarket profile"
-              onPress={() => router.push('/markets/polymarket/profile')}
+              onPress={() => router.navigate({ pathname: '/', params: { openApp: 'polymarket' } })}
             />
           </View>
         )}

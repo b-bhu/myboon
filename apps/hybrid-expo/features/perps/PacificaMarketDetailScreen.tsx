@@ -515,7 +515,7 @@ export function PacificaMarketDetailScreen({ symbol }: PacificaMarketDetailScree
       marketName: market?.symbol ?? symbol,
       venueBadge: 'Pacifica',
       onBack: () => router.back(),
-      onInfoPress: () => router.push('/markets/pacifica/profile'),
+      onInfoPress: () => router.navigate({ pathname: '/', params: { openApp: 'pacifica' } }),
     },
     priceRow: {
       price: displayPrice > 0 ? formatPrice(scrubPrice ?? displayPrice) : '--',

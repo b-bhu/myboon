@@ -211,10 +211,6 @@ function overviewProps(surfaceVersion = 1, extra: RenderProps = {}): RenderProps
     walletRefreshing: false,
     onWalletRefresh: () => {},
     onRetrySource: () => {},
-    onOpenMeteora: () => {},
-    onOpenPhoenix: () => {},
-    onOpenPacifica: () => {},
-    onOpenSpot: () => {},
     onConnect: () => {},
     ...extra,
   };
