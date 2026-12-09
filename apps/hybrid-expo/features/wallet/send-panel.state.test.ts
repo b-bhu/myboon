@@ -13,7 +13,9 @@ import {
   sendOffReason,
   sendSliderCopy,
   chipAmountText,
+  pickSendBalance,
   sanitizeAmountText,
+  sendBalanceAfter,
   spotUsdcAtomic,
 } from './send-panel.state';
 
@@ -108,6 +110,28 @@ test('send slider copy: each off reason, and the default', () => {
   assert.equal(sendSliderCopy({ ...base, offReason: 'incomplete' }).strong, 'Enter an address and amount');
   assert.equal(sendSliderCopy(base).strong, 'Enter an address and amount');
   assert.equal(sendSliderCopy({ ...base, offReason: 'over-balance' }).small, 'Swipe to send');
+});
+
+// Issue #1132: the balance after a confirmed send is the balance minus the amount, never below 0.
+test('send balance after a send: subtract, floor at 0', () => {
+  assert.equal(sendBalanceAfter('7279500', '2000000'), '5279500');
+  assert.equal(sendBalanceAfter('7279500', '7279500'), '0');
+  assert.equal(sendBalanceAfter('1000000', '2000000'), '0');
+});
+
+// Issue #1132: the old cached balance is ignored, a different one wins, no local figure falls back to the summary.
+test('send balance pick: old cached balance ignored, different balance wins, no local figure uses the summary', () => {
+  const before = '7279500';
+  const local = '5279500';
+  // The server's old cached answer (same as before the send) keeps the local figure.
+  assert.equal(pickSendBalance({ localAtomic: local, beforeAtomic: before, latestAtomic: before }), local);
+  // A failed refetch or no new answer keeps the local figure.
+  assert.equal(pickSendBalance({ localAtomic: local, beforeAtomic: before, latestAtomic: null }), local);
+  // A balance different from before the send replaces the local figure.
+  assert.equal(pickSendBalance({ localAtomic: local, beforeAtomic: before, latestAtomic: '5279500' }), '5279500');
+  // No local figure: the summary balance, or unknown.
+  assert.equal(pickSendBalance({ localAtomic: null, beforeAtomic: before, latestAtomic: '3000000' }), '3000000');
+  assert.equal(pickSendBalance({ localAtomic: null, beforeAtomic: before, latestAtomic: null }), null);
 });
 
 test('send amount text: digits and one point, six decimals at most', () => {
