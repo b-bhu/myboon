@@ -13,7 +13,14 @@ import assert from 'node:assert/strict';
 import { NO_DATA } from '@/lib/format';
 import { walletSummaryFixture, type WalletSummary } from '@myboon/shared/wallet-summary';
 
-import { appSummaryLines, DUST_USD, portfolioRows, topFive } from './wallet-portfolio.rows';
+import {
+  appSummaryLines,
+  DUST_USD,
+  portfolioEmptyLine,
+  portfolioRows,
+  topFive,
+  type PortfolioEmptyVenue,
+} from './wallet-portfolio.rows';
 
 /** Independent fixture copy, mutated per scenario. */
 function scenario(): WalletSummary {
@@ -176,5 +183,54 @@ describe('topFive', () => {
     const cut = topFive([50, 40, 30, 25, 20, 15].map((valueUsd) => ({ valueUsd })), 2);
     assert.deepEqual(cut.top, [{ valueUsd: 50 }, { valueUsd: 40 }]);
     assert.equal(cut.moreCount, 4);
+  });
+});
+
+describe('portfolioEmptyLine (#1140)', () => {
+  /** Same state for all four apps, Spot separately, as the mapped state sees it. */
+  function venues(
+    apps: PortfolioEmptyVenue,
+    spot: PortfolioEmptyVenue,
+  ): Parameters<typeof portfolioEmptyLine>[1] {
+    return { polymarket: apps, phoenix: apps, pacifica: apps, meteora: apps, spot };
+  }
+
+  it('connected apps all under $1: the apps line says why nothing shows', () => {
+    assert.equal(
+      portfolioEmptyLine('apps', venues({ status: 'ok', valueUsd: 0.5 }, { status: 'ok', valueUsd: 19.65 })),
+      'Nothing above $1 in your apps yet.',
+    );
+    // A stale app connected before and failed now is still connected —
+    // the same rule as the header's `apps` count.
+    assert.equal(
+      portfolioEmptyLine('apps', venues({ status: 'stale', valueUsd: 0.5 }, { status: 'ok', valueUsd: 19.65 })),
+      'Nothing above $1 in your apps yet.',
+    );
+  });
+
+  it('no app connected: the apps line stays "No app balances yet."', () => {
+    assert.equal(
+      portfolioEmptyLine('apps', venues({ status: 'not_connected', valueUsd: null }, { status: 'ok', valueUsd: 19.65 })),
+      'No app balances yet.',
+    );
+  });
+
+  it('Spot holds only dust: the line names the dust line', () => {
+    assert.equal(
+      portfolioEmptyLine('spot', venues({ status: 'not_connected', valueUsd: null }, { status: 'ok', valueUsd: 0.99 })),
+      'Nothing above $1 in Spot yet.',
+    );
+  });
+
+  it('nothing held in Spot: the line stays "No spot holdings yet."', () => {
+    assert.equal(
+      portfolioEmptyLine('spot', venues({ status: 'ok', valueUsd: 0.5 }, { status: 'ok', valueUsd: 0 })),
+      'No spot holdings yet.',
+    );
+    // Not connected holds nothing either.
+    assert.equal(
+      portfolioEmptyLine('spot', venues({ status: 'ok', valueUsd: 0.5 }, { status: 'not_connected', valueUsd: null })),
+      'No spot holdings yet.',
+    );
   });
 });
