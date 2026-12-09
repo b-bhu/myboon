@@ -79,6 +79,9 @@ interface RawPool {
   current_price: number
   apr: number
   apy: number
+  /** The farm's reward rate; absent when the pool has no farm (#1123). */
+  farm_apr?: number
+  farm_apy?: number
   has_farm: boolean
   volume?: Record<string, number>
   fees?: Record<string, number>
@@ -253,6 +256,8 @@ function normalizePool(raw: RawPool): MeteoraPoolDetail {
     collectFeeMode: raw.pool_config?.collect_fee_mode ?? 0,
     rewardMintX: raw.reward_mint_x || null,
     rewardMintY: raw.reward_mint_y || null,
+    farmAprPct: numberString(raw.farm_apr),
+    farmApyPct: numberString(raw.farm_apy),
     createdAt: raw.created_at ? new Date(raw.created_at).toISOString() : null,
   }
 }
@@ -268,6 +273,8 @@ function toPoolSummary(pool: MeteoraPoolDetail): MeteoraPoolSummary {
     collectFeeMode: _collectFeeMode,
     rewardMintX: _rewardMintX,
     rewardMintY: _rewardMintY,
+    farmAprPct: _farmAprPct,
+    farmApyPct: _farmApyPct,
     createdAt: _createdAt,
     ...summary
   } = pool

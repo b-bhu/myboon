@@ -102,6 +102,12 @@ export interface MeteoraPoolDetail extends MeteoraPoolSummary {
   collectFeeMode: number
   rewardMintX: string | null
   rewardMintY: string | null
+  /**
+   * The farm's reward rate when the pool has a farm (#1123), straight from
+   * the API's `farm_apr` / `farm_apy`; null when the API sends neither.
+   */
+  farmAprPct: string | null
+  farmApyPct: string | null
   createdAt: string | null
 }
 

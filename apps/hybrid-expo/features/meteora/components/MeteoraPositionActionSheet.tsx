@@ -168,6 +168,8 @@ export function MeteoraPositionActionSheet({
         collectFeeMode: 0,
         rewardMintX: null,
         rewardMintY: null,
+        farmAprPct: null,
+        farmApyPct: null,
         createdAt: null,
       },
       poolFreshness: { state: 'fresh' as const, source: 'meteora_data_api' as const, servedAt: new Date().toISOString(), ageMs: 0 },
