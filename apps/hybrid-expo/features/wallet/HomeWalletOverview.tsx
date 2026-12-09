@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import {
+  BackHandler,
   Platform,
   Pressable,
   RefreshControl,
@@ -239,16 +240,24 @@ export function HomeWalletOverview({
     }
   }, []);
 
+  // The sheet's one lowering step (#1139): scroll to rest and drop the covered
+  // state. It ran on surface change (#843, #771) and now also runs on the
+  // Swap/Move hand-offs, so the form they prefill is fully visible on arrival.
+  // The single lowering mechanism — never a second one.
+  const lowerPanel = useCallback(() => {
+    scrollY.value = 0;
+    accountScrollRef.current?.scrollTo({ y: 0, animated: false });
+    coveredRef.current = false;
+    setPanelCovered(false);
+  }, [scrollY]);
+
   useEffect(() => {
     if (!active || !wasActive.current || previousSurfaceVersion.current !== surfaceVersion) {
-      scrollY.value = 0;
-      accountScrollRef.current?.scrollTo({ y: 0, animated: false });
-      coveredRef.current = false;
-      setPanelCovered(false);
+      lowerPanel();
     }
     wasActive.current = active;
     previousSurfaceVersion.current = surfaceVersion;
-  }, [active, surfaceVersion, scrollY]);
+  }, [active, surfaceVersion, lowerPanel]);
 
   // "Wallet change resets it" (#771): the app view belongs to the wallet it
   // was opened from, and the Wallet's two embedded wallets are the two
@@ -269,11 +278,29 @@ export function HomeWalletOverview({
     onOpenAppHandled?.();
   }, [openApp, appViewDispatch, onOpenAppHandled]);
 
+  // #1139: with an app view open and the Wallet the active destination,
+  // Android Back closes the app view and nothing else. Nothing is subscribed
+  // without an app view, so Back behaves as before (leaves the Wallet).
+  // Subscribed only while the view is open, so RN's LIFO back chain reaches
+  // this handler before the navigator's pop. A sheet or modal above the view
+  // (TP/SL, Manage, cash-out) is an RN Modal: its dialog takes Back first, as
+  // today, and this handler never sees that press.
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !active || !appView.selectedApp) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      appViewDispatch({ type: 'back' });
+      return true;
+    });
+    return () => subscription.remove();
+  }, [active, appView.selectedApp]);
+
   // #1065: the Polymarket app view's strip (via AppView's onOpenMove) opens
   // Move with the prefill and the view closes alongside (the inline handler
   // dispatches `back`). While a move runs, the Move body already is that run
   // (#1063): the tap still closes the view onto it, and the prefill is
-  // ignored rather than overriding the run's picks.
+  // ignored rather than overriding the run's picks. #1139: either hand-off
+  // also lowers the Portfolio sheet in the same step, so the prefilled form
+  // is fully visible instead of staying under the raised sheet.
   const openMoveWithPrefill = useCallback((pre: MovePrefill) => {
     if (!tradeBusy) {
       setMovePrefill(pre);
@@ -517,10 +544,12 @@ export function HomeWalletOverview({
             onSwapFromSpot={(mint) => {
               appViewDispatch({ type: 'back' });
               setSwapFromSpot(mint);
+              lowerPanel();
             }}
             onOpenMove={(prefill) => {
               appViewDispatch({ type: 'back' });
               openMoveWithPrefill(prefill);
+              lowerPanel();
             }}
             style={styles.appViewOverlay}
           />
