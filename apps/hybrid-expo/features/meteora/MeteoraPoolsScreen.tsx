@@ -500,7 +500,10 @@ export function MeteoraPoolsScreen() {
   const onCloseTiers = useCallback(() => setTiersPool(null), []);
   // A tier row's tap opens that pool's detail — the same route push a
   // pool row (and a carousel card) does, on the tapped pool's address.
+  // #1134: the sheet's Modal would cover the pushed screen, so the sheet
+  // closes first — close, then push (the repo's own sheet pattern).
   const onPressPoolAddress = useCallback((poolAddress: string) => {
+    setTiersPool(null);
     router.push({
       pathname: '/markets/meteora/[poolAddress]',
       params: { poolAddress },
