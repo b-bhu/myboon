@@ -14,6 +14,7 @@ import { MeteoraPoolsHeader } from '@/features/meteora/components/MeteoraPoolsHe
 import { MeteoraPoolList } from '@/features/meteora/components/MeteoraPoolList';
 import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
 import {
+  keepFavoritePools,
   METEORA_FAVORITES_LIMIT,
 } from '@/features/meteora/meteora.favorites';
 import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
@@ -107,6 +108,11 @@ export function MeteoraPoolsScreen() {
   const favoriteKeys = useMemo(() => new Set(favorites), [favorites]);
   // Guards the Favorites segment's own loads against superseded ones.
   const favoritesLoadIdRef = useRef(0);
+  // The store list at completion time: a favorite-star load that outlives a
+  // toggle (unstarred from the detail header mid-flight) must not hand the
+  // unstarred pool's row back to the segment.
+  const favoritesRef = useRef(favorites);
+  favoritesRef.current = favorites;
   // The segment at completion time: a load that outlives a segment switch
   // must not hand its rows to the segment that followed it.
   const segmentRef = useRef(segment);
@@ -214,7 +220,10 @@ export function MeteoraPoolsScreen() {
         }
         if (dead.length > 0) for (const address of dead) removeFavorite(address);
         void resolveTokenIdentities(poolTokenRefs(loaded));
-        setPools(loaded);
+        // #1093: the store list can have moved while the getPool calls were
+        // out (a header unstar mid-flight) — the segment renders the store's
+        // stars, never the load's snapshot.
+        setPools(keepFavoritePools(loaded, favoritesRef.current));
         setIconReloadKey((key) => key + 1);
         setPage(1);
         setHasNext(false);
@@ -237,6 +246,17 @@ export function MeteoraPoolsScreen() {
     if (!favoriteMode || !hydrated) return;
     void favoriteLoaderRef.current();
   }, [favoriteMode, hydrated]);
+
+  // #1093, send-back: the store notifies every subscriber, so while the
+  // Favorites segment stays mounted it also observes it live — a star
+  // flipped from elsewhere (the pool detail header) drops its row at once,
+  // no pull-to-refresh, no segment round-trip; the row star's unstar drops
+  // the same way. Nothing drops on the other segments: there the list is
+  // the API's pools and the stars only ride the rows (favoriteKeys).
+  useEffect(() => {
+    if (!favoriteMode || !hydrated) return;
+    setPools((current) => keepFavoritePools(current, favorites));
+  }, [favoriteMode, favorites, hydrated]);
 
   useFocusEffect(useCallback(() => {
     void loadFirstPage({ showLoading: false });

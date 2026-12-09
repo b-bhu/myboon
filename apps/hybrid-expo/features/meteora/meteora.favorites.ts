@@ -47,6 +47,23 @@ export function isFavorite(list: readonly string[], address: string): boolean {
 }
 
 /**
+ * The Favorites segment's live patch (#1093, send-back): while the segment
+ * stays mounted, a star can flip from another screen (the pool detail
+ * header) — the store notifies every subscriber, and this patch drops the
+ * loaded rows whose star has left, at once and with nothing re-fetched
+ * (the row star's unstar path drops the same way). Rows still starred keep
+ * their load order. Generic over the row shape so the module stays free of
+ * the pool-summary type.
+ */
+export function keepFavoritePools<T extends { address: string }>(
+  loaded: readonly T[],
+  favorites: readonly string[],
+): T[] {
+  const starred = new Set(favorites);
+  return loaded.filter((pool) => starred.has(pool.address));
+}
+
+/**
  * Defensive parse of the stored payload: any missing, corrupt or wrong-shape
  * value reads as an empty list, duplicates and non-string entries are
  * dropped, and parse trouble never throws.
