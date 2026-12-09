@@ -5,9 +5,10 @@
  * docs/design/meteora.mock.html, commit 6c55825c):
  *
  * - title "<PAIR>" with the dim side note "N tiers · window <w>";
- * - a column head row: Tier, Fees (window), Fee/TVL (window), TVL (now);
+ * - a column head row: Tier, Fees (window), Fee/TVL (window), Vol
+ *   (window), TVL (now);
  * - one row per pool of the same pair: the tier's fee % and bin step,
- *   the three numbers, the orange dot where the wallet has money and —
+ *   the four numbers, the orange dot where the wallet has money and —
  *   pool detail only — "this pool" on the open pool, with the mock's
  *   selection fill;
  * - rows arrive in fee/TVL order (highest first) and are capped at 20,
@@ -23,9 +24,18 @@
  * free. The shell is DiscoveryBottomSheet and, like #1108's filter sheet,
  * passes BOTH rootStyle and backdropStyle: the shell's stacked default
  * backdrop would push this sheet below the screen as a blank dimmed page.
- * One deliberate reduction against the mock frames: the frame draws a Vol
- * column between Fee/TVL and TVL, while the issue's behavior contract
- * names only Fees, Fee/TVL and TVL — the contract wins, no Vol column.
+ *
+ * The two frames diverge on two small elements; both are carried, each on
+ * the entry point whose frame draws it (the entries are the same
+ * component, split by `currentPoolAddress`):
+ * - #pool-detail-other-tiers marks the sorted Fee/TVL column head with
+ *   the selection underline (`currentPoolAddress` set = detail); the
+ *   rows always sort by fee/TVL (meteora.pool-tiers), the same mark the
+ *   Pools list puts on its sorted column head.
+ * - #pools-same-pair carries the row notes — "best fee/TVL" on the top
+ *   (fee/TVL winner) row and "new" where the Data API tagged the pool
+ *   (`isNewPool`); #pool-detail-other-tiers draws notes only for the
+ *   open pool, so the detail entry keeps just "this pool".
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -138,6 +148,16 @@ export function MeteoraTiersSheet({
     if (row.isCurrent) return;
     onOpenPool(row.address);
   };
+  // The two entry points draw their own frame's extras: pool detail marks
+  // the sorted Fee/TVL head (#pool-detail-other-tiers) and Pools carries
+  // the row notes (#pools-same-pair) — see the header.
+  const isDetailEntry = currentPoolAddress != null;
+  const noteFor = (row: MeteoraPairTierRow, index: number): string => {
+    if (row.isCurrent) return 'this pool';
+    if (isDetailEntry) return '';
+    if (index === 0) return 'best fee/TVL';
+    return row.isNew ? 'new' : '';
+  };
 
   return (
     <DiscoveryBottomSheet
@@ -171,8 +191,16 @@ export function MeteoraTiersSheet({
             <Text style={styles.columnHeadCell}>
               Fees <Text style={styles.columnHeadSub}>{window}</Text>
             </Text>
-            <Text style={styles.columnHeadCell}>
+            <Text
+              style={[
+                styles.columnHeadCell,
+                isDetailEntry && styles.columnHeadCellActive,
+              ]}
+            >
               Fee/TVL <Text style={styles.columnHeadSub}>{window}</Text>
+            </Text>
+            <Text style={styles.columnHeadCell}>
+              Vol <Text style={styles.columnHeadSub}>{window}</Text>
             </Text>
             <Text style={styles.columnHeadCell}>
               TVL <Text style={styles.columnHeadSub}>now</Text>
@@ -186,6 +214,7 @@ export function MeteoraTiersSheet({
                   <View style={styles.skeletonTier} />
                   <View style={styles.skeletonNote} />
                 </View>
+                <View style={styles.skeletonValue} />
                 <View style={styles.skeletonValue} />
                 <View style={styles.skeletonValue} />
                 <View style={styles.skeletonValue} />
@@ -209,7 +238,7 @@ export function MeteoraTiersSheet({
               </Pressable>
             </View>
           ) : (
-            rows.map((row) => (
+            rows.map((row, index) => (
               <Pressable
                 key={row.address}
                 onPress={() => pressRow(row)}
@@ -217,7 +246,7 @@ export function MeteoraTiersSheet({
                 accessibilityRole="button"
                 accessibilityLabel={[
                   `Open the ${row.tierLabel} ${pairLabel} tier.`,
-                  `Fees ${row.fees}, fee/TVL ${row.feeTvl} in the last ${window}, ${row.tvl} total liquidity.`,
+                  `Fees ${row.fees}, fee/TVL ${row.feeTvl}, volume ${row.volume} in the last ${window}, ${row.tvl} total liquidity.`,
                   row.hasPosition ? 'You have an open position in this pool.' : null,
                   row.isCurrent ? 'This is the pool you are viewing.' : null,
                 ]
@@ -237,7 +266,7 @@ export function MeteoraTiersSheet({
                     </Text>
                   </View>
                   <Text style={[styles.rowNote, row.isCurrent ? styles.rowNoteCurrent : null]} numberOfLines={1}>
-                    {row.isCurrent ? 'this pool' : ''}
+                    {noteFor(row, index)}
                   </Text>
                 </View>
                 <Text style={styles.cell} numberOfLines={1}>
@@ -245,6 +274,9 @@ export function MeteoraTiersSheet({
                 </Text>
                 <Text style={styles.cell} numberOfLines={1}>
                   {row.feeTvl}
+                </Text>
+                <Text style={[styles.cell, styles.cellDim]} numberOfLines={1}>
+                  {row.volume}
                 </Text>
                 <Text style={[styles.cell, styles.cellDim]} numberOfLines={1}>
                   {row.tvl}
@@ -315,6 +347,7 @@ const styles = StyleSheet.create({
   },
 
   // The mock's .colh: the four column titles with their window sub-notes.
+  // The value columns are 56 dp so four fit beside the tier label.
   columnHead: {
     flexDirection: 'row',
     alignItems: 'baseline',
@@ -333,12 +366,18 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   columnHeadCell: {
-    width: 64,
+    width: 56,
     color: METEORA_COLORS.textDim,
     fontFamily: 'monospace',
     fontSize: 11,
     fontWeight: '700',
     textAlign: 'right',
+  },
+  // The .on selection underline on #pool-detail-other-tiers' Fee/TVL head —
+  // the sorted column, the list's own thActive mark.
+  columnHeadCellActive: {
+    color: METEORA_COLORS.accent,
+    textDecorationLine: 'underline',
   },
   columnHeadSub: {
     color: METEORA_COLORS.textFaint,
@@ -346,7 +385,8 @@ const styles = StyleSheet.create({
   },
 
   // One tier row (#pools-same-pair prow): the lead (dot, tier, note) and
-  // three right-aligned mono numbers, 64 dp each.
+  // four right-aligned mono numbers, 56 dp each. Vol and TVL dim, like the
+  // pool list's own Vol/TVL cells.
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -396,7 +436,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   cell: {
-    width: 64,
+    width: 56,
     color: METEORA_COLORS.text,
     fontFamily: 'monospace',
     fontSize: 13,

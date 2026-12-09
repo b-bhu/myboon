@@ -142,8 +142,11 @@ export interface MeteoraPoolRow {
   a11yLabel: string;
 }
 
-/** The pool listing's `tags` is the only "new" signal the Data API carries. */
-function isNewPool(pool: MeteoraPoolSummary): boolean {
+/**
+ * The pool listing's `tags` is the only "new" signal the Data API carries.
+ * Shared with the tiers sheet's row notes (#1124, #pools-same-pair's "new").
+ */
+export function isNewPool(pool: MeteoraPoolSummary): boolean {
   return pool.tags.some((tag) => tag.toLowerCase() === 'new');
 }
 

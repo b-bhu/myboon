@@ -15,9 +15,9 @@
  * own order, so the sheet's rows are re-sorted here by fee/TVL for the
  * chosen window (highest first, no-fee/TVL pools last) and capped at the
  * shared METEORA_PAIR_TIERS_LIMIT, then composed into the sheet's rows —
- * the tier's fee % and bin step, the windowed Fees and Fee/TVL, the
- * current TVL, the orange position dot and the detail screen's "this pool"
- * mark.
+ * the tier's fee % and bin step, the windowed Fees, Fee/TVL and volume,
+ * the current TVL, the orange position dot, the Data API's `new` tag and
+ * the detail screen's "this pool" mark.
  *
  * PURE — no React Native, no fetching; runs in meteora.pool-tiers.test.ts.
  */
@@ -29,6 +29,8 @@ import {
 } from '@myboon/shared/meteora';
 
 import { formatFee, formatUsdCompact } from '@/lib/format';
+
+import { isNewPool } from '@/features/meteora/meteora.rows';
 
 /** A pool's pair identity: its two mints, order-independent. */
 export function poolTierKey(pool: MeteoraPoolSummary): string {
@@ -96,7 +98,7 @@ export function capPairTiers(
 
 /**
  * One tiers-sheet row (#1124): the tier's identity (fee % and bin step),
- * the three numbers the sheet shows, and the two marks — the orange dot
+ * the four numbers the sheet shows, and the two marks — the orange dot
  * where the wallet has money and, pool detail only, "this pool" on the
  * pool the sheet was opened from.
  */
@@ -105,10 +107,17 @@ export interface MeteoraPairTierRow {
   address: string;
   /** "0.03% · bin 2" — the pair's tier, fee % and bin step. */
   tierLabel: string;
-  /** Windowed Fees, Fee/TVL — then the current TVL ("now"). */
+  /** Windowed Fees, Fee/TVL, Vol — then the current TVL ("now"). */
   fees: string;
   feeTvl: string;
+  volume: string;
   tvl: string;
+  /**
+   * The Data API tagged the pool `new` — #pools-same-pair's row note
+   * (the sheet draws it on the Pools entry, below the "best fee/TVL"
+   * note on the top row).
+   */
+  isNew: boolean;
   /** The orange dot: the wallet has an open position in this pool. */
   hasPosition: boolean;
   /** "this pool" mark — the pool the sheet was opened from (pool detail). */
@@ -136,7 +145,9 @@ export function pairTiersRows(
       tierLabel: `${formatFee(pool.baseFeePct)} · bin ${pool.binStep}`,
       fees: formatUsdCompact(windowed.fees),
       feeTvl: formatFee(windowed.feeTvl),
+      volume: formatUsdCompact(windowed.volume),
       tvl: formatUsdCompact(pool.tvlUsd),
+      isNew: isNewPool(pool),
       hasPosition: positionPools.has(pool.address),
       isCurrent: pool.address === currentPoolAddress,
     };

@@ -213,6 +213,7 @@ describe('pairTiersRows', () => {
     assert.equal(rows[0]?.tierLabel, '0.1% · bin 10');
     assert.equal(rows[0]?.fees, '$13.2K');
     assert.equal(rows[0]?.feeTvl, '0.99%');
+    assert.equal(rows[0]?.volume, '$35.1K');
     assert.equal(rows[0]?.tvl, '$648.0K');
   });
 
@@ -232,6 +233,16 @@ describe('pairTiersRows', () => {
     assert.deepEqual(
       new Map(rows.map((row) => [row.address, row.hasPosition])),
       new Map([['staked', true], ['plain', false]]),
+    );
+  });
+
+  it('carries the Data API "new" tag — #pools-same-pair\'s "new" row note', () => {
+    const fresh = tierPool('fresh', '0.10', { tags: ['new'] });
+    const plain = tierPool('plain', '0.20');
+    const rows = pairTiersRows([fresh, plain], '24h');
+    assert.deepEqual(
+      new Map(rows.map((row) => [row.address, row.isNew])),
+      new Map([['fresh', true], ['plain', false]]),
     );
   });
 });
