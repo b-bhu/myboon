@@ -36,6 +36,7 @@ Each tab has its own identity and structure; components are shared.
 - **Meaning:** `viridian` up/positive, `vermillion` down/negative. Never as decoration.
 - **Borders:** `border` #185A70 hairline.
 - Blue or green as a general accent is not allowed.
+- **Per-app hint colour:** one theme (ours); one small hint colour per integrated app, taken from the app's own look (the one exception to the tokens-only rule above). Two or three small places per screen — a dot, a mark, the user's own range on charts — never on buttons, never on borders. Meteora's is orange (`METEORA_COLORS.hint`); other apps get theirs later.
 
 ## 2. Typography
 - Text: system font (Roboto on Android). No custom font.
