@@ -124,6 +124,7 @@ import {
   METEORA_DEFAULT_WINDOW,
   METEORA_WINDOWS,
   METEORA_WINDOW_HELP,
+  METEORA_WINDOW_POPOVER_WIDTH,
 } from '@/features/meteora/meteora.window';
 import { formatFee } from '@/lib/format';
 import type { MarketDetailViewModel } from '@/features/markets/detail-view-model';
@@ -2011,9 +2012,10 @@ export function MeteoraPoolPhaseTwoScreen({
 /**
  * PoolDetailWindowControl — the reading-window dropdown (#1095), the same
  * control as Pools (#1091): a bordered 68px button with the chosen window
- * and a 176px popover anchored under it (40px rows, the chosen one marked,
- * the one help line). Local open/close UI state; the chosen window is the
- * screen's `poolWindow`, and choosing goes through `onChoose`.
+ * and a popover anchored under it, its width fitted to the content (the
+ * shared METEORA_WINDOW_POPOVER_WIDTH, #1109; 40px rows, the chosen one
+ * marked, the one help line). Local open/close UI state; the chosen
+ * window is the screen's `poolWindow`, and choosing goes through `onChoose`.
  */
 function PoolDetailWindowControl({
   window,
@@ -2416,7 +2418,7 @@ const styles = StyleSheet.create({
   },
   windowPopover: {
     position: 'absolute',
-    width: 176,
+    width: METEORA_WINDOW_POPOVER_WIDTH,
     backgroundColor: METEORA_COLORS.surface,
     borderWidth: 1,
     borderColor: METEORA_COLORS.border,

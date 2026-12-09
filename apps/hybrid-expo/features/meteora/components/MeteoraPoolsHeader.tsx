@@ -9,8 +9,9 @@
  *   connected-state border are untouched — the badge is an overlay here);
  * - row 1: the three segments (8 of 12 columns, the app's blue selection)
  *   with the window control and the filter button beside them. The window
- *   control (#1091) opens the mock's 176px popover anchored under its
- *   button: the offered windows in mock order with the chosen one marked
+ *   control (#1091) opens the window popover anchored under its
+ *   button (its width fitted to the content, #1109): the offered windows
+ *   in mock order with the chosen one marked
  *   and the one help line; the list stays visible behind it. The filter
  *   button (#1092) opens the filter sheet and carries the count badge of
  *   non-default filters, none at the default;
@@ -37,6 +38,7 @@ import {
 } from '@/features/meteora/meteora.segments';
 import {
   METEORA_WINDOW_HELP,
+  METEORA_WINDOW_POPOVER_WIDTH,
   METEORA_WINDOWS,
 } from '@/features/meteora/meteora.window';
 import { METEORA_COLORS, METEORA_TINTS } from '@/features/meteora/meteora.theme';
@@ -96,7 +98,7 @@ export function MeteoraPoolsHeader({
   const [pickerAnchor, setPickerAnchor] = useState<{ top: number; right: number } | null>(null);
 
   const openPicker = useCallback(() => {
-    // Anchor under the button, mock-style ("176px popover anchored under its
+    // Anchor under the button, mock-style ("popover anchored under its
     // button"): right edge aligned with the control, 4px below it.
     windowControlRef.current?.measureInWindow((x, y, width, height) => {
       setPickerAnchor({ top: y + height + 4, right: windowWidth - x - width });
@@ -232,7 +234,8 @@ export function MeteoraPoolsHeader({
 
       {/* The mock's `.pop`: a transparent full-screen Modal keeps the list
           visible behind the popover and closes it on a tap outside. The
-          popover itself is 176px, 40px rows, chosen window marked. */}
+          popover fits its content width (METEORA_WINDOW_POPOVER_WIDTH),
+          40px rows, chosen window marked. */}
       <Modal
         transparent
         visible={pickerOpen}
@@ -423,7 +426,7 @@ const styles = StyleSheet.create({
   },
   windowPopover: {
     position: 'absolute',
-    width: 176,
+    width: METEORA_WINDOW_POPOVER_WIDTH,
     backgroundColor: METEORA_COLORS.surface,
     borderWidth: 1,
     borderColor: METEORA_COLORS.border,

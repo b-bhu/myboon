@@ -4,17 +4,21 @@
  * Run: pnpm --filter hybrid-expo test:markets
  *
  * React-free, react-native-free — imports only meteora.window.ts and the
- * MeteoraPoolSortKey type from meteora.rows.ts.
+ * MeteoraPoolSortKey type from meteora.rows.ts. The #1109 width checks
+ * source-scan the two popover component files as plain text (no import).
  */
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 
 import {
   meteoraWindowSort,
   METEORA_DEFAULT_WINDOW,
   METEORA_WINDOWS,
   METEORA_WINDOW_HELP,
+  METEORA_WINDOW_POPOVER_WIDTH,
 } from './meteora.window';
 
 describe('METEORA_WINDOWS', () => {
@@ -34,6 +38,37 @@ describe('METEORA_WINDOW_HELP', () => {
       METEORA_WINDOW_HELP,
       'Fees, fee/TVL and volume use this window. TVL is always current.',
     );
+  });
+});
+
+describe('METEORA_WINDOW_POPOVER_WIDTH', () => {
+  // The two screens that draw the window popover (#1109): Pools and pool
+  // detail share one width, fitted to the popover's content.
+  const POPOVER_SOURCES = [
+    path.join(__dirname, 'components/MeteoraPoolsHeader.tsx'),
+    path.join(__dirname, 'MeteoraPoolPhaseTwoScreen.tsx'),
+  ];
+
+  it('is the content-fitted width chosen over the wider mock frame', () => {
+    assert.equal(METEORA_WINDOW_POPOVER_WIDTH, 112);
+  });
+
+  it('sets styles.windowPopover on both screens; no hardcoded wider width or stale comment remains', () => {
+    for (const file of POPOVER_SOURCES) {
+      const source = readFileSync(file, 'utf8');
+      assert.ok(
+        source.includes('METEORA_WINDOW_POPOVER_WIDTH'),
+        `${file} must use the shared METEORA_WINDOW_POPOVER_WIDTH`,
+      );
+      assert.ok(
+        /windowPopover:\s*\{[^}]*width:\s*METEORA_WINDOW_POPOVER_WIDTH/.test(source),
+        `${file} must set styles.windowPopover's width to METEORA_WINDOW_POPOVER_WIDTH`,
+      );
+      assert.ok(
+        !source.includes('176'),
+        `${file} must not keep the wider hardcoded width or its comments`,
+      );
+    }
   });
 });
 
