@@ -46,6 +46,14 @@ function pool(overrides: Partial<MeteoraPoolSummary> = {}): MeteoraPoolSummary {
     volume24hUsd: '88000',
     fees24hUsd: '1200',
     feeTvl24hPct: '0.26',
+    // Distinct numbers per window so the row's windowed cells prove which
+    // window was read; the 24h entries match the fields above.
+    windows: {
+      '1h': { fees: '12', volume: '12000', feeTvl: '0.12' },
+      '2h': { fees: '23', volume: '23000', feeTvl: '0.23' },
+      '4h': { fees: '45', volume: '45000', feeTvl: '0.45' },
+      '24h': { fees: '1200', volume: '88000', feeTvl: '0.26' },
+    },
     baseFeePct: '0.25',
     dynamicFeePct: '0.01',
     apr24hPct: '12.5',
@@ -134,10 +142,10 @@ describe('meteoraToRow', () => {
     assert.ok(row.a11yLabel.length > 0);
     assert.match(row.a11yLabel, /^Open SOL USDC Meteora pool\./);
     assert.match(row.a11yLabel, /0\.25% base fee, bin step 20\./);
-    assert.match(row.a11yLabel, /fees in 24 hours/);
-    assert.match(row.a11yLabel, /0\.26% of liquidity earned in fees in 24 hours\./);
+    assert.match(row.a11yLabel, /fees in the last 24h/);
+    assert.match(row.a11yLabel, /0\.26% of liquidity earned in fees in the last 24h\./);
     assert.match(row.a11yLabel, /total liquidity/);
-    assert.match(row.a11yLabel, /volume in 24 hours/);
+    assert.match(row.a11yLabel, /volume in the last 24h/);
   });
 
   it('subtitle is "fee % · bin step" with the Farm suffix only when hasFarm is true', () => {
@@ -166,14 +174,49 @@ describe('meteoraToRow', () => {
     assert.match(marked.a11yLabel, /Other fee tiers of this pair exist/);
   });
 
-  it('formats the Fee/TVL cell from feeTvl24hPct and skips it in a11y when the API sends no value', () => {
-    const row = meteoraToRow(pool({ feeTvl24hPct: '4.37' }), new Map());
-    assert.equal(row.cells[1].text, '4.37%');
-    assert.match(row.a11yLabel, /4\.37% of liquidity earned in fees/);
+  it('formats the Fee/TVL cell from the window and skips it in a11y when the API sends no value', () => {
+    const row = meteoraToRow(pool(), new Map(), {}, '24h');
+    assert.equal(row.cells[1].text, '0.26%');
+    assert.match(row.a11yLabel, /0\.26% of liquidity earned in fees/);
 
-    const withoutFeeTvl = meteoraToRow(pool({ feeTvl24hPct: null }), new Map());
+    const withoutFeeTvl = meteoraToRow(
+      pool({ windows: { ...pool().windows, '24h': { fees: '1200', volume: '88000', feeTvl: null } } }),
+      new Map(),
+      {},
+      '24h',
+    );
     assert.equal(withoutFeeTvl.cells[1].text, '—');
     assert.doesNotMatch(withoutFeeTvl.a11yLabel, /of liquidity earned in fees/);
+  });
+
+  it('defaults to the 24h window when the caller passes none (existing callers)', () => {
+    assert.deepEqual(
+      meteoraToRow(pool(), new Map()).cells.map((cell) => cell.text),
+      ['$1.2K', '0.26%', '$88.0K', '$450.0K'],
+    );
+  });
+
+  it('reads the chosen window: every row cell follows it and the a11y copy names it', () => {
+    const row = meteoraToRow(pool(), new Map(), {}, '1h');
+    assert.deepEqual(
+      row.cells.map((cell) => cell.text),
+      ['$12.00', '0.12%', '$12.0K', '$450.0K'],
+    );
+    assert.match(row.a11yLabel, /\$12\.00 US dollars fees in the last 1h\./);
+    assert.match(row.a11yLabel, /0\.12% of liquidity earned in fees in the last 1h\./);
+    assert.match(row.a11yLabel, /\$12,000\.00 US dollars volume in the last 1h\./);
+  });
+
+  it('switching 24h → 2h → 24h never mixes windows in one row', () => {
+    const at24h = meteoraToRow(pool(), new Map(), {}, '24h');
+    const at2h = meteoraToRow(pool(), new Map(), {}, '2h');
+    const back = meteoraToRow(pool(), new Map(), {}, '24h');
+    assert.deepEqual(
+      at2h.cells.map((cell) => cell.text),
+      ['$23.00', '0.23%', '$23.0K', '$450.0K'],
+    );
+    assert.deepEqual(at24h.cells, back.cells);
+    assert.notDeepEqual(at24h.cells.map((cell) => cell.text), at2h.cells.map((cell) => cell.text));
   });
 });
 
@@ -184,7 +227,7 @@ describe('METEORA_THEME', () => {
 });
 
 describe('METEORA_COLUMNS', () => {
-  it('is the four-column ledger with window labels; only TVL says "now"', () => {
+  it('is the four-column ledger; the first three follow the window and only TVL is current', () => {
     assert.equal(meteoraToRow(pool(), new Map()).cells.length, 4);
     assert.deepEqual(
       METEORA_COLUMNS.map((column) => column.key),
@@ -195,8 +238,8 @@ describe('METEORA_COLUMNS', () => {
       ['Fees', 'Fee/TVL', 'Vol', 'TVL'],
     );
     assert.deepEqual(
-      METEORA_COLUMNS.map((column) => column.window),
-      ['24h', '24h', '24h', 'now'],
+      METEORA_COLUMNS.map((column) => column.windowed),
+      [true, true, true, false],
     );
     assert.deepEqual(
       METEORA_COLUMNS.map((column) => column.width),

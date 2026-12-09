@@ -142,6 +142,15 @@ export function MeteoraPositionActionSheet({
         volume24hUsd: null,
         fees24hUsd: null,
         feeTvl24hPct: null,
+        // The windowed numbers (#1091) — nulls are the honest values: this
+        // fake detail only reaches the position-action adapters, which read
+        // no pool numbers off it.
+        windows: {
+          '1h': { fees: null, volume: null, feeTvl: null },
+          '2h': { fees: null, volume: null, feeTvl: null },
+          '4h': { fees: null, volume: null, feeTvl: null },
+          '24h': { fees: null, volume: null, feeTvl: null },
+        },
         baseFeePct: pool.baseFeePct,
         dynamicFeePct: null,
         apr24hPct: null,

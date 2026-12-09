@@ -27,6 +27,14 @@ const pool: MeteoraPoolDetail = {
   volume24hUsd: '35103340.46032323',
   fees24hUsd: '13243.07492366214',
   feeTvl24hPct: '0.29552987949358933',
+  // The 24h numbers are the fixture's real values; the other windows are
+  // honestly unknown in this e2e stand-in (#1091).
+  windows: {
+    '1h': { fees: null, volume: null, feeTvl: null },
+    '2h': { fees: null, volume: null, feeTvl: null },
+    '4h': { fees: null, volume: null, feeTvl: null },
+    '24h': { fees: '13243.07492366214', volume: '35103340.46032323', feeTvl: '0.29552987949358933' },
+  },
   baseFeePct: '0.04',
   dynamicFeePct: '0.000012',
   apr24hPct: '0.29552987949358933',

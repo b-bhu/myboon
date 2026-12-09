@@ -8,14 +8,16 @@
  * ▾ tier mark and the position dot; fee/bin step line) — because the shared
  * `MarketListRow` contract is capped at `cells: [Cell, Cell, Cell]` and
  * stays that way for Polymarket, Phoenix and Pacifica. `MeteoraPoolList`
- * renders this model; `MeteoraPoolsScreen` builds it.
+ * renders this model; `MeteoraPoolsScreen` builds it. The three windowed
+ * cells read the chosen reading window (#1091); TVL stays current.
  */
 
 import { formatFee, formatUsdAccessible, formatUsdCompact } from '@/lib/format';
 import { DEFAULT_MARKET_LIST_THEME } from '@/features/markets/venue.theme';
 import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
+import { METEORA_DEFAULT_WINDOW } from '@/features/meteora/meteora.window';
 
-import type { MeteoraPoolSummary } from '@myboon/shared/meteora';
+import type { MeteoraPoolSummary, MeteoraWindow } from '@myboon/shared/meteora';
 import type { Cell, MarketLead, MarketListTheme } from '@/features/markets/venue.contract';
 import { mintRef, type TokenIdentity } from '@/lib/token-identity.core';
 
@@ -25,22 +27,25 @@ export type MeteoraPoolSortKey = 'fees' | 'feeTvl' | 'volume' | 'tvl';
 export interface MeteoraColumnSpec {
   key: MeteoraPoolSortKey;
   label: string;
-  /** Header sub-label: the window ('24h') on windowed columns, 'now' on TVL. */
-  window: string;
+  /**
+   * True when the column follows the chosen window (the header sub-label is
+   * that window); false for TVL, which is always current ('now').
+   */
+  windowed: boolean;
   width: number;
 }
 
 /**
- * The four number columns. The header names the window ("Fees 24h" and so
- * on); TVL says "now" because it is not windowed. `apr` is deliberately
- * NOT a column — Fee/TVL is `feeTvl24hPct`, the percent of the pool's
+ * The four number columns. The header names the chosen window ("Fees 1h"
+ * and so on, #1091); TVL says "now" because it is not windowed. `apr` is
+ * deliberately NOT a column — Fee/TVL is the percent of the pool's
  * liquidity earned in fees for the window.
  */
 export const METEORA_COLUMNS: readonly MeteoraColumnSpec[] = [
-  { key: 'fees', label: 'Fees', window: '24h', width: 50 },
-  { key: 'feeTvl', label: 'Fee/TVL', window: '24h', width: 52 },
-  { key: 'volume', label: 'Vol', window: '24h', width: 46 },
-  { key: 'tvl', label: 'TVL', window: 'now', width: 46 },
+  { key: 'fees', label: 'Fees', windowed: true, width: 50 },
+  { key: 'feeTvl', label: 'Fee/TVL', windowed: true, width: 52 },
+  { key: 'volume', label: 'Vol', windowed: true, width: 46 },
+  { key: 'tvl', label: 'TVL', windowed: false, width: 46 },
 ];
 
 export const METEORA_THEME: MarketListTheme = DEFAULT_MARKET_LIST_THEME;
@@ -79,11 +84,14 @@ export function meteoraToRow(
   pool: MeteoraPoolSummary,
   identities: ReadonlyMap<string, TokenIdentity>,
   marks: MeteoraPoolRowMarks = {},
+  /** The chosen reading window (#1091); the three windowed cells and the a11y copy follow it. */
+  window: MeteoraWindow = METEORA_DEFAULT_WINDOW,
 ): MeteoraPoolRow {
   const xRef = mintRef(pool.tokenX.address);
   const yRef = mintRef(pool.tokenY.address);
   const xIdentity = identities.get(xRef);
   const yIdentity = identities.get(yRef);
+  const windowed = pool.windows[window];
 
   return {
     key: pool.address,
@@ -112,21 +120,21 @@ export function meteoraToRow(
     hasPosition: marks.hasPosition ?? false,
     hasOtherTiers: marks.hasOtherTiers ?? false,
     cells: [
-      { text: formatUsdCompact(pool.fees24hUsd), width: METEORA_COLUMNS[0].width },
-      { text: formatFee(pool.feeTvl24hPct), width: METEORA_COLUMNS[1].width },
-      { text: formatUsdCompact(pool.volume24hUsd), tone: 'dim', width: METEORA_COLUMNS[2].width },
+      { text: formatUsdCompact(windowed.fees), width: METEORA_COLUMNS[0].width },
+      { text: formatFee(windowed.feeTvl), width: METEORA_COLUMNS[1].width },
+      { text: formatUsdCompact(windowed.volume), tone: 'dim', width: METEORA_COLUMNS[2].width },
       { text: formatUsdCompact(pool.tvlUsd), tone: 'dim', width: METEORA_COLUMNS[3].width },
     ],
     href: `/markets/meteora/${pool.address}`,
     a11yLabel: [
       `Open ${pool.tokenX.symbol} ${pool.tokenY.symbol} Meteora pool.`,
       `${formatFee(pool.baseFeePct)} base fee, bin step ${pool.binStep}.`,
-      `${formatUsdAccessible(pool.fees24hUsd)} fees in 24 hours.`,
-      pool.feeTvl24hPct === null
+      `${formatUsdAccessible(windowed.fees)} fees in the last ${window}.`,
+      windowed.feeTvl === null
         ? null
-        : `${formatFee(pool.feeTvl24hPct)} of liquidity earned in fees in 24 hours.`,
+        : `${formatFee(windowed.feeTvl)} of liquidity earned in fees in the last ${window}.`,
       `${formatUsdAccessible(pool.tvlUsd)} total liquidity.`,
-      `${formatUsdAccessible(pool.volume24hUsd)} volume in 24 hours.`,
+      `${formatUsdAccessible(windowed.volume)} volume in the last ${window}.`,
       marks.hasPosition ? 'You have an open position in this pool.' : null,
       marks.hasOtherTiers ? 'Other fee tiers of this pair exist.' : null,
     ].filter((part): part is string => part !== null).join(' '),
