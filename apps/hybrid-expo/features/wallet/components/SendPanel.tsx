@@ -15,7 +15,7 @@
  */
 
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
@@ -23,6 +23,7 @@ import { tokens } from '@/theme';
 import { WALLET_ACTION_BODY_HEIGHT } from '@/features/wallet/wallet-mode';
 import { useWalletSummary } from '@/features/wallet/useWalletSummary';
 import {
+  SEND_CHECKING_STRIP,
   SEND_CHIPS,
   balanceText,
   chipAmountText,
@@ -39,7 +40,14 @@ import { sendAddressError, trimSendAddress } from '@/features/wallet/send-addres
 import { useSendTransfer } from '@/features/wallet/useSendTransfer';
 import { SendSlider } from '@/features/wallet/components/SendSlider';
 
-export function SendPanel({ solanaAddress }: { solanaAddress: string | null }) {
+export function SendPanel({
+  solanaAddress,
+  onBusyChange,
+}: {
+  solanaAddress: string | null;
+  /** Tells the Wallet a send is pending or being checked, so the mode switch locks (#1122). */
+  onBusyChange?: (busy: boolean) => void;
+}) {
   const { summary, loading, error, retry } = useWalletSummary(solanaAddress, null);
   // Issue #1120: after a done send the held summary still shows the balance
   // from before the send. `sentFrom` keeps that summary, and the balance is
@@ -77,6 +85,11 @@ export function SendPanel({ solanaAddress }: { solanaAddress: string | null }) {
   });
   const locked = sendInputsLocked(transfer.stage);
   lockedRef.current = locked;
+  const busy = transfer.stage === 'pending' || transfer.stage === 'checking';
+  useEffect(() => {
+    onBusyChange?.(busy);
+    return () => onBusyChange?.(false);
+  }, [busy, onBusyChange]);
   const offReason = sendOffReason({
     hasWallet: solanaAddress !== null,
     hasAddress: toAddress !== null,
@@ -189,7 +202,9 @@ export function SendPanel({ solanaAddress }: { solanaAddress: string | null }) {
         ))}
       </View>
 
-      {transfer.rentLamports !== null && (transfer.stage === 'idle' || transfer.stage === 'done') ? (
+      {transfer.stage === 'checking' ? (
+        <Text style={styles.rent}>{SEND_CHECKING_STRIP}</Text>
+      ) : transfer.rentLamports !== null && (transfer.stage === 'idle' || transfer.stage === 'done') ? (
         <Text style={styles.rent}>{rentLineText(transfer.rentLamports)}</Text>
       ) : null}
       <SendSlider
@@ -202,6 +217,7 @@ export function SendPanel({ solanaAddress }: { solanaAddress: string | null }) {
           tookSeconds: transfer.tookSeconds,
         }}
         onSwipe={transfer.send}
+        onCheck={transfer.check}
       />
     </View>
   );

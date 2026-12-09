@@ -309,6 +309,8 @@ export async function depositSolanaToPolymarket(
     console.warn('[move][deposit] send failed at', sendResult.step, sendResult.message);
     throw new MoveStepFailed('deposit', POLYMARKET_DEPOSIT_FAILED_MESSAGE);
   }
+  // A confirmed or unknown send both carry the signature. An unknown one (the
+  // confirm timed out) is polled like a sent transfer; the poll cap decides.
   const { signature } = sendResult;
 
   for (let poll = 0; poll < POLYMARKET_MAX_POLLS; poll++) {
