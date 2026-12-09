@@ -331,11 +331,65 @@ async function testWindowSeparatesCacheEntries(): Promise<void> {
   assert.equal(second.data.items[0]?.windows['2h'].fees, '12.2')
 }
 
+/**
+ * The filter sheet's request options (#1092): the default floor, the fee
+ * tiers and farm-only compose into `filter_by` — `tvl>=N` ANDed with the
+ * parenthesised `fee_pct` OR group and `has_farm=true`, all three verified
+ * live on the pools endpoint (9 Dec 2026). Absent options leave the
+ * request as before, so the existing callers keep their URLs.
+ */
+async function testFilterParametersComposeFilterBy(): Promise<void> {
+  const requested: string[] = []
+  const fetcher: typeof fetch = async (input) => {
+    requested.push(String(input))
+    return new Response(
+      JSON.stringify({ total: 0, pages: 0, current_page: 1, page_size: 1, data: [] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+  }
+
+  const client = new MeteoraDataApiClient({ fetch: fetcher })
+  const filterBy = () => new URL(requested.at(-1) ?? '').searchParams.get('filter_by') ?? ''
+
+  // Default: no floor beyond is_blacklisted, no fee tiers, no farm clause.
+  await client.listPools()
+  assert.equal(filterBy(), 'is_blacklisted=false')
+
+  // The default $100k floor is a real request option (#1092).
+  await client.listPools({ minTvlUsd: '100000' })
+  assert.equal(filterBy(), 'is_blacklisted=false && tvl>=100000')
+
+  // One selected tier: a plain equality on the base-fee percent.
+  await client.listPools({ feeTiers: ['0.1'] })
+  assert.equal(filterBy(), 'is_blacklisted=false && fee_pct=0.1')
+
+  // Two or more tiers: one parenthesised OR group.
+  await client.listPools({ feeTiers: ['0.04', '0.1', '0.04'] })
+  assert.equal(filterBy(), 'is_blacklisted=false && (fee_pct=0.04 || fee_pct=0.1)')
+
+  // Farm-only is a recognised boolean filter field.
+  await client.listPools({ farmOnly: true })
+  assert.equal(filterBy(), 'is_blacklisted=false && has_farm=true')
+
+  // All three compose: floor AND the tier group AND the farm clause.
+  const floorAndTiersAndFarm = await client.listPools({
+    minTvlUsd: '10000',
+    feeTiers: ['0.01', '0.04'],
+    farmOnly: true,
+  })
+  assert.equal(
+    filterBy(),
+    'is_blacklisted=false && tvl>=10000 && (fee_pct=0.01 || fee_pct=0.04) && has_farm=true',
+  )
+  assert.equal(floorAndTiersAndFarm.data.total, 0)
+}
+
 await testDefaultFetchKeepsGlobalReceiver()
 await testPoolNormalizationAndCache()
 await testWindowedSummaryMapping()
 await testUnofferedWindowsStayUnmapped()
 await testWindowSeparatesCacheEntries()
+await testFilterParametersComposeFilterBy()
 await testUnverifiedPoolsAreHidden()
 await testPortfolioTokensCarryHonestNulls()
 await testLimitOrderPoolTokensCarryHonestNulls()

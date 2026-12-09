@@ -56,6 +56,13 @@ export interface MeteoraPoolRowMarks {
   hasOtherTiers?: boolean;
   /** Orange hint dot next to the pair name: the wallet has an open position here. */
   hasPosition?: boolean;
+  /**
+   * "Small" word next to the pair name (#1092): the pool sits under the
+   * default liquidity floor and is only visible because the screen is on
+   * "All sizes". The "New" word does not need a mark — it is the pool's
+   * own `tags`.
+   */
+  isSmallPool?: boolean;
 }
 
 export interface MeteoraPoolRow {
@@ -64,6 +71,11 @@ export interface MeteoraPoolRow {
   title: string;
   /** "New" word: the Data API tagged the pool `new`. */
   isNew: boolean;
+  /**
+   * "Small" word (#1092): the pool is under the default liquidity floor and
+   * the row shows because the list is on "All sizes".
+   */
+  isSmall: boolean;
   subtitle: string;
   /** Orange hint dot next to the pair name: an open wallet position. */
   hasPosition: boolean;
@@ -116,6 +128,7 @@ export function meteoraToRow(
     },
     title: `${pool.tokenX.symbol} / ${pool.tokenY.symbol}`,
     isNew: isNewPool(pool),
+    isSmall: marks.isSmallPool ?? false,
     subtitle: `${formatFee(pool.baseFeePct)} · bin ${pool.binStep}${pool.hasFarm ? ' · Farm' : ''}`,
     hasPosition: marks.hasPosition ?? false,
     hasOtherTiers: marks.hasOtherTiers ?? false,
@@ -137,6 +150,7 @@ export function meteoraToRow(
       `${formatUsdAccessible(windowed.volume)} volume in the last ${window}.`,
       marks.hasPosition ? 'You have an open position in this pool.' : null,
       marks.hasOtherTiers ? 'Other fee tiers of this pair exist.' : null,
+      marks.isSmallPool ? 'A small pool, under the default liquidity floor.' : null,
     ].filter((part): part is string => part !== null).join(' '),
   };
 }

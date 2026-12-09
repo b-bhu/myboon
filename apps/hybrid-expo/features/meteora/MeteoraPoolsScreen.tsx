@@ -21,6 +21,15 @@ import {
   type MeteoraSegmentId,
 } from '@/features/meteora/meteora.segments';
 import {
+  meteoraFilterCount,
+  meteoraFilterQueryOptions,
+  meteoraDefaultFilters,
+  meteoraIsSmallPool,
+  meteoraPoolsFeeTiers,
+  type MeteoraFilters,
+} from '@/features/meteora/meteora.filters';
+import { MeteoraFilterSheet } from '@/features/meteora/components/MeteoraFilterSheet';
+import {
   meteoraToRow,
   type MeteoraPoolRow,
   type MeteoraPoolSortKey,
@@ -69,6 +78,20 @@ export function MeteoraPoolsScreen() {
   // headers and the sort keys. Default 24h (decided 8 Dec 2026); remembered
   // in memory while the app stays open and never stored.
   const [poolWindow, setPoolWindow] = useState<MeteoraWindow>(METEORA_DEFAULT_WINDOW);
+  // #1092: the applied filters — the $100k liquidity floor, every fee tier,
+  // every pool at the default. Remembered in memory while the app stays open
+  // (a plain useState seed, the same contract as the window) and reset on a
+  // cold start; the default floor applies to every segment.
+  const [filters, setFilters] = useState<MeteoraFilters>(meteoraDefaultFilters);
+  // The filter sheet (#1092): open state, the draft the sheet reports for
+  // the matching-pools count, and that count (null → "Show pools").
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [sheetDraft, setSheetDraft] = useState<MeteoraFilters>(meteoraDefaultFilters);
+  const [sheetCount, setSheetCount] = useState<number | null>(null);
+  // Pools a searched list leaves hidden by the floor (#pools-empty-search):
+  // set from the API's count, cleared as soon as the state leaves the
+  // empty-search-with-a-floor case.
+  const [hiddenByFloorCount, setHiddenByFloorCount] = useState<number | null>(null);
   // Pool addresses the connected wallet has an open position in (the hint dot).
   const [positionPools, setPositionPools] = useState<Set<string>>(() => new Set());
 
@@ -118,6 +141,9 @@ export function MeteoraPoolsScreen() {
         query: searchQuery || undefined,
         sortBy,
         window: poolWindow,
+        // #1092: the liquidity floor, fee tiers and farm-only ride on the
+        // request; at the default the floor alone is on (tvl>=100000).
+        ...meteoraFilterQueryOptions(filters),
       });
 
       if (requestId.current !== nextRequestId) return;
@@ -135,7 +161,7 @@ export function MeteoraPoolsScreen() {
         setLoading(false);
       }
     }
-  }, [favoriteMode, poolWindow, searchQuery, sortBy]);
+  }, [filters, favoriteMode, poolWindow, searchQuery, sortBy]);
 
   useFocusEffect(useCallback(() => {
     void loadFirstPage({ showLoading: false });
@@ -152,6 +178,14 @@ export function MeteoraPoolsScreen() {
   const identities = useTokenIdentities(identityRefs);
 
   const tierGroups = useMemo(() => poolTierGroups(pools), [pools]);
+
+  // #1092: the fee tiers the sheet offers — the tiers present among the
+  // loaded pools, plus any applied tier so a chosen chip can be unticked
+  // even when a search no longer carries its pools.
+  const sheetTiers = useMemo(() => {
+    const union = new Set([...meteoraPoolsFeeTiers(pools), ...filters.feeTiers]);
+    return [...union].sort((a, b) => Number(a) - Number(b));
+  }, [pools, filters.feeTiers]);
 
   // The wallet's open pools, for the orange hint dot. An unreadable
   // positions call shows no dots and raises no error — the list is the
@@ -194,8 +228,11 @@ export function MeteoraPoolsScreen() {
     () => pools.map((pool) => meteoraToRow(pool, identities, {
       hasOtherTiers: hasOtherFeeTiers(pool, tierGroups),
       hasPosition: positionPools.has(pool.address),
+      // The "Small" word only under "All sizes" (#1092): with a floor on,
+      // small pools are not in the list to label.
+      isSmallPool: filters.minTvlUsd === null && meteoraIsSmallPool(pool),
     }, poolWindow)),
-    [poolWindow, pools, identities, tierGroups, positionPools],
+    [poolWindow, pools, identities, tierGroups, positionPools, filters.minTvlUsd],
   );
 
   const onRefresh = useCallback(async () => {
@@ -218,6 +255,7 @@ export function MeteoraPoolsScreen() {
         query: searchQuery || undefined,
         sortBy,
         window: poolWindow,
+        ...meteoraFilterQueryOptions(filters),
       });
       if (requestId.current !== id) return;
       void resolveTokenIdentities(poolTokenRefs(result.data.items));
@@ -242,6 +280,7 @@ export function MeteoraPoolsScreen() {
     searchQuery,
     sortBy,
     favoriteMode,
+    filters,
   ]);
 
   const onPressRow = useCallback((row: MeteoraPoolRow) => {
@@ -285,9 +324,92 @@ export function MeteoraPoolsScreen() {
     router.navigate({ pathname: '/', params: { openApp: 'meteora' } });
   }, [router]);
 
+  // #1092: the filter sheet — the badge count from the applied state, the
+  // draft reported for the matching count, and the apply commit. Every
+  // apply (including a Reset from inside the sheet) is a plain state set;
+  // the focus effect reloads the list on the new request options per
+  // segment.
+  const filterBadgeCount = meteoraFilterCount(filters);
+
+  const onFilterDraftChange = useCallback((draft: MeteoraFilters) => {
+    setSheetDraft(draft);
+  }, []);
+
+  const onFiltersApply = useCallback((next: MeteoraFilters) => {
+    // Reset also lands here and keeps the sheet open; the sheet's Show
+    // button is the only thing that closes it.
+    setFilters(next);
+  }, []);
+
+  // "Show all sizes" from the hidden-pools note (#pools-empty-search): the
+  // floor turns off and the list reloads with the pools it was hiding.
+  const onShowAllSizes = useCallback(() => {
+    setFilters((current) => ({ ...current, minTvlUsd: null }));
+  }, []);
+
+  // The sheet's "Show N pools": one pageSize=1 request for the draft's
+  // filter set (the API's total). A failed count shows "Show pools" and no
+  // badge change — the list itself is never blocked by it.
+  useEffect(() => {
+    if (!filterSheetOpen || favoriteMode) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await meteoraClient.listPools({
+          page: 1,
+          pageSize: 1,
+          query: searchQuery || undefined,
+          sortBy,
+          window: poolWindow,
+          ...meteoraFilterQueryOptions(sheetDraft),
+        });
+        if (!cancelled) setSheetCount(result.data.total ?? null);
+      } catch {
+        if (!cancelled) setSheetCount(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [filterSheetOpen, favoriteMode, poolWindow, searchQuery, sheetDraft, sortBy]);
+
   const resetDiscovery = useCallback(() => {
     setSearchText('');
   }, []);
+
+  // The empty-search note's count (#1092): when the searched list is empty
+  // with a floor on, ask the API how many pools the search still matches
+  // without the floor — matches of the same fee-tier and farm filters, so
+  // the note is true to its words ("hidden by the liquidity filter").
+  const hiddenNoteQuery = !favoriteMode && !loading && errorMessage === null
+    && searchQuery.length > 0 && pools.length === 0 && filters.minTvlUsd !== null;
+  useEffect(() => {
+    if (!hiddenNoteQuery) {
+      setHiddenByFloorCount(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await meteoraClient.listPools({
+          page: 1,
+          pageSize: 1,
+          query: searchQuery,
+          sortBy,
+          window: poolWindow,
+          ...meteoraFilterQueryOptions({ ...filters, minTvlUsd: null }),
+        });
+        if (cancelled) return;
+        const total = result.data.total ?? 0;
+        setHiddenByFloorCount(total > 0 ? total : null);
+      } catch {
+        if (!cancelled) setHiddenByFloorCount(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [filters, hiddenNoteQuery, poolWindow, searchQuery, sortBy]);
 
   const hasQuery = searchQuery.length > 0;
 
@@ -304,6 +426,8 @@ export function MeteoraPoolsScreen() {
         onWindowChoose={onWindowChoose}
         searchText={searchText}
         onSearchTextChange={setSearchText}
+        filterCount={filterBadgeCount}
+        onFilterPress={() => setFilterSheetOpen(true)}
       />
 
       {favoriteMode ? (
@@ -328,7 +452,15 @@ export function MeteoraPoolsScreen() {
           refreshing={refreshing}
           onRefresh={onRefresh}
           error={errorMessage ? { message: errorMessage, onRetry: () => void loadFirstPage() } : undefined}
-          empty={!errorMessage ? { searching: hasQuery, onReset: resetDiscovery } : undefined}
+          empty={!errorMessage ? {
+            searching: hasQuery,
+            onReset: resetDiscovery,
+            searchQuery,
+            hiddenByFloor:
+              hiddenByFloorCount !== null && filters.minTvlUsd !== null && hasQuery && pools.length === 0
+                ? { count: hiddenByFloorCount, onShowAllSizes: onShowAllSizes }
+                : undefined,
+          } : undefined}
           footer={loadingMore ? (
             <View style={styles.loadingMore}>
               <ActivityIndicator size="small" color={METEORA.primary} />
@@ -339,6 +471,16 @@ export function MeteoraPoolsScreen() {
           displayName="Meteora"
         />
       )}
+
+      <MeteoraFilterSheet
+        visible={filterSheetOpen}
+        onClose={() => setFilterSheetOpen(false)}
+        filters={filters}
+        tiers={sheetTiers}
+        matchingCount={sheetCount}
+        onDraftChange={onFilterDraftChange}
+        onApply={onFiltersApply}
+      />
     </View>
   );
 }

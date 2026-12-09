@@ -48,6 +48,15 @@ export interface MeteoraPoolListError {
 export interface MeteoraPoolListEmpty {
   searching: boolean;
   onReset?: () => void;
+  /**
+   * #1092: pools hidden only by the liquidity floor, from an empty search
+   * ("N smaller pools match, hidden by the liquidity filter" + the one-tap
+   * fix). Set when the count is known and above zero; the note-row then
+   * replaces the plain empty card.
+   */
+  hiddenByFloor?: { count: number; onShowAllSizes: () => void };
+  /** The live search text, for the note-row's title ("No pools match "xyz""). */
+  searchQuery?: string;
 }
 
 export interface MeteoraPoolListProps {
@@ -141,6 +150,29 @@ export function MeteoraPoolList({
       retryButtonStyle={styles.stateButton}
       retryTextStyle={styles.stateButtonText}
     />
+  ) : empty && empty.hiddenByFloor ? (
+    // #1092 (#pools-empty-search): the searched pools are all hidden by the
+    // liquidity floor — one neutral note-row with the one-tap fix, no colour.
+    <View style={styles.hiddenRow}>
+      <View style={styles.hiddenRowText}>
+        <Text style={styles.hiddenRowTitle} numberOfLines={1}>
+          {empty.searching && empty.searchQuery
+            ? `No pools match "${empty.searchQuery}"`
+            : 'No pools match'}
+        </Text>
+        <Text style={styles.hiddenRowMessage} numberOfLines={2}>
+          {`${empty.hiddenByFloor.count} smaller pools match, hidden by the liquidity filter`}
+        </Text>
+      </View>
+      <Pressable
+        onPress={empty.hiddenByFloor.onShowAllSizes}
+        accessibilityRole="button"
+        accessibilityLabel="Show pools of all sizes"
+        style={({ pressed }) => [styles.hiddenRowButton, pressed && styles.hiddenRowButtonPressed]}
+      >
+        <Text style={styles.hiddenRowButtonText}>Show all sizes</Text>
+      </Pressable>
+    </View>
   ) : empty ? (
     <DiscoveryStateCard
       containerStyle={styles.stateCard}
@@ -279,7 +311,8 @@ const PoolRow = memo(function PoolRow({
             {row.title}
           </Text>
           {row.hasPosition ? <View style={styles.positionDot} /> : null}
-          {row.isNew ? <Text style={styles.newTag}>New</Text> : null}
+          {row.isNew ? <Text style={styles.wordTag}>New</Text> : null}
+          {row.isSmall ? <Text style={styles.wordTag}>Small</Text> : null}
           {row.hasOtherTiers ? (
             <Text style={styles.tiersMark} accessibilityLabel="Other fee tiers of this pair">
               ▾
@@ -472,7 +505,9 @@ function makeStyles(theme: MarketListTheme) {
       borderRadius: 3,
       backgroundColor: METEORA_COLORS.hint,
     },
-    newTag: {
+    // The "New" word (#pools-list) and, #1092, the "Small" word under All
+    // sizes: the same small outlined word, one place for both.
+    wordTag: {
       fontFamily: 'monospace',
       fontSize: tokens.fontSize.xs,
       fontWeight: '700',
@@ -549,6 +584,54 @@ function makeStyles(theme: MarketListTheme) {
       marginLeft: 4,
       borderRadius: 4,
       backgroundColor: theme.surfaceLift,
+    },
+
+    // Note-row for pools hidden by the floor (#pools-empty-search): card
+    // bg, title + dim small on the left, the small outline button on the
+    // right — the mock's .note-row + .btn.s (gold outline, 40px).
+    hiddenRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      minHeight: 48,
+      paddingVertical: tokens.spacing.xs,
+      paddingHorizontal: tokens.spacing.lg,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.rowDivider,
+      backgroundColor: METEORA_COLORS.surfaceRaised,
+    },
+    hiddenRowText: {
+      flex: 1,
+      minWidth: 0,
+      gap: 2,
+    },
+    hiddenRowTitle: {
+      color: theme.text,
+      fontSize: 14,
+      lineHeight: 19,
+      fontWeight: '700',
+    },
+    hiddenRowMessage: {
+      color: theme.textDim,
+      fontSize: tokens.fontSize.xs + 2,
+      lineHeight: 15,
+    },
+    hiddenRowButton: {
+      minHeight: 40,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: tokens.radius.md,
+      borderWidth: 1,
+      borderColor: theme.accent,
+      paddingHorizontal: tokens.spacing.lg,
+    },
+    hiddenRowButtonPressed: {
+      opacity: 0.72,
+    },
+    hiddenRowButtonText: {
+      color: theme.accent,
+      fontSize: tokens.fontSize.sm,
+      fontWeight: '700',
     },
 
     // State cards (error / empty) — ported from MarketList
