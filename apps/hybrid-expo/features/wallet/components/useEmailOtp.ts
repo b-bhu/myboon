@@ -18,11 +18,14 @@ import {
   canRequestOtp,
   emptyOtpSession,
   finishOtpSend,
+  isPrivyAlreadyLoggedIn,
   isPrivyRateLimit,
+  sameEmail,
   sessionForEmail,
   type OtpCodeSession,
 } from '@/features/wallet/components/otp-resend';
 import {
+  alreadySignedInMessage,
   classifyWalletSetupError,
   emailEntryError,
   otpFailureMessage,
@@ -68,8 +71,33 @@ export function useEmailOtp({
     return () => clearInterval(timer);
   }, [flow.step.kind, otpSession.availableAt, otpSession.phase]);
 
+  // The device is already signed in to Privy, so a second email login would be
+  // refused ("Already logged in"). Carry on with the session that exists: login
+  // is done, only the wallet setup is left.
+  const continueSignedIn = useCallback(async () => {
+    setBusy(true);
+    setActionError(null);
+    dispatch({ type: 'login_succeeded' });
+    try {
+      await runWalletSetup();
+    } catch (error: unknown) {
+      dispatch({ type: 'wallet_setup_failed', failure: classifyWalletSetupError(error) });
+    } finally {
+      setBusy(false);
+    }
+  }, [dispatch, runWalletSetup, setActionError, setBusy]);
+
   const requestEmailCode = useCallback(async (email: string, resend: boolean) => {
     if (busy || otpSendLock.current) return;
+    // Already signed in: no code is needed, and Privy would refuse the login.
+    if (privy.isPrivyUser && !resend) {
+      if (sameEmail(privy.identityEmail, email)) {
+        await continueSignedIn();
+      } else {
+        setEmailError(alreadySignedInMessage(privy.identityEmail));
+      }
+      return;
+    }
     const now = Date.now();
     const current = sessionForEmail(otpSession, email);
     if (current !== otpSession) setOtpCode('');
@@ -116,7 +144,7 @@ export function useEmailOtp({
       otpSendLock.current = false;
       setBusy(false);
     }
-  }, [busy, dispatch, otpSession, privy, setActionError, setBusy]);
+  }, [busy, continueSignedIn, dispatch, otpSession, privy, setActionError, setBusy]);
 
   const handleContinue = useCallback(async () => {
     const email = emailInput.trim();
@@ -145,10 +173,15 @@ export function useEmailOtp({
     try {
       await privy.loginWithEmailOTP(otpCode.trim(), sentEmail);
     } catch (error: unknown) {
-      setOtpError(otpFailureMessage(error));
-      dispatch({ type: 'otp_rejected' });
-      setBusy(false);
-      return;
+      // Privy was already signed in (the session came back after the code was
+      // sent). As the same email that is a success; as anyone else, say so.
+      const alreadyIn = isPrivyAlreadyLoggedIn(error);
+      if (!(alreadyIn && sameEmail(privy.identityEmail, sentEmail))) {
+        setOtpError(alreadyIn ? alreadySignedInMessage(privy.identityEmail) : otpFailureMessage(error));
+        dispatch({ type: 'otp_rejected' });
+        setBusy(false);
+        return;
+      }
     }
     dispatch({ type: 'login_succeeded' });
     try {

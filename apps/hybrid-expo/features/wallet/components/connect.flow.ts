@@ -261,7 +261,21 @@ export function classifyWalletSetupError(error: unknown): WalletSetupFailure {
 
 export function otpFailureMessage(error: unknown): string {
   const message = error instanceof Error ? error.message.trim() : '';
+  // Privy's own "Already logged in, use `useLinkWithEmail` ..." is never shown
+  // raw; the email step handles it, and this is the plain fallback.
+  if (/already logged in|uselinkwithemail/i.test(message)) return alreadySignedInMessage(null);
   return message || CONNECT_COPY.invalidCode;
+}
+
+/**
+ * The device is already signed in to Privy as someone else (or as a login with
+ * no email). Say so and what to do; never offer a second sign-in that Privy
+ * will refuse.
+ */
+export function alreadySignedInMessage(email: string | null): string {
+  return email
+    ? `You're already signed in as ${email}. Log out first to use a different email.`
+    : "You're already signed in. Log out first to use a different email.";
 }
 
 /**
@@ -393,7 +407,10 @@ export function reduceConnectFlow(state: ConnectFlowState, event: ConnectFlowEve
       if (state.step.kind !== 'fail_login') return state;
       return { ...state, step: { kind: 'entry' }, history: [] };
     case 'login_succeeded':
-      if (state.step.kind !== 'otp') return state;
+      // #1115: the already-signed-in carry-on fires from 'entry' too — login
+      // is done, so the sheet moves to the wallet-setup step before setup
+      // runs, and a failure there lands in fail_setup like the verify path.
+      if (state.step.kind !== 'otp' && state.step.kind !== 'entry') return state;
       return {
         ...state,
         step: { kind: 'creating' },

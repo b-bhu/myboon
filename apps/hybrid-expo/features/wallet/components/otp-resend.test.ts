@@ -9,10 +9,12 @@ import {
   canRequestOtp,
   emptyOtpSession,
   finishOtpSend,
+  isPrivyAlreadyLoggedIn,
   isPrivyRateLimit,
   nextSendAt,
   readRetryDelayMs,
   resendButtonLabel,
+  sameEmail,
   sessionForEmail,
 } from './otp-resend';
 
@@ -109,5 +111,31 @@ describe('Privy email resend deadline', () => {
     assert.equal(other.availableAt, 0);
     const again = beginOtpSend(other, 'other@example.com', T0 + 5);
     assert.equal(again?.status, 'Sending code…');
+  });
+});
+
+
+describe('Privy already signed in', () => {
+  it('recognises the SDK refusal to log in a second time, with or without the hint', () => {
+    assert.equal(
+      isPrivyAlreadyLoggedIn(new Error('Already logged in, use `useLinkWithEmail` if you are trying to link an email to an existing account')),
+      true,
+    );
+    assert.equal(isPrivyAlreadyLoggedIn(new Error('already logged in')), true);
+    assert.equal(isPrivyAlreadyLoggedIn({ message: 'Use useLinkWithEmail instead' }), true);
+  });
+
+  it('does not treat other login failures as already signed in', () => {
+    assert.equal(isPrivyAlreadyLoggedIn(new Error('Invalid code')), false);
+    assert.equal(isPrivyAlreadyLoggedIn(new Error('Too many requests')), false);
+    assert.equal(isPrivyAlreadyLoggedIn(undefined), false);
+  });
+
+  it('compares emails ignoring case and spaces, and never matches a missing one', () => {
+    assert.equal(sameEmail('User@Example.com ', ' user@example.com'), true);
+    assert.equal(sameEmail('a@example.com', 'b@example.com'), false);
+    assert.equal(sameEmail(null, 'a@example.com'), false);
+    assert.equal(sameEmail('', ''), false);
+    assert.equal(sameEmail(undefined, undefined), false);
   });
 });
