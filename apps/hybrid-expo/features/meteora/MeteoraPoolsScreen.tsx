@@ -41,6 +41,7 @@ import {
   type MeteoraFilters,
 } from '@/features/meteora/meteora.filters';
 import { MeteoraFilterSheet } from '@/features/meteora/components/MeteoraFilterSheet';
+import { MeteoraTiersSheet } from '@/features/meteora/components/MeteoraTiersSheet';
 import {
   meteoraToRow,
   type MeteoraPoolRow,
@@ -484,6 +485,28 @@ export function MeteoraPoolsScreen() {
     });
   }, [router]);
 
+  // #1124: the same-pair tiers sheet — the Pools side. The pool whose
+  // pair the ▾ was tapped on rides here (its tokens address the pair);
+  // null closes the sheet and marks nothing as "this pool": that mark is
+  // the pool detail's alone.
+  const [tiersPool, setTiersPool] = useState<MeteoraPoolSummary | null>(null);
+  const poolsByAddress = useMemo(
+    () => new Map(pools.map((poolItem) => [poolItem.address, poolItem])),
+    [pools],
+  );
+  const onOpenTiers = useCallback((row: MeteoraPoolRow) => {
+    setTiersPool(poolsByAddress.get(row.key) ?? null);
+  }, [poolsByAddress]);
+  const onCloseTiers = useCallback(() => setTiersPool(null), []);
+  // A tier row's tap opens that pool's detail — the same route push a
+  // pool row (and a carousel card) does, on the tapped pool's address.
+  const onPressPoolAddress = useCallback((poolAddress: string) => {
+    router.push({
+      pathname: '/markets/meteora/[poolAddress]',
+      params: { poolAddress },
+    });
+  }, [router]);
+
   // #1093: a star tap toggles only — the pool must never open. Inside the
   // Favorites segment an unstar removes the row at once (no reload); on the
   // other segments the star just flips and the list stays.
@@ -686,6 +709,10 @@ export function MeteoraPoolsScreen() {
           ) : undefined}
           onEndReached={() => void loadMore()}
           onPressRow={onPressRow}
+          // #1124: the ▾ tap opens the pair's tiers sheet for that row's
+          // pair; a tap elsewhere on the row still opens the pool, a star
+          // tap still toggles only.
+          onOpenTiers={onOpenTiers}
           favoriteKeys={favoriteKeys}
           onToggleFavorite={onToggleRowFavorite}
           displayName="Meteora"
@@ -700,6 +727,18 @@ export function MeteoraPoolsScreen() {
         matchingCount={sheetCount}
         onDraftChange={onFilterDraftChange}
         onApply={onFiltersApply}
+      />
+
+      {/* #1124: the same-pair tiers sheet — opened from a Pools row's ▾,
+          no "this pool" mark here (that is pool detail's). A tier row's
+          tap opens that pool's detail. */}
+      <MeteoraTiersSheet
+        visible={tiersPool !== null}
+        onClose={onCloseTiers}
+        pair={tiersPool}
+        window={poolWindow}
+        positionPools={positionPools}
+        onOpenPool={onPressPoolAddress}
       />
     </View>
   );
