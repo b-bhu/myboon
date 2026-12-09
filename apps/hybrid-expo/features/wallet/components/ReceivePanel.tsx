@@ -1,14 +1,17 @@
 /**
  * ReceivePanel — the Wallet's Receive mode (issue #719, design wallet.html
- * `.qrcard`; #821 matches the mock's strip and Copy label).
+ * `.qrcard`; #821 matches the mock's strip and Copy label; #1135 puts it in
+ * the dark panel).
  *
- * One QR card for the address the Solana | EVM toggle picks; the card holds
- * only the toggle, the QR and the address. Below it, where the slider sits
- * in the other modes, the mock's "Works on" chain row (`ChainMarks`, #939),
- * a two-line strip (mock `.dstrip`) and the 54px Copy button (mock
- * `.copybtn`); the card is flex and absorbs their heights.
+ * One dark panel (Send's and Move's shape), holding the QR card for the
+ * address the Solana | EVM toggle picks; the card holds only the toggle,
+ * the QR and the address. Below the card, where the slider sits in the
+ * other modes, the mock's "Works on" chain row (`ChainMarks`, #939), a
+ * two-line strip (mock `.dstrip`) and the 54px Copy button (mock
+ * `.copybtn`) — all on the navy panel like Swap, Move and Send. The card
+ * is flex and absorbs their heights.
  * Nothing is signed in Receive, so there is no swipe and the panel body
- * geometry does not change.
+ * height does not change.
  *
  * The QR encodes the raw address string, not a payment URI, so a scan with
  * another wallet app resolves to the same address the card shows. One 0x
@@ -31,6 +34,8 @@ import * as Haptics from 'expo-haptics';
 import type { Chain } from '@/features/chain/chain.contract';
 import { tokens } from '@/theme';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
+import { swapTheme as color } from '@/features/swap/swap.theme';
+import { WALLET_ACTION_BODY_HEIGHT } from '@/features/wallet/wallet-mode';
 import { ChainMark, type ChainMarkName } from '@/features/wallet/components/ChainMarks';
 import {
   receivePanelCopy,
@@ -126,7 +131,7 @@ export function ReceivePanel({ solanaAddress, evmAddress, chains }: {
   }, [address]);
 
   return (
-    <View style={styles.body}>
+    <View style={styles.panel}>
       <View style={styles.card}>
         <NetworkToggle chain={chain} onSelect={setChain} />
         {state === 'connected' && address !== null ? (
@@ -174,8 +179,19 @@ export function ReceivePanel({ solanaAddress, evmAddress, chains }: {
 }
 
 const styles = StyleSheet.create({
-  // Fills the fixed 430px action body; the card is the panel's single surface.
-  body: { flex: 1, paddingVertical: 8, gap: 8 },
+  // The dark action panel, Swap's and Move's shape: the fixed 430px body
+  // (mock `.composer`: 10 top, 12 sides and bottom, 8 gap); #1135 moves the
+  // card, the "Works on" row, the strip and the Copy button off the gold
+  // background onto the navy panel, like Send.
+  panel: {
+    height: WALLET_ACTION_BODY_HEIGHT,
+    borderRadius: color.composerRadius,
+    backgroundColor: color.navy,
+    paddingTop: 10,
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+    gap: 8,
+  },
   card: {
     flex: 1,
     borderRadius: 8,
