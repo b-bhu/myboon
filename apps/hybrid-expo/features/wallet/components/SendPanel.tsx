@@ -18,6 +18,7 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import type { WalletSummary } from '@myboon/shared/wallet-summary';
 import { tokens } from '@/theme';
 import { WALLET_ACTION_BODY_HEIGHT } from '@/features/wallet/wallet-mode';
 import { useWalletSummary } from '@/features/wallet/useWalletSummary';
@@ -30,16 +31,22 @@ import {
   sendInputsLocked,
   sendAmountAtomic,
   sendAmountLabel,
+  sendOffReason,
   spotUsdcAtomic,
   type SendChipPercent,
 } from '@/features/wallet/send-panel.state';
-import { sendAddressError } from '@/features/wallet/send-address';
+import { sendAddressError, trimSendAddress } from '@/features/wallet/send-address';
 import { useSendTransfer } from '@/features/wallet/useSendTransfer';
 import { SendSlider } from '@/features/wallet/components/SendSlider';
 
 export function SendPanel({ solanaAddress }: { solanaAddress: string | null }) {
-  const { summary } = useWalletSummary(solanaAddress, null);
-  const balanceAtomic = spotUsdcAtomic(summary);
+  const { summary, loading, error, retry } = useWalletSummary(solanaAddress, null);
+  // Issue #1120: after a done send the held summary still shows the balance
+  // from before the send. `sentFrom` keeps that summary, and the balance is
+  // unknown until the refetch brings a different one (or it fails).
+  const [sentFrom, setSentFrom] = useState<{ before: WalletSummary | null } | null>(null);
+  const balanceFresh = sentFrom === null || summary !== sentFrom.before;
+  const balanceAtomic = error === null && balanceFresh ? spotUsdcAtomic(summary) : null;
   const [amount, setAmount] = useState('');
   const [address, setAddress] = useState('');
   const lockedRef = useRef(false);
@@ -59,31 +66,52 @@ export function SendPanel({ solanaAddress }: { solanaAddress: string | null }) {
     BigInt(amountAtomic) <= BigInt(balanceAtomic);
   const transfer = useSendTransfer({
     fromAddress: solanaAddress,
-    toAddress: ready ? toAddress : null,
-    amountAtomic: ready ? amountAtomic : null,
+    toAddress,
+    amountAtomic,
     balanceAtomic,
+    ready,
+    onConfirmed: () => {
+      setSentFrom({ before: summary });
+      retry();
+    },
   });
   const locked = sendInputsLocked(transfer.stage);
   lockedRef.current = locked;
+  const offReason = sendOffReason({
+    hasWallet: solanaAddress !== null,
+    hasAddress: toAddress !== null,
+    amountAtomic,
+    balanceAtomic,
+    loading,
+  });
 
+  // A user edit ends a receipt (#1120): the transfer stage goes back to idle.
   const handleChip = useCallback((percent: SendChipPercent) => {
     if (balanceAtomic === null) return;
     setAmount(chipAmountText(balanceAtomic, percent));
     setActiveChip(percent);
-  }, [balanceAtomic]);
+    transfer.reset();
+  }, [balanceAtomic, transfer.reset]);
 
   const handleAmount = useCallback((text: string) => {
     setAmount(sanitizeAmountText(text));
     setActiveChip(null);
-  }, []);
+    transfer.reset();
+  }, [transfer.reset]);
+
+  // Typed and pasted addresses both lose leading and trailing spaces (#1120).
+  const handleAddress = useCallback((text: string) => {
+    setAddress(trimSendAddress(text));
+    transfer.reset();
+  }, [transfer.reset]);
 
   const handlePaste = useCallback(async () => {
     const text = await Clipboard.getStringAsync().catch(() => '');
     // A paste that finishes after the swipe must not change the address.
-    if (text && !lockedRef.current) setAddress(text.trim());
-  }, []);
+    if (text && !lockedRef.current) handleAddress(text);
+  }, [handleAddress]);
 
-  const chipsDisabled = balanceAtomic === null || locked;
+  const chipsDisabled = balanceAtomic === null || balanceAtomic === '0' || locked;
 
   return (
     <View style={styles.body}>
@@ -127,7 +155,7 @@ export function SendPanel({ solanaAddress }: { solanaAddress: string | null }) {
         </View>
         <TextInput
           value={address}
-          onChangeText={setAddress}
+          onChangeText={handleAddress}
           editable={!locked}
           placeholder="Paste a Solana address"
           placeholderTextColor={tokens.colors.textFaint}
@@ -168,6 +196,7 @@ export function SendPanel({ solanaAddress }: { solanaAddress: string | null }) {
         input={{
           stage: transfer.canSign || transfer.stage !== 'idle' ? transfer.stage : 'idle',
           ready: ready && transfer.canSign,
+          offReason,
           amount: amountAtomic ? sendAmountLabel(amountAtomic) : '',
           address,
           tookSeconds: transfer.tookSeconds,

@@ -3,10 +3,9 @@
  *
  * The chips (25 / 50 / 75 / Max) fill the amount from the Spot USDC balance
  * the wallet summary already carries (decision, issue #822: read it through
- * `useWalletSummary`; no controller read, no new balance fetch). The summary
- * holds the token's USD value, not a raw balance — for a dollar stablecoin
- * that is the balance to the cent, and it is floored to the 6th decimal so a
- * chip never offers more than the wallet holds.
+ * `useWalletSummary`; no controller read, no new balance fetch). The balance
+ * is the token's `balance` in token units, floored to the 6th decimal so a
+ * chip never offers more than the wallet holds. Never the dollar value (#1120).
  *
  * No validation of the amount or address lives here (#823 owns it).
  */
@@ -32,15 +31,31 @@ export const SEND_CHIPS = [
 export type SendChipPercent = (typeof SEND_CHIPS)[number]['percent'];
 
 /**
- * Spot USDC balance in atomic units (6 decimals), or null when the summary has
- * no Spot USDC to read: still loading, source unavailable or not connected.
+ * Token units (a JS number, e.g. 7.2795) to atomic units, floored: 7279500.
+ * Works from the number's shortest text so float error never adds or drops a digit.
+ */
+function floorTokenUnitsToAtomic(units: number): string {
+  const text = String(units);
+  if (text.includes('e')) return BigInt(Math.floor(units * 10 ** SEND_USDC_DECIMALS)).toString();
+  const [whole, fraction = ''] = text.split('.');
+  const atomicFraction = `${fraction}${'0'.repeat(SEND_USDC_DECIMALS)}`.slice(0, SEND_USDC_DECIMALS);
+  return (BigInt(whole) * BigInt(10 ** SEND_USDC_DECIMALS) + BigInt(atomicFraction)).toString();
+}
+
+/**
+ * Spot USDC balance in atomic units (6 decimals), or null when it is unknown:
+ * no summary, the Spot venue still loading, unavailable or not connected, or
+ * the USDC row has no `balance`. A Spot venue that answers with no USDC row
+ * holds 0. Reads `balance` only, never `valueUsd` (USDC is not always $1).
  */
 export function spotUsdcAtomic(summary: WalletSummary | null): string | null {
   const spot = summary?.apps.spot;
   if (!spot || spot.status !== 'ok' || !spot.summary) return null;
   const usdc = spot.summary.tokens.find((token) => token.mint === SEND_USDC_MINT);
-  if (!usdc || usdc.valueUsd === null || !Number.isFinite(usdc.valueUsd) || usdc.valueUsd < 0) return null;
-  return BigInt(Math.floor(usdc.valueUsd * 10 ** SEND_USDC_DECIMALS)).toString();
+  if (!usdc) return '0';
+  const balance = usdc.balance;
+  if (balance === null || !Number.isFinite(balance) || balance < 0) return null;
+  return floorTokenUnitsToAtomic(balance);
 }
 
 /** The amount-input text a chip puts in: `percent` of the balance, plain decimal. */
@@ -96,10 +111,41 @@ export function rentLineText(rentLamports: number): string {
   return `Includes ~${(rentLamports / 1e9).toFixed(3)} SOL to create their USDC account`;
 }
 
+/** Why the slider is off (issue #1120): the words on its big line. */
+export type SendOffReason = 'no-wallet' | 'incomplete' | 'over-balance' | 'balance-unknown';
+
+export interface SendOffReasonInput {
+  /** The wallet has a Solana address. */
+  hasWallet: boolean;
+  /** A valid address is typed or pasted. */
+  hasAddress: boolean;
+  amountAtomic: string | null;
+  balanceAtomic: string | null;
+  /** The wallet summary is still being fetched. */
+  loading: boolean;
+}
+
+/** The reason the slider is off. Only a wallet, an address and an amount reach the balance rules. */
+export function sendOffReason(input: SendOffReasonInput): SendOffReason {
+  if (!input.hasWallet) return 'no-wallet';
+  if (!input.hasAddress || input.amountAtomic === null) return 'incomplete';
+  if (input.balanceAtomic === null) return input.loading ? 'incomplete' : 'balance-unknown';
+  return BigInt(input.amountAtomic) > BigInt(input.balanceAtomic) ? 'over-balance' : 'incomplete';
+}
+
+const SEND_OFF_REASON_COPY: Record<SendOffReason, string> = {
+  'no-wallet': 'Connect a Solana wallet',
+  incomplete: 'Enter an address and amount',
+  'over-balance': 'Not enough USDC',
+  'balance-unknown': 'Balance unavailable',
+};
+
 export interface SendSliderInput {
   stage: SendStage;
   /** Valid address and an amount within the balance. */
   ready: boolean;
+  /** Why the slider is off, when not ready. Defaults to "incomplete". */
+  offReason?: SendOffReason;
   /** Amount as written in copy (see `sendAmountLabel`). */
   amount: string;
   address: string;
@@ -112,12 +158,12 @@ export interface SendSliderCopy {
 }
 
 export function sendSliderCopy(input: SendSliderInput): SendSliderCopy {
-  const { stage, ready, amount, address, tookSeconds = 1 } = input;
+  const { stage, ready, offReason = 'incomplete', amount, address, tookSeconds = 1 } = input;
   if (stage === 'pending') return { small: 'Step 1 of 1', strong: 'Sending...' };
   if (stage === 'done') {
     return { small: `Done · ~$0.001 fees · took ${tookSeconds}s`, strong: `Sent · ${amount} USDC` };
   }
   if (stage === 'failed') return { small: 'Send failed · money is safe', strong: 'Slide to retry' };
-  if (!ready) return { small: 'Swipe to send', strong: 'Enter an address and amount' };
+  if (!ready) return { small: 'Swipe to send', strong: SEND_OFF_REASON_COPY[offReason] };
   return { small: 'Swipe to send', strong: `${amount} USDC to ${shortSendAddress(address)}` };
 }
