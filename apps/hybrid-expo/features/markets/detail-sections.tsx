@@ -11,6 +11,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { semantic, tokens } from '@/theme';
 import type {
   MarketDetailActionBarVM,
+  MarketDetailActionButtonVM,
   MarketDetailPriceRowVM,
   MarketDetailRangeVM,
   MarketDetailTopBarVM,
@@ -189,6 +190,26 @@ export function PositionRowsSection({
   );
 }
 
+// #1125: per-variant bar skins, additive over the shared pair — 'outline'
+// (Meteora pool detail's gold bar) joins without touching 'primary'/'secondary'.
+function actionButtonSkin(variant: MarketDetailActionButtonVM['variant']) {
+  if (variant === 'primary') return styles.actionBarPrimary;
+  if (variant === 'outline') return styles.actionBarOutline;
+  return styles.actionBarSecondary;
+}
+
+function actionButtonText(variant: MarketDetailActionButtonVM['variant']) {
+  if (variant === 'primary') return styles.actionBarPrimaryText;
+  if (variant === 'outline') return styles.actionBarOutlineText;
+  return styles.actionBarSecondaryText;
+}
+
+function actionButtonSpinnerColor(variant: MarketDetailActionButtonVM['variant']) {
+  if (variant === 'primary') return styles.actionBarPrimaryText.color;
+  if (variant === 'outline') return styles.actionBarOutlineText.color;
+  return semantic.text.accent;
+}
+
 export function PinnedActionBarSection({ vm }: { vm: MarketDetailActionBarVM }) {
   if (!vm.connected) {
     return (
@@ -208,14 +229,14 @@ export function PinnedActionBarSection({ vm }: { vm: MarketDetailActionBarVM }) 
           disabled={button.disabled}
           style={[
             styles.actionBarButton,
-            button.variant === 'primary' ? styles.actionBarPrimary : styles.actionBarSecondary,
+            actionButtonSkin(button.variant),
             button.disabled && styles.actionBarBarButtonDisabled,
           ]}
         >
           {button.busy ? (
-            <ActivityIndicator size="small" color={button.variant === 'primary' ? styles.actionBarPrimaryText.color : semantic.text.accent} />
+            <ActivityIndicator size="small" color={actionButtonSpinnerColor(button.variant)} />
           ) : (
-            <Text style={button.variant === 'primary' ? styles.actionBarPrimaryText : styles.actionBarSecondaryText}>{button.label}</Text>
+            <Text style={actionButtonText(button.variant)}>{button.label}</Text>
           )}
         </Pressable>
       ))}
@@ -545,6 +566,19 @@ const styles = StyleSheet.create({
     color: semantic.text.primary,
     fontSize: tokens.fontSize.md,
     fontWeight: '800',
+  },
+  // #1125: Meteora pool detail's Create position bar — the mock's .btn
+  // (1px gold outline, gold text, transparent fill, 48px tall, radius 6).
+  actionBarOutline: {
+    minHeight: 48,
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: semantic.text.accentDim,
+  },
+  actionBarOutlineText: {
+    color: semantic.text.accentDim,
+    fontSize: 15,
+    fontWeight: '600',
   },
   connectButton: {
     flex: 1,

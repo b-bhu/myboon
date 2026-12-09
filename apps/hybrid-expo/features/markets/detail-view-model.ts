@@ -82,7 +82,12 @@ export interface MarketDetailActionButtonVM {
   label: string;
   /** Bar buttons always open the action sheet; a venue handler runs first. */
   onPress?: () => void;
-  variant: 'primary' | 'secondary';
+  /**
+   * Bar look per venue, additive (#1125): 'primary' and 'secondary' stay the
+   * shared filled/lifted pair every venue keeps; 'outline' is the Meteora
+   * pool detail bar — 1px gold outline, gold text, transparent fill.
+   */
+  variant: 'primary' | 'secondary' | 'outline';
   disabled?: boolean;
   busy?: boolean;
   /** Opt out of the frame sheet (venue opens its own surface instead). */
