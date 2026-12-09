@@ -1,40 +1,54 @@
 /**
- * Meteora's own pool list — the dense two-line pool row with four number
- * columns and the tappable sort header (#1089). Deliberately NOT the shared
- * `MarketList`: that shell is capped at three columns for every app and
- * stays untouched for Polymarket, Phoenix and Pacifica, while Meteora's
- * ledger needs four columns, a two-line row and a sort header. Ported from
- * MarketList: the state cards, the RefreshControl, the pagination footer
- * and the skeleton mechanics; the row and header are drawn from the mock's
- * pool ledger (docs/design/meteora.mock.html, #pools-list, 52px rows, the
- * first-two number columns emphasized).
+ * Meteora's own pool list — the sliding pool table (#1112): the pool column
+ * pinned on the left (the star, the pair icons, the pair name and its marks,
+ * the fee/bin-step second line) while eight value columns slide right to
+ * left under a pinned header row. Deliberately NOT the shared `MarketList`:
+ * that shell is capped at three cells for every app and stays untouched for
+ * Polymarket, Phoenix and Pacifica, while Meteora's ledger is a table of its
+ * own. Metrics come from the mock's sliding frames
+ * (docs/design/meteora.mock.html, #pools-list-sliding): a 164 dp pinned
+ * column, 78 dp value columns, 52 dp rows, a 36 dp header row and the
+ * right-edge fade that dies at the last column.
  *
- * #1093: every row leads with the mock's favourite star — a 16px SVG in the
- * mock, a 16px MaterialIcons star here, hairline when off and gold when on,
- * inside a 52px-tall tap slot before the token icons. The star tap only
- * toggles; tapping the row itself still opens the pool. The star is
- * Meteora-only: the prop stays optional and no other app passes it.
+ * How the two panes are built. ONE horizontal ScrollView holds every body
+ * row (the real interactive lead, then the eight value cells), so a single
+ * `Animated.Value` for its x-offset drives BOTH the body slide and the
+ * sticky header's value titles (`translateX: -x`) — the header and the rows
+ * slide off the same number and cannot drift. The pinned column is an
+ * opaque overlay that mirrors the lead visuals; the real lead underneath
+ * slides beneath it. The mirror is pointer-events `none` for taps except
+ * the star slot (which must answer taps at its fixed screen position at
+ * every offset), so a tap on the pinned name still opens the pool, a drag
+ * from the pool column still slides the table, and the drawn star always
+ * toggles — never opens the pool. The whole overlay is
+ * accessibility-hidden: the row's real button and star (inside the sliding
+ * content) stay the single a11y nodes, exactly as in #1089/#1093.
  *
- * #1094: the scroll is a ScrollView (not a FlatList) so the screen's
- * "Top fees · 24h" carousel can sit ABOVE the column header and scroll away
- * with the list while the header stays pinned (stickyHeaderIndices — the
- * FlatList variant has no sticky support). Pagination keeps the same
- * 0.4-viewport threshold through onScroll; the row, column header, state
- * cards, RefreshControl, footer and skeleton markup are untouched.
+ * #1093: the row's star — a 16px MaterialIcons star, hairline when off and
+ * gold when on — toggles only; the row tap still opens the pool. #1094:
+ * the scroll is a vertical ScrollView so the screen's "Top fees · 24h"
+ * carousel can sit ABOVE the header row and scroll away with the list
+ * (stickyHeaderIndices) while the header stays pinned; pagination keeps the
+ * 0.4-viewport threshold through onScroll. #1092: the liquidity-floor and
+ * state cards are unchanged and span the full width.
  *
- * One intended difference from the mock frames: the headers read "24h"
- * here (the frames draw the 2h window); the default window is 24h (#1091
- * adds the other windows).
+ * One intended difference from the mock frames: the windowed headers read
+ * the CHOSEN window here (the frames draw 24h); the default window is 24h
+ * (#1091). The display-only headers carry their mock sub-labels (Price
+ * 'now', Base fee 'fixed', Dyn. fee 'now', APY '24h').
  *
  * Ownership boundary mirrors MarketList: this component NEVER fetches,
  * debounces, paginates or resolves identities. It renders `rows` and calls
  * the callbacks it is given. Loading, the failed load and the empty states
- * are props from the screen.
+ * are props from the screen. Loading draws skeleton rows in BOTH panes and
+ * keeps the horizontal scroller mounted, so the slide survives window
+ * changes and reloads; a segment change (hScrollResetKey) starts it over.
  */
 
-import { memo, useCallback, useMemo, useRef, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import {
+  Animated,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -42,11 +56,21 @@ import {
   Text,
   View,
 } from 'react-native';
-import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
+import type {
+  LayoutChangeEvent,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+} from 'react-native';
 
 import { TokenPairIcon } from '@/components/TokenIcon';
 import { DiscoveryStateCard } from '@/features/discovery/DiscoveryStateCard';
-import { METEORA_COLUMNS } from '@/features/meteora/meteora.rows';
+import {
+  isMeteoraSortableColumn,
+  METEORA_COLUMNS,
+  METEORA_TABLE_COLUMN_WIDTH,
+  METEORA_TABLE_PINNED_WIDTH,
+  METEORA_TABLE_ROW_HEIGHT,
+} from '@/features/meteora/meteora.rows';
 import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
 import { tokens } from '@/theme/tokens';
 
@@ -89,6 +113,7 @@ export interface MeteoraPoolListProps {
   error?: MeteoraPoolListError;
   empty?: MeteoraPoolListEmpty;
   iconReloadKey?: string | number;
+  /** Rendered last (below the table) — the pagination spinner on the screen. */
   footer?: ReactNode;
   onEndReached?: () => void;
   onPressRow: (row: MeteoraPoolRow) => void;
@@ -102,14 +127,19 @@ export interface MeteoraPoolListProps {
   /** Venue label for the state cards, as in MarketList. */
   displayName: string;
   /**
+   * #1112: changes whenever the horizontal slide must start over (the
+   * segment id). Window changes and reloads intentionally keep the slide:
+   * the table stays mounted through their skeleton rows.
+   */
+  hScrollResetKey?: string | number;
+  /**
    * #1094: the "Top fees · 24h" carousel, first in the scroll content so it
-   * sits right after the search row, ABOVE the column header, and scrolls
-   * away with the list — the column header stays (it is a sticky child of
-   * the scroll: without a sticky variant, a FlatList cannot carry the
-   * block above its header, so the rows render through a ScrollView; the
-   * row and header markup are untouched by that swap). The screen passes
-   * the node only when meteora.carousel's rules let it show; `undefined`
-   * collapses the block and the space goes to the table.
+   * sits right after the search row, ABOVE the header row, and scrolls
+   * away with the list — the header stays (it is a sticky child of the
+   * scroll: without a sticky variant, a FlatList cannot carry the block
+   * above its header, so the rows render through a ScrollView). The screen
+   * passes the node only when meteora.carousel's rules let it show;
+   * `undefined` collapses the block and the space goes to the table.
    */
   header?: ReactNode;
 }
@@ -131,6 +161,24 @@ const METEORA_LIST_THEME: MarketListTheme = {
   neg: METEORA_COLORS.negative,
 };
 
+/** The mock's sliding-table metrics (#1112). */
+const HEADER_HEIGHT = 36;
+const FADE_WIDTH = 28;
+/** Header + rows slide off one content width: pin + eight value columns. */
+const TABLE_CONTENT_WIDTH =
+  METEORA_TABLE_PINNED_WIDTH + METEORA_TABLE_COLUMN_WIDTH * METEORA_COLUMNS.length;
+
+/** Screen-color rgba stops for the right-edge fade (meteora.theme only ships hex). */
+function translucentScreen(hex: string, opacity: number): string {
+  const value = Number.parseInt(hex.slice(1), 16);
+  return `rgba(${value >> 16}, ${(value >> 8) & 255}, ${value & 255}, ${opacity})`;
+}
+const FADE_STOPS = [0.3, 0.55, 0.8, 1].map((opacity) =>
+  translucentScreen(METEORA_COLORS.screen, opacity),
+);
+
+const SKELETON_VALUE_WIDTH = 46;
+
 export function MeteoraPoolList({
   rows,
   activeSort,
@@ -148,6 +196,7 @@ export function MeteoraPoolList({
   favoriteKeys,
   onToggleFavorite,
   displayName,
+  hScrollResetKey,
   header,
 }: MeteoraPoolListProps) {
   const styles = useMemo(() => makeStyles(METEORA_LIST_THEME), []);
@@ -155,12 +204,88 @@ export function MeteoraPoolList({
   const visibleRows = loading ? [] : rows;
   // "Could not load": the last good rows stay, dimmed, with a Retry strip.
   const hasErrorStrip = !loading && !!error && visibleRows.length > 0;
+  // Loading keeps the table mounted with skeleton rows in both panes — the
+  // horizontal slide and its header stay aligned across window changes and
+  // reloads. The state cards show only when there is no table to show.
+  const showTable = loading || visibleRows.length > 0;
 
-  // #1094: the carousel rides the scroll as `header`; the column header is
-  // a sticky child (child 1 with a header above it, 0 without). The error
-  // strip and the empty states render after the header and stay in place —
-  // the strip slides away under the pinned header when the rows continue.
-  const stickyHeaderIndices = useMemo(() => [header ? 1 : 0], [header]);
+  // The one horizontal slide: its x-offset drives the body scroller AND the
+  // sticky header's value titles, so they cannot drift.
+  const scrollX = useRef(new Animated.Value(0)).current;
+  const hScrollRef = useRef<ScrollView | null>(null);
+  const hXRef = useRef(0);
+  const tableWidthRef = useRef(0);
+
+  // "A faint fade on the right edge shows while more columns exist and
+  // disappears at the end" (#1112): on while x sits short of the max offset.
+  const [fadeOn, setFadeOn] = useState(true);
+  const fadeOpacity = useRef(new Animated.Value(fadeOn ? 1 : 0)).current;
+  useEffect(() => {
+    Animated.timing(fadeOpacity, {
+      toValue: fadeOn ? 1 : 0,
+      duration: 150,
+      useNativeDriver: true,
+    }).start();
+  }, [fadeOn, fadeOpacity]);
+
+  const applyFade = useCallback((x: number, viewportWidth: number) => {
+    if (viewportWidth <= 0) return;
+    const maxOffset = Math.max(0, TABLE_CONTENT_WIDTH - viewportWidth);
+    setFadeOn(x < maxOffset - 1);
+  }, []);
+
+  const handleHScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      hXRef.current = event.nativeEvent.contentOffset.x;
+      applyFade(hXRef.current, event.nativeEvent.contentSize.width || TABLE_CONTENT_WIDTH);
+    },
+    [applyFade],
+  );
+
+  const onHScroll = useMemo(
+    () =>
+      Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], {
+        useNativeDriver: true,
+        listener: handleHScroll,
+      }),
+    [scrollX, handleHScroll],
+  );
+
+  const headerShift = useMemo(() => Animated.multiply(scrollX, -1), [scrollX]);
+
+  // Width changes only affect the fade view (the slide offset rides in the
+  // scroller); height changes (paginated rows) must NOT reset the slide.
+  const handleTableLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      tableWidthRef.current = event.nativeEvent.layout.width;
+      applyFade(hXRef.current, tableWidthRef.current);
+    },
+    [applyFade],
+  );
+
+  // A fresh (re)mount — including after the empty state cards — starts from
+  // the first columns and realigns the header translations with it.
+  const attachHScroll = useCallback(
+    (node: ScrollView | null) => {
+      hScrollRef.current = node;
+      if (!node) return;
+      hXRef.current = 0;
+      scrollX.setValue(0);
+      applyFade(0, tableWidthRef.current);
+    },
+    [scrollX, applyFade],
+  );
+
+  // A segment change starts the slide over; nothing else does.
+  const prevResetKeyRef = useRef(hScrollResetKey);
+  useEffect(() => {
+    if (prevResetKeyRef.current === hScrollResetKey) return;
+    prevResetKeyRef.current = hScrollResetKey;
+    hXRef.current = 0;
+    scrollX.setValue(0);
+    hScrollRef.current?.scrollTo({ x: 0, y: 0, animated: false });
+    applyFade(0, tableWidthRef.current);
+  }, [hScrollResetKey, scrollX, applyFade]);
 
   // Pagination without a FlatList: the same 0.4-viewport threshold,
   // re-armed whenever the scroll pulls back outside it. The screen's load
@@ -183,64 +308,68 @@ export function MeteoraPoolList({
     [onEndReached],
   );
 
-  const listEmptyComponent = loading ? (
-    <PoolListSkeleton styles={styles} />
-  ) : error ? (
-    <DiscoveryStateCard
-      containerStyle={styles.stateCard}
-      icon={{ name: 'cloud-off', size: 23, color: METEORA_LIST_THEME.neg, wrapStyle: styles.stateIcon }}
-      title={`${displayName} unavailable`}
-      titleStyle={styles.stateTitle}
-      message={error.message}
-      messageStyle={styles.stateText}
-      retry={{
-        onPress: error.onRetry,
-        label: 'Try again',
-        accessibilityLabel: `Try loading ${displayName} again`,
-      }}
-      retryButtonStyle={styles.stateButton}
-      retryTextStyle={styles.stateButtonText}
-    />
-  ) : empty && empty.hiddenByFloor ? (
-    // #1092 (#pools-empty-search): the searched pools are all hidden by the
-    // liquidity floor — one neutral note-row with the one-tap fix, no colour.
-    <View style={styles.hiddenRow}>
-      <View style={styles.hiddenRowText}>
-        <Text style={styles.hiddenRowTitle} numberOfLines={1}>
-          {empty.searching && empty.searchQuery
-            ? `No pools match "${empty.searchQuery}"`
-            : 'No pools match'}
-        </Text>
-        <Text style={styles.hiddenRowMessage} numberOfLines={2}>
-          {`${empty.hiddenByFloor.count} smaller pools match, hidden by the liquidity filter`}
-        </Text>
+  // #1094: the carousel rides the scroll as `header`; the table's header row
+  // is a sticky child (child 1 with a carousel above it, 0 without). The
+  // error strip and the empty states render after the header and stay in
+  // place — the strip slides away under the pinned header row.
+  const stickyHeaderIndices = useMemo(() => [header ? 1 : 0], [header]);
+
+  const listStateComponent = showTable ? undefined : error ? (
+      <DiscoveryStateCard
+        containerStyle={styles.stateCard}
+        icon={{ name: 'cloud-off', size: 23, color: METEORA_LIST_THEME.neg, wrapStyle: styles.stateIcon }}
+        title={`${displayName} unavailable`}
+        titleStyle={styles.stateTitle}
+        message={error.message}
+        messageStyle={styles.stateText}
+        retry={{
+          onPress: error.onRetry,
+          label: 'Try again',
+          accessibilityLabel: `Try loading ${displayName} again`,
+        }}
+        retryButtonStyle={styles.stateButton}
+        retryTextStyle={styles.stateButtonText}
+      />
+    ) : empty && empty.hiddenByFloor ? (
+      // #1092 (#pools-empty-search): the searched pools are all hidden by the
+      // liquidity floor — one neutral note-row with the one-tap fix, no colour.
+      <View style={styles.hiddenRow}>
+        <View style={styles.hiddenRowText}>
+          <Text style={styles.hiddenRowTitle} numberOfLines={1}>
+            {empty.searching && empty.searchQuery
+              ? `No pools match "${empty.searchQuery}"`
+              : 'No pools match'}
+          </Text>
+          <Text style={styles.hiddenRowMessage} numberOfLines={2}>
+            {`${empty.hiddenByFloor.count} smaller pools match, hidden by the liquidity filter`}
+          </Text>
+        </View>
+        <Pressable
+          onPress={empty.hiddenByFloor.onShowAllSizes}
+          accessibilityRole="button"
+          accessibilityLabel="Show pools of all sizes"
+          style={({ pressed }) => [styles.hiddenRowButton, pressed && styles.hiddenRowButtonPressed]}
+        >
+          <Text style={styles.hiddenRowButtonText}>Show all sizes</Text>
+        </Pressable>
       </View>
-      <Pressable
-        onPress={empty.hiddenByFloor.onShowAllSizes}
-        accessibilityRole="button"
-        accessibilityLabel="Show pools of all sizes"
-        style={({ pressed }) => [styles.hiddenRowButton, pressed && styles.hiddenRowButtonPressed]}
-      >
-        <Text style={styles.hiddenRowButtonText}>Show all sizes</Text>
-      </Pressable>
-    </View>
-  ) : empty ? (
-    <DiscoveryStateCard
-      containerStyle={styles.stateCard}
-      icon={{ name: 'search-off', size: 23, color: METEORA_LIST_THEME.accent, wrapStyle: styles.stateIcon }}
-      title={empty.searching ? 'No matching markets' : 'No markets available'}
-      titleStyle={styles.stateTitle}
-      message={empty.searching ? 'Try another search term.' : 'This venue has not returned any markets.'}
-      messageStyle={styles.stateText}
-      retry={
-        empty.searching && empty.onReset
-          ? { onPress: empty.onReset, label: 'Reset search', accessibilityLabel: 'Reset market search' }
-          : undefined
-      }
-      retryButtonStyle={styles.stateButton}
-      retryTextStyle={styles.stateButtonText}
-    />
-  ) : null;
+    ) : empty ? (
+      <DiscoveryStateCard
+        containerStyle={styles.stateCard}
+        icon={{ name: 'search-off', size: 23, color: METEORA_LIST_THEME.accent, wrapStyle: styles.stateIcon }}
+        title={empty.searching ? 'No matching markets' : 'No markets available'}
+        titleStyle={styles.stateTitle}
+        message={empty.searching ? 'Try another search term.' : 'This venue has not returned any markets.'}
+        messageStyle={styles.stateText}
+        retry={
+          empty.searching && empty.onReset
+            ? { onPress: empty.onReset, label: 'Reset search', accessibilityLabel: 'Reset market search' }
+            : undefined
+        }
+        retryButtonStyle={styles.stateButton}
+        retryTextStyle={styles.stateButtonText}
+      />
+    ) : null;
 
   return (
     <View style={styles.container}>
@@ -250,7 +379,7 @@ export function MeteoraPoolList({
           showsVerticalScrollIndicator={false}
           contentContainerStyle={[
             styles.listContent,
-            visibleRows.length === 0 && styles.listContentEmpty,
+            !showTable && styles.listContentEmpty,
           ]}
           stickyHeaderIndices={stickyHeaderIndices}
           scrollEventThrottle={16}
@@ -266,28 +395,54 @@ export function MeteoraPoolList({
         >
           {header}
 
-          <View style={styles.columnHeader}>
-            <Text style={[styles.th, styles.thLead]} numberOfLines={1}>
-              Pool
-            </Text>
-            {METEORA_COLUMNS.map((column) => (
-              <Pressable
-                key={column.key}
-                onPress={() => onSortChange(column.key)}
-                accessibilityRole="button"
-                accessibilityLabel={`Sort pools by ${column.label}${column.windowed ? ` (${window})` : ''}`}
-                accessibilityState={{ selected: column.key === activeSort }}
-                style={({ pressed }) => [styles.columnSlot, { width: column.width }, pressed && styles.columnPressed]}
-              >
-                <Text
-                  style={[styles.th, column.key === activeSort && styles.thActive]}
-                  numberOfLines={1}
-                >
-                  {column.label}
-                </Text>
-                <Text style={styles.thWindow}>{column.windowed ? window : 'now'}</Text>
-              </Pressable>
-            ))}
+          {/* Sticky table header (#1112, the mock's .shead): the POOL cell
+              stays left while the value titles slide off the body's x. */}
+          <View style={styles.tableHeader}>
+            <View style={styles.tableHeadPin}>
+              <Text style={styles.th} numberOfLines={1}>
+                Pool
+              </Text>
+            </View>
+            <View style={styles.tableHeadSlide}>
+              <Animated.View style={[styles.tableHeadSlideRow, { transform: [{ translateX: headerShift }] }]}>
+                {METEORA_COLUMNS.map((column) =>
+                  isMeteoraSortableColumn(column) ? (
+                    <Pressable
+                      key={column.key}
+                      onPress={() => onSortChange(column.key)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Sort pools by ${column.label}${column.windowed ? ` (${window})` : ''}`}
+                      accessibilityState={{ selected: column.key === activeSort }}
+                      style={({ pressed }) => [styles.tableHeadCell, pressed && styles.columnPressed]}
+                    >
+                      <Text
+                        style={[styles.th, column.key === activeSort && styles.thActive]}
+                        numberOfLines={1}
+                      >
+                        {column.label}
+                      </Text>
+                      <Text style={styles.thWindow} numberOfLines={1}>
+                        {column.windowed ? window : column.sub ?? 'now'}
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <View key={column.key} style={styles.tableHeadCell}>
+                      <Text style={styles.th} numberOfLines={1}>
+                        {column.label}
+                      </Text>
+                      <Text style={styles.thWindow} numberOfLines={1}>
+                        {column.windowed ? window : column.sub ?? 'now'}
+                      </Text>
+                    </View>
+                  ),
+                )}
+              </Animated.View>
+            </View>
+            <Animated.View style={[styles.edgeFade, { opacity: fadeOpacity }]} pointerEvents="none">
+              {FADE_STOPS.map((stop, index) => (
+                <View key={index} style={[styles.edgeFadeStop, { backgroundColor: stop }]} />
+              ))}
+            </Animated.View>
           </View>
 
           {hasErrorStrip && error ? (
@@ -311,29 +466,84 @@ export function MeteoraPoolList({
             </View>
           ) : null}
 
-          {visibleRows.map((row) => (
-            <PoolRow
-              key={row.key}
-              row={row}
-              styles={styles}
-              onPress={onPressRow}
-              iconReloadKey={iconReloadKey}
-              favorite={favoriteKeys?.has(row.key) ?? false}
-              onToggleFavorite={onToggleFavorite}
-              dimmed={hasErrorStrip}
-            />
-          ))}
+          {showTable ? (
+            <View style={styles.tableBody} onLayout={handleTableLayout}>
+              {/* ONE horizontal scroller for every body row — the header
+                  titles above slide off its x and cannot drift from it. */}
+              <Animated.ScrollView
+                ref={attachHScroll}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                scrollEventThrottle={16}
+                onScroll={onHScroll}
+              >
+                <View style={styles.tableContent}>
+                  {loading
+                    ? SKELETON_ROWS.map((item) => <SkeletonBodyRow key={item} styles={styles} />)
+                    : visibleRows.map((row) => (
+                        <PoolBodyRow
+                          key={row.key}
+                          row={row}
+                          styles={styles}
+                          onPress={onPressRow}
+                          iconReloadKey={iconReloadKey}
+                          favorite={favoriteKeys?.has(row.key) ?? false}
+                          onToggleFavorite={onToggleFavorite}
+                          dimmed={hasErrorStrip}
+                        />
+                      ))}
+                </View>
+              </Animated.ScrollView>
+
+              {/* The pinned pool column (#1112, the mock's .pin): an opaque
+                  cover the sliding values pass beneath. It mirrors the lead
+                  visuals (taps fall through to the real row beneath via
+                  box-none) and owns only the star slot, which must answer at
+                  its fixed position at every slid offset. */}
+              <View
+                style={styles.pinColumn}
+                pointerEvents="box-none"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+              >
+                {loading
+                  ? SKELETON_ROWS.map((item) => <SkeletonPinRow key={item} styles={styles} />)
+                  : visibleRows.map((row) => (
+                      <PoolPinRow
+                        key={row.key}
+                        row={row}
+                        styles={styles}
+                        favorite={favoriteKeys?.has(row.key) ?? false}
+                        onToggleFavorite={onToggleFavorite}
+                      />
+                    ))}
+              </View>
+
+              {/* The right-edge fade spans the sliding rows. */}
+              <Animated.View style={[styles.edgeFade, styles.edgeFadeInBody, { opacity: fadeOpacity }]} pointerEvents="none">
+                {FADE_STOPS.map((stop, index) => (
+                  <View key={index} style={[styles.edgeFadeStop, { backgroundColor: stop }]} />
+                ))}
+              </Animated.View>
+            </View>
+          ) : null}
 
           {footer as React.ReactElement | undefined}
 
-          {listEmptyComponent ?? undefined}
+          {listStateComponent}
         </ScrollView>
       </View>
     </View>
   );
 }
 
-const PoolRow = memo(function PoolRow({
+/**
+ * The body row inside the sliding content: the real interactive lead (the
+ * row's only a11y node, hidden under the pinned cover) followed by the eight
+ * value cells. One Pressable per row: the values open the pool like the
+ * pinned name does.
+ */
+const PoolBodyRow = memo(function PoolBodyRow({
   row,
   styles,
   onPress,
@@ -352,7 +562,7 @@ const PoolRow = memo(function PoolRow({
   onToggleFavorite?: (poolAddress: string) => void;
   /**
    * "Could not load" with last-good rows (#pools-could-not-load): the row
-   * is dimmed individually — the column header and the strip stay bright.
+   * is dimmed individually — the header row and the strip stay bright.
    */
   dimmed?: boolean;
 }) {
@@ -361,29 +571,59 @@ const PoolRow = memo(function PoolRow({
       onPress={() => onPress(row)}
       accessibilityRole="button"
       accessibilityLabel={row.a11yLabel}
-      style={({ pressed }) => [styles.row, pressed && styles.rowPressed, dimmed && styles.dimmed]}
+      style={({ pressed }) => [styles.bodyRow, pressed && styles.rowPressed, dimmed && styles.dimmed]}
     >
-      {onToggleFavorite ? (
-        // #pools-list: the favourite star leads every row — hairline when
-        // off, gold when on (the action colour), in a full-height tap slot.
-        // It is its own pressable, so its tap toggles only and never opens
-        // the pool; the row tap stays with the row.
-        <Pressable
-          onPress={() => onToggleFavorite(row.key)}
-          accessibilityRole="button"
-          accessibilityLabel={favorite ? `Remove ${row.title} from favourites` : `Add ${row.title} to favourites`}
-          accessibilityState={{ selected: !!favorite }}
-          hitSlop={6}
-          style={({ pressed }) => [styles.favSlot, pressed && styles.favPressed]}
-        >
-          <MaterialIcons
-            name={favorite ? 'star' : 'star-border'}
-            size={16}
-            color={favorite ? METEORA_COLORS.accent : METEORA_COLORS.textFaint}
-          />
-        </Pressable>
-      ) : null}
+      {/* The lead area is exactly the pinned column's 164 dp — the value
+          cells start where the pinned cover ends, at every slid offset. */}
+      <View style={styles.leadArea}>
+        {onToggleFavorite ? (
+          // #pools-list-sliding: the favourite star leads every row. It lives
+          // under the pinned cover, so the cover's own star slot answers the
+          // visible taps; this one stays the row's accessible star.
+          <Pressable
+            onPress={() => onToggleFavorite(row.key)}
+            accessibilityRole="button"
+            accessibilityLabel={favorite ? `Remove ${row.title} from favourites` : `Add ${row.title} to favourites`}
+            accessibilityState={{ selected: !!favorite }}
+            hitSlop={6}
+            style={({ pressed }) => [styles.favSlot, pressed && styles.favPressed]}
+          >
+            <MaterialIcons
+              name={favorite ? 'star' : 'star-border'}
+              size={16}
+              color={favorite ? METEORA_COLORS.accent : METEORA_COLORS.textFaint}
+            />
+          </Pressable>
+        ) : null}
 
+        <PoolLeadCopy row={row} styles={styles} iconReloadKey={iconReloadKey} />
+      </View>
+
+      {row.cells.map((cell, index) => (
+        <Text
+          key={index}
+          style={[styles.cell, cell.tone === 'dim' && styles.cellDim]}
+          numberOfLines={1}
+        >
+          {cell.text}
+        </Text>
+      ))}
+    </Pressable>
+  );
+});
+
+/** The lead copy both panes draw — one composition, so the mirror never drifts. */
+function PoolLeadCopy({
+  row,
+  styles,
+  iconReloadKey,
+}: {
+  row: MeteoraPoolRow;
+  styles: Styles;
+  iconReloadKey?: string | number;
+}) {
+  return (
+    <>
       <View style={styles.leadSlot}>
         <TokenPairIcon
           reloadKey={iconReloadKey}
@@ -403,7 +643,6 @@ const PoolRow = memo(function PoolRow({
           }}
         />
       </View>
-
       <View style={styles.titleColumn}>
         <View style={styles.titleLine}>
           <Text style={styles.title} numberOfLines={1}>
@@ -422,34 +661,63 @@ const PoolRow = memo(function PoolRow({
           {row.subtitle}
         </Text>
       </View>
+    </>
+  );
+}
 
-      {row.cells.map((cell, index) => (
-        <Text
-          key={index}
-          style={[styles.cell, { width: cell.width }, cell.tone === 'dim' && styles.cellDim]}
-          numberOfLines={1}
+/**
+ * The pinned cover's mirror of one row: the same lead composition, static,
+ * plus the star slot that answers taps at the fixed screen position (the
+ * real star slides away underneath once the table is slid). The cover is
+ * a11y-hidden as a whole; the row's real star above stays the single node.
+ */
+const PoolPinRow = memo(function PoolPinRow({
+  row,
+  styles,
+  favorite,
+  onToggleFavorite,
+}: {
+  row: MeteoraPoolRow;
+  styles: Styles;
+  favorite?: boolean;
+  onToggleFavorite?: (poolAddress: string) => void;
+}) {
+  return (
+    <View style={styles.pinRow} pointerEvents="box-none">
+      {onToggleFavorite ? (
+        <Pressable
+          onPress={() => onToggleFavorite(row.key)}
+          accessibilityLabel={favorite ? `Remove ${row.title} from favourites` : `Add ${row.title} to favourites`}
+          hitSlop={6}
+          style={styles.favSlot}
         >
-          {cell.text}
-        </Text>
-      ))}
-    </Pressable>
+          <MaterialIcons
+            name={favorite ? 'star' : 'star-border'}
+            size={16}
+            color={favorite ? METEORA_COLORS.accent : METEORA_COLORS.textFaint}
+          />
+        </Pressable>
+      ) : (
+        <View style={styles.favSlotSlot} />
+      )}
+      <View style={styles.pinRowCopy} pointerEvents="none">
+        <PoolLeadCopy row={row} styles={styles} />
+      </View>
+    </View>
   );
 });
 
-function PoolListSkeleton({ styles }: { styles: Styles }) {
+/**
+ * Loading skeleton, sliding pane: a value-bar row — the lead side is drawn
+ * by the cover's skeleton (skeletonPinRow), so the scroller only needs the
+ * spacer and the eight bar cells.
+ */
+function SkeletonBodyRow({ styles }: { styles: Styles }) {
   return (
-    <View style={styles.skeletonStack}>
-      {SKELETON_ROWS.map((item) => (
-        <View key={item} style={styles.skeletonRow}>
-          <View style={styles.skeletonStar} />
-          <View style={styles.skeletonToken} />
-          <View style={styles.skeletonCopy}>
-            <View style={styles.skeletonTitle} />
-            <View style={styles.skeletonMeta} />
-          </View>
-          <View style={styles.skeletonValue} />
-          <View style={styles.skeletonValue} />
-          <View style={styles.skeletonValue} />
+    <View style={styles.skeletonBodyRow}>
+      <View style={styles.leadArea} />
+      {METEORA_COLUMNS.map((column) => (
+        <View key={column.key} style={styles.skeletonCell}>
           <View style={styles.skeletonValue} />
         </View>
       ))}
@@ -457,7 +725,23 @@ function PoolListSkeleton({ styles }: { styles: Styles }) {
   );
 }
 
-const SKELETON_VALUE_WIDTH = 46;
+/** Loading skeleton, pinned cover: the star, pair and copy stand-ins. */
+function SkeletonPinRow({ styles }: { styles: Styles }) {
+  return (
+    <View style={styles.pinRow} pointerEvents="none">
+      <View style={styles.favSlot}>
+        <View style={styles.skeletonStar} />
+      </View>
+      <View style={styles.pinRowCopy}>
+        <View style={styles.skeletonToken} />
+        <View style={styles.titleColumn}>
+          <View style={styles.skeletonTitle} />
+          <View style={styles.skeletonMeta} />
+        </View>
+      </View>
+    </View>
+  );
+}
 
 function makeStyles(theme: MarketListTheme) {
   return StyleSheet.create({
@@ -468,7 +752,7 @@ function makeStyles(theme: MarketListTheme) {
       flex: 1,
     },
     // The "could not load" dim (#pools-could-not-load), per row now that
-    // the column header is a sticky child of the scroll and stays bright.
+    // the header row is a sticky child of the scroll and stays bright.
     dimmed: {
       opacity: 0.55,
     },
@@ -482,15 +766,36 @@ function makeStyles(theme: MarketListTheme) {
       flexGrow: 1,
     },
 
-    // Column header
-    columnHeader: {
+    // Sticky table header (#1112 .shead): POOL pinned left, value titles
+    // sliding with their columns, the fade over the right edge.
+    tableHeader: {
       flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: tokens.spacing.lg,
-      paddingVertical: tokens.spacing.sm - 2,
+      alignItems: 'stretch',
+      height: HEADER_HEIGHT,
       borderBottomWidth: 1,
-      borderBottomColor: theme.border,
+      borderBottomColor: theme.rowDivider,
       backgroundColor: theme.screen,
+    },
+    tableHeadPin: {
+      width: METEORA_TABLE_PINNED_WIDTH,
+      justifyContent: 'center',
+      paddingLeft: tokens.spacing.md,
+      borderRightWidth: 1,
+      borderRightColor: theme.rowDivider,
+      backgroundColor: theme.screen,
+    },
+    tableHeadSlide: {
+      flex: 1,
+      overflow: 'hidden',
+    },
+    tableHeadSlideRow: {
+      flexDirection: 'row',
+    },
+    tableHeadCell: {
+      width: METEORA_TABLE_COLUMN_WIDTH,
+      justifyContent: 'center',
+      alignItems: 'flex-end',
+      paddingRight: 10,
     },
     th: {
       fontFamily: 'monospace',
@@ -507,13 +812,6 @@ function makeStyles(theme: MarketListTheme) {
       color: theme.textFaint,
       lineHeight: 13,
       marginTop: 1,
-    },
-    thLead: {
-      flex: 1,
-      color: theme.textDim,
-    },
-    columnSlot: {
-      alignItems: 'flex-end',
     },
     columnPressed: {
       opacity: 0.72,
@@ -569,29 +867,94 @@ function makeStyles(theme: MarketListTheme) {
       fontWeight: '700',
     },
 
-    // Row (~52px tall ledger row; at phone height that keeps 10+ rows visible)
-    row: {
+    // The table body (#1112): one horizontal scroller, the pinned cover over
+    // its lead, the fade over the right edge.
+    tableBody: {
+      position: 'relative',
+    },
+    tableContent: {
+      width: TABLE_CONTENT_WIDTH,
+    },
+    // A body row: exactly 52 dp tall so the cover's mirror rows never drift.
+    bodyRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      minHeight: 52,
-      paddingHorizontal: tokens.spacing.lg,
-      paddingVertical: tokens.spacing.sm,
+      height: METEORA_TABLE_ROW_HEIGHT,
       borderBottomWidth: 1,
       borderBottomColor: theme.rowDivider,
     },
     rowPressed: {
       backgroundColor: theme.rowPressed,
     },
-    // #pools-list: the favourite star's slot, first in the row — the mock's
-    // .st column (full row height, the star centred, the row's left padding
-    // pulled in so the star sits at the ledger's edge).
+    // The sliding copy's lead zone: exactly the pinned column's 164 dp, so
+    // the value cells start where the pinned cover's right border sits.
+    leadArea: {
+      width: METEORA_TABLE_PINNED_WIDTH,
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingLeft: tokens.spacing.md,
+      overflow: 'hidden',
+    },
+    // The pinned pool column: opaque, above the sliding values, its right
+    // border the pin/value divider the mock draws on .pin.
+    pinColumn: {
+      position: 'absolute',
+      left: 0,
+      top: 0,
+      bottom: 0,
+      width: METEORA_TABLE_PINNED_WIDTH,
+      backgroundColor: theme.screen,
+      borderRightWidth: 1,
+      borderRightColor: theme.rowDivider,
+      zIndex: 1,
+    },
+    // One mirrored row: the star slot (interactive) then the lead copy
+    // (static), matching the sliding lead's composition exactly.
+    pinRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      height: METEORA_TABLE_ROW_HEIGHT,
+      paddingLeft: tokens.spacing.md,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.rowDivider,
+    },
+    pinRowCopy: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      overflow: 'hidden',
+    },
+    edgeFade: {
+      position: 'absolute',
+      right: 0,
+      top: 0,
+      bottom: 0,
+      width: FADE_WIDTH,
+      flexDirection: 'row',
+      zIndex: 2,
+    },
+    edgeFadeStop: {
+      flex: 1,
+    },
+    edgeFadeInBody: {
+      zIndex: 2,
+    },
+    // #pools-list-sliding: the favourite star's slot — the mock's .st column
+    // (full row height, the star centred, pulled in from the cover's edge).
     favSlot: {
-      height: 52,
-      width: 32,
+      height: METEORA_TABLE_ROW_HEIGHT,
+      width: 36,
       marginLeft: -8,
       marginRight: 2,
       alignItems: 'center',
       justifyContent: 'center',
+    },
+    // Cover stand-in when there is no star to own (no onToggleFavorite).
+    favSlotSlot: {
+      height: METEORA_TABLE_ROW_HEIGHT,
+      width: 36,
+      marginLeft: -8,
+      marginRight: 2,
     },
     favPressed: {
       opacity: 0.5,
@@ -603,6 +966,7 @@ function makeStyles(theme: MarketListTheme) {
       flex: 1,
       minWidth: 0,
       gap: 1,
+      paddingRight: 2,
     },
     titleLine: {
       flexDirection: 'row',
@@ -646,30 +1010,37 @@ function makeStyles(theme: MarketListTheme) {
       color: theme.textFaint,
       lineHeight: 16,
     },
+    // Value cells: 78 dp wide, right-aligned mono numbers, 10 in from the
+    // column edge like the mock's .v.
     cell: {
+      width: METEORA_TABLE_COLUMN_WIDTH,
       fontFamily: 'monospace',
       fontSize: tokens.fontSize.sm,
       fontWeight: '700',
       textAlign: 'right',
       color: theme.text,
+      paddingRight: 10,
     },
     cellDim: {
       fontWeight: '600',
       color: theme.textDim,
     },
 
-    // Skeleton: the two-line row grid, nothing jumps when data arrives
-    skeletonStack: {
-      gap: 1,
-    },
-    skeletonRow: {
+    // Skeleton: rows in BOTH panes (the cover's lead stand-ins and the
+    // sliding bars), nothing jumps when data arrives.
+    skeletonBodyRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      minHeight: 52,
-      paddingHorizontal: tokens.spacing.lg,
-      paddingVertical: tokens.spacing.sm,
+      height: METEORA_TABLE_ROW_HEIGHT,
       borderBottomWidth: 1,
       borderBottomColor: theme.rowDivider,
+    },
+    skeletonCell: {
+      width: METEORA_TABLE_COLUMN_WIDTH,
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      alignItems: 'center',
+      paddingRight: 10,
     },
     // The star slot's stand-in, so rows don't shift when data arrives.
     skeletonStar: {
@@ -677,7 +1048,6 @@ function makeStyles(theme: MarketListTheme) {
       height: 16,
       borderRadius: 3,
       backgroundColor: theme.surfaceLift,
-      marginRight: 18,
     },
     skeletonToken: {
       width: 38,
@@ -685,10 +1055,6 @@ function makeStyles(theme: MarketListTheme) {
       borderRadius: 15,
       backgroundColor: theme.surfaceLift,
       marginRight: tokens.spacing.sm,
-    },
-    skeletonCopy: {
-      flex: 1,
-      gap: 7,
     },
     skeletonTitle: {
       width: '62%',
@@ -705,7 +1071,6 @@ function makeStyles(theme: MarketListTheme) {
     skeletonValue: {
       width: SKELETON_VALUE_WIDTH,
       height: 12,
-      marginLeft: 4,
       borderRadius: 4,
       backgroundColor: theme.surfaceLift,
     },

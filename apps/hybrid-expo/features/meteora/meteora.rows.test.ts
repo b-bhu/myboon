@@ -16,7 +16,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { METEORA_COLUMNS, METEORA_THEME, meteoraToRow } from './meteora.rows';
+import { formatApyPct, METEORA_COLUMNS, METEORA_THEME, meteoraToRow } from './meteora.rows';
 import { DEFAULT_MARKET_LIST_THEME } from '@/features/markets/venue.theme';
 import { tokens } from '@/theme/tokens';
 
@@ -117,15 +117,15 @@ describe('meteoraToRow', () => {
     }
   });
 
-  it('always produces exactly 4 cells in the mock column order (Fees, Fee/TVL, Vol, TVL)', () => {
+  it('always produces exactly 8 cells in sliding order (Fees, Fee/TVL, Vol, TVL, Price, Base fee, Dyn. fee, APY)', () => {
     const row = meteoraToRow(pool(), new Map());
     assert.deepEqual(
       row.cells.map((cell) => cell.text),
-      ['$1.2K', '0.26%', '$88.0K', '$450.0K'],
+      ['$1.2K', '0.26%', '$88.0K', '$450.0K', '$150.250', '0.25%', '0.01%', '13.3%'],
     );
     assert.deepEqual(
       row.cells.map((cell) => cell.width),
-      [50, 52, 46, 46],
+      [50, 52, 46, 46, 78, 78, 78, 78],
     );
   });
 
@@ -135,6 +135,8 @@ describe('meteoraToRow', () => {
     assert.equal(row.cells[1].tone, undefined);
     assert.equal(row.cells[2].tone, 'dim');
     assert.equal(row.cells[3].tone, 'dim');
+    // #1112: the display-only columns ride the same dim tone.
+    assert.deepEqual(row.cells.slice(4).map((cell) => cell.tone), ['dim', 'dim', 'dim', 'dim']);
   });
 
   it('always produces a non-empty a11yLabel naming both lines and all four numbers', () => {
@@ -191,16 +193,21 @@ describe('meteoraToRow', () => {
 
   it('defaults to the 24h window when the caller passes none (existing callers)', () => {
     assert.deepEqual(
-      meteoraToRow(pool(), new Map()).cells.map((cell) => cell.text),
+      meteoraToRow(pool(), new Map()).cells.slice(0, 4).map((cell) => cell.text),
       ['$1.2K', '0.26%', '$88.0K', '$450.0K'],
     );
   });
 
-  it('reads the chosen window: every row cell follows it and the a11y copy names it', () => {
+  it('reads the chosen window: every windowed cell follows it and the display-only cells ignore it', () => {
     const row = meteoraToRow(pool(), new Map(), {}, '1h');
     assert.deepEqual(
-      row.cells.map((cell) => cell.text),
+      row.cells.slice(0, 4).map((cell) => cell.text),
       ['$12.00', '0.12%', '$12.0K', '$450.0K'],
+    );
+    // Price, Base fee, Dyn. fee and APY are now-value columns: unaffected.
+    assert.deepEqual(
+      row.cells.slice(4).map((cell) => cell.text),
+      ['$150.250', '0.25%', '0.01%', '13.3%'],
     );
     assert.match(row.a11yLabel, /\$12\.00 US dollars fees in the last 1h\./);
     assert.match(row.a11yLabel, /0\.12% of liquidity earned in fees in the last 1h\./);
@@ -212,7 +219,7 @@ describe('meteoraToRow', () => {
     const at2h = meteoraToRow(pool(), new Map(), {}, '2h');
     const back = meteoraToRow(pool(), new Map(), {}, '24h');
     assert.deepEqual(
-      at2h.cells.map((cell) => cell.text),
+      at2h.cells.slice(0, 4).map((cell) => cell.text),
       ['$23.00', '0.23%', '$23.0K', '$450.0K'],
     );
     assert.deepEqual(at24h.cells, back.cells);
@@ -227,23 +234,83 @@ describe('METEORA_THEME', () => {
 });
 
 describe('METEORA_COLUMNS', () => {
-  it('is the four-column ledger; the first three follow the window and only TVL is current', () => {
-    assert.equal(meteoraToRow(pool(), new Map()).cells.length, 4);
+  it('is the eight-column sliding table; the first four carry the window and only TVL is current', () => {
+    assert.equal(meteoraToRow(pool(), new Map()).cells.length, 8);
     assert.deepEqual(
       METEORA_COLUMNS.map((column) => column.key),
-      ['fees', 'feeTvl', 'volume', 'tvl'],
+      ['fees', 'feeTvl', 'volume', 'tvl', 'price', 'baseFee', 'dynamicFee', 'apy'],
     );
     assert.deepEqual(
       METEORA_COLUMNS.map((column) => column.label),
-      ['Fees', 'Fee/TVL', 'Vol', 'TVL'],
+      ['Fees', 'Fee/TVL', 'Vol', 'TVL', 'Price', 'Base fee', 'Dyn. fee', 'APY'],
     );
     assert.deepEqual(
       METEORA_COLUMNS.map((column) => column.windowed),
-      [true, true, true, false],
+      [true, true, true, false, false, false, false, false],
     );
+    // The generic registry's metric stays on the first four; the sliding
+    // table's own 78 dp column width is what the last four carry.
     assert.deepEqual(
       METEORA_COLUMNS.map((column) => column.width),
-      [50, 52, 46, 46],
+      [50, 52, 46, 46, 78, 78, 78, 78],
+    );
+  });
+
+  it('names the window in the headers, static sub-labels on the display-only columns', () => {
+    // The windowed header title is the CHOSEN window (the component renders
+    // it); TVL is always "now". #1112's display-only columns carry the
+    // mock's static sub-labels.
+    assert.deepEqual(
+      METEORA_COLUMNS.map((column) => column.sub),
+      [undefined, undefined, undefined, undefined, 'now', 'fixed', 'now', '24h'],
+    );
+  });
+
+  it('only the first four are sortable keys; Price, Base fee, Dyn. fee and APY do nothing', () => {
+    assert.deepEqual(
+      METEORA_COLUMNS.filter((column) => column.sortable).map((column) => column.key),
+      ['fees', 'feeTvl', 'volume', 'tvl'],
+    );
+    assert.deepEqual(
+      METEORA_COLUMNS.filter((column) => !column.sortable).map((column) => column.key),
+      ['price', 'baseFee', 'dynamicFee', 'apy'],
+    );
+  });
+});
+
+describe('formatApyPct (#1112)', () => {
+  it('formats the yearly APY as a percent like the fee column', () => {
+    assert.equal(formatApyPct('13.3'), '13.3%');
+    assert.equal(formatApyPct('0.04'), '0.04%');
+    assert.equal(formatApyPct('9999'), '9999%');
+  });
+
+  it('caps above 9,999% at ">9,999%"', () => {
+    assert.equal(formatApyPct('10000'), '>9,999%');
+    assert.equal(formatApyPct('9999.01'), '>9,999%');
+    assert.equal(formatApyPct('1234567'), '>9,999%');
+  });
+
+  it('renders the shared no-data glyph for missing or malformed values', () => {
+    assert.equal(formatApyPct(null), '—');
+    assert.equal(formatApyPct(undefined), '—');
+    assert.equal(formatApyPct(''), '—');
+    assert.equal(formatApyPct('not-a-number'), '—');
+  });
+
+  it('the APY cap shows in the row: the column reads ">9,999%" and missing values read "—"', () => {
+    assert.equal(meteoraToRow(pool({ apy24hPct: '45000' }), new Map()).cells[7].text, '>9,999%');
+    assert.equal(meteoraToRow(pool({ apy24hPct: null }), new Map()).cells[7].text, '—');
+  });
+
+  it('every display-only cell falls back to "—" when the value is missing', () => {
+    const row = meteoraToRow(
+      pool({ currentPrice: null, baseFeePct: null, dynamicFeePct: null, apy24hPct: null }),
+      new Map(),
+    );
+    assert.deepEqual(
+      row.cells.slice(4).map((cell) => cell.text),
+      ['—', '—', '—', '—'],
     );
   });
 });
