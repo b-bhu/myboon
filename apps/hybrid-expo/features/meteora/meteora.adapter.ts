@@ -11,9 +11,35 @@ import type { MeteoraPoolSummary } from '@myboon/shared/meteora';
 import { meteoraClient } from '@/features/meteora/meteora.client';
 import { mintRef } from '@/lib/token-identity';
 
-import type { MarketPage, MarketQuery, VenueAdapter } from '@/features/markets/venue.contract';
+import type { MarketListRow, MarketPage, MarketQuery, VenueAdapter } from '@/features/markets/venue.contract';
+import type { TokenIdentity } from '@/lib/token-identity';
 
 import { METEORA_COLUMNS, METEORA_THEME, meteoraToRow } from '@/features/meteora/meteora.rows';
+
+/**
+ * Since #1089 the pure row model carries four number columns (Fees,
+ * Fee/TVL, Vol, TVL) for Meteora's own `MeteoraPoolList`, while the shared
+ * `VenueAdapter` contract stays capped at three columns for every app. The
+ * generic registry view keeps exactly today's three columns — Fees, TVL,
+ * Volume — drawn from the same `METEORA_COLUMNS` list so there is one
+ * column truth. The `/markets/meteora` route is served by Meteora's own
+ * `MeteoraPoolsScreen`, which renders all four columns.
+ */
+function toMarketListRow(
+  pool: MeteoraPoolSummary,
+  identities: ReadonlyMap<string, TokenIdentity>,
+): MarketListRow {
+  const row = meteoraToRow(pool, identities);
+  return {
+    key: row.key,
+    lead: row.lead,
+    title: row.title,
+    subtitle: row.subtitle,
+    href: row.href,
+    a11yLabel: row.a11yLabel,
+    cells: [row.cells[0], row.cells[3], row.cells[2]],
+  };
+}
 
 /** Meteora's page is 1-based; `MarketQuery.page` follows the shared contract's convention (0-based, defaulting to 0). */
 function toMeteoraPage(page: number | undefined): number {
@@ -52,8 +78,8 @@ export const meteoraAdapter: VenueAdapter<MeteoraPoolSummary> = {
     return Array.from(refs);
   },
 
-  toRow: meteoraToRow,
+  toRow: toMarketListRow,
 
   search: { mode: 'remote', placeholder: 'Search Meteora pools' },
-  columns: METEORA_COLUMNS,
+  columns: [METEORA_COLUMNS[0], METEORA_COLUMNS[3], METEORA_COLUMNS[2]],
 };

@@ -109,29 +109,71 @@ describe('meteoraToRow', () => {
     }
   });
 
-  it('always produces exactly 3 cells', () => {
+  it('always produces exactly 4 cells in the mock column order (Fees, Fee/TVL, Vol, TVL)', () => {
     const row = meteoraToRow(pool(), new Map());
-    assert.equal(row.cells.length, 3);
+    assert.deepEqual(
+      row.cells.map((cell) => cell.text),
+      ['$1.2K', '0.26%', '$88.0K', '$450.0K'],
+    );
+    assert.deepEqual(
+      row.cells.map((cell) => cell.width),
+      [50, 52, 46, 46],
+    );
   });
 
-  it('always produces a non-empty a11yLabel', () => {
+  it('renders Vol and TVL dim and keeps Fees and Fee/TVL on the strong tone (the mock ledger look)', () => {
+    const row = meteoraToRow(pool(), new Map());
+    assert.equal(row.cells[0].tone, undefined);
+    assert.equal(row.cells[1].tone, undefined);
+    assert.equal(row.cells[2].tone, 'dim');
+    assert.equal(row.cells[3].tone, 'dim');
+  });
+
+  it('always produces a non-empty a11yLabel naming both lines and all four numbers', () => {
     const row = meteoraToRow(pool(), new Map());
     assert.ok(row.a11yLabel.length > 0);
     assert.match(row.a11yLabel, /^Open SOL USDC Meteora pool\./);
-    assert.match(row.a11yLabel, /base fee/);
+    assert.match(row.a11yLabel, /0\.25% base fee, bin step 20\./);
     assert.match(row.a11yLabel, /fees in 24 hours/);
+    assert.match(row.a11yLabel, /0\.26% of liquidity earned in fees in 24 hours\./);
     assert.match(row.a11yLabel, /total liquidity/);
     assert.match(row.a11yLabel, /volume in 24 hours/);
   });
 
-  it('subtitle includes the fee and Farm suffix when hasFarm is true', () => {
+  it('subtitle is "fee % · bin step" with the Farm suffix only when hasFarm is true', () => {
     const row = meteoraToRow(pool({ hasFarm: true }), new Map());
-    assert.match(row.subtitle ?? '', /Farm$/);
+    assert.equal(row.subtitle, '0.25% · bin 20 · Farm');
+    assert.doesNotMatch(meteoraToRow(pool({ hasFarm: false }), new Map()).subtitle ?? '', /Farm/);
   });
 
-  it('subtitle omits the Farm suffix when hasFarm is false', () => {
-    const row = meteoraToRow(pool({ hasFarm: false }), new Map());
-    assert.doesNotMatch(row.subtitle ?? '', /Farm/);
+  it('shows the New word only when the pool is tagged `new` (case-insensitive)', () => {
+    assert.equal(meteoraToRow(pool({ tags: ['new'] }), new Map()).isNew, true);
+    assert.equal(meteoraToRow(pool({ tags: ['New', 'farm'] }), new Map()).isNew, true);
+    assert.equal(meteoraToRow(pool({ tags: ['farm', 'premium'] }), new Map()).isNew, false);
+    assert.equal(meteoraToRow(pool(), new Map()).isNew, false);
+  });
+
+  it('carries the position dot and tier marks the screen passes in', () => {
+    const plain = meteoraToRow(pool(), new Map());
+    assert.equal(plain.hasPosition, false);
+    assert.equal(plain.hasOtherTiers, false);
+    assert.doesNotMatch(plain.a11yLabel, /open position|Other fee tiers/);
+
+    const marked = meteoraToRow(pool(), new Map(), { hasPosition: true, hasOtherTiers: true });
+    assert.equal(marked.hasPosition, true);
+    assert.equal(marked.hasOtherTiers, true);
+    assert.match(marked.a11yLabel, /open position in this pool/);
+    assert.match(marked.a11yLabel, /Other fee tiers of this pair exist/);
+  });
+
+  it('formats the Fee/TVL cell from feeTvl24hPct and skips it in a11y when the API sends no value', () => {
+    const row = meteoraToRow(pool({ feeTvl24hPct: '4.37' }), new Map());
+    assert.equal(row.cells[1].text, '4.37%');
+    assert.match(row.a11yLabel, /4\.37% of liquidity earned in fees/);
+
+    const withoutFeeTvl = meteoraToRow(pool({ feeTvl24hPct: null }), new Map());
+    assert.equal(withoutFeeTvl.cells[1].text, '—');
+    assert.doesNotMatch(withoutFeeTvl.a11yLabel, /of liquidity earned in fees/);
   });
 });
 
@@ -142,10 +184,23 @@ describe('METEORA_THEME', () => {
 });
 
 describe('METEORA_COLUMNS', () => {
-  it('matches the screen constants (Fees 58, TVL 58, Volume 62)', () => {
+  it('is the four-column ledger with window labels; only TVL says "now"', () => {
+    assert.equal(meteoraToRow(pool(), new Map()).cells.length, 4);
     assert.deepEqual(
-      METEORA_COLUMNS.map((c) => c.width),
-      [58, 58, 62],
+      METEORA_COLUMNS.map((column) => column.key),
+      ['fees', 'feeTvl', 'volume', 'tvl'],
+    );
+    assert.deepEqual(
+      METEORA_COLUMNS.map((column) => column.label),
+      ['Fees', 'Fee/TVL', 'Vol', 'TVL'],
+    );
+    assert.deepEqual(
+      METEORA_COLUMNS.map((column) => column.window),
+      ['24h', '24h', '24h', 'now'],
+    );
+    assert.deepEqual(
+      METEORA_COLUMNS.map((column) => column.width),
+      [50, 52, 46, 46],
     );
   });
 });
