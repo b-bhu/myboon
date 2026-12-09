@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -234,12 +234,36 @@ svg.ch{display:block;width:100%}
 .two div{border:1px solid var(--edge);border-radius:8px;padding:8px 12px;background:var(--ground)}
 .two small{display:block;font:11px var(--mono);color:var(--faint)}.two b{font:700 18px var(--mono)}
 .mnote{font-size:12px;color:var(--dim);margin-top:4px}
+/* sliding table: the pool is pinned on the left, the value columns slide; header row pinned on top */
+.slidew{position:relative;flex:0 0 auto}
+.slide{overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.slide::-webkit-scrollbar{display:none}
+.tw{width:max-content;min-width:100%}
+.shead,.srow{display:flex}
+.shead{height:36px;border-bottom:1px solid var(--edge);position:sticky;top:0;z-index:3;background:var(--screen)}
+.srow{height:52px;border-bottom:1px solid var(--edge)}
+.shead .pin,.srow .pin{position:sticky;left:0;z-index:2;flex:0 0 164px;width:164px;overflow:hidden;display:flex;align-items:center;background:var(--screen);border-right:1px solid var(--edge);padding-left:12px}
+.shead .pin b,.shead .h b{display:block;font:600 11px var(--mono);color:var(--faint);text-transform:uppercase}
+.shead .h{flex:0 0 78px;padding-right:10px;display:flex;flex-direction:column;justify-content:center;align-items:flex-end;line-height:1.15}
+.shead .h i{display:block;font:11px var(--mono);color:var(--faint);font-style:normal}
+.shead .h.on b{color:var(--ink);text-decoration:underline;text-decoration-color:var(--sel);text-decoration-thickness:2px;text-underline-offset:3px}
+.srow .st{height:52px;display:grid;place-items:center;margin-left:-8px;width:36px;flex:0 0 36px}
+.srow .st svg{width:16px;height:16px;stroke:var(--faint);fill:none;stroke-width:1.6}
+.srow .st.on svg{stroke:var(--gold);fill:var(--gold)}
+.srow .nm{min-width:0;padding-left:2px}
+.srow .nm b{display:block;font-size:15px;font-weight:600;white-space:nowrap;line-height:20px}.srow .nm .tg2{margin-left:2px}
+.srow .nm small{display:block;font:11px/16px var(--mono);color:var(--faint);white-space:nowrap}
+.srow .v{flex:0 0 78px;display:flex;align-items:center;justify-content:flex-end;padding-right:10px;font:600 12px var(--mono);color:var(--dim)}
+.srow .v.k{color:var(--ink);font-weight:700}
+.slidew .fade{position:absolute;top:0;right:0;bottom:0;width:28px;pointer-events:none;z-index:4;background:linear-gradient(90deg,rgba(7,59,76,0),var(--screen));transition:opacity .15s}
+.slidew.atend .fade{opacity:0}
+@media (prefers-reduced-motion:reduce){.slidew .fade{transition:none}}
 </style>
 </head>
 <body class="marks">
 <div class="top"><div class="r" id="nav"></div></div>
 <div class="intro">
-  <h1>Meteora: mock v4, carousel on Pools</h1>
+  <h1>Meteora: mock</h1>
   <p>Same as v3 (header, row 1, colours, audit) plus one change: a compact carousel on Pools, right after the search row, with the table below it. The carousel copies the Feed&#39;s "Today" carousel: fixed-width cards, an 8px gap, a peek of the next card, snap, and short page bars. It scrolls away with the list; the controls and the column header stay. Every number is <b>sample</b>. Frames are 844 tall and clip, so you see the real first view.</p>
 </div>
 <div class="legend"><span><i class="lg-b"></i>Bibhu decided</span><span><i class="lg-p"></i>Proposed: Bibhu to confirm or change</span><span>No mark: the seed form that exists today</span></div>
@@ -307,7 +331,7 @@ function poolsTop(o={}){
    +`<div class="r1"><div class="segw" data-p>${seg(['Earning','Top fees','Favorites'],o.seg||0,'s12')}</div><button class="dd" data-p aria-label="Window">${w}${ICO.chev}</button><button class="fb" data-p aria-label="Filters">${ICO.filter}<b class="bdg">${o.fc==null?1:o.fc}</b></button></div>`
    +`<div class="r2"><div class="search" data-p>${ICO.search}${o.q?`<span class="v">${o.q}</span>`:'<span>Search pools or tokens</span>'}</div></div>`
    +(o.car===false?'':carousel(o.skel))
-   +colh(o.col!=null?o.col:1,w);
+   +(o.nocolh?'':colh(o.col!=null?o.col:1,w));
 }
 
 /* ---- charts: only var() colours ---- */
@@ -339,7 +363,27 @@ const F=[];const frame=(g,n,b,o)=>F.push({g,n,b,o:o||{}});
 frame('Pools','list',()=>phone(poolsTop()+POOLS.map(prow).join('')),{
  s:'10 full pool rows in the first view with the carousel at the top, and 12 once it has scrolled away (see Pools > list scrolled). The carousel is 104px: a 24px title line, 72px cards, 8px below. It copies the Feed&#39;s Today carousel (fixed-width cards, 8px gap, snap, a peek of the next card, short page bars) and scrolls away with the list; the controls and the column header stay. The header is only back and the Meteora profile, with the open-position count. Row 1 holds the three segments (8 of 12 columns, short labels), the window dropdown and the filter button; the filter button carries a count, and no filter shows as a loose chip. Row 2 is search. The column header names the window ("2h") because the dropdown hides it; TVL says "now" because it is not windowed. One tap away: window options, every filter, other fee tiers (the chevron), favourites (the star). A carousel card opens that pool, the same as a row.',
  b:'The four numbers on every pool: fees, fee/TVL, volume, TVL. Header: back on the left, profile on the right, no title.',
+ n:'Superseded by Pools > list sliding for the table body; the header and carousel are the same.',
  p:'Segments Earning / Top fees / Favorites, window dropdown with 1h/2h/4h/24h, filter button with a count, the dot for "you have money here", the New tag, the tiers chevron. Carousel "Top fees · 24h" (five pools): it does not follow the window dropdown, it follows the liquidity filter, and it shows only on the Earning segment.'});
+/* ---- sliding table (24h window): pinned pool column, sliding value columns ---- */
+const SL_NUM=[ // 24h fees, fee/TVL 24h, vol 24h, price, dynamic fee (sample), aligned with POOLS
+ ['$5.1K',4.37,'$2.29M','0.00088','0.12%'],['$1.9K',1.54,'$1.1M','0.0237','0.05%'],['$11.0K',1.71,'$28.4M','115.62','0.01%'],['$2.4K',0.50,'$480K','115.95','0.02%'],
+ ['$1.6K',0.86,'$1.4M','0.0000019','0.08%'],['$1.7K',1.22,'$11.0M','59.90','0.00%'],['$2.6K',0.99,'$1.3M','0.0022','0.03%'],['$2.9K',0.25,'$2.1M','27.84','0.04%'],
+ ['$1.3K',0.48,'$4.5M','787.74','0.01%'],['$3.8K',0.26,'$9.2M','47,801','0.01%'],['$23.1K',0.64,'$58.9M','59.88','0.02%'],['$1.9K',0.94,'$1.9M','0.053','0.06%'],
+ ['$1.2K',0.39,'$3.2M','0.0031','0.02%'],['$1.1K',0.50,'$1.0M','0.34','0.03%'],['$0.9K',0.38,'$0.9M','0.0021','0.02%']];
+const apy=r=>{const v=(Math.pow(1+r/100,365)-1)*100;return v>=1e6?(v/1e6).toFixed(1)+'M%':v>=1e3?(v/1e3).toFixed(1)+'K%':Math.round(v)+'%';};
+const SL_COLS=[['Fees','24h'],['Fee/TVL','24h'],['Vol','24h'],['TVL','now'],['Price','now'],['Base fee','fixed'],['Dyn. fee','now'],['APY','24h']];
+const SL_ROWS=POOLS.map((p,i)=>({p,n:SL_NUM[i]})).sort((a,b)=>b.n[1]-a.n[1]);
+const srow=({p,n})=>`<div class="srow"><div class="pin"><button class="st ${p.fav?'on':''}" data-p aria-label="Favourite">${ICO.star}</button><div class="nm"><b>${p.pair}${p.mine?'<i class="yd" data-p></i>':''}${p.isnew?'<span class="tg2" data-p>New</span>':''}</b><small>${p.fee} · bin ${p.bin}${p.tiers?`<svg class="tiers" data-p viewBox="0 0 10 6" width="10" height="6" aria-label="${p.tiers} fee tiers"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`:''}</small></div></div>`
+ +[n[0],n[1].toFixed(2)+'%',n[2],p.t,n[3],p.fee,n[4],apy(n[1])].map((v,i)=>`<span class="v ${i<2?'k':''}">${v}</span>`).join('')+`</div>`;
+const slideTable=(end)=>`<div class="slidew ${end?'atend':''}" data-p><div class="slide" ${end?'data-end="1"':''}><div class="tw"><div class="shead" data-b><div class="pin"><b>Pool</b></div>${SL_COLS.map((c,i)=>`<div class="h ${i===1?'on':''}"><b>${c[0]}</b><i>${c[1]}</i></div>`).join('')}</div>${SL_ROWS.map(srow).join('')}</div></div><div class="fade"></div></div>`;
+frame('Pools','list sliding',()=>phone(poolsTop({w:'24h',nocolh:true})+slideTable(false)),{
+ s:'The table slides sideways, like meteora.ag, and the pool stays put: the star, pair, fee tier, bin step, the ▾ same-pair mark and the orange "you have money here" dot are pinned on the left (164px), and the header row is pinned on top. That leaves 226px, so about three value columns show beside the pool (the third is clipped at the edge, which is the cue to slide) and the rest are reached by sliding (drag the table sideways in the browser): Fees 24h, Fee/TVL 24h, Vol 24h, TVL now, Pool price, Base fee, Dyn. fee, APY. A faint fade on the right edge says there is more. Visible rows: 10 full rows below the carousel, 12 once the carousel has scrolled away. The sorted column (Fee/TVL) has the blue selection underline. The header, carousel and colours are the same as Pools > list.',
+ b:'The table slides sideways with the pool pinned.',
+ p:'The columns beyond the first three (Pool price, Base fee, Dynamic fee, APY) are proposed. Sample numbers; APY is worked out from the 24h fee/TVL.'});
+frame('Pools','list sliding scrolled',()=>phone(poolsTop({w:'24h',nocolh:true})+slideTable(true)),{
+ s:'The same table slid to the right end, so both ends are on one page: Base fee, Dyn. fee and APY are in view, the pool column and the header stay pinned, and the right-edge fade is gone because there is nothing more. Same row counts as Pools > list sliding: 10 full rows with the carousel, 12 without.',
+ p:'Same proposed columns.'});
 frame('Pools','window dropdown',()=>phone(poolsTop()+POOLS.slice(0,13).map(prow).join(''),`<div class="pop" data-p><button>1h</button><button class="on">2h<small>default</small></button><button>4h</button><button>24h</button><p>Fees, fee/TVL and volume use this window. TVL is always current.</p></div>`),{
  s:'The carousel stays (it is always 24h, so the dropdown does not change it, and the popover says which columns it changes). The dropdown is a 176px popover anchored under its button, four rows of 40px and one line of help; the list stays visible behind it. Choosing a window changes three columns and the header labels, so there is nothing to explain elsewhere.',
  p:'Options 1h, 2h, 4h, 24h; 2h is the default.'});
@@ -468,7 +512,7 @@ mgFrame('remove > partly done','remove',{state:'partly',msg:'Fees claimed (0.000
 const groups=[...new Set(F.map(f=>f.g))];
 const slug=(g,n)=>(g+'-'+n).toLowerCase().replace(/[^a-z0-9]+/g,'-');
 $('#nav').innerHTML=`<b>Meteora mock</b>`+groups.map(g=>`<span class="g"><span>${g}</span>${F.filter(f=>f.g===g).map(f=>`<a href="#${slug(g,f.n)}">${f.n}</a>`).join('')}</span>`).join('')+`<button class="tg on" id="tg">Marks: on</button>`;
-$('#out').innerHTML=groups.map(g=>`<h2 class="grp">${g}</h2><div class="frames">${F.filter(f=>f.g===g).map(f=>{const o=f.o;return `<div class="frame" id="${slug(g,f.n)}"><div class="cap"><b>${g} &gt; ${f.n}</b></div>${f.b()}<div class="notes">${o.s?`<div><span class="t">Space</span> ${o.s}</div>`:''}${o.b?`<div><span class="t">Bibhu decided</span> ${o.b}</div>`:''}${o.p?`<div><span class="t">Proposed</span> ${o.p}</div>`:''}</div></div>`;}).join('')}</div>`).join('');
+$('#out').innerHTML=groups.map(g=>`<h2 class="grp">${g}</h2><div class="frames">${F.filter(f=>f.g===g).map(f=>{const o=f.o;return `<div class="frame" id="${slug(g,f.n)}"><div class="cap"><b>${g} &gt; ${f.n}</b></div>${f.b()}<div class="notes">${o.s?`<div><span class="t">Space</span> ${o.s}</div>`:''}${o.b?`<div><span class="t">Bibhu decided</span> ${o.b}</div>`:''}${o.p?`<div><span class="t">Proposed</span> ${o.p}</div>`:''}${o.n?`<div>${o.n}</div>`:''}</div></div>`;}).join('')}</div>`).join('');
 
 /* colour audit, built from the same variables used above */
 const AUD=[
@@ -491,6 +535,8 @@ const AUD=[
 ];
 $('#audit').innerHTML=`<h2>Colour audit</h2><p class="dim" style="margin-bottom:12px">Every colour in this file is one of these variables. Each has one job. Violet is removed. Buttons, links and the swipe are gold. The app's blue is selection. Green and red are only up/down and in/out of range.</p><table><tr><th>Variable</th><th>Value</th><th>The one job</th></tr>${AUD.map(r=>`<tr><td><span class="sw" style="background:${r[1].split(' ')[0]}"></span>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</table>`;
 
+document.querySelectorAll('.slide[data-end]').forEach(el=>{el.scrollLeft=el.scrollWidth;});
+document.addEventListener('scroll',e=>{const el=e.target;if(el&&el.classList&&el.classList.contains('slide')){el.parentElement.classList.toggle('atend',el.scrollLeft+el.clientWidth>=el.scrollWidth-2);}},true);
 document.addEventListener('click',e=>{
  const b=e.target.closest('.seg button, .opts button, .pre button, .pop button, .shapes .shape');if(b){const p=b.parentElement;p.querySelectorAll(':scope > button').forEach(x=>x.classList.remove('on'));b.classList.add('on');return;}
  const c=e.target.closest('.fsec .chip');if(c){c.classList.toggle('on');return;}
