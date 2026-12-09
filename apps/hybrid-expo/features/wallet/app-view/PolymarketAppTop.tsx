@@ -5,9 +5,9 @@
  *
  * Three cells under the app view header: "Cash available", "Open positions"
  * and "Total P&L", from the Polymarket slot of the wallet summary with
- * polymarket-top.ts. The view makes its own useWalletSummary call — the
- * server caches the summary (#764), so a second call is accepted, as on
- * MeteoraAppTop. Under the cells sits the Deposit | Withdraw strip, wired by
+ * polymarket-top.ts. The view loads through `useWalletSummary` too — with
+ * #1137 it joins the Wallet's one shared record instead of a second request.
+ * Under the cells sits the Deposit | Withdraw strip, wired by
  * PolymarketAppView to the existing modals (Deposit opens only when
  * accountState === 'ready'; Withdraw keeps the hook's Solana connection
  * sheet). #820 would replace these with Move — not this issue.

@@ -415,7 +415,7 @@ export function HomeWalletOverview({
             {!solanaConnected && chains.length === 0 ? (
               <WalletNotConnectedPanel onConnect={onConnect} />
             ) : mode === 'send' ? (
-              <SendPanel solanaAddress={chainAddress('solana')} onBusyChange={setTradeBusy} />
+              <SendPanel solanaAddress={chainAddress('solana')} evmAddress={summaryEvm} onBusyChange={setTradeBusy} />
             ) : mode === 'receive' ? (
               <ReceivePanel
                 solanaAddress={chainAddress('solana')}
