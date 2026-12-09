@@ -1,7 +1,7 @@
 /**
  * Pure window logic for the Pools toolbar (#1091): the windows the
- * dropdown offers, the default, the popover's help line and the Data API
- * sort key per window and column. Plain module — no React Native, no
+ * dropdown offers, the default, the popover's help line and width, and
+ * the Data API sort key per window and column. Plain module — no React Native, no
  * fetching — unit-tested with tsx --test (meteora.window.test.ts).
  *
  * The chosen window changes the three windowed numbers on every row, the
@@ -20,6 +20,14 @@ export const METEORA_WINDOWS: readonly MeteoraWindow[] = ['1h', '2h', '4h', '24h
 
 /** Decided 8 Dec 2026 (Bibhu): the default window is 24h; it resets on a cold start (never stored). */
 export const METEORA_DEFAULT_WINDOW: MeteoraWindow = '24h';
+
+/**
+ * The window popover's width in dp (#1109), shared by both screens (the
+ * Pools header and pool detail): as wide as the popover's widest content
+ * (the rows with their padding) — deliberately narrower than the mock
+ * frame drew it, which the issue overrides.
+ */
+export const METEORA_WINDOW_POPOVER_WIDTH = 112;
 
 /** The popover's help line — one copy, shown under the window options. */
 export const METEORA_WINDOW_HELP =
