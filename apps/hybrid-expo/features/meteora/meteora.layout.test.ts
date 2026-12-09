@@ -23,6 +23,7 @@ import { METEORA_SCREEN_MARGIN } from './meteora.layout';
 
 const SCREEN_FILE = 'MeteoraPoolPhaseTwoScreen.tsx';
 const NUMBERS_FILE = 'components/MeteoraPoolNumbers.tsx';
+const CHART_FILE = 'components/meteora-price-chart.tsx';
 
 interface Source {
   file: string;
@@ -130,6 +131,34 @@ describe('meteora layout gutters (#1110)', () => {
       screen.text,
       /noticeCard: \{[\s\S]*?marginHorizontal: METEORA_SCREEN_MARGIN/,
       `${screen.file}: the error card must sit inside the gutter`,
+    );
+  });
+
+  it('the chart legend readout and timeframe row inset themselves with the constant', () => {
+    const chart = readSource(CHART_FILE);
+    assert.match(
+      chart.text,
+      /import \{ METEORA_SCREEN_MARGIN \} from '@\/features\/meteora\/meteora\.layout'/,
+    );
+    assert.match(
+      styleBlock(chart, 'toolbar'),
+      /paddingHorizontal: METEORA_SCREEN_MARGIN/,
+      `${chart.file}: the timeframe row must start at the screen gutter`,
+    );
+    assert.match(
+      styleBlock(chart, 'readout'),
+      /paddingHorizontal: METEORA_SCREEN_MARGIN/,
+      `${chart.file}: the legend readout must start at the screen gutter`,
+    );
+    assert.equal(
+      chart.text.includes('paddingHorizontal: 8'),
+      false,
+      `${chart.file}: the old smaller toolbar inset is back`,
+    );
+    assert.equal(
+      chart.text.includes('paddingHorizontal: 10'),
+      false,
+      `${chart.file}: the old smaller readout inset is back`,
     );
   });
 

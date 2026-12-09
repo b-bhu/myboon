@@ -20,6 +20,7 @@ import { marketChartTheme } from '@/features/charts/market-chart.theme';
 import { adaptMeteoraCandles } from '@/features/meteora/meteora.chart-adapter';
 import { loadMeteoraChartData } from '@/features/meteora/meteora.chart-data';
 import { meteoraClient } from '@/features/meteora/meteora.client';
+import { METEORA_SCREEN_MARGIN } from '@/features/meteora/meteora.layout';
 import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
 
 const CHART_HEIGHT = 260;
@@ -297,7 +298,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 8,
+    paddingHorizontal: METEORA_SCREEN_MARGIN,
     paddingVertical: 4,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: marketChartTheme.colors.divider,
@@ -338,7 +339,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    paddingHorizontal: 10,
+    paddingHorizontal: METEORA_SCREEN_MARGIN,
   },
   priceText: {
     flex: 1,
