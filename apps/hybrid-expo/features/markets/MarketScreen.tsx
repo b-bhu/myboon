@@ -22,7 +22,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { semantic, tokens } from '@/theme';
 import { RsiPane, useRsiPaneOpen } from '@/features/charts';
-import type { MarketDetailViewModel } from '@/features/markets/detail-view-model';
+import type { MarketDetailActionBarVM, MarketDetailViewModel } from '@/features/markets/detail-view-model';
 import {
   NewsRailSection,
   PinnedActionBarSection,
@@ -91,10 +91,10 @@ export function MarketScreen({ vm, onConnect, refreshing, onRefresh, refreshEnab
           vm.actionBar.connected
             ? {
                 ...vm.actionBar,
-                buttons: [
-                  { ...vm.actionBar.buttons[0], onPress: composeOpenSheet(vm.actionBar.buttons[0].onPress, vm.actionBar.buttons[0].opensSheet) },
-                  { ...vm.actionBar.buttons[1], onPress: composeOpenSheet(vm.actionBar.buttons[1].onPress, vm.actionBar.buttons[1].opensSheet) },
-                ],
+                buttons: vm.actionBar.buttons.map((button) => ({
+                  ...button,
+                  onPress: composeOpenSheet(button.onPress, button.opensSheet),
+                })) as MarketDetailActionBarVM['buttons'],
               }
             : { ...vm.actionBar, onConnect: connectHandler }
         }

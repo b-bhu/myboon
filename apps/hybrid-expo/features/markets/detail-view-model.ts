@@ -19,12 +19,31 @@ export interface MarketDetailTopBarVM {
   venueBadge: string;
   onBack: () => void;
   onInfoPress?: () => void;
+  /**
+   * Small tag right after the name (Meteora pool detail: "0.04% · bin 4",
+   * #1095). When present the name sizes to its content and truncates
+   * instead of filling the bar.
+   */
+  tag?: string;
+  /**
+   * Venue controls replacing the badge + "i" button block at the bar's
+   * right edge (Meteora pool detail: favourite star + AppProfileButton with
+   * the open-position count, #1095). No "i" button renders when present.
+   */
+  actions?: ReactNode;
 }
 
 export interface MarketDetailPriceRowVM {
   /** Formatted price, already scrub/live resolved. */
   price: string;
   change?: { text: string; tone: ValueTone } | null;
+  /** Small quote caption right after the price ("USDC per SOL", #1095). */
+  caption?: string;
+  /**
+   * Trailing control at the row's right edge (Meteora pool detail: the
+   * reading-window dropdown, #1095); centered instead of baseline-aligned.
+   */
+  trailing?: ReactNode;
   /** One venue-supplied secondary stat (perp funding, volume, resolution date). */
   secondaryStat?: { label: string; value: string } | null;
   /** Liveness indicator for venues with a push feed. */
@@ -77,7 +96,12 @@ export interface MarketDetailActionBarVM {
   /** Word for the single action's button (defaults to the connect wording). */
   connectLabel?: string;
   onConnect?: () => void;
-  buttons: [MarketDetailActionButtonVM, MarketDetailActionButtonVM];
+  /**
+   * One or two actions; the sticky bar's buttons read left to right
+   * (Meteora pool detail renders one since #1095 — refresh rides on the
+   * scroll's pull-to-refresh instead of a bar button).
+   */
+  buttons: [MarketDetailActionButtonVM, ...MarketDetailActionButtonVM[]];
 }
 
 export interface MarketDetailViewModel {
