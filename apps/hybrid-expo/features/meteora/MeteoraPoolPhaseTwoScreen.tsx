@@ -47,6 +47,7 @@ import {
 } from '@/features/meteora/components/MeteoraExecutionControls';
 import { METEORA_COLORS, METEORA_TINTS } from '@/features/meteora/meteora.theme';
 import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
+import { MeteoraPoolPositions } from '@/features/meteora/components/MeteoraPoolPositions';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
 import { MeteoraPositionReviewSheet } from '@/features/meteora/components/meteora-position-review-sheet';
 import { isMeteoraReviewCurrent, type MeteoraPositionReview } from '@/features/meteora/meteora.review';
@@ -1944,6 +1945,12 @@ export function MeteoraPoolPhaseTwoScreen({
     },
     notice,
     chartBody,
+    // #1098: the block sits under the chart (the shared slot; RangeNewsStrip,
+    // RsiPane and NewsRail render nothing here) and hides itself when the
+    // wallet holds no positions in this pool or the read fails.
+    positionsBody: pool && walletReady && wallet.address ? (
+      <MeteoraPoolPositions pool={pool} walletAddress={wallet.address} />
+    ) : null,
     rsi: rsiData ?? undefined,
     newsStories: [] as readonly never[],
     positionsTitle: 'Your position',
