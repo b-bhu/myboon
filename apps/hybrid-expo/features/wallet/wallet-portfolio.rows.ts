@@ -194,3 +194,43 @@ export function topFive<R extends { valueUsd: number }>(
 ): TopFive<R> {
   return { top: rows.slice(0, limit), moreCount: Math.max(0, rows.length - limit) };
 }
+
+/**
+ * One venue's state as the empty-list line decides on it (#1140): the
+ * Portfolio's mapped per-venue state assigns to this — extra fields like the
+ * summary and Retry data are ignored.
+ */
+export interface PortfolioEmptyVenue {
+  status: 'ok' | 'stale' | 'unavailable' | 'not_connected';
+  /** The venue's last value; null when nothing is known. */
+  valueUsd: number | null;
+}
+
+/** Per-venue state for the empty-list line: the four apps and Spot. */
+export interface PortfolioEmptyVenues {
+  polymarket: PortfolioEmptyVenue;
+  phoenix: PortfolioEmptyVenue;
+  pacifica: PortfolioEmptyVenue;
+  meteora: PortfolioEmptyVenue;
+  spot: PortfolioEmptyVenue;
+}
+
+/**
+ * The Portfolio's empty-list line, per segment (#1140): a segment with no
+ * row above the dust line either holds connected venues under that line or
+ * holds nothing at all — the line says which, instead of always blaming
+ * the dust rule. An app counts as connected while its status is not
+ * `not_connected`, the same rule as the header's `apps` count; Spot counts
+ * as holding something while its last value is above $0 even under the
+ * dust line. Loading, failing and stale renders keep their own lines —
+ * the section shows this only when a loaded segment lists nothing.
+ */
+export function portfolioEmptyLine(segment: 'apps' | 'spot', venues: PortfolioEmptyVenues): string {
+  if (segment === 'spot') {
+    const spot = venues.spot;
+    const holdsDust = spot.status !== 'not_connected' && spot.valueUsd !== null && spot.valueUsd > 0;
+    return holdsDust ? 'Nothing above $1 in Spot yet.' : 'No spot holdings yet.';
+  }
+  const connected = PORTFOLIO_APP_KEYS.some((key) => venues[key].status !== 'not_connected');
+  return connected ? 'Nothing above $1 in your apps yet.' : 'No app balances yet.';
+}

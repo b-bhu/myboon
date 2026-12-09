@@ -62,6 +62,7 @@ import {
 } from '@/features/wallet/wallet-summary.mapping';
 import {
   PORTFOLIO_APP_KEYS,
+  portfolioEmptyLine,
   portfolioRows,
   topFive,
   type AppPortfolioRow,
@@ -647,8 +648,11 @@ export const PortfolioSection = memo(function PortfolioSection({
             />
           );
         })}
-        {display !== null && list.length === 0 && !showSkeletons ? (
-          <Text style={styles.failLine}>{seg === 'spot' ? 'No spot holdings yet.' : 'No app balances yet.'}</Text>
+        {/* #1140: the loaded list is empty — say why: connected venues under
+            the dust line vs nothing held at all. Loading and failure keep
+            their own lines (skeleton rows, error rows, the Retry block). */}
+        {display !== null && state && list.length === 0 ? (
+          <Text style={styles.failLine}>{portfolioEmptyLine(seg, state.byApp)}</Text>
         ) : null}
         {moreCount > 0 && view === 'table' ? (
           <Pressable
