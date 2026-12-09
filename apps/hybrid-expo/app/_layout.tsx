@@ -50,21 +50,16 @@ export default function RootLayout() {
                           }}
                         />
                         <Stack.Screen name="spot" options={{ headerShown: false }} />
-                        <Stack.Screen name="portfolio" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/polymarket" options={{ headerShown: false }} />
-                        <Stack.Screen name="markets/polymarket/profile" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/polymarket/market/[slug]" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/polymarket/updown" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/polymarket/sport/[sport]/[slug]" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/polymarket/position/[conditionId]" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/pacifica" options={{ headerShown: false }} />
-                        <Stack.Screen name="markets/pacifica/profile" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/pacifica/[symbol]" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/phoenix" options={{ headerShown: false }} />
-                        <Stack.Screen name="markets/phoenix/profile" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/phoenix/[symbol]" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/meteora" options={{ headerShown: false }} />
-                        <Stack.Screen name="markets/meteora/profile" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/meteora/[poolAddress]" options={{ headerShown: false }} />
                     </Stack>
                   </ErrorBoundary>

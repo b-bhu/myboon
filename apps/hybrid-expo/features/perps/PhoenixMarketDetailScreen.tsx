@@ -696,7 +696,7 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
       marketName: market?.symbol ?? symbol,
       venueBadge: 'Phoenix',
       onBack: () => router.back(),
-      onInfoPress: () => router.push('/markets/phoenix/profile'),
+      onInfoPress: () => router.navigate({ pathname: '/', params: { openApp: 'phoenix' } }),
     },
     priceRow: {
       price: displayedPrice !== null ? formatPhoenixPrice(displayedPrice) : '--',

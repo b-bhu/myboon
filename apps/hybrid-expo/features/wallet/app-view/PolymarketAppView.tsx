@@ -7,8 +7,8 @@
  * the extracted pieces — the data (`usePolymarketPortfolioData`), account
  * setup and cash-out hooks, the three tab builders, `PolymarketSettingsSheet`
  * and the tab bar shared with `VenuePortfolioScreen` — nothing is copied from
- * the old screen. The old route `/markets/polymarket/profile` is untouched;
- * the settings stay reachable from the gear above the tabs.
+ * the old screen. The old route `/markets/polymarket/profile` is retired
+ * (#1138); the settings stay reachable from the gear above the tabs.
  *
  * #772 adds `PolymarketAppTop` (the three headline figures and the Deposit |
  * Withdraw strip) as the first child of this scroll, above the gear and the
@@ -19,9 +19,9 @@
  * #1065: the strip's Deposit and Withdraw taps no longer open Polymarket's
  * own sheets from here — they hand a Move prefill (`{ to: 'polymarket' }` /
  * `{ from: 'polymarket' }`) to the Wallet through `onOpenMove`, which closes
- * the app view and opens Move. The sheets keep their other entry points: the
- * settings sheet still runs handleWithdrawPress, and the old profile screen
- * still mounts DepositModal and WithdrawModal.
+ * the app view and opens Move. The sheet keeps its other entry point: the
+ * settings sheet still runs handleWithdrawPress, which mounts WithdrawModal
+ * here (the old profile screen that also mounted it is retired under #1138).
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -147,9 +147,9 @@ export function PolymarketAppView({
 
   // #1065: the strip hands Deposit and Withdraw to Move instead of the app's
   // own sheets — the Wallet closes the app view and opens Move with
-  // Polymarket prefilled (Deposit fills To, Withdraw fills From). The sheets
-  // keep their other entry points: the settings sheet still runs
-  // handleWithdrawPress, and the old profile screen still mounts both modals.
+  // Polymarket prefilled (Deposit fills To, Withdraw fills From). The sheet
+  // keeps its other entry point: the settings sheet still runs
+  // handleWithdrawPress and mounts WithdrawModal below.
   const handleOpenMoveDeposit = useCallback(
     () => onOpenMove?.({ to: 'polymarket' }),
     [onOpenMove],

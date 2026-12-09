@@ -133,8 +133,7 @@ export default function HomeScreen() {
   const walletAddress = wallet.connected ? wallet.address : null;
   // Home's total comes from the wallet summary — one `GET /wallet/summary` for
   // every app, keyed on the Solana address plus the Polymarket deposit wallet
-  // as `evm` (#912, #1005) — not from the phone-side fetchers
-  // (CombinedPortfolioScreen still uses those).
+  // as `evm` (#912, #1005) — not from the phone-side fetchers.
   // `summaryEvm` is the deposit wallet `usePolymarketWallet` resolves; null
   // until restored/enabled (server then answers Polymarket `not_connected`).
   // The owner address stays on `chainAddress`: chain row, Receive. Move's
@@ -374,11 +373,6 @@ export default function HomeScreen() {
           walletRefreshing={walletRefreshing}
           onWalletRefresh={handleWalletRefresh}
           onRetrySource={retryWalletSummary}
-          onOpenMeteora={() => router.push('/markets/meteora/profile')}
-          onOpenPhoenix={() => router.push('/markets/phoenix/profile')}
-          onOpenPacifica={() => router.push('/markets/pacifica/profile')}
-          onOpenPolymarket={() => router.push('/markets/polymarket/profile')}
-          onOpenSpot={() => router.push('/spot' as never)}
           prefillMint={prefillMint}
           onPrefillHandled={() => router.setParams({ prefillMint: undefined })}
           openApp={openApp}

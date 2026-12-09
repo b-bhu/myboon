@@ -806,7 +806,7 @@ export default function PolymarketDiscoverScreen() {
         )}
         right={(
           <AppProfileButton
-            onPress={() => router.push('/markets/polymarket/profile')}
+            onPress={() => router.navigate({ pathname: '/', params: { openApp: 'polymarket' } })}
             connected={Boolean(signer)}
             label="Open Polymarket profile"
             hint="View your Polymarket account, picks, and winnings"

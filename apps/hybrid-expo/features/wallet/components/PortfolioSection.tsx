@@ -141,23 +141,13 @@ export const PortfolioSection = memo(function PortfolioSection({
   solana,
   evm,
   summaryState,
-  onOpenPolymarket,
-  onOpenPhoenix,
-  onOpenPacifica,
-  onOpenMeteora,
   onSelectApp,
-  onOpenSpot,
 }: {
   solana: string | null;
   evm: string | null;
   /** Home's one `useWalletSummary` result (#1013): this section fetches nothing. */
   summaryState: UseWalletSummaryResult;
-  onOpenPolymarket: () => void;
-  onOpenPhoenix: () => void;
-  onOpenPacifica: () => void;
-  onOpenMeteora: () => void;
   onSelectApp?: (app: PortfolioAppSelectKey) => void;
-  onOpenSpot: () => void;
 }) {
   const { summary, loading, error, errorStatus, retry } = summaryState;
   const [seg, setSeg] = useState<'apps' | 'spot'>('apps');
@@ -252,24 +242,21 @@ export const PortfolioSection = memo(function PortfolioSection({
   // the table.
   const openAppRef = useRef<Partial<Record<PortfolioAppKey, () => void>>>({});
   // #855, #857, #856, #774: every app row resolves through portfolioRowOpen —
-  // with onSelectApp it dispatches `select` and the Wallet app view mounts
-  // (Polymarket included); without it the row keeps its old route. Table,
-  // Map and Cards all call the one openAppRow dispatcher below. The Spot row
-  // does its own select-or-legacy below (#844).
-  const openRow = (app: PortfolioAppKey, legacy: () => void) => {
+  // it dispatches `select` and the Wallet app view mounts (spot included).
+  // Table, Map and Cards all call the one openAppRow dispatcher below.
+  const openRow = (app: PortfolioAppKey) => {
     const action = portfolioRowOpen(app, onSelectApp !== undefined);
-    return action.type === 'select' ? () => onSelectApp?.(action.app) : legacy;
+    return action.type === 'select' ? () => onSelectApp?.(action.app) : undefined;
   };
   openAppRef.current = {
-    polymarket: openRow('polymarket', onOpenPolymarket),
-    phoenix: openRow('phoenix', onOpenPhoenix),
-    pacifica: openRow('pacifica', onOpenPacifica),
-    meteora: openRow('meteora', onOpenMeteora),
+    polymarket: openRow('polymarket'),
+    phoenix: openRow('phoenix'),
+    pacifica: openRow('pacifica'),
+    meteora: openRow('meteora'),
   };
-  const openSpotRef = useRef(onOpenSpot);
-  // #844: with onSelectApp the Solana Spot row opens the Spot app view; without
-  // it the row keeps the old /spot route.
-  openSpotRef.current = onSelectApp ? () => onSelectApp('spot') : onOpenSpot;
+  const openSpotRef = useRef<(() => void) | undefined>(undefined);
+  // #844: the Solana Spot row opens the Spot app view.
+  openSpotRef.current = onSelectApp ? () => onSelectApp('spot') : undefined;
   const openAppRow = useCallback((key: PortfolioAppKey) => openAppRef.current[key]?.(), []);
   const openSpotRow = useCallback(() => openSpotRef.current?.(), []);
 
