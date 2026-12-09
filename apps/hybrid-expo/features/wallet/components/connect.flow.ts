@@ -407,7 +407,10 @@ export function reduceConnectFlow(state: ConnectFlowState, event: ConnectFlowEve
       if (state.step.kind !== 'fail_login') return state;
       return { ...state, step: { kind: 'entry' }, history: [] };
     case 'login_succeeded':
-      if (state.step.kind !== 'otp') return state;
+      // #1115: the already-signed-in carry-on fires from 'entry' too — login
+      // is done, so the sheet moves to the wallet-setup step before setup
+      // runs, and a failure there lands in fail_setup like the verify path.
+      if (state.step.kind !== 'otp' && state.step.kind !== 'entry') return state;
       return {
         ...state,
         step: { kind: 'creating' },

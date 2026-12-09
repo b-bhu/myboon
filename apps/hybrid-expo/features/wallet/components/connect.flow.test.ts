@@ -103,6 +103,26 @@ describe('login and wallet setup stay separate (#316)', () => {
     assert.notEqual(CONNECT_COPY.setupTimeoutDetail, CONNECT_COPY.setupCreateDetail);
   });
 
+  it('the already-signed-in carry-on from entry reaches fail_setup with its retry (#1115)', () => {
+    const carried = reduceConnectFlow(INITIAL_CONNECT_FLOW, { type: 'login_succeeded' });
+    assert.equal(carried.step.kind, 'creating');
+    assert.equal(carried.setupOutstanding, true);
+    assert.equal(carried.setupAttempts, 0);
+    assert.equal(carried.setupFailure, null);
+
+    const failed = reduceConnectFlow(carried, {
+      type: 'wallet_setup_failed',
+      failure: classifyWalletSetupError(TIMEOUT_ERROR),
+    });
+    assert.equal(failed.step.kind, 'fail_setup');
+    assert.equal(failed.setupFailure, 'timeout');
+    assert.equal(failed.setupAttempts, 1);
+    assert.equal(sheetChrome(failed, {}).title, CONNECT_COPY.setupFailedTitle);
+
+    const retried = reduceConnectFlow(failed, { type: 'retry_wallet' });
+    assert.equal(retried.step.kind, 'creating');
+  });
+
   it('retry runs wallet setup again and does not return to the code step', () => {
     const failed = reduceConnectFlow(signedInCreating(), {
       type: 'wallet_setup_failed',
@@ -207,7 +227,9 @@ describe('the first sheet is email, then one external wallet', () => {
     assert.equal(emailEntryError(''), CONNECT_COPY.emailInvalid);
     assert.equal(emailEntryError('not-an-email'), CONNECT_COPY.emailInvalid);
     assert.equal(emailEntryError('  user@example.com  '), null);
-    assert.equal(reduceConnectFlow(INITIAL_CONNECT_FLOW, { type: 'login_succeeded' }).step.kind, 'entry');
+    // #1115: the already-signed-in carry-on moves 'entry' to the wallet-setup
+    // step, exactly like the verify path from 'otp'.
+    assert.equal(reduceConnectFlow(INITIAL_CONNECT_FLOW, { type: 'login_succeeded' }).step.kind, 'creating');
   });
 
   it('Continue sends the code, Back returns to the same form, and a send failure retries sign-in', () => {
@@ -267,7 +289,8 @@ describe('external wallet is the shared adapter and never Privy', () => {
     assert.equal(failed.linked, null);
     assert.equal(failed.externalError, 'Could not connect that wallet.');
     assert.equal(reduceConnectFlow(failed, { type: 'retry_wallet' }), failed);
-    assert.equal(reduceConnectFlow(failed, { type: 'login_succeeded' }).step.kind, 'entry');
+    // #1115: the carry-on starts wallet setup from this 'entry' too.
+    assert.equal(reduceConnectFlow(failed, { type: 'login_succeeded' }).step.kind, 'creating');
   });
 
   it('an external session opens the Wallet sheet, not Wallets, and cannot export', () => {
