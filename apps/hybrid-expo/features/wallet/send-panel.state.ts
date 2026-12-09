@@ -72,6 +72,37 @@ export function balanceText(balanceAtomic: string): string {
   return formatAtomicAmount(balanceAtomic, SEND_USDC_DECIMALS, 2);
 }
 
+/** The server caches the wallet summary for 15 seconds, so the second refetch waits 16 (#1132). */
+export const SEND_SECOND_REFETCH_MS = 16_000;
+
+/**
+ * The balance after a confirmed send (#1132): the balance before the send minus
+ * the amount, never below 0. Atomic strings in, atomic string out.
+ */
+export function sendBalanceAfter(balanceAtomic: string, amountAtomic: string): string {
+  const after = BigInt(balanceAtomic) - BigInt(amountAtomic);
+  return after < BigInt(0) ? '0' : after.toString();
+}
+
+/**
+ * The balance Send shows after a confirmed send (#1132).
+ * - No local figure: the latest summary balance (may be null).
+ * - A latest summary balance that is not one of the known-stale balances wins.
+ * - Otherwise the local figure stays: the server's old cached answer, a failed
+ *   refetch, or no new answer.
+ * `staleAtomics` lists every balance shown before a confirmed send since the
+ * address was set, so a second send does not let an older cached balance win.
+ */
+export function pickSendBalance(input: {
+  localAtomic: string | null;
+  staleAtomics: string[];
+  latestAtomic: string | null;
+}): string | null {
+  if (input.localAtomic === null) return input.latestAtomic;
+  if (input.latestAtomic !== null && !input.staleAtomics.includes(input.latestAtomic)) return input.latestAtomic;
+  return input.localAtomic;
+}
+
 /** Keep typed amount text to digits and one decimal point, at most 6 decimals. */
 export function sanitizeAmountText(text: string): string {
   return sanitizeAmountInput(text, SEND_USDC_DECIMALS);

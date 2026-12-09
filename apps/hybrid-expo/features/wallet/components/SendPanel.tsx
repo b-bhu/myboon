@@ -24,10 +24,13 @@ import { WALLET_ACTION_BODY_HEIGHT } from '@/features/wallet/wallet-mode';
 import { useWalletSummary } from '@/features/wallet/useWalletSummary';
 import {
   SEND_CHIPS,
+  SEND_SECOND_REFETCH_MS,
   SEND_USDC_DECIMALS,
   balanceText,
   chipAmountText,
+  pickSendBalance,
   sanitizeAmountText,
+  sendBalanceAfter,
   sendInputsLocked,
   sendAmountAtomic,
   sendAmountLabel,
@@ -40,6 +43,17 @@ import { useSendTransfer } from '@/features/wallet/useSendTransfer';
 import { SendSlider } from '@/features/wallet/components/SendSlider';
 import { SendStrip } from '@/features/wallet/components/SendStrip';
 
+/** The balance the panel holds after a confirmed send (#1132). Only in this panel's state. */
+interface SentBalance {
+  forAddress: string | null;
+  /** Balances shown before confirmed sends (the newest last): the server may still answer with these. */
+  staleAtomics: string[];
+  /** The balance after the send, shown at once. */
+  localAtomic: string;
+  /** The summary held at the send: the same object again is not a new answer. */
+  summaryAtSend: WalletSummary | null;
+}
+
 export function SendPanel({
   solanaAddress,
   onBusyChange,
@@ -49,12 +63,22 @@ export function SendPanel({
   onBusyChange?: (busy: boolean) => void;
 }) {
   const { summary, loading, error, retry } = useWalletSummary(solanaAddress, null);
-  // Issue #1120: after a done send the held summary still shows the balance
-  // from before the send. `sentFrom` keeps that summary, and the balance is
-  // unknown until the refetch brings a different one (or it fails).
-  const [sentFrom, setSentFrom] = useState<{ before: WalletSummary | null } | null>(null);
-  const balanceFresh = sentFrom === null || summary !== sentFrom.before;
-  const balanceAtomic = error === null && balanceFresh ? spotUsdcAtomic(summary) : null;
+  // Issue #1132: after a confirmed send, Send shows the balance before the send
+  // minus the amount, at once. The server's refetched summary only replaces it
+  // when its balance differs from the balance before the send.
+  const [sent, setSent] = useState<SentBalance | null>(null);
+  const activeSent = sent !== null && sent.forAddress === solanaAddress ? sent : null;
+  const refetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  let balanceAtomic: string | null;
+  if (activeSent === null) {
+    balanceAtomic = error === null ? spotUsdcAtomic(summary) : null;
+  } else {
+    balanceAtomic = pickSendBalance({
+      localAtomic: activeSent.localAtomic,
+      staleAtomics: activeSent.staleAtomics,
+      latestAtomic: summary === activeSent.summaryAtSend ? null : spotUsdcAtomic(summary),
+    });
+  }
   const [amount, setAmount] = useState('');
   const [address, setAddress] = useState('');
   const lockedRef = useRef(false);
@@ -79,10 +103,31 @@ export function SendPanel({
     balanceAtomic,
     ready,
     onConfirmed: () => {
-      setSentFrom({ before: summary });
+      // Issue #1132: a confirmed send only. The balance before the send minus the amount.
+      if (balanceAtomic !== null && amountAtomic !== null) {
+        setSent({
+          forAddress: solanaAddress,
+          staleAtomics: [...(activeSent?.staleAtomics ?? []), balanceAtomic],
+          localAtomic: sendBalanceAfter(balanceAtomic, amountAtomic),
+          summaryAtSend: summary,
+        });
+      }
       retry();
+      // The server cache is 15 seconds, so a second refetch after 16 brings the real balance (#1132).
+      if (refetchTimerRef.current !== null) clearTimeout(refetchTimerRef.current);
+      refetchTimerRef.current = setTimeout(() => {
+        refetchTimerRef.current = null;
+        retry();
+      }, SEND_SECOND_REFETCH_MS);
     },
   });
+  // The second refetch ends with the panel or with the address (#1132).
+  useEffect(() => {
+    return () => {
+      if (refetchTimerRef.current !== null) clearTimeout(refetchTimerRef.current);
+      refetchTimerRef.current = null;
+    };
+  }, [solanaAddress]);
   const locked = sendInputsLocked(transfer.stage);
   lockedRef.current = locked;
   const busy = transfer.stage === 'pending' || transfer.stage === 'checking';
