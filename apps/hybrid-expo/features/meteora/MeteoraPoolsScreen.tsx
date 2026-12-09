@@ -1,4 +1,4 @@
-import type { MeteoraPoolSummary } from '@myboon/shared/meteora';
+import type { MeteoraPoolSummary, MeteoraWindow } from '@myboon/shared/meteora';
 import { METEORA_MAX_PAGE_SIZE } from '@myboon/shared/meteora';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -27,6 +27,10 @@ import {
 } from '@/features/meteora/meteora.rows';
 import { hasOtherFeeTiers, poolTierGroups } from '@/features/meteora/meteora.pool-tiers';
 import { meteoraClient } from '@/features/meteora/meteora.client';
+import {
+  meteoraWindowSort,
+  METEORA_DEFAULT_WINDOW,
+} from '@/features/meteora/meteora.window';
 import { resolveTokenIdentities, useTokenIdentities } from '@/lib/token-identity';
 import { mintRef } from '@/lib/token-identity.core';
 import { useMeteoraPositionCount } from '@/features/meteora/useMeteoraPositionCount';
@@ -36,14 +40,6 @@ const METEORA = METEORA_COLORS;
 
 const PAGE_SIZE = 30;
 const SEARCH_DELAY_MS = 300;
-
-/** Server-side sort for each column; highest first. `fee_tvl_ratio_24h` accepted by the Data API (7 Dec 2026). */
-const SORT_API_VALUES: Record<MeteoraPoolSortKey, string> = {
-  fees: 'fee_24h:desc',
-  feeTvl: 'fee_tvl_ratio_24h:desc',
-  volume: 'volume_24h:desc',
-  tvl: 'tvl:desc',
-};
 
 export function MeteoraPoolsScreen() {
   const router = useRouter();
@@ -69,10 +65,16 @@ export function MeteoraPoolsScreen() {
   // #1090: Earning / Top fees sort the list; Favorites is the starred pools
   // (#1093) — before that issue it shows its empty state and loads nothing.
   const [segment, setSegment] = useState<MeteoraSegmentId>(METEORA_DEFAULT_SEGMENT);
+  // #1091: the reading window behind the three windowed numbers, the column
+  // headers and the sort keys. Default 24h (decided 8 Dec 2026); remembered
+  // in memory while the app stays open and never stored.
+  const [poolWindow, setPoolWindow] = useState<MeteoraWindow>(METEORA_DEFAULT_WINDOW);
   // Pool addresses the connected wallet has an open position in (the hint dot).
   const [positionPools, setPositionPools] = useState<Set<string>>(() => new Set());
 
-  const sortBy = SORT_API_VALUES[activeSort];
+  // The sort is always the active column's server key for the chosen window
+  // (meteora.window.ts); TVL sorts window-independently.
+  const sortBy = meteoraWindowSort(poolWindow, activeSort);
   // #1090: on Favorites the list is the user's starred pools (#1093); until
   // that issue the segment shows its empty state and asks the client for
   // nothing.
@@ -115,6 +117,7 @@ export function MeteoraPoolsScreen() {
         pageSize: PAGE_SIZE,
         query: searchQuery || undefined,
         sortBy,
+        window: poolWindow,
       });
 
       if (requestId.current !== nextRequestId) return;
@@ -132,7 +135,7 @@ export function MeteoraPoolsScreen() {
         setLoading(false);
       }
     }
-  }, [favoriteMode, searchQuery, sortBy]);
+  }, [favoriteMode, poolWindow, searchQuery, sortBy]);
 
   useFocusEffect(useCallback(() => {
     void loadFirstPage({ showLoading: false });
@@ -191,8 +194,8 @@ export function MeteoraPoolsScreen() {
     () => pools.map((pool) => meteoraToRow(pool, identities, {
       hasOtherTiers: hasOtherFeeTiers(pool, tierGroups),
       hasPosition: positionPools.has(pool.address),
-    })),
-    [pools, identities, tierGroups, positionPools],
+    }, poolWindow)),
+    [poolWindow, pools, identities, tierGroups, positionPools],
   );
 
   const onRefresh = useCallback(async () => {
@@ -214,6 +217,7 @@ export function MeteoraPoolsScreen() {
         pageSize: PAGE_SIZE,
         query: searchQuery || undefined,
         sortBy,
+        window: poolWindow,
       });
       if (requestId.current !== id) return;
       void resolveTokenIdentities(poolTokenRefs(result.data.items));
@@ -234,6 +238,7 @@ export function MeteoraPoolsScreen() {
     loading,
     loadingMore,
     page,
+    poolWindow,
     searchQuery,
     sortBy,
     favoriteMode,
@@ -263,6 +268,15 @@ export function MeteoraPoolsScreen() {
     }
   }, [segment]);
 
+  // #1091: choosing a window from the dropdown changes the three windowed
+  // numbers on every row, the column headers and the sort keys. With a
+  // windowed column sorted, `sortBy` changes and the focus effect reloads
+  // the list on the window's server key; TVL is window-independent, so the
+  // rows remap to the new window's numbers in place.
+  const onWindowChoose = useCallback((next: MeteoraWindow) => {
+    setPoolWindow(next);
+  }, []);
+
   // The profile icon opens the Wallet's Meteora view the same way the app's
   // `openApp=meteora` flow does (#866): Home picks the param up and the
   // Wallet selects the app view. The old /markets/meteora/profile route is
@@ -286,6 +300,8 @@ export function MeteoraPoolsScreen() {
         onOpenProfile={openWalletMeteora}
         segment={segment}
         onSegmentPress={onPressSegment}
+        window={poolWindow}
+        onWindowChoose={onWindowChoose}
         searchText={searchText}
         onSearchTextChange={setSearchText}
       />
@@ -306,6 +322,7 @@ export function MeteoraPoolsScreen() {
           rows={rows}
           activeSort={activeSort}
           onSortChange={onPressColumn}
+          window={poolWindow}
           iconReloadKey={iconReloadKey}
           loading={loading}
           refreshing={refreshing}

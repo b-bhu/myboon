@@ -6,6 +6,8 @@ export type MeteoraStrategy = 'spot' | 'curve' | 'bid_ask'
 export type MeteoraPositionStatus = 'open' | 'closed' | 'all'
 export type MeteoraTimeframe = '5m' | '30m' | '1h' | '2h' | '4h' | '12h' | '24h'
 export type MeteoraSortDirection = 'asc' | 'desc'
+/** The reading windows the Pools list offers (#1091). */
+export type MeteoraWindow = '1h' | '2h' | '4h' | '24h'
 
 export interface MeteoraClientConfig {
   rpcUrl?: string
@@ -57,6 +59,12 @@ export interface MeteoraTokenRef {
   verified: boolean | null
 }
 
+export interface MeteoraPoolWindowMetrics {
+  fees: string | null
+  volume: string | null
+  feeTvl: string | null
+}
+
 export interface MeteoraPoolSummary {
   address: string
   pair: string
@@ -67,6 +75,13 @@ export interface MeteoraPoolSummary {
   volume24hUsd: string | null
   fees24hUsd: string | null
   feeTvl24hPct: string | null
+  /**
+   * Windowed numbers for the four reading windows (#1091), keyed by the
+   * API's own window ids. The 24h fields above stay for pool detail and the
+   * wallet summary. Windows the API returns but the Pools list does not
+   * offer (30m, 12h) stay unmapped.
+   */
+  windows: Record<MeteoraWindow, MeteoraPoolWindowMetrics>
   baseFeePct: string | null
   dynamicFeePct: string | null
   apr24hPct: string | null
@@ -104,6 +119,13 @@ export interface MeteoraPoolQuery {
   pageSize?: number
   query?: string
   sortBy?: string
+  /**
+   * The reading window of the requested numbers (#1091). Rides on the
+   * request URL so the fetch cache key carries it; the sort keys for the
+   * windowed columns carry it too (`fee_1h:desc`, ...). Optional — callers
+   * without a window read the 24h numbers as before.
+   */
+  window?: MeteoraWindow
   minTvlUsd?: string
   includeUnverified?: boolean
 }

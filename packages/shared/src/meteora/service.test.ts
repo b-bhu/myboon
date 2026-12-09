@@ -40,9 +40,11 @@ const pool = {
   apr: 0.29552987949358933,
   apy: 193.613261018708,
   has_farm: false,
-  volume: { '24h': 35103340.46032323 },
-  fees: { '24h': 13243.07492366214 },
-  fee_tvl_ratio: { '24h': 0.29552987949358933 },
+  // Every window the Data API actually returns; the client maps the four
+  // the Pools list offers (1h, 2h, 4h, 24h) and leaves 30m/12h unmapped.
+  volume: { '30m': 100.5, '1h': 101.1, '2h': 102.2, '4h': 104.4, '12h': 108.8, '24h': 35103340.46032323 },
+  fees: { '30m': 10.5, '1h': 11.1, '2h': 12.2, '4h': 14.4, '12h': 18.8, '24h': 13243.07492366214 },
+  fee_tvl_ratio: { '30m': 0.1005, '1h': 0.1111, '2h': 0.1222, '4h': 0.1444, '12h': 0.1888, '24h': 0.29552987949358933 },
   is_blacklisted: false,
   tags: [],
 }
@@ -229,8 +231,111 @@ async function testDefaultFetchKeepsGlobalReceiver(): Promise<void> {
   }
 }
 
+/**
+ * The windowed numbers (#1091): for each offered window the summary carries
+ * that window's fees, volume and fee/TVL from the API's own `fees`,
+ * `volume` and `fee_tvl_ratio` records, the request URL carries the window
+ * (the fetch cache key) and the sent sort_by, and the existing 24h names
+ * keep reading the same numbers.
+ */
+async function testWindowedSummaryMapping(): Promise<void> {
+  const requested: string[] = []
+  const fetcher: typeof fetch = async (input) => {
+    requested.push(String(input))
+    return new Response(
+      JSON.stringify({ total: 1, pages: 1, current_page: 1, page_size: 20, data: [pool] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+  }
+
+  const client = new MeteoraDataApiClient({ fetch: fetcher })
+  const numbers = {
+    '1h': { fees: '11.1', volume: '101.1', feeTvl: '0.1111' },
+    '2h': { fees: '12.2', volume: '102.2', feeTvl: '0.1222' },
+    '4h': { fees: '14.4', volume: '104.4', feeTvl: '0.1444' },
+    '24h': { fees: '13243.07492366214', volume: '35103340.46032323', feeTvl: '0.29552987949358933' },
+  } as const
+
+  for (const window of ['1h', '2h', '4h', '24h'] as const) {
+    const result = await client.listPools({ sortBy: `fee_${window}:desc`, window })
+    const item = result.data.items[0]
+    assert.ok(item)
+    // The chosen window's numbers, mapped from the API's own field names.
+    assert.equal(item.windows[window].fees, numbers[window].fees)
+    assert.equal(item.windows[window].volume, numbers[window].volume)
+    assert.equal(item.windows[window].feeTvl, numbers[window].feeTvl)
+    // The request URL carries the window (cache key) and the window's sort key.
+    const url = requested.at(-1) ?? ''
+    assert.ok(url.includes(`window=${window}`), url)
+    assert.ok(url.includes(`sort_by=fee_${window}%3Adesc`), url)
+  }
+
+  // The 24h names keep working for the pool detail and wallet summary callers.
+  const summary = (await client.listPools()).data.items[0]
+  assert.ok(summary)
+  assert.equal(summary.fees24hUsd, summary.windows['24h'].fees)
+  assert.equal(summary.volume24hUsd, summary.windows['24h'].volume)
+  assert.equal(summary.feeTvl24hPct, summary.windows['24h'].feeTvl)
+}
+
+/** Windows the API returns but the Pools list does not offer stay unmapped. */
+async function testUnofferedWindowsStayUnmapped(): Promise<void> {
+  const fetcher: typeof fetch = async () =>
+    new Response(
+      JSON.stringify({ total: 1, pages: 1, current_page: 1, page_size: 20, data: [pool] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+
+  const client = new MeteoraDataApiClient({ fetch: fetcher })
+  const item = (await client.listPools()).data.items[0]
+  assert.ok(item)
+  // JS default sort: '24h' sorts before '2h' ('4' < 'h').
+  assert.deepEqual(Object.keys(item.windows).sort(), ['1h', '24h', '2h', '4h'])
+  const exposed = item.windows as unknown as Record<string, unknown>
+  assert.equal('30m' in exposed, false)
+  assert.equal('12h' in exposed, false)
+
+  // No window given: no window param goes on the request, default sort unchanged.
+  const probeUrls: string[] = []
+  const probe = new MeteoraDataApiClient({
+    fetch: async (input) => {
+      probeUrls.push(String(input))
+      return new Response(
+        JSON.stringify({ total: 0, pages: 0, current_page: 1, page_size: 20, data: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    },
+  })
+  await probe.listPools()
+  const url = probeUrls[0] ?? ''
+  assert.ok(!url.includes('window='))
+  assert.ok(url.includes('sort_by=volume_24h%3Adesc'))
+}
+
+/** Same column, different windows: the fetch cache key separates the windows. */
+async function testWindowSeparatesCacheEntries(): Promise<void> {
+  let calls = 0
+  const fetcher: typeof fetch = async () => {
+    calls += 1
+    return new Response(
+      JSON.stringify({ total: 1, pages: 1, current_page: 1, page_size: 20, data: [pool] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    )
+  }
+
+  const client = new MeteoraDataApiClient({ fetch: fetcher })
+  await client.listPools({ window: '1h', sortBy: 'tvl:desc' })
+  const second = await client.listPools({ window: '2h', sortBy: 'tvl:desc' })
+  // Same sort, different window — two requests, never another window's entry.
+  assert.equal(calls, 2)
+  assert.equal(second.data.items[0]?.windows['2h'].fees, '12.2')
+}
+
 await testDefaultFetchKeepsGlobalReceiver()
 await testPoolNormalizationAndCache()
+await testWindowedSummaryMapping()
+await testUnofferedWindowsStayUnmapped()
+await testWindowSeparatesCacheEntries()
 await testUnverifiedPoolsAreHidden()
 await testPortfolioTokensCarryHonestNulls()
 await testLimitOrderPoolTokensCarryHonestNulls()

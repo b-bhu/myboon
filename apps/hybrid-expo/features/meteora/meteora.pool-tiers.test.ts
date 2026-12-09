@@ -42,6 +42,12 @@ function pool(
     volume24hUsd: '10',
     fees24hUsd: '1',
     feeTvl24hPct: '1',
+    windows: {
+      '1h': { fees: null, volume: null, feeTvl: null },
+      '2h': { fees: null, volume: null, feeTvl: null },
+      '4h': { fees: null, volume: null, feeTvl: null },
+      '24h': { fees: '1', volume: '10', feeTvl: '1' },
+    },
     baseFeePct: '0.2',
     dynamicFeePct: null,
     apr24hPct: '5',

@@ -1,29 +1,46 @@
 /**
- * MeteoraPoolsHeader — the Pools screen's top block (#1090), drawn from the
- * mock's frames `Pools > list` (#pools-list) and `Pools > top fees segment`
- * (docs/design/meteora.mock.html, commit acc49182):
+ * MeteoraPoolsHeader — the Pools screen's top block (#1090/#1091), drawn
+ * from the mock's frames `Pools > list` (#pools-list) and `Pools > window
+ * dropdown` (#pools-window-dropdown) (docs/design/meteora.mock.html, commit
+ * acc49182):
  *
  * - the header bar: back button on the left, nothing in the middle, the
  *   AppProfileButton on the right (AppProfileButton's shared look and its
  *   connected-state border are untouched — the badge is an overlay here);
  * - row 1: the three segments (8 of 12 columns, the app's blue selection)
- *   with the window control ("24h") and the filter button beside them —
- *   both inert in this unit (their behavior is #1091 and #1092);
+ *   with the window control and the filter button beside them. The window
+ *   control (#1091) opens the mock's 176px popover anchored under its
+ *   button: the offered windows in mock order with the chosen one marked
+ *   and the one help line; the list stays visible behind it. The filter
+ *   button stays inert (its behavior is #1092);
  * - row 2: the search field, full width (DiscoverySearchField, 300 ms
  *   debounce stays in MeteoraPoolsScreen).
  *
  * Presentational: it renders state and callbacks the screen owns and never
- * fetches. The open-position count is the badge's only data, from
+ * fetches. The popover's open/close is local UI state; the CHOSEN window is
+ * the screen's (`window`), and choosing one goes through onWindowChoose.
+ * The open-position count is the badge's only data, from
  * useMeteoraPositionCount (null = unreadable → no badge).
  */
 
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import { Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import type { View as ViewRef } from 'react-native';
 
 import { AppProfileButton } from '@/components/AppProfileButton';
 import { DiscoverySearchField } from '@/features/discovery/DiscoverySearchField';
-import { meteoraSegment, METEORA_SEGMENTS } from '@/features/meteora/meteora.segments';
+import {
+  meteoraSegment,
+  METEORA_SEGMENTS,
+} from '@/features/meteora/meteora.segments';
+import {
+  METEORA_WINDOW_HELP,
+  METEORA_WINDOWS,
+} from '@/features/meteora/meteora.window';
 import { METEORA_COLORS, METEORA_TINTS } from '@/features/meteora/meteora.theme';
+
+import type { MeteoraWindow } from '@myboon/shared/meteora';
 
 export interface MeteoraPoolsHeaderProps {
   onBack: () => void;
@@ -35,6 +52,10 @@ export interface MeteoraPoolsHeaderProps {
   onOpenProfile: () => void;
   segment: string;
   onSegmentPress: (id: 'earning' | 'topFees' | 'favorites') => void;
+  /** The chosen reading window (#1091) — the control's label and the chosen popover row. */
+  window: MeteoraWindow;
+  /** Choosing a window in the popover; the screen re-sorts and remaps the rows. */
+  onWindowChoose: (window: MeteoraWindow) => void;
   searchText: string;
   onSearchTextChange: (value: string) => void;
 }
@@ -46,6 +67,8 @@ export function MeteoraPoolsHeader({
   onOpenProfile,
   segment,
   onSegmentPress,
+  window,
+  onWindowChoose,
   searchText,
   onSearchTextChange,
 }: MeteoraPoolsHeaderProps) {
@@ -53,6 +76,32 @@ export function MeteoraPoolsHeader({
   // The same wording the mock's profile button carries ("Meteora profile, N
   // open positions"); with no readable count the label stays plain.
   const profileLabel = count != null ? `Meteora profile, ${count} open positions` : 'Meteora profile';
+
+  const { width: windowWidth } = useWindowDimensions();
+  const windowControlRef = useRef<ViewRef>(null);
+  // Local only — opening the popover is pure UI; the chosen window lives in
+  // the screen, where the fetch, the sort and the row mapping read it.
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerAnchor, setPickerAnchor] = useState<{ top: number; right: number } | null>(null);
+
+  const openPicker = useCallback(() => {
+    // Anchor under the button, mock-style ("176px popover anchored under its
+    // button"): right edge aligned with the control, 4px below it.
+    windowControlRef.current?.measureInWindow((x, y, width, height) => {
+      setPickerAnchor({ top: y + height + 4, right: windowWidth - x - width });
+      setPickerOpen(true);
+    });
+  }, [windowWidth]);
+
+  const closePicker = useCallback(() => setPickerOpen(false), []);
+
+  const chooseWindow = useCallback(
+    (next: MeteoraWindow) => {
+      setPickerOpen(false);
+      onWindowChoose(next);
+    },
+    [onWindowChoose],
+  );
 
   return (
     <View>
@@ -114,11 +163,18 @@ export function MeteoraPoolsHeader({
           })}
         </View>
 
-        {/* Window control — shows the default window only; the dropdown is #1091. */}
-        <View style={styles.windowControl}>
-          <Text style={styles.windowText}>24h</Text>
+        {/* Window control (#1091): shows the chosen window; tap opens the popover. */}
+        <Pressable
+          ref={windowControlRef}
+          onPress={openPicker}
+          accessibilityRole="button"
+          accessibilityLabel="Reading window"
+          accessibilityState={{ expanded: pickerOpen }}
+          style={({ pressed }) => [styles.windowControl, pressed && styles.pressed]}
+        >
+          <Text style={styles.windowText}>{window}</Text>
           <MaterialIcons name="expand-more" size={14} color={METEORA_COLORS.text} />
-        </View>
+        </Pressable>
 
         {/* Filter button — inert placeholder; the filter sheet is #1092. */}
         <View style={styles.filterButton}>
@@ -146,6 +202,50 @@ export function MeteoraPoolsHeader({
           />
         </View>
       </View>
+
+      {/* The mock's `.pop`: a transparent full-screen Modal keeps the list
+          visible behind the popover and closes it on a tap outside. The
+          popover itself is 176px, 40px rows, chosen window marked. */}
+      <Modal
+        transparent
+        visible={pickerOpen}
+        animationType="none"
+        statusBarTranslucent
+        onRequestClose={closePicker}
+      >
+        <Pressable
+          onPress={closePicker}
+          accessibilityRole="button"
+          accessibilityLabel="Close window options"
+          style={styles.popoverBackdrop}
+        />
+        {pickerAnchor ? (
+          <View style={[styles.windowPopover, { top: pickerAnchor.top, right: pickerAnchor.right }]}>
+            {METEORA_WINDOWS.map((option) => {
+              const selected = option === window;
+              return (
+                <Pressable
+                  key={option}
+                  onPress={() => chooseWindow(option)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Use the ${option} window`}
+                  accessibilityState={{ selected }}
+                  style={({ pressed }) => [
+                    styles.windowOption,
+                    selected && styles.windowOptionOn,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={[styles.windowOptionLabel, selected && styles.windowOptionLabelOn]}>
+                    {option}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            <Text style={styles.windowHelp}>{METEORA_WINDOW_HELP}</Text>
+          </View>
+        ) : null}
+      </Modal>
     </View>
   );
 }
@@ -262,6 +362,55 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: METEORA_COLORS.border,
     borderRadius: 6,
+  },
+
+  // Window popover (mock `.pop`, #pools-window-dropdown)
+  popoverBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  windowPopover: {
+    position: 'absolute',
+    width: 176,
+    backgroundColor: METEORA_COLORS.surface,
+    borderWidth: 1,
+    borderColor: METEORA_COLORS.border,
+    borderRadius: 8,
+    padding: 4,
+  },
+  windowOption: {
+    width: '100%',
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  windowOptionOn: {
+    backgroundColor: METEORA_TINTS.selected,
+    borderColor: METEORA_TINTS.selectedBorder,
+  },
+  windowOptionLabel: {
+    color: METEORA_COLORS.textDim,
+    fontFamily: 'monospace',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  windowOptionLabelOn: {
+    color: METEORA_COLORS.text,
+  },
+  windowHelp: {
+    color: METEORA_COLORS.textFaint,
+    fontSize: 11,
+    lineHeight: 15,
+    paddingLeft: 12,
+    paddingRight: 12,
+    paddingTop: 4,
+    paddingBottom: 8,
   },
 
   // Row 2: the search field, full width (the mock's .search: 40px, radius 8)

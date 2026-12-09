@@ -37,6 +37,7 @@ import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
 import { tokens } from '@/theme/tokens';
 
 import type { MeteoraPoolRow, MeteoraPoolSortKey } from '@/features/meteora/meteora.rows';
+import type { MeteoraWindow } from '@myboon/shared/meteora';
 import type { MarketListTheme } from '@/features/markets/venue.contract';
 
 export interface MeteoraPoolListError {
@@ -54,6 +55,11 @@ export interface MeteoraPoolListProps {
   /** Which column the list is sorted by — that header title is marked. */
   activeSort: MeteoraPoolSortKey;
   onSortChange: (key: MeteoraPoolSortKey) => void;
+  /**
+   * The chosen reading window (#1091): the windowed column headers
+   * ("Fees 1h" and so on) name it; TVL stays "now".
+   */
+  window: MeteoraWindow;
   loading: boolean;
   refreshing: boolean;
   onRefresh: () => void;
@@ -88,6 +94,7 @@ export function MeteoraPoolList({
   rows,
   activeSort,
   onSortChange,
+  window,
   loading,
   refreshing,
   onRefresh,
@@ -163,7 +170,7 @@ export function MeteoraPoolList({
             key={column.key}
             onPress={() => onSortChange(column.key)}
             accessibilityRole="button"
-            accessibilityLabel={`Sort pools by ${column.label}${column.window === 'now' ? '' : ` (${column.window})`}`}
+            accessibilityLabel={`Sort pools by ${column.label}${column.windowed ? ` (${window})` : ''}`}
             accessibilityState={{ selected: column.key === activeSort }}
             style={({ pressed }) => [styles.columnSlot, { width: column.width }, pressed && styles.columnPressed]}
           >
@@ -173,7 +180,7 @@ export function MeteoraPoolList({
             >
               {column.label}
             </Text>
-            <Text style={styles.thWindow}>{column.window}</Text>
+            <Text style={styles.thWindow}>{column.windowed ? window : 'now'}</Text>
           </Pressable>
         ))}
       </View>

@@ -68,6 +68,7 @@ export type {
   MeteoraPoolDetail,
   MeteoraPoolQuery,
   MeteoraPoolSummary,
+  MeteoraPoolWindowMetrics,
   MeteoraProtocolMetrics,
   MeteoraPortfolio,
   MeteoraPortfolioPool,
@@ -91,6 +92,7 @@ export type {
   MeteoraTransactionPlan,
   MeteoraTransactionPlanPreview,
   MeteoraTransactionPlanStep,
+  MeteoraWindow,
   MeteoraZapInPreview,
   MeteoraZapInRequest,
 } from './types.js'

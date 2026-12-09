@@ -13,6 +13,7 @@ import type {
   MeteoraPoolDetail,
   MeteoraPoolQuery,
   MeteoraPoolSummary,
+  MeteoraPoolWindowMetrics,
   MeteoraProtocolMetrics,
   MeteoraPortfolio,
   MeteoraPortfolioQuery,
@@ -22,6 +23,7 @@ import type {
   MeteoraResult,
   MeteoraTokenRef,
   MeteoraTokenSummary,
+  MeteoraWindow,
 } from './types.js'
 
 interface CachePolicy {
@@ -199,10 +201,29 @@ function normalizePortfolioToken(
   }
 }
 
+/**
+ * One window's fees/volume/fee-tvl numbers, straight from the API's own
+ * `fees`, `volume` and `fee_tvl_ratio` records (`raw.fees?.['1h']` and so
+ * on). Windows the lists do not read (30m, 12h) stay unmapped (#1091).
+ */
+function poolWindowMetrics(raw: RawPool, window: MeteoraWindow): MeteoraPoolWindowMetrics {
+  return {
+    fees: numberString(raw.fees?.[window]),
+    volume: numberString(raw.volume?.[window]),
+    feeTvl: numberString(raw.fee_tvl_ratio?.[window]),
+  }
+}
+
 function normalizePool(raw: RawPool): MeteoraPoolDetail {
   const tokenX = normalizeToken(raw.token_x)
   const tokenY = normalizeToken(raw.token_y)
   const approvedByMeteora = !raw.is_blacklisted && tokenX.verified && tokenY.verified
+  const windows: Record<MeteoraWindow, MeteoraPoolWindowMetrics> = {
+    '1h': poolWindowMetrics(raw, '1h'),
+    '2h': poolWindowMetrics(raw, '2h'),
+    '4h': poolWindowMetrics(raw, '4h'),
+    '24h': poolWindowMetrics(raw, '24h'),
+  }
 
   return {
     address: raw.address,
@@ -211,9 +232,10 @@ function normalizePool(raw: RawPool): MeteoraPoolDetail {
     tokenY,
     currentPrice: numberString(raw.current_price),
     tvlUsd: numberString(raw.tvl),
-    volume24hUsd: numberString(raw.volume?.['24h']),
-    fees24hUsd: numberString(raw.fees?.['24h']),
-    feeTvl24hPct: numberString(raw.fee_tvl_ratio?.['24h']),
+    volume24hUsd: windows['24h'].volume,
+    fees24hUsd: windows['24h'].fees,
+    feeTvl24hPct: windows['24h'].feeTvl,
+    windows,
     baseFeePct: numberString(raw.pool_config?.base_fee_pct),
     dynamicFeePct: numberString(raw.dynamic_fee_pct),
     apr24hPct: numberString(raw.apr),
@@ -285,8 +307,18 @@ export class MeteoraDataApiClient {
         page,
         page_size: pageSize,
         query: query.query,
+        // `sortBy` passes through as the API's own `sort_by`, so the
+        // window-specific keys (`fee_1h:desc`, `volume_4h:desc`, ...) work —
+        // all of them verified live on 9 Dec 2026 (the server applies each
+        // one; page order matched a client-side sort on the same field).
         sort_by: query.sortBy ?? 'volume_24h:desc',
         filter_by: filters.join(' && '),
+        // The window rides on the URL so the fetch cache key carries it
+        // (#1091) — switching windows never reuses another window's entry,
+        // not even under the window-independent `tvl` sort. The live pools
+        // endpoint accepts (and ignores) the extra param: 200 with the
+        // sort order intact, checked 9 Dec 2026.
+        window: query.window,
       },
       METEORA_CACHE_POLICY.pools,
     )
