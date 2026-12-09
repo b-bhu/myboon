@@ -2,14 +2,23 @@
  * Unit tests for the same-pair fee-tier grouping behind the pool rows'
  * ▾ mark (#1089).
  *
+ * #1134: the last describe is a source check — it reads the tier-tap push
+ * handlers out of the two screens the tiers sheet is opened from and pins
+ * the close-before-push order, the same style as
+ * features/wallet/components/connect.flow.test.ts.
+ *
  * Run: pnpm --filter hybrid-expo test:markets
  *
  * Pure — imports only meteora.pool-tiers.ts and the `MeteoraPoolSummary`
- * type. No React Native, no fetching.
+ * type. No React Native, no fetching (node:fs/path/url are the source
+ * check's readers only).
  */
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   capPairTiers,
@@ -244,5 +253,59 @@ describe('pairTiersRows', () => {
       new Map(rows.map((row) => [row.address, row.isNew])),
       new Map([['fresh', true], ['plain', false]]),
     );
+  });
+});
+
+describe('a tier row\'s tap closes the sheet before the push (#1134)', () => {
+  // The tiers sheet's react-native Modal covers every screen the navigator
+  // pushes, so a tier-tap push handler that leaves the sheet open shows the
+  // user nothing but the unchanged sheet (#1134). Both screens' tier-tap
+  // handlers must close their sheet first, then push — the repo's own
+  // close-then-push pattern (TokenSheet's `onClose(); router.push(...)`).
+  // Each it reads one handler out of its screen source and pins the order.
+
+  const meteoraDir = dirname(fileURLToPath(import.meta.url));
+
+  function screenSource(file: string): string {
+    return readFileSync(join(meteoraDir, file), 'utf8');
+  }
+
+  /** One handler's source, from its `const` to the next top-level block. */
+  function handlerBody(file: string, startNeedle: string, endNeedle: string): string {
+    const text = screenSource(file);
+    const start = text.indexOf(startNeedle);
+    assert.ok(start >= 0, `${file}: ${startNeedle} not found`);
+    const end = text.indexOf(endNeedle, start);
+    assert.ok(end > start, `${file}: ${endNeedle} not found after ${startNeedle}`);
+    return text.slice(start, end);
+  }
+
+  function assertClosesThenPushes(file: string, body: string, closeCall: string): void {
+    const closeAt = body.indexOf(closeCall);
+    assert.ok(closeAt >= 0, `${file}: the tier-tap handler never closes the sheet (${closeCall})`);
+    const pushAt = body.indexOf('router.push');
+    assert.ok(pushAt >= 0, `${file}: the tier-tap handler never calls router.push`);
+    assert.ok(
+      closeAt < pushAt,
+      `${file}: the sheet must close before router.push, not after`,
+    );
+  }
+
+  it('MeteoraPoolsScreen: onPressPoolAddress closes the sheet, then pushes', () => {
+    const body = handlerBody(
+      'MeteoraPoolsScreen.tsx',
+      'const onPressPoolAddress',
+      'const onToggleRowFavorite',
+    );
+    assertClosesThenPushes('MeteoraPoolsScreen.tsx', body, 'setTiersPool(null)');
+  });
+
+  it('MeteoraPoolPhaseTwoScreen: onOpenTierPool closes the sheet, then pushes', () => {
+    const body = handlerBody(
+      'MeteoraPoolPhaseTwoScreen.tsx',
+      'const onOpenTierPool',
+      'useEffect(() => {',
+    );
+    assertClosesThenPushes('MeteoraPoolPhaseTwoScreen.tsx', body, 'setTiersSheetOpen(false)');
   });
 });

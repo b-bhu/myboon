@@ -686,7 +686,7 @@ function PoolLeadCopy({
                 accessibilityRole="button"
                 accessibilityLabel="Other fee tiers of this pair"
                 hitSlop={6}
-                style={({ pressed }) => [styles.tiersMarkSlot, pressed && styles.tiersMarkPressed]}
+                style={({ pressed }) => [pressed && styles.tiersMarkPressed]}
               >
                 <Text style={styles.tiersMark}>▾</Text>
               </Pressable>
@@ -1068,11 +1068,10 @@ function makeStyles(theme: MarketListTheme) {
       color: theme.textDim,
       marginTop: 2,
     },
-    // #1124: the ▾'s tap-target slot (the mark itself keeps its own style
-    // inside), and the two pressed states of the tiers targets.
-    tiersMarkSlot: {
-      marginTop: 2,
-    },
+    // #1134: #1124's tap-target slot carried its own `marginTop: 2` on top
+    // of the mark's, doubling the push — the ▾ sat 2 dp lower than the
+    // pre-#1124 mark. The slot is gone; the mark keeps its own alignment.
+    // The tiers-tap pressed state stays (the second is the pinned copy's).
     tiersMarkPressed: {
       opacity: 0.5,
     },

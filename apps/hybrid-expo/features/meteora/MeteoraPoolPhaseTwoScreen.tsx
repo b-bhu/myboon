@@ -423,9 +423,13 @@ export function MeteoraPoolPhaseTwoScreen({
   }, [walletMeteoraPositions]);
 
   // A tier row's tap opens that pool's detail; the open pool's own row
-  // stays put ("this pool").
+  // stays put ("this pool"). #1134: the sheet's Modal would cover the
+  // pushed screen, so the sheet closes first — close, then push. The
+  // early return stays ahead of that: "this pool"'s tap still does
+  // nothing (and its row is disabled).
   const onOpenTierPool = useCallback((tierAddress: string) => {
     if (!pool || tierAddress === pool.address) return;
+    setTiersSheetOpen(false);
     router.push({
       pathname: '/markets/meteora/[poolAddress]',
       params: { poolAddress: tierAddress },
