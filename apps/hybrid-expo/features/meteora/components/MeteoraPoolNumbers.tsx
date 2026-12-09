@@ -11,6 +11,11 @@
  * Presentational: labels and values come from meteora.pool-numbers.ts
  * (pure, unit-tested). While the pool read has not landed the block shows
  * static skeletons — the screen never opens on a blank area (#1095).
+ *
+ * #1110: the block sits inside the pool screen's full-bleed chart wrapper,
+ * so its own horizontal padding is the screen's METEORA_SCREEN_MARGIN
+ * gutter — the numbers and the farm line start at the same 16 dp edge as
+ * the rest of the screen's blocks, with no double padding.
  */
 
 import { StyleSheet, Text, View } from 'react-native';
@@ -19,6 +24,7 @@ import {
   buildMeteoraPoolNumbers,
   type MeteoraPoolNumbersModel,
 } from '@/features/meteora/meteora.pool-numbers';
+import { METEORA_SCREEN_MARGIN } from '@/features/meteora/meteora.layout';
 import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
 
 import type { MeteoraPoolSummary, MeteoraWindow } from '@myboon/shared/meteora';
@@ -76,7 +82,9 @@ export function MeteoraPoolNumbers({ pool, window, loading }: MeteoraPoolNumbers
 const styles = StyleSheet.create({
   block: {
     gap: 6,
-    paddingHorizontal: 12,
+    // #1110: this is the screen's side gutter — the block sits inside the
+    // full-bleed chart wrapper, so nothing else adds horizontal padding.
+    paddingHorizontal: METEORA_SCREEN_MARGIN,
     paddingVertical: 4,
   },
   row: {

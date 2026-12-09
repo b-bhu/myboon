@@ -119,6 +119,7 @@ import { notifyWalletDataChanged, subscribeWalletDataChanged } from '@/features/
 import { MarketScreen } from '@/features/markets/MarketScreen';
 import { AppProfileButton } from '@/components/AppProfileButton';
 import { MeteoraPoolNumbers } from '@/features/meteora/components/MeteoraPoolNumbers';
+import { METEORA_SCREEN_MARGIN } from '@/features/meteora/meteora.layout';
 import { useMeteoraPositionCount } from '@/features/meteora/useMeteoraPositionCount';
 import {
   METEORA_DEFAULT_WINDOW,
@@ -1473,6 +1474,9 @@ export function MeteoraPoolPhaseTwoScreen({
 
   // #1095: the top of the screen is never empty — the four numbers block
   // (skeleton until the pool lands) above the chart, which mounts open.
+  // #1110: the block escapes the screen gutter only for the price chart's
+  // full-bleed canvas; the numbers block, the title, the timeframe row and
+  // the legend stay inside the METEORA_SCREEN_MARGIN gutter.
   const chartBody = (
     <View style={styles.fullWidthChart}>
       <MeteoraPoolNumbers pool={pool} window={poolWindow} loading={!pool} />
@@ -1508,7 +1512,9 @@ export function MeteoraPoolPhaseTwoScreen({
       </Pressable>
     </View>
   ) : (
-    <>
+    // #1110: the on-screen notices sit inside the same side margin as the
+    // rest of the screen's blocks.
+    <View style={styles.screenSideMargin}>
       {stalePool ? (
         <InlineNotice
           tone="warning"
@@ -1567,7 +1573,7 @@ export function MeteoraPoolPhaseTwoScreen({
           <Text style={styles.explorerLinkText}>View transaction</Text>
         </Pressable>
       ) : null}
-    </>
+    </View>
   );
 
   // The moved position draft form — amount + range + distribution, with the
@@ -1949,8 +1955,11 @@ export function MeteoraPoolPhaseTwoScreen({
     // #1098: the block sits under the chart (the shared slot; RangeNewsStrip,
     // RsiPane and NewsRail render nothing here) and hides itself when the
     // wallet holds no positions in this pool or the read fails.
+    // #1110: it stays inside the screen's side margin.
     positionsBody: pool && walletReady && wallet.address ? (
-      <MeteoraPoolPositions pool={pool} walletAddress={wallet.address} />
+      <View style={styles.screenSideMargin}>
+        <MeteoraPoolPositions pool={pool} walletAddress={wallet.address} />
+      </View>
     ) : null,
     rsi: rsiData ?? undefined,
     newsStories: [] as readonly never[],
@@ -2326,13 +2335,27 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: METEORA_COLORS.screen,
   },
+  // #1110: the chart block escapes the screen gutter only so the price
+  // chart's canvas runs edge to edge; the block's own padding puts the
+  // numbers block, the "Price Chart" title, the timeframe row and the legend
+  // back inside the METEORA_SCREEN_MARGIN gutter. Margin and padding must
+  // stay exactly balanced against the constant.
   fullWidthChart: {
-    marginHorizontal: -16,
+    marginHorizontal: -METEORA_SCREEN_MARGIN,
+    paddingHorizontal: METEORA_SCREEN_MARGIN,
+  },
+  // #1110: blocks outside the chart block (the on-screen notices and the
+  // positions block below the chart) sit inside the same gutter.
+  screenSideMargin: {
+    marginHorizontal: METEORA_SCREEN_MARGIN,
   },
   // Chart skeleton (#1095): the never-empty loading state for the chart body.
+  // #1110: its bars stay inside the screen gutter while the canvas is
+  // full-bleed.
   chartSkeleton: {
     minHeight: 232,
-    padding: 8,
+    paddingVertical: 8,
+    paddingHorizontal: METEORA_SCREEN_MARGIN,
     gap: 10,
     justifyContent: 'flex-start',
   },
@@ -2459,7 +2482,7 @@ const styles = StyleSheet.create({
   // Inline notice (pool fetch failed)
   noticeCard: {
     padding: 14,
-    marginHorizontal: 16,
+    marginHorizontal: METEORA_SCREEN_MARGIN,
     gap: 6,
     alignItems: 'center',
     borderRadius: 12,
