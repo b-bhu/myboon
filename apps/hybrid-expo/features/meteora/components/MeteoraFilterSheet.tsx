@@ -43,6 +43,12 @@ import {
 import { METEORA_COLORS, METEORA_TINTS } from '@/features/meteora/meteora.theme';
 import { formatCount, formatFee } from '@/lib/format';
 
+// #1108: the shell's default backdrop is a flex:1 view stacked above the
+// sheet (min-height = window height), which pushed this sheet below the
+// visible area — the modal opened as a blank dimmed page. As on Polymarket
+// (and the old Meteora sort sheet), the two styles below put the dimmed
+// backdrop absolutely positioned behind a bottom-anchored root.
+
 export interface MeteoraFilterSheetProps {
   visible: boolean;
   onClose: () => void;
@@ -126,7 +132,8 @@ export function MeteoraFilterSheet({
       title="Filters"
       statusBarTranslucent
       padBottomToSafeArea
-      backdropColor={METEORA_TINTS.backdrop}
+      rootStyle={styles.sheetRoot}
+      backdropStyle={styles.sheetBackdrop}
       sheetStyle={styles.sheet}
       grabberStyle={styles.grabber}
       titleRowStyle={styles.titleRow}
@@ -222,6 +229,18 @@ export function MeteoraFilterSheet({
 }
 
 const styles = StyleSheet.create({
+  // #1108: the backdrop is absolutely positioned behind the sheet and the
+  // root anchors the content to the bottom, so the shell's stacked default
+  // backdrop cannot push this sheet below the screen.
+  sheetRoot: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  sheetBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: METEORA_TINTS.backdrop,
+  },
+
   // The mock's .sheet: 12px top corners over the list, card surface.
   sheet: {
     backgroundColor: METEORA_COLORS.surface,
