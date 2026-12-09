@@ -103,8 +103,10 @@ export function MeteoraFilterSheet({
   const reset = () => {
     const defaults = meteoraDefaultFilters();
     // Reset restores the default state as a real apply: the list and the
-    // button badge follow while the sheet stays open.
-    setDraft(defaults);
+    // button badge follow while the sheet stays open. change() (not
+    // setDraft) so onDraftChange reports the defaults and the screen's
+    // count effect re-runs — the button reflects the default state.
+    change(defaults);
     onApply(defaults);
   };
 
