@@ -46,8 +46,8 @@ import { SendStrip } from '@/features/wallet/components/SendStrip';
 /** The balance the panel holds after a confirmed send (#1132). Only in this panel's state. */
 interface SentBalance {
   forAddress: string | null;
-  /** The balance the panel used when the swipe happened. */
-  beforeAtomic: string;
+  /** Balances shown before confirmed sends (the newest last): the server may still answer with these. */
+  staleAtomics: string[];
   /** The balance after the send, shown at once. */
   localAtomic: string;
   /** The summary held at the send: the same object again is not a new answer. */
@@ -75,7 +75,7 @@ export function SendPanel({
   } else {
     balanceAtomic = pickSendBalance({
       localAtomic: activeSent.localAtomic,
-      beforeAtomic: activeSent.beforeAtomic,
+      staleAtomics: activeSent.staleAtomics,
       latestAtomic: summary === activeSent.summaryAtSend ? null : spotUsdcAtomic(summary),
     });
   }
@@ -107,7 +107,7 @@ export function SendPanel({
       if (balanceAtomic !== null && amountAtomic !== null) {
         setSent({
           forAddress: solanaAddress,
-          beforeAtomic: balanceAtomic,
+          staleAtomics: [...(activeSent?.staleAtomics ?? []), balanceAtomic],
           localAtomic: sendBalanceAfter(balanceAtomic, amountAtomic),
           summaryAtSend: summary,
         });

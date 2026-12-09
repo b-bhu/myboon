@@ -87,17 +87,19 @@ export function sendBalanceAfter(balanceAtomic: string, amountAtomic: string): s
 /**
  * The balance Send shows after a confirmed send (#1132).
  * - No local figure: the latest summary balance (may be null).
- * - A latest summary balance that differs from the balance before the send wins.
+ * - A latest summary balance that is not one of the known-stale balances wins.
  * - Otherwise the local figure stays: the server's old cached answer, a failed
  *   refetch, or no new answer.
+ * `staleAtomics` lists every balance shown before a confirmed send since the
+ * address was set, so a second send does not let an older cached balance win.
  */
 export function pickSendBalance(input: {
   localAtomic: string | null;
-  beforeAtomic: string | null;
+  staleAtomics: string[];
   latestAtomic: string | null;
 }): string | null {
   if (input.localAtomic === null) return input.latestAtomic;
-  if (input.latestAtomic !== null && input.latestAtomic !== input.beforeAtomic) return input.latestAtomic;
+  if (input.latestAtomic !== null && !input.staleAtomics.includes(input.latestAtomic)) return input.latestAtomic;
   return input.localAtomic;
 }
 

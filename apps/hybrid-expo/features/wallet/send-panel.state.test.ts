@@ -121,17 +121,30 @@ test('send balance after a send: subtract, floor at 0', () => {
 
 // Issue #1132: the old cached balance is ignored, a different one wins, no local figure falls back to the summary.
 test('send balance pick: old cached balance ignored, different balance wins, no local figure uses the summary', () => {
-  const before = '7279500';
+  const stale = ['7279500'];
   const local = '5279500';
   // The server's old cached answer (same as before the send) keeps the local figure.
-  assert.equal(pickSendBalance({ localAtomic: local, beforeAtomic: before, latestAtomic: before }), local);
+  assert.equal(pickSendBalance({ localAtomic: local, staleAtomics: stale, latestAtomic: '7279500' }), local);
   // A failed refetch or no new answer keeps the local figure.
-  assert.equal(pickSendBalance({ localAtomic: local, beforeAtomic: before, latestAtomic: null }), local);
+  assert.equal(pickSendBalance({ localAtomic: local, staleAtomics: stale, latestAtomic: null }), local);
   // A balance different from before the send replaces the local figure.
-  assert.equal(pickSendBalance({ localAtomic: local, beforeAtomic: before, latestAtomic: '5279500' }), '5279500');
+  assert.equal(pickSendBalance({ localAtomic: local, staleAtomics: stale, latestAtomic: '5279500' }), '5279500');
   // No local figure: the summary balance, or unknown.
-  assert.equal(pickSendBalance({ localAtomic: null, beforeAtomic: before, latestAtomic: '3000000' }), '3000000');
-  assert.equal(pickSendBalance({ localAtomic: null, beforeAtomic: before, latestAtomic: null }), null);
+  assert.equal(pickSendBalance({ localAtomic: null, staleAtomics: stale, latestAtomic: '3000000' }), '3000000');
+  assert.equal(pickSendBalance({ localAtomic: null, staleAtomics: stale, latestAtomic: null }), null);
+});
+
+// Issue #1132: two confirmed sends within 15 seconds. The server may keep answering the balance from before the first send.
+test('send balance pick: two sends, the old balance stays ignored, the true new balance wins', () => {
+  // B0 = 7279500 before send 1 (2 USDC); L1 = 5279500 after send 1; send 2 is 1 USDC, so L2 = 4279500.
+  const stale = ['7279500', '5279500'];
+  const local = '4279500';
+  // The cache still answers B0: ignored, the local figure stays.
+  assert.equal(pickSendBalance({ localAtomic: local, staleAtomics: stale, latestAtomic: '7279500' }), local);
+  // The cache answers L1 (the balance before send 2): also a known-stale value, ignored.
+  assert.equal(pickSendBalance({ localAtomic: local, staleAtomics: stale, latestAtomic: '5279500' }), local);
+  // The server answers the true new balance: it wins.
+  assert.equal(pickSendBalance({ localAtomic: local, staleAtomics: stale, latestAtomic: '4279500' }), '4279500');
 });
 
 test('send amount text: digits and one point, six decimals at most', () => {
