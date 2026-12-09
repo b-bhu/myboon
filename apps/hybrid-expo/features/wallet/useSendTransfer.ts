@@ -22,9 +22,20 @@ export interface SendTransferInputs {
   /** Null until the amount is a positive number. */
   amountAtomic: string | null;
   balanceAtomic: string | null;
+  /** The slider is on: valid address and an amount within a known balance. */
+  ready: boolean;
+  /** Called when a send is confirmed, in the same update that shows done (#1120). */
+  onConfirmed?: () => void;
 }
 
-export function useSendTransfer({ fromAddress, toAddress, amountAtomic, balanceAtomic }: SendTransferInputs) {
+export function useSendTransfer({
+  fromAddress,
+  toAddress,
+  amountAtomic,
+  balanceAtomic,
+  ready,
+  onConfirmed,
+}: SendTransferInputs) {
   const wallet = useWallet();
   const connection = useMemo(
     () => wallet.connection ?? new Connection(SOLANA_RPC, { commitment: 'confirmed', wsEndpoint: SOLANA_RPC_WS }),
@@ -35,7 +46,8 @@ export function useSendTransfer({ fromAddress, toAddress, amountAtomic, balanceA
   const [rentLamports, setRentLamports] = useState<number | null>(null);
   const runningRef = useRef(false);
 
-  // The rent line shows before the swipe, so it is planned as inputs change.
+  // The rent line shows before the swipe. It is planned from the address and
+  // amount only, so a balance refresh after a send does not change it (#1120).
   useEffect(() => {
     setRentLamports(null);
     if (!fromAddress || !toAddress || !amountAtomic) return;
@@ -44,7 +56,7 @@ export function useSendTransfer({ fromAddress, toAddress, amountAtomic, balanceA
       fromAddress,
       toAddress,
       amountAtomic,
-      balanceAtomic: balanceAtomic ?? amountAtomic,
+      balanceAtomic: amountAtomic,
       connection,
     })
       .then((plan) => {
@@ -56,19 +68,28 @@ export function useSendTransfer({ fromAddress, toAddress, amountAtomic, balanceA
     return () => {
       cancelled = true;
     };
-  }, [amountAtomic, balanceAtomic, connection, fromAddress, toAddress]);
+  }, [amountAtomic, connection, fromAddress, toAddress]);
 
-  // Typing again after a result starts a fresh send.
-  useEffect(() => {
+  // Only a user edit (amount, address, chip, paste) calls this, so a receipt
+  // stays up while the balance refetches (#1120).
+  const reset = useCallback(() => {
     if (!runningRef.current) setStage('idle');
-  }, [amountAtomic, toAddress]);
+  }, []);
 
   const signTransaction = wallet.signTransaction as
     | ((transaction: Transaction) => Promise<Transaction>)
     | null;
 
   const send = useCallback(async () => {
-    if (runningRef.current || !fromAddress || !toAddress || !amountAtomic || balanceAtomic === null || !signTransaction) {
+    if (
+      runningRef.current ||
+      !ready ||
+      !fromAddress ||
+      !toAddress ||
+      !amountAtomic ||
+      balanceAtomic === null ||
+      !signTransaction
+    ) {
       return;
     }
     runningRef.current = true;
@@ -86,6 +107,7 @@ export function useSendTransfer({ fromAddress, toAddress, amountAtomic, balanceA
       if (result.status === 'confirmed') {
         setTookSeconds(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
         setStage('done');
+        onConfirmed?.();
         notifyWalletDataChanged();
       } else if (result.status === 'cancelled') {
         // The person turned the signature down: nothing was sent, back to the swipe.
@@ -98,7 +120,7 @@ export function useSendTransfer({ fromAddress, toAddress, amountAtomic, balanceA
     } finally {
       runningRef.current = false;
     }
-  }, [amountAtomic, balanceAtomic, connection, fromAddress, signTransaction, toAddress]);
+  }, [amountAtomic, balanceAtomic, connection, fromAddress, onConfirmed, ready, signTransaction, toAddress]);
 
-  return { stage, send, tookSeconds, rentLamports, canSign: signTransaction !== null };
+  return { stage, send, reset, tookSeconds, rentLamports, canSign: signTransaction !== null };
 }

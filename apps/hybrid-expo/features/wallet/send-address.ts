@@ -7,11 +7,30 @@
  * SOLANA_ADDRESS_PATTERN in packages/api/src/wallet-move/routes.ts, copied
  * into the app — same string tested raw, no trim, like the api route does.
  *
- * Format only: no network check of the address, and the slider keeps
+ * Issue #1120 adds one check: the text must decode to a 32-byte key. A 32 to 44
+ * character string can still decode to another length, and that fails at the
+ * transfer, so it is refused here. No network check, and the slider keeps
  * gating on address and amount together (#825 owns the slider).
  */
 
+import { PublicKey } from '@solana/web3.js';
+
 export const SOLANA_ADDRESS_PATTERN = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/** The address as the field keeps it: leading and trailing whitespace removed (#1120). */
+export function trimSendAddress(text: string): string {
+  return text.trim();
+}
+
+/** True when the text decodes to a 32-byte public key. */
+function decodesToKey(address: string): boolean {
+  try {
+    new PublicKey(address);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** The one plain error line the address card shows for a bad address. */
 export const SEND_ADDRESS_ERROR = 'This is not a Solana address.';
@@ -23,5 +42,5 @@ export const SEND_ADDRESS_ERROR = 'This is not a Solana address.';
  */
 export function sendAddressError(address: string): string | null {
   if (address === '') return null;
-  return SOLANA_ADDRESS_PATTERN.test(address) ? null : SEND_ADDRESS_ERROR;
+  return SOLANA_ADDRESS_PATTERN.test(address) && decodesToKey(address) ? null : SEND_ADDRESS_ERROR;
 }

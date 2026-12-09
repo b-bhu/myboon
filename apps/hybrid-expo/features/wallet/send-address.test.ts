@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SEND_ADDRESS_ERROR, SOLANA_ADDRESS_PATTERN, sendAddressError } from './send-address';
+import { SEND_ADDRESS_ERROR, SOLANA_ADDRESS_PATTERN, sendAddressError, trimSendAddress } from './send-address';
 
 // Issue #823: a Solana address is 32 bytes in base58 — 32..44 characters from
 // the base58 alphabet (no 0, O, I, l), the exact rule SOLANA_ADDRESS_PATTERN
@@ -48,4 +48,22 @@ test('send address: invalid set shows the plain error', () => {
 
 test('send address: an empty field shows no error', () => {
   assert.equal(sendAddressError(''), null);
+});
+
+// Issue #1120: the text must decode to a 32-byte key, not just match the format.
+test('send address: 32 to 44 base58 characters that are not a 32-byte key show the error', () => {
+  // 'z' is in the base58 alphabet, so the format passes; the decoded length does not.
+  assert.equal(SOLANA_ADDRESS_PATTERN.test('z'.repeat(32)), true);
+  assert.equal(sendAddressError('z'.repeat(32)), SEND_ADDRESS_ERROR); // decodes to 24 bytes
+  assert.equal(sendAddressError('z'.repeat(44)), SEND_ADDRESS_ERROR); // decodes to 33 bytes
+  // A 32-character run of 1s is the 32-byte zero key: valid.
+  assert.equal(sendAddressError('1'.repeat(32)), null);
+});
+
+// Issue #1120: the field keeps the trimmed address, so the checked text is the sent text.
+test('send address: leading and trailing spaces are trimmed from the field', () => {
+  const address = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
+  assert.equal(trimSendAddress(`${address} `), address);
+  assert.equal(trimSendAddress(`  ${address}`), address);
+  assert.equal(sendAddressError(trimSendAddress(`${address} `)), null);
 });
