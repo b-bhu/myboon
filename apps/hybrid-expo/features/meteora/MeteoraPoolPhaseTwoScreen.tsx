@@ -122,6 +122,14 @@ import { MarketScreen } from '@/features/markets/MarketScreen';
 import { AppProfileButton } from '@/components/AppProfileButton';
 import { MeteoraPoolNumbers } from '@/features/meteora/components/MeteoraPoolNumbers';
 import { MeteoraPoolMore } from '@/features/meteora/components/MeteoraPoolMore';
+import { MeteoraPoolSkeleton } from '@/features/meteora/components/MeteoraPoolSkeleton';
+import { MeteoraLoadErrorStrip } from '@/features/meteora/components/MeteoraLoadErrorStrip';
+import {
+  getMeteoraPoolDataAgeText,
+  getMeteoraPoolDetailState,
+  getMeteoraPoolFailureKind,
+  type MeteoraPoolFailureKind,
+} from '@/features/meteora/meteora.pool-state';
 import { MeteoraTiersSheet } from '@/features/meteora/components/MeteoraTiersSheet';
 import { METEORA_SCREEN_MARGIN } from '@/features/meteora/meteora.layout';
 import { useMeteoraPositionCount } from '@/features/meteora/useMeteoraPositionCount';
@@ -250,7 +258,13 @@ export function MeteoraPoolPhaseTwoScreen({
   const [freshness, setFreshness] = useState<MeteoraFreshness | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  // #1126: which failure the latest pool read ended with (null while nothing
+  // has failed), whether a Retry is running, and when the pool data on
+  // screen was fetched (the could-not-load strip's age text counts from it).
+  // The raw failure reason never reaches the screen — it is only logged.
+  const [loadFailureKind, setLoadFailureKind] = useState<MeteoraPoolFailureKind | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [poolDataAt, setPoolDataAt] = useState<{ address: string; fetchedAtMs: number } | null>(null);
   const activeTab: MeteoraExecutionTab = 'position';
   const [positionDraft, setPositionDraft] = useState<MeteoraPositionDraft>(EMPTY_POSITION_DRAFT);
   const [rangePoolState, setRangePoolState] = useState<MeteoraExecutionPoolState | null>(null);
@@ -336,7 +350,6 @@ export function MeteoraPoolPhaseTwoScreen({
   const loadPool = useCallback(async ({ clearCache = false }: { clearCache?: boolean } = {}) => {
     const id = requestId.current + 1;
     requestId.current = id;
-    setLoadError(null);
     if (clearCache) client.clearCache();
     try {
       const result = await client.getPool(poolAddress);
@@ -345,11 +358,21 @@ export function MeteoraPoolPhaseTwoScreen({
         mintRef(result.data.tokenX.address), mintRef(result.data.tokenY.address),
       ], { force: clearCache });
       setPool(result.data);
+      // #1126: a failed read's state clears only when a read succeeds — the
+      // strip and the Retry busy state stay up while a retry is running.
+      setLoadFailureKind(null);
       setIconReloadKey((key) => key + 1);
       setFreshness(result.freshness);
+      setPoolDataAt({
+        address: poolAddress,
+        fetchedAtMs: Date.now() - result.freshness.ageMs,
+      });
     } catch (error) {
       if (requestId.current !== id) return;
-      setLoadError(error instanceof Error ? error.message : 'This Meteora pool is unavailable');
+      // #1126: the could-not-load states never show the raw reason; it only
+      // reaches the log.
+      console.warn('[meteora][pool-load-failed]', error);
+      setLoadFailureKind(getMeteoraPoolFailureKind(error));
     } finally {
       if (requestId.current === id) setLoading(false);
     }
@@ -879,6 +902,29 @@ export function MeteoraPoolPhaseTwoScreen({
     setWalletBalanceNonce((nonce) => nonce + 1);
     setRefreshing(false);
   }, [loadPool, operationState]);
+
+  // #1126: Retry reloads the pool through the same cache-clearing read pull
+  // to refresh uses; the strip and the centered message show their busy
+  // state while it runs, and the failure state stays up until it succeeds.
+  const onRetry = useCallback(async () => {
+    if (retrying) return;
+    setRetrying(true);
+    await loadPool({ clearCache: true });
+    setRetrying(false);
+  }, [loadPool, retrying]);
+
+  // #1126: which pool-detail state the screen shows, and how old the data on
+  // screen is (the clock ticks every second, so the strip's age text counts
+  // up on its own).
+  const poolDetailState = getMeteoraPoolDetailState({
+    hasPoolData: !!pool,
+    failureKind: loadFailureKind,
+  });
+  const loadAgeText =
+    poolDataAt && pool?.address === poolDataAt.address
+      ? getMeteoraPoolDataAgeText(clock, poolDataAt.fetchedAtMs)
+      : '0s ago';
+  const dimmedUnderStrip = poolDetailState === 'could-not-load-with-data';
 
   const positionValidation = useMemo(() => validateMeteoraPositionDraft({
     draft: positionDraft,
@@ -1546,56 +1592,75 @@ export function MeteoraPoolPhaseTwoScreen({
   // #1110: the block escapes the screen gutter only for the price chart's
   // full-bleed canvas; the numbers block, the title, the timeframe row and
   // the legend stay inside the METEORA_SCREEN_MARGIN gutter.
+  // #1126: the first load shows the pool's skeleton rows (price row, four
+  // numbers, fee line, chart block, positions) while the header stays real;
+  // a failed refresh with data on screen dims this content under the
+  // could-not-load strip.
   const chartBody = (
-    <View style={styles.fullWidthChart}>
-      <MeteoraPoolNumbers
-        pool={pool}
-        window={poolWindow}
-        loading={!pool}
-        moreOpen={moreOpen}
-        onToggleMore={() => setMoreOpen((open) => !open)}
-      />
-      {/* #1123: the More section sits under the fee line and pushes the
-          chart down exactly like the mock frame; the chart itself is
-          unchanged (hand-built by Bibhu, not this unit). */}
-      {pool && moreOpen ? (
-        <MeteoraPoolMore
-          pool={pool}
-          window={poolWindow}
-          iconX={tokenXIconUrl}
-          iconY={tokenYIconUrl}
-          iconReloadKey={iconReloadKey}
-        />
+    <View style={[styles.fullWidthChart, dimmedUnderStrip ? styles.dimmedBlock : null]}>
+      {poolDetailState === 'loading-first-time' ? (
+        <MeteoraPoolSkeleton />
+      ) : pool ? (
+        <>
+          <MeteoraPoolNumbers
+            pool={pool}
+            window={poolWindow}
+            loading={!pool}
+            moreOpen={moreOpen}
+            onToggleMore={() => setMoreOpen((open) => !open)}
+          />
+          {/* #1123: the More section sits under the fee line and pushes the
+              chart down exactly like the mock frame; the chart itself is
+              unchanged (hand-built by Bibhu, not this unit). */}
+          {moreOpen ? (
+            <MeteoraPoolMore
+              pool={pool}
+              window={poolWindow}
+              iconX={tokenXIconUrl}
+              iconY={tokenYIconUrl}
+              iconReloadKey={iconReloadKey}
+            />
+          ) : null}
+          <MeteoraPriceChart
+            poolAddress={pool.address}
+            currentPrice={chartCurrentPrice}
+            quoteLabel={quoteLabel}
+            inverted={priceInverted}
+            defaultMode="line"
+            height={208}
+          />
+        </>
       ) : null}
-      {pool ? (
-        <MeteoraPriceChart
-          poolAddress={pool.address}
-          currentPrice={chartCurrentPrice}
-          quoteLabel={quoteLabel}
-          inverted={priceInverted}
-          defaultMode="line"
-          height={208}
-        />
-      ) : (
-        <View style={styles.chartSkeleton}>
-          <View style={[styles.chartSkeletonBar, styles.chartSkeletonToolbar]} />
-          <View style={[styles.chartSkeletonBar, styles.chartSkeletonPlot]} />
-        </View>
-      )}
     </View>
   );
 
-  const notice = !loading && (loadError || !pool) ? (
-    <View style={styles.noticeCard}>
-      <Text style={styles.noticeTitle}>Pool unavailable</Text>
-      <Text style={styles.noticeText}>{loadError ?? 'This pool is unavailable'}</Text>
+  // #1126: the failure states — the 48 dp strip over dimmed earlier data, the
+  // centered could-not-load message without earlier data, and the
+  // not-available notice. The raw load error never renders.
+  const notice = dimmedUnderStrip ? (
+    <MeteoraLoadErrorStrip ageText={loadAgeText} retrying={retrying} onRetry={() => void onRetry()} />
+  ) : poolDetailState === 'could-not-load-no-data' ? (
+    <View style={[styles.screenSideMargin, styles.loadErrorCenter]}>
+      <Text style={styles.loadErrorCenterTitle}>Could not load this pool</Text>
+      <Text style={styles.loadErrorCenterText}>Check your connection and try again.</Text>
       <Pressable
-        style={styles.noticeRetryBtn}
-        onPress={() => void loadPool({ clearCache: true })}
+        style={styles.loadErrorRetryButton}
+        onPress={() => void onRetry()}
+        disabled={retrying}
         accessibilityRole="button"
+        accessibilityLabel="Retry"
+        accessibilityState={{ busy: retrying }}
       >
-        <Text style={styles.noticeRetryText}>Try again</Text>
+        {retrying ? (
+          <ActivityIndicator size="small" color={METEORA_COLORS.accent} />
+        ) : (
+          <Text style={styles.loadErrorRetryText}>Retry</Text>
+        )}
       </Pressable>
+    </View>
+  ) : poolDetailState === 'not-available' ? (
+    <View style={styles.noticeCard}>
+      <Text style={styles.noticeTitle}>This pool is not available</Text>
     </View>
   ) : (
     // #1110: the on-screen notices sit inside the same side margin as the
@@ -2019,16 +2084,21 @@ export function MeteoraPoolPhaseTwoScreen({
       actions: poolHeaderActions,
     },
     priceRow: {
+      // #1126: with no pool data on screen the frame's row renders empty —
+      // the first-load skeleton draws its own price row in its place, and
+      // the could-not-load / not-available states keep the row empty.
       price: pool
         ? formatPoolPrice(rangePoolState?.activePrice ?? pool.currentPrice, 3)
-        : '--',
+        : '',
       change: null as { text: string; tone: 'up' | 'down' | 'flat' } | null,
       live: false as boolean,
       // #1095: the quote caption replaces the draft-range "RANGE" stat on
       // the price row; the window control reads the same dropdown as Pools.
       caption: pool ? `${pool.tokenY.symbol} per ${pool.tokenX.symbol}` : undefined,
       secondaryStat: null as { label: string; value: string } | null,
-      trailing: <PoolDetailWindowControl window={poolWindow} onChoose={setPoolWindow} />,
+      // #1126: the window control needs the pool — while the skeleton is up
+      // (and in the failure states without data) the row carries no control.
+      trailing: pool ? <PoolDetailWindowControl window={poolWindow} onChoose={setPoolWindow} /> : null,
     },
     range: {
       ranges: [] as string[],
@@ -2048,43 +2118,68 @@ export function MeteoraPoolPhaseTwoScreen({
     // the tiers sheet over the screen.
     positionsBody: pool ? (
       <View style={styles.screenSideMargin}>
-        {walletReady && wallet.address ? (
-          <MeteoraPoolPositions pool={pool} walletAddress={wallet.address} />
-        ) : null}
-        {otherTierCount !== null && otherTierCount > 0 ? (
-          <Pressable
-            onPress={() => setTiersSheetOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel={`Other ${pair} tiers (${otherTierCount})`}
-            style={styles.otherTiersRow}
-          >
-            <Text style={styles.otherTiersText} numberOfLines={1}>
-              {`Other ${pair} tiers (${otherTierCount})`}
-            </Text>
-            <Text style={styles.otherTiersChevron}>›</Text>
-          </Pressable>
-        ) : null}
+        {/* #1126: a failed refresh keeps the earlier data on screen, dimmed
+            under the could-not-load strip. */}
+        <View style={dimmedUnderStrip ? styles.dimmedBlock : undefined}>
+          {walletReady && wallet.address ? (
+            <MeteoraPoolPositions pool={pool} walletAddress={wallet.address} />
+          ) : null}
+          {otherTierCount !== null && otherTierCount > 0 ? (
+            <Pressable
+              onPress={() => setTiersSheetOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel={`Other ${pair} tiers (${otherTierCount})`}
+              style={styles.otherTiersRow}
+            >
+              <Text style={styles.otherTiersText} numberOfLines={1}>
+                {`Other ${pair} tiers (${otherTierCount})`}
+              </Text>
+              <Text style={styles.otherTiersChevron}>›</Text>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
     ) : null,
     newsStories: [] as readonly never[],
     positionsTitle: 'Your position',
     positionRows: [] as readonly never[],
-    actionBar: !walletReady
-      ? {
-          connected: false as const,
-          connectReason: 'Connect your Solana wallet to create Meteora positions',
-          onConnect: () => connectSheet.open('solana'),
-          buttons: [
-            // #1125: this bar is the app's gold-outline button, not 'primary'.
-            { label: 'Create position', variant: 'outline' as const },
-          ],
-        }
-      : {
-          connected: true as const,
-          buttons: [
-            { label: addModePosition ? 'Add liquidity' : 'Create position', variant: 'outline' as const, disabled: executionBusy },
-          ],
-        },
+    actionBar:
+      // #1126: the Create position bar renders disabled while the pool is
+      // loading — there is nothing to create against until it lands, no
+      // matter the wallet state; connect and the loaded flows return after.
+      poolDetailState === 'loading-first-time'
+        ? {
+            connected: true as const,
+            buttons: [
+              {
+                label: positionAddress ? 'Add liquidity' : 'Create position',
+                variant: 'outline' as const,
+                disabled: true,
+              },
+            ],
+          }
+        : !walletReady
+          ? {
+              connected: false as const,
+              connectReason: 'Connect your Solana wallet to create Meteora positions',
+              onConnect: () => connectSheet.open('solana'),
+              buttons: [
+                // #1125: this bar is the app's gold-outline button, not 'primary'.
+                { label: 'Create position', variant: 'outline' as const },
+              ],
+            }
+          : {
+              connected: true as const,
+              buttons: [
+                {
+                  label: addModePosition ? 'Add liquidity' : 'Create position',
+                  variant: 'outline' as const,
+                  // #1126: the bar stays disabled until the pool is loaded —
+                  // also during the could-not-load and not-available states.
+                  disabled: executionBusy || poolDetailState !== 'loaded',
+                },
+              ],
+            },
     actionSheet,
   };
 
@@ -2487,29 +2582,15 @@ const styles = StyleSheet.create({
     color: METEORA_COLORS.accent,
     fontSize: 16,
   },
-  // Chart skeleton (#1095): the never-empty loading state for the chart body.
-  // #1110: its bars stay inside the screen gutter while the canvas is
-  // full-bleed.
+  // Chart skeleton (#1095): the pool body's loading bars were folded into
+  // MeteoraPoolSkeleton (#1126); the style stays pinned at the gutter for
+  // the layout contract (#1110).
   chartSkeleton: {
     minHeight: 232,
     paddingVertical: 8,
     paddingHorizontal: METEORA_SCREEN_MARGIN,
     gap: 10,
     justifyContent: 'flex-start',
-  },
-  chartSkeletonBar: {
-    backgroundColor: METEORA_COLORS.surfaceLift,
-    borderRadius: 4,
-    opacity: 0.6,
-  },
-  chartSkeletonToolbar: {
-    alignSelf: 'flex-end',
-    width: 96,
-    height: 22,
-  },
-  chartSkeletonPlot: {
-    flex: 1,
-    minHeight: 190,
   },
   // Header controls (#1095): the favourite star and the profile icon with
   // its open-position badge — the Pools header's overlay (#1090).
@@ -2634,26 +2715,46 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     fontWeight: '800',
   },
-  noticeText: {
-    color: METEORA_COLORS.textDim,
-    fontSize: 11,
-    lineHeight: 16,
-    textAlign: 'center',
+  // #1126: the could-not-load states. `dimmedBlock` sits over the earlier
+  // data the strip keeps on screen; the centered block is the no-data state
+  // (mock frame `Pool detail > could not load, no data yet`).
+  dimmedBlock: {
+    opacity: 0.55,
   },
-  noticeRetryBtn: {
-    minWidth: 110,
-    minHeight: 44,
+  loadErrorCenter: {
+    minHeight: 480,
+    gap: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 6,
-    borderRadius: 22,
-    backgroundColor: METEORA_COLORS.surfaceLift,
+    paddingHorizontal: 24,
   },
-  noticeRetryText: {
+  loadErrorCenterTitle: {
+    color: METEORA_COLORS.text,
+    fontSize: 18,
+    lineHeight: 24,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  loadErrorCenterText: {
+    color: METEORA_COLORS.textDim,
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  loadErrorRetryButton: {
+    minHeight: 44,
+    marginTop: 4,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: METEORA_COLORS.accent,
+  },
+  loadErrorRetryText: {
     color: METEORA_COLORS.accent,
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '800',
+    fontSize: 14,
+    fontWeight: '600',
   },
   // Position draft sheet
   orderSheet: {
