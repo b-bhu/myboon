@@ -72,6 +72,44 @@ describe('METEORA_WINDOW_POPOVER_WIDTH', () => {
   });
 });
 
+describe('MeteoraPoolList right-edge fade (#1112)', () => {
+  // Send-back pin: the fade maths is maxOffset = TABLE_CONTENT_WIDTH −
+  // viewportWidth, so applyFade's second argument must always be a viewport
+  // width (the scroller's layoutMeasurement or the tableBody layout
+  // width). Feeding it the contentSize width makes maxOffset 0, `x < -1`
+  // always false and the fade dies on the first horizontal scroll.
+  const LIST_SOURCE = readFileSync(
+    path.join(__dirname, 'components/MeteoraPoolList.tsx'),
+    'utf8',
+  );
+
+  it('handleHScroll feeds applyFade the scroller viewport, never the content width', () => {
+    assert.ok(
+      /handleHScroll[\s\S]*?applyFade\(\s*hXRef\.current,\s*event\.nativeEvent\.layoutMeasurement\.width\s*\)/.test(
+        LIST_SOURCE,
+      ),
+      'handleHScroll must pass event.nativeEvent.layoutMeasurement.width to applyFade',
+    );
+    assert.ok(
+      !/applyFade\([^)]*contentSize/.test(LIST_SOURCE),
+      'no applyFade caller may pass a contentSize width — maxOffset would be 0',
+    );
+  });
+
+  it('every other fade re-evaluation passes the tableBody viewport width', () => {
+    // handleTableLayout (width change) and attachHScroll (fresh mount) both
+    // use the layout-cached tableWidthRef, the tableBody's visible width.
+    assert.ok(
+      LIST_SOURCE.includes('applyFade(hXRef.current, tableWidthRef.current)'),
+      'handleTableLayout must re-use the cached tableBody width',
+    );
+    assert.ok(
+      LIST_SOURCE.includes('applyFade(0, tableWidthRef.current)'),
+      'attachHScroll must start the fade from the cached tableBody width',
+    );
+  });
+});
+
 describe('meteoraWindowSort', () => {
   // The full table: every offered window × every column, against the keys
   // verified live on the pools endpoint (9 Dec 2026).

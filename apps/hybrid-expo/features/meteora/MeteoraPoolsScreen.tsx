@@ -650,6 +650,9 @@ export function MeteoraPoolsScreen() {
           activeSort={activeSort}
           onSortChange={onPressColumn}
           window={poolWindow}
+          // #1112: a segment change starts the table's slide over. Window
+          // changes and reloads keep it — the table survives their skeleton.
+          hScrollResetKey={segment}
           iconReloadKey={iconReloadKey}
           loading={loading}
           refreshing={refreshing}

@@ -3,16 +3,17 @@
  * from MyBoon's shared theme, while token icons retain the venue fallback
  * behind shared token identity. No React Native imports or fetching.
  *
- * The row model is Meteora-specific — four number columns (Fees, Fee/TVL,
- * Vol, TVL) plus the two-line composition (pair line with the New word,
- * ▾ tier mark and the position dot; fee/bin step line) — because the shared
- * `MarketListRow` contract is capped at `cells: [Cell, Cell, Cell]` and
- * stays that way for Polymarket, Phoenix and Pacifica. `MeteoraPoolList`
- * renders this model; `MeteoraPoolsScreen` builds it. The three windowed
- * cells read the chosen reading window (#1091); TVL stays current.
+ * The row model is Meteora-specific — the two-line composition (pair line
+ * with the New word, ▾ tier mark and the position dot; fee/bin step line)
+ * plus a fixed cell ORDER the sliding table's column truth depends on —
+ * because the shared `MarketListRow` contract is capped at `cells: [Cell,
+ * Cell, Cell]` and stays that way for Polymarket, Phoenix and Pacifica.
+ * `MeteoraPoolList` renders this model; `MeteoraPoolsScreen` builds it. The
+ * three windowed cells read the chosen reading window (#1091); TVL stays
+ * current.
  */
 
-import { formatFee, formatUsdAccessible, formatUsdCompact } from '@/lib/format';
+import { formatFee, formatPrice, formatUsdAccessible, formatUsdCompact, NO_DATA } from '@/lib/format';
 import { DEFAULT_MARKET_LIST_THEME } from '@/features/markets/venue.theme';
 import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
 import { METEORA_DEFAULT_WINDOW } from '@/features/meteora/meteora.window';
@@ -21,11 +22,28 @@ import type { MeteoraPoolSummary, MeteoraWindow } from '@myboon/shared/meteora';
 import type { Cell, MarketLead, MarketListTheme } from '@/features/markets/venue.contract';
 import { mintRef, type TokenIdentity } from '@/lib/token-identity.core';
 
-/** Sort keys of the four pool columns; the column header taps into these. */
+/**
+ * Sort keys of the four sortable pool columns; the column header taps into
+ * these. #1112: the four columns after them are display-only and never
+ * feed a sort — the Data API's sort keys do not cover them.
+ */
 export type MeteoraPoolSortKey = 'fees' | 'feeTvl' | 'volume' | 'tvl';
 
+/** Display-only column keys of the sliding table (#1112): shown, never sorted on. */
+export type MeteoraPoolDisplayKey = 'price' | 'baseFee' | 'dynamicFee' | 'apy';
+
+/**
+ * Type guard for the header taps: the spec's `key` covers both column
+ * groups, and only a sortable one may reach `onSortChange`.
+ */
+export function isMeteoraSortableColumn(
+  column: MeteoraColumnSpec,
+): column is MeteoraColumnSpec & { key: MeteoraPoolSortKey } {
+  return column.sortable;
+}
+
 export interface MeteoraColumnSpec {
-  key: MeteoraPoolSortKey;
+  key: MeteoraPoolSortKey | MeteoraPoolDisplayKey;
   label: string;
   /**
    * True when the column follows the chosen window (the header sub-label is
@@ -33,19 +51,50 @@ export interface MeteoraColumnSpec {
    */
   windowed: boolean;
   width: number;
+  /**
+   * #1112: true for the four columns the API sorts on, false for the four
+   * display-only columns whose header taps do nothing.
+   */
+  sortable: boolean;
+  /**
+   * Static sub-label for the display-only columns (#1112, the mock's
+   * sliding-table header: Price 'now', Base fee 'fixed', Dyn. fee 'now',
+   * APY '24h'). The sortable columns never read it: the three windowed
+   * ones name the chosen window and TVL names 'now'.
+   */
+  sub?: string;
 }
 
 /**
- * The four number columns. The header names the chosen window ("Fees 1h"
- * and so on, #1091); TVL says "now" because it is not windowed. `apr` is
- * deliberately NOT a column — Fee/TVL is the percent of the pool's
- * liquidity earned in fees for the window.
+ * The sliding table's fixed metrics (#1112, its frames in
+ * docs/design/meteora.mock.html): the pinned pool column, every value
+ * column and the row height. `MeteoraPoolList` builds its two panes from
+ * these; `METEORA_COLUMNS`' `width` stays the generic registry's metric for
+ * the first four columns, which the sliding table does not read.
+ */
+export const METEORA_TABLE_PINNED_WIDTH = 164;
+export const METEORA_TABLE_COLUMN_WIDTH = 78;
+export const METEORA_TABLE_ROW_HEIGHT = 52;
+
+/**
+ * The eight number columns in sliding order. The first four are the ones
+ * the API sorts on and the generic registry draws (their `width` is the
+ * registry's metric); the four after them — Price, Base fee, Dyn. fee,
+ * APY — are display-only and ride at the sliding table's column width.
+ * The header names the chosen window ("Fees 1h" and so on, #1091); TVL
+ * says "now" because it is not windowed. `apr` is deliberately NOT a
+ * column — Fee/TVL is the percent of the pool's liquidity earned in fees
+ * for the window, and #1112's display-only APY reads `apy24hPct`.
  */
 export const METEORA_COLUMNS: readonly MeteoraColumnSpec[] = [
-  { key: 'fees', label: 'Fees', windowed: true, width: 50 },
-  { key: 'feeTvl', label: 'Fee/TVL', windowed: true, width: 52 },
-  { key: 'volume', label: 'Vol', windowed: true, width: 46 },
-  { key: 'tvl', label: 'TVL', windowed: false, width: 46 },
+  { key: 'fees', label: 'Fees', windowed: true, width: 50, sortable: true },
+  { key: 'feeTvl', label: 'Fee/TVL', windowed: true, width: 52, sortable: true },
+  { key: 'volume', label: 'Vol', windowed: true, width: 46, sortable: true },
+  { key: 'tvl', label: 'TVL', windowed: false, width: 46, sortable: true },
+  { key: 'price', label: 'Price', windowed: false, width: METEORA_TABLE_COLUMN_WIDTH, sortable: false, sub: 'now' },
+  { key: 'baseFee', label: 'Base fee', windowed: false, width: METEORA_TABLE_COLUMN_WIDTH, sortable: false, sub: 'fixed' },
+  { key: 'dynamicFee', label: 'Dyn. fee', windowed: false, width: METEORA_TABLE_COLUMN_WIDTH, sortable: false, sub: 'now' },
+  { key: 'apy', label: 'APY', windowed: false, width: METEORA_TABLE_COLUMN_WIDTH, sortable: false, sub: '24h' },
 ];
 
 export const METEORA_THEME: MarketListTheme = DEFAULT_MARKET_LIST_THEME;
@@ -81,7 +130,13 @@ export interface MeteoraPoolRow {
   hasPosition: boolean;
   /** ▾ mark: this pool's mint pair has other listed fee tiers. */
   hasOtherTiers: boolean;
-  cells: [Cell, Cell, Cell, Cell];
+  /**
+   * The sliding table's eight cells in column order (#1112): Fees, Fee/TVL,
+   * Vol, TVL, Price, Base fee, Dyn. fee, APY. The generic registry's three
+   * columns (meteora.adapter.ts) slice indexes 0/3/2 — that order, and the
+   * first four slots, must not move.
+   */
+  cells: [Cell, Cell, Cell, Cell, Cell, Cell, Cell, Cell];
   href: string;
   /** Required — cannot be skipped. */
   a11yLabel: string;
@@ -90,6 +145,20 @@ export interface MeteoraPoolRow {
 /** The pool listing's `tags` is the only "new" signal the Data API carries. */
 function isNewPool(pool: MeteoraPoolSummary): boolean {
   return pool.tags.some((tag) => tag.toLowerCase() === 'new');
+}
+
+/**
+ * APY (#1112): the yearly figure the shared `apy24hPct` carries (percent
+ * units, worked out from the 24h fee/TVL). Above the 9,999% decision cap the
+ * column reads ">9,999%" — the number itself would be noise at that scale.
+ * Missing or malformed values render the shared no-data glyph.
+ */
+export function formatApyPct(value: string | number | null | undefined): string {
+  if (value === null || value === undefined || value === '') return NO_DATA;
+  const apy = Number(value);
+  if (!Number.isFinite(apy)) return NO_DATA;
+  if (apy > 9_999) return '>9,999%';
+  return formatFee(apy);
 }
 
 export function meteoraToRow(
@@ -137,6 +206,14 @@ export function meteoraToRow(
       { text: formatFee(windowed.feeTvl), width: METEORA_COLUMNS[1].width },
       { text: formatUsdCompact(windowed.volume), tone: 'dim', width: METEORA_COLUMNS[2].width },
       { text: formatUsdCompact(pool.tvlUsd), tone: 'dim', width: METEORA_COLUMNS[3].width },
+      // #1112: the display-only columns — Price as pool detail shows it
+      // (the app-wide market-price formatter, $-prefixed like the USD
+      // columns), the fee percents, and the APY cap. Same dim tone as the
+      // mock's non-lead value columns.
+      { text: formatPrice(pool.currentPrice), tone: 'dim', width: METEORA_TABLE_COLUMN_WIDTH },
+      { text: formatFee(pool.baseFeePct), tone: 'dim', width: METEORA_TABLE_COLUMN_WIDTH },
+      { text: formatFee(pool.dynamicFeePct), tone: 'dim', width: METEORA_TABLE_COLUMN_WIDTH },
+      { text: formatApyPct(pool.apy24hPct), tone: 'dim', width: METEORA_TABLE_COLUMN_WIDTH },
     ],
     href: `/markets/meteora/${pool.address}`,
     a11yLabel: [
