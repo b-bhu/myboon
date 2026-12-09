@@ -261,7 +261,21 @@ export function classifyWalletSetupError(error: unknown): WalletSetupFailure {
 
 export function otpFailureMessage(error: unknown): string {
   const message = error instanceof Error ? error.message.trim() : '';
+  // Privy's own "Already logged in, use `useLinkWithEmail` ..." is never shown
+  // raw; the email step handles it, and this is the plain fallback.
+  if (/already logged in|uselinkwithemail/i.test(message)) return alreadySignedInMessage(null);
   return message || CONNECT_COPY.invalidCode;
+}
+
+/**
+ * The device is already signed in to Privy as someone else (or as a login with
+ * no email). Say so and what to do; never offer a second sign-in that Privy
+ * will refuse.
+ */
+export function alreadySignedInMessage(email: string | null): string {
+  return email
+    ? `You're already signed in as ${email}. Log out first to use a different email.`
+    : "You're already signed in. Log out first to use a different email.";
 }
 
 /**

@@ -110,6 +110,23 @@ export function isPrivyRateLimit(error: unknown): boolean {
   return /too many requests/i.test(errorText(error));
 }
 
+/**
+ * Privy refuses a second email sign-in while a user is already authenticated
+ * ("Already logged in, use `useLinkWithEmail` ..."). The SDK sends no error
+ * code, so the text is the only signal. This is not a failure to show: the
+ * device is already signed in.
+ */
+export function isPrivyAlreadyLoggedIn(error: unknown): boolean {
+  return /already logged in|uselinkwithemail/i.test(errorText(error));
+}
+
+/** True when both addresses are present and equal, ignoring case and spaces. */
+export function sameEmail(a: string | null | undefined, b: string | null | undefined): boolean {
+  const first = a?.trim().toLowerCase();
+  const second = b?.trim().toLowerCase();
+  return !!first && !!second && first === second;
+}
+
 export function freshSends(sentAt: readonly number[], now: number): number[] {
   return sentAt.filter((sent) => now - sent < PRIVY_EMAIL_SEND_WINDOW_MS).sort((a, b) => a - b);
 }

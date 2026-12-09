@@ -21,6 +21,7 @@ import {
   EXPORT_INSTRUCTIONS,
   INITIAL_CONNECT_FLOW,
   PRIVY_HOME_URL,
+  alreadySignedInMessage,
   assertPrivyHomeUrl,
   beginPrivyExport,
   interpretPrivyExportSession,
@@ -64,6 +65,17 @@ describe('login and wallet setup stay separate (#316)', () => {
     assert.equal(rejected.setupAttempts, 0);
     assert.equal(otpFailureMessage(new Error('')), CONNECT_COPY.invalidCode);
     assert.equal(otpFailureMessage(new Error('Code expired')), 'Code expired');
+  });
+
+  it('Privy\'s "Already logged in" text never reaches the user raw; the sheet says what to do', () => {
+    const raw = new Error('Already logged in, use `useLinkWithEmail` if you are trying to link an email to an existing account');
+    const shown = otpFailureMessage(raw);
+    assert.equal(shown.includes('useLinkWithEmail'), false);
+    assert.equal(shown, alreadySignedInMessage(null));
+    assert.equal(
+      alreadySignedInMessage('me@example.com'),
+      "You're already signed in as me@example.com. Log out first to use a different email.",
+    );
   });
 
   it('login ok then waitForWallet timeout is a wallet-setup failure, not Invalid code', () => {
