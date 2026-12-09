@@ -129,7 +129,6 @@ import {
 } from '@/features/meteora/meteora.window';
 import { formatFee } from '@/lib/format';
 import type { MarketDetailViewModel } from '@/features/markets/detail-view-model';
-import type { RsiPaneData } from '@/features/charts';
 
 const PREVIEW_DEBOUNCE_MS = 450;
 
@@ -281,9 +280,6 @@ export function MeteoraPoolPhaseTwoScreen({
   const [operationExplorerUrl, setOperationExplorerUrl] = useState<string | null>(null);
   const [recoveryNonce, setRecoveryNonce] = useState(0);
   const [priceInverted, setPriceInverted] = useState(false);
-  // RSI pane inputs reported by MeteoraPriceChart once its chart is expanded
-  // and candles are loaded; null until then hides the pane (#656).
-  const [rsiData, setRsiData] = useState<RsiPaneData | null>(null);
   const [priceInputText, setPriceInputText] = useState<Partial<Record<'min' | 'max', string>>>({});
   const [clock, setClock] = useState(Date.now());
   const [walletBalanceNonce, setWalletBalanceNonce] = useState(0);
@@ -1488,7 +1484,6 @@ export function MeteoraPoolPhaseTwoScreen({
           inverted={priceInverted}
           defaultMode="line"
           height={208}
-          onRsiData={setRsiData}
         />
       ) : (
         <View style={styles.chartSkeleton}>
@@ -1952,8 +1947,8 @@ export function MeteoraPoolPhaseTwoScreen({
     },
     notice,
     chartBody,
-    // #1098: the block sits under the chart (the shared slot; RangeNewsStrip,
-    // RsiPane and NewsRail render nothing here) and hides itself when the
+    // #1098: the block sits under the chart (the shared slot; RangeNewsStrip
+    // and NewsRail render nothing here) and hides itself when the
     // wallet holds no positions in this pool or the read fails.
     // #1110: it stays inside the screen's side margin.
     positionsBody: pool && walletReady && wallet.address ? (
@@ -1961,7 +1956,6 @@ export function MeteoraPoolPhaseTwoScreen({
         <MeteoraPoolPositions pool={pool} walletAddress={wallet.address} />
       </View>
     ) : null,
-    rsi: rsiData ?? undefined,
     newsStories: [] as readonly never[],
     positionsTitle: 'Your position',
     positionRows: [] as readonly never[],
