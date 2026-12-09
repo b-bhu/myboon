@@ -127,6 +127,20 @@ export interface MeteoraPoolQuery {
    */
   window?: MeteoraWindow
   minTvlUsd?: string
+  /**
+   * The pool fee tiers to keep (#1092), as base-fee percent strings
+   * (`'0.01'` = 0.01%). One or more; empty/absent = every tier. Sent in
+   * `filter_by` as `fee_pct=...` — verified live on the pools endpoint
+   * (9 Dec 2026): `fee_pct=X` filters `pool_config.base_fee_pct` and ORs
+   * group with the other clauses.
+   */
+  feeTiers?: string[]
+  /**
+   * Only pools with farm rewards (#1092). Sent in `filter_by` as
+   * `has_farm=true` — a recognised boolean filter field (verified live,
+   * 9 Dec 2026; the complement `has_farm=false` returns the rest).
+   */
+  farmOnly?: boolean
   includeUnverified?: boolean
 }
 

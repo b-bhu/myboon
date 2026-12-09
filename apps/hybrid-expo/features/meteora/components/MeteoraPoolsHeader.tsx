@@ -12,7 +12,8 @@
  *   control (#1091) opens the mock's 176px popover anchored under its
  *   button: the offered windows in mock order with the chosen one marked
  *   and the one help line; the list stays visible behind it. The filter
- *   button stays inert (its behavior is #1092);
+ *   button (#1092) opens the filter sheet and carries the count badge of
+ *   non-default filters, none at the default;
  * - row 2: the search field, full width (DiscoverySearchField, 300 ms
  *   debounce stays in MeteoraPoolsScreen).
  *
@@ -58,6 +59,14 @@ export interface MeteoraPoolsHeaderProps {
   onWindowChoose: (window: MeteoraWindow) => void;
   searchText: string;
   onSearchTextChange: (value: string) => void;
+  /**
+   * #1092: how many filters deviate from the default (meteoraFilterCount).
+   * 0 — including the whole default state — shows no badge on the filter
+   * button; no active filter is ever a loose chip on this screen.
+   */
+  filterCount: number;
+  /** Opens the filter sheet (#1092): the mock's bottom sheet over the list. */
+  onFilterPress: () => void;
 }
 
 export function MeteoraPoolsHeader({
@@ -71,6 +80,8 @@ export function MeteoraPoolsHeader({
   onWindowChoose,
   searchText,
   onSearchTextChange,
+  filterCount,
+  onFilterPress,
 }: MeteoraPoolsHeaderProps) {
   const count = positionCount != null && positionCount > 0 ? positionCount : null;
   // The same wording the mock's profile button carries ("Meteora profile, N
@@ -176,10 +187,26 @@ export function MeteoraPoolsHeader({
           <MaterialIcons name="expand-more" size={14} color={METEORA_COLORS.text} />
         </Pressable>
 
-        {/* Filter button — inert placeholder; the filter sheet is #1092. */}
-        <View style={styles.filterButton}>
+        {/* Filter button (#1092): opens the mock's filter sheet. The badge
+            counts non-default filters — none at the default state, and the
+            open filters never render as loose chips on this screen. */}
+        <Pressable
+          onPress={onFilterPress}
+          accessibilityRole="button"
+          accessibilityLabel="Filters"
+          accessibilityHint="Minimum liquidity, fee tier and farm-only"
+          accessibilityState={{ expanded: false }}
+          style={({ pressed }) => [styles.filterButton, pressed && styles.pressed]}
+        >
           <MaterialIcons name="filter-alt" size={18} color={METEORA_COLORS.text} />
-        </View>
+          {filterCount > 0 ? (
+            <View pointerEvents="none" style={styles.filterBadge}>
+              <Text style={styles.filterBadgeText} numberOfLines={1}>
+                {filterCount}
+              </Text>
+            </View>
+          ) : null}
+        </Pressable>
       </View>
 
       <View style={styles.row2}>
@@ -362,6 +389,28 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: METEORA_COLORS.border,
     borderRadius: 6,
+  },
+  // The count badge of non-default filters (#pools-filters): the mock's
+  // .bdg over the icon's top-right corner — the profile badge's overlay.
+  filterBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: METEORA_COLORS.text,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterBadgeText: {
+    color: METEORA_COLORS.onAccent,
+    fontFamily: 'monospace',
+    fontSize: 11,
+    fontWeight: '700',
+    lineHeight: 16,
+    textAlign: 'center',
   },
 
   // Window popover (mock `.pop`, #pools-window-dropdown)

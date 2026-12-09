@@ -300,6 +300,16 @@ export class MeteoraDataApiClient {
     const pageSize = Math.min(METEORA_MAX_PAGE_SIZE.pools, Math.max(1, query.pageSize ?? 20))
     const filters = ['is_blacklisted=false']
     if (query.minTvlUsd) filters.push(`tvl>=${query.minTvlUsd}`)
+    // Fee tiers (#1092): `fee_pct=X` filters pool_config.base_fee_pct (the
+    // tier percent the rows show) — verified live on the pools endpoint,
+    // 9 Dec 2026, and parenthesised so the OR group composes with the AND
+    // clauses (`is_blacklisted=false && (fee_pct=0.04 || fee_pct=0.1)`
+    // returned the summed totals live). `base_fee_pct` itself is unfilterable.
+    const feeTiers = [...new Set(query.feeTiers ?? [])].map((tier) => `fee_pct=${tier}`)
+    if (feeTiers.length > 0) filters.push(feeTiers.length === 1 ? feeTiers[0] : `(${feeTiers.join(' || ')})`)
+    // Farm-only (#1092): `has_farm` is a recognised boolean filter field
+    // (verified live, 9 Dec 2026: `has_farm=false` returns the complement).
+    if (query.farmOnly) filters.push('has_farm=true')
 
     const result = await this.request<RawPage<RawPool>>(
       '/pools',
