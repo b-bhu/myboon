@@ -9,6 +9,12 @@
  * pool ledger (docs/design/meteora.mock.html, #pools-list, 52px rows, the
  * first-two number columns emphasized).
  *
+ * #1093: every row leads with the mock's favourite star — a 16px SVG in the
+ * mock, a 16px MaterialIcons star here, hairline when off and gold when on,
+ * inside a 52px-tall tap slot before the token icons. The star tap only
+ * toggles; tapping the row itself still opens the pool. The star is
+ * Meteora-only: the prop stays optional and no other app passes it.
+ *
  * One intended difference from the mock frames: the headers read "24h"
  * here (the frames draw the 2h window); the default window is 24h (#1091
  * adds the other windows).
@@ -20,6 +26,7 @@
  */
 
 import { memo, useMemo, type ReactNode } from 'react';
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import {
   FlatList,
   Pressable,
@@ -78,6 +85,13 @@ export interface MeteoraPoolListProps {
   footer?: ReactNode;
   onEndReached?: () => void;
   onPressRow: (row: MeteoraPoolRow) => void;
+  /**
+   * #1093: the starred pool addresses. When given, every row leads with
+   * the mock's favourite star and `onToggleFavorite` flips it. Tapping the
+   * star must never open the pool; the row tap stays with `onPressRow`.
+   */
+  favoriteKeys?: ReadonlySet<string>;
+  onToggleFavorite?: (poolAddress: string) => void;
   /** Venue label for the state cards, as in MarketList. */
   displayName: string;
 }
@@ -113,6 +127,8 @@ export function MeteoraPoolList({
   footer,
   onEndReached,
   onPressRow,
+  favoriteKeys,
+  onToggleFavorite,
   displayName,
 }: MeteoraPoolListProps) {
   const styles = useMemo(() => makeStyles(METEORA_LIST_THEME), []);
@@ -125,9 +141,18 @@ export function MeteoraPoolList({
     () =>
       // Named so react/display-name passes; FlatList only calls it with one arg.
       function MeteoraPoolRowItem({ item }: ListRenderItemInfo<MeteoraPoolRow>) {
-        return <PoolRow row={item} styles={styles} onPress={onPressRow} iconReloadKey={iconReloadKey} />;
+        return (
+          <PoolRow
+            row={item}
+            styles={styles}
+            onPress={onPressRow}
+            iconReloadKey={iconReloadKey}
+            favorite={favoriteKeys?.has(item.key) ?? false}
+            onToggleFavorite={onToggleFavorite}
+          />
+        );
       },
-    [styles, onPressRow, iconReloadKey],
+    [styles, onPressRow, iconReloadKey, favoriteKeys, onToggleFavorite],
   );
 
   const keyExtractor = useMemo(() => (row: MeteoraPoolRow) => row.key, []);
@@ -272,11 +297,17 @@ const PoolRow = memo(function PoolRow({
   styles,
   onPress,
   iconReloadKey,
+  favorite,
+  onToggleFavorite,
 }: {
   row: MeteoraPoolRow;
   styles: Styles;
   onPress: (row: MeteoraPoolRow) => void;
   iconReloadKey?: string | number;
+  /** #1093: whether the pool is starred — drives the star's look. */
+  favorite?: boolean;
+  /** #1093: the star's toggle — the star tap must never open the pool. */
+  onToggleFavorite?: (poolAddress: string) => void;
 }) {
   return (
     <Pressable
@@ -285,6 +316,27 @@ const PoolRow = memo(function PoolRow({
       accessibilityLabel={row.a11yLabel}
       style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
     >
+      {onToggleFavorite ? (
+        // #pools-list: the favourite star leads every row — hairline when
+        // off, gold when on (the action colour), in a full-height tap slot.
+        // It is its own pressable, so its tap toggles only and never opens
+        // the pool; the row tap stays with the row.
+        <Pressable
+          onPress={() => onToggleFavorite(row.key)}
+          accessibilityRole="button"
+          accessibilityLabel={favorite ? `Remove ${row.title} from favourites` : `Add ${row.title} to favourites`}
+          accessibilityState={{ selected: !!favorite }}
+          hitSlop={6}
+          style={({ pressed }) => [styles.favSlot, pressed && styles.favPressed]}
+        >
+          <MaterialIcons
+            name={favorite ? 'star' : 'star-border'}
+            size={16}
+            color={favorite ? METEORA_COLORS.accent : METEORA_COLORS.textFaint}
+          />
+        </Pressable>
+      ) : null}
+
       <View style={styles.leadSlot}>
         <TokenPairIcon
           reloadKey={iconReloadKey}
@@ -342,6 +394,7 @@ function PoolListSkeleton({ styles }: { styles: Styles }) {
     <View style={styles.skeletonStack}>
       {SKELETON_ROWS.map((item) => (
         <View key={item} style={styles.skeletonRow}>
+          <View style={styles.skeletonStar} />
           <View style={styles.skeletonToken} />
           <View style={styles.skeletonCopy}>
             <View style={styles.skeletonTitle} />
@@ -480,6 +533,20 @@ function makeStyles(theme: MarketListTheme) {
     rowPressed: {
       backgroundColor: theme.rowPressed,
     },
+    // #pools-list: the favourite star's slot, first in the row — the mock's
+    // .st column (full row height, the star centred, the row's left padding
+    // pulled in so the star sits at the ledger's edge).
+    favSlot: {
+      height: 52,
+      width: 32,
+      marginLeft: -8,
+      marginRight: 2,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    favPressed: {
+      opacity: 0.5,
+    },
     leadSlot: {
       marginRight: tokens.spacing.sm,
     },
@@ -554,6 +621,14 @@ function makeStyles(theme: MarketListTheme) {
       paddingVertical: tokens.spacing.sm,
       borderBottomWidth: 1,
       borderBottomColor: theme.rowDivider,
+    },
+    // The star slot's stand-in, so rows don't shift when data arrives.
+    skeletonStar: {
+      width: 16,
+      height: 16,
+      borderRadius: 3,
+      backgroundColor: theme.surfaceLift,
+      marginRight: 18,
     },
     skeletonToken: {
       width: 38,

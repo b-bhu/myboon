@@ -1,5 +1,5 @@
 import type { MeteoraPoolSummary, MeteoraWindow } from '@myboon/shared/meteora';
-import { METEORA_MAX_PAGE_SIZE } from '@myboon/shared/meteora';
+import { METEORA_MAX_PAGE_SIZE, MeteoraClientError } from '@myboon/shared/meteora';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -13,6 +13,10 @@ import { DiscoveryStateCard } from '@/features/discovery/DiscoveryStateCard';
 import { MeteoraPoolsHeader } from '@/features/meteora/components/MeteoraPoolsHeader';
 import { MeteoraPoolList } from '@/features/meteora/components/MeteoraPoolList';
 import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
+import {
+  METEORA_FAVORITES_LIMIT,
+} from '@/features/meteora/meteora.favorites';
+import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
 import {
   meteoraSegmentSort,
   METEORA_DEFAULT_SEGMENT,
@@ -95,12 +99,25 @@ export function MeteoraPoolsScreen() {
   // Pool addresses the connected wallet has an open position in (the hint dot).
   const [positionPools, setPositionPools] = useState<Set<string>>(() => new Set());
 
+  // #1093: the favourite pools — one device-local store shared with the
+  // pool detail header, so a star flips in both places at once.
+  const { favorites, hydrated, isFavorite, toggleFavorite, removeFavorite } =
+    useMeteoraFavorites();
+  // The starred addresses as a set, for the list's row stars.
+  const favoriteKeys = useMemo(() => new Set(favorites), [favorites]);
+  // Guards the Favorites segment's own loads against superseded ones.
+  const favoritesLoadIdRef = useRef(0);
+  // The segment at completion time: a load that outlives a segment switch
+  // must not hand its rows to the segment that followed it.
+  const segmentRef = useRef(segment);
+  segmentRef.current = segment;
+
   // The sort is always the active column's server key for the chosen window
   // (meteora.window.ts); TVL sorts window-independently.
   const sortBy = meteoraWindowSort(poolWindow, activeSort);
-  // #1090: on Favorites the list is the user's starred pools (#1093); until
-  // that issue the segment shows its empty state and asks the client for
-  // nothing.
+  // #1093: on Favorites the list is the user's starred pools — one
+  // getPool call per star, capped at the decided limit, failures dropped
+  // silently — loaded by loadFavoritePools, not by the listPools request.
   const favoriteMode = segment === 'favorites';
 
   useEffect(() => {
@@ -123,12 +140,13 @@ export function MeteoraPoolsScreen() {
     if (showLoading) setLoading(true);
     setErrorMessage(null);
 
-    // Favorites before #1093: no starred pools to load, show its empty state.
+    // On Favorites the listPools request does not run: the starred pools
+    // load through loadFavoritePools (below), which owns `pools` while the
+    // segment is on. Refocus re-registrations inside the segment leave its
+    // loaded rows in place.
     if (favoriteMode) {
       firstPagePendingRef.current = false;
       setLoading(false);
-      setPools([]);
-      setPage(1);
       setHasNext(false);
       return;
     }
@@ -162,6 +180,63 @@ export function MeteoraPoolsScreen() {
       }
     }
   }, [filters, favoriteMode, poolWindow, searchQuery, sortBy]);
+
+  // #1093: the Favorites segment's load — one getPool call per star (the
+  // single-pool route of the Data API, verified live; the pools endpoint's
+  // `query` is a fuzzy substring search, not an address filter), capped at
+  // the decided limit. A pool that no longer exists or can no longer be
+  // opened (404, unapproved, bad address) is pruned from the store
+  // silently; any other failure (network, rate limit, 5xx) only leaves the
+  // pool out of the list this round. No error UI ever shows — the list
+  // shows the rest.
+  const loadFavoritePools = useCallback(
+    async ({ clearCache = false }: { clearCache?: boolean } = {}) => {
+      const id = favoritesLoadIdRef.current + 1;
+      favoritesLoadIdRef.current = id;
+      setLoading(true);
+      setErrorMessage(null);
+      if (clearCache) meteoraClient.clearCache();
+      const addresses = favorites.slice(0, METEORA_FAVORITES_LIMIT);
+      try {
+        const results = await Promise.allSettled(
+          addresses.map((address) => meteoraClient.getPool(address)),
+        );
+        if (favoritesLoadIdRef.current !== id || segmentRef.current !== 'favorites') return;
+        const loaded: MeteoraPoolSummary[] = [];
+        const dead: string[] = [];
+        for (let index = 0; index < addresses.length; index += 1) {
+          const result = results[index];
+          if (result.status === 'fulfilled') {
+            loaded.push(result.value.data);
+          } else if (droppedFavoriteError(result.reason)) {
+            dead.push(addresses[index]);
+          }
+        }
+        if (dead.length > 0) for (const address of dead) removeFavorite(address);
+        void resolveTokenIdentities(poolTokenRefs(loaded));
+        setPools(loaded);
+        setIconReloadKey((key) => key + 1);
+        setPage(1);
+        setHasNext(false);
+      } finally {
+        if (favoritesLoadIdRef.current === id && segmentRef.current === 'favorites') {
+          setLoading(false);
+        }
+      }
+    },
+    [favorites, removeFavorite],
+  );
+  // The loader rides a ref: the focus effect and the hydration completion
+  // below must call the latest one without re-firing on every list change.
+  const favoriteLoaderRef = useRef(loadFavoritePools);
+  favoriteLoaderRef.current = loadFavoritePools;
+
+  // Entering the Favorites segment (or a stored list finishing its read
+  // while the segment is on) loads the starred pools fresh.
+  useEffect(() => {
+    if (!favoriteMode || !hydrated) return;
+    void favoriteLoaderRef.current();
+  }, [favoriteMode, hydrated]);
 
   useFocusEffect(useCallback(() => {
     void loadFirstPage({ showLoading: false });
@@ -225,19 +300,27 @@ export function MeteoraPoolsScreen() {
   }, [walletAddress]);
 
   const rows: MeteoraPoolRow[] = useMemo(
-    () => pools.map((pool) => meteoraToRow(pool, identities, {
-      hasOtherTiers: hasOtherFeeTiers(pool, tierGroups),
-      hasPosition: positionPools.has(pool.address),
-      // The "Small" word only under "All sizes" (#1092): with a floor on,
-      // small pools are not in the list to label.
-      isSmallPool: filters.minTvlUsd === null && meteoraIsSmallPool(pool),
-    }, poolWindow)),
-    [poolWindow, pools, identities, tierGroups, positionPools, filters.minTvlUsd],
+    () =>
+      // #1093: inside Favorites the pools are sorted client-side by the
+      // segment's current sort (feeds the column header; highest first).
+      (favoriteMode ? sortFavoritePools(pools, activeSort, poolWindow) : pools).map((pool) =>
+        meteoraToRow(pool, identities, {
+          hasOtherTiers: hasOtherFeeTiers(pool, tierGroups),
+          hasPosition: positionPools.has(pool.address),
+          // The "Small" word only under "All sizes" (#1092): with a floor on,
+          // small pools are not in the list to label.
+          isSmallPool: filters.minTvlUsd === null && meteoraIsSmallPool(pool),
+        }, poolWindow)),
+    [favoriteMode, activeSort, poolWindow, pools, identities, tierGroups, positionPools, filters.minTvlUsd],
   );
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await loadFirstPage({ showLoading: false, clearCache: true });
+    if (segmentRef.current === 'favorites') {
+      await favoriteLoaderRef.current({ clearCache: true });
+    } else {
+      await loadFirstPage({ showLoading: false, clearCache: true });
+    }
     setRefreshing(false);
   }, [loadFirstPage]);
 
@@ -290,6 +373,17 @@ export function MeteoraPoolsScreen() {
     });
   }, [router]);
 
+  // #1093: a star tap toggles only — the pool must never open. Inside the
+  // Favorites segment an unstar removes the row at once (no reload); on the
+  // other segments the star just flips and the list stays.
+  const onToggleRowFavorite = useCallback((poolAddress: string) => {
+    const wasFavorite = isFavorite(poolAddress);
+    toggleFavorite(poolAddress);
+    if (favoriteMode && wasFavorite) {
+      setPools((current) => current.filter((pool) => pool.address !== poolAddress));
+    }
+  }, [favoriteMode, isFavorite, toggleFavorite]);
+
   // Column titles are the only in-list sorter; the SortSheet is gone (#1089).
   const onPressColumn = useCallback((key: MeteoraPoolSortKey) => {
     setActiveSort(key);
@@ -297,13 +391,13 @@ export function MeteoraPoolsScreen() {
 
   // A segment seeds the sort it runs (#1090); a column tap can override it
   // inside the segment, and re-selecting the segment restores it. Favorites
-  // has no sort of its own until #1093.
+  // seeds the fees sort (#1093) and re-sorts its own loaded pools.
   const onPressSegment = useCallback((id: MeteoraSegmentId) => {
     const changed = id !== segment;
     setSegment(id);
     if (changed) {
       const sort = meteoraSegmentSort(id);
-      if (sort) setActiveSort(sort);
+      setActiveSort(sort);
     }
   }, [segment]);
 
@@ -430,7 +524,7 @@ export function MeteoraPoolsScreen() {
         onFilterPress={() => setFilterSheetOpen(true)}
       />
 
-      {favoriteMode ? (
+      {favoriteMode && hydrated && favorites.length === 0 ? (
         <View style={styles.favoritesState}>
           <DiscoveryStateCard
             containerStyle={styles.favoritesCard}
@@ -452,7 +546,7 @@ export function MeteoraPoolsScreen() {
           refreshing={refreshing}
           onRefresh={onRefresh}
           error={errorMessage ? { message: errorMessage, onRetry: () => void loadFirstPage() } : undefined}
-          empty={!errorMessage ? {
+          empty={!errorMessage && !favoriteMode ? {
             searching: hasQuery,
             onReset: resetDiscovery,
             searchQuery,
@@ -468,6 +562,8 @@ export function MeteoraPoolsScreen() {
           ) : undefined}
           onEndReached={() => void loadMore()}
           onPressRow={onPressRow}
+          favoriteKeys={favoriteKeys}
+          onToggleFavorite={onToggleRowFavorite}
           displayName="Meteora"
         />
       )}
@@ -489,6 +585,48 @@ function poolTokenRefs(pools: readonly MeteoraPoolSummary[]): string[] {
   return Array.from(new Set(pools.flatMap((pool) => [mintRef(pool.tokenX.address), mintRef(pool.tokenY.address)])));
 }
 
+/**
+ * #1093: a failed getPool during the Favorites load drops the favourite
+ * only when the pool is really gone — 404, an unapproved pool (the list
+ * route never shows it either) or an address that has stopped being valid.
+ * Anything else (network, rate limit, 5xx) is a round trip to retry, and
+ * the star stays.
+ */
+function droppedFavoriteError(error: unknown): boolean {
+  if (!(error instanceof MeteoraClientError)) return false;
+  return error.status === 404 || error.code === 'POOL_NOT_APPROVED' || error.code === 'INVALID_ADDRESS';
+}
+
+function numericValue(value: string | null | undefined): number {
+  if (value == null) return Number.NEGATIVE_INFINITY;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+}
+
+/** The number a pool sorts on: the column's value for the chosen window. */
+function favoriteSortValue(
+  pool: MeteoraPoolSummary,
+  sort: MeteoraPoolSortKey,
+  window: MeteoraWindow,
+): number {
+  if (sort === 'tvl') return numericValue(pool.tvlUsd);
+  const metrics = pool.windows[window];
+  if (sort === 'fees') return numericValue(metrics?.fees);
+  if (sort === 'volume') return numericValue(metrics?.volume);
+  return numericValue(metrics?.feeTvl);
+}
+
+/** Favorites' own client-side sort, highest first (#1093); no input mutation. */
+function sortFavoritePools(
+  pools: readonly MeteoraPoolSummary[],
+  sort: MeteoraPoolSortKey,
+  window: MeteoraWindow,
+): MeteoraPoolSummary[] {
+  return pools
+    .slice()
+    .sort((a, b) => favoriteSortValue(b, sort, window) - favoriteSortValue(a, sort, window));
+}
+
 function mergePools(
   current: MeteoraPoolSummary[],
   incoming: MeteoraPoolSummary[],
@@ -502,8 +640,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: METEORA.screen,
   },
-  // Favorites before #1093: the same state-card look the pool list's
-  // error/empty states use (DiscoveryStateCard, centered on the screen).
+  // Favorites' empty state (#1093): the same state-card look the pool
+  // list's error/empty states use (DiscoveryStateCard, centered on the
+  // screen). Shown once the stored list has been read and carries no stars.
   favoritesState: {
     flex: 1,
   },
