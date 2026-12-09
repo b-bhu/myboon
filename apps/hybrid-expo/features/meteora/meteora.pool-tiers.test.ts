@@ -11,7 +11,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { hasOtherFeeTiers, poolTierGroups, poolTierKey } from './meteora.pool-tiers';
+import {
+  capPairTiers,
+  hasOtherFeeTiers,
+  pairTiersRows,
+  poolTierGroups,
+  poolTierKey,
+  sortPairTiers,
+} from './meteora.pool-tiers';
 
 import type { MeteoraPoolSummary, MeteoraTokenSummary } from '@myboon/shared/meteora';
 
@@ -118,5 +125,113 @@ describe('hasOtherFeeTiers', () => {
   it('is false for a pool absent from the given groups', () => {
     const lone = pool('bin1', SOL, USDC);
     assert.equal(hasOtherFeeTiers(lone, poolTierGroups([])), false);
+  });
+});
+
+/** A tiers-sheet row factory: one pair pool with the chosen fee/TVL number. */
+function tierPool(
+  address: string,
+  feeTvl24h: string | null,
+  overrides: Partial<MeteoraPoolSummary> = {},
+): MeteoraPoolSummary {
+  return pool(address, SOL, USDC, {
+    baseFeePct: '0.1',
+    binStep: 10,
+    tvlUsd: '648000',
+    windows: {
+      '1h': { fees: null, volume: null, feeTvl: null },
+      '2h': { fees: null, volume: null, feeTvl: null },
+      '4h': { fees: null, volume: null, feeTvl: null },
+      '24h': { fees: '13243.07', volume: '35103.4', feeTvl: feeTvl24h },
+    },
+    ...overrides,
+  });
+}
+
+describe('sortPairTiers', () => {
+  it('orders by the window fee/TVL, highest first — the sheet row order', () => {
+    const low = tierPool('low', '0.10');
+    const tiny = tierPool('tiny', '0.05');
+    const high = tierPool('high', '0.20');
+    const unranked = tierPool('unranked', null);
+    const malformed = tierPool('malformed', 'not-a-number');
+    assert.deepEqual(
+      sortPairTiers([low, unranked, high, tiny, malformed], '24h').map((p) => p.address),
+      ['high', 'low', 'tiny', 'unranked', 'malformed'],
+    );
+  });
+
+  it('follows the chosen window, not another one', () => {
+    const a = tierPool('a', '0.10', {
+      windows: {
+        '1h': { fees: null, volume: null, feeTvl: null },
+        '2h': { fees: '5', volume: '50', feeTvl: '0.50' },
+        '4h': { fees: null, volume: null, feeTvl: null },
+        '24h': { fees: '13243.07', volume: '35103.4', feeTvl: '0.10' },
+      },
+    });
+    const b = tierPool('b', '0.20', {
+      windows: {
+        '1h': { fees: null, volume: null, feeTvl: null },
+        '2h': { fees: '1', volume: '10', feeTvl: '0.05' },
+        '4h': { fees: null, volume: null, feeTvl: null },
+        '24h': { fees: '13243.07', volume: '35103.4', feeTvl: '0.20' },
+      },
+    });
+    assert.deepEqual(sortPairTiers([a, b], '24h').map((p) => p.address), ['b', 'a']);
+    assert.deepEqual(sortPairTiers([a, b], '2h').map((p) => p.address), ['a', 'b']);
+  });
+
+  it('is stable and does not mutate the input', () => {
+    const first = tierPool('first', '0.10');
+    const second = tierPool('second', '0.10');
+    const input = [first, second];
+    assert.deepEqual(sortPairTiers(input, '24h').map((p) => p.address), ['first', 'second']);
+    assert.deepEqual(input.map((p) => p.address), ['first', 'second']);
+  });
+});
+
+describe('capPairTiers', () => {
+  it('cuts at 20 without reordering (the shared cap)', () => {
+    const many = Array.from({ length: 23 }, (_, index) => tierPool(`tier-${index}`, '0.10'));
+    const capped = capPairTiers(many);
+    assert.equal(capped.length, 20);
+    assert.deepEqual(
+      capped.map((p) => p.address),
+      many.slice(0, 20).map((p) => p.address),
+    );
+  });
+});
+
+describe('pairTiersRows', () => {
+  it('rows arrive in fee/TVL order, capped at 20, with the windowed numbers', () => {
+    const pools = Array.from({ length: 25 }, (_, index) =>
+      tierPool(`tier-${index}`, `0.${String(99 - index).padStart(2, '0')}`));
+    const rows = pairTiersRows(pools, '24h');
+    assert.equal(rows.length, 20);
+    assert.deepEqual(rows.map((row) => row.address), pools.slice(0, 20).map((p) => p.address));
+    assert.equal(rows[0]?.tierLabel, '0.1% · bin 10');
+    assert.equal(rows[0]?.fees, '$13.2K');
+    assert.equal(rows[0]?.feeTvl, '0.99%');
+    assert.equal(rows[0]?.tvl, '$648.0K');
+  });
+
+  it('marks only the open pool "this pool" (pool detail), nothing on Pools', () => {
+    const own = tierPool('own', '0.10');
+    const other = tierPool('other', '0.20');
+    const detailRows = pairTiersRows([own, other], '24h', 'own');
+    assert.deepEqual(detailRows.map((row) => row.isCurrent), [false, true]);
+    const listRows = pairTiersRows([own, other], '24h');
+    assert.equal(listRows.some((row) => row.isCurrent), false);
+  });
+
+  it('carries the orange-dot flag for pools the wallet has money in', () => {
+    const staked = tierPool('staked', '0.10');
+    const plain = tierPool('plain', '0.20');
+    const rows = pairTiersRows([staked, plain], '24h', null, new Set(['staked']));
+    assert.deepEqual(
+      new Map(rows.map((row) => [row.address, row.hasPosition])),
+      new Map([['staked', true], ['plain', false]]),
+    );
   });
 });

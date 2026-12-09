@@ -150,6 +150,24 @@ export interface MeteoraPoolQuery {
   includeUnverified?: boolean
 }
 
+/**
+ * The same-pair tiers read (#1124): one query that lists a pair's pools for
+ * the tiers sheet, addressed by the two tokens (either order matches).
+ * The symbols ride along because — the Data API's `filter_by` rejects the
+ * token addresses (verified live, 9 Dec 2026) — the read searches the two
+ * symbols and keeps only the pools whose two token addresses match exactly.
+ */
+export interface MeteoraPairPoolsQuery {
+  tokenX: MeteoraTokenSummary
+  tokenY: MeteoraTokenSummary
+  /**
+   * The reading window of the requested numbers (#1091); the tiers sheet's
+   * numbers and its `sort_by` carry it. Optional — like `listPools`, no
+   * window reads the API's default.
+   */
+  window?: MeteoraWindow
+}
+
 export interface MeteoraProtocolMetrics {
   totalTvlUsd: string
   volume24hUsd: string

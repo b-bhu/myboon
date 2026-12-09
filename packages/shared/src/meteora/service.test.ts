@@ -428,9 +428,176 @@ async function testFarmAprApyRideOnPoolDetail(): Promise<void> {
   assert.equal('farmApyPct' in summary, false)
 }
 
+/**
+ * #1124: `listPoolsForPair` — the pair's approved pools for the tiers
+ * sheet. `filter_by` does not accept the token addresses (live check,
+ * 9 Dec 2026), so the read searches the two SYMBOLS and keeps only the
+ * pools whose two token addresses match exactly — in either order, both
+ * verified, never blacklisted — with the window on the URL (cache key +
+ * the window's fee/TVL sort), capped at 20, and paged only until the cap
+ * or the API's last page.
+ */
+async function testListPoolsForPair(): Promise<void> {
+  const requested: string[] = []
+  const exactPool = (suffix: string, overrides: Record<string, unknown> = {}) => ({
+    ...pool,
+    address: `5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6-${suffix}`,
+    ...overrides,
+  })
+  const jupMint = 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN'
+  const lookalikePool = {
+    ...pool,
+    address: 'lookalike-pool',
+    token_x: { ...pool.token_x, symbol: 'xSOL', address: 'xSOL111111111111111111111111111111111111111' },
+    token_y: { ...pool.token_y, symbol: 'xUSDC', address: 'xUSDC11111111111111111111111111111111111111' },
+  }
+  const invertedPool = exactPool('inverted', {
+    token_x: pool.token_y,
+    token_y: pool.token_x,
+  })
+  const unverifiedPool = exactPool('unverified', {
+    token_y: { ...pool.token_y, is_verified: false },
+  })
+  const blacklistedPool = exactPool('blacklisted', { is_blacklisted: true })
+  const otherPairPool = exactPool('other-pair', {
+    token_x: { ...pool.token_x, symbol: 'JUP', address: jupMint },
+  })
+
+  const client = new MeteoraDataApiClient({
+    fetch: async (input) => {
+      requested.push(String(input))
+      return new Response(
+        JSON.stringify({
+          total: 5,
+          pages: 1,
+          current_page: 1,
+          page_size: 100,
+          data: [lookalikePool, invertedPool, unverifiedPool, blacklistedPool, otherPairPool],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    },
+  })
+
+  const result = await client.listPoolsForPair({
+    tokenX: { address: pool.token_x.address, symbol: 'SOL', name: 'SOL', decimals: 9, iconUrl: null, verified: true },
+    tokenY: { address: pool.token_y.address, symbol: 'USDC', name: 'USDC', decimals: 6, iconUrl: null, verified: true },
+    window: '2h',
+  })
+
+  // Only the pair's own pools, in either token order; the lookalike pair,
+  // an unverified leg, a blacklisted pool and another pair all drop.
+  assert.deepEqual(result.data.map((item) => item.address), [invertedPool.address])
+  assert.equal(result.data[0]?.tokenX.symbol, 'USDC')
+  assert.equal(result.data[0]?.tokenY.symbol, 'SOL')
+  // The window rides on the URL (cache key + sort), page_size at the cap.
+  const url = requested.at(-1) ?? ''
+  assert.ok(url.includes('query=SOL%2FUSDC'), url)
+  assert.ok(url.includes('filter_by=is_blacklisted%3Dfalse'), url)
+  assert.ok(url.includes('sort_by=fee_tvl_ratio_2h%3Adesc'), url)
+  assert.ok(url.includes('window=2h'), url)
+  assert.ok(url.includes('page_size=100'), url)
+  assert.equal(result.freshness.state, 'live')
+
+  // No window: no window param, no windowed sort — the API default applies.
+  requested.length = 0
+  const plainClient = new MeteoraDataApiClient({
+    fetch: async (input) => {
+      requested.push(String(input))
+      return new Response(
+        JSON.stringify({ total: 0, pages: 0, current_page: 1, page_size: 100, data: [] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    },
+  })
+  await plainClient.listPoolsForPair({
+    tokenX: { address: pool.token_x.address, symbol: 'SOL', name: 'SOL', decimals: 9, iconUrl: null, verified: true },
+    tokenY: { address: pool.token_y.address, symbol: 'USDC', name: 'USDC', decimals: 6, iconUrl: null, verified: true },
+  })
+  const plainUrl = requested.at(-1) ?? ''
+  assert.ok(!plainUrl.includes('window='), plainUrl)
+  assert.ok(!plainUrl.includes('sort_by='), plainUrl)
+
+  // The 20-row cap: one page with 25 exact tiers stops at 20 and never
+  // requests a second page.
+  const pagedUrls: string[] = []
+  const capClient = new MeteoraDataApiClient({
+    fetch: async (input) => {
+      pagedUrls.push(String(input))
+      return new Response(
+        JSON.stringify({
+          total: 25,
+          pages: 2,
+          current_page: 1,
+          page_size: 100,
+          data: Array.from({ length: 25 }, (_, index) => exactPool(`tier-${index}`)),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    },
+  })
+  const capped = await capClient.listPoolsForPair({
+    tokenX: { address: pool.token_x.address, symbol: 'SOL', name: 'SOL', decimals: 9, iconUrl: null, verified: true },
+    tokenY: { address: pool.token_y.address, symbol: 'USDC', name: 'USDC', decimals: 6, iconUrl: null, verified: true },
+    window: '24h',
+  })
+  assert.equal(capped.data.length, 20)
+  assert.equal(pagedUrls.length, 1)
+  assert.ok((pagedUrls[0] ?? '').includes('page=1'), pagedUrls[0])
+
+  // A short pair walks every page the API has before giving up — both
+  // pages' exact tiers arrive, and the walk never goes past the last page.
+  const shortUrls: string[] = []
+  const shortClient = new MeteoraDataApiClient({
+    fetch: async (input) => {
+      shortUrls.push(String(input))
+      const isSecondPage = (shortUrls.length === 2)
+      return new Response(
+        JSON.stringify({
+          total: 4,
+          pages: 2,
+          current_page: isSecondPage ? 2 : 1,
+          page_size: 100,
+          data: [exactPool(isSecondPage ? 'page2' : 'page1')],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    },
+  })
+  const spread = await shortClient.listPoolsForPair({
+    tokenX: { address: pool.token_x.address, symbol: 'SOL', name: 'SOL', decimals: 9, iconUrl: null, verified: true },
+    tokenY: { address: pool.token_y.address, symbol: 'USDC', name: 'USDC', decimals: 6, iconUrl: null, verified: true },
+    window: '2h',
+  })
+  assert.equal(spread.data.length, 2)
+  assert.equal(shortUrls.length, 2)
+
+  // Bad addresses never reach the fetch, symbol-less tokens cannot search.
+  const guardClient = new MeteoraDataApiClient({
+    fetch: async () => {
+      throw new Error('must not fetch')
+    },
+  })
+  await assert.rejects(
+    () => guardClient.listPoolsForPair({
+      tokenX: { address: 'nothex', symbol: 'SOL', name: 'SOL', decimals: 9, iconUrl: null, verified: true },
+      tokenY: { address: pool.token_y.address, symbol: 'USDC', name: 'USDC', decimals: 6, iconUrl: null, verified: true },
+    }),
+    (error) => error instanceof MeteoraClientError && error.code === 'INVALID_ADDRESS',
+  )
+  await assert.rejects(
+    () => guardClient.listPoolsForPair({
+      tokenX: { address: pool.token_x.address, symbol: '  ', name: 'SOL', decimals: 9, iconUrl: null, verified: true },
+      tokenY: { address: pool.token_y.address, symbol: '  ', name: 'USDC', decimals: 6, iconUrl: null, verified: true },
+    }),
+    (error) => error instanceof MeteoraClientError && error.code === 'INVALID_ARGUMENT',
+  )
+}
+
 await testDefaultFetchKeepsGlobalReceiver()
 await testPoolNormalizationAndCache()
 await testFarmAprApyRideOnPoolDetail()
+await testListPoolsForPair()
 await testWindowedSummaryMapping()
 await testUnofferedWindowsStayUnmapped()
 await testWindowSeparatesCacheEntries()

@@ -13,6 +13,7 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type {
   MeteoraFreshness,
   MeteoraPoolDetail,
+  MeteoraPoolSummary,
   MeteoraPosition,
   MeteoraResult,
   MeteoraStrategy,
@@ -112,6 +113,7 @@ import {
 import { meteoraPositionActionsAdapter } from '@/features/meteora/meteora.position-actions';
 import { mintRef, resolveTokenIdentities, tokenIconUrl, useTokenIdentities } from '@/lib/token-identity';
 import { useWallet } from '@/hooks/useWallet';
+import { useMeteoraPositions } from '@/features/wallet/app-view/useMeteoraPositions';
 import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
 import { useConnectionSheet } from '@/features/wallet/components/useConnectionSheet';
 import { walletBalanceClient } from '@/features/wallet/wallet.balance-client';
@@ -120,6 +122,7 @@ import { MarketScreen } from '@/features/markets/MarketScreen';
 import { AppProfileButton } from '@/components/AppProfileButton';
 import { MeteoraPoolNumbers } from '@/features/meteora/components/MeteoraPoolNumbers';
 import { MeteoraPoolMore } from '@/features/meteora/components/MeteoraPoolMore';
+import { MeteoraTiersSheet } from '@/features/meteora/components/MeteoraTiersSheet';
 import { METEORA_SCREEN_MARGIN } from '@/features/meteora/meteora.layout';
 import { useMeteoraPositionCount } from '@/features/meteora/useMeteoraPositionCount';
 import {
@@ -319,6 +322,17 @@ export function MeteoraPoolPhaseTwoScreen({
   const addModePosition = addModeLookup?.key === addModeKey ? addModeLookup.position : null;
   const addModeError = addModeLookup?.key === addModeKey ? addModeLookup.error : null;
 
+  // #1124: the other-tiers row ("Other <PAIR> tiers (N) ›" under the
+  // positions block) and the tiers sheet it opens. The row needs the
+  // pair's other-tier count before the sheet opens, so the pair's read
+  // runs here once the pool lands: one listPoolsForPair call (the sheet's
+  // own open-time read shares its cache entry). The count is
+  // window-agnostic; the read still carries the chosen window so the
+  // cached URL matches what the sheet will ask for. A failed read hides
+  // the row — the pool screen's own failure surfaces stay.
+  const [tiersSheetOpen, setTiersSheetOpen] = useState(false);
+  const [pairTiers, setPairTiers] = useState<MeteoraPoolSummary[] | null>(null);
+
   const loadPool = useCallback(async ({ clearCache = false }: { clearCache?: boolean } = {}) => {
     const id = requestId.current + 1;
     requestId.current = id;
@@ -345,6 +359,55 @@ export function MeteoraPoolPhaseTwoScreen({
     void loadPool();
     return () => { requestId.current += 1; };
   }, [loadPool]));
+
+  // #1124: the pair's tiers read for the row's count — refreshed when the
+  // pool or the reading window changes (the window keeps the request on
+  // the sheet's cache key); null hides the row until a good read lands.
+  useEffect(() => {
+    if (!pool) {
+      setPairTiers(null);
+      return undefined;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await meteoraClient.listPoolsForPair({
+          tokenX: pool.tokenX,
+          tokenY: pool.tokenY,
+          window: poolWindow,
+        });
+        if (!cancelled) setPairTiers(result.data);
+      } catch {
+        if (!cancelled) setPairTiers(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pool, poolWindow]);
+
+  // #1124: the wallet's open pools for the sheet's orange dot — the
+  // positions summary the Pools header badge and wallet app view already
+  // read (#867), no new API. An unreadable read shows no dots.
+  const walletAddressOrNull = walletReady && wallet.address ? wallet.address : null;
+  const { positions: walletMeteoraPositions } = useMeteoraPositions(walletAddressOrNull);
+  const tiersPositionPools = useMemo(() => {
+    const open = new Set<string>();
+    for (const position of walletMeteoraPositions ?? []) {
+      if (position.poolAddress.length > 0) open.add(position.poolAddress);
+    }
+    return open;
+  }, [walletMeteoraPositions]);
+
+  // A tier row's tap opens that pool's detail; the open pool's own row
+  // stays put ("this pool").
+  const onOpenTierPool = useCallback((tierAddress: string) => {
+    if (!pool || tierAddress === pool.address) return;
+    router.push({
+      pathname: '/markets/meteora/[poolAddress]',
+      params: { poolAddress: tierAddress },
+    });
+  }, [pool, router]);
 
   useEffect(() => {
     if (!pool) return undefined;
@@ -985,6 +1048,12 @@ export function MeteoraPoolPhaseTwoScreen({
   const stalePool = freshness?.state === 'stale';
 
   const pair = pool ? `${pool.tokenX.symbol} / ${pool.tokenY.symbol}` : 'Pool';
+  // #1124: the other-tiers row's N — every pool of the pair the read
+  // brought back except the open one. Unknown (null) while the read has
+  // not landed: the row hides rather than guessing a count.
+  const otherTierCount = pool && pairTiers
+    ? pairTiers.filter((tier) => tier.address !== pool.address).length
+    : null;
   const conversion = pool
     ? `1 ${pool.tokenX.symbol} = ${formatPoolPrice(rangePoolState?.activePrice ?? pool.currentPrice, 3)} ${pool.tokenY.symbol}`
     : 'Loading current price…';
@@ -1973,9 +2042,28 @@ export function MeteoraPoolPhaseTwoScreen({
     // and NewsRail render nothing here) and hides itself when the
     // wallet holds no positions in this pool or the read fails.
     // #1110: it stays inside the screen's side margin.
-    positionsBody: pool && walletReady && wallet.address ? (
+    // #1124: the other-tiers row follows the positions block (the mock's
+    // pool detail row, #pool-detail-other-tiers) — hidden while the pair's
+    // count is unknown and when the pair has no other tier; a tap opens
+    // the tiers sheet over the screen.
+    positionsBody: pool ? (
       <View style={styles.screenSideMargin}>
-        <MeteoraPoolPositions pool={pool} walletAddress={wallet.address} />
+        {walletReady && wallet.address ? (
+          <MeteoraPoolPositions pool={pool} walletAddress={wallet.address} />
+        ) : null}
+        {otherTierCount !== null && otherTierCount > 0 ? (
+          <Pressable
+            onPress={() => setTiersSheetOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel={`Other ${pair} tiers (${otherTierCount})`}
+            style={styles.otherTiersRow}
+          >
+            <Text style={styles.otherTiersText} numberOfLines={1}>
+              {`Other ${pair} tiers (${otherTierCount})`}
+            </Text>
+            <Text style={styles.otherTiersChevron}>›</Text>
+          </Pressable>
+        ) : null}
       </View>
     ) : null,
     newsStories: [] as readonly never[],
@@ -2023,6 +2111,20 @@ export function MeteoraPoolPhaseTwoScreen({
         transactionCount={review?.transactionCount}
         onClose={() => setReview(null)}
         onConfirm={handleConfirmReview}
+      />
+
+      {/* #1124: the same-pair tiers sheet — the pool detail side, opened
+          from the other-tiers row under the positions block. The open pool
+          gets "this pool" and its tap does nothing; the other rows open
+          their pool's detail. */}
+      <MeteoraTiersSheet
+        visible={tiersSheetOpen && !!pool}
+        onClose={() => setTiersSheetOpen(false)}
+        pair={pool}
+        window={poolWindow}
+        currentPoolAddress={pool?.address ?? null}
+        positionPools={tiersPositionPools}
+        onOpenPool={onOpenTierPool}
       />
 
       <ConnectionSheet
@@ -2364,6 +2466,25 @@ const styles = StyleSheet.create({
   // positions block below the chart) sit inside the same gutter.
   screenSideMargin: {
     marginHorizontal: METEORA_SCREEN_MARGIN,
+  },
+  // #1124: the other-tiers row (the mock's 40px .lrow with a .link cell,
+  // #pool-detail-other-tiers) — gold link text and a trailing ›.
+  otherTiersRow: {
+    height: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  otherTiersText: {
+    flexShrink: 1,
+    color: METEORA_COLORS.accent,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  otherTiersChevron: {
+    color: METEORA_COLORS.accent,
+    fontSize: 16,
   },
   // Chart skeleton (#1095): the never-empty loading state for the chart body.
   // #1110: its bars stay inside the screen gutter while the canvas is

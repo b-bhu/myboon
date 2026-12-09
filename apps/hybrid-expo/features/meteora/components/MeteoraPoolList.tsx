@@ -118,6 +118,17 @@ export interface MeteoraPoolListProps {
   onEndReached?: () => void;
   onPressRow: (row: MeteoraPoolRow) => void;
   /**
+   * #1124: the ▾ mark's tap — opens the same-pair tiers sheet for the
+   * row's pair from the row's pool. Given, the ▾ becomes a real tap
+   * target in BOTH panes: the pinned cover mirrors the lead and covers
+   * the real row's ▾ pixels, so the mirror needs its own target, exactly
+   * like the star slot ("the star, ... and the ▾ same-pair mark are
+   * pinned on the left"). Absent, the ▾ stays the #1089 look: a plain
+   * mark, no target. A tap elsewhere on the row (and on the pinned name)
+   * still opens the pool; a star tap still toggles only.
+   */
+  onOpenTiers?: (row: MeteoraPoolRow) => void;
+  /**
    * #1093: the starred pool addresses. When given, every row leads with
    * the mock's favourite star and `onToggleFavorite` flips it. Tapping the
    * star must never open the pool; the row tap stays with `onPressRow`.
@@ -193,6 +204,7 @@ export function MeteoraPoolList({
   footer,
   onEndReached,
   onPressRow,
+  onOpenTiers,
   favoriteKeys,
   onToggleFavorite,
   displayName,
@@ -491,6 +503,7 @@ export function MeteoraPoolList({
                           iconReloadKey={iconReloadKey}
                           favorite={favoriteKeys?.has(row.key) ?? false}
                           onToggleFavorite={onToggleFavorite}
+                          onOpenTiers={onOpenTiers}
                           dimmed={hasErrorStrip}
                         />
                       ))}
@@ -517,6 +530,8 @@ export function MeteoraPoolList({
                         styles={styles}
                         favorite={favoriteKeys?.has(row.key) ?? false}
                         onToggleFavorite={onToggleFavorite}
+                        onOpenPool={onPressRow}
+                        onOpenTiers={onOpenTiers}
                       />
                     ))}
               </View>
@@ -552,6 +567,7 @@ const PoolBodyRow = memo(function PoolBodyRow({
   iconReloadKey,
   favorite,
   onToggleFavorite,
+  onOpenTiers,
   dimmed,
 }: {
   row: MeteoraPoolRow;
@@ -562,6 +578,8 @@ const PoolBodyRow = memo(function PoolBodyRow({
   favorite?: boolean;
   /** #1093: the star's toggle — the star tap must never open the pool. */
   onToggleFavorite?: (poolAddress: string) => void;
+  /** #1124: the ▾ tap — opens the pair's tiers sheet (undefined: no target). */
+  onOpenTiers?: (row: MeteoraPoolRow) => void;
   /**
    * "Could not load" with last-good rows (#pools-could-not-load): the row
    * is dimmed individually — the header row and the strip stay bright.
@@ -598,7 +616,7 @@ const PoolBodyRow = memo(function PoolBodyRow({
           </Pressable>
         ) : null}
 
-        <PoolLeadCopy row={row} styles={styles} iconReloadKey={iconReloadKey} />
+        <PoolLeadCopy row={row} styles={styles} iconReloadKey={iconReloadKey} onOpenTiers={onOpenTiers} />
       </View>
 
       {row.cells.map((cell, index) => (
@@ -614,15 +632,23 @@ const PoolBodyRow = memo(function PoolBodyRow({
   );
 });
 
-/** The lead copy both panes draw — one composition, so the mirror never drifts. */
+/**
+ * The lead copy both panes draw — one composition, so the mirror never
+ * drifts. #1124: when `onOpenTiers` is given and the row carries the ▾
+ * mark, the mark becomes a real tap target that opens the pair's tiers
+ * sheet; the target inside the pinned cover's mirror (below) answers the
+ * visible taps, this one inside the sliding row stays the accessible node.
+ */
 function PoolLeadCopy({
   row,
   styles,
   iconReloadKey,
+  onOpenTiers,
 }: {
   row: MeteoraPoolRow;
   styles: Styles;
   iconReloadKey?: string | number;
+  onOpenTiers?: (row: MeteoraPoolRow) => void;
 }) {
   return (
     <>
@@ -654,9 +680,21 @@ function PoolLeadCopy({
           {row.isNew ? <Text style={styles.wordTag}>New</Text> : null}
           {row.isSmall ? <Text style={styles.wordTag}>Small</Text> : null}
           {row.hasOtherTiers ? (
-            <Text style={styles.tiersMark} accessibilityLabel="Other fee tiers of this pair">
-              ▾
-            </Text>
+            onOpenTiers ? (
+              <Pressable
+                onPress={() => onOpenTiers(row)}
+                accessibilityRole="button"
+                accessibilityLabel="Other fee tiers of this pair"
+                hitSlop={6}
+                style={({ pressed }) => [styles.tiersMarkSlot, pressed && styles.tiersMarkPressed]}
+              >
+                <Text style={styles.tiersMark}>▾</Text>
+              </Pressable>
+            ) : (
+              <Text style={styles.tiersMark} accessibilityLabel="Other fee tiers of this pair">
+                ▾
+              </Text>
+            )
           ) : null}
         </View>
         <Text style={styles.subtitle} numberOfLines={1}>
@@ -672,18 +710,33 @@ function PoolLeadCopy({
  * plus the star slot that answers taps at the fixed screen position (the
  * real star slides away underneath once the table is slid). The cover is
  * a11y-hidden as a whole; the row's real star above stays the single node.
+ *
+ * #1124: when the row carries the ▾ mark (and the screen owns the tiers
+ * sheet), the mirror's own copy becomes the visible tap target — the
+ * opaque cover would otherwise swallow the real row's ▾. Its ▾ opens the
+ * pair's tiers sheet; a tap on the name/space around it opens the pool,
+ * exactly what the pre-#1124 fall-through did (the cover stayed silent
+ * and let the row beneath answer). With no ▾ the copy keeps pointing
+ * nowhere, so every pinned tap still falls through to the row.
  */
 const PoolPinRow = memo(function PoolPinRow({
   row,
   styles,
   favorite,
   onToggleFavorite,
+  onOpenPool,
+  onOpenTiers,
 }: {
   row: MeteoraPoolRow;
   styles: Styles;
   favorite?: boolean;
   onToggleFavorite?: (poolAddress: string) => void;
+  /** #1124: what the pinned name/space tap does — the row's own open. */
+  onOpenPool: (row: MeteoraPoolRow) => void;
+  /** #1124: the ▾ tap — opens the pair's tiers sheet (undefined: no target). */
+  onOpenTiers?: (row: MeteoraPoolRow) => void;
 }) {
+  const tiersInteractive = !!onOpenTiers && row.hasOtherTiers;
   return (
     <View style={styles.pinRow} pointerEvents="box-none">
       {onToggleFavorite ? (
@@ -702,9 +755,18 @@ const PoolPinRow = memo(function PoolPinRow({
       ) : (
         <View style={styles.favSlotSlot} />
       )}
-      <View style={styles.pinRowCopy} pointerEvents="none">
-        <PoolLeadCopy row={row} styles={styles} />
-      </View>
+      {tiersInteractive ? (
+        <Pressable
+          onPress={() => onOpenPool(row)}
+          style={({ pressed }) => [styles.pinRowCopy, pressed && styles.pinCopyPressed]}
+        >
+          <PoolLeadCopy row={row} styles={styles} onOpenTiers={onOpenTiers} />
+        </Pressable>
+      ) : (
+        <View style={styles.pinRowCopy} pointerEvents="none">
+          <PoolLeadCopy row={row} styles={styles} />
+        </View>
+      )}
     </View>
   );
 });
@@ -1005,6 +1067,17 @@ function makeStyles(theme: MarketListTheme) {
       fontWeight: '400',
       color: theme.textDim,
       marginTop: 2,
+    },
+    // #1124: the ▾'s tap-target slot (the mark itself keeps its own style
+    // inside), and the two pressed states of the tiers targets.
+    tiersMarkSlot: {
+      marginTop: 2,
+    },
+    tiersMarkPressed: {
+      opacity: 0.5,
+    },
+    pinCopyPressed: {
+      backgroundColor: theme.rowPressed,
     },
     subtitle: {
       fontFamily: 'monospace',

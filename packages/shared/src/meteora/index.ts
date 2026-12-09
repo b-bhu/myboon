@@ -1,5 +1,6 @@
 export { MeteoraClient } from './service.js'
 export { MeteoraDataApiClient } from './data-api.js'
+export { METEORA_PAIR_TIERS_LIMIT } from './data-api.js'
 export { MeteoraSdkClient, getMeteoraLegacyMintStrategyAllocation } from './sdk-client.js'
 export { MeteoraClientError } from './errors.js'
 export {
@@ -65,6 +66,7 @@ export type {
   MeteoraOhlcvQuery,
   MeteoraOhlcvSeries,
   MeteoraPage,
+  MeteoraPairPoolsQuery,
   MeteoraPoolDetail,
   MeteoraPoolQuery,
   MeteoraPoolSummary,

@@ -10,6 +10,7 @@ import type {
   MeteoraOhlcvQuery,
   MeteoraOhlcvSeries,
   MeteoraPage,
+  MeteoraPairPoolsQuery,
   MeteoraPoolDetail,
   MeteoraPoolQuery,
   MeteoraPoolSummary,
@@ -25,6 +26,14 @@ import type {
   MeteoraTokenSummary,
   MeteoraWindow,
 } from './types.js'
+
+/**
+ * The same-pair tiers sheet's row cap (#1124): at most 20 of the pair's
+ * pools come back from `listPoolsForPair` — and, in the app, at most 20
+ * rows render in the sheet. The search's bounded pages and this cap keep a
+ * pair with hundreds of listed tiers from walking the whole list.
+ */
+export const METEORA_PAIR_TIERS_LIMIT = 20
 
 interface CachePolicy {
   freshMs: number
@@ -355,6 +364,80 @@ export class MeteoraDataApiClient {
         hasNext: result.data.current_page < result.data.pages,
       },
       freshness: result.freshness,
+    }
+  }
+
+  /** The Data API's 100-row page times this many pages is the search's hard walk limit. */
+  static readonly PAIR_PAGE_LIMIT = 4
+
+  /**
+   * The pair's approved pools for the same-pair tiers sheet (#1124), as
+   * `MeteoraPoolSummary[]` with the windowed numbers, at most
+   * METEORA_PAIR_TIERS_LIMIT rows. The read searches the two symbols
+   * (`filter_by` rejects the token addresses — verified live, 9 Dec 2026)
+   * and keeps only the pools whose two token addresses match exactly, in
+   * either order; rows come back in the request's own order, the tiers
+   * sheet sorts and caps its display rows itself.
+   */
+  async listPoolsForPair(query: MeteoraPairPoolsQuery): Promise<MeteoraResult<MeteoraPoolSummary[]>> {
+    assertSolanaAddress(query.tokenX.address, 'tokenX.address')
+    assertSolanaAddress(query.tokenY.address, 'tokenY.address')
+    const searchSymbols = [query.tokenX.symbol, query.tokenY.symbol]
+      .map((symbol) => symbol.trim())
+      .filter((symbol) => symbol.length > 0)
+    if (searchSymbols.length === 0) {
+      throw new MeteoraClientError('INVALID_ARGUMENT', 'The pair tokens carry no symbol to search')
+    }
+
+    const pairAddresses = new Set([query.tokenX.address, query.tokenY.address])
+    const matched: MeteoraPoolDetail[] = []
+    let freshness: MeteoraFreshness | null = null
+
+    for (let page = 1; page <= MeteoraDataApiClient.PAIR_PAGE_LIMIT; page += 1) {
+      const result = await this.request<RawPage<RawPool>>(
+        '/pools',
+        {
+          page,
+          page_size: METEORA_MAX_PAGE_SIZE.pools,
+          // A symbol search — fuzzy and tokenised (`SOL/USDC` and `USDC/SOL`
+          // return the same result set, checked live 9 Dec 2026); the exact
+          // token-address match below is the truth.
+          query: searchSymbols.join('/'),
+          // The window's own fee/TVL sort (verified live, 9 Dec 2026, the
+          // same windowed keys the list uses) keeps the top tiers inside
+          // the bounded pages; without a window the API default applies,
+          // like listPools.
+          sort_by: query.window ? `fee_tvl_ratio_${query.window}:desc` : undefined,
+          // The list's rules: never a blacklisted pool.
+          filter_by: 'is_blacklisted=false',
+          window: query.window,
+        },
+        METEORA_CACHE_POLICY.pools,
+      )
+      freshness = result.freshness
+      for (const raw of result.data.data) {
+        if (
+          raw.token_x.address !== raw.token_y.address &&
+          pairAddresses.has(raw.token_x.address ?? '') &&
+          pairAddresses.has(raw.token_y.address ?? '')
+        ) {
+          const pool = normalizePool(raw)
+          // Both tokens verified — the list's rule; an unverified leg drops
+          // the pool.
+          if (pool.approvedByMeteora) matched.push(pool)
+          if (matched.length >= METEORA_PAIR_TIERS_LIMIT) break
+        }
+      }
+      if (matched.length >= METEORA_PAIR_TIERS_LIMIT) break
+      if (result.data.current_page >= result.data.pages) break
+    }
+
+    if (freshness === null) {
+      throw new MeteoraClientError('UPSTREAM_UNAVAILABLE', 'Meteora Data API returned no pages')
+    }
+    return {
+      data: matched.map(toPoolSummary),
+      freshness,
     }
   }
 
