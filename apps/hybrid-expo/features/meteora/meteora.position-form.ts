@@ -84,6 +84,42 @@ export function rangePoolBinShiftPatch(
   }
 }
 
+/**
+ * Blur-snap for a typed range price, following meteora.ag: the value floors to
+ * the bin edge at or below it (bin step 10: 58.5 becomes the 58.45… bin, shown
+ * as 58.45). Flooring also keeps a min edge aligned with
+ * resolveManualRangeForDisplay, which anchors the min at the bin at or below.
+ * Returns null when the input is unusable or the pool grid is unavailable.
+ */
+export function meteoraFloorPriceToBin(
+  value: string,
+  poolState: MeteoraExecutionPoolState | null,
+  currentPrice: string | null,
+  binStep: number,
+): string | null {
+  if (!isPositiveDecimal(value)) return null;
+  if (poolState) {
+    try {
+      const step = 1 + Math.max(1, poolState.binStep) / 10_000;
+      const offset = Math.log(Number(value) / Number(poolState.activePrice)) / Math.log(step);
+      if (!Number.isFinite(offset)) return null;
+      let binId = poolState.activeBinId + Math.floor(offset);
+      // Log rounding must not fall one bin under an exact edge.
+      if (compareDecimalStrings(priceForPoolBin(poolState, binId + 1), value) <= 0) binId += 1;
+      const floored = priceForPoolBin(poolState, binId);
+      return compareDecimalStrings(floored, value) <= 0 ? floored : null;
+    } catch {
+      return null;
+    }
+  }
+  if (!currentPrice || !isPositiveDecimal(currentPrice)
+    || !Number.isSafeInteger(binStep) || binStep < 1) return null;
+  const offset = Math.log(Number(value) / Number(currentPrice)) / Math.log(1 + Math.max(1, binStep) / 10_000);
+  if (!Number.isFinite(offset)) return null;
+  const floored = movePriceByBins(currentPrice, binStep, Math.floor(offset));
+  return floored && compareDecimalStrings(floored, value) <= 0 ? floored : null;
+}
+
 /** Round down at the token's precision, including for a one-atomic-unit balance.
  *  MAX passes divisor 1 (with the native set-aside reserved), 50% divisor 2 and
  *  25% divisor 4 of the plain balance — the percent shortcuts never reserve. */

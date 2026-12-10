@@ -40,6 +40,21 @@ export interface MeteoraLiquidityDistribution {
   bars: readonly MeteoraLiquidityDistributionBar[];
   allocatedX: number;
   allocatedY: number;
+  /**
+   * Display-column window of the selected range inside `bars` plus the
+   * fractional column holding the current price, in the displayed price
+   * orientation. Null when no valid range was plotted.
+   */
+  selectedColumns: MeteoraLiquidityWindowColumns | null;
+}
+
+export interface MeteoraLiquidityWindowColumns {
+  /** First display column of the selected range (inclusive). */
+  first: number;
+  /** Last display column of the selected range (inclusive). */
+  last: number;
+  /** Fractional display column holding the current price. */
+  price: number;
 }
 
 export interface MeteoraPoolLiquidityDistributionInput {
@@ -105,7 +120,7 @@ function emptyDistribution(barCount: number): MeteoraLiquidityDistribution {
     xFraction: 0,
     yFraction: 0,
   }));
-  return { bars, allocatedX: 0, allocatedY: 0 };
+  return { bars, allocatedX: 0, allocatedY: 0, selectedColumns: null };
 }
 
 function parseTokenAmount(value: string, decimals: number): number | null {
@@ -283,7 +298,80 @@ export function getMeteoraLiquidityDistribution({
 
   const allocatedX = columns.reduce((sum, column) => sum + column.x, 0);
   const allocatedY = columns.reduce((sum, column) => sum + column.y, 0);
-  return { bars, allocatedX, allocatedY };
+  return {
+    bars,
+    allocatedX,
+    allocatedY,
+    selectedColumns: displayWindowColumns({
+      domainMin, selectedMinOffset, selectedMaxOffset, count: safeBarCount,
+      binCount, width, displayPercentMin, displayPercentMax, inverted,
+    }),
+  };
+}
+
+/**
+ * Locates the selected range and the current price inside the display columns,
+ * mirroring exactly how bins were rasterized into those columns.
+ */
+function displayWindowColumns({
+  domainMin,
+  selectedMinOffset,
+  selectedMaxOffset,
+  count,
+  binCount,
+  width,
+  displayPercentMin,
+  displayPercentMax,
+  inverted,
+}: {
+  domainMin: number;
+  selectedMinOffset: number;
+  selectedMaxOffset: number;
+  count: number;
+  binCount: number;
+  width: number;
+  displayPercentMin: number;
+  displayPercentMax: number;
+  inverted: boolean;
+}): MeteoraLiquidityWindowColumns {
+  const clampColumn = (column: number): number => Math.max(0, Math.min(count - 1, column));
+  const first = selectedMinOffset - domainMin;
+  const last = selectedMaxOffset - domainMin;
+  const price = -domainMin;
+  const exact = count === binCount
+    ? { first, last, price }
+    : {
+      first: clampColumn(Math.floor(percentToColumn(selectedMinOffset - 0.5, {
+        domainMin, width, displayPercentMin, displayPercentMax, count,
+      }))),
+      last: clampColumn(Math.ceil(percentToColumn(selectedMaxOffset + 0.5, {
+        domainMin, width, displayPercentMin, displayPercentMax, count,
+      })) - 1),
+      price: percentToColumn(0, {
+        domainMin, width, displayPercentMin, displayPercentMax, count,
+      }),
+    };
+  if (!inverted) return exact;
+  return {
+    first: count - 1 - exact.last,
+    last: count - 1 - exact.first,
+    price: count - 1 - exact.price,
+  };
+}
+
+/** The same percent-rail mapping the column rasterizer uses for sparse bins. */
+function percentToColumn(
+  offset: number,
+  { domainMin, width, displayPercentMin, displayPercentMax, count }: {
+    domainMin: number;
+    width: number;
+    displayPercentMin: number;
+    displayPercentMax: number;
+    count: number;
+  },
+): number {
+  const percent = ((offset - domainMin) / width) * (displayPercentMax - displayPercentMin) + displayPercentMin;
+  return percent / 100 * count;
 }
 
 /** Maps the official SDK allocator's per-bin atomic amounts into chart columns. */
@@ -298,6 +386,7 @@ export function getMeteoraSdkLiquidityDistribution({
   tokenYDecimals,
   inverted = false,
   barCount = DEFAULT_BAR_COUNT,
+  selectedBinWindow = null,
 }: {
   allocations: readonly { binId: number; xAtomic: string; yAtomic: string }[];
   minBinId: number;
@@ -309,6 +398,7 @@ export function getMeteoraSdkLiquidityDistribution({
   tokenYDecimals: number;
   inverted?: boolean;
   barCount?: number;
+  selectedBinWindow?: { minBinId: number; maxBinId: number } | null;
 }): MeteoraLiquidityDistribution {
   const count = Number.isInteger(barCount) && barCount > 0 && barCount <= 512 ? barCount : DEFAULT_BAR_COUNT;
   const empty = () => emptyDistribution(count);
@@ -356,5 +446,100 @@ export function getMeteoraSdkLiquidityDistribution({
     xFraction: bar.xFraction,
     yFraction: bar.yFraction,
   }));
-  return { bars: inverted ? bars.reverse() : bars, allocatedX, allocatedY };
+  let selectedColumns: MeteoraLiquidityWindowColumns | null = null;
+  if (selectedBinWindow) {
+    const windowMin = selectedBinWindow.minBinId;
+    const windowMax = selectedBinWindow.maxBinId;
+    if ([windowMin, windowMax].every(Number.isInteger)
+      && windowMin >= minBinId && windowMax >= windowMin && windowMax <= maxBinId) {
+      // Mirror the allocation loop's own column mapping.
+      const clampColumn = (column: number): number => Math.max(0, Math.min(count - 1, column));
+      selectedColumns = {
+        first: clampColumn(Math.floor((windowMin - minBinId) / width * count)),
+        last: clampColumn(Math.floor((windowMax - minBinId) / width * count)),
+        price: Math.max(0, Math.min(count - 1, (activeBinId - minBinId) / width * count)),
+      };
+      if (inverted) {
+        selectedColumns = {
+          first: count - 1 - selectedColumns.last,
+          last: count - 1 - selectedColumns.first,
+          price: count - 1 - selectedColumns.price,
+        };
+      }
+    }
+  }
+  return { bars: inverted ? bars.reverse() : bars, allocatedX, allocatedY, selectedColumns };
+}
+
+/** One bar of the person's-own-liquidity preview over the selected range. */
+export interface MeteoraOwnLiquidityBin {
+  /** Relative display height in (0, 1]; 0 renders nothing. */
+  height: number;
+  /** True below the current price (the ink side), false above it (dim). */
+  belowPrice: boolean;
+}
+
+export interface MeteoraOwnLiquidityPreview {
+  /** One bar per selected-range bin, in displayed price order. */
+  bins: readonly MeteoraOwnLiquidityBin[];
+  /**
+   * Price line slot inside `bins`, clamped to [0, bins.length]: bars 0..slot-1
+   * render below the price and the line sits at the slot's left edge.
+   */
+  priceSlot: number;
+}
+
+/** The mock's floor: no allocated bar is thinner than 3px of its 52px band. */
+const OWN_LIQUIDITY_MIN_HEIGHT = 3 / 52;
+
+/**
+ * Builds the top preview layer: the person's own liquidity, one bar per
+ * selected-range bin, cropped out of the full-domain distribution bars.
+ *
+ * Heights come from the allocation itself, so Spot stays flat while Curve is
+ * thickest at the price and Bid Ask thinnest, and a side funded with a smaller
+ * per-bin value sits lower. Without any allocation yet, the bars fall back to
+ * the pure shape curve so the preview still reads before an amount is typed.
+ */
+export function getMeteoraOwnLiquidityPreview({
+  bars,
+  strategy,
+  selectedColumns,
+}: {
+  bars: readonly MeteoraLiquidityDistributionBar[];
+  strategy: MeteoraStrategy;
+  selectedColumns: MeteoraLiquidityWindowColumns | null;
+}): MeteoraOwnLiquidityPreview {
+  const empty: MeteoraOwnLiquidityPreview = { bins: [], priceSlot: 0 };
+  if (!selectedColumns || !Array.isArray(bars) || bars.length === 0) return empty;
+  const first = Math.max(0, Math.min(bars.length - 1, Math.floor(selectedColumns.first)));
+  const last = Math.max(first, Math.min(bars.length - 1, Math.floor(selectedColumns.last)));
+  const count = last - first + 1;
+  const priceColumn = Number.isFinite(selectedColumns.price) ? selectedColumns.price : first;
+  const priceSlot = Math.max(0, Math.min(count, priceColumn - first));
+
+  const slice = Array.from({ length: count }, (_, index) => {
+    const bar = bars[first + index];
+    return bar && Number.isFinite(bar.height) ? Math.max(0, Math.min(1, bar.height)) : 0;
+  });
+  // A funded allocation drives the heights; the shape fallback only covers the
+  // nothing-typed-yet state, mirroring the mock's illustrative preview.
+  const allocated = slice.some((height) => height > 0);
+  const heights = allocated
+    ? slice.map((height) => (height > 0 ? Math.max(OWN_LIQUIDITY_MIN_HEIGHT, height) : 0))
+    : slice.map((_, index) => {
+      const spread = Math.max(priceSlot, count - priceSlot, 1);
+      const distance = (index + 0.5) - priceSlot;
+      if (strategy === 'curve') {
+        return 0.12 + 0.88 * Math.exp(-Math.pow(distance / (spread * 0.6), 2));
+      }
+      if (strategy === 'bid_ask') {
+        return 0.12 + 0.88 * Math.min(1, Math.abs(distance) / spread);
+      }
+      return 0.8;
+    });
+  return {
+    bins: heights.map((height, index) => ({ height, belowPrice: index + 1 <= priceSlot })),
+    priceSlot,
+  };
 }
