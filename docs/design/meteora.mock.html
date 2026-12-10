@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -186,9 +186,9 @@ svg.ch{display:block;width:100%}
 .toggle:after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--dim)}
 .toggle.on{background:var(--selBg);border-color:var(--sel)}.toggle.on:after{left:18px;background:var(--ink)}
 .shapes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:0 12px;flex:0 0 auto}
-.shape{border:1px solid var(--edge);border-radius:8px;padding:8px;background:var(--card);height:92px;display:block}
+.shape{border:1px solid var(--edge);border-radius:8px;padding:8px;background:var(--card);height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 .shape.on{border-color:var(--sel);background:var(--selBg)}
-.shape svg{display:block;width:28px;height:16px;margin-bottom:4px}
+.shape svg{display:block;width:28px;height:16px;margin:0 auto 4px}
 .shape b{display:block;font-size:14px;line-height:16px}.shape span{display:block;font-size:11px;line-height:13px;color:var(--dim);margin-top:2px}
 .fields{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 12px;flex:0 0 auto}
 .fld{height:40px;border:1px solid var(--edge);border-radius:8px;background:var(--card);display:flex;align-items:center;justify-content:space-between;padding:0 12px;font:12px var(--mono);color:var(--faint)}
@@ -257,9 +257,9 @@ svg.ch{display:block;width:100%}
 .shead,.srow{display:flex}
 .shead{height:36px;border-bottom:1px solid var(--edge);position:sticky;top:0;z-index:3;background:var(--screen)}
 .srow{height:52px;border-bottom:1px solid var(--edge)}
-.shead .pin,.srow .pin{position:sticky;left:0;z-index:2;flex:0 0 164px;width:164px;overflow:hidden;display:flex;align-items:center;background:var(--screen);border-right:1px solid var(--edge);padding-left:12px}
+.shead .pin,.srow .pin{position:sticky;left:0;z-index:2;flex:0 0 var(--pw,164px);width:var(--pw,164px);overflow:hidden;display:flex;align-items:center;background:var(--screen);border-right:1px solid var(--edge);padding-left:12px}
 .shead .pin b,.shead .h b{display:block;font:600 11px var(--mono);color:var(--faint);text-transform:uppercase}
-.shead .h{flex:0 0 78px;padding-right:10px;display:flex;flex-direction:column;justify-content:center;align-items:flex-end;line-height:1.15}
+.shead .h{flex:0 0 var(--cw,78px);padding-right:var(--cr,10px);display:flex;flex-direction:column;justify-content:center;align-items:flex-end;line-height:1.15}
 .shead .h i{display:block;font:11px var(--mono);color:var(--faint);font-style:normal}
 .shead .h.on b{color:var(--ink);text-decoration:underline;text-decoration-color:var(--sel);text-decoration-thickness:2px;text-underline-offset:3px}
 .srow .st{height:52px;display:grid;place-items:center;margin-left:-8px;width:36px;flex:0 0 36px}
@@ -268,11 +268,52 @@ svg.ch{display:block;width:100%}
 .srow .nm{min-width:0;padding-left:2px}
 .srow .nm b{display:block;font-size:15px;font-weight:600;white-space:nowrap;line-height:20px}.srow .nm .tg2{margin-left:2px}
 .srow .nm small{display:block;font:11px/16px var(--mono);color:var(--faint);white-space:nowrap}
-.srow .v{flex:0 0 78px;display:flex;align-items:center;justify-content:flex-end;padding-right:10px;font:600 12px var(--mono);color:var(--dim)}
+.srow .v{flex:0 0 var(--cw,78px);display:flex;align-items:center;justify-content:flex-end;padding-right:var(--cr,10px);font:600 12px var(--mono);color:var(--dim)}
 .srow .v.k{color:var(--ink);font-weight:700}
 .slidew .fade{position:absolute;top:0;right:0;bottom:0;width:28px;pointer-events:none;z-index:4;background:linear-gradient(90deg,rgba(7,59,76,0),var(--screen));transition:opacity .15s}
 .slidew.atend .fade{opacity:0}
 @media (prefers-reduced-motion:reduce){.slidew .fade{transition:none}}
+/* create v2: amount rows with the shortcut line under the token (jup.ag pattern) */
+.amt .row2{padding:6px 12px 4px}
+.amt .row2+.row2{border-top:1px solid var(--edge)}
+.row2 .r1{display:flex;align-items:center;justify-content:space-between;height:30px}
+.row2 .r1 .val{font:700 20px/24px var(--mono)}
+.row2 .r1 .val.dim{color:var(--dim)}
+.row2 .r2{display:flex;align-items:center;gap:14px;height:30px;font:12px var(--mono);color:var(--faint)}
+.row2 .r2 .bal{display:flex;align-items:center;gap:4px;color:var(--ink)}.row2 .r2 .bal svg{color:var(--dim)}
+.row2 .r2 .pc{font:700 12px var(--mono);color:var(--faint)}
+.row2 .r2 .sp{flex:1}
+.row2 .r2 small{font:12px var(--mono);color:var(--faint)}
+.row2.off{opacity:.55}
+.row2 .why{font:12px var(--mono);color:var(--dim)}
+.row2 .tk .tg2{margin-left:4px;font-weight:500;color:var(--dim)}
+/* create v2: worked-out amount, dimmed row, range fields with steppers */
+.amt .row.off{opacity:.5}
+.amt .v b.dim{color:var(--dim)}
+.amt .row .tg2{margin-left:4px;font-weight:500;color:var(--dim)}
+.toggle.dis{opacity:.4}
+.fields2{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 12px;flex:0 0 auto}
+.fld2{border:1px solid var(--edge);border-radius:8px;background:var(--card);height:60px;padding:6px 8px 6px 12px;display:grid;grid-template-columns:1fr auto;grid-template-rows:16px 32px;align-items:center}
+.fld2 small{font:11px var(--mono);color:var(--faint);grid-column:1/3}
+.fld2 b{font:700 16px var(--mono);color:var(--ink)}
+.fld2 .stp{display:flex;gap:4px}
+.fld2 .stp i{width:32px;height:32px;border:1px solid var(--edge);border-radius:6px;display:grid;place-items:center;font:600 16px var(--mono);font-style:normal;color:var(--dim)}
+.fld2.ed{border-color:var(--sel);background:var(--selBg)}
+/* pool cell options (Pools > cell A / B / C): token icons, one name line, one detail line, tiers as a small tag, never an empty slot */
+.slidew.opt{--cw:62px;--cr:6px}
+.pi{position:relative;width:36px;height:22px;flex:0 0 36px;margin-right:6px}
+.pi i{position:absolute;top:0;left:0;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font:700 10px var(--sans);font-style:normal;color:var(--walletCore);background:var(--dim);border:2px solid var(--screen);box-sizing:border-box}
+.pi i+i{left:15px;background:var(--lift);color:var(--ink)}
+.srow.o .st{width:28px;flex:0 0 28px}.srow.o .nm{flex:1;min-width:0}
+.srow.o .nm b{font-size:14px;overflow:hidden;text-overflow:ellipsis}
+.srow.o .l1{display:flex;align-items:center;gap:6px;min-width:0}
+.srow.o .l1 .sp{flex:1}
+.srow.o .nm small .fee{color:var(--dim)}
+.tch{display:inline-flex;align-items:center;gap:3px;font:600 11px var(--mono);color:var(--dim);border:1px solid var(--edge);border-radius:4px;padding:0 4px;flex:0 0 auto;line-height:16px}
+.tch svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:1.8}
+.plus{font:600 11px var(--mono);color:var(--dim);flex:0 0 auto}
+.srow.o .tr{flex:0 0 40px;display:grid;place-items:center;padding-right:8px}
+.optnote{font:11px/1.35 var(--mono);color:var(--faint);padding:6px 12px;border-top:1px solid var(--edge)}
 </style>
 </head>
 <body class="marks">
@@ -363,7 +404,7 @@ function dualChart(h=336){
    <rect x="${W-44}" y="${y(59.88)-9}" width="44" height="18" rx="3" fill="var(--walletCore)" stroke="var(--edge)"/><text x="${W-22}" y="${y(59.88)+4}" text-anchor="middle" font-family="ui-monospace,monospace" font-size="11" fill="var(--ink)">59.88</text></svg>`;
 }
 function bars(n,c,w,h,o={}){const bw=w/n;let s='';for(let i=0;i<n;i++){const d=(i-c)/6.5;let v=Math.exp(-d*d)*0.85+((Math.sin(i*2.3)+1)*0.05)+0.03;const bh=Math.max(3,v*h);const inR=!o.range||(i>=o.range[0]&&i<=o.range[1]);s+=`<rect x="${(i*bw+1).toFixed(1)}" y="${(h-bh).toFixed(1)}" width="${(bw-2).toFixed(1)}" height="${bh.toFixed(1)}" fill="var(--dim)" opacity="${inR?0.85:0.3}" rx="1"/>`;}return s;}
-function formRange(r){r=r||[10,21];const w=366,h=150,n=48,c=24;return `<svg class="ch" viewBox="0 0 ${w} ${h+28}" role="img" aria-label="Your range over the liquidity, sample">${bars(n,c,w,h,{range:r})}
+function formRange(r){r=r||[10,21];const w=366,h=96,n=48,c=24;return `<svg class="ch" viewBox="0 0 ${w} ${h+28}" role="img" aria-label="Your range over the liquidity, sample">${bars(n,c,w,h,{range:r})}
   <line x1="${(c+.5)*w/n}" x2="${(c+.5)*w/n}" y1="0" y2="${h}" stroke="var(--ink)" stroke-width="1.5"/>
   <rect x="${r[0]*w/n}" y="${h+6}" width="${(r[1]-r[0]+1)*w/n}" height="6" rx="3" fill="var(--appHint)"/>
   <circle cx="${r[0]*w/n}" cy="${h+9}" r="9" fill="var(--ink)" stroke="var(--screen)" stroke-width="2"/><circle cx="${(r[1]+1)*w/n}" cy="${h+9}" r="9" fill="var(--ink)" stroke="var(--screen)" stroke-width="2"/>
@@ -396,6 +437,34 @@ frame('Pools','list sliding',()=>phone(poolsTop({w:'24h',nocolh:true})+slideTabl
  s:'The table slides sideways, like meteora.ag, and the pool stays put: the star, pair, fee tier, bin step, the ▾ same-pair mark and the orange "you have money here" dot are pinned on the left (164px), and the header row is pinned on top. That leaves 226px, so about three value columns show beside the pool (the third is clipped at the edge, which is the cue to slide) and the rest are reached by sliding (drag the table sideways in the browser): Fees 24h, Fee/TVL 24h, Vol 24h, TVL now, Pool price, Base fee, Dyn. fee, APY. A faint fade on the right edge says there is more. Visible rows: 10 full rows below the carousel, 12 once the carousel has scrolled away. The sorted column (Fee/TVL) has the blue selection underline. The header, carousel and colours are the same as Pools > list.',
  b:'The table slides sideways with the pool pinned.',
  p:'The columns beyond the first three (Pool price, Base fee, Dynamic fee, APY) are proposed. Sample numbers; APY is worked out from the 24h fee/TVL.'});
+/* ---- pool cell options: three ways to draw the pinned pool cell, same rows, same columns ---- */
+const LAYERS='<svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/></svg>';
+const pairIcon=p=>{const [a,b]=p.pair.split(' / ');return `<span class="pi" data-p><i>${a[0]}</i><i>${b[0]}</i></span>`;};
+const optTag=p=>`${p.mine?'<i class="yd" data-p></i>':''}${p.isnew?'<span class="tg2" data-p>New</span>':''}`;
+const nm2=p=>p.pair.replace(' / ','/');
+const starBtn=p=>`<button class="st ${p.fav?'on':''}" data-p aria-label="Favourite">${ICO.star}</button>`;
+const OPT={
+ a:{pw:200,cols:SL_COLS,row:({p,n})=>`<div class="srow o"><div class="pin">${starBtn(p)}${pairIcon(p)}<div class="nm"><div class="l1"><b>${nm2(p)}</b>${optTag(p)}<span class="sp"></span>${p.tiers?`<span class="tch" data-p aria-label="${p.tiers} fee tiers">${LAYERS}${p.tiers}</span>`:''}</div><small>${p.fee} · bin ${p.bin}</small></div></div>`},
+ b:{pw:176,cols:SL_COLS.slice(0,6).concat([['Bin','step']],SL_COLS.slice(6)),row:({p,n})=>`<div class="srow o"><div class="pin">${starBtn(p)}${pairIcon(p)}<div class="nm"><div class="l1"><b>${nm2(p)}</b>${p.tiers?`<span class="plus" data-p aria-label="${p.tiers-1} more fee tiers">+${p.tiers-1}</span>`:''}${optTag(p)}</div><small class="fee">${p.fee}</small></div></div>`},
+ c:{pw:192,cols:SL_COLS,row:({p,n})=>`<div class="srow o"><div class="pin">${pairIcon(p)}<div class="nm"><div class="l1"><b>${nm2(p)}</b>${optTag(p)}</div><small>${p.fee} · bin ${p.bin}</small></div><div class="tr">${p.tiers?`<span class="tch" data-p aria-label="${p.tiers} fee tiers">${LAYERS}${p.tiers}</span>`:''}</div></div>`}
+};
+const optValues=(v,{p,n})=>{const base=[n[0],n[1].toFixed(2)+'%',n[2],p.t,n[3],p.fee];const rest=[n[4],apy(n[1])];const mid=v==='b'?[p.bin]:[];return base.concat(mid,rest);};
+const optTable=v=>{const o=OPT[v];return `<div class="slidew opt" style="--pw:${o.pw}px" data-p><div class="slide"><div class="tw"><div class="shead" data-b><div class="pin"><b>Pool</b></div>${o.cols.map((c,i)=>`<div class="h ${i===1?'on':''}"><b>${c[0]}</b><i>${c[1]}</i></div>`).join('')}</div>${SL_ROWS.map(r=>o.row(r).replace(/<\/div><\/div>$/,'</div></div>')+optValues(v,r).map((x,i)=>`<span class="v ${i<2?'k':''}">${x}</span>`).join('')+'</div>').join('')}</div></div><div class="fade"></div></div>`;};
+frame('Pools','cell A: tier count on the name line',()=>phone(poolsTop({w:'24h',nocolh:true,car:false})+optTable('a')),{
+ s:'Pool cell A. Token icons stay. Line one is the pair name; a small outlined tag with the layers glyph and the number of fee tiers (for example 15) sits at the right end of that line, only on pairs that have other tiers, and opens the same-pair sheet. Line two is always the fee tier and the bin step, left-aligned, the same on every row. So a pair with one tier reads exactly like the others and nothing looks missing: the tag is an extra on the name line, not a slot. The pinned column is 200px, the star stays, the value columns are 62px with 6px inside (the gap between columns is half of before). Details: the orange dot (you have money here) and the New word follow the name; New is the only word that can push the tag. Tap: the cell opens the pool; the tag opens the tiers; the star favourites.',
+ b:'The pool name, its fee and bin step, and, when the pair has other fee tiers, how many.',
+ n:'Compare with cells B and C. Same rows, same numbers. Not the app: a drawing for a decision.',
+ p:'Token icons, star, name, tier-count tag (new look of the ▾), fee and bin line, 62px value columns.'});
+frame('Pools','cell B: fee under the name, bin step is a column',()=>phone(poolsTop({w:'24h',nocolh:true,car:false})+optTable('b')),{
+ s:'Pool cell B. The tightest cell and the quietest. The pinned column is 176px, so a little more of the value columns shows beside it than in A. Line one is the pair name; when the pair has other fee tiers a small "+14" (the number of OTHER tiers) follows the name in the dim mono colour, and it opens the same-pair sheet. Line two is only the fee tier, because that is what tells two pools of one pair apart. The bin step moves out of the cell into its own sliding column "Bin" between Base fee and Dyn. fee, where it is a number like the others and can be read down a column. Nothing sits at the right edge of the cell, so no row has a gap or a stray mark.',
+ b:'The pool name, its fee tier, and, when the pair has other fee tiers, how many others.',
+ n:'Compare with cells A and C. One new column (Bin, step) so the table has nine.',
+ p:'New sliding column "Bin / step". "+N" after the name replaces the ▾.'});
+frame('Pools','cell C: no star in the row, tier tag in its own slot',()=>phone(poolsTop({w:'24h',nocolh:true,car:false})+optTable('c')),{
+ s:'Pool cell C. The star leaves the row (a favourite is added with a long press on the row, or from the pool screen, and the Favorites segment still lists them), which frees 30px for the name. Line one is the pair name, line two is the fee tier and the bin step. The tiers tag (layers glyph and the number of tiers) has its own slot at the right end of the cell, vertically centred over both lines, like the trailing accessory of a settings row: rows without other tiers leave the slot empty, which reads as an aligned column rather than a hole. Pinned column 192px.',
+ b:'The pool name, its fee and bin step, and, when the pair has other fee tiers, how many.',
+ n:'Compare with cells A and B. Removing the star from the row is a product choice: it needs a decision before it can be built.',
+ p:'Star removed from the row (favourite by long press), tag in its own right-hand slot.'});
 frame('Pools','list sliding scrolled',()=>phone(poolsTop({w:'24h',nocolh:true})+slideTable(true)),{
  s:'The same table slid to the right end, so both ends are on one page: Base fee, Dyn. fee and APY are in view, the pool column and the header stay pinned, and the right-edge fade is gone because there is nothing more. Same row counts as Pools > list sliding: 10 full rows with the carousel, 12 without.',
  p:'Same proposed columns.'});
@@ -501,34 +570,96 @@ frame('Pool detail','could not load, no data yet',()=>phone(dHdr()+`<div class="
  p:'The exact wording and the centred layout.'});
 /* Create */
 const costOK=`<div class="costb" data-p><b>Needs about 0.044 SOL, 0.042 comes back</b><small>Your wallet: 0 SOL · 2.91 USDC</small></div>`;
-const shapes=`<div class="shapes" data-p><button class="shape on">${glyph('spot')}<b>Spot</b><span>Even across your range</span></button><button class="shape">${glyph('curve')}<b>Curve</b><span>Most near the middle</span></button><button class="shape">${glyph('bid')}<b>Bid Ask</b><span>More at the edges</span></button></div>`;
 const createHdr=hdr('<h1>Create position</h1>',`<span class="tag">SOL / USDC</span>`);
-const amtCard=(sol,usdc,balS,balU,q)=>`<div class="lbl2"><span>Amount</span><span class="lk">Auto-Fill <span class="toggle"></span></span></div>
-  <div class="amt"><div class="row"><div class="tk"><span class="dot">S</span>SOL</div><div class="v"><b class="faint">${sol}</b><small>balance ${balS}</small></div></div>
-  <div class="row"><div class="tk"><span class="dot">$</span>USDC</div><div class="q"><span class="cb"><span class="chip sm">50%</span></span><span class="cb"><span class="chip sm">MAX</span></span></div><div class="v"><b ${usdc==='0.00'?'class="faint"':''}>${usdc}</b><small>balance ${balU}</small></div></div></div>`;
-frame('Create position','before amount',()=>phone(createHdr+costOK+amtCard('0.00','0.00','0','2.91')
-  +`<div class="lbl2"><span>Shape</span><span></span></div>${shapes}
-  <div class="lbl2"><span>Your range</span><span style="text-transform:none">69 bins</span></div><div style="padding:0 12px;flex:0 0 auto">${formRange()}</div>
-  <div class="fields"><div class="fld"><span>Min</span><b>58.70</b><span>−1.97%</span></div><div class="fld"><span>Max</span><b>61.31</b><span>+2.39%</span></div></div><p class="sentence" data-p>Below 58.70 you hold only SOL. Above 61.31 you hold only USDC. No fees while the price is outside your range.</p>`,
- `<div class="sticky"><button class="btn dis">Enter an amount</button></div>`),{
- s:'Unchanged from v2 in space: the whole form fits with no scroll. Colour changes only: the selected shape is blue (selection), your range is the orange hint (the one place Meteora shows here), the handles are neutral, and the disabled button is a plain hairline.',
- p:'Cost banner first; one line per shape; "if price leaves your range" sentence; no presets in round one.'});
-frame('Create position','blocked',()=>phone(createHdr+`<div class="costb" data-p><div class="r"><div><b>You need 0.031 more SOL</b><small>This sets aside 0.044, your wallet has 0.013</small></div><button class="btn s">Swap USDC for SOL</button></div></div>`
- +amtCard('0.00','2.00','0.013','2.91')+`<div class="lbl2"><span>Shape</span><span></span></div>${shapes}
-  <div class="lbl2"><span>Your range · USDC only</span><span style="text-transform:none">69 bins</span></div><div style="padding:0 12px;flex:0 0 auto">${formRange([6,23])}</div>
-  <div class="fields"><div class="fld"><span>Min</span><b>57.20</b><span>−4.47%</span></div><div class="fld"><span>Max</span><b>59.88</b><span>0.00%</span></div></div>`,
- `<div class="sticky"><button class="btn dis" data-p>Add 0.031 SOL to continue</button></div>`),{
- s:'The reason, the amount and the fix are one neutral banner where the cost banner was. No red: a blocked step is not a price falling, so it stays in the text. The one primary on the screen is the Swap button; the main button is disabled.',
+/* Create position is a bottom sheet over the pool screen (Bibhu, 10 Dec 2026), not a route. Behaviour tried on meteora.ag the same day; percent shortcuts follow jup.ag. */
+const shapeTiles=k=>`<div class="lbl2"><span>Shape</span><span></span></div><div class="shapes" data-p>${[['spot','Spot'],['curve','Curve'],['bid','Bid Ask']].map(g=>`<button class="shape ${g[0]===k?'on':''}">${glyph(g[0])}<b>${g[1]}</b></button>`).join('')}</div>`;
+const WAL='<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/></svg>';
+/* shortcut line under the token, like jup.ag: balance, then MAX · 50% · %; the % opens 25% (open=true), which closes again with ×. No edit field. */
+const aRow=(d,n,st,v,usd,bal,note,open)=>`<div class="row2 ${st==='off'?'off':''}"><div class="r1"><div class="tk"><span class="dot">${d}</span>${n}${st==='auto'?'<span class="tg2" data-p>auto</span>':''}</div><b class="val ${st==='auto'?'dim':''} ${(st==='off'||v==='0.00')?'faint':''}">${v}</b></div><div class="r2">${st==='off'?`<span class="why">${note}</span>`:`<span class="bal">${WAL}${bal}</span><span class="pc" data-p>MAX</span><span class="pc" data-p>50%</span>${open?'<span class="pc" data-p>25%</span><span class="pc" data-p aria-label="Close">×</span>':'<span class="pc" data-p aria-label="More percentages">%</span>'}<span class="sp"></span><small>${usd}</small>`}</div></div>`;
+const amt2=o=>`<div class="lbl2"><span>Amount</span><span class="lk" data-p>${o.lk||'Auto-Fill'}<span class="toggle ${o.on?'on':''} ${o.dis?'dis':''}"></span></span></div><div class="amt">${o.rows.join('')}</div>`;
+const amtCard=(sol,usdc,balS,balU)=>amt2({on:0,rows:[aRow('S','SOL','free',sol,'$'+(+sol*59.88).toFixed(2),balS),aRow('$','USDC','free',usdc,'$'+(+usdc).toFixed(2),balU)]});
+const fld2=(l,v,pct,ed)=>`<div class="fld2 ${ed?'ed':''}"><small>${l} · ${pct}</small><b>${v}</b><span class="stp" data-p><i>−</i><i>+</i></span></div>`;
+/* the preview: top = YOUR liquidity over the range (USDC below the price in ink, SOL above in dim), shaped by Spot / Curve / Bid Ask; bottom = the pool's liquidity with your range (orange) and its two handles */
+function rangeChart(a,b,p,shape,lk){
+ const w=366,h=52,n=b-a+1,bw=w/n,pc=Math.min(Math.max(p-a,0),n);let bs='';
+ for(let i=0;i<n;i++){const d=(i+.5)-pc,sp=Math.max(pc,n-pc,1);let v=.8;
+  if(shape==='curve')v=.12+.88*Math.exp(-Math.pow(d/(sp*.6),2));else if(shape==='bid')v=.12+.88*Math.min(1,Math.abs(d)/sp);
+  const left=(a+i+1)<=p;if(left&&lk!=null)v*=lk;const bh=Math.max(3,v*h);
+  bs+=`<rect x="${(i*bw+.5).toFixed(1)}" y="${(14+h-bh).toFixed(1)}" width="${Math.max(1,bw-1).toFixed(1)}" height="${bh.toFixed(1)}" fill="${left?'var(--ink)':'var(--dim)'}" opacity="${left?.8:.65}" rx="1"/>`;}
+ const mx=Math.min(Math.max(pc*bw,0),w),an=mx<32?'start':mx>w-32?'end':'middle',x1=a*w/48,x2=(b+1)*w/48;
+ return `<svg class="ch" viewBox="0 0 ${w} 116" role="img" aria-label="Your liquidity over your range, and the pool's liquidity with your range on it, sample">${bs}
+  <line x1="${mx.toFixed(1)}" x2="${mx.toFixed(1)}" y1="12" y2="${14+h}" stroke="var(--ink)" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="${an==='start'?mx+3:an==='end'?mx-3:mx}" y="9" text-anchor="${an}" font-family="ui-monospace,monospace" font-size="11" fill="var(--ink)">59.88</text>
+  <g transform="translate(0,74)">${bars(48,24,w,22,{range:[a,b]})}</g>
+  <line x1="${(p*w/48).toFixed(1)}" x2="${(p*w/48).toFixed(1)}" y1="74" y2="96" stroke="var(--ink)" stroke-width="1"/>
+  <rect x="${x1.toFixed(1)}" y="102" width="${(x2-x1).toFixed(1)}" height="6" rx="3" fill="var(--appHint)"/>
+  <circle cx="${x1.toFixed(1)}" cy="105" r="9" fill="var(--ink)" stroke="var(--screen)" stroke-width="2"/><circle cx="${x2.toFixed(1)}" cy="105" r="9" fill="var(--ink)" stroke="var(--screen)" stroke-width="2"/></svg>`;}
+const rng2=(lbl,bins,r,minV,minP,maxV,maxP,ed,p,shape,lk)=>`<div class="lbl2"><span>${lbl}</span><span style="text-transform:none"><span class="lk" style="display:inline-flex;gap:10px"><span>${bins} bins</span><span class="link" data-p>Reset</span></span></span></div><div style="padding:0 12px;flex:0 0 auto">${rangeChart(r[0],r[1],p==null?24:p,shape||'spot',lk)}</div><div class="fields2">${fld2('Min',minV,minP,ed==='min')}${fld2('Max',maxV,maxP,ed==='max')}</div>`;
+const createSheet=(inner,cta)=>phone(dHdr()+dPx()+dFour()+dMini(false)+dBody(),sheet(`<h3>Create position <span class="dim" style="font-size:14px;font-weight:400">0.04% · bin 4</span></h3><div style="margin:4px -12px 0">${inner}</div><div style="padding:32px 0 0">${cta}</div>`));
+const ctaB=(t,dis)=>`<button class="btn ${dis?'dis':''}" data-p>${t}</button>`;
+const costW=`<div class="costb" data-p><b>Needs about 0.044 SOL, 0.042 comes back</b><small>Your wallet: 0.252 SOL · 40.92 USDC</small></div>`;
+frame('Create position','before amount',()=>createSheet(costOK+amtCard('0.00','0.00','0','2.91')+shapeTiles('spot')+rng2('Your range',69,[10,37],'58.70','−1.97%','61.31','+2.39%'),ctaB('Enter an amount',1)),{
+ s:'Create position opens as a bottom sheet over the pool screen, which stays visible behind the scrim; the sheet is only as tall as its content, so the button sits right under the Min and Max fields. Nothing typed yet: the cost banner first, the two amounts (0.00, shortcuts under each token), the shape tiles (56px, glyph and name), your range with a 96px preview and the Min / Max fields. With no amount the range sits around the price and the button says "Enter an amount".',
+ b:'Create position is a bottom sheet, not a route. [Bibhu: 10 Dec 2026]',
+ p:'Sheet over the pool screen; shortcuts under each token; shorter shape tiles and preview.'});
+frame('Create position','auto-fill on',()=>createSheet(costW
+ +amt2({on:1,rows:[aRow('S','SOL','free','0.10','$5.99','0.252'),aRow('$','USDC','auto','6.18','$6.18','40.92')]})
+ +shapeTiles('spot')+rng2('Your range · SOL + USDC',69,[10,37],'57.87','−3.34%','61.94','+3.46%'),ctaB('Review')),{
+ s:'Auto-Fill on, the way most people will use it. The amount you typed last is the anchor and keeps its ink colour; the other amount (6.18 USDC) is worked out and drawn dim with a small "auto" word next to the token; it moves whenever the range, shape or the typed amount changes, and tapping it makes it the one you type. Under each token the shortcut line is the Jupiter pattern: the balance in white, then MAX · 50% · % in the dim colour, with the dollar value at the right. The preview shows YOUR liquidity over the range: USDC below the price (light), SOL above it (dim), flat for Spot; under it the pool\'s own liquidity with your range in orange and its two handles. Min and Max show the percent from the price and a − / + stepper that moves one bin.',
+ b:'Auto-Fill switch on the Amount line; shortcuts under each token. [Bibhu: 10 Dec 2026]',
+ n:'Behaviour taken from meteora.ag (SOL-USDC, bin step 10): typing 0.1 SOL gave 6.18 USDC; 10 USDC gave 0.1617 SOL; a range or shape change rescales the other box.',
+ p:'The "auto" word and tap-to-take-over; the preview of your own liquidity.'});
+frame('Create position','auto-fill off, % open',()=>createSheet(costW
+ +amt2({on:0,rows:[aRow('S','SOL','free','0.05','$2.99','0.252'),aRow('$','USDC','free','2.00','$2.00','40.92','',true)]})
+ +shapeTiles('spot')+rng2('Your range · SOL + USDC',69,[10,37],'57.87','−3.34%','61.94','+3.46%',null,24,'spot',.67),ctaB('Review')),{
+ s:'Auto-Fill off, both amounts typed by hand: neither carries an "auto" word and changing one never moves the other. The preview shows the mix you chose (here the USDC side is lower because 2.00 USDC is spread over fewer dollars per bin than 0.05 SOL). Tapping "%" under USDC opened its extra shortcut, 25%, exactly as Jupiter does; the × next to it folds it back to "%". The shortcuts act on their own token only. There is no field to edit the percentages.',
+ n:'Jupiter (jup.ag): the line is "MAX · 50% · %"; tapping the % reveals 25% (and, on Jupiter, a pencil to set your own percent, which we leave out).',
+ p:'Collapsed "%" and the opened 25% with ×.'});
+frame('Create position','only SOL typed: the range moves to one side',()=>createSheet(costW
+ +amt2({on:0,rows:[aRow('S','SOL','free','0.10','$5.99','0.252'),aRow('$','USDC','free','0.00','$0.00','40.92')]})
+ +shapeTiles('spot')+rng2('Your range · SOL only',69,[24,47],'59.88','0.00%','64.14','+7.11%',null,24,'spot'),ctaB('Review')),{
+ s:'Auto-Fill off and only SOL typed. The whole range moves to the SOL side by itself: it now starts at the current price (Min 59.88, 0.00%) and runs up (Max 64.14), the same 69 bins as before, and the preview shows only SOL liquidity above the price, flat for Spot. The USDC box stays empty and usable: typing a USDC amount brings the range back around the price. The title says "SOL only" so the person knows what they are building; nothing else is explained.',
+ n:'Behaviour taken from meteora.ag: with only SOL typed (Auto-Fill off) the range jumped from 57.87–61.94 to 59.87–64.14, and typing both amounts put it back.',
+ p:'The range follows what you put in; "SOL only" in the title.'});
+frame('Create position','only USDC typed, Curve',()=>createSheet(costW
+ +amt2({on:0,rows:[aRow('S','SOL','free','0.00','$0.00','0.252'),aRow('$','USDC','free','3.00','$3.00','40.92')]})
+ +shapeTiles('curve')+rng2('Your range · USDC only',69,[0,23],'55.89','−6.67%','59.88','0.00%',null,24,'curve'),ctaB('Review')),{
+ s:'The mirror: only USDC typed, so the range moves below the price (Min 55.89, Max 59.88 = the price) and the preview shows only USDC liquidity. With Curve the liquidity is thickest next to the price and thins out away from it, so the bars rise toward the price marker at the right edge.',
+ n:'Behaviour taken from meteora.ag: with only USDC typed and Curve selected the range became 55.88–59.87 and the bars rose toward the price.',
+ p:'Curve on a one-sided range peaks at the price.'});
+frame('Create position','range set above the price by hand',()=>createSheet(costW
+ +amt2({on:0,dis:1,lk:'Auto-Fill · off for this range',rows:[aRow('S','SOL','free','0.10','$5.99','0.252'),aRow('$','USDC','off','0.00','','','Not needed')]})
+ +shapeTiles('spot')+rng2('Your range · SOL only',25,[27,40],'60.47','+1.00%','61.94','+3.46%',null,24,'spot'),ctaB('Review')),{
+ s:'A person who drags Min above the price (or types 60.47): the range is wholly above the price, so only SOL can go in. The USDC row is dimmed with the plain words "Not needed" and Auto-Fill shows as dimmed. The preview shows the SOL bars starting at 60.47 with a gap between the price marker and the bars: until the price rises to 60.47 the position earns nothing.',
+ n:'Behaviour taken from meteora.ag: with Min Price above the price the USDC box is disabled and Auto-Fill switches itself off. meteora.ag also left a stray dust amount in the SOL box; here the box keeps what was typed.',
+ p:'"Not needed" on the dimmed row.'});
+frame('Create position','auto-fill on, short on SOL',()=>createSheet(`<div class="costb" data-p><div class="r"><div><b>You need 0.019 more SOL</b><small>0.227 for the amount and 0.044 set aside; your wallet has 0.252</small></div><button class="btn s">Swap USDC for SOL</button></div></div>`
+ +amt2({on:1,rows:[aRow('S','SOL','auto','0.227','$13.59','0.252'),aRow('$','USDC','free','10.00','$10.00','40.92')]})
+ +shapeTiles('spot')+rng2('Your range · SOL + USDC',59,[12,37],'58.45','−2.37%','61.94','+3.46%'),ctaB('Add 0.019 SOL to continue',1)),{
+ s:'You typed 10 USDC; the narrower range (59 bins) needs 0.227 SOL to match it, and with the 0.044 set aside that is more than the wallet has. The worked-out SOL stays visible and is not red; the neutral banner says the reason, the amount and the fix (the one primary is Swap), and the main button says what to add.',
+ n:'Behaviour taken from meteora.ag: the same case showed a red "Insufficient balance for SOL" box and disabled Create.',
+ p:'Worked-out SOL kept visible; reason and fix in the banner; no red.'});
+frame('Create position','typing a price: snaps to a bin',()=>createSheet(costW
+ +amt2({on:1,rows:[aRow('S','SOL','auto','0.134','$8.02','0.252'),aRow('$','USDC','free','6.18','$6.18','40.92')]})
+ +shapeTiles('spot')+rng2('Your range · SOL + USDC',59,[12,37],'58.5','−2.29%','61.94','+3.46%','min'),ctaB('Review')),{
+ s:'Typing a price. A price must sit on a bin edge, so what you type snaps to the nearest one when you leave the field (58.5 becomes 58.45, bin step 10); the open field carries the selection outline. The percent from the price, the bin count and, with Auto-Fill on, the worked-out amount update at once. The − / + steppers move one bin per tap.',
+ n:'Behaviour taken from meteora.ag: 58.5 became 58.45, 60.5 became 60.47, 59.2 became 59.16.',
+ p:'The open-field outline; the snap itself.'});
+frame('Create position','blocked',()=>createSheet(`<div class="costb" data-p><div class="r"><div><b>You need 0.031 more SOL</b><small>This sets aside 0.044, your wallet has 0.013</small></div><button class="btn s">Swap USDC for SOL</button></div></div>`
+ +amt2({on:0,rows:[aRow('S','SOL','free','0.00','$0.00','0.013'),aRow('$','USDC','free','2.00','$2.00','2.91')]})
+ +shapeTiles('spot')+rng2('Your range · USDC only',69,[0,23],'55.89','−6.67%','59.88','0.00%'),ctaB('Add 0.031 SOL to continue',1)),{
+ s:'The reason, the amount and the fix are one neutral banner where the cost banner was. No red: a blocked step is not a price falling, so it stays in the text. The one primary is the Swap button; the main button is disabled.',
  p:'Plain reason with the amount and a Swap action.'});
-frame('Create position','review before signing',()=>phone(createHdr+amtCard('0.00','2.00','0.05','2.91')+`<div class="lbl2"><span>Shape</span><span></span></div>${shapes}<div class="lbl2"><span>Your range · USDC only</span><span></span></div><div style="padding:0 12px;flex:0 0 auto">${formRange([6,23])}</div>`,sheet(`<h3>Review</h3>
+frame('Create position','review before signing',()=>phone(dHdr()+dPx()+dFour()+dMini(false)+dBody(),sheet(`<h3>Review</h3>
  <div class="kv"><span class="k">You put in</span><span class="v">2.00 USDC</span></div>
- <div class="kv"><span class="k">Range</span><span class="v">57.20 – 59.88</span></div>
+ <div class="kv"><span class="k">Range</span><span class="v">55.89 – 59.88</span></div>
  <div class="kv"><span class="k">Shape</span><span class="v">Spot · 69 bins</span></div>
  <div class="kv"><span class="k">Position deposit</span><span class="v">0.0419 SOL<small>comes back</small></span></div>
  <div class="kv"><span class="k">Token account</span><span class="v">0.0020 SOL</span></div>
  <div class="kv"><span class="k">Network fee, at most</span><span class="v">0.00001 SOL</span></div>
  <div class="kv"><span class="k"><b>Set aside</b></span><span class="v"><b>0.0439 SOL</b><small>0.0419 comes back</small></span></div>${swipe('Swipe to confirm')}`)),{
- s:'One line per fact, 36px each. The swipe is the app\'s own: a gold outline track with a solid gold knob. "Comes back" is plain dim text, not green: green is kept for up/down.',p:'Deposit that comes back and the most the fee can be.'});
+ s:'The same sheet steps to Review: one line per fact, 36px each, over the pool screen. The swipe is the app\'s own: a gold outline track with a solid gold knob. "Comes back" is plain dim text, not green: green is kept for up/down.',p:'Deposit that comes back and the most the fee can be.'});
+F.filter(f=>f.g==='Create position'&&!f.o.b).forEach(f=>{f.o.b='Accepted: Bibhu, 10 Dec 2026';});
 frame('Create position','done',()=>phone(createHdr+`<div class="note-row"><div class="tx"><b>Position created</b><small>2.00 USDC in SOL / USDC, live now</small></div></div>
  <div style="padding:12px;flex:0 0 auto"><div class="lrow" style="border:0;padding:0"><span class="a">57.20 – 59.88</span>${tag('In range','ok')}</div>${rbar(57.2,59.88,59.88)}<div style="height:12px"></div><button class="btn" data-p>View position</button><div style="height:8px"></div><button class="btn ghost">Back to pool</button></div><div class="sech" data-p><span>More earning now · 2h</span><span>filter: 1</span></div>${colh(1,'2h')}${POOLS.slice(0,7).map(prow).join('')}`),{
  s:'Success is a 48px neutral strip plus the one thing the LP wants next. No big icon, no green fill. The rest of the screen is the top earning pools.',p:'"View position" opens the Wallet\'s Meteora view.'});
