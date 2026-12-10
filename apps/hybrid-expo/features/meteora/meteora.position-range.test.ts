@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { EMPTY_POSITION_DRAFT, type MeteoraPositionDraft } from './meteora.form';
+import { EMPTY_POSITION_DRAFT, movePriceByBins, type MeteoraPositionDraft } from './meteora.form';
 import {
   applyDefaultTokenRange,
+  getRangeSide,
+  getRangeTitleLabel,
   getPositionTokenMode,
   getRangeBarAllocation,
   getRangeBarWeight,
@@ -197,4 +199,59 @@ test('directional strategies shape from the active price toward the funded edge'
   assert.ok(getRangeBarWeight('bid_ask', 0) < getRangeBarWeight('bid_ask', 1));
   assert.ok(getRangeBarWeight('spot', 0) > 0);
   assert.equal(getRangeBarWeight('spot', 0), getRangeBarWeight('spot', 1));
+});
+
+test('names a range wholly on one side of the price by bin', () => {
+  const sideInput = (minPrice: string, maxPrice: string) => ({
+    minPrice, maxPrice, currentPrice: '100', binStep: 10,
+  }) as const;
+  // The edge counts as one-sided: Min at the current price = SOL only, Max at
+  // the current price = USDC only.
+  assert.equal(getRangeSide(sideInput('100', '110')), 'x_only');
+  assert.equal(getRangeSide(sideInput('100', '100.5')), 'x_only');
+  assert.equal(getRangeSide(sideInput('90', '100')), 'y_only');
+  assert.equal(getRangeSide(sideInput('95.5', '100')), 'y_only');
+  // Wholly above or below with the current price outside the range.
+  assert.equal(getRangeSide(sideInput('101', '110')), 'x_only');
+  assert.equal(getRangeSide(sideInput('85', '99.9')), 'y_only');
+  // A bin on each side of the current bin keeps both tokens.
+  assert.equal(getRangeSide(sideInput('90', '110')), null);
+  // One bin off the current bin on either edge is NOT one-sided.
+  assert.equal(getRangeSide(sideInput(movePriceByBins('100', 10, -1), '110')), null);
+  assert.equal(getRangeSide(sideInput('90', movePriceByBins('100', 10, 1))), null);
+  // The typed one-token default (Min at the price, Max above) lands on the
+  // same side, so the title, the dimmed row and the default never disagree.
+  const xOnlyDefault = applyDefaultTokenRange({
+    draft: draft({ amountX: '1' }), currentPrice: '100', bounds,
+    rangeEdited: false, fixedRange: false, tokenXDecimals: 9, tokenYDecimals: 6,
+  });
+  assert.equal(getRangeSide({
+    minPrice: xOnlyDefault.requestedMinPrice, maxPrice: xOnlyDefault.requestedMaxPrice,
+    currentPrice: '100', binStep: 10,
+  }), 'x_only');
+  // Unusable inputs keep both tokens.
+  assert.equal(getRangeSide({ ...sideInput('90', '110'), currentPrice: null }), null);
+  assert.equal(getRangeSide({ ...sideInput('110', '90') }), null);
+  assert.equal(getRangeSide({ minPrice: '90', maxPrice: '110', currentPrice: '100' }), null);
+  assert.equal(getRangeSide(sideInput('1e3', '110')), null);
+});
+
+test('the range title names the one-sided token and otherwise both', () => {
+  assert.equal(getRangeTitleLabel('x_only', 'SOL', 'USDC'), 'Your range · SOL only');
+  assert.equal(getRangeTitleLabel('y_only', 'SOL', 'USDC'), 'Your range · USDC only');
+  assert.equal(getRangeTitleLabel(null, 'SOL', 'USDC'), 'Your range · SOL + USDC');
+});
+
+test('a hand-edited range keeps its prices when one token is typed and names its side', () => {
+  const edited = draft({ amountX: '1', requestedMinPrice: '101', requestedMaxPrice: '110' });
+  const preserved = applyDefaultTokenRange({
+    draft: edited, currentPrice: '100', bounds,
+    rangeEdited: true, fixedRange: false, tokenXDecimals: 9, tokenYDecimals: 6,
+  });
+  assert.equal(preserved, edited);
+  assert.deepEqual([preserved.requestedMinPrice, preserved.requestedMaxPrice], ['101', '110']);
+  assert.equal(getRangeSide({
+    minPrice: preserved.requestedMinPrice, maxPrice: preserved.requestedMaxPrice,
+    currentPrice: '100', binStep: 10,
+  }), 'x_only');
 });
