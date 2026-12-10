@@ -116,7 +116,7 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
   }
 
   return (
-    <View style={styles.root}>
+    <View>
       {groups.map((group) => {
         const meta = metas.get(group.poolAddress) ?? null;
         return (
@@ -284,7 +284,6 @@ function MeteoraPositionRow({
 }
 
 const styles = StyleSheet.create({
-  root: { paddingHorizontal: 12 },
   // Design `.grow`: 40 tall, hairline top, 6-4 breathing room; name bold
   // 15, meta faint mono 11, values right.
   header: {
@@ -401,11 +400,10 @@ const styles = StyleSheet.create({
     borderRadius: 1,
     backgroundColor: tokens.colors.bone,
   },
-  // Design `.why`: dim mono, one or two short lines.
+  // Design `.prw .why`: dim, default sans 11, one or two short lines.
   why: {
     color: semantic.text.dim,
-    fontFamily: 'monospace',
-    fontSize: 12,
+    fontSize: 11,
     lineHeight: 14,
     marginTop: 2,
   },
