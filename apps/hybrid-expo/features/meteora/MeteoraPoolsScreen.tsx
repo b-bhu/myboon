@@ -47,7 +47,7 @@ import {
   type MeteoraPoolRow,
   type MeteoraPoolSortKey,
 } from '@/features/meteora/meteora.rows';
-import { hasOtherFeeTiers, poolTierGroups } from '@/features/meteora/meteora.pool-tiers';
+import { hasOtherFeeTiers, poolTierGroups, poolTierKey } from '@/features/meteora/meteora.pool-tiers';
 import { meteoraClient } from '@/features/meteora/meteora.client';
 import {
   meteoraWindowSort,
@@ -59,6 +59,9 @@ import { useMeteoraPositionCount } from '@/features/meteora/useMeteoraPositionCo
 import { useWallet } from '@/hooks/useWallet';
 
 const METEORA = METEORA_COLORS;
+
+/** The "Top fees · 24h" carousel is hidden for now; see `carouselVisible`. */
+const SHOW_TOP_FEES_CAROUSEL = false;
 
 const PAGE_SIZE = 30;
 const SEARCH_DELAY_MS = 300;
@@ -331,7 +334,10 @@ export function MeteoraPoolsScreen() {
   const hasQuery = searchQuery.length > 0;
   // #1094: the carousel's show rule (meteora.carousel) — Earning only, no
   // active search, and both reads fine; the hidden space goes to the table.
-  const carouselVisible = meteoraCarouselVisible({
+  // Hidden for now (Bibhu, 10 Dec 2026: "just hide it for now", to see how
+  // the table looks without it). Flip SHOW_TOP_FEES_CAROUSEL to bring it back;
+  // while off it is not rendered and its read is not made.
+  const carouselVisible = SHOW_TOP_FEES_CAROUSEL && meteoraCarouselVisible({
     segment,
     hasQuery,
     failed: errorMessage !== null || carouselFailed,
@@ -406,6 +412,7 @@ export function MeteoraPoolsScreen() {
       (favoriteMode ? sortFavoritePools(pools, activeSort, poolWindow) : pools).map((pool) =>
         meteoraToRow(pool, identities, {
           hasOtherTiers: hasOtherFeeTiers(pool, tierGroups),
+          tierCount: tierGroups.get(poolTierKey(pool))?.length ?? 1,
           hasPosition: positionPools.has(pool.address),
           // The "Small" word only under "All sizes" (#1092): with a floor on,
           // small pools are not in the list to label.

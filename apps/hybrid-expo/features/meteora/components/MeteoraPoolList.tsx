@@ -411,6 +411,12 @@ export function MeteoraPoolList({
 
           {/* Sticky table header (#1112, the mock's .shead): the POOL cell
               stays left while the value titles slide off the body's x. */}
+          {/* ScrollView's sticky wrapper takes the sticky child's own style
+              for itself and re-styles the child as `flex: 1`, so a row
+              layout on the sticky child itself is lost (the POOL cell and
+              the titles stacked in a column). The sticky child is therefore
+              a plain wrapper, and the row lives one level down. */}
+          <View collapsable={false}>
           <View style={styles.tableHeader}>
             <View style={styles.tableHeadPin}>
               <Text style={styles.th} numberOfLines={1}>
@@ -457,6 +463,7 @@ export function MeteoraPoolList({
                 <View key={index} style={[styles.edgeFadeStop, { backgroundColor: stop }]} />
               ))}
             </Animated.View>
+          </View>
           </View>
 
           {hasErrorStrip && error ? (
@@ -673,33 +680,46 @@ function PoolLeadCopy({
       </View>
       <View style={styles.titleColumn}>
         <View style={styles.titleLine}>
+          {/* The pair reads "ANT/USDC" in the pinned column (the a11y label
+              and every other screen keep "ANT / USDC"). */}
           <Text style={styles.title} numberOfLines={1}>
-            {row.title}
+            {row.title.replace(' / ', '/')}
           </Text>
           {row.hasPosition ? <View style={styles.positionDot} /> : null}
           {row.isNew ? <Text style={styles.wordTag}>New</Text> : null}
           {row.isSmall ? <Text style={styles.wordTag}>Small</Text> : null}
+          <View style={styles.lineSpacer} />
+          {/* Cell A (mock: Pools > cell A): the tiers tag sits at the right
+              end of the NAME line, only on a pair with other fee tiers —
+              layers glyph and how many tiers; it opens the tiers sheet. */}
           {row.hasOtherTiers ? (
             onOpenTiers ? (
               <Pressable
                 onPress={() => onOpenTiers(row)}
                 accessibilityRole="button"
-                accessibilityLabel="Other fee tiers of this pair"
-                hitSlop={6}
-                style={({ pressed }) => [pressed && styles.tiersMarkPressed]}
+                accessibilityLabel={`${row.tierCount} fee tiers of this pair`}
+                hitSlop={8}
+                style={({ pressed }) => [styles.tiersTag, pressed && styles.tiersMarkPressed]}
               >
-                <Text style={styles.tiersMark}>▾</Text>
+                <MaterialIcons name="layers" size={11} color={METEORA_COLORS.textDim} />
+                <Text style={styles.tiersTagCount}>{row.tierCount}</Text>
               </Pressable>
             ) : (
-              <Text style={styles.tiersMark} accessibilityLabel="Other fee tiers of this pair">
-                ▾
-              </Text>
+              <View style={styles.tiersTag} accessibilityLabel={`${row.tierCount} fee tiers of this pair`}>
+                <MaterialIcons name="layers" size={11} color={METEORA_COLORS.textDim} />
+                <Text style={styles.tiersTagCount}>{row.tierCount}</Text>
+              </View>
             )
           ) : null}
         </View>
-        <Text style={styles.subtitle} numberOfLines={1}>
-          {row.subtitle}
-        </Text>
+        {/* Line 2: always the fee tier and the bin step (the same on every
+            row), then the Farm word when the pool has one. */}
+        <View style={styles.markLine}>
+          <Text style={styles.feeBinText} numberOfLines={1}>
+            {row.feeText} · {row.binText}
+          </Text>
+          {row.hasFarm ? <Text style={styles.farmWord}>Farm</Text> : null}
+        </View>
       </View>
     </>
   );
@@ -859,7 +879,7 @@ function makeStyles(theme: MarketListTheme) {
       width: METEORA_TABLE_COLUMN_WIDTH,
       justifyContent: 'center',
       alignItems: 'flex-end',
-      paddingRight: 10,
+      paddingRight: 6,
     },
     th: {
       fontFamily: 'monospace',
@@ -1007,24 +1027,24 @@ function makeStyles(theme: MarketListTheme) {
     // (full row height, the star centred, pulled in from the cover's edge).
     favSlot: {
       height: METEORA_TABLE_ROW_HEIGHT,
-      width: 36,
+      width: 30,
       marginLeft: -8,
-      marginRight: 2,
+      marginRight: 0,
       alignItems: 'center',
       justifyContent: 'center',
     },
     // Cover stand-in when there is no star to own (no onToggleFavorite).
     favSlotSlot: {
       height: METEORA_TABLE_ROW_HEIGHT,
-      width: 36,
+      width: 30,
       marginLeft: -8,
-      marginRight: 2,
+      marginRight: 0,
     },
     favPressed: {
       opacity: 0.5,
     },
     leadSlot: {
-      marginRight: tokens.spacing.sm,
+      marginRight: 6,
     },
     titleColumn: {
       flex: 1,
@@ -1038,7 +1058,7 @@ function makeStyles(theme: MarketListTheme) {
       gap: 5,
     },
     title: {
-      fontSize: 15,
+      fontSize: 14,
       fontWeight: '600',
       color: theme.text,
       flexShrink: 1,
@@ -1068,6 +1088,45 @@ function makeStyles(theme: MarketListTheme) {
       color: theme.textDim,
       marginTop: 2,
     },
+    // Line 2 under the name: fee tier · bin step, then the Farm word.
+    markLine: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      minHeight: 18,
+    },
+    lineSpacer: {
+      flex: 1,
+    },
+    feeBinText: {
+      fontFamily: 'monospace',
+      fontSize: tokens.fontSize.xs,
+      color: theme.textFaint,
+      flexShrink: 1,
+    },
+    // Cell A's tiers tag: a small outlined tag at the right end of the name
+    // line — layers glyph and the tier count.
+    tiersTag: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: tokens.radius.xs,
+      paddingHorizontal: 4,
+      height: 17,
+    },
+    tiersTagCount: {
+      fontFamily: 'monospace',
+      fontSize: tokens.fontSize.xs,
+      fontWeight: '600',
+      color: theme.textDim,
+    },
+    farmWord: {
+      fontFamily: 'monospace',
+      fontSize: tokens.fontSize.xs,
+      color: theme.textFaint,
+    },
     // #1134: #1124's tap-target slot carried its own `marginTop: 2` on top
     // of the mark's, doubling the push — the ▾ sat 2 dp lower than the
     // pre-#1124 mark. The slot is gone; the mark keeps its own alignment.
@@ -1093,7 +1152,7 @@ function makeStyles(theme: MarketListTheme) {
       fontWeight: '700',
       textAlign: 'right',
       color: theme.text,
-      paddingRight: 10,
+      paddingRight: 6,
     },
     cellDim: {
       fontWeight: '600',
@@ -1114,7 +1173,7 @@ function makeStyles(theme: MarketListTheme) {
       flexDirection: 'row',
       justifyContent: 'flex-end',
       alignItems: 'center',
-      paddingRight: 10,
+      paddingRight: 6,
     },
     // The star slot's stand-in, so rows don't shift when data arrives.
     skeletonStar: {

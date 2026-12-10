@@ -125,7 +125,7 @@ describe('meteoraToRow', () => {
     );
     assert.deepEqual(
       row.cells.map((cell) => cell.width),
-      [50, 52, 46, 46, 78, 78, 78, 78],
+      [50, 52, 46, 46, 62, 62, 62, 62],
     );
   });
 
@@ -249,10 +249,10 @@ describe('METEORA_COLUMNS', () => {
       [true, true, true, false, false, false, false, false],
     );
     // The generic registry's metric stays on the first four; the sliding
-    // table's own 78 dp column width is what the last four carry.
+    // table's own 62 dp column width is what the last four carry.
     assert.deepEqual(
       METEORA_COLUMNS.map((column) => column.width),
-      [50, 52, 46, 46, 78, 78, 78, 78],
+      [50, 52, 46, 46, 62, 62, 62, 62],
     );
   });
 
