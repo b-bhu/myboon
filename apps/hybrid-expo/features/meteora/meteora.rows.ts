@@ -72,8 +72,11 @@ export interface MeteoraColumnSpec {
  * these; `METEORA_COLUMNS`' `width` stays the generic registry's metric for
  * the first four columns, which the sliding table does not read.
  */
-export const METEORA_TABLE_PINNED_WIDTH = 164;
-export const METEORA_TABLE_COLUMN_WIDTH = 78;
+// Wider than the mock's 164: the fee tier and bin step now sit stacked on the
+// right of the pool cell, so the name keeps room (Bibhu, 10 Dec 2026).
+export const METEORA_TABLE_PINNED_WIDTH = 200;
+// Was 78 with 10 dp of right padding; the gap between columns is halved (Bibhu, 10 Dec 2026).
+export const METEORA_TABLE_COLUMN_WIDTH = 62;
 export const METEORA_TABLE_ROW_HEIGHT = 52;
 
 /**
@@ -103,6 +106,8 @@ export const METEORA_THEME: MarketListTheme = DEFAULT_MARKET_LIST_THEME;
 export interface MeteoraPoolRowMarks {
   /** ▾ mark: this pool's mint pair has other listed fee tiers. */
   hasOtherTiers?: boolean;
+  /** How many fee tiers of this pair are in the loaded list (the tag's number). */
+  tierCount?: number;
   /** Orange hint dot next to the pair name: the wallet has an open position here. */
   hasPosition?: boolean;
   /**
@@ -126,10 +131,18 @@ export interface MeteoraPoolRow {
    */
   isSmall: boolean;
   subtitle: string;
+  /** The fee tier ("0.03%"), drawn stacked over the bin step on the right of the pool cell. */
+  feeText: string;
+  /** The bin step ("bin 2"), under the fee tier. */
+  binText: string;
+  /** The pool has a farm: the Farm word under the pair name. */
+  hasFarm: boolean;
   /** Orange hint dot next to the pair name: an open wallet position. */
   hasPosition: boolean;
   /** ▾ mark: this pool's mint pair has other listed fee tiers. */
   hasOtherTiers: boolean;
+  /** Fee tiers of this pair in the loaded list; the tiers tag shows it when above 1. */
+  tierCount: number;
   /**
    * The sliding table's eight cells in column order (#1112): Fees, Fee/TVL,
    * Vol, TVL, Price, Base fee, Dyn. fee, APY. The generic registry's three
@@ -202,8 +215,12 @@ export function meteoraToRow(
     isNew: isNewPool(pool),
     isSmall: marks.isSmallPool ?? false,
     subtitle: `${formatFee(pool.baseFeePct)} · bin ${pool.binStep}${pool.hasFarm ? ' · Farm' : ''}`,
+    feeText: formatFee(pool.baseFeePct),
+    binText: `bin ${pool.binStep}`,
+    hasFarm: pool.hasFarm,
     hasPosition: marks.hasPosition ?? false,
     hasOtherTiers: marks.hasOtherTiers ?? false,
+    tierCount: marks.tierCount ?? 1,
     cells: [
       { text: formatUsdCompact(windowed.fees), width: METEORA_COLUMNS[0].width },
       { text: formatFee(windowed.feeTvl), width: METEORA_COLUMNS[1].width },
