@@ -25,7 +25,11 @@
  * first load → the note and the hook's Retry (#865 adds the shared banner);
  * a failed refresh keeps the held list (#901's trust rule), a failed
  * reload-keep dims through AppView (#942), and the after-Manage reload is
- * `onChanged` (#1017). The empty list is issue #1157.
+ * `onChanged` (#1017). The empty list (#1157, design frame
+ * `Your Meteora > empty`): the left-aligned "No positions yet" message
+ * with the gold-outline Browse pools button, and the Earning now
+ * nine-pool list (./MeteoraEarningNow) under it — the shared
+ * AppEmptyState stays for the other app views.
  */
 
 import { memo, useMemo, useState } from 'react';
@@ -34,8 +38,8 @@ import { useRouter } from 'expo-router';
 
 import { NO_DATA } from '@/lib/format';
 import { semantic, tokens } from '@/theme';
-import { AppEmptyState } from './AppEmptyState';
 import { AppSkeletonCards } from './AppSkeletonCards';
+import { MeteoraEarningNow } from './MeteoraEarningNow';
 import { MeteoraManageSheet } from './MeteoraManageSheet';
 import { usd } from './meteora-top';
 import {
@@ -110,9 +114,27 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
     );
   }
 
-  // Empty list: the shared empty state until #1157 replaces it.
+  // Empty list (#1157, mock frame `Your Meteora > empty`): the left-aligned
+  // message with the gold-outline Browse pools button, then the Earning now
+  // list — which draws nothing while loading, when failed, or empty.
   if (positions.length === 0) {
-    return <AppEmptyState title="No open positions" line="Positions you open in a market screen show up here." />;
+    return (
+      <View>
+        <View style={styles.emptyBlock}>
+          <Text style={styles.emptyTitle}>{'No positions yet'}</Text>
+          <Text style={styles.emptyLine}>{'Pick a pool that is earning and open a position.'}</Text>
+          <Pressable
+            onPress={() => router.push(METEORA_BROWSE_HREF)}
+            accessibilityRole="button"
+            accessibilityLabel="Browse pools"
+            style={({ pressed }) => [styles.emptyButton, pressed && styles.pressed]}
+          >
+            <Text style={styles.emptyButtonText}>{'Browse pools'}</Text>
+          </Pressable>
+        </View>
+        <MeteoraEarningNow />
+      </View>
+    );
   }
 
   return (
@@ -437,6 +459,31 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   browseText: { color: tokens.colors.accent, fontSize: 14, fontWeight: '600' },
+  // Mock `.empty` (#1157, frame Your Meteora > empty): 16 top, 12 sides,
+  // 8 bottom; title 18 with the line 14 dim 2 under it, 12 before button.
+  emptyBlock: { paddingTop: 16, paddingHorizontal: 12, paddingBottom: 8 },
+  emptyTitle: {
+    color: semantic.text.primary,
+    fontSize: 18,
+    fontWeight: '600',
+    marginBottom: 2,
+  },
+  emptyLine: {
+    color: semantic.text.dim,
+    fontSize: 14,
+    marginBottom: 12,
+  },
+  // Mock `.btn`: full width, 48 tall, gold outline, gold 600 15.
+  emptyButton: {
+    width: '100%',
+    height: 48,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: tokens.colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyButtonText: { color: tokens.colors.accent, fontSize: 15, fontWeight: '600' },
   // The failed note.
   errorWrap: { alignItems: 'center', gap: 8, paddingVertical: 24 },
   errorText: { color: semantic.text.dim, fontSize: 12, textAlign: 'center' },
