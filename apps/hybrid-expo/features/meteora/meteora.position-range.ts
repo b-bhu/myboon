@@ -113,6 +113,63 @@ export function applyDefaultTokenRange({
   };
 }
 
+/** Price-grid tolerance, in bins: an edge within this many bins of an exact
+ *  bin is treated as on-grid, mirroring the SDK's manual-range resolution. */
+const METEORA_RANGE_BIN_GRID_TOLERANCE = 0.000000001;
+
+export type MeteoraRangeSide = 'x_only' | 'y_only';
+
+export interface RangeSideInput {
+  minPrice: string | null | undefined;
+  maxPrice: string | null | undefined;
+  currentPrice: string | null | undefined;
+  /** Optional: falls back to the file's one-bin guard when missing. */
+  binStep?: number | null | undefined;
+}
+
+/**
+ * #1151: whether a hand-set range sits wholly on one side of the price,
+ * compared by bin. The SDK floors the min edge to the bin at or below the
+ * requested price and ceils the max edge to the bin at or above, so the edge
+ * counts as one-sided: Min at or above the current price = SOL only, Max at
+ * or below it = USDC only; a range with a bin on each side of the current bin
+ * keeps both tokens. Unusable values return null (both tokens).
+ */
+export function getRangeSide({
+  minPrice,
+  maxPrice,
+  currentPrice,
+  binStep,
+}: RangeSideInput): MeteoraRangeSide | null {
+  if (!currentPrice || !minPrice || !maxPrice) return null;
+  if (!isValidPrice(minPrice) || !isValidPrice(maxPrice) || !isValidPrice(currentPrice)) return null;
+  if (validateRange(minPrice, maxPrice, true)) return null;
+  const binFactor = 1 + Math.max(1, typeof binStep === 'number' && Number.isFinite(binStep) ? binStep : 0) / 10_000;
+  const logBinFactor = Math.log(binFactor);
+  const edgeBinsFromCurrent = (value: string): number | null => {
+    const offset = Math.log(Number(value) / Number(currentPrice)) / logBinFactor;
+    return Number.isFinite(offset) ? offset : null;
+  };
+  const relativeMin = edgeBinsFromCurrent(minPrice);
+  const relativeMax = edgeBinsFromCurrent(maxPrice);
+  if (relativeMin === null || relativeMax === null) return null;
+  if (relativeMin >= -METEORA_RANGE_BIN_GRID_TOLERANCE) return 'x_only';
+  if (relativeMax <= METEORA_RANGE_BIN_GRID_TOLERANCE) return 'y_only';
+  return null;
+}
+
+/** #1151: the range title names the side while the range sits on one side of
+ *  the price; #1150 owns the rest of the line. */
+export function getRangeTitleLabel(
+  side: MeteoraRangeSide | null,
+  tokenXSymbol: string,
+  tokenYSymbol: string,
+): string {
+  if (side === 'x_only') return `Your range · ${tokenXSymbol} only`;
+  if (side === 'y_only') return `Your range · ${tokenYSymbol} only`;
+  return `Your range · ${tokenXSymbol} + ${tokenYSymbol}`;
+}
+
 export interface RangeBarAllocationInput {
   mode: MeteoraPositionTokenMode;
   inverted: boolean;

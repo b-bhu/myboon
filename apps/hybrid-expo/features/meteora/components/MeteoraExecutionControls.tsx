@@ -234,6 +234,7 @@ export function TokenAmountField({
   withDivider = false,
   disabled,
   accent,
+  dimmedNote,
 }: {
   symbol: string;
   iconUrl: string | null;
@@ -260,13 +261,18 @@ export function TokenAmountField({
   withDivider?: boolean;
   disabled?: boolean;
   accent: string;
+  /** #1151: a range wholly on one side dims the token that cannot go in —
+   *  nothing is written into it, its row empties and this note ("Not needed")
+   *  replaces the balance, the shortcuts and the dollar value. */
+  dimmedNote?: string;
 }) {
   // #1149: "MAX · 50% · %" under each token; "%" opens 25% and "×" folds back.
   const [percentOpen, setPercentOpen] = useState(false);
+  const dimmed = !!dimmedNote;
   const hasBalance = balance !== undefined && balance !== null;
   return (
     <View>
-      <View style={[styles.amountRow, withDivider && styles.amountRowDivider, disabled && styles.disabled]}>
+      <View style={[styles.amountRow, withDivider && styles.amountRowDivider, (disabled || dimmed) && styles.disabled]}>
         <View style={styles.amountHeader}>
           <View style={styles.tokenIdentity}>
             <TokenIcon
@@ -285,7 +291,7 @@ export function TokenAmountField({
             onChangeText={onChangeText}
             onBlur={onBlur}
             onFocus={onFocus}
-            editable={!disabled}
+            editable={!disabled && !dimmed}
             keyboardType="decimal-pad"
             placeholder="0.00"
             placeholderTextColor={METEORA_COLORS.textFaint}
@@ -293,11 +299,15 @@ export function TokenAmountField({
             accessibilityHint={estimated
               ? `Estimated ${symbol} amount for the selected range and strategy. A live Auto-Fill quote is required before review.`
               : `Enter the amount of ${symbol} to use`}
-            accessibilityState={{ disabled: !!disabled }}
+            accessibilityState={{ disabled: !!disabled || dimmed }}
             style={[styles.amountInput, calculated && styles.amountInputCalculated, error && styles.amountInputError]}
           />
         </View>
-        {hasBalance ? (
+        {dimmed ? (
+          <View style={styles.amountDetail}>
+            <Text style={styles.dimmedNoteText} numberOfLines={1}>{dimmedNote}</Text>
+          </View>
+        ) : hasBalance ? (
           <View style={styles.amountDetail}>
             <View style={styles.balanceBadge}>
               <MaterialIcons name="account-balance-wallet" size={12} color={METEORA_COLORS.textDim} />
@@ -350,7 +360,7 @@ export function TokenAmountField({
           </View>
         ) : null}
       </View>
-      {error && !hideErrorMessage ? (
+      {error && !hideErrorMessage && !dimmed ? (
         <Text style={styles.errorText} accessibilityRole="alert">
           {error}
         </Text>
@@ -364,34 +374,41 @@ export function AutoFillControl({
   onChange,
   compact = false,
   disabled = false,
+  dimmed = false,
 }: {
   value: boolean;
   onChange: (value: boolean) => void;
   compact?: boolean;
   disabled?: boolean;
+  /** #1151: a hand-set range wholly on one side takes Auto-Fill out of the
+   *  way: dimmed with the "off for this range" label, switch off and
+   *  untouchable until the range comes back around the price. */
+  dimmed?: boolean;
 }) {
   // #1149: on the Amount line the switch follows its label, link-dim like the
   // mock's lbl2 row; the full control keeps its caption.
   return (
-    <View style={[styles.autoFill, compact && styles.autoFillCompact, disabled && styles.disabled]}>
+    <View style={[styles.autoFill, compact && styles.autoFillCompact, (disabled || dimmed) && styles.disabled]}>
       {!compact ? (
         <View style={styles.autoFillCopy}>
-          <Text style={styles.autoFillTitle} numberOfLines={1}>Auto-Fill</Text>
+          <Text style={styles.autoFillTitle} numberOfLines={1}>{dimmed ? 'Auto-Fill · off for this range' : 'Auto-Fill'}</Text>
           <Text style={styles.autoFillCaption}>Calculate the other pool token</Text>
         </View>
       ) : (
-        <Text style={styles.autoFillTitleCompact}>Auto-Fill</Text>
+        <Text style={styles.autoFillTitleCompact} numberOfLines={1}>
+          {dimmed ? 'Auto-Fill · off for this range' : 'Auto-Fill'}
+        </Text>
       )}
       <Switch
-        value={value}
+        value={dimmed ? false : value}
         onValueChange={onChange}
-        disabled={disabled}
-        accessibilityLabel="Auto-Fill the other pool token"
+        disabled={disabled || dimmed}
+        accessibilityLabel={dimmed ? 'Auto-Fill is off for this range' : 'Auto-Fill the other pool token'}
         trackColor={{
           false: METEORA_COLORS.border,
           true: METEORA_TINTS.selected,
         }}
-        thumbColor={value ? METEORA_COLORS.accent : METEORA_COLORS.textDim}
+        thumbColor={value && !dimmed ? METEORA_COLORS.accent : METEORA_COLORS.textDim}
       />
     </View>
   );
@@ -1111,6 +1128,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 16,
     textAlign: 'right',
+  },
+  // #1151: the dimmed token row's "Not needed" note.
+  dimmedNoteText: {
+    color: METEORA_COLORS.textDim,
+    fontFamily: 'monospace',
+    fontSize: 12,
+    lineHeight: 16,
   },
   autoFill: {
     minHeight: 32,

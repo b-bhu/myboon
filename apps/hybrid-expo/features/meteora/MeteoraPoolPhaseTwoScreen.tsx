@@ -63,7 +63,7 @@ import { createMeteoraRecoveryCoordinator } from '@/features/meteora/meteora.rec
 import { meteoraContextWallet, walletCanSend } from '@/features/meteora/meteora.wallet-send';
 import { getMeteoraPreviewBlocker, getMeteoraPreviewCta } from '@/features/meteora/meteora.preview-cta';
 import { isEmptyTokenAmount, validateMeteoraPositionDraft } from '@/features/meteora/meteora.position-validation';
-import { applyDefaultTokenRange, getPositionTokenMode } from '@/features/meteora/meteora.position-range';
+import { applyDefaultTokenRange, getPositionTokenMode, getRangeSide, getRangeTitleLabel } from '@/features/meteora/meteora.position-range';
 import { createMeteoraPositionCostKey, getMeteoraPositionCostShape } from '@/features/meteora/meteora.position-cost';
 import {
   getMeteoraLiquidityDistribution,
@@ -1166,13 +1166,30 @@ export function MeteoraPoolPhaseTwoScreen({
 
   const balanceX = walletReady ? walletBalanceX ?? preview?.spendableBalanceX ?? null : null;
   const balanceY = walletReady ? walletBalanceY ?? preview?.spendableBalanceY ?? null : null;
+  const rawCurrentPrice = rangePoolState?.activePrice ?? preview?.currentPrice ?? pool?.currentPrice ?? null;
+  const chartCurrentPrice = normalizePoolPrice(rawCurrentPrice);
+  // #1151: a range wholly on one side of the price, compared by bin. While the
+  // range sits on one side the title names the token; a range the person edited
+  // by hand dims the token that cannot go in until the range comes back around
+  // the price. The typed one-token default stays a normal row, so only a
+  // hand-edited range dims (rangeUserEditedRef).
+  const rangeSide = useMemo(() => (addModePosition ? null : getRangeSide({
+    minPrice: positionDraft.requestedMinPrice,
+    maxPrice: positionDraft.requestedMaxPrice,
+    currentPrice: chartCurrentPrice,
+    binStep: rangePoolState?.binStep ?? pool?.binStep ?? 1,
+  })), [addModePosition, positionDraft.requestedMinPrice, positionDraft.requestedMaxPrice, chartCurrentPrice, rangePoolState?.binStep, pool?.binStep]);
+  const rangeHandEdited = !addModePosition && rangeUserEditedRef.current;
+  const rangeDimY = rangeSide === 'x_only' && rangeHandEdited; // wholly above: USDC cannot go in
+  const rangeDimX = rangeSide === 'y_only' && rangeHandEdited; // wholly below: SOL cannot go in
   const autoFillActive = positionDraft.autoFill && positionDraft.fundingMode === 'both' && !addModePosition;
   const calculatedX = autoFillActive && isEmptyTokenAmount(positionDraft.amountX)
-    && !positionValidation.amountXError && isPositiveDecimal(positionDraft.amountY) && !positionValidation.amountYError;
+    && !positionValidation.amountXError && isPositiveDecimal(positionDraft.amountY) && !positionValidation.amountYError
+    && !rangeDimX;
   const calculatedY = autoFillActive && isEmptyTokenAmount(positionDraft.amountY)
-    && !positionValidation.amountYError && isPositiveDecimal(positionDraft.amountX) && !positionValidation.amountXError;
+    && !positionValidation.amountYError && isPositiveDecimal(positionDraft.amountX) && !positionValidation.amountXError
+    && !rangeDimY;
   const currentAutoFillQuote = autoFillQuote?.key === previewInputKey ? autoFillQuote : null;
-  const rawCurrentPrice = rangePoolState?.activePrice ?? preview?.currentPrice ?? pool?.currentPrice ?? null;
   const estimatedAmounts = useMemo(() => estimateAutoFillAmounts({
     draft: { ...positionDraft, autoFill: autoFillActive },
     currentPrice: rawCurrentPrice,
@@ -1185,10 +1202,10 @@ export function MeteoraPoolPhaseTwoScreen({
   const estimatedX = calculatedX && !quotedAmountX && !!estimatedAmounts;
   const estimatedY = calculatedY && !quotedAmountY && !!estimatedAmounts;
   const autoFillPendingLabel = previewLoading ? 'Calculating…' : previewError ? 'Quote unavailable' : 'Waiting for quote';
-  const displayedAmountX = calculatedX
-    ? quotedAmountX ?? estimatedAmounts?.amountX ?? '' : positionDraft.amountX;
-  const displayedAmountY = calculatedY
-    ? quotedAmountY ?? estimatedAmounts?.amountY ?? '' : positionDraft.amountY;
+  const displayedAmountX = rangeDimX ? ''
+    : calculatedX ? quotedAmountX ?? estimatedAmounts?.amountX ?? '' : positionDraft.amountX;
+  const displayedAmountY = rangeDimY ? ''
+    : calculatedY ? quotedAmountY ?? estimatedAmounts?.amountY ?? '' : positionDraft.amountY;
   const insufficientX = exceedsBalance(displayedAmountX, balanceX, estimatedX, nativeSolX ? nativeReserve ?? '0' : '0');
   const insufficientY = exceedsBalance(displayedAmountY, balanceY, estimatedY, nativeSolY ? nativeReserve ?? '0' : '0');
   const nativeShortcutReadyX = canUseMeteoraBalanceShortcut({
@@ -1229,7 +1246,6 @@ export function MeteoraPoolPhaseTwoScreen({
   const walletQuoteSymbol = pool
     ? nativeSolX ? pool.tokenY.symbol : nativeSolY ? pool.tokenX.symbol : pool.tokenY.symbol
     : '';
-  const chartCurrentPrice = normalizePoolPrice(rawCurrentPrice);
   // The dollar value of the amount at the row's right; a token priced in a
   // USD stable converts directly, otherwise the pooled quote label stands in.
   const secondaryValueX = pool
@@ -1909,7 +1925,7 @@ export function MeteoraPoolPhaseTwoScreen({
             <View style={styles.amountHeading}>
               <Text style={styles.amountTitle}>Amount</Text>
               {!positionAddress ? (
-                <AutoFillControl compact value={positionDraft.autoFill} onChange={toggleAutoFill} disabled={executionBusy} />
+                <AutoFillControl compact value={positionDraft.autoFill} onChange={toggleAutoFill} disabled={executionBusy} dimmed={rangeDimX || rangeDimY} />
               ) : null}
             </View>
             {addModePosition ? (
@@ -1933,6 +1949,7 @@ export function MeteoraPoolPhaseTwoScreen({
                 error={pool ? (insufficientX && !nativeShortfall ? `Insufficient ${pool.tokenX.symbol} balance` : calculatedX ? null : amountXError) : amountXError}
                 hideErrorMessage={insufficientX}
                 accent={METEORA_COLORS.tokenX}
+                dimmedNote={rangeDimX ? 'Not needed' : undefined}
                 onChangeText={(value) => changeAmount('x', value)}
                 onBlur={() => markTouched('amountX')}
                 onFocus={() => takeOverAutoAmount('x')}
@@ -1955,6 +1972,7 @@ export function MeteoraPoolPhaseTwoScreen({
                 error={pool ? (insufficientY && !nativeShortfall ? `Insufficient ${pool.tokenY.symbol} balance` : calculatedY ? null : amountYError) : amountYError}
                 hideErrorMessage={insufficientY}
                 accent={METEORA_COLORS.tokenY}
+                dimmedNote={rangeDimY ? 'Not needed' : undefined}
                 onChangeText={(value) => changeAmount('y', value)}
                 onBlur={() => markTouched('amountY')}
                 onFocus={() => takeOverAutoAmount('y')}
@@ -2043,8 +2061,10 @@ export function MeteoraPoolPhaseTwoScreen({
                   />
                 </>
               ) : null}
+              {/* #1151: the title names the side while the range sits on one
+                  side of the price ({X} only / {Y} only vs {X} + {Y}). */}
               <FormLabelLine
-                left={`Your range · ${pool.tokenX.symbol} + ${pool.tokenY.symbol}`}
+                left={getRangeTitleLabel(rangeSide, pool.tokenX.symbol, pool.tokenY.symbol)}
                 right={(
                   <>
                     {liveBinCount !== null ? (
