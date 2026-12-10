@@ -121,3 +121,22 @@ test('transaction, success, and partial states take priority', () => {
     label: 'Transaction needs recovery', disabled: true, busy: false,
   });
 });
+
+test('a ready create draft reads "Review" and an empty one "Enter an amount" (#1149)', () => {
+  assert.deepEqual(getMeteoraPreviewCta(input()), {
+    label: 'Review', disabled: false, busy: false,
+  });
+  assert.deepEqual(getMeteoraPreviewCta(input({ addMode: true })), {
+    label: 'Add liquidity', disabled: false, busy: false,
+  });
+  // Both amounts empty: the blocker label, exactly as the mock's disabled button.
+  assert.deepEqual(getMeteoraPreviewCta(input({ locallyValid: false, formBlocker: null, preview: null })), {
+    label: 'Enter an amount', disabled: true, busy: false,
+  });
+});
+
+test('a wallet short of the amount plus the set-aside disables the button with the top-up (#1149)', () => {
+  assert.deepEqual(getMeteoraPreviewCta(input({ executionBlocker: 'Add 0.019 SOL to continue' })), {
+    label: 'Add 0.019 SOL to continue', disabled: true, busy: false,
+  });
+});

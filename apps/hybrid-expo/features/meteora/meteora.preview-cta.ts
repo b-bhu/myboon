@@ -104,7 +104,8 @@ export function getMeteoraPreviewCta({
   if (positionFundingMode === 'single') {
     return { label: 'Start with one token', disabled: false, busy: false };
   }
-  return { label: addMode ? 'Add liquidity' : 'Create position', disabled: false, busy: false };
+  // The last step before signing is the review sheet, on create and in add mode.
+  return { label: addMode ? 'Add liquidity' : 'Review', disabled: false, busy: false };
 }
 
 /** Input/range failures need an edit; retrying the same request cannot fix them. */
