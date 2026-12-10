@@ -48,7 +48,11 @@ import {
   TokenAmountField,
 } from '@/features/meteora/components/MeteoraExecutionControls';
 import { METEORA_COLORS, METEORA_TINTS } from '@/features/meteora/meteora.theme';
-import { MeteoraCostBanner, type MeteoraCostBannerState } from '@/features/meteora/components/MeteoraCostBanner';
+import {
+  MeteoraCostBanner,
+  meteoraRefundableNativeSum,
+  type MeteoraCostBannerState,
+} from '@/features/meteora/components/MeteoraCostBanner';
 import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
 import { MeteoraPoolPositions } from '@/features/meteora/components/MeteoraPoolPositions';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
@@ -138,6 +142,7 @@ import {
   getMeteoraPoolFailureKind,
   type MeteoraPoolFailureKind,
 } from '@/features/meteora/meteora.pool-state';
+import { barLine, updatedCaption } from '@/features/meteora/meteora.bar-line';
 import { MeteoraTiersSheet } from '@/features/meteora/components/MeteoraTiersSheet';
 import { METEORA_SCREEN_MARGIN } from '@/features/meteora/meteora.layout';
 import { useMeteoraPositionCount } from '@/features/meteora/useMeteoraPositionCount';
@@ -2202,6 +2207,27 @@ export function MeteoraPoolPhaseTwoScreen({
     </View>
   );
 
+  // #1164: the bar's cost line rides on the screen's existing estimate —
+  // the #1149 cost banner's own inputs (A = the banner's "Total native
+  // required", B = its refundable sum) — so no request of the bar's own.
+  // The caption shows only while a refresh runs, never during the
+  // first-time load or the could-not-load frame with no data at all.
+  const actionBarLine = barLine({
+    poolDetailState,
+    connected: walletReady,
+    createMode: isCreatingPosition,
+    nativeReserve,
+    refundableSum: meteoraRefundableNativeSum(bannerCosts, METEORA_NATIVE_SYMBOL),
+    estimateLoading: costBannerState === 'loading',
+    estimateFailed: costBannerState === 'error',
+    nativeSymbol: METEORA_NATIVE_SYMBOL,
+  });
+  const actionBarFootnote = (refreshing || retrying)
+    && poolDetailState !== 'loading-first-time'
+    && poolDetailState !== 'could-not-load-no-data'
+    ? updatedCaption(freshness, clock) ?? undefined
+    : undefined;
+
   const vm: MarketDetailViewModel = {
     topBar: {
       marketName: pair,
@@ -2272,42 +2298,48 @@ export function MeteoraPoolPhaseTwoScreen({
     positionsTitle: 'Your position',
     positionRows: [] as readonly never[],
     actionBar:
-      // #1126: the Create position bar renders disabled while the pool is
-      // loading — there is nothing to create against until it lands, no
-      // matter the wallet state; connect and the loaded flows return after.
-      poolDetailState === 'loading-first-time'
+    // #1164: the Create position bar renders disabled while the pool is
+    // loading — there is nothing to create against until it lands, no
+    // matter the wallet state; the line is the line's skeleton. Connect
+    // and the loaded flows return after.
+    poolDetailState === 'loading-first-time'
+      ? {
+          connected: true as const,
+          ...actionBarLine,
+          buttons: [
+            {
+              label: positionAddress ? 'Add liquidity' : 'Create position',
+              variant: 'outline' as const,
+              disabled: true,
+            },
+          ],
+        }
+      : !walletReady
         ? {
+            connected: false as const,
+            connectReason: 'Connect your Solana wallet to create Meteora positions',
+            onConnect: () => connectSheet.open('solana'),
+            buttons: [
+              // #1125: this bar is the app's gold-outline button, not 'primary'.
+              { label: 'Create position', variant: 'outline' as const },
+            ],
+          }
+        : {
             connected: true as const,
             buttons: [
               {
-                label: positionAddress ? 'Add liquidity' : 'Create position',
+                label: addModePosition ? 'Add liquidity' : 'Create position',
                 variant: 'outline' as const,
-                disabled: true,
+                // #1126: the bar stays disabled until the pool is loaded —
+                // also during the could-not-load and not-available states.
+                disabled: executionBusy || poolDetailState !== 'loaded',
               },
             ],
-          }
-        : !walletReady
-          ? {
-              connected: false as const,
-              connectReason: 'Connect your Solana wallet to create Meteora positions',
-              onConnect: () => connectSheet.open('solana'),
-              buttons: [
-                // #1125: this bar is the app's gold-outline button, not 'primary'.
-                { label: 'Create position', variant: 'outline' as const },
-              ],
-            }
-          : {
-              connected: true as const,
-              buttons: [
-                {
-                  label: addModePosition ? 'Add liquidity' : 'Create position',
-                  variant: 'outline' as const,
-                  // #1126: the bar stays disabled until the pool is loaded —
-                  // also during the could-not-load and not-available states.
-                  disabled: executionBusy || poolDetailState !== 'loaded',
-                },
-              ],
-            },
+            // #1164: the cost line / skeleton and the while-refreshing
+            // caption ride on the vm's optional bar fields ({} in add mode).
+            ...actionBarLine,
+            footnote: actionBarFootnote,
+          },
     actionSheet,
   };
 

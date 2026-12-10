@@ -102,6 +102,17 @@ export interface MarketDetailActionBarVM {
   connectLabel?: string;
   onConnect?: () => void;
   /**
+   * #1164, Meteora pool detail: one small dim line above the buttons — the
+   * position's native cost, the could-not-load refresh prompt, or nothing.
+   * `lineLoading` draws a skeleton bar in the line's place instead (the
+   * estimate or pool still loading). `footnote` is the quiet "Updated …
+   * ago" caption under the buttons while a refresh runs. Other venues set
+   * none of these and render exactly as before.
+   */
+  line?: string;
+  lineLoading?: boolean;
+  footnote?: string;
+  /**
    * One or two actions; the sticky bar's buttons read left to right
    * (Meteora pool detail renders one since #1095 — refresh rides on the
    * scroll's pull-to-refresh instead of a bar button).

@@ -220,26 +220,40 @@ export function PinnedActionBarSection({ vm }: { vm: MarketDetailActionBarVM }) 
       </View>
     );
   }
+  const buttons = vm.buttons.map((button) => (
+    <Pressable
+      key={button.label}
+      onPress={button.onPress}
+      disabled={button.disabled}
+      style={[
+        styles.actionBarButton,
+        actionButtonSkin(button.variant),
+        button.disabled && styles.actionBarBarButtonDisabled,
+      ]}
+    >
+      {button.busy ? (
+        <ActivityIndicator size="small" color={actionButtonSpinnerColor(button.variant)} />
+      ) : (
+        <Text style={actionButtonText(button.variant)}>{button.label}</Text>
+      )}
+    </Pressable>
+  ));
+  // #1164: without a line, skeleton or caption the bar stays the single
+  // button row it has always been (every venue but Meteora's pool bar).
+  if (vm.line == null && !vm.lineLoading && vm.footnote == null) {
+    return <View style={styles.actionBar}>{buttons}</View>;
+  }
   return (
     <View style={styles.actionBar}>
-      {vm.buttons.map((button) => (
-        <Pressable
-          key={button.label}
-          onPress={button.onPress}
-          disabled={button.disabled}
-          style={[
-            styles.actionBarButton,
-            actionButtonSkin(button.variant),
-            button.disabled && styles.actionBarBarButtonDisabled,
-          ]}
-        >
-          {button.busy ? (
-            <ActivityIndicator size="small" color={actionButtonSpinnerColor(button.variant)} />
-          ) : (
-            <Text style={actionButtonText(button.variant)}>{button.label}</Text>
-          )}
-        </Pressable>
-      ))}
+      <View style={styles.actionBarStack}>
+        {vm.lineLoading ? (
+          <View style={styles.actionBarLineSkeleton} />
+        ) : vm.line ? (
+          <Text style={styles.actionBarLine}>{vm.line}</Text>
+        ) : null}
+        <View style={styles.actionBarButtonRow}>{buttons}</View>
+        {vm.footnote ? <Text style={styles.actionBarFootnote}>{vm.footnote}</Text> : null}
+      </View>
     </View>
   );
 }
@@ -549,6 +563,12 @@ const styles = StyleSheet.create({
     paddingVertical: tokens.spacing.md,
     borderRadius: tokens.radius.md,
   },
+  // #1164: the buttons row when the bar carries a line/caption — the same
+  // row `styles.actionBar` draws by itself for bars without them.
+  actionBarButtonRow: {
+    flexDirection: 'row',
+    gap: tokens.spacing.sm,
+  },
   actionBarPrimary: {
     backgroundColor: semantic.text.accent,
   },
@@ -579,6 +599,31 @@ const styles = StyleSheet.create({
     color: semantic.text.accentDim,
     fontSize: 15,
     fontWeight: '600',
+  },
+  // #1164: Meteora pool detail's optional line above the buttons — the
+  // mock's .sticky p (small dim text, 8px under it), with `actionBarStack`
+  // turning the bar into a column when any of line / skeleton / caption
+  // is set (bars without them keep the single button row, exactly as is).
+  actionBarStack: {
+    flex: 1,
+    gap: tokens.spacing.sm,
+  },
+  actionBarLine: {
+    color: semantic.text.dim,
+    fontSize: 12,
+  },
+  actionBarLineSkeleton: {
+    height: 12,
+    width: '60%',
+    borderRadius: 4,
+    backgroundColor: semantic.background.lift,
+    opacity: 0.6,
+  },
+  // #1164: the refresh caption under the bar's buttons (the mock's 11px
+  // faint "Updated … ago" line).
+  actionBarFootnote: {
+    color: semantic.text.faint,
+    fontSize: 11,
   },
   connectButton: {
     flex: 1,

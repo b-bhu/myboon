@@ -107,9 +107,6 @@ describe('#1125 only Meteora pool detail passes the outline variant', () => {
     assert.equal(meteora.includes("variant: 'primary'"), false, 'Meteora still passes a primary bar button');
     // The gold token, not a new hex.
     assert.ok(sections.includes('borderColor: semantic.text.accentDim'), 'outline skin does not use the gold token');
-    // Mock-only cost line stays out of this unit.
-    assert.equal(meteora.includes('Needs about 0.044'), false, 'cost line leaked into the screen');
-    assert.equal(sections.includes('Needs about 0.044'), false, 'cost line leaked into the bar');
   });
 
   it('Polymarket, Phoenix and Pacifica keep their primary/secondary bars', () => {
