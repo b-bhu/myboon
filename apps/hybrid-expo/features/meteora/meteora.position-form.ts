@@ -84,11 +84,13 @@ export function rangePoolBinShiftPatch(
   }
 }
 
-/** Round down at the token's precision, including for a one-atomic-unit balance. */
+/** Round down at the token's precision, including for a one-atomic-unit balance.
+ *  MAX passes divisor 1 (with the native set-aside reserved), 50% divisor 2 and
+ *  25% divisor 4 of the plain balance — the percent shortcuts never reserve. */
 export function amountFromBalance(
   balance: string | null | undefined,
   decimals: number,
-  divisor: 1 | 2,
+  divisor: 1 | 2 | 4,
   reserve = '0',
 ): string | null {
   if (!balance || !isPositiveDecimal(balance)) return null;
@@ -142,6 +144,42 @@ export function exceedsBalance(
     // the live strategy/bin quote may require a different token ratio.
     && (!estimated || !/[1-9]/.test(balance))
     && compareDecimalStrings(required, balance) > 0;
+}
+
+/**
+ * The native top-up the cost banner asks for (#1149): the typed or worked-out
+ * native amount plus the set-aside over the wallet balance, or null when the
+ * wallet can fund it. Unlike exceedsBalance this follows the banner contract —
+ * a computed Auto-Fill amount counts even against a nonzero balance, because
+ * the banner says what to add rather than which token failed.
+ */
+export function meteoraNativeShortfall(
+  amount: string | null | undefined,
+  balance: string | null | undefined,
+  reserve: string | null | undefined,
+): string | null {
+  const plain = (value: string | null | undefined): string =>
+    value && /^\d+(?:\.\d+)?$/.test(value) ? value : '0';
+  if (!balance || !/^\d+(?:\.\d+)?$/.test(balance)) return null;
+  const amountPlain = plain(amount);
+  const reservePlain = plain(reserve);
+  if (amountPlain === '0' && reservePlain === '0') return null;
+  try {
+    const parts = [amountPlain, reservePlain, balance].map((value) => value.split('.'));
+    const precision = Math.max(...parts.map(([_, fraction]) => (fraction ?? '').length));
+    const atomic = (value: string[]) => BigInt(`${value[0]}${(value[1] ?? '').padEnd(precision, '0')}`);
+    const over = atomic([amountPlain.split('.')[0], amountPlain.split('.')[1] ?? ''])
+      + atomic([reservePlain.split('.')[0], reservePlain.split('.')[1] ?? ''])
+      - atomic(parts[2]);
+    if (over <= 0n) return null;
+    if (precision === 0) return over.toString();
+    const padded = over.toString().padStart(precision + 1, '0');
+    const whole = padded.slice(0, -precision);
+    const fraction = padded.slice(-precision).replace(/0+$/, '');
+    return fraction ? `${whole}.${fraction}` : whole;
+  } catch {
+    return null;
+  }
 }
 
 /** A display inversion never changes the canonical Y-per-X execution draft. */

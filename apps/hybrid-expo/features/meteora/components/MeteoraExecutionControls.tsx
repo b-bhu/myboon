@@ -190,99 +190,103 @@ export function ChoiceChips<T extends string>({
   );
 }
 
+function TokenShortcut({
+  label,
+  onPress,
+  accessibilityLabel,
+  disabled,
+}: {
+  label: string;
+  onPress?: () => void;
+  accessibilityLabel: string;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled || !onPress}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      hitSlop={{ top: 8, bottom: 8 }}
+      style={styles.shortcutButton}
+    >
+      <Text style={styles.shortcutText}>{label}</Text>
+    </Pressable>
+  );
+}
+
 export function TokenAmountField({
   symbol,
   iconUrl,
   iconReloadKey,
+  venueIconUrl,
   value,
   balance,
+  secondaryValue,
   error,
   hideErrorMessage,
   onChangeText,
   onBlur,
+  onFocus,
   onMax,
-  secondaryValue,
+  onHalf,
+  onQuarter,
   calculated,
   estimated = false,
-  onHalf,
-  venueIconUrl,
-  compact = false,
+  withDivider = false,
   disabled,
   accent,
 }: {
   symbol: string;
   iconUrl: string | null;
   iconReloadKey?: string | number;
+  venueIconUrl?: string | null;
   value: string;
   balance?: string | null;
+  /** The dollar (or token-equivalent) value of the amount; when the Auto-Fill
+   *  amount is still pending, the screen passes the waiting caption instead. */
+  secondaryValue?: string;
   error?: string | null;
   hideErrorMessage?: boolean;
   onChangeText: (value: string) => void;
   onBlur: () => void;
+  /** Tapping a worked-out ("auto") amount makes it the typed one. */
+  onFocus?: () => void;
   onMax?: () => void;
-  secondaryValue?: string;
+  onHalf?: () => void;
+  onQuarter?: () => void;
+  /** The worked-out side of an Auto-Fill pair: dim value, small "auto" tag. */
   calculated?: boolean;
   estimated?: boolean;
-  onHalf?: () => void;
-  venueIconUrl?: string | null;
-  compact?: boolean;
+  /** Hairline divider when the row follows another inside one bordered card. */
+  withDivider?: boolean;
   disabled?: boolean;
   accent: string;
 }) {
+  // #1149: "MAX · 50% · %" under each token; "%" opens 25% and "×" folds back.
+  const [percentOpen, setPercentOpen] = useState(false);
   const hasBalance = balance !== undefined && balance !== null;
-  const hasAmountActions = !!onHalf || !!onMax;
   return (
     <View>
-      <View style={[
-        styles.amountField,
-        compact && styles.amountFieldCompact,
-        error && styles.fieldError,
-        disabled && styles.disabled,
-      ]}>
-        <View style={styles.tokenIdentity}>
-          <TokenIcon
-            reloadKey={iconReloadKey}
-            identity={{ iconUrl }}
-            venueIconUrl={venueIconUrl}
-            letter={symbol}
-            size={28}
-            tint={accent}
-          />
-          <View style={styles.tokenIdentityCopy}>
+      <View style={[styles.amountRow, withDivider && styles.amountRowDivider, disabled && styles.disabled]}>
+        <View style={styles.amountHeader}>
+          <View style={styles.tokenIdentity}>
+            <TokenIcon
+              reloadKey={iconReloadKey}
+              identity={{ iconUrl }}
+              venueIconUrl={venueIconUrl}
+              letter={symbol}
+              size={22}
+              tint={accent}
+            />
             <Text style={styles.tokenSymbol}>{symbol}</Text>
-            {hasAmountActions ? <View style={styles.amountActions}>
-              {onHalf ? (
-                <Pressable
-                  onPress={onHalf}
-                  disabled={disabled}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Use half of available ${symbol}`}
-                  hitSlop={{ top: 8, bottom: 8 }}
-                  style={styles.amountAction}
-                >
-                  <Text style={styles.maxText}>50%</Text>
-                </Pressable>
-              ) : null}
-              {onMax ? (
-                <Pressable
-                  onPress={onMax}
-                  disabled={disabled}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Use maximum spendable ${symbol}`}
-                  hitSlop={{ top: 8, bottom: 8 }}
-                  style={styles.amountAction}
-                >
-                  <Text style={styles.maxText}>MAX</Text>
-                </Pressable>
-              ) : null}
-            </View> : null}
+            {calculated ? <Text style={styles.autoTag}>auto</Text> : null}
           </View>
-        </View>
-        <View style={styles.amountInputWrap}>
           <TextInput
             value={value}
             onChangeText={onChangeText}
             onBlur={onBlur}
+            onFocus={onFocus}
             editable={!disabled}
             keyboardType="decimal-pad"
             placeholder="0.00"
@@ -292,30 +296,61 @@ export function TokenAmountField({
               ? `Estimated ${symbol} amount for the selected range and strategy. A live Auto-Fill quote is required before review.`
               : `Enter the amount of ${symbol} to use`}
             accessibilityState={{ disabled: !!disabled }}
-            style={[styles.amountInput, error && styles.amountInputError]}
+            style={[styles.amountInput, calculated && styles.amountInputCalculated, error && styles.amountInputError]}
           />
-          {secondaryValue || calculated ? (
-            <Text style={styles.amountSecondary} numberOfLines={1}>
-              {estimated ? 'Estimated · Auto-Fill' : calculated
-                ? secondaryValue
-                  ? `${secondaryValue} · Auto-filled`
-                  : 'Auto-filled'
-                : secondaryValue}
-            </Text>
-          ) : null}
-          {hasBalance ? (
-            <View style={styles.amountBalance}>
-              <MaterialIcons name="account-balance-wallet" size={11} color={METEORA_COLORS.textFaint} />
+        </View>
+        {hasBalance ? (
+          <View style={styles.amountDetail}>
+            <View style={styles.balanceBadge}>
+              <MaterialIcons name="account-balance-wallet" size={12} color={METEORA_COLORS.textDim} />
               <Text
                 style={styles.balanceText}
                 numberOfLines={1}
                 accessibilityLabel={`Available ${symbol} balance: ${balance}`}
               >
-                Balance: {balance}
+                {balance}
               </Text>
             </View>
-          ) : null}
-        </View>
+            <TokenShortcut
+              label="MAX"
+              onPress={onMax}
+              disabled={disabled}
+              accessibilityLabel={`Use maximum spendable ${symbol}`}
+            />
+            <TokenShortcut
+              label="50%"
+              onPress={onHalf}
+              disabled={disabled}
+              accessibilityLabel={`Use half of available ${symbol}`}
+            />
+            {percentOpen ? (
+              <>
+                <TokenShortcut
+                  label="25%"
+                  onPress={onQuarter}
+                  disabled={disabled}
+                  accessibilityLabel={`Use quarter of available ${symbol}`}
+                />
+                <TokenShortcut
+                  label="×"
+                  onPress={percentOpen ? () => setPercentOpen(false) : undefined}
+                  accessibilityLabel={`Close extra percentages for ${symbol}`}
+                />
+              </>
+            ) : (
+              <TokenShortcut
+                label="%"
+                onPress={onQuarter ? () => setPercentOpen(true) : undefined}
+                disabled={disabled}
+                accessibilityLabel={`More percentages for ${symbol}`}
+              />
+            )}
+            <View style={styles.amountDetailSpacer} />
+            {secondaryValue ? (
+              <Text style={styles.amountDetailValue} numberOfLines={1}>{secondaryValue}</Text>
+            ) : null}
+          </View>
+        ) : null}
       </View>
       {error && !hideErrorMessage ? (
         <Text style={styles.errorText} accessibilityRole="alert">
@@ -337,12 +372,18 @@ export function AutoFillControl({
   compact?: boolean;
   disabled?: boolean;
 }) {
+  // #1149: on the Amount line the switch follows its label, link-dim like the
+  // mock's lbl2 row; the full control keeps its caption.
   return (
     <View style={[styles.autoFill, compact && styles.autoFillCompact, disabled && styles.disabled]}>
-      <View style={[styles.autoFillCopy, compact && styles.autoFillCopyCompact]}>
-        <Text style={styles.autoFillTitle} numberOfLines={1}>Auto-Fill</Text>
-        {!compact ? <Text style={styles.autoFillCaption}>Calculate the other pool token</Text> : null}
-      </View>
+      {!compact ? (
+        <View style={styles.autoFillCopy}>
+          <Text style={styles.autoFillTitle} numberOfLines={1}>Auto-Fill</Text>
+          <Text style={styles.autoFillCaption}>Calculate the other pool token</Text>
+        </View>
+      ) : (
+        <Text style={styles.autoFillTitleCompact}>Auto-Fill</Text>
+      )}
       <Switch
         value={value}
         onValueChange={onChange}
@@ -1069,104 +1110,111 @@ const styles = StyleSheet.create({
   chipTextDisabled: {
     color: METEORA_COLORS.textFaint,
   },
-  amountField: {
-    minHeight: 64,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: tokens.radius.md,
-    borderWidth: 1,
-    borderColor: METEORA_COLORS.border,
-    backgroundColor: METEORA_COLORS.surfaceLift,
-  },
-  amountFieldCompact: {
-    minHeight: 76,
-    paddingVertical: 8,
-  },
+  // #1149 amount row: two lines inside the bordered Amount card. Line one is
+  // the token (with the "auto" tag) and the amount; line two is the balance,
+  // the MAX · 50% · % shortcuts and the value of the amount.
   tokenIdentity: {
-    flex: 1,
+    flexShrink: 1,
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  tokenIdentityCopy: {
-    minWidth: 0,
-    flex: 1,
-    gap: 1,
-  },
   tokenSymbol: {
     color: METEORA_COLORS.text,
     fontSize: 15,
     lineHeight: 19,
-    fontWeight: '800',
+    fontWeight: '600',
   },
-  balanceText: {
-    flexShrink: 1,
-    color: METEORA_COLORS.textFaint,
-    fontFamily: 'monospace',
-    fontSize: 10,
+  autoTag: {
+    color: METEORA_COLORS.textDim,
+    fontSize: 11,
     lineHeight: 14,
+    fontWeight: '600',
+    borderWidth: 1,
+    borderRadius: 4,
+    borderColor: METEORA_COLORS.border,
+    paddingHorizontal: 4,
+    marginLeft: 2,
   },
-  amountInputWrap: {
-    flex: 1,
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-    minWidth: 90,
+  amountRow: {
+    paddingTop: 6,
+    paddingBottom: 4,
+  },
+  amountRowDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: METEORA_COLORS.border,
+  },
+  amountHeader: {
+    minHeight: 30,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
   },
   amountInput: {
-    width: '100%',
+    flex: 1,
+    minWidth: 0,
     minHeight: 26,
     paddingVertical: 0,
     color: METEORA_COLORS.text,
     fontFamily: 'monospace',
-    fontSize: 16,
-    lineHeight: 21,
+    fontSize: 20,
+    lineHeight: 24,
     fontWeight: '700',
     textAlign: 'right',
+  },
+  amountInputCalculated: {
+    color: METEORA_COLORS.textDim,
   },
   amountInputError: {
     color: METEORA_COLORS.negative,
   },
-  amountSecondary: {
-    maxWidth: '100%',
-    color: METEORA_COLORS.textDim,
-    fontFamily: 'monospace',
-    fontSize: 9,
-    lineHeight: 13,
-    textAlign: 'right',
-  },
-  amountBalance: {
-    maxWidth: '100%',
+  amountDetail: {
+    minHeight: 30,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-end',
+    gap: 14,
+    paddingHorizontal: 12,
+  },
+  balanceBadge: {
+    flexShrink: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 4,
-    marginTop: 4,
   },
-  amountActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 1,
+  balanceText: {
+    flexShrink: 1,
+    color: METEORA_COLORS.text,
+    fontFamily: 'monospace',
+    fontSize: 12,
+    lineHeight: 16,
   },
-  amountAction: {
-    minHeight: 28,
-    minWidth: 44,
+  shortcutButton: {
+    minWidth: 26,
     justifyContent: 'center',
   },
-  maxText: {
-    color: METEORA_COLORS.accent,
-    fontSize: 10,
-    lineHeight: 13,
-    fontWeight: '900',
-    letterSpacing: 0.8,
+  shortcutText: {
+    color: METEORA_COLORS.textFaint,
+    fontFamily: 'monospace',
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700',
+  },
+  amountDetailSpacer: {
+    flex: 1,
+  },
+  amountDetailValue: {
+    flexShrink: 1,
+    color: METEORA_COLORS.textFaint,
+    fontFamily: 'monospace',
+    fontSize: 12,
+    lineHeight: 16,
+    textAlign: 'right',
   },
   autoFill: {
-    minHeight: 50,
+    minHeight: 32,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1175,25 +1223,25 @@ const styles = StyleSheet.create({
   },
   autoFillCompact: {
     minHeight: 32,
-    flexDirection: 'row-reverse',
+    flexDirection: 'row',
     justifyContent: 'flex-start',
-    gap: 7,
+    gap: 8,
     flexShrink: 0,
   },
   autoFillCopy: {
     flex: 1,
-  },
-  autoFillCopyCompact: {
-    flexGrow: 0,
-    flexShrink: 0,
-    flexBasis: 'auto',
-    minWidth: 54,
   },
   autoFillTitle: {
     color: METEORA_COLORS.text,
     fontSize: 13,
     lineHeight: 17,
     fontWeight: '700',
+  },
+  autoFillTitleCompact: {
+    color: METEORA_COLORS.textDim,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '600',
   },
   autoFillCaption: {
     color: METEORA_COLORS.textDim,

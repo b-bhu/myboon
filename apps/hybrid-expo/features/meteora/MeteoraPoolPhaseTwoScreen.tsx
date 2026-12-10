@@ -47,12 +47,17 @@ import {
   TokenAmountField,
 } from '@/features/meteora/components/MeteoraExecutionControls';
 import { METEORA_COLORS, METEORA_TINTS } from '@/features/meteora/meteora.theme';
+import { MeteoraCostBanner, type MeteoraCostBannerState } from '@/features/meteora/components/MeteoraCostBanner';
 import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
 import { MeteoraPoolPositions } from '@/features/meteora/components/MeteoraPoolPositions';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
 import { MeteoraPositionReviewSheet } from '@/features/meteora/components/meteora-position-review-sheet';
 import { isMeteoraReviewCurrent, type MeteoraPositionReview } from '@/features/meteora/meteora.review';
 import { estimateAutoFillAmounts } from '@/features/meteora/meteora.auto-fill';
+import {
+  loadMeteoraAutoFillPreference,
+  saveMeteoraAutoFillPreference,
+} from '@/features/meteora/meteora.auto-fill-preference';
 import { createMeteoraRecoveryCoordinator } from '@/features/meteora/meteora.recovery';
 import { meteoraContextWallet, walletCanSend } from '@/features/meteora/meteora.wallet-send';
 import { getMeteoraPreviewBlocker, getMeteoraPreviewCta } from '@/features/meteora/meteora.preview-cta';
@@ -73,6 +78,7 @@ import {
   getMeteoraPoolLiquidityViewport,
   getMeteoraPoolStateSnapshotKey,
   mergePositionDraftPatch,
+  meteoraNativeShortfall,
   priceDeltaLabel,
   rangeBinDeltaPatch,
   rangePoolBinDeltaPatch,
@@ -143,6 +149,8 @@ import { formatFee } from '@/lib/format';
 import type { MarketDetailViewModel } from '@/features/markets/detail-view-model';
 
 const PREVIEW_DEBOUNCE_MS = 450;
+/** The cost reserve (rents and network fee) is always priced in native SOL. */
+const METEORA_NATIVE_SYMBOL = 'SOL';
 
 /** Narrow dev-fixture boundary; normal routes always use the connected wallet hook. */
 export type MeteoraScreenWalletOverride = ReturnType<typeof useWallet>;
@@ -1168,6 +1176,22 @@ export function MeteoraPoolPhaseTwoScreen({
     setTouched((current) => ({ ...current, [field]: true }));
   }, []);
 
+  // #1149: the very first open has Auto-Fill on; afterwards the sheet opens
+  // with the last choice. The stored flag never blocks the sheet, and the one
+  // read only seeds a draft the user has not started editing.
+  const autoFillSeededRef = useRef(false);
+  useEffect(() => {
+    if (positionAddress || autoFillSeededRef.current) return undefined;
+    void loadMeteoraAutoFillPreference().then((autoFill) => {
+      if (autoFillSeededRef.current) return;
+      autoFillSeededRef.current = true;
+      if (autoFill) updatePosition((current) => current.autoFill ? current : { ...current, autoFill: true });
+    }).catch(() => {
+      autoFillSeededRef.current = true;
+    });
+    return undefined;
+  }, [positionAddress, updatePosition]);
+
   const balanceX = walletReady ? walletBalanceX ?? preview?.spendableBalanceX ?? null : null;
   const balanceY = walletReady ? walletBalanceY ?? preview?.spendableBalanceY ?? null : null;
   const autoFillActive = positionDraft.autoFill && positionDraft.fundingMode === 'both' && !addModePosition;
@@ -1201,11 +1225,63 @@ export function MeteoraPoolPhaseTwoScreen({
   const nativeShortcutReadyY = canUseMeteoraBalanceShortcut({
     isNative: !!nativeSolY, isCreating: isCreatingPosition, nativeReserve, nativeBalance: currentNativeBalance,
   });
-  const spendableX = amountFromBalance(nativeSolX ? currentNativeBalance : balanceX, pool?.tokenX.decimals ?? 9, 1, nativeSolX ? nativeReserve ?? '0' : '0');
-  const spendableY = amountFromBalance(nativeSolY ? currentNativeBalance : balanceY, pool?.tokenY.decimals ?? 6, 1, nativeSolY ? nativeReserve ?? '0' : '0');
-  const canSpendX = nativeShortcutReadyX && !!spendableX && isPositiveDecimal(spendableX);
-  const canSpendY = nativeShortcutReadyY && !!spendableY && isPositiveDecimal(spendableY);
+  // #1149 shortcuts: MAX keeps the native set-aside back, 50%/25% split the
+  // plain balance. The native MAX stays dim while the banner cannot price the
+  // set-aside; the percent shortcuts never need it.
+  const usableShortcut = (amount: string | null, nativeReady: boolean) => !!amount && isPositiveDecimal(amount) && nativeReady;
+  const maxAmountX = amountFromBalance(nativeSolX ? currentNativeBalance : balanceX, pool?.tokenX.decimals ?? 9, 1, nativeSolX ? nativeReserve ?? '0' : '0');
+  const maxAmountY = amountFromBalance(nativeSolY ? currentNativeBalance : balanceY, pool?.tokenY.decimals ?? 6, 1, nativeSolY ? nativeReserve ?? '0' : '0');
+  const canMaxX = usableShortcut(maxAmountX, nativeShortcutReadyX);
+  const canMaxY = usableShortcut(maxAmountY, nativeShortcutReadyY);
+  const canHalfX = usableShortcut(amountFromBalance(nativeSolX ? currentNativeBalance : balanceX, pool?.tokenX.decimals ?? 9, 2), true);
+  const canHalfY = usableShortcut(amountFromBalance(nativeSolY ? currentNativeBalance : balanceY, pool?.tokenY.decimals ?? 6, 2), true);
+  const canQuarterX = usableShortcut(amountFromBalance(nativeSolX ? currentNativeBalance : balanceX, pool?.tokenX.decimals ?? 9, 4), true);
+  const canQuarterY = usableShortcut(amountFromBalance(nativeSolY ? currentNativeBalance : balanceY, pool?.tokenY.decimals ?? 6, 4), true);
+  // #1149 cost banner: the native top-up when the wallet cannot fund the
+  // amount plus the set-aside, computed from the displayed amounts.
+  const nativeAmountOnSheet = nativeSolX ? displayedAmountX : nativeSolY ? displayedAmountY : '';
+  const nativeShortfall = activeTab === 'position' && isCreatingPosition && pool && walletReady
+    ? meteoraNativeShortfall(nativeAmountOnSheet, currentNativeBalance, nativeReserve)
+    : null;
+  // A current SDK preview that could not price its own transaction.
+  const actualPreviewCostUnavailable = isCreatingPosition && !!preview
+    && (preview.nativeReserve === null || preview.nativeReserve === undefined);
+  // Banner state: a current preview whose reserve is missing, or a failed cost
+  // read, is "Cost unavailable. Tap to retry."; nothing priced yet is loading.
+  const costBannerState: MeteoraCostBannerState = actualPreviewCostUnavailable
+    || (!preview && !!currentPositionCost?.error)
+    || (!!effectivePositionCost && nativeReserve === null) ? 'error'
+    : !effectivePositionCost ? 'loading'
+      : nativeShortfall ? 'shortfall' : 'ready';
+  const bannerCosts = effectivePositionCost?.costs ?? [];
+  const walletQuoteSymbol = pool
+    ? nativeSolX ? pool.tokenY.symbol : nativeSolY ? pool.tokenX.symbol : pool.tokenY.symbol
+    : '';
   const chartCurrentPrice = normalizePoolPrice(rawCurrentPrice);
+  // The dollar value of the amount at the row's right; a token priced in a
+  // USD stable converts directly, otherwise the pooled quote label stands in.
+  const secondaryValueX = pool
+    ? (calculatedX && !displayedAmountX ? autoFillPendingLabel
+      : isPositiveDecimal(displayedAmountX) && chartCurrentPrice
+        ? (/^USD/.test(pool.tokenX.symbol)
+          ? `$${Number(displayedAmountX).toFixed(2)}`
+          : /^USD/.test(pool.tokenY.symbol)
+            ? `$${(Number(displayedAmountX) * Number(chartCurrentPrice)).toFixed(2)}`
+            : undefined)
+        : undefined)
+      ?? tokenQuoteLabel(displayedAmountX, chartCurrentPrice, 'x', pool.tokenY.symbol)
+    : undefined;
+  const secondaryValueY = pool
+    ? (calculatedY && !displayedAmountY ? autoFillPendingLabel
+      : isPositiveDecimal(displayedAmountY) && chartCurrentPrice
+        ? (/^USD/.test(pool.tokenY.symbol)
+          ? `$${Number(displayedAmountY).toFixed(2)}`
+          : /^USD/.test(pool.tokenX.symbol)
+            ? `$${(Number(displayedAmountY) / Number(chartCurrentPrice)).toFixed(2)}`
+            : undefined)
+        : undefined)
+      ?? tokenQuoteLabel(displayedAmountY, chartCurrentPrice, 'y', pool.tokenX.symbol)
+    : undefined;
   const quoteLabel = pool
     ? priceInverted ? `${pool.tokenX.symbol}/${pool.tokenY.symbol}` : `${pool.tokenY.symbol}/${pool.tokenX.symbol}`
     : '';
@@ -1313,25 +1389,44 @@ export function MeteoraPoolPhaseTwoScreen({
     ));
   }
 
-  function fillFromBalance(side: 'x' | 'y', divisor: 1 | 2) {
+  function fillFromBalance(side: 'x' | 'y', kind: 'max' | 'half' | 'quarter') {
     if (!pool) return;
     const isNativeSide = side === 'x' ? nativeSolX : nativeSolY;
-    if (isNativeSide && !canUseMeteoraBalanceShortcut({
+    // MAX on the native token keeps the banner's set-aside back and does
+    // nothing until that reserve is priced (#1149); the percent shortcuts
+    // split the plain balance and never reserve.
+    if (isNativeSide && kind === 'max' && !canUseMeteoraBalanceShortcut({
       isNative: true, isCreating: isCreatingPosition, nativeReserve, nativeBalance: currentNativeBalance,
     })) return;
-    const nativeReserveForSide = isNativeSide ? nativeReserve ?? '0' : '0';
-    const amount = amountFromBalance(isNativeSide ? currentNativeBalance : side === 'x' ? balanceX : balanceY,
-      side === 'x' ? pool.tokenX.decimals : pool.tokenY.decimals, divisor, nativeReserveForSide);
-    if (amount !== null) {
+    const amount = amountFromBalance(
+      isNativeSide ? currentNativeBalance : side === 'x' ? balanceX : balanceY,
+      side === 'x' ? pool.tokenX.decimals : pool.tokenY.decimals,
+      kind === 'max' ? 1 : kind === 'half' ? 2 : 4,
+      isNativeSide && kind === 'max' ? nativeReserve ?? '0' : '0',
+    );
+    if (amount !== null && isPositiveDecimal(amount)) {
       changeAmount(side, amount);
       markTouched(side === 'x' ? 'amountX' : 'amountY');
     }
+  }
+
+  /** Tapping a worked-out ("auto") amount makes it the typed anchor; the other
+   *  token is recomputed and takes the "auto" tag instead (#1149). A shortcut
+   *  press counts as typing through changeAmount already. */
+  function takeOverAutoAmount(side: 'x' | 'y') {
+    if (!pool || executionBusy) return;
+    const displayed = side === 'x' ? displayedAmountX : displayedAmountY;
+    const calculated = side === 'x' ? calculatedX : calculatedY;
+    if (!calculated || !isPositiveDecimal(displayed)) return;
+    changeAmount(side, displayed);
   }
 
   function toggleAutoFill(autoFill: boolean) {
     if (executionBusy) return;
     updatePosition((current) => autoFillPatch(current, autoFill, { amountX: quotedAmountX, amountY: quotedAmountY }));
     setTouched((current) => ({ ...current, amountX: false, amountY: false }));
+    // #1149: the create sheet remembers the last Auto-Fill choice on the phone.
+    if (!positionAddress) void saveMeteoraAutoFillPreference(autoFill);
   }
 
   function changeRangePrice(edge: 'min' | 'max', value: string) {
@@ -1491,11 +1586,13 @@ export function MeteoraPoolPhaseTwoScreen({
       : !preview && currentPositionCost?.error ? 'Retry native cost estimate'
         : nativeReserve === null ? 'Native cost estimate unavailable'
           : currentNativeBalance === null ? nativeBalance?.error ? 'Retry native SOL balance' : 'Checking native SOL balance'
-            : nativeCostInsufficient ? 'Insufficient native SOL for fees'
-              : null
+            // A funded wallet but a shortfall against the amount plus the
+            // set-aside is the cost banner's "Add {n} SOL to continue" (#1149).
+            : null
     : null;
-  const actualPreviewCostUnavailable = isCreatingPosition && !!preview
-    && (preview.nativeReserve === null || preview.nativeReserve === undefined);
+  const shortfallCta = activeTab === 'position' && isCreatingPosition && nativeShortfall
+    ? `Add ${nativeShortfall} ${METEORA_NATIVE_SYMBOL} to continue`
+    : null;
   const retryNativeCost = () => {
     setReview(null);
     setPreview(null);
@@ -1513,8 +1610,8 @@ export function MeteoraPoolPhaseTwoScreen({
     formBlocker: activeTab === 'position'
       ? positionAddress && !addModePosition ? 'Loading position…' : positionValidation.blockerLabel
       : limitAmountError ? 'Fix order amount' : limitPriceError ? 'Fix target price' : null,
-    executionBlocker: !previewPoolStateCurrent ? 'Refreshing SDK price' : nativeCostBlocker,
-    insufficientBalance: insufficientX || insufficientY,
+    executionBlocker: !previewPoolStateCurrent ? 'Refreshing SDK price' : shortfallCta ?? nativeCostBlocker,
+    insufficientBalance: (insufficientX || insufficientY) && !shortfallCta,
     preview,
     previewError,
     previewBlocker,
@@ -1538,7 +1635,11 @@ export function MeteoraPoolPhaseTwoScreen({
   const reviewBlocker = !review || reviewCurrent ? null : previewExpired
     ? 'This quote expired. Go back to refresh and review the updated position.'
     : 'The position details changed. Go back and review the updated quote.';
-  const footerLabel = !walletReady ? 'Connect wallet' : canReview ? 'Review position' : cta.label;
+  // #1149: the reviewable create sheet surfaces the CTA label ("Review"); add
+  // mode keeps its existing "Review position" button copy.
+  const footerLabel = !walletReady ? 'Connect wallet' : canReview
+    ? addModePosition ? 'Review position' : cta.label
+    : cta.label;
   const footerDisabled = walletReady && cta.disabled;
   const footerBusy = walletReady && cta.busy;
   const ctaForeground = footerDisabled && operationState !== 'success' && operationState !== 'error'
@@ -1746,6 +1847,10 @@ export function MeteoraPoolPhaseTwoScreen({
       }}
       style={({ pressed }) => [
         styles.cta,
+        // #1149: the mock's 32 px gap between the Min/Max fields and the main
+        // button = the range section's 16px bottom padding + the sheet's 8px
+        // row gap + this 8px.
+        activeTab === 'position' && styles.ctaGap,
         footerDisabled && styles.ctaDisabled,
         walletReady && operationState === 'success' && styles.ctaSuccess,
         walletReady && operationState === 'error' && styles.ctaError,
@@ -1778,8 +1883,37 @@ export function MeteoraPoolPhaseTwoScreen({
       {activeTab === 'position' ? (
         <>
           <View style={styles.amountSection}>
+            {!positionAddress ? (
+              <>
+                {/* #1149 the mock sheet's own heading: title plus the pool's fee tier. */}
+                <View style={styles.sheetHeading}>
+                  <Text style={styles.sheetHeadingTitle}>Create position</Text>
+                  {pool ? (
+                    <Text style={styles.sheetHeadingTag}>{formatFee(pool.baseFeePct)} · bin {pool.binStep}</Text>
+                  ) : null}
+                </View>
+                <MeteoraCostBanner
+                  state={costBannerState}
+                  nativeSymbol={METEORA_NATIVE_SYMBOL}
+                  quoteSymbol={walletQuoteSymbol}
+                  nativeReserve={nativeReserve}
+                  costs={bannerCosts}
+                  walletNative={currentNativeBalance}
+                  walletQuote={nativeSolY ? balanceX : balanceY}
+                  shortfall={nativeShortfall
+                    ? {
+                      amount: nativeShortfall,
+                      typedAmount: isPositiveDecimal(nativeAmountOnSheet) ? nativeAmountOnSheet : null,
+                      reserve: nativeReserve ?? '0',
+                      balance: currentNativeBalance ?? '',
+                    }
+                    : undefined}
+                  onRetry={retryNativeCost}
+                />
+              </>
+            ) : null}
             <View style={styles.amountHeading}>
-              <Text style={styles.rangeTitle}>Amount</Text>
+              <Text style={styles.amountTitle}>Amount</Text>
               {!positionAddress ? (
                 <AutoFillControl compact value={positionDraft.autoFill} onChange={toggleAutoFill} disabled={executionBusy} />
               ) : null}
@@ -1787,9 +1921,11 @@ export function MeteoraPoolPhaseTwoScreen({
             {addModePosition ? (
               <Text style={styles.selectionExplanation}>Adding to your position · Fixed range · Spot distribution</Text>
             ) : null}
-            <View style={styles.amountGroup}>
+            {/* #1149: in the shortfall state the cost banner owns the copy — the
+              amounts stay visible and are not red; red stays only for a genuinely
+              invalid amount. */}
+            <View style={styles.amountCard}>
               <TokenAmountField
-                compact
                 symbol={pool?.tokenX.symbol ?? 'X'}
                 iconUrl={tokenXIconUrl}
                 iconReloadKey={iconReloadKey}
@@ -1798,23 +1934,20 @@ export function MeteoraPoolPhaseTwoScreen({
                 calculated={calculatedX}
                 estimated={estimatedX}
                 disabled={executionBusy}
-                secondaryValue={calculatedX && !displayedAmountX
-                  ? autoFillPendingLabel
-                  : pool ? tokenQuoteLabel(displayedAmountX, chartCurrentPrice, 'x', pool.tokenY.symbol)
-                        ?? (!autoFillActive && isEmptyTokenAmount(displayedAmountX) ? 'Optional' : undefined) : undefined}
-                balance={walletReady
-                  ? balanceX ?? 'Checking…'
-                  : undefined}
-                error={pool ? (insufficientX ? `Insufficient ${pool.tokenX.symbol} balance` : calculatedX ? null : amountXError) : amountXError}
+                secondaryValue={secondaryValueX}
+                balance={walletReady ? balanceX ?? 'Checking…' : undefined}
+                error={pool ? (insufficientX && !nativeShortfall ? `Insufficient ${pool.tokenX.symbol} balance` : calculatedX ? null : amountXError) : amountXError}
                 hideErrorMessage={insufficientX}
                 accent={METEORA_COLORS.tokenX}
                 onChangeText={(value) => changeAmount('x', value)}
                 onBlur={() => markTouched('amountX')}
-                onHalf={walletReady && canSpendX ? () => fillFromBalance('x', 2) : undefined}
-                onMax={walletReady && canSpendX ? () => fillFromBalance('x', 1) : undefined}
+                onFocus={() => takeOverAutoAmount('x')}
+                onMax={walletReady && canMaxX ? () => fillFromBalance('x', 'max') : undefined}
+                onHalf={walletReady && canHalfX ? () => fillFromBalance('x', 'half') : undefined}
+                onQuarter={walletReady && canQuarterX ? () => fillFromBalance('x', 'quarter') : undefined}
               />
               <TokenAmountField
-                compact
+                withDivider
                 symbol={pool?.tokenY.symbol ?? 'Y'}
                 iconUrl={tokenYIconUrl}
                 iconReloadKey={iconReloadKey}
@@ -1823,20 +1956,17 @@ export function MeteoraPoolPhaseTwoScreen({
                 calculated={calculatedY}
                 estimated={estimatedY}
                 disabled={executionBusy}
-                secondaryValue={calculatedY && !displayedAmountY
-                  ? autoFillPendingLabel
-                  : pool ? tokenQuoteLabel(displayedAmountY, chartCurrentPrice, 'y', pool.tokenX.symbol)
-                        ?? (!autoFillActive && isEmptyTokenAmount(displayedAmountY) ? 'Optional' : undefined) : undefined}
-                balance={walletReady
-                  ? balanceY ?? 'Checking…'
-                  : undefined}
-                error={pool ? (insufficientY ? `Insufficient ${pool.tokenY.symbol} balance` : calculatedY ? null : amountYError) : amountYError}
+                secondaryValue={secondaryValueY}
+                balance={walletReady ? balanceY ?? 'Checking…' : undefined}
+                error={pool ? (insufficientY && !nativeShortfall ? `Insufficient ${pool.tokenY.symbol} balance` : calculatedY ? null : amountYError) : amountYError}
                 hideErrorMessage={insufficientY}
                 accent={METEORA_COLORS.tokenY}
                 onChangeText={(value) => changeAmount('y', value)}
                 onBlur={() => markTouched('amountY')}
-                onHalf={walletReady && canSpendY ? () => fillFromBalance('y', 2) : undefined}
-                onMax={walletReady && canSpendY ? () => fillFromBalance('y', 1) : undefined}
+                onFocus={() => takeOverAutoAmount('y')}
+                onMax={walletReady && canMaxY ? () => fillFromBalance('y', 'max') : undefined}
+                onHalf={walletReady && canHalfY ? () => fillFromBalance('y', 'half') : undefined}
+                onQuarter={walletReady && canQuarterY ? () => fillFromBalance('y', 'quarter') : undefined}
               />
             </View>
 
@@ -1844,34 +1974,6 @@ export function MeteoraPoolPhaseTwoScreen({
               <Text style={styles.fieldErrorText} accessibilityRole="alert">{walletBalanceError}</Text>
             ) : null}
 
-            {pool && walletReady && !preview && currentPositionCost?.loading ? (
-              <Text style={styles.selectionExplanation}>Calculating native cost and refundable rent…</Text>
-            ) : !preview && currentPositionCost?.error ? (
-              <Pressable
-                onPress={retryNativeCost}
-                accessibilityRole="button"
-                accessibilityLabel="Retry native cost estimate"
-              >
-                <Text style={styles.fieldErrorText}>Native cost estimate unavailable. Tap to retry.</Text>
-              </Pressable>
-            ) : actualPreviewCostUnavailable ? (
-              <Pressable
-                onPress={retryNativeCost}
-                accessibilityRole="button"
-                accessibilityLabel="Retry current preview native cost estimate"
-              >
-                <Text style={styles.fieldErrorText}>Current preview native cost is unavailable. Tap to retry.</Text>
-              </Pressable>
-            ) : effectivePositionCost ? (
-              <View style={styles.costSummary} testID="meteora-native-cost-estimate">
-                {effectivePositionCost.costs.map((cost) => (
-                  <View key={cost.label} style={styles.costSummaryRow}>
-                    <Text style={styles.costSummaryLabel}>{cost.label}{cost.refundable ? ' · refundable' : ''}</Text>
-                    <Text style={styles.costSummaryValue}>{cost.value}</Text>
-                  </View>
-                ))}
-              </View>
-            ) : null}
             {pool && walletReady && nativeBalance?.key === nativeBalanceKey && nativeBalance.error ? (
               <Pressable
                 onPress={() => setWalletBalanceNonce((value) => value + 1)}
@@ -1882,20 +1984,55 @@ export function MeteoraPoolPhaseTwoScreen({
               </Pressable>
             ) : null}
 
-            {insufficientX || insufficientY ? (
-              <InlineNotice
-                tone="info"
-                title={`Insufficient balance for ${[
-                  insufficientX ? pool?.tokenX.symbol ?? '' : null,
-                  insufficientY ? pool?.tokenY.symbol ?? '' : null,
-                ].filter(Boolean).join(' and ')}`}
-                message="Lower the amount or add tokens to your wallet to create this position."
-              />
-            ) : autoFillActive && !positionDraft.amountX && !positionDraft.amountY ? (
-              <Text style={styles.selectionExplanation}>Enter either token amount to calculate the other.</Text>
-            ) : null}
-            {nativeCostInsufficient ? (
-              <InlineNotice tone="info" title="Insufficient native SOL for fees" message="This wallet needs enough native SOL for the displayed rent and maximum network fee." />
+            {/* #1149 add mode keeps the original cost rows and notices; the create
+                sheet carries cost, loading, failure and shortfall in the banner
+                above instead, and the per-row list lives on the review sheet. */}
+            {positionAddress ? (
+              <>
+                {pool && walletReady && !preview && currentPositionCost?.loading ? (
+                  <Text style={styles.selectionExplanation}>Calculating native cost and refundable rent…</Text>
+                ) : !preview && currentPositionCost?.error ? (
+                  <Pressable
+                    onPress={retryNativeCost}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry native cost estimate"
+                  >
+                    <Text style={styles.fieldErrorText}>Native cost estimate unavailable. Tap to retry.</Text>
+                  </Pressable>
+                ) : actualPreviewCostUnavailable ? (
+                  <Pressable
+                    onPress={retryNativeCost}
+                    accessibilityRole="button"
+                    accessibilityLabel="Retry current preview native cost estimate"
+                  >
+                    <Text style={styles.fieldErrorText}>Current preview native cost is unavailable. Tap to retry.</Text>
+                  </Pressable>
+                ) : effectivePositionCost ? (
+                  <View style={styles.costSummary} testID="meteora-native-cost-estimate">
+                    {effectivePositionCost.costs.map((cost) => (
+                      <View key={cost.label} style={styles.costSummaryRow}>
+                        <Text style={styles.costSummaryLabel}>{cost.label}{cost.refundable ? ' · refundable' : ''}</Text>
+                        <Text style={styles.costSummaryValue}>{cost.value}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+                {insufficientX || insufficientY ? (
+                  <InlineNotice
+                    tone="info"
+                    title={`Insufficient balance for ${[
+                      insufficientX ? pool?.tokenX.symbol ?? '' : null,
+                      insufficientY ? pool?.tokenY.symbol ?? '' : null,
+                    ].filter(Boolean).join(' and ')}`}
+                    message="Lower the amount or add tokens to your wallet to create this position."
+                  />
+                ) : autoFillActive && !positionDraft.amountX && !positionDraft.amountY ? (
+                  <Text style={styles.selectionExplanation}>Enter either token amount to calculate the other.</Text>
+                ) : null}
+                {nativeCostInsufficient ? (
+                  <InlineNotice tone="info" title="Insufficient native SOL for fees" message="This wallet needs enough native SOL for the displayed rent and maximum network fee." />
+                ) : null}
+              </>
             ) : null}
           </View>
 
@@ -2765,19 +2902,56 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingBottom: 8,
   },
+  // #1149: the mock sheet's h3 heading with the fee tier in dim text.
+  sheetHeading: {
+    minHeight: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingTop: 4,
+  },
+  sheetHeadingTitle: {
+    color: METEORA_COLORS.text,
+    fontSize: 17,
+    lineHeight: 22,
+    fontWeight: '700',
+  },
+  sheetHeadingTag: {
+    color: METEORA_COLORS.textDim,
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '400',
+  },
   amountSection: {
     gap: 8,
     paddingTop: 8,
     paddingBottom: 12,
   },
   amountHeading: {
-    minHeight: 44,
+    minHeight: 32,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  amountGroup: {
-    gap: 12,
+  // #1149: mono label row, like the mock's lbl2 line.
+  amountTitle: {
+    color: METEORA_COLORS.textFaint,
+    fontSize: 11,
+    lineHeight: 16,
+    fontWeight: '600',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+  },
+  // #1149: the two amount rows live in one bordered card.
+  amountCard: {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: METEORA_COLORS.border,
+    backgroundColor: METEORA_COLORS.surfaceLift,
+    overflow: 'hidden',
+  },
+  ctaGap: {
+    marginTop: 8,
   },
   priceFields: { flexDirection: 'row', gap: 10 },
   selectionExplanation: {

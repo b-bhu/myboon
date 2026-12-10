@@ -11,7 +11,7 @@ import {
   type MeteoraAutoFillSdk,
 } from './meteora.auto-fill';
 import { EMPTY_POSITION_DRAFT } from './meteora.form';
-import { exceedsBalance } from './meteora.position-form';
+import { amountFromBalance, exceedsBalance, tokenAmountPatch } from './meteora.position-form';
 
 function estimate(overrides: Partial<Parameters<typeof estimateAutoFillAmounts>[0]> = {}) {
   return estimateAutoFillAmounts({
@@ -249,4 +249,32 @@ test('returns the exact SDK preview and forwards quote precision', async () => {
 test('supports an omitted quote callback', async () => {
   const sdk = sdkWith(async () => quote, async () => preview);
   assert.equal(await prepareAutoFillPosition(sdk, request), preview);
+});
+
+test('tapping the worked-out amount makes it the typed anchor and the pair flips (#1149)', () => {
+  const anchorX = {
+    ...EMPTY_POSITION_DRAFT,
+    autoFill: true,
+    amountX: '0.038028006',
+    requestedMinPrice: '118.888',
+    requestedMaxPrice: '122.165',
+  };
+  const workedOutY = estimate({ draft: anchorX })!;
+  assert.ok(Number(workedOutY.amountY) > 0);
+  // The user taps the dim "auto" USDC value: it is materialized as the typed
+  // anchor, X is emptied and then re-worked-out from the new anchor.
+  const takeover = tokenAmountPatch(anchorX, 'y', workedOutY.amountY);
+  const anchorY = { ...anchorX, ...takeover };
+  assert.deepEqual(takeover, { amountX: '', amountY: workedOutY.amountY });
+  assert.equal(anchorY.amountY, workedOutY.amountY);
+  const reworkedX = estimate({ draft: anchorY })!;
+  assert.equal(reworkedX.amountY, workedOutY.amountY, 'the typed anchor is shown exactly as materialized');
+  assert.ok(Number(reworkedX.amountX) > 0);
+  // A shape change rescales only the "auto" side; the anchor stays untouched.
+  const curved = estimate({ draft: { ...anchorY, strategy: 'curve' } })!;
+  assert.equal(curved.amountY, workedOutY.amountY);
+  assert.notEqual(String(curved.amountX), String(reworkedX.amountX));
+  // A shortcut press counts as typing for its own token: 50% under X re-anchors.
+  const halfX = tokenAmountPatch(anchorY, 'x', amountFromBalance('0.076056012', 9, 2)!);
+  assert.deepEqual(halfX, { amountX: '0.038028006', amountY: '' });
 });

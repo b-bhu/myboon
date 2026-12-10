@@ -8,6 +8,7 @@ import {
   autoFillPatch,
   exceedsBalance,
   mergePositionDraftPatch,
+  meteoraNativeShortfall,
   priceDeltaLabel,
   nextMeteoraChartBinViewport,
   getMeteoraPoolLiquidityViewport,
@@ -44,6 +45,36 @@ test('native deposits include the current fee and rent reserve in local balance 
   assert.equal(canUseMeteoraBalanceShortcut({ isNative: true, isCreating: true, nativeReserve: '0.0575', nativeBalance: null }), false);
   assert.equal(canUseMeteoraBalanceShortcut({ isNative: true, isCreating: true, nativeReserve: '0.0575', nativeBalance: '3' }), true);
   assert.equal(canUseMeteoraBalanceShortcut({ isNative: false, isCreating: true, nativeReserve: null, nativeBalance: null }), true);
+});
+
+test('the 25%/50% shortcuts split the plain balance; MAX alone keeps the native set-aside back', () => {
+  // 50% and 25% never reserve — a quarter and a half of the balance (#1149).
+  assert.equal(amountFromBalance('0.07606', 9, 2), '0.03803');
+  assert.equal(amountFromBalance('0.07606', 9, 4), '0.019015');
+  assert.equal(amountFromBalance('2.91', 6, 2), '1.455');
+  assert.equal(amountFromBalance('2.91', 6, 4), '0.7275');
+  // MAX rounds the whole balance down, minus the banner's set-aside on the
+  // native token, so no shortfall follows a MAX tap.
+  assert.equal(amountFromBalance('0.252', 9, 1, '0.044'), '0.208');
+  assert.equal(amountFromBalance('0.252', 9, 1), '0.252');
+  assert.equal(amountFromBalance('2.91', 6, 1), '2.91');
+  assert.equal(amountFromBalance('0.044', 9, 1, '0.044'), '0');
+});
+
+test('the cost banner shortfall adds the set-aside over the balance', () => {
+  // The mock's auto-fill-on short frame: 0.227 typed/computed + 0.044 set aside vs 0.252.
+  assert.equal(meteoraNativeShortfall('0.227', '0.252', '0.044'), '0.019');
+  // The blocked frame: only the set-aside is short.
+  assert.equal(meteoraNativeShortfall('', '0.013', '0.044'), '0.031');
+  assert.equal(meteoraNativeShortfall('0', '0.013', '0.044'), '0.031');
+  assert.equal(meteoraNativeShortfall('', '0.252', '0.044'), null);
+  assert.equal(meteoraNativeShortfall('0.2', '0.5', '0.1'), null);
+  assert.equal(meteoraNativeShortfall('0.10', '0.252', '0.044'), null);
+  assert.equal(meteoraNativeShortfall('2', '1', '0'), '1');
+  // An unknown balance is never declared short — the banner stays "Calculating cost...".
+  assert.equal(meteoraNativeShortfall('0.227', null, '0.044'), null);
+  assert.equal(meteoraNativeShortfall('0.227', 'Checking…', '0.044'), null);
+  assert.equal(meteoraNativeShortfall('not-a-number', '0.252', '0.044'), null);
 });
 
 test('inverted prices preserve decimal notation and reverse range order', () => {
