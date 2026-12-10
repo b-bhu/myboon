@@ -20,7 +20,13 @@
  * slider on "Retry →"; syncing, partial and submitted reload and lock the
  * slider.
  *
- * Type-only imports keep this file framework-free and runnable under plain
+ * `manageDollarLine` and `manageSwipeLabel` (#1158) are the one dim dollar
+ * line under the option row and the swipe's what-it-will-do label. The
+ * claim-and-close amount is the position's value alone — the fees and the
+ * deposit are named in the words and are never added into the number.
+ *
+ * The value imports are plain modules (lib/format, meteora-top — no React,
+ * no native), so this file stays framework-free and runnable under plain
  * tsx.
  */
 
@@ -33,6 +39,8 @@ import type {
   MeteoraExecuteResult,
   MeteoraPrepareContext,
 } from '@/features/meteora/meteora.form';
+import { NO_DATA } from '@/lib/format';
+import { usd } from './meteora-top';
 import type { MeteoraPositionSummary } from '@/features/meteora/meteora.position-actions';
 import type { useWallet } from '@/hooks/useWallet';
 
@@ -103,4 +111,44 @@ export function manageOutcome(result: MeteoraExecuteResult): ManageSheetOutcome 
     case 'submitted':
       return { close: false, reload: true, message: result.message, lock: true };
   }
+}
+
+/** The Manage sheet's three options, in display order (#1158). */
+export type ManageOption = 'claim' | 'remove' | 'close';
+
+/** The dollar line's inputs: position fees, the owning pool's value, the preset in percent. */
+export interface ManageDollarInputs {
+  /** The position's `poolUnclaimedFeesUsd`; null when unknown. */
+  feesUsd: number | null;
+  /** The owning pool's `valueUsd`; null when unknown. */
+  valueUsd: number | null;
+  /** The Remove preset in percent (100 is "Max"); ignored outside Remove. */
+  preset: number;
+}
+
+/**
+ * The one dim dollar line under the option row (under the preset row for
+ * Remove) (#1158): "About {amount}" per option, with the option's words.
+ * The amount runs through `usd()`; an unknown amount is the one no-data
+ * glyph, never a guess. The Remove amount is the position's value at the
+ * preset. The claim-and-close amount is the value alone — the mock's line
+ * names fees and the deposit in the words, so today's sum with the fees in
+ * is dropped.
+ */
+export function manageDollarLine(option: ManageOption, { feesUsd, valueUsd, preset }: ManageDollarInputs): string {
+  if (option === 'claim') return `About ${feesUsd === null ? NO_DATA : usd(feesUsd)}`;
+  if (option === 'remove') {
+    return `About ${valueUsd === null ? NO_DATA : usd((valueUsd * preset) / 100)} from this position. Unclaimed fees stay until you claim them.`;
+  }
+  return `About ${valueUsd === null ? NO_DATA : usd(valueUsd)} from this position, plus fees and the deposit.`;
+}
+
+/**
+ * The swipe's what-it-will-do label (#1158): "Swipe to claim", "Swipe to
+ * remove {preset}%" (Max is 100) or "Swipe to claim and close".
+ */
+export function manageSwipeLabel(option: ManageOption, preset: number): string {
+  if (option === 'claim') return 'Swipe to claim';
+  if (option === 'remove') return `Swipe to remove ${preset}%`;
+  return 'Swipe to claim and close';
 }
