@@ -1208,6 +1208,14 @@ export function MeteoraPoolPhaseTwoScreen({
     : calculatedY ? quotedAmountY ?? estimatedAmounts?.amountY ?? '' : positionDraft.amountY;
   const insufficientX = exceedsBalance(displayedAmountX, balanceX, estimatedX, nativeSolX ? nativeReserve ?? '0' : '0');
   const insufficientY = exceedsBalance(displayedAmountY, balanceY, estimatedY, nativeSolY ? nativeReserve ?? '0' : '0');
+
+  const isXOnlyRange = !!(selectedLiquidityWindow && rangePoolState && selectedLiquidityWindow.minBinId >= rangePoolState.activeBinId);
+  const isYOnlyRange = !!(selectedLiquidityWindow && rangePoolState && selectedLiquidityWindow.maxBinId <= rangePoolState.activeBinId);
+  const isOneSidedRange = isXOnlyRange || isYOnlyRange;
+  const dimUnusedX = rangeUserEditedRef.current && isYOnlyRange;
+  const dimUnusedY = rangeUserEditedRef.current && isXOnlyRange;
+  const dimAutoFill = rangeUserEditedRef.current && isOneSidedRange;
+
   const nativeShortcutReadyX = canUseMeteoraBalanceShortcut({
     isNative: !!nativeSolX, isCreating: isCreatingPosition, nativeReserve, nativeBalance: currentNativeBalance,
   });
