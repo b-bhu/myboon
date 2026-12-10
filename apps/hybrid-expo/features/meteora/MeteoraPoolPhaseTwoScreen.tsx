@@ -2328,7 +2328,7 @@ export function MeteoraPoolPhaseTwoScreen({
             connected: true as const,
             buttons: [
               {
-                label: positionAddress ? 'Add liquidity' : 'Create position',
+                label: addModePosition ? 'Add liquidity' : 'Create position',
                 variant: 'outline' as const,
                 // #1126: the bar stays disabled until the pool is loaded —
                 // also during the could-not-load and not-available states.
