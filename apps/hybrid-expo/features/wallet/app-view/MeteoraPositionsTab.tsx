@@ -1,39 +1,59 @@
 /**
- * Wallet app view — Meteora Positions tab body (issue #902, design
- * wallet.html frame "8. App view > Meteora · Positions", components
- * "LP position" (.pc[data-t=lp]), "Add liquidity" (.addl) and "Action
- * legend").
+ * Wallet app view — Meteora Positions tab body (issue #1156, design
+ * docs/design/meteora.mock.html frame `Your Meteora > with positions`,
+ * commit 6f2fb95c: pool group headers `.grow`, position rows `.prw` with
+ * the range bar `.rbar` and why line, Manage and ＋ actions, Browse pools).
  *
- * One card per open position in the order `useMeteoraPositions` (#901)
- * returned them, with the legend and the Add liquidity row above the list.
- * The card value is the owning pool's `valueUsd` from the summary, matched
- * by `name` to `poolName` (Nov 25 decision: two positions in one pool show
- * the same value). The bin tag ("Bins {lowerBinId} to {upperBinId}")
- * replaces the mock's "Bin N"; the range bar renders with no marker (the
- * in-range state shows through the In range / Out of range tag).
+ * Positions come from `useMeteoraPositions` (#901) and are grouped by
+ * `poolAddress` in list order (groupPositionsByPool, ./meteora-positions-view):
+ * one header row per pool — name bold, dim "{fee tier} · {n} pos · now
+ * {price}" line, the owning summary pool's valueUsd/fees on the right —
+ * then its position rows: range prices, In/Out of range tag, 24h yield
+ * (or "no fees"), the bar with the current-price marker inside the
+ * min − ½(max−min)…max + ½(max−min) window, and the out-of-range why line.
+ * Fee tier, price and token symbols arrive through useMeteoraPoolsMeta
+ * (one getPool per distinct pool; while a pool's answer is loading or has
+ * failed the line is only "{n} pos", with no marker and no why line — no
+ * retry control). Manage opens the existing MeteoraManageSheet (#903,
+ * props unchanged); "+" opens the position's pool in add mode
+ * (`positionAddress` query); "Browse pools" is the gold-outline end.
+ * Gone from #902: the legend, the "Add liquidity ↗" row, the "Not in
+ * Wallet" tag, the bin tag, the per-card P&L and the "Unclaimed fees"
+ * line.
  *
- * States: loading with no list yet → three skeleton cards (#859);
- * loaded and empty → the shared AppEmptyState (#860), no button; failed →
- * the note with a Retry that calls the hook's retry (#865 adds the shared
- * failure banner).
- * Orders and History are rendered by AppView through PortfolioTabBody;
- * Manage opens the Manage sheet for its card (#903).
+ * States: loading with no list yet → three skeleton cards (#859); failed
+ * first load → the note and the hook's Retry (#865 adds the shared banner);
+ * a failed refresh keeps the held list (#901's trust rule), a failed
+ * reload-keep dims through AppView (#942), and the after-Manage reload is
+ * `onChanged` (#1017). The empty list is issue #1157.
  */
 
-import { memo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
-import { NO_DATA, formatPrice } from '@/lib/format';
+import { NO_DATA } from '@/lib/format';
 import { semantic, tokens } from '@/theme';
 import { AppEmptyState } from './AppEmptyState';
 import { AppSkeletonCards } from './AppSkeletonCards';
 import { MeteoraManageSheet } from './MeteoraManageSheet';
-import { signedUsd, usd } from './meteora-top';
+import { usd } from './meteora-top';
+import {
+  groupPositionsByPool,
+  poolMetaLine,
+  rangeBarGeometry,
+  rangeCurrentPrice,
+  rangeLabel,
+  rangeWhyLine,
+  rangeYieldText,
+  type MeteoraPoolMeta,
+  type MeteoraPositionsGroup,
+} from './meteora-positions-view';
+import { useMeteoraPoolsMeta } from './useMeteoraPoolsMeta';
 import type { WalletMeteoraPool, WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
 
-/** Where an Add liquidity tap goes (#902; the market screen is pre-filled there). */
-const METEORA_MARKET_HREF = '/markets/meteora';
+/** Where "Browse pools" goes — the pool list (#1156). */
+const METEORA_BROWSE_HREF = '/markets/meteora';
 
 export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
   positions,
@@ -53,15 +73,20 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
   retry: () => void;
   /** One reload of positions and summary after the Manage sheet reports a confirmed change (#1017); the summary reload keeps the existing stale handling on failure. */
   onChanged: () => void;
-  /** Pools behind the cards, from the summary call AppView makes. */
+  /** Pools behind the rows, from the summary call AppView makes. */
   pools: WalletMeteoraPool[];
 }) {
   const router = useRouter();
   const [managed, setManaged] = useState<WalletMeteoraPosition | null>(null);
 
-  // Loading with none held: three skeleton cards, no Add liquidity row
-  // (#859). Nothing to fetch at all (no Solana address — the hook made
-  // no call): no card and no row.
+  const groups = useMemo(
+    () => (positions === null ? [] : groupPositionsByPool(positions)),
+    [positions],
+  );
+  const metas = useMeteoraPoolsMeta(groups.map((group) => group.poolAddress));
+
+  // Loading with none held: three skeleton cards (#859). Nothing to fetch
+  // at all (no Solana address — the hook made no call): no card and no row.
   if (positions === null && loading) return <AppSkeletonCards />;
   if (positions === null && error === null) return null;
 
@@ -85,50 +110,52 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
     );
   }
 
+  // Empty list: the shared empty state until #1157 replaces it.
   if (positions.length === 0) {
     return <AppEmptyState title="No open positions" line="Positions you open in a market screen show up here." />;
   }
 
   return (
-    <View style={styles.root}>
-      {/* Mock ".legend": what happens in place vs what leaves. */}
-      <View style={styles.legend}>
-        <View style={styles.legendItem}>
-          <View style={styles.legendBox} />
-          <Text style={styles.legendText}>Happens here</Text>
-        </View>
-        <View style={styles.legendItem}>
-          <Text style={styles.legendArrow}>{'↗'}</Text>
-          <Text style={styles.legendText}>Opens market screen</Text>
-        </View>
+    <View>
+      {groups.map((group) => {
+        const meta = metas.get(group.poolAddress) ?? null;
+        return (
+          <View key={group.poolAddress}>
+            <MeteoraPoolGroupHeader group={group} meta={meta} pool={poolWithName(pools, group.poolName)} />
+            {group.positions.map((position, index) => (
+              <MeteoraPositionRow
+                key={`${index}:${position.address}`}
+                position={position}
+                meta={meta}
+                onManage={() => setManaged(position)}
+                onAdd={() =>
+                  router.push({
+                    pathname: '/markets/meteora/[poolAddress]',
+                    params: { poolAddress: group.poolAddress, positionAddress: position.address },
+                  })
+                }
+              />
+            ))}
+          </View>
+        );
+      })}
+
+      {/* Mock: the lone primary — gold outline, full width, opens the list. */}
+      <View style={styles.browseWrap}>
+        <Pressable
+          onPress={() => router.push(METEORA_BROWSE_HREF)}
+          accessibilityRole="button"
+          accessibilityLabel="Browse pools"
+          style={({ pressed }) => [styles.browse, pressed && styles.pressed]}
+        >
+          <Text style={styles.browseText}>{'Browse pools'}</Text>
+        </Pressable>
       </View>
 
-      {/* Mock ".addl" LeaveRow: the one row that always leaves the Wallet. */}
-      <Pressable
-        onPress={() => router.push(METEORA_MARKET_HREF)}
-        accessibilityRole="button"
-        accessibilityLabel="Add liquidity — opens market screen"
-        style={({ pressed }) => [styles.addl, pressed && styles.pressed]}
-      >
-        <View style={styles.addlLead}>
-          <Text style={styles.addlTitle}>{'Add liquidity ↗'}</Text>
-          <Text style={styles.addlSub}>{'OPENS MARKET SCREEN'}</Text>
-        </View>
-        <Text style={styles.tag}>{'Not in Wallet'}</Text>
-      </Pressable>
-
-      {positions.map((position, index) => (
-        <MeteoraPositionCard
-          key={`${index}:${position.poolAddress}`}
-          position={position}
-          pools={pools}
-          onManage={() => setManaged(position)}
-        />
-      ))}
       {managed === null ? null : (
         <MeteoraManageSheet
           position={managed}
-          valueUsd={poolValueUsd(pools, managed.poolName)}
+          valueUsd={poolWithName(pools, managed.poolName)?.valueUsd ?? null}
           onClose={() => setManaged(null)}
           onChanged={onChanged}
         />
@@ -137,85 +164,119 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
   );
 });
 
-/** The owning pool's card value: `valueUsd` matched by `name` (null when the
- * pool is unknown or its value is unknown — the no-data glyph shows). */
-function poolValueUsd(pools: WalletMeteoraPool[], poolName: string): number | null {
-  return pools.find((pool) => pool.name === poolName)?.valueUsd ?? null;
+/** The summary pool behind a group's value and fees cell: matched by
+ * `name` to the positions' `poolName` (Nov 25 decision: two positions in
+ * one pool show the same numbers); null when the summary holds no such
+ * pool and its figures read unknown (NO_DATA glyph). */
+function poolWithName(pools: WalletMeteoraPool[], poolName: string): WalletMeteoraPool | null {
+  return pools.find((pool) => pool.name === poolName) ?? null;
 }
 
-/** Design `pc` (the P&L percent): sign, 1 decimal, "%", zero reads positive. */
-function signedPct(value: number): string {
-  return (value < 0 ? '−' : '+') + Math.abs(value).toFixed(1) + '%';
-}
-
-/** Mock ".pc[data-t=lp]": title and tags, value and P&L, the range bar with
- * its min/max labels, the unclaimed fees line and the Manage button. */
-function MeteoraPositionCard({
-  position,
-  pools,
-  onManage,
+/** Design `.grow` (40 tall, hairline top): name bold, dim mono meta line
+ * "{fee tier} · {n} pos · now {price}", the pool's value (mono bold, usd())
+ * right with "fees {unclaimed}" under it; unknown values show NO_DATA. */
+function MeteoraPoolGroupHeader({
+  group,
+  meta,
+  pool,
 }: {
-  position: WalletMeteoraPosition;
-  pools: WalletMeteoraPool[];
-  onManage: () => void;
+  group: MeteoraPositionsGroup;
+  meta: MeteoraPoolMeta | null;
+  pool: WalletMeteoraPool | null;
 }) {
-  const value = poolValueUsd(pools, position.poolName);
-  const usdPart = position.pnlUsd === null ? NO_DATA : signedUsd(position.pnlUsd);
-  const pctPart = position.pnlPct === null ? NO_DATA : signedPct(position.pnlPct);
-  const pnlTone = position.pnlUsd === null ? null : position.pnlUsd < 0 ? 'down' : 'up';
-
+  const value = pool?.valueUsd ?? null;
+  const fees = pool?.unclaimedFeesUsd ?? null;
   return (
-    <View style={styles.card}>
-      <View style={styles.cardHeader}>
-        <View style={styles.cardLead}>
-          <Text numberOfLines={1} style={styles.cardTitle}>{position.poolName}</Text>
-          <View style={styles.cardTags}>
-            <Text numberOfLines={1} style={styles.tag}>{`Bins ${position.lowerBinId} to ${position.upperBinId}`}</Text>
-            {position.outOfRange === null ? null : (
-              <Text numberOfLines={1} style={styles.tag}>{position.outOfRange ? 'Out of range' : 'In range'}</Text>
-            )}
-          </View>
-        </View>
-        <View style={styles.cardValues}>
-          <Text style={styles.cardValue}>{value === null ? NO_DATA : usd(value)}</Text>
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.cardPnl,
-              pnlTone === 'down' && styles.textDown,
-              pnlTone === 'up' && styles.textUp,
-            ]}
-          >
-            {`${usdPart} · ${pctPart}`}
-          </Text>
-        </View>
-      </View>
-
-      {/* Mock ".rng" + ".rng-l": the track with no marker (owner decision —
-          the in-range state shows through the range tag), min | max under it. */}
-      <View style={styles.rangeTrack}>
-        <View style={styles.rangeInset} />
-      </View>
-      <View style={styles.rangeLabels}>
-        <Text style={styles.rangeLabel}>{formatPrice(position.minPrice)}</Text>
-        <Text style={styles.rangeLabel}>{formatPrice(position.maxPrice)}</Text>
-      </View>
-
-      <View style={styles.feesLine}>
-        <Text style={styles.feesText}>
-          {`Unclaimed fees ${position.poolUnclaimedFeesUsd === null ? NO_DATA : usd(position.poolUnclaimedFeesUsd)}`}
+    <View style={styles.header}>
+      <Text numberOfLines={1} style={styles.headerName}>{group.poolName}</Text>
+      <Text numberOfLines={1} style={styles.headerMeta}>
+        {poolMetaLine(meta, group.positions.length)}
+      </Text>
+      <View style={styles.headerValues}>
+        <Text numberOfLines={1} style={styles.headerValue}>
+          {value === null ? NO_DATA : usd(value)}
+        </Text>
+        <Text numberOfLines={1} style={styles.headerFees}>
+          {`fees ${fees === null ? NO_DATA : usd(fees)}`}
         </Text>
       </View>
+    </View>
+  );
+}
 
-      {/* Mock ".pc-f": Manage opens the Manage sheet (#903). */}
-      <View style={styles.footer}>
+/** Design `.prw` (min 60 tall, hairline top): the range line — "{min}–{max}"
+ * mono, the In/Out of range tag when Meteora gives the flag, the "{n}% /
+ * 24h" yield right ("no fees" when out of range) — then the range bar with
+ * the current-price marker and, for an out-of-range position with a known
+ * price, the why line. Manage opens the position's Manage sheet; "+" opens
+ * the pool in add mode. */
+function MeteoraPositionRow({
+  position,
+  meta,
+  onManage,
+  onAdd,
+}: {
+  position: WalletMeteoraPosition;
+  meta: MeteoraPoolMeta | null;
+  onManage: () => void;
+  onAdd: () => void;
+}) {
+  const price = meta === null ? null : rangeCurrentPrice(meta.currentPrice);
+  const geometry = rangeBarGeometry(position.minPrice, position.maxPrice, price);
+  const why = rangeWhyLine(position, price, meta?.tokenXSymbol ?? null, meta?.tokenYSymbol ?? null);
+  const yieldLine = rangeYieldText(position);
+
+  return (
+    <View style={styles.row}>
+      <View style={styles.lead}>
+        <View style={styles.line}>
+          <Text numberOfLines={1} style={styles.rangeText}>
+            {rangeLabel(position.minPrice, position.maxPrice)}
+          </Text>
+          {position.outOfRange === null ? null : (
+            <Text style={[styles.tag, position.outOfRange ? styles.tagBad : styles.tagOk]}>
+              {position.outOfRange ? 'Out of range' : 'In range'}
+            </Text>
+          )}
+          <Text style={styles.yield}>{yieldLine ?? ''}</Text>
+        </View>
+        {/* Mock `.rbar` + `.mk`: the marker overhangs the 6px track, so the
+            16px wrap is the positioning context and the marker pins there. */}
+        <View style={styles.barWrap}>
+          <View style={styles.barTrack}>
+            {geometry === null ? null : (
+              <View
+                style={[
+                  styles.barFill,
+                  { left: `${geometry.fillLeft}%`, width: `${geometry.fillWidth}%` },
+                ]}
+              />
+            )}
+          </View>
+          {geometry?.markerLeft == null ? null : (
+            <View style={[styles.barMark, { left: `${geometry.markerLeft}%` }]} />
+          )}
+        </View>
+        {why === null ? null : (
+          <Text numberOfLines={2} style={styles.why}>{why}</Text>
+        )}
+      </View>
+      <View style={styles.actions}>
         <Pressable
+          onPress={onManage}
           accessibilityRole="button"
           accessibilityLabel="Manage position"
-          onPress={onManage}
-          style={({ pressed }) => [styles.manage, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.action, pressed && styles.pressed]}
         >
-          <Text style={styles.manageText}>{'Manage'}</Text>
+          <Text style={styles.actionText}>{'Manage'}</Text>
+        </Pressable>
+        <Pressable
+          onPress={onAdd}
+          accessibilityRole="button"
+          accessibilityLabel="Add liquidity"
+          style={({ pressed }) => [styles.action, styles.actionAdd, pressed && styles.pressed]}
+        >
+          <Text style={styles.actionText}>{'+'}</Text>
         </Pressable>
       </View>
     </View>
@@ -223,145 +284,159 @@ function MeteoraPositionCard({
 }
 
 const styles = StyleSheet.create({
-  root: { gap: 12 },
-  // Design ".legend": mono 11 faint uppercase; outlined box + ↗.
-  legend: { flexDirection: 'row', alignItems: 'center', gap: 16 },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  legendBox: {
-    width: 16,
-    height: 10,
-    borderRadius: 3,
-    borderWidth: 1,
-    borderColor: tokens.colors.accent,
+  // Design `.grow`: 40 tall, hairline top, 6-4 breathing room; name bold
+  // 15, meta faint mono 11, values right.
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 40,
+    marginTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: tokens.colors.borderMuted,
   },
-  legendArrow: { color: tokens.colors.accent, fontSize: 12 },
-  legendText: {
+  headerName: {
+    flexShrink: 1,
+    color: semantic.text.primary,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  headerMeta: {
+    flexShrink: 1,
+    flexGrow: 1,
+    color: semantic.text.faint,
+    fontFamily: 'monospace',
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
+  headerValues: { alignItems: 'flex-end', gap: 1, flexShrink: 0 },
+  // Design `.val`: mono 700 15 right; the fees line small under it.
+  headerValue: {
+    color: semantic.text.primary,
+    fontFamily: 'monospace',
+    fontSize: 15,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  headerFees: {
     color: semantic.text.faint,
     fontFamily: 'monospace',
     fontSize: 11,
     letterSpacing: 0.6,
-    textTransform: 'uppercase',
+    fontVariant: ['tabular-nums'],
   },
-  // Design ".addl": hairline row, brand text, Not in Wallet tag.
-  addl: {
+  // Design `.prw`: min 60 tall, hairline top; the position block left, the
+  // two hairline actions right.
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: tokens.colors.borderMuted,
-    backgroundColor: tokens.colors.surface,
+    gap: 8,
+    minHeight: 60,
+    paddingVertical: 6,
+    borderTopWidth: 1,
+    borderTopColor: tokens.colors.borderMuted,
   },
-  addlLead: { gap: 3 },
-  addlTitle: { color: tokens.colors.accent, fontSize: 14, fontWeight: '600' },
-  addlSub: {
-    color: semantic.text.faint,
+  lead: { flex: 1, minWidth: 0 },
+  // Design `.l1`: mono 600 12, gap 8, 20 tall; the yield pinned right.
+  line: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 20 },
+  rangeText: {
+    flexShrink: 1,
+    color: semantic.text.primary,
     fontFamily: 'monospace',
-    fontSize: 10,
-    letterSpacing: 0.8,
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
-  // Design ".tag": mono caps 11, hairline box.
+  // Design `.tag` with the `.ok`/`.bad` tone — the only colour on the row.
   tag: {
     color: semantic.text.dim,
     fontFamily: 'monospace',
     fontSize: 11,
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
+    fontWeight: '600',
+    lineHeight: 16,
     borderWidth: 1,
-    borderColor: tokens.colors.borderMuted,
     borderRadius: 4,
     paddingVertical: 1,
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
     overflow: 'hidden',
-    alignSelf: 'flex-start',
+    flexShrink: 0,
   },
-  // Design ".pc": card, hairline edge, radius 8, pad 12.
-  card: {
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: tokens.colors.borderMuted,
-    backgroundColor: tokens.colors.surface,
-  },
-  // Design ".pc-h": lead (title + tags) left, value + P&L right.
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
-  cardLead: { flex: 1, minWidth: 0, gap: 8 },
-  cardTitle: { color: semantic.text.primary, fontSize: 15, fontWeight: '600' },
-  cardTags: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  cardValues: { alignItems: 'flex-end', gap: 4, flexShrink: 0 },
-  cardValue: {
-    color: semantic.text.primary,
-    fontFamily: 'monospace',
-    fontSize: 15,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  // Design ".pc-v small": mono 12; the signed P&L carries the direction colour.
-  cardPnl: {
-    color: semantic.text.dim,
-    fontFamily: 'monospace',
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-  },
-  textUp: { color: semantic.sentiment.positive },
-  textDown: { color: semantic.sentiment.negative },
-  // Design ".rng": 6-tall inset track; and ".rng-l": min | max mono 11 faint.
-  rangeTrack: {
-    height: 6,
-    marginTop: 12,
-    borderRadius: 3,
-    borderWidth: 1,
-    borderColor: tokens.colors.borderMuted,
-    backgroundColor: semantic.background.screen,
-    overflow: 'hidden',
-  },
-  rangeInset: {
-    flex: 1,
-    marginHorizontal: '10%',
-    borderRadius: 2,
-    backgroundColor: semantic.background.lift,
-  },
-  rangeLabels: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 4,
-    marginHorizontal: '8%',
-  },
-  rangeLabel: {
+  tagOk: { color: semantic.sentiment.positive, borderColor: semantic.sentiment.positive },
+  tagBad: { color: semantic.sentiment.negative, borderColor: semantic.sentiment.negative },
+  // Design `.y`: the far-right words, faint mono 11.
+  yield: {
+    marginLeft: 'auto',
     color: semantic.text.faint,
     fontFamily: 'monospace',
     fontSize: 11,
     fontVariant: ['tabular-nums'],
   },
-  // Design ".tpsl": mono 12 dim line.
-  feesLine: { marginTop: 12 },
-  feesText: {
-    color: semantic.text.dim,
-    fontFamily: 'monospace',
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
+  barWrap: {
+    height: 16,
+    justifyContent: 'center',
+    marginTop: 8,
+    marginBottom: 4,
   },
-  // Design ".pc-f": hairline top edge, the outline Manage button.
-  footer: {
-    marginTop: 12,
-    paddingTop: 12,
+  barTrack: {
+    height: 6,
+    borderRadius: 4,
+    backgroundColor: semantic.background.lift,
+    overflow: 'hidden',
+  },
+  // Design `.f`: the min→max stretch, dim on the lift track, rounded ends.
+  barFill: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    borderRadius: 4,
+    backgroundColor: semantic.text.dim,
+  },
+  // Design `.mk`: the 2×16 price marker, bone, overhanging the track.
+  barMark: {
+    position: 'absolute',
+    top: 0,
+    width: 2,
+    height: 16,
+    borderRadius: 1,
+    backgroundColor: tokens.colors.bone,
+  },
+  // Design `.prw .why`: dim, default sans 11, one or two short lines.
+  why: {
+    color: semantic.text.dim,
+    fontSize: 11,
+    lineHeight: 14,
+    marginTop: 2,
+  },
+  actions: { flexDirection: 'row', gap: 4, flexShrink: 0 },
+  // Design `.btn.s.ghost`: 40 tall, hairline, bone 600 14. "+" is square.
+  action: {
+    height: 40,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: tokens.colors.borderMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionAdd: { width: 40, paddingHorizontal: 0 },
+  actionText: { color: semantic.text.primary, fontSize: 14, fontWeight: '600' },
+  // Design: the one primary — gold outline, full width, 56 wrap.
+  browseWrap: {
+    marginTop: 4,
+    paddingVertical: 8,
     borderTopWidth: 1,
     borderTopColor: tokens.colors.borderMuted,
   },
-  // Design ".act": 36 tall, brand outline, 600 14.
-  manage: {
-    alignSelf: 'flex-start',
-    height: 36,
-    paddingHorizontal: 16,
+  browse: {
+    width: '100%',
+    height: 40,
     borderRadius: 6,
     borderWidth: 1,
     borderColor: tokens.colors.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  manageText: { color: tokens.colors.accent, fontSize: 14, fontWeight: '600' },
+  browseText: { color: tokens.colors.accent, fontSize: 14, fontWeight: '600' },
   // The failed note.
   errorWrap: { alignItems: 'center', gap: 8, paddingVertical: 24 },
   errorText: { color: semantic.text.dim, fontSize: 12, textAlign: 'center' },
