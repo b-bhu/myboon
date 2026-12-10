@@ -1,13 +1,20 @@
 /**
- * Wallet app view — Meteora Manage sheet (issues #903 and #904, design
- * wallet.html frame "8. App views > Meteora · Manage sheet").
+ * Wallet app view — Meteora Manage sheet (#903, #904; redesigned in #1158 per
+ * meteora.mock.html commit 6f2fb95c, frames "Manage > claim", "Manage >
+ * remove", "Manage > claim and close").
  *
- * The sheet shell, the three options (Claim fees #903; Remove liquidity with
- * its 25 / 50 / 75 / Max chips and Claim and close #904) and one confirm
- * slider. The pool and the prepare context come from #917 (`useMeteoraPool`,
- * `buildMeteoraPrepareContext`); the actions are the existing
- * `meteoraPositionActionsAdapter`. Claim fees is selected on open; choosing
- * Remove liquidity starts at 50%.
+ * The shell keeps the title "Manage"; the mono range ("MIN–MAX") and the
+ * In range / Out of range tag sit at the line's right (the pool name and the
+ * bins subline are gone — the list behind the sheet shows them). One row of
+ * three equal options (Claim fees #903; Remove, with its 25 / 50 / 75 / Max
+ * preset row shown only for Remove, and Claim and close #904), one dim
+ * dollar line and one confirm slider. The frames' two token cells ("You get
+ * SOL" / "You get USDC") and the "Deposit back" line are not in this unit
+ * (#1154 spike; follow-up later). The pool and the prepare context come from
+ * #917 (`useMeteoraPool`, `buildMeteoraPrepareContext`); the actions are the
+ * existing `meteoraPositionActionsAdapter`. Claim fees is selected on open;
+ * choosing Remove starts at 50%. The swipe label names the action and the
+ * "Swipe to confirm" caption is gone.
  *
  * The sheet is mounted only while a position is being managed, so the pool
  * loads on open and closing without a swipe calls no adapter action.
@@ -22,28 +29,37 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { meteoraPositionActionsAdapter } from '@/features/meteora/meteora.position-actions';
+import { meteoraPoolRangePriceLabel } from '@/features/meteora/meteora.pool-positions';
 import { SwipeToConfirm } from '@/features/markets/action/SwipeToConfirm';
 import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
 import { useWallet } from '@/hooks/useWallet';
-import { NO_DATA } from '@/lib/format';
 import { semantic, tokens } from '@/theme';
 import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
 import type { MeteoraExecuteResult } from '@/features/meteora/meteora.form';
-import { buildMeteoraPrepareContext, manageOutcome, toMeteoraPositionSummary } from './meteora-manage';
-import { usd } from './meteora-top';
+import {
+  buildMeteoraPrepareContext,
+  manageDollarLine,
+  manageOutcome,
+  manageSwipeLabel,
+  toMeteoraPositionSummary,
+  type ManageOption,
+} from './meteora-manage';
 import { useMeteoraPool } from './useMeteoraPool';
 
-/** Subline under the title: the card's bin tag, then the range state when known. */
-export function manageSubline(position: WalletMeteoraPosition): string {
-  const bins = `Bins ${position.lowerBinId} to ${position.upperBinId}`;
-  if (position.outOfRange === null) return bins;
-  return `${bins} · ${position.outOfRange ? 'out of range' : 'in range'}`;
-}
-
-type ManageOption = 'claim' | 'remove' | 'close';
-
-/** Remove presets in percent; 100 is the "Max" chip. */
+/** Remove presets in percent; 100 is the "Max" button. */
 const REMOVE_PRESETS = [25, 50, 75, 100] as const;
+
+/** The option row's buttons: copy and display order (#1158). */
+const OPTIONS: readonly { id: ManageOption; label: string }[] = [
+  { id: 'claim', label: 'Claim fees' },
+  { id: 'remove', label: 'Remove' },
+  { id: 'close', label: 'Claim and close' },
+];
+
+// Design --sel/--selBg: the one blue selection — the app's primary token hue
+// at its 0.18 tint (market-chart.menuSelected, semantic.topCardOverlay hue),
+// with the ink text; no new colour (#1158).
+const SELECTION_BG = 'rgba(17, 138, 178, 0.18)';
 
 export function MeteoraManageSheet({
   position,
@@ -72,22 +88,11 @@ export function MeteoraManageSheet({
   const [actionNote, setActionNote] = useState<{ message: string; retry: boolean } | null>(null);
   const [locked, setLocked] = useState(false);
 
-  const feesUsd = position.poolUnclaimedFeesUsd;
-  const fees = feesUsd === null ? NO_DATA : usd(feesUsd);
-  const removed = valueUsd === null ? NO_DATA : `≈ ${usd((valueUsd * preset) / 100)}`;
-  // Unknown fees are never guessed: the fees part shows the no-data glyph.
-  const closeValue =
-    valueUsd === null
-      ? NO_DATA
-      : feesUsd === null
-        ? `${usd(valueUsd)} + ${NO_DATA}`
-        : usd(valueUsd + feesUsd);
-  const bigLine =
-    option === 'claim'
-      ? `Claim fees · ${fees}`
-      : option === 'remove'
-        ? `Remove ${preset}% · ${removed}`
-        : `Claim and close · ${closeValue}`;
+  const dollarLine = manageDollarLine(option, {
+    feesUsd: position.poolUnclaimedFeesUsd,
+    valueUsd,
+    preset,
+  });
 
   // "Retry →" clears the note (a thrown error or a cancelled approval) and
   // re-arms the slider; every action needs a fresh swipe on the option and
@@ -142,9 +147,27 @@ export function MeteoraManageSheet({
     if (!running) setOption(next);
   };
 
+  // Mock "head": the mono "MIN–MAX" range (meteoraPoolRangePriceLabel, en
+  // dash) and the range tag at the title's right; either is omitted when the
+  // position gives no price or no in-range flag (#1158).
+  const rangeLabel =
+    position.minPrice === null || position.maxPrice === null
+      ? null
+      : `${meteoraPoolRangePriceLabel(String(position.minPrice))}–${meteoraPoolRangePriceLabel(String(position.maxPrice))}`;
+  const rangeTag = position.outOfRange === null ? null : position.outOfRange ? 'Out of range' : 'In range';
+
   return (
-    <WalletSecondarySheet visible title={`Manage · ${position.poolName}`} onClose={onClose} busy={running}>
-      <Text style={styles.subline}>{manageSubline(position)}</Text>
+    <WalletSecondarySheet visible title="Manage" onClose={onClose} busy={running}>
+      {rangeLabel === null && rangeTag === null ? null : (
+        <View style={styles.head}>
+          {rangeLabel === null ? null : <Text style={styles.headRange}>{rangeLabel}</Text>}
+          {rangeTag === null ? null : (
+            <Text style={[styles.headTag, position.outOfRange ? styles.headTagBad : styles.headTagOk]}>
+              {rangeTag}
+            </Text>
+          )}
+        </View>
+      )}
 
       {pool === null && poolError !== null ? (
         <View style={styles.note}>
@@ -157,34 +180,29 @@ export function MeteoraManageSheet({
         <ActivityIndicator color={tokens.colors.accent} />
       ) : (
         <>
-          {/* Mock ".opt": one row per option; the selected one carries the accent edge. */}
-          <Pressable
-            onPress={() => choose('claim')}
-            accessibilityRole="button"
-            accessibilityState={{ selected: option === 'claim' }}
-            accessibilityLabel={`Claim fees ${fees}`}
-            style={[styles.option, option === 'claim' && styles.optionOn]}
-          >
-            <View style={styles.optionHead}>
-              <Text style={styles.optionName}>{'Claim fees'}</Text>
-              <Text style={styles.optionValue}>{fees}</Text>
-            </View>
-          </Pressable>
+          {/* Mock ".opts": one row of three equal buttons; the selected one
+              takes the blue selection — primary edge, primary tint, ink text. */}
+          <View style={styles.opts}>
+            {OPTIONS.map(({ id, label }) => (
+              <Pressable
+                key={id}
+                onPress={() => choose(id)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: option === id }}
+                accessibilityLabel={label}
+                style={[styles.opt, option === id && styles.optOn]}
+              >
+                <Text style={[styles.optText, option === id && styles.optTextOn]}>{label}</Text>
+              </Pressable>
+            ))}
+          </View>
 
-          <Pressable
-            onPress={() => choose('remove')}
-            accessibilityRole="button"
-            accessibilityState={{ selected: option === 'remove' }}
-            accessibilityLabel={`Remove liquidity ${removed}`}
-            style={[styles.option, option === 'remove' && styles.optionOn]}
-          >
-            <View style={styles.optionHead}>
-              <Text style={styles.optionName}>{'Remove liquidity'}</Text>
-              <Text style={styles.optionValue}>{removed}</Text>
-            </View>
-            <View style={styles.chips}>
+          {/* Mock ".pre": the four presets, shown only for Remove; the
+              selected one takes the same blue selection (50% on first choose). */}
+          {option === 'remove' ? (
+            <View style={styles.presets}>
               {REMOVE_PRESETS.map((value) => {
-                const on = option === 'remove' && preset === value;
+                const on = preset === value;
                 return (
                   <Pressable
                     key={value}
@@ -195,27 +213,20 @@ export function MeteoraManageSheet({
                     }}
                     accessibilityRole="button"
                     accessibilityState={{ selected: on }}
-                    style={[styles.chip, on && styles.chipOn]}
+                    style={[styles.preset, on && styles.optOn]}
                   >
-                    <Text style={[styles.chipText, on && styles.chipTextOn]}>{value === 100 ? 'Max' : `${value}%`}</Text>
+                    <Text style={[styles.presetText, on && styles.optTextOn]}>
+                      {value === 100 ? 'Max' : `${value}%`}
+                    </Text>
                   </Pressable>
                 );
               })}
             </View>
-          </Pressable>
+          ) : null}
 
-          <Pressable
-            onPress={() => choose('close')}
-            accessibilityRole="button"
-            accessibilityState={{ selected: option === 'close' }}
-            accessibilityLabel={`Claim and close ${closeValue}`}
-            style={[styles.option, option === 'close' && styles.optionOn]}
-          >
-            <View style={styles.optionHead}>
-              <Text style={styles.optionName}>{'Claim and close'}</Text>
-              <Text style={styles.optionValue}>{closeValue}</Text>
-            </View>
-          </Pressable>
+          {/* Mock ".mnote": the one dim line; copy and amounts come from
+              manageDollarLine (the no-data glyph when unknown, #1158). */}
+          <Text style={styles.dollarLine}>{dollarLine}</Text>
 
           {actionError === null ? null : (
             <View style={styles.note}>
@@ -245,9 +256,9 @@ export function MeteoraManageSheet({
             </View>
           )}
 
-          <Text style={styles.swipeCaption}>{'Swipe to confirm'}</Text>
+          {/* The caption is gone (#1158): the swipe's own label names the action. */}
           <SwipeToConfirm
-            label={running && progress !== null ? progress : bigLine}
+            label={running && progress !== null ? progress : manageSwipeLabel(option, preset)}
             accent="accent"
             disabled={running || locked}
             onComplete={() => void run()}
@@ -259,47 +270,57 @@ export function MeteoraManageSheet({
 }
 
 const styles = StyleSheet.create({
-  // Design ".sheet .sub": dim 14.
-  subline: { color: semantic.text.dim, fontSize: 14 },
-  // Design ".opt": hairline box, 8 radius, pad 12; ".opt.on" takes the accent edge.
-  option: {
-    gap: 8,
-    padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: tokens.colors.borderMuted,
-  },
-  optionOn: { borderColor: tokens.colors.accent },
-  optionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  optionName: { color: semantic.text.primary, fontSize: 14, fontWeight: '600' },
-  optionValue: {
+  // Design "head": the range and tag sit at the right of the shell's title;
+  // the shell is unchanged, so they ride the first body line, flush right.
+  head: { height: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
+  headRange: {
     color: semantic.text.primary,
     fontFamily: 'monospace',
-    fontSize: 14,
+    fontSize: 13,
     fontVariant: ['tabular-nums'],
   },
-  // Design ".chips.l": left-aligned pills, 32 tall; ".on" takes the accent.
-  chips: { flexDirection: 'row', gap: 6 },
-  chip: {
-    height: 32,
-    paddingHorizontal: 12,
-    borderRadius: 16,
+  // Design ".tag": the outlined mono tag; ok in the up colour, bad in the down.
+  headTag: {
+    fontFamily: 'monospace',
+    fontSize: 11,
+    fontWeight: '600',
+    lineHeight: 16,
+    borderWidth: 1,
+    borderRadius: 4,
+    paddingVertical: 1,
+    paddingHorizontal: 4,
+  },
+  headTagOk: { color: semantic.sentiment.positive, borderColor: semantic.sentiment.positive },
+  headTagBad: { color: semantic.sentiment.negative, borderColor: semantic.sentiment.negative },
+  // Design ".opts": one row of equal buttons, 40 tall, hairline edge, dim 14.
+  opts: { flexDirection: 'row', gap: 4 },
+  opt: {
+    flex: 1,
+    height: 40,
+    borderRadius: 6,
     borderWidth: 1,
     borderColor: tokens.colors.borderMuted,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  chipOn: { borderColor: tokens.colors.accent },
-  chipText: { color: semantic.text.dim, fontSize: 12, fontWeight: '600' },
-  chipTextOn: { color: tokens.colors.accent },
-  // Design ".swipe .lbl small": mono 10.5 dim caps.
-  swipeCaption: {
-    color: semantic.text.dim,
-    fontFamily: 'monospace',
-    fontSize: 10.5,
-    letterSpacing: 0.6,
-    textTransform: 'uppercase',
+  optText: { fontSize: 14, fontWeight: '600', color: semantic.text.dim },
+  // Design ".pre": the preset row, 40 tall, mono 14 (shown only for Remove).
+  presets: { flexDirection: 'row', gap: 4 },
+  preset: {
+    flex: 1,
+    height: 40,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: tokens.colors.borderMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  presetText: { color: semantic.text.dim, fontFamily: 'monospace', fontSize: 14, fontWeight: '600' },
+  // Design ".on": the blue selection (primary edge, primary tint, ink text).
+  optOn: { borderColor: tokens.colors.primary, backgroundColor: SELECTION_BG },
+  optTextOn: { color: semantic.text.primary },
+  // Design ".mnote": the one dim 12 line.
+  dollarLine: { color: semantic.text.dim, fontSize: 12 },
   note: { alignItems: 'center', gap: 8, paddingVertical: 8 },
   noteText: { color: semantic.text.dim, fontSize: 12, textAlign: 'center' },
   errorText: { color: semantic.sentiment.negative, fontSize: 12, textAlign: 'center' },
