@@ -1635,7 +1635,11 @@ export function MeteoraPoolPhaseTwoScreen({
   const reviewBlocker = !review || reviewCurrent ? null : previewExpired
     ? 'This quote expired. Go back to refresh and review the updated position.'
     : 'The position details changed. Go back and review the updated quote.';
-  const footerLabel = !walletReady ? 'Connect wallet' : canReview ? 'Review position' : cta.label;
+  // #1149: the reviewable create sheet surfaces the CTA label ("Review"); add
+  // mode keeps its existing "Review position" button copy.
+  const footerLabel = !walletReady ? 'Connect wallet' : canReview
+    ? addModePosition ? 'Review position' : cta.label
+    : cta.label;
   const footerDisabled = walletReady && cta.disabled;
   const footerBusy = walletReady && cta.busy;
   const ctaForeground = footerDisabled && operationState !== 'success' && operationState !== 'error'
@@ -1917,6 +1921,9 @@ export function MeteoraPoolPhaseTwoScreen({
             {addModePosition ? (
               <Text style={styles.selectionExplanation}>Adding to your position · Fixed range · Spot distribution</Text>
             ) : null}
+            {/* #1149: in the shortfall state the cost banner owns the copy — the
+              amounts stay visible and are not red; red stays only for a genuinely
+              invalid amount. */}
             <View style={styles.amountCard}>
               <TokenAmountField
                 symbol={pool?.tokenX.symbol ?? 'X'}
@@ -1929,7 +1936,7 @@ export function MeteoraPoolPhaseTwoScreen({
                 disabled={executionBusy}
                 secondaryValue={secondaryValueX}
                 balance={walletReady ? balanceX ?? 'Checking…' : undefined}
-                error={pool ? (insufficientX ? `Insufficient ${pool.tokenX.symbol} balance` : calculatedX ? null : amountXError) : amountXError}
+                error={pool ? (insufficientX && !nativeShortfall ? `Insufficient ${pool.tokenX.symbol} balance` : calculatedX ? null : amountXError) : amountXError}
                 hideErrorMessage={insufficientX}
                 accent={METEORA_COLORS.tokenX}
                 onChangeText={(value) => changeAmount('x', value)}
@@ -1951,7 +1958,7 @@ export function MeteoraPoolPhaseTwoScreen({
                 disabled={executionBusy}
                 secondaryValue={secondaryValueY}
                 balance={walletReady ? balanceY ?? 'Checking…' : undefined}
-                error={pool ? (insufficientY ? `Insufficient ${pool.tokenY.symbol} balance` : calculatedY ? null : amountYError) : amountYError}
+                error={pool ? (insufficientY && !nativeShortfall ? `Insufficient ${pool.tokenY.symbol} balance` : calculatedY ? null : amountYError) : amountYError}
                 hideErrorMessage={insufficientY}
                 accent={METEORA_COLORS.tokenY}
                 onChangeText={(value) => changeAmount('y', value)}
