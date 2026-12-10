@@ -1216,6 +1216,14 @@ export function MeteoraPoolPhaseTwoScreen({
   const dimUnusedY = rangeUserEditedRef.current && isXOnlyRange;
   const dimAutoFill = rangeUserEditedRef.current && isOneSidedRange;
 
+
+  const isXOnlyRange = !!(selectedLiquidityWindow && rangePoolState && selectedLiquidityWindow.minBinId >= rangePoolState.activeBinId);
+  const isYOnlyRange = !!(selectedLiquidityWindow && rangePoolState && selectedLiquidityWindow.maxBinId <= rangePoolState.activeBinId);
+  const isOneSidedRange = isXOnlyRange || isYOnlyRange;
+  const dimUnusedX = rangeUserEditedRef.current && isYOnlyRange;
+  const dimUnusedY = rangeUserEditedRef.current && isXOnlyRange;
+  const dimAutoFill = rangeUserEditedRef.current && isOneSidedRange;
+
   const nativeShortcutReadyX = canUseMeteoraBalanceShortcut({
     isNative: !!nativeSolX, isCreating: isCreatingPosition, nativeReserve, nativeBalance: currentNativeBalance,
   });
