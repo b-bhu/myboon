@@ -4,8 +4,11 @@
  * The shell mounts over the Portfolio panel when an app is selected: a back
  * control that returns to the Portfolio list and the app's title. The app
  * view header (back control + title) sits over the app's content: the top
- * block, then the shared Positions | Orders | History tab row with its
- * bodies. The Portfolio rows dispatch `select` (#856, #857, #774): Meteora
+ * block, then — for Meteora since #1155, no tab row — the Positions body
+ * (MeteoraPositionsTab) directly under the strip, dimmed while the summary
+ * is stale (#942); for the perps apps the shared Positions | Orders |
+ * History tab row with its bodies. The Portfolio rows dispatch `select`
+ * (#856, #857, #774): Meteora
  * (#852) and Phoenix (#848) scroll inside the shell's ScrollView; Polymarket
  * (#774) mounts PolymarketAppView, which scrolls on its own, so the shell
  * must not wrap it in a second ScrollView.
@@ -29,6 +32,7 @@ import {
 import { useWalletSummary } from '@/features/wallet/useWalletSummary';
 import type { MovePrefill } from '@/features/wallet/move-prefill';
 import { MeteoraAppTop } from './MeteoraAppTop';
+import { MeteoraMark } from './MeteoraMark';
 import { MeteoraPositionsTab } from './MeteoraPositionsTab';
 import { PhoenixAppTop } from './PhoenixAppTop';
 import { PhoenixOrdersTab } from './PhoenixOrdersTab';
@@ -42,7 +46,7 @@ import { usePhoenixCancel } from './usePhoenixCancel';
 import { usePhoenixOrders } from './usePhoenixOrders';
 import { useMeteoraPositions } from './useMeteoraPositions';
 import { usePerpPositions } from './usePerpPositions';
-import type { WalletMeteoraPosition, WalletPerpPositionDetail } from '@myboon/shared/wallet-summary';
+import type { WalletPerpPositionDetail } from '@myboon/shared/wallet-summary';
 
 /** Display titles for the known Wallet apps; unknown ids fall back to the id. */
 const APP_TITLES: Readonly<Record<string, string>> = {
@@ -58,37 +62,8 @@ export function appViewTitle(app: string): string {
 }
 
 /**
- * The Meteora tab record (#902). Orders and History render through the
- * shared body with the issue's copy. The Positions rows are stubs for the
- * tab badge count (the number of loaded positions) only — the Positions tab
- * body is MeteoraPositionsTab, so they never reach PortfolioRowView.
- */
-function meteoraTabs(positions: WalletMeteoraPosition[] | null): Record<PortfolioTabKey, VenuePortfolioScreenTab> {
-  const stubRows = (positions ?? []).map((position, index) => ({
-    key: `meteora-position-${index}`,
-    title: position.poolName,
-    value: '',
-  }));
-  return {
-    positions: {
-      status: positions === null ? 'loading' : 'ready',
-      sections: [{ key: 'meteora-positions', rows: stubRows }],
-    },
-    orders: {
-      status: 'ready',
-      sections: [],
-      empty: { title: 'No orders here', message: 'Liquidity positions do not use orders.' },
-    },
-    history: {
-      status: 'ready',
-      sections: [],
-      empty: { title: 'No history', message: 'Not shown for this app yet.' },
-    },
-  };
-}
-
-/**
- * The Phoenix tab record (#849). Same shape as meteoraTabs: the Positions
+ * The Phoenix tab record (#849). Same shape as the Meteora record the shared
+ * body served before #1155: the Positions
  * rows are stubs for the badge count only; the Orders body is
  * PhoenixOrdersTab (#850) and History (#869) shows its note.
  */
@@ -151,8 +126,8 @@ export const AppView = memo(function AppView({
   const ownsSummary = appViewOwnsSummary(app);
   const summaryState = useWalletSummary(ownsSummary ? solana : null, ownsSummary ? evm : null);
 
-  // The Meteora tabs' data (#902): the pools come from the same summary, and
-  // the positions hook (#901) stays its own call.
+  // The Meteora positions' data (#901): the pools come from the same
+  // summary slot, and the positions hook stays its own call.
   const { positions, loading, error, retry } = useMeteoraPositions(isMeteora ? solana : null);
   const pools = useMemo(
     () => summaryState.summary?.apps.meteora.summary?.pools ?? [],
@@ -175,7 +150,6 @@ export const AppView = memo(function AppView({
   // guarded by ownsSummary — the three owned apps are all AppViewApp.
   const stale =
     ownsSummary && appIsStale(summaryState.summary, summaryState.error, app as AppViewApp);
-  const tabs = useMemo(() => meteoraTabs(positions), [positions]);
 
   // The Phoenix tabs' data (#849): gated to the phoenix view like Meteora's.
   // Pacifica reuses the Phoenix view (#857): same components with a venue
@@ -232,15 +206,26 @@ export const AppView = memo(function AppView({
         >
           <MaterialIcons name="arrow-back" size={24} color={color.text} />
         </Pressable>
-        <Text numberOfLines={1} accessibilityRole="header" style={styles.title}>
-          {appViewTitle(app)}
-        </Text>
+        {app === 'meteora' ? (
+          /* #1155: the Meteora title is the mark + "Meteora" (mock `MK` +
+              `.mk16`); other apps keep the plain appViewTitle text. */
+          <View style={styles.meteoraTitle}>
+            <MeteoraMark />
+            <Text numberOfLines={1} accessibilityRole="header" style={styles.title}>
+              {appViewTitle(app)}
+            </Text>
+          </View>
+        ) : (
+          <Text numberOfLines={1} accessibilityRole="header" style={styles.title}>
+            {appViewTitle(app)}
+          </Text>
+        )}
       </View>
-      {/* Meteora (#902): top block, then the shared tab row with its bodies —
-          Positions through MeteoraPositionsTab, Orders and History through
-          the shared body. Phoenix (#848) keeps its top block in this scroll;
-          Polymarket (#774) mounts below with its own scroll instead.
-          #774 passes the same solana/evm the shell received. */}
+      {/* #1155: the Meteora view has no Positions | Orders | History tab
+          row — the MeteoraMark title above and the Positions body directly
+          under the strip. Phoenix (#848) keeps its top block in this
+          scroll; Polymarket (#774) mounts below with its own scroll
+          instead. #774 passes the same solana/evm the shell received. */}
       {app === 'meteora' ? (
         <ScrollView
           style={styles.meteoraScroll}
@@ -248,22 +233,17 @@ export const AppView = memo(function AppView({
           showsVerticalScrollIndicator={false}
         >
           <MeteoraAppTop summaryState={summaryState} />
-          <PortfolioTabBar tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
-          {/* #942: the body below the tab row dims while the summary is
-              stale; the tab row itself stays full strength and tappable. */}
+          {/* #942: the body under the strip dims while the summary is
+              stale. */}
           <View style={{ opacity: tabBodyOpacity(stale) }}>
-            {activeTab === 'positions' ? (
-              <MeteoraPositionsTab
-                positions={positions}
-                loading={loading}
-                error={error}
-                retry={retry}
-                onChanged={onChanged}
-                pools={pools}
-              />
-            ) : (
-              <PortfolioTabBody tabKey={activeTab} tab={tabs[activeTab]} />
-            )}
+            <MeteoraPositionsTab
+              positions={positions}
+              loading={loading}
+              error={error}
+              retry={retry}
+              onChanged={onChanged}
+              pools={pools}
+            />
           </View>
         </ScrollView>
       ) : isPerps ? (
@@ -326,6 +306,9 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   back: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1, color: color.text, fontSize: 20, fontWeight: '600' },
+  // Mock `.hdr h1` for Meteora (#1155): 16px mark inline with the title text,
+  // 8px gap — the row takes the title's flex inside the header.
+  meteoraTitle: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
   // The Meteora tabs scroll under the fixed header; the shell's horizontal
   // padding applies, and the content stacks with the Polymarket view's gap.
   meteoraScroll: { flex: 1 },

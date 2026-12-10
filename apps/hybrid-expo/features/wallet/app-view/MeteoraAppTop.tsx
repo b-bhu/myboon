@@ -1,13 +1,15 @@
 /**
- * Wallet app view — Meteora top block (issue #852, design wallet.html frame
- * "Meteora · Positions", "Top block" / AppStats).
+ * Wallet app view — Meteora top strip (issue #1155, design
+ * meteora.mock.html at 6f2fb95c, frame "Your Meteora", `.tot` strip).
  *
- * Three cells under the app view header: "Pool value", "Unclaimed fees" and
- * "Total P&L", from the Meteora slot of the wallet summary with
- * meteora-top.ts. AppView owns the one summary call and passes it down as
- * `summaryState` (#942).
+ * One bordered strip with three cells labelled "Value", "Fees" and "P&L",
+ * from the Meteora slot of the wallet summary with meteora-top.ts.
+ * AppView owns the one summary call and passes it down as `summaryState`
+ * (#942). The mock's trailing ⓘ column (`"What these count"`) is not built —
+ * not in this unit. Only the P&L value carries the up/down colour (design
+ * `.up`; zero or above up, below zero down, unknown plain).
  *
- * States (issue #865): loading with no summary yet → a skeleton block, no
+ * States (issue #865): loading with no summary yet → a skeleton strip, no
  * numbers. Failed with no summary, or the Meteora slot unavailable with no
  * value → "Couldn't load Meteora" with the funds-are-safe line and a gold
  * Retry that calls the hook's retry, cells showing NO_DATA. A retry from a
@@ -78,9 +80,9 @@ export const MeteoraAppTop = memo(function MeteoraAppTop({
   const pnlTone = pnl === null ? null : pnl < 0 ? 'down' : 'up';
 
   const cells = [
-    { label: 'Pool value', value: figures?.poolValue ?? NO_DATA, tone: null },
-    { label: 'Unclaimed fees', value: figures?.unclaimedFees ?? NO_DATA, tone: null },
-    { label: 'Total P&L', value: figures?.totalPnl ?? NO_DATA, tone: pnlTone },
+    { label: 'Value', value: figures?.poolValue ?? NO_DATA, tone: null },
+    { label: 'Fees', value: figures?.unclaimedFees ?? NO_DATA, tone: null },
+    { label: 'P&L', value: figures?.totalPnl ?? NO_DATA, tone: pnlTone },
   ];
 
   return (
@@ -110,7 +112,7 @@ export const MeteoraAppTop = memo(function MeteoraAppTop({
   );
 });
 
-/** Design ".stats" skeleton: two bars per cell, no numbers. */
+/** Strip skeleton (mock `.tot` container): two bars per cell, no numbers. */
 function Skeleton() {
   return (
     <View style={styles.stats}>
@@ -160,29 +162,36 @@ function FailureBanner({
 
 const styles = StyleSheet.create({
   root: { gap: 8, marginTop: 12 },
-  // Design ".stats": card, hairline edge, radius 8, pad 12 — three cells.
+  // Mock `.tot`: bordered strip, hairline edge, radius 8, height 52, ground
+  // fill, 12 left inset — three equal columns, label above value.
   stats: {
     flexDirection: 'row',
-    gap: 8,
-    backgroundColor: tokens.colors.surface,
+    alignItems: 'center',
+    height: 52,
+    backgroundColor: tokens.colors.ground,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: tokens.colors.borderMuted,
-    padding: 12,
+    paddingLeft: 12,
+    paddingRight: 12,
   },
   // Design ".held": the held figures dim to 60% while a refresh retries.
   held: { opacity: 0.6 },
   cell: { flex: 1, minWidth: 0, gap: 4 },
-  // Design ".stats .lab": mono caps label.
+  // Mock `.tot small`: mono 11, faint — literal labels, no caps transform.
   label: {
-    color: semantic.text.dim,
+    color: semantic.text.faint,
     fontFamily: 'monospace',
-    fontSize: 10.5,
-    letterSpacing: 0.7,
-    textTransform: 'uppercase',
+    fontSize: 11,
   },
-  // Design ".stats b": mono 600 15.
-  value: { color: semantic.text.primary, fontFamily: 'monospace', fontSize: 15, fontWeight: '600' },
+  // Mock `.tot b`: mono 700 15/20.
+  value: {
+    color: semantic.text.primary,
+    fontFamily: 'monospace',
+    fontSize: 15,
+    fontWeight: '700',
+    lineHeight: 20,
+  },
   // Design ".up"/".dn": the signed P&L alone carries the direction colour.
   valueUp: { color: semantic.sentiment.positive },
   valueDown: { color: semantic.sentiment.negative },
