@@ -320,7 +320,7 @@ svg.ch{display:block;width:100%}
 <div class="top"><div class="r" id="nav"></div></div>
 <div class="intro">
   <h1>Meteora: mock</h1>
-  <p>Same as v3 (header, row 1, colours, audit) plus one change: a compact carousel on Pools, right after the search row, with the table below it. The carousel copies the Feed&#39;s "Today" carousel: fixed-width cards, an 8px gap, a peek of the next card, snap, and short page bars. It scrolls away with the list; the controls and the column header stay. Every number is <b>sample</b>. Frames are 844 tall and clip, so you see the real first view.</p>
+  <p>The Meteora design: Pools, Pool detail, Create position (a bottom sheet), Your Meteora (the Wallet's view) and Manage. The Top fees carousel was dropped on 10 Dec 2026. Every number is <b>sample</b>. Frames are 844 tall and clip, so you see the real first view.</p>
 </div>
 <div class="legend"><span><i class="lg-b"></i>Bibhu decided</span><span><i class="lg-p"></i>Proposed: Bibhu to confirm or change</span><span>No mark: the seed form that exists today</span></div>
 <div id="out"></div>
@@ -365,9 +365,11 @@ const POOLS=[
  {pair:'WIF / USDC',fee:'0.25%',bin:25,f:'$88',r:'0.04%',v:'$240K',t:'$220K'},
  {pair:'PYTH / SOL',fee:'0.2%',bin:20,f:'$72',r:'0.03%',v:'$190K',t:'$240K'}
 ];
+/* the pool cell is cell A everywhere (Bibhu chose it, 10 Dec 2026): name without spaces around the slash, dot and New after it, the tier tag at the right end of line one, "fee · bin" on line two */
+const LAYERS='<svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/></svg>';
 const prow=p=>`<div class="prow">
   <button class="st ${p.fav?'on':''}" data-p aria-label="Favourite">${ICO.star}</button>
-  <div class="nm"><b>${p.pair}${p.mine?'<i class="yd" data-p></i>':''}</b><small>${p.fee} · bin ${p.bin}${p.tiers?`<svg class="tiers" data-p viewBox="0 0 10 6" width="10" height="6" aria-label="${p.tiers} fee tiers"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`:''}${p.isnew?'<span class="tg2" data-p>New</span>':''}</small></div>
+  <div class="nm"><b style="display:flex;align-items:center;gap:6px">${p.pair.replace(' / ','/')}${p.mine?'<i class="yd" data-p></i>':''}${p.isnew?'<span class="tg2" data-p>New</span>':''}<span style="flex:1"></span>${p.tiers?`<span class="tch" data-p aria-label="${p.tiers} fee tiers">${LAYERS}${p.tiers}</span>`:''}</b><small>${p.fee} · bin ${p.bin}</small></div>
   <span class="n k">${p.f}</span><span class="n k">${p.r}</span><span class="n">${p.v}</span><span class="n">${p.t}</span></div>`;
 const colh=(on,w)=>`<div class="colh" data-b><span></span><span><b>Pool</b></span>${[['Fees',w],['Fee/TVL',w],['Vol',w],['TVL','now']].map((t,i)=>`<span class="${i===on?'on':''}"><b>${t[0]}</b><i>${t[1]}</i></span>`).join('')}</div>`;
 const CAR=[
@@ -386,7 +388,7 @@ function poolsTop(o={}){
   return hdr('',profile(5))
    +`<div class="r1"><div class="segw" data-p>${seg(['Earning','Top fees','Favorites'],o.seg||0,'s12')}</div><button class="dd" data-p aria-label="Window">${w}${ICO.chev}</button><button class="fb" data-p aria-label="Filters">${ICO.filter}<b class="bdg">${o.fc==null?1:o.fc}</b></button></div>`
    +`<div class="r2"><div class="search" data-p>${ICO.search}${o.q?`<span class="v">${o.q}</span>`:'<span>Search pools or tokens</span>'}</div></div>`
-   +(o.car===false?'':carousel(o.skel))
+   +(o.car===true?carousel(o.skel):'') /* the Top fees carousel is gone from the design (Bibhu, 10 Dec 2026): no frame draws it */
    +(o.nocolh?'':colh(o.col!=null?o.col:1,w));
 }
 
@@ -416,11 +418,6 @@ function rbar(min,max,price){const w=max-min,d0=min-w*.5,d1=max+w*.5;const pc=v=
 /* ---- frames ---- */
 const F=[];const frame=(g,n,b,o)=>F.push({g,n,b,o:o||{}});
 
-frame('Pools','list',()=>phone(poolsTop()+POOLS.map(prow).join('')),{
- s:'10 full pool rows in the first view with the carousel at the top, and 12 once it has scrolled away (see Pools > list scrolled). The carousel is 104px: a 24px title line, 72px cards, 8px below. It copies the Feed&#39;s Today carousel (fixed-width cards, 8px gap, snap, a peek of the next card, short page bars) and scrolls away with the list; the controls and the column header stay. The header is only back and the Meteora profile, with the open-position count. Row 1 holds the three segments (8 of 12 columns, short labels), the window dropdown and the filter button; the filter button carries a count, and no filter shows as a loose chip. Row 2 is search. The column header names the window ("2h") because the dropdown hides it; TVL says "now" because it is not windowed. One tap away: window options, every filter, other fee tiers (the chevron), favourites (the star). A carousel card opens that pool, the same as a row.',
- b:'The four numbers on every pool: fees, fee/TVL, volume, TVL. Header: back on the left, profile on the right, no title.',
- n:'Superseded by Pools > list sliding for the table body; the header and carousel are the same.',
- p:'Segments Earning / Top fees / Favorites, window dropdown with 1h/2h/4h/24h, filter button with a count, the dot for "you have money here", the New tag, the tiers chevron. Carousel "Top fees · 24h" (five pools): it does not follow the window dropdown, it follows the liquidity filter, and it shows only on the Earning segment.'});
 /* ---- sliding table (24h window): pinned pool column, sliding value columns ---- */
 const SL_NUM=[ // 24h fees, fee/TVL 24h, vol 24h, price, dynamic fee (sample), aligned with POOLS
  ['$5.1K',4.37,'$2.29M','0.00088','0.12%'],['$1.9K',1.54,'$1.1M','0.0237','0.05%'],['$11.0K',1.71,'$28.4M','115.62','0.01%'],['$2.4K',0.50,'$480K','115.95','0.02%'],
@@ -433,69 +430,46 @@ const SL_ROWS=POOLS.map((p,i)=>({p,n:SL_NUM[i]})).sort((a,b)=>b.n[1]-a.n[1]);
 const srow=({p,n})=>`<div class="srow"><div class="pin"><button class="st ${p.fav?'on':''}" data-p aria-label="Favourite">${ICO.star}</button><div class="nm"><b>${p.pair}${p.mine?'<i class="yd" data-p></i>':''}${p.isnew?'<span class="tg2" data-p>New</span>':''}</b><small>${p.fee} · bin ${p.bin}${p.tiers?`<svg class="tiers" data-p viewBox="0 0 10 6" width="10" height="6" aria-label="${p.tiers} fee tiers"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`:''}</small></div></div>`
  +[n[0],n[1].toFixed(2)+'%',n[2],p.t,n[3],p.fee,n[4],apy(n[1])].map((v,i)=>`<span class="v ${i<2?'k':''}">${v}</span>`).join('')+`</div>`;
 const slideTable=(end)=>`<div class="slidew ${end?'atend':''}" data-p><div class="slide" ${end?'data-end="1"':''}><div class="tw"><div class="shead" data-b><div class="pin"><b>Pool</b></div>${SL_COLS.map((c,i)=>`<div class="h ${i===1?'on':''}"><b>${c[0]}</b><i>${c[1]}</i></div>`).join('')}</div>${SL_ROWS.map(srow).join('')}</div></div><div class="fade"></div></div>`;
-frame('Pools','list sliding',()=>phone(poolsTop({w:'24h',nocolh:true})+slideTable(false)),{
- s:'The table slides sideways, like meteora.ag, and the pool stays put: the star, pair, fee tier, bin step, the ▾ same-pair mark and the orange "you have money here" dot are pinned on the left (164px), and the header row is pinned on top. That leaves 226px, so about three value columns show beside the pool (the third is clipped at the edge, which is the cue to slide) and the rest are reached by sliding (drag the table sideways in the browser): Fees 24h, Fee/TVL 24h, Vol 24h, TVL now, Pool price, Base fee, Dyn. fee, APY. A faint fade on the right edge says there is more. Visible rows: 10 full rows below the carousel, 12 once the carousel has scrolled away. The sorted column (Fee/TVL) has the blue selection underline. The header, carousel and colours are the same as Pools > list.',
- b:'The table slides sideways with the pool pinned.',
- p:'The columns beyond the first three (Pool price, Base fee, Dynamic fee, APY) are proposed. Sample numbers; APY is worked out from the 24h fee/TVL.'});
-/* ---- pool cell options: three ways to draw the pinned pool cell, same rows, same columns ---- */
-const LAYERS='<svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/></svg>';
+/* ---- the pool table with cell A (chosen by Bibhu, 10 Dec 2026; cells B and C were dropped) ---- */
 const pairIcon=p=>{const [a,b]=p.pair.split(' / ');return `<span class="pi" data-p><i>${a[0]}</i><i>${b[0]}</i></span>`;};
 const optTag=p=>`${p.mine?'<i class="yd" data-p></i>':''}${p.isnew?'<span class="tg2" data-p>New</span>':''}`;
 const nm2=p=>p.pair.replace(' / ','/');
 const starBtn=p=>`<button class="st ${p.fav?'on':''}" data-p aria-label="Favourite">${ICO.star}</button>`;
 const OPT={
  a:{pw:200,cols:SL_COLS,row:({p,n})=>`<div class="srow o"><div class="pin">${starBtn(p)}${pairIcon(p)}<div class="nm"><div class="l1"><b>${nm2(p)}</b>${optTag(p)}<span class="sp"></span>${p.tiers?`<span class="tch" data-p aria-label="${p.tiers} fee tiers">${LAYERS}${p.tiers}</span>`:''}</div><small>${p.fee} · bin ${p.bin}</small></div></div>`},
- b:{pw:176,cols:SL_COLS.slice(0,6).concat([['Bin','step']],SL_COLS.slice(6)),row:({p,n})=>`<div class="srow o"><div class="pin">${starBtn(p)}${pairIcon(p)}<div class="nm"><div class="l1"><b>${nm2(p)}</b>${p.tiers?`<span class="plus" data-p aria-label="${p.tiers-1} more fee tiers">+${p.tiers-1}</span>`:''}${optTag(p)}</div><small class="fee">${p.fee}</small></div></div>`},
- c:{pw:192,cols:SL_COLS,row:({p,n})=>`<div class="srow o"><div class="pin">${pairIcon(p)}<div class="nm"><div class="l1"><b>${nm2(p)}</b>${optTag(p)}</div><small>${p.fee} · bin ${p.bin}</small></div><div class="tr">${p.tiers?`<span class="tch" data-p aria-label="${p.tiers} fee tiers">${LAYERS}${p.tiers}</span>`:''}</div></div>`}
 };
 const optValues=(v,{p,n})=>{const base=[n[0],n[1].toFixed(2)+'%',n[2],p.t,n[3],p.fee];const rest=[n[4],apy(n[1])];const mid=v==='b'?[p.bin]:[];return base.concat(mid,rest);};
-const optTable=v=>{const o=OPT[v];return `<div class="slidew opt" style="--pw:${o.pw}px" data-p><div class="slide"><div class="tw"><div class="shead" data-b><div class="pin"><b>Pool</b></div>${o.cols.map((c,i)=>`<div class="h ${i===1?'on':''}"><b>${c[0]}</b><i>${c[1]}</i></div>`).join('')}</div>${SL_ROWS.map(r=>o.row(r).replace(/<\/div><\/div>$/,'</div></div>')+optValues(v,r).map((x,i)=>`<span class="v ${i<2?'k':''}">${x}</span>`).join('')+'</div>').join('')}</div></div><div class="fade"></div></div>`;};
+const optTable=(v,end)=>{const o=OPT[v];return `<div class="slidew opt ${end?'atend':''}" style="--pw:${o.pw}px" data-p><div class="slide" ${end?'data-end="1"':''}><div class="tw"><div class="shead" data-b><div class="pin"><b>Pool</b></div>${o.cols.map((c,i)=>`<div class="h ${i===1?'on':''}"><b>${c[0]}</b><i>${c[1]}</i></div>`).join('')}</div>${SL_ROWS.map(r=>o.row(r).replace(/<\/div><\/div>$/,'</div></div>')+optValues(v,r).map((x,i)=>`<span class="v ${i<2?'k':''}">${x}</span>`).join('')+'</div>').join('')}</div></div><div class="fade"></div></div>`;};
 frame('Pools','cell A: tier count on the name line',()=>phone(poolsTop({w:'24h',nocolh:true,car:false})+optTable('a')),{
  s:'Pool cell A. Token icons stay. Line one is the pair name; a small outlined tag with the layers glyph and the number of fee tiers (for example 15) sits at the right end of that line, only on pairs that have other tiers, and opens the same-pair sheet. Line two is always the fee tier and the bin step, left-aligned, the same on every row. So a pair with one tier reads exactly like the others and nothing looks missing: the tag is an extra on the name line, not a slot. The pinned column is 200px, the star stays, the value columns are 62px with 6px inside (the gap between columns is half of before). Details: the orange dot (you have money here) and the New word follow the name; New is the only word that can push the tag. Tap: the cell opens the pool; the tag opens the tiers; the star favourites.',
  b:'The pool name, its fee and bin step, and, when the pair has other fee tiers, how many.',
- n:'Compare with cells B and C. Same rows, same numbers. Not the app: a drawing for a decision.',
+ n:'Chosen by Bibhu on 10 Dec 2026 (cells B and C were dropped). The table slides sideways with this pool column pinned; the header, the three segments, the window dropdown, the filter button and search sit above it; there is no carousel. Built in #1153.',
  p:'Token icons, star, name, tier-count tag (new look of the ▾), fee and bin line, 62px value columns.'});
-frame('Pools','cell B: fee under the name, bin step is a column',()=>phone(poolsTop({w:'24h',nocolh:true,car:false})+optTable('b')),{
- s:'Pool cell B. The tightest cell and the quietest. The pinned column is 176px, so a little more of the value columns shows beside it than in A. Line one is the pair name; when the pair has other fee tiers a small "+14" (the number of OTHER tiers) follows the name in the dim mono colour, and it opens the same-pair sheet. Line two is only the fee tier, because that is what tells two pools of one pair apart. The bin step moves out of the cell into its own sliding column "Bin" between Base fee and Dyn. fee, where it is a number like the others and can be read down a column. Nothing sits at the right edge of the cell, so no row has a gap or a stray mark.',
- b:'The pool name, its fee tier, and, when the pair has other fee tiers, how many others.',
- n:'Compare with cells A and C. One new column (Bin, step) so the table has nine.',
- p:'New sliding column "Bin / step". "+N" after the name replaces the ▾.'});
-frame('Pools','cell C: no star in the row, tier tag in its own slot',()=>phone(poolsTop({w:'24h',nocolh:true,car:false})+optTable('c')),{
- s:'Pool cell C. The star leaves the row (a favourite is added with a long press on the row, or from the pool screen, and the Favorites segment still lists them), which frees 30px for the name. Line one is the pair name, line two is the fee tier and the bin step. The tiers tag (layers glyph and the number of tiers) has its own slot at the right end of the cell, vertically centred over both lines, like the trailing accessory of a settings row: rows without other tiers leave the slot empty, which reads as an aligned column rather than a hole. Pinned column 192px.',
- b:'The pool name, its fee and bin step, and, when the pair has other fee tiers, how many.',
- n:'Compare with cells A and B. Removing the star from the row is a product choice: it needs a decision before it can be built.',
- p:'Star removed from the row (favourite by long press), tag in its own right-hand slot.'});
-frame('Pools','list sliding scrolled',()=>phone(poolsTop({w:'24h',nocolh:true})+slideTable(true)),{
- s:'The same table slid to the right end, so both ends are on one page: Base fee, Dyn. fee and APY are in view, the pool column and the header stay pinned, and the right-edge fade is gone because there is nothing more. Same row counts as Pools > list sliding: 10 full rows with the carousel, 12 without.',
- p:'Same proposed columns.'});
+frame('Pools','table slid to the end',()=>phone(poolsTop({w:'24h',nocolh:true})+optTable('a',true)),{
+ s:'The same table slid to the right end: Dyn. fee and APY are in view, the pool column and the header row stay pinned, and the fade on the right edge is gone because there is nothing more.',
+ p:'The columns beyond the first three: TVL now, Pool price, Base fee, Dyn. fee, APY.'});
 frame('Pools','window dropdown',()=>phone(poolsTop()+POOLS.slice(0,13).map(prow).join(''),`<div class="pop" data-p><button>1h</button><button class="on">2h<small>default</small></button><button>4h</button><button>24h</button><p>Fees, fee/TVL and volume use this window. TVL is always current.</p></div>`),{
- s:'The carousel stays (it is always 24h, so the dropdown does not change it, and the popover says which columns it changes). The dropdown is a 176px popover anchored under its button, four rows of 40px and one line of help; the list stays visible behind it. Choosing a window changes three columns and the header labels, so there is nothing to explain elsewhere.',
+ s:'The dropdown is a 176px popover anchored under its button, four rows of 40px and one line of help; the list stays visible behind it. Choosing a window changes three columns and the header labels, so there is nothing to explain elsewhere.',
  p:'Options 1h, 2h, 4h, 24h; 2h is the default.'});
 frame('Pools','filters',()=>phone(poolsTop({fc:2})+POOLS.slice(0,10).map(prow).join(''),sheet(`<div style="display:flex;align-items:center;height:32px"><h3 style="flex:1">Filters</h3><span class="link">Reset</span></div>
  <div class="fsec" data-p><div class="h">Minimum liquidity <small>TVL</small></div><div class="cs"><span class="chip">$10k</span><span class="chip">$50k</span><span class="chip on">$100k</span><span class="chip">All sizes</span></div></div>
  <div class="fsec" data-p><div class="h">Fee tier <small>pick any</small></div><div class="cs"><span class="chip">≤0.05%</span><span class="chip">0.1–0.3%</span><span class="chip on">0.4–1%</span><span class="chip">>1%</span></div></div>
  <div class="fsec" style="border:0" data-p><div class="h">Only pools with farm rewards<span class="toggle"></span></div></div>
  <button class="btn" style="margin-top:8px">Show 38 pools</button>`)),{
- s:'The carousel stays and follows the liquidity filter. All filters live here, so the list screen carries no chips. The sheet is about 330px: one row per filter (a label and its options), a reset link and one button that says how many pools will show. The list behind stays visible, and the count badge on the button matches the number of active filters (2 here).',
+ s:'All filters live here, so the list screen carries no chips. The sheet is about 330px: one row per filter (a label and its options), a reset link and one button that says how many pools will show. The list behind stays visible, and the count badge on the button matches the number of active filters (2 here).',
  b:'Active filters are not shown as loose chips; they live behind the filter button.',
  p:'Minimum liquidity with "All sizes" (the floor; $100k default). Fee tier and farm-only are my additions, not on the page yet.'});
 frame('Pools','loading',()=>phone(poolsTop({skel:1})+Array.from({length:10},()=>`<div class="prow"><div></div><div class="nm"><div class="sk" style="height:14px;width:70%;margin-bottom:6px"></div><div class="sk" style="height:10px;width:50%"></div></div><div class="sk" style="height:12px;margin-left:8px"></div><div class="sk" style="height:12px;margin-left:8px"></div><div class="sk" style="height:12px;margin-left:8px"></div><div class="sk" style="height:12px;margin-left:8px"></div></div>`).join('')),{
- s:'The skeleton keeps the layout with the carousel: three skeleton cards (the third is a peek) and 10 skeleton rows, so nothing jumps when data arrives. The header and controls stay live while it loads.',p:'Skeleton on the same grid as a row.'});
+ s:'The skeleton keeps the layout of the list: 10 skeleton rows, so nothing jumps when data arrives. The header and controls stay live while it loads.',p:'Skeleton on the same grid as a row.'});
 frame('Pools','empty search',()=>phone(poolsTop({q:'xyz',car:false})+`<div class="note-row"><div class="tx"><b>No pools match "xyz"</b><small>3 smaller pools match, hidden by the liquidity filter</small></div><button class="btn s" data-p>Show all sizes</button></div><div class="sech">Meanwhile: earning now</div>`+POOLS.slice(0,7).map(prow).join('')),{
- s:'The carousel is hidden while a search is active, because the results are the point and the 104px go to the table. The empty state is one 56px row that says why and offers the fix in one tap, then the rest of the screen shows the top earning pools. A neutral strip, no colour: the colour budget is for up/down and selection.',p:'Hint under an empty search plus the "Meanwhile" rows.'});
+ s:'The empty state is one 56px row that says why and offers the fix in one tap, then the rest of the screen shows the top earning pools. A neutral strip, no colour: the colour budget is for up/down and selection.',p:'Hint under an empty search plus the "Meanwhile" rows.'});
 frame('Pools','could not load',()=>phone(poolsTop({car:false})+`<div class="note-row"><div class="tx"><b>Could not load pools</b><small>Showing the list from 2 min ago</small></div><button class="btn s">Retry</button></div><div style="opacity:.55">${POOLS.slice(0,11).map(prow).join('')}</div>`),{
- s:'The carousel is hidden on an error: the strip already says the data is old, and the 104px go back to the last good rows. One 56px strip replaces the error card, and the last good list stays (dimmed), so the screen is never empty. Retry is the one primary action on the screen.',p:'Keep last good rows, plain words.'});
+ s:'One 56px strip says what happened and how old the data is, in place of an error card, and the last good list stays (dimmed), so the screen is never empty. Retry is the one primary action on the screen.',p:'Keep last good rows, plain words.'});
 frame('Pools','same pair',()=>phone(poolsTop()+POOLS.slice(2,10).map(prow).join(''),sheet(`<h3>ANT / USDC <span class="dim" style="font-size:14px;font-weight:400">2 tiers · window 2h</span></h3>
  <div class="colh" style="padding:0;margin-top:4px;grid-template-columns:1fr 50px 50px 50px 50px"><span><b>Tier</b></span><span><b>Fees</b><i>2h</i></span><span><b>Fee/TVL</b><i>2h</i></span><span><b>Vol</b><i>2h</i></span><span><b>TVL</b><i>now</i></span></div>
  ${[['0.03% · bin 2','$1.05K','0.16%','$2.64M','$648K','best fee/TVL'],['0.5% · bin 50','$470','0.10%','$102K','$480K','new']].map(r=>`<div class="prow" style="padding:0;grid-template-columns:1fr 50px 50px 50px 50px"><div class="nm" style="padding:0"><b style="font-size:14px">${r[0]}</b><small>${r[5]}</small></div><span class="n k">${r[1]}</span><span class="n k">${r[2]}</span><span class="n">${r[3]}</span><span class="n">${r[4]}</span></div>`).join('')}`)),{
- s:'The carousel stays behind the sheet. The sheet is two rows because the pair has two tiers; it reuses the list columns, window labels included, so there is nothing new to learn. The list stays visible behind it.',p:'Same-pair sheet.'});
+ s:'The sheet is two rows because the pair has two tiers; it reuses the list columns, window labels included, so there is nothing new to learn. The list stays visible behind it.',p:'Same-pair sheet.'});
 
-frame('Pools','list scrolled',()=>phone(poolsTop({car:false})+POOLS.slice(2).map(prow).join('')),{
- s:'Once the list has scrolled past the carousel, the table gets the whole screen: 12 full rows (10 with the carousel showing). Only the header, row 1, search and the column header stay; the carousel is not sticky. A frame of the same screen scrolled about 150px.',
- p:'The carousel scrolls away with the list; it does not stick.'});
-frame('Pools','top fees segment',()=>phone(poolsTop({seg:1,col:0,car:false})+POOLS.slice().sort((a,b)=>{const v=s=>{const m=s.replace('$','');return parseFloat(m)*(m.includes('K')?1000:m.includes('M')?1e6:1)};return v(b.f)-v(a.f)}).map(prow).join('')),{
- s:'On Top fees the carousel hides: the list is now sorted by fees in the chosen window, so a "top fees" carousel would only repeat the first rows. The 104px go back to the table. On Favorites it hides too, because it is a different set. The Fees column is the active sort (underlined).',
- p:'The carousel shows on Earning only; it hides on Top fees and Favorites.'});
 /* Pool detail */
 frame('Pool detail','top',()=>phone(
  hdr(`<h1>SOL / USDC</h1><span class="tag">0.04% · bin 4</span>`,`<button class="ib" style="margin:0" aria-label="Favourite" data-p><svg viewBox="0 0 24 24" style="stroke:var(--gold);fill:var(--gold)"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg></button>${profile(5)}`)
@@ -633,10 +607,10 @@ frame('Create position','range set above the price by hand',()=>createSheet(cost
  s:'A person who drags Min above the price (or types 60.47): the range is wholly above the price, so only SOL can go in. The USDC row is dimmed with the plain words "Not needed" and Auto-Fill shows as dimmed. The preview shows the SOL bars starting at 60.47 with a gap between the price marker and the bars: until the price rises to 60.47 the position earns nothing.',
  n:'Behaviour taken from meteora.ag: with Min Price above the price the USDC box is disabled and Auto-Fill switches itself off. meteora.ag also left a stray dust amount in the SOL box; here the box keeps what was typed.',
  p:'"Not needed" on the dimmed row.'});
-frame('Create position','auto-fill on, short on SOL',()=>createSheet(`<div class="costb" data-p><div class="r"><div><b>You need 0.019 more SOL</b><small>0.227 for the amount and 0.044 set aside; your wallet has 0.252</small></div><button class="btn s">Swap USDC for SOL</button></div></div>`
+frame('Create position','auto-fill on, short on SOL',()=>createSheet(`<div class="costb" data-p><b>You need 0.019 more SOL</b><small>0.227 for the amount and 0.044 set aside; your wallet has 0.252</small></div>`
  +amt2({on:1,rows:[aRow('S','SOL','auto','0.227','$13.59','0.252'),aRow('$','USDC','free','10.00','$10.00','40.92')]})
  +shapeTiles('spot')+rng2('Your range · SOL + USDC',59,[12,37],'58.45','−2.37%','61.94','+3.46%'),ctaB('Add 0.019 SOL to continue',1)),{
- s:'You typed 10 USDC; the narrower range (59 bins) needs 0.227 SOL to match it, and with the 0.044 set aside that is more than the wallet has. The worked-out SOL stays visible and is not red; the neutral banner says the reason, the amount and the fix (the one primary is Swap), and the main button says what to add.',
+ s:'You typed 10 USDC; the narrower range (59 bins) needs 0.227 SOL to match it, and with the 0.044 set aside that is more than the wallet has. The worked-out SOL stays visible and is not red; the neutral banner says the reason and the amount, and the main button says what to add. There is no Swap button (Bibhu, 10 Dec 2026).',
  n:'Behaviour taken from meteora.ag: the same case showed a red "Insufficient balance for SOL" box and disabled Create.',
  p:'Worked-out SOL kept visible; reason and fix in the banner; no red.'});
 frame('Create position','typing a price: snaps to a bin',()=>createSheet(costW
@@ -645,12 +619,12 @@ frame('Create position','typing a price: snaps to a bin',()=>createSheet(costW
  s:'Typing a price. A price must sit on a bin edge, so what you type snaps to the nearest one when you leave the field (58.5 becomes 58.45, bin step 10); the open field carries the selection outline. The percent from the price, the bin count and, with Auto-Fill on, the worked-out amount update at once. The − / + steppers move one bin per tap.',
  n:'Behaviour taken from meteora.ag: 58.5 became 58.45, 60.5 became 60.47, 59.2 became 59.16.',
  p:'The open-field outline; the snap itself.'});
-frame('Create position','blocked',()=>createSheet(`<div class="costb" data-p><div class="r"><div><b>You need 0.031 more SOL</b><small>This sets aside 0.044, your wallet has 0.013</small></div><button class="btn s">Swap USDC for SOL</button></div></div>`
+frame('Create position','blocked',()=>createSheet(`<div class="costb" data-p><b>You need 0.031 more SOL</b><small>This sets aside 0.044, your wallet has 0.013</small></div>`
  +amt2({on:0,rows:[aRow('S','SOL','free','0.00','$0.00','0.013'),aRow('$','USDC','free','2.00','$2.00','2.91')]})
  +shapeTiles('spot')+rng2('Your range · USDC only',69,[0,23],'55.89','−6.67%','59.88','0.00%'),ctaB('Add 0.031 SOL to continue',1)),{
- s:'The reason, the amount and the fix are one neutral banner where the cost banner was. No red: a blocked step is not a price falling, so it stays in the text. The one primary is the Swap button; the main button is disabled.',
- p:'Plain reason with the amount and a Swap action.'});
-frame('Create position','review before signing',()=>phone(dHdr()+dPx()+dFour()+dMini(false)+dBody(),sheet(`<h3>Review</h3>
+ s:'The reason and the amount are one neutral banner where the cost banner was. No red: a blocked step is not a price falling, so it stays in the text. There is no Swap button (Bibhu, 10 Dec 2026); the main button is disabled and says what to add.',
+ p:'Plain reason with the amount.'});
+frame('Create position','review before signing',()=>phone(dHdr()+dPx()+dFour()+dMini(false)+dBody(),sheet(`<div style="display:flex;align-items:center;gap:4px;height:32px;margin-left:-8px"><button class="ib" style="margin:0" aria-label="Back to the form" data-p>${ICO.back}</button><h3>Review</h3></div>
  <div class="kv"><span class="k">You put in</span><span class="v">2.00 USDC</span></div>
  <div class="kv"><span class="k">Range</span><span class="v">55.89 – 59.88</span></div>
  <div class="kv"><span class="k">Shape</span><span class="v">Spot · 69 bins</span></div>
@@ -658,11 +632,12 @@ frame('Create position','review before signing',()=>phone(dHdr()+dPx()+dFour()+d
  <div class="kv"><span class="k">Token account</span><span class="v">0.0020 SOL</span></div>
  <div class="kv"><span class="k">Network fee, at most</span><span class="v">0.00001 SOL</span></div>
  <div class="kv"><span class="k"><b>Set aside</b></span><span class="v"><b>0.0439 SOL</b><small>0.0419 comes back</small></span></div>${swipe('Swipe to confirm')}`)),{
- s:'The same sheet steps to Review: one line per fact, 36px each, over the pool screen. The swipe is the app\'s own: a gold outline track with a solid gold knob. "Comes back" is plain dim text, not green: green is kept for up/down.',p:'Deposit that comes back and the most the fee can be.'});
+ s:'The same sheet steps to Review: one line per fact, 36px each, over the pool screen. A back arrow at the left of the title returns to the form with everything kept (Bibhu, 10 Dec 2026). The swipe is the app\'s own: a gold outline track with a solid gold knob. "Comes back" is plain dim text, not green: green is kept for up/down.',p:'Deposit that comes back and the most the fee can be; the back arrow.'});
 F.filter(f=>f.g==='Create position'&&!f.o.b).forEach(f=>{f.o.b='Accepted: Bibhu, 10 Dec 2026';});
-frame('Create position','done',()=>phone(createHdr+`<div class="note-row"><div class="tx"><b>Position created</b><small>2.00 USDC in SOL / USDC, live now</small></div></div>
- <div style="padding:12px;flex:0 0 auto"><div class="lrow" style="border:0;padding:0"><span class="a">57.20 – 59.88</span>${tag('In range','ok')}</div>${rbar(57.2,59.88,59.88)}<div style="height:12px"></div><button class="btn" data-p>View position</button><div style="height:8px"></div><button class="btn ghost">Back to pool</button></div><div class="sech" data-p><span>More earning now · 2h</span><span>filter: 1</span></div>${colh(1,'2h')}${POOLS.slice(0,7).map(prow).join('')}`),{
- s:'Success is a 48px neutral strip plus the one thing the LP wants next. No big icon, no green fill. The rest of the screen is the top earning pools.',p:'"View position" opens the Wallet\'s Meteora view.'});
+frame('Create position','done',()=>phone(dHdr()+dPx()+dFour()+dMini(false)+dBody(),sheet(`<div class="note-row" style="margin:0 -12px"><div class="tx"><b>Position created</b><small>2.00 USDC in SOL / USDC, live now</small></div></div>
+ <div style="padding:12px 0 0"><div class="lrow" style="border:0;padding:0"><span class="a">55.89 – 59.88</span>${tag('In range','ok')}</div>${rbar(55.89,59.88,59.88)}<div style="height:12px"></div><button class="btn" data-p>View position</button><div style="height:8px"></div><button class="btn ghost">Back to pool</button></div>`)),{
+ b:'Success stays in the same sheet. [Bibhu: 10 Dec 2026]',
+ s:'Success stays in the same sheet (Bibhu, 10 Dec 2026): the form collapses to a 48px neutral strip, the range with its In range tag and bar, and the two things the LP wants next. No big icon, no green fill, no pool list. "Your positions here" on the pool screen behind updates.',p:'"View position" opens the Wallet\'s Meteora view; "Back to pool" closes the sheet.'});
 
 /* Your Meteora */
 const shell=(inner,extra)=>`<div class="phone">${stat()}<div class="wh"><div class="wm">my<small>BOON</small></div><div class="ph">wallet action panel: unchanged</div></div><div class="panel">${inner}</div>${extra||''}</div>`;
@@ -729,10 +704,10 @@ const AUD=[
  ['--dim','#9CB8C2','Secondary text, range bar fill, liquidity bars above the price'],
  ['--faint','#6B95A1','Captions, column labels, disabled text'],
  ['--gold','#FFD166','Actions only: primary button outline and text, the swipe, text links, the favourite star. (Also the Wallet header, which is the Wallet\'s own.)'],
- ['--sel / --selBg','#118AB2 / 18% tint','Selection only: selected segment, chip, shape tile, preset, option, window choice, active sort underline, toggle on, the active carousel page bar'],
+ ['--sel / --selBg','#118AB2 / 18% tint','Selection only: selected segment, chip, shape tile, preset, option, window choice, active sort underline, toggle on'],
  ['--up','#06D6A0','Up and in range only: "In range" tag, positive P&L'],
  ['--down','#EF476F','Down and out of range only: "Out of range" tag'],
- ['--appHint','#F54B00','Meteora\'s hint, small, never on buttons or borders: the mark in the profile icon and the title, the dot on a pool or carousel card where you have money, your range on the chart and in the form'],
+ ['--appHint','#F54B00','Meteora\'s hint, small, never on buttons or borders: the mark in the profile icon and the title, the dot on a pool where you have money, your range on the chart and in the form'],
  ['rgba literals','derived','Two, both made from a token: the scrim over a sheet (walletCore at 60%) and the fade above the sticky bar (screen colour, transparent to solid). No new hue'],
  ['--page / --mark','#0B0F12 / ink 75%','Mock page only (outside the phone): the page background and the dashed "proposed" outline. Not part of the app']
 ];
