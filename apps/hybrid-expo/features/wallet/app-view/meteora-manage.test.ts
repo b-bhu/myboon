@@ -1,6 +1,7 @@
 /**
- * Pure tests for the Meteora Manage context helpers (issue #917) and the
- * Manage sheet's outcome mapping (issue #1007).
+ * Pure tests for the Meteora Manage context helpers (issue #917), the
+ * Manage sheet's outcome mapping (issue #1007) and the result strip
+ * (issue #1159).
  *
  * meteora-manage.ts imports types only, so these run under plain tsx next to
  * the other app-view tests — no React, no meteora client, no native modules.
@@ -21,9 +22,11 @@ import {
   buildMeteoraPrepareContext,
   manageDollarLine,
   manageOutcome,
+  manageStrip,
   manageSwipeLabel,
   toMeteoraPositionSummary,
   type ManageOption,
+  type ManageStripKind,
 } from './meteora-manage';
 
 type WalletHook = ReturnType<typeof useWallet>;
@@ -165,29 +168,116 @@ describe('manageOutcome', () => {
   const partial = 'An earlier transaction confirmed, but the remaining steps need recovery.';
   const submitted = 'Transaction submitted; confirmation is still being checked.';
 
-  it('confirmed closes the sheet and reloads, with no note', () => {
+  it('confirmed reloads, no note, no lock; the sheet no longer closes itself (#1159)', () => {
     const result: MeteoraExecuteResult = { state: 'confirmed', message: 'Claimed fees.' };
-    assert.deepEqual(manageOutcome(result), { close: true, reload: true, message: null, lock: false });
+    assert.deepEqual(manageOutcome(result), { reload: true, message: null, lock: false });
   });
 
   it('cancelled keeps the sheet open with the message, no reload, locked until Retry', () => {
     const result: MeteoraExecuteResult = { state: 'cancelled', message: cancelled };
-    assert.deepEqual(manageOutcome(result), { close: false, reload: false, message: cancelled, lock: true });
+    assert.deepEqual(manageOutcome(result), { reload: false, message: cancelled, lock: true });
   });
 
   it('syncing keeps the sheet open with the message, reloads and locks', () => {
     const result: MeteoraExecuteResult = { state: 'syncing', message: syncing };
-    assert.deepEqual(manageOutcome(result), { close: false, reload: true, message: syncing, lock: true });
+    assert.deepEqual(manageOutcome(result), { reload: true, message: syncing, lock: true });
   });
 
   it('partial keeps the sheet open with the message, reloads and locks', () => {
     const result: MeteoraExecuteResult = { state: 'partial', message: partial };
-    assert.deepEqual(manageOutcome(result), { close: false, reload: true, message: partial, lock: true });
+    assert.deepEqual(manageOutcome(result), { reload: true, message: partial, lock: true });
   });
 
   it('submitted keeps the sheet open with the message, reloads and locks', () => {
     const result: MeteoraExecuteResult = { state: 'submitted', message: submitted };
-    assert.deepEqual(manageOutcome(result), { close: false, reload: true, message: submitted, lock: true });
+    assert.deepEqual(manageOutcome(result), { reload: true, message: submitted, lock: true });
+  });
+});
+
+describe('manageStrip', () => {
+  const adapter = {
+    confirmed: 'Claimed fees: 0.0008 SOL and 0.04 USDC.',
+    cancelled: 'Wallet approval was cancelled. Your position is unchanged.',
+    partial: 'Fees claimed, but the liquidity removal is still pending recovery.',
+    syncing: 'Confirmed on-chain — syncing Meteora state.',
+    submitted: 'Transaction submitted; confirmation is still being checked.',
+    thrown: 'RPC request failed after two retries.',
+  };
+
+  const stripAt = (kind: ManageStripKind, option: ManageOption, preset: number, message: string) =>
+    manageStrip(kind, { option, preset, message });
+
+  it('confirmed claim: Done, the claim in the words, one Close, no locked swipe', () => {
+    assert.deepEqual(stripAt('confirmed', 'claim', 50, adapter.confirmed), {
+      title: 'Done',
+      message: 'Claimed the fees. The tokens are in your wallet.',
+      buttons: 'close',
+      locked: false,
+    });
+  });
+
+  it('confirmed remove: the chosen percent in the words, the amount never shown', () => {
+    assert.deepEqual(stripAt('confirmed', 'remove', 50, adapter.confirmed), {
+      title: 'Done',
+      message: 'Removed 50%. The tokens are in your wallet.',
+      buttons: 'close',
+      locked: false,
+    });
+    assert.equal(stripAt('confirmed', 'remove', 100, adapter.confirmed).message, 'Removed 100%. The tokens are in your wallet.');
+  });
+
+  it('confirmed close: Closed the position, one Close, no locked swipe', () => {
+    assert.deepEqual(stripAt('confirmed', 'close', 50, adapter.confirmed), {
+      title: 'Done',
+      message: 'Closed the position. The tokens are in your wallet.',
+      buttons: 'close',
+      locked: false,
+    });
+  });
+
+  it('cancelled: Nothing changed with the fixed words, not the adapter message; Retry beside Close', () => {
+    assert.deepEqual(stripAt('cancelled', 'remove', 50, adapter.cancelled), {
+      title: 'Nothing changed',
+      message: 'You cancelled in your wallet. Your money is safe.',
+      buttons: 'retry',
+      locked: false,
+    });
+  });
+
+  it('thrown: Could not finish with the sheet\'s existing error text and the same two buttons', () => {
+    assert.deepEqual(stripAt('thrown', 'claim', 50, adapter.thrown), {
+      title: 'Could not finish',
+      message: 'RPC request failed after two retries.',
+      buttons: 'retry',
+      locked: false,
+    });
+  });
+
+  it('partial: Partly done with the adapter message, close-and-check, locked swipe', () => {
+    assert.deepEqual(stripAt('partial', 'claim', 50, adapter.partial), {
+      title: 'Partly done',
+      message: adapter.partial,
+      buttons: 'close-and-check',
+      locked: true,
+    });
+  });
+
+  it('syncing: Sent, not confirmed yet with the adapter message and the locked layout', () => {
+    assert.deepEqual(stripAt('syncing', 'claim', 50, adapter.syncing), {
+      title: 'Sent, not confirmed yet',
+      message: adapter.syncing,
+      buttons: 'close-and-check',
+      locked: true,
+    });
+  });
+
+  it('submitted: the same strip as syncing, the adapter message carried untouched', () => {
+    const syncing = stripAt('syncing', 'remove', 75, adapter.syncing);
+    const submitted = stripAt('submitted', 'close', 50, adapter.submitted);
+    assert.equal(submitted.title, syncing.title);
+    assert.equal(submitted.buttons, syncing.buttons);
+    assert.equal(submitted.locked, syncing.locked);
+    assert.equal(submitted.message, adapter.submitted);
   });
 });
 

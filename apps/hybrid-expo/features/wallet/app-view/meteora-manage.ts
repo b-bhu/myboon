@@ -15,10 +15,15 @@
  * stand-in).
  *
  * `manageOutcome` maps the position-action adapter's result onto what the
- * Manage sheet does with it (#1007): only a confirmed action closes the
- * sheet and reloads; a cancelled approval reloads nothing and re-arms the
- * slider on "Retry →"; syncing, partial and submitted reload and lock the
- * slider.
+ * Manage sheet does with it (#1007; presentation #1159): a confirmed action
+ * reloads the lists; a cancelled approval reloads nothing; syncing, partial
+ * and submitted reload, and no second swipe is possible. The sheet never
+ * closes itself — the user closes it.
+ *
+ * `manageStrip` (#1159) is the one pure mapping from a result kind — the
+ * adapter's five result states plus a thrown error — to the neutral strip
+ * the sheet keeps open under: title, message, buttons and whether the swipe
+ * stays as the locked "Locked until you close" placeholder.
  *
  * `manageDollarLine` and `manageSwipeLabel` (#1158) are the one dim dollar
  * line under the option row and the swipe's what-it-will-do label. The
@@ -79,10 +84,8 @@ export function buildMeteoraPrepareContext(
   };
 }
 
-/** What the Manage sheet does with an action result (#1007). */
+/** What the Manage sheet does with an action result (#1007; #1159). */
 export interface ManageSheetOutcome {
-  /** Close the sheet; only a confirmed action says yes. */
-  close: boolean;
   /** Reload the wallet lists — something may have changed on chain. */
   reload: boolean;
   /** The adapter's message for the note slot; null only for confirmed. */
@@ -92,24 +95,96 @@ export interface ManageSheetOutcome {
 }
 
 /**
- * Maps an action result onto the sheet's outcome (#1007). The adapter throws
- * for the real failures, so a returned result is one of five states: only
- * `confirmed` closes the sheet. `cancelled` means the wallet refused before
- * anything signed — the position is unchanged, so no reload, and the sheet's
- * "Retry →" re-arms the slider. `syncing`, `partial` and `submitted` may
- * have changed the position on chain — reload the lists, show the adapter's
- * message, and keep the slider locked so it cannot be swiped a second time.
+ * Maps an action result onto the sheet's outcome (#1007; presentation in
+ * #1159). The adapter throws for the real failures, so a returned result is
+ * one of five states, and no state closes the sheet any more (#1159) — the
+ * confirmed state reloads and the Done strip shows. `cancelled` means the
+ * wallet refused before anything signed — the position is unchanged, so no
+ * reload, and the strip's Retry re-arms the slider. `syncing`, `partial`
+ * and `submitted` may have changed the position on chain — reload the
+ * lists, show the adapter's message, and keep the swipe locked so it cannot
+ * be swiped a second time.
  */
 export function manageOutcome(result: MeteoraExecuteResult): ManageSheetOutcome {
   switch (result.state) {
     case 'confirmed':
-      return { close: true, reload: true, message: null, lock: false };
+      return { reload: true, message: null, lock: false };
     case 'cancelled':
-      return { close: false, reload: false, message: result.message, lock: true };
+      return { reload: false, message: result.message, lock: true };
     case 'syncing':
     case 'partial':
     case 'submitted':
-      return { close: false, reload: true, message: result.message, lock: true };
+      return { reload: true, message: result.message, lock: true };
+  }
+}
+
+/**
+ * The one neutral strip the Manage sheet keeps open after a result (#1159):
+ * the bold title and dim message under the option row, the buttons under
+ * the collapsed body, and whether the swipe stays on screen as the locked
+ * "Locked until you close" placeholder. The buttons:
+ *
+ * - `'close'`: one hairline Close (confirmed).
+ * - `'retry'`: gold-outline Retry beside a hairline Close (cancelled, a
+ *   thrown error) — Retry clears the strip and re-arms the slider with the
+ *   option and preset still chosen.
+ * - `'close-and-check'`: one hairline "Close and check the position" over
+ *   the locked placeholder (partial, syncing, submitted) — no Retry, so no
+ *   second swipe is possible.
+ */
+export interface ManageStrip {
+  /** The strip's bold title line. */
+  title: string;
+  /** The strip's dim message line, with no token amounts (#1154 spike). */
+  message: string;
+  /** The buttons under the collapsed body. */
+  buttons: 'close' | 'retry' | 'close-and-check';
+  /** The swipe stays on screen, locked ("Locked until you close"). */
+  locked: boolean;
+}
+
+/** The strip's input kinds: the adapter's result states plus a thrown error. */
+export type ManageStripKind = MeteoraExecuteResult['state'] | 'thrown';
+
+/**
+ * Maps one result kind (+ the option and preset for the Done message, and
+ * the adapter's or the thrown error's message) onto the strip (#1159). The
+ * confirmed message names the action and says the tokens are in the wallet
+ * — the adapter's confirmed message is not shown, and no strip string
+ * carries an amount. Every string is plain — no red: a failure is "Could
+ * not finish" or "Nothing changed" in the same neutral type as "Done". The
+ * cancelled words are fixed; the thrown message is the sheet's existing
+ * error text; partial and the sent states carry the adapter's message
+ * untouched.
+ */
+export function manageStrip(
+  kind: ManageStripKind,
+  { option, preset, message }: { option: ManageOption; preset: number; message: string },
+): ManageStrip {
+  switch (kind) {
+    case 'confirmed': {
+      const did =
+        option === 'claim'
+          ? 'Claimed the fees'
+          : option === 'remove'
+            ? `Removed ${preset}%`
+            : 'Closed the position';
+      return { title: 'Done', message: `${did}. The tokens are in your wallet.`, buttons: 'close', locked: false };
+    }
+    case 'cancelled':
+      return {
+        title: 'Nothing changed',
+        message: 'You cancelled in your wallet. Your money is safe.',
+        buttons: 'retry',
+        locked: false,
+      };
+    case 'thrown':
+      return { title: 'Could not finish', message, buttons: 'retry', locked: false };
+    case 'partial':
+      return { title: 'Partly done', message, buttons: 'close-and-check', locked: true };
+    case 'syncing':
+    case 'submitted':
+      return { title: 'Sent, not confirmed yet', message, buttons: 'close-and-check', locked: true };
   }
 }
 

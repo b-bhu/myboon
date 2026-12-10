@@ -1,7 +1,8 @@
 /**
  * Wallet app view — Meteora Manage sheet (#903, #904; redesigned in #1158 per
  * meteora.mock.html commit 6f2fb95c, frames "Manage > claim", "Manage >
- * remove", "Manage > claim and close").
+ * remove", "Manage > claim and close"; result strips in #1159, frames
+ * "Manage > remove > done", "> failed", "> partly done").
  *
  * The shell keeps the title "Manage"; the mono range ("MIN–MAX") and the
  * In range / Out of range tag sit at the line's right (the pool name and the
@@ -16,15 +17,26 @@
  * choosing Remove starts at 50%. The swipe label names the action and the
  * "Swipe to confirm" caption is gone.
  *
+ * The result never closes the sheet (#1159): `manageOutcome` keeps the #1007
+ * mapping (confirmed and syncing, partial and submitted reload the lists; a
+ * cancelled approval does not) and `manageStrip` maps the result kind onto
+ * one neutral strip under the option row — "Done", "Nothing changed",
+ * "Could not finish", "Partly done" or "Sent, not confirmed yet", no red, a
+ * thrown error no longer shows raw red text. While a strip shows, the option
+ * row stays visible with the chosen option selected but not tappable, and
+ * the presets, dollar line and swipe collapse; the strip carries the
+ * buttons: one hairline Close (Done); a gold-outline Retry beside Close
+ * (Nothing changed, thrown error — Retry clears the strip and re-arms the
+ * swipe with the same option and preset); "Close and check the position"
+ * over the locked hairline-faint "Locked until you close" placeholder
+ * (partial, syncing, submitted — no second swipe). Closing by the buttons,
+ * the scrim or the sheet's own close calls no adapter action.
+ *
  * The sheet is mounted only while a position is being managed, so the pool
  * loads on open and closing without a swipe calls no adapter action.
- *
- * Only a confirmed action closes the sheet (#1007): `manageOutcome` maps the
- * adapter result, so a cancelled approval or a thrown error keeps the sheet
- * open with "Retry →", and the syncing, partial and submitted states reload
- * the lists but lock the slider until the user closes the sheet.
  */
 
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -40,9 +52,11 @@ import {
   buildMeteoraPrepareContext,
   manageDollarLine,
   manageOutcome,
+  manageStrip,
   manageSwipeLabel,
   toMeteoraPositionSummary,
   type ManageOption,
+  type ManageStrip,
 } from './meteora-manage';
 import { useMeteoraPool } from './useMeteoraPool';
 
@@ -81,12 +95,11 @@ export function MeteoraManageSheet({
   const [preset, setPreset] = useState<number>(50);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  // The non-success result note (#1007): Retry is offered only for a
-  // cancelled approval; the syncing, partial and submitted states keep the
-  // slider locked because the position may have changed on chain.
-  const [actionNote, setActionNote] = useState<{ message: string; retry: boolean } | null>(null);
-  const [locked, setLocked] = useState(false);
+  // The result strip (#1159): set for every result kind, cleared by Retry —
+  // never by the result itself, so the sheet always stays open. While it
+  // shows, the presets, dollar line and swipe are collapsed and the option
+  // row is not tappable.
+  const [strip, setStrip] = useState<ManageStrip | null>(null);
 
   const dollarLine = manageDollarLine(option, {
     feesUsd: position.poolUnclaimedFeesUsd,
@@ -94,17 +107,15 @@ export function MeteoraManageSheet({
     preset,
   });
 
-  // "Retry →" clears the note (a thrown error or a cancelled approval) and
-  // re-arms the slider; every action needs a fresh swipe on the option and
-  // preset chosen at that time. The syncing, partial and submitted outcomes
-  // get no Retry: the slider stays locked, so the position cannot be swiped
-  // a second time after it may have changed on chain (#1007).
+  // One swipe per action: the strip takes over on every result (#1159).
+  // Retry (a cancelled approval or a thrown error) clears it and re-arms the
+  // slider on the option and preset still chosen; the syncing, partial and
+  // submitted outcomes leave no Retry — the locked placeholder holds until
+  // the user closes the sheet (#1007).
   const run = useCallback(async () => {
     if (!pool || !freshness || running) return;
     setRunning(true);
-    setActionError(null);
-    setActionNote(null);
-    setLocked(false);
+    setStrip(null);
     setProgress(null);
     const onProgress = (update: { message: string }) => setProgress(update.message);
     try {
@@ -126,25 +137,24 @@ export function MeteoraManageSheet({
       }
       const outcome = manageOutcome(result);
       setRunning(false);
+      setProgress(null);
       if (outcome.reload) onChanged();
-      if (outcome.close) {
-        onClose();
-      } else {
-        setProgress(null);
-        setLocked(outcome.lock);
-        if (outcome.message !== null) {
-          setActionNote({ message: outcome.message, retry: result.state === 'cancelled' });
-        }
-      }
+      setStrip(manageStrip(result.state, { option, preset, message: result.message }));
     } catch (error) {
       setRunning(false);
       setProgress(null);
-      setActionError(error instanceof Error ? error.message : 'The action failed.');
+      setStrip(
+        manageStrip('thrown', {
+          option,
+          preset,
+          message: error instanceof Error ? error.message : 'The action failed.',
+        }),
+      );
     }
-  }, [pool, freshness, running, wallet, position, option, preset, onChanged, onClose]);
+  }, [pool, freshness, running, wallet, position, option, preset, onChanged]);
 
   const choose = (next: ManageOption) => {
-    if (!running) setOption(next);
+    if (!running && strip === null) setOption(next);
   };
 
   // Mock "head": the mono "MIN–MAX" range (meteoraPoolRangePriceLabel, en
@@ -181,14 +191,15 @@ export function MeteoraManageSheet({
       ) : (
         <>
           {/* Mock ".opts": one row of three equal buttons; the selected one
-              takes the blue selection — primary edge, primary tint, ink text. */}
+              takes the blue selection — primary edge, primary tint, ink text.
+              No tappable choice while a strip shows (#1159). */}
           <View style={styles.opts}>
             {OPTIONS.map(({ id, label }) => (
               <Pressable
                 key={id}
                 onPress={() => choose(id)}
                 accessibilityRole="button"
-                accessibilityState={{ selected: option === id }}
+                accessibilityState={{ selected: option === id, disabled: strip === null ? undefined : true }}
                 accessibilityLabel={label}
                 style={[styles.opt, option === id && styles.optOn]}
               >
@@ -197,9 +208,20 @@ export function MeteoraManageSheet({
             ))}
           </View>
 
+          {/* Mock mgSheet's ".note-row" strip (#1159): the neutral result
+              strip directly under the option row — bold title, dim message,
+              hairline under, no red and no amounts (#1154 spike). */}
+          {strip === null ? null : (
+            <View style={styles.strip}>
+              <Text style={styles.stripTitle}>{strip.title}</Text>
+              <Text style={styles.stripMessage}>{strip.message}</Text>
+            </View>
+          )}
+
           {/* Mock ".pre": the four presets, shown only for Remove; the
-              selected one takes the same blue selection (50% on first choose). */}
-          {option === 'remove' ? (
+              selected one takes the same blue selection (50% on first
+              choose). Collapsed while a strip shows (#1159). */}
+          {strip === null && option === 'remove' ? (
             <View style={styles.presets}>
               {REMOVE_PRESETS.map((value) => {
                 const on = preset === value;
@@ -225,44 +247,78 @@ export function MeteoraManageSheet({
           ) : null}
 
           {/* Mock ".mnote": the one dim line; copy and amounts come from
-              manageDollarLine (the no-data glyph when unknown, #1158). */}
-          <Text style={styles.dollarLine}>{dollarLine}</Text>
+              manageDollarLine (the no-data glyph when unknown, #1158).
+              Collapsed while a strip shows (#1159). */}
+          {strip === null ? <Text style={styles.dollarLine}>{dollarLine}</Text> : null}
 
-          {actionError === null ? null : (
-            <View style={styles.note}>
-              <Text style={styles.errorText}>{actionError}</Text>
-              <Pressable onPress={() => setActionError(null)} accessibilityRole="button" accessibilityLabel="Retry action" hitSlop={8}>
-                <Text style={styles.retryLabel}>{'Retry →'}</Text>
+          {/* Mock tails: the strip's buttons (#1159) — done: one hairline
+              Close; nothing changed and could not finish: gold-outline Retry
+              beside a hairline Close (Retry clears the strip, and the same
+              option and preset come back re-armed); partly done and sent:
+              one hairline "Close and check the position". Every Close calls
+              no adapter action. */}
+          {strip === null ? null : strip.buttons === 'retry' ? (
+            <View style={styles.stripRow}>
+              <Pressable
+                onPress={() => setStrip(null)}
+                accessibilityRole="button"
+                accessibilityLabel="Retry"
+                style={styles.stripRetry}
+              >
+                <Text style={styles.stripRetryText}>{'Retry'}</Text>
+              </Pressable>
+              <Pressable
+                onPress={onClose}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                style={styles.stripGhost}
+              >
+                <Text style={styles.stripGhostText}>{'Close'}</Text>
               </Pressable>
             </View>
+          ) : strip.buttons === 'close' ? (
+            <Pressable
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              style={styles.stripClose}
+            >
+              <Text style={styles.stripGhostText}>{'Close'}</Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={onClose}
+              accessibilityRole="button"
+              accessibilityLabel="Close and check the position"
+              style={styles.stripCheck}
+            >
+              <Text style={styles.stripGhostText}>{'Close and check the position'}</Text>
+            </Pressable>
           )}
 
-          {actionNote === null ? null : (
-            <View style={styles.note}>
-              <Text style={styles.errorText}>{actionNote.message}</Text>
-              {actionNote.retry ? (
-                <Pressable
-                  onPress={() => {
-                    setActionNote(null);
-                    setLocked(false);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Retry action"
-                  hitSlop={8}
-                >
-                  <Text style={styles.retryLabel}>{'Retry →'}</Text>
-                </Pressable>
-              ) : null}
+          {/* The caption is gone (#1158): the swipe's own label names the
+              action. After a partial, syncing or submitted result the swipe
+              is the locked placeholder — a plain view, never swipable, so no
+              second swipe is possible (#1159). */}
+          {strip === null ? (
+            <SwipeToConfirm
+              label={running && progress !== null ? progress : manageSwipeLabel(option, preset)}
+              accent="accent"
+              disabled={running}
+              onComplete={() => void run()}
+            />
+          ) : strip.locked ? (
+            <View style={styles.lockedSwipe}>
+              <View style={styles.lockedThumb}>
+                <MaterialIcons name="chevron-right" size={22} color={tokens.colors.textFaint} />
+              </View>
+              <View style={styles.lockedCopy} pointerEvents="none">
+                <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={styles.lockedLabel}>
+                  {'Locked until you close'}
+                </Text>
+              </View>
             </View>
-          )}
-
-          {/* The caption is gone (#1158): the swipe's own label names the action. */}
-          <SwipeToConfirm
-            label={running && progress !== null ? progress : manageSwipeLabel(option, preset)}
-            accent="accent"
-            disabled={running || locked}
-            onComplete={() => void run()}
-          />
+          ) : null}
         </>
       )}
     </WalletSecondarySheet>
@@ -321,8 +377,88 @@ const styles = StyleSheet.create({
   optTextOn: { color: semantic.text.primary },
   // Design ".mnote": the one dim 12 line.
   dollarLine: { color: semantic.text.dim, fontSize: 12 },
+  // Design mgSheet's ".note-row": the neutral strip — full bleed, hairline
+  // under, bold ink title, dim 12 message (#1159).
+  strip: {
+    minHeight: 48,
+    marginHorizontal: -18,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: tokens.colors.borderMuted,
+  },
+  stripTitle: { color: semantic.text.primary, fontSize: 14, fontWeight: '600' },
+  stripMessage: { color: semantic.text.dim, fontSize: 12 },
+  // Design ".btn" tails (#1159): Retry is the one gold outline; the rest are
+  // hairline ghosts. The partly-done button is 40 tall in the frame.
+  stripRow: { flexDirection: 'row', gap: 8 },
+  stripRetry: {
+    flex: 1,
+    height: 48,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: tokens.colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stripRetryText: { color: tokens.colors.accent, fontSize: 15, fontWeight: '600' },
+  stripClose: {
+    height: 48,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: tokens.colors.borderMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // The hairline Close inside the Retry-and-Close row shares the width.
+  stripGhost: {
+    flex: 1,
+    height: 48,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: tokens.colors.borderMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stripCheck: {
+    height: 40,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: tokens.colors.borderMuted,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stripGhostText: { color: semantic.text.primary, fontSize: 15, fontWeight: '600' },
+  // Design ".swipe.lock" (#1159): the locked placeholder keeps the swipe's
+  // geometry — hairline track, faint label, lift knob with the faint arrow.
+  lockedSwipe: {
+    height: 52,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: tokens.colors.borderMuted,
+    backgroundColor: tokens.colors.ground,
+    overflow: 'hidden',
+  },
+  lockedThumb: {
+    position: 'absolute',
+    top: 3,
+    left: 3,
+    width: 44,
+    height: 44,
+    borderRadius: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: tokens.colors.lift,
+  },
+  lockedCopy: {
+    ...StyleSheet.absoluteFillObject,
+    paddingLeft: 50,
+    paddingRight: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lockedLabel: { fontSize: 13, lineHeight: 16, fontWeight: '600', color: tokens.colors.textFaint },
   note: { alignItems: 'center', gap: 8, paddingVertical: 8 },
   noteText: { color: semantic.text.dim, fontSize: 12, textAlign: 'center' },
-  errorText: { color: semantic.sentiment.negative, fontSize: 12, textAlign: 'center' },
   retryLabel: { color: tokens.colors.primaryDim, fontSize: 12, fontWeight: '600' },
 });
