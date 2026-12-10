@@ -2,7 +2,6 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { MeteoraStrategy } from '@myboon/shared/meteora';
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  Keyboard,
   PanResponder,
   Platform,
   Pressable,
@@ -11,10 +10,7 @@ import {
   Text,
   TextInput,
   View,
-  Modal,
 } from 'react-native';
-import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TokenIcon } from '@/components/TokenIcon';
 import {
   liquidityDistributionWeight,
@@ -22,7 +18,9 @@ import {
 import {
   type MeteoraPositionTokenMode,
 } from '@/features/meteora/meteora.position-range';
-import type { MeteoraLiquidityDistributionBar } from '@/features/meteora/meteora.liquidity-distribution';
+import {
+  type MeteoraOwnLiquidityBin,
+} from '@/features/meteora/meteora.liquidity-distribution';
 import { rangeHandleGeometry } from '@/features/meteora/meteora.position-form';
 import { rangeDragDelta } from '@/features/meteora/meteora.range-drag';
 import { METEORA_COLORS, METEORA_TINTS } from '@/features/meteora/meteora.theme';
@@ -400,59 +398,46 @@ export function AutoFillControl({
 }
 
 export function RangeVisualization({
-  bars,
+  bins,
+  priceSlot = 0,
+  priceLabel,
   poolLiquidityBars = [],
   poolLiquidityState,
+  onRetryPoolLiquidity,
   minLabel,
   maxLabel,
   currentLabel,
-  quoteLabel,
   tokenXSymbol,
   tokenYSymbol,
-  tokenXColor = METEORA_COLORS.primary,
-  tokenYColor = METEORA_COLORS.accent,
-  leftColor,
-  rightColor,
-  leftTokenSymbol,
-  rightTokenSymbol,
   minPercent = 22,
   maxPercent = 78,
   currentPercent = 50,
   dragBinSpan = 68,
-  axisMinLabel,
-  axisMaxLabel,
   tokenMode = 'both',
-  priceInverted = false,
   onAdjustMin,
   onAdjustMax,
   onShiftRange,
   interactive = true,
 }: {
-  bars: readonly MeteoraLiquidityDistributionBar[];
-  /** Real SDK pool-bin liquidity; deliberately separate from deposit bars. */
+  /** One bar per selected-range bin, from getMeteoraOwnLiquidityPreview. */
+  bins: readonly MeteoraOwnLiquidityBin[];
+  /** Price line slot between the bins, clamped to [0, bins.length]. */
+  priceSlot?: number;
+  priceLabel: string;
   poolLiquidityBars?: readonly number[];
-  /** Never present a pending/failed SDK read as a zero-liquidity histogram. */
+  /** Never present a pending/failed SDK read as a zero-liquidity strip. */
   poolLiquidityState?: 'loading' | 'error';
+  onRetryPoolLiquidity?: () => void;
   minLabel: string;
   maxLabel: string;
   currentLabel: string;
-  quoteLabel?: string;
   tokenXSymbol?: string;
   tokenYSymbol?: string;
-  tokenXColor?: string;
-  tokenYColor?: string;
-  leftColor?: string;
-  rightColor?: string;
-  leftTokenSymbol?: string;
-  rightTokenSymbol?: string;
   minPercent?: number;
   maxPercent?: number;
   currentPercent?: number;
   dragBinSpan?: number;
-  axisMinLabel?: string;
-  axisMaxLabel?: string;
   tokenMode?: MeteoraPositionTokenMode;
-  priceInverted?: boolean;
   onAdjustMin?: (deltaBins: number) => number | void;
   onAdjustMax?: (deltaBins: number) => number | void;
   onShiftRange?: (deltaBins: number) => number | void;
@@ -463,29 +448,21 @@ export function RangeVisualization({
   // Do not clamp the real pool marker to an endpoint. A one-sided/far range
   // should show that the active price lies outside its retained viewport.
   const currentInViewport = Number.isFinite(currentPercent) && currentPercent >= 3 && currentPercent <= 97;
-  const currentOffRangeSide = currentPercent < 3 ? 'below' : currentPercent > 97 ? 'above' : null;
-  const resolvedXColor = priceInverted
-    ? leftColor ?? tokenXColor
-    : rightColor ?? tokenXColor;
-  const resolvedYColor = priceInverted
-    ? rightColor ?? tokenYColor
-    : leftColor ?? tokenYColor;
-  const resolvedLeftColor = priceInverted ? resolvedXColor : resolvedYColor;
-  const resolvedRightColor = priceInverted ? resolvedYColor : resolvedXColor;
-  const leftToken = priceInverted ? 'x' : 'y';
-  const rightToken = priceInverted ? 'y' : 'x';
-  const leftFunded = tokenMode === 'both'
-    || tokenMode === 'x_only' && leftToken === 'x'
-    || tokenMode === 'y_only' && leftToken === 'y';
-  const rightFunded = tokenMode === 'both'
-    || tokenMode === 'x_only' && rightToken === 'x'
-    || tokenMode === 'y_only' && rightToken === 'y';
   const interactiveMin = interactive && !!onAdjustMin;
   const interactiveMax = interactive && !!onAdjustMax;
   const interactiveCenter = interactive && !!onShiftRange;
   const hasInteractiveHandle = interactiveMin || interactiveMax;
-  const bubbleShift = safeCurrent < 20 ? 48 : safeCurrent > 80 ? -48 : 0;
   const [trackWidth, setTrackWidth] = useState(0);
+  const pricePercent = bins.length > 0
+    ? Math.max(0, Math.min(100, priceSlot / bins.length * 100))
+    : 0;
+  // Keep the price value on the canvas: anchored at the edges like the mock.
+  const priceLabelAlignment = pricePercent < 8 || pricePercent > 92 ? styles.ownPriceLabelEdge : styles.ownPriceLabelMiddle;
+  const modeDescription = tokenMode === 'x_only'
+    ? `${tokenXSymbol ?? 'Token X'}-only deposit. `
+    : tokenMode === 'y_only'
+      ? `${tokenYSymbol ?? 'Token Y'}-only deposit. `
+      : '';
 
   return (
     <View
@@ -493,73 +470,65 @@ export function RangeVisualization({
       testID="meteora-range-selector"
       accessibilityLabel={
         `${hasInteractiveHandle ? 'Price range' : 'Fixed price range'}. `
-        + `${tokenMode === 'x_only' ? `${tokenXSymbol ?? 'Token X'}-only deposit. ` : ''}`
-        + `${tokenMode === 'y_only' ? `${tokenYSymbol ?? 'Token Y'}-only deposit. ` : ''}`
-        + `Minimum ${minLabel}. Current ${currentLabel}. Maximum ${maxLabel}.`
+        + `${modeDescription}Minimum ${minLabel}. Current ${currentLabel}. Maximum ${maxLabel}.`
       }
     >
-      <View style={styles.rangeLegend}>
-        <View style={[styles.rangeLegendItem, !leftFunded && styles.rangeLegendUnused]}>
-          <View style={[styles.rangeLegendDot, { backgroundColor: resolvedLeftColor }, !leftFunded && styles.rangeLegendDotUnused]} />
-          <Text style={[styles.rangeLegendText, !leftFunded && styles.rangeLegendTextUnused]} numberOfLines={1}>
-            {leftTokenSymbol ?? (priceInverted ? tokenXSymbol : tokenYSymbol) ?? (priceInverted ? 'Token X' : 'Token Y')}
-          </Text>
-        </View>
-        <View style={[styles.rangeLegendItem, !rightFunded && styles.rangeLegendUnused]}>
-          <Text style={[styles.rangeLegendText, !rightFunded && styles.rangeLegendTextUnused]} numberOfLines={1}>
-            {rightTokenSymbol ?? (priceInverted ? tokenYSymbol : tokenXSymbol) ?? (priceInverted ? 'Token Y' : 'Token X')}
-          </Text>
-          <View style={[styles.rangeLegendDot, { backgroundColor: resolvedRightColor }, !rightFunded && styles.rangeLegendDotUnused]} />
-        </View>
-      </View>
-      <View style={styles.combinedChart} importantForAccessibility="no-hide-descendants">
-        {bars.map((bar, index) => {
-          const allocated = bar.height > 0;
-          return (
+      <View style={styles.ownLiquidityLayer} importantForAccessibility="no-hide-descendants">
+        <View style={styles.ownLiquidityBars}>
+          {bins.map((bin, index) => bin.height > 0 ? (
             <View
               key={index}
               testID={`meteora-liquidity-bar-${index}`}
               style={[
-                styles.histogramBar,
+                styles.ownLiquidityBar,
                 {
-                  height: allocated ? Math.max(1, bar.height * 48) : 2,
+                  height: Math.max(3, bin.height * OWN_LIQUIDITY_BAR_BAND),
+                  backgroundColor: bin.belowPrice ? METEORA_COLORS.text : METEORA_COLORS.textDim,
+                  opacity: bin.belowPrice ? 0.8 : 0.65,
                 },
-                !allocated && styles.histogramBarMuted,
               ]}
-            >
-              {allocated && bar.xFraction > 0 ? (
-                <View style={{ height: `${bar.xFraction * 100}%`, backgroundColor: resolvedXColor }} />
-              ) : null}
-              {allocated && bar.yFraction > 0 ? (
-                <View style={{ height: `${bar.yFraction * 100}%`, backgroundColor: resolvedYColor }} />
-              ) : null}
-            </View>
-          );
-        })}
-        {currentInViewport ? (
+            />
+          ) : null)}
+        </View>
+        {bins.length > 0 ? (
           <>
-            <View style={[styles.allocationMarker, { left: `${currentPercent}%` }]} />
-            <View
-              style={[
-                styles.allocationPriceBubble,
-                { left: `${currentPercent}%` },
-                bubbleShift !== 0 && { transform: [{ translateX: bubbleShift }] },
-              ]}
+            <View style={[styles.ownPriceLine, { left: `${pricePercent}%` }]} />
+            <Text
+              style={[styles.ownPriceLabel, priceLabelAlignment, { left: `${pricePercent}%` }]}
+              numberOfLines={1}
             >
-              <Text style={styles.allocationPriceTitle}>Pool Price</Text>
-              <Text style={styles.allocationPriceValue} numberOfLines={1}>
-                {currentLabel}{quoteLabel ? ` ${quoteLabel}` : ''}
-              </Text>
-            </View>
+              {priceLabel}
+            </Text>
           </>
-        ) : (
-          <Text style={styles.offRangePrice} testID="meteora-off-range-price">
-            Pool price {currentLabel} is {currentOffRangeSide} this range
-          </Text>
-        )}
+        ) : null}
       </View>
+      {poolLiquidityState === 'error' ? (
+        <Pressable
+          style={styles.poolLiquidityStrip}
+          onPress={onRetryPoolLiquidity}
+          accessibilityRole="button"
+          accessibilityLabel="Retry pool liquidity"
+        >
+          <Text style={styles.poolLiquidityStripText} testID="meteora-pool-liquidity-status">
+            Pool liquidity unavailable. Tap to retry.
+          </Text>
+        </Pressable>
+      ) : poolLiquidityState === 'loading' ? (
+        <View style={[styles.poolLiquidityStrip, styles.poolLiquiditySkeleton]} testID="meteora-pool-liquidity-status" />
+      ) : (
+        <View style={styles.poolLiquidityChart} importantForAccessibility="no-hide-descendants">
+          {poolLiquidityBars.map((height, index) => (
+            <View
+              key={`pool-${index}`}
+              testID={`meteora-pool-liquidity-bar-${index}`}
+              style={[styles.poolLiquidityBar, { height: height > 0 ? Math.max(1, height * 22) : 1 }]}
+            />
+          ))}
+          {currentInViewport ? <View style={[styles.poolLiquidityMarker, { left: `${safeCurrent}%` }]} /> : null}
+        </View>
+      )}
       <View
-        style={styles.allocationTrack}
+        style={styles.rangeTrack}
         testID="meteora-allocation-track"
         onLayout={({ nativeEvent }) => {
           setTrackWidth(nativeEvent.layout.width);
@@ -577,36 +546,12 @@ export function RangeVisualization({
             center
           />
         ) : null}
-      </View>
-      <View style={styles.poolLiquidityChart} importantForAccessibility="no-hide-descendants">
-        {poolLiquidityState ? (
-          <Text style={styles.poolLiquidityPlaceholder} testID="meteora-pool-liquidity-status">
-            {poolLiquidityState === 'loading' ? 'Loading real pool liquidity…' : 'Real pool liquidity unavailable'}
-          </Text>
-        ) : bars.map((_, index) => {
-          const height = poolLiquidityBars[index] ?? 0;
-          return (
-            <View
-              key={`pool-${index}`}
-              testID={`meteora-pool-liquidity-bar-${index}`}
-              style={[styles.poolLiquidityBar, { height: height > 0 ? Math.max(1, height * 34) : 1 }]}
-            />
-          );
-        })}
-        {!poolLiquidityState && currentInViewport ? <View style={[styles.poolLiquidityMarker, { left: `${currentPercent}%` }]} /> : null}
-      </View>
-      <View
-        style={styles.rangeTrack}
-        testID="meteora-pool-range-track"
-        onLayout={({ nativeEvent }) => {
-          setTrackWidth(nativeEvent.layout.width);
-        }}
-      >
         <View
           style={[
             styles.rangeSelected,
             { left: `${safeMin}%`, right: `${100 - safeMax}%` },
           ]}
+          testID="meteora-pool-range-track"
         />
         {hasInteractiveHandle ? (
           <>
@@ -636,31 +581,84 @@ export function RangeVisualization({
         ) : (
           <>
             <View style={[styles.handleTouch, styles.handleTouchStatic, { left: `${safeMin}%` }]}>
-              <View style={styles.handleStem} />
               <View style={styles.handleKnobStatic} />
             </View>
             <View style={[styles.handleTouch, styles.handleTouchStatic, { left: `${safeMax}%` }]}>
-              <View style={styles.handleStem} />
               <View style={styles.handleKnobStatic} />
             </View>
           </>
         )}
       </View>
-      <View style={styles.allocationAxis}>
-        <Text style={styles.rangeAxisText}>{axisMinLabel ?? minLabel}</Text>
-        {currentInViewport && currentPercent > 15 && currentPercent < 85 ? (
-          <Text style={[styles.rangeAxisText, styles.rangeAxisCenter, { left: `${currentPercent}%` }]}>{currentLabel}</Text>
-        ) : null}
-        <Text style={[styles.rangeAxisText, styles.rangeRight]}>{axisMaxLabel ?? maxLabel}</Text>
-      </View>
-      <Text style={styles.rangeInstruction}>
-        {hasInteractiveHandle
-          ? `${tokenMode === 'x_only' ? `${tokenXSymbol ?? 'Token X'}-only deposit. ` : ''}${tokenMode === 'y_only' ? `${tokenYSymbol ?? 'Token Y'}-only deposit. ` : ''}Drag the center to move the range, or either end to resize it.`
-          : 'Range is fixed at the current position.'}
-      </Text>
     </View>
   );
 }
+
+/** A small uppercase section label — the mock's `.lbl2` line, right side optional. */
+export function FormLabelLine({ left, right }: { left: string; right?: ReactNode }) {
+  return (
+    <View style={styles.formLabelLine}>
+      <Text style={styles.formLabelText} numberOfLines={1}>{left}</Text>
+      {right ? <View style={styles.formLabelRight}>{right}</View> : null}
+    </View>
+  );
+}
+
+const SHAPE_TILES: { id: MeteoraStrategy; label: string; glyph: number[] }[] = [
+  { id: 'spot', label: 'Spot', glyph: [10, 10, 10, 10, 10, 10, 10] },
+  { id: 'curve', label: 'Curve', glyph: [3, 6, 10, 14, 10, 6, 3] },
+  { id: 'bid_ask', label: 'Bid Ask', glyph: [14, 9, 5, 3, 5, 9, 14] },
+];
+
+/** The mock's shape row: three 56px tiles, each just its glyph and name. */
+export function StrategyShapeTiles({
+  value,
+  onChange,
+  disabled = false,
+  accessibilityLabel,
+}: {
+  value: MeteoraStrategy;
+  onChange: (strategy: MeteoraStrategy) => void;
+  disabled?: boolean;
+  accessibilityLabel: string;
+}) {
+  return (
+    <View
+      testID="meteora-strategy-shapes"
+      style={styles.shapeTiles}
+      accessibilityRole="radiogroup"
+      accessibilityLabel={accessibilityLabel}
+    >
+      {SHAPE_TILES.map((tile) => {
+        const selected = tile.id === value;
+        return (
+          <Pressable
+            key={tile.id}
+            onPress={() => onChange(tile.id)}
+            disabled={disabled}
+            accessibilityRole="radio"
+            accessibilityState={{ selected, disabled }}
+            accessibilityLabel={tile.label}
+            style={({ pressed }) => [
+              styles.shapeTile,
+              selected && styles.shapeTileSelected,
+              disabled && styles.disabled,
+              pressed && styles.pressed,
+            ]}
+          >
+            <View style={styles.shapeGlyph} importantForAccessibility="no-hide-descendants">
+              {tile.glyph.map((height, index) => (
+                <View key={index} style={[styles.shapeGlyphBar, { height }]} />
+              ))}
+            </View>
+            <Text style={styles.shapeTileLabel}>{tile.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+const OWN_LIQUIDITY_BAR_BAND = 52;
 
 function AdjustableHandle({
   label,
@@ -763,7 +761,6 @@ function AdjustableHandle({
       }}
       style={[styles.handleTouch, center && styles.centerHandleTouch, { left: `${percent}%` }]}
     >
-      {!center ? <View style={styles.handleStem} /> : null}
       <View style={[styles.handleKnob, center && styles.centerHandleKnob]}>
         <View style={[styles.handleGrip, center && styles.centerHandleGrip]} />
       </View>
@@ -778,7 +775,6 @@ export function PriceField({
   suffix,
   error,
   hideErrorMessage = false,
-  compact = false,
   disabled = false,
   onChangeText,
   onBlur,
@@ -791,155 +787,58 @@ export function PriceField({
   suffix: string;
   error?: string | null;
   hideErrorMessage?: boolean;
-  compact?: boolean;
   disabled?: boolean;
   onChangeText: (value: string) => void;
   onBlur: () => void;
   onStep: (direction: 'decrement' | 'increment') => void;
 }) {
-  const insets = useSafeAreaInsets();
   const [editorOpen, setEditorOpen] = useState(false);
-  const finishEditing = useCallback(() => {
-    Keyboard.dismiss();
-    setEditorOpen(false);
-    onBlur();
-  }, [onBlur]);
-
-  if (compact) {
-    return (
-      <View style={[styles.priceFieldWrap, styles.priceFieldWrapCompact, disabled && styles.disabled]}>
-        <Pressable
-          onPress={() => setEditorOpen(true)}
-          disabled={disabled}
-          accessibilityRole="button"
-          accessibilityLabel={`Edit ${label}`}
-          accessibilityState={{ disabled }}
-          style={[styles.compactPriceCell, error && styles.fieldError]}
-        >
-          <Text style={styles.inputLabel}>{label}</Text>
-          <Text style={[styles.compactPriceValue, error && styles.amountInputError]} numberOfLines={1}>
-            {displayValue ?? (value || '0.00')}
-          </Text>
-          <Text style={styles.compactPriceSuffix}>{suffix}</Text>
-          <MaterialIcons
-            name="edit"
-            size={15}
-            color={METEORA_COLORS.textDim}
-            style={styles.compactPriceEditIcon}
-          />
-        </Pressable>
-        {error && !hideErrorMessage ? <Text style={styles.errorText} accessibilityRole="alert">{error}</Text> : null}
-        <Modal
-          visible={editorOpen}
-          transparent
-          animationType="slide"
-          onRequestClose={finishEditing}
-          accessibilityViewIsModal
-          statusBarTranslucent
-          navigationBarTranslucent
-        >
-          <KeyboardAvoidingView
-            style={styles.editorKeyboardAvoiding}
-            behavior="padding"
-          >
-            <View style={styles.editorOverlay}>
-              <View style={[styles.editorSheet, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-              <View style={styles.editorHeader}>
-                <Text style={styles.editorTitle}>{label}</Text>
-                <Pressable
-                  onPress={finishEditing}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Close ${label} editor`}
-                  style={styles.editorClose}
-                >
-                  <MaterialIcons name="close" size={20} color={METEORA_COLORS.textDim} />
-                </Pressable>
-              </View>
-              <TextInput
-                value={value}
-                onChangeText={onChangeText}
-                onBlur={onBlur}
-                editable={!disabled}
-                keyboardType="decimal-pad"
-                autoFocus
-                placeholder="0.00"
-                placeholderTextColor={METEORA_COLORS.textFaint}
-                accessibilityLabel={`${label} exact price`}
-                style={[styles.editorInput, error && styles.amountInputError]}
-              />
-              <Text style={styles.editorSuffix}>{suffix}</Text>
-              <View style={styles.editorSteps}>
-                <Pressable
-                  onPress={() => onStep('decrement')}
-                  disabled={disabled}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Decrease ${label}`}
-                  style={styles.editorStepButton}
-                >
-                  <MaterialIcons name="remove" size={21} color={METEORA_COLORS.text} />
-                </Pressable>
-                <Pressable
-                  onPress={() => onStep('increment')}
-                  disabled={disabled}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Increase ${label}`}
-                  style={styles.editorStepButton}
-                >
-                  <MaterialIcons name="add" size={21} color={METEORA_COLORS.text} />
-                </Pressable>
-              </View>
-              <Pressable
-                onPress={finishEditing}
-                accessibilityRole="button"
-                accessibilityLabel={`Done editing ${label}`}
-                style={styles.editorDone}
-              >
-                <Text style={styles.editorDoneText}>Done</Text>
-              </Pressable>
-              </View>
-            </View>
-          </KeyboardAvoidingView>
-        </Modal>
-      </View>
-    );
-  }
-
+  const shortLabel = label.replace(/ Price$/, '') || label;
   return (
     <View style={[styles.priceFieldWrap, disabled && styles.disabled]}>
-      <Text style={styles.inputLabel}>{label}</Text>
-      <View style={[styles.priceField, error && styles.fieldError]}>
-        <TextInput
-          value={value}
-          onChangeText={onChangeText}
-          onBlur={onBlur}
-          editable={!disabled}
-          keyboardType="decimal-pad"
-          placeholder="0.00"
-          placeholderTextColor={METEORA_COLORS.textFaint}
-          accessibilityLabel={label}
-          style={styles.priceInput}
-        />
-        <Text style={styles.priceSuffix}>{suffix}</Text>
-        <View style={styles.stepper}>
-          <Pressable
-            onPress={() => onStep('increment')}
-            disabled={disabled}
-            accessibilityRole="button"
-            accessibilityLabel={`Increase ${label.toLowerCase()} by one bin`}
-            style={styles.stepButton}
-          >
-            <MaterialIcons name="add" size={17} color={METEORA_COLORS.textDim} />
-          </Pressable>
-          <View style={styles.stepDivider} />
-          <Pressable
-            onPress={() => onStep('decrement')}
-            disabled={disabled}
-            accessibilityRole="button"
-            accessibilityLabel={`Decrease ${label.toLowerCase()} by one bin`}
-            style={styles.stepButton}
-          >
-            <MaterialIcons name="remove" size={17} color={METEORA_COLORS.textDim} />
-          </Pressable>
+      <View
+        testID={`meteora-price-field-${shortLabel.toLowerCase()}`}
+        style={[styles.priceFieldCard, editorOpen && styles.priceFieldCardEditing, error && styles.fieldError]}
+      >
+        <Text style={styles.priceFieldCaption} numberOfLines={1}>
+          {shortLabel} · {suffix}
+        </Text>
+        <View style={styles.priceFieldRow}>
+          <TextInput
+            value={editorOpen ? value : (displayValue ?? value ?? '—')}
+            onChangeText={onChangeText}
+            onFocus={() => setEditorOpen(true)}
+            onBlur={() => {
+              setEditorOpen(false);
+              onBlur();
+            }}
+            editable={!disabled}
+            keyboardType="decimal-pad"
+            placeholder="0.00"
+            placeholderTextColor={METEORA_COLORS.textFaint}
+            accessibilityLabel={label}
+            style={styles.priceFieldValue}
+          />
+          <View style={styles.priceFieldSteppers}>
+            <Pressable
+              onPress={() => onStep('decrement')}
+              disabled={disabled}
+              accessibilityRole="button"
+              accessibilityLabel={`Decrease ${label.toLowerCase()} by one bin`}
+              style={styles.priceStepButton}
+            >
+              <Text style={styles.priceStepText}>−</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => onStep('increment')}
+              disabled={disabled}
+              accessibilityRole="button"
+              accessibilityLabel={`Increase ${label.toLowerCase()} by one bin`}
+              style={styles.priceStepButton}
+            >
+              <Text style={styles.priceStepText}>+</Text>
+            </Pressable>
+          </View>
         </View>
       </View>
       {error && !hideErrorMessage ? <Text style={styles.errorText} accessibilityRole="alert">{error}</Text> : null}
@@ -1253,54 +1152,127 @@ const styles = StyleSheet.create({
     paddingBottom: 2,
     overflow: 'visible',
   },
-  rangeLegend: {
-    minHeight: 20,
+  formLabelLine: {
+    minHeight: 32,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
-  rangeLegendItem: {
+  formLabelText: {
+    flexShrink: 1,
+    color: METEORA_COLORS.textFaint,
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: '600',
+    fontFamily: 'monospace',
+    textTransform: 'uppercase',
+  },
+  formLabelRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    maxWidth: '48%',
-    flexShrink: 1,
+    gap: 10,
   },
-  rangeLegendDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  rangeLegendText: {
+  formLabelHint: {
     color: METEORA_COLORS.textDim,
-    fontSize: 11,
-    lineHeight: 15,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '600',
+  },
+  formLabelLink: {
+    color: METEORA_COLORS.accent,
+    fontSize: 12,
+    lineHeight: 16,
     fontWeight: '700',
-    flexShrink: 1,
   },
-  rangeLegendUnused: {
-    opacity: 0.52,
+  shapeTiles: {
+    flexDirection: 'row',
+    gap: 8,
   },
-  rangeLegendDotUnused: {
-    opacity: 0.45,
+  shapeTile: {
+    flex: 1,
+    minHeight: 56,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: METEORA_COLORS.border,
+    backgroundColor: METEORA_COLORS.surfaceLift,
   },
-  rangeLegendTextUnused: {
-    color: METEORA_COLORS.textFaint,
+  shapeTileSelected: {
+    borderColor: METEORA_COLORS.primary,
+    backgroundColor: METEORA_TINTS.selected,
   },
-  combinedChart: {
-    height: 48,
+  shapeGlyph: {
+    height: 16,
     flexDirection: 'row',
     alignItems: 'flex-end',
-    gap: 2,
-    position: 'relative',
+    gap: 1,
   },
-  allocationTrack: {
-    height: 24,
-    justifyContent: 'center',
+  shapeGlyphBar: {
+    width: 3,
+    borderRadius: 1,
+    backgroundColor: METEORA_COLORS.textDim,
+  },
+  shapeTileLabel: {
+    color: METEORA_COLORS.text,
+    fontSize: 14,
+    lineHeight: 16,
+    fontWeight: '700',
+  },
+  // Top preview layer: the person's own liquidity, one bar per selected bin,
+  // ink below the price and dim above it, with the price value over a dashed
+  // line (mock `rangeChart`).
+  ownLiquidityLayer: {
+    height: 66,
+    position: 'relative',
+    marginBottom: 2,
+  },
+  ownLiquidityBars: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 14,
+    bottom: 0,
+    flexDirection: 'row',
+  },
+  ownLiquidityBar: {
+    flex: 1,
+    minWidth: 1,
+    marginRight: 1,
+    borderTopLeftRadius: 1,
+    borderTopRightRadius: 1,
+  },
+  ownPriceLine: {
+    position: 'absolute',
+    top: 10,
+    bottom: 0,
+    width: 1,
+    marginLeft: -0.5,
+    borderLeftWidth: 1,
+    borderLeftColor: METEORA_COLORS.text,
+    borderStyle: 'dashed',
+    opacity: 0.85,
+  },
+  ownPriceLabel: {
+    position: 'absolute',
+    top: 0,
+    color: METEORA_COLORS.text,
+    fontFamily: 'monospace',
+    fontSize: 11,
+    lineHeight: 12,
+  },
+  ownPriceLabelMiddle: {
+    transform: [{ translateX: '-50%' }],
+  },
+  ownPriceLabelEdge: {
+    transform: [{ translateX: '-100%' }],
+    marginLeft: -2,
   },
   poolLiquidityChart: {
-    height: 38,
+    height: 30,
     marginTop: 8,
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -1325,105 +1297,36 @@ const styles = StyleSheet.create({
     width: 1,
     backgroundColor: METEORA_COLORS.text,
   },
-  poolLiquidityPlaceholder: {
-    position: 'absolute',
-    top: 11,
-    left: 8,
-    right: 8,
-    color: METEORA_COLORS.textDim,
-    fontSize: 10,
-    lineHeight: 14,
-    textAlign: 'center',
+  // The SDK read's own states live inside the strip: loading shows a plain
+  // skeleton bar, failure turns the strip into the tap-to-retry control.
+  poolLiquidityStrip: {
+    height: 30,
+    marginTop: 8,
+    justifyContent: 'center',
   },
-  allocationMarker: {
-    position: 'absolute',
-    top: 29,
-    bottom: 7,
-    width: 1,
-    marginLeft: -0.5,
-    borderLeftWidth: 1,
-    borderLeftColor: METEORA_COLORS.text,
-    borderStyle: 'dashed',
-    opacity: 0.8,
-  },
-  allocationPriceBubble: {
-    position: 'absolute',
-    top: 0,
-    width: 96,
-    marginLeft: -48,
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 5,
-    alignItems: 'center',
-    backgroundColor: METEORA_COLORS.surfaceLift,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: METEORA_TINTS.selectedBorder,
-  },
-  allocationPriceTitle: {
-    color: METEORA_COLORS.textDim,
-    fontSize: 8,
-    lineHeight: 10,
-    fontWeight: '800',
-  },
-  offRangePrice: {
-    position: 'absolute',
-    left: 10,
-    right: 10,
-    top: 8,
-    color: METEORA_COLORS.textDim,
-    fontSize: 10,
-    lineHeight: 14,
-    textAlign: 'center',
-  },
-  allocationPriceValue: {
-    maxWidth: 84,
-    color: METEORA_COLORS.accent,
-    fontFamily: 'monospace',
-    fontSize: 8,
-    lineHeight: 11,
-    fontWeight: '900',
-    textAlign: 'center',
-  },
-  allocationAxis: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginTop: 1,
-    marginBottom: 2,
-  },
-  rangeAxisText: {
-    flex: 1,
-    color: METEORA_COLORS.textFaint,
-    fontFamily: 'monospace',
-    fontSize: 9,
-    lineHeight: 12,
-  },
-  rangeAxisCenter: {
-    position: 'absolute',
-    width: 80,
-    marginLeft: -40,
-    textAlign: 'center',
-  },
-  histogramBar: {
-    flex: 1,
-    minWidth: 2,
-    overflow: 'hidden',
-    borderTopLeftRadius: 2,
-    borderTopRightRadius: 2,
-  },
-  histogramBarMuted: {
+  poolLiquiditySkeleton: {
+    borderRadius: 6,
     backgroundColor: METEORA_COLORS.border,
+    opacity: 0.35,
+  },
+  poolLiquidityStripText: {
+    color: METEORA_COLORS.textDim,
+    fontSize: 11,
+    lineHeight: 15,
+    textAlign: 'center',
   },
   rangeTrack: {
     height: 24,
-    marginTop: -12,
+    marginTop: -6,
     justifyContent: 'center',
   },
+  // The band that marks the selected range on the pool's liquidity strip is
+  // the mock's orange hint strip; the round end handles sit on it.
   rangeSelected: {
     position: 'absolute',
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: METEORA_COLORS.accent,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: METEORA_COLORS.hint,
   },
   handleTouch: {
     position: 'absolute',
@@ -1434,22 +1337,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  handleStem: {
-    position: 'absolute',
-    top: 7,
-    bottom: 7,
-    width: 2,
-    backgroundColor: METEORA_COLORS.accent,
-  },
   handleKnob: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
-    borderColor: METEORA_COLORS.accent,
-    backgroundColor: METEORA_COLORS.accent,
+    borderColor: METEORA_COLORS.screen,
+    backgroundColor: METEORA_COLORS.text,
   },
   handleGrip: {
     width: 2,
@@ -1458,13 +1354,15 @@ const styles = StyleSheet.create({
     backgroundColor: METEORA_COLORS.surfaceQuiet,
     opacity: 0.75,
   },
+  // The center (shift) drag keeps working as an invisible adjustable over the
+  // band: the mock shows only the two round end handles.
   centerHandleKnob: {
-    width: 24,
-    height: 14,
-    borderRadius: 5,
-    borderWidth: 1,
-    borderColor: METEORA_COLORS.text,
-    backgroundColor: METEORA_COLORS.primary,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 0,
+    borderColor: 'transparent',
+    backgroundColor: 'transparent',
   },
   centerHandleTouch: {
     zIndex: 3,
@@ -1472,9 +1370,6 @@ const styles = StyleSheet.create({
   centerHandleGrip: {
     width: 8,
     height: 6,
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
-    borderColor: METEORA_COLORS.text,
     backgroundColor: 'transparent',
   },
   handleTouchStatic: {
@@ -1486,187 +1381,74 @@ const styles = StyleSheet.create({
     height: 12,
     borderRadius: 6,
     borderWidth: 2,
-    borderColor: METEORA_COLORS.accent,
-    backgroundColor: METEORA_COLORS.accent,
+    borderColor: METEORA_COLORS.screen,
+    backgroundColor: METEORA_COLORS.text,
     opacity: 0.85,
-  },
-  rangeRight: {
-    textAlign: 'right',
-  },
-  rangeInstruction: {
-    marginTop: 4,
-    color: METEORA_COLORS.textFaint,
-    fontSize: 10,
-    lineHeight: 14,
-    textAlign: 'center',
   },
   priceFieldWrap: {
     flex: 1,
     gap: 6,
   },
-  priceFieldWrapCompact: {
-    gap: 2,
-  },
-  compactPriceCell: {
-    position: 'relative',
+  // Min/Max card (mock `.fld2`): caption with the signed percent, mono price,
+  // and − / + one-bin steppers; open editing carries the selection outline.
+  priceFieldCard: {
     minHeight: 60,
+    paddingTop: 6,
+    paddingBottom: 6,
+    paddingLeft: 12,
+    paddingRight: 8,
     justifyContent: 'center',
-    paddingVertical: 4,
-    paddingLeft: 8,
-    paddingRight: 30,
-    borderRadius: tokens.radius.sm,
-    backgroundColor: METEORA_COLORS.surfaceLift,
-  },
-  compactPriceEditIcon: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-  },
-  compactPriceValue: {
-    color: METEORA_COLORS.text,
-    fontFamily: 'monospace',
-    fontSize: 16,
-    lineHeight: 21,
-    fontWeight: '700',
-  },
-  compactPriceSuffix: {
-    color: METEORA_COLORS.textDim,
-    fontFamily: 'monospace',
-    fontSize: 10,
-    lineHeight: 13,
-  },
-  editorOverlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0, 0, 0, 0.46)',
-  },
-  editorKeyboardAvoiding: {
-    flex: 1,
-  },
-  editorSheet: {
-    paddingHorizontal: 18,
-    paddingTop: 16,
-    borderTopLeftRadius: tokens.radius.md,
-    borderTopRightRadius: tokens.radius.md,
-    backgroundColor: METEORA_COLORS.surfaceRaised,
-  },
-  editorHeader: {
-    minHeight: 36,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  editorTitle: {
-    color: METEORA_COLORS.text,
-    fontSize: 16,
-    lineHeight: 21,
-    fontWeight: '800',
-  },
-  editorClose: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  editorInput: {
-    minHeight: 54,
-    paddingHorizontal: 12,
-    color: METEORA_COLORS.text,
-    fontFamily: 'monospace',
-    fontSize: 22,
-    lineHeight: 28,
-    fontWeight: '700',
+    gap: 2,
     borderWidth: 1,
+    borderRadius: 8,
     borderColor: METEORA_COLORS.border,
-    borderRadius: tokens.radius.md,
     backgroundColor: METEORA_COLORS.surfaceLift,
   },
-  editorSuffix: {
-    marginTop: 6,
-    color: METEORA_COLORS.textDim,
+  priceFieldCardEditing: {
+    borderColor: METEORA_COLORS.primary,
+    backgroundColor: METEORA_TINTS.selected,
+  },
+  priceFieldCaption: {
+    color: METEORA_COLORS.textFaint,
     fontFamily: 'monospace',
     fontSize: 11,
-    lineHeight: 15,
+    lineHeight: 14,
   },
-  editorSteps: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 14,
-  },
-  editorStepButton: {
-    flex: 1,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: tokens.radius.md,
-    backgroundColor: METEORA_COLORS.surfaceLift,
-  },
-  editorDone: {
-    minHeight: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 14,
-    borderRadius: tokens.radius.md,
-    backgroundColor: METEORA_COLORS.accent,
-  },
-  editorDoneText: {
-    color: METEORA_COLORS.onAccent,
-    fontSize: 14,
-    lineHeight: 18,
-    fontWeight: '900',
-  },
-  inputLabel: {
-    color: METEORA_COLORS.textDim,
-    fontSize: 11,
-    lineHeight: 15,
-    fontWeight: '700',
-  },
-  priceField: {
-    minHeight: 54,
+  priceFieldRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: METEORA_COLORS.border,
-    borderRadius: tokens.radius.md,
-    backgroundColor: METEORA_COLORS.surfaceLift,
-    overflow: 'hidden',
+    gap: 6,
   },
-  priceInput: {
+  priceFieldValue: {
     flex: 1,
     minWidth: 0,
-    minHeight: 52,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
+    height: 32,
+    paddingVertical: 0,
     color: METEORA_COLORS.text,
     fontFamily: 'monospace',
-    fontSize: 14,
-    lineHeight: 18,
+    fontSize: 16,
+    lineHeight: 21,
+    fontWeight: '700',
   },
-  priceSuffix: {
-    minWidth: 48,
-    paddingHorizontal: 7,
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderLeftColor: METEORA_COLORS.border,
-    color: METEORA_COLORS.textFaint,
-    fontSize: 14,
-    lineHeight: 18,
-    textAlign: 'center',
+  priceFieldSteppers: {
+    flexDirection: 'row',
+    gap: 4,
   },
-  stepper: {
-    width: 44,
-    alignSelf: 'stretch',
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderLeftColor: METEORA_COLORS.border,
-  },
-  stepButton: {
-    minHeight: 26,
-    flex: 1,
+  priceStepButton: {
+    width: 32,
+    height: 32,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: METEORA_COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  stepDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: METEORA_COLORS.border,
+  priceStepText: {
+    color: METEORA_COLORS.textDim,
+    fontFamily: 'monospace',
+    fontSize: 16,
+    lineHeight: 20,
+    fontWeight: '600',
   },
   notice: {
     flexDirection: 'row',

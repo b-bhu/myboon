@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EMPTY_POSITION_DRAFT, normalizePoolPrice } from './meteora.form';
-import { resolveManualRangeForDisplay } from '@myboon/shared/meteora';
+import { EMPTY_POSITION_DRAFT, formatMeteoraRangePrice, normalizePoolPrice } from './meteora.form';
+import { priceForPoolBin, resolveManualRangeForDisplay } from '@myboon/shared/meteora';
 import {
   amountFromBalance,
   canUseMeteoraBalanceShortcut,
   autoFillPatch,
   exceedsBalance,
   mergePositionDraftPatch,
+  meteoraFloorPriceToBin,
   meteoraNativeShortfall,
   priceDeltaLabel,
   nextMeteoraChartBinViewport,
@@ -262,4 +263,70 @@ test('canonical bin gestures recover 70 bins after an over-wide edge and preserv
   assert.equal(shiftedRange.binCount, 70);
   assert.equal(shiftedRange.minBinId, recoveredRange.minBinId + 5);
   assert.equal(shiftedRange.maxBinId, recoveredRange.maxBinId + 5);
+});
+
+/* The mock pool for the Min/Max steppers and blur snapping: active price
+ * 59.87, bin step 10 (meteora.ag session notes on the #1150 mock). */
+const STEP_TEN_POOL = {
+  poolAddress: 'fixture',
+  activeBinId: 0,
+  activePrice: '59.87',
+  binStep: 10,
+  tokenX: { address: 'x', symbol: 'SOL', decimals: 9 },
+  tokenY: { address: 'y', symbol: 'USDC', decimals: 6 },
+  refreshedAt: 'now',
+};
+
+const STEP_TEN_DRAFT = {
+  ...EMPTY_POSITION_DRAFT,
+  requestedMinPrice: '57.87',
+  requestedMaxPrice: '61.94',
+};
+
+test('one-bin steppers move one canonical edge exactly one bin and step back', () => {
+  const baseRange = resolveManualRangeForDisplay(STEP_TEN_POOL, STEP_TEN_DRAFT.requestedMinPrice, STEP_TEN_DRAFT.requestedMaxPrice);
+  const widenedMax = mergePositionDraftPatch(STEP_TEN_DRAFT, rangePoolBinDeltaPatch(STEP_TEN_DRAFT, {
+    poolState: STEP_TEN_POOL, edge: 'max', deltaBins: 1,
+  }));
+  const widenedMaxRange = resolveManualRangeForDisplay(STEP_TEN_POOL, widenedMax.requestedMinPrice, widenedMax.requestedMaxPrice);
+  assert.equal(widenedMaxRange.maxBinId, baseRange.maxBinId + 1);
+  assert.equal(widenedMaxRange.minBinId, baseRange.minBinId);
+  const restoredMax = mergePositionDraftPatch(widenedMax, rangePoolBinDeltaPatch(widenedMax, {
+    poolState: STEP_TEN_POOL, edge: 'max', deltaBins: -1,
+  }));
+  assert.equal(restoredMax.requestedMaxPrice, priceForPoolBin(STEP_TEN_POOL, baseRange.maxBinId));
+
+  const widenedMin = mergePositionDraftPatch(STEP_TEN_DRAFT, rangePoolBinDeltaPatch(STEP_TEN_DRAFT, {
+    poolState: STEP_TEN_POOL, edge: 'min', deltaBins: -1,
+  }));
+  const widenedMinRange = resolveManualRangeForDisplay(STEP_TEN_POOL, widenedMin.requestedMinPrice, widenedMin.requestedMaxPrice);
+  assert.equal(widenedMinRange.minBinId, baseRange.minBinId - 1);
+  assert.equal(widenedMinRange.maxBinId, baseRange.maxBinId);
+
+  const offlineUp = mergePositionDraftPatch(STEP_TEN_DRAFT, rangeBinDeltaPatch(STEP_TEN_DRAFT, {
+    currentPrice: '59.87', binStep: 10, edge: 'min', deltaBins: 1,
+  }));
+  assert.ok(Math.abs(Number(offlineUp.requestedMinPrice) - Number(STEP_TEN_DRAFT.requestedMinPrice) * 1.001) < 1e-8);
+});
+
+test('blur snapping floors a typed price to the bin edge at or below it', () => {
+  // The acceptance example on a bin-step-10 pool: 58.5 becomes the 58.45… bin.
+  const snappedMin = meteoraFloorPriceToBin('58.5', STEP_TEN_POOL, null, 10);
+  assert.ok(snappedMin && Math.abs(Number(snappedMin) - 58.4509263829) < 1e-6);
+  assert.equal(formatMeteoraRangePrice(snappedMin!, false, 2), '58.45', 'the field shows 58.45 after blur');
+  assert.equal(resolveManualRangeForDisplay(STEP_TEN_POOL, snappedMin!, '61.94').minBinId, -24);
+  // meteora.ag's remaining session notes snap the same way.
+  assert.ok(Math.abs(Number(meteoraFloorPriceToBin('60.5', STEP_TEN_POOL, null, 10)!) - 60.4714013470) < 1e-6);
+  assert.ok(Math.abs(Number(meteoraFloorPriceToBin('59.2', STEP_TEN_POOL, null, 10)!) - 59.1562081488) < 1e-6);
+  // A value already on a bin edge snaps to itself.
+  assert.equal(meteoraFloorPriceToBin('59.87', STEP_TEN_POOL, null, 10), '59.87');
+  // Without live pool state the same grid builds off the pool's current price.
+  const offline = meteoraFloorPriceToBin('58.5', null, '59.87', 10);
+  assert.ok(offline && Math.abs(Number(offline) - 58.4509263829) < 1e-6);
+  // Unusable inputs and an offline step below 1 never invent a price.
+  assert.equal(meteoraFloorPriceToBin('0', STEP_TEN_POOL, null, 10), null);
+  assert.equal(meteoraFloorPriceToBin('', STEP_TEN_POOL, null, 10), null);
+  assert.equal(meteoraFloorPriceToBin('-2', STEP_TEN_POOL, null, 10), null);
+  assert.equal(meteoraFloorPriceToBin('58.5', null, null, 10), null);
+  assert.equal(meteoraFloorPriceToBin('58.5', null, '59.87', 0), null);
 });

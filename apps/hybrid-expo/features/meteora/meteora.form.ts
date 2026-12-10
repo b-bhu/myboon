@@ -523,11 +523,13 @@ function expandScientificNotation(value: string): string {
 }
 
 /** Keep sub-unit reciprocal prices distinguishable at a one-bin step. */
-export function formatMeteoraRangePrice(value: string | null, inverted = false): string {
+export function formatMeteoraRangePrice(value: string | null, inverted = false, maximumDigits = 3): string {
   const displayed = inverted ? reciprocalPriceForFormat(value) : value;
   const number = Number(displayed);
   if (!displayed || !Number.isFinite(number) || number <= 0) return formatPoolPrice(displayed, 3);
-  const digits = number < 1 ? Math.min(12, Math.max(3, Math.ceil(-Math.log10(number)) + 3)) : 3;
+  const digits = number < 1
+    ? Math.min(12, Math.max(3, Math.ceil(-Math.log10(number)) + 3))
+    : maximumDigits;
   return formatPoolPrice(displayed, digits);
 }
 

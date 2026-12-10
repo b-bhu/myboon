@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getMeteoraLiquidityDistribution, getMeteoraPoolLiquidityDistribution, getMeteoraSdkLiquidityDistribution } from './meteora.liquidity-distribution';
+import {
+  getMeteoraLiquidityDistribution,
+  getMeteoraOwnLiquidityPreview,
+  getMeteoraPoolLiquidityDistribution,
+  getMeteoraSdkLiquidityDistribution,
+} from './meteora.liquidity-distribution';
 
 const base = {
   strategy: 'spot' as const,
@@ -230,4 +235,150 @@ test('one display column per canonical bin keeps a 70-bin Spot DTO uniform', () 
   });
   assert.equal(result.bars.length, 70);
   assert.ok(result.bars.every((bar) => bar.height === 1 && bar.yValue === 1));
+});
+
+/* The mock pool: SOL / USDC at 59.88, bin step 10, range 57.87–61.94 (#1150). */
+const OWN_BASE = {
+  amountX: '0.05',
+  amountY: '2.00',
+  tokenXDecimals: 9,
+  tokenYDecimals: 6,
+  currentPrice: '59.88',
+  minPrice: '57.87',
+  maxPrice: '61.94',
+  binStep: 10,
+};
+
+function ownPreview(strategy: 'spot' | 'curve' | 'bid_ask', overrides: Record<string, unknown> = {}) {
+  const input = {
+    ...OWN_BASE, strategy, mode: 'both', ...overrides,
+  } as Parameters<typeof getMeteoraLiquidityDistribution>[0];
+  // The screen always plots one display column per canonical bin (the retained
+  // viewport fits the range), so the shape assertions use that exact mapping.
+  const logFactor = Math.log(1 + input.binStep / 10_000);
+  const minOffset = Math.log(Number(input.minPrice) / Number(input.currentPrice)) / logFactor;
+  const maxOffset = Math.log(Number(input.maxPrice) / Number(input.currentPrice)) / logFactor;
+  const binCount = Math.ceil(maxOffset) - Math.floor(minOffset) + 3;
+  const dist = getMeteoraLiquidityDistribution({ ...input, barCount: binCount });
+  assert.ok(dist.selectedColumns, 'a valid range must expose its display window');
+  const preview = getMeteoraOwnLiquidityPreview({
+    bars: dist.bars,
+    strategy,
+    selectedColumns: dist.selectedColumns,
+  });
+  assert.ok(preview.bins.length > 0);
+  return { dist, preview };
+}
+
+test('own-liquidity preview keeps Spot flat and shapes Curve and Bid Ask', () => {
+  const spot = ownPreview('spot', { mode: 'x_only', amountY: '' }).preview;
+  const spotVisible = spot.bins.filter((bin) => bin.height > 0);
+  assert.ok(spotVisible.length > 10);
+  assert.ok(Math.max(...spotVisible.map((bin) => bin.height))
+    - Math.min(...spotVisible.map((bin) => bin.height)) < 1e-9, 'Spot is flat');
+
+  const curve = ownPreview('curve', { mode: 'x_only', amountY: '' }).preview;
+  const bid = ownPreview('bid_ask', { mode: 'x_only', amountY: '' }).preview;
+  for (const preview of [curve, bid]) assert.equal(preview.priceSlot, spot.priceSlot);
+  const atPrice = curve.bins[spot.priceSlot]?.height ?? 0;
+  const away = curve.bins[curve.bins.length - 1]?.height ?? 0;
+  assert.ok(atPrice > away, 'Curve is thickest at the price');
+  assert.ok(curve.bins[Math.min(spot.priceSlot + 5, curve.bins.length - 1)]!.height < atPrice,
+    'Curve thins away from the price');
+  const bidAtPrice = bid.bins[spot.priceSlot]?.height ?? 0;
+  const bidAway = bid.bins[bid.bins.length - 1]?.height ?? 0;
+  assert.ok(bidAway > bidAtPrice, 'Bid Ask is thinnest at the price');
+  assert.notDeepEqual(curve.bins.map((bin) => bin.height), bid.bins.map((bin) => bin.height));
+  // Every displayed bar stays inside [floor, 1]; the price bin itself is dim.
+  for (const bin of curve.bins) {
+    assert.ok(bin.height === 0 || bin.height >= 3 / 52);
+    assert.ok(bin.height <= 1);
+  }
+});
+
+test('own-liquidity preview colors the sides by the price and scales them by value', () => {
+  const { dist, preview } = ownPreview('spot');
+  const below = preview.bins.filter((bin) => bin.belowPrice && bin.height > 0);
+  const above = preview.bins.filter((bin) => !bin.belowPrice && bin.height > 0);
+  assert.ok(below.length > 0 && above.length > 0);
+  // 0.05 SOL buys ~2.99 quote per bin; 2.00 USDC gives ~0.061 — the USDC side
+  // sits visibly lower, about the mock's 0.67 side factor.
+  const belowMax = Math.max(...below.map((bin) => bin.height));
+  const aboveMax = Math.max(...above.map((bin) => bin.height));
+  const ratio = belowMax / aboveMax;
+  assert.ok(ratio > 0.55 && ratio < 0.8, `side ratio ${ratio} should sit near 0.67`);
+  const solColumn = dist.bars[dist.selectedColumns!.last]?.xValue ?? 0;
+  assert.ok(solColumn > 0, 'the above-price side carries the SOL amount');
+  // The dashed price line never leaves the range bins.
+  assert.ok(preview.priceSlot > 0 && preview.priceSlot < preview.bins.length);
+});
+
+test('own-liquidity preview clamps the price slot at wholly one-sided ranges', () => {
+  const above = ownPreview('spot', { mode: 'x_only', amountY: '', minPrice: '59.90', maxPrice: '64.14' }).preview;
+  assert.equal(above.priceSlot, 0);
+  assert.ok(above.bins.every((bin) => !bin.belowPrice));
+  const below = ownPreview('spot', { mode: 'y_only', amountX: '', minPrice: '55.89', maxPrice: '59.80' }).preview;
+  assert.equal(below.priceSlot, below.bins.length);
+  assert.ok(below.bins.every((bin) => bin.belowPrice));
+});
+
+test('own-liquidity preview falls back to the pure shape curve before amounts', () => {
+  const spot = ownPreview('spot', { amountX: '0', amountY: '0' }).preview;
+  assert.ok(spot.bins.length > 10);
+  assert.ok(spot.bins.every((bin) => Math.abs(bin.height - 0.8) < 1e-9), 'Spot stays flat without data');
+  assert.ok(spot.bins.some((bin) => bin.belowPrice) && spot.bins.some((bin) => !bin.belowPrice));
+  const curve = ownPreview('curve', { amountX: '0', amountY: '0' }).preview;
+  const peak = curve.bins.reduce((max, bin) => Math.max(max, bin.height), 0);
+  const edge = Math.min(...curve.bins.map((bin) => bin.height));
+  assert.ok(peak > edge, 'Curve swells toward the price');
+  assert.ok(peak - edge > 0.15);
+  const bid = ownPreview('bid_ask', { amountX: '0', amountY: '0' }).preview;
+  const bidPeak = bid.bins.reduce((max, bin) => Math.max(max, bin.height), 0);
+  const bidEdge = Math.min(...bid.bins.map((bin) => bin.height));
+  assert.ok(bidPeak > bidEdge, 'Bid Ask grows away from the price');
+  assert.notDeepEqual(curve.bins, bid.bins);
+});
+
+test('SDK distribution locates the selected window and price columns exactly', () => {
+  const allocations = Array.from({ length: 4 }, (_, index) => ({
+    binId: index + 1,
+    xAtomic: '0', yAtomic: '1000000',
+  }));
+  const result = getMeteoraSdkLiquidityDistribution({
+    allocations, minBinId: -3, maxBinId: 3, activeBinId: 0, activePrice: '100', binStep: 25,
+    tokenXDecimals: 9, tokenYDecimals: 6, barCount: 7, selectedBinWindow: { minBinId: 1, maxBinId: 3 },
+  });
+  assert.deepEqual(result.selectedColumns, { first: 4, last: 6, price: 3 });
+  const inverted = getMeteoraSdkLiquidityDistribution({
+    allocations, minBinId: -3, maxBinId: 3, activeBinId: 0, activePrice: '100', binStep: 25,
+    tokenXDecimals: 9, tokenYDecimals: 6, barCount: 7, inverted: true,
+    selectedBinWindow: { minBinId: 1, maxBinId: 3 },
+  });
+  assert.deepEqual(inverted.selectedColumns, { first: 0, last: 2, price: 3 });
+  const noWindow = getMeteoraSdkLiquidityDistribution({
+    allocations, minBinId: -3, maxBinId: 3, activeBinId: 0, activePrice: '100', binStep: 25,
+    tokenXDecimals: 9, tokenYDecimals: 6, barCount: 7,
+  });
+  assert.equal(noWindow.selectedColumns, null);
+});
+
+test('estimate distribution centers the range window with rails at sparse spans', () => {
+  const result = getMeteoraLiquidityDistribution({ ...base, barCount: 56 });
+  assert.ok(result.selectedColumns);
+  const { first, last, price } = result.selectedColumns;
+  assert.ok(first >= 0 && price > first && price < last && last < result.bars.length,
+    'range brackets the price inside the displayed domain');
+  // The exact column-per-bin spans stay identity-mapped.
+  const logStep = Math.log(1.01);
+  const minOffset = Math.floor(Math.log(0.95) / logStep);
+  const maxOffset = Math.ceil(Math.log(1.05) / logStep);
+  const binCount = maxOffset - minOffset + 3; // domain adds one margin bin per side
+  const exact = getMeteoraLiquidityDistribution({ ...base, barCount: binCount });
+  if (exact.selectedColumns) {
+    assert.equal(exact.selectedColumns.last - exact.selectedColumns.first + 1,
+      maxOffset - minOffset + 1, '95..105 spans one bin per column');
+    assert.equal(exact.selectedColumns.price, 1 - minOffset, 'the price bin marks offset 0');
+  }
+  const none = getMeteoraLiquidityDistribution({ ...base, mode: 'none' });
+  assert.equal(none.selectedColumns, null);
 });

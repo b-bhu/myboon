@@ -16,7 +16,6 @@ import type {
   MeteoraPoolSummary,
   MeteoraPosition,
   MeteoraResult,
-  MeteoraStrategy,
   MeteoraExecutionPoolState,
   MeteoraPoolBinLiquidity,
   MeteoraWindow,
@@ -39,11 +38,13 @@ import {
 } from 'react-native';
 import {
   AutoFillControl,
+  FormLabelLine,
   FormSection,
   InlineNotice,
   PriceField,
   RangeVisualization,
   SegmentedControl,
+  StrategyShapeTiles,
   TokenAmountField,
 } from '@/features/meteora/components/MeteoraExecutionControls';
 import { METEORA_COLORS, METEORA_TINTS } from '@/features/meteora/meteora.theme';
@@ -66,6 +67,7 @@ import { applyDefaultTokenRange, getPositionTokenMode } from '@/features/meteora
 import { createMeteoraPositionCostKey, getMeteoraPositionCostShape } from '@/features/meteora/meteora.position-cost';
 import {
   getMeteoraLiquidityDistribution,
+  getMeteoraOwnLiquidityPreview,
   getMeteoraPoolLiquidityDistribution,
   getMeteoraSdkLiquidityDistribution,
 } from '@/features/meteora/meteora.liquidity-distribution';
@@ -78,6 +80,7 @@ import {
   getMeteoraPoolLiquidityViewport,
   getMeteoraPoolStateSnapshotKey,
   mergePositionDraftPatch,
+  meteoraFloorPriceToBin,
   meteoraNativeShortfall,
   priceDeltaLabel,
   rangeBinDeltaPatch,
@@ -99,7 +102,6 @@ import {
   decimalToAtomic,
   formatPoolPrice,
   formatMeteoraRangePrice,
-  movePriceByBins,
   normalizePoolPrice,
   isPositiveDecimal,
   previewSecondsRemaining,
@@ -154,36 +156,6 @@ const METEORA_NATIVE_SYMBOL = 'SOL';
 
 /** Narrow dev-fixture boundary; normal routes always use the connected wallet hook. */
 export type MeteoraScreenWalletOverride = ReturnType<typeof useWallet>;
-
-const STRATEGIES: {
-  id: MeteoraStrategy;
-  label: string;
-  description: string;
-  icon: 'blur-on' | 'show-chart' | 'swap-horiz';
-  strategy: MeteoraStrategy;
-}[] = [
-  {
-    id: 'spot',
-    strategy: 'spot',
-    label: 'Spot',
-    description: 'Even liquidity across the selected range',
-    icon: 'blur-on',
-  },
-  {
-    id: 'curve',
-    strategy: 'curve',
-    label: 'Curve',
-    description: 'More liquidity around the current price',
-    icon: 'show-chart',
-  },
-  {
-    id: 'bid_ask',
-    strategy: 'bid_ask',
-    label: 'Bid Ask',
-    description: 'Liquidity concentrated toward the range edges',
-    icon: 'swap-horiz',
-  },
-];
 
 export function MeteoraPoolPhaseTwoScreen({
   poolAddress,
@@ -308,7 +280,7 @@ export function MeteoraPoolPhaseTwoScreen({
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const [operationExplorerUrl, setOperationExplorerUrl] = useState<string | null>(null);
   const [recoveryNonce, setRecoveryNonce] = useState(0);
-  const [priceInverted, setPriceInverted] = useState(false);
+  const [priceInverted] = useState(false);
   const [priceInputText, setPriceInputText] = useState<Partial<Record<'min' | 'max', string>>>({});
   const [clock, setClock] = useState(Date.now());
   const [walletBalanceNonce, setWalletBalanceNonce] = useState(0);
@@ -1311,16 +1283,6 @@ export function MeteoraPoolPhaseTwoScreen({
   const chartBarCount = chartGeometry
     ? chartGeometry.domainMaxBin - chartGeometry.domainMinBin + 1
     : undefined;
-  const axisMinPrice = chartGeometry && rangePoolState
-    ? (priceInverted
-      ? reciprocalPrice(movePriceByBins(rangePoolState.activePrice, rangePoolState.binStep, chartGeometry.domainMaxBin - rangePoolState.activeBinId))
-      : movePriceByBins(rangePoolState.activePrice, rangePoolState.binStep, chartGeometry.domainMinBin - rangePoolState.activeBinId))
-    : '';
-  const axisMaxPrice = chartGeometry && rangePoolState
-    ? (priceInverted
-      ? reciprocalPrice(movePriceByBins(rangePoolState.activePrice, rangePoolState.binStep, chartGeometry.domainMinBin - rangePoolState.activeBinId))
-      : movePriceByBins(rangePoolState.activePrice, rangePoolState.binStep, chartGeometry.domainMaxBin - rangePoolState.activeBinId))
-    : '';
   const depositTokenMode = getPositionTokenMode(positionDraft, pool?.tokenX.decimals ?? 9, pool?.tokenY.decimals ?? 6, !!positionAddress);
   const sdkAllocationReady = !!preview?.strategyAllocation && !!chartGeometry && !!rangePoolState;
   // The live preview carries the official SDK allocator, including active-bin
@@ -1338,6 +1300,9 @@ export function MeteoraPoolPhaseTwoScreen({
       tokenYDecimals: pool?.tokenY.decimals ?? 6,
       inverted: priceInverted,
       barCount: chartBarCount,
+      selectedBinWindow: selectedLiquidityWindow
+        ? { minBinId: selectedLiquidityWindow.minBinId, maxBinId: selectedLiquidityWindow.maxBinId }
+        : null,
     })
     : getMeteoraLiquidityDistribution({
     strategy: addModePosition ? 'spot' : positionDraft.strategy,
@@ -1359,7 +1324,15 @@ export function MeteoraPoolPhaseTwoScreen({
     addModePosition, positionDraft.strategy, depositTokenMode, displayedAmountX, displayedAmountY,
     pool?.tokenX.decimals, pool?.tokenY.decimals, rangePoolState?.binStep, pool?.binStep, chartCurrentPrice,
     canonicalChartMinPrice, canonicalChartMaxPrice, priceInverted, rangePoolState?.activeBinId,
+    selectedLiquidityWindow,
   ]);
+  // The top preview layer: the person's own liquidity inside the selected
+  // range, one bar per bin, shaped and side-scaled by the allocation.
+  const ownLiquidityPreview = useMemo(() => getMeteoraOwnLiquidityPreview({
+    bars: liquidityDistribution.bars,
+    strategy: addModePosition ? 'spot' : positionDraft.strategy,
+    selectedColumns: liquidityDistribution.selectedColumns,
+  }), [liquidityDistribution, addModePosition, positionDraft.strategy]);
   const currentPoolLiquidity = poolLiquidityRequestKey && poolLiquidity?.key === poolLiquidityRequestKey
     ? poolLiquidity : null;
   const poolLiquidityState = poolLiquidityViewport
@@ -1442,6 +1415,27 @@ export function MeteoraPoolPhaseTwoScreen({
 
   function blurRangePrice(edge: 'min' | 'max') {
     markTouched('range');
+    const typed = priceInputText[edge];
+    if (typed && pool && !positionAddress && !executionBusy) {
+      // A price must sit on a bin edge, so what was typed floors to the edge at
+      // or below it when the field loses focus (bin step 10: 58.5 becomes the
+      // 58.45… bin shown as 58.45 — meteora.ag behavior). The percent, the bin
+      // count, the preview and a worked-out amount update through the draft.
+      const canonicalTyped = priceInverted ? reciprocalPrice(typed) : typed;
+      const snapped = meteoraFloorPriceToBin(
+        canonicalTyped,
+        rangePoolState,
+        pool.currentPrice,
+        pool.binStep,
+      );
+      if (snapped && snapped !== canonicalTyped) {
+        const canonicalEdge = priceInverted ? edge === 'min' ? 'max' : 'min' : edge;
+        updatePosition({
+          preset: 'manual',
+          [canonicalEdge === 'min' ? 'requestedMinPrice' : 'requestedMaxPrice']: snapped,
+        });
+      }
+    }
     if (!localRangeError) setPriceInputText((current) => ({ ...current, [edge]: undefined }));
   }
 
@@ -2038,92 +2032,66 @@ export function MeteoraPoolPhaseTwoScreen({
 
           {pool ? (
             <View style={styles.rangeSection}>
-              <View style={styles.rangeHeading}>
-                <View style={styles.rangeTitleRow}>
-                  <Text style={styles.rangeTitle}>Price Range</Text>
-                  {!positionAddress ? (
-                    <Pressable
-                      onPress={resetRange}
-                      disabled={executionBusy}
-                      accessibilityRole="button"
-                      accessibilityLabel="Reset price range"
-                      accessibilityState={{ disabled: executionBusy }}
-                      style={styles.rangeIconButton}
-                    >
-                      <MaterialIcons name="restart-alt" size={17} color={METEORA_COLORS.textDim} />
-                    </Pressable>
-                  ) : null}
-                </View>
-                <Pressable
-                  onPress={() => { setPriceInverted((inverted) => !inverted); setPriceInputText({}); }}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Invert price quote. Currently ${quoteLabel}`}
-                  style={styles.quoteToggle}
-                >
-                  <Text style={styles.quoteText}>{quoteLabel}</Text>
-                  <MaterialIcons name="swap-horiz" size={16} color={METEORA_COLORS.textDim} />
-                </Pressable>
-              </View>
               {!addModePosition ? (
-                <SegmentedControl
-                  value={positionDraft.strategy}
-                  onChange={(strategy) => updatePosition({ strategy })}
-                  accessibilityLabel="Liquidity distribution strategy"
-                  options={STRATEGIES}
-                  disabled={executionBusy}
-                />
+                <>
+                  <FormLabelLine left="Shape" />
+                  <StrategyShapeTiles
+                    value={positionDraft.strategy}
+                    onChange={(strategy) => updatePosition({ strategy })}
+                    accessibilityLabel="Liquidity distribution strategy"
+                    disabled={executionBusy}
+                  />
+                </>
               ) : null}
-                <RangeVisualization
-                bars={liquidityDistribution.bars}
+              <FormLabelLine
+                left={`Your range · ${pool.tokenX.symbol} + ${pool.tokenY.symbol}`}
+                right={(
+                  <>
+                    {liveBinCount !== null ? (
+                      <Text style={styles.formLabelHint}>{liveBinCount} bins</Text>
+                    ) : null}
+                    {!positionAddress ? (
+                      <Pressable
+                        onPress={resetRange}
+                        disabled={executionBusy}
+                        accessibilityRole="button"
+                        accessibilityLabel="Reset price range"
+                        accessibilityState={{ disabled: executionBusy }}
+                        hitSlop={8}
+                      >
+                        <Text style={styles.formLabelLink}>Reset</Text>
+                      </Pressable>
+                    ) : null}
+                  </>
+                )}
+              />
+              <RangeVisualization
+                bins={ownLiquidityPreview.bins}
+                priceSlot={ownLiquidityPreview.priceSlot}
+                priceLabel={formatMeteoraRangePrice(displayCurrentPrice || null, false, 2)}
                 poolLiquidityBars={poolLiquidityBars}
                 poolLiquidityState={poolLiquidityState}
+                onRetryPoolLiquidity={() => setPoolLiquidityNonce((value) => value + 1)}
                 tokenMode={depositTokenMode}
-                priceInverted={priceInverted}
+                tokenXSymbol={pool.tokenX.symbol}
+                tokenYSymbol={pool.tokenY.symbol}
                 interactive={!positionAddress && !executionBusy}
                 minLabel={formatMeteoraRangePrice(chartMinPrice)}
                 maxLabel={formatMeteoraRangePrice(chartMaxPrice)}
                 currentLabel={formatMeteoraRangePrice(displayCurrentPrice)}
-                quoteLabel={quoteLabel}
-                tokenXSymbol={pool.tokenX.symbol}
-                tokenYSymbol={pool.tokenY.symbol}
-                leftTokenSymbol={priceInverted ? pool.tokenX.symbol : pool.tokenY.symbol}
-                rightTokenSymbol={priceInverted ? pool.tokenY.symbol : pool.tokenX.symbol}
-                leftColor={priceInverted ? METEORA_COLORS.primary : METEORA_COLORS.accent}
-                rightColor={priceInverted ? METEORA_COLORS.accent : METEORA_COLORS.primary}
                 minPercent={chartGeometry?.minPercent}
                 maxPercent={chartGeometry?.maxPercent}
                 currentPercent={chartGeometry?.currentPercent}
                 dragBinSpan={chartGeometry?.binSpan}
-                axisMinLabel={formatMeteoraRangePrice(axisMinPrice || null)}
-                axisMaxLabel={formatMeteoraRangePrice(axisMaxPrice || null)}
                 onAdjustMin={(delta) => adjustRangePrice('min', delta)}
                 onAdjustMax={(delta) => adjustRangePrice('max', delta)}
                 onShiftRange={shiftRange}
               />
-              <Text style={styles.selectionExplanation} testID="meteora-live-bin-count">
-                {liveBinCount === null ? 'Calculating executable bins…' : `${liveBinCount} bins selected`}
-              </Text>
-              {poolLiquidityState === 'loading' ? (
-                <Text style={styles.selectionExplanation}>Loading real pool liquidity for these bins…</Text>
-              ) : null}
-              <Text style={styles.selectionExplanation} testID="meteora-distribution-source">
-                {sdkAllocationReady ? 'Live SDK strategy allocation' : 'Deposit distribution is an estimate until the SDK preview is ready.'}
-              </Text>
-              {poolLiquidityState === 'error' ? (
-                <Pressable
-                  onPress={() => setPoolLiquidityNonce((value) => value + 1)}
-                  accessibilityRole="button"
-                  accessibilityLabel="Retry pool liquidity"
-                >
-                  <Text style={styles.selectionExplanation}>Pool liquidity unavailable. Tap to retry.</Text>
-                </Pressable>
-              ) : null}
               <View style={styles.priceFields}>
                 <PriceField
-                  compact
                   label="Min Price"
                   value={priceInputText.min ?? displayMinPrice}
-                  displayValue={formatMeteoraRangePrice(displayMinPrice)}
+                  displayValue={formatMeteoraRangePrice(displayMinPrice || null, false, 2)}
                   suffix={priceDeltaLabel(displayMinPrice, displayCurrentPrice)}
                   disabled={!!positionAddress || executionBusy}
                   error={touched.range ? localRangeError : null}
@@ -2133,10 +2101,9 @@ export function MeteoraPoolPhaseTwoScreen({
                   onStep={(direction) => adjustRangePrice('min', direction === 'increment' ? 1 : -1)}
                 />
                 <PriceField
-                  compact
                   label="Max Price"
                   value={priceInputText.max ?? displayMaxPrice}
-                  displayValue={formatMeteoraRangePrice(displayMaxPrice)}
+                  displayValue={formatMeteoraRangePrice(displayMaxPrice || null, false, 2)}
                   suffix={priceDeltaLabel(displayMaxPrice, displayCurrentPrice)}
                   disabled={!!positionAddress || executionBusy}
                   error={touched.range ? localRangeError : null}
@@ -2977,47 +2944,22 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: METEORA_COLORS.border,
   },
-  rangeHeading: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  rangeTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  rangeTitle: {
-    color: METEORA_COLORS.text,
-    fontSize: 14,
-    lineHeight: 19,
-    fontWeight: '700',
-  },
-  rangeIconButton: {
-    width: 36,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  quoteToggle: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 6,
-    flexShrink: 1,
-  },
-  quoteText: {
-    color: METEORA_COLORS.textDim,
-    fontSize: 11,
-    lineHeight: 15,
-    flexShrink: 1,
-  },
   fieldErrorText: {
     color: METEORA_COLORS.negative,
     fontSize: 11,
     lineHeight: 15,
+  },
+  formLabelHint: {
+    color: METEORA_COLORS.textDim,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '600',
+  },
+  formLabelLink: {
+    color: METEORA_COLORS.accent,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700',
   },
   snapRows: {
     gap: 8,
