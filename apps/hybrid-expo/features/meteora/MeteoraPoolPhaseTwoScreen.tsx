@@ -52,7 +52,7 @@ import { MeteoraCostBanner, type MeteoraCostBannerState } from '@/features/meteo
 import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
 import { MeteoraPoolPositions } from '@/features/meteora/components/MeteoraPoolPositions';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
-import { MeteoraPositionReviewSheet } from '@/features/meteora/components/meteora-position-review-sheet';
+import { MeteoraPositionReviewStep } from '@/features/meteora/components/MeteoraPositionReviewStep';
 import { isMeteoraReviewCurrent, type MeteoraPositionReview } from '@/features/meteora/meteora.review';
 import { estimateAutoFillAmounts } from '@/features/meteora/meteora.auto-fill';
 import {
@@ -1906,7 +1906,22 @@ export function MeteoraPoolPhaseTwoScreen({
 
   const actionSheet = (
     <View style={styles.orderSheet}>
-      {activeTab === 'position' ? (
+      {review ? (
+        <MeteoraPositionReviewStep
+          pool={review.pool ?? null}
+          preview={review.preview ?? null}
+          strategy={review.strategy ?? 'spot'}
+          amountX={review.amountX ?? ''}
+          amountY={review.amountY ?? ''}
+          addMode={review.addMode ?? false}
+          confirmDisabled={!reviewCurrent}
+          blockerMessage={reviewBlocker}
+          costs={review.costs}
+          onClose={() => setReview(null)}
+          onConfirm={handleConfirmReview}
+          operationState={operationState}
+        />
+      ) : activeTab === 'position' ? (
         <>
           <View style={styles.amountSection}>
             {!positionAddress ? (
@@ -2167,7 +2182,7 @@ export function MeteoraPoolPhaseTwoScreen({
           onTouch={markTouched}
         />
       )}
-      {reviewCtaButton}
+      {!review && reviewCtaButton}
     </View>
   );
 
