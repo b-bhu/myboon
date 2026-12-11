@@ -17,6 +17,7 @@
     "test:wallet-summary": "tsx --test src/wallet-summary/*.test.ts src/wallet-summary/venues/*.test.ts",
     "test:phoenix": "tsx --test src/phoenix/*.test.ts",
     "test:coingecko": "tsx --test src/coingecko/*.test.ts",
+    "test:meteora": "tsx --test src/meteora/*.test.ts",
     "tokens:icons": "tsx scripts/fetch-token-icons.ts",
     "x402:pay": "tsx scripts/x402-pay.ts",
     "x402:usage": "tsx scripts/x402-usage.ts",
