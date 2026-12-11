@@ -56,7 +56,7 @@ import {
 import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
 import { MeteoraPoolPositions } from '@/features/meteora/components/MeteoraPoolPositions';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
-import { MeteoraPositionReviewSheet } from '@/features/meteora/components/meteora-position-review-sheet';
+import { MeteoraPositionReviewStep } from '@/features/meteora/components/MeteoraPositionReviewStep';
 import { isMeteoraReviewCurrent, type MeteoraPositionReview } from '@/features/meteora/meteora.review';
 import { estimateAutoFillAmounts } from '@/features/meteora/meteora.auto-fill';
 import {
@@ -1650,6 +1650,19 @@ export function MeteoraPoolPhaseTwoScreen({
   const reviewBlocker = !review || reviewCurrent ? null : previewExpired
     ? 'This quote expired. Go back to refresh and review the updated position.'
     : 'The position details changed. Go back and review the updated quote.';
+  // #1162: the step's "Set aside" line reuses the #1149 cost banner's two
+  // values — A is the effective estimate's nativeReserve (the "Total native
+  // required" row's source) and B its refundable sum — shown exactly as the
+  // banner shows them, never recomputed here.
+  const reviewSetAside = review && effectivePositionCost?.nativeReserve
+    ? `${effectivePositionCost.nativeReserve} ${METEORA_NATIVE_SYMBOL}`
+    : null;
+  const reviewComesBack = review && reviewSetAside
+    ? meteoraRefundableNativeSum(review.costs ?? review.preview.costs, METEORA_NATIVE_SYMBOL)
+    : null;
+  // While the action runs the swipe shows getMeteoraPreviewCta's busy label
+  // for the current operation state.
+  const reviewBusyLabel = cta.busy ? cta.label : null;
   // #1149: the reviewable create sheet surfaces the CTA label ("Review"); add
   // mode keeps its existing "Review position" button copy.
   const footerLabel = !walletReady ? 'Connect wallet' : canReview
@@ -1848,7 +1861,7 @@ export function MeteoraPoolPhaseTwoScreen({
   );
 
   // The moved position draft form — amount + range + distribution, with the
-  // Review CTA beneath it. Edit here, review, then execute; the review sheet
+  // Review CTA beneath it. Edit here, review, then execute; the review step
   // and every execution guard are unchanged.
   const reviewCtaButton = (
     <Pressable
@@ -1895,7 +1908,26 @@ export function MeteoraPoolPhaseTwoScreen({
 
   const actionSheet = (
     <View style={styles.orderSheet}>
-      {activeTab === 'position' ? (
+      {/* #1162: a non-null review steps this same bottom sheet to the Review
+          view — no modal; Back returns to the form below. */}
+      {review ? (
+        <MeteoraPositionReviewStep
+          pool={review.pool}
+          preview={review.preview}
+          strategy={review.strategy}
+          amountX={review.amountX}
+          amountY={review.amountY}
+          addMode={review.addMode}
+          costs={review.costs}
+          setAside={reviewSetAside}
+          comesBack={reviewComesBack}
+          confirmDisabled={!reviewCurrent}
+          blockerMessage={reviewBlocker}
+          busyLabel={reviewBusyLabel}
+          onBack={() => setReview(null)}
+          onConfirm={handleConfirmReview}
+        />
+      ) : activeTab === 'position' ? (
         <>
           <View style={styles.amountSection}>
             {!positionAddress ? (
@@ -2156,7 +2188,7 @@ export function MeteoraPoolPhaseTwoScreen({
           onTouch={markTouched}
         />
       )}
-      {reviewCtaButton}
+      {review ? null : reviewCtaButton}
     </View>
   );
 
@@ -2350,23 +2382,6 @@ export function MeteoraPoolPhaseTwoScreen({
         refreshing={refreshing}
         onRefresh={() => void onRefresh()}
         refreshEnabled={!executionBusy}
-      />
-
-      <MeteoraPositionReviewSheet
-        visible={!!review}
-        pool={review?.pool ?? null}
-        preview={review?.preview ?? null}
-        strategy={review?.strategy ?? 'spot'}
-        amountX={review?.amountX ?? ''}
-        amountY={review?.amountY ?? ''}
-        inverted={review?.inverted ?? false}
-        addMode={review?.addMode ?? false}
-        confirmDisabled={!reviewCurrent}
-        blockerMessage={reviewBlocker}
-        costs={review?.costs}
-        transactionCount={review?.transactionCount}
-        onClose={() => setReview(null)}
-        onConfirm={handleConfirmReview}
       />
 
       {/* #1124: the same-pair tiers sheet — the pool detail side, opened
