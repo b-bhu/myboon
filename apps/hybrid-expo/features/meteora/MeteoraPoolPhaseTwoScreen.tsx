@@ -279,6 +279,10 @@ export function MeteoraPoolPhaseTwoScreen({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewBlocker, setPreviewBlocker] = useState<string | null>(null);
   const [review, setReview] = useState<MeteoraPositionReview | null>(null);
+  // #1162 send-back: true from the swipe's confirm until the run leaves the
+  // busy states — it keeps the review step mounted so the swipe shows the
+  // getMeteoraPreviewCta busy label, then the review closes.
+  const [reviewClosing, setReviewClosing] = useState(false);
   const [operationState, setOperationState] = useState<MeteoraOperationState>('editing');
   const operationStateRef = useRef(operationState);
   operationStateRef.current = operationState;
@@ -1663,6 +1667,9 @@ export function MeteoraPoolPhaseTwoScreen({
   // While the action runs the swipe shows getMeteoraPreviewCta's busy label
   // for the current operation state.
   const reviewBusyLabel = cta.busy ? cta.label : null;
+  // While that run is active the step stays mounted: staleness and the
+  // blocker must not disable the swipe — the busy label shows instead.
+  const reviewActionBusy = reviewClosing && reviewBusyLabel !== null;
   // #1149: the reviewable create sheet surfaces the CTA label ("Review"); add
   // mode keeps its existing "Review position" button copy.
   const footerLabel = !walletReady ? 'Connect wallet' : canReview
@@ -1679,6 +1686,16 @@ export function MeteoraPoolPhaseTwoScreen({
       setReview(null);
     }
   }, [review, walletReady, wallet.address, pool?.address]);
+
+  // #1162 send-back: the review step stays mounted while its action runs so
+  // the swipe shows getMeteoraPreviewCta's busy label; the moment the run
+  // leaves the busy states the review closes and success/failure show as
+  // they do today (#1163 owns the dedicated states).
+  useEffect(() => {
+    if (!reviewClosing || cta.busy) return;
+    setReviewClosing(false);
+    setReview(null);
+  }, [reviewClosing, cta.busy]);
 
   function handlePrimaryAction() {
     if (!walletReady) {
@@ -1714,7 +1731,9 @@ export function MeteoraPoolPhaseTwoScreen({
       walletAddress: walletReady ? wallet.address : null,
       ready: canReview,
     })) return;
-    setReview(null);
+    // The review stays mounted while the action runs (the swipe carries the
+    // busy label); the close happens when the run leaves the busy states.
+    setReviewClosing(true);
     void handleExecute();
   }
 
@@ -1921,8 +1940,8 @@ export function MeteoraPoolPhaseTwoScreen({
           costs={review.costs}
           setAside={reviewSetAside}
           comesBack={reviewComesBack}
-          confirmDisabled={!reviewCurrent}
-          blockerMessage={reviewBlocker}
+          confirmDisabled={!reviewCurrent && !reviewActionBusy}
+          blockerMessage={reviewActionBusy ? null : reviewBlocker}
           busyLabel={reviewBusyLabel}
           onBack={() => setReview(null)}
           onConfirm={handleConfirmReview}
