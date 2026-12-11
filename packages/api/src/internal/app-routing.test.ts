@@ -38,6 +38,8 @@ test('routes catalog writes to their dedicated credential before broad internal 
     tokenUpstreamMaxPerRequest: 10,
     tokenUpstreamRequestBudgetMs: 1_000,
     tokenUpstreamQueueMax: 10,
+    coingeckoApiBase: 'https://pro-api.coingecko.com/api/v3',
+    coingeckoRpm: 60,
   }
   const app = createApp(config)
 
@@ -89,6 +91,8 @@ test('createApp mounts /internal/atlas behind caller keys (#958, #959 writes)', 
     tokenUpstreamMaxPerRequest: 10,
     tokenUpstreamRequestBudgetMs: 1_000,
     tokenUpstreamQueueMax: 10,
+    coingeckoApiBase: 'https://pro-api.coingecko.com/api/v3',
+    coingeckoRpm: 60,
   } satisfies ApiConfig)
 
   const anonymous = await app.request('/internal/atlas/signals')
@@ -161,6 +165,8 @@ function x402AppConfig(x402: Partial<ApiConfig>): ApiConfig {
     tokenUpstreamMaxPerRequest: 10,
     tokenUpstreamRequestBudgetMs: 1_000,
     tokenUpstreamQueueMax: 10,
+    coingeckoApiBase: 'https://pro-api.coingecko.com/api/v3',
+    coingeckoRpm: 60,
     ...x402,
   }
 }
