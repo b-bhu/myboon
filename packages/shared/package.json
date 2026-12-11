@@ -40,6 +40,11 @@
       "default": "./src/meteora/discovery.ts",
       "types": "./src/meteora/discovery.ts"
     },
+    "./meteora/data-validation": {
+      "import": "./src/meteora/data-validation.ts",
+      "default": "./src/meteora/data-validation.ts",
+      "types": "./src/meteora/data-validation.ts"
+    },
     "./spot": {
       "import": "./src/spot/index.ts",
       "default": "./src/spot/index.ts",

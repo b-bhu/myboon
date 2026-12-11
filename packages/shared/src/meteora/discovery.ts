@@ -50,3 +50,32 @@ export type MeteoraDiscoveryResponse =
       status: 'unavailable'
       reason: 'not_configured' | 'rate_limited' | 'plan_required' | 'upstream_error' | 'timeout'
     }
+
+// #1185: safety summary for one pool's long-tail token, built from CoinGecko
+// token info. Types only — the rule table lives in
+// `packages/api/src/meteora/safety.ts`.
+
+export type MeteoraRiskLevel = 'low' | 'medium' | 'high' | 'unknown'
+export interface MeteoraSafetyFlag { code: string; severity: 'warn' | 'danger'; label: string }
+export interface MeteoraPoolSafety {
+  poolAddress: string
+  token: MeteoraDiscoveryToken            // the assessed token
+  risk: MeteoraRiskLevel
+  flags: MeteoraSafetyFlag[]
+  facts: {
+    holderCount: number | null
+    top10HoldersPct: number | null
+    mintAuthority: boolean | null          // true = present (not renounced)
+    freezeAuthority: boolean | null
+    isHoneypot: 'yes' | 'no' | 'unknown'
+    gtScore: number | null
+    developerHoldingPct: number | null
+    hasWebsite: boolean
+    hasTwitter: boolean
+    hasTelegram: boolean
+  }
+}
+export type MeteoraPoolSafetyResponse =
+  | { status: 'ok'; fetchedAt: number; stale: boolean; safety: MeteoraPoolSafety }
+  | { status: 'not_found' }
+  | { status: 'unavailable'; reason: 'not_configured' | 'rate_limited' | 'plan_required' | 'upstream_error' | 'timeout' }
