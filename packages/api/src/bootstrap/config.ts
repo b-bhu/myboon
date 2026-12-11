@@ -60,6 +60,12 @@ export type ApiConfig = {
   swapTradingEnabled?: boolean
   calendarBackpackEnabled?: boolean
   birdeyeApiKey?: string
+  /** COINGECKO_API_KEY (#1183): server-held CoinGecko key; unset means Meteora CoinGecko routes return 503. */
+  coingeckoApiKey?: string
+  /** COINGECKO_API_BASE (#1183): CoinGecko base with the trailing slash removed. */
+  coingeckoApiBase: string
+  /** COINGECKO_RPM (#1183): upstream calls per sliding 60s window. */
+  coingeckoRpm: number
   solanaRpcUrl?: string
   solanaDevnetRpcUrl?: string
   polygonRpcUrl?: string
@@ -97,6 +103,15 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   if (!relayApiKey) {
     console.warn(
       '[api] RELAY_API_KEY is not set; wallet Move quote/status routes will return 503 until it is configured',
+    )
+  }
+
+  // CoinGecko (#1183): same degraded mode as Relay — a missing key is not a
+  // startup failure, the CoinGecko routes just report 503 until it is set.
+  const coingeckoApiKey = env.COINGECKO_API_KEY?.trim() || undefined
+  if (!coingeckoApiKey) {
+    console.warn(
+      '[api] COINGECKO_API_KEY is not set; Meteora CoinGecko routes will return 503 until it is configured',
     )
   }
 
@@ -194,6 +209,9 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     trustProxyHeaders: env.TRUST_PROXY_HEADERS === '1' || env.TRUST_PROXY_HEADERS === 'true',
     calendarBackpackEnabled: env.CALENDAR_BACKPACK_ENABLED !== '0' && env.CALENDAR_BACKPACK_ENABLED !== 'false',
     birdeyeApiKey: env.BIRDEYE_API_KEY?.trim() || undefined,
+    coingeckoApiKey,
+    coingeckoApiBase: (env.COINGECKO_API_BASE?.trim() || 'https://pro-api.coingecko.com/api/v3').replace(/\/+$/, ''),
+    coingeckoRpm: positiveInt('COINGECKO_RPM', 60),
   }
 }
 
