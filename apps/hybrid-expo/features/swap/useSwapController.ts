@@ -15,10 +15,16 @@ import {
   describeSwapError,
   plainSwapError,
   SwapExecutionError,
+  SwapOrderExpiredError,
   SwapPriceChangedError,
   warnSwapError,
   type PlainSwapError,
 } from '@/features/swap/swap.errors';
+import {
+  AUTO_SLIPPAGE_FLOOR_BPS,
+  autoSlippageFloorBps,
+  shouldRetrySwapBlock,
+} from '@/features/swap/swap.slippage';
 import { formatTokenAtomic } from '@/features/swap/swap.format';
 import {
   formatAtomicAmount,
@@ -423,6 +429,8 @@ export function useSwapController({
   const preparedWalletRef = useRef<{ address: string; sessionKey?: string } | null>(null);
   const quoteRef = useRef<SwapOrderResponse | null>(null);
   const quoteAtRef = useRef(0);
+  /** True while the quote on screen is the Auto re-ask at the 0.5% floor: the order build asks for the floor too, so the built order's minimum is the minimum on screen. */
+  const autoFloorQuoteRef = useRef(false);
   const immediateQuoteRef = useRef(false);
   const tokenResultsForRef = useRef<string | null>(null);
   const pairTouchedRef = useRef(false);
@@ -751,21 +759,33 @@ export function useSwapController({
     immediateQuoteRef.current = false;
     setQuoteRefreshing(true);
     const timer = setTimeout(() => {
-      void requestSwapOrder(
-        {
-          inputMint: inputToken.address,
-          outputMint: outputToken.address,
-          amountAtomic,
-          ...(slippageBps === undefined ? {} : { slippageBps }),
-        },
-        controller.signal,
-      )
+      const request = {
+        inputMint: inputToken.address,
+        outputMint: outputToken.address,
+        amountAtomic,
+        ...(slippageBps === undefined ? {} : { slippageBps }),
+      };
+      const show = (settled: SwapOrderResponse, onFloor: boolean) => {
+        if (controller.signal.aborted || sequence !== quoteSequence.current || !mountedRef.current) return;
+        quoteAtRef.current = Date.now();
+        autoFloorQuoteRef.current = onFloor;
+        setQuote(settled);
+        setQuoteError(null);
+        setQuoteRefreshing(false);
+      };
+      void requestSwapOrder(request, controller.signal)
         .then((nextQuote) => {
-          if (controller.signal.aborted || sequence !== quoteSequence.current || !mountedRef.current) return;
-          quoteAtRef.current = Date.now();
-          setQuote(nextQuote);
-          setQuoteError(null);
-          setQuoteRefreshing(false);
+          // On Auto a provider tolerance below 0.5% is raised: the same ask is repeated
+          // at the floor, so the minimum received on screen uses it. A tolerance of 50
+          // or more, and Fixed 0.5% and Custom, are used as they are.
+          const floorBps = slippageBps === undefined ? autoSlippageFloorBps(nextQuote.slippageBps) : null;
+          if (floorBps === null) {
+            show(nextQuote, false);
+            return;
+          }
+          return requestSwapOrder({ ...request, slippageBps: floorBps }, controller.signal).then((raised) =>
+            show(raised, true),
+          );
         })
         .catch((error) => {
           if (controller.signal.aborted || sequence !== quoteSequence.current) return;
@@ -1231,71 +1251,120 @@ export function useSwapController({
         onScreen.inAmountAtomic === amountAtomicNow
           ? onScreen
           : null;
-      if (!seen || Date.now() - quoteAtRef.current > QUOTE_STALE_MS) {
-        step = 'quote';
-        const fresh = await requestSwapOrder(quoteRequest);
-        if (!isCurrent()) return;
-        quoteAtRef.current = Date.now();
-        quoteRef.current = fresh;
-        setQuote(fresh);
-        if (seen && BigInt(fresh.outAmountAtomic) < BigInt(seen.minimumOutAmountAtomic))
+      // The minimum the person saw (the quote under the button when the swipe began, else
+      // the first quote this swipe shows): the one retry proceeds only at or above it.
+      let agreedMinimumOutAtomic: string | null = seen ? seen.minimumOutAmountAtomic : null;
+      let prepareRetried = false;
+      /** One pass of the prepare: a quote when the screen has none or a stale one, the
+          order for this wallet, a check of the transaction and a simulation. Null only
+          when the run was superseded or the same order is already being prepared. */
+      const prepareOrder = async (): Promise<Extract<SwapOrderResponse, { kind: 'signable' }> | null> => {
+        if (!seen || Date.now() - quoteAtRef.current > QUOTE_STALE_MS) {
+          step = 'quote';
+          const fresh = await requestSwapOrder(quoteRequest);
+          if (!isCurrent()) return null;
+          // On Auto a provider tolerance below 0.5% is raised: the same ask is repeated at
+          // the floor, so the minimum received, the order and the simulation all use it.
+          const floorBps = slippageBps === undefined ? autoSlippageFloorBps(fresh.slippageBps) : null;
+          const settled = floorBps === null ? fresh : await requestSwapOrder({ ...quoteRequest, slippageBps: floorBps });
+          if (!isCurrent()) return null;
+          autoFloorQuoteRef.current = floorBps !== null;
+          quoteAtRef.current = Date.now();
+          quoteRef.current = settled;
+          setQuote(settled);
+          if (seen && BigInt(settled.outAmountAtomic) < BigInt(seen.minimumOutAmountAtomic))
+            throw new SwapPriceChangedError();
+          if (
+            !seen &&
+            agreedMinimumOutAtomic !== null &&
+            BigInt(settled.outAmountAtomic) < BigInt(agreedMinimumOutAtomic)
+          )
+            throw new SwapPriceChangedError();
+          seen = settled;
+          if (agreedMinimumOutAtomic === null) agreedMinimumOutAtomic = settled.minimumOutAmountAtomic;
+          step = 'build';
+        }
+        // The order asks for the tolerance the quote on screen used: on that quote's
+        // floor, the built order and its simulation use 0.5% too.
+        const builtWithFloor =
+          slippageBps === undefined && autoFloorQuoteRef.current ? { slippageBps: AUTO_SLIPPAGE_FLOOR_BPS } : {};
+        const built = await requestSwapOrder({ ...quoteRequest, ...builtWithFloor, taker: executionWalletAddress });
+        if (!isCurrent()) return null;
+        if (built.kind !== 'signable')
+          throw new Error('The server did not return a signable transaction.');
+        if (
+          built.inputMint !== quoteRequest.inputMint ||
+          built.outputMint !== quoteRequest.outputMint ||
+          built.inAmountAtomic !== amountAtomicNow ||
+          built.taker !== executionWalletAddress
+        )
+          throw new Error('The order does not match the swap on screen.');
+        // The price the user saw is the price they agreed to: worse than its minimum means ask again.
+        if (BigInt(built.outAmountAtomic) < BigInt(seen.minimumOutAmountAtomic)) {
+          quoteAtRef.current = Date.now();
+          quoteRef.current = built;
+          setQuote(built);
           throw new SwapPriceChangedError();
-        seen = fresh;
-        step = 'build';
+        }
+        if (
+          agreedMinimumOutAtomic !== null &&
+          seen.minimumOutAmountAtomic !== agreedMinimumOutAtomic &&
+          BigInt(built.outAmountAtomic) < BigInt(agreedMinimumOutAtomic)
+        )
+          throw new SwapPriceChangedError();
+        const id = `${executionWalletAddress}:${built.requestId}`;
+        if (activeIntents.has(id)) return null;
+        activeIntents.add(id);
+        intentId = id;
+        setActiveOrder(built);
+        sessionRef.current = { ...sessionRef.current, preparedRequestId: built.requestId };
+        preparedWalletRef.current = {
+          address: executionWalletAddress,
+          sessionKey: executionWalletSession,
+        };
+        const validated = await requestValidateTransaction({
+          transactionBase64: built.transaction,
+          walletAddress: executionWalletAddress,
+        });
+        if (!isCurrent()) return null;
+        await requestSimulateTransaction({
+          transaction: validated.transaction,
+          connection: rpc,
+          walletAddress: executionWalletAddress,
+          inputMint: built.inputMint,
+          outputMint: built.outputMint,
+          inputAmountAtomic: built.inAmountAtomic,
+          maximumInputAmountAtomic: maximumReviewedInput(built),
+          maximumNetworkCostLamports: maximumReviewedNetworkCost(built),
+          minimumOutAmountAtomic: built.minimumOutAmountAtomic,
+        });
+        if (!isCurrent()) return null;
+        const currentBlockHeight = await rpc.getBlockHeight('confirmed');
+        if (!isCurrent()) return null;
+        if (BigInt(currentBlockHeight) + 10n >= BigInt(built.lastValidBlockHeight))
+          throw new SwapOrderExpiredError('The order is too close to expiry to sign.');
+        return built;
+      };
+      let prepared: Extract<SwapOrderResponse, { kind: 'signable' }> | null;
+      try {
+        prepared = await prepareOrder();
+      } catch (error) {
+        if (!isCurrent() || !shouldRetrySwapBlock(error, prepareRetried)) throw error;
+        // One silent answer to a blocked prepare, before anything is signed: the quote
+        // is fetched again and the order rebuilt once. The next block stops as today.
+        prepareRetried = true;
+        if (intentId) {
+          activeIntents.delete(intentId);
+          intentId = null;
+        }
+        seen = null;
+        prepared = await prepareOrder();
       }
-      const built = await requestSwapOrder({ ...quoteRequest, taker: executionWalletAddress });
-      if (!isCurrent()) return;
-      if (built.kind !== 'signable')
-        throw new Error('The server did not return a signable transaction.');
-      if (
-        built.inputMint !== quoteRequest.inputMint ||
-        built.outputMint !== quoteRequest.outputMint ||
-        built.inAmountAtomic !== amountAtomicNow ||
-        built.taker !== executionWalletAddress
-      )
-        throw new Error('The order does not match the swap on screen.');
-      // The price the user saw is the price they agreed to: worse than its minimum means ask again.
-      if (BigInt(built.outAmountAtomic) < BigInt(seen.minimumOutAmountAtomic)) {
-        quoteAtRef.current = Date.now();
-        quoteRef.current = built;
-        setQuote(built);
-        throw new SwapPriceChangedError();
-      }
+      if (prepared === null || !isCurrent()) return;
+      const built = prepared;
       // The reviewed order is the execution's record of both sides.
       order = built;
       executionOrder = built;
-      const id = `${executionWalletAddress}:${built.requestId}`;
-      if (activeIntents.has(id)) return;
-      activeIntents.add(id);
-      intentId = id;
-      setActiveOrder(built);
-      sessionRef.current = { ...sessionRef.current, preparedRequestId: built.requestId };
-      preparedWalletRef.current = {
-        address: executionWalletAddress,
-        sessionKey: executionWalletSession,
-      };
-      const validated = await requestValidateTransaction({
-        transactionBase64: built.transaction,
-        walletAddress: executionWalletAddress,
-      });
-      if (!isCurrent()) return;
-      await requestSimulateTransaction({
-        transaction: validated.transaction,
-        connection: rpc,
-        walletAddress: executionWalletAddress,
-        inputMint: built.inputMint,
-        outputMint: built.outputMint,
-        inputAmountAtomic: built.inAmountAtomic,
-        maximumInputAmountAtomic: maximumReviewedInput(built),
-        maximumNetworkCostLamports: maximumReviewedNetworkCost(built),
-        minimumOutAmountAtomic: built.minimumOutAmountAtomic,
-      });
-      if (!isCurrent()) return;
-      const currentBlockHeight = await rpc.getBlockHeight('confirmed');
-      if (!isCurrent()) return;
-      if (BigInt(currentBlockHeight) + 10n >= BigInt(built.lastValidBlockHeight))
-        throw new SwapPriceChangedError('The order is too close to expiry to sign.');
-
       step = 'sign';
       movePhase('awaiting_signature');
       const unsigned = VersionedTransaction.deserialize(Buffer.from(built.transaction, 'base64'));
