@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { describeSwapError, isNoRouteError, plainSwapError, SwapExecutionError, warnSwapError } from './swap.errors';
+import {
+  describeSwapError,
+  isNoRouteError,
+  plainSwapError,
+  SwapExecutionError,
+  SwapOrderExpiredError,
+  warnSwapError,
+} from './swap.errors';
 
 const coded = (code: string, extra: Record<string, unknown> = {}) => Object.assign(new Error(`raw ${code} text`), { code, ...extra });
 const sentence = (kind: Parameters<typeof plainSwapError>[0]) => {
@@ -10,6 +17,7 @@ const sentence = (kind: Parameters<typeof plainSwapError>[0]) => {
 
 test('the kinds read as the sentences in the spec table', () => {
   assert.equal(sentence('price-changed'), 'Price changed. Tap to see the new price.');
+  assert.equal(sentence('order-expired'), 'Quote expired. Tap to get a new quote.');
   assert.equal(sentence('slippage'), 'Price moved too much. Nothing was spent. Try again or raise slippage.');
   assert.equal(plainSwapError('no-sol').reason, 'Add a little SOL for network fees.');
   assert.equal(sentence('unavailable'), 'Swaps are unavailable right now. Try again in a minute.');
@@ -64,6 +72,19 @@ test('no route is only for a quote and only for refusals about the pair or amoun
   assert.equal(describeSwapError(refused, 'build').kind, 'unavailable');
   assert.equal(describeSwapError(coded('UPSTREAM_RATE_LIMITED'), 'quote').kind, 'unavailable');
   assert.equal(isNoRouteError(new Error('Jupiter request failed (503).')), false);
+});
+
+test('an order that ran out before signing says the quote expired, not the price changed', () => {
+  const expired = describeSwapError(new SwapOrderExpiredError('The order is too close to expiry to sign.'), 'build');
+  assert.equal(expired.kind, 'order-expired');
+  assert.equal(expired.reason, 'Quote expired.');
+  assert.equal(expired.action, 'Tap to get a new quote.');
+  assert.equal(expired.retryable, true);
+  assert.equal(describeSwapError(coded('ORDER_EXPIRED')).kind, 'order-expired');
+  assert.equal(describeSwapError(coded('ORDER_EXPIRED'), 'quote').kind, 'order-expired');
+  // The surviving price change keeps today's copy.
+  assert.equal(describeSwapError(coded('SIMULATED_OUTPUT_BELOW_MINIMUM')).kind, 'price-changed');
+  assert.equal(describeSwapError(coded('PRICE_CHANGED')).kind, 'price-changed');
 });
 
 test('raw details go to console.warn only', () => {

@@ -9,6 +9,7 @@
 export type SwapFailureKind =
   | 'rejected'
   | 'price-changed'
+  | 'order-expired'
   | 'slippage'
   | 'no-sol'
   | 'unavailable'
@@ -29,6 +30,7 @@ export interface PlainSwapError {
 const COPY: Record<SwapFailureKind, Omit<PlainSwapError, 'kind'>> = {
   rejected: { reason: '', action: '', retryable: true },
   'price-changed': { reason: 'Price changed.', action: 'Tap to see the new price.', retryable: true },
+  'order-expired': { reason: 'Quote expired.', action: 'Tap to get a new quote.', retryable: true },
   slippage: {
     reason: 'Price moved too much. Nothing was spent.',
     action: 'Try again or raise slippage.',
@@ -59,6 +61,15 @@ export class SwapPriceChangedError extends Error {
   constructor(message = 'The price moved beyond the quote the user saw.') {
     super(message);
     this.name = 'SwapPriceChangedError';
+  }
+}
+
+/** The order's life on the chain ran out before anything was signed; the quote is stale, the price is not. */
+export class SwapOrderExpiredError extends Error {
+  readonly code = 'ORDER_EXPIRED';
+  constructor(message = 'The order expired before it could be signed.') {
+    super(message);
+    this.name = 'SwapOrderExpiredError';
   }
 }
 
@@ -140,6 +151,7 @@ export function describeSwapError(
   if (stage === 'quote' && isNoRouteError(error)) return plainSwapError('no-route');
   if (code === 'INSUFFICIENT_SOL_FOR_FEES') return plainSwapError('no-sol');
   if (code === 'SIMULATED_OUTPUT_BELOW_MINIMUM' || code === 'PRICE_CHANGED') return plainSwapError('price-changed');
+  if (code === 'ORDER_EXPIRED') return plainSwapError('order-expired');
   if (code === 'SIMULATION_FAILED') return plainSwapError(chainErrorKind((details as { err?: unknown } | undefined)?.err));
   if (code === 'EXECUTE_FAILED') {
     return plainSwapError(chainErrorKind(typeof providerCode === 'number' ? `code ${providerCode}` : message));
