@@ -26,7 +26,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
-  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -57,7 +56,14 @@ import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
 import { MeteoraPoolPositions } from '@/features/meteora/components/MeteoraPoolPositions';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
 import { MeteoraPositionReviewStep } from '@/features/meteora/components/MeteoraPositionReviewStep';
+import { MeteoraCreateResult } from '@/features/meteora/components/MeteoraCreateResult';
 import { isMeteoraReviewCurrent, type MeteoraPositionReview } from '@/features/meteora/meteora.review';
+import {
+  createResultView,
+  type MeteoraCreateResultKind,
+  type MeteoraCreateResultRange,
+} from '@/features/meteora/meteora.create-result';
+import { rangeCurrentPrice } from '@/features/wallet/app-view/meteora-positions-view';
 import { estimateAutoFillAmounts } from '@/features/meteora/meteora.auto-fill';
 import {
   loadMeteoraAutoFillPreference,
@@ -161,6 +167,14 @@ const METEORA_NATIVE_SYMBOL = 'SOL';
 
 /** Narrow dev-fixture boundary; normal routes always use the connected wallet hook. */
 export type MeteoraScreenWalletOverride = ReturnType<typeof useWallet>;
+
+/**
+ * #1163: the Create position sheet's result after handleExecute ends — the
+ * view stays in the sheet (MeteoraCreateResult) instead of the old notices.
+ * Set once from the execution's final state (confirmed reads success, a
+ * thrown error reads error); the running action carries no result.
+ */
+type MeteoraPoolResult = { kind: MeteoraCreateResultKind; message: string };
 
 export function MeteoraPoolPhaseTwoScreen({
   poolAddress,
@@ -286,8 +300,18 @@ export function MeteoraPoolPhaseTwoScreen({
   const [operationState, setOperationState] = useState<MeteoraOperationState>('editing');
   const operationStateRef = useRef(operationState);
   operationStateRef.current = operationState;
-  const [operationMessage, setOperationMessage] = useState<string | null>(null);
+  // #1163: the message value stopped rendering on screen (the notices moved
+  // into the sheet's result view); the state and every setter stay — the
+  // adapter and recovery paths keep setting it.
+  const [, setOperationMessage] = useState<string | null>(null);
   const [operationExplorerUrl, setOperationExplorerUrl] = useState<string | null>(null);
+  // #1163: the sheet's result view — the review close effect keeps the
+  // review, the result view takes the sheet's content while this stands.
+  const [result, setResult] = useState<MeteoraPoolResult | null>(null);
+  // #1163: the result's exits ("View position", "Back to pool", "Close",
+  // "Close and check the position") close MarketScreen's sheet, which closes
+  // itself exactly when the supplied actionSheet content is null.
+  const [resultDismiss, setResultDismiss] = useState(false);
   const [recoveryNonce, setRecoveryNonce] = useState(0);
   const [priceInverted] = useState(false);
   const [priceInputText, setPriceInputText] = useState<Partial<Record<'min' | 'max', string>>>({});
@@ -1567,16 +1591,27 @@ export function MeteoraPoolPhaseTwoScreen({
       setOperationMessage(result.message);
       if (result.explorerUrl) setOperationExplorerUrl(result.explorerUrl);
       if (result.state === 'confirmed' || result.state === 'syncing') notifyWalletDataChanged();
+      // #1163: the result stays in the sheet — confirmed reads success, the
+      // other adapter states carry their own words as kind.
+      setResult({
+        kind: result.state === 'confirmed' ? 'success' : result.state,
+        message: result.message,
+      });
     } catch (error) {
       if (!execution.isCurrent()) return;
       setOperationState('error');
       setOperationMessage(error instanceof Error ? error.message : 'The transaction could not be completed');
+      setResult({
+        kind: 'error',
+        message: error instanceof Error ? error.message : 'The transaction could not be completed',
+      });
     } finally {
       executionRunningRef.current = false;
       if (!execution.isCurrent()) {
         setOperationState('editing');
         setOperationMessage(null);
         setOperationExplorerUrl(null);
+        setResult(null);
       }
       if (execution.finish(executionResultState)) {
         setRecoveryNonce((value) => value + 1);
@@ -1688,14 +1723,21 @@ export function MeteoraPoolPhaseTwoScreen({
   }, [review, walletReady, wallet.address, pool?.address]);
 
   // #1162 send-back: the review step stays mounted while its action runs so
-  // the swipe shows getMeteoraPreviewCta's busy label; the moment the run
-  // leaves the busy states the review closes and success/failure show as
-  // they do today (#1163 owns the dedicated states).
+  // the swipe shows getMeteoraPreviewCta's busy label. #1163: when the run
+  // leaves the busy states the result view replaces the review in the sheet —
+  // the review object itself stays, so the strip's Retry can return to the
+  // same Review view while its preview is still current.
   useEffect(() => {
     if (!reviewClosing || cta.busy) return;
     setReviewClosing(false);
-    setReview(null);
   }, [reviewClosing, cta.busy]);
+
+  // #1163: a pool change ends the shown result — the sheet falls back to the
+  // review or the form (the review's own currentness check covers staleness).
+  useEffect(() => {
+    if (!pool) return;
+    setResult(null);
+  }, [pool]);
 
   function handlePrimaryAction() {
     if (!walletReady) {
@@ -1709,6 +1751,8 @@ export function MeteoraPoolPhaseTwoScreen({
     }
     if (!canReview || !preview || !pool || !wallet.address) return;
     Keyboard.dismiss();
+    // #1163: a new Review clears a standing result.
+    setResult(null);
     setReview({
       pool,
       preview,
@@ -1736,6 +1780,67 @@ export function MeteoraPoolPhaseTwoScreen({
     setReviewClosing(true);
     void handleExecute();
   }
+
+  // ── Result view exits (#1163) ────────────────────────────────────────────────
+
+  /**
+   * The success result's exits clear the standing result, drop the review and
+   * close the sheet. They also reset the operation session exactly like the
+   * pool change does — the sheet footer no longer carries the success
+   * ("Position created") label, so a dismissed success must land back on a
+   * fresh form when the sheet reopens.
+   */
+  function dismissSuccessResult() {
+    setResult(null);
+    setReview(null);
+    setOperationState('editing');
+    setOperationMessage(null);
+    setOperationExplorerUrl(null);
+    setResultDismiss(true);
+  }
+
+  /** "View position": close the sheet and open the Wallet's Meteora view. */
+  function handleResultViewPosition() {
+    dismissSuccessResult();
+    router.navigate({ pathname: '/', params: { openApp: 'meteora' } });
+  }
+
+  /** "Back to pool": close the sheet; the pool screen's "Your positions
+   *  here" list reloads via the notifyWalletDataChanged the run already
+   * fired (as today). */
+  function handleResultBackToPool() {
+    dismissSuccessResult();
+  }
+
+  /** Retry (cancelled, error): back to the Review view with the same preview
+   * while it is still current, else to the form. */
+  function handleResultRetry() {
+    setResult(null);
+    if (!reviewCurrent) setReview(null);
+  }
+
+  /** Close (cancelled, error): clear the result and close the sheet. */
+  function handleResultClose() {
+    setResult(null);
+    setReview(null);
+    setResultDismiss(true);
+  }
+
+  /** "Close and check the position" (partial, syncing, submitted): close the
+   * sheet and open the Wallet's Meteora view; no second submit is possible. */
+  function handleResultCloseAndCheck() {
+    setResult(null);
+    setReview(null);
+    setResultDismiss(true);
+    router.navigate({ pathname: '/', params: { openApp: 'meteora' } });
+  }
+
+  // The result view's dismissal closes MarketScreen's sheet: it renders the
+  // action sheet gone for one commit, then drops the request.
+  useEffect(() => {
+    if (!resultDismiss) return;
+    setResultDismiss(false);
+  }, [resultDismiss]);
 
   // ── Shared-frame composition (#651) ─────────────────────────────────────────
 
@@ -1844,38 +1949,10 @@ export function MeteoraPoolPhaseTwoScreen({
           message={warning.message}
         />
       ))}
-      {operationMessage ? (
-        <InlineNotice
-          tone={
-            operationState === 'success'
-              ? 'success'
-              : operationState === 'error' || operationState === 'partial'
-                ? 'error'
-                : 'pending'
-          }
-          title={
-            operationState === 'success'
-              ? 'Complete'
-              : operationState === 'error' || operationState === 'partial'
-                ? 'Needs attention'
-                : 'Transaction status'
-          }
-          message={operationMessage}
-        />
-      ) : null}
-      {operationExplorerUrl ? (
-        <Pressable
-          accessibilityRole="link"
-          accessibilityLabel="Open transaction in Solana Explorer"
-          onPress={() => {
-            void Linking.openURL(operationExplorerUrl);
-          }}
-          style={styles.explorerLink}
-        >
-          <MaterialIcons name="open-in-new" size={16} color={METEORA_COLORS.accent} />
-          <Text style={styles.explorerLinkText}>View transaction</Text>
-        </Pressable>
-      ) : null}
+      {/* #1163: the old "Complete" / "Needs attention" / "Transaction status"
+          notices and the on-screen "View transaction" link are gone; the
+          create sheet's execution result now shows inside the sheet itself
+          (MeteoraCreateResult, with the link under its buttons). */}
     </View>
   );
 
@@ -1925,11 +2002,62 @@ export function MeteoraPoolPhaseTwoScreen({
     </Pressable>
   );
 
+  // ── Result view model (#1163) ────────────────────────────────────────────────
+  // The strip words, buttons and range tag come from the pure helper; the
+  // executed amounts and the executed range (as the Review view shows it)
+  // come from the review the run used, and the tag and marker read the pool's
+  // current price. A pool change would clear the result before these could
+  // go stale on screen.
+  const resultAmounts = review && pool
+    ? [
+      ...(isPositiveDecimal(review.amountX) ? [`${review.amountX} ${pool.tokenX.symbol}`] : []),
+      ...(isPositiveDecimal(review.amountY) ? [`${review.amountY} ${pool.tokenY.symbol}`] : []),
+    ]
+    : [];
+  const resultRange: MeteoraCreateResultRange | null = useMemo(() => {
+    if (!review || !pool) return null;
+    const min = review.preview.executableMinPrice;
+    const max = review.preview.executableMaxPrice;
+    if (!min || !max) return null;
+    const minValue = Number(min);
+    const maxValue = Number(max);
+    if (!Number.isFinite(minValue) || !Number.isFinite(maxValue)) return null;
+    return {
+      min: minValue,
+      max: maxValue,
+      text: `${formatMeteoraRangePrice(min)} – ${formatMeteoraRangePrice(max)}`,
+    };
+  }, [review, pool]);
+  const resultView = result
+    ? createResultView({
+      kind: result.kind,
+      message: result.message,
+      amounts: resultAmounts,
+      pair: pool ? `${pool.tokenX.symbol} / ${pool.tokenY.symbol}` : '—',
+      range: resultRange,
+      price: pool ? rangeCurrentPrice(pool.currentPrice) : null,
+      addMode: !!addModePosition,
+    })
+    : null;
+
   const actionSheet = (
     <View style={styles.orderSheet}>
-      {/* #1162: a non-null review steps this same bottom sheet to the Review
-          view — no modal; Back returns to the form below. */}
-      {review ? (
+      {/* #1163: the execution's result stays in the sheet; the review and the
+          form return through Retry and the strip's exits. */}
+      {result && resultView ? (
+        <MeteoraCreateResult
+          kind={result.kind}
+          view={resultView}
+          range={resultRange}
+          price={pool ? rangeCurrentPrice(pool.currentPrice) : null}
+          explorerUrl={operationExplorerUrl}
+          onViewPosition={handleResultViewPosition}
+          onBackToPool={handleResultBackToPool}
+          onRetry={handleResultRetry}
+          onClose={handleResultClose}
+          onCloseAndCheck={handleResultCloseAndCheck}
+        />
+      ) : review ? (
         <MeteoraPositionReviewStep
           pool={review.pool}
           preview={review.preview}
@@ -2207,7 +2335,9 @@ export function MeteoraPoolPhaseTwoScreen({
           onTouch={markTouched}
         />
       )}
-      {review ? null : reviewCtaButton}
+      {/* #1163: the result view owns the sheet's buttons — the form's footer
+          only returns with the review and the result gone. */}
+      {review || result ? null : reviewCtaButton}
     </View>
   );
 
@@ -2391,7 +2521,10 @@ export function MeteoraPoolPhaseTwoScreen({
             ...actionBarLine,
             footnote: actionBarFootnote,
           },
-    actionSheet,
+    // #1163: the result's exits close MarketScreen's sheet by rendering the
+    // content gone for one commit (its own effect reacts to a null
+    // actionSheet); the next render restores the form/review content.
+    actionSheet: resultDismiss ? null : actionSheet,
   };
 
   return (
@@ -3052,20 +3185,6 @@ const styles = StyleSheet.create({
     padding: 12,
     borderRadius: tokens.radius.md,
     backgroundColor: METEORA_COLORS.surface,
-  },
-  explorerLink: {
-    minHeight: 44,
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 4,
-  },
-  explorerLinkText: {
-    color: METEORA_COLORS.accent,
-    fontSize: 11,
-    lineHeight: 16,
-    fontWeight: '700',
   },
   previewRow: {
     minHeight: 22,
