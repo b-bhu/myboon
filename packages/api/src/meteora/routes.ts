@@ -4,7 +4,7 @@
 // only slices the service's cached, enriched list.
 
 import { Hono, type Context } from 'hono'
-import { assertPublicKey } from '@myboon/shared/meteora'
+import { assertSolanaAddress } from '@myboon/shared/meteora/data-validation'
 import { createMeteoraDiscovery } from './discovery.js'
 import { createMeteoraSafety } from './safety.js'
 import type {
@@ -71,7 +71,7 @@ function safetyHandler(safety: MeteoraSafetyService) {
     // bytes; the route answers 400 before any upstream call.
     const address = c.req.param('address') ?? ''
     try {
-      assertPublicKey(address, 'address')
+      assertSolanaAddress(address, 'address')
     } catch {
       return c.json({ error: 'Bad request', detail: ADDRESS_DETAIL }, 400)
     }
