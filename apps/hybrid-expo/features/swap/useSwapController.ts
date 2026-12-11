@@ -29,6 +29,16 @@ import {
 } from '@/features/swap/swap.math';
 import { createSwapPairMemory } from '@/features/swap/swap.pair-memory';
 import {
+  settledSwapBalancesFromTransaction,
+  type SwapConfirmedTransactionLike,
+  type SwapSettledBalances,
+} from '@/features/swap/swap-settle-balances';
+import {
+  createSwapSignatureWatch,
+  type SwapSignatureOutcome,
+  type SwapSignatureWatch,
+} from '@/features/swap/swap-signature-watch';
+import {
   createSwapPendingStore,
   isPendingSwapExpired,
   shouldDiscardExpiredPendingSwap,
@@ -42,6 +52,7 @@ import type { SwapControllerDependencies } from '@/features/swap/swap.controller
 import type {
   PendingSwapExecution,
   SwapEntryMode,
+  SwapExecuteResponse,
   SwapExecutionPhase,
   SwapOrderResponse,
   SwapSide,
@@ -95,6 +106,8 @@ interface SwapBalanceWaitState {
   startedAt: number;
   /** True once the limit passed without a change: the receive line says to pull to refresh. */
   still: boolean;
+  /** The two balances the confirmed transaction shows. Feed reads that have not caught up above these keep them on the cards. */
+  settled?: Record<string, string> | null;
 }
 /** Remote token search follows typing after this pause. */
 export const TOKEN_SEARCH_DEBOUNCE_MS = 250;
@@ -430,6 +443,10 @@ export function useSwapController({
   const pendingSequenceRef = useRef(0);
   // Mirrors balanceWait for code that runs outside a render (interval ticks, reads in flight).
   const balanceWaitRef = useRef<SwapBalanceWaitState | null>(null);
+  /** The signature watch of the running swap, if the execute call has started. */
+  const signatureWatchRef = useRef<SwapSignatureWatch | null>(null);
+  /** True once this swap's outcome (confirmed or failed) was claimed and shown. */
+  const settledClaimRef = useRef(false);
   const walletAddressRef = useRef(wallet.address);
   const walletSessionRef = useRef(wallet.sessionKey);
   const previousModeRef = useRef(mode);
@@ -536,8 +553,12 @@ export function useSwapController({
   const stopBalanceWait = useCallback(() => setBalanceWaitCurrent(null), [setBalanceWaitCurrent]);
   /** Record what the wallet held before the swap: the bar the balance feed must rise above. */
   const startBalanceWait = useCallback(
-    (mint: string, baseline: string | null) =>
-      setBalanceWaitCurrent({ mint, baseline, startedAt: Date.now(), still: false }),
+    (
+      mint: string,
+      baseline: string | null,
+      settled: Record<string, string> | null = null,
+    ) =>
+      setBalanceWaitCurrent({ mint, baseline, startedAt: Date.now(), still: false, settled }),
     [setBalanceWaitCurrent],
   );
 
@@ -572,6 +593,26 @@ export function useSwapController({
           walletAddressRef.current === address &&
           walletSessionRef.current === sessionKey
         ) {
+          // While a settled confirm's catch-up runs, a feed read that has not
+          // reached the confirmed transaction's balances yet does not lower the
+          // cards back to the stale values; once it does, the feed is fresh.
+          const wait = balanceWaitRef.current;
+          if (wait?.settled) {
+            const settledAfter = wait.settled[wait.mint];
+            const feedAfter = next[wait.mint];
+            const caughtUp =
+              settledAfter !== undefined &&
+              feedAfter !== undefined &&
+              /^\d+$/.test(settledAfter) &&
+              /^\d+$/.test(feedAfter) &&
+              BigInt(feedAfter) >= BigInt(settledAfter);
+            if (caughtUp) {
+              stopBalanceWait();
+              refreshWalletData();
+            } else {
+              next = { ...next, ...wait.settled };
+            }
+          }
           setBalances(next);
           if (held) setHeldTokens(held);
           setBalancesResolved(true);
@@ -598,13 +639,14 @@ export function useSwapController({
         throw error;
       }
     },
-    [getWalletBalances, spotClient, wallet.address, wallet.connected, wallet.sessionKey],
+    [getWalletBalances, refreshWalletData, spotClient, stopBalanceWait, wallet.address, wallet.connected, wallet.sessionKey],
   );
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      signatureWatchRef.current?.stop();
       quoteSequence.current += 1;
       balanceRequestRef.current += 1;
       pendingSequenceRef.current += 1;
@@ -622,6 +664,9 @@ export function useSwapController({
   useEffect(() => {
     const wait = balanceWaitRef.current;
     if (!wait) return;
+    // A settled confirm's catch-up stops from its own feed reads in loadBalances:
+    // the balances it keeps on the cards already show the change.
+    if (wait.settled) return;
     const moved = balances[wait.mint];
     if (moved !== undefined && (wait.baseline === null || BigInt(moved) > BigInt(wait.baseline))) {
       refreshWalletData();
@@ -1014,6 +1059,10 @@ export function useSwapController({
     }
     preparingReviewRef.current = true;
     const sequence = ++preparationSequenceRef.current;
+    settledClaimRef.current = false;
+    // A superseded run's watch has no verdict to give this one.
+    signatureWatchRef.current?.stop();
+    signatureWatchRef.current = null;
     const executionWalletAddress = wallet.address;
     const executionWalletSession = wallet.sessionKey;
     const isCurrent = () =>
@@ -1032,6 +1081,116 @@ export function useSwapController({
         next === 'unknown';
       setPhase(next);
     };
+    // The chain decides beside the server call: the watch and the run the
+    // settle helpers serve outlive this async run into the unknown recovery,
+    // so their guards accept everything but a replaced run or wallet.
+    const isRecoverable = () =>
+      sequence === preparationSequenceRef.current &&
+      activeRef.current &&
+      mountedRef.current &&
+      walletAddressRef.current === executionWalletAddress &&
+      walletSessionRef.current === executionWalletSession;
+    let step: 'quote' | 'build' | 'sign' | 'send' = 'build';
+    let order: Extract<SwapOrderResponse, { kind: 'signable' }> | null = null;
+    let intentId: string | null = null;
+    let executionStarted = false;
+    let submittedPending: PendingSwapExecution | null = null;
+    let receivedBalanceBefore: string | null = null;
+    let executionSignature: string | null = null;
+    let executionOrder: Extract<SwapOrderResponse, { kind: 'signable' }> | null = null;
+    let executionResponse: SwapExecuteResponse | null = null;
+    let signatureWatch: SwapSignatureWatch | null = null;
+    const fallbackReceivedAtomic = () =>
+      executionResponse?.outputAmountResultAtomic ?? executionResponse?.totalOutputAmountAtomic ?? null;
+    /** The wallet's before-and-after balances the confirmed transaction shows. */
+    const settledFromTransaction = async (): Promise<SwapSettledBalances | null> => {
+      const confirmedOrder = executionOrder;
+      if (!confirmedOrder || !executionSignature) return null;
+      const read = async () => {
+        // The RPC response structurally matches the parse's slice; the versioned
+        // message types are a wider union than the read needs.
+        const confirmed = (await rpc.getTransaction(executionSignature!, {
+          maxSupportedTransactionVersion: 0,
+          commitment: 'confirmed',
+        })) as unknown as SwapConfirmedTransactionLike | null;
+        return confirmed
+          ? settledSwapBalancesFromTransaction(confirmed, {
+              inputMint: confirmedOrder.inputMint,
+              outputMint: confirmedOrder.outputMint,
+              walletAddress: executionWalletAddress,
+            })
+          : null;
+      };
+      try {
+        // The ledger can lag its own confirmation by a beat: one more read back to
+        // back; anything still missing leaves the receipt to the server's amount.
+        return (await read()) ?? (await read());
+      } catch {
+        // A read that fails leaves the receipt to the server's amount.
+        return null;
+      }
+    };
+    /** Confirms on screen: chain balances first, then the existing side effects. */
+    const settleSwapConfirmed = async (
+      guard: () => boolean,
+      balancesCopy: string,
+    ): Promise<void> => {
+      if (!guard() || settledClaimRef.current || phaseRef.current === 'confirmed') return;
+      settledClaimRef.current = true;
+      signatureWatch?.stop();
+      const confirmedOrder = executionOrder;
+      if (!confirmedOrder) return;
+      const settled = await settledFromTransaction();
+      await swapPendingStore.remove(confirmedOrder.requestId).catch(() => null);
+      if (!guard()) return;
+      spotClient.clearCache();
+      if (settled) setBalances((current) => ({ ...current, ...settled.balances }));
+      startBalanceWait(confirmedOrder.outputMint, receivedBalanceBefore, settled?.balances ?? null);
+      const refreshed = await loadBalances(true)
+        .then((next) => next !== null)
+        .catch(() => false);
+      if (!guard()) return;
+      refreshWalletData();
+      setResultMessage(refreshed ? balancesCopy : 'Swap confirmed. Refresh Wallet to update balances.');
+      setReceivedAtomic(settled ? settled.receivedAtomic : fallbackReceivedAtomic());
+      await Promise.resolve(notifySuccess()).catch(() => null);
+      if (!guard()) return;
+      setPendingReady(true);
+      movePhase('confirmed');
+    };
+    /** Fails on screen from the chain's own verdict, with its existing copy. */
+    const failFromChain = async (
+      guard: () => boolean,
+      executionError: SwapExecutionError,
+    ): Promise<void> => {
+      const confirmedOrder = executionOrder;
+      if (!confirmedOrder || !guard() || settledClaimRef.current) return;
+      settledClaimRef.current = true;
+      signatureWatch?.stop();
+      await swapPendingStore.remove(confirmedOrder.requestId).catch(() => null);
+      if (!guard()) return;
+      warnSwapError('execute', executionError);
+      setPendingReady(true);
+      setFailure(describeSwapError(executionError, 'send'));
+      setActiveOrder(null);
+      movePhase('failed');
+    };
+    const applyChainVerdict = async (
+      verdict: SwapSignatureOutcome,
+      guard: () => boolean,
+    ): Promise<void> => {
+      if (verdict.kind === 'confirmed') {
+        await settleSwapConfirmed(guard, 'The transaction was confirmed and balances have been refreshed.');
+        return;
+      }
+      if (verdict.kind === 'failed') {
+        await failFromChain(guard, new SwapExecutionError(verdict.reason ?? 'The transaction failed on Solana.', null));
+        return;
+      }
+      if (verdict.kind === 'expired') {
+        await failFromChain(guard, new SwapExecutionError('The swap order expired on Solana before it could land; nothing was spent.', null));
+      }
+    };
     setFailure(null);
     setTerminalSignature(null);
     setUnknownRequestId(null);
@@ -1041,18 +1200,13 @@ export function useSwapController({
     // A new swap is its own catch-up: the previous one stops when this one starts.
     stopBalanceWait();
     movePhase('preparing');
-    let step: 'quote' | 'build' | 'sign' | 'send' = 'build';
-    let order: Extract<SwapOrderResponse, { kind: 'signable' }> | null = null;
-    let intentId: string | null = null;
-    let executionStarted = false;
-    let submittedPending: PendingSwapExecution | null = null;
     try {
       const latestBalances = await loadBalances(true);
       if (!isCurrent()) return;
       const latestBalance = latestBalances?.[inputToken.address];
       // What the receive token showed before the swap: the bar a confirmed swap waits
       // for the balance feed to rise above.
-      const receivedBalanceBefore = latestBalances?.[outputToken.address] ?? null;
+      receivedBalanceBefore = latestBalances?.[outputToken.address] ?? null;
       if (
         !isAtomicAmountAtLeast(latestBalance, amountAtomicNow) ||
         (inputToken.address === SOL.address &&
@@ -1107,7 +1261,9 @@ export function useSwapController({
         setQuote(built);
         throw new SwapPriceChangedError();
       }
+      // The reviewed order is the execution's record of both sides.
       order = built;
+      executionOrder = built;
       const id = `${executionWalletAddress}:${built.requestId}`;
       if (activeIntents.has(id)) return;
       activeIntents.add(id);
@@ -1176,44 +1332,52 @@ export function useSwapController({
         return;
       }
       setTerminalSignature(localSignature);
+      executionSignature = localSignature;
       movePhase('executing');
       executionStarted = true;
+      // The chain watches its own signature beside the server call; the first
+      // definite answer between the two decides.
+      const chainWatch = createSwapSignatureWatch({
+        connection: rpc,
+        signature: localSignature,
+        lastValidBlockHeight: built.lastValidBlockHeight,
+      });
+      signatureWatch = chainWatch;
+      signatureWatchRef.current = chainWatch;
+      void chainWatch.outcome().then(async (verdict) => {
+        if (verdict.kind === 'unsettled') return;
+        await applyChainVerdict(verdict, isRecoverable);
+      });
       const result = await requestExecuteSwap({
         signedTransaction: signedBase64,
         requestId: built.requestId,
         lastValidBlockHeight: built.lastValidBlockHeight,
       });
+      executionResponse = result;
       if (!isCurrent()) {
-        await swapPendingStore
-          .save({ ...submittedPending, outcome: 'unknown', updatedAt: new Date().toISOString() })
-          .catch(() => null);
+        if (!settledClaimRef.current)
+          await swapPendingStore
+            .save({ ...submittedPending, outcome: 'unknown', updatedAt: new Date().toISOString() })
+            .catch(() => null);
         return;
       }
+      // The chain already decided while the answer was under way.
+      if (settledClaimRef.current) return;
       setTerminalSignature(result.signature ?? localSignature);
       setResultMessage(result.message);
-      const settleConfirmed = async (balancesCopy: string) => {
-        await swapPendingStore.remove(built.requestId);
-        if (!isCurrent()) return false;
-        spotClient.clearCache();
-        const refreshed = await loadBalances(true)
-          .then((next) => next !== null)
-          .catch(() => false);
-        if (!isCurrent()) return false;
-        refreshWalletData();
-        setResultMessage(refreshed ? balancesCopy : 'Swap confirmed. Refresh Wallet to update balances.');
-        setReceivedAtomic(result.outputAmountResultAtomic ?? result.totalOutputAmountAtomic ?? null);
-        await Promise.resolve(notifySuccess()).catch(() => null);
-        if (!isCurrent()) return false;
-        setPendingReady(true);
-        movePhase('confirmed');
-        // The balance feed often lags the confirmation: keep reading until the received
-        // token shows more than it did before the swap, or for at most SWAP_BALANCE_POLL_LIMIT_MS.
-        startBalanceWait(built.outputMint, receivedBalanceBefore);
-        return true;
-      };
+      const chainFirst = signatureWatch?.peek() ?? null;
+      if (chainFirst && chainFirst.kind !== 'unsettled') {
+        await applyChainVerdict(chainFirst, isCurrent);
+        return;
+      }
       if (result.outcome === 'confirmed') {
-        await settleConfirmed('Balances have been refreshed.');
-      } else if (result.outcome === 'failed') {
+        await settleSwapConfirmed(isCurrent, 'Balances have been refreshed.');
+        return;
+      }
+      if (result.outcome === 'failed') {
+        // The server's failure stands; the chain has reported nothing to countermand it.
+        settledClaimRef.current = true;
+        signatureWatch?.stop();
         await swapPendingStore.remove(built.requestId);
         if (!isCurrent()) return;
         const executionError = new SwapExecutionError(
@@ -1225,36 +1389,29 @@ export function useSwapController({
         setFailure(describeSwapError(executionError, 'send'));
         setActiveOrder(null);
         movePhase('failed');
+        return;
+      }
+      await swapPendingStore.save({
+        ...submittedPending,
+        signature: result.signature ?? localSignature,
+        outcome: 'unknown',
+        updatedAt: new Date().toISOString(),
+      });
+      if (!isCurrent() || settledClaimRef.current) return;
+      const reconciled = await reconcileSubmittedSignature(rpc, result.signature ?? localSignature);
+      if (!isCurrent() || settledClaimRef.current) return;
+      if (reconciled === 'confirmed') {
+        await settleSwapConfirmed(isCurrent, 'The transaction was confirmed and balances have been refreshed.');
+      } else if (reconciled === 'failed') {
+        await failFromChain(isCurrent, new SwapExecutionError('The transaction failed on Solana.', null));
       } else {
-        await swapPendingStore.save({
-          ...submittedPending,
-          signature: result.signature ?? localSignature,
-          outcome: 'unknown',
-          updatedAt: new Date().toISOString(),
-        });
-        if (!isCurrent()) return;
-        const reconciled = await reconcileSubmittedSignature(rpc, result.signature ?? localSignature);
-        if (!isCurrent()) return;
-        if (reconciled === 'confirmed') {
-          await settleConfirmed('The transaction was confirmed and balances have been refreshed.');
-        } else if (reconciled === 'failed') {
-          await swapPendingStore.remove(built.requestId);
-          if (!isCurrent()) return;
-          const executionError = new SwapExecutionError('The transaction failed on Solana.', null);
-          warnSwapError('execute', executionError);
-          setPendingReady(true);
-          setFailure(describeSwapError(executionError, 'send'));
-          setActiveOrder(null);
-          movePhase('failed');
-        } else {
-          setPendingReady(false);
-          setUnknownRequestId(built.requestId);
-          movePhase('unknown');
-        }
+        setPendingReady(false);
+        setUnknownRequestId(built.requestId);
+        movePhase('unknown');
       }
     } catch (error) {
       if (!isCurrent()) {
-        if (executionStarted && submittedPending) {
+        if (executionStarted && submittedPending && !settledClaimRef.current) {
           await swapPendingStore
             .save({ ...submittedPending, outcome: 'unknown', updatedAt: new Date().toISOString() })
             .catch(() => null);
@@ -1262,7 +1419,14 @@ export function useSwapController({
         return;
       }
       if (executionStarted && submittedPending && order) {
-        // The request went out and the answer was lost: it may have landed.
+        if (settledClaimRef.current) return;
+        const chainFirstCatch = signatureWatch?.peek() ?? null;
+        if (chainFirstCatch && chainFirstCatch.kind !== 'unsettled') {
+          await applyChainVerdict(chainFirstCatch, isRecoverable);
+          return;
+        }
+        // The request went out and the answer was lost: it may have landed. The
+        // watch keeps checking the chain for the first definite answer.
         warnSwapError('send', error);
         await swapPendingStore
           .save({ ...submittedPending, outcome: 'unknown', updatedAt: new Date().toISOString() })

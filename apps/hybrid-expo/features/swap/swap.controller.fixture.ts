@@ -13,6 +13,8 @@ import * as core from './swap.controller.core';
 import * as errors from './swap.errors';
 import * as format from './swap.format';
 import * as pairMemory from './swap.pair-memory';
+import * as settleBalances from './swap-settle-balances';
+import * as signatureWatch from './swap-signature-watch';
 import type { SwapController, SwapControllerOptions } from './useSwapController';
 import type {
   SwapExecuteResponse,
@@ -99,6 +101,8 @@ export async function createControllerFixture(
     signatureStatus: null as null | { err: unknown; confirmationStatus: string },
     statusError: null as Error | null,
     blockHeight: 100,
+    /** The confirmed transaction the ledger returns for the submitted signature, or null. */
+    settledTransaction: null as null | (() => unknown),
     executionOutcome: 'confirmed' as 'confirmed' | 'failed' | 'unknown',
     executeRequest: null as null | (() => Promise<SwapExecuteResponse>),
     signError: null as Error | null,
@@ -131,6 +135,7 @@ export async function createControllerFixture(
       if (fixture.statusError) throw fixture.statusError;
       return { value: [fixture.signatureStatus] };
     },
+    getTransaction: async () => (fixture.settledTransaction ? fixture.settledTransaction() : null),
   };
   fixture.wallet = {
     connected: true,
@@ -247,6 +252,8 @@ export async function createControllerFixture(
     '@/features/swap/swap.errors': errors,
     '@/features/swap/swap.format': format,
     '@/features/swap/swap.pair-memory': pairMemory,
+    '@/features/swap/swap-settle-balances': settleBalances,
+    '@/features/swap/swap-signature-watch': signatureWatch,
     '@/features/swap/swap-transaction-validation': {
       validateSwapTransactionForSigning: async () => {
         calls.validate++;
