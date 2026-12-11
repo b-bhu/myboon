@@ -18,6 +18,11 @@ This is a general communication preference, not specific to any one topic (debug
 - Prefer source inspection and lightweight checks. The user's laptop has limited resources.
 - When asked to stop a server, stop only the server and child processes you started. Leave the user's existing servers running.
 
+# Documentation goes to the wiki
+
+- We no longer use `docs/` for documentation. The only exception is `docs/design/`, which holds the mocks.
+- Everything we want to document goes to the [wiki](https://github.com/b-bhu/myboon/wiki), and only with the user's permission. Don't add new files elsewhere under `docs/`.
+
 # Keep tests and typechecks scoped
 
 - Run tests and typechecks only when needed to verify the work at hand. Do not run them routinely after every action or for documentation-only edits.
@@ -30,7 +35,7 @@ This is a general communication preference, not specific to any one topic (debug
 - For USB, ADB, Maestro and other device checks, use a unique task-specific directory in the operating system's temporary storage, outside the repository.
 - Keep generated screenshots, recordings, UI dumps, API snapshots, logs, reference captures and helper scripts there. Do not add them to the checkout unless the user explicitly asks to retain specific artifacts.
 - Clean up the task's temporary directory and device-side temporary files when testing ends, including failed or interrupted runs where possible. Remove only files created for that task; leave other tasks' files alone.
-- Keep only a concise written verification summary in repository docs or issues when useful. Do not link deleted temporary captures as permanent evidence.
+- Keep only a concise written verification summary in the issue, or on the wiki with the user's permission, when useful. Do not link deleted temporary captures as permanent evidence.
 
 # Writing GitHub issues
 
