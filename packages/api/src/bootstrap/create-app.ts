@@ -3,8 +3,10 @@ import { cors } from 'hono/cors'
 import { logger } from 'hono/logger'
 import { createSupabaseClient } from '@myboon/shared/supabase-client'
 import { createCalendarRoutes } from '../calendar/routes.js'
+import { createCoingeckoClient } from '../coingecko/client.js'
 import { createMarketHeatmapRoutes } from '../market-heatmap/routes.js'
 import { MarketHeatmapService } from '../market-heatmap/service.js'
+import { createMeteoraRoutes } from '../meteora/routes.js'
 import { createWalletActivityRoutes, createWalletActivityService } from '../wallet-activity/index.js'
 import { createClobRoutes } from '../clob.js'
 import { createInternalPolymarketCatalogRoutes } from '../internal/polymarket-catalog.js'
@@ -234,6 +236,15 @@ export function createApp(config: ApiConfig, options: {
     store: createMemorySwapExecutionStore(),
     observe: (event) => console.info('[swap:event]', JSON.stringify(event)),
   }))
+
+  // #1184: one CoinGecko client for the Meteora discovery routes; the key
+  // stays server-held and unset means the routes answer 503 not_configured.
+  const coingecko = createCoingeckoClient({
+    apiKey: config.coingeckoApiKey,
+    apiBase: config.coingeckoApiBase,
+    rpm: config.coingeckoRpm,
+  })
+  app.route('/meteora', createMeteoraRoutes({ coingecko }))
 
   app.get('/health', (c) => c.json({ status: 'ok' }))
 

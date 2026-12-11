@@ -35,6 +35,11 @@
       "default": "./src/meteora/data-api.ts",
       "types": "./src/meteora/data-api.ts"
     },
+    "./meteora/discovery": {
+      "import": "./src/meteora/discovery.ts",
+      "default": "./src/meteora/discovery.ts",
+      "types": "./src/meteora/discovery.ts"
+    },
     "./spot": {
       "import": "./src/spot/index.ts",
       "default": "./src/spot/index.ts",
