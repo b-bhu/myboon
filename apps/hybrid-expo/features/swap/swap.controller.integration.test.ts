@@ -924,3 +924,99 @@ test('a failed balance read keeps the refresh-wallet line while the catch-up pol
   assert.equal(h.current.resultMessage, 'Swap confirmed. Refresh Wallet to update balances.');
 });
 
+// The confirmed transaction the ledger hands back for the submitted signature:
+// the wallet spent 1 SOL for 149000000 of the receive token's atomic units.
+const settledChainTransaction = (walletAddress: string) => () => ({
+  transaction: { message: { accountKeys: [{ toBase58: () => walletAddress }] } },
+  meta: {
+    preBalances: [3_000_000_000],
+    postBalances: [2_000_000_000],
+    preTokenBalances: [
+      { accountIndex: 1, mint: fixtureUsdc, owner: walletAddress, uiTokenAmount: { amount: '1000000000' } },
+    ],
+    postTokenBalances: [
+      { accountIndex: 1, mint: fixtureUsdc, owner: walletAddress, uiTokenAmount: { amount: '1149000000' } },
+    ],
+  },
+});
+
+test('the chain settles an unknown server answer, and the cards and receipt come from the transaction', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  h.fixture.executionOutcome = 'unknown';
+  h.fixture.signatureStatus = { err: null, confirmationStatus: 'confirmed' };
+  h.fixture.settledTransaction = settledChainTransaction(h.fixture.wallet.address!);
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'confirmed');
+  // The receipt shows what the chain received, not the server's number.
+  assert.equal(h.current.receivedAtomic, '149000000');
+  // The cards hold the transaction's balances at once, before any 3 second poll.
+  assert.equal(h.current.inputBalanceAtomic, '2000000000');
+  assert.equal(h.current.outputBalanceAtomic, '1149000000');
+  assert.equal(h.current.outputBalanceWait, 'polling');
+  assert.equal(h.fixture.calls.execute, 1);
+  assert.deepEqual(await h.fixture.store.list(h.fixture.wallet.address!), []);
+});
+
+test('the chain wins over a failed server answer while the transaction lands', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  const response = deferred<SwapExecuteResponse>();
+  h.fixture.executeRequest = () => response.promise;
+  h.fixture.signatureStatus = { err: null, confirmationStatus: 'confirmed' };
+  h.fixture.settledTransaction = settledChainTransaction(h.fixture.wallet.address!);
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  let running!: Promise<void>;
+  await h.run((c) => { running = c.swap(); });
+  await h.settle(20);
+  assert.equal(h.current.phase, 'confirmed');
+  response.resolve(
+    executeResult({
+      outcome: 'failed',
+      code: 6001,
+      message: 'Price moved beyond the reviewed slippage limit.',
+      signature: null,
+    }),
+  );
+  await h.run(() => running);
+  assert.equal(
+    h.current.phase,
+    'confirmed',
+    "the chain's confirmation stands over the failure report",
+  );
+  assert.equal(h.current.receivedAtomic, '149000000');
+  assert.equal(h.fixture.calls.execute, 1);
+  assert.deepEqual(await h.fixture.store.list(h.fixture.wallet.address!), []);
+});
+
+test('an unseen order whose last valid block height is past fails with the money-safe copy', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  const response = deferred<SwapExecuteResponse>();
+  h.fixture.executeRequest = async () => {
+    // The order's blockhash aged out while the server was still answering: the
+    // chain then reports no status and a height past the order's expiry.
+    h.fixture.blockHeight = 1500;
+    return response.promise;
+  };
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  let running!: Promise<void>;
+  await h.run((c) => { running = c.swap(); });
+  await h.settle(20);
+  assert.equal(h.current.phase, 'failed');
+  assert.equal(h.current.failure?.kind, 'other');
+  assert.equal(h.current.resultMessage, null, "the chain's expiry decided, not the server's answer");
+  response.resolve(
+    executeResult({ outcome: 'failed', code: 4901, message: 'Fixture submission failed.', signature: null }),
+  );
+  await h.run(() => running);
+  assert.equal(h.current.phase, 'failed');
+  assert.equal(h.fixture.calls.execute, 1);
+  assert.deepEqual(await h.fixture.store.list(h.fixture.wallet.address!), []);
+});
+
+
