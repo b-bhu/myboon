@@ -22,6 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppProfileButton } from '@/components/AppProfileButton';
 import { AppTopBar, AppTopBarLogo } from '@/components/AppTopBar';
 import { MarketList } from '@/features/markets/MarketList';
+import { venueOpenAppId } from '@/features/markets/venue-profile-target';
 import { venueRegistry } from '@/features/markets/venue.registry';
 import { useTokenIdentities } from '@/lib/token-identity';
 import { useWallet } from '@/hooks/useWallet';
@@ -99,13 +100,17 @@ export function VenueMarketListScreen({ venueId }: VenueMarketListScreenProps) {
 
   const openProfile = useCallback(() => {
     if (!adapter) return;
-    router.push(`${adapter.routeBase}/profile` as Href);
+    const openApp = venueOpenAppId(adapter.venueId);
+    if (!openApp) return;
+    router.navigate({ pathname: '/', params: { openApp } });
   }, [adapter, router]);
 
   if (!adapter) {
     return null;
   }
 
+  // The profile button only applies to venues the Wallet has an app view for.
+  const openAppId = venueOpenAppId(adapter.venueId);
   const hasQuery = searchText.trim().length > 0;
 
   return (
@@ -113,12 +118,14 @@ export function VenueMarketListScreen({ venueId }: VenueMarketListScreenProps) {
       <AppTopBar
         left={<AppTopBarLogo />}
         right={
-          <AppProfileButton
-            onPress={openProfile}
-            connected={wallet.connected}
-            label={`Open ${adapter.displayName} profile`}
-            hint={`View your ${adapter.displayName} trading account`}
-          />
+          openAppId ? (
+            <AppProfileButton
+              onPress={openProfile}
+              connected={wallet.connected}
+              label={`Open ${adapter.displayName} profile`}
+              hint={`View your ${adapter.displayName} trading account`}
+            />
+          ) : null
         }
       />
 
