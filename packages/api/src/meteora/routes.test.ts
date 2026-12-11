@@ -7,7 +7,10 @@ import { readFileSync } from 'node:fs'
 import { createMeteoraRoutes } from './routes.js'
 import type { MeteoraPoolLookup } from './discovery.js'
 import type { CoingeckoClient, CoingeckoPolicy, CoingeckoResult } from '../coingecko/client.js'
-import type { MeteoraDiscoveryResponse } from '@myboon/shared/meteora/discovery'
+import type {
+  MeteoraDiscoveryResponse,
+  MeteoraPoolSafetyResponse,
+} from '@myboon/shared/meteora/discovery'
 
 const MEGAFILTER = JSON.parse(
   readFileSync(new URL('./__fixtures__/megafilter-trending.json', import.meta.url), 'utf8'),
@@ -154,4 +157,126 @@ test('every failure reason answers 503 unavailable with its own reason', async (
     assert.equal(response.status, 503, String(expected))
     assert.deepEqual(await response.json(), { status: 'unavailable', reason: expected })
   }
+})
+
+// --- #1185: GET /pools/:address/safety ---
+
+const TOKEN_INFO = JSON.parse(
+  readFileSync(new URL('./__fixtures__/token-info.json', import.meta.url), 'utf8'),
+) as unknown
+const POOL = JSON.parse(
+  readFileSync(new URL('./__fixtures__/pool.json', import.meta.url), 'utf8'),
+) as unknown
+
+const POOL_ADDRESS = '8eZJxyZxZWyjdtekDhY9R4XGb7Kk85yAf9bJxtnW6SU1'
+const AURA_MINT = 'AURA7HMWMRn7qrDYGPaN5LcQgXcpVV16ohCEnAebpURe'
+const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'
+
+const isPoolRead = (path: string) => path.startsWith('/onchain/networks/solana/pools/')
+/** A 200 body, with the contract's ok shape narrowed for the assertions below. */
+const asSafetyOk = (body: unknown) => body as Extract<MeteoraPoolSafetyResponse, { status: 'ok' }>
+
+test('an invalid address answers 400 before any upstream call', async () => {
+  for (const bad of ['abc', 'l'.repeat(44), '1'.repeat(43), '2'.repeat(32)]) {
+    const { request, calls } = appWith(() => ok(POOL), ALWAYS_ENRICH)
+    const response = await request(`/meteora/pools/${bad}/safety`)
+    assert.equal(response.status, 400, bad)
+    assert.deepEqual(await response.json(), {
+      error: 'Bad request',
+      detail: 'address is not a valid Solana address',
+    })
+    assert.equal(calls.length, 0, `${bad} must not read upstream`)
+  }
+})
+
+test('safety answers 200 ok with the fixture facts, the single low_score flag and both read paths', async () => {
+  const { request, calls } = appWith((call) => (isPoolRead(call.path) ? ok(POOL) : ok(TOKEN_INFO)), ALWAYS_ENRICH)
+  const response = await request(`/meteora/pools/${POOL_ADDRESS}/safety`)
+
+  assert.equal(response.status, 200)
+  const body = asSafetyOk(await response.json())
+  assert.deepEqual(Object.keys(body), ['status', 'fetchedAt', 'stale', 'safety'])
+  assert.equal(body.status, 'ok')
+  assert.equal(body.fetchedAt, 1_765_400_000_000)
+  assert.equal(body.stale, false)
+  assert.equal(body.safety.poolAddress, POOL_ADDRESS)
+  assert.equal(body.safety.token.address, AURA_MINT)
+  assert.equal(body.safety.risk, 'medium', 'the fixture token raises low_score (warn) only')
+  assert.deepEqual(body.safety.flags, [{ code: 'low_score', severity: 'warn', label: 'Low GeckoTerminal score' }])
+  assert.deepEqual(body.safety.facts, {
+    holderCount: 517,
+    top10HoldersPct: 24.5593,
+    mintAuthority: false,
+    freezeAuthority: false,
+    isHoneypot: 'unknown',
+    gtScore: 19.480519480519483,
+    developerHoldingPct: 0.82,
+    hasWebsite: true,
+    hasTwitter: true,
+    hasTelegram: false,
+  })
+  // The pool read carries the include and the token info follows the chosen base mint.
+  assert.deepEqual(calls.map((call) => call.path), [
+    `/onchain/networks/solana/pools/${POOL_ADDRESS}`,
+    `/onchain/networks/solana/tokens/${AURA_MINT}/info`,
+  ])
+  assert.equal(calls[0].query.include, 'base_token,quote_token')
+  assert.ok(!JSON.stringify(body).includes('api_key'))
+})
+
+test('a USDC-base pool assesses the long-tail quote token', async () => {
+  const usdcBase = {
+    data: {
+      relationships: {
+        base_token: { data: { id: `solana_${USDC_MINT}` } },
+        quote_token: { data: { id: `solana_${AURA_MINT}` } },
+      },
+    },
+  }
+  const { request, calls } = appWith((call) => (isPoolRead(call.path) ? ok(usdcBase) : ok(TOKEN_INFO)), ALWAYS_ENRICH)
+  const response = await request(`/meteora/pools/${POOL_ADDRESS}/safety`)
+  assert.equal(response.status, 200)
+  assert.equal(asSafetyOk(await response.json()).safety.token.address, AURA_MINT)
+  assert.deepEqual(calls[1].path, `/onchain/networks/solana/tokens/${AURA_MINT}/info`)
+})
+
+test('an upstream 404 for the pool or the token answers 404 not_found', async () => {
+  const miss = { ok: false, reason: 'not_found' } as const
+  const poolMiss = appWith(() => miss, ALWAYS_ENRICH)
+  const poolResponse = await poolMiss.request(`/meteora/pools/${POOL_ADDRESS}/safety`)
+  assert.equal(poolResponse.status, 404)
+  assert.deepEqual(await poolResponse.json(), { status: 'not_found' })
+
+  const tokenMiss = appWith((call) => (isPoolRead(call.path) ? ok(POOL) : miss), ALWAYS_ENRICH)
+  const tokenResponse = await tokenMiss.request(`/meteora/pools/${POOL_ADDRESS}/safety`)
+  assert.equal(tokenResponse.status, 404)
+  assert.deepEqual(await tokenResponse.json(), { status: 'not_found' })
+})
+
+test('every other client failure answers 503 unavailable with its reason at both stages', async () => {
+  const cases: Array<[CoingeckoResult<unknown>, string]> = [
+    [{ ok: false, reason: 'not_configured' }, 'not_configured'],
+    [{ ok: false, reason: 'rate_limited', status: 429 }, 'rate_limited'],
+    [{ ok: false, reason: 'plan_required', status: 403 }, 'plan_required'],
+    [{ ok: false, reason: 'upstream_error', status: 500 }, 'upstream_error'],
+    [{ ok: false, reason: 'timeout' }, 'timeout'],
+  ]
+  for (const [answer, expected] of cases) {
+    const { request } = appWith(() => answer, ALWAYS_ENRICH)
+    const response = await request(`/meteora/pools/${POOL_ADDRESS}/safety`)
+    assert.equal(response.status, 503, `pool stage ${expected}`)
+    assert.deepEqual(await response.json(), { status: 'unavailable', reason: expected })
+
+    const tokenStage = appWith((call) => (isPoolRead(call.path) ? ok(POOL) : answer), ALWAYS_ENRICH)
+    const tokenResponse = await tokenStage.request(`/meteora/pools/${POOL_ADDRESS}/safety`)
+    assert.equal(tokenResponse.status, 503, `token stage ${expected}`)
+    assert.deepEqual(await tokenResponse.json(), { status: 'unavailable', reason: expected })
+  }
+})
+
+test('a stale client answer answers 200 with stale true', async () => {
+  const { request } = appWith((call) => ok(isPoolRead(call.path) ? POOL : TOKEN_INFO, { stale: true }), ALWAYS_ENRICH)
+  const response = await request(`/meteora/pools/${POOL_ADDRESS}/safety`)
+  assert.equal(response.status, 200)
+  assert.equal(asSafetyOk(await response.json()).stale, true)
 })
