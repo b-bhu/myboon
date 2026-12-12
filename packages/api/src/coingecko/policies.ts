@@ -7,3 +7,21 @@ export const COINGECKO_TOKEN_PRICE_POLICY: CoingeckoPolicy = { freshMs: 15_000, 
 
 /** GET /onchain/search/pools: 60s fresh / 10m stale. */
 export const COINGECKO_SEARCH_POOLS_POLICY: CoingeckoPolicy = { freshMs: 60_000, staleMs: 600_000 }
+
+/** GET /onchain/networks/{network}/tokens/{address} and /tokens/multi/{addresses}: 30s fresh / 10m stale. */
+export const COINGECKO_TOKEN_POLICY: CoingeckoPolicy = { freshMs: 30_000, staleMs: 600_000 }
+
+/** GET /onchain/networks/{network}/tokens/{address}/info: 1h fresh / 24h stale. */
+export const COINGECKO_TOKEN_INFO_POLICY: CoingeckoPolicy = { freshMs: 3_600_000, staleMs: 86_400_000 }
+
+/** GET /onchain/tokens/info_recently_updated: 5m fresh / 1h stale. */
+export const COINGECKO_TOKEN_RECENTLY_UPDATED_POLICY: CoingeckoPolicy = { freshMs: 300_000, staleMs: 3_600_000 }
+
+/** GET /onchain/networks/{network}/tokens/{token_address}/pools: 60s fresh / 10m stale. */
+export const COINGECKO_TOKEN_POOLS_POLICY: CoingeckoPolicy = { freshMs: 60_000, staleMs: 600_000 }
+
+/** GET /onchain/networks/{network}/tokens/{address}/top_holders: 5m fresh / 1h stale. */
+export const COINGECKO_TOKEN_TOP_HOLDERS_POLICY: CoingeckoPolicy = { freshMs: 300_000, staleMs: 3_600_000 }
+
+/** GET /onchain/networks/{network}/tokens/{token_address}/holders_chart: 1h fresh / 24h stale. */
+export const COINGECKO_TOKEN_HOLDERS_CHART_POLICY: CoingeckoPolicy = { freshMs: 3_600_000, staleMs: 86_400_000 }
