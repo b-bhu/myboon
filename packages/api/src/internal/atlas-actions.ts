@@ -5,8 +5,7 @@ import type { CallerEnv } from './callers.js'
 
 /**
  * Write side of the internal Atlas API (#959 Part 1, #977 Part 2a move-item, #978 Part 2b
- * rerun-signal, #979 Part 2c merge-entities, #1198 Part 2d create-entity): named actions only,
- * each one atlas.admin_* function
+ * rerun-signal, #979 Part 2c merge-entities): named actions only, each one atlas.admin_* function
  * = one transaction that also appends to atlas.admin_actions. Mounted under /internal/atlas/actions
  * by atlas-routes.ts, whose auth middleware already required a `write` key for every non-GET
  * request, so a read key never reaches this file.
@@ -22,8 +21,6 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const ACTION_ID_RE = /^[1-9]\d{0,14}$/
 /** SQLSTATEs raised by the atlas.admin_* functions; anything else is an upstream failure (502). */
 const SQLSTATE_STATUS = { MBA00: 400, MBA04: 404, MBA09: 409 } as const
-/** The nine entity types of atlas.entities.type. */
-const ENTITY_TYPES = ['organization', 'asset', 'protocol', 'person', 'topic', 'place', 'event', 'product', 'regulation'] as const
 
 class BadRequest extends Error {}
 
@@ -65,28 +62,6 @@ const ACTIONS: Record<string, { fn: string; args: (body: Row) => Row }> = {
   'merge-entities': {
     fn: 'admin_merge_entities',
     args: (body) => ({ p_winner_slug: slugOf(body, 'winner'), p_loser_slug: slugOf(body, 'loser') }),
-  },
-  'create-entity': {
-    fn: 'admin_create_entity',
-    args: (body) => {
-      const name = body.name
-      if (typeof name !== 'string' || name.trim() === '') throw new BadRequest('name must be text of 1 to 200 characters')
-      const type = body.type
-      if (typeof type !== 'string' || !(ENTITY_TYPES as readonly string[]).includes(type)) throw new BadRequest(`type must be one of ${ENTITY_TYPES.join(', ')}`)
-      let summary: string | null = null
-      if (body.summary !== undefined) {
-        if (body.summary !== null && typeof body.summary !== 'string') throw new BadRequest('summary must be text or null')
-        summary = body.summary
-      }
-      let aliases: string[] = []
-      if (body.aliases !== undefined) {
-        if (!Array.isArray(body.aliases)) throw new BadRequest('aliases must be an array of strings, at most 10')
-        if ((body.aliases as unknown[]).length > 10) throw new BadRequest('aliases must be an array of at most 10 entries')
-        if ((body.aliases as unknown[]).some((a) => typeof a !== 'string')) throw new BadRequest('aliases must be an array of strings')
-        aliases = body.aliases
-      }
-      return { p_slug: slugOf(body), p_name: name, p_type: type, p_summary: summary, p_aliases: aliases }
-    },
   },
 }
 

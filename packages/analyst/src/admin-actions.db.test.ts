@@ -1,7 +1,6 @@
 /**
- * #959 Internal API (B) Part 1, #977 Part 2a (move-item), #978 Part 2b (rerun-signal), #979
- * Part 2c (merge-entities) and #1198 Part 2d (create-entity): the atlas.admin_* functions and the
- * append-only atlas.admin_actions
+ * #959 Internal API (B) Part 1, #977 Part 2a (move-item), #978 Part 2b (rerun-signal) and #979
+ * Part 2c (merge-entities): the atlas.admin_* functions and the append-only atlas.admin_actions
  * log, on a throwaway LOCAL Postgres (ANALYST_TEST_ADMIN_URL; skipped when unset).
  * createThrowawayDatabase applies every migration, so all of them are on the database. Functions
  * run as service_role, the role the API uses.
@@ -21,8 +20,6 @@ const RERUN_MIGRATION = '20261202130000_atlas_admin_rerun_signal.sql';
 const RERUN_ROLLBACK = '20261202130000_atlas_admin_rerun_signal.down.sql';
 const MERGE_MIGRATION = '20261202140000_atlas_admin_merge_entities.sql';
 const MERGE_ROLLBACK = '20261202140000_atlas_admin_merge_entities.down.sql';
-const CREATE_MIGRATION = '20261212000000_atlas_admin_create_entity.sql';
-const CREATE_ROLLBACK = '20261212000000_atlas_admin_create_entity.down.sql';
 const FUNCTIONS = [
   'atlas.admin_edit_entity(text,text,jsonb,text)',
   'atlas.admin_review_entity(text,text,text,text)',
@@ -30,7 +27,6 @@ const FUNCTIONS = [
   'atlas.admin_move_item(text,uuid,text,text)',
   'atlas.admin_rerun_signal(text,text,text)',
   'atlas.admin_merge_entities(text,text,text,text)',
-  'atlas.admin_create_entity(text,text,text,text,text,text[],text)',
 ];
 
 type Row = Record<string, unknown>;
@@ -676,152 +672,6 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     expect(await logCount()).toBe(n);
   });
 
-  // #1198 create-entity: one entity with its aliases, logged, never undoable.
-  /** p_slug, p_name, p_type, p_summary, p_aliases and p_reason as the API sends them. */
-  const create = (slug: unknown, name: unknown, entityType: unknown, summary: unknown = null, aliases: unknown = [], reason: string | null = 'new entity') =>
-    as('service_role', 'select * from atlas.admin_create_entity($1, $2, $3, $4, $5, $6::text[], $7)', ['bibhu', slug, name, entityType, summary, aliases, reason]);
-  const aliasRows = async (entityId: unknown) => (await q('select * from atlas.entity_aliases where entity_id = $1 order by alias', [entityId]));
-  /** The admin_actions_action_check values on one client's database, as a sorted list. */
-  const checkValues = async (c2: pg.Client) => {
-    const def = (await c2.query(`select pg_get_constraintdef(oid) def from pg_constraint where conrelid = 'atlas.admin_actions'::regclass and conname = 'admin_actions_action_check'`)).rows[0]!.def as string;
-    return (def.match(/'([a-z_]+)'/g) ?? []).map((v) => v.slice(1, -1)).sort();
-  };
-
-  it('#1198 create writes the entity, one alias row for the name and one per de-duplicated alias, and one log row with before = {}', async () => {
-    const n = await logCount();
-    const [row] = await create('acme-labs', 'Acme Labs', 'organization', 'A fictional lab', ['Acme', 'Acme']);
-    expect(row).toMatchObject({
-      caller: 'bibhu', action: 'create_entity', reason: 'new entity', undo_of: null,
-      target: { slug: 'acme-labs' },
-      params: { slug: 'acme-labs', name: 'Acme Labs', type: 'organization', summary: 'A fictional lab', aliases: ['Acme', 'Acme'] },
-    });
-    expect(row!.before as Row).toEqual({});
-    const after = row!.after as Row;
-    expect(Object.keys(after)).toEqual(['atlas.entities', 'atlas.entity_aliases']);
-    const ent = await entity('acme-labs');
-    expect((row!.target as Row).id).toBe(ent.id);
-    expect(ent).toMatchObject({ slug: 'acme-labs', name: 'Acme Labs', type: 'organization', summary: 'A fictional lab', status: 'active', show_in_carousel: false, aliases: ['Acme'] });
-    expect(ent.entity_reviewed_at).not.toBeNull();
-    expect((after['atlas.entities'] as Record<string, Row>)[ent.id as string]!.slug).toBe('acme-labs');
-    const aliases = await aliasRows(ent.id);
-    expect(aliases.map((a) => [a.alias, a.norm_alias, a.type, a.entity_id])).toEqual([
-      ['Acme', 'acme', 'organization', ent.id],
-      ['Acme Labs', 'acme labs', 'organization', ent.id],
-    ]);
-    const afterAliases = after['atlas.entity_aliases'] as Record<string, Row>;
-    expect(Object.keys(afterAliases)).toHaveLength(2);
-    expect(afterAliases[aliases[0]!.id as string]!.alias).toBe('Acme');
-    expect(await logCount()).toBe(n + 1);
-  });
-
-  it('#1198 create logs one row when the request collapses to the name alone: a duplicate of the name is not repeated in the aliases array', async () => {
-    const [row] = await create('self-labs', 'Alpha', 'protocol', null, ['alpha']);
-    expect((await entity('self-labs')).aliases).toEqual([]);
-    expect((await q('select count(*) n from atlas.entity_aliases a join atlas.entities e on e.id = a.entity_id where e.slug = $1', ['self-labs']))[0]!.n).toBe('1');
-    const afterAliases = (row!.after as Row)['atlas.entity_aliases'] as Record<string, Row>;
-    expect(Object.keys(afterAliases)).toHaveLength(1);
-    expect(Object.values(afterAliases)[0]!.alias).toBe('Alpha');
-  });
-
-  it('#1198 create MBA00s (400) on a bad slug, name, type, summary, alias length or alias count, and names the value that normalises to nothing; nothing changes and nothing is logged', async () => {
-    const n = await logCount();
-    const bad: Array<[unknown, unknown, unknown, unknown, unknown]> = [
-      [null, 'Acme', 'organization', null, []],
-      ['mb00-labs', null, 'organization', null, []],
-      ['mb00-labs', '', 'organization', null, []],
-      ['mb00-labs', '   ', 'organization', null, []],
-      ['mb00-labs', `${'n'.repeat(201)}`, 'organization', null, []],
-      ['mb00-labs', 'Acme', 'company', null, []],
-      ['mb00-labs', 'Acme', null, null, []],
-      ['mb00-labs', 'Acme', 'organization', `${'s'.repeat(1001)}`, []],
-      ['mb00-labs', 'Acme', 'organization', null, [`${'a'.repeat(201)}`]],
-      ['mb00-labs', 'Acme', 'organization', null, ['']],
-      ['mb00-labs', 'Acme', 'organization', null, [null]],
-      ['mb00-labs', 'Acme', 'organization', null, ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven']],
-    ];
-    for (const [slug, name, type, summary, aliases] of bad) {
-      await expect(create(slug, name, type, summary, aliases), JSON.stringify([slug, name, type, aliases])).rejects.toMatchObject({ code: 'MBA00' });
-    }
-    await expect(create('mb00-labs', '!!!', 'organization'), 'a symbol-only name').rejects.toMatchObject({ code: 'MBA00' });
-    await expect(create('mb00-labs', 'Acme', 'organization', null, ['###']), 'a symbol-only alias').rejects.toMatchObject({ code: 'MBA00' });
-    expect((await q('select count(*) n from atlas.entities where slug = $1', ['mb00-labs']))[0]!.n).toBe('0');
-    expect(await logCount()).toBe(n);
-  });
-
-  it('#1198 create MBA09s (409): a slug that exists in any status, and a name or alias that an existing same-type entity already normalises to (merge instead); nothing is logged', async () => {
-    const existing = await newEntity();
-    await newAlias(existing.id, 'One');
-    await newAlias(existing.id, 'Two');
-    const retired = await newEntity('retired');
-    await newAlias(retired.id, 'Gone');
-    const n = await logCount();
-    const dupSlug = await create(existing.slug as string, 'Other', 'protocol').then(() => null, (e: PgError) => e);
-    const dupRetired = await create(retired.slug as string, 'Other', 'protocol').then(() => null, (e: PgError) => e);
-    const nameClash = await create('clash-labs', 'TwO', 'protocol').then(() => null, (e: PgError) => e);
-    const aliasClash = await create('clash-labs', 'Fresh Name', 'protocol', null, ['ONE']).then(() => null, (e: PgError) => e);
-    const clashes: Array<[PgError | null, string]> = [
-      [dupSlug, 'already exists'],
-      [dupRetired, 'already exists'],
-      [nameClash, `already belongs to entity "${existing.slug}"`],
-      [aliasClash, `already belongs to entity "${existing.slug}"`],
-    ];
-    for (const [err, msg] of clashes) {
-      expect(err?.code, msg).toBe('MBA09');
-      expect(err?.message, msg).toContain(msg);
-    }
-    expect(await logCount()).toBe(n);
-  });
-
-  it('#1198 create is refused on undo (MBA09, no before): the entity stays, and a later create of a different type with the same normalised name works', async () => {
-    const [row] = await create('undo-labs', 'Undo Labs', 'topic', null, ['Undo It']);
-    const n = await logCount();
-    const before = comparable(await entity('undo-labs'));
-    await expect(undo(row!.id)).rejects.toMatchObject({ code: 'MBA09' });
-    expect(comparable(await entity('undo-labs'))).toEqual(before);
-    expect((await aliasRows((before.id as unknown))).length).toBe(2);
-    expect(await logCount()).toBe(n);
-    // (type, norm_alias) is global per type: the same normalised name is fine for another type.
-    await create('undo-labs-place', 'undo labs', 'place');
-    expect((await entity('undo-labs-place')).status).toBe('active');
-  });
-
-  it('#1198 rollback drops the function and restores the six-value check cleanly, and the up reapplies it; the rollback refuses while a create_entity log row exists', async () => {
-    // A fresh database with a create log row: the down must refuse and change nothing.
-    const guarded = await createThrowawayDatabase(ADMIN_URL);
-    const g = new pg.Client({ connectionString: guarded.url });
-    await g.connect();
-    try {
-      await g.query('set role service_role');
-      const guard = await g.query(`select * from atlas.admin_create_entity('bibhu', 'rollback-guard', 'Rollback Guard', 'topic', null, array['Guard Co']::text[], null)`);
-      await g.query('reset role');
-      expect((guard.rows[0] as Row).action).toBe('create_entity');
-      await expect(applySqlFile(guarded.url, join(ROLLBACKS_DIR, CREATE_ROLLBACK)), 'must refuse with a create_entity log row').rejects.toThrow(/create_entity log rows/);
-      expect((await g.query(`select count(*) n from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'atlas' and p.proname = 'admin_create_entity'`)).rows[0]!.n).toBe('1');
-    } finally {
-      await g.end();
-      await guarded.drop();
-    }
-
-    // No log rows: the down drops the function and restores the six-value check, reruns idempotently, and the up reapplies.
-    const fresh = await createThrowawayDatabase(ADMIN_URL);
-    const c = new pg.Client({ connectionString: fresh.url });
-    await c.connect();
-    try {
-      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, CREATE_ROLLBACK));
-      expect((await c.query(`select count(*) n from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'atlas' and p.proname = 'admin_create_entity'`)).rows[0]!.n).toBe('0');
-      expect(await checkValues(c)).toEqual(['edit_entity', 'merge_entities', 'move_item', 'rerun_signal', 'review_entity', 'undo']);
-      await expect(c.query(`select * from atlas.admin_create_entity('bibhu', 'gone-labs', 'Gone', 'topic', null, '{}', null)`)).rejects.toMatchObject({ code: '42883' });
-      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, CREATE_ROLLBACK)); // idempotent
-      await applySqlFile(fresh.url, join(MIGRATIONS_DIR, CREATE_MIGRATION));
-      expect(await checkValues(c)).toEqual(['create_entity', 'edit_entity', 'merge_entities', 'move_item', 'rerun_signal', 'review_entity', 'undo']);
-      const [r] = (await c.query(`select has_function_privilege('service_role', 'atlas.admin_create_entity(text,text,text,text,text,text[],text)', 'execute') ok`)).rows;
-      expect(r!.ok).toBe(true);
-    } finally {
-      await c.end();
-      await fresh.drop();
-    }
-  });
-
   it('#979 rollback drops only atlas.admin_merge_entities; the #959 table and the #977 / #978 functions remain, and the up reapplies cleanly', async () => {
     const fresh = await createThrowawayDatabase(ADMIN_URL);
     const c = new pg.Client({ connectionString: fresh.url });
@@ -922,18 +772,16 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
        order by 1`)).rows.map((r) => r.n as string);
     try {
       const up = await objects();
-      expect(up).toEqual(expect.arrayContaining(['rel admin_actions', 'rel admin_actions_log', 'fn admin_edit_entity', 'fn admin_review_entity', 'fn admin_undo', 'fn admin_move_item', 'fn admin_rerun_signal', 'fn admin_merge_entities', 'fn admin_create_entity']));
-      // Rollbacks run in reverse order of the migrations: admin_move_item, admin_rerun_signal,
-      // admin_merge_entities and admin_create_entity RETURN atlas.admin_actions, so the #959 down
-      // can only drop the table after all four functions are gone. The rerun down also puts
-      // admin_undo back to its #959 body while the table still exists.
-      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, CREATE_ROLLBACK));
+      expect(up).toEqual(expect.arrayContaining(['rel admin_actions', 'rel admin_actions_log', 'fn admin_edit_entity', 'fn admin_review_entity', 'fn admin_undo', 'fn admin_move_item', 'fn admin_rerun_signal', 'fn admin_merge_entities']));
+      // Rollbacks run in reverse order of the migrations: admin_move_item, admin_rerun_signal and
+      // admin_merge_entities RETURN atlas.admin_actions, so the #959 down can only drop the table after
+      // all three functions are gone. The rerun down also puts admin_undo back to its #959 body while
+      // the table still exists.
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MERGE_ROLLBACK));
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, RERUN_ROLLBACK));
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MOVE_ROLLBACK));
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, ROLLBACK));
       expect(await objects()).toEqual([]);
-      await applySqlFile(fresh.url, join(ROLLBACKS_DIR, CREATE_ROLLBACK)); // idempotent, also after the #959 down
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MERGE_ROLLBACK)); // idempotent, also after the #959 down
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, RERUN_ROLLBACK)); // idempotent, also after the #959 down
       await applySqlFile(fresh.url, join(ROLLBACKS_DIR, MOVE_ROLLBACK)); // idempotent
@@ -943,7 +791,6 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
       await applySqlFile(fresh.url, join(MIGRATIONS_DIR, MOVE_MIGRATION));
       await applySqlFile(fresh.url, join(MIGRATIONS_DIR, RERUN_MIGRATION));
       await applySqlFile(fresh.url, join(MIGRATIONS_DIR, MERGE_MIGRATION));
-      await applySqlFile(fresh.url, join(MIGRATIONS_DIR, CREATE_MIGRATION));
       expect(await objects()).toEqual(up);
     } finally {
       await c.end();
