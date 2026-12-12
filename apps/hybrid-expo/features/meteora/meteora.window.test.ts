@@ -42,18 +42,18 @@ describe('METEORA_WINDOW_HELP', () => {
 });
 
 describe('METEORA_WINDOW_POPOVER_WIDTH', () => {
-  // The two screens that draw the window popover (#1109): Pools and pool
-  // detail share one width, fitted to the popover's content.
+  // The Pools header draws the window popover (#1109), fitted to its content.
+  // The pool detail no longer has a window dropdown (its price row left with
+  // the chart toolbar rework, #1196), so only Pools is checked here.
   const POPOVER_SOURCES = [
     path.join(__dirname, 'components/MeteoraPoolsHeader.tsx'),
-    path.join(__dirname, 'MeteoraPoolPhaseTwoScreen.tsx'),
   ];
 
   it('is the content-fitted width chosen over the wider mock frame', () => {
     assert.equal(METEORA_WINDOW_POPOVER_WIDTH, 112);
   });
 
-  it('sets styles.windowPopover on both screens; no hardcoded wider width or stale comment remains', () => {
+  it('sets styles.windowPopover on the Pools header; no hardcoded wider width or stale comment remains', () => {
     for (const file of POPOVER_SOURCES) {
       const source = readFileSync(file, 'utf8');
       assert.ok(
@@ -141,5 +141,12 @@ describe('meteoraWindowSort', () => {
   it('keeps a different server key per window for the windowed columns', () => {
     const feeSorts = METEORA_WINDOWS.map((window) => meteoraWindowSort(window, 'fees'));
     assert.equal(new Set(feeSorts).size, METEORA_WINDOWS.length);
+  });
+});
+
+describe('pool detail window dropdown (#1196)', () => {
+  it('is gone: the pool detail has no window popover', () => {
+    const source = readFileSync(path.join(__dirname, 'MeteoraPoolPhaseTwoScreen.tsx'), 'utf8');
+    assert.ok(!source.includes('windowPopover'), 'the pool detail window dropdown is back');
   });
 });

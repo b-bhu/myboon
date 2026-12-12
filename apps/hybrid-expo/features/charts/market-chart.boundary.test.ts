@@ -24,10 +24,14 @@ describe('shared chart boundary', () => {
   });
 
   it('keeps compact chart chrome independent of generic Paper control geometry', () => {
+    // The candles/line switch lives in the shared toolbar; Phoenix uses it.
     const phoenix = source('../perps/PhoenixPriceChart.tsx');
+    const toolbar = source('./market-chart-toolbar.tsx');
     assert.doesNotMatch(phoenix, /react-native-paper/);
-    assert.match(phoenix, /IconChartCandle/);
-    assert.match(phoenix, /IconChartLine/);
+    assert.doesNotMatch(toolbar, /react-native-paper/);
+    assert.match(phoenix, /<MarketChartToolbar/);
+    assert.match(toolbar, /IconChartCandle/);
+    assert.match(toolbar, /IconChartLine/);
     assert.equal(marketChartTheme.metrics.toolbarHeight, 48);
     assert.equal(marketChartTheme.metrics.controlHeight, 32);
     assert.equal(marketChartTheme.metrics.priceAxisWidth, 48);
