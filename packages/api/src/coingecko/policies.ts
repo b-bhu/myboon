@@ -40,3 +40,18 @@ export const COINGECKO_DEX_POOLS_POLICY: CoingeckoPolicy = { freshMs: 60_000, st
 
 /** GET /onchain/pools/megafilter (Analyst+): 60s fresh / 10m stale. */
 export const COINGECKO_MEGAFILTER_POLICY: CoingeckoPolicy = { freshMs: 60_000, staleMs: 600_000 }
+
+/** GET /onchain/networks/{network}/new_pools and /onchain/networks/new_pools: 30s fresh / 5m stale. */
+export const COINGECKO_NEW_POOLS_POLICY: CoingeckoPolicy = { freshMs: 30_000, staleMs: 300_000 }
+
+/** GET /onchain/networks/{network}/trending_pools and /onchain/networks/trending_pools: 60s fresh / 10m stale. */
+export const COINGECKO_TRENDING_POOLS_POLICY: CoingeckoPolicy = { freshMs: 60_000, staleMs: 600_000 }
+
+/** GET /onchain/pools/trending_search (Analyst+): 60s fresh / 10m stale. */
+export const COINGECKO_TRENDING_SEARCH_POLICY: CoingeckoPolicy = { freshMs: 60_000, staleMs: 600_000 }
+
+/** GET /onchain/categories (Analyst+): 10m fresh / 6h stale. */
+export const COINGECKO_CATEGORIES_POLICY: CoingeckoPolicy = { freshMs: 600_000, staleMs: 21_600_000 }
+
+/** GET /onchain/categories/{category_id}/pools (Analyst+): 5m fresh / 1h stale. */
+export const COINGECKO_CATEGORY_POOLS_POLICY: CoingeckoPolicy = { freshMs: 300_000, staleMs: 3_600_000 }
