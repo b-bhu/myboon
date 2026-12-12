@@ -1,25 +1,20 @@
-// #1184: the two read-only Meteora discovery routes (`/pools/trending` and
-// `/pools/new`), plus the #1185 pool safety route (`/pools/:address/safety`)
-// and the #1186 pool trades route (`/pools/:address/trades`). The lists share
-// one discovery service; `limit` only slices the service's cached, enriched
-// list.
+// The #1185 pool safety route (`/pools/:address/safety`), the #1186 pool
+// trades route (`/pools/:address/trades`), and the #1186 trades limit
+// contract. #1191 removed the #1184 discovery list routes; the factory
+// takes `{ coingecko }` only.
 
 import { Hono, type Context } from 'hono'
 import { assertSolanaAddress } from '@myboon/shared/meteora/data-validation'
-import { createMeteoraDiscovery } from './discovery.js'
 import { createMeteoraSafety } from './safety.js'
 import { createMeteoraTrades } from './trades.js'
-import type { MeteoraDiscoveryList, MeteoraPoolLookup } from './discovery.js'
 import type { MeteoraSafetyService } from './safety.js'
 import type { MeteoraTradesService } from './trades.js'
 import type { CoingeckoClient } from '../coingecko/client.js'
 import type {
-  MeteoraDiscoveryResponse,
   MeteoraPoolSafetyResponse,
   MeteoraPoolTradesResponse,
 } from '@myboon/shared/meteora/discovery'
 
-const DEFAULT_LIMIT = 20
 const TRADES_DEFAULT_LIMIT = 20
 const TRADES_MAX_LIMIT = 50
 const ADDRESS_DETAIL = 'address is not a valid Solana address'
@@ -31,46 +26,17 @@ function limitDetail(max: number): string {
 
 export interface CreateMeteoraRoutesOptions {
   coingecko: CoingeckoClient
-  /** Tests inject; production uses the shared Meteora Data API getPool. */
-  getPool?: MeteoraPoolLookup
 }
 
 export function createMeteoraRoutes(options: CreateMeteoraRoutesOptions): Hono {
   const routes = new Hono()
-  const discovery = createMeteoraDiscovery({ coingecko: options.coingecko, getPool: options.getPool })
   const safety = createMeteoraSafety({ coingecko: options.coingecko })
   const trades = createMeteoraTrades({ coingecko: options.coingecko })
 
-  routes.get('/pools/trending', handler(discovery, 'trending'))
-  routes.get('/pools/new', handler(discovery, 'new'))
   routes.get('/pools/:address/safety', safetyHandler(safety))
   routes.get('/pools/:address/trades', tradesHandler(trades))
 
   return routes
-}
-
-function handler(discovery: ReturnType<typeof createMeteoraDiscovery>, list: MeteoraDiscoveryList) {
-  return async (c: Context) => {
-    const limit = parseLimit(c.req.query('limit'), DEFAULT_LIMIT, DEFAULT_LIMIT)
-    if (limit === null) {
-      return c.json({ error: 'Bad request', detail: limitDetail(DEFAULT_LIMIT) }, 400)
-    }
-
-    const result = await discovery.pools(list)
-    if (!result.ok) {
-      const body: MeteoraDiscoveryResponse = { status: 'unavailable', reason: result.reason }
-      return c.json(body, 503)
-    }
-
-    const body: MeteoraDiscoveryResponse = {
-      status: 'ok',
-      list,
-      fetchedAt: result.fetchedAt,
-      stale: result.stale,
-      pools: result.pools.slice(0, limit),
-    }
-    return c.json(body, 200)
-  }
 }
 
 /** The #1185 pool safety route: validate the address, then the safety service. */

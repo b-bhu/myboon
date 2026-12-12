@@ -1,12 +1,6 @@
-// #1184: types for the Meteora pool discovery lists (CoinGecko megafilter).
-// Types only — the mapping, enrichment and service cache live in
-// `packages/api/src/meteora/discovery.ts`.
-
-export type MeteoraDiscoveryDex =
-  | 'meteora'
-  | 'meteora-dlmm-pro'
-  | 'meteora-damm-v2'
-  | 'meteora-dbc'
+// Types for the Meteora pool safety (#1185) and trades (#1186) routes served
+// from CoinGecko, plus the shared token type from #1184. #1191 removed the
+// discovery list types; the file keeps its name.
 
 export interface MeteoraDiscoveryToken {
   address: string
@@ -14,42 +8,6 @@ export interface MeteoraDiscoveryToken {
   name: string | null
   imageUrl: string | null
 }
-
-export interface MeteoraDiscoveryPool {
-  address: string
-  /** CoinGecko pool name, e.g. "AURA / SOL". */
-  name: string
-  dex: MeteoraDiscoveryDex
-  /** CoinGecko's `pool_created_at` as given (ISO string). */
-  createdAt: string
-  baseToken: MeteoraDiscoveryToken
-  quoteToken: MeteoraDiscoveryToken
-  /** Base token price. */
-  priceUsd: number | null
-  reserveUsd: number | null
-  volume24hUsd: number | null
-  priceChange1hPct: number | null
-  priceChange24hPct: number | null
-  buys24h: number | null
-  sells24h: number | null
-  fdvUsd: number | null
-  inApp: boolean
-  feeTierPct: number | null
-  binStep: number | null
-}
-
-export type MeteoraDiscoveryResponse =
-  | {
-      status: 'ok'
-      list: 'trending' | 'new'
-      fetchedAt: number
-      stale: boolean
-      pools: MeteoraDiscoveryPool[]
-    }
-  | {
-      status: 'unavailable'
-      reason: 'not_configured' | 'rate_limited' | 'plan_required' | 'upstream_error' | 'timeout'
-    }
 
 // #1185: safety summary for one pool's long-tail token, built from CoinGecko
 // token info. Types only — the rule table lives in
