@@ -7,6 +7,7 @@ import { createCoingeckoClient } from '../coingecko/client.js'
 import { createMarketHeatmapRoutes } from '../market-heatmap/routes.js'
 import { MarketHeatmapService } from '../market-heatmap/service.js'
 import { createMeteoraRoutes } from '../meteora/routes.js'
+import { createTokenSafetyRoutes } from '../token-safety/routes.js'
 import { createWalletActivityRoutes, createWalletActivityService } from '../wallet-activity/index.js'
 import { createClobRoutes } from '../clob.js'
 import { createInternalPolymarketCatalogRoutes } from '../internal/polymarket-catalog.js'
@@ -237,14 +238,17 @@ export function createApp(config: ApiConfig, options: {
     observe: (event) => console.info('[swap:event]', JSON.stringify(event)),
   }))
 
-  // #1184: one CoinGecko client for the Meteora discovery routes; the key
-  // stays server-held and unset means the routes answer 503 not_configured.
+  // #1184: one CoinGecko client for the Meteora routes; the key stays
+  // server-held and unset means the routes answer 503 not_configured.
+  // #1192: the token safety route shares it under /tokens (next to the
+  // flag-gated /tokens routes mounted further up).
   const coingecko = createCoingeckoClient({
     apiKey: config.coingeckoApiKey,
     apiBase: config.coingeckoApiBase,
     rpm: config.coingeckoRpm,
   })
   app.route('/meteora', createMeteoraRoutes({ coingecko }))
+  app.route('/tokens', createTokenSafetyRoutes({ coingecko }))
 
   app.get('/health', (c) => c.json({ status: 'ok' }))
 
