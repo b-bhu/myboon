@@ -1,17 +1,14 @@
-// The #1185 pool safety route (`/pools/:address/safety`), the #1186 pool
-// trades route (`/pools/:address/trades`), and the #1186 trades limit
-// contract. #1191 removed the #1184 discovery list routes; the factory
-// takes `{ coingecko }` only.
+// The #1186 pool trades route (`/pools/:address/trades`) and the #1186
+// trades limit contract. #1191 removed the #1184 discovery list routes;
+// #1192 removed the #1185 pool safety route (now /tokens/:mint/safety); the
+// factory takes `{ coingecko }` only.
 
 import { Hono, type Context } from 'hono'
 import { assertSolanaAddress } from '@myboon/shared/meteora/data-validation'
-import { createMeteoraSafety } from './safety.js'
 import { createMeteoraTrades } from './trades.js'
-import type { MeteoraSafetyService } from './safety.js'
 import type { MeteoraTradesService } from './trades.js'
 import type { CoingeckoClient } from '../coingecko/client.js'
 import type {
-  MeteoraPoolSafetyResponse,
   MeteoraPoolTradesResponse,
 } from '@myboon/shared/meteora/discovery'
 
@@ -30,44 +27,11 @@ export interface CreateMeteoraRoutesOptions {
 
 export function createMeteoraRoutes(options: CreateMeteoraRoutesOptions): Hono {
   const routes = new Hono()
-  const safety = createMeteoraSafety({ coingecko: options.coingecko })
   const trades = createMeteoraTrades({ coingecko: options.coingecko })
 
-  routes.get('/pools/:address/safety', safetyHandler(safety))
   routes.get('/pools/:address/trades', tradesHandler(trades))
 
   return routes
-}
-
-/** The #1185 pool safety route: validate the address, then the safety service. */
-function safetyHandler(safety: MeteoraSafetyService) {
-  return async (c: Context) => {
-    // The shared check throws on an address that is not base58 or not 32
-    // bytes; the route answers 400 before any upstream call.
-    const address = c.req.param('address') ?? ''
-    try {
-      assertSolanaAddress(address, 'address')
-    } catch {
-      return c.json({ error: 'Bad request', detail: ADDRESS_DETAIL }, 400)
-    }
-
-    const result = await safety.safety(address)
-    if (!result.ok) {
-      if (result.reason === 'not_found') {
-        const body: MeteoraPoolSafetyResponse = { status: 'not_found' }
-        return c.json(body, 404)
-      }
-      const body: MeteoraPoolSafetyResponse = { status: 'unavailable', reason: result.reason }
-      return c.json(body, 503)
-    }
-    const body: MeteoraPoolSafetyResponse = {
-      status: 'ok',
-      fetchedAt: result.fetchedAt,
-      stale: result.stale,
-      safety: result.safety,
-    }
-    return c.json(body, 200)
-  }
 }
 
 /** The #1186 pool trades route: validate the address and the limit, then the trades service. */
