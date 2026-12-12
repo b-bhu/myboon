@@ -25,6 +25,10 @@ export interface MarketDetailTopBarVM {
    * instead of filling the bar.
    */
   tag?: string;
+  /** A second line under the name (Meteora pool detail: the fee and bin step). */
+  subtitle?: string;
+  /** Control placed right after the name on its line (Meteora pool detail: the tier-count tag). */
+  titleAccessory?: ReactNode;
   /**
    * Venue controls replacing the badge + "i" button block at the bar's
    * right edge (Meteora pool detail: favourite star + AppProfileButton with
@@ -122,7 +126,8 @@ export interface MarketDetailActionBarVM {
 
 export interface MarketDetailViewModel {
   topBar: MarketDetailTopBarVM;
-  priceRow: MarketDetailPriceRowVM;
+  /** Omit where the chart's own toolbar carries the price (Meteora pool detail). */
+  priceRow?: MarketDetailPriceRowVM;
   range: MarketDetailRangeVM;
   /** Inline market-level notice (failed fetch with retry); null hides it. */
   notice?: ReactNode;

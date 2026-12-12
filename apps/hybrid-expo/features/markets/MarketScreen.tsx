@@ -75,7 +75,7 @@ export function MarketScreen({ vm, onConnect, refreshing, onRefresh, refreshEnab
         ) : undefined}
       >
         <TopBarSection vm={vm.topBar} />
-        <PriceRowSection vm={vm.priceRow} />
+        {vm.priceRow ? <PriceRowSection vm={vm.priceRow} /> : null}
         {vm.notice}
         {vm.chartBody}
         <RangeNewsStrip vm={vm.range} />
