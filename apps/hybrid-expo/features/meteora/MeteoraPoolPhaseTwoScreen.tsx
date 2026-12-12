@@ -33,7 +33,6 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from 'react-native';
 import {
   AutoFillControl,
@@ -46,7 +45,7 @@ import {
   StrategyShapeTiles,
   TokenAmountField,
 } from '@/features/meteora/components/MeteoraExecutionControls';
-import { METEORA_COLORS, METEORA_TINTS } from '@/features/meteora/meteora.theme';
+import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
 import {
   MeteoraCostBanner,
   meteoraRefundableNativeSum,
@@ -139,7 +138,6 @@ import { notifyWalletDataChanged, subscribeWalletDataChanged } from '@/features/
 import { MarketScreen } from '@/features/markets/MarketScreen';
 import { AppProfileButton } from '@/components/AppProfileButton';
 import { MeteoraPoolNumbers } from '@/features/meteora/components/MeteoraPoolNumbers';
-import { MeteoraPoolMore } from '@/features/meteora/components/MeteoraPoolMore';
 import { MeteoraPoolSkeleton } from '@/features/meteora/components/MeteoraPoolSkeleton';
 import { MeteoraLoadErrorStrip } from '@/features/meteora/components/MeteoraLoadErrorStrip';
 import {
@@ -152,12 +150,7 @@ import { barLine, updatedCaption } from '@/features/meteora/meteora.bar-line';
 import { MeteoraTiersSheet } from '@/features/meteora/components/MeteoraTiersSheet';
 import { METEORA_SCREEN_MARGIN } from '@/features/meteora/meteora.layout';
 import { useMeteoraPositionCount } from '@/features/meteora/useMeteoraPositionCount';
-import {
-  METEORA_DEFAULT_WINDOW,
-  METEORA_WINDOWS,
-  METEORA_WINDOW_HELP,
-  METEORA_WINDOW_POPOVER_WIDTH,
-} from '@/features/meteora/meteora.window';
+import { METEORA_DEFAULT_WINDOW } from '@/features/meteora/meteora.window';
 import { formatFee } from '@/lib/format';
 import type { MarketDetailViewModel } from '@/features/markets/detail-view-model';
 
@@ -229,10 +222,9 @@ export function MeteoraPoolPhaseTwoScreen({
   const [iconReloadKey, setIconReloadKey] = useState(0);
   // #1095: the pool detail reading window behind the three windowed
   // numbers — the same control and default as Pools (#1091).
-  const [poolWindow, setPoolWindow] = useState<MeteoraWindow>(METEORA_DEFAULT_WINDOW);
+  const [poolWindow] = useState<MeteoraWindow>(METEORA_DEFAULT_WINDOW);
   // #1123: the More section under the fee line — collapsed when the screen
   // opens, kept (open or closed) while the screen stays mounted.
-  const [moreOpen, setMoreOpen] = useState(false);
   // #1095 header: the favourite star renders here; #1093 stores the
   // star on the shared device-local favourites store, so the Pools list,
   // its Favorites segment and this header show the same stars at once.
@@ -1859,25 +1851,7 @@ export function MeteoraPoolPhaseTwoScreen({
         <MeteoraPoolSkeleton />
       ) : pool ? (
         <>
-          <MeteoraPoolNumbers
-            pool={pool}
-            window={poolWindow}
-            loading={!pool}
-            moreOpen={moreOpen}
-            onToggleMore={() => setMoreOpen((open) => !open)}
-          />
-          {/* #1123: the More section sits under the fee line and pushes the
-              chart down exactly like the mock frame; the chart itself is
-              unchanged (hand-built by Bibhu, not this unit). */}
-          {moreOpen ? (
-            <MeteoraPoolMore
-              pool={pool}
-              window={poolWindow}
-              iconX={tokenXIconUrl}
-              iconY={tokenYIconUrl}
-              iconReloadKey={iconReloadKey}
-            />
-          ) : null}
+          <MeteoraPoolNumbers pool={pool} window={poolWindow} loading={!pool} />
           <MeteoraPriceChart
             poolAddress={pool.address}
             currentPrice={chartCurrentPrice}
@@ -2414,27 +2388,24 @@ export function MeteoraPoolPhaseTwoScreen({
       marketName: pair,
       venueBadge: 'Meteora',
       onBack: () => router.back(),
-      // The mock header's tag: the pool's fee and bin step ("0.04% · bin 4").
-      tag: pool ? `${formatFee(pool.baseFeePct)} · bin ${pool.binStep}` : undefined,
+      // Two header lines (mock: Pool detail > top): the pair with the tier-count
+      // tag after it, and the fee and bin step under it.
+      subtitle: pool ? `${formatFee(pool.baseFeePct)} · bin ${pool.binStep}` : undefined,
+      titleAccessory: otherTierCount !== null && otherTierCount > 0 ? (
+        <Pressable
+          onPress={() => setTiersSheetOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={`${otherTierCount + 1} fee tiers of this pair`}
+          hitSlop={8}
+          style={({ pressed }) => [styles.tiersTag, pressed && styles.headerPressed]}
+        >
+          <MaterialIcons name="layers" size={11} color={METEORA_COLORS.textDim} />
+          <Text style={styles.tiersTagCount}>{otherTierCount + 1}</Text>
+        </Pressable>
+      ) : undefined,
       actions: poolHeaderActions,
     },
-    priceRow: {
-      // #1126: with no pool data on screen the frame's row renders empty —
-      // the first-load skeleton draws its own price row in its place, and
-      // the could-not-load / not-available states keep the row empty.
-      price: pool
-        ? formatPoolPrice(rangePoolState?.activePrice ?? pool.currentPrice, 3)
-        : '',
-      change: null as { text: string; tone: 'up' | 'down' | 'flat' } | null,
-      live: false as boolean,
-      // #1095: the quote caption replaces the draft-range "RANGE" stat on
-      // the price row; the window control reads the same dropdown as Pools.
-      caption: pool ? `${pool.tokenY.symbol} per ${pool.tokenX.symbol}` : undefined,
-      secondaryStat: null as { label: string; value: string } | null,
-      // #1126: the window control needs the pool — while the skeleton is up
-      // (and in the failure states without data) the row carries no control.
-      trailing: pool ? <PoolDetailWindowControl window={poolWindow} onChoose={setPoolWindow} /> : null,
-    },
+    // No price row: the chart's own toolbar carries the price.
     range: {
       ranges: [] as string[],
       activeRange: '',
@@ -2458,19 +2429,6 @@ export function MeteoraPoolPhaseTwoScreen({
         <View style={dimmedUnderStrip ? styles.dimmedBlock : undefined}>
           {walletReady && wallet.address ? (
             <MeteoraPoolPositions pool={pool} walletAddress={wallet.address} />
-          ) : null}
-          {otherTierCount !== null && otherTierCount > 0 ? (
-            <Pressable
-              onPress={() => setTiersSheetOpen(true)}
-              accessibilityRole="button"
-              accessibilityLabel={`Other ${pair} tiers (${otherTierCount})`}
-              style={styles.otherTiersRow}
-            >
-              <Text style={styles.otherTiersText} numberOfLines={1}>
-                {`Other ${pair} tiers (${otherTierCount})`}
-              </Text>
-              <Text style={styles.otherTiersChevron}>›</Text>
-            </Pressable>
           ) : null}
         </View>
       </View>
@@ -2556,98 +2514,6 @@ export function MeteoraPoolPhaseTwoScreen({
         onClose={connectSheet.close}
       />
     </View>
-  );
-}
-
-/**
- * PoolDetailWindowControl — the reading-window dropdown (#1095), the same
- * control as Pools (#1091): a bordered 68px button with the chosen window
- * and a popover anchored under it, its width fitted to the content (the
- * shared METEORA_WINDOW_POPOVER_WIDTH, #1109; 40px rows, the chosen one
- * marked, the one help line). Local open/close UI state; the chosen
- * window is the screen's `poolWindow`, and choosing goes through `onChoose`.
- */
-function PoolDetailWindowControl({
-  window,
-  onChoose,
-}: {
-  window: MeteoraWindow;
-  onChoose: (next: MeteoraWindow) => void;
-}) {
-  const { width: windowWidth } = useWindowDimensions();
-  const controlRef = useRef<View>(null);
-  const [open, setOpen] = useState(false);
-  const [anchor, setAnchor] = useState<{ top: number; right: number } | null>(null);
-
-  const openPicker = () => {
-    controlRef.current?.measureInWindow((x, y, width, height) => {
-      setAnchor({ top: y + height + 4, right: windowWidth - x - width });
-      setOpen(true);
-    });
-  };
-  const closePicker = useCallback(() => setOpen(false), []);
-  const choose = useCallback(
-    (next: MeteoraWindow) => {
-      setOpen(false);
-      onChoose(next);
-    },
-    [onChoose],
-  );
-
-  return (
-    <>
-      <Pressable
-        ref={controlRef}
-        onPress={openPicker}
-        accessibilityRole="button"
-        accessibilityLabel="Reading window"
-        accessibilityState={{ expanded: open }}
-        style={({ pressed }) => [styles.windowControl, pressed && styles.headerPressed]}
-      >
-        <Text style={styles.windowControlText}>{window}</Text>
-        <MaterialIcons name="expand-more" size={14} color={METEORA_COLORS.text} />
-      </Pressable>
-      <Modal
-        transparent
-        visible={open}
-        animationType="none"
-        statusBarTranslucent
-        onRequestClose={closePicker}
-      >
-        <Pressable
-          onPress={closePicker}
-          accessibilityRole="button"
-          accessibilityLabel="Close window options"
-          style={styles.windowPopoverBackdrop}
-        />
-        {anchor ? (
-          <View style={[styles.windowPopover, { top: anchor.top, right: anchor.right }]}>
-            {METEORA_WINDOWS.map((option) => {
-              const selected = option === window;
-              return (
-                <Pressable
-                  key={option}
-                  onPress={() => choose(option)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Use the ${option} window`}
-                  accessibilityState={{ selected }}
-                  style={({ pressed }) => [
-                    styles.windowOption,
-                    selected && styles.windowOptionOn,
-                    pressed && styles.headerPressed,
-                  ]}
-                >
-                  <Text style={[styles.windowOptionLabel, selected && styles.windowOptionLabelOn]}>
-                    {option}
-                  </Text>
-                </Pressable>
-              );
-            })}
-            <Text style={styles.windowHelp}>{METEORA_WINDOW_HELP}</Text>
-          </View>
-        ) : null}
-      </Modal>
-    </>
   );
 }
 
@@ -2890,26 +2756,25 @@ const styles = StyleSheet.create({
   screenSideMargin: {
     marginHorizontal: METEORA_SCREEN_MARGIN,
   },
-  // #1124: the other-tiers row (the mock's 40px .lrow with a .link cell,
-  // #pool-detail-other-tiers) — gold link text and a trailing ›.
-  otherTiersRow: {
-    height: 40,
+  // The tier-count tag after the pair name in the header (mock: Pool detail >
+  // top; the same small outlined tag the Pools list uses): layers glyph and
+  // the number of tiers.
+  tiersTag: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
+    gap: 3,
+    borderWidth: 1,
+    borderColor: METEORA_COLORS.border,
+    borderRadius: tokens.radius.xs,
+    paddingHorizontal: 4,
+    height: 17,
   },
-  otherTiersText: {
-    flexShrink: 1,
-    color: METEORA_COLORS.accent,
-    fontSize: 14,
+  tiersTagCount: {
+    fontFamily: 'monospace',
+    fontSize: tokens.fontSize.xs,
     fontWeight: '600',
-  },
-  otherTiersChevron: {
-    color: METEORA_COLORS.accent,
-    fontSize: 16,
-  },
-  // Chart skeleton (#1095): the pool body's loading bars were folded into
+    color: METEORA_COLORS.textDim,
+  },  // Chart skeleton (#1095): the pool body's loading bars were folded into
   // MeteoraPoolSkeleton (#1126); the style stays pinned at the gutter for
   // the layout contract (#1110).
   chartSkeleton: {
@@ -2958,72 +2823,6 @@ const styles = StyleSheet.create({
   },
   headerPressed: {
     opacity: 0.68,
-  },
-  // Reading-window dropdown (#1095): the Pools control (#1091), same look.
-  windowControl: {
-    width: 68,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 3,
-    flexDirection: 'row',
-    borderWidth: 1,
-    borderColor: METEORA_COLORS.border,
-    borderRadius: 6,
-    backgroundColor: METEORA_COLORS.surface,
-  },
-  windowControlText: {
-    color: METEORA_COLORS.text,
-    fontFamily: 'monospace',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  windowPopoverBackdrop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  windowPopover: {
-    position: 'absolute',
-    width: METEORA_WINDOW_POPOVER_WIDTH,
-    backgroundColor: METEORA_COLORS.surface,
-    borderWidth: 1,
-    borderColor: METEORA_COLORS.border,
-    borderRadius: 8,
-    padding: 4,
-  },
-  windowOption: {
-    width: '100%',
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: 'transparent',
-  },
-  windowOptionOn: {
-    backgroundColor: METEORA_TINTS.selected,
-    borderColor: METEORA_TINTS.selectedBorder,
-  },
-  windowOptionLabel: {
-    color: METEORA_COLORS.textDim,
-    fontFamily: 'monospace',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  windowOptionLabelOn: {
-    color: METEORA_COLORS.text,
-  },
-  windowHelp: {
-    color: METEORA_COLORS.textFaint,
-    fontSize: 11,
-    lineHeight: 15,
-    paddingLeft: 12,
-    paddingRight: 12,
-    paddingTop: 4,
-    paddingBottom: 8,
   },
   // Inline notice (pool fetch failed)
   noticeCard: {

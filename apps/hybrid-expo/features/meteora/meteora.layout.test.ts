@@ -134,34 +134,16 @@ describe('meteora layout gutters (#1110)', () => {
     );
   });
 
-  it('the chart legend readout and timeframe row inset themselves with the constant', () => {
+  it('the chart is the shared panel, whose toolbar carries the price and the interval', () => {
+    // The pool chart is full-bleed: the toolbar and the chart sit on the
+    // chart's own canvas and inset themselves (chart theme), not with the
+    // screen gutter. The old readout line and the collapsible row are gone.
     const chart = readSource(CHART_FILE);
-    assert.match(
-      chart.text,
-      /import \{ METEORA_SCREEN_MARGIN \} from '@\/features\/meteora\/meteora\.layout'/,
-    );
-    assert.match(
-      styleBlock(chart, 'toolbar'),
-      /paddingHorizontal: METEORA_SCREEN_MARGIN/,
-      `${chart.file}: the timeframe row must start at the screen gutter`,
-    );
-    assert.match(
-      styleBlock(chart, 'readout'),
-      /paddingHorizontal: METEORA_SCREEN_MARGIN/,
-      `${chart.file}: the legend readout must start at the screen gutter`,
-    );
-    assert.equal(
-      chart.text.includes('paddingHorizontal: 8'),
-      false,
-      `${chart.file}: the old smaller toolbar inset is back`,
-    );
-    assert.equal(
-      chart.text.includes('paddingHorizontal: 10'),
-      false,
-      `${chart.file}: the old smaller readout inset is back`,
-    );
+    assert.match(chart.text, /<MarketChartPanel/);
+    assert.match(chart.text, /price=\{formatPrice\(displayPoolPrice\)\}/);
+    assert.equal(chart.text.includes('Pool price'), false, `${chart.file}: the readout line is back`);
+    assert.equal(chart.text.includes('Price Chart'), false, `${chart.file}: the collapsible row is back`);
   });
-
   it('no meteora module keeps a hardcoded negative gutter', () => {
     for (const { file, text } of scanMeteoraSources()) {
       assert.equal(

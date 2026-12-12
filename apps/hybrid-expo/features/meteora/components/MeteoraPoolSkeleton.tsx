@@ -6,9 +6,7 @@
  * Skeleton rows in the exact places and sizes of the loaded screen, so
  * nothing jumps when the data arrives:
  *
- * - the price row (price bar + the window-dropdown bar at its right edge);
  * - the four numbers (label and value bars in each of the four cells);
- * - the fee line under the numbers (the loaded screen's farm line);
  * - the chart block (one tall rounded bar);
  * - the positions block header ("Your positions here") and two range rows.
  *
@@ -32,11 +30,6 @@ export function MeteoraPoolSkeleton() {
       accessibilityLabel="Loading pool details"
       style={styles.host}
     >
-      {/* The price row: price bar left, window-control bar at the right edge. */}
-      <View style={styles.priceRow}>
-        <View style={[styles.bar, styles.priceBar]} />
-        <View style={[styles.bar, styles.priceWindowBar]} />
-      </View>
       {/* The four numbers: label + value bars in each cell. */}
       <View style={styles.fourRow}>
         {[0, 1, 2, 3].map((cell) => (
@@ -46,8 +39,6 @@ export function MeteoraPoolSkeleton() {
           </View>
         ))}
       </View>
-      {/* The fee line (the loaded screen's farm line). */}
-      <View style={[styles.bar, styles.feeLineBar]} />
       {/* The chart block. */}
       <View style={[styles.bar, styles.chartBar]} />
       {/* The positions block: header + two range rows. */}
@@ -76,21 +67,6 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     opacity: 0.6,
   },
-  priceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    height: 48,
-  },
-  priceBar: {
-    height: 28,
-    width: 128,
-  },
-  priceWindowBar: {
-    height: 40,
-    width: 68,
-    borderRadius: 6,
-  },
   fourRow: {
     flexDirection: 'row',
     marginVertical: 4,
@@ -107,10 +83,6 @@ const styles = StyleSheet.create({
   fourValue: {
     height: 16,
     width: '80%',
-  },
-  feeLineBar: {
-    height: 12,
-    width: '55%',
   },
   chartBar: {
     height: 300,

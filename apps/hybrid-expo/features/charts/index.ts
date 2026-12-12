@@ -1,4 +1,10 @@
 export { MarketChart } from '@/features/charts/market-chart';
+export { MarketChartPanel, type MarketChartPanelProps } from '@/features/charts/market-chart-panel';
+export {
+  MarketChartToolbar,
+  type MarketChartTimeframeOption,
+  type MarketChartToolbarProps,
+} from '@/features/charts/market-chart-toolbar';
 export {
   buildRsiPaneData,
   computeRsiValues,

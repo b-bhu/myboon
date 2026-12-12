@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MyBoon Apps: MarketChart, mock</title>
+<style>
+/* This page draws the MarketChart component as it is in the code today (12 Dec 2026), nothing proposed yet.
+   Every colour and size below comes from apps/hybrid-expo/features/charts/market-chart.theme.ts,
+   market-chart.geometry.ts and market-chart.tsx. The page chrome (outside the chart) uses the same
+   tokens as meteora.mock.html. Refinements will be marked as proposed when we start them. */
+:root{
+  --canvas:#052F3B; --toolbar:#073743; --control:#093F4C; --controlSel:#0D5060; --menu:#083A46;
+  --border:rgba(156,184,194,.22); --divider:rgba(156,184,194,.16);
+  --grid:#6B95A1; --axis:#86A2AA; --ink:#E8F2F4; --dim:#9CB8C2; --accent:#118AB2; --selection:#C5D8DD;
+  --up:#06D6A0; --down:#EF476F; --surface:#083D50;
+  --page:#0B0F12; --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace; --sans:-apple-system,"Segoe UI",Roboto,system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0}
+body{background:var(--page);color:#F5FAFC;font:14px/1.35 var(--sans);padding:0 0 64px}
+.intro{max-width:1100px;margin:24px 32px 0;color:var(--dim)}
+.intro h1{font-size:22px;color:#F5FAFC;margin-bottom:8px}
+.intro p{margin-bottom:8px}
+h2.grp{font:600 12px var(--mono);letter-spacing:1px;text-transform:uppercase;color:#6B95A1;margin:32px 32px 12px}
+.frames{display:flex;flex-wrap:wrap;gap:28px;padding:0 32px;align-items:flex-start}
+.frame{width:390px}
+.cap{font:600 12px var(--mono);margin-bottom:8px;color:#F5FAFC}
+.notes{margin-top:10px;font-size:12px;color:var(--dim);display:grid;gap:6px}
+.notes .t{font:600 10px var(--mono);letter-spacing:.8px;text-transform:uppercase;color:#6B95A1;margin-right:4px}
+.notes code{font:11px var(--mono);color:#F5FAFC}
+/* the chart component itself: 390 wide, 260 tall by default (the Meteora call), canvas colour */
+.mc{position:relative;width:390px;background:var(--canvas);overflow:hidden}
+.mc svg{display:block}
+.rd{position:absolute;top:8px;left:12px;min-height:36px;display:flex;flex-direction:column;justify-content:center;gap:1px;padding:4px 8px;border:.5px solid var(--border);border-radius:6px;background:rgba(5,47,59,.92)}
+.rd .a{font:600 9px var(--mono);color:#9CB8C2}.rd .b{font:600 10px var(--mono);color:var(--ink)}
+.state{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:0 24px;text-align:center}
+.state b{font-size:16px;font-weight:700;color:#F5FAFC}
+.state small{font-size:13px;line-height:1.4;color:#9CB8C2;max-width:280px}
+.state .btn{min-width:112px;min-height:44px;display:grid;place-items:center;margin-top:4px;border:1px solid var(--accent);border-radius:12px;background:var(--surface);font-weight:700;font-size:13px;color:#F5FAFC}
+.sk{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-evenly;padding:0 16px;opacity:.42}
+.sk i{display:block;height:1px;background:rgba(156,184,194,.22)}
+.spin{width:20px;height:20px;border-radius:50%;border:2px solid rgba(17,138,178,.3);border-top-color:var(--accent);position:relative}
+/* Meteora wrapper (features/meteora/components/meteora-price-chart.tsx) */
+.wrap{width:390px;border-bottom:.5px solid var(--divider);background:#073B4C}
+.trig{min-height:44px;display:flex;align-items:center;justify-content:space-between;padding:10px 16px;font-weight:700;font-size:14px;color:#F5FAFC}
+.wbody{background:var(--canvas);padding-bottom:12px}
+.tb{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 12px;border-bottom:.5px solid var(--divider);background:var(--toolbar)}
+.grp2{display:flex;gap:4px}
+.tf{min-width:44px;min-height:44px;display:grid;place-items:center;border-radius:8px;font:600 12px var(--sans);color:#9CB8C2}
+.tf.on{background:var(--controlSel);color:var(--ink)}
+.md{width:44px;height:44px;display:grid;place-items:center;border-radius:8px;color:#9CB8C2}
+.md.on{background:var(--controlSel);color:var(--ink)}
+.ro{min-height:32px;display:flex;align-items:center;padding:0 12px;font:11px var(--mono);color:var(--ink)}
+/* anatomy frame */
+.ann text{font:10px var(--mono)}
+/* chart panel toolbar (proposed, from Bibhu's feedback of 12 Dec 2026) */
+.pt{height:56px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;background:var(--toolbar);border-bottom:.5px solid var(--divider)}
+.pt .px{flex:1;font:700 24px var(--sans);font-variant-numeric:tabular-nums;color:var(--ink)}
+.pt .cs{display:flex;align-items:center;gap:8px}
+.tfb{width:72px;height:32px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--control);font:700 13px var(--sans);color:var(--ink)}
+.mt{width:92px;height:32px;display:flex;align-items:center;overflow:hidden;border:1px solid var(--border);border-radius:8px;background:var(--control)}
+.mt span{flex:1;height:100%;display:grid;place-items:center;color:#9CB8C2}.mt span.on{background:var(--controlSel);color:var(--ink)}.mt i{width:.5px;height:60%;background:var(--border)}
+.menu{position:absolute;right:12px;top:62px;width:136px;border:1px solid var(--border);border-radius:8px;background:var(--menu);box-shadow:0 8px 12px rgba(0,0,0,.32);overflow:hidden;z-index:3}
+.menu div{height:40px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font:600 13px var(--sans);color:#9CB8C2}.menu .on{background:rgba(17,138,178,.18);color:var(--ink)}
+.pnl{position:relative;width:390px;background:var(--canvas)}
+</style>
+</head>
+<body>
+<div class="intro">
+  <h1>MarketChart panel: mock</h1>
+  <p>The chart panel with Bibhu's feedback of 12 Dec 2026 applied (<b>proposed</b>, not built). The price sits on the left of the toolbar; the candle interval is a dropdown on the far right, next to the candles/line switch; the "Pool price" line is gone, and so is the separate price block with its 24h dropdown that sat above the chart on the Meteora screen, because the price now lives in the chart. It is a dumb component: the screen passes the candles, the mode, the intervals and the formatters. The chart itself (candles, volume, axes, cross-hair) is unchanged from today's <code>MarketChart</code>. Every number is <b>sample</b>.</p>
+  <p>Not drawn: the event and trade markers (the layer exists, the Meteora screen leaves it off) and the RSI pane. Gestures cannot be drawn; they are listed in the last frame.</p>
+</div><div id="out"></div>
+
+<script>
+const W=390;
+const SAMPLE=(()=>{ // 45 candles, last close 59.88, last candle up
+  const n=45,cs=[];let p=59.1;
+  for(let i=0;i<n;i++){
+    const o=p;let c=59.88+0.95*Math.sin(i*.31+.4)+0.45*Math.cos(i*.13+1)+0.18*Math.sin(i*1.7);
+    if(i===n-1)c=59.88,p=59.62;
+    const wick=.14+.14*Math.abs(Math.sin(i*1.9)),hi=Math.max(o,c)+wick,lo=Math.min(o,c)-wick*(.8+.4*Math.abs(Math.cos(i*1.3)));
+    cs.push({o:i===n-1?59.62:o,h:hi,l:lo,c,v:300+900*Math.abs(Math.sin(i*.9+1))*(1+.6*Math.abs(Math.sin(i*.37)))});
+    p=c;
+  }
+  return cs;
+})();
+const T0=Date.UTC(2026,11,11,15,0), STEP=3600e3;
+const fmtT=i=>{const d=new Date(T0+i*STEP);return d.toLocaleString('en-US',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',timeZone:'UTC'});};
+const fmtV=v=>v.toLocaleString('en-US',{notation:'compact',maximumFractionDigits:1});
+const r=x=>Math.round(x*10)/10;
+
+/* geometry copied from market-chart.geometry.ts: plotLeft 8, plotTop 8, price axis 48, time axis 24, volume = min(64, 18% of height), gap 6 */
+function geo(H,vol){
+  const left=8,top=8,right=W-48,contentBottom=H-24,vh=vol?Math.min(64,H*.18):0;
+  const volTop=vol?contentBottom-vh:contentBottom, priceBottom=vol?volTop-6:contentBottom;
+  return {left,top,right,contentBottom,volTop,priceBottom,vh,timeY:H-6};
+}
+function chart(o){
+  o=o||{};const H=o.h||260,mode=o.mode||'candles',vol=o.volume!==false,g=geo(H,vol),cs=SAMPLE,slots=48;
+  const slot=(g.right-g.left)/slots, cw=Math.min(10,Math.max(1.2,(g.right-g.left)/slots*.7));
+  const lo0=Math.min(...cs.map(c=>c.l)),hi0=Math.max(...cs.map(c=>c.h)),pad=(hi0-lo0)*.06,lo=lo0-pad,hi=hi0+pad;
+  const y=v=>g.top+(hi-v)/(hi-lo)*(g.priceBottom-g.top), x=i=>g.left+(i+.5)*slot;
+  const maxV=Math.max(...cs.map(c=>c.v));
+  const last=cs[cs.length-1], lc=last.c>=last.o?'var(--up)':'var(--down)';
+  let s='';
+  s+=`<rect x="${g.right}" y="${g.top}" width="${W-g.right}" height="${g.contentBottom-g.top}" fill="var(--toolbar)" opacity=".46"/>`;
+  for(let k=0;k<5;k++){const yy=g.top+(g.priceBottom-g.top)*k/4;s+=`<line x1="${g.left}" x2="${g.right}" y1="${r(yy)}" y2="${r(yy)}" stroke="var(--grid)" stroke-opacity=".13"/>`;}
+  const tix=[0,22,44];
+  tix.forEach(i=>{s+=`<line x1="${r(x(i))}" x2="${r(x(i))}" y1="${g.top}" y2="${g.contentBottom}" stroke="var(--grid)" stroke-opacity=".08"/>`;});
+  if(vol)cs.forEach((c,i)=>{const h=c.v/maxV*g.vh,col=c.c>=c.o?'var(--up)':'var(--down)',bw=Math.max(1,Math.min(cw,8));s+=`<rect x="${r(x(i)-bw/2)}" y="${r(g.contentBottom-h)}" width="${r(bw)}" height="${r(h)}" fill="${col}" opacity=".38"/>`;});
+  if(mode==='candles'){
+    cs.forEach((c,i)=>{const col=c.c>=c.o?'var(--up)':'var(--down)',top=y(Math.max(c.o,c.c)),bh=Math.max(1,Math.abs(y(c.o)-y(c.c)));
+      s+=`<line x1="${r(x(i))}" x2="${r(x(i))}" y1="${r(y(c.h))}" y2="${r(y(c.l))}" stroke="${col}"/><rect x="${r(x(i)-cw/2)}" y="${r(top)}" width="${r(cw)}" height="${r(bh)}" fill="${col}" stroke="${col}"/>`;});
+  }else{
+    s+=`<polyline points="${cs.map((c,i)=>r(x(i))+','+r(y(c.c))).join(' ')}" fill="none" stroke="${lc}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${r(x(cs.length-1))}" cy="${r(y(last.c))}" r="3" fill="${lc}" stroke="var(--canvas)" stroke-width="1.5"/>`;
+  }
+  s+=`<line x1="${g.left}" x2="${g.right}" y1="${r(y(last.c))}" y2="${r(y(last.c))}" stroke="${lc}" stroke-dasharray="4 3"/>`;
+  let ro='';
+  if(o.sel!=null){const c=cs[o.sel],sx=x(o.sel),sy=y(c.c);
+    s+=`<line x1="${r(sx)}" x2="${r(sx)}" y1="${g.top}" y2="${g.contentBottom}" stroke="var(--selection)" stroke-opacity=".7" stroke-dasharray="4 4"/><line x1="${g.left}" x2="${g.right}" y1="${r(sy)}" y2="${r(sy)}" stroke="var(--selection)" stroke-opacity=".7" stroke-dasharray="4 4"/><circle cx="${r(sx)}" cy="${r(sy)}" r="3" fill="var(--ink)" stroke="${lc}" stroke-width="2"/>`;
+    const f=v=>v.toFixed(2);
+    ro=`<div class="rd" style="right:${48+8}px;left:auto;max-width:${W-48-8-12}px"><span class="a">${fmtT(o.sel)}</span><span class="b">O ${f(c.o)}  H ${f(c.h)}  L ${f(c.l)}  C ${f(c.c)}</span></div>`;}
+  s+=`<line x1="${g.right+.5}" x2="${g.right+.5}" y1="${g.top}" y2="${g.contentBottom}" stroke="var(--divider)"/><line x1="${g.left}" x2="${g.right}" y1="${g.contentBottom+.5}" y2="${g.contentBottom+.5}" stroke="var(--divider)"/>`;
+  for(let k=0;k<5;k++){const yy=g.top+(g.priceBottom-g.top)*k/4,v=hi-(hi-lo)*k/4;s+=`<text x="${W-4}" y="${r(yy+3)}" fill="var(--axis)" font-size="10" text-anchor="end">${v.toFixed(2)}</text>`;}
+  tix.forEach((i,k)=>{s+=`<text x="${r(x(i))}" y="${g.timeY}" fill="var(--axis)" font-size="10" text-anchor="${k===0?'start':k===2?'end':'middle'}">${fmtT(i)}</text>`;});
+  const ly=Math.min(Math.max(y(last.c)-10,g.top),g.priceBottom-20);
+  s+=`<rect x="${g.right+4}" y="${r(ly)}" width="${W-g.right-4}" height="20" rx="5" fill="${lc}"/><text x="${W-4}" y="${r(Math.min(Math.max(y(last.c)+3,g.top+12),g.priceBottom-3))}" fill="var(--canvas)" font-size="10" font-weight="700" text-anchor="end">${last.c.toFixed(2)}</text>`;
+  return `<div class="mc" style="height:${H}px"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Price chart, ${mode} mode, sample">${s}</svg>${ro}</div>`;
+}
+const stateBox=(h,inner)=>`<div class="mc state" style="height:${h}px">${inner}</div>`;
+const IC_C='<svg viewBox="0 0 24 24" width="18" height="18" style="stroke:currentColor;fill:none;stroke-width:2"><path d="M8 4v16M16 4v16"/><rect x="5.5" y="8" width="5" height="7" fill="currentColor"/><rect x="13.5" y="6" width="5" height="9"/></svg>';
+const IC_L='<svg viewBox="0 0 24 24" width="18" height="18" style="stroke:currentColor;fill:none;stroke-width:2"><path d="M3 17l5-6 4 3 8-9"/></svg>';
+const CHEV='<svg viewBox="0 0 24 24" width="21" height="21" style="stroke:#9CB8C2;fill:none;stroke-width:2"><path d="M6 15l6-6 6 6"/></svg>';
+
+const F=[];const frame=(g,n,b,o)=>F.push({g,n,b,o:o||{}});
+
+const CHK='<svg viewBox="0 0 24 24" width="17" height="17" style="stroke:#118AB2;fill:none;stroke-width:2.25"><path d="M5 12l5 5 9-10"/></svg>';
+const DD='<svg viewBox="0 0 24 24" width="16" height="16" style="stroke:#9CB8C2;fill:none;stroke-width:2"><path d="M6 9l6 6 6-6"/></svg>';
+const TFS=['5m','1h','4h'];
+const panel=(inner,o)=>{o=o||{};const tf=o.tf||'1h',mode=o.mode||'candles',price=o.price||'59.88';
+  return `<div class="pnl"><div class="pt"><div class="px">${price}</div><div class="cs"><div class="tfb"><span>${tf}</span>${DD}</div><div class="mt"><span class="${mode==='candles'?'on':''}">${IC_C}</span><i></i><span class="${mode==='line'?'on':''}">${IC_L}</span></div></div></div>${inner}${o.menu?`<div class="menu">${TFS.map(x=>`<div class="${x===tf?'on':''}"><span>${x}</span>${x===tf?CHK:''}</div>`).join('')}</div>`:''}</div>`;};
+
+frame('Panel','candles',()=>panel(chart({h:300})),{
+  s:'The chart panel: one toolbar on top, the chart under it. The price is on the left, in big type (24px bold), and it is the latest close. The candle interval is a dropdown on the right (72 wide, 32 tall, shows the chosen interval and a chevron), and next to it the candles/line switch (92 wide, two halves, the chosen half filled). The "Pool price ... USDC" line and the separate "Price Chart" row are gone. The toolbar is 56px, on the toolbar colour with a hairline under it. Green means the candle closed at or above its open, red below; volume bars use the same colours at 38%.',
+  n:'The panel takes the candles and the formatters from the screen; it fetches nothing.'});
+frame('Panel','dropdown open',()=>panel(chart({h:300}),{menu:true}),{
+  s:'Tapping the interval button opens a small menu under it, right-aligned with the button: 136 wide, one 40px row per interval, the chosen one tinted blue with a check. Tapping outside closes it; choosing a row closes it and tells the screen.',
+  n:'The screen passes the list of intervals; the menu is a modal so it floats over everything.'});
+frame('Panel','line',()=>panel(chart({h:300,mode:'line'}),{mode:'line'}),{
+  s:'Line mode: the second half of the switch is filled. The chart draws the close of each candle as one 2px line in the colour of the latest candle, with a dot on the last point.',
+  n:'Prop: <code>mode="line"</code>.'});
+frame('Panel','candle inspected',()=>panel(chart({h:300,sel:30})),{
+  s:'Press and hold on a candle: a dashed cross-hair in the selection colour, a dot on the close and a small card with the time and O, H, L, C. The toolbar price stays the latest price; it does not follow the finger.',
+  n:'Event: <code>onSelectionChange({candle, candleIndex})</code>.'});
+frame('Panel','4h, taller',()=>panel(chart({h:360}),{tf:'4h'}),{
+  s:'The chart height is a prop. The volume band is 18% of the height up to 64px; the axes stay 48 wide and 24 tall.'});
+frame('Panel','no volume',()=>panel(chart({h:300,volume:false})),{
+  s:'With volume off, or when no visible candle has a volume, the volume band is not reserved and the price area runs down to the time axis.'});
+frame('Panel','loading',()=>panel(stateBox(300,`<div class="sk"><i></i><i></i><i></i><i></i><i></i></div><div class="spin"></div>`),{price:'—'}),{
+  s:'The toolbar stays live (price shows a dash until there are candles, so the interval can still be changed). The chart area shows five faint lines and a small accent spinner at the same height, so nothing jumps.',
+  n:'<code>status={kind:"loading"}</code>'});
+frame('Panel','empty',()=>panel(stateBox(300,`<b>No price history available</b>`),{price:'—'}),{
+  s:'One bold centred line in the chart area; the screen can send its own title and a description (up to 280px wide).',
+  n:'<code>status={kind:"empty", title, description?}</code>'});
+frame('Panel','error',()=>panel(stateBox(300,`<b>Chart unavailable</b><small>Request failed with status 429</small><div class="btn">Retry</div>`),{price:'—'}),{
+  s:'Title, an optional description and a Retry button (112 wide, 44 tall). Retry only shows when the screen gives <code>onRetry</code>.',
+  n:'<code>status={kind:"error", title, description?, retryLabel?}</code>'});
+frame('Anatomy','sizes and layers',()=>{
+  const H=260,g=geo(H,true);
+  const base=chart({h:H});
+  const ov=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="position:absolute;left:0;top:0" class="ann">
+   <rect x="${g.right}" y="0" width="${W-g.right}" height="${g.contentBottom}" fill="none" stroke="#FFD166" stroke-dasharray="3 3"/>
+   <rect x="0" y="${g.contentBottom}" width="${g.right}" height="${H-g.contentBottom}" fill="none" stroke="#FFD166" stroke-dasharray="3 3"/>
+   <rect x="${g.left}" y="${g.volTop}" width="${g.right-g.left}" height="${g.vh}" fill="none" stroke="#FFD166" stroke-dasharray="3 3"/>
+   <rect x="${g.left}" y="${g.top}" width="${g.right-g.left}" height="${g.priceBottom-g.top}" fill="none" stroke="#FFD166" stroke-dasharray="3 3"/>
+   <text x="${g.right+4}" y="${g.top+12}" fill="#FFD166">48</text><text x="6" y="${g.contentBottom+10}" fill="#FFD166">24 time axis</text>
+   <text x="${g.left+4}" y="${g.volTop+11}" fill="#FFD166">volume 18% (max 64)</text><text x="${g.left+4}" y="${g.top+12}" fill="#FFD166">price area, 6px gap above volume</text></svg>`;
+  return base.replace('</svg>','</svg>'+ov);
+},{
+  s:'The five areas, drawn over the default view: price area (top 8px padding, left 8px), a 6px gap, the volume band at the bottom, the 24px time axis, and the 48px price axis on the right with a slightly lighter strip behind it. Cross-hair lines, grid and divider lines are hairlines (grid at 13% and 8% opacity).',
+  n:'Colours: canvas #052F3B, toolbar #073743, grid #6B95A1, axis text #86A2AA, selection #C5D8DD, bullish #06D6A0, bearish #EF476F, accent #118AB2.'});
+frame('Anatomy','gestures and keys',()=>`<div class="mc state" style="height:260px;align-items:stretch;text-align:left;gap:6px;padding:16px 20px;font:12px/1.4 var(--mono);color:#9CB8C2">
+ <div><b style="font:600 12px var(--mono);color:#F5FAFC">Drag</b> pan through time</div>
+ <div><b style="font:600 12px var(--mono);color:#F5FAFC">Pinch</b> zoom around the touch point</div>
+ <div><b style="font:600 12px var(--mono);color:#F5FAFC">Hold</b> inspect a candle; release keeps it pinned</div>
+ <div><b style="font:600 12px var(--mono);color:#F5FAFC">Double tap</b> back to the latest candle</div>
+ <div><b style="font:600 12px var(--mono);color:#F5FAFC">Swipe on price axis</b> zoom the price scale; activate resets</div>
+ <div><b style="font:600 12px var(--mono);color:#F5FAFC">Swipe on time axis</b> change candle spacing; activate resets</div>
+ <div><b style="font:600 12px var(--mono);color:#F5FAFC">Scrolling back</b> asks the screen for older candles (<span style="color:#F5FAFC">onLoadMoreHistory</span>)</div>
+ <div><b style="font:600 12px var(--mono);color:#F5FAFC">Web keys</b> arrows move the selection, End = latest, Esc clears</div></div>`,{
+  s:'Not a drawing: the interactions the component has today, as listed in the code. Screen readers get the same actions as increment and decrement (previous and next candle) and as zoom actions on the two axes.'});
+
+const groups=[...new Set(F.map(f=>f.g))];
+document.getElementById('out').innerHTML=groups.map(g=>`<h2 class="grp">${g}</h2><div class="frames">${F.filter(f=>f.g===g).map(f=>`<div class="frame" id="${(g+'-'+f.n).toLowerCase().replace(/[^a-z0-9]+/g,'-')}"><div class="cap">${g} &gt; ${f.n}</div>${f.b()}<div class="notes">${f.o.s?`<div><span class="t">What it is</span>${f.o.s}</div>`:''}${f.o.n?`<div><span class="t">Code</span>${f.o.n}</div>`:''}</div></div>`).join('')}</div>`).join('');
+</script>
+</body>
+</html>

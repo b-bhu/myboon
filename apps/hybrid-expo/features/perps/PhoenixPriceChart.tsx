@@ -1,19 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Modal,
   Pressable,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
 import Animated, { FadeIn, FadeOut, useReducedMotion } from 'react-native-reanimated';
 import {
-  IconChartCandle,
-  IconChartLine,
-  IconCheck,
-  IconChevronDown,
   IconRefresh,
   IconSparkles,
 } from '@tabler/icons-react-native';
@@ -21,6 +15,7 @@ import {
   buildRsiPaneData,
   chartStoryMarkersToAnnotations,
   MarketChart,
+  MarketChartToolbar,
   type MarketCandle,
   type MarketChartAnnotation,
   type MarketChartMode,
@@ -129,7 +124,6 @@ export function PhoenixPriceChart({
   const [internalTimeframeIndex, setInternalTimeframeIndex] = useState(
     DEFAULT_PHOENIX_CHART_TIMEFRAME_INDEX,
   );
-  const [timeframeOpen, setTimeframeOpen] = useState(false);
   const [mode, setMode] = useState<MarketChartMode>('candles');
   const [internalStoriesVisible, setInternalStoriesVisible] = useState(true);
   // When the parent controls timeframe/stories state (shared range strip in the
@@ -149,9 +143,6 @@ export function PhoenixPriceChart({
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState(false);
   const [reloadSignal, setReloadSignal] = useState(0);
-  const [timeframeAnchor, setTimeframeAnchor] = useState({ x: 0, y: 0 });
-  const timeframeAnchorRef = useRef<View | null>(null);
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const latestPriceCallbackRef = useRef(onLatestPrice);
   const scrubCallbackRef = useRef(onScrub);
   const liveMarketStatsCallbackRef = useRef(onLiveMarketStats);
@@ -480,7 +471,6 @@ export function PhoenixPriceChart({
   }, [onStoriesVisibleChange, storiesVisible]);
 
   const handleTimeframeChange = useCallback((index: number) => {
-    setTimeframeOpen(false);
     if (index === timeframeIndex) return;
     setInternalTimeframeIndex(index);
     onTimeframeIndexChange?.(index);
@@ -488,32 +478,6 @@ export function PhoenixPriceChart({
     setSelectedStoryEventIndex(0);
     scrubCallbackRef.current?.(null, null);
   }, [onTimeframeIndexChange, timeframeIndex]);
-
-  const openTimeframeMenu = useCallback(() => {
-    timeframeAnchorRef.current?.measureInWindow((x, y, width, height) => {
-      setTimeframeAnchor({
-        x: Math.max(
-          marketChartTheme.metrics.toolbarInset,
-          Math.min(
-            x,
-            windowWidth
-              - marketChartTheme.metrics.toolbarInset
-              - marketChartTheme.metrics.menuWidth,
-          ),
-        ),
-        y: Math.max(
-          marketChartTheme.metrics.toolbarInset,
-          Math.min(
-            y + height + marketChartTheme.metrics.menuOffset,
-            windowHeight
-              - marketChartTheme.metrics.toolbarInset
-              - PHOENIX_CHART_TIMEFRAMES.length * marketChartTheme.metrics.menuRowHeight,
-          ),
-        ),
-      });
-      setTimeframeOpen(true);
-    });
-  }, [windowHeight, windowWidth]);
 
   const loadMoreHistory = useCallback(() => {
     if (
@@ -579,32 +543,16 @@ export function PhoenixPriceChart({
 
   return (
     <View style={styles.container}>
-      <View style={styles.controls}>
-        {!controlledTimeframe ? (
-        <View ref={timeframeAnchorRef} collapsable={false}>
-          <Pressable
-            style={({ pressed }) => [
-              styles.timeframeButton,
-              pressed && styles.controlPressed,
-            ]}
-            hitSlop={6}
-            accessibilityRole="button"
-            accessibilityLabel={`Candle interval, ${timeframe.label}`}
-            accessibilityHint="Opens candle interval options"
-            accessibilityState={{ expanded: timeframeOpen }}
-            onPress={openTimeframeMenu}
-          >
-            <Text style={styles.timeframeButtonLabel}>{timeframe.label}</Text>
-            <IconChevronDown
-              size={16}
-              strokeWidth={2}
-              color={marketChartTheme.colors.secondaryText}
-            />
-          </Pressable>
-        </View>
-        ) : null}
-
-        <View style={styles.controlGroup}>
+      <MarketChartToolbar
+        timeframes={controlledTimeframe
+          ? undefined
+          : PHOENIX_CHART_TIMEFRAMES.map((candidate, index) => ({ key: String(index), label: candidate.label }))}
+        timeframeKey={String(timeframeIndex)}
+        onTimeframeChange={(key) => handleTimeframeChange(Number(key))}
+        mode={mode}
+        onModeChange={setMode}
+        extraControls={(
+          <>
           {historyError ? (
             <Pressable
               style={({ pressed }) => [styles.iconButton, pressed && styles.controlPressed]}
@@ -620,27 +568,6 @@ export function PhoenixPriceChart({
               />
             </Pressable>
           ) : null}
-
-          <View
-            style={styles.modeToggle}
-            accessibilityRole="radiogroup"
-            accessibilityLabel="Chart type"
-          >
-            <ChartModeButton
-              mode="candles"
-              selected={mode === 'candles'}
-              label="Candlestick chart"
-              onPress={() => setMode('candles')}
-            />
-            <View style={styles.modeDivider} />
-            <ChartModeButton
-              mode="line"
-              selected={mode === 'line'}
-              label="Line chart"
-              onPress={() => setMode('line')}
-            />
-          </View>
-
           {!controlledStories && storyAnnotations.length > 0 ? (
             <Pressable
               style={({ pressed }) => [
@@ -669,66 +596,9 @@ export function PhoenixPriceChart({
               </Text>
             </Pressable>
           ) : null}
-
-        </View>
-      </View>
-
-      {!controlledTimeframe ? (
-      <Modal
-        visible={timeframeOpen}
-        transparent
-        animationType="fade"
-        presentationStyle="overFullScreen"
-        statusBarTranslucent
-        onRequestClose={() => setTimeframeOpen(false)}
-      >
-        <View style={styles.menuLayer} accessibilityViewIsModal>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            accessibilityRole="button"
-            accessibilityLabel="Close candle interval menu"
-            onPress={() => setTimeframeOpen(false)}
-          />
-          <View
-            style={[
-              styles.timeframeMenu,
-              { left: timeframeAnchor.x, top: timeframeAnchor.y },
-            ]}
-          >
-            {PHOENIX_CHART_TIMEFRAMES.map((candidate, index) => {
-              const selected = index === timeframeIndex;
-              return (
-                <Pressable
-                  key={candidate.label}
-                  style={({ pressed }) => [
-                    styles.timeframeMenuRow,
-                    selected && styles.timeframeMenuRowSelected,
-                    pressed && styles.timeframeMenuRowPressed,
-                  ]}
-                  accessibilityRole="menuitem"
-                  accessibilityState={{ selected }}
-                  onPress={() => handleTimeframeChange(index)}
-                >
-                  <Text style={[
-                    styles.timeframeMenuLabel,
-                    selected && styles.timeframeMenuLabelSelected,
-                  ]}>
-                    {candidate.label}
-                  </Text>
-                  {selected ? (
-                    <IconCheck
-                      size={17}
-                      strokeWidth={2.25}
-                      color={marketChartTheme.colors.accent}
-                    />
-                  ) : null}
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-      </Modal>
-      ) : null}
+          </>
+        )}
+      />
 
       <View style={[styles.chartWrap, { height }]}>
         <MarketChart
@@ -825,42 +695,6 @@ function StoryAnnotationCard({
   );
 }
 
-function ChartModeButton({
-  mode,
-  selected,
-  label,
-  onPress,
-}: {
-  readonly mode: MarketChartMode;
-  readonly selected: boolean;
-  readonly label: string;
-  readonly onPress: () => void;
-}) {
-  const Icon = mode === 'candles' ? IconChartCandle : IconChartLine;
-  return (
-    <Pressable
-      style={({ pressed }) => [
-        styles.modeButton,
-        selected && styles.modeButtonSelected,
-        pressed && styles.controlPressed,
-      ]}
-      hitSlop={{ top: 6, bottom: 6 }}
-      accessibilityRole="radio"
-      accessibilityLabel={label}
-      accessibilityState={{ checked: selected }}
-      onPress={onPress}
-    >
-      <Icon
-        size={marketChartTheme.metrics.iconSize}
-        strokeWidth={2}
-        color={selected
-          ? marketChartTheme.colors.primaryText
-          : marketChartTheme.colors.secondaryText}
-      />
-    </Pressable>
-  );
-}
-
 function formatCompactVolume(value: number): string {
   return new Intl.NumberFormat('en-US', {
     notation: 'compact',
@@ -887,108 +721,6 @@ function isAbortError(value: unknown): boolean {
 const styles = StyleSheet.create({
   container: {
     backgroundColor: marketChartTheme.colors.canvas,
-  },
-  controls: {
-    height: marketChartTheme.metrics.toolbarHeight,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: marketChartTheme.metrics.controlGap,
-    paddingHorizontal: marketChartTheme.metrics.toolbarInset,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderColor: marketChartTheme.colors.divider,
-    backgroundColor: marketChartTheme.colors.toolbar,
-  },
-  timeframeButton: {
-    width: marketChartTheme.metrics.timeframeWidth,
-    height: marketChartTheme.metrics.controlHeight,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 10,
-    borderWidth: 1,
-    borderColor: marketChartTheme.colors.border,
-    borderRadius: marketChartTheme.metrics.controlRadius,
-    backgroundColor: marketChartTheme.colors.control,
-    borderCurve: 'continuous',
-  },
-  timeframeButtonLabel: {
-    color: marketChartTheme.colors.primaryText,
-    fontSize: 13,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  timeframeMenu: {
-    position: 'absolute',
-    width: marketChartTheme.metrics.menuWidth,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: marketChartTheme.colors.border,
-    borderRadius: marketChartTheme.metrics.menuRadius,
-    backgroundColor: marketChartTheme.colors.menu,
-    borderCurve: 'continuous',
-    shadowColor: '#000',
-    shadowOpacity: 0.32,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 12,
-  },
-  menuLayer: {
-    flex: 1,
-  },
-  timeframeMenuRow: {
-    height: marketChartTheme.metrics.menuRowHeight,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-  },
-  timeframeMenuRowSelected: {
-    backgroundColor: marketChartTheme.colors.menuSelected,
-  },
-  timeframeMenuRowPressed: {
-    backgroundColor: marketChartTheme.colors.controlSelected,
-  },
-  timeframeMenuLabel: {
-    color: marketChartTheme.colors.secondaryText,
-    fontSize: 13,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  timeframeMenuLabelSelected: {
-    color: marketChartTheme.colors.primaryText,
-  },
-  controlGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: marketChartTheme.metrics.controlGap,
-  },
-  modeToggle: {
-    width: marketChartTheme.metrics.modeWidth,
-    height: marketChartTheme.metrics.controlHeight,
-    flexDirection: 'row',
-    alignItems: 'center',
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: marketChartTheme.colors.border,
-    borderRadius: marketChartTheme.metrics.controlRadius,
-    backgroundColor: marketChartTheme.colors.control,
-    borderCurve: 'continuous',
-  },
-  modeButton: {
-    flex: 1,
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modeButtonSelected: {
-    backgroundColor: marketChartTheme.colors.controlSelected,
-  },
-  modeDivider: {
-    width: StyleSheet.hairlineWidth,
-    height: 20,
-    backgroundColor: marketChartTheme.colors.border,
   },
   storiesButton: {
     width: 72,

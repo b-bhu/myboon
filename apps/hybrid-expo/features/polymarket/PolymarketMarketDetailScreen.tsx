@@ -1068,7 +1068,7 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
   );
 
   // Price row change: prediction markets have no 24h change in the model.
-  const priceChange: MarketDetailViewModel['priceRow']['change'] = null;
+  const priceChange: NonNullable<MarketDetailViewModel['priceRow']>['change'] = null;
 
   const newsStories: readonly NewsStoryCard[] = [];
 

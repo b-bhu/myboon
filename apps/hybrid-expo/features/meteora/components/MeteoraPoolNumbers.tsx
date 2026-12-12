@@ -4,9 +4,9 @@
  * commit acc49182):
  *
  * - four compact cells in one row, no scrolling: Fees, Fee/TVL and Volume
- *   for the chosen reading window (#1091), TVL labelled "now";
- * - one neutral farm line under the block (e.g. "Fee 0.04% base, 0.0402%
- *   now · no farm").
+ *   for the reading window (#1091), TVL labelled "now". The fee line and the
+ *   More toggle left this block with the pool detail rework (the fee and bin
+ *   step live in the header, the price in the chart toolbar).
  *
  * Presentational: labels and values come from meteora.pool-numbers.ts
  * (pure, unit-tested). While the pool read has not landed the block shows
@@ -23,8 +23,7 @@
  * this component only draws the toggle when the screen passes a handler.
  */
 
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
 import {
   buildMeteoraPoolNumbers,
@@ -41,13 +40,9 @@ export interface MeteoraPoolNumbersProps {
   window: MeteoraWindow;
   /** True while the pool read has not landed — skeleton, never blank. */
   loading: boolean;
-  /** #1123: whether the screen's More section is open (drives "Less"/rotation). */
-  moreOpen?: boolean;
-  /** #1123: when provided, the gold toggle renders at the fee line's right end. */
-  onToggleMore?: () => void;
 }
 
-export function MeteoraPoolNumbers({ pool, window, loading, moreOpen, onToggleMore }: MeteoraPoolNumbersProps) {
+export function MeteoraPoolNumbers({ pool, window, loading }: MeteoraPoolNumbersProps) {
   const model: MeteoraPoolNumbersModel | null =
     pool && !loading ? buildMeteoraPoolNumbers(pool, window) : null;
 
@@ -67,7 +62,6 @@ export function MeteoraPoolNumbers({ pool, window, loading, moreOpen, onToggleMo
             </View>
           ))}
         </View>
-        <View style={[styles.skeleton, styles.skeletonFarm]} />
       </View>
     );
   }
@@ -88,27 +82,6 @@ export function MeteoraPoolNumbers({ pool, window, loading, moreOpen, onToggleMo
             </Text>
           </View>
         ))}
-      </View>
-      <View style={styles.farmRow}>
-        <Text style={styles.farmLine}>{model.farmLine}</Text>
-        {onToggleMore ? (
-          <Pressable
-            onPress={onToggleMore}
-            accessibilityRole="button"
-            accessibilityLabel={moreOpen ? 'Close pool details' : 'More pool details'}
-            accessibilityState={{ expanded: !!moreOpen }}
-            hitSlop={8}
-            style={styles.moreToggle}
-          >
-            <Text style={styles.moreToggleLabel}>{moreOpen ? 'Less' : 'More'}</Text>
-            <MaterialIcons
-              name="expand-more"
-              size={14}
-              color={METEORA_COLORS.accent}
-              style={moreOpen ? styles.chevronOpen : undefined}
-            />
-          </Pressable>
-        ) : null}
       </View>
     </View>
   );
@@ -142,33 +115,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  farmLine: {
-    color: METEORA_COLORS.textFaint,
-    fontSize: 11,
-    lineHeight: 15,
-    // #1123: the toggle takes the line's right end; a long fee line wraps
-    // before pushing the toggle out of the margin.
-    flexShrink: 1,
-  },
-  // #1123: the fee line's right-end More toggle (mock: gold, 12px, 600).
-  farmRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  moreToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  moreToggleLabel: {
-    color: METEORA_COLORS.accent,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  chevronOpen: {
-    transform: [{ rotate: '180deg' }],
-  },
   skeleton: {
     backgroundColor: METEORA_COLORS.surfaceLift,
     borderRadius: 4,
@@ -181,10 +127,5 @@ const styles = StyleSheet.create({
   skeletonValue: {
     height: 14,
     width: '88%',
-  },
-  skeletonFarm: {
-    height: 10,
-    width: '55%',
-    marginBottom: 2,
   },
 });

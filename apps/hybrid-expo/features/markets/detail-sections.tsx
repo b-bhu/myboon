@@ -34,14 +34,25 @@ export function TopBarSection({ vm }: { vm: MarketDetailTopBarVM }) {
       <Pressable hitSlop={12} onPress={vm.onBack} style={styles.backButton}>
         <Text style={styles.backGlyph}>&#8249;</Text>
       </Pressable>
-      <View style={styles.titleRow}>
-        <Text numberOfLines={1} style={vm.tag ? styles.marketNameTagged : styles.marketName}>
-          {vm.marketName}
-        </Text>
-        {vm.tag ? (
-          <View style={styles.titleTag}>
-            <Text style={styles.titleTagText}>{vm.tag}</Text>
-          </View>
+      <View style={styles.titleBlock}>
+        <View style={styles.titleRow}>
+          <Text
+            numberOfLines={1}
+            style={vm.tag || vm.titleAccessory ? styles.marketNameTagged : styles.marketName}
+          >
+            {vm.marketName}
+          </Text>
+          {vm.tag ? (
+            <View style={styles.titleTag}>
+              <Text style={styles.titleTagText}>{vm.tag}</Text>
+            </View>
+          ) : null}
+          {vm.titleAccessory}
+        </View>
+        {vm.subtitle ? (
+          <Text numberOfLines={1} style={styles.subtitle}>
+            {vm.subtitle}
+          </Text>
         ) : null}
       </View>
       {vm.actions ? (
@@ -285,10 +296,21 @@ const styles = StyleSheet.create({
     fontSize: tokens.fontSize.lg,
     fontWeight: '700',
   },
+  // The title block holds the name row and, under it, an optional subtitle
+  // (Meteora pool detail: the fee and bin step).
+  titleBlock: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  subtitle: {
+    color: semantic.text.dim,
+    fontSize: tokens.fontSize.xs,
+    fontVariant: ['tabular-nums'],
+  },
   // Name + tag row (#1095): when a tag is present, the name sizes to its
   // content (and truncates) so the tag sits right after it, mock-style.
   titleRow: {
-    flex: 1,
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
