@@ -55,3 +55,21 @@ export const COINGECKO_CATEGORIES_POLICY: CoingeckoPolicy = { freshMs: 600_000, 
 
 /** GET /onchain/categories/{category_id}/pools (Analyst+): 5m fresh / 1h stale. */
 export const COINGECKO_CATEGORY_POOLS_POLICY: CoingeckoPolicy = { freshMs: 300_000, staleMs: 3_600_000 }
+
+/** GET /onchain/.../ohlcv/{timeframe} (pool and token): 60s fresh / 1h stale. */
+export const COINGECKO_OHLCV_POLICY: CoingeckoPolicy = { freshMs: 60_000, staleMs: 3_600_000 }
+
+/** GET /onchain/.../trades (pool and token): 15s fresh / 5m stale. */
+export const COINGECKO_TRADES_POLICY: CoingeckoPolicy = { freshMs: 15_000, staleMs: 300_000 }
+
+/** GET /onchain/.../trades/range, closed window (ends before now): 1h fresh / 24h stale. */
+export const COINGECKO_TRADES_RANGE_CLOSED_POLICY: CoingeckoPolicy = { freshMs: 3_600_000, staleMs: 86_400_000 }
+
+/** GET /onchain/.../trades/range, window ending at now or later (1s tolerance for whole-second inputs): 60s fresh / 5m stale. */
+export const COINGECKO_TRADES_RANGE_OPEN_POLICY: CoingeckoPolicy = { freshMs: 60_000, staleMs: 300_000 }
+
+/** GET /onchain/.../liquidity_events: 60s fresh / 10m stale. */
+export const COINGECKO_LIQUIDITY_EVENTS_POLICY: CoingeckoPolicy = { freshMs: 60_000, staleMs: 600_000 }
+
+/** GET /onchain/networks/{network}/tokens/{token_address}/top_traders: 5m fresh / 1h stale. */
+export const COINGECKO_TOP_TRADERS_POLICY: CoingeckoPolicy = { freshMs: 300_000, staleMs: 3_600_000 }
