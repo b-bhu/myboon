@@ -64,7 +64,7 @@ export type ApiConfig = {
   coingeckoApiKey?: string
   /** COINGECKO_API_BASE (#1183): CoinGecko base with the trailing slash removed. */
   coingeckoApiBase: string
-  /** COINGECKO_RPM (#1183): upstream calls per sliding 60s window. */
+  /** COINGECKO_RPM (#1183, #1207): upstream calls per sliding 60s window. Default 60; accepts up to 500 (Analyst plan). */
   coingeckoRpm: number
   solanaRpcUrl?: string
   solanaDevnetRpcUrl?: string
