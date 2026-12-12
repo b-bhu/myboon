@@ -73,3 +73,15 @@ export const COINGECKO_LIQUIDITY_EVENTS_POLICY: CoingeckoPolicy = { freshMs: 60_
 
 /** GET /onchain/networks/{network}/tokens/{token_address}/top_traders: 5m fresh / 1h stale. */
 export const COINGECKO_TOP_TRADERS_POLICY: CoingeckoPolicy = { freshMs: 300_000, staleMs: 3_600_000 }
+
+/** GET /onchain/wallets/{address}/pnl (Analyst+): 5m fresh / 1h stale. */
+export const COINGECKO_WALLET_PNL_POLICY: CoingeckoPolicy = { freshMs: 300_000, staleMs: 3_600_000 }
+
+/** GET /onchain/wallets/{address}/balances (Analyst+): 60s fresh / 10m stale. */
+export const COINGECKO_WALLET_BALANCES_POLICY: CoingeckoPolicy = { freshMs: 60_000, staleMs: 600_000 }
+
+/** GET /onchain/networks/{network}/wallets/{address}/trades (Analyst+): 60s fresh / 10m stale. */
+export const COINGECKO_WALLET_TRADES_POLICY: CoingeckoPolicy = { freshMs: 60_000, staleMs: 600_000 }
+
+/** GET /onchain/networks/{network}/wallets/{address}/transfers (Analyst+): 60s fresh / 10m stale. */
+export const COINGECKO_WALLET_TRANSFERS_POLICY: CoingeckoPolicy = { freshMs: 60_000, staleMs: 600_000 }
