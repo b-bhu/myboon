@@ -12,6 +12,7 @@
  *   atlas action move-item --item-id <uuid> --to aave [--reason "..."]
  *   atlas action rerun-signal --signal-id <id> [--reason "..."]
  *   atlas action merge-entities --winner <slug> --loser <slug> [--reason "..."]
+ *   atlas action create-entity --slug <slug> --name N --type organization [--summary "..."] [--aliases "a,b,c"] [--reason "..."]
  *   atlas action undo --id 42
  *
  * Writes need a `write` key in INTERNAL_API_KEY; the shared read key gets HTTP 403.
@@ -33,16 +34,16 @@ export type Parsed =
   | { ok: true; resource: string; params: URLSearchParams; all: boolean }
   | { ok: false; code: 0 | 2 }
 
-const USAGE = `usage: atlas <${KNOWN.join('|')}|resources> [--since 24h] [--until ISO] [--limit N] [--cursor C] [--order asc|desc] [--fields a,b] [--all] [--<filter> value]\n       atlas action <edit-entity|review-entity|move-item|rerun-signal|merge-entities|undo> --key value ... (needs a write key)`
+const USAGE = `usage: atlas <${KNOWN.join('|')}|resources> [--since 24h] [--until ISO] [--limit N] [--cursor C] [--order asc|desc] [--fields a,b] [--all] [--<filter> value]\n       atlas action <edit-entity|review-entity|move-item|rerun-signal|merge-entities|create-entity|undo> --key value ... (needs a write key)`
 
-const ACTION_USAGE = `usage: atlas action <edit-entity|review-entity|move-item|rerun-signal|merge-entities|undo> [--slug S] [--patch '{"name":"..."}'] [--verdict approve|reject] [--item-id <uuid> --to <slug>] [--signal-id <id>] [--winner S --loser S] [--id N] [--reason "..."]`
+const ACTION_USAGE = `usage: atlas action <edit-entity|review-entity|move-item|rerun-signal|merge-entities|create-entity|undo> [--slug S] [--patch '{"name":"..."}'] [--verdict approve|reject] [--item-id <uuid> --to <slug>] [--signal-id <id>] [--winner S --loser S] [--slug S --name N --type T --summary "..." --aliases "a,b,c"] [--id N] [--reason "..."]`
 const ACTION_ID_RE = /^[1-9]\d{0,14}$/
 
 export type ParsedAction =
   | { ok: true; path: string; body: Record<string, unknown> }
   | { ok: false }
 
-/** `action <name> --key value ...`: flags become the JSON body with hyphens to underscores (--item-id -> item_id); --patch is JSON; undo takes --id. */
+/** `action <name> --key value ...`: flags become the JSON body with hyphens to underscores (--item-id -> item_id); --patch is JSON; create-entity's --aliases is comma-separated and becomes the array; undo takes --id. */
 export function parseAction(argv: string[]): ParsedAction {
   const [name, ...rest] = argv
   if (!name || !RESOURCE_RE.test(name)) return { ok: false }
@@ -60,6 +61,7 @@ export function parseAction(argv: string[]): ParsedAction {
       return { ok: false }
     }
   }
+  if (name === 'create-entity' && typeof body.aliases === 'string') body.aliases = body.aliases.split(',')
   if (name === 'undo') {
     const { id, ...undoBody } = body
     if (typeof id !== 'string' || !ACTION_ID_RE.test(id)) return { ok: false }

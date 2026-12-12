@@ -205,3 +205,26 @@ test('#979 action usage names merge-entities, --winner and --loser', async () =>
   assert.match(usage.err.join(''), /--winner/)
   assert.match(usage.err.join(''), /--loser/)
 })
+
+test('#1198 action create-entity POSTs the flags as a body; --aliases splits on commas; optional flags only appear when given', async () => {
+  const { calls, fetchImpl } = fakeFetch(logRow)
+  const a = io()
+  const code = await runCli(['action', 'create-entity', '--slug', 'acme-labs', '--name', 'Acme Labs', '--type', 'organization', '--aliases', 'Acme,Acme Inc', '--summary', 'A lab', '--reason', 'new entity'], OWN, { ...a, fetchImpl })
+  assert.equal(code, 0)
+  assert.equal(calls[0].method, 'POST')
+  assert.equal(calls[0].url.pathname, '/internal/atlas/actions/create-entity')
+  assert.equal(calls[0].headers['Content-Type'], 'application/json')
+  assert.deepEqual(calls[0].body, { slug: 'acme-labs', name: 'Acme Labs', type: 'organization', aliases: ['Acme', 'Acme Inc'], summary: 'A lab', reason: 'new entity' })
+  assert.deepEqual(JSON.parse(a.out.join('')), { id: 7, action: 'edit_entity' })
+  assert.equal(await runCli(['action', 'create-entity', '--slug', 'acme-labs', '--name', 'Acme Labs', '--type', 'organization'], OWN, { ...io(), fetchImpl }), 0)
+  assert.deepEqual(calls[1].body, { slug: 'acme-labs', name: 'Acme Labs', type: 'organization' })
+})
+
+test('#1198 action usage names create-entity, --slug, --name, --type and --aliases', async () => {
+  const usage = io()
+  assert.equal(await runCli(['action'], OWN, { ...usage, fetchImpl: fakeFetch(logRow).fetchImpl }), 2)
+  assert.match(usage.err.join(''), /create-entity/)
+  assert.match(usage.err.join(''), /--name/)
+  assert.match(usage.err.join(''), /--type/)
+  assert.match(usage.err.join(''), /--aliases/)
+})

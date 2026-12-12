@@ -140,7 +140,7 @@ export const ATLAS_RESOURCES: readonly ResourceSpec[] = [
     responseKey: 'actions',
     filters: [
       { name: 'caller', kind: 'eq', column: 'caller' },
-      { name: 'action', kind: 'enum', column: 'action', values: ['edit_entity', 'merge_entities', 'move_item', 'review_entity', 'rerun_signal', 'undo'] },
+      { name: 'action', kind: 'enum', column: 'action', values: ['edit_entity', 'merge_entities', 'move_item', 'review_entity', 'rerun_signal', 'undo', 'create_entity'] },
       { name: 'undone', kind: 'present', column: 'undone_by' },
     ],
   },

@@ -309,6 +309,8 @@ atlas action move-item --item-id <uuid> --to governance --reason "wrong entity"
 atlas action rerun-signal --signal-id <id> --reason "analyst missed it"
 # Merge a duplicate into another entity of the same type; the loser is retired (#979).
 atlas action merge-entities --winner aave --loser aave-old --reason "duplicate"
+# Create an entity (with its aliases); it goes in as active and is not undoable (#1198).
+atlas action create-entity --slug acme-labs --name "Acme Labs" --type organization --aliases "Acme,Acme Inc" --reason "new fund"
 # Undo any earlier action by its log id: restores the rows exactly as they were.
 atlas action undo --id 42 --reason "wrong entity"
 ```
@@ -318,13 +320,16 @@ HTTP: `POST /internal/atlas/actions/edit-entity` `{slug, patch, reason?}`,
 `POST /internal/atlas/actions/move-item` `{item_id, to, reason?}`,
 `POST /internal/atlas/actions/rerun-signal` `{signal_id, reason?}`,
 `POST /internal/atlas/actions/merge-entities` `{winner, loser, reason?}`,
+`POST /internal/atlas/actions/create-entity` `{slug, name, type, summary?, aliases?, reason?}`,
 `POST /internal/atlas/actions/<id>/undo` `{reason?}`. Bodies are JSON, at most
 16 KB; `reason` is at most 500 characters. A success returns the log row.
 Bad input gives 400, an unknown entity, signal or action id 404, and a broken rule 409
 with the reason (the entity is not `proposed`; the item is not `active` or the
 target is not `active`/`proposed` or already has that `signal_id`; the signal
 has entity work already, is deleted or is claimed; the two entities are the same
-or of different types, or either entity is `retired`; the action
+or of different types, or either entity is `retired`; on create-entity, the slug
+already exists or a name or alias normalises to one another entity of that type
+holds — the answer is to merge, not to create; the action
 is already undone or is itself an undo; a row changed since the action, so nothing
 was undone).
 Undo restores every column except `updated_at`, which records the undo time.
@@ -351,6 +356,17 @@ stay on the loser, and their counts are in `params.left_on_loser`. Undo is the
 existing generic undo: it restores every changed row, and is refused (409) if
 any of them changed since.
 
+**Create (#1198).** `create-entity` inserts one entity with status `active`
+(creating it is the approval), `show_in_carousel` false, `entity_reviewed_at`
+stamped, and its alias rows: one for the name and one per alias. Duplicates
+inside the request collapse by normalised form, and the name is not repeated in
+the entity's `aliases` array. At most 10 aliases of 1 to 200 characters; the
+name is 1 to 200 characters after trim; the summary is at most 1000 characters.
+A name or alias that an existing entity of the same type already normalises to
+is refused — the answer is to merge, not to create. The log row's `before` is
+empty, so a create is not undoable: a mistaken entity is fixed with
+`edit-entity` or `merge-entities`.
+
 **Reading the log.** Any key:
 
 ```bash
@@ -376,12 +392,17 @@ columns and an UPDATE policy limited to `em_status` `none` rows. Merging
 entities additionally needs
 `supabase/migrations/20261202140000_atlas_admin_merge_entities.sql` (rollback:
 `supabase/rollbacks/20261202140000_atlas_admin_merge_entities.down.sql`), applied
-last. Each goes to production only after Bibhu's explicit yes on its issue, in
+last, and creating entities additionally needs
+`supabase/migrations/20261212000000_atlas_admin_create_entity.sql` (rollback:
+`supabase/rollbacks/20261212000000_atlas_admin_create_entity.down.sql`), applied
+after the merge migration (it also widens the log's `action` check by one value).
+Each goes to production only after Bibhu's explicit yes on its issue, in
 this order: DB Guy reviews the migration and rollback on the PR; apply and roll
 back on a throwaway local database and paste the output on the PR; back up
 `atlas.entities` (for moves, back up `atlas.entity_items`; for re-runs, back up
 `atlas.signals` and `atlas.decisions`; for merges, back up `atlas.entities`,
-`atlas.entity_items`, `atlas.entity_aliases` and `atlas.entity_context`); apply
+`atlas.entity_items`, `atlas.entity_aliases` and `atlas.entity_context`; for
+creates, back up `atlas.entities` and `atlas.entity_aliases`); apply
 to production; keep the tested rollback ready.
 Then Bibhu adds his `write` key hash to `INTERNAL_API_KEYS` himself, and the API is
 restarted with the `--only myboon-api --update-env` command above. Until the
