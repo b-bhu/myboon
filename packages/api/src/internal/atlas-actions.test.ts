@@ -4,9 +4,9 @@ import { buildCallerRegistry, sha256 } from './callers.js'
 import { createInternalAtlasRoutes } from './atlas-routes.js'
 
 /**
- * Write side (#959 Part 1, #977 move-item, #978 rerun-signal, #979 merge-entities, #1198
- * create-entity): POST /internal/atlas/actions/* behind write keys, and the
- * GET /internal/atlas/actions log. PostgREST is a stubbed fetch.
+ * Write side (#959 Part 1, #977 move-item, #978 rerun-signal, #979 merge-entities): POST
+ * /internal/atlas/actions/* behind write keys, and the GET /internal/atlas/actions log.
+ * PostgREST is a stubbed fetch.
  */
 const SHARED = 's'.repeat(48)
 const BOT = 'b'.repeat(48)
@@ -54,7 +54,6 @@ const WRITES: Array<[string, Row]> = [
   ['/actions/move-item', { item_id: ITEM_ID, to: 'aave' }],
   ['/actions/rerun-signal', { signal_id: 'sig-1' }],
   ['/actions/merge-entities', { winner: 'aave', loser: 'aave-old' }],
-  ['/actions/create-entity', { slug: 'acme-labs', name: 'Acme Labs', type: 'organization', aliases: ['Acme'] }],
   ['/actions/7/undo', {}],
 ]
 
@@ -144,18 +143,6 @@ test('#979 merge-entities calls the RPC with p_caller from the key, ignoring a c
   ])
 })
 
-test('#1198 create-entity calls the RPC with p_caller from the key, ignoring a caller in the body; summary, aliases and reason as given or null', async () => {
-  const { post, calls } = setup()
-  const res = await post('/actions/create-entity', { slug: 'acme-labs', name: 'Acme Labs', type: 'organization', summary: 'A lab', aliases: ['Acme'], reason: 'new entity', caller: 'someone-else' }, BIBHU)
-  assert.equal(res.status, 200)
-  assert.deepEqual(await res.json(), LOG_ROW)
-  assert.equal((await post('/actions/create-entity', { slug: 'acme-labs', name: 'Acme Labs', type: 'organization' }, BIBHU)).status, 200)
-  assert.deepEqual(calls.map((c) => [c.path, c.method, c.headers['Content-Profile'], c.body]), [
-    ['rpc/admin_create_entity', 'POST', 'atlas', { p_caller: 'bibhu', p_slug: 'acme-labs', p_name: 'Acme Labs', p_type: 'organization', p_summary: 'A lab', p_aliases: ['Acme'], p_reason: 'new entity' }],
-    ['rpc/admin_create_entity', 'POST', 'atlas', { p_caller: 'bibhu', p_slug: 'acme-labs', p_name: 'Acme Labs', p_type: 'organization', p_summary: null, p_aliases: [], p_reason: null }],
-  ])
-})
-
 test('a body over 16 KB gives 413 with no upstream call', async () => {
   const { post, calls } = setup()
   const res = await post('/actions/edit-entity', { slug: 'aave', patch: { summary: 'x'.repeat(17_000) } }, BIBHU)
@@ -200,23 +187,6 @@ test('bad input gives 400 with no upstream call', async () => {
     ['/actions/merge-entities', { winner: 7, loser: 'aave-old' }],
     ['/actions/merge-entities', { winner: 'aave', loser: 'aave-old', reason: 'r'.repeat(501) }],
     ['/actions/merge-entities', { winner: 'aave', loser: 'aave-old', reason: 7 }],
-    ['/actions/create-entity', {}],
-    ['/actions/create-entity', { name: 'Acme Labs', type: 'organization' }],
-    ['/actions/create-entity', { slug: 'Bad Slug', name: 'Acme Labs', type: 'organization' }],
-    ['/actions/create-entity', { slug: 'aave' }],
-    ['/actions/create-entity', { slug: 'aave-' }],
-    ['/actions/create-entity', { slug: 'aave', type: 'organization' }],
-    ['/actions/create-entity', { slug: 'aave', name: '', type: 'organization' }],
-    ['/actions/create-entity', { slug: 'aave', name: '   ', type: 'organization' }],
-    ['/actions/create-entity', { slug: 'aave', name: 7, type: 'organization' }],
-    ['/actions/create-entity', { slug: 'aave', name: 'Acme Labs', type: 'company' }],
-    ['/actions/create-entity', { slug: 'aave', name: 'Acme Labs' }],
-    ['/actions/create-entity', { slug: 'aave', name: 'Acme Labs', type: 7 }],
-    ['/actions/create-entity', { slug: 'aave', name: 'Acme Labs', type: 'organization', summary: 7 }],
-    ['/actions/create-entity', { slug: 'aave', name: 'Acme Labs', type: 'organization', aliases: 'Acme' }],
-    ['/actions/create-entity', { slug: 'aave', name: 'Acme Labs', type: 'organization', aliases: 7 }],
-    ['/actions/create-entity', { slug: 'aave', name: 'Acme Labs', type: 'organization', aliases: ['Acme', 5] }],
-    ['/actions/create-entity', { slug: 'aave', name: 'Acme Labs', type: 'organization', aliases: Array.from({ length: 11 }, (_, i) => `Alias ${i}`) }],
     ['/actions/abc/undo', {}],
     ['/actions/0/undo', {}],
   ]
@@ -231,7 +201,6 @@ test('each mapped SQLSTATE gives its status with the function message; anything 
     ['/actions/move-item', { item_id: ITEM_ID, to: 'aave' }],
     ['/actions/rerun-signal', { signal_id: 'sig-1' }],
     ['/actions/merge-entities', { winner: 'aave', loser: 'aave-old' }],
-    ['/actions/create-entity', { slug: 'acme-labs', name: 'Acme Labs', type: 'organization', aliases: ['Acme'] }],
   ]
   for (const [code, status] of cases) {
     const { post } = setup(() => new Response(JSON.stringify({ code, message: `msg ${code}`, details: null, hint: null }), { status: 400 }))
@@ -259,7 +228,7 @@ test('each mapped SQLSTATE gives its status with the function message; anything 
 
 test('unknown action names (including merge_entities with an underscore) give 404 with no upstream call', async () => {
   const { post, calls } = setup()
-  for (const name of ['delete-entity', 'edit_entity', 'merge_entities', 'create_entity']) {
+  for (const name of ['delete-entity', 'edit_entity', 'merge_entities']) {
     assert.equal((await post(`/actions/${name}`, { slug: 'aave' }, BIBHU)).status, 404, name)
   }
   assert.equal(calls.length, 0)
