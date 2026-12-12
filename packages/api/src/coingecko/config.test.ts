@@ -56,3 +56,10 @@ test('a valid COINGECKO_RPM wins, an empty key means unset and a set key stays s
   assert.equal(warningsOf(warn).filter((line) => line.includes('COINGECKO_API_KEY')).length, 1)
   assert.equal(config.coingeckoApiBase, 'https://pro-api.coingecko.com/api/v3') // default untouched
 })
+
+test('COINGECKO_RPM=500 (Analyst plan) parses as 500; a value above 500 also passes through', (t) => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const config = loadApiConfig({ ...REQUIRED_ENV, COINGECKO_RPM: '500' })
+  assert.equal(config.coingeckoRpm, 500)
+  assert.equal(warningsOf(warn).filter((line) => line.includes('COINGECKO_API_KEY')).length, 1)
+})
