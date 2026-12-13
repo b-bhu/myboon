@@ -17,6 +17,8 @@ import type { MarketCandle } from '@myboon/shared/stories'
 import { createSupabaseRest } from '@myboon/shared/supabase-rest'
 import type { CandleInterval } from '../hyperliquid/prices.js'
 import { hyperliquidDisplaySymbol, hyperliquidDisplayName } from '../hyperliquid/names.js'
+import { readHistory as marketHistory, iso } from '../coingecko/market-reads.js'
+import type { CoingeckoClient } from '../coingecko/client.js'
 import { parseCalendarDate } from './dates.js'
 import { RELEASE_ENTITY_SLUGS } from './series.js'
 
@@ -48,6 +50,7 @@ export interface CalendarHistoryOptions {
   supabaseUrl: string
   serviceRoleKey: string
   /** Absent (or failing) prices mean null moves, never a failed response. */
+  coingecko?: CoingeckoClient
   prices?: CalendarHistoryPrices
   fetch?: typeof globalThis.fetch
   /** Clock for cache TTLs and the finished-window check; defaults to Date.now. Tests inject it. */
@@ -61,7 +64,7 @@ export interface CalendarHistoryReader {
    * The last (up to 3) releases of the entity's series strictly before
    * `before`, newest first, with one move per linked market in rank order.
    */
-  getHistory(entitySlug: string, before: string): Promise<CalendarHistoryResponse>
+  getHistory(entitySlug: string, before: string, seriesId?: string): Promise<CalendarHistoryResponse>
 }
 
 interface EntityRow {
@@ -71,6 +74,7 @@ interface EntityRow {
 }
 
 interface ReleaseRow {
+  update_id?: string
   release_date: unknown
   starts_at: unknown
   source_title: unknown
@@ -93,6 +97,7 @@ interface EntityRead {
 }
 
 interface ReleaseRead {
+  updateId?: string
   date: string
   startsAt: string | null
   title: string
@@ -139,7 +144,9 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
     return rest.readRows<T>(table, params, 'atlas')
   }
 
-  async function getHistory(entitySlug: string, before: string): Promise<CalendarHistoryResponse> {
+  async function getHistory(entitySlug: string, before: string, seriesId?: string): Promise<CalendarHistoryResponse> {
+    const series = entitySlug === 'meta' ? 'earnings' : 'economic'
+    if (seriesId !== undefined && seriesId !== series) throw new CalendarHistoryParamError('Invalid seriesId')
     validateParams(entitySlug, before)
     const cacheKey = `${entitySlug}|${before}`
     const cached = responseCache.get(cacheKey)
@@ -149,7 +156,7 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
     try {
       const read = await readHistory(entitySlug, before)
       const body = await withMoves(read, () => { failed = true })
-      if (!failed) {
+      if (!failed && !options.coingecko) {
         const now = nowMs()
         for (const [key, entry] of responseCache) {
           if (now - entry.at >= responseTtlMs) responseCache.delete(key)
@@ -166,7 +173,7 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
   }
 
   function validateParams(entitySlug: string, before: string): void {
-    if (typeof entitySlug !== 'string' || !ALLOWED_SLUGS.has(entitySlug)) {
+    if (typeof entitySlug !== 'string' || (!ALLOWED_SLUGS.has(entitySlug) && entitySlug !== 'meta')) {
       throw new CalendarHistoryParamError(`entity must be one of ${RELEASE_ENTITY_SLUGS.join(', ')}`)
     }
     if (typeof before !== 'string') throw new CalendarHistoryParamError('before must be a valid YYYY-MM-DD date')
@@ -189,8 +196,9 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
 
     const [releaseRows, marketRows] = await Promise.all([
       readRows<ReleaseRow>('event_releases', new URLSearchParams({
-        select: 'release_date,starts_at,source_title,period,unit,actual,estimate,previous',
+        select: 'release_date,starts_at,source_title,period,unit,actual,estimate,previous' + (options.coingecko ? ',update_id' : ''),
         entity_id: `eq.${entity.id}`,
+        series_id: entitySlug === 'meta' ? 'eq.earnings' : 'eq.economic',
         release_date: `lt.${before}`,
         order: 'release_date.desc,source_title.desc',
         limit: String(MAX_RELEASES),
@@ -204,7 +212,7 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
 
     const releases = releaseRows
       .map(releaseRead)
-      .filter((release): release is ReleaseRead => release !== null)
+      .filter((release): release is ReleaseRead => release !== null && release.date < before)
       // PostgREST orders, but the projection keeps the contract against a
       // reshuffled or over-long answer: newest first, at most three.
       .sort((left, right) => right.date.localeCompare(left.date) || right.title.localeCompare(left.title))
@@ -224,6 +232,7 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
     const title = typeof row.source_title === 'string' && row.source_title.trim() ? row.source_title.trim() : null
     if (!date || !title) return null
     return {
+      updateId: row.update_id,
       date,
       title,
       // No exact time means no move, never a guessed one.
@@ -270,13 +279,50 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
       rank: link.rank,
     }))
     const releases: CalendarHistoryRelease[] = []
+    const links = new Set<string>()
+    let hasStory = false
+    if (options.coingecko) {
+      const ids = read.releases.flatMap(r=>r.updateId && UUID_RE.test(r.updateId) ? [r.updateId] : [])
+      await Promise.allSettled([
+        readRows('public_story_items',new URLSearchParams({
+          select:'main_entity_id',main_entity_id:'eq.'+read.entity.id,limit:'1',
+        })).then(rows=>{hasStory=rows.length>0}),
+        ...(ids.length ? [readRows<{id:string}>('latest_update_timeline',new URLSearchParams({
+          select:'id',entity_slug:'eq.'+read.entity.slug,id:'in.('+ids.join(',')+')',
+        })).then(rows=>rows.forEach(r=>links.add(r.id)))] : []),
+      ])
+    }
     for (const release of read.releases) {
       const moves = await Promise.all(read.markets.map(async (link): Promise<CalendarHistoryMove> => {
         const startsAtMs = release.startsAt === null ? null : Date.parse(release.startsAt)
         const changePct = await moveFor(link.symbol, startsAtMs, onFailed)
         return { symbol: link.symbol, changePct }
       }))
+      const reactions:NonNullable<CalendarHistoryRelease['reactions']> = []
+      const start = Math.floor(Date.parse(release.startsAt ?? '')/HOUR_MS)*HOUR_MS
+      const end = start+MOVE_WINDOW_MS
+      if (options.coingecko && Number.isFinite(start) && end<=nowMs()) {
+        // Only an explicit Atlas BTC link supports a Bitcoin spot comparison.
+        if (read.markets.some(m=>m.symbol==='BTC')) {
+          try {
+            const h = await marketHistory(options.coingecko,{
+              instrument:'coin:bitcoin',from:start,to:end,interval:'1h',currency:'USD',since:true,
+            },nowMs())
+            if (h.coverage==='complete' && h.baseline) reactions.push({
+              kind:'spot',instrument:'Bitcoin',currency:'USD',from:h.baseline.time,to:h.to,
+              changePct:round2((h.points[h.points.length-1]!.close/h.baseline.close-1)*100),attribution:h.attribution,
+            })
+          } catch { /* A market outage cannot hide release facts. */ }
+        }
+        for (const move of moves) if (move.changePct!==null) reactions.push({
+          kind:'perpetual',instrument:move.symbol,currency:'USD',changePct:move.changePct,
+          from:iso(start),to:iso(end),attribution:'Hyperliquid',
+        })
+      }
       releases.push({
+        ...(hasStory ? {storySlug:read.entity.slug} : {}),
+        ...(release.updateId && links.has(release.updateId) ? {updateId:release.updateId} : {}),
+        ...(options.coingecko ? {reactions} : {}),
         date: release.date,
         startsAt: release.startsAt,
         title: release.title,
@@ -347,6 +393,7 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
       if (candle.timeMs + HOUR_MS > deadlineMs) continue
       if (!best || candle.timeMs > best.timeMs) best = candle
     }
+    if (options.coingecko && best && best.timeMs+HOUR_MS !== Math.floor(deadlineMs/HOUR_MS)*HOUR_MS) return null
     return best?.close ?? null
   }
 

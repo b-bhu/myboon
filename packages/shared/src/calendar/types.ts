@@ -30,6 +30,17 @@ export interface CalendarHistoryMove {
 
 /** One saved past release of the entity's series (`atlas.event_releases`). */
 export interface CalendarHistoryRelease {
+  storySlug?: string
+  updateId?: string
+  reactions?: {
+    instrument: string
+    kind: 'spot' | 'perpetual'
+    currency: 'USD'
+    from: string
+    to: string
+    changePct: number
+    attribution: string
+  }[]
   /** Release date, YYYY-MM-DD. */
   date: string
   /** Exact release time (ISO 8601) or null when only the date is known. */

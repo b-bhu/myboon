@@ -278,11 +278,23 @@ test('a missing or retired entity slug skips its series and logs it, the others 
   assert.deepEqual(tallies(lines), { inserted: 1, updated: 0, unchanged: 0 })
 })
 
-test('the entity lookup is exactly one query for all six active slugs', async () => {
+test('the entity lookup batches the economic series and reviewed Meta entity', async () => {
   const db = createFakeDb()
   await run(db, fetchEvents([]))
   assert.equal(db.entityLookups.length, 1)
-  assert.deepEqual(db.entityLookups[0]![0], [...Object.keys(ENTITY_IDS)])
+  assert.deepEqual(db.entityLookups[0]![0], [...Object.keys(ENTITY_IDS), 'meta'])
+})
+
+test('only the approved META earnings series imports EPS, including corrections', async () => {
+  const db = createFakeDb([{slug:'meta',id:'00000000-0000-4000-b000-000000000001'}])
+  const earnings = { ...economicEvent(), type:'earnings' as const, id:'backpack:earnings:'+'a'.repeat(24),
+    title:'META earnings',symbol:'META',epsEstimated:4,epsActual:5,revenueEstimated:null,revenueActual:null,providerUpdatedAt:null }
+  const fetch = async () => ({events:[earnings,{...earnings,symbol:'OTHER'}],invalidEvents:0})
+  await run(db,fetch)
+  assert.equal(db.upserts.length,1)
+  assert.deepEqual(db.upserts[0]!.values.slice(7),['EPS (USD)',5,4,null])
+  earnings.epsActual=6
+  assert.equal(tallies((await run(db,fetch)).lines).updated,1)
 })
 
 test('one failed window skips only that window and the run exits 0', async () => {

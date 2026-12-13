@@ -18,10 +18,11 @@ interface CalendarEventBase {
   sourceUrl: string
   /**
    * The entity this event belongs to, from the fixed series list in
-   * `series.ts` (#702/#703). Null for earnings and for titles that match no
-   * series — the calendar history route only serves matched economic events.
+   * `series.ts` (#702/#703). Null for unmapped earnings and titles that match no
+   * series — the calendar history route only serves reviewed series.
    */
   entitySlug: string | null
+  seriesId?: CalendarCategory
 }
 
 export interface EarningsEvent extends CalendarEventBase {

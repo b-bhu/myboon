@@ -9,7 +9,7 @@
  */
 import { CalendarUpstreamError, fetchBackpackCalendar, type CalendarBatch } from './backpack.js'
 import { RELEASE_ENTITY_SLUGS, matchSeries } from './series.js'
-import type { CalendarRange, EconomicEvent } from './types.js'
+import type { CalendarRange, EconomicEvent, EarningsEvent } from './types.js'
 
 export type ReleasesMode = 'daily' | 'backfill'
 
@@ -128,21 +128,21 @@ type UpsertOutcome = 'inserted' | 'updated' | 'unchanged'
 async function upsertRelease(
   query: ReleasesQuery,
   entityId: string,
-  event: EconomicEvent,
+  event: EconomicEvent | EarningsEvent,
   period: string | null,
 ): Promise<UpsertOutcome> {
   const result = await query(RELEASES_UPSERT_SQL, [
     entityId,
     event.id,
     event.title,
-    event.country,
+    event.type === 'economic' ? event.country : 'US',
     period,
     event.date,
     event.timePrecision === 'time' ? event.startsAt : null,
-    event.unit,
-    event.actual,
-    event.estimate,
-    event.previous,
+    event.type === 'economic' ? event.unit : 'EPS (USD)',
+    event.type === 'economic' ? event.actual : event.epsActual,
+    event.type === 'economic' ? event.estimate : event.epsEstimated,
+    event.type === 'economic' ? event.previous : null,
   ])
   const outcome = result.rows[0]?.['outcome']
   if (outcome === 'inserted' || outcome === 'updated' || outcome === 'unchanged') return outcome
@@ -162,10 +162,22 @@ export async function runReleases(options: ReleasesRunOptions): Promise<Releases
   const today = new Date((options.now ?? Date.now)()).toISOString().slice(0, 10)
   const windows = planReleaseWindows(today, options.mode === 'daily' ? DAILY_DAYS : BACKFILL_DAYS)
   const fetchCalendar = options.fetchCalendar ??
-    (async (range: CalendarRange) => fetchBackpackCalendar('economic', range))
+    (async (range: CalendarRange) => {
+      const batch = await fetchBackpackCalendar('economic', range)
+      if (entityIds.has('meta')) {
+        try {
+          const earnings = await fetchBackpackCalendar('earnings', range)
+          batch.events.push(...earnings.events.filter(e => e.type === 'earnings' && e.symbol === 'META'))
+        } catch {
+          failedWindows++
+          log({event:'calendar_earnings_window_failed',from:range.from,to:range.to})
+        }
+      }
+      return batch
+    })
   const waitMs = options.delayMs ?? WINDOW_DELAY_MS
 
-  const { rows } = await query(ENTITY_SQL, [RELEASE_ENTITY_SLUGS])
+  const { rows } = await query(ENTITY_SQL, [[...RELEASE_ENTITY_SLUGS, 'meta']])
   const entityIds = new Map<string, string>()
   for (const row of rows) {
     if (typeof row['id'] === 'string' && typeof row['slug'] === 'string') {
@@ -199,8 +211,8 @@ export async function runReleases(options: ReleasesRunOptions): Promise<Releases
     }
     fetched += batch.events.length
     for (const event of batch.events) {
-      if (event.type !== 'economic' || event.country !== 'US') continue
-      const match = matchSeries(event.title, event.country)
+      const match = event.type === 'economic' ? matchSeries(event.title, event.country)
+        : event.symbol === 'META' ? {entitySlug:'meta',period:null} : null
       // Non-series titles stay ignored; missing entities were logged above.
       if (!match || !entityIds.has(match.entitySlug)) continue
       const entityId = entityIds.get(match.entitySlug)!
