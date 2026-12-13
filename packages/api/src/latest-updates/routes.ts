@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import type { LatestUpdate, LatestUpdateSource, LatestUpdatesResponse } from '@myboon/shared/latest-updates'
 import { createSupabaseRest } from '@myboon/shared/supabase-rest'
+import { loadTimeline, parseCursor } from './timeline.js'
 
 /**
  * Public read of the latest updates written by the myboon-latest-updates job (#623, D2 #633).
@@ -108,6 +109,8 @@ export function createLatestUpdateRoutes(config: LatestUpdateRoutesConfig): Hono
       const rows = await readRows<UpdateRow>('latest_updates', new URLSearchParams({
         select: UPDATE_SELECT,
         visibility: 'eq.live',
+        // Exclude body-only rows before the bounded legacy scan and per-entity reduction.
+        what_happened: 'not.is.null',
         order: 'published_at.desc,id.desc',
         limit: String(UPDATE_PAGE_SIZE),
         offset: String(page * UPDATE_PAGE_SIZE),
@@ -143,11 +146,8 @@ export function createLatestUpdateRoutes(config: LatestUpdateRoutesConfig): Hono
     return { picked, entities }
   }
 
-  async function load(limit: number): Promise<LatestUpdatesResponse> {
-    const { picked: updates, entities } = await newestLivePerActiveEntity(limit)
-    if (updates.length === 0) return { updates: [] }
-
-    const updateItemRows = await readIn<UpdateItemRow>('latest_update_items', 'latest_update_id', updates.map((u) => u.id), UUID_CHUNK, {
+  async function loadMedia(ids: string[]) {
+    const updateItemRows = await readIn<UpdateItemRow>('latest_update_items', 'latest_update_id', ids, UUID_CHUNK, {
       select: 'latest_update_id,entity_item_id',
       limit: String(ITEMS_ROW_LIMIT),
     })
@@ -209,11 +209,9 @@ export function createLatestUpdateRoutes(config: LatestUpdateRoutesConfig): Hono
       const candidates = [...(originSignalIds.get(itemId) ?? []).sort(), ...(itemSignalId ? [itemSignalId] : [])]
       return candidates.map((id) => links.get(id)).find((value): value is string => value !== undefined) ?? null
     }
-    const out: LatestUpdate[] = []
-    for (const update of updates) {
-      const entity = entities.get(update.entityId)
-      if (!entity) continue
-      const updateItemIds = [...new Set(itemIdsByUpdate.get(update.id) ?? [])]
+    const media = new Map<string, { sources: LatestUpdateSource[], imageUrl: string | null }>()
+    for (const id of ids) {
+      const updateItemIds = [...new Set(itemIdsByUpdate.get(id) ?? [])]
       const sources: LatestUpdateSource[] = []
       for (const itemId of updateItemIds) {
         const item = items.get(itemId)
@@ -230,6 +228,18 @@ export function createLatestUpdateRoutes(config: LatestUpdateRoutesConfig): Hono
             ? [{ itemId, occurredAt: item.occurredAt, imageUrl: item.imageUrl, sourceLink: originLink(itemId, item.signalId) }]
             : []
         })
+      media.set(id, { sources, imageUrl: pickImageUrl(linkedItems) })
+    }
+    return media
+  }
+
+  async function load(limit: number): Promise<LatestUpdatesResponse> {
+    const { picked: updates, entities } = await newestLivePerActiveEntity(limit)
+    const media = await loadMedia(updates.map(u => u.id))
+    const out: LatestUpdate[] = []
+    for (const update of updates) {
+      const entity = entities.get(update.entityId)
+      if (!entity) continue
       out.push({
         id: update.id,
         entitySlug: entity.slug,
@@ -239,13 +249,24 @@ export function createLatestUpdateRoutes(config: LatestUpdateRoutesConfig): Hono
         whatHappened: update.whatHappened,
         howWeGotHere: update.howWeGotHere,
         whatToWatch: update.whatToWatch,
-        sources,
-        imageUrl: pickImageUrl(linkedItems),
+        ...media.get(update.id)!,
         publishedAt: update.publishedAt,
       })
     }
     return { updates: out }
   }
+
+  app.get('/timeline', async (c) => {
+    const limit = boundedInteger(c.req.query('limit'), LATEST_UPDATES_DEFAULT_LIMIT, 1, LATEST_UPDATES_MAX_LIMIT)
+    const raw = c.req.queries('cursor')
+    const cursor = raw?.length === 1 ? parseCursor(raw[0]!) : null
+    if (raw && !cursor) return c.json({ error: 'Invalid cursor' }, 400)
+    try {
+      return c.json(await loadTimeline(readRows, loadMedia, limit, cursor))
+    } catch (error) {
+      return latestUpdatesError(c, error)
+    }
+  })
 
   app.get('/', async (c) => {
     const limit = boundedInteger(c.req.query('limit'), LATEST_UPDATES_DEFAULT_LIMIT, 1, LATEST_UPDATES_MAX_LIMIT)

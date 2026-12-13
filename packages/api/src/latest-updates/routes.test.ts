@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { Hono } from 'hono'
-import type { LatestUpdatesResponse } from '@myboon/shared/latest-updates'
+import type { LatestUpdatesResponse, TimelinePage } from '@myboon/shared/latest-updates'
 import { createLatestUpdateRoutes, pickImageUrl, safeImageUrl } from './routes.js'
 import { createStoryRoutes } from '../stories/routes.js'
 
 type Row = Record<string, unknown>
 interface Db {
+  latest_update_timeline: Row[]
   latest_updates: Row[]
   latest_update_items: Row[]
   entities: Row[]
@@ -32,7 +33,7 @@ function uuid(): string {
 }
 
 function emptyDb(): Db {
-  return { latest_updates: [], latest_update_items: [], entities: [], entity_items: [], item_signals: [], signals: [] }
+  return { latest_update_timeline: [], latest_updates: [], latest_update_items: [], entities: [], entity_items: [], item_signals: [], signals: [] }
 }
 
 function addEntity(db: Db, id: string, slug: string, name: string, type = 'asset', status = 'active'): void {
@@ -91,7 +92,16 @@ function fakeRest(db: Db, options: { failTable?: string } = {}) {
     let rows = [...(db[table] ?? [])]
     for (const [key, value] of url.searchParams) {
       if (key === 'select' || key === 'order' || key === 'limit' || key === 'offset') continue
+      if (key === 'or' && table === 'latest_update_timeline') {
+        const match = /^\(published_at\.lt\.([^,]+),and\(published_at\.eq\.\1,id\.lt\.([\da-f-]+)\)\)$/.exec(value)
+        assert.ok(match, 'unexpected keyset expression')
+        const [, time, id] = match
+        rows = rows.filter(row => String(row.published_at) < time!
+          || (row.published_at === time && String(row.id) < id!))
+        continue
+      }
       if (value.startsWith('eq.')) rows = rows.filter((row) => String(row[key]) === value.slice(3))
+      else if (value === 'not.is.null') rows = rows.filter((row) => row[key] != null)
       else if (value.startsWith('in.(')) {
         const wanted = new Set(value.slice(4, -1).split(','))
         rows = rows.filter((row) => wanted.has(String(row[key])))
@@ -588,4 +598,130 @@ test('pickImageUrl: newest by occurred_at, ties go to the higher id; safeImageUr
     assert.equal(safeImageUrl(bad), null)
   }
   assert.equal(safeImageUrl(`  ${IMG_NEW}  `), IMG_NEW)
+})
+
+function timelineRow(fields: Row = {}): Row {
+  return {
+    id: uuid(), headline: 'SOL below $60', body: 'SOL fell below $60 over the past 48 hours.',
+    published_at: '2026-12-08T13:22:15.123456+00:00',
+    entity_slug: 'solana', entity_name: 'Solana', entity_type: 'asset',
+    price_window_hours: 48, price_window_ends_at: '2026-12-08T13:00:00+00:00', action_kinds: ['swap', 'spot', 'perps'],
+    ...fields,
+  }
+}
+
+async function timeline(app: Hono, query = ''): Promise<TimelinePage> {
+  const response = await app.request('/timeline' + query)
+  assert.equal(response.status, 200)
+  return await response.json() as TimelinePage
+}
+
+test('timeline pages the same entity across the cap and preserves the exact cursor under head inserts', async () => {
+  const db = emptyDb()
+  const dbRows = db.latest_update_timeline
+  for (let i = 0; i < 31; i++) dbRows.push(timelineRow())
+  dbRows.unshift(timelineRow({ published_at: '2026-12-08T13:22:15.123455+00:00' }))
+  const expected = dbRows.map(row => row.id).reverse()
+  const { seen, fetchImpl } = fakeRest(db)
+  const app = routes(fetchImpl)
+  const first = await timeline(app, '?limit=99')
+  assert.equal(first.updates.length, 30)
+  assert.ok(first.nextCursor)
+  dbRows.push(timelineRow({ published_at: '2026-12-08T13:22:15.123457+00:00' }))
+  const last = await timeline(app, '?cursor=' + first.nextCursor)
+  assert.deepEqual([...first.updates, ...last.updates].map(u => u.id), expected)
+  assert.equal(last.nextCursor, null)
+  const pages = seen.filter(r => r.table === 'latest_update_timeline')
+  assert.equal(pages.length, 2)
+  assert.equal(pages[0]!.params.get('limit'), '31')
+  assert.equal(pages[1]!.params.get('limit'), '13')
+  assert.match(pages[1]!.params.get('or')!, /\.123456\+00:00/)
+  assert.ok(seen.every(r => r.method === 'GET' && r.headers.get('accept-profile') === 'atlas' && !r.params.has('offset')))
+  assert.ok(seen.every(r => ['latest_update_timeline', 'latest_update_items'].includes(r.table)))
+})
+
+test('timeline validates opaque cursors before querying and handles empty and failed reads', async () => {
+  const db = emptyDb()
+  const { seen, fetchImpl } = fakeRest(db)
+  const app = routes(fetchImpl)
+  const encode = (value: string) => Buffer.from(value).toString('base64url')
+  for (const raw of ['', 'garbage', 'x'.repeat(200), 'abc&cursor=def',
+    encode('2026-02-30T01:01:01Z|' + uuid()), encode('2026-11-01T00:00:00Z|bad'),
+    encode('2026-11-01T00:00:00Z|' + uuid() + ',id.gt.1')]) {
+    const res = await app.request('/timeline?cursor=' + raw)
+    assert.equal(res.status, 400)
+    assert.deepEqual(await res.json(), { error: 'Invalid cursor' })
+  }
+  assert.equal(seen.length, 0)
+  assert.deepEqual(await timeline(app), { updates: [], nextCursor: null })
+  db.latest_update_timeline.push(timelineRow())
+  for (const failTable of ['latest_update_timeline', 'latest_update_items']) {
+    const response = await routes(fakeRest(db, { failTable }).fetchImpl).request('/timeline')
+    assert.equal(response.status, 500)
+    assert.deepEqual(await response.json(), { error: 'Unable to load latest updates' })
+  }
+})
+
+test('timeline returns a safe image and verified SOL intent without leaking evidence or provider data', async () => {
+  const db = emptyDb()
+  const row = timelineRow({ published_at: '2026-12-09T20:16:00Z' })
+  db.latest_update_timeline.push(row)
+  for (const [signal, host, day] of [[SIGNAL_1, 'example.org', '01'], [SIGNAL_2, 'lookonchain.com', '02']] as const) {
+    const item = uuid()
+    addItem(db, item, 'Private source', '2026-12-' + day + 'T10:00:00Z', signal, 'https://cdn.example/' + day)
+    db.signals.push({ signal_id: signal, link: 'https://' + host + '/private' })
+    db.latest_update_items.push({ latest_update_id: row.id, entity_item_id: item })
+  }
+  const result = await timeline(routes(fakeRest(db).fetchImpl))
+  assert.deepEqual(result.updates, [{
+    id: row.id, entitySlug: 'solana', entityName: 'Solana', entityType: 'asset', headline: row.headline,
+    body: row.body, publishedAt: row.published_at, imageUrl: 'https://cdn.example/01',
+    asset: { network: 'solana', mint: 'So11111111111111111111111111111111111111112', symbol: 'SOL' },
+    actions: ['swap', 'spot', 'perps'],
+    chart: { venue: 'Orca', pair: 'SOL/USDC', poolAddress: 'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE',
+      currency: 'USD', interval: '1h', from: '2026-12-06T13:00:00.000Z', to: '2026-12-08T13:00:00.000Z' },
+  }])
+})
+
+test('timeline keeps the body when optional metadata is invalid and routes only independently verified actions', async () => {
+  const db = emptyDb()
+  for (const price_window_hours of [null, 0, -1, 169, 1.2, '48']) {
+    db.latest_update_timeline.push(timelineRow({ price_window_hours, action_kinds: ['swap', 'swap', 'made-up'] }))
+  }
+  db.latest_update_timeline.push(timelineRow({ entity_slug: 'other-sol', entity_name: 'SOL' }),
+    timelineRow({ entity_type: 'protocol' }), timelineRow({ action_kinds: null }),
+    timelineRow({ body: 'Solana security news', price_window_hours: null, action_kinds: [] }))
+  const { updates } = await timeline(routes(fakeRest(db).fetchImpl))
+  assert.equal(updates.length, 10)
+  const [security, chartOnly, ...rest] = updates
+  assert.equal(security!.chart, null)
+  assert.deepEqual(security!.actions, [])
+  assert.ok(chartOnly!.chart)
+  assert.deepEqual(chartOnly!.actions, [])
+  for (const u of rest) {
+    assert.equal(u.chart, null)
+    assert.deepEqual(u.actions, u.asset ? ['swap'] : [])
+  }
+  assert.equal(rest.filter(u => u.asset).length, 6)
+})
+
+test('legacy list filters new rows before its scan cap so the previous compatible post stays visible', async () => {
+  const db = emptyDb()
+  seedBasics(db)
+  const id = addUpdate(db, ENTITY_C, 'live', '2026-12-01T00:00:00Z')
+  for (let i = 0; i < 501; i++) addUpdate(db, ENTITY_C, 'live', '2026-12-02T00:00:00Z', [], {
+    body: 'Body only', what_happened: null, how_we_got_here: null, what_to_watch: null,
+  })
+  const { body } = await get(routes(fakeRest(db).fetchImpl))
+  assert.deepEqual(body.updates.map(row => row.id), [id])
+})
+
+test('missing, misaligned or post-publication evidence never falls back to the publish time', async () => {
+  const db = emptyDb()
+  for (const price_window_ends_at of [null, 'unknown', '2026-12-08T13:15:00Z', '2026-12-08T14:00:00Z']) {
+    db.latest_update_timeline.push(timelineRow({ price_window_ends_at }))
+  }
+  const { updates } = await timeline(routes(fakeRest(db).fetchImpl))
+  assert.equal(updates.length, 4)
+  assert.ok(updates.every(u => !u.chart && u.actions.length > 0))
 })

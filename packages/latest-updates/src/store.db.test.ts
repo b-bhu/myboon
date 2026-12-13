@@ -62,12 +62,26 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
   // The model: writes a good draft citing the entity's newest item, or whatever `reply` says.
   const goodWrite = (itemId: string) => JSON.stringify({
     decision: 'write', reason: 'new number', title: 'Bitcoin slips on ETF outflows',
-    what_happened: 'Bitcoin fell below $75,000 as ETF outflows reached $2.1 billion, with IBIT driving 78% of the exit.',
-    how_we_got_here: 'Spot funds have seen steady selling through the week.',
-    what_to_watch: 'Watch the Dec 10 Fed decision.',
+    body: 'Bitcoin fell below $75,000 as ETF outflows reached $2.1 billion, with IBIT driving 78% of the exit.\n\nSpot funds have seen steady selling through the week.',
     claims: [{ text: 'ETF outflow of $2.1 billion', source_item_id: itemId, source_signal_id: null }],
   });
   const BTC_SUMMARY = 'BTC lost $75,000 as ETF outflows swelled to $2.1 billion, with IBIT alone 78% of the withdrawals, ahead of the Dec 10 Fed decision.';
+
+  it('persists approved presentation intent and binds the chart to the cited event hour', async () => {
+    const e = await entity('solana');
+    const body = 'SOL fell to $59.93 over the past 24 hours.';
+    const id = await entityItem(e, body, hoursAgo(1.5));
+    const llm = async () => JSON.stringify({
+      decision: 'write', reason: 'new move', title: 'SOL fell to $59.93', body, priceWindowHours: 24,
+      priceWindowEndsAt: '2099-01-01T00:00:00Z', actionKinds: ['swap', 'invalid', 'swap', 'spot'],
+      claims: [{ text: body, source_item_id: id, source_signal_id: null }],
+    });
+    const result = await runOnce({ store: createPgStore(worker), llm, config: cfg(), now: () => NOW });
+    expect(result).toMatchObject({ published: 1, failed: 0 });
+    expect(await q('select body, price_window_hours, price_window_ends_at, action_kinds from atlas.latest_updates')).toEqual([{
+      body, price_window_hours: 24, price_window_ends_at: new Date(hoursAgo(2)), action_kinds: ['swap', 'spot'],
+    }]);
+  });
 
   describe('eligibility (window on occurred_at only)', () => {
     it('picks entities whose newest item occurred inside the window; null, future, old and inactive are not eligible even when created a minute ago', async () => {
@@ -128,7 +142,8 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
       expect(first).toMatchObject({ candidates: 1, published: 1, failed: 0 });
       const updates = await q<{ visibility: string; newest_entity_item_id: string; model: string; editor_version: string; run_id: string; claims: unknown[] }>('select * from atlas.latest_updates');
       expect(updates).toHaveLength(1);
-      expect(updates[0]).toMatchObject({ visibility: 'dark', newest_entity_item_id: newest, model: 'glm-5.3-flash', editor_version: 'latest-updates-v2' });
+      expect(updates[0]).toMatchObject({ visibility: 'dark', newest_entity_item_id: newest, model: 'glm-5.3-flash', editor_version: 'latest-updates-v3',
+        body: expect.stringContaining('Spot funds'), what_happened: null, how_we_got_here: null, what_to_watch: null });
       expect(updates[0]!.claims).toHaveLength(1);
       expect((await q('select entity_item_id from atlas.latest_update_items')).map((r) => r.entity_item_id)).toEqual([newest]);
       const runs = await q<{ decision: string; attempt: number; id: string }>('select * from atlas.latest_update_runs');
@@ -167,14 +182,14 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
       const e = await entity('bitcoin');
       const newest = await entityItem(e, 'Bitcoin news', hoursAgo(2), { summary: BTC_SUMMARY });
       const llm = async () => JSON.stringify({
-        decision: 'write', reason: 'r', title: 'T', what_happened: 'Bitcoin fell below $75,000 with a $2.1 billion ETF outflow.', how_we_got_here: 'x',
-        what_to_watch: 'Watch how the market reacts.', claims: [{ text: 'c', source_item_id: newest, source_signal_id: null }],
+        decision: 'write', reason: 'r', title: 'T', body: 'Bitcoin fell below $75,000 with a $99 billion ETF outflow.',
+        claims: [{ text: 'c', source_item_id: newest, source_signal_id: null }],
       });
       await runOnce({ store: createPgStore(worker), llm, config: cfg(), now: () => NOW });
       const runs = await q<{ decision: string; reason: string; check_failures: Array<{ check: string }> }>('select * from atlas.latest_update_runs');
       expect(runs).toHaveLength(1);
-      expect(runs[0]).toMatchObject({ decision: 'hold', reason: 'write bar failed: watch' });
-      expect(runs[0]!.check_failures.map((f) => f.check)).toEqual(['watch']);
+      expect(runs[0]).toMatchObject({ decision: 'hold', reason: 'write bar failed: numbers' });
+      expect(runs[0]!.check_failures.map((f) => f.check)).toEqual(['numbers']);
       expect(await count('latest_updates')).toBe(0);
     });
 
@@ -191,7 +206,7 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
     it('two runs racing on the same entity publish one update', async () => {
       const e = await entity('bitcoin');
       const newest = await entityItem(e, 'item', hoursAgo(2));
-      const publish = { draft: { title: 't', what_happened: 'w', how_we_got_here: 'h', what_to_watch: 'x', claims: [] }, itemIds: [newest], model: 'm', visibility: 'dark' as const };
+      const publish = { draft: { title: 't', body: 'w', claims: [], priceWindowHours: null, priceWindowEndsAt: null, actionKinds: [] }, itemIds: [newest], model: 'm', visibility: 'dark' as const };
       const w = { entityId: e, newestItemId: newest, decision: 'published' as const, reason: 'r', checkFailures: [], publish };
       const results = await Promise.all([record(worker, w), record(worker, w), record(worker, w)]);
       expect(results.filter((r) => r.outcome === 'written')).toHaveLength(1);
@@ -283,9 +298,7 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
       expect(cand!.newestItemId).toBe(second);
       const bundle = await store.loadBundle(cand!, { now: NOW, windowHours: 24 });
       expect(bundle!.last_update).toMatchObject({ kind: 'published', title: 'Bitcoin slips on ETF outflows' });
-      expect(bundle!.last_update).toMatchObject({ card: {
-        title: 'Bitcoin slips on ETF outflows', how_we_got_here: 'Spot funds have seen steady selling through the week.', what_to_watch: 'Watch the Dec 10 Fed decision.',
-      } });
+      expect(bundle!.last_update!.text).toContain('78% of the exit.\n\nSpot funds have seen steady selling');
       expect(bundle!.now).toBe(NOW.toISOString());
       expect(bundle!.new_items.map((i) => i.id)).toEqual([second]);
       expect(bundle!.prior_items.map((i) => i.id)).toContain(first);
@@ -310,7 +323,7 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
 
   describe('a kill mid-entity leaves no half-written rows', () => {
     const publish = (newest: string, extraItem?: string) => ({
-      draft: { title: 't', what_happened: 'w', how_we_got_here: 'h', what_to_watch: 'x', claims: [] }, itemIds: extraItem ? [newest, extraItem] : [newest], model: 'm', visibility: 'dark' as const,
+      draft: { title: 't', body: 'w', claims: [], priceWindowHours: null, priceWindowEndsAt: null, actionKinds: [] }, itemIds: extraItem ? [newest, extraItem] : [newest], model: 'm', visibility: 'dark' as const,
     });
 
     it('a failure after the run and update rows are inserted rolls everything back', async () => {

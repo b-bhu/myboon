@@ -21,7 +21,7 @@ import { askEditor } from './editor.js';
 import type { Llm } from './clients.js';
 import { checkClaims, checkDraftNumbers, loadedSourceIds, runWriteBar } from './checks.js';
 import { checkPeriods } from './periods.js';
-import { allSourcesText, canonicalizeNumberText, draftText, maskIgnoredSpans } from './text.js';
+import { allSourcesText, draftText } from './text.js';
 import type { Bundle, CheckFailure, Item, Signal } from './types.js';
 
 export const BARS = { agreement: 0.8, holdRecall: 0.8, timeoutRate: 0.05 } as const;
@@ -151,7 +151,7 @@ export async function evaluateEntity(e: SnapshotEntity, llm: Llm, attempts = EVA
   const { itemIds, signalIds } = loadedSourceIds(bundle);
   const untraced = [
     ...checkClaims(m.draft.claims, itemIds, signalIds),
-    ...checkDraftNumbers(draftText(m.draft), canonicalizeNumberText(maskIgnoredSpans(allSourcesText(bundle)))),
+    ...checkDraftNumbers(draftText(m.draft), allSourcesText(bundle)),
   ];
   const periods = checkPeriods(m.draft, bundle);
   const failures = runWriteBar(m.draft, bundle);

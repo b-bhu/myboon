@@ -36,8 +36,7 @@ describe('write bar (d): September CPI', () => {
   const sep = item({ title: 'Bitcoin sinks again as September CPI inflation tops expectations', summary: 'Bitcoin sold off after September US CPI came in above expectations.' });
   const d = (over: Parameters<typeof draft>[0] = {}) => draft({
     title: 'Bitcoin sinks after hot inflation',
-    what_happened: 'Bitcoin sold off after September CPI topped expectations.',
-    how_we_got_here: 'ETF outflows have weighed on price.',
+    body: 'Bitcoin sold off after September CPI topped expectations.\n\nETF outflows have weighed on price.',
     ...over,
   });
 
@@ -50,7 +49,7 @@ describe('write bar (d): September CPI', () => {
   });
 
   it('holds the reverse: the draft says October CPI, the sources only name September CPI', () => {
-    const failures = checkPeriods(d({ what_happened: 'Bitcoin sold off after October CPI topped expectations.' }), bundle({ new_items: [sep] }));
+    const failures = checkPeriods(d({ body: 'Bitcoin sold off after October CPI topped expectations.' }), bundle({ new_items: [sep] }));
     expect(failures.map((f) => f.detail)).toContain('the draft says October, but the new sources name CPI only for september');
     expect(failures.some((f) => /names October, which no supplied source names/.test(f.detail))).toBe(true);
   });
@@ -75,25 +74,25 @@ describe('write bar (d): September CPI', () => {
 
   it('a year must agree when both give one', () => {
     const src = item({ title: 'FY2025 revenue beat', summary: 'Revenue rose in FY2025.' });
-    expect(checkPeriods(d({ what_happened: 'FY2025 revenue beat forecasts.' }), bundle({ new_items: [src] }))).toEqual([]);
-    expect(checkPeriods(d({ what_happened: 'FY2026 revenue beat forecasts.' }), bundle({ new_items: [src] })).length).toBeGreaterThan(0);
+    expect(checkPeriods(d({ body: 'FY2025 revenue beat forecasts.' }), bundle({ new_items: [src] }))).toEqual([]);
+    expect(checkPeriods(d({ body: 'FY2026 revenue beat forecasts.' }), bundle({ new_items: [src] })).length).toBeGreaterThan(0);
   });
 
   it('quarters match across wording and use signal text too', () => {
     const src = item({ title: 'Earnings beat' });
     const sig = signal({ signal_id: 's1', text: 'Q3 earnings came in ahead.' });
     const b = bundle({ new_items: [{ ...src, signal_id: 's1' }], origin_signals: [sig] });
-    expect(checkPeriods(d({ what_happened: 'Q3 earnings beat forecasts.' }), b)).toEqual([]);
-    expect(checkPeriods(d({ what_happened: 'Q2 earnings beat forecasts.' }), b).length).toBeGreaterThan(0);
+    expect(checkPeriods(d({ body: 'Q3 earnings beat forecasts.' }), b)).toEqual([]);
+    expect(checkPeriods(d({ body: 'Q2 earnings beat forecasts.' }), b).length).toBeGreaterThan(0);
   });
 
-  it("what_to_watch is out of scope: a future month there is not held", () => {
+  it('checks a future month in the body against available evidence', () => {
     const now = item({ title: 'Bitcoin edges lower', summary: 'Selling continued.' });
-    expect(checkPeriods(d({ what_happened: 'Bitcoin edged lower.', what_to_watch: 'The December FOMC decision.' }), bundle({ new_items: [now] }))).toEqual([]);
+    expect(checkPeriods(d({ body: 'Bitcoin edged lower.\n\nThe December FOMC decision.' }), bundle({ new_items: [now] }))).toHaveLength(1);
   });
 
   it('a draft with no period words never trips the check', () => {
-    expect(checkPeriods(d({ what_happened: 'Bitcoin edged lower.' }), bundle({ new_items: [sep] }))).toEqual([]);
+    expect(checkPeriods(d({ body: 'Bitcoin edged lower.' }), bundle({ new_items: [sep] }))).toEqual([]);
   });
 });
 
@@ -102,12 +101,12 @@ describe('the real Bitcoin bundle in the frozen eval set', () => {
   const bitcoin = snapshotToBundle(snapshot.entities.find((e) => e.slug === 'bitcoin')!);
 
   it('names September CPI in its sources, so a September CPI draft agrees', () => {
-    const f = checkPeriods(draft({ what_happened: 'Bitcoin sank after September CPI inflation topped expectations.', how_we_got_here: 'ETF outflows weighed.' }), bitcoin);
+    const f = checkPeriods(draft({ body: 'Bitcoin sank after September CPI inflation topped expectations.\n\nETF outflows weighed.' }), bitcoin);
     expect(f).toEqual([]);
   });
 
   it('holds a draft that names the October CPI print, which no source names', () => {
-    const f = checkPeriods(draft({ what_happened: 'Bitcoin sank after the October CPI print topped expectations.', how_we_got_here: 'ETF outflows weighed.' }), bitcoin);
+    const f = checkPeriods(draft({ body: 'Bitcoin sank after the October CPI print topped expectations.\n\nETF outflows weighed.' }), bitcoin);
     expect(f.length).toBeGreaterThan(0);
     expect(f.map((x) => x.detail).join(' ')).toMatch(/October/);
   });

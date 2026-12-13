@@ -43,3 +43,27 @@ export interface LatestUpdate {
 export interface LatestUpdatesResponse {
   updates: LatestUpdate[]
 }
+
+/** GET /latest-updates/timeline. No raw evidence links or provider prices. */
+export type TimelineUpdate = Pick<LatestUpdate,
+  'id' | 'entitySlug' | 'entityName' | 'entityType' | 'headline' | 'publishedAt'> & {
+  body: string
+  imageUrl: string | null
+  asset: { network: 'solana', mint: string, symbol: string } | null
+  actions: ('swap' | 'spot' | 'perps')[]
+  /** UTC boundaries of the closed hourly candles, oldest first. */
+  chart: {
+    poolAddress: string
+    venue: string
+    pair: string
+    from: string
+    to: string
+    interval: '1h'
+    currency: 'USD'
+  } | null
+}
+
+export interface TimelinePage {
+  updates: TimelineUpdate[]
+  nextCursor: string | null
+}

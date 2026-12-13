@@ -108,7 +108,7 @@ export const ATLAS_RESOURCES: readonly ResourceSpec[] = [
     table: 'latest_updates',
     sortColumn: 'created_at',
     idColumn: 'id',
-    columns: ['id', 'entity_id', 'headline', 'what_happened', 'how_we_got_here', 'what_to_watch', 'visibility', 'published_at', 'created_at'],
+    columns: ['id', 'entity_id', 'headline', 'body', 'what_happened', 'how_we_got_here', 'what_to_watch', 'visibility', 'published_at', 'created_at'],
     responseKey: 'latestUpdates',
     embed: { fk: 'latest_updates_entity_id_fkey', fields: ['slug', 'name'] },
     filters: [

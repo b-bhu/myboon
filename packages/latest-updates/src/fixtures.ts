@@ -1,5 +1,5 @@
 /** Test fixtures (not shipped code): small builders for bundles and drafts. */
-import type { Bundle, Draft, Item, LastCard, LastUpdate, Signal } from './types.js';
+import type { Bundle, Draft, Item, LegacyLastCard, LastUpdate, Signal } from './types.js';
 
 /** Two hours after the default item time, the same IST day (14 Nov 2026, 13:30 IST). */
 export const FIXTURE_NOW = '2026-11-14T08:00:00.000Z';
@@ -35,18 +35,19 @@ export function bundle(over: Partial<Bundle> & { new_items: Item[] }): Bundle {
 }
 
 /** A published (or dark) last card, with `text` joined the way loadBundle joins it. */
-export function publishedLast(card: Partial<LastCard> = {}, over: { id?: string; date?: string | null } = {}): LastUpdate {
-  const c: LastCard = { title: 'Last card', what_happened: '', how_we_got_here: '', what_to_watch: '', ...card };
-  return { kind: 'published', id: over.id ?? uuid(), title: c.title, date: over.date ?? null, text: [c.title, c.what_happened, c.how_we_got_here, c.what_to_watch].join('\n'), card: c };
+export function publishedLast(card: Partial<LegacyLastCard> = {}, over: { id?: string; date?: string | null } = {}): LastUpdate {
+  const c: LegacyLastCard = { title: 'Last card', what_happened: '', how_we_got_here: '', what_to_watch: '', ...card };
+  return { kind: 'published', id: over.id ?? uuid(), title: c.title, date: over.date ?? null, text: [c.title, c.what_happened, c.how_we_got_here, c.what_to_watch].filter(Boolean).join('\n\n') };
 }
 
 export function draft(over: Partial<Draft> = {}): Draft {
   return {
     title: 'Bitcoin slips as ETF outflows grow',
-    what_happened: 'Bitcoin fell below $75,000 as ETF outflows reached $2.1 billion, with IBIT driving 78% of the exit.',
-    how_we_got_here: 'Spot funds have seen steady selling through the week.',
-    what_to_watch: 'Watch the Dec 10 Fed decision and whether $74,000 holds.',
+    body: 'Bitcoin fell below $75,000 as ETF outflows reached $2.1 billion, with IBIT driving 78% of the exit.\n\nSpot funds have seen steady selling through the week.',
     claims: [],
+    priceWindowHours: null,
+    priceWindowEndsAt: null,
+    actionKinds: [],
     ...over,
   };
 }

@@ -56,13 +56,13 @@ describe('runOnce decisions', () => {
     const c = cand('bitcoin', '2026-11-14T06:00:00Z');
     const { store, writes } = fakeStore([c]);
     const { draft } = passingCase();
-    const llm = async () => JSON.stringify({ decision: 'write', reason: 'r', ...draft, what_to_watch: 'Watch how the market reacts.', claims: [] });
+    const llm = async () => JSON.stringify({ decision: 'write', reason: 'r', ...draft, claims: [] });
     const summary = await runOnce({ store, llm, config: cfg() });
     expect(summary.hold).toBe(1);
     expect(writes[0]).toMatchObject({ decision: 'hold' });
     expect(writes[0]!.publish).toBeUndefined();
-    expect(writes[0]!.checkFailures.map((f) => f.check).sort()).toEqual(['claims', 'watch']);
-    expect(writes[0]!.reason).toBe('write bar failed: claims, watch');
+    expect(writes[0]!.checkFailures.map((f) => f.check).sort()).toEqual(['claims']);
+    expect(writes[0]!.reason).toBe('write bar failed: claims');
   });
 
   it('model hold and skip are recorded as such, with no draft', async () => {
@@ -110,7 +110,7 @@ describe('runOnce decisions', () => {
       ['latest_updates_entity_error', 'd', 'llm_error', 1, 'error'],
     ]);
     expect(logged[0]!.reason).toBe('model timed out');
-    expect(logged[2]!.reason).toBe('write draft is missing one of the three parts');
+    expect(logged[2]!.reason).toBe('write draft is missing a body');
     expect(logged[3]!.reason).toBe('LLM HTTP 502: bad gateway');
   });
 

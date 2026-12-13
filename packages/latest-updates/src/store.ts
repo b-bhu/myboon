@@ -111,8 +111,8 @@ export async function loadBundle(db: Q, c: Candidate, opts: { now: Date; windowH
     [c.entityId, opts.now, opts.windowHours]);
 
   // What we last published: our own newest latest_updates row, dark or live (it is our memory, not the reader's view).
-  const pub = await db.query<{ id: string; headline: string; what_happened: string; how_we_got_here: string; what_to_watch: string; published_at: Date }>(
-    `select id, headline, what_happened, how_we_got_here, what_to_watch, published_at from atlas.latest_updates
+  const pub = await db.query<{ id: string; headline: string; body: string | null; what_happened: string | null; how_we_got_here: string | null; what_to_watch: string | null; published_at: Date }>(
+    `select id, headline, body, what_happened, how_we_got_here, what_to_watch, published_at from atlas.latest_updates
       where entity_id = $1 order by published_at desc, id desc limit 1`, [c.entityId]);
   const published = pub.rows[0];
   const covered = new Set<string>();
@@ -133,10 +133,10 @@ export async function loadBundle(db: Q, c: Candidate, opts: { now: Date; windowH
 
   let lastUpdate: LastUpdate | null = null;
   if (published) {
+    const text = published.body?.trim() || [published.what_happened, published.how_we_got_here, published.what_to_watch].filter((part): part is string => Boolean(part?.trim())).join('\n\n');
     lastUpdate = {
       kind: 'published', id: published.id, title: published.headline, date: iso(published.published_at),
-      text: [published.headline, published.what_happened, published.how_we_got_here, published.what_to_watch].join('\n'),
-      card: { title: published.headline, what_happened: published.what_happened, how_we_got_here: published.how_we_got_here, what_to_watch: published.what_to_watch },
+      text: [published.headline, text].filter(Boolean).join('\n\n'),
     };
   } else if (priorItems[0]) {
     const p = priorItems[0];
@@ -199,9 +199,9 @@ export async function record(pool: pg.Pool, w: DecisionWrite): Promise<WriteResu
       const { draft, itemIds, model, visibility } = w.publish;
       const upd = await db.query<{ id: string }>(
         `insert into atlas.latest_updates
-           (entity_id, headline, what_happened, how_we_got_here, what_to_watch, claims, newest_entity_item_id, editor_version, model, run_id, visibility)
-         values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11) returning id`,
-        [w.entityId, draft.title, draft.what_happened, draft.how_we_got_here, draft.what_to_watch, JSON.stringify(draft.claims),
+           (entity_id, headline, body, price_window_hours, price_window_ends_at, action_kinds, what_happened, how_we_got_here, what_to_watch, claims, newest_entity_item_id, editor_version, model, run_id, visibility)
+         values ($1, $2, $3, $4, $5, $6::text[], null, null, null, $7::jsonb, $8, $9, $10, $11, $12) returning id`,
+        [w.entityId, draft.title, draft.body, draft.priceWindowHours, draft.priceWindowEndsAt, draft.actionKinds, JSON.stringify(draft.claims),
           w.newestItemId, EDITOR_VERSION, model, runId, visibility]);
       const updateId = upd.rows[0]!.id;
       for (const itemId of new Set(itemIds)) {

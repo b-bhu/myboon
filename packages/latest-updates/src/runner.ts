@@ -18,6 +18,7 @@
 import type { RunConfig } from './config.js';
 import { askEditor } from './editor.js';
 import { runWriteBar } from './checks.js';
+import { sanitizeDraftIntent } from './intent.js';
 import type { Llm } from './clients.js';
 import type { Candidate, Store } from './store.js';
 import type { Bundle, ErrorCode } from './types.js';
@@ -69,12 +70,13 @@ async function handle(deps: RunDeps, c: Candidate, now: Date, summary: RunSummar
   } else if (outcome.model.decision !== 'write') {
     write = { entityId: c.entityId, newestItemId: c.newestItemId, decision: outcome.model.decision, reason: outcome.model.reason, checkFailures: [] };
   } else {
-    const failures = runWriteBar(outcome.model.draft, bundle);
+    const draft = sanitizeDraftIntent(outcome.model.draft, bundle);
+    const failures = runWriteBar(draft, bundle);
     write = failures.length > 0
       ? { entityId: c.entityId, newestItemId: c.newestItemId, decision: 'hold', reason: `write bar failed: ${[...new Set(failures.map((f) => f.check))].join(', ')}`, checkFailures: failures }
       : {
           entityId: c.entityId, newestItemId: c.newestItemId, decision: 'published', reason: outcome.model.reason, checkFailures: [],
-          publish: { draft: outcome.model.draft, itemIds: bundle.new_items.map((i) => i.id), model: config.model, visibility: config.visibility },
+          publish: { draft, itemIds: bundle.new_items.map((i) => i.id), model: config.model, visibility: config.visibility },
         };
   }
   const result = await store.record(write);

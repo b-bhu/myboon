@@ -24,8 +24,8 @@ const llmFor = (entities: SnapshotEntity[]) => async (messages: Array<{ role: st
   const e = entities.find((x) => x.slug === slug)!;
   return JSON.stringify({
     decision: 'write', reason: 'new number', title: `${slug} slips`,
-    what_happened: 'ETF outflows hit $2.1 billion, with IBIT driving 78% of it.', how_we_got_here: 'Selling continued all week.',
-    what_to_watch: 'Watch the Dec 10 Fed decision.', claims: [{ text: 'outflow', source_item_id: e.new_items[0]!.id, source_signal_id: null }],
+    body: 'ETF outflows hit $2.1 billion, with IBIT driving 78% of it.',
+    claims: [{ text: 'outflow', source_item_id: e.new_items[0]!.id, source_signal_id: null }],
   });
 };
 
@@ -134,11 +134,22 @@ describe('scoring', () => {
     expect(s.scored && s.bars.find((b) => b.name === 'hold-recall')).toMatchObject({ pass: false });
   });
 
+  it('rejects partial numeric matches in both the headline and body before publication', async () => {
+    const e = entity('funds', 'ETF outflows reached $600. IBIT drove 78%.');
+    const r = await evaluateEntity(e, async () => JSON.stringify({
+      decision: 'write', reason: 'new amount', title: 'Outflows reached $60',
+      body: 'IBIT drove 8% of ETF outflows.',
+      claims: [{ text: 'outflow', source_item_id: e.new_items[0]!.id, source_signal_id: null }],
+    }));
+    expect(r.answer).toBe('hold');
+    expect(r.failures.filter(f => f.check === 'numbers')).toHaveLength(2);
+  });
+
   it('reports the draft problems the gate caught, and shows none published', async () => {
     const e = [entity('w1')];
     const llm = async () => JSON.stringify({
-      decision: 'write', reason: 'r', title: 'T', what_happened: 'ETF outflows hit $2.1 billion; a hack cost 9,999 BTC.', how_we_got_here: 'x',
-      what_to_watch: 'Watch the Dec 10 decision.', claims: [{ text: 'c', source_item_id: null, source_signal_id: null }],
+      decision: 'write', reason: 'r', title: 'T', body: 'ETF outflows hit $2.1 billion; a hack cost 9,999 BTC.',
+      claims: [{ text: 'c', source_item_id: null, source_signal_id: null }],
     });
     const r = await evaluateEntity(e[0]!, llm);
     expect(r.answer).toBe('hold');

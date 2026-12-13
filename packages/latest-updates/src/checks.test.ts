@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { checkClaims, checkDraftNumbers, checkNovelty, checkWatch, factKeys, runWriteBar } from './checks.js';
-import { bundle, draft, item, passingCase, signal } from './fixtures.js';
+import { checkClaims, checkDraftNumbers, checkNovelty, checkRepeatPublication, factKeys, runWriteBar } from './checks.js';
+import { bundle, draft, item, passingCase, publishedLast, signal } from './fixtures.js';
 
 describe('the passing case', () => {
   it('clears the whole write bar', () => {
@@ -17,19 +17,19 @@ describe('bar (a) novelty backstop', () => {
     last_update: { kind: 'earlier_item', id: 'x', title: 'last', date: null, text: lastText },
   });
 
-  it('passes when what_happened has a number from the new items that the last update lacks', () => {
+  it('passes when the body has a number from the new items that the last publication lacks', () => {
     const b = mk('ETF outflows hit $2.1 billion on Thursday.');
-    expect(checkNovelty(draft({ what_happened: 'ETF outflows hit $2.1 billion.' }), b)).toEqual([]);
+    expect(checkNovelty(draft({ body: 'ETF outflows hit $2.1 billion.' }), b)).toEqual([]);
   });
 
   it('passes on a date from the new items that the last update lacks', () => {
     const b = mk('The vote is on Dec 10.');
-    expect(checkNovelty(draft({ what_happened: 'A vote is set for December 10.' }), b)).toEqual([]);
+    expect(checkNovelty(draft({ body: 'A vote is set for December 10.' }), b)).toEqual([]);
   });
 
   it('passes on a named actor from the new items that the last update lacks', () => {
     const b = mk('Reports say Metaplanet keeps buying.');
-    expect(checkNovelty(draft({ what_happened: 'Bitcoin is being bought by Metaplanet.' }), b)).toEqual([]);
+    expect(checkNovelty(draft({ body: 'Bitcoin is being bought by Metaplanet.' }), b)).toEqual([]);
   });
 
   it('holds when the draft only repeats what the last update already says', () => {
@@ -37,19 +37,19 @@ describe('bar (a) novelty backstop', () => {
       new_items: [item({ title: 'Range again', summary: 'Bitcoin ranges between $78,000 and $87,000.' })],
       last_update: { kind: 'earlier_item', id: 'x', title: 'last', date: null, text: lastText },
     });
-    const failures = checkNovelty(draft({ what_happened: 'Bitcoin ranges between $78,000 and $87,000 again.' }), b);
+    const failures = checkNovelty(draft({ body: 'Bitcoin ranges between $78,000 and $87,000 again.' }), b);
     expect(failures).toHaveLength(1);
     expect(failures[0]!.check).toBe('novelty');
   });
 
   it('holds when the new fact is in the draft but not in the new items (invented)', () => {
     const b = mk('Prices were quiet.');
-    expect(checkNovelty(draft({ what_happened: 'Bitcoin fell 12% on a hack at Acme.' }), b)).toHaveLength(1);
+    expect(checkNovelty(draft({ body: 'Bitcoin fell 12% on a hack at Acme.' }), b)).toHaveLength(1);
   });
 
   it('with no last update, any number, date or actor from the new items is enough', () => {
     const b = bundle({ new_items: [item({ title: 'Adobe adds Gemini', summary: 'Adobe brings Google models into Creative Cloud.' })] });
-    expect(checkNovelty(draft({ what_happened: 'Adobe is adding Gemini to Creative Cloud.' }), b)).toEqual([]);
+    expect(checkNovelty(draft({ body: 'Adobe is adding Gemini to Creative Cloud.' }), b)).toEqual([]);
   });
 
   it('does not treat a sentence-initial common word as an actor', () => {
@@ -84,7 +84,7 @@ describe('bar (b) claims and numbers', () => {
     expect(f.map((x) => x.detail)).toEqual(['"a" cites unknown source_item_id', '"b" cites unknown source_signal_id']);
   });
   it('every number in the draft must appear in a source; dates and years are ignored', () => {
-    const corpus = '2.1billion 78% 75000';
+    const corpus = '2.1 billion 78% 75,000';
     expect(checkDraftNumbers('fell to $75,000 on 2026-11-10 in 2026, $2.1 billion, 78%', corpus)).toEqual([]);
     const f = checkDraftNumbers('rose 12% to $90,000', corpus);
     expect(f.map((x) => x.detail)).toEqual(['number 12% is not in the items or their origin signals', 'number $90000 is not in the items or their origin signals']);
@@ -92,11 +92,11 @@ describe('bar (b) claims and numbers', () => {
   it('a number only in the last update still counts as sourced', () => {
     const { bundle: b, draft: d } = passingCase();
     const withLast = { ...b, last_update: { ...b.last_update!, text: `${b.last_update!.text}\nStrategy holds 848,000 BTC.` } };
-    expect(runWriteBar({ ...d, how_we_got_here: 'Strategy holds 848,000 BTC.' }, withLast)).toEqual([]);
+    expect(runWriteBar({ ...d, body: `${d.body}\n\nStrategy holds 848,000 BTC.` }, withLast)).toEqual([]);
   });
   it('an invented number holds the draft', () => {
     const { bundle: b, draft: d } = passingCase();
-    const f = runWriteBar({ ...d, how_we_got_here: 'Selling hit 9,999 BTC.' }, b);
+    const f = runWriteBar({ ...d, body: `${d.body}\n\nSelling hit 9,999 BTC.` }, b);
     expect(f.map((x) => x.check)).toEqual(['numbers']);
   });
   it('an unsourced claim holds the draft', () => {
@@ -106,33 +106,20 @@ describe('bar (b) claims and numbers', () => {
   });
 });
 
-describe('bar (c) what_to_watch', () => {
-  const watch = (what_to_watch: string) => checkWatch(draft({ what_to_watch }));
-  it.each([
-    'Watch the Dec 10 meeting.',
-    'The next print on 2026-12-10.',
-    'Whether $74,000 holds.',
-    'Whether it holds 74K.',
-    'A move above 5%.',
-    'The SEC decision on the ETF.',
-    'Earnings arrive in Q4.',
-    'Wednesday brings the CPI release.',
-    'A vote expected in December.',
-  ])('names something concrete (case %#)', (text) => {
-    expect(watch(text)).toEqual([]);
-  });
-  it.each([
-    'Watch how the market reacts.',
-    'Whether demand returns.',
-    'More news to come, and volatility.',
-  ])('fails when nothing concrete is named (case %#)', (text) => {
-    const f = watch(text);
-    expect(f).toHaveLength(1);
-    expect(f[0]!.check).toBe('watch');
-  });
-  it('a missing date holds a draft that is otherwise fine', () => {
+describe('publication-level repeat check', () => {
+  it('does not let a repeated background sentence veto a body with a genuinely new development', () => {
     const { bundle: b, draft: d } = passingCase();
-    expect(runWriteBar({ ...d, what_to_watch: 'Watch how the market reacts.' }, b).map((x) => x.check)).toEqual(['watch']);
+    const previous = publishedLast({ title: 'Earlier Bitcoin note', what_happened: 'Spot funds have seen steady selling through the week.' });
+    const withLast = { ...b, last_update: previous };
+    const body = `Spot funds have seen steady selling through the week.\n\n${d.body}`;
+    expect(checkRepeatPublication({ ...d, body }, withLast)).toEqual([]);
+    expect(runWriteBar({ ...d, body }, withLast)).toEqual([]);
+  });
+
+  it('holds an unchanged substantive body without any supported new body fact', () => {
+    const { bundle: b, draft: d } = passingCase();
+    const last = publishedLast({ title: 'Earlier', what_happened: d.body });
+    expect(checkRepeatPublication({ ...d, body: d.body }, { ...b, last_update: last })).toHaveLength(1);
   });
 });
 
@@ -140,6 +127,6 @@ describe('origin signals feed the corpus', () => {
   it('a number only in an origin signal is sourced', () => {
     const { bundle: b, draft: d } = passingCase();
     const sig = signal({ signal_id: 'b'.repeat(64), text: 'Open interest 431,000 BTC' });
-    expect(runWriteBar({ ...d, how_we_got_here: 'Open interest is 431,000 BTC.' }, { ...b, origin_signals: [...b.origin_signals, sig] })).toEqual([]);
+    expect(runWriteBar({ ...d, body: `${d.body}\n\nOpen interest is 431,000 BTC.` }, { ...b, origin_signals: [...b.origin_signals, sig] })).toEqual([]);
   });
 });

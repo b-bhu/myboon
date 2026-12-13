@@ -5,7 +5,7 @@
  *   - H1 / H2, optional year                                                     "H2 2026"
  *   - FY, two or four digit year                                                 "FY25", "FY2026"
  * A month that is part of a calendar date ("Dec 10", "10 December") is a date, not a period, and is ignored
- * here (bar (c) wants a date in what_to_watch). "May" counts as a month only after a preposition or before a
+ * here. "May" counts as a month only after a preposition or before a
  * year, so the verb "may" and a sentence-initial "May" do not.
  *
  * The check holds a draft when:
@@ -15,8 +15,7 @@
  *   3. the draft pairs a period with an indicator ("September CPI") and the new sources name that indicator
  *      only with other periods.
  * A period that the sources confirm, even when the release came later ("September CPI, released in
- * October"), is not held. The draft's what_to_watch is out of scope for this check: it names the future, and
- * bar (c) covers it. Heuristic; the eval set is where it is tested.
+ * October"), is not held. The check covers the headline and every paragraph.
  */
 import type { Bundle, CheckFailure, Draft } from './types.js';
 import { itemText, newSourcesText, signalText } from './text.js';
@@ -101,7 +100,7 @@ function namedBySources(period: Period, sourcesText: string): boolean {
 
 export function checkPeriods(draft: Draft, bundle: Bundle): CheckFailure[] {
   const failures: CheckFailure[] = [];
-  const draftBackward = [draft.title, draft.what_happened, draft.how_we_got_here].join('\n');
+  const draftBackward = [draft.title, draft.body].join('\n');
   const draftPeriods = extractPeriods(draftBackward);
 
   const supplied = [

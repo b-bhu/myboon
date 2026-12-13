@@ -1,6 +1,6 @@
 /**
  * Bar (f) stale_timeframe (#671): relative time words in the draft must still be true at the run's `now`. The bar does
- * not rewrite prose; stale wording anywhere in title, what_happened, how_we_got_here or what_to_watch is a hold.
+ * not rewrite prose; stale wording anywhere in the headline or body is a hold.
  *
  *   "<weekday>'s session / open / close"  the most recent such weekday's US cash session (09:30-16:00 America/New_York);
  *                                         held once that session has closed at `now` ("next Monday's open" is exempt)

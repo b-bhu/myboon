@@ -1,12 +1,11 @@
 /**
- * The editor: one model call per entity, GLM glm-5.3-flash, temperature 0, strict JSON out. The POC prompt
- * (#612) is the base; it now carries bars (a), (c) and (d), the repeat and time-word rules (#671), and says hold is the default. The model only
- * proposes: the write bar in checks.ts decides.
+ * The editor makes one model call per entity. The model proposes a decision and a single body; code applies the
+ * write bar and sanitizes optional presentation intent before storage.
  */
 import type { Llm } from './clients.js';
 import type { Bundle, Claim, EditorOutcome, Item, ModelDecision, Signal } from './types.js';
 
-export const EDITOR_VERSION = 'latest-updates-v2';
+export const EDITOR_VERSION = 'latest-updates-v3';
 
 export const SYSTEM_PROMPT = `You are the Catch-up editor for MyBoon.
 
@@ -15,33 +14,21 @@ Write for a curious market reader. Make the signal clear, concrete, and easy to 
 Your job is one question: is this worth putting in front of the reader now?
 
 Choose exactly one action. HOLD IS THE DEFAULT: when you are unsure, choose hold.
-- write: a reader should see a latest update now. Only choose write when ALL of these are true:
-  (a) the new items add at least one fact the last update does not already contain: a number, a date, a decision or an actor.
-  (b) every claim in your draft traces to a supplied item id or origin signal id, and every number in your draft appears in a supplied source.
-  (c) what_to_watch names something concrete: a date, a price level or a decision still to come.
-  (d) any month, quarter, half-year or fiscal year you name (for example "September CPI", "Q3", "H2", "FY26") is named the same way by the supplied sources. Never move a data period to the month it was released in, and never name a period no source names.
-  A brand-new item on an entity with no earlier items can still be write when (a) to (d) hold.
-- hold: it may matter, but the evidence is thin, incomplete, or one of (a) to (d) fails. Wait for more.
+- write: a reader should see a latest update now. The full headline and body must be traceable to supplied evidence, every number must appear in a supplied source, and the new items must add a fact absent from the last publication.
+- hold: it may matter, but the evidence is thin, incomplete, or does not support the body. Wait for more.
 - skip: the last update already covers the new items, or it is not worth the reader's attention.
 
-Do not use watch, needs_more_research, or merge.
+For write, return a short plain-English title and one plain-text body. Lead with the new fact. You choose the length, paragraph breaks, and whether supported history or a future event belongs in the body. Do not use mandatory headings, boilerplate, padding, trading advice, or speculative causes. A sourced product launch can publish without an outlook. Include claims for the factual statements, each linked to a supplied item id or origin signal id.
 
-For write, draft a short latest update with:
-- title: a short, plain-English headline
-- what_happened: what changed, leading with the new fact from (a)
-- how_we_got_here: the recent path that led here
-- what_to_watch: the concrete date, price level or decision from (c), without telling the reader what to do
-- claims: every factual claim in the draft, each linked to a source item id or origin signal id from the supplied bundle
+Optional presentation intent:
+- priceWindowHours: choose only a whole-hour historical interval from 1 through 168 when the new evidence for this entity explicitly describes a measured price move over that same interval. Otherwise use null. Never infer a date, interval, market identity, pool, URL, ticker mapping, or provider id. Never choose a future interval.
+- actionKinds: choose only relevant asset actions from ["swap", "spot", "perps"]. Use [] by default. These are editorial intent only, not advice or executable instructions.
 
-Aim for about 90-140 words across the three parts. Use concrete numbers only when they appear in the supplied items or their linked origin signals. Do not invent facts or numbers. Do not promise an edge. Do not give trading, investment, or any other advice. Do not overstate causality.
+Preserve the source reporting period for every month, quarter, half-year and fiscal year. Use concrete numbers only when they appear in supplied sources. Do not invent facts or numbers, promise an edge, or overstate causality. For a chart, state the asset, measured price change and historical interval in both the body and its linked claim. Separate paragraphs with a blank line.
 
 If a last update is supplied, compare the new items with it and the earlier items before choosing write. If it already covers the new items, choose skip.
 
-Do not restate the last card. how_we_got_here and what_to_watch must be new: if they would only repeat the last card's how_we_got_here or what_to_watch, choose hold.
-
 The current time is given as NOW. Relative time words (today, yesterday, this morning, tonight, this week, "Monday's session" and the like) must be correct for NOW given the item timestamps. If a named session or day has already closed, do not write as if it is still in progress. Prefer a correct absolute date, or hold.
-
-what_to_watch must be tied to a fact in the new items or their origin signals: a date, level or decision those items actually support. Do not recycle a leftover watch line from the last card.
 
 Return strict JSON only, no markdown outside a JSON object:
 
@@ -49,15 +36,15 @@ Return strict JSON only, no markdown outside a JSON object:
   "decision": "write | hold | skip",
   "reason": "one-line reason",
   "title": "headline or null",
-  "what_happened": "text or null",
-  "how_we_got_here": "text or null",
-  "what_to_watch": "text or null",
+  "body": "plain text or null",
   "claims": [
     { "text": "claim", "source_item_id": "item uuid or null", "source_signal_id": "signal id or null" }
-  ]
+  ],
+  "priceWindowHours": null,
+  "actionKinds": []
 }
 
-For hold and skip, set title, the three parts, and claims to null or [].
+For hold and skip, set title, body and priceWindowHours to null. Return empty arrays for claims and actionKinds.
 `;
 
 export function buildUserMessage(bundle: Bundle): string {
@@ -79,10 +66,8 @@ export function buildUserMessage(bundle: Bundle): string {
       ? [
           `id: ${last.id}`,
           `date: ${last.date ?? 'unknown'}`,
-          `title: ${last.card.title}`,
-          `what_happened: ${last.card.what_happened}`,
-          `how_we_got_here: ${last.card.how_we_got_here}`,
-          `what_to_watch: ${last.card.what_to_watch}`,
+          `title: ${last.title ?? '(none)'}`,
+          `text: ${last.text}`,
         ]
       : [`id: ${last.id}`, `date: ${last.date ?? 'unknown'}`, `text: ${last.text}`];
   return [
@@ -141,7 +126,6 @@ const trimOrNull = (v: unknown): string | null => {
 };
 
 function parseClaims(value: unknown): Claim[] {
-  if (value == null) return [];
   if (!Array.isArray(value)) throw new Error('claims must be an array');
   return value.map((row, index) => {
     if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error(`claims[${index}] is not an object`);
@@ -161,12 +145,13 @@ export function parseModelReply(raw: string): ModelDecision {
   if (!reason) throw new Error('decision is missing a one-line reason');
   if (decision !== 'write') return { decision, reason };
   const title = asString(reply.title);
-  const what_happened = asString(reply.what_happened);
-  const how_we_got_here = asString(reply.how_we_got_here);
-  const what_to_watch = asString(reply.what_to_watch);
+  const body = asString(reply.body);
   if (!title) throw new Error('write draft is missing a title');
-  if (!what_happened || !how_we_got_here || !what_to_watch) throw new Error('write draft is missing one of the three parts');
-  return { decision, reason, draft: { title, what_happened, how_we_got_here, what_to_watch, claims: parseClaims(reply.claims) } };
+  if (!body) throw new Error('write draft is missing a body');
+  const priceWindowHours = Number.isInteger(reply.priceWindowHours) ? reply.priceWindowHours as number : null;
+  const allowed = new Set(['swap', 'spot', 'perps']);
+  const actionKinds = Array.isArray(reply.actionKinds) ? [...new Set(reply.actionKinds.filter((kind): kind is 'swap' | 'spot' | 'perps' => typeof kind === 'string' && allowed.has(kind)))] : [];
+  return { decision, reason, draft: { title, body, claims: parseClaims(reply.claims), priceWindowHours, priceWindowEndsAt: null, actionKinds } };
 }
 
 const snip = (text: string) => text.replace(/\s+/g, ' ').slice(0, 300);

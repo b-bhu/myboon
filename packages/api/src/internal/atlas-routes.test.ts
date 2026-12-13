@@ -215,6 +215,7 @@ test('latest-updates and aliases read their tables with the entity embed', async
   const { app, calls } = setup((table) => table === 'entities' ? [{ id: 'e1' }] : [])
   await app.request('/latest-updates?entity=aave&visibility=live', auth)
   assert.equal(calls[1].table, 'latest_updates')
+  assert.ok(calls[1].params.get('select')!.split(',').includes('body'))
   assert.equal(calls[1].params.get('entity_id'), 'eq.e1')
   assert.equal(calls[1].params.get('visibility'), 'eq.live')
   assert.match(calls[1].params.get('select')!, /entities!latest_updates_entity_id_fkey\(slug,name\)/)
