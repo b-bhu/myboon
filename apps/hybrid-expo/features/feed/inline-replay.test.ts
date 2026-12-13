@@ -4,11 +4,36 @@ import type { TimelineAsset, TimelinePage, TimelineUpdate } from '@myboon/shared
 import type { MarketHistory } from '@myboon/shared/market-data';
 import { SOL_MINT, SOL_POOL } from '@myboon/shared/latest-updates';
 import { playback, validateHistory, activityThrough, comparable } from './inline-replay';
-import { parseTimeline, readPosition, refreshTimeline } from './timeline';
+import { parseTimeline, readPosition, refreshTimeline, timeline } from './timeline';
 import { resolveActions } from './takeAction.routes';
 import { subscribeHistory } from './use-replay';
 
 const h = 3600000;
+test('older APIs still provide readable updates, without assuming market intent or masking an outage', async () => {
+  const original = globalThis.fetch;
+  const calls: string[] = [];
+  try {
+    globalThis.fetch = async url => {
+      const path = new URL(String(url)).pathname;
+      calls.push(path);
+      if (path.endsWith('/timeline')) return new Response(null, { status: 404 });
+      return Response.json({ updates: [{ id: 'old', entitySlug: 'solana', entityName: 'Solana', entityType: 'asset',
+        headline: 'Legacy post', whatHappened: 'One', howWeGotHere: 'Two', whatToWatch: 'Three', sources: [],
+        publishedAt: new Date(0).toISOString() }] });
+    };
+    const signal = new AbortController().signal;
+    const page = await timeline(signal);
+    assert.deepEqual(calls, ['/latest-updates/timeline','/latest-updates']);
+    assert.equal(page.nextCursor, null);
+    assert.equal(page.updates[0].body, 'One\n\nTwo\n\nThree');
+    assert.equal(page.updates[0].chart, null);
+    assert.deepEqual(page.updates[0].assets, []);
+    assert.deepEqual((await timeline(signal, null, ['other'])).updates, []);
+    await assert.rejects(timeline(signal, 'next'));
+    globalThis.fetch = async () => new Response(null, { status: 503 });
+    await assert.rejects(timeline(signal));
+  } finally { globalThis.fetch = original; }
+});
 const when = (n: number) => new Date(Date.UTC(2026, 9, 1) + h * n).toISOString();
 const asset: TimelineAsset = {
   assetKey: 'solana', instrumentId: 'solana:pool:' + SOL_POOL, name: 'Solana', symbol: 'SOL',

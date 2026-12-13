@@ -1,6 +1,6 @@
 import { SOL_MINT, SOL_POOL, type TimelineAsset, type TimelinePage, type TimelineUpdate } from '@myboon/shared/latest-updates';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
-import { readLatestUpdateImageUrl } from './latest-updates.api';
+import { fetchLatestUpdates, readLatestUpdateImageUrl } from './latest-updates.api';
 import { LATEST_UPDATE_SAMPLES, LATEST_UPDATES_MOCK, sortLatestUpdatesNewestFirst } from './latest-updates';
 import { FEED_MOCKS } from './feed-mocks';
 
@@ -52,6 +52,15 @@ export async function timeline(signal: AbortSignal, cursor?: string | null, ids?
   }
   const query = ids ? 'ids=' + encodeURIComponent(ids.join(',')) : 'limit=15' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
   const result = await fetchWithTimeout(resolveApiBaseUrl() + '/latest-updates/timeline?' + query, { signal });
+  // Older API installations only expose a bounded public list. A cursor
+  // cannot be translated, and a server error must still surface for retry.
+  if (result.status === 404 && !cursor) {
+    const rows = await fetchLatestUpdates({ signal, limit: 30 });
+    const updates = sortLatestUpdatesNewestFirst(rows)
+      .filter(row => !ids || ids.includes(row.id))
+      .map(row => parsePost({ ...row, imageUrl: row.imageUrl ?? null, body: '', chart: null, asset: null, actions: [] }));
+    return { updates: uniquePosts(updates), nextCursor: null };
+  }
   if (!result.ok) throw new Error('Updates unavailable');
   const page = parseTimeline(await result.json());
   if (cursor && page.nextCursor === cursor) throw new Error('Invalid continuation');
