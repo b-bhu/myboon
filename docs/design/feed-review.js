@@ -233,11 +233,11 @@
     return c?.kind==='solReplay' && c.pair==='SOL/USDC' && c.hours===48 &&
       closes.length===c.hours+1 && closes.every(p=>Number.isFinite(p)&&p>0);
   }
-  function attachment(u,i){
+  function attachment(u){
     if(!hasReplay(u))return '';
     const c=u.chart;
     const pct=changePct(closes);
-    return button('post:'+i,'Open update with SOL price chart',`<div class="row"><strong>SOL / USDC</strong><span class="num">${money(closes.at(-1))}</span><span class="${signClass(pct)} num">${pct.toFixed(2).replace('-','−')}%</span><small>${c.hours}H</small></div>${chart()}`,'market');
+    return `<div class="market"><div class="row"><strong>SOL / USDC</strong><span class="num">${money(closes.at(-1))}</span><span class="${signClass(pct)} num">${pct.toFixed(2).replace('-','−')}%</span><small>${c.hours}H</small></div>${chart()}</div>`;
   }
   const read = key => {try{return JSON.parse(localStorage.getItem('feed-preview-v1:'+key))}catch{return null}};
   const save = (key,value) => {try{localStorage.setItem('feed-preview-v1:'+key,JSON.stringify(value))}catch{/* Local file storage may be disabled. */}};
@@ -252,13 +252,10 @@
   const star=i=>button('save:'+i,'Save update',icon('save',19),'icon save');
   const notice=i=>button('notify:'+i,'Event reminder',icon('bell',18),'icon reminder');
   function update(i) {
-    const u=updates[i], graph=attachment(u,i);
-    return `<article data-id="post-${i}">
+    const u=updates[i];
+    return `<article class="post" data-id="post-${i}">
       <div class="row">${meta(u.key,u.age)}${star(i)}</div>
-      ${press('post:'+i,u.title,`<h2>${u.title}</h2><p>${u.body[0]}</p>`)}
-      ${graph}
-      <div class="foot">${button('post:'+i,'Full update',icon('feed',16)+' Full update','read-more')}
-      ${u.story!=null?action('story:'+u.story,'Story timeline'):action('flow:'+u.flow,'Activity')}</div>
+      ${press('post:'+i,u.title,`<h2>${u.title}</h2><p>${u.body[0]}</p>${attachment(u)}`)}
     </article>`;
   }
   // Topic mosaic uses the 3/2/1 column spans of the mobile Feed.

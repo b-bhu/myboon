@@ -81,8 +81,9 @@ article>.row+.open,.open>.row+h2{margin-top:10px}
 .market small{font:11px var(--mono)}
 .plot{width:100%;height:auto;display:block;font:11px var(--mono);fill:var(--dim);margin-top:4px}
 .foot{min-height:46px;border-top:1px solid var(--line);margin-top:12px;font-size:12px;color:var(--dim)}
-.market+.foot{margin:0;border:0}
-.foot button{min-height:44px}
+.post{position:relative;padding-bottom:14px}
+.post .open::after{content:'';position:absolute;inset:0;border-radius:8px}
+.post .save{position:relative;z-index:1}
 .end{text-align:center;padding:16px 0}
 .filters{gap:16px;margin:-4px 0 8px}
 .filters button{flex:0 0 auto;font-size:13px}
@@ -239,7 +240,6 @@ article>.row+.open,.open>.row+h2{margin-top:10px}
 .dest img{border-radius:50%}
 .dest img[src$="phoenix.svg"]{border-radius:0}
 .landing p{font-size:14px;color:var(--dim);margin-top:12px}
-.read-more{display:flex;gap:6px;align-items:center}
 
 @container (max-width:360px){
   .tile{padding:7px 5px}
