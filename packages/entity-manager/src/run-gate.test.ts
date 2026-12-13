@@ -8,11 +8,11 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const TSX = join(here, '..', '..', '..', 'node_modules', '.bin', 'tsx');
+const TSX = join(here, '..', '..', '..', 'node_modules', 'tsx', 'dist', 'cli.mjs');
 const RUN = join(here, 'run.ts');
 
 function runEntry(env: Record<string, string>) {
-  return spawnSync(TSX, [RUN], { env: { PATH: process.env.PATH ?? '', ...env }, encoding: 'utf8', timeout: 60_000 });
+  return spawnSync(process.execPath, [TSX, RUN], { env: { PATH: process.env.PATH ?? '', ...env }, encoding: 'utf8', timeout: 60_000 });
 }
 
 describe('#593 run.ts gate', () => {
@@ -41,7 +41,7 @@ describe('#593 run.ts gate', () => {
 describe('#621 run-retry.ts gate', () => {
   const RETRY = join(here, 'run-retry.ts');
   const runRetry = (env: Record<string, string>) =>
-    spawnSync(TSX, [RETRY], { env: { PATH: process.env.PATH ?? '', ...env }, encoding: 'utf8', timeout: 60_000 });
+    spawnSync(process.execPath, [TSX, RETRY], { env: { PATH: process.env.PATH ?? '', ...env }, encoding: 'utf8', timeout: 60_000 });
 
   it('ENTITY_MANAGER_RETRY_ENABLED unset: exits 0 with one info line and never touches config or the DB', () => {
     const r = runRetry({ ENTITY_MANAGER_ENABLED: 'true' });

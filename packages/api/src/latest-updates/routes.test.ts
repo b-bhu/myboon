@@ -12,7 +12,7 @@ interface Db {
   latest_updates: Row[]
   latest_update_items: Row[]
   entities: Row[]
-  entity_items: Row[]
+  public_story_items: Row[]
   item_signals: Row[]
   signals: Row[]
 }
@@ -33,7 +33,7 @@ function uuid(): string {
 }
 
 function emptyDb(): Db {
-  return { latest_update_timeline: [], latest_updates: [], latest_update_items: [], entities: [], entity_items: [], item_signals: [], signals: [] }
+  return { latest_update_timeline: [], latest_updates: [], latest_update_items: [], entities: [], public_story_items: [], item_signals: [], signals: [] }
 }
 
 function addEntity(db: Db, id: string, slug: string, name: string, type = 'asset', status = 'active'): void {
@@ -41,7 +41,7 @@ function addEntity(db: Db, id: string, slug: string, name: string, type = 'asset
 }
 
 function addItem(db: Db, id: string, title: string, occurredAt: string, signalId: string | null, imageUrl: string | null = null): void {
-  db.entity_items.push({ id, title, occurred_at: occurredAt, signal_id: signalId, image_url: imageUrl })
+  db.public_story_items.push({ id, title, occurred_at: occurredAt, signal_id: signalId, image_url: imageUrl })
 }
 
 function addUpdate(
@@ -379,7 +379,7 @@ test('read-only: GET only, no body, allowed tables only, service-role headers on
 
   assert.equal(status, 200)
   assert.deepEqual([...new Set(seen.map((read) => read.table))].sort(), [
-    'entities', 'entity_items', 'item_signals', 'latest_update_items', 'latest_updates', 'signals',
+    'entities', 'item_signals', 'latest_update_items', 'latest_updates', 'public_story_items', 'signals',
   ])
   for (const read of seen) {
     assert.equal(read.method, 'GET')
@@ -409,7 +409,7 @@ test('database unavailable: generic 500, no partial data, no secrets in the body
   const originalError = console.error
   console.error = () => {}
   try {
-    for (const failTable of ['latest_updates', 'entities', 'latest_update_items', 'entity_items', 'item_signals', 'signals']) {
+    for (const failTable of ['latest_updates', 'entities', 'latest_update_items', 'public_story_items', 'item_signals', 'signals']) {
       const { fetchImpl } = fakeRest(db, { failTable })
       const response = await routes(fetchImpl).request('/')
       const text = await response.text()
@@ -449,7 +449,7 @@ test('/stories and /stories/:slug are unchanged and never touch the latest-updat
   assert.deepEqual(await missing.json(), { error: 'Story not found' })
   assert.ok(seen.length > 0)
   assert.ok(!seen.some((table) => table.startsWith('latest_update')), `stories read ${seen.join(',')}`)
-  assert.ok(seen.includes('entity_items'))
+  assert.ok(seen.includes('public_story_items'))
 
   seen.length = 0
   const latest = await app.request('/latest-updates')
@@ -470,7 +470,7 @@ test('create-app mounts /latest-updates and leaves the /stories mount as it was'
 const IMG_NEW = 'https://pbs.twimg.com/media/new.jpg'
 const IMG_OLD = 'https://assets.coingecko.com/coins/images/1/large/bitcoin.png'
 
-test('imageUrl: the newest linked item with an https image wins, in the same single entity_items read', async () => {
+test('imageUrl: the newest linked item with an https image wins, in the same single public_story_items read', async () => {
   const db = emptyDb()
   seedBasics(db)
   const itemOld = uuid()
@@ -485,12 +485,12 @@ test('imageUrl: the newest linked item with an https image wins, in the same sin
   assert.equal(status, 200)
   assert.equal(body.updates[0]!.id, id)
   assert.equal(body.updates[0]!.imageUrl, IMG_NEW)
-  const itemReads = seen.filter((read) => read.table === 'entity_items')
+  const itemReads = seen.filter((read) => read.table === 'public_story_items')
   assert.equal(itemReads.length, 1)
   assert.equal(itemReads[0]!.params.get('select'), 'id,title,occurred_at,signal_id,image_url')
   // Same reads as before #670: one per table, no extra query for images.
   assert.deepEqual(seen.map((read) => read.table).sort(), [
-    'entities', 'entity_items', 'item_signals', 'latest_update_items', 'latest_updates', 'signals',
+    'entities', 'item_signals', 'latest_update_items', 'latest_updates', 'public_story_items', 'signals',
   ])
 })
 
@@ -674,6 +674,9 @@ test('timeline returns a safe image and verified SOL intent without leaking evid
   }
   const result = await timeline(routes(fakeRest(db).fetchImpl))
   assert.deepEqual(result.updates, [{
+    assets: [{ assetKey:'solana', name:'Solana', symbol:'SOL', mint:'So11111111111111111111111111111111111111112',
+      instrumentId:'solana:pool:Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE', actions:['swap','spot','perps'],
+      chart:{currency:'USD',interval:'1h',from:'2026-12-06T13:00:00.000Z',to:'2026-12-08T13:00:00.000Z'} }],
     id: row.id, entitySlug: 'solana', entityName: 'Solana', entityType: 'asset', headline: row.headline,
     body: row.body, publishedAt: row.published_at, imageUrl: 'https://cdn.example/01',
     asset: { network: 'solana', mint: 'So11111111111111111111111111111111111111112', symbol: 'SOL' },
@@ -724,4 +727,19 @@ test('missing, misaligned or post-publication evidence never falls back to the p
   const { updates } = await timeline(routes(fakeRest(db).fetchImpl))
   assert.equal(updates.length, 4)
   assert.ok(updates.every(u => !u.chart && u.actions.length > 0))
+})
+test('timeline reads approved assets in order, with independent charts and no SOL fallback on reviewed rows',async()=>{
+  const db=emptyDb()
+  const row=timelineRow({approved_assets:[
+    {asset_key:'hyperliquid',instrument_id:'coin:hyperliquid',price_window_hours:24,price_window_ends_at:'2026-12-08T13:00:00Z'},
+    {asset_key:'solana',instrument_id:'made-up',action_kinds:['swap']},
+  ]})
+  db.latest_update_timeline.push(row)
+  const app=routes(fakeRest(db).fetchImpl)
+  const post=(await timeline(app,'?ids='+row.id)).updates[0]!
+  assert.deepEqual(post.assets?.map(a=>[a.assetKey,!!a.chart]),[['hyperliquid',true],['solana',false]])
+  assert.equal(post.asset,null)
+  row.approved_assets=[]
+  assert.deepEqual((await timeline(app)).updates[0]?.assets,[])
+  assert.equal((await app.request('/timeline?ids=bad')).status,400)
 })

@@ -18,6 +18,11 @@ export type MarketsRunConfig = { enabled: boolean; limit: number };
 export const ENTITY_ONLY_FLAG = 'ENTITY_MANAGER_CLAIM_ENTITY_ONLY';
 export const ENTITY_ONLY_DEFAULT_BATCH = 60;
 export const RETRY_DEFAULT_BATCH = 2000;
+export function assetsConfig(env: ProcessEnvLike = process.env) {
+  const limit = Number(env.ENTITY_MANAGER_ASSETS_MAX_PER_RUN ?? 10);
+  return { enabled: isStageEnabled('ENTITY_MANAGER_ASSETS_ENABLED', env),
+    limit: Number.isSafeInteger(limit) && limit > 0 ? limit : 10 };
+}
 export const MARKETS_FLAG = 'ENTITY_MANAGER_MARKETS_ENABLED';
 export const MARKETS_DEFAULT_LIMIT = 10;
 

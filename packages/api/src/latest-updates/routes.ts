@@ -164,7 +164,7 @@ export function createLatestUpdateRoutes(config: LatestUpdateRoutesConfig): Hono
     const originSignalIds = new Map<string, string[]>()
     if (itemIds.length > 0) {
       const [itemRows, originRows] = await Promise.all([
-        readIn<ItemRow>('entity_items', 'id', itemIds, UUID_CHUNK, { select: 'id,title,occurred_at,signal_id,image_url' }),
+        readIn<ItemRow>('public_story_items', 'id', itemIds, UUID_CHUNK, { select: 'id,title,occurred_at,signal_id,image_url' }),
         readIn<ItemSignalRow>('item_signals', 'item_id', itemIds, UUID_CHUNK, {
           select: 'item_id,signal_id',
           role: 'eq.origin',
@@ -261,8 +261,12 @@ export function createLatestUpdateRoutes(config: LatestUpdateRoutesConfig): Hono
     const raw = c.req.queries('cursor')
     const cursor = raw?.length === 1 ? parseCursor(raw[0]!) : null
     if (raw && !cursor) return c.json({ error: 'Invalid cursor' }, 400)
+    const ids = c.req.query('ids')?.split(',')
+    if (ids && (raw || ids.length > LATEST_UPDATES_MAX_LIMIT || ids.some(id => !UUID_RE.test(id)))) {
+      return c.json({ error: 'Invalid update IDs' }, 400)
+    }
     try {
-      return c.json(await loadTimeline(readRows, loadMedia, limit, cursor))
+      return c.json(await loadTimeline(readRows, loadMedia, ids?.length ?? limit, cursor, ids))
     } catch (error) {
       return latestUpdatesError(c, error)
     }

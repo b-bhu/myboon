@@ -21,6 +21,7 @@ Choose exactly one action. HOLD IS THE DEFAULT: when you are unsure, choose hold
 For write, return a short plain-English title and one plain-text body. Lead with the new fact. You choose the length, paragraph breaks, and whether supported history or a future event belongs in the body. Do not use mandatory headings, boilerplate, padding, trading advice, or speculative causes. A sourced product launch can publish without an outlook. Include claims for the factual statements, each linked to a supplied item id or origin signal id.
 
 Optional presentation intent:
+- assets: list up to 3 material subjects in relevance order, or []. Each entry has assetKey (one of the supplied keys), sourceItemId (a cited NEW ITEM), priceWindowHours and actionKinds. A passing mention never qualifies. Only include a secondary subject for a concrete change reported in the post and the cited evidence. Judge each move independently.
 - priceWindowHours: choose only a whole-hour historical interval from 1 through 168 when the new evidence for this entity explicitly describes a measured price move over that same interval. Otherwise use null. Never infer a date, interval, market identity, pool, URL, ticker mapping, or provider id. Never choose a future interval.
 - actionKinds: choose only relevant asset actions from ["swap", "spot", "perps"]. Use [] by default. These are editorial intent only, not advice or executable instructions.
 
@@ -41,7 +42,8 @@ Return strict JSON only, no markdown outside a JSON object:
     { "text": "claim", "source_item_id": "item uuid or null", "source_signal_id": "signal id or null" }
   ],
   "priceWindowHours": null,
-  "actionKinds": []
+  "actionKinds": [],
+  "assets": []
 }
 
 For hold and skip, set title, body and priceWindowHours to null. Return empty arrays for claims and actionKinds.
@@ -81,6 +83,8 @@ export function buildUserMessage(bundle: Bundle): string {
     `type: ${bundle.entity.type}`,
     `summary: ${bundle.entity.summary ?? '(none)'}`,
     '',
+    'SECONDARY SUBJECTS BY SOURCE: ' + JSON.stringify(bundle.secondarySubjects ?? []),
+    'RANKED ASSET KEYS: ' + JSON.stringify(bundle.candidateKeys ?? []),
     'NEW ITEMS (not yet in the last update):',
     ...(bundle.new_items.length ? bundle.new_items.map(itemLine) : ['(none)']),
     '',
@@ -151,7 +155,13 @@ export function parseModelReply(raw: string): ModelDecision {
   const priceWindowHours = Number.isInteger(reply.priceWindowHours) ? reply.priceWindowHours as number : null;
   const allowed = new Set(['swap', 'spot', 'perps']);
   const actionKinds = Array.isArray(reply.actionKinds) ? [...new Set(reply.actionKinds.filter((kind): kind is 'swap' | 'spot' | 'perps' => typeof kind === 'string' && allowed.has(kind)))] : [];
-  return { decision, reason, draft: { title, body, claims: parseClaims(reply.claims), priceWindowHours, priceWindowEndsAt: null, actionKinds } };
+  const assets = Array.isArray(reply.assets) ? reply.assets.slice(0,3).flatMap(a => {
+    if (!a || typeof a.assetKey !== 'string' || typeof a.sourceItemId !== 'string') return [];
+    return [{ assetKey: a.assetKey, sourceItemId: a.sourceItemId,
+      priceWindowHours: Number.isInteger(a.priceWindowHours) ? Number(a.priceWindowHours) : null,
+      actionKinds: (['swap','spot','perps'] as const).filter(k => Array.isArray(a.actionKinds) && a.actionKinds.includes(k)) }];
+  }) : undefined;
+  return { decision, reason, draft: { ...(assets ? {assets} : {}), title, body, claims: parseClaims(reply.claims), priceWindowHours, priceWindowEndsAt: null, actionKinds } };
 }
 
 const snip = (text: string) => text.replace(/\s+/g, ' ').slice(0, 300);

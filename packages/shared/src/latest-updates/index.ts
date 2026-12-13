@@ -4,4 +4,6 @@ export type {
   LatestUpdatesResponse,
   TimelineUpdate,
   TimelinePage,
+  TimelineAsset,
 } from './types.js'
+export * from './identity.js'

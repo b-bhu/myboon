@@ -73,3 +73,14 @@ describe('optional price and action intent', () => {
     }
   });
 });
+it('retains supported secondary subjects, dropping passing mentions and an invalid window independently',()=>{
+  const {b,d,source}=setup();
+  const hype='HYPE rose 12% over the past 24 hours.';
+  const updated={...source,title:hype + ' ' + PRICE_MOVE};
+  const bundle={...b,new_items:[updated],candidateKeys:['hyperliquid','ethereum'],secondarySubjects:[{assetKey:'solana',sourceItemId:source.id}]};
+  const result=sanitizeDraftIntent({...d,body:hype+' '+d.body+' See also ETH.',
+    claims:[...d.claims,{text:hype,source_item_id:source.id,source_signal_id:null}],
+    assets:['hyperliquid','solana','ethereum'].map(assetKey=>({assetKey,sourceItemId:source.id,
+      priceWindowHours:assetKey==='hyperliquid'?180:24,actionKinds:[]}))},bundle);
+  expect(result.approvedAssets).toMatchObject([{assetKey:'hyperliquid',priceWindowHours:null},{assetKey:'solana',priceWindowHours:24}]);
+});

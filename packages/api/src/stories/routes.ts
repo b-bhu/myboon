@@ -1,3 +1,4 @@
+import { cursorFor, readCursor, markerPage, markerRequest, type MarkerRow } from './markers.js'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import type { StoryMarket } from '@myboon/shared/stories'
@@ -62,6 +63,7 @@ interface SelectedEntity {
 }
 
 interface StoryMemory {
+  id?: string
   entityId: string
   summary: string
   eventAt: string
@@ -92,6 +94,7 @@ export interface StorySummary {
 }
 
 export interface StoryEvent {
+  id?: string
   text: string
   eventAt: string
   imageUrl: string | null
@@ -163,7 +166,7 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
     // Offset paging over a live table can skip or double-count a row if the entity
     // manager writes mid-read. Harmless for an eligibility threshold at 1-2 pages.
     for (let page = 0; page < ATLAS_WINDOW_MAX_PAGES; page += 1) {
-      const rows = await rest.readRows<AtlasWindowRow>('entity_items', atlasWindowParams(since, now, page), 'atlas')
+      const rows = await rest.readRows<AtlasWindowRow>('public_story_items', atlasWindowParams(since, now, page), 'atlas')
       if (rows.length === 0) break
       for (const row of rows) {
         if (typeof row.main_entity_id !== 'string' || !UUID_RE.test(row.main_entity_id)) continue
@@ -203,7 +206,7 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
 
   async function atlasItemsTotal(entityId: string): Promise<number> {
     // Count read: PostgREST answers with the total in Content-Range, not the rows.
-    return rest.readCount('entity_items', atlasItemFilterParams(entityId), 'atlas')
+    return rest.readCount('public_story_items', atlasItemFilterParams(entityId), 'atlas')
   }
 
   async function atlasStoryMemories(entityIds: string[]): Promise<{
@@ -215,7 +218,7 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
     if (entityIds.length === 0) return { memoriesByEntity: grouped, totalsByEntity: totals }
     await Promise.all(entityIds.filter((entityId) => UUID_RE.test(entityId)).map(async (entityId) => {
       const [latestRows, total] = await Promise.all([
-        rest.readRows<AtlasItemRow>('entity_items', atlasItemParams(entityId, 1, 0), 'atlas'),
+        rest.readRows<AtlasItemRow>('public_story_items', atlasItemParams(entityId, 1, 0), 'atlas'),
         atlasItemsTotal(entityId),
       ])
       const expected = total > 0 ? 1 : 0
@@ -236,7 +239,7 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
   }> {
     if (!UUID_RE.test(entityId)) return { memories: [], total: 0, latest: null }
     const [rows, total] = await Promise.all([
-      rest.readRows<AtlasItemRow>('entity_items', atlasItemParams(entityId, limit, offset), 'atlas'),
+      rest.readRows<AtlasItemRow>('public_story_items', atlasItemParams(entityId, limit, offset), 'atlas'),
       atlasItemsTotal(entityId),
     ])
     const memories: StoryMemory[] = []
@@ -252,7 +255,7 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
       if (offset === 0) {
         latest = memories[0] ?? null
       } else {
-        const latestRows = await rest.readRows<AtlasItemRow>('entity_items', atlasItemParams(entityId, 1, 0), 'atlas')
+        const latestRows = await rest.readRows<AtlasItemRow>('public_story_items', atlasItemParams(entityId, 1, 0), 'atlas')
         latest = atlasMemory(latestRows[0], entityId)
       }
       if (!latest) throw new Error('Atlas item page was incomplete')
@@ -367,8 +370,39 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
     return raced
   }
 
+  app.use('*', async (c, next) => {
+    c.header('Cache-Control','no-store')
+    await next()
+  })
+
   app.get('/', async (c) => {
+    const raw = c.req.queries('cursor')
+    const cursor = raw?.length === 1 ? readCursor(raw[0]!, 'stories') : null
+    if (raw && !cursor) return c.json({error:'Invalid Stories cursor'},400)
     try {
+      const [state] = await rest.readRows<{reviewed:boolean}>('story_switch',new URLSearchParams({select:'reviewed'}),'atlas')
+      if (state?.reviewed && process.env.STORY_LEGACY_DISCOVERY !== 'true') {
+        const query = new URLSearchParams({
+          select:'id,name,slug,type,image,development,event_count,latest_at',
+          order:'latest_at.desc,id.asc',limit:String(MAX_ATLAS_STORIES+1),
+        })
+        if (cursor) query.set('or','(latest_at.lt.'+cursor.at+',and(latest_at.eq.'+cursor.at+',id.gt.'+cursor.id+'))')
+        type Tile = AtlasEntityRow & { id:string; development:string; event_count:number; latest_at:string }
+        const rows = await rest.readRows<Tile>('story_discovery',query,'atlas')
+        const page = rows.slice(0,MAX_ATLAS_STORIES)
+        const markets = await storyMarkets(await entityMarketLinks(page.map(r => r.id)))
+        const stories = page.map(row => {
+          const entity = atlasSelectedEntity(row)
+          if (!entity) throw new Error('Invalid public story')
+          return { entityId:row.id, storySlug:entity.slug,name:entity.name,entityType:entity.type,
+            imageUrl: entity.imageUrl,imageKind:entity.imageUrl ? 'content' : null,imageAttribution:null,
+            latestDevelopment:row.development,eventCount:row.event_count,updatedAt:row.latest_at,
+            markets:markets.get(row.id) ?? [] }
+        })
+        const tail = page.at(-1)
+        return c.json({ stories, nextCursor: rows.length > page.length && tail ? cursorFor('stories',tail.latest_at,tail.id) : null })
+      }
+      if (cursor) return c.json({error:'Invalid Stories cursor'},400)
       const entities = await listEntities()
       const { memoriesByEntity, totalsByEntity } = await listMemories(entities.map((entity) => entity.id))
       const marketsByEntity = await storyMarkets(await entityMarketLinks(entities.map((entity) => entity.id)))
@@ -382,6 +416,21 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
     } catch (error) {
       return storyError(c, error, 'GET /stories')
     }
+  })
+
+  app.get('/:storySlug/markers', async c => {
+    const slug = c.req.param('storySlug')
+    const request = markerRequest(slug,new URL(c.req.url).searchParams)
+    if (!SAFE_STORY_SLUG_RE.test(slug) || !request) return c.json({error:'Invalid marker request'},400)
+    try {
+      const entity = await entityBySlug(slug)
+      if (!entity || !await atlasItemsTotal(entity.id)) return c.json({error:'Story not found'},404)
+      const links = await rest.readRows<EntityMarketRow>('entity_markets',entityMarketsParams([entity.id]),'atlas')
+      if (!links.some(l => l.entity_id === entity.id && l.symbol === request.symbol)) return c.json({error:'Story not found'},404)
+      request.query.set('entity_id','eq.' + entity.id)
+      const rows = await rest.readRows<MarkerRow>('story_markers',request.query,'atlas')
+      return c.json(markerPage(request.scope,rows))
+    } catch { return c.json({error:'Markers unavailable'},503) }
   })
 
   app.get('/:storySlug', async (c) => {
@@ -402,6 +451,7 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
       const marketsByEntity = await storyMarkets(await entityMarketLinks([entity.id]))
 
       const events: StoryEvent[] = page.memories.map((memory) => ({
+        ...(memory.id ? {id: memory.id} : {}),
         text: memory.summary,
         eventAt: memory.eventAt,
         imageUrl: memory.imageUrl,
@@ -495,6 +545,7 @@ function atlasMemory(row: AtlasItemRow | undefined, entityId: string): StoryMemo
   const occurredAt = typeof row.occurred_at === 'string' ? row.occurred_at : ''
   if (!summary || !occurredAt || !Number.isFinite(Date.parse(occurredAt))) return null
   return {
+    ...(typeof row.id === 'string' ? {id:row.id} : {}),
     entityId,
     summary,
     eventAt: occurredAt,

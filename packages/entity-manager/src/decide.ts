@@ -2,13 +2,13 @@
 import type { AnalystHandoff } from '@myboon/contracts';
 
 import type { Jev, Llm } from './clients.js';
-import { JEV_QUESTION, SYSTEM_PROMPT } from './prompt.js';
+import { JEV_QUESTION, SYSTEM_PROMPT, STORY_REVIEW } from './prompt.js';
 
 export type EntityRow = { id: string; slug: string; name: string; type: string; summary: string | null };
 export type RecentItem = { id: string; title: string; summary: string | null; date: string | null };
 
 export type Decision =
-  | { decision: 'story'; reason: string; title: string; summary: string }
+  | { decision: 'story'; reason: string; title: string; summary: string; readerValue?: boolean; readerReason?: string }
   | { decision: 'park'; reason: string }
   | { decision: 'duplicate'; reason: string; duplicate_of: string };
 
@@ -108,7 +108,9 @@ export function validateDecision(reply: Record<string, unknown>, items: RecentIt
     const summary = s(reply.summary);
     if (!title) throw new Error('story title is missing');
     if (!summary) throw new Error('story summary is missing');
-    return { decision, reason, title, summary };
+    const readerReason = s(reply.readerReason).slice(0,500);
+    return { decision, reason, title, summary, ...(readerReason && typeof reply.readerValue === 'boolean' ?
+      {readerValue:reply.readerValue, readerReason} : {}) };
   }
   throw new Error(`unknown decision ${JSON.stringify(decision)}`);
 }
@@ -127,7 +129,7 @@ export async function decide(entity: EntityRow, items: RecentItem[], h: AnalystH
   const guide = jevAnswer ? `\n\nThe decision for this signal is "${jevAnswer.choice}". Reply with that decision and its fields.` : '';
   const raw = await deps.llm([
     { role: 'system', content: SYSTEM_PROMPT },
-    { role: 'user', content: user + guide },
+    { role: 'user', content: user + guide + "\n" + STORY_REVIEW },
   ]);
   const reply = parseJsonReply(raw);
   return { ...validateDecision(reply, items, jevAnswer?.choice), jev: jevAnswer, llm_decision: s(reply.decision) };
