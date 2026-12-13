@@ -2,12 +2,14 @@ import type {
   HyperliquidCandlesResponse,
   MarketCandle,
   StoryMarket,
+  StoryMarker,
 } from '@myboon/shared/stories';
 import type { StoryDetail, StoryEvent, StoryPagination, StorySummary } from '@/features/feed/feed.types';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 
 interface StoriesResponse {
   stories: unknown;
+  nextCursor?: unknown;
 }
 
 interface StoryDetailResponse {
@@ -19,7 +21,12 @@ interface StoryDetailResponse {
 const DEFAULT_STORY_EVENT_LIMIT = 20;
 
 export async function fetchStories(options?: { signal?: AbortSignal }): Promise<StorySummary[]> {
-  const response = await fetchWithTimeout(`${resolveApiBaseUrl()}/stories`, { signal: options?.signal });
+  return (await fetchStoriesPage(options)).stories;
+}
+
+export async function fetchStoriesPage(options?: { signal?: AbortSignal; cursor?: string | null }) {
+  const suffix = options?.cursor ? '?cursor=' + encodeURIComponent(options.cursor) : '';
+  const response = await fetchWithTimeout(`${resolveApiBaseUrl()}/stories${suffix}`, { signal: options?.signal });
   if (!response.ok) throw new Error(`Stories request failed (${response.status})`);
 
   const payload = (await response.json()) as StoriesResponse;
@@ -27,10 +34,13 @@ export async function fetchStories(options?: { signal?: AbortSignal }): Promise<
     throw new Error('Invalid Stories response');
   }
 
-  return payload.stories.flatMap((value) => {
+  const stories = payload.stories.flatMap((value) => {
     const story = parseStorySummary(value);
     return story ? [story] : [];
   });
+  const cursor = payload.nextCursor;
+  if (cursor != null && (!nonEmptyString(cursor) || cursor === options?.cursor)) throw new Error('Invalid Stories cursor');
+  return { stories, nextCursor: cursor ?? null };
 }
 
 export async function fetchStoryDetail(
@@ -110,6 +120,7 @@ export function parseStorySummary(value: unknown): StorySummary | null {
   }
 
   return {
+    ...(nonEmptyString(value.entityId) ? { entityId: value.entityId } : {}),
     storySlug: value.storySlug.trim(),
     name: value.name.trim(),
     latestDevelopment: value.latestDevelopment.trim(),
@@ -173,10 +184,10 @@ function isoOrNull(value: unknown): string | null {
  */
 export async function fetchStoryMarketCandles(
   symbol: string,
-  options?: { readonly signal?: AbortSignal },
+  options?: { readonly signal?: AbortSignal; interval?: string; count?: number },
 ): Promise<MarketCandle[]> {
   const response = await fetchWithTimeout(
-    `${resolveApiBaseUrl()}/market/hyperliquid/candles?symbol=${encodeURIComponent(symbol)}&interval=1h&count=24`,
+    `${resolveApiBaseUrl()}/market/hyperliquid/candles?symbol=${encodeURIComponent(symbol)}&interval=${options?.interval ?? '1h'}&count=${options?.count ?? 24}`,
     { signal: options?.signal },
   );
   if (!response.ok) throw new Error(`Candles request failed (${response.status})`);
@@ -185,6 +196,7 @@ export async function fetchStoryMarketCandles(
   if (!payload || !Array.isArray(payload.candles)) {
     throw new Error('Invalid Candles response');
   }
+  if (payload.symbol !== symbol || payload.interval !== (options?.interval ?? '1h')) throw new Error('Wrong instrument');
   return payload.candles;
 }
 
@@ -199,6 +211,7 @@ function parseStoryEvent(value: unknown): StoryEvent | null {
   }
 
   return {
+    ...(nonEmptyString(value.id) ? { id: value.id } : {}),
     text: value.text.trim(),
     eventAt: value.eventAt,
     imageUrl: httpUrlOrNull(value.imageUrl),
@@ -235,4 +248,25 @@ function nonNegativeInteger(value: unknown): value is number {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export async function fetchMarkers(slug: string, instrumentId: string, from: string, to: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ instrumentId, from, to });
+  const seen = new Set<string>();
+  const markers = new Map<string, StoryMarker>();
+  do {
+    const response = await fetchWithTimeout(resolveApiBaseUrl() + '/stories/' + encodeURIComponent(slug) + '/markers?' + query, { signal });
+    if (!response.ok) throw new Error('Markers unavailable');
+    const page: { items: StoryMarker[]; nextCursor: string | null } = await response.json();
+    for (const marker of page.items) {
+      if (marker.id && marker.text && Date.parse(marker.occurredAt) >= Date.parse(from) && Date.parse(marker.occurredAt) < Date.parse(to))
+        markers.set(marker.id, marker);
+    }
+    if (!page.nextCursor) break;
+    if (seen.has(page.nextCursor)) throw new Error('Bad continuation');
+    seen.add(page.nextCursor);
+    query.set('cursor', page.nextCursor);
+  } while (!signal.aborted);
+  const paired = new Set([...markers.values()].filter(m => m.updateId && m.developmentId).map(m => m.developmentId));
+  return [...markers.values()].filter(m => m.updateId || !m.developmentId || !paired.has(m.developmentId));
 }

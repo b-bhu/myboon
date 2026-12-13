@@ -1,3 +1,6 @@
+import { editorialIdentities, type TimelineAsset } from '@myboon/shared/latest-updates';
+import type { MarketAction } from '@myboon/shared/market-data';
+
 /**
  * Routes used by the feed's Take Action cards.
  *
@@ -77,4 +80,38 @@ export function tokenTradeRoutes(token: { address: string; symbol: string }): To
     });
   }
   return routes;
+}
+
+type ExactRoute = TokenTradeRoute['route']
+  | { pathname: '/markets/meteora/[poolAddress]'; params: { poolAddress: string } }
+  | { pathname: '/markets/polymarket/market/[slug]'; params: { slug: string } };
+
+export function resolveActions(asset: TimelineAsset | undefined, actions: MarketAction[]) {
+  const matches: { label: string; route: ExactRoute }[] = [];
+  if (!Array.isArray(actions)) return matches;
+  for (const action of actions) {
+    if (!action || !action.label?.trim()) continue;
+    if (action.kind === 'prediction' && action.id && /^[a-z0-9-]+$/.test(action.id)
+      && /^0x[a-fA-F0-9]{64}$/.test(action.conditionId ?? '') && action.endDate && Date.parse(action.endDate) > Date.now()) {
+      matches.push({ label: action.label + ' · Ends ' + new Date(action.endDate).toLocaleDateString(), route: { pathname: '/markets/polymarket/market/[slug]', params: { slug: action.id } } });
+      continue;
+    }
+    if (!asset || action.kind === 'prediction') continue;
+    const identity = editorialIdentities.find(row => row.assetKey === asset.assetKey);
+    if (!identity || asset.symbol !== identity.symbol || identity.mint !== (asset.mint ?? null)) continue;
+    if (action.kind === 'pool') {
+      if (action.mint === asset.mint && action.mint && MINT_RE.test(action.mint) && action.id && MINT_RE.test(action.id) && action.pairMint && action.pairMint !== action.mint && MINT_RE.test(action.pairMint))
+        matches.push({ label: action.label, route: { pathname: '/markets/meteora/[poolAddress]', params: { poolAddress: action.id } } });
+      continue;
+    }
+    if (!asset.actions.includes(action.kind)) continue;
+    const target = tokenTradeRoutes({ address: asset.mint ?? '', symbol: asset.symbol })
+      .find(entry => entry.label.toLowerCase() === action.kind);
+    if (!target) continue;
+    if (target.route.pathname === '/markets/phoenix/[symbol]') {
+      if (target.route.params.symbol !== action.symbol) continue;
+    } else if (!action.mint || !MINT_RE.test(action.mint) || action.mint !== asset.mint) continue;
+    matches.push({ label: action.label, route: target.route });
+  }
+  return matches;
 }

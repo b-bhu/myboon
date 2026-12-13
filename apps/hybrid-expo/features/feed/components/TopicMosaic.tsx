@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Gesture, GestureDetector, type GestureType } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 import { useRouter } from 'expo-router';
@@ -22,8 +22,6 @@ import { useReducedMotion } from '../use-reduced-motion';
 import type { StoryMarket } from '@myboon/shared/stories';
 import type { StorySummary } from '../feed.types';
 
-const PEEK = 28;
-const GAP = 8;
 /** One shared interval drives every tile's market rotation. */
 const ROTATE_MS = 4000;
 /** Crossfade of the market slot when the tile switches market. */
@@ -39,55 +37,28 @@ const SLIM_MOVE_MIN_WIDTH = 42;
 interface TopicMosaicProps {
   stories: StorySummary[];
   now: Date;
+  active?: boolean;
 }
 
-export function TopicMosaic({ stories, now }: TopicMosaicProps) {
+export function TopicMosaic({ stories, now, active = true }: TopicMosaicProps) {
   const router = useRouter();
   const reduced = useReducedMotion();
-  const pages = mosaicPages(stories);
-  const [width, setWidth] = useState(0);
-  const [page, setPage] = useState(0);
+  const pages = mosaicPages(stories, true);
   const [tick, setTick] = useState(0);
   const [sparks, setSparks] = useState<Record<string, number[]>>({});
-  const x = useSharedValue(0);
-  const resting = useSharedValue(0);
-  const widthSv = useSharedValue(0);
-  const countSv = useSharedValue(pages.length);
-  const current = Math.min(page, Math.max(0, pages.length - 1));
-
-  const goTo = (next: number) => {
-    const clamped = Math.max(0, Math.min(pages.length - 1, next));
-    const destination = pageOffset(clamped, width, pages.length);
-    resting.value = destination;
-    x.value = withTiming(destination, { duration: reduced ? 0 : 280 });
-    setPage(clamped);
-  };
-
-  const pageRef = useRef(current);
-  pageRef.current = current;
-
-  useEffect(() => { countSv.value = pages.length; }, [countSv, pages.length]);
-  // Unchanged from main: when the page count or the width changes (a refresh
-  // adding stories, a rotation or resize), the strip must re-snap to the
-  // current page's offset instead of staying at a stale one.
-  useEffect(() => {
-    const next = pageOffset(pageRef.current, width, pages.length);
-    resting.value = next;
-    x.value = next;
-  }, [pages.length, resting, width, x]);
   // Without reduce motion every priced market gets its 4 seconds; with it,
   // the tiles stay parked on each story's rank-1 market.
   useEffect(() => {
-    if (reduced) return undefined;
+    if (reduced || !active) return undefined;
     const timer = setInterval(() => setTick((value) => value + 1), ROTATE_MS);
     return () => clearInterval(timer);
-  }, [reduced]);
+  }, [reduced, active]);
 
   // Sparkline candles to prefetch (#798): every priced market on the current
   // mosaic page's lead tiles, so a rotation tick finds its next market's
   // sparkline already loaded instead of fading the slot in bare. The target
   // set follows the page and the stories, never the rotation tick.
-  const sparkKey = pageSparkSymbols(pages, current).join('|');
+  const sparkKey = active ? pageSparkSymbols(pages, 0).join('|') : '';
   const sparksRef = useRef(sparks);
   sparksRef.current = sparks;
   const sparkReady = (symbol: string) => symbol in sparksRef.current;
@@ -115,104 +86,37 @@ export function TopicMosaic({ stories, now }: TopicMosaicProps) {
     return () => controller.abort();
   }, [sparkKey]);
 
-  const pan = Gesture.Pan()
-    .activeOffsetX([-16, 16])
-    .failOffsetY([-18, 18])
-    .onUpdate((event) => {
-      x.value = resting.value + event.translationX;
-    })
-    .onEnd((event) => {
-      const count = countSv.value;
-      const pageWidth = Math.max(1, widthSv.value - PEEK);
-      let next = currentPage(resting.value, widthSv.value, count);
-      if (event.translationX <= -pageWidth * 0.18 || event.velocityX < -700) next = Math.min(count - 1, next + 1);
-      if (event.translationX >= pageWidth * 0.18 || event.velocityX > 700) next = Math.max(0, next - 1);
-      runOnJS(goTo)(next);
-    });
-
-  const trackStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
-  const narrow = Math.max(0, width - PEEK);
-
-  return (
-    <View style={styles.section}>
-      <View style={styles.head}>
-        <Text accessibilityRole="header" style={styles.heading}>Developing stories</Text>
-        <MosaicDots page={current} count={pages.length} />
-      </View>
-      <GestureDetector gesture={pan}>
-        <View
-          style={styles.pager}
-          accessibilityRole="adjustable"
-          accessibilityLabel="Developing topics"
-          accessibilityValue={{ text: `Page ${current + 1} of ${pages.length}` }}
-          accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-          onAccessibilityAction={(event) => {
-            if (event.nativeEvent.actionName === 'increment') goTo(current + 1);
-            if (event.nativeEvent.actionName === 'decrement') goTo(current - 1);
-          }}
-          onLayout={(event) => {
-            const next = event.nativeEvent.layout.width;
-            if (next > 0) {
-              setWidth(next);
-              widthSv.value = next;
-            }
-          }}
-        >
-          {width > 0 ? (
-            <Animated.View style={[styles.track, trackStyle]}>
-              {pages.map((group, index) => (
-                <View
-                  key={group.items.map((item) => item.storySlug).join('|') || String(index)}
-                  style={[styles.page, { width: index < pages.length - 1 ? narrow : width, marginRight: index < pages.length - 1 ? GAP : 0 }]}
-                  accessibilityLabel={`Topic page ${index + 1} of ${pages.length}`}
-                >
-                  {group.placements.map((placement) => {
-                    const story = group.items[placement.index];
-                    if (!story) return null;
-                    // A lead slot only swaps in once its next market's candles
-                    // exist (#798): heldMarket holds the previous sparkline
-                    // during a rotation whose next market has not loaded yet.
-                    // Wide and slim tiles paint no sparkline, so they keep the
-                    // free rotation.
-                    const lead = placement.kind === 'large' || placement.kind === 'tall';
-                    const shown = lead
-                      ? heldMarket(story, tick, reduced, sparkReady)
-                      : shownMarket(story, tick, reduced);
-                    return (
-                      <TopicTile
-                        key={story.storySlug}
-                        pan={pan}
-                        reduced={reduced}
-                        story={story}
-                        kind={placement.kind}
-                        now={now}
-                        shown={shown}
-                        closes={shown ? sparks[shown.symbol] ?? [] : []}
-                        showExcerpt={stories.length <= 4}
-                        frame={placement}
-                        onPress={() => router.push(storyHref(story.storySlug, shown?.symbol ?? null))}
-                      />
-                    );
-                  })}
-                </View>
-              ))}
-            </Animated.View>
-          ) : null}
-        </View>
-      </GestureDetector>
-    </View>
-  );
-}
-
-export function MosaicDots({ page, count }: { page: number; count: number }) {
-  if (count <= 0) return null;
-  return (
-    <View style={styles.dots} accessibilityLabel={`Page ${page + 1} of ${count}`}>
-      {Array.from({ length: count }, (_, index) => (
-        <View key={index} style={[styles.dot, index === page && styles.dotOn]} />
-      ))}
-    </View>
-  );
+  const group = pages[0];
+  if (!group) return null;
+  return <View style={styles.page}>
+  {group.placements.map((placement) => {
+    const story = group.items[placement.index];
+    if (!story) return null;
+    // A lead slot only swaps in once its next market's candles
+    // exist (#798): heldMarket holds the previous sparkline
+    // during a rotation whose next market has not loaded yet.
+    // Wide and slim tiles paint no sparkline, so they keep the
+    // free rotation.
+    const lead = placement.kind === 'large' || placement.kind === 'tall';
+    const shown = lead
+      ? heldMarket(story, tick, reduced, sparkReady)
+      : shownMarket(story, tick, reduced);
+    return (
+      <TopicTile
+        key={story.storySlug}
+        reduced={reduced}
+        story={story}
+        kind={placement.kind}
+        now={now}
+        shown={shown}
+        closes={shown ? sparks[shown.symbol] ?? [] : []}
+        showExcerpt
+        frame={placement}
+        onPress={() => router.push(storyHref(story.storySlug, shown?.symbol ?? null))}
+      />
+    );
+  })}
+  </View>;
 }
 
 /**
@@ -256,7 +160,6 @@ export function TopicMosaicSkeleton() {
 }
 
 function TopicTile({
-  pan,
   reduced,
   story,
   kind,
@@ -267,7 +170,6 @@ function TopicTile({
   frame,
   onPress,
 }: {
-  pan: GestureType;
   reduced: boolean;
   story: StorySummary;
   kind: MosaicTileKind;
@@ -310,7 +212,6 @@ function TopicTile({
   }));
   const tap = Gesture.Tap()
     .maxDistance(18)
-    .requireExternalGestureToFail(pan)
     .onBegin(() => {
       pressed.value = 1;
     })
@@ -343,13 +244,13 @@ function TopicTile({
         >
           <Text
             style={[styles.name, lead && styles.nameLead, kind === 'slim' && styles.nameSlim]}
-            numberOfLines={kind === 'slim' ? 1 : lead ? 3 : 2}
+            numberOfLines={kind === 'slim' ? 1 : lead ? 2 : 2}
             // Word-boundary wrapping only; a title that cannot fit ends in an ellipsis.
             textBreakStrategy="simple"
           >
             {story.name}
           </Text>
-          {showExcerpt && lead ? <Text style={styles.excerpt} numberOfLines={4}>{story.latestDevelopment}</Text> : null}
+          {showExcerpt && lead ? <Text style={styles.excerpt} numberOfLines={shown ? 2 : 4}>{story.latestDevelopment}</Text> : null}
           {lead && shown ? (
             <Animated.View style={[styles.market, slotStyle]}>
               {closes.length >= 2 ? <LeadSpark closes={closes} /> : null}
@@ -377,7 +278,7 @@ function TopicTile({
               )}
             </Animated.View>
           ) : null}
-          {lead || !shown ? <Text style={styles.meta} numberOfLines={1}>{kind === 'slim' ? age : count}</Text> : null}
+          {lead || !shown ? <Text style={styles.meta} numberOfLines={1}>{lead ? age + ' · ' + count : kind === 'slim' ? age : count}</Text> : null}
           {showArrow ? (
             <Animated.Text style={[styles.direction, slotStyle, { color: tileMoveColour(move)?.color }]}>
               {arrow === 'up' ? '↑' : '↓'}
@@ -416,27 +317,13 @@ function LeadSpark({ closes }: { closes: number[] }) {
   );
 }
 
-function pageOffset(index: number, width: number, count: number): number {
-  'worklet';
-  if (width <= 0 || count <= 1) return 0;
-  const stride = Math.max(0, width - PEEK) + GAP;
-  return -Math.max(0, Math.min(count - 1, index)) * stride;
-}
-
-function currentPage(offset: number, width: number, count: number): number {
-  'worklet';
-  if (width <= 0 || count <= 1) return 0;
-  const stride = Math.max(1, width - PEEK + GAP);
-  return Math.max(0, Math.min(count - 1, Math.round(-offset / stride)));
-}
-
 const styles = StyleSheet.create({
   section: { flex: 1, height: '100%', minHeight: 0 },
   head: { minHeight: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   heading: { color: FEED_TOKENS.colors.text, fontSize: FEED_TOKENS.type.section, lineHeight: 24, fontWeight: '700' },
   pager: { flex: 1, minHeight: 0, overflow: 'hidden' },
   track: { flexDirection: 'row', height: '100%' },
-  page: { height: '100%', position: 'relative' },
+  page: { height: 396, position: 'relative' },
   tileFrame: { position: 'absolute', padding: 2 },
   tile: {
     flex: 1,
@@ -455,7 +342,7 @@ const styles = StyleSheet.create({
   name: { color: FEED_TOKENS.colors.text, fontSize: FEED_TOKENS.type.secondary, lineHeight: 18, fontWeight: '600', paddingRight: 14 },
   nameLead: { fontSize: FEED_TOKENS.type.cardTitle, lineHeight: 22, fontWeight: '700' },
   nameSlim: { fontSize: FEED_TOKENS.type.caption, lineHeight: 16, paddingRight: 0 },
-  excerpt: { color: FEED_TOKENS.colors.textDim, fontSize: FEED_TOKENS.type.secondary, lineHeight: 18, marginTop: 8 },
+  excerpt: { color: FEED_TOKENS.colors.textDim, fontSize: 13, lineHeight: 16, marginTop: 4 },
   market: { marginTop: 'auto', marginBottom: 8, gap: 4 },
   marketLabel: {
     color: FEED_TOKENS.colors.textDim,

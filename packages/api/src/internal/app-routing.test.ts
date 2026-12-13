@@ -255,3 +255,36 @@ test('x402 on: /internal/atlas/entities with a valid key still returns internal 
     globalThis.fetch = realFetch
   }
 })
+
+test('Feed, market, Activity and notification boundaries reject an unavailable subject without external reads', async () => {
+  const createApp = await loadCreateApp()
+  const original = globalThis.fetch
+  const queried: string[] = []
+  globalThis.fetch = async input => {
+    const url = new URL(String(input))
+    queried.push(url.pathname)
+    if (url.hostname !== 'project.supabase.co' || !url.pathname.endsWith('/latest_update_timeline')) {
+      throw new Error('Only the public timeline should be consulted')
+    }
+    return Response.json([])
+  }
+  try {
+    const app = createApp(x402AppConfig({}))
+    const id = '926c080d-627a-4574-9bc2-df9473a7a4fa'
+    const result = await app.request('/latest-updates/timeline?ids=' + id)
+    assert.equal(result.status, 200)
+    assert.deepEqual(await result.json(), { updates: [], nextCursor: null })
+    const routes = [
+      '/market/history?updateId=' + id + '&assetKey=solana&view=at',
+      '/latest-updates/' + id + '/activity?assetId=solana&view=at',
+      '/feed/destinations?subjectType=update&subjectId=' + id + '&assetId=solana',
+    ]
+    for (const path of routes) {
+      const response = await app.request(path)
+      assert.equal(response.status, 404, path)
+      assert.ok((await response.json() as { error: string }).error)
+    }
+    assert.equal(queried.length, 4)
+    assert.equal((await app.request('/notifications/preferences', { method: 'PUT' })).status, 401)
+  } finally { globalThis.fetch = original }
+})

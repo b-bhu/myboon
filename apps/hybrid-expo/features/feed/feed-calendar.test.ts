@@ -568,7 +568,7 @@ test('useCalendarHistory never fetches for earnings, unmatched events or a close
   globalThis.fetch = (input) => {
     calls += 1;
     urls.push(String(input));
-    return Promise.resolve(Response.json(historyResponse({ releases: [historyRelease()] })));
+    return Promise.resolve(Response.json(historyResponse({ releases: [historyRelease({ date: '2026-10-12' })] })));
   };
   const { state, Harness } = makeHarness();
   let renderer!: ReactTestRenderer;
@@ -584,7 +584,7 @@ test('useCalendarHistory never fetches for earnings, unmatched events or a close
     await act(async () => { renderer.update(createElement(Harness, { event: cpiOn('2026-11-10') })); await settle(); });
     assert.equal(calls, 1);
     assert.equal(urls[0], 'https://feed-api.example.test/calendar/history?entity=us-cpi&before=2026-11-10');
-    assert.deepEqual(state.history, historyResponse({ releases: [historyRelease()] }));
+    assert.deepEqual(state.history, historyResponse({ releases: [historyRelease({ date: '2026-10-12' })] }));
     // Closing the sheet clears the table data and fetches nothing more.
     await act(async () => { renderer.update(createElement(Harness, { event: null })); await settle(); });
     assert.equal(calls, 1);
@@ -601,7 +601,7 @@ test('useCalendarHistory shows nothing for zero releases or a failed fetch and n
   const original = globalThis.fetch;
   let mode: 'empty' | 'fail' | 'ok' = 'empty';
   let calls = 0;
-  const okResponse = historyResponse({ releases: [historyRelease({ title: 'Inflation Rate YoY (Nov)' })] });
+  const okResponse = historyResponse({ releases: [historyRelease({ date: '2026-10-12', title: 'Inflation Rate YoY (Nov)' })] });
   globalThis.fetch = () => {
     calls += 1;
     if (mode === 'empty') return Promise.resolve(Response.json(historyResponse()));
@@ -657,9 +657,9 @@ test('useCalendarHistory aborts on event change and close, and stale answers nev
     assert.equal(first.signal?.aborted, true);
     const second = pending.get('2026-11-12')!;
     // The old event's answer landing late must never replace the new one's.
-    await act(async () => { first.resolve(Response.json(historyResponse({ releases: [historyRelease({ title: 'Inflation Rate YoY (Oct)' })] }))); await settle(); });
+    await act(async () => { first.resolve(Response.json(historyResponse({ releases: [historyRelease({ date: '2026-10-12', title: 'Inflation Rate YoY (Oct)' })] }))); await settle(); });
     assert.equal(state.history, null);
-    await act(async () => { second.resolve(Response.json(historyResponse({ releases: [historyRelease({ title: 'Inflation Rate YoY (Nov)' })] }))); await settle(); });
+    await act(async () => { second.resolve(Response.json(historyResponse({ releases: [historyRelease({ date: '2026-10-12', title: 'Inflation Rate YoY (Nov)' })] }))); await settle(); });
     // (The cast resets the control-flow narrowing left by the null assertion above.)
     const landed = state.history as ReturnType<typeof useCalendarHistory> | null;
     assert.ok(landed);
@@ -671,7 +671,7 @@ test('useCalendarHistory aborts on event change and close, and stale answers nev
     await act(async () => { renderer.update(createElement(Harness, { event: null })); await settle(); });
     assert.equal(third.signal?.aborted, true);
     assert.equal(state.history, null);
-    await act(async () => { third.resolve(Response.json(historyResponse({ releases: [historyRelease()] }))); await settle(); });
+    await act(async () => { third.resolve(Response.json(historyResponse({ releases: [historyRelease({ date: '2026-10-12' })] }))); await settle(); });
     assert.equal(state.history, null);
   } finally {
     if (renderer) await act(async () => { await renderer.unmount(); });

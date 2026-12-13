@@ -1,0 +1,162 @@
+import { AlertSettings } from './feed-notifications';
+import type { TimelineUpdate } from '@myboon/shared/latest-updates';
+import { Bookmark, Identity } from './update-header';
+import { useEffect, useRef, useState } from 'react';
+import { FlatList, Pressable, StyleSheet, Text, View, type ScrollViewProps, type ViewToken } from 'react-native';
+import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
+import { FEED_TOKENS } from '../feed-design';
+import { sampleTimeline, timeline } from '../timeline';
+import { useReading, useSavedPosts, useTimeline } from '../use-timeline';
+import { FeedSectionState } from './feed-section-state';
+import { FeedSheet } from './ui/FeedSheet';
+import { PricePreview, UpdateDetail } from './update-detail';
+
+const colors = FEED_TOKENS.colors;
+const empty: string[] = [];
+const viewabilityConfig = { itemVisiblePercentThreshold: 1, minimumViewTime: 60 };
+const maintainPosition = { minIndexForVisible: 1 };
+
+export function UpdatesListSkeleton() {
+  return <View accessibilityLabel="Loading updates" style={{ gap: 12 }}>
+    {[0, 1, 2].map(i => <View key={i} style={styles.post}>
+      {[90, 210, 180, 120].map(width => <View key={width} style={{ width, height: 14, borderRadius: 4, backgroundColor: colors.lift }} />)}
+    </View>)}
+  </View>;
+}
+
+export function LatestList({ updateId, storageKey, active, onScroll, bottomPadding }: {
+  updateId?: string; storageKey: string; active: boolean; onScroll?: ScrollViewProps['onScroll']; bottomPadding: number;
+}) {
+  const { reading, toggle, remember, persist, failed } = useReading(storageKey);
+  const anchor = reading?.anchor ?? null;
+  const { page, error, index, newest, clearNew, load, busy, hold, release } = useTimeline(active, anchor);
+  const [visible, setVisible] = useState<string[]>([]);
+  const [menu, setMenu] = useState<'saved' | 'missed' | null>(null);
+  const [post, open] = useState<TimelineUpdate | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const [attempt, retry] = useState(0);
+  const handled = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active || !updateId || handled.current === updateId) return;
+    const controller = new AbortController();
+    setUnavailable(false);
+    void timeline(controller.signal, null, [updateId]).then(result => {
+      if (controller.signal.aborted) return;
+      const item = result.updates.find(row => row.id === updateId);
+      if (item) { handled.current = updateId; open(item); }
+      else setUnavailable(true);
+    }, () => { if (!controller.signal.aborted) setUnavailable(true); });
+    return () => controller.abort();
+  }, [updateId, active, attempt]);
+  const saved = reading?.saved ?? empty;
+  const savedList = useSavedPosts(saved, active && menu === 'saved');
+  const ref = useRef<FlatList<TimelineUpdate>>(null);
+  const heights = useRef(new Map<string, number>());
+  const offset = useRef(0);
+  const resume = useRef(false);
+  const [clock, tick] = useState(0);
+  useFocusedAppStateInterval(() => tick(x => x + 1), 60_000, { enabled: active });
+  const viewChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<TimelineUpdate>[] }) =>
+    setVisible(viewableItems.map(token => token.item.id))).current;
+  const rows = page.updates;
+  const first = visible[0];
+  useEffect(() => {
+    if (active && first && reading) {
+      const top = rows.slice(0, rows.findIndex(row => row.id === first)).reduce((y, item) => y + (heights.current.get(item.id) ?? 0), 0);
+      remember({ id: first, offset: Math.max(0, Math.round(offset.current - top)) });
+    }
+  }, [first, active, reading, rows]);
+  useEffect(() => {
+    if (!active) persist();
+  }, [active, persist]);
+  function jump() {
+    if (index < 0 || !anchor) return;
+    resume.current = true;
+    ref.current?.scrollToIndex({ index, animated: false, viewOffset: -anchor.offset });
+  }
+  const missed = rows.slice(0, Math.max(0, index));
+  const menuIds = menu === 'saved' ? saved : missed.map(item => item.id);
+  const menuPosts = menu === 'saved' ? savedList.posts : missed;
+  const newIndex = newest ? rows.findIndex(row => row.id === newest) : -1;
+  return <>
+    <View style={styles.toolbar}>
+      {index > 0 ? <>
+        <Pressable accessibilityRole="button" onPress={() => setMenu('missed')} style={styles.action}>
+          <Text style={styles.small}>{index} new since your visit</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" onPress={jump} style={styles.action}><Text style={styles.link}>Resume →</Text></Pressable>
+      </> : null}
+      {sampleTimeline ? <Text style={styles.small}>Sample data</Text> : null}
+      <Pressable accessibilityRole="button" onPress={() => setMenu('saved')} style={[styles.action, { marginLeft: 'auto' }]}>
+        <Text style={styles.link}>Saved</Text>
+      </Pressable>
+    </View>
+    {unavailable ? <FeedSectionState title="This update is unavailable" onRetry={() => retry(n => n + 1)} /> : null}
+    {failed ? <Text style={styles.notice}>Device reading history unavailable</Text> : null}
+    {newest ? <Pressable accessibilityRole="button" style={styles.action}
+      onPress={() => { clearNew(); ref.current?.scrollToOffset({ offset: 0 }); }}>
+      <Text style={styles.link}>↑ {newIndex > 0 ? newIndex + ' new updates' : 'New updates'}</Text>
+    </Pressable> : null}
+    <FlatList ref={ref} data={rows} extraData={clock} keyExtractor={item => item.id}
+      contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: bottomPadding }}
+      maintainVisibleContentPosition={maintainPosition}
+      viewabilityConfig={viewabilityConfig} onViewableItemsChanged={viewChanged}
+      onTouchStart={hold} onTouchCancel={release} onTouchEnd={release}
+      onScroll={event => { offset.current = event.nativeEvent.contentOffset.y; onScroll?.(event); }}
+      onScrollEndDrag={persist} onMomentumScrollEnd={persist} scrollEventThrottle={16}
+      onScrollToIndexFailed={({ index: target, averageItemLength }) => {
+        ref.current?.scrollToOffset({ offset: target * averageItemLength, animated: false });
+        requestAnimationFrame(() => { if (resume.current && ref.current) jump(); });
+      }}
+      onScrollBeginDrag={() => { resume.current = false; }}
+      refreshing={busy === 'head' && rows.length > 0} onRefresh={() => void load()}
+      onEndReachedThreshold={0.7} onEndReached={() => { if (!busy && !error) void load('tail'); }}
+      ListHeaderComponent={error === 'head' ? <FeedSectionState title="Updates unavailable"
+        text={rows.length ? 'Showing the last loaded updates.' : undefined} onRetry={() => void load()} /> : null}
+      ListEmptyComponent={busy ? <UpdatesListSkeleton /> : !error ? <FeedSectionState title="No published updates yet" /> : null}
+      ListFooterComponent={error === 'tail' ? <FeedSectionState title="Older updates unavailable" onRetry={() => void load('tail')} />
+        : busy === 'tail' ? <FeedSectionState loading title="Earlier updates" /> : null}
+      renderItem={({ item, index: i }) => <View onLayout={event => heights.current.set(item.id, event.nativeEvent.layout.height)} style={{ paddingBottom: 12 }}>
+        {i === index && index > 0 ? <Text style={styles.notice}>Your last visit</Text> : null}
+        <View>
+          <Pressable accessibilityRole="button" onPress={() => open(item)}
+            style={({ pressed }) => [styles.post, pressed && styles.pressed]}>
+            <Identity post={item} />
+            <Text style={styles.title}>{item.headline}</Text>
+            <Text style={styles.body} numberOfLines={5}>{item.body.split(/\n\s*\n/)[0]}</Text>
+            <PricePreview post={item} active={active && visible.includes(item.id)} />
+          </Pressable>
+          <Bookmark saved={saved.includes(item.id)} toggle={() => toggle(item.id)} />
+        </View>
+      </View>}
+    />
+    <FeedSheet visible={active && !!menu && !post} onClose={() => setMenu(null)}>
+      <Text style={styles.title}>{menu === 'saved' ? 'Saved updates' : 'Since your last visit'}</Text>
+      {menu === 'saved' && savedList.error ? <FeedSectionState title="Saved updates unavailable" onRetry={savedList.retry} />
+        : !menuPosts ? <UpdatesListSkeleton /> : menuIds.map(id => {
+          const item = menuPosts.find(row => row.id === id);
+          return <View key={id} style={{ paddingVertical: 8 }}>
+            <Pressable accessibilityRole="button" disabled={!item} style={{ paddingRight: 52, minHeight: 44 }}
+              onPress={() => item && open(item)}><Text style={styles.body}>{item?.headline ?? 'Update unavailable'}</Text></Pressable>
+            {menu === 'saved' ? <Bookmark saved toggle={() => toggle(id)} /> : null}
+          </View>;
+        })}
+      {menu === 'saved' ? <AlertSettings /> : null}
+      {!menuIds.length ? <Text style={styles.body}>No saved updates</Text> : null}
+    </FeedSheet>
+    {post ? <UpdateDetail post={post} active={active} onClose={() => open(null)}
+      saved={saved.includes(post.id)} toggle={() => toggle(post.id)} /> : null}
+  </>;
+}
+
+const styles = StyleSheet.create({
+  toolbar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 12, flexWrap: 'wrap' },
+  small: { color: colors.textDim, fontSize: 12 },
+  action: { minHeight: 40, alignItems: 'center', justifyContent: 'center' },
+  link: { color: colors.accent, fontSize: 13, fontWeight: '600' },
+  notice: { color: colors.textDim, textAlign: 'center', paddingVertical: 12 },
+  post: { padding: 12, paddingBottom: 14, gap: 6, borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
+  pressed: { backgroundColor: colors.lift },
+  title: { color: colors.text, fontSize: 18, lineHeight: 23, fontWeight: '700', letterSpacing: -0.28 },
+  body: { color: colors.text, fontSize: 15, lineHeight: 22 },
+});

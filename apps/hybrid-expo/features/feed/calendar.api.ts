@@ -67,12 +67,15 @@ function isCalendarHistoryPayload(payload: unknown): payload is CalendarHistoryR
  * entity, unavailable backend, malformed payload — rejects; the caller
  * renders nothing rather than a placeholder or a retry.
  */
-export async function fetchCalendarHistory(entity: string, before: string, signal?: AbortSignal): Promise<CalendarHistoryResponse> {
+export async function fetchCalendarHistory(entity: string, before: string, signal?: AbortSignal, seriesId?: string | null): Promise<CalendarHistoryResponse> {
   const response = await fetchWithTimeout(
-    `${resolveApiBaseUrl()}/calendar/history?entity=${encodeURIComponent(entity)}&before=${encodeURIComponent(before)}`,
+    `${resolveApiBaseUrl()}/calendar/history?entity=${encodeURIComponent(entity)}&before=${encodeURIComponent(before)}${seriesId ? '&seriesId=' + encodeURIComponent(seriesId) : ''}`,
     { signal },
   );
   const payload: unknown = await response.json();
-  if (response.ok && isCalendarHistoryPayload(payload)) return payload;
+  if (response.ok && isCalendarHistoryPayload(payload) && payload.entity.slug === entity) {
+    return { ...payload, releases: payload.releases.filter(row =>
+      /^\d{4}-\d\d-\d\d$/.test(row.date) && row.date < before).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 3) };
+  }
   throw new Error('Calendar history could not be loaded. Try again.');
 }

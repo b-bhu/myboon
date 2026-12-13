@@ -108,15 +108,11 @@ test('the home renders the hero carousel above the stories mosaic and the calend
   }
 
   const home = readFileSync(path.join(here, '../home/components/HomeFeedOverview.tsx'), 'utf8');
-  const carousel = home.indexOf('<TodayCarousel');
-  const mosaic = home.indexOf('<TopicMosaic');
-  const calendar = home.indexOf('<HomeCalendarCard');
-  assert.ok(carousel !== -1 && mosaic !== -1 && calendar !== -1);
-  assert.ok(carousel < mosaic && mosaic < calendar);
-  assert.doesNotMatch(home, /LatestUpdateSegment|useLatestUpdates/);
-  assert.match(home, /fetchStories/);
-  assert.match(home, /fetchFeedItems/);
-  assert.match(home, /feedItemDetail/);
+  assert.match(home, /<FeedTabs/);
+  const tabs = readFileSync(path.join(here, 'FeedScreen.tsx'), 'utf8');
+  assert.match(tabs, /'Latest', 'Stories', 'Calendar', 'Activity'/);
+  assert.match(tabs, /<LatestList/);
+  assert.match(tabs, /<FeedTabs/);
 
   const feedApi = readFileSync(path.join(here, 'feed.api.ts'), 'utf8');
   assert.doesNotMatch(feedApi, /\/narratives/);

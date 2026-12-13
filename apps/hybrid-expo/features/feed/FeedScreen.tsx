@@ -1,74 +1,63 @@
-import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { AppState, StyleSheet, View, type ScrollViewProps } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useWallet } from '@/hooks/useWallet';
+import { usePrivyEvmWallet } from '@/features/chain/usePrivyEvmWallet';
 import { FeedHeader } from './components/FeedHeader';
-import { FeedList } from './components/FeedList';
-import { NarrativeSheet, type NarrativeSheetItem } from './components/NarrativeSheet';
-import { FeedSectionState } from './components/feed-section-state';
-import { feedItemDetail } from './feed.api';
+import { SegmentedTabs } from './components/ui/SegmentedTabs';
+import { LatestList } from './components/latest-list';
+import ActivityScreen from './ActivityScreen';
+import { StoryMosaicList } from './AllStoriesScreen';
+import CalendarScreen from './CalendarScreen';
 import { FEED_COLORS as color } from './feed.constants';
-import { FEED_TOKENS } from './feed-design';
-import type { FeedItem } from './feed.types';
-import { useReportPages } from './use-report-pages';
-import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
+import { widgetTarget } from './widget-state';
+import { sampleTimeline } from './timeline';
 
 export default function FeedScreen() {
-  const pages = useReportPages();
   const insets = useSafeAreaInsets();
-  const [sheetItem, setSheetItem] = useState<NarrativeSheetItem | null>(null);
-  const [, setClock] = useState(0);
-  useFocusedAppStateInterval(() => pages.refresh(true), 5 * 60_000);
-  useFocusedAppStateInterval(() => setClock((value) => value + 1), 60_000);
-  const openReport = (item: FeedItem) => setSheetItem(feedItemDetail(item));
+  const focused = useIsFocused();
   return <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
     <FeedHeader />
-    <FeedList items={pages.items} onCardPress={openReport} refreshing={pages.loading && pages.items.length > 0}
-      onRefresh={() => { void pages.refresh(); }} onEndReached={() => { if (!pages.olderError) void pages.loadMore(); }} loadingMore={pages.loadingMore}
-      header={<View style={styles.header}>
-        {pages.error && pages.items.length ? <FeedSectionState title="Refresh unavailable" text="Your loaded reports are still available." onRetry={() => { void pages.refresh(); }} /> : null}
-      </View>}
-      empty={pages.loading && !pages.items.length ? <UpdatesListSkeleton /> : (
-        <FeedSectionState
-          title={pages.error ? 'Updates unavailable' : 'No published updates yet'}
-          text={pages.error ?? undefined}
-          onRetry={pages.error ? () => { void pages.refresh(); } : undefined}
-        />
-      )}
-      footer={pages.olderError ? <FeedSectionState title="Older updates unavailable" text={pages.olderError} onRetry={() => { void pages.loadMore(); }} /> : null}
-    />
-    <NarrativeSheet item={sheetItem} onClose={() => setSheetItem(null)} />
+    <FeedTabs active={focused} bottomPadding={24} />
   </View>;
 }
 
-/**
- * First-load skeleton for the updates list (#797): a day header and the
- * bordered cards of the real rows, the same sizes, so nothing jumps when the
- * list lands.
- */
-function UpdatesListSkeleton() {
-  return <View style={skeletonStyles.list}>
-    <View style={skeletonStyles.day} />
-    <View style={skeletonStyles.card}>
-      <View style={[skeletonStyles.line, skeletonStyles.title]} />
-      <View style={[skeletonStyles.line, skeletonStyles.summary]} />
-      <View style={[skeletonStyles.line, skeletonStyles.meta]} />
+const tabs = ['Latest', 'Stories', 'Calendar', 'Activity'].map(label => ({ key: label, label }));
+export function FeedTabs({ active, bottomPadding, onScroll }: {
+  active: boolean; bottomPadding: number; onScroll?: ScrollViewProps['onScroll'];
+}) {
+  const raw = useLocalSearchParams<{ widget?: string; observed?: string; tab?: string; updateId?: string; eventId?: string; day?: string; mint?: string }>();
+  const params: typeof raw = raw.widget === '1' ? widgetTarget(raw) : raw;
+  const initial = tabs.find(value => value.key === params.tab)?.key ?? 'Latest';
+  const [tab, setTab] = useState(initial);
+  const [foreground, setForeground] = useState(AppState.currentState !== 'background');
+  const [visited, setVisited] = useState([initial]);
+  const wallet = useWallet();
+  const evm = usePrivyEvmWallet();
+  const storageKey = ['feed.visit.v1', sampleTimeline ? 'sample' : 'live', wallet.connected ? wallet.address : '', evm.address].join(':');
+  useEffect(() => {
+    const listener = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    return () => listener.remove();
+  }, []);
+  return <View style={styles.screen}>
+    <View style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 12 }}>
+      <SegmentedTabs options={tabs} value={tab} onChange={next => {
+        if (!visited.includes(next)) setVisited([...visited, next]);
+        setTab(next);
+      }} />
     </View>
-    <View style={skeletonStyles.card}>
-      <View style={[skeletonStyles.line, skeletonStyles.title]} />
-      <View style={[skeletonStyles.line, skeletonStyles.summary]} />
-      <View style={[skeletonStyles.line, skeletonStyles.meta]} />
-    </View>
+    {visited.map(name => {
+      const visible = active && foreground && tab === name;
+      return <View key={name} style={{ flex: 1, display: tab === name ? 'flex' : 'none' }}>
+        {name === 'Latest' ? <LatestList updateId={params.updateId} key={storageKey} storageKey={storageKey} active={visible} bottomPadding={bottomPadding} onScroll={onScroll} />
+          : name === 'Stories' ? <StoryMosaicList active={visible} />
+          : name === 'Calendar' ? <CalendarScreen active={visible} embedded day={params.day} eventId={params.eventId} />
+          : <ActivityScreen active={visible} />}
+      </View>;
+    })}
   </View>;
 }
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: color.screen }, header: { paddingBottom: 12, gap: 12 },
-});
-const skeletonStyles = StyleSheet.create({
-  list: { marginTop: 8 },
-  day: { height: 14, width: 72, borderRadius: 4, marginTop: 8, marginBottom: 8, backgroundColor: color.borderSoft },
-  card: { minHeight: 92, borderRadius: 8, borderWidth: 1, borderColor: FEED_TOKENS.colors.border, backgroundColor: FEED_TOKENS.colors.ground, padding: 12, gap: 10, marginBottom: 12 },
-  line: { height: 12, borderRadius: 4, backgroundColor: color.borderSoft },
-  title: { height: 18, width: '76%' },
-  summary: { width: '88%' },
-  meta: { width: 92 },
-});
+
+const styles = StyleSheet.create({ screen: { flex: 1, backgroundColor: color.screen } });

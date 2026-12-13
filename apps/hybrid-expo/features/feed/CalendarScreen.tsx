@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react';
+import { reconcileReminders } from './components/feed-notifications';
+import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -35,11 +36,12 @@ function ImpactPips({ filled }: { filled: number }) {
  * event list. One month of calendar events per fetch; days and times follow
  * the device's local zone.
  */
-export default function CalendarScreen() {
+export default function CalendarScreen({ embedded = false, active = true, day, eventId }: { day?: string; eventId?: string; embedded?: boolean; active?: boolean } = {}) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const [monthDate, setMonthDate] = useState(() => `${localDateKey(new Date()).slice(0, 7)}-01`);
-  const [pickedDay, setPickedDay] = useState<string | null>(null);
+  const startDay = day && /^\d{4}-\d\d-\d\d$/.test(day) && Number.isFinite(Date.parse(day)) ? day : null;
+  const [monthDate, setMonthDate] = useState(() => `${(startDay ?? localDateKey(new Date())).slice(0, 7)}-01`);
+  const [pickedDay, setPickedDay] = useState<string | null>(startDay);
   const [sheetEvent, setSheetEvent] = useState<CalendarEvent | null>(null);
 
   const fetchMonth = useCallback((signal: AbortSignal) => {
@@ -57,15 +59,28 @@ export default function CalendarScreen() {
         return { ...month, range: { ...month.range, from: before, to: after }, events: [...extra, ...month.events] };
       });
   }, [monthDate]);
-  const section = useFeedSection(fetchMonth);
-  useFocusedAppStateInterval(() => { void section.load(); }, 5 * 60_000);
+  const section = useFeedSection(fetchMonth, active);
+  useFocusedAppStateInterval(() => { void section.load(); }, 5 * 60_000, { enabled: active });
 
   const { from, to } = monthRange(monthDate);
   const fetchFrom = shiftDate(from, -1);
   const fetchTo = shiftDate(to, 1);
   // Keep the last month on screen while the next one loads.
   const data = section.data?.range.from === fetchFrom && section.data.range.to === fetchTo ? section.data : null;
+  useEffect(() => {
+    if (active && data) reconcileReminders(data);
+  }, [active, data]);
   const usable = !!data && data.status !== 'unavailable';
+
+  const [handled, setHandled] = useState(false);
+  const linked = data?.events.find(item => eventId && item.id === eventId);
+  useEffect(() => {
+    if (linked && !handled && active) {
+      setSheetEvent(linked);
+      setPickedDay(eventLocalDate(linked));
+      setHandled(true);
+    }
+  }, [active, linked, handled]);
 
   // One instant per render so the today ring and event labels agree.
   const now = new Date();
@@ -91,8 +106,8 @@ export default function CalendarScreen() {
     : '';
 
   return (
-    <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-      <View style={styles.bar}>
+    <View style={[styles.screen, !embedded && { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+      {!embedded && <View style={styles.bar}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Back"
@@ -105,7 +120,8 @@ export default function CalendarScreen() {
         <Pressable accessibilityRole="link" accessibilityLabel="Markets now" onPress={() => router.push('/markets-now')} style={styles.marketsLink}>
           <Text style={styles.marketsLinkLabel}>Markets →</Text>
         </Pressable>
-      </View>
+      </View>}
+      {eventId && usable && !handled && !linked ? <Text style={styles.barLabel}>This occurrence is unavailable.</Text> : null}
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content}
@@ -226,7 +242,7 @@ export default function CalendarScreen() {
           </View>
         ) : null}
       </ScrollView>
-      <CalendarEventSheet event={sheetEvent} onClose={() => setSheetEvent(null)} />
+      <CalendarEventSheet event={active ? sheetEvent : null} onClose={() => setSheetEvent(null)} />
     </View>
   );
 }

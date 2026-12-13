@@ -40,6 +40,7 @@ export interface FeedItem {
 }
 
 export interface StorySummary {
+  entityId?: string;
   storySlug: string;
   name: string;
   latestDevelopment: string;
@@ -53,6 +54,7 @@ export interface StorySummary {
 }
 
 export interface StoryEvent {
+  id?: string;
   text: string;
   eventAt: string;
   imageUrl: string | null;
