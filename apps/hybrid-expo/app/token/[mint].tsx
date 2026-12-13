@@ -3,7 +3,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Svg, Polyline } from 'react-native-svg';
-import type { TimelinePage } from '@myboon/shared/latest-updates';
+import { editorialIdentities, type TimelinePage, type TimelineUpdate } from '@myboon/shared/latest-updates';
 import type { MarketHistory } from '@myboon/shared/market-data';
 import { publicUpdates, validMint } from '@/features/token-detail/state';
 import { ReadStatus, styles, TokenChecks, usePublicRead } from '@/features/token-detail/TokenChecks';
@@ -38,9 +38,13 @@ function History({ mint }: { mint: string }) {
 
 function Updates({ mint }: { mint: string }) {
   const router = useRouter();
-  const { data, status, retry } = usePublicRead<TimelinePage>('/latest-updates/timeline?limit=30');
-  if (!Array.isArray(data?.updates)) return <ReadStatus label={status} retry={retry} />;
-  const rows = publicUpdates(data, mint);
+  const identity = editorialIdentities.find(item => item.mint === mint);
+  const { data, status, retry } = usePublicRead<TimelinePage | { items: TimelineUpdate[] }>(identity
+    ? '/latest-updates/by-assets?asset=' + encodeURIComponent(identity.assetKey)
+    : '/latest-updates/timeline?limit=30');
+  const updates = data && ('items' in data ? data.items : data.updates);
+  if (!Array.isArray(updates)) return <ReadStatus label={status} retry={retry} />;
+  const rows = publicUpdates({ updates, nextCursor: null }, mint);
   return rows.length ? rows.map(row => <Pressable key={row.id} accessibilityRole="button"
     onPress={() => router.push({ pathname: '/story/[slug]', params: { slug: row.entitySlug } })}>
     <Text style={styles.link}>{row.headline}</Text>

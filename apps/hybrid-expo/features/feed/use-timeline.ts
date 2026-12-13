@@ -4,32 +4,44 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { type Anchor, type Reading, readPosition, refreshTimeline, timeline, uniquePosts } from './timeline';
 
-export function useReading(key: string) {
+export function useReading(key: string, active: boolean) {
   const [reading, setReading] = useState<Reading | null>(null);
   const current = useRef<Reading | null>(null);
+  const dirty = useRef(false);
   const [failed, setFailed] = useState(false);
   const persist = useCallback(() => {
-    if (current.current) void AsyncStorage.setItem(key, JSON.stringify(current.current))
-      .then(() => setFailed(false), () => setFailed(true));
+    if (!current.current || !dirty.current) return;
+    dirty.current = false;
+    void AsyncStorage.setItem(key, JSON.stringify(current.current))
+      .then(() => setFailed(false), () => { dirty.current = true; setFailed(true); });
   }, [key]);
   useEffect(() => {
+    if (!active) return;
     let alive = true;
     AsyncStorage.getItem(key).then(raw => {
-      if (alive) setReading(current.current = readPosition(raw));
+      if (alive && !dirty.current) {
+        const stored = readPosition(raw);
+        current.current = stored;
+        setReading(previous => previous ? { ...previous, saved: stored.saved } : stored);
+      }
     }, () => {
       if (alive) { setReading(readPosition(null)); setFailed(true); }
     });
     return () => { alive = false; persist(); };
-  }, [key, persist]);
+  }, [key, persist, active]);
   function toggle(id: string) {
     if (!current.current || !reading) return;
     const saved = current.current.saved;
+    dirty.current = true;
     current.current.saved = saved.includes(id) ? saved.filter(value => value !== id) : [id, ...saved];
     setReading({ ...reading, saved: current.current.saved });
     persist();
   }
   function remember(anchor: Anchor) {
-    if (current.current) current.current = { ...current.current, anchor };
+    if (current.current) {
+      dirty.current = true;
+      current.current = { ...current.current, anchor };
+    }
   }
   return { reading, remember, toggle, persist, failed };
 }
@@ -55,7 +67,9 @@ export function useTimeline(active: boolean, anchor: Anchor | null) {
       if (controller.signal.aborted) return;
       const commit = () => {
         if (which === 'head' && old.updates.length && result.updates[0]?.id !== old.updates[0]?.id) {
-          setNewest(old.updates[0]!.id);
+          if (result.updates.length && !old.updates.some(row => row.id === result.updates[0]?.id)) {
+            setNewest(previous => previous ?? old.updates[0]!.id);
+          }
         }
         current.current = which === 'head' ? result : {
           updates: uniquePosts([...old.updates, ...result.updates]), nextCursor: result.nextCursor,
@@ -86,10 +100,20 @@ export function useTimeline(active: boolean, anchor: Anchor | null) {
   }, [active, load]);
   useFocusedAppStateInterval(() => { if (error !== 'tail') void load(); }, 300_000, { enabled: active });
   const index = anchor ? page.updates.findIndex(post => post.id === anchor.id) : -1;
-  // Resolve the previous visit even when it sits beyond the first page.
+  // Probe by ID first. A withdrawn anchor should never cause a crawl
+  // of every historical page.
+  const [available, setAvailable] = useState<string | null>(null);
   useEffect(() => {
-    if (active && !busy && !error && anchor && index < 0 && page.nextCursor) void load('tail');
-  }, [active, busy, error, anchor, index, page.nextCursor, load]);
+    if (!active || !anchor || index >= 0 || !page.nextCursor || available === anchor.id) return;
+    const controller = new AbortController();
+    void timeline(controller.signal, null, [anchor.id]).then(result => {
+      if (!controller.signal.aborted && result.updates.some(row => row.id === anchor.id)) setAvailable(anchor.id);
+    }, () => {});
+    return () => controller.abort();
+  }, [active, anchor, index, page.nextCursor, available]);
+  useEffect(() => {
+    if (active && !busy && !error && anchor && available === anchor.id && index < 0 && page.nextCursor) void load('tail');
+  }, [active, busy, error, anchor, available, index, page.nextCursor, load]);
   return {
     page, load, busy, error, index, newest, clearNew: () => setNewest(null),
     hold: () => { holding.current = true; },

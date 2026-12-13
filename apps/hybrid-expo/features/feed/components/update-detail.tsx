@@ -56,10 +56,11 @@ export function DestinationRows({ subjectType = 'update', post, asset, active, p
     if (active && !sampleTimeline) void load();
     return () => { request.current?.abort(); setData(null); };
   }, [active, post.id, asset?.assetKey]);
-  const choices = resolveActions(asset, data?.actions ?? []);
-  const links = data?.related ?? [];
+  const choices = resolveActions(asset, data?.actions ?? [])
+    .filter(entry => related || entry.route.pathname !== '/markets/polymarket/market/[slug]');
+  const links = Array.isArray(data?.related) ? data.related : [];
   const slug = subjectType === 'update' && related && (data?.entitySlug === post.entitySlug || links.some(link => link.kind === 'story' && link.id === post.entitySlug)) ? post.entitySlug : null;
-  const activity = asset?.mint && links.some(link => link.kind === 'activity' && link.id === asset.mint) ? asset.mint : null;
+  const activity = (!compare || expanded) && asset?.mint && links.some(link => link.kind === 'activity' && link.id === asset.mint) ? asset.mint : null;
   const calendar = related && links.find(link => link.kind === 'calendar' && link.date && link.id);
   if (!error && !choices.length && !slug && !activity && !calendar) return null;
   return <View style={{ gap: 6 }}>
@@ -73,7 +74,7 @@ export function DestinationRows({ subjectType = 'update', post, asset, active, p
           pause();
           const refreshed = await load();
           const exact = resolveActions(asset, refreshed?.actions ?? []).find(row => JSON.stringify(row.route) === JSON.stringify(route));
-          if (exact) router.push(exact.route);
+          if (exact?.label === label) router.push(exact.route);
         }}><Text style={styles.link}>{label}  ›</Text></Pressable>) : null}
     </> : null}
     {slug || activity || calendar ? <>

@@ -317,13 +317,14 @@ export function SwapComposer({
     </Text>
   ) : (
     <View style={[styles.quoteStrip, factsDimmed && styles.dimmed]}>
-      <View style={[styles.metric, styles.metricRate]}>
-        <Text style={styles.metricLabel}>{inWallet ? 'Rate' : 'Exchange rate'}</Text>
+      <Pressable style={[styles.metric, styles.metricRate]} accessibilityRole="button"
+        accessibilityLabel="Rate and token checks" onPress={() => openSurface('details')} disabled={c.interactionBusy}>
+        <Text style={styles.metricLabel}>{inWallet ? 'Rate · Checks ⌄' : 'Exchange rate'}</Text>
         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
           accessibilityLabel={rateText === '—' ? 'Rate unavailable' : rateText} style={styles.metricValue}>
           {rateText}
         </Text>
-      </View>
+      </Pressable>
       <Pressable style={[styles.metric, styles.metricSlippage]}
         onPress={() => openSurface('slippage')} disabled={c.interactionBusy}
         accessibilityRole="button" accessibilityLabel="Slippage settings" accessibilityState={{ disabled: c.interactionBusy }}>
@@ -340,15 +341,15 @@ export function SwapComposer({
       </View>
     </View>
   );
-  const detailsToggle = (
+  const detailsToggle = !inWallet ? (
     <Pressable style={styles.feeToggle} onPress={() => openSurface('details')} disabled={c.interactionBusy}
       accessibilityRole="button" accessibilityLabel="Swap fees and route details"
       accessibilityHint="Opens the swap details dialog"
       accessibilityState={{ disabled: c.interactionBusy, expanded: surface === 'details' }}>
-      <Text style={[styles.feeText, styles.feeSummary]}>{inWallet ? 'Token checks' : feeSummary}</Text>
+      <Text style={[styles.feeText, styles.feeSummary]}>{feeSummary}</Text>
       <Text style={styles.feeText}>Details ⌄</Text>
     </Pressable>
-  );
+  ) : null;
   // #805: this row is the slider the Wallet's keyboard lift measures; it covers
   // every slider state (swipe, statuses, typing).
   const slider = (

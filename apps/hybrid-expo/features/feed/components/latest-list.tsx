@@ -27,7 +27,7 @@ export function UpdatesListSkeleton() {
 export function LatestList({ updateId, storageKey, active, onScroll, bottomPadding }: {
   updateId?: string; storageKey: string; active: boolean; onScroll?: ScrollViewProps['onScroll']; bottomPadding: number;
 }) {
-  const { reading, toggle, remember, persist, failed } = useReading(storageKey);
+  const { reading, toggle, remember, persist, failed } = useReading(storageKey, active);
   const anchor = reading?.anchor ?? null;
   const { page, error, index, newest, clearNew, load, busy, hold, release } = useTimeline(active, anchor);
   const [visible, setVisible] = useState<string[]>([]);
@@ -53,25 +53,30 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
   const ref = useRef<FlatList<TimelineUpdate>>(null);
   const heights = useRef(new Map<string, number>());
   const offset = useRef(0);
-  const resume = useRef(false);
+  const resume = useRef(0);
   const [clock, tick] = useState(0);
   useFocusedAppStateInterval(() => tick(x => x + 1), 60_000, { enabled: active });
   const viewChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<TimelineUpdate>[] }) =>
     setVisible(viewableItems.map(token => token.item.id))).current;
   const rows = page.updates;
   const first = visible[0];
-  useEffect(() => {
-    if (active && first && reading) {
-      const top = rows.slice(0, rows.findIndex(row => row.id === first)).reduce((y, item) => y + (heights.current.get(item.id) ?? 0), 0);
-      remember({ id: first, offset: Math.max(0, Math.round(offset.current - top)) });
+  function capture() {
+    if (!active || !first || !reading || !rows.some(item => item.id === first)) return;
+    let y = offset.current;
+    for (const item of rows) {
+      if (item.id === first) break;
+      const height = heights.current.get(item.id);
+      if (!height) { y = 0; break; }
+      y -= height;
     }
-  }, [first, active, reading, rows]);
-  useEffect(() => {
-    if (!active) persist();
-  }, [active, persist]);
+    remember({ id: first, offset: Math.max(0, Math.round(y)) });
+  }
+  useEffect(capture, [first, reading, rows]);
+  function savePosition() { capture(); persist(); }
+  useEffect(() => () => { resume.current = 0; }, [active]);
   function jump() {
     if (index < 0 || !anchor) return;
-    resume.current = true;
+    if (!resume.current) resume.current = 6;
     ref.current?.scrollToIndex({ index, animated: false, viewOffset: -anchor.offset });
   }
   const missed = rows.slice(0, Math.max(0, index));
@@ -103,12 +108,12 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
       viewabilityConfig={viewabilityConfig} onViewableItemsChanged={viewChanged}
       onTouchStart={hold} onTouchCancel={release} onTouchEnd={release}
       onScroll={event => { offset.current = event.nativeEvent.contentOffset.y; onScroll?.(event); }}
-      onScrollEndDrag={persist} onMomentumScrollEnd={persist} scrollEventThrottle={16}
+      onScrollEndDrag={savePosition} onMomentumScrollEnd={savePosition} scrollEventThrottle={16}
       onScrollToIndexFailed={({ index: target, averageItemLength }) => {
         ref.current?.scrollToOffset({ offset: target * averageItemLength, animated: false });
-        requestAnimationFrame(() => { if (resume.current && ref.current) jump(); });
+        if (--resume.current > 0) setTimeout(() => { if (resume.current > 0 && ref.current) jump(); }, 100);
       }}
-      onScrollBeginDrag={() => { resume.current = false; }}
+      onScrollBeginDrag={() => { resume.current = 0; }}
       refreshing={busy === 'head' && rows.length > 0} onRefresh={() => void load()}
       onEndReachedThreshold={0.7} onEndReached={() => { if (!busy && !error) void load('tail'); }}
       ListHeaderComponent={error === 'head' ? <FeedSectionState title="Updates unavailable"

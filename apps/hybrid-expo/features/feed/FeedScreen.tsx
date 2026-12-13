@@ -4,7 +4,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useWallet } from '@/hooks/useWallet';
-import { usePrivyEvmWallet } from '@/features/chain/usePrivyEvmWallet';
+import { useReaderId } from './use-reader-id';
 import { FeedHeader } from './components/FeedHeader';
 import { SegmentedTabs } from './components/ui/SegmentedTabs';
 import { LatestList } from './components/latest-list';
@@ -35,8 +35,8 @@ export function FeedTabs({ active, bottomPadding, onScroll }: {
   const [foreground, setForeground] = useState(AppState.currentState !== 'background');
   const [visited, setVisited] = useState([initial]);
   const wallet = useWallet();
-  const evm = usePrivyEvmWallet();
-  const storageKey = ['feed.visit.v1', sampleTimeline ? 'sample' : 'live', wallet.connected ? wallet.address : '', evm.address].join(':');
+  const readerId = useReaderId();
+  const storageKey = ['feed.visit.v1', sampleTimeline ? 'sample' : 'live', wallet.connected ? wallet.address : '', readerId].join(':');
   useEffect(() => {
     const listener = AppState.addEventListener('change', state => setForeground(state === 'active'));
     return () => listener.remove();
@@ -54,7 +54,7 @@ export function FeedTabs({ active, bottomPadding, onScroll }: {
         {name === 'Latest' ? <LatestList updateId={params.updateId} key={storageKey} storageKey={storageKey} active={visible} bottomPadding={bottomPadding} onScroll={onScroll} />
           : name === 'Stories' ? <StoryMosaicList active={visible} />
           : name === 'Calendar' ? <CalendarScreen active={visible} embedded day={params.day} eventId={params.eventId} />
-          : <ActivityScreen active={visible} />}
+          : <ActivityScreen active={visible} mint={params.mint} />}
       </View>;
     })}
   </View>;

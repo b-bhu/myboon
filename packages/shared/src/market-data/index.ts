@@ -44,4 +44,7 @@ export type MarketAction = {
   mint?: string
   symbol?: string
   id?: string
+  pairMint?: string
+  conditionId?: string
+  endDate?: string
 }

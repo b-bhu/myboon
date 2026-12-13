@@ -2,7 +2,7 @@ import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { decodeIndicator, type Indicator, type Kind } from './indicator-data';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { tokenRoute } from '../token-detail/state';
 import { FEED_COLORS as c } from './feed.constants';
@@ -189,9 +189,8 @@ function List({path}:{path:string}){
     <Text style={s.meta}>{data.attribution}</Text>
   </>}</Remote>;
 }
-export default function ActivityScreen({active}:{active:boolean}){
+export default function ActivityScreen({active,mint}:{active:boolean;mint?:string}){
   const [interval,select]=useState<HeatmapInterval>('24h');
-  const {mint}=useLocalSearchParams<{mint?:string}>();
   const [opened,mark]=useState<string>();
   const router=useRouter();
   const {data,load,error,loading}=useTokenHeatmap(interval,active);
