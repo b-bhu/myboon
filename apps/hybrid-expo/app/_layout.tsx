@@ -1,3 +1,4 @@
+import { NotificationListener } from '@/features/feed/components/feed-notifications';
 import React from 'react';
 import { View } from 'react-native';
 import { Stack } from 'expo-router';
@@ -31,6 +32,7 @@ export default function RootLayout() {
               <WalletSheetProvider>
                 <View style={{ flex: 1 }}>
                   <ErrorBoundary>
+                    <NotificationListener />
                     <Stack>
                         <Stack.Screen name="index" options={{ headerShown: false }} />
                         <Stack.Screen name="feed" options={{ headerShown: false }} />
