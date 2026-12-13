@@ -422,3 +422,35 @@ test('candlesBetween posts candleSnapshot with the exact window and parses candl
 })
 
 console.log('calendar history tests passed')
+test('an unavailable market link read keeps CPI facts and a retry excludes core CPI, missing candles and hidden updates',async()=>{
+  const state: RestState={entities:[ENTITY],markets:[market(1,'BTC')],releases:[
+    releaseRow({source_title:'Core Inflation Rate YoY'}),releaseRow({update_id:ENTITY_ID}),
+  ],failWith:{entity_markets:500}}
+  const rest=fakeRest(state)
+  const prices=fakePrices({BTC:[candle(RELEASE_AT-1.5*HOUR_MS,100),candle(RELEASE_AT+22.5*HOUR_MS,110)]})
+  const history=reader({fetch:rest.fetchImpl,prices:prices.prices,now:()=>NOW})
+  const first=await history.getHistory('us-cpi',BEFORE,'economic')
+  assert.equal(first.releases.length,1)
+  assert.equal(first.releases[0]?.actual,3.1)
+  assert.deepEqual(first.markets,[])
+  state.failWith={}
+  const retry=await history.getHistory('us-cpi',BEFORE,'economic')
+  assert.equal(retry.markets[0]?.symbol,'BTC')
+  assert.equal(retry.releases[0]?.updateId,undefined)
+  assert.deepEqual(retry.releases[0]?.reactions,[])
+  prices.table.set('BTC',Array.from({length:25},(_,i)=>candle(RELEASE_AT+(i-1.5)*HOUR_MS,100+i)))
+  const complete=await history.getHistory('us-cpi',BEFORE,'economic')
+  assert.equal(complete.releases[0]?.reactions?.[0]?.changePct,24)
+})
+
+test('Meta earnings use an explicit company and earnings filter, preserving legitimate zero EPS',async()=>{
+  const rest=fakeRest({entities:[{...ENTITY,slug:'meta'}],markets:[],releases:[
+    releaseRow({source_title:'META earnings',actual:0,estimate:null,starts_at:null}),releaseRow({source_title:'Other news'})]})
+  const history=reader({fetch:rest.fetchImpl})
+  const body=await history.getHistory('meta',BEFORE,'earnings')
+  assert.equal(rest.reads.find(r=>r.table==='event_releases')?.params.get('series_id'),'eq.earnings')
+  assert.equal(body.releases.length,1)
+  assert.equal(body.releases[0]?.actual,0)
+  assert.deepEqual(body.releases[0]?.reactions,[])
+  await assert.rejects(history.getHistory('meta',BEFORE,'economic'),CalendarHistoryParamError)
+})

@@ -1,4 +1,5 @@
--- squawk-ignore-file prefer-bigint-over-int
+-- squawk-ignore-file prefer-bigint-over-int, renaming-object
+-- The original public view name is recreated within the same transaction.
 begin;
 set local lock_timeout = '3s';
 set local statement_timeout = '60s';

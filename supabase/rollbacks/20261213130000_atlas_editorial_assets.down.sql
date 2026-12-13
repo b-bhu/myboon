@@ -1,6 +1,9 @@
+-- squawk-ignore-file renaming-object, ban-drop-view, ban-drop-table, ban-drop-column
+-- Rollback only, after consumers are removed. Keep the teardown atomic under bounded locks.
 -- Roll back the Story projections first. Refuse to discard editorial history.
 begin;
 set local lock_timeout = '3s';
+set local statement_timeout = '60s';
 lock table atlas.entity_assets, atlas.latest_updates in access exclusive mode;
 do $$ begin
   if exists(select 1 from atlas.latest_updates where assets_reviewed) or exists(select 1 from atlas.entity_assets)

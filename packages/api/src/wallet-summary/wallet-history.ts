@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type { WalletEvent,WalletLeg,WalletHistoryPage } from '@myboon/shared/wallet-summary'
 import { SOL_MINT } from '@myboon/shared/latest-updates'
-import type { CoingeckoClient } from '../coingecko/client.js'
-import { getWalletTrades,getWalletTransfers } from '../coingecko/wallets.js'
+import type { CoingeckoClient,CoingeckoResult } from '../coingecko/client.js'
+import { getWalletTrades,getWalletTransfers,type CoingeckoWalletTrade,type CoingeckoWalletTransfer } from '../coingecko/wallets.js'
 import { COINGECKO_ATTRIBUTION } from '../coingecko/helpers.js'
 import { validAssetKey,decimal } from './holdings.js'
 
@@ -10,7 +10,9 @@ export type Period={solana:string;from:string;to:string;assetKey?:string;evm?:st
 export type Ledger=Omit<WalletHistoryPage,'nextCursor'> & {native?:{opening:bigint;closing:bigint}}
 const nativeKey='solana:native:'+SOL_MINT
 type TokenBalance={owner:string;mint:string;uiTokenAmount:{amount:string;decimals:number}}
-type Tx={blockTime:number;transaction:{message:{accountKeys:{pubkey:string}[]}};meta:{
+type Tx={blockTime:number;transaction:{message:{accountKeys:{pubkey:string}[];instructions?:{
+    program?:string;parsed?:{type?:string;info?:{source?:string;destination?:string;lamports?:number}}
+  }[]}};meta:{
   err:unknown;fee:number;preBalances:number[];postBalances:number[];preTokenBalances:TokenBalance[];postTokenBalances:TokenBalance[]
 }}
 
@@ -36,7 +38,15 @@ export function confirmedEvents(wallet:string,tx:string,data:Tx) {
     }
   }
   const legs=[...deltas].flatMap(([assetKey,{amount,decimals}])=>amount?[{assetKey,deltaRaw:String(amount),decimals}]:[])
-  if(legs.length)events.push({...base,id:tx+':net',kind:'unknown',legs})
+  // Net SOL changes can also reflect rent, collateral or staking. Only call a
+  // transfer when a parsed System instruction proves the exact signed quantity.
+  const nativeTransfer=legs.length===1 && legs[0].assetKey===nativeKey && data.transaction.message.instructions?.some(i=>{
+    const info=i.parsed?.info
+    if(i.program!=='system'||i.parsed?.type!=='transfer'||!info||!Number.isSafeInteger(info.lamports))return false
+    const amount=info.source===wallet?-info.lamports!:info.destination===wallet?info.lamports!:0
+    return String(amount)===legs[0].deltaRaw
+  })
+  if(legs.length)events.push({...base,id:tx+':net',kind:nativeTransfer?'transfer':'unknown',legs})
   if(fee)events.push({...base,id:tx+':fee',kind:'fee',legs:[{assetKey:nativeKey,deltaRaw:String(-fee),decimals:9}]})
   return {events,before:BigInt(before),after:BigInt(after)}
 }
@@ -78,7 +88,7 @@ async function readChain(url:string,period:Period,gaps:string[]){
 type Evidence={tx:string;id:string;kind:'swap'|'transfer';at:string;legs:WalletLeg[];venue?:string}
 export function mergeEvents(chain:WalletEvent[],provider:Evidence[]){
   const events=[...chain]
-  const unique=new Map(provider.map(e=>[e.id,e]))
+  const unique=new Map(provider.map(e=>[e.tx+'|'+e.id,e]))
   for(const e of unique.values()){
     const event=events.find(a=>a.tx===e.tx && a.id.endsWith(':net'))
     const duplicate=e.kind==='transfer' && [...unique.values()].some(other=>other.kind==='swap' && other.tx===e.tx &&
@@ -91,9 +101,33 @@ export function mergeEvents(chain:WalletEvent[],provider:Evidence[]){
       event.sources.push('CoinGecko')
       continue
     }
-    events.push({...e,status:event?'ambiguous':'unverified',sources:['CoinGecko']})
+    events.push({...e,id:e.tx+':'+e.id,status:event?'ambiguous':'unverified',sources:['CoinGecko']})
   }
   return events.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)||a.id.localeCompare(b.id))
+}
+
+type ProviderPage<T>={data?:T[];meta?:{next_cursor?:string|null}}
+/** Merge bounded source pages before sorting so one slow stream cannot displace a newer event. */
+export async function providerPages<T>(read:(cursor?:string)=>Promise<CoingeckoResult<ProviderPage<T>>>,
+  label:string,gaps:string[]){
+  const rows:T[]=[]
+  const seen=new Set<string>()
+  let cursor:string|undefined
+  for(let page=0;page<3;page++){
+    const response=await read(cursor).catch(()=>null)
+    if(!response?.ok||response.stale||!Array.isArray(response.data?.data)){
+      gaps.push(label+' source unavailable')
+      return page===0?null:rows
+    }
+    rows.push(...response.data.data.filter(Boolean))
+    const next=response.data.meta?.next_cursor
+    if(!next)return rows
+    if(typeof next!=='string'||seen.has(next))break
+    seen.add(next)
+    cursor=next
+  }
+  gaps.push(label+' page limit reached')
+  return rows
 }
 
 export async function readLedger(period:Period,client?:CoingeckoClient,rpcUrl?:string):Promise<Ledger>{
@@ -104,27 +138,28 @@ export async function readLedger(period:Period,client?:CoingeckoClient,rpcUrl?:s
   let provider=false
   const decimals=new Map<string,number>()
   if(client){
-    const transfers=await getWalletTransfers(client,'solana',solana,{from,to,perPage:300}).catch(()=>null)
-    if(transfers?.ok && !transfers.stale && Array.isArray(transfers.data.data)){
+    const [transfers,trades]=await Promise.all([
+      providerPages<CoingeckoWalletTransfer>(cursor=>getWalletTransfers(client,'solana',solana,{from,to,perPage:300,cursor}),'Transfer',gaps),
+      providerPages<CoingeckoWalletTrade>(cursor=>getWalletTrades(client,'solana',solana,{from,to,perPage:300,cursor}),'Trade',gaps),
+    ])
+    if(transfers){
       provider=true
-      if(transfers.data.meta?.next_cursor)gaps.push('Transfer page limit reached')
-      for(const {id,attributes:a} of transfers.data.data){
+      for(const {id,attributes:a} of transfers){
         const key='solana:spl:'+a?.token_address
-        if(!id||!a?.tx_hash||!a.block_timestamp||!validAssetKey(key)||!/^\d+$/.test(a.amount_raw??'')||
-          !Number.isInteger(a.decimals)||!['in','out'].includes(a.direction??'')){gaps.push('Incomplete transfer');continue}
+        if(!id||!a?.tx_hash||!a.block_timestamp||!validAssetKey(key)||
+          (a.direction==='in'?a.to_address:a.from_address)!==solana||!/^\d+$/.test(a.amount_raw??'')||
+          !Number.isInteger(a.decimals)||a.decimals!<0||a.decimals!>255||!['in','out'].includes(a.direction??'')){gaps.push('Incomplete transfer');continue}
         decimals.set(key,a.decimals!)
         evidence.push({tx:a.tx_hash,id:'transfer:'+id,at:a.block_timestamp,kind:'transfer',
           legs:[{assetKey:key,deltaRaw:(a.direction==='out'?'-':'')+a.amount_raw,decimals:a.decimals!}]})
       }
-    }else gaps.push('Transfer source unavailable')
-    const trades=await getWalletTrades(client,'solana',solana,{from,to,perPage:300}).catch(()=>null)
-    if(trades?.ok && !trades.stale && Array.isArray(trades.data.data)){
+    }
+    if(trades){
       provider=true
-      if(trades.data.meta?.next_cursor)gaps.push('Trade page limit reached')
       const onchain=await chain
       for(const event of onchain?.events??[])for(const leg of event.legs)decimals.set(leg.assetKey,leg.decimals)
-      for(const {id,attributes:a} of trades.data.data){
-        if(!id||!a?.tx_hash||!a.block_timestamp||a.is_anomalous){gaps.push('Incomplete trade');continue}
+      for(const {id,attributes:a} of trades){
+        if(!id||!a?.tx_hash||!a.block_timestamp||a.is_anomalous||a.tx_from_address!==solana){gaps.push('Incomplete trade');continue}
         const legs:WalletLeg[]=[]
         for(const [mint,amount,sign] of [[a.from_token_address,a.from_token_amount,'-'],[a.to_token_address,a.to_token_amount,'']] as const){
           const key='solana:spl:'+mint
@@ -137,13 +172,15 @@ export async function readLedger(period:Period,client?:CoingeckoClient,rpcUrl?:s
         if(legs.length!==2){gaps.push('Trade precision unavailable');continue}
         evidence.push({tx:a.tx_hash,id:'swap:'+id,at:a.block_timestamp,kind:'swap',venue:a.pool_dex,legs})
       }
-    }else gaps.push('Trade source unavailable')
+    }
   }
   const confirmed=await chain
   if(!confirmed&&!provider)throw new Error('Unavailable')
   if(!confirmed)gaps.push('Chain and native SOL unavailable')
-  const events=mergeEvents(confirmed?.events??[],evidence).filter(e=>Date.parse(e.at)>=Date.parse(from)&&Date.parse(e.at)<Date.parse(to)&&
-    (!period.assetKey||e.legs.some(l=>l.assetKey===period.assetKey)))
+  const window=mergeEvents(confirmed?.events??[],evidence).filter(e=>Date.parse(e.at)>=Date.parse(from)&&Date.parse(e.at)<Date.parse(to))
+  const matching=new Set(window.filter(e=>e.legs.some(l=>l.assetKey===period.assetKey)).map(e=>e.tx))
+  const events=window.filter(e=>!period.assetKey||e.legs.some(l=>l.assetKey===period.assetKey)||
+    (e.kind==='fee' && matching.has(e.tx)))
   return {events,gaps:[...new Set(gaps)],asOf:new Date().toISOString(),native:confirmed?.native,
     ...(provider?{attribution:COINGECKO_ATTRIBUTION}:{})}
 }

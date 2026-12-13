@@ -1,8 +1,11 @@
+-- squawk-ignore-file ban-drop-view, ban-drop-table, ban-drop-column, ban-drop-function, require-concurrent-index-deletion
+-- Rollback only, after consumers are removed. Keep the teardown atomic under bounded locks.
 -- After any decisions or new ingestion, keep the visibility views installed. Roll back
 -- discovery only by disabling pagination in the API while retaining public_story_items.
 -- A full teardown is safe only on a pristine, never activated installation.
 begin;
 set local lock_timeout = '3s';
+set local statement_timeout = '60s';
 lock table atlas.entity_items,atlas.story_switch in access exclusive mode;
 do $$ begin
   if exists(select 1 from atlas.story_switch where reviewed)

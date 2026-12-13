@@ -20,7 +20,7 @@ import { hyperliquidDisplaySymbol, hyperliquidDisplayName } from '../hyperliquid
 import { readHistory as marketHistory, iso } from '../coingecko/market-reads.js'
 import type { CoingeckoClient } from '../coingecko/client.js'
 import { parseCalendarDate } from './dates.js'
-import { RELEASE_ENTITY_SLUGS } from './series.js'
+import { RELEASE_ENTITY_SLUGS, matchSeries } from './series.js'
 
 const REQUEST_TIMEOUT_MS = 10_000
 /** A move covers the 24h after the release starts. */
@@ -148,15 +148,16 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
     const series = entitySlug === 'meta' ? 'earnings' : 'economic'
     if (seriesId !== undefined && seriesId !== series) throw new CalendarHistoryParamError('Invalid seriesId')
     validateParams(entitySlug, before)
-    const cacheKey = `${entitySlug}|${before}`
+    const enriched = !!options.coingecko || seriesId !== undefined || entitySlug === 'meta'
+    const cacheKey = JSON.stringify([entitySlug,before,enriched])
     const cached = responseCache.get(cacheKey)
     if (cached && nowMs() - cached.at < responseTtlMs) return cached.body
 
     let failed = false
     try {
-      const read = await readHistory(entitySlug, before)
-      const body = await withMoves(read, () => { failed = true })
-      if (!failed && !options.coingecko) {
+      const read = await readHistory(entitySlug, before, enriched, () => { failed = true })
+      const body = await withMoves(read, enriched, () => { failed = true })
+      if (!failed && !enriched) {
         const now = nowMs()
         for (const [key, entry] of responseCache) {
           if (now - entry.at >= responseTtlMs) responseCache.delete(key)
@@ -184,7 +185,7 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
     }
   }
 
-  async function readHistory(entitySlug: string, before: string): Promise<HistoryRead> {
+  async function readHistory(entitySlug: string, before: string, enriched: boolean, onFailed: () => void): Promise<HistoryRead> {
     const entityRows = await readRows<EntityRow>('entities', new URLSearchParams({
       select: 'id,slug,name',
       slug: `eq.${entitySlug}`,
@@ -192,11 +193,11 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
       limit: '1',
     }))
     const entity = entityRead(entityRows[0])
-    if (!entity) throw new CalendarHistoryEntityError(entitySlug)
+    if (!entity || entity.slug !== entitySlug) throw new CalendarHistoryEntityError(entitySlug)
 
     const [releaseRows, marketRows] = await Promise.all([
       readRows<ReleaseRow>('event_releases', new URLSearchParams({
-        select: 'release_date,starts_at,source_title,period,unit,actual,estimate,previous' + (options.coingecko ? ',update_id' : ''),
+        select: 'release_date,starts_at,source_title,period,unit,actual,estimate,previous' + (enriched ? ',update_id' : ''),
         entity_id: `eq.${entity.id}`,
         series_id: entitySlug === 'meta' ? 'eq.earnings' : 'eq.economic',
         release_date: `lt.${before}`,
@@ -207,12 +208,13 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
         select: 'rank,symbol',
         entity_id: `eq.${entity.id}`,
         order: 'rank.asc',
-      })),
+      })).catch(() => { onFailed(); return [] }),
     ])
 
     const releases = releaseRows
       .map(releaseRead)
-      .filter((release): release is ReleaseRead => release !== null && release.date < before)
+      .filter((release): release is ReleaseRead => release !== null && release.date < before &&
+        (entitySlug === 'meta' ? release.title === 'META earnings' : matchSeries(release.title,'US')?.entitySlug === entitySlug))
       // PostgREST orders, but the projection keeps the contract against a
       // reshuffled or over-long answer: newest first, at most three.
       .sort((left, right) => right.date.localeCompare(left.date) || right.title.localeCompare(left.title))
@@ -270,6 +272,7 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
    */
   async function withMoves(
     read: HistoryRead,
+    enriched: boolean,
     onFailed: () => void,
   ): Promise<CalendarHistoryResponse> {
     const markets: CalendarHistoryMarket[] = read.markets.map((link) => ({
@@ -281,7 +284,7 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
     const releases: CalendarHistoryRelease[] = []
     const links = new Set<string>()
     let hasStory = false
-    if (options.coingecko) {
+    if (enriched) {
       const ids = read.releases.flatMap(r=>r.updateId && UUID_RE.test(r.updateId) ? [r.updateId] : [])
       await Promise.allSettled([
         readRows('public_story_items',new URLSearchParams({
@@ -295,15 +298,15 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
     for (const release of read.releases) {
       const moves = await Promise.all(read.markets.map(async (link): Promise<CalendarHistoryMove> => {
         const startsAtMs = release.startsAt === null ? null : Date.parse(release.startsAt)
-        const changePct = await moveFor(link.symbol, startsAtMs, onFailed)
+        const changePct = await moveFor(link.symbol, startsAtMs, onFailed, enriched)
         return { symbol: link.symbol, changePct }
       }))
       const reactions:NonNullable<CalendarHistoryRelease['reactions']> = []
       const start = Math.floor(Date.parse(release.startsAt ?? '')/HOUR_MS)*HOUR_MS
       const end = start+MOVE_WINDOW_MS
-      if (options.coingecko && Number.isFinite(start) && end<=nowMs()) {
+      if (enriched && Number.isFinite(start) && Date.parse(release.startsAt!)+MOVE_WINDOW_MS<=nowMs()) {
         // Only an explicit Atlas BTC link supports a Bitcoin spot comparison.
-        if (read.markets.some(m=>m.symbol==='BTC')) {
+        if (options.coingecko && read.markets.some(m=>m.symbol==='BTC')) {
           try {
             const h = await marketHistory(options.coingecko,{
               instrument:'coin:bitcoin',from:start,to:end,interval:'1h',currency:'USD',since:true,
@@ -322,7 +325,7 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
       releases.push({
         ...(hasStory ? {storySlug:read.entity.slug} : {}),
         ...(release.updateId && links.has(release.updateId) ? {updateId:release.updateId} : {}),
-        ...(options.coingecko ? {reactions} : {}),
+        ...(enriched ? {reactions} : {}),
         date: release.date,
         startsAt: release.startsAt,
         title: release.title,
@@ -344,11 +347,11 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
    * Hyperliquid call fails (reported to `onFailed` so the response stays
    * uncached and retryable).
    */
-  async function moveFor(symbol: string, startsAtMs: number | null, onFailed: () => void): Promise<number | null> {
+  async function moveFor(symbol: string, startsAtMs: number | null, onFailed: () => void, exact:boolean): Promise<number | null> {
     if (startsAtMs === null) return null
     const endMs = startsAtMs + MOVE_WINDOW_MS
     if (endMs > nowMs()) return null
-    const cacheKey = `${symbol}|${startsAtMs}`
+    const cacheKey = `${symbol}|${startsAtMs}|${exact}`
     const cached = moveCache.get(cacheKey)
     if (cached !== undefined) return cached
     if (!options.prices) return null
@@ -363,6 +366,14 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
       )
       onFailed()
       return null
+    }
+    if (exact) {
+      const first = Math.floor(startsAtMs/HOUR_MS)*HOUR_MS-HOUR_MS
+      const prices = new Map(candles.map(c => [c.timeMs,c.close]))
+      for (let hour = 0; hour <= 24; hour++) {
+        const price = prices.get(first+hour*HOUR_MS)
+        if (!price || !Number.isFinite(price) || price < 0) return null
+      }
     }
     const changePct = moveFromCandles(candles, startsAtMs)
     if (changePct === null) return null

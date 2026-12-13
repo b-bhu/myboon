@@ -1,5 +1,6 @@
 begin;
 set local lock_timeout = '3s';
+set local statement_timeout = '60s';
 create view atlas.latest_updates_by_asset with (security_invoker=true) as
 select t.*, case when t.approved_assets is null and t.entity_slug='solana' and t.entity_type='asset'
   then array['solana']::text[]

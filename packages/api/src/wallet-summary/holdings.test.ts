@@ -27,3 +27,13 @@ test('bad addresses avoid reads, unavailable holdings retry without reusing a di
   assert.equal((await app.request('/holdings?solana='+solana)).status,200)
   assert.equal((await app.request('/trading-result?solana='+solana+'&assetKey=solana:spl:'+solana)).status,404)
 })
+test('preserves exact Helius raw balances without changing existing Spot response fields',async()=>{
+  const {createSpotBalances}=await import('../spot/balances.js')
+  const original=globalThis.fetch
+  try{
+    globalThis.fetch=async()=>new Response('{"result":{"items":[{"interface":"FungibleToken","id":"'+solana+'","token_info":{"balance":100000000000000007,"decimals":9}}]}}')
+    const data=await createSpotBalances({heliusRpcUrl:'https://example.test'}).fetchWalletBalances(solana)
+    assert.equal(joinHoldings(data,[],0).items[0]?.quantityRaw,'100000000000000007')
+    assert.equal(Object.hasOwn(data.tokens[0],'kind'),false)
+  }finally{globalThis.fetch=original}
+})
