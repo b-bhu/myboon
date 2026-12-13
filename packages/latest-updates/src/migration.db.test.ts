@@ -6,12 +6,15 @@ import { createThrowawayDatabase, MIGRATIONS_DIR, ROLLBACKS_DIR } from '../../at
 import { loadBundle } from './store.js';
 
 const version = '20261213120000_atlas_latest_update_body';
+const assetVersion = '20261213130000_atlas_editorial_assets';
 const adminUrl = process.env.LU_TEST_ADMIN_URL?.trim() ?? '';
 
 // A populated pre-migration DB catches cases missed by a clean worker setup.
 it.skipIf(!adminUrl)('upgrades a legacy feed, limits timeline access and refuses lossy rollback', async () => {
   const forward = await readFile(join(MIGRATIONS_DIR, version + '.sql'), 'utf8');
   const rollback = await readFile(join(ROLLBACKS_DIR, version + '.down.sql'), 'utf8');
+  const assetsUp = await readFile(join(MIGRATIONS_DIR, assetVersion + '.sql'), 'utf8');
+  const assetsDown = await readFile(join(ROLLBACKS_DIR, assetVersion + '.down.sql'), 'utf8');
   const db = await createThrowawayDatabase(adminUrl, { before: version });
   const client = new pg.Client({ connectionString: db.url });
   try {
@@ -33,10 +36,17 @@ it.skipIf(!adminUrl)('upgrades a legacy feed, limits timeline access and refuses
     const read = async () => (await client.query('select body from atlas.latest_update_timeline order by headline')).rows;
     expect(await read()).toEqual([{ body: 'News\n\nContext\n\nOutlook' }]);
     const { rows: [fresh] } = await client.query("select id, main_entity_id, now() as clock from atlas.entity_items where item_key = 'news-2'");
+    // The current worker also reads ranked candidates. Exercise it only once
+    // both migrations are installed, then unwind dependencies in reverse.
+    await client.query(assetsUp);
+    expect((await client.query('select approved_assets from atlas.latest_update_timeline')).rows).toEqual([{ approved_assets: null }]);
     const memory = await loadBundle(client, {
       entityId: fresh.main_entity_id, slug: 'solana', newestItemId: fresh.id, newestOccurredAt: fresh.clock.toISOString(), errorCount: 0,
     }, { now: fresh.clock, windowHours: 24 });
     expect(memory?.last_update?.text).toBe('Legacy\n\nNews\n\nContext\n\nOutlook');
+    expect(memory?.candidateKeys).toEqual([]);
+    await client.query(assetsDown);
+    expect(await read()).toEqual([{ body: 'News\n\nContext\n\nOutlook' }]);
     await client.query(rollback);
     expect((await client.query('select what_happened from atlas.latest_updates')).rows).toEqual([{ what_happened: 'News' }]);
     await client.query(forward);

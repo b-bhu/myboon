@@ -16,6 +16,13 @@ create function atlas.invalidate_story_review() returns trigger language plpgsql
 begin
   if (new.title,new.summary,new.main_entity_id,new.occurred_at,new.status,new.merged_into_id,new.signal_id)
       is distinct from (old.title,old.summary,old.main_entity_id,old.occurred_at,old.status,old.merged_into_id,old.signal_id) then
+    -- The generic admin undo restores the complete logged row after its
+    -- optimistic check. Keep the original review in that restored context,
+    -- but never reuse a revision that an outstanding review may still hold.
+    if new.story_revision < old.story_revision then
+      new.story_revision := old.story_revision + 1;
+      return new;
+    end if;
     new.story_revision := old.story_revision + 1;
     new.story_automated := null;
     new.story_reason := null;
