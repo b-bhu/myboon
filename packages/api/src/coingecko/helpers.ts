@@ -78,7 +78,7 @@ export function timestampMs(value: string | number): number | undefined {
  * to null, so a missing value never turns into 0.
  */
 export function parseDecimal(value: string | null | undefined): number | null {
-  if (value === null || value === undefined) return null
+  if (typeof value !== 'string') return null
   const trimmed = value.trim()
   if (trimmed === '') return null
   const parsed = Number(trimmed)
