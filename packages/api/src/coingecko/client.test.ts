@@ -144,7 +144,7 @@ test('a 5xx with no usable cache returns upstream_error, not cached', async () =
   const { now } = clock()
   const client = clientWith(fetchImpl, now)
   const result = await client.get(TOKENS_PATH, { address: 'abc' }, POLICY)
-  assert.deepEqual(result, { ok: false, reason: 'upstream_error', status: 503 })
+  assert.deepEqual(result, { ok: false, reason: 'upstream_error', status: 503, errorMessage: 'upstream exploded' })
   await client.get(TOKENS_PATH, { address: 'abc' }, POLICY)
   assert.equal(calls.length, 2) // the failure was not cached: the retry reached upstream
 })
@@ -159,7 +159,63 @@ test('a 5xx past staleMs returns upstream_error instead of the exhausted cache',
   upcoming = json('upstream exploded', 500)
   const result = await client.get(TOKENS_PATH, { address: 'abc' }, POLICY)
   assert.equal(calls.length, 2)
-  assert.deepEqual(result, { ok: false, reason: 'upstream_error', status: 500 })
+  assert.deepEqual(result, { ok: false, reason: 'upstream_error', status: 500, errorMessage: 'upstream exploded' })
+})
+
+test('a 400 keeps CoinGecko status.error_message so callers can tell an unsupported pool from bad input', async () => {
+  // Live body captured 2026-12-13 from liquidity_events on an Orca pool.
+  const body = {
+    status: {
+      timestamp: '2026-12-13T07:10:00.000+00:00',
+      error_code: 400,
+      error_message: 'Liquidity events are not tracked for this network or DEX.',
+    },
+  }
+  const { fetchImpl } = recorder(() => json(body, 400))
+  const client = clientWith(fetchImpl, clock().now)
+  const result = await client.get(TOKENS_PATH, { address: 'abc' }, POLICY)
+  assert.deepEqual(result, {
+    ok: false,
+    reason: 'upstream_error',
+    status: 400,
+    errorMessage: 'Liquidity events are not tracked for this network or DEX.',
+  })
+})
+
+test('errorMessage falls back to error/errors strings, then plain text, collapsed and cut to 200 chars', async () => {
+  const cases: { response: Response; expected: string | undefined }[] = [
+    { response: json({ error: 'invalid vs_currency' }, 422), expected: 'invalid vs_currency' },
+    { response: json({ errors: ['bad page', 'bad sort'] }, 400), expected: 'bad page; bad sort' },
+    { response: new Response('  Bad\n\n   Gateway  ', { status: 502 }), expected: 'Bad Gateway' },
+    { response: new Response(`<html>${'x'.repeat(500)}</html>`, { status: 500 }), expected: `<html>${'x'.repeat(194)}` },
+    { response: new Response('', { status: 500 }), expected: undefined },
+  ]
+  for (const { response, expected } of cases) {
+    const client = clientWith(recorder(() => response).fetchImpl, clock().now)
+    const result = await client.get(TOKENS_PATH, { address: 'abc' }, POLICY)
+    assert.ok(!result.ok)
+    assert.equal(result.errorMessage, expected)
+    if (expected === undefined) assert.ok(!('errorMessage' in result), 'an empty body omits errorMessage')
+  }
+})
+
+test('errorMessage redacts the api key and an unreadable body never throws', async () => {
+  const leaky = json({ status: { error_code: 401, error_message: `key ${KEY} is not on this plan` } }, 401)
+  const client = clientWith(recorder(() => leaky).fetchImpl, clock().now)
+  const result = await client.get(TOKENS_PATH, { address: 'abc' }, POLICY)
+  assert.deepEqual(result, {
+    ok: false,
+    reason: 'plan_required',
+    status: 401,
+    errorMessage: 'key [redacted] is not on this plan',
+  })
+  assert.ok(!JSON.stringify(result).includes(KEY))
+
+  const broken = new Response('boom', { status: 500 })
+  Object.defineProperty(broken, 'text', { value: () => Promise.reject(new Error(`read failed ${KEY}`)) })
+  const brokenClient = clientWith(recorder(() => broken).fetchImpl, clock().now)
+  const brokenResult = await brokenClient.get(TOKENS_PATH, { address: 'abc' }, POLICY)
+  assert.deepEqual(brokenResult, { ok: false, reason: 'upstream_error', status: 500 })
 })
 
 test('a thrown fetch error becomes upstream_error and never throws out of get', async () => {
@@ -216,10 +272,10 @@ test('401 and 403 return plan_required with the status, are not cached and log o
   const time = clock()
   const client = clientWith(fetchImpl, time.now)
   const first = await client.get(TOKENS_PATH, { address: 'a' }, POLICY)
-  assert.deepEqual(first, { ok: false, reason: 'plan_required', status: 401 })
+  assert.deepEqual(first, { ok: false, reason: 'plan_required', status: 401, errorMessage: 'denied' })
   upcoming = json('denied', 403)
   const second = await client.get(TOKENS_PATH, { address: 'b' }, POLICY)
-  assert.deepEqual(second, { ok: false, reason: 'plan_required', status: 403 })
+  assert.deepEqual(second, { ok: false, reason: 'plan_required', status: 403, errorMessage: 'denied' })
   assert.equal(calls.length, 2) // not cached: both calls reached upstream
   assert.equal(warn.mock.calls.length, 1) // one line per minute at most
   const line = String(warn.mock.calls[0].arguments[0])
@@ -272,7 +328,7 @@ test('a 429 starts a cooldown of Retry-After seconds and stale fallback applies'
   time.advance(2000) // A is past freshMs and still inside staleMs; B has no cache
   upcoming = json('slow down', 429, { 'retry-after': '30' })
   const throttled = await client.get<{ value: number }>(TOKENS_PATH, { address: 'B' }, policy)
-  assert.deepEqual(throttled, { ok: false, reason: 'rate_limited', status: 429 })
+  assert.deepEqual(throttled, { ok: false, reason: 'rate_limited', status: 429, errorMessage: 'slow down' })
   assert.equal(calls.length, 2)
   const stale = await client.get<{ value: number }>(TOKENS_PATH, { address: 'A' }, policy)
   assert.deepEqual(stale, { ok: true, data: { value: 1 }, fetchedAt: first.fetchedAt, stale: true })
@@ -294,7 +350,7 @@ test('a 429 without Retry-After cools down for the 60s default', async () => {
   const time = clock()
   const client = clientWith(fetchImpl, time.now, { rpm: 60 })
   const result = await client.get(TOKENS_PATH, { address: 'A' }, POLICY)
-  assert.deepEqual(result, { ok: false, reason: 'rate_limited', status: 429 })
+  assert.deepEqual(result, { ok: false, reason: 'rate_limited', status: 429, errorMessage: 'slow down' })
   time.advance(59_999)
   const blocked = await client.get(TOKENS_PATH, { address: 'A' }, POLICY)
   assert.deepEqual(blocked, { ok: false, reason: 'rate_limited' })

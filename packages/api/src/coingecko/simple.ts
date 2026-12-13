@@ -1,11 +1,12 @@
 // #1207: typed CoinGecko onchain simple token price:
 // GET /onchain/simple/networks/{network}/token_price/{addresses}
-// Returns CoingeckoResult; never throws for an upstream problem. The Beta
-// response is keyed by address, empty when nothing matched, and partial: every
-// field is optional. Unknown addresses are silently dropped upstream.
+// Returns CoingeckoResult; never throws for an upstream problem. The response
+// is JSON:API: data.attributes holds address -> decimal-string maps, one per
+// requested metric (token_prices always, the others only with their include
+// flag). Every field is optional. Unknown addresses are silently dropped upstream.
 import type { CoingeckoClient, CoingeckoResult } from './client.js'
 import {
-  COINGECKO_BATCH_LIMIT_FAILURE,
+  COINGECKO_INVALID_INPUT_FAILURE,
   COINGECKO_DEFAULT_NETWORK,
   CoingeckoAddressLimitError,
   coingeckoAddressList,
@@ -13,32 +14,40 @@ import {
 } from './helpers.js'
 import { COINGECKO_TOKEN_PRICE_POLICY } from './policies.js'
 
-/** One token's price fields (USD); optional because the Beta payload is partial per token. */
-export interface CoingeckoTokenPrice {
-  usd?: number
-  usd_market_cap?: number
-  usd_fdv?: number
-  usd_24h_vol?: number
-  usd_24h_change?: number
-  usd_total_reserve?: number
-  last_updated?: string
-}
+/** Address -> decimal string (USD); parse with parseDecimal. */
+export type CoingeckoPriceMap = Record<string, string | null>
 
-/** Address -> price fields; `{}` when no address has price data. */
-export type CoingeckoTokenPrices = Record<string, CoingeckoTokenPrice>
+/** GET /onchain/simple/networks/{network}/token_price/{addresses} (live shape, 2026-12-13). */
+export interface CoingeckoTokenPrices {
+  data?: {
+    id?: string
+    type?: string // "simple_token_price"
+    attributes?: {
+      token_prices?: CoingeckoPriceMap
+      /** Only with include_market_cap. */
+      market_cap_usd?: CoingeckoPriceMap
+      /** Only with include_24hr_vol. */
+      h24_volume_usd?: CoingeckoPriceMap
+      /** Only with include_24hr_price_change. */
+      h24_price_change_percentage?: CoingeckoPriceMap
+      /** Only with include_total_reserve_in_usd. */
+      total_reserve_in_usd?: CoingeckoPriceMap
+    }
+  }
+}
 
 export interface CoingeckoTokenPriceOptions {
   /** Onchain network id; omitted keeps COINGECKO_DEFAULT_NETWORK ('solana'). */
   network?: string
-  /** include_market_cap: add usd_market_cap to each token. */
+  /** include_market_cap: add data.attributes.market_cap_usd. */
   includeMarketCap?: boolean
   /** mcap_fdv_fallback: fall back to FDV where market cap is missing. */
   mcapFdvFallback?: boolean
-  /** include_24hr_vol: add usd_24h_vol. */
+  /** include_24hr_vol: add data.attributes.h24_volume_usd. */
   include24hrVol?: boolean
-  /** include_24hr_price_change: add usd_24h_change. */
+  /** include_24hr_price_change: add data.attributes.h24_price_change_percentage. */
   include24hrPriceChange?: boolean
-  /** include_total_reserve_in_usd: add usd_total_reserve. */
+  /** include_total_reserve_in_usd: add data.attributes.total_reserve_in_usd. */
   includeTotalReserveInUsd?: boolean
   /** include_inactive_source: also return prices for tokens on paused sources. */
   includeInactiveSource?: boolean
@@ -59,7 +68,7 @@ export async function getTokenPrices(
   try {
     path = `/onchain/simple/networks/${encodeURIComponent(network)}/token_price/${coingeckoAddressList(addresses)}`
   } catch (error) {
-    if (error instanceof CoingeckoAddressLimitError) return { ok: false, reason: COINGECKO_BATCH_LIMIT_FAILURE }
+    if (error instanceof CoingeckoAddressLimitError) return { ok: false, reason: COINGECKO_INVALID_INPUT_FAILURE }
     throw error
   }
   const query = dropUndefined({

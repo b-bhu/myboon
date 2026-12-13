@@ -12,10 +12,18 @@ export type CoingeckoFailure =
   | 'plan_required'
   | 'upstream_error'
   | 'timeout'
+  /** Rejected before any upstream call: the caller's input broke a documented limit. */
+  | 'invalid_input'
 
 export type CoingeckoResult<T> =
   | { ok: true; data: T; fetchedAt: number; stale: boolean }
-  | { ok: false; reason: CoingeckoFailure; status?: number }
+  | {
+      ok: false
+      reason: CoingeckoFailure
+      status?: number
+      /** CoinGecko's own error text (status.error_message or the body), trimmed to 200 chars, key redacted. */
+      errorMessage?: string
+    }
 
 export interface CoingeckoClient {
   get<T>(
@@ -35,11 +43,12 @@ const PRO_API_KEY_HEADER='x-cg-pro-api-key'
 const DEMO_API_KEY_HEADER='x-cg-demo-api-key'
 const DEFAULT_RETRY_AFTER_SECONDS = 60
 const MAX_RETRY_AFTER_SECONDS = 300
+const MAX_ERROR_MESSAGE_CHARS = 200
 
 /** A settled upstream outcome, shared with callers that joined it in flight. */
 type DataOutcome = { kind: 'data'; data: unknown; fetchedAt: number }
 type NotFoundOutcome = { kind: 'not_found'; fetchedAt: number }
-type FailureOutcome = { kind: 'failure'; reason: CoingeckoFailure; status?: number }
+type FailureOutcome = { kind: 'failure'; reason: CoingeckoFailure; status?: number; errorMessage?: string }
 type Outcome = DataOutcome | NotFoundOutcome | FailureOutcome
 type CacheEntry = DataOutcome | NotFoundOutcome
 
@@ -127,13 +136,13 @@ export function createCoingeckoClient(options: {
       }
       if (response.status === 401 || response.status === 403) {
         logPlanOnce(path, response.status)
-        return { kind: 'failure', reason: 'plan_required', status: response.status }
+        return failureWithBody('plan_required', response)
       }
       if (response.status === 429) {
         cooldownUntil = now() + retryAfterSeconds(response.headers) * 1000
-        return { kind: 'failure', reason: 'rate_limited', status: 429 }
+        return failureWithBody('rate_limited', response)
       }
-      if (!response.ok) return { kind: 'failure', reason: 'upstream_error', status: response.status }
+      if (!response.ok) return failureWithBody('upstream_error', response)
       const outcome: DataOutcome = { kind: 'data', data: await response.json(), fetchedAt: now() }
       store(key, outcome)
       return outcome
@@ -145,6 +154,13 @@ export function createCoingeckoClient(options: {
     } finally {
       clearTimeout(abortTimer)
     }
+  }
+
+  async function failureWithBody(reason: CoingeckoFailure, response: Response): Promise<FailureOutcome> {
+    const errorMessage = await readErrorMessage(response, apiKey)
+    return errorMessage === undefined
+      ? { kind: 'failure', reason, status: response.status }
+      : { kind: 'failure', reason, status: response.status, errorMessage }
   }
 
   function asResult<T>(outcome: Outcome, key: string, policy: CoingeckoPolicy): CoingeckoResult<T> {
@@ -164,9 +180,12 @@ export function createCoingeckoClient(options: {
     if (cached?.kind === 'data' && now() - cached.fetchedAt < policy.staleMs) {
       return { ok: true, data: cached.data as T, fetchedAt: cached.fetchedAt, stale: true }
     }
-    return failure.status === undefined
-      ? { ok: false, reason: failure.reason }
-      : { ok: false, reason: failure.reason, status: failure.status }
+    return {
+      ok: false,
+      reason: failure.reason,
+      ...(failure.status === undefined ? {} : { status: failure.status }),
+      ...(failure.errorMessage === undefined ? {} : { errorMessage: failure.errorMessage }),
+    }
   }
 
   function store(key: string, entry: CacheEntry): void {
@@ -223,6 +242,49 @@ function queryString(query: Record<string, string | number | boolean | undefined
   }
   const serialized = params.toString()
   return serialized === '' ? '' : `?${serialized}`
+}
+
+/**
+ * CoinGecko's error text from a failed response: status.error_message, else an
+ * error/errors string, else the raw body. The key is replaced with [redacted]
+ * before whitespace is collapsed and the text cut to 200 chars. A body that
+ * cannot be read yields undefined; this never throws.
+ */
+async function readErrorMessage(response: Response, apiKey: string | undefined): Promise<string | undefined> {
+  let body: string
+  try {
+    body = await response.text()
+  } catch {
+    return undefined
+  }
+  let message = body
+  try {
+    message = jsonErrorMessage(JSON.parse(body)) ?? body
+  } catch {
+    // not JSON: keep the plain text
+  }
+  const redacted = apiKey ? message.split(apiKey).join('[redacted]') : message
+  const cleaned = redacted.replace(/\s+/g, ' ').trim().slice(0, MAX_ERROR_MESSAGE_CHARS)
+  return cleaned === '' ? undefined : cleaned
+}
+
+function jsonErrorMessage(json: unknown): string | undefined {
+  if (typeof json === 'string') return json
+  if (!isRecord(json)) return undefined
+  const status = json['status']
+  if (isRecord(status) && typeof status['error_message'] === 'string') return status['error_message']
+  for (const field of ['error', 'errors']) {
+    const value = json[field]
+    if (typeof value === 'string') return value
+    if (Array.isArray(value) && value.every((item): item is string => typeof item === 'string')) {
+      return value.join('; ')
+    }
+  }
+  return undefined
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** Retry-After in whole seconds: default 60, capped at 300, anything unreadable is the default. */

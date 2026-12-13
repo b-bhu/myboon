@@ -8,7 +8,7 @@
 // network in one call must belong to the same VM family (mixed families answer
 // 400 upstream) — MyBoon callers pass ['solana']. Documented caps and window
 // rules are rejected before any upstream call and map to the shared pre-call
-// 400 failure, upstream_error: per-page caps (300 pnl/trades/transfers, 100
+// failure, invalid_input: per-page caps (300 pnl/trades/transfers, 100
 // balances), an empty network list, and a from/to pair that is one-sided,
 // unparseable, inverted or wider than 30 days (omitting both covers the most
 // recent 7 days upstream). Trades and transfers paginate by cursor
@@ -18,7 +18,7 @@
 // `amount_raw` are always present, and empty or partial payloads never throw.
 // Native token transfers (SOL on Solana) are not supported upstream yet.
 import type { CoingeckoClient, CoingeckoResult } from './client.js'
-import { COINGECKO_BATCH_LIMIT_FAILURE, dropUndefined } from './helpers.js'
+import { COINGECKO_INVALID_INPUT_FAILURE, dropUndefined, timestampMs } from './helpers.js'
 import {
   COINGECKO_WALLET_BALANCES_POLICY,
   COINGECKO_WALLET_PNL_POLICY,
@@ -276,21 +276,6 @@ function walletNetworkList(networks: readonly string[]): string {
   return networks.map((network) => encodeURIComponent(network)).join(',')
 }
 
-/** ISO-8601 datetime or unix (seconds or milliseconds), or undefined if unreadable. */
-function timestampMs(value: string | number): number | undefined {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? (value > 1e12 ? value : value * 1000) : undefined
-  }
-  const trimmed = value.trim()
-  if (trimmed === '') return undefined
-  if (/^\d+$/.test(trimmed)) {
-    const secondsOrMs = Number(trimmed)
-    return secondsOrMs > 1e12 ? secondsOrMs : secondsOrMs * 1000
-  }
-  const parsed = Date.parse(trimmed)
-  return Number.isNaN(parsed) ? undefined : parsed
-}
-
 /**
  * from/to validation shared by the trades and transfers endpoints: the pair
  * must come together (exactly one is an upstream 400), parse, keep `from` at
@@ -315,7 +300,7 @@ function perPageOk(perPage: number | undefined, maxPerPage: number): boolean {
 }
 
 function rejectPreCall(): CoingeckoResult<never> {
-  return { ok: false, reason: COINGECKO_BATCH_LIMIT_FAILURE }
+  return { ok: false, reason: COINGECKO_INVALID_INPUT_FAILURE }
 }
 
 export async function getWalletPnl(

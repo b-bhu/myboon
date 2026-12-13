@@ -10,7 +10,7 @@
 // a parameter. The Beta endpoints may return partial or empty payloads: every
 // field is optional and nothing here shapes the data, so nothing throws on it.
 import type { CoingeckoClient, CoingeckoResult } from './client.js'
-import { COINGECKO_BATCH_LIMIT_FAILURE, dropUndefined } from './helpers.js'
+import { COINGECKO_INVALID_INPUT_FAILURE, dropUndefined } from './helpers.js'
 import {
   COINGECKO_TOKEN_HOLDERS_CHART_POLICY,
   COINGECKO_TOKEN_INFO_POLICY,
@@ -19,10 +19,12 @@ import {
   COINGECKO_TOKEN_RECENTLY_UPDATED_POLICY,
   COINGECKO_TOKEN_TOP_HOLDERS_POLICY,
 } from './policies.js'
+import type { CoingeckoOnchainPool } from './pools.js'
 import type {
   CoingeckoPoolsInclude,
   CoingeckoPool,
   CoingeckoPoolIncluded,
+  CoingeckoResourceIdentifier,
   CoingeckoSearchPoolsMeta,
 } from './search.js'
 
@@ -35,13 +37,7 @@ const TOP_HOLDERS_MAX_OTHER = 50
 
 // ---- shared resource shapes -------------------------------------------------
 
-/** A JSON:API resource reference, e.g. a related pool. */
-export interface CoingeckoResourceIdentifier {
-  id?: string
-  type?: string
-}
-
-/** Image variants carried by the token payloads. */
+/** Image variants carried by the token info payloads (`image`). */
 export interface CoingeckoTokenImage {
   large?: string
   small?: string
@@ -63,7 +59,7 @@ export interface CoingeckoTokenAttributes {
   name?: string
   symbol?: string
   decimals?: number
-  image_url?: CoingeckoTokenImage
+  image_url?: string | null
   coingecko_coin_id?: string | null
   twitter_handle?: string | null
   telegram_handle?: string | null
@@ -81,7 +77,9 @@ export interface CoingeckoTokenAttributes {
   fdv_usd?: string | null
   market_cap_fdv_ratio?: number | null
   volume_usd?: Record<string, string>
-  total_supply?: number | null
+  total_supply?: string | null
+  normalized_total_supply?: string | null
+  market_cap_usd?: string | null
   circulating_supply?: number | null
   sentiment_votes_up_percentage?: number | null
   sentiment_votes_down_percentage?: number | null
@@ -106,15 +104,16 @@ export interface CoingeckoTokenMeta {
   base?: CoingeckoResourceIdentifier
 }
 
+/** With include=top_pools, `included` holds pool resources (not tokens). */
 export interface CoingeckoTokenResponse {
   data?: CoingeckoToken
-  included?: CoingeckoPoolIncluded[]
+  included?: CoingeckoOnchainPool[]
   meta?: CoingeckoTokenMeta
 }
 
 export interface CoingeckoTokensMultiResponse {
   data?: CoingeckoToken[]
-  included?: CoingeckoPoolIncluded[]
+  included?: CoingeckoOnchainPool[]
   meta?: CoingeckoTokenMeta
 }
 
@@ -141,20 +140,63 @@ export interface CoingeckoTokenInfoAttributes {
   total_transactions?: number | null
   total_web_users?: number | null
   total_dapps?: number | null
+  image_url?: string | null
+  banner_image_url?: string | null
+  websites?: string[]
+  farcaster_url?: string | null
+  zora_url?: string | null
+  gt_score_details?: { pool?: number; transaction?: number; creation?: number; info?: number; holders?: number }
+  gt_verified?: boolean
+  categories?: string[]
+  gt_category_ids?: string[]
+  holders?: CoingeckoTokenHolders
+  /** e.g. "no"; read by token-safety. */
+  mint_authority?: string | null
+  /** e.g. "no"; read by token-safety. */
+  freeze_authority?: string | null
+  /** A string such as "unknown", not a boolean. */
+  is_honeypot?: string | null
+  is_nsfw?: boolean
+  developer_address?: string | null
+  developer_holding_percentage?: string | null
+  /** Seen on info_recently_updated. */
+  metadata_updated_at?: string
+}
+
+/** Holder count and distribution on token info; percentages are decimal strings. */
+export interface CoingeckoTokenHolders {
+  count?: number
+  distribution_percentage?: { top_10?: string; '11_20'?: string; '21_40'?: string; rest?: string }
+  last_updated?: string
+}
+
+/** relationships.pool on pool info tokens, relationships.network on info_recently_updated. */
+export interface CoingeckoTokenInfoRelationships {
+  pool?: { data?: CoingeckoResourceIdentifier }
+  network?: { data?: CoingeckoResourceIdentifier }
 }
 
 export interface CoingeckoTokenInfo {
   id?: string
   type?: string
   attributes?: CoingeckoTokenInfoAttributes
+  relationships?: CoingeckoTokenInfoRelationships
 }
 
 export interface CoingeckoTokenInfoResponse {
   data?: CoingeckoTokenInfo
 }
 
+/** A `type: "network"` resource embedded by info_recently_updated with include=network. */
+export interface CoingeckoNetworkIncluded {
+  id?: string
+  type?: string
+  attributes?: { name?: string; coingecko_asset_platform_id?: string }
+}
+
 export interface CoingeckoTokensInfoRecentlyUpdatedResponse {
   data?: CoingeckoTokenInfo[]
+  included?: CoingeckoNetworkIncluded[]
 }
 
 /** Pools of one token: the same pool resource shape as searchPools. */
@@ -164,39 +206,46 @@ export interface CoingeckoTokenPoolsResponse {
   meta?: CoingeckoSearchPoolsMeta
 }
 
-// ---- Beta holders payloads: fields optional, shape still evolving upstream ----
+// ---- Beta holders payloads (live shapes, 2026-12-13); every field optional ----
 
-/** Per-holder PnL returned when include_pnl_details is set (Beta). */
-export interface CoingeckoTokenHolderPnl {
-  usd?: number
-  usd_pct?: number
-  nat_currency?: number
-  nat_currency_pct?: number
-  nat_currency_symbol?: string
-}
-
-export interface CoingeckoTokenTopHolder {
-  address?: string
+/**
+ * One top holder. The PnL fields and buy/sell counts were null for every
+ * holder in the live BONK and JUP samples, so only their nullability is verified.
+ */
+export interface CoingeckoTopHolder {
   rank?: number
-  share_percentage?: number
-  share_percentage_str?: string
-  timestamp?: string | number
-  pnl?: CoingeckoTokenHolderPnl
+  address?: string
+  label?: string | null
+  amount?: string
+  percentage?: string
+  value?: string
+  average_buy_price_usd?: string | null
+  total_buy_count?: number | null
+  total_sell_count?: number | null
+  unrealized_pnl_usd?: string | null
+  unrealized_pnl_percentage?: string | null
+  realized_pnl_usd?: string | null
+  realized_pnl_percentage?: string | null
+  explorer_url?: string
 }
 
+/** `data` is one object; the holders sit under data.attributes.holders. */
 export interface CoingeckoTokenTopHoldersResponse {
-  data?: CoingeckoTokenTopHolder[]
+  data?: {
+    id?: string
+    type?: string // "top_holder"
+    attributes?: { last_updated_at?: string; holders?: CoingeckoTopHolder[] }
+  }
 }
 
-export interface CoingeckoTokenHoldersChartPoint {
-  timestamp?: string | number
-  /** Point value: the upstream field name is still evolving (Beta), so both spellings stay optional. */
-  holders?: number
-  holder_count?: number
-}
-
+/** data.attributes.token_holders_list: [ISO timestamp, holder count] pairs. */
 export interface CoingeckoTokenHoldersChartResponse {
-  data?: CoingeckoTokenHoldersChartPoint[]
+  data?: {
+    id?: string
+    type?: string // "token_holders_snapshot"
+    attributes?: { token_holders_list?: readonly (readonly [string, number])[] }
+  }
+  meta?: { token?: { name?: string; symbol?: string; coingecko_coin_id?: string | null; address?: string } }
 }
 
 // ---- query options and functions -------------------------------------------
@@ -237,7 +286,7 @@ export async function getTokensMulti(
   options: CoingeckoTokenOptions = {},
 ): Promise<CoingeckoResult<CoingeckoTokensMultiResponse>> {
   if (addresses.length > COINGECKO_TOKENS_MULTI_MAX_ADDRESSES) {
-    return { ok: false, reason: COINGECKO_BATCH_LIMIT_FAILURE }
+    return { ok: false, reason: COINGECKO_INVALID_INPUT_FAILURE }
   }
   return client.get(
     `/onchain/networks/${encodeURIComponent(network)}/tokens/multi/${addresses
@@ -341,7 +390,7 @@ export async function getTokenTopHolders(
   const { holders } = options
   const maxHolders = network === 'solana' ? TOP_HOLDERS_MAX_SOLANA : TOP_HOLDERS_MAX_OTHER
   if (holders !== undefined && holders > maxHolders) {
-    return { ok: false, reason: COINGECKO_BATCH_LIMIT_FAILURE }
+    return { ok: false, reason: COINGECKO_INVALID_INPUT_FAILURE }
   }
   return client.get(
     `/onchain/networks/${encodeURIComponent(network)}/tokens/${encodeURIComponent(address)}/top_holders`,

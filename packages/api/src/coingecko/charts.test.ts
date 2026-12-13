@@ -86,7 +86,7 @@ test('getPoolOhlcv rejects more than 1000 rows before any client call', async ()
   const { client, calls } = mockClient()
   assert.equal(COINGECKO_OHLCV_MAX_ROWS, 1000)
   const rejected = await getPoolOhlcv(client, 'solana', 'p', 'day', { limit: COINGECKO_OHLCV_MAX_ROWS + 1 })
-  assert.deepEqual(rejected, { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(rejected, { ok: false, reason: 'invalid_input' })
   assert.equal(calls.length, 0)
   await getPoolOhlcv(client, 'solana', 'p', 'day', { limit: COINGECKO_OHLCV_MAX_ROWS })
   assert.equal(calls.length, 1)
@@ -115,7 +115,7 @@ test('getTokenOhlcv builds the token path, passes include_inactive_source and dr
   assert.deepEqual(calls[0].policy, COINGECKO_OHLCV_POLICY)
 
   const capped = await getTokenOhlcv(client, 'solana', 't', 'second', { limit: COINGECKO_OHLCV_MAX_ROWS + 1 })
-  assert.deepEqual(capped, { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(capped, { ok: false, reason: 'invalid_input' })
   assert.equal(calls.length, 1)
 })
 
@@ -156,21 +156,21 @@ test('getPoolTradesRange rejects unparseable, inverted and over-30-day windows b
 
   assert.deepEqual(await getPoolTradesRange(client, 'solana', 'p', 'not-a-date', '2024-01-02'), {
     ok: false,
-    reason: 'upstream_error',
+    reason: 'invalid_input',
   })
   assert.deepEqual(await getPoolTradesRange(client, 'solana', 'p', '', '2024-01-02'), {
     ok: false,
-    reason: 'upstream_error',
+    reason: 'invalid_input',
   })
   // inverted window
   assert.deepEqual(await getPoolTradesRange(client, 'solana', 'p', '2024-01-02', '2024-01-01'), {
     ok: false,
-    reason: 'upstream_error',
+    reason: 'invalid_input',
   })
   // 30 days and 1 second over unix seconds
   assert.deepEqual(
     await getPoolTradesRange(client, 'solana', 'p', 1_700_000_000, 1_700_000_000 + COINGECKO_TRADES_RANGE_MAX_WINDOW_MS / 1000 + 1),
-    { ok: false, reason: 'upstream_error' },
+    { ok: false, reason: 'invalid_input' },
   )
   assert.equal(calls.length, 0)
 })
@@ -251,11 +251,11 @@ test('getTokenTradesRange rejects bad windows, applies both range policies and p
 
   assert.deepEqual(await getTokenTradesRange(client, 'solana', 't', '2024-02-02', '2024-02-01'), {
     ok: false,
-    reason: 'upstream_error',
+    reason: 'invalid_input',
   })
   assert.deepEqual(await getTokenTradesRange(client, 'solana', 't', 'x', 1), {
     ok: false,
-    reason: 'upstream_error',
+    reason: 'invalid_input',
   })
   assert.equal(calls.length, 0)
 
@@ -333,7 +333,7 @@ test('getTokenTopTraders rejects more than 50 traders before any client call', a
   const { client, calls } = mockClient()
   assert.equal(COINGECKO_TOP_TRADERS_MAX, 50)
   const rejected = await getTokenTopTraders(client, 'solana', 't', { traders: COINGECKO_TOP_TRADERS_MAX + 1 })
-  assert.deepEqual(rejected, { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(rejected, { ok: false, reason: 'invalid_input' })
   assert.equal(calls.length, 0)
   await getTokenTopTraders(client, 'solana', 't', { traders: COINGECKO_TOP_TRADERS_MAX })
   assert.equal(calls.length, 1)
@@ -408,11 +408,49 @@ test('failures pass through unchanged and empty/partial payloads do not throw', 
     assert.equal(events.data.data?.[1].attributes?.kind, 'add')
   }
 
-  const traders = await getTokenTopTraders(partialRows.client, 'solana', 't')
+  // top_traders: data is one object, flat trader rows under data.attributes.traders (live JUP shape, 2026-12-13)
+  const traderRows = mockClient({
+    ok: true,
+    data: {
+      data: {
+        id: 'solana_JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN',
+        type: 'top_trader',
+        attributes: {
+          traders: [
+            {
+              address: '5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1',
+              name: null,
+              label: null,
+              type: null,
+              realized_pnl_usd: '120345.12',
+              unrealized_pnl_usd: null,
+              token_balance: '0.0',
+              average_buy_price_usd: '0.81',
+              average_sell_price_usd: '0.86',
+              total_buy_count: 42,
+              total_sell_count: 39,
+              total_buy_token_amount: '1500000.0',
+              total_sell_token_amount: '1500000.0',
+              total_buy_usd: '1215000.0',
+              total_sell_usd: '1290000.0',
+              explorer_url: 'https://solscan.io/account/5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1',
+            },
+            { address: 'partial' },
+          ],
+        },
+      },
+    },
+    fetchedAt: 2,
+    stale: false,
+  })
+  const traders = await getTokenTopTraders(traderRows.client, 'solana', 't')
   assert.equal(traders.ok, true)
   if (traders.ok) {
-    assert.equal(traders.data.data?.length, 3)
-    assert.equal(traders.data.data?.[0].type, undefined)
+    const rows = traders.data.data?.attributes?.traders ?? []
+    assert.equal(rows.length, 2)
+    assert.equal(rows[0]?.realized_pnl_usd, '120345.12')
+    assert.equal(rows[0]?.unrealized_pnl_usd, null)
+    assert.equal(rows[1]?.total_buy_usd, undefined)
   }
 })
 

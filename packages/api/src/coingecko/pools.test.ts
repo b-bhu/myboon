@@ -89,7 +89,7 @@ test('getPoolsMulti rejects more than 50 addresses before any client call', asyn
   const { client, calls } = mockClient()
   const addresses = Array.from({ length: COINGECKO_POOLS_MULTI_MAX_ADDRESSES + 1 }, (_, i) => `pool-${i}`)
   const result = await getPoolsMulti(client, 'sol', addresses)
-  assert.deepEqual(result, { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(result, { ok: false, reason: 'invalid_input' })
   assert.equal(calls.length, 0)
 })
 
@@ -244,7 +244,7 @@ test('getMegafilterPools rejects more than 50 quote token addresses before any c
   const { client, calls } = mockClient()
   const addresses = Array.from({ length: COINGECKO_MEGAFILTER_MAX_QUOTE_TOKEN_ADDRESSES + 1 }, (_, i) => `tok-${i}`)
   const result = await getMegafilterPools(client, { quoteTokenAddresses: addresses })
-  assert.deepEqual(result, { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(result, { ok: false, reason: 'invalid_input' })
   assert.equal(calls.length, 0)
 
   const accepted = Array.from({ length: COINGECKO_MEGAFILTER_MAX_QUOTE_TOKEN_ADDRESSES }, (_, i) => `tok-${i}`)
@@ -255,7 +255,7 @@ test('getMegafilterPools rejects more than 50 quote token addresses before any c
 test('getMegafilterPools rejects dexes filtered across more than one network before any client call', async () => {
   const { client, calls } = mockClient()
   const rejected = await getMegafilterPools(client, { dexes: ['orca'], networks: ['sol', 'eth'] })
-  assert.deepEqual(rejected, { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(rejected, { ok: false, reason: 'invalid_input' })
   assert.equal(calls.length, 0)
   await getMegafilterPools(client, { dexes: ['orca'], networks: ['solana'] })
   assert.equal(calls.length, 1)
