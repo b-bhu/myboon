@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Context, Env } from 'hono'
 import { requireCaller, type CallerEnv, type CallerRegistry } from './callers.js'
 import { createInternalAtlasActionRoutes } from './atlas-actions.js'
+import type { EditorialShortlist } from '@myboon/shared/market-data'
 
 /**
  * Internal Atlas API (#958, D60): the pipeline's useful tables for Bibhu and the
@@ -264,6 +265,7 @@ export function createAtlasReadRoutes<E extends Env = Env>(config: AtlasReadRout
 }
 
 export interface InternalAtlasRoutesConfig {
+  editorialAssets?: () => Promise<EditorialShortlist | null>
   supabaseUrl: string
   serviceRoleKey: string
   callers: CallerRegistry
@@ -289,6 +291,11 @@ export function createInternalAtlasRoutes(config: InternalAtlasRoutesConfig): Ho
   const readAuth = requireCaller(config.callers, 'read', { log: config.log })
   const writeAuth = requireCaller(config.callers, 'write', { log: config.log })
   app.use('*', (c, next) => (c.req.method === 'GET' || c.req.method === 'HEAD' ? readAuth : writeAuth)(c, next))
+  // Keep this out of the shared Atlas read engine, which is also mounted on x402.
+  app.get('/editorial-assets', async (c) => {
+    const list = await config.editorialAssets?.()
+    return list ? c.json(list) : c.json({ error: 'shortlist_unavailable' }, 503)
+  })
   app.route('/actions', createInternalAtlasActionRoutes({
     supabaseUrl: config.supabaseUrl,
     serviceRoleKey: config.serviceRoleKey,

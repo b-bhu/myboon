@@ -4,6 +4,7 @@ import { logger } from 'hono/logger'
 import { createSupabaseClient } from '@myboon/shared/supabase-client'
 import { createCalendarRoutes } from '../calendar/routes.js'
 import { createCoingeckoClient } from '../coingecko/client.js'
+import { createEditorialShortlist } from '../coingecko/shortlist.js'
 import { createMarketHeatmapRoutes } from '../market-heatmap/routes.js'
 import { MarketHeatmapService } from '../market-heatmap/service.js'
 import { createMeteoraRoutes } from '../meteora/routes.js'
@@ -131,7 +132,14 @@ export function createApp(config: ApiConfig, options: {
     console.warn('[api] INTERNAL_POLYMARKET_CATALOG_WRITE_TOKEN must be at least 32 bytes; Polymarket catalog writes will return 503.')
   }
 
+  const coingecko = createCoingeckoClient({
+    apiKey: config.coingeckoApiKey,
+    apiBase: config.coingeckoApiBase,
+    rpm: config.coingeckoRpm,
+  })
+  const editorialAssets = createEditorialShortlist(coingecko)
   app.route('/internal/atlas', createInternalAtlasRoutes({
+    editorialAssets,
     supabaseUrl: config.supabaseUrl,
     serviceRoleKey: config.supabaseServiceRoleKey,
     callers: buildCallerRegistry({
@@ -238,15 +246,6 @@ export function createApp(config: ApiConfig, options: {
     observe: (event) => console.info('[swap:event]', JSON.stringify(event)),
   }))
 
-  // #1184: one CoinGecko client for the Meteora routes; the key stays
-  // server-held and unset means the routes answer 503 not_configured.
-  // #1192: the token safety route shares it under /tokens (next to the
-  // flag-gated /tokens routes mounted further up).
-  const coingecko = createCoingeckoClient({
-    apiKey: config.coingeckoApiKey,
-    apiBase: config.coingeckoApiBase,
-    rpm: config.coingeckoRpm,
-  })
   app.route('/meteora', createMeteoraRoutes({ coingecko }))
   app.route('/tokens', createTokenSafetyRoutes({ coingecko }))
 

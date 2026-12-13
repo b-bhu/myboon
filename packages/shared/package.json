@@ -5,6 +5,11 @@
   "type": "module",
   "main": "src/index.ts",
   "exports": {
+    "./market-data": {
+      "import": "./src/market-data/index.ts",
+      "default": "./src/market-data/index.ts",
+      "types": "./src/market-data/index.ts"
+    },
     ".": {
       "import": "./src/index.ts",
       "default": "./src/index.ts",
