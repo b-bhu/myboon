@@ -7,6 +7,8 @@ const registration: Registration = {
 }
 
 test('preferences require verified ownership and disabled delivery never accepts registration', async () => {
+  const disabled = await createNotificationRoutes().request('/capabilities')
+  assert.deepEqual(await disabled.json(), { delivery: false })
   let current: string | undefined
   const app = createNotificationRoutes({
     async owns(auth, id) { return auth === 'Bearer valid' && id === registration.installation },

@@ -28,6 +28,7 @@ function preferences(body: PreferenceRequest): AlertPreferences | null {
 
 export function createNotificationRoutes(registry?: Registry) {
   const app = new Hono()
+  app.get('/capabilities', c => c.json({ delivery: !!registry }))
   app.on(['PUT', 'DELETE'], '/preferences', async c => {
     const auth = c.req.header('authorization')
     if (!auth || !/^Bearer \S+$/.test(auth)) return c.json({ error: 'unauthorized' }, 401)

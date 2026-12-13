@@ -14,7 +14,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   return (
     <ConnectionProvider endpoint={endpoint} config={config}>
       <SolanaWalletProvider wallets={wallets} autoConnect>
-        {children}
+        <>{children}</>
       </SolanaWalletProvider>
     </ConnectionProvider>
   );

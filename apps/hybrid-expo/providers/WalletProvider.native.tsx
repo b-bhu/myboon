@@ -21,7 +21,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
       commitmentOrConfig={commitmentOrConfig}
       identity={identity}
     >
-      {children}
+      <>{children}</>
     </MobileWalletProvider>
   );
 }

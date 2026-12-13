@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
-import * as SecureStore from 'expo-secure-store';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { randomUUID } from 'expo-crypto';
 import { usePrivy } from '@privy-io/expo';
 import type { AlertPreferences } from '@myboon/shared/notifications';
@@ -120,16 +120,21 @@ export function AlertSettings({ slug }: { slug?: string }) {
   const [prefs, set] = useState(defaults);
   const [busy, setBusy] = useState(false);
   const [error, warn] = useState('');
-  const storage = 'alerts.' + (user?.id ?? '').replace(/[^A-Za-z0-9_-]/g, '_');
+  // Store only non-secret preferences and a random installation identifier.
+  // Tokens stay in memory. The backend verifies ownership independently.
+  const storage = 'alerts.v1.' + encodeURIComponent(user?.id ?? '');
   useEffect(() => {
     let live = true;
     set(defaults);
     warn('');
-    if (user) void SecureStore.getItemAsync(storage).then(async raw => {
+    if (user) void AsyncStorage.getItem(storage).then(async raw => {
       if (!raw) return;
       const granted = (await Notifications.getPermissionsAsync()).granted;
       if (live) {
-        set(JSON.parse(raw));
+        const saved = JSON.parse(raw);
+        if (typeof saved?.activity !== 'boolean' || typeof saved?.stories !== 'boolean' ||
+          !Array.isArray(saved.entities) || !saved.entities.every((v: unknown) => typeof v === 'string')) return;
+        set({activity:saved.activity,stories:saved.stories,entities:saved.entities});
         if (!granted) warn('Notifications are disabled. Check Android settings.');
       }
     }).catch(() => { if (live) warn('Cannot read preferences. Retry.'); });
@@ -143,10 +148,16 @@ export function AlertSettings({ slug }: { slug?: string }) {
       const removing = !next.activity && !next.stories;
       const auth = await getAccessToken();
       if (!auth) { warn('Sign in to manage alerts.'); return; }
+      if (!removing) {
+        const capability = await fetchWithTimeout(resolveApiBaseUrl() + '/notifications/capabilities');
+        if (!capability.ok || (await capability.json()).delivery !== true) {
+          warn('Push delivery is unavailable. Calendar reminders still work on this device.');
+          return;
+        }
+      }
       if (!removing && !await native.permission()) { warn('Allow notifications in Android settings.'); return; }
-      const existing = await SecureStore.getItemAsync('feed.installation');
+      const existing = await AsyncStorage.getItem('feed.installation');
       const installation = existing ?? randomUUID();
-      if (!existing) await SecureStore.setItemAsync('feed.installation', installation);
       const token = removing ? null : (await Notifications.getExpoPushTokenAsync()).data;
       const response = await fetchWithTimeout(resolveApiBaseUrl() + '/notifications/preferences', {
         method: removing ? 'DELETE' : 'PUT',
@@ -154,8 +165,9 @@ export function AlertSettings({ slug }: { slug?: string }) {
         body: JSON.stringify(removing ? { installation } : { ...next, installation, token }),
       });
       if (!response.ok) throw new Error('Unavailable');
-      const accepted = removing ? defaults : await response.json();
-      await SecureStore.setItemAsync(storage, JSON.stringify(accepted));
+      const accepted = removing ? defaults : next;
+      if (!existing) await AsyncStorage.setItem('feed.installation', installation);
+      await AsyncStorage.setItem(storage, JSON.stringify(accepted));
       set(accepted);
       warn('');
     } catch { warn('Alert delivery unavailable. Try again.'); }
