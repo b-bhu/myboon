@@ -743,3 +743,19 @@ test('timeline reads approved assets in order, with independent charts and no SO
   assert.deepEqual((await timeline(app)).updates[0]?.assets,[])
   assert.equal((await app.request('/timeline?ids=bad')).status,400)
 })
+test('by-assets filters approved references before paging, binding cursors to the asset set',async()=>{
+  const rows=Array.from({length:13},()=>timelineRow())
+  const app=routes(async input=>{
+    const url=new URL(String(input))
+    if(url.pathname.endsWith('/latest_update_items'))return Response.json([])
+    assert.ok(url.pathname.endsWith('/latest_updates_by_asset'))
+    assert.equal(url.searchParams.get('asset_refs'),'ov.{bitcoin,solana}')
+    return Response.json(url.searchParams.has('or')?rows.slice(12):rows)
+  })
+  const path='/by-assets?asset=solana&asset=bitcoin'
+  const first=await (await app.request(path)).json() as {items:unknown[],nextCursor:string}
+  assert.equal(first.items.length,12)
+  assert.equal((await app.request(path+'&cursor='+first.nextCursor)).status,200)
+  assert.equal((await app.request('/by-assets?asset=solana&cursor='+first.nextCursor)).status,400)
+  assert.equal((await app.request(path+'&wallet=private')).status,400)
+})

@@ -1,3 +1,4 @@
+import { SampledRange } from '@/features/meteora/components/MeteoraContext';
 /**
  * Wallet app view — Meteora Positions tab body (issue #1156, design
  * docs/design/meteora.mock.html frame `Your Meteora > with positions`,
@@ -279,6 +280,10 @@ function MeteoraPositionRow({
             <View style={[styles.barMark, { left: `${geometry.markerLeft}%` }]} />
           )}
         </View>
+        {meta?.base && meta.quote && (
+          <SampledRange pair={{ pool: position.poolAddress, base: meta.base, quote: meta.quote }}
+            min={Number(position.minPrice)} max={Number(position.maxPrice)} />
+        )}
         {why === null ? null : (
           <Text numberOfLines={2} style={styles.why}>{why}</Text>
         )}

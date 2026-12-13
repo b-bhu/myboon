@@ -98,6 +98,7 @@ export async function loadTimeline(
   limit: number,
   cursor: Cursor | null,
   ids?: string[],
+  assets?: string[],
 ): Promise<TimelinePage> {
   // The invoker view joins active entities and filters live, readable posts before LIMIT.
   const query = new URLSearchParams({
@@ -105,12 +106,13 @@ export async function loadTimeline(
     order: 'published_at.desc,id.desc',
     limit: String(limit + 1),
   })
+  if (assets) query.set('asset_refs', 'ov.{' + assets.join(',') + '}')
   if (ids) query.set('id', 'in.(' + ids.join(',') + ')')
   if (cursor) {
     const { publishedAt, id } = cursor
     query.set('or', `(published_at.lt.${publishedAt},and(published_at.eq.${publishedAt},id.lt.${id}))`)
   }
-  const rows = await readRows<TimelineRow>('latest_update_timeline', query)
+  const rows = await readRows<TimelineRow>(assets ? 'latest_updates_by_asset' : 'latest_update_timeline', query)
   const page = rows.slice(0, limit)
   const media = await images(page.map(row => row.id))
   const updates = page.map((row): TimelineUpdate => ({

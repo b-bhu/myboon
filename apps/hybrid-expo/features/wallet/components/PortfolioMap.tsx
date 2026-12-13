@@ -36,6 +36,7 @@ const MAP_HEIGHT = 260;
 export interface PortfolioMapItem {
   /** Stable tile id (app key, spot chain, or the Other tile's sentinel). */
   key: string;
+  fill?: string;
   /** The name as the Table row shows it ("Spot · Solana", "Other N"). */
   name: string;
   /** USD value; the layout drops 0/negative/NaN, which then draws no tile. */
@@ -116,7 +117,7 @@ export function PortfolioMap({
             top: tile.y,
             width: tile.width,
             height: tile.height,
-            backgroundColor: item.other ? styles.otherFill.backgroundColor : TILE_SHADES[index % TILE_SHADES.length],
+            backgroundColor: item.other ? styles.otherFill.backgroundColor : item.fill ?? TILE_SHADES[index % TILE_SHADES.length],
           },
           item.other && styles.otherTile,
         ];

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import type { LatestUpdate, LatestUpdateSource, LatestUpdatesResponse } from '@myboon/shared/latest-updates'
@@ -255,6 +256,21 @@ export function createLatestUpdateRoutes(config: LatestUpdateRoutesConfig): Hono
     }
     return { updates: out }
   }
+
+  app.get('/by-assets', async c => {
+    const assets=[...new Set(c.req.queries('asset') ?? [])].sort()
+    const cursors=c.req.queries('cursor')
+    const scope=createHash('sha256').update(JSON.stringify(assets)).digest('base64url')+'.'
+    const cursor=cursors?.length===1 && cursors[0].startsWith(scope) ? parseCursor(cursors[0].slice(scope.length)) : null
+    if(!assets.length||(c.req.queries('asset')?.length??0)>30||assets.some(a=>!/^[a-z0-9][a-z0-9-]{0,63}$/.test(a))
+      ||Object.keys(c.req.queries()).some(k=>!['asset','cursor'].includes(k))||(cursors&&!cursor)){
+      return c.json({error:'Invalid asset query',code:'INVALID_QUERY'},400)
+    }
+    try {
+      const page=await loadTimeline(readRows,loadMedia,LATEST_UPDATES_DEFAULT_LIMIT,cursor,undefined,assets)
+      return c.json({items:page.updates,nextCursor:page.nextCursor?scope+page.nextCursor:null})
+    }catch{return c.json({error:'Updates unavailable',code:'UNAVAILABLE'},503)}
+  })
 
   app.get('/timeline', async (c) => {
     const limit = boundedInteger(c.req.query('limit'), LATEST_UPDATES_DEFAULT_LIMIT, 1, LATEST_UPDATES_MAX_LIMIT)
