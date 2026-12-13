@@ -5,6 +5,7 @@
 // holders). No real network.
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { parseDecimal } from './helpers.js'
 import type { CoingeckoClient, CoingeckoPolicy, CoingeckoResult } from './client.js'
 import {
   COINGECKO_TOKEN_HOLDERS_CHART_POLICY,
@@ -97,7 +98,7 @@ test('getTokensMulti rejects more than 50 addresses before any client call', asy
   const { client, calls } = mockClient()
   const addresses = Array.from({ length: COINGECKO_TOKENS_MULTI_MAX_ADDRESSES + 1 }, (_, i) => `addr-${i}`)
   const result = await getTokensMulti(client, 'sol', addresses)
-  assert.deepEqual(result, { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(result, { ok: false, reason: 'invalid_input' })
   assert.equal(calls.length, 0)
 })
 
@@ -168,14 +169,14 @@ test('getTokenPools applies its named policy: fresh 60s, stale 10m', async () =>
 test('getTokenTopHolders rejects more than 40 holders on Solana before any client call', async () => {
   const { client, calls } = mockClient()
   const result = await getTokenTopHolders(client, 'solana', 'addr', { holders: 41 })
-  assert.deepEqual(result, { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(result, { ok: false, reason: 'invalid_input' })
   assert.equal(calls.length, 0)
 })
 
 test('getTokenTopHolders rejects more than 50 holders elsewhere and accepts the limit', async () => {
   const rejected = mockClient()
   const rejectedResult = await getTokenTopHolders(rejected.client, 'eth', 'addr', { holders: 51 })
-  assert.deepEqual(rejectedResult, { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(rejectedResult, { ok: false, reason: 'invalid_input' })
   assert.equal(rejected.calls.length, 0)
 
   const accepted = mockClient()
@@ -240,19 +241,71 @@ test('failures pass through unchanged and empty/partial Beta payloads do not thr
   assert.deepEqual(await getTokenTopHolders(empty.client, 'solana', 'a'), { ok: true, data: {}, fetchedAt: 1, stale: false })
   assert.deepEqual(await getTokenHoldersChart(empty.client, 'solana', 'a'), { ok: true, data: {}, fetchedAt: 1, stale: false })
 
-  const partial = mockClient({
+  // Live shapes (BONK, 2026-12-13): holders and the chart sit under data.attributes.
+  const holders = mockClient({
     ok: true,
-    data: { data: [{ address: 'a', share_percentage: 12.5 }, { rank: 2 }] },
+    data: {
+      data: {
+        id: 'solana_DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+        type: 'top_holder',
+        attributes: {
+          last_updated_at: '2026-12-13T06:58:41Z',
+          holders: [
+            {
+              rank: 1,
+              address: '9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM',
+              label: 'Binance',
+              amount: '9312345678901.12',
+              percentage: '10.5234',
+              value: '312345678.91',
+              average_buy_price_usd: null,
+              total_buy_count: null,
+              total_sell_count: null,
+              unrealized_pnl_usd: null,
+              unrealized_pnl_percentage: null,
+              realized_pnl_usd: null,
+              realized_pnl_percentage: null,
+              explorer_url: 'https://solscan.io/account/9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM',
+            },
+            { rank: 2 },
+          ],
+        },
+      },
+    },
     fetchedAt: 2,
     stale: false,
   })
-  const partialResult = await getTokenTopHolders(partial.client, 'solana', 'a')
-  assert.deepEqual(partialResult, {
+  const holdersResult = await getTokenTopHolders(holders.client, 'solana', 'a')
+  assert.ok(holdersResult.ok)
+  const rows = holdersResult.data.data?.attributes?.holders ?? []
+  assert.equal(rows.length, 2)
+  assert.equal(parseDecimal(rows[0]?.percentage), 10.5234)
+  assert.equal(rows[0]?.realized_pnl_usd, null)
+  assert.equal(rows[1]?.address, undefined)
+
+  const chart = mockClient({
     ok: true,
-    data: { data: [{ address: 'a', share_percentage: 12.5 }, { rank: 2 }] },
-    fetchedAt: 2,
+    data: {
+      data: {
+        id: 'solana_DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263',
+        type: 'token_holders_snapshot',
+        attributes: {
+          token_holders_list: [
+            ['2026-12-06T07:00:00.000Z', 981234],
+            ['2026-12-06T07:15:00.000Z', 981302],
+          ],
+        },
+      },
+      meta: { token: { name: 'Bonk', symbol: 'Bonk', coingecko_coin_id: 'bonk', address: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263' } },
+    },
+    fetchedAt: 3,
     stale: false,
   })
+  const chartResult = await getTokenHoldersChart(chart.client, 'solana', 'a', { days: '7' })
+  assert.ok(chartResult.ok)
+  const points = chartResult.data.data?.attributes?.token_holders_list ?? []
+  assert.deepEqual(points[1], ['2026-12-06T07:15:00.000Z', 981302])
+  assert.equal(chartResult.data.meta?.token?.symbol, 'Bonk')
 })
 
 test('the barrel re-exports the token and holder functions with their policies', () => {

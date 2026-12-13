@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { CoingeckoClient, CoingeckoPolicy, CoingeckoResult } from './client.js'
 import { COINGECKO_TOKEN_PRICE_POLICY, COINGECKO_SEARCH_POOLS_POLICY } from './policies.js'
-import { COINGECKO_ATTRIBUTION, COINGECKO_DEFAULT_NETWORK, coingeckoAddressList } from './helpers.js'
+import { COINGECKO_ATTRIBUTION, COINGECKO_DEFAULT_NETWORK, coingeckoAddressList, parseDecimal } from './helpers.js'
 import { getTokenPrices } from './simple.js'
 import { searchPools } from './search.js'
 import * as barrel from './index.js'
@@ -72,7 +72,7 @@ test('getTokenPrices rejects more than 100 addresses before any client call', as
   const { client, calls } = mockClient()
   const addresses = Array.from({ length: 101 }, (_, i) => `addr-${i}`)
   const result = await getTokenPrices(client, addresses)
-  assert.deepEqual(result, { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(result, { ok: false, reason: 'invalid_input' })
   assert.equal(calls.length, 0)
 })
 
@@ -96,9 +96,33 @@ test('getTokenPrices passes failures through unchanged and tolerates empty/parti
   const empty = mockClient({ ok: true, data: {}, fetchedAt: 1, stale: false })
   assert.deepEqual(await getTokenPrices(empty.client, ['a']), { ok: true, data: {}, fetchedAt: 1, stale: false })
 
-  const partial = mockClient({ ok: true, data: { 'addr-0': { usd: 1.5 } }, fetchedAt: 2, stale: false })
-  const partialResult = await getTokenPrices(partial.client, ['a'])
-  assert.deepEqual(partialResult, { ok: true, data: { 'addr-0': { usd: 1.5 } }, fetchedAt: 2, stale: false })
+  // Live shape (2026-12-13): address -> decimal-string maps under data.attributes.
+  const SOL = 'So11111111111111111111111111111111111111112'
+  const live = {
+    data: {
+      id: 'b3c0d6a1-6c4b-4b5e-9a39-7c9f0f2b3b11',
+      type: 'simple_token_price',
+      attributes: {
+        token_prices: { [SOL]: '134.2745123' },
+        market_cap_usd: { [SOL]: '72981234567.12' },
+        h24_volume_usd: { [SOL]: '2345678901.5' },
+        h24_price_change_percentage: { [SOL]: '-1.87' },
+        total_reserve_in_usd: { [SOL]: '987654321.0' },
+      },
+    },
+  }
+  const priced = mockClient({ ok: true, data: live, fetchedAt: 2, stale: false })
+  const pricedResult = await getTokenPrices(priced.client, [SOL], {
+    includeMarketCap: true,
+    include24hrVol: true,
+    include24hrPriceChange: true,
+    includeTotalReserveInUsd: true,
+  })
+  assert.ok(pricedResult.ok)
+  const attributes = pricedResult.data.data?.attributes
+  assert.equal(parseDecimal(attributes?.token_prices?.[SOL]), 134.2745123)
+  assert.equal(parseDecimal(attributes?.h24_price_change_percentage?.[SOL]), -1.87)
+  assert.equal(parseDecimal(attributes?.market_cap_usd?.['unknown-mint']), null)
 })
 
 // --- searchPools ------------------------------------------------------------

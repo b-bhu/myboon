@@ -23,6 +23,7 @@ import {
   getTrendingPoolSearch,
   getTrendingPools,
 } from './feeds.js'
+import { parseDecimal } from './helpers.js'
 import * as barrel from './index.js'
 
 interface RecordedCall {
@@ -144,7 +145,7 @@ test('getTrendingPoolSearch passes include and the pool count and applies 60s/10
 test('getTrendingPoolSearch rejects more than 10 pools before any client call', async () => {
   const { client, calls } = mockClient()
   const result = await getTrendingPoolSearch(client, { pools: COINGECKO_TRENDING_SEARCH_MAX_POOLS + 1 })
-  assert.deepEqual(result, { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(result, { ok: false, reason: 'invalid_input' })
   assert.equal(calls.length, 0)
   await getTrendingPoolSearch(client, { pools: COINGECKO_TRENDING_SEARCH_MAX_POOLS })
   assert.equal(calls.length, 1)
@@ -238,6 +239,82 @@ test('failures pass through unchanged and empty/partial payloads do not throw', 
 })
 
 // --- barrel --------------------------------------------------------------------
+
+test('new-pool and category-pool payloads keep their live nulls and per-endpoint fields (2026-12-13 shapes)', async () => {
+  // new_pools: brand-new pools answer null native prices, reserve and market cap; cross-network lists add relationships.network.
+  const newPools = mockClient({
+    ok: true,
+    data: {
+      data: [
+        {
+          id: 'solana_7Xk1pQ9wN3e5rT2yU8iO4aS6dF1gH3jK5lZ7xC9vB2nM',
+          type: 'pool',
+          attributes: {
+            address: '7Xk1pQ9wN3e5rT2yU8iO4aS6dF1gH3jK5lZ7xC9vB2nM',
+            name: 'NEWCOIN / SOL',
+            base_token_price_usd: '0.0000123',
+            base_token_price_native_currency: null,
+            quote_token_price_native_currency: null,
+            quote_token_price_base_token: null,
+            pool_created_at: '2026-12-13T07:01:12Z',
+            fdv_usd: null,
+            market_cap_usd: null,
+            price_change_percentage: { m5: '0', m15: '0', m30: '0', h1: '0', h6: '0', h24: '0' },
+            transactions: { m5: { buys: 3, sells: 1, buyers: 3, sellers: 1, unique_traders: 4 } },
+            volume_usd: { m5: '12.5', h24: '12.5' },
+            reserve_in_usd: null,
+          },
+          relationships: {
+            base_token: { data: { id: 'solana_newcoin', type: 'token' } },
+            quote_token: { data: { id: 'solana_So11111111111111111111111111111111111111112', type: 'token' } },
+            dex: { data: { id: 'pumpswap', type: 'dex' } },
+            network: { data: { id: 'solana', type: 'network' } },
+          },
+        },
+      ],
+    },
+    fetchedAt: 1,
+    stale: false,
+  })
+  const fresh = await getNewPools(newPools.client)
+  assert.ok(fresh.ok)
+  const pool = fresh.data.data?.[0]
+  assert.equal(pool?.attributes?.reserve_in_usd, null)
+  assert.equal(parseDecimal(pool?.attributes?.market_cap_usd), null)
+  assert.equal(pool?.attributes?.transactions?.['m5']?.unique_traders, 4)
+  assert.equal(pool?.relationships?.network?.data?.id, 'solana')
+
+  // category pools: h24_volume_usd / h24_tx_count instead of the volume_usd / transactions maps.
+  const categoryPools = mockClient({
+    ok: true,
+    data: {
+      data: [
+        {
+          id: 'solana_58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2',
+          type: 'pool',
+          attributes: {
+            address: '58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2',
+            name: 'SOL / USDC',
+            fdv_usd: '80123456789.1',
+            market_cap_usd: null,
+            reserve_in_usd: '12345678.9',
+            h24_volume_usd: '45678901.23',
+            h24_tx_count: 123456,
+          },
+          relationships: { network: { data: { id: 'solana', type: 'network' } } },
+        },
+      ],
+    },
+    fetchedAt: 1,
+    stale: false,
+  })
+  const category = await getCategoryPools(categoryPools.client, 'meme')
+  assert.ok(category.ok)
+  const row = category.data.data?.[0]?.attributes
+  assert.equal(parseDecimal(row?.h24_volume_usd), 45678901.23)
+  assert.equal(row?.h24_tx_count, 123456)
+  assert.equal(row?.transactions, undefined)
+})
 
 test('the barrel re-exports the feed and category functions, the pool cap and the policies', () => {
   assert.equal(typeof barrel.getNetworkNewPools, 'function')

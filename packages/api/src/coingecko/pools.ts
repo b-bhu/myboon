@@ -10,7 +10,7 @@
 // before any upstream call. The info endpoint's Beta payload may be partial:
 // every field is optional and nothing here shapes the data, so nothing throws.
 import type { CoingeckoClient, CoingeckoResult } from './client.js'
-import { COINGECKO_BATCH_LIMIT_FAILURE, dropUndefined } from './helpers.js'
+import { COINGECKO_INVALID_INPUT_FAILURE, dropUndefined, joinList } from './helpers.js'
 import {
   COINGECKO_DEX_POOLS_POLICY,
   COINGECKO_MEGAFILTER_POLICY,
@@ -22,11 +22,12 @@ import type {
   CoingeckoPoolAttributes,
   CoingeckoPoolIncluded,
   CoingeckoPoolPriceChange,
+  CoingeckoPoolRelationships,
   CoingeckoPoolsInclude,
   CoingeckoPoolTransactions,
   CoingeckoSearchPoolsMeta,
 } from './search.js'
-import type { CoingeckoResourceIdentifier, CoingeckoTokenInfo } from './tokens.js'
+import type { CoingeckoTokenInfo } from './tokens.js'
 
 /** GET /onchain/.../pools/multi accepts at most 50 pool addresses per request. */
 export const COINGECKO_POOLS_MULTI_MAX_ADDRESSES = 50
@@ -36,15 +37,11 @@ export const COINGECKO_MEGAFILTER_MAX_QUOTE_TOKEN_ADDRESSES = 50
 
 // ---- shared pool resource shapes --------------------------------------------
 
-/** Price-change windows of the on-chain pool resource: m30 exists here (the search subset omits it). */
-export interface CoingeckoOnchainPoolPriceChange extends CoingeckoPoolPriceChange {
-  m30?: string
-}
+/** Alias kept for callers: the base search shape already carries m30 (live on every pool list). */
+export type CoingeckoOnchainPoolPriceChange = CoingeckoPoolPriceChange
 
-/** Transaction counters per window; unique_traders appears on the on-chain pool resource. */
-export interface CoingeckoOnchainPoolTransactions extends CoingeckoPoolTransactions {
-  unique_traders?: number
-}
+/** Alias kept for callers: the base search shape already carries unique_traders. */
+export type CoingeckoOnchainPoolTransactions = CoingeckoPoolTransactions
 
 /** Launchpad progress reported for pump.fun-style pools. */
 export interface CoingeckoPoolLaunchpadDetails {
@@ -57,14 +54,13 @@ export interface CoingeckoPoolLaunchpadDetails {
 /**
  * Attributes of the on-chain pool resource carried by pool detail / multi /
  * per-network / per-dex / megafilter: the search-pools shape plus the detail
- * fields (balances, native-currency prices, pool_name, launchpad details and
- * the volume breakdown that include_volume_breakdown adds). All optional.
+ * fields (balances, pool_name, launchpad details and the volume breakdown that
+ * include_volume_breakdown adds), plus the per-endpoint extras seen live:
+ * token_price_usd (token pools), h24_volume_usd / h24_tx_count (category pools,
+ * which carry no transactions / volume_usd maps) and trending_rank (trending
+ * search, which returns a reduced pool). All optional.
  */
 export interface CoingeckoOnchainPoolAttributes extends CoingeckoPoolAttributes {
-  price_change_percentage?: CoingeckoOnchainPoolPriceChange
-  transactions?: Record<string, CoingeckoOnchainPoolTransactions>
-  base_token_price_native_currency?: string
-  quote_token_price_native_currency?: string
   base_token_balance?: string
   base_token_liquidity_usd?: string
   quote_token_balance?: string
@@ -74,15 +70,12 @@ export interface CoingeckoOnchainPoolAttributes extends CoingeckoPoolAttributes 
   net_buy_volume_usd?: Record<string, string>
   buy_volume_usd?: Record<string, string>
   sell_volume_usd?: Record<string, string>
-  locked_liquidity_percentage?: string
+  locked_liquidity_percentage?: string | null
   launchpad_details?: CoingeckoPoolLaunchpadDetails
-}
-
-/** Relationships of the on-chain pool resource, present when include= is given. */
-export interface CoingeckoPoolRelationships {
-  base_token?: { data?: CoingeckoResourceIdentifier }
-  quote_token?: { data?: CoingeckoResourceIdentifier }
-  dex?: { data?: CoingeckoResourceIdentifier }
+  token_price_usd?: string | null
+  h24_volume_usd?: string | null
+  h24_tx_count?: number
+  trending_rank?: number
 }
 
 /** One on-chain pool resource from every Unit 3 pools endpoint. */
@@ -112,17 +105,30 @@ export interface CoingeckoPoolsListResponse {
   meta?: CoingeckoSearchPoolsMeta
 }
 
-/** GET /onchain/.../pools/{pool_address}/info returns token-info resources of the pool's tokens. */
+/** The `type: "pool"` resource GET .../pools/{pool_address}/info embeds with include=pool. */
+export interface CoingeckoPoolInfoIncludedPool {
+  id?: string
+  type?: string
+  attributes?: {
+    base_token_address?: string
+    quote_token_address?: string
+    sentiment_vote_positive_percentage?: number
+    sentiment_vote_negative_percentage?: number
+    community_sus_report?: number
+  }
+}
+
+/**
+ * GET /onchain/.../pools/{pool_address}/info: `data` is the pool's two tokens
+ * (token-info resources, each with relationships.pool); include=pool adds the
+ * pool resource to `included`.
+ */
 export interface CoingeckoPoolInfoResponse {
   data?: CoingeckoTokenInfo[]
+  included?: CoingeckoPoolInfoIncludedPool[]
 }
 
 // ---- query options and functions --------------------------------------------
-
-/** Comma-joins a list param, dropping it entirely when empty or undefined. */
-function joinList(values: readonly string[] | undefined): string | undefined {
-  return values && values.length > 0 ? values.join(',') : undefined
-}
 
 /** Expands a range into the upstream `<field>_min` / `<field>_max` params (undefined dropped later). */
 function rangeParams(
@@ -167,7 +173,7 @@ export async function getPoolsMulti(
   options: CoingeckoPoolOptions = {},
 ): Promise<CoingeckoResult<CoingeckoPoolsMultiResponse>> {
   if (addresses.length > COINGECKO_POOLS_MULTI_MAX_ADDRESSES) {
-    return { ok: false, reason: COINGECKO_BATCH_LIMIT_FAILURE }
+    return { ok: false, reason: COINGECKO_INVALID_INPUT_FAILURE }
   }
   return client.get(
     `/onchain/networks/${encodeURIComponent(network)}/pools/multi/${addresses
@@ -369,7 +375,7 @@ export async function getMegafilterPools(
     options.quoteTokenAddresses !== undefined
     && options.quoteTokenAddresses.length > COINGECKO_MEGAFILTER_MAX_QUOTE_TOKEN_ADDRESSES
   ) {
-    return { ok: false, reason: COINGECKO_BATCH_LIMIT_FAILURE }
+    return { ok: false, reason: COINGECKO_INVALID_INPUT_FAILURE }
   }
   // dexes slugs are per-network: only a single network can use them.
   if (
@@ -378,7 +384,7 @@ export async function getMegafilterPools(
     && options.networks !== undefined
     && options.networks.length > 1
   ) {
-    return { ok: false, reason: COINGECKO_BATCH_LIMIT_FAILURE }
+    return { ok: false, reason: COINGECKO_INVALID_INPUT_FAILURE }
   }
   return client.get('/onchain/pools/megafilter', megafilterQuery(options), COINGECKO_MEGAFILTER_POLICY)
 }

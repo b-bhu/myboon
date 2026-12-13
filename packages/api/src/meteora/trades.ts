@@ -35,7 +35,8 @@ export function createMeteoraTrades(options: MeteoraTradesOptions): MeteoraTrade
 
   async function trades(address: string): Promise<MeteoraPoolTradesResult> {
     const result = await coingecko.get<unknown>(`${TRADES_PATH}${address}/trades`, {}, TRADES_POLICY)
-    if (!result.ok) return { ok: false, reason: result.reason }
+    // client.get never answers invalid_input (only the endpoint helpers' pre-call guards do).
+    if (!result.ok) return { ok: false, reason: result.reason === 'invalid_input' ? 'upstream_error' : result.reason }
     return {
       ok: true,
       fetchedAt: result.fetchedAt,

@@ -53,7 +53,8 @@ export function createTokenSafety(options: TokenSafetyOptions): TokenSafetyServi
 
   async function safety(mint: string): Promise<TokenSafetyResult> {
     const info = await coingecko.get<unknown>(`${TOKEN_INFO_PATH}${mint}/info`, {}, TOKEN_INFO_POLICY)
-    if (!info.ok) return { ok: false, reason: info.reason }
+    // client.get never answers invalid_input (only the endpoint helpers' pre-call guards do).
+    if (!info.ok) return { ok: false, reason: info.reason === 'invalid_input' ? 'upstream_error' : info.reason }
     const attributes = tokenInfoAttributes(info.data)
     if (attributes === null) return { ok: false, reason: 'upstream_error' }
 

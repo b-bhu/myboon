@@ -14,15 +14,31 @@ export interface CoingeckoPoolTransactions {
   sells?: number
   buyers?: number
   sellers?: number
+  unique_traders?: number
 }
 
 /** Percentage changes per time window; empty strings upstream mean "no data". */
 export interface CoingeckoPoolPriceChange {
   m5?: string
   m15?: string
+  m30?: string
   h1?: string
   h6?: string
   h24?: string
+}
+
+/** A JSON:API resource reference, e.g. a pool's base token or dex. */
+export interface CoingeckoResourceIdentifier {
+  id?: string
+  type?: string
+}
+
+/** Relationships of a pool resource (base/quote token, dex, and network on cross-network lists). */
+export interface CoingeckoPoolRelationships {
+  base_token?: { data?: CoingeckoResourceIdentifier }
+  quote_token?: { data?: CoingeckoResourceIdentifier }
+  dex?: { data?: CoingeckoResourceIdentifier }
+  network?: { data?: CoingeckoResourceIdentifier }
 }
 
 export interface CoingeckoPoolAttributes {
@@ -30,32 +46,41 @@ export interface CoingeckoPoolAttributes {
   name?: string
   base_token_price_usd?: string
   quote_token_price_usd?: string
-  base_token_price_nat_currency?: string
-  quote_token_price_nat_currency?: string
+  /** null seen live on brand-new pools (new_pools lists, 2026-12-13). */
+  base_token_price_native_currency?: string | null
+  quote_token_price_native_currency?: string | null
   base_token_price_quote_token?: string
-  quote_token_price_base_token?: string
+  quote_token_price_base_token?: string | null
   pool_created_at?: string
-  fdv_usd?: string
-  market_cap_usd?: string
+  fdv_usd?: string | null
+  market_cap_usd?: string | null
   price_change_percentage?: CoingeckoPoolPriceChange
   transactions?: Record<string, CoingeckoPoolTransactions>
   volume_usd?: Record<string, string>
-  reserve_in_usd?: string
+  /** null seen live on young pools in the network and cross-network new-pools lists. */
+  reserve_in_usd?: string | null
 }
 
 export interface CoingeckoPool {
   id?: string
   type?: string
   attributes?: CoingeckoPoolAttributes
+  relationships?: CoingeckoPoolRelationships
 }
 
-/** Shapes of the `included` array: tokens (and dexes, via `name`). */
+/**
+ * Shapes of the `included` array: tokens, dexes (`name` only) and networks
+ * (`name`, `coingecko_asset_platform_id`); token-only fields are absent on
+ * dex and network resources.
+ */
 export interface CoingeckoPoolIncludedAttributes {
   address?: string
   name?: string
   symbol?: string
+  decimals?: number
   coingecko_coin_id?: string | null
-  image_url?: string
+  image_url?: string | null
+  coingecko_asset_platform_id?: string
 }
 
 export interface CoingeckoPoolIncluded {

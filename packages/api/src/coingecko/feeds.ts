@@ -14,7 +14,7 @@
 // payloads are Beta/partial: every attribute field is optional and nothing
 // here shapes the data, so empty results and missing fields never throw.
 import type { CoingeckoClient, CoingeckoResult } from './client.js'
-import { COINGECKO_BATCH_LIMIT_FAILURE, dropUndefined } from './helpers.js'
+import { COINGECKO_INVALID_INPUT_FAILURE, dropUndefined, joinList } from './helpers.js'
 import {
   COINGECKO_CATEGORIES_POLICY,
   COINGECKO_CATEGORY_POOLS_POLICY,
@@ -50,6 +50,8 @@ export interface CoingeckoCategoryAttributes {
   id_gecko_id?: string
   rank?: number
   name?: string
+  description?: string | null
+  volume_change_percentage?: { h1?: string; h6?: string; h12?: string; h24?: string }
   subcategories?: string[]
   market_cap_usd?: string
   market_cap_change_percentage_24h_usd?: string
@@ -154,11 +156,6 @@ export interface CoingeckoCategoryPoolsOptions {
   sort?: CoingeckoCategoryPoolsSort
 }
 
-/** Comma-joins a list param, dropping it entirely when empty or undefined. */
-function joinList(values: readonly string[] | undefined): string | undefined {
-  return values && values.length > 0 ? values.join(',') : undefined
-}
-
 export async function getNetworkNewPools(
   client: CoingeckoClient,
   network: string,
@@ -228,7 +225,7 @@ export async function getTrendingPoolSearch(
   options: CoingeckoTrendingSearchOptions = {},
 ): Promise<CoingeckoResult<CoingeckoTrendingSearchResponse>> {
   if (options.pools !== undefined && options.pools > COINGECKO_TRENDING_SEARCH_MAX_POOLS) {
-    return { ok: false, reason: COINGECKO_BATCH_LIMIT_FAILURE }
+    return { ok: false, reason: COINGECKO_INVALID_INPUT_FAILURE }
   }
   return client.get(
     '/onchain/pools/trending_search',

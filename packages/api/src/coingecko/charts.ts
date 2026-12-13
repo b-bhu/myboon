@@ -12,7 +12,7 @@
 // stays a parameter (MyBoon callers pass 'solana'). The OHLCV row limit and
 // the top_traders count are rejected before any upstream call, and so are the
 // /range windows (unparseable bounds, inverted window or wider than 30 days):
-// all map to the shared pre-call 400 failure, upstream_error. Each OHLCV call
+// all map to the shared pre-call failure, invalid_input. Each OHLCV call
 // covers at most 6 months upstream — page back with
 // before_timestamp = oldest timestamp minus 1. Trade and liquidity-event lists
 // paginate by cursor (meta.next_cursor, null on the last page). liquidity_events
@@ -20,7 +20,7 @@
 // top_traders is Beta — their payload fields stay optional and empty data never
 // throws (empty data for an eventless supported pool is a normal 200).
 import type { CoingeckoClient, CoingeckoPolicy, CoingeckoResult } from './client.js'
-import { COINGECKO_BATCH_LIMIT_FAILURE, dropUndefined } from './helpers.js'
+import { COINGECKO_INVALID_INPUT_FAILURE, dropUndefined, timestampMs } from './helpers.js'
 import {
   COINGECKO_LIQUIDITY_EVENTS_POLICY,
   COINGECKO_OHLCV_POLICY,
@@ -87,6 +87,9 @@ export interface CoingeckoTradeAttributes {
   price_to_in_currency_token?: string
   volume_in_usd?: string
   is_anomalous?: boolean
+  /** Token trades (and token trades/range) only; absent on pool trades. */
+  pool_address?: string
+  pool_dex?: string
 }
 
 /** One trade resource from the trades and trades/range endpoints. */
@@ -110,6 +113,12 @@ export interface CoingeckoLiquidityEventAttributes {
   quote_token_amount?: string
   block_timestamp?: string
   tx_hash?: string
+  block_number?: number
+  tx_from_address?: string
+  base_token_address?: string
+  quote_token_address?: string
+  base_token_price_in_usd?: string
+  quote_token_price_in_usd?: string
 }
 
 /** One liquidity event resource. */
@@ -125,27 +134,33 @@ export interface CoingeckoLiquidityEventsResponse {
   meta?: { next_cursor?: string | null }
 }
 
-/** Attributes of one top trader (Beta; partial rows are possible). */
-export interface CoingeckoTopTraderAttributes {
+/** One top trader: a flat object (no id/type/attributes wrapper). Beta; partial rows are possible. */
+export interface CoingeckoTopTrader {
   address?: string
-  realized_pnl_usd?: string
-  unrealized_pnl_usd?: string
+  name?: string | null
+  label?: string | null
+  type?: string | null
+  realized_pnl_usd?: string | null
+  unrealized_pnl_usd?: string | null
+  token_balance?: string | null
+  average_buy_price_usd?: string | null
+  average_sell_price_usd?: string | null
+  total_buy_count?: number
+  total_sell_count?: number
+  total_buy_token_amount?: string
+  total_sell_token_amount?: string
   total_buy_usd?: string
   total_sell_usd?: string
-  token_balance?: string
-  address_label?: string | null
+  explorer_url?: string
 }
 
-/** One top-trader resource. */
-export interface CoingeckoTopTrader {
-  id?: string
-  type?: string
-  attributes?: CoingeckoTopTraderAttributes
-}
-
-/** GET /onchain/.../top_traders: one page of traders. */
+/** GET /onchain/.../top_traders: `data` is one object, traders under data.attributes.traders. */
 export interface CoingeckoTopTradersResponse {
-  data?: CoingeckoTopTrader[]
+  data?: {
+    id?: string
+    type?: string // "top_trader"
+    attributes?: { traders?: CoingeckoTopTrader[] }
+  }
 }
 
 // ---- query options and functions ---------------------------------------------
@@ -269,21 +284,6 @@ function tradesListQuery(options: {
   })
 }
 
-/** ISO-8601 datetime or unix (seconds or milliseconds), or undefined if unreadable. */
-function timestampMs(value: string | number): number | undefined {
-  if (typeof value === 'number') {
-    return Number.isFinite(value) ? (value > 1e12 ? value : value * 1000) : undefined
-  }
-  const trimmed = value.trim()
-  if (trimmed === '') return undefined
-  if (/^\d+$/.test(trimmed)) {
-    const secondsOrMs = Number(trimmed)
-    return secondsOrMs > 1e12 ? secondsOrMs : secondsOrMs * 1000
-  }
-  const parsed = Date.parse(trimmed)
-  return Number.isNaN(parsed) ? undefined : parsed
-}
-
 type RangeCheck = { ok: true; policy: CoingeckoPolicy } | { ok: false }
 
 /**
@@ -291,8 +291,8 @@ type RangeCheck = { ok: true; policy: CoingeckoPolicy } | { ok: false }
  * window ending at or within one second before now (whole-second inputs
  * cannot express "right now") re-validates quickly with 60s fresh, a closed
  * window is history with 1h fresh / 24h stale. Unparseable bounds, an inverted
- * window or one wider than 30 days reject with the shared pre-call 400
- * failure, upstream_error.
+ * window or one wider than 30 days reject with the shared pre-call failure,
+ * invalid_input.
  */
 function tradesRangeCheck(from: string | number, to: string | number, nowMs: number): RangeCheck {
   const fromMs = timestampMs(from)
@@ -306,7 +306,7 @@ function tradesRangeCheck(from: string | number, to: string | number, nowMs: num
 }
 
 function rejectRange(): CoingeckoResult<never> {
-  return { ok: false, reason: COINGECKO_BATCH_LIMIT_FAILURE }
+  return { ok: false, reason: COINGECKO_INVALID_INPUT_FAILURE }
 }
 
 export async function getPoolOhlcv(
@@ -317,7 +317,7 @@ export async function getPoolOhlcv(
   options: CoingeckoPoolOhlcvOptions = {},
 ): Promise<CoingeckoResult<CoingeckoOhlcvResponse>> {
   if (options.limit !== undefined && options.limit > COINGECKO_OHLCV_MAX_ROWS) {
-    return { ok: false, reason: COINGECKO_BATCH_LIMIT_FAILURE }
+    return { ok: false, reason: COINGECKO_INVALID_INPUT_FAILURE }
   }
   return client.get(
     `/onchain/networks/${encodeURIComponent(network)}/pools/${encodeURIComponent(poolAddress)}/ohlcv/${encodeURIComponent(timeframe)}`,
@@ -341,7 +341,7 @@ export async function getTokenOhlcv(
   options: CoingeckoTokenOhlcvOptions = {},
 ): Promise<CoingeckoResult<CoingeckoOhlcvResponse>> {
   if (options.limit !== undefined && options.limit > COINGECKO_OHLCV_MAX_ROWS) {
-    return { ok: false, reason: COINGECKO_BATCH_LIMIT_FAILURE }
+    return { ok: false, reason: COINGECKO_INVALID_INPUT_FAILURE }
   }
   return client.get(
     `/onchain/networks/${encodeURIComponent(network)}/tokens/${encodeURIComponent(tokenAddress)}/ohlcv/${encodeURIComponent(timeframe)}`,
@@ -442,7 +442,7 @@ export async function getTokenTopTraders(
   options: CoingeckoTokenTopTradersOptions = {},
 ): Promise<CoingeckoResult<CoingeckoTopTradersResponse>> {
   if (options.traders !== undefined && options.traders > COINGECKO_TOP_TRADERS_MAX) {
-    return { ok: false, reason: COINGECKO_BATCH_LIMIT_FAILURE }
+    return { ok: false, reason: COINGECKO_INVALID_INPUT_FAILURE }
   }
   return client.get(
     `/onchain/networks/${encodeURIComponent(network)}/tokens/${encodeURIComponent(tokenAddress)}/top_traders`,

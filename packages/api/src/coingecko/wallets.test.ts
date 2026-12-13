@@ -79,9 +79,9 @@ test('getWalletPnl rejects an empty network list and more than 300 rows per page
   const { client, calls } = mockClient()
   assert.equal(COINGECKO_WALLET_PNL_MAX_PER_PAGE, 300)
 
-  assert.deepEqual(await getWalletPnl(client, 'w', []), { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(await getWalletPnl(client, 'w', []), { ok: false, reason: 'invalid_input' })
   const rejected = await getWalletPnl(client, 'w', ['solana'], { perPage: COINGECKO_WALLET_PNL_MAX_PER_PAGE + 1 })
-  assert.deepEqual(rejected, { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(rejected, { ok: false, reason: 'invalid_input' })
   assert.equal(calls.length, 0)
 
   await getWalletPnl(client, 'w', ['solana'], { perPage: COINGECKO_WALLET_PNL_MAX_PER_PAGE })
@@ -124,10 +124,10 @@ test('getWalletBalances rejects an empty network list and more than 100 rows per
   const { client, calls } = mockClient()
   assert.equal(COINGECKO_WALLET_BALANCES_MAX_PER_PAGE, 100)
 
-  assert.deepEqual(await getWalletBalances(client, 'w', []), { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(await getWalletBalances(client, 'w', []), { ok: false, reason: 'invalid_input' })
   assert.deepEqual(await getWalletBalances(client, 'w', ['solana'], { perPage: COINGECKO_WALLET_BALANCES_MAX_PER_PAGE + 1 }), {
     ok: false,
-    reason: 'upstream_error',
+    reason: 'invalid_input',
   })
   assert.equal(calls.length, 0)
 
@@ -179,20 +179,20 @@ test('getWalletTrades rejects one-sided, unparseable, inverted and over-30-day w
   // exactly one of from/to: upstream answers 400 for a lone bound
   assert.deepEqual(await getWalletTrades(client, 'solana', 'w', { from: '2024-01-01' }), {
     ok: false,
-    reason: 'upstream_error',
+    reason: 'invalid_input',
   })
   assert.deepEqual(await getWalletTrades(client, 'solana', 'w', { to: '2024-01-01' }), {
     ok: false,
-    reason: 'upstream_error',
+    reason: 'invalid_input',
   })
   // unparseable and inverted
   assert.deepEqual(await getWalletTrades(client, 'solana', 'w', { from: 'not-a-date', to: '2024-01-02' }), {
     ok: false,
-    reason: 'upstream_error',
+    reason: 'invalid_input',
   })
   assert.deepEqual(await getWalletTrades(client, 'solana', 'w', { from: '2024-01-02', to: '2024-01-01' }), {
     ok: false,
-    reason: 'upstream_error',
+    reason: 'invalid_input',
   })
   // 30 days and 1 second over unix seconds
   assert.deepEqual(
@@ -200,7 +200,7 @@ test('getWalletTrades rejects one-sided, unparseable, inverted and over-30-day w
       from: 1_700_000_000,
       to: 1_700_000_000 + COINGECKO_WALLET_MAX_WINDOW_MS / 1000 + 1,
     }),
-    { ok: false, reason: 'upstream_error' },
+    { ok: false, reason: 'invalid_input' },
   )
   assert.equal(calls.length, 0)
 })
@@ -214,7 +214,7 @@ test('getWalletTrades accepts an exact 30-day window and an empty options bag', 
   assert.equal(exact.ok, true)
   assert.equal(calls.length, 1)
   const capped = await getWalletTrades(client, 'solana', 'w', { perPage: COINGECKO_WALLET_TRADES_MAX_PER_PAGE + 1 })
-  assert.deepEqual(capped, { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(capped, { ok: false, reason: 'invalid_input' })
   assert.equal(calls.length, 1)
   await getWalletTrades(client, 'solana', 'w', { perPage: COINGECKO_WALLET_TRADES_MAX_PER_PAGE })
   assert.deepEqual(calls[1].query, { per_page: 300 })
@@ -250,21 +250,21 @@ test('getWalletTransfers rejects one-sided windows, over-30-day spans and more t
   const { client, calls } = mockClient()
   assert.equal(COINGECKO_WALLET_TRANSFERS_MAX_PER_PAGE, 300)
 
-  assert.deepEqual(await getWalletTransfers(client, 'solana', 'w', { from: 'x' }), { ok: false, reason: 'upstream_error' })
+  assert.deepEqual(await getWalletTransfers(client, 'solana', 'w', { from: 'x' }), { ok: false, reason: 'invalid_input' })
   assert.deepEqual(
     await getWalletTransfers(client, 'solana', 'w', { to: 1_704_072_000 }),
-    { ok: false, reason: 'upstream_error' },
+    { ok: false, reason: 'invalid_input' },
   )
   assert.deepEqual(
     await getWalletTransfers(client, 'solana', 'w', {
       from: 1_700_000_000,
       to: 1_700_000_000 + COINGECKO_WALLET_MAX_WINDOW_MS / 1000 + 1,
     }),
-    { ok: false, reason: 'upstream_error' },
+    { ok: false, reason: 'invalid_input' },
   )
   assert.deepEqual(
     await getWalletTransfers(client, 'solana', 'w', { perPage: COINGECKO_WALLET_TRANSFERS_MAX_PER_PAGE + 1 }),
-    { ok: false, reason: 'upstream_error' },
+    { ok: false, reason: 'invalid_input' },
   )
   assert.equal(calls.length, 0)
 
