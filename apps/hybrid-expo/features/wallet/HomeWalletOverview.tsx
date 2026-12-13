@@ -261,11 +261,18 @@ export function HomeWalletOverview({
   // Wallet opens that app's view once and Home clears the param, so going
   // back does not reopen it. Same shape as `prefillMint` above.
   useEffect(() => {
+    if (openApp === 'swap') {
+      appViewDispatch({ type: 'back' });
+      if (!tradeBusy) setMode('swap');
+      lowerPanel();
+      onOpenAppHandled?.();
+      return;
+    }
     const action = openAppSelect(openApp);
     if (!action) return;
     appViewDispatch(action);
     onOpenAppHandled?.();
-  }, [openApp, appViewDispatch, onOpenAppHandled]);
+  }, [openApp, appViewDispatch, onOpenAppHandled, lowerPanel, tradeBusy, setMode]);
 
   // #1139: with an app view open and the Wallet the active destination,
   // Android Back closes the app view and nothing else. Nothing is subscribed
@@ -504,6 +511,12 @@ export function HomeWalletOverview({
               summaryState={walletSummary}
               onSelectApp={(app) => appViewDispatch({ type: 'select', app })}
             />
+            {chainAddress('solana') && (
+              <Pressable accessibilityRole="button" style={{ paddingVertical: 14 }}
+                onPress={() => appViewDispatch({ type: 'select', app: 'pacifica' })}>
+                <Text style={styles.description}>Pacifica · Manage exits</Text>
+              </Pressable>
+            )}
             <AccountBody
               dormantNotices={dormantNotices}
               showSolana={showSolana}

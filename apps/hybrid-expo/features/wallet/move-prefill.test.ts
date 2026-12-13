@@ -44,7 +44,7 @@ test('movePrefillVerb: deposit when To is prefilled, withdraw when From is, else
   assert.equal(movePrefillVerb(applyMovePrefill({ from: 'phoenix' })), 'withdraw');
   assert.equal(movePrefillVerb(applyMovePrefill(undefined)), 'move');
   // Both prefilled is To's turn: the mock's own verb order.
-  assert.equal(movePrefillVerb(applyMovePrefill({ from: 'phoenix', to: 'pacifica' })), 'deposit');
+  assert.equal(movePrefillVerb(applyMovePrefill({ from: 'phoenix', to: 'pacifica' })), 'withdraw');
   // The flags drive the verb, not the launch prop: a user pick on a side
   // drops that side (prefilled: false), the other side keeps its flag.
   assert.equal(movePrefillVerb({ from: { prefilled: true }, to: { prefilled: false } }), 'withdraw');

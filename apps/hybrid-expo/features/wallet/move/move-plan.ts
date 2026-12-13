@@ -100,7 +100,7 @@ export function moveSourcesFrom(summary: WalletSummary | null, heldTokens: SwapT
  * `heldTokens` already carries SOL and USDC; see move-token-rows.ts.)
  */
 export function moveDestinations(heldTokens: SwapToken[]): MoveOption[] {
-  const appOptions: MoveOption[] = MOVE_APPS.map((app) => ({
+  const appOptions: MoveOption[] = MOVE_APPS.filter(app => app !== 'pacifica').map((app) => ({
     id: app,
     name: APP_NAMES[app],
     place: { kind: 'app', app },
@@ -167,8 +167,8 @@ export interface MovePlanInput {
 
 /**
  * Plan a move. Checks, in the issue's order: amount entered, two different
- * places, enough of the source, Pacifica's $1 withdraw charge and $1 deposit
- * minimum, then a little SOL for Solana legs (every step but a Polymarket
+ * places, enough of the source, Pacifica's withdrawal fee and exit-only
+ * status, then a little SOL for Solana legs (every step but a Polymarket
  * withdraw is one).
  */
 export function planMove(input: MovePlanInput): MovePlan {
@@ -189,8 +189,8 @@ export function planMove(input: MovePlanInput): MovePlan {
   if (input.from.kind === 'app' && input.from.app === 'pacifica' && input.amountUsd != null && input.amountUsd <= 1) {
     return { ok: false, reason: { line: 'Not possible · Pacifica charges $1 to withdraw', strong: 'Enter more than $1' } };
   }
-  if (input.to.kind === 'app' && input.to.app === 'pacifica' && input.amountUsd != null && input.amountUsd < 1) {
-    return { ok: false, reason: { line: 'Not possible · Pacifica needs at least $1', strong: 'Enter $1 or more' } };
+  if (input.to.kind === 'app' && input.to.app === 'pacifica') {
+    return { ok: false, reason: { line: 'Pacifica is exit only', strong: 'Choose another To' } };
   }
   const steps = buildSteps(input.from, input.to);
   if (steps.length === 0) {
@@ -240,6 +240,9 @@ function buildSteps(from: MovePlace, to: MoveDestination): MoveStep[] {
 
 /** The saved run record: where the money is after each step, in plain numbers. */
 export interface MoveRun {
+  /** Saved before any Pacifica prompt. Existing cash must never count as a payout. */
+  pacificaOwner?: string;
+  pacificaBaseline?: number;
   id: string;
   createdAt: number;
   from: MovePlace;

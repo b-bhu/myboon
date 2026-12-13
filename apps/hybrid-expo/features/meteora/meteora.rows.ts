@@ -120,6 +120,7 @@ export interface MeteoraPoolRowMarks {
 }
 
 export interface MeteoraPoolRow {
+  pair?: { pool: string; base: string; quote: string };
   key: string;
   lead: Extract<MarketLead, { kind: 'pair' }>;
   title: string;
@@ -192,6 +193,7 @@ export function meteoraToRow(
 
   return {
     key: pool.address,
+    pair: { pool: pool.address, base: pool.tokenX.address, quote: pool.tokenY.address },
     lead: {
       kind: 'pair',
       x: {

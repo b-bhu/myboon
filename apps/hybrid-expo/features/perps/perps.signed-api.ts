@@ -1,5 +1,5 @@
 import bs58 from 'bs58';
-import type { PerpsOrder, RawMarketInfo, RawPriceInfo } from '@/features/perps/perps.types';
+import type { PerpsOrder, RawOrder, RawPosition, RawMarketInfo, RawPriceInfo } from '@/features/perps/perps.types';
 import { fetchWithTimeout } from '@/lib/api';
 import { PACIFIC_REST } from '@/features/perps/pacific.config';
 import { pacificGet } from '@/features/perps/perps.public-api';
@@ -34,6 +34,8 @@ function buildSigningMessage(
   return JSON.stringify(sortJsonKeys(header));
 }
 
+export class PacificaOutcomeUnknown extends Error {}
+
 async function pacificSignedPost(
   path: string,
   type: string,
@@ -42,10 +44,37 @@ async function pacificSignedPost(
   signMessage: SignMessageFn,
   expiryWindow: number = 30000,
 ): Promise<any> {
-  if (!signMessage) {
+  if (!account || !signMessage) {
     throw new Error('Wallet does not support message signing');
   }
 
+  // This is the only signed Pacifica transport. A cached trading screen
+  // cannot bypass the exit policy by calling an old action directly.
+  const owner = encodeURIComponent(account);
+  const amount = Number(payload.amount);
+  if (type === 'withdraw') {
+    const balance = await pacificGet<{ available_to_withdraw: string }>(`/account?account=${owner}`);
+    const available = Number(balance.available_to_withdraw);
+    if (!Number.isFinite(available) || !(amount > 1 && amount <= available)) {
+      throw new Error('Available balance changed. Refresh Pacifica in Wallet.');
+    }
+  } else if (type === 'create_market_order' && payload.reduce_only === true) {
+    const positions = await pacificGet<RawPosition[]>(`/positions?account=${owner}`);
+    const matches = positions.filter(p => p.symbol === payload.symbol);
+    const position = matches[0];
+    if (matches.length !== 1 || !(amount > 0 && Number.isFinite(amount) && amount === Number(position.amount))
+      || !((position.side === 'bid' && payload.side === 'ask') || (position.side === 'ask' && payload.side === 'bid'))) {
+      throw new Error('Position changed. Refresh Pacifica in Wallet.');
+    }
+  } else if (type === 'cancel_order' || type === 'cancel_stop_order') {
+    const orders = await pacificGet<RawOrder[]>(`/orders?account=${owner}`);
+    if (!orders.some(order => order.order_id === payload.order_id && order.symbol === payload.symbol
+      && Boolean(Number(order.stop_price)) === (type === 'cancel_stop_order'))) {
+      throw new Error('Order changed. Refresh Pacifica in Wallet.');
+    }
+  } else {
+    throw new Error('Pacifica is exit only. Open Wallet to manage funds.');
+  }
   const timestamp = Date.now();
   const message = buildSigningMessage(type, payload, timestamp, expiryWindow);
   const messageBytes = new TextEncoder().encode(message);
@@ -64,21 +93,23 @@ async function pacificSignedPost(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
+  }).catch(() => { throw new PacificaOutcomeUnknown('Check Pacifica before retrying.'); });
+  if (res.status >= 500) throw new PacificaOutcomeUnknown('Check Pacifica before retrying.');
 
   if (res.status === 429) throw new Error('Rate limit — try again shortly');
-  const text = await res.text();
+  const text = await res.text().catch(() => { throw new PacificaOutcomeUnknown(); });
   let json: any;
   try {
     json = JSON.parse(text);
   } catch {
-    throw new Error(`Bad response from Pacific (HTTP ${res.status}): ${text.slice(0, 100)}`);
+    throw new PacificaOutcomeUnknown();
   }
-  if (!res.ok || json.success === false) {
+  if (!res.ok || json?.success === false) {
     const err = new Error(json.error ?? json.message ?? text ?? `HTTP ${res.status}`);
     (err as any).code = json.code ?? res.status;
     throw err;
   }
+  if (json?.success !== true) throw new PacificaOutcomeUnknown();
   return json;
 }
 
@@ -321,14 +352,14 @@ export async function closePosition(
   if (!market) throw new Error(`Market ${symbol} not found`);
 
   const lotSize = parseFloat(market.lot_size);
-  const rounded = lotSize > 0
-    ? Math.floor(amount / lotSize) * lotSize
-    : amount;
+  if (!Number.isFinite(lotSize) || lotSize <= 0) throw new Error('Invalid lot size');
+  const rounded = Math.round(amount / lotSize) * lotSize;
 
   const decimals = market.lot_size.includes('.')
     ? market.lot_size.split('.')[1].length
     : 0;
   const amountStr = rounded.toFixed(decimals);
+  if (Number(amountStr) !== amount) throw new Error('Invalid position size');
 
   const payload: Record<string, unknown> = {
     symbol,

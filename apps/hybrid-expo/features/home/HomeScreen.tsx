@@ -1,3 +1,4 @@
+import { appGroups, launchApp, type CatalogEntry } from './apps-catalog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -18,12 +19,11 @@ import { AppTopBarLogo } from '@/components/AppTopBar';
 import { AvatarTrigger } from '@/components/AvatarTrigger';
 import {
   KAMINO_MARK_SVG,
-  METEORA_MARK_SVG,
   ORCA_MARK_SVG,
-  PACIFICA_MARK_SVG,
+  RAYDIUM_MARK_SVG,
+  METEORA_MARK_SVG,
   PHOENIX_MARK_SVG,
   POLYMARKET_MARK_SVG,
-  RAYDIUM_MARK_SVG,
 } from '@/features/home/marketBrandAssets';
 import { HomeWalletOverview } from '@/features/wallet/HomeWalletOverview';
 import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
@@ -50,60 +50,14 @@ import { semantic, tokens } from '@/theme';
 
 const HEADER_SCROLL_DISTANCE = 920;
 
-type MarketAppIcon = {
-  xml: string;
-  width: number;
-  height: number;
+const marks = {
+  orca: ORCA_MARK_SVG,
+  raydium: RAYDIUM_MARK_SVG,
+  kamino: KAMINO_MARK_SVG,
+  phoenix: PHOENIX_MARK_SVG,
+  polymarket: POLYMARKET_MARK_SVG,
+  meteora: METEORA_MARK_SVG,
 };
-
-type MarketHomeApp = {
-  id: 'polymarket' | 'pacifica' | 'phoenix' | 'meteora' | 'orca' | 'raydium' | 'kamino';
-  name: string;
-  icon: MarketAppIcon;
-  route?: '/markets/polymarket' | '/markets/pacifica' | '/markets/phoenix' | '/markets/meteora';
-};
-
-const MARKET_APPS: MarketHomeApp[] = [
-  {
-    id: 'polymarket',
-    name: 'Polymarket',
-    icon: { xml: POLYMARKET_MARK_SVG, width: 46, height: 50 },
-    route: '/markets/polymarket',
-  },
-  {
-    id: 'pacifica',
-    name: 'Pacifica',
-    icon: { xml: PACIFICA_MARK_SVG, width: 52, height: 52 },
-    route: '/markets/pacifica',
-  },
-  {
-    id: 'phoenix',
-    name: 'Phoenix',
-    icon: { xml: PHOENIX_MARK_SVG, width: 46, height: 50 },
-    route: '/markets/phoenix',
-  },
-  {
-    id: 'meteora',
-    name: 'Meteora',
-    icon: { xml: METEORA_MARK_SVG, width: 52, height: 52 },
-    route: '/markets/meteora',
-  },
-  {
-    id: 'orca',
-    name: 'Orca',
-    icon: { xml: ORCA_MARK_SVG, width: 54, height: 54 },
-  },
-  {
-    id: 'raydium',
-    name: 'Raydium',
-    icon: { xml: RAYDIUM_MARK_SVG, width: 46, height: 52 },
-  },
-  {
-    id: 'kamino',
-    name: 'Kamino',
-    icon: { xml: KAMINO_MARK_SVG, width: 56, height: 24 },
-  },
-];
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -170,13 +124,14 @@ export default function HomeScreen() {
     setTimeout(() => setWalletRefreshing(false), 700);
   }, [retryWalletSummary]);
 
-  const handleMarketAppPress = useCallback(
-    (app: MarketHomeApp) => {
-      if (!app.route) return;
-      router.push(app.route);
-    },
-    [router],
-  );
+  const handleMarketAppPress = useCallback((route: CatalogEntry['route']) => {
+    if (route === 'swap') {
+      setDestination('wallet');
+      router.setParams({ openApp: 'swap' });
+    } else {
+      router.push(route);
+    }
+  }, [router]);
 
   /**
    * The Wallet surface forks on *activation*, not on `wallet.connected`.
@@ -353,7 +308,7 @@ export default function HomeScreen() {
           contentContainerStyle={[styles.content, { paddingBottom: 24 }]}
         >
           <HomeSectionTitle title="Apps" />
-          <MarketsHomeLauncher apps={MARKET_APPS} onAppPress={handleMarketAppPress} />
+          <MarketsHomeLauncher onAppPress={handleMarketAppPress} />
         </Animated.ScrollView>
       </View>
 
@@ -421,52 +376,37 @@ function HomeSectionTitle({ title }: { title: string }) {
   );
 }
 
-function MarketsHomeLauncher({
-  apps,
-  onAppPress,
-}: {
-  apps: MarketHomeApp[];
-  onAppPress: (app: MarketHomeApp) => void;
-}) {
+function MarketsHomeLauncher({ onAppPress }: { onAppPress: (route: CatalogEntry['route']) => void }) {
+  const [failed, setFailed] = useState<string | null>(null);
   return (
-    <View style={styles.marketsLauncher}>
-      <View style={styles.marketAppGrid}>
-        {apps.map((app) => (
-          <MarketAppTile key={app.id} app={app} onPress={() => onAppPress(app)} />
-        ))}
-      </View>
+    <View style={{ gap: 22 }}>
+      {appGroups().map(({ task, entries }) => (
+        <View key={task}>
+          <Text accessibilityRole="header" style={styles.task}>{task}</Text>
+          {entries.map(entry => (
+            <Pressable
+              key={entry.id}
+              accessibilityRole="button"
+              onPress={() => setFailed(launchApp(entry, onAppPress))}
+              style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+            >
+              <View style={styles.mark}>
+                {entry.id === 'spot' || entry.id === 'swap' ? (
+                  <MaterialIcons name={entry.id === 'spot' ? 'show-chart' : 'swap-horiz'}
+                    color={tokens.colors.primaryDim} size={30} />
+                ) : <SvgXml xml={marks[entry.id]} width={29} height={29} />}
+              </View>
+              <View style={{ flex: 1, gap: 3 }}>
+                <Text style={styles.name}>{entry.name}</Text>
+                <Text style={styles.purpose}>{failed === entry.id ? 'Could not open. Tap to retry.' : entry.purpose}</Text>
+              </View>
+              <MaterialIcons name="chevron-right" color={semantic.text.dim} size={22} />
+            </Pressable>
+          ))}
+        </View>
+      ))}
     </View>
   );
-}
-
-function MarketAppTile({ app, onPress }: { app: MarketHomeApp; onPress: () => void }) {
-  const disabled = !app.route;
-
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      accessibilityRole="button"
-      accessibilityLabel={disabled ? `${app.name} unavailable` : `Open ${app.name}`}
-      accessibilityState={{ disabled }}
-      style={({ pressed }) => [
-        styles.marketAppTile,
-        disabled && styles.marketAppTileDisabled,
-        pressed && !disabled && styles.pressed,
-      ]}
-    >
-      <View style={styles.marketAppIcon}>
-        <MarketAppBrandIcon icon={app.icon} />
-      </View>
-      <Text style={styles.marketAppName} numberOfLines={1}>
-        {app.name}
-      </Text>
-    </Pressable>
-  );
-}
-
-function MarketAppBrandIcon({ icon }: { icon: MarketAppIcon }) {
-  return <SvgXml xml={icon.xml} width={icon.width} height={icon.height} />;
 }
 
 const styles = StyleSheet.create({
@@ -498,65 +438,19 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: tokens.spacing.lg,
   },
-  sectionHead: {
-    minHeight: 120,
-    alignItems: 'center',
-    justifyContent: 'center',
+  sectionHead: { paddingTop: 12, paddingBottom: 23 },
+  sectionTitle: { color: semantic.text.primary, fontSize: 36, fontWeight: '800', letterSpacing: -1 },
+  task: { color: tokens.colors.primaryDim, fontSize: 16, fontWeight: '700', marginBottom: 4 },
+  row: {
+    flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 13,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(187,220,235,0.21)',
   },
-  sectionTitle: {
-    color: semantic.text.primary,
-    fontSize: 54,
-    lineHeight: 56,
-    fontWeight: '800',
-    letterSpacing: 0,
+  mark: {
+    width: 46, height: 46, alignItems: 'center', justifyContent: 'center',
+    borderRadius: 14, backgroundColor: 'rgba(121,183,207,0.09)',
   },
-  marketsLauncher: {
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(24,90,112,0.78)',
-    backgroundColor: 'rgba(6,51,67,0.62)',
-    padding: 10,
-  },
-  marketAppGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 9,
-  },
-  marketAppTile: {
-    flexBasis: '31%',
-    flexGrow: 1,
-    minWidth: 0,
-    minHeight: 128,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(24,90,112,0.74)',
-    backgroundColor: 'rgba(3,31,44,0.46)',
-    paddingHorizontal: 8,
-    paddingVertical: 14,
-    gap: 11,
-  },
-  marketAppTileDisabled: {
-    opacity: 0.58,
-  },
-  marketAppIcon: {
-    width: 70,
-    height: 70,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: 'rgba(245,250,252,0.10)',
-    backgroundColor: 'rgba(1,11,18,0.34)',
-  },
-  marketAppName: {
-    color: semantic.text.primary,
-    fontSize: 12,
-    lineHeight: 15,
-    fontWeight: '800',
-    textAlign: 'center',
-  },
+  name: { color: semantic.text.primary, fontSize: 17, fontWeight: '600' },
+  purpose: { color: semantic.text.dim, fontSize: 14, lineHeight: 19 },
   pressed: {
     opacity: 0.82,
   },

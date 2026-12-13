@@ -158,7 +158,7 @@ beforeEach(() => {
   balances.set(USDC_MINT, 100);
 });
 
-describe('the step loop (Polymarket → Pacifica 50)', () => {
+describe('the step loop (Polymarket → Phoenix 50)', () => {
   it('runs the withdraw then the deposit, saves between steps, and settles done', async () => {
     let ticks = 0;
     const deps: MoveRunDependencies = {
@@ -170,7 +170,7 @@ describe('the step loop (Polymarket → Pacifica 50)', () => {
         balances.set(USDC_MINT, 150); // the bridge landed the 50 USDC
         return { transactionId: 'tx1' };
       },
-      depositToPacifica: async () => {
+      depositToPhoenix: async () => {
         return { signature: 'sig2' };
       },
       now: () => 1_000_000 + (ticks += 1),
@@ -178,11 +178,11 @@ describe('the step loop (Polymarket → Pacifica 50)', () => {
     const started = await startMoveRunFromPanel(
       planOf([
         { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ]),
       QUOTE as never,
       polyPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       context(),
       deps,
@@ -193,7 +193,7 @@ describe('the step loop (Polymarket → Pacifica 50)', () => {
     const { run, feesUsd } = snapshot;
     assert.ok(run);
     assert.equal(run.completed, 2);
-    assert.deepEqual(moneyLocation(run), { where: 'Pacifica', amountUi: 50, symbol: 'USDC' });
+    assert.deepEqual(moneyLocation(run), { where: 'Phoenix', amountUi: 50, symbol: 'USDC' });
     assert.equal(feesUsd, 0.4);
     assert.ok(snapshot.doneAt !== null);
     assert.ok(snapshot.ranMs !== null && snapshot.ranMs >= 0);
@@ -214,7 +214,7 @@ describe('the step loop (Polymarket → Pacifica 50)', () => {
         balances.set(USDC_MINT, 149); // 49 arrived; 1 stayed with the bridge
         return { transactionId: 'tx1' };
       },
-      depositToPacifica: async (input) => {
+      depositToPhoenix: async (input) => {
         const call = input as { amountUi?: number };
         assert.equal(call.amountUi, 49);
         return { signature: 'sig2' };
@@ -224,11 +224,11 @@ describe('the step loop (Polymarket → Pacifica 50)', () => {
     await startMoveRunFromPanel(
       planOf([
         { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ]),
       QUOTE as never,
       polyPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       context(),
       deps,
@@ -236,7 +236,7 @@ describe('the step loop (Polymarket → Pacifica 50)', () => {
     await waitFor(() => moveRunSnapshot().phase === 'done', 'the run settles');
     const { run } = moveRunSnapshot();
     assert.ok(run);
-    assert.deepEqual(moneyLocation(run), { where: 'Pacifica', amountUi: 49, symbol: 'USDC' });
+    assert.deepEqual(moneyLocation(run), { where: 'Phoenix', amountUi: 49, symbol: 'USDC' });
   });
 });
 
@@ -271,7 +271,7 @@ describe('SOL → Phoenix: the swap amount is what actually arrived', () => {
       ]),
       { ...QUOTE, receiveSymbol: 'USDC' } as never,
       solPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       context(),
       deps,
@@ -312,7 +312,7 @@ describe('Confirming inside a perps wallet prompt', () => {
       planOf([{ kind: 'withdraw', app: 'phoenix', name: 'Withdrawing from Phoenix' }]),
       QUOTE as never,
       polyPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       context(),
       deps,
@@ -334,11 +334,11 @@ describe('cancel, stop and fail', () => {
     await startMoveRunFromPanel(
       planOf([
         { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ]),
       QUOTE as never,
       polyPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       context(),
       deps,
@@ -357,7 +357,7 @@ describe('cancel, stop and fail', () => {
         balances.set(USDC_MINT, 150);
         return { transactionId: 'tx1' };
       },
-      depositToPacifica: async () => {
+      depositToPhoenix: async () => {
         throw new MoveStepCancelled();
       },
       now: () => 4_000_000,
@@ -365,11 +365,11 @@ describe('cancel, stop and fail', () => {
     await startMoveRunFromPanel(
       planOf([
         { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ]),
       QUOTE as never,
       polyPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       context(),
       deps,
@@ -392,10 +392,10 @@ describe('cancel, stop and fail', () => {
         balances.set(USDC_MINT, 150);
         return { transactionId: 'tx1' };
       },
-      depositToPacifica: async () => {
+      depositToPhoenix: async () => {
         depositCalls += 1;
         if (depositCalls === 1) {
-          throw new MoveStepFailed('deposit', 'Pacifica needs at least $1');
+          throw new MoveStepFailed('deposit', 'Deposit failed');
         }
         return { signature: 'sig2' };
       },
@@ -404,11 +404,11 @@ describe('cancel, stop and fail', () => {
     await startMoveRunFromPanel(
       planOf([
         { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ]),
       QUOTE as never,
       polyPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       context(),
       deps,
@@ -417,10 +417,10 @@ describe('cancel, stop and fail', () => {
     const { run, error } = moveRunSnapshot();
     assert.ok(run);
     assert.equal(run.failedAt, 1);
-    assert.equal(error, 'Pacifica needs at least $1');
-    assert.equal(moveRunErrorLine(run), 'Pacifica needs at least $1');
+    assert.equal(error, 'Deposit failed');
+    assert.equal(moveRunErrorLine(run), 'Deposit failed');
     // The leg's message persists with the failure: a reopened run keeps it.
-    assert.equal(saved.get(run.id)?.failedMessage, 'Pacifica needs at least $1');
+    assert.equal(saved.get(run.id)?.failedMessage, 'Deposit failed');
     assert.equal(saved.get(run.id)?.failedAt, 1);
     const tickOnFail = moveRunSnapshot().refreshTick;
     assert.ok(tickOnFail >= 1);
@@ -455,7 +455,7 @@ describe('the unknown step and its check-only tap', () => {
         balances.set(USDC_MINT, 149); // 49 USDC landed while the answer was lost
         throw new MoveStepUnknown('sig-unknown');
       },
-      depositToPacifica: async (input) => {
+      depositToPhoenix: async (input) => {
         depositCalls.push(input);
         return { signature: 'sig2' };
       },
@@ -464,11 +464,11 @@ describe('the unknown step and its check-only tap', () => {
     await startMoveRunFromPanel(
       planOf([
         { kind: 'swap', fromSymbol: 'SOL', toSymbol: 'USDC', name: 'Swapping SOL → USDC' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ]),
       QUOTE as never,
       solPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       checkContext,
       deps,
@@ -494,6 +494,25 @@ describe('the unknown step and its check-only tap', () => {
 });
 
 describe('the app reload', () => {
+  it('stops a saved inbound run at its last confirmed location before prompting', async () => {
+    const savedRun: MoveRun = {
+      id: 'retired', createdAt: 900, from: polyPlace, to: pacPlace, amountUi: 50,
+      steps: [
+        { kind: 'withdraw', app: 'polymarket', name: 'Withdraw' },
+        { kind: 'deposit', app: 'pacifica', name: 'Deposit' },
+      ],
+      completed: 1, runningStep: null, failedAt: null, unknownAt: null, cancelledAt: null,
+      stepResults: ['tx1', ''], heldAmountUi: 50, heldSymbol: 'USDC',
+    };
+    disk.set(RUNS_STORE, JSON.stringify([savedRun]));
+    await ensureMoveRunsLoaded(context(), { depositToPacifica: async () => assert.fail('unexpected deposit') });
+    await waitFor(() => moveRunSnapshot().phase === 'failed', 'blocked');
+    const run = moveRunSnapshot().run!;
+    assert.match(moveRunErrorLine(run), /exit only/);
+    assert.equal(run.completed, 1);
+    assert.deepEqual(run.stepResults, ['tx1', '']);
+  });
+
   it('opens a run killed while step 2 was in flight as checking, and never sends the step again', async () => {
     const killed: MoveRun = {
       id: 'run-1',
@@ -546,16 +565,16 @@ describe('the app reload', () => {
       id: 'run-2',
       createdAt: 900,
       from: polyPlace,
-      to: pacPlace,
+      to: phoenixPlace,
       amountUi: 50,
       steps: [
         { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ],
       completed: 1,
       runningStep: null,
       failedAt: 1,
-      failedMessage: 'Pacifica needs at least $1',
+      failedMessage: 'Deposit failed',
       unknownAt: null,
       cancelledAt: null,
       stepResults: ['tx1', ''],
@@ -564,7 +583,7 @@ describe('the app reload', () => {
     };
     disk.set(RUNS_STORE, JSON.stringify([failed]));
     const deps: MoveRunDependencies = {
-      depositToPacifica: async () => {
+      depositToPhoenix: async () => {
         throw new Error('the leg must not run on its own after a reload');
       },
     };
@@ -574,7 +593,7 @@ describe('the app reload', () => {
     assert.ok(run);
     assert.equal(run.failedAt, 1);
     // The reopened run shows the leg's message, not the generic fallback.
-    assert.equal(moveRunErrorLine(run), 'Pacifica needs at least $1');
+    assert.equal(moveRunErrorLine(run), 'Deposit failed');
   });
 });
 
@@ -658,11 +677,11 @@ describe('real balance reads (#1059)', () => {
     await startMoveRunFromPanel(
       planOf([
         { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ]),
       QUOTE as never,
       polyPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       context(async () => {
         throw new Error('balance API down');
@@ -694,7 +713,7 @@ describe('real balance reads (#1059)', () => {
         withdrawCalls += 1;
         return { transactionId: 'tx1' };
       },
-      depositToPacifica: async () => {
+      depositToPhoenix: async () => {
         depositCalls += 1;
         return { signature: 'sig2' };
       },
@@ -704,11 +723,11 @@ describe('real balance reads (#1059)', () => {
     await startMoveRunFromPanel(
       planOf([
         { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ]),
       QUOTE as never,
       polyPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       context(readBalances),
       deps,
@@ -728,7 +747,7 @@ describe('real balance reads (#1059)', () => {
     assert.equal(depositCalls, 1); // and the move continued to its deposit
     const { run } = moveRunSnapshot();
     assert.ok(run);
-    assert.deepEqual(moneyLocation(run), { where: 'Pacifica', amountUi: 50, symbol: 'USDC' });
+    assert.deepEqual(moneyLocation(run), { where: 'Phoenix', amountUi: 50, symbol: 'USDC' });
   });
 
   it('a confirmed withdraw whose wallet shows nothing arrived stays Checking', async () => {
@@ -795,7 +814,7 @@ describe('the check tap reads signature statuses (#1060)', () => {
         if (swapCalls === 1) throw new MoveStepUnknown('sig-revert');
         return { signature: 'sig-swap-2', outputAmountAtomic: '48500000' };
       },
-      depositToPacifica: async () => {
+      depositToPhoenix: async () => {
         depositCalls += 1;
         return { signature: 'sig2' };
       },
@@ -804,11 +823,11 @@ describe('the check tap reads signature statuses (#1060)', () => {
     await startMoveRunFromPanel(
       planOf([
         { kind: 'swap', fromSymbol: 'SOL', toSymbol: 'USDC', name: 'Swapping SOL → USDC' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ]),
       QUOTE as never,
       solPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       checkContext,
       deps,
@@ -855,7 +874,7 @@ describe('the check tap reads signature statuses (#1060)', () => {
         swapCalls += 1;
         throw new MoveStepUnknown('sig-hang');
       },
-      depositToPacifica: async () => {
+      depositToPhoenix: async () => {
         depositCalls += 1;
         return { signature: 'sig2' };
       },
@@ -864,11 +883,11 @@ describe('the check tap reads signature statuses (#1060)', () => {
     await startMoveRunFromPanel(
       planOf([
         { kind: 'swap', fromSymbol: 'SOL', toSymbol: 'USDC', name: 'Swapping SOL → USDC' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ]),
       QUOTE as never,
       solPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       checkContext,
       deps,
@@ -898,9 +917,9 @@ describe('nothing to check and Dismiss (#1060)', () => {
       id: 'run-dead',
       createdAt: 900,
       from: polyPlace,
-      to: pacPlace,
+      to: phoenixPlace,
       amountUi: 50,
-      steps: [{ kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' }],
+      steps: [{ kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' }],
       completed: 0,
       runningStep: 0,
       failedAt: null,
@@ -913,7 +932,7 @@ describe('nothing to check and Dismiss (#1060)', () => {
     disk.set(RUNS_STORE, JSON.stringify([killed]));
     let depositCalls = 0;
     const deps: MoveRunDependencies = {
-      depositToPacifica: async () => {
+      depositToPhoenix: async () => {
         depositCalls += 1;
         throw new Error('a key-less step is never re-run');
       },
@@ -947,13 +966,13 @@ describe('nothing to check and Dismiss (#1060)', () => {
     assert.equal(moveRunSnapshot().refreshTick, tickBefore + 1);
     assert.equal(
       await startMoveRunFromPanel(
-        planOf([{ kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' }]),
+        planOf([{ kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' }]),
         QUOTE as never,
         polyPlace,
-        pacPlace,
+        phoenixPlace,
         50,
         context(),
-        { depositToPacifica: async () => ({ signature: 'sig2' }) },
+        { depositToPhoenix: async () => ({ signature: 'sig2' }) },
       ),
       true,
     );
@@ -965,18 +984,18 @@ describe('nothing to check and Dismiss (#1060)', () => {
       ...storageDeps(),
       withdrawPolymarketToSolana: async () => {
         withdrawCalls += 1;
-        throw new MoveStepFailed('withdraw', 'Pacifica needs at least $1');
+        throw new MoveStepFailed('withdraw', 'Deposit failed');
       },
       now: () => 19_000_000,
     };
     await startMoveRunFromPanel(
       planOf([
         { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ]),
       QUOTE as never,
       polyPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       context(),
       deps,
@@ -1001,7 +1020,7 @@ describe('nothing to check and Dismiss (#1060)', () => {
         balances.set(USDC_MINT, 150);
         return { transactionId: 'tx1' };
       },
-      depositToPacifica: async () => {
+      depositToPhoenix: async () => {
         throw new MoveStepCancelled();
       },
       now: () => 20_000_000,
@@ -1009,11 +1028,11 @@ describe('nothing to check and Dismiss (#1060)', () => {
     await startMoveRunFromPanel(
       planOf([
         { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ]),
       QUOTE as never,
       polyPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       context(),
       deps,
@@ -1049,7 +1068,12 @@ describe('nothing to check and Dismiss (#1060)', () => {
     assert.equal(moveRunSnapshot().run?.nothingToCheck, undefined);
 
     // The tap reads the wallet's USDC: baseline 100, payout landed 149 (≥ 50 − 1).
+    balances.set(USDC_MINT, 110);
+    await retryMoveRun(context(), deps);
+    assert.equal(moveRunSnapshot().run?.unknownAt, 0);
     balances.set(USDC_MINT, 149);
+    await retryMoveRun({ ...context(), solanaAddress: 'another-owner' }, deps);
+    assert.equal(moveRunSnapshot().run?.unknownAt, 0);
     await retryMoveRun(context(), deps);
     await waitFor(() => moveRunSnapshot().phase === 'done', 'the balance check settles the run');
     assert.equal(withdrawCalls, 1); // never withdrawn twice
@@ -1181,31 +1205,31 @@ describe('the Privy fallback send and the signer gap (#1061)', () => {
     assert.deepEqual(moneyLocation(run), { where: 'your Solana wallet', amountUi: 50, symbol: 'USDC' });
   });
 
-  it('Solana USDC → Pacifica: the deposit also rides the built send', async () => {
+  it('Solana USDC → Phoenix: the deposit also rides the built send', async () => {
     const { context: privy, signed, sent } = privyContext();
     const deps: MoveRunDependencies = {
       ...storageDeps(),
-      depositToPacifica: async (input) => {
-        return { signature: await gatedSend(input)({ tx: 'pacifica-deposit' }) };
+      depositToPhoenix: async (input) => {
+        return { signature: await gatedSend(input)({ tx: 'phoenix-deposit' }) };
       },
       now: () => 24_000_000,
     };
     await startMoveRunFromPanel(
-      planOf([{ kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' }]),
+      planOf([{ kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' }]),
       QUOTE as never,
       solPlace,
-      pacPlace,
+      phoenixPlace,
       50,
       privy,
       deps,
     );
-    await waitFor(() => moveRunSnapshot().phase === 'done', 'the Privy Pacifica deposit settles');
+    await waitFor(() => moveRunSnapshot().phase === 'done', 'the Privy Phoenix deposit settles');
     assert.equal(signed.length, 1);
     assert.equal(sent.length, 1);
     const { run } = moveRunSnapshot();
     assert.ok(run);
     assert.equal(run.stepResults[0], 'sig-privy');
-    assert.deepEqual(moneyLocation(run), { where: 'Pacifica', amountUi: 50, symbol: 'USDC' });
+    assert.deepEqual(moneyLocation(run), { where: 'Phoenix', amountUi: 50, symbol: 'USDC' });
   });
 
   it('a send that returns a signature keeps the #1060 rule: a thrown confirm is Checking', async () => {

@@ -100,9 +100,9 @@ const PACIFICA_TO_USDC: MovePlan = planMove({
   fromBalanceUi: null,
   solBalanceUi: null,
 });
-const POLYMARKET_TO_PACIFICA: MovePlan = planMove({
+const POLYMARKET_TO_PHOENIX_CHAIN: MovePlan = planMove({
   from: { kind: 'app', app: 'polymarket' },
-  to: { kind: 'app', app: 'pacifica' },
+  to: { kind: 'app', app: 'phoenix' },
   amountUi: 10,
   amountUsd: 10,
   fromBalanceUi: null,
@@ -116,9 +116,9 @@ const USDC_TO_POLYMARKET: MovePlan = planMove({
   fromBalanceUi: null,
   solBalanceUi: null,
 });
-const SOL_TO_PACIFICA: MovePlan = planMove({
+const SOL_TO_PHOENIX_CHAIN: MovePlan = planMove({
   from: { kind: 'token', token: SOL_TOKEN },
-  to: { kind: 'app', app: 'pacifica' },
+  to: { kind: 'app', app: 'phoenix' },
   amountUi: 1,
   amountUsd: null,
   fromBalanceUi: null,
@@ -170,7 +170,7 @@ test('SOL → Phoenix for 1 SOL: the recorded order prices the swap step', async
   assert.equal(quote.timeSeconds, 20 + 20);
 });
 
-test('Polymarket → Pacifica for 10: the withdraw fee prices the total and it takes 140 s', async () => {
+test('Polymarket → Phoenix for 10: the withdraw fee prices the total and it takes 140 s', async () => {
   const withdrawCalls: { amount: number; address: string }[] = [];
   const asset = recordedSolanaUsdcAsset();
   const deps: MoveQuoteDeps = {
@@ -184,13 +184,13 @@ test('Polymarket → Pacifica for 10: the withdraw fee prices the total and it t
     },
   };
 
-  const quote = await quoteMove(POLYMARKET_TO_PACIFICA, 10, deps);
+  const quote = await quoteMove(POLYMARKET_TO_PHOENIX_CHAIN, 10, deps);
 
   // The withdraw quotes to the user's Solana address.
   assert.deepEqual(withdrawCalls, [{ amount: 10, address: SOLANA_RECIPIENT }]);
 
   // The withdraw's breakdown prices the fees; the chain keeps estOutputUsd
-  // through the (no-fee, 20 s) Pacifica deposit.
+  // through the (no-fee, 20 s) Phoenix deposit.
   const breakdown = WITHDRAW_QUOTE_FIXTURE.estFeeBreakdown;
   const expectedAppFee = (breakdown.appFeeUsd ?? 0) + (breakdown.fillCostUsd ?? 0);
   assert.equal(quote.fees.appUsd, expectedAppFee);
@@ -259,20 +259,20 @@ test('a Polymarket withdraw below the minimum refuses with the same text', async
   };
 
   await assert.rejects(
-    quoteMove(POLYMARKET_TO_PACIFICA, 1.5, deps),
+    quoteMove(POLYMARKET_TO_PHOENIX_CHAIN, 1.5, deps),
     (err: unknown) =>
       err instanceof MoveQuoteUnavailable && err.name === 'MoveQuoteUnavailable' && err.message === minimum,
   );
 });
 
-test('SOL → Pacifica chains the steps: the deposit gets the swap output', async () => {
+test('SOL → Phoenix chains the steps: the deposit gets the swap output', async () => {
   const deps: MoveQuoteDeps = {
     createSwapOrder: async () => ORDER_FIXTURE,
   };
 
-  // Steps chain: the swap's outAmountAtomic is the USDC the Pacifica deposit
+  // Steps chain: the swap's outAmountAtomic is the USDC the Phoenix deposit
   // receives (no fee), so receive is the swap output after 20 s + 20 s.
-  const quote = await quoteMove(SOL_TO_PACIFICA, 1, deps);
+  const quote = await quoteMove(SOL_TO_PHOENIX_CHAIN, 1, deps);
 
   assert.equal(quote.receiveSymbol, 'USDC');
   assert.equal(quote.receiveUi, Number(BigInt(ORDER_FIXTURE.outAmountAtomic)) / 10 ** 6);

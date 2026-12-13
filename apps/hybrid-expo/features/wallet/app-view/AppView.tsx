@@ -1,3 +1,4 @@
+import { PacificaExit } from './PacificaExit';
 /**
  * Wallet app view shell (issue #771, design wallet.html "App view").
  *
@@ -152,12 +153,9 @@ export const AppView = memo(function AppView({
     ownsSummary && appIsStale(summaryState.summary, summaryState.error, app as AppViewApp);
 
   // The Phoenix tabs' data (#849): gated to the phoenix view like Meteora's.
-  // Pacifica reuses the Phoenix view (#857): same components with a venue
-  // prop; it has no orders route, so only Phoenix loads orders.
   const isPhoenix = app === 'phoenix';
-  const isPerps = isPhoenix || app === 'pacifica';
-  const perpVenue = app === 'pacifica' ? 'pacifica' : 'phoenix';
-  const perp = usePerpPositions(perpVenue, isPerps ? solana : null);
+  const perpVenue = 'phoenix';
+  const perp = usePerpPositions(perpVenue, isPhoenix ? solana : null);
   const phoenixOrders = usePhoenixOrders(isPhoenix ? solana : null);
   const phoenixTabRecord = useMemo(() => phoenixTabs(perp.positions), [perp.positions]);
 
@@ -246,7 +244,9 @@ export const AppView = memo(function AppView({
             />
           </View>
         </ScrollView>
-      ) : isPerps ? (
+      ) : app === 'pacifica' ? (
+        <PacificaExit key={solana} owner={solana} onOpenMove={onOpenMove} />
+      ) : isPhoenix ? (
         <ScrollView
           style={styles.meteoraScroll}
           contentContainerStyle={styles.meteoraContent}

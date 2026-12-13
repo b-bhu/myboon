@@ -39,7 +39,7 @@ export interface MovePrefillState {
  * so a bad caller string can never select an app row.
  */
 export function applyMovePrefill(prefill: MovePrefill | undefined): MovePrefillState {
-  return { from: prefilledSide(prefill?.from), to: prefilledSide(prefill?.to) };
+  return { from: prefilledSide(prefill?.from), to: prefill?.to === 'pacifica' ? null : prefilledSide(prefill?.to) };
 }
 
 function prefilledSide(app: string | undefined): MovePrefillSide | null {
