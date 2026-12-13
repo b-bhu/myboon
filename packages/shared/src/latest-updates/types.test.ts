@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import type { LatestUpdate, LatestUpdatesResponse } from './index.js'
+import type { LatestUpdate, LatestUpdatesResponse, TimelinePage, TimelineUpdate } from './index.js'
 
 // Compile-time checks run under `pnpm --filter @myboon/shared typecheck`;
 // `tsx` only strips types, so the runtime asserts below cover the fixtures.
@@ -69,5 +69,18 @@ function testDocumentedFieldsOnly(): void {
 
 testEmptyResponseSatisfiesType()
 testDocumentedFieldsOnly()
+
+const { id, entitySlug, entityName, entityType, headline, publishedAt } = oneItem.updates[0]!
+const post: TimelineUpdate = {
+  id, entitySlug, entityName, entityType, headline, publishedAt,
+  body: 'A standalone announcement.', actions: [], asset: null, chart: null, imageUrl: null,
+}
+const page: TimelinePage = { updates: [post], nextCursor: null }
+assert.equal(page.updates[0]!.body, post.body)
+// @ts-expect-error Timeline entries never expose raw evidence.
+const leaked: TimelineUpdate = { ...post, sources: [] }
+// @ts-expect-error Destinations are allowlisted, never arbitrary URLs.
+const untrusted: TimelineUpdate = { ...post, actions: ['https://example.com'] }
+void [leaked, untrusted]
 
 console.log('Latest updates response type tests passed')

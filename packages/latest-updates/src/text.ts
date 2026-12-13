@@ -1,7 +1,4 @@
-/**
- * Text helpers for the write-bar checks. The number handling is the #612 proof-of-concept check, kept as it
- * was (copied, so this package does not depend on @myboon/collectors).
- */
+/** Text helpers shared by the publication checks and frozen evaluation. */
 import type { Bundle, Draft, Item, Signal } from './types.js';
 
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -14,7 +11,7 @@ const TIME_RE = /\b\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:am|pm))?\b/gi;
 const YEAR_RE = /\b(?:19|20)\d{2}\b/g;
 const HEX_ID_RE = /\b[0-9a-f]{16,}\b/gi;
 const URL_RE = /https?:\/\/\S+/gi;
-const NUMBER_TOKEN_RE = /(?:\$|usd\s*)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*(?:[kmb]|thousand|million|billion))?(?:\s*%)?/gi;
+const NUMBER_TOKEN_RE = /(?:\$|usd\s*)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*(?:[kmb]|thousand|million|billion)\b)?(?:\s*%)?/gi;
 
 /** Mask ids, URLs and dates so they are not treated as invented numbers. */
 export function maskIgnoredSpans(text: string): string {
@@ -36,9 +33,9 @@ export function canonicalizeNumberText(text: string): string {
     .toLowerCase()
     .replace(/usd\s*/g, '$')
     .replace(/,/g, '')
-    .replace(/\bthousand\b/g, 'k')
-    .replace(/\bmillion\b/g, 'm')
-    .replace(/\bbillion\b/g, 'b')
+    .replace(/thousand\b/g, 'k')
+    .replace(/million\b/g, 'm')
+    .replace(/billion\b/g, 'b')
     .replace(/\s+/g, '');
 }
 
@@ -62,7 +59,7 @@ export function signalText(signal: Signal): string {
 }
 
 export function draftText(draft: Draft): string {
-  return [draft.title, draft.what_happened, draft.how_we_got_here, draft.what_to_watch].join('\n');
+  return [draft.title, draft.body].join('\n');
 }
 
 /** Everything the model was shown about the new news: new items and their origin signals. */

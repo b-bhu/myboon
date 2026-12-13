@@ -23,8 +23,8 @@ export type Signal = {
   created_at: string | null;
 };
 
-/** The labelled parts of our last card, shown to the model and compared by the repeat check (#671). */
-export type LastCard = { title: string; what_happened: string; how_we_got_here: string; what_to_watch: string };
+/** Legacy paragraph fields used only to build historical memory fixtures. */
+export type LegacyLastCard = { title: string; what_happened: string; how_we_got_here: string; what_to_watch: string };
 
 type LastUpdateBase = {
   id: string;
@@ -34,7 +34,7 @@ type LastUpdateBase = {
   date: string | null;
 };
 /** What we last told readers: our own newest latest_updates row, or (none yet) the entity's newest earlier item. */
-export type LastUpdate = (LastUpdateBase & { kind: 'published'; card: LastCard }) | (LastUpdateBase & { kind: 'earlier_item' });
+export type LastUpdate = LastUpdateBase & { kind: 'published' | 'earlier_item' };
 
 export type Bundle = {
   entity: { id: string; slug: string; name: string; type: string; summary: string | null };
@@ -52,13 +52,18 @@ export type Claim = { text: string; source_item_id: string | null; source_signal
 
 export type Draft = {
   title: string;
-  what_happened: string;
-  how_we_got_here: string;
-  what_to_watch: string;
+  body: string;
   claims: Claim[];
+  /** Untrusted editorial intent. `intent.ts` filters these against new evidence before storage. */
+  priceWindowHours: number | null;
+  /** Code-derived end of the measured move, floored to a closed UTC hourly observation. */
+  priceWindowEndsAt: string | null;
+  actionKinds: ActionKind[];
 };
 
-export type CheckName = 'novelty' | 'claims' | 'numbers' | 'watch' | 'period' | 'repeat_previous' | 'stale_timeframe';
+export type ActionKind = 'swap' | 'spot' | 'perps';
+
+export type CheckName = 'novelty' | 'claims' | 'numbers' | 'period' | 'repeat_previous' | 'stale_timeframe';
 export type CheckFailure = { check: CheckName; detail: string };
 
 export type ModelDecision =
