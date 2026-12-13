@@ -1,3 +1,4 @@
+import { tokenRoute } from '@/features/token-detail/state';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -58,11 +59,16 @@ function Momentum({ token }: { token: SpotTokenSummary }) {
 }
 
 function ExpandedToken({ token, position, onTrade }: { token: SpotTokenSummary; position: SpotTokenBalance | null; onTrade: (mode: 'buy' | 'sell' | 'swap', token: SpotTokenSummary) => void }) {
+  const router = useRouter();
+  const details = tokenRoute(token.identity.mint);
   const warning = token.warnings.suspicious ? 'Suspicious signal' : null;
   const heldPosition = hasPositivePosition(position) ? position : null;
   const positionValue = heldPosition && token.usdPrice !== null ? heldPosition.uiAmount * token.usdPrice : null;
   return <View style={styles.expanded}>
     <Momentum token={token} />
+    {details && <Pressable accessibilityRole="button" style={styles.positionRow} onPress={() => router.push(details)}>
+      <Text style={styles.statValue}>Token details and safety ›</Text>
+    </Pressable>}
     <View style={styles.stats}>{[['Market cap', formatUsd(token.market.marketCapUsd)], ['24h volume', formatUsd(token.market.volume24hUsd)], ['Liquidity', formatUsd(token.market.liquidityUsd)]].map(([label, value]) => <View style={styles.stat} key={label}><Text style={styles.meta}>{label}</Text><Text style={styles.statValue}>{value}</Text></View>)}</View>
     <View style={styles.positionRow}><Text style={styles.warningText}>Position: {heldPosition ? `${formatAtomicDisplay(heldPosition.amount, heldPosition.decimals)} ${heldPosition.symbol ?? token.identity.symbol} · ${formatUsd(positionValue)}` : 'not held'}</Text></View><View style={styles.warningRow}><Text style={styles.warningText}>{token.warnings.verification}</Text><Text style={styles.warningText}>Organic: {token.warnings.organicActivity}</Text>{warning ? <Text style={styles.warning}>{warning}</Text> : null}<Text style={styles.warningText}>{token.updatedAt ? `as of ${new Date(token.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'freshness unavailable'}</Text></View>
     <View style={styles.actions}><Pressable onPress={() => onTrade('buy', token)} style={[styles.tradeButton, styles.buyButton]} accessibilityRole="button" accessibilityLabel={`Buy ${token.identity.symbol}`}><Text style={styles.tradeButtonText}>Buy {token.identity.symbol}</Text></Pressable><Pressable disabled={!heldPosition} onPress={() => onTrade('sell', token)} style={[styles.tradeButton, styles.sellButton, !heldPosition && styles.tradeButtonDisabled]} accessibilityRole="button" accessibilityState={{ disabled: !heldPosition }} accessibilityLabel={`Sell ${token.identity.symbol}`}><Text style={[styles.tradeButtonText, styles.sellText, !heldPosition && styles.tradeButtonTextDisabled]}>Sell {token.identity.symbol}</Text></Pressable><Pressable onPress={() => onTrade('swap', token)} style={[styles.tradeButton, styles.swapButton]} accessibilityRole="button" accessibilityLabel={`Swap ${token.identity.symbol}`}><Text style={styles.swapButtonText}>Swap</Text></Pressable></View>
@@ -77,6 +83,7 @@ function TokenRow({ token, position, expanded, onPress, onTrade }: { token: Spot
 
 function Profile({ walletAddress }: { walletAddress: string | null }) {
   const [data, setData] = useState<SpotWalletBalances | null>(null);
+  const router = useRouter();
   const [prices, setPrices] = useState<Record<string, number | null>>({});
   const [balanceFreshness, setBalanceFreshness] = useState<string | null>(null);
   const [priceAsOf, setPriceAsOf] = useState<string | null>(null);
@@ -127,8 +134,8 @@ function Profile({ walletAddress }: { walletAddress: string | null }) {
   const total = rows.reduce<number | null>((sum, row) => row.usd === null ? sum : (sum ?? 0) + row.usd, null);
   const pricedCount = rows.filter((row) => row.usd !== null).length;
   const valuationFreshness = priceAsOf
-    ? `Price V3 as of ${new Date(priceAsOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-    : 'Price V3 freshness unavailable';
+    ? `Prices as of ${new Date(priceAsOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+    : 'Prices freshness unavailable';
   return <ScrollView contentInsetAdjustmentBehavior="automatic" refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={semantic.text.accentDim} />} contentContainerStyle={styles.profileContent}><Text style={styles.profileLabel}>Spot profile</Text>{error ? <Text style={styles.errorBanner}>{error}</Text> : null}<View style={styles.portfolioCard}><Text style={styles.meta}>{pricedCount === tokensHeld.length ? 'Current token value' : 'Priced token value'}</Text><Text style={styles.portfolioValue}>{formatUsd(total)}</Text><Text style={styles.meta}>{pricedCount} priced tokens · {tokensHeld.length - pricedCount} unpriced · {valuationFreshness} · balances {balanceFreshness ?? 'unknown'}</Text></View><Text style={styles.sectionTitle}>Your tokens</Text>{tokensHeld.length === 0 ? <DiscoveryStateCard
               title="No Spot balances"
               message="Held SPL tokens will appear here."
@@ -136,7 +143,7 @@ function Profile({ walletAddress }: { walletAddress: string | null }) {
               containerStyle={styles.stateCard}
               titleStyle={styles.stateTitle}
               messageStyle={styles.stateText}
-            /> : tokensHeld.map((token) => { const row = rows.find((item) => item.token.mint === token.mint)!; return <View style={styles.holdingRow} key={token.mint}><TokenIcon identity={token.mint === SOL_MINT ? SOL_ICON_IDENTITY : null} venueIconUrl={token.iconUrl} letter={token.symbol ?? shortMint(token.mint)} size={34} /><View style={styles.tokenName}><Text style={styles.symbol}>{token.symbol ?? shortMint(token.mint)}</Text><Text style={styles.name}>{formatAtomicDisplay(token.amount, token.decimals)} {token.symbol ?? ''}</Text></View><View style={styles.holdingValue}><Text style={styles.statValue}>{formatUsd(row.usd)}</Text><Text style={styles.meta}>Current value</Text></View></View>; })}<Text style={styles.sectionTitle}>Valuation coverage</Text><View style={styles.stats}>{[['Tokens', String(tokensHeld.length)], ['Priced', String(pricedCount)], ['Unpriced', String(tokensHeld.length - pricedCount)]].map(([label, value]) => <View style={styles.stat} key={label}><Text style={styles.meta}>{label}</Text><Text style={styles.statValue}>{value}</Text></View>)}</View></ScrollView>;
+            /> : tokensHeld.map((token) => { const row = rows.find((item) => item.token.mint === token.mint)!; return <Pressable accessibilityRole="button" onPress={() => { const route = tokenRoute(token.mint); if (route) router.push(route); }} style={styles.holdingRow} key={token.mint}><TokenIcon identity={token.mint === SOL_MINT ? SOL_ICON_IDENTITY : null} venueIconUrl={token.iconUrl} letter={token.symbol ?? shortMint(token.mint)} size={34} /><View style={styles.tokenName}><Text style={styles.symbol}>{token.symbol ?? shortMint(token.mint)}</Text><Text style={styles.name}>{formatAtomicDisplay(token.amount, token.decimals)} {token.symbol ?? ''}</Text></View><View style={styles.holdingValue}><Text style={styles.statValue}>{formatUsd(row.usd)}</Text><Text style={styles.meta}>Current value</Text></View></Pressable>; })}<Text style={styles.sectionTitle}>Valuation coverage</Text><View style={styles.stats}>{[['Tokens', String(tokensHeld.length)], ['Priced', String(pricedCount)], ['Unpriced', String(tokensHeld.length - pricedCount)]].map(([label, value]) => <View style={styles.stat} key={label}><Text style={styles.meta}>{label}</Text><Text style={styles.statValue}>{value}</Text></View>)}</View></ScrollView>;
 }
 
 export function SpotScreen() {
@@ -155,22 +162,43 @@ export function SpotScreen() {
   const [stale, setStale] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [balanceOwner, setBalanceOwner] = useState<string | null>(null);
   const [spotBalances, setSpotBalances] = useState<Record<string, SpotTokenBalance>>({});
   const requestRef = useRef(0);
   const listRef = useRef<FlatList<SpotTokenSummary>>(null);
   const itemsRef = useRef<SpotTokenSummary[]>([]);
-  const deepLinkRef = useRef<string | null>(null);
   const load = useCallback(async (refresh = false) => {
     const id = ++requestRef.current; setLoading(!refresh); setRefreshing(refresh); setError(null);
-    try { const result = await fetchSpotTokens(); if (id !== requestRef.current) return; itemsRef.current = result.items; setItems(result.items); setPartial(result.partial); setStale(false); }
-    catch (cause) { if (id !== requestRef.current) return; setStale(itemsRef.current.length > 0); setError(cause instanceof Error ? cause.message : 'Spot terminal unavailable'); }
-    finally { if (id === requestRef.current) { setLoading(false); setRefreshing(false); } }
-  }, []);
-  useEffect(() => { void load(); }, [load]);
+    try {
+      const result = query.trim() ? await searchSpotTokens(query.trim()) : await fetchSpotTokens();
+      if (id !== requestRef.current) return;
+      itemsRef.current = result.items;
+      setItems(result.items);
+      setPartial(result.partial);
+      setStale(false);
+      setSearchError(null);
+    } catch (cause) {
+      if (id !== requestRef.current) return;
+      setStale(itemsRef.current.length > 0);
+      const message = cause instanceof Error ? cause.message : 'Spot unavailable';
+      if (query.trim()) setSearchError(message);
+      setError(message);
+    } finally {
+      if (id === requestRef.current) { setLoading(false); setRefreshing(false); }
+    }
+  }, [query]);
   useFocusEffect(useCallback(() => {
-    if (!wallet.address) { setSpotBalances({}); return; }
+    let current = true;
+    setBalanceOwner(null);
+    const owner = wallet.address;
+    if (!owner) return;
     spotClient.clearCache();
-    spotClient.getWalletBalances(wallet.address).then((result) => setSpotBalances(Object.fromEntries(result.data.tokens.map((token) => [token.mint, token])))).catch(() => {});
+    void spotClient.getWalletBalances(owner).then(result => {
+      if (!current) return;
+      setSpotBalances(Object.fromEntries(result.data.tokens.map(token => [token.mint, token])));
+      setBalanceOwner(owner);
+    }).catch(() => {});
+    return () => { current = false; };
   }, [wallet.address]));
   useEffect(() => { if (typeof params.token === 'string' && params.token !== expanded) setExpanded(params.token); }, [params.token, expanded]);
   useEffect(() => {
@@ -182,14 +210,25 @@ export function SpotScreen() {
   }, [expanded, items]);
   useEffect(() => {
     const mint = typeof params.token === 'string' && MINT_RE.test(params.token) ? params.token : null;
-    if (!mint || items.some((item) => item.identity.mint === mint) || deepLinkRef.current === mint) return;
-    deepLinkRef.current = mint;
-    searchSpotTokens(mint).then((result) => {
-      const exact = result.items.find((item) => item.identity.mint === mint);
-      if (exact) setItems((previous) => [exact, ...previous.filter((item) => item.identity.mint !== mint)]);
-    }).catch(() => setSearchError('Linked token could not be resolved.'));
-  }, [items, params.token]);
-  useEffect(() => { const trimmed = query.trim(); if (!trimmed) { setSearchError(null); void load(); return; } const timer = setTimeout(async () => { try { const result = await searchSpotTokens(trimmed); itemsRef.current = result.items; setItems(result.items); setPartial(result.partial); setSearchError(null); } catch (cause) { setSearchError(cause instanceof Error ? cause.message : 'Search unavailable'); } }, 350); return () => clearTimeout(timer); }, [query, load]);
+    if (!mint || loading || refreshing || query || items.some(item => item.identity.mint === mint)) return;
+    let current = true;
+    void searchSpotTokens(mint).then(result => {
+      if (!current) return;
+      const exact = result.items.find(item => item.identity.mint === mint);
+      if (exact) setItems(previous => [exact, ...previous.filter(item => item.identity.mint !== mint)]);
+      else setSearchError('Linked token is unavailable.');
+    }).catch(() => { if (current) setSearchError('Linked token could not be resolved.'); });
+    return () => { current = false; };
+  }, [items, params.token, query, loading, refreshing]);
+  useEffect(() => {
+    setSearchError(null);
+    setError(null);
+    setItems([]);
+    itemsRef.current = [];
+    setLoading(true);
+    const timer = setTimeout(() => void load(), query.trim() ? 350 : 0);
+    return () => { clearTimeout(timer); requestRef.current++; };
+  }, [query, load]);
   const onRow = useCallback((token: SpotTokenSummary) => { const next = expanded === token.identity.mint ? null : token.identity.mint; setExpanded(next); if (next) router.setParams({ token: next }); else router.setParams({ token: undefined }); }, [expanded, router]);
   const onBack = useCallback(() => { if (expanded) { setExpanded(null); router.setParams({ token: undefined }); return; } router.back(); }, [expanded, router]);
   const onTrade = useCallback((mode: 'buy' | 'sell' | 'swap', token: SpotTokenSummary) => { if (!token.identity.mint) return; if (mode === 'swap') { const route = spotSwapRoute(token.identity.mint); if (route) router.navigate(route); return; } router.push({ pathname: '/swap', params: { mode, token: token.identity.mint, caller: 'spot' } }); }, [router]);
@@ -211,7 +250,7 @@ export function SpotScreen() {
               titleStyle={styles.stateTitle}
               messageStyle={styles.stateText}
             />;
-  return <View style={[styles.screen, { paddingTop: insets.top }]}><AppTopBar left={<AppTopBarIconButton icon="arrow-back" onPress={onBack} accessibilityLabel={expanded ? 'Collapse token' : 'Back to Wallet'} />} right={<Pressable style={styles.walletPill} onPress={() => walletSheet.open('solana')}><View style={styles.liveDot} /><Text style={styles.walletText}>{wallet.shortAddress ?? 'Connect wallet'}</Text></Pressable>} /><View style={styles.body}>{tab === 'terminal' ? <><View style={styles.tableHead}><Text style={styles.headToken}>Token</Text><Text style={styles.headCell}>Price</Text><Text style={styles.headCell}>24h</Text></View>{stale ? <Text style={styles.staleBanner}>Showing stale data · refresh to retry</Text> : null}{partial ? <Text style={styles.partialBanner}>Some token data is unavailable</Text> : null}{searchError ? <Text style={styles.errorBanner}>{searchError}</Text> : null}<FlatList ref={listRef} data={items} keyExtractor={(item) => item.identity.mint ?? item.identity.key} renderItem={({ item }) => <TokenRow token={item} position={item.identity.mint ? spotBalances[item.identity.mint] ?? null : null} expanded={expanded === item.identity.mint} onPress={() => onRow(item)} onTrade={onTrade} />} onScrollToIndexFailed={({ index, averageItemLength }) => listRef.current?.scrollToOffset({ offset: Math.max(0, index * averageItemLength), animated: true })} ListEmptyComponent={listEmpty} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={semantic.text.accentDim} />} contentContainerStyle={[styles.listContent, items.length === 0 && styles.listEmpty]} showsVerticalScrollIndicator={false} /></> : <Profile walletAddress={wallet.address} />}</View>{tab === 'terminal' ? <View style={styles.search}><MaterialIcons name="search" size={16} color={semantic.text.faint} /><TextInput value={query} onChangeText={(value) => { setQuery(value); setExpanded(null); router.setParams({ token: undefined }); }} placeholder="Search token or paste mint" placeholderTextColor={semantic.text.faint} autoCapitalize="none" autoCorrect={false} style={styles.searchInput} /><Pressable onPress={() => setQuery('')} hitSlop={8}><MaterialIcons name="close" size={15} color={query ? semantic.text.dim : 'transparent'} /></Pressable></View> : null}<View style={styles.tabs} accessibilityRole="tablist">{(['terminal', 'profile'] as Tab[]).map((value) => <Pressable key={value} onPress={() => setTab(value)} accessibilityRole="tab" accessibilityState={{ selected: tab === value }} style={[styles.tab, tab === value && styles.tabActive]}><MaterialIcons name={value === 'terminal' ? 'show-chart' : 'person'} size={16} color={tab === value ? semantic.text.primary : semantic.text.faint} /><Text style={[styles.tabText, tab === value && styles.tabTextActive]}>{value}</Text></Pressable>)}</View></View>;
+  return <View style={[styles.screen, { paddingTop: insets.top }]}><AppTopBar left={<AppTopBarIconButton icon="arrow-back" onPress={onBack} accessibilityLabel={expanded ? 'Collapse token' : 'Back to Wallet'} />} right={<Pressable style={styles.walletPill} onPress={() => walletSheet.open('solana')}><View style={styles.liveDot} /><Text style={styles.walletText}>{wallet.shortAddress ?? 'Connect wallet'}</Text></Pressable>} /><View style={styles.body}>{tab === 'terminal' ? <><View style={styles.tableHead}><Text style={styles.headToken}>Token</Text><Text style={styles.headCell}>Price</Text><Text style={styles.headCell}>24h</Text></View>{stale ? <Text style={styles.staleBanner}>Showing stale data · refresh to retry</Text> : null}{partial ? <Text style={styles.partialBanner}>Some token data is unavailable</Text> : null}{searchError ? <Text onPress={() => void load(true)} style={styles.errorBanner}>{searchError} · Retry</Text> : null}<FlatList ref={listRef} data={items} keyExtractor={(item) => item.identity.mint ?? item.identity.key} renderItem={({ item }) => <TokenRow token={item} position={item.identity.mint && balanceOwner && balanceOwner === wallet.address ? spotBalances[item.identity.mint] ?? null : null} expanded={expanded === item.identity.mint} onPress={() => onRow(item)} onTrade={onTrade} />} onScrollToIndexFailed={({ index, averageItemLength }) => listRef.current?.scrollToOffset({ offset: Math.max(0, index * averageItemLength), animated: true })} ListEmptyComponent={listEmpty} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={semantic.text.accentDim} />} contentContainerStyle={[styles.listContent, items.length === 0 && styles.listEmpty]} showsVerticalScrollIndicator={false} /></> : <Profile key={wallet.address} walletAddress={wallet.address} />}</View>{tab === 'terminal' ? <View style={styles.search}><MaterialIcons name="search" size={16} color={semantic.text.faint} /><TextInput value={query} onChangeText={(value) => { setQuery(value); setExpanded(null); router.setParams({ token: undefined }); }} placeholder="Search token or paste mint" placeholderTextColor={semantic.text.faint} autoCapitalize="none" autoCorrect={false} style={styles.searchInput} /><Pressable onPress={() => setQuery('')} hitSlop={8}><MaterialIcons name="close" size={15} color={query ? semantic.text.dim : 'transparent'} /></Pressable></View> : null}<View style={styles.tabs} accessibilityRole="tablist">{(['terminal', 'profile'] as Tab[]).map((value) => <Pressable key={value} onPress={() => setTab(value)} accessibilityRole="tab" accessibilityState={{ selected: tab === value }} style={[styles.tab, tab === value && styles.tabActive]}><MaterialIcons name={value === 'terminal' ? 'show-chart' : 'person'} size={16} color={tab === value ? semantic.text.primary : semantic.text.faint} /><Text style={[styles.tabText, tab === value && styles.tabTextActive]}>{value}</Text></Pressable>)}</View></View>;
 }
 
 const styles = StyleSheet.create({

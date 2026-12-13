@@ -37,6 +37,10 @@ interface HeliusGetAssetsByOwnerResult {
   }
 }
 
+// Preserve provenance without changing JSON returned by the legacy Spot route.
+const origins = new WeakMap<SpotTokenBalance,'native'|'spl'>()
+export function balanceOrigin(row:SpotTokenBalance) { return origins.get(row) }
+
 export interface SpotTokenBalance {
   mint: string
   symbol: string | null
@@ -162,12 +166,12 @@ export function createSpotBalances(options: SpotBalancesOptions = {}): SpotBalan
 
     const tokens: SpotTokenBalance[] = []
     const sol = nativeSolBalance(result)
-    if (sol) tokens.push(sol)
+    if (sol) { origins.set(sol,'native'); tokens.push(sol) }
 
     for (const asset of result.items ?? []) {
       if (asset.interface !== 'FungibleToken' && asset.interface !== 'FungibleAsset') continue
       const token = fungibleTokenBalance(asset)
-      if (token) tokens.push(token)
+      if (token) { origins.set(token,'spl'); tokens.push(token) }
     }
 
     tokens.sort((a, b) => (b.valueUsd ?? 0) - (a.valueUsd ?? 0))

@@ -258,6 +258,7 @@ test('leaving still throws away the prepared order while the slippage choice sta
   await h.run((c) => c.setManualAmount('1'));
   await h.settle(PAST_DEBOUNCE);
   await h.run((c) => c.setSlippageMode('fixed'));
+  await h.settle(PAST_DEBOUNCE);
   const approval = deferred<VersionedTransaction>();
   h.fixture.signRequest = () => approval.promise;
   // The wallet never signs; the promise stays pending and nobody reads it again.

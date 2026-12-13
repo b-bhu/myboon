@@ -12,3 +12,4 @@ export type {
   TokenSafetyFlag,
   TokenSafetyResponse,
 } from './safety.js'
+export type { ContextPart, TokenContext } from './context.js'
