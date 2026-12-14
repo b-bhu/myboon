@@ -195,12 +195,20 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
     const entity = entityRead(entityRows[0])
     if (!entity || entity.slug !== entitySlug) throw new CalendarHistoryEntityError(entitySlug)
 
+    // A future selection can include today's scheduled rows. Apply the server
+    // clock before LIMIT so they cannot crowd out already released facts.
+    const cutoff = nowMs()
+    const instant = new Date(cutoff).toISOString()
+    const today = instant.slice(0, 10)
     const [releaseRows, marketRows] = await Promise.all([
       readRows<ReleaseRow>('event_releases', new URLSearchParams({
         select: 'release_date,starts_at,source_title,period,unit,actual,estimate,previous' + (enriched ? ',update_id' : ''),
         entity_id: `eq.${entity.id}`,
         series_id: entitySlug === 'meta' ? 'eq.earnings' : 'eq.economic',
         release_date: `lt.${before}`,
+        ...(enriched ? {
+          or: `(release_date.lt.${today},and(release_date.eq.${today},starts_at.lte.${instant}),and(release_date.eq.${today},starts_at.is.null,actual.not.is.null))`,
+        } : {}),
         order: 'release_date.desc,source_title.desc',
         limit: String(MAX_RELEASES),
       })),
@@ -214,6 +222,8 @@ export function createCalendarHistory(options: CalendarHistoryOptions): Calendar
     const releases = releaseRows
       .map(releaseRead)
       .filter((release): release is ReleaseRead => release !== null && release.date < before &&
+        (!enriched || release.date < today || (release.date === today &&
+          (release.startsAt === null ? release.actual !== null : Date.parse(release.startsAt) <= cutoff))) &&
         (entitySlug === 'meta' ? release.title === 'META earnings' : matchSeries(release.title,'US')?.entitySlug === entitySlug))
       // PostgREST orders, but the projection keeps the contract against a
       // reshuffled or over-long answer: newest first, at most three.
