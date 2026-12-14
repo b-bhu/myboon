@@ -112,7 +112,7 @@ export function CalendarSlide({ active, refreshVersion }: CalendarSlideProps) {
           ) : null}
         </FeedBox>
       ) : null}
-      <CalendarEventSheet event={sheetEvent} onClose={() => setSheetEvent(null)} />
+      <CalendarEventSheet event={sheetEvent} active={active} onClose={() => setSheetEvent(null)} />
     </View>
   );
 }

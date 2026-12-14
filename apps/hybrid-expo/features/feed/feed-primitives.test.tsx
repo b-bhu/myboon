@@ -1052,6 +1052,89 @@ test('SampleDataLabel and MockOnly gate the sample tag on the mocks flag', async
   assert.ok(texts.includes('SAMPLE DATA'));
 });
 
+function calendarSheet(overrides: PropsTable) {
+  const mocks: PropsTable = {
+    '@react-navigation/native': { useIsFocused: () => true },
+    '../feed-stories': { storyHref: (slug: string) => '/story/' + slug },
+    './feed-notifications': { ReminderButton: host('Reminder') },
+    './feed-section-state': { FeedSectionState: host('Status') },
+    ...overrides,
+  };
+  mocks['../use-calendar-history'] = loadFeedModule('./use-calendar-history.ts', { mocks });
+  mocks['./ReleaseHistory'] = loadFeedComponent('./components/ReleaseHistory.tsx', { mocks });
+  return componentOf(loadFeedComponent('./components/CalendarEventSheet.tsx', { mocks }), 'CalendarEventSheet');
+}
+
+test('Calendar Back restores history, disclosures and offset after the native modal unmounts', async () => {
+  const event = {
+    id: 'ppi', title: 'Producer Price Index MoM', entitySlug: 'us-ppi', type: 'economic', seriesId: 'economic',
+    date: '2024-12-15', startsAt: null, estimate: -0.2, actual: null, previous: 0.3, unit: '%',
+  };
+  const releases = ['11', '10'].map(month => ({
+    date: '2024-' + month + '-13', title: event.title, startsAt: '2024-' + month + '-13T13:30:00Z',
+    storySlug: event.entitySlug, updateId: month, unit: '%', actual: 0.3, previous: 1.4, estimate: 0.4,
+    reactions: [{ kind: 'perpetual', instrument: 'BTC', currency: 'USD', changePct: 1, attribution: 'Hyperliquid',
+      from: '2024-' + month + '-13T13:00:00Z', to: '2024-' + month + '-14T13:00:00Z' }],
+  }));
+  let focused = true;
+  const reads: AbortSignal[] = [];
+  const offsets: number[] = [];
+  const Scroll = React.forwardRef(function CalendarScroll(props: PropsTable, ref) {
+    React.useImperativeHandle(ref, () => ({ scrollTo: ({ y }: { y: number }) => offsets.push(y) }));
+    return React.createElement('ScrollView', props);
+  });
+  const Sheet = calendarSheet({
+    'react-native': {
+      ...makeReactNativeMocks(),
+      Modal: (props: PropsTable) => props.visible ? React.createElement('Modal', props) : null,
+      ScrollView: Scroll,
+    },
+    '@react-navigation/native': { useIsFocused: () => focused },
+    'expo-router': { useRouter: () => ({ push: () => { focused = false; } }) },
+    './calendar.api': { fetchCalendarHistory: async (slug: string, _date: string, signal: AbortSignal) => {
+      reads.push(signal);
+      return { entity: { slug, name: 'US PPI' }, markets: [{ symbol: 'BTC', displaySymbol: 'BTC' }], releases };
+    } },
+  });
+  const renderer = await mount(Sheet, { event });
+  const render = (selected: typeof event | null, active = true) => act(async () => {
+    renderer.update(React.createElement(Sheet, { event: selected, active }));
+  });
+  const buttons = () => renderer.root.findAllByType('Pressable' as never);
+  const toggles = () => buttons().filter(b => b.props.accessibilityState?.expanded !== undefined);
+  const states = () => toggles().map(b => b.props.accessibilityState.expanded);
+  const show = () => renderer.root.findByType('Modal' as never).props.onShow();
+  assert.deepEqual(states(), [true, false]);
+  await pressNode(toggles()[0], 'collapse recent');
+  await pressNode(toggles()[1], 'expand older');
+  renderer.root.findByType('ScrollView' as never).props.onScroll({ nativeEvent: { contentOffset: { y: 127 } } });
+  for (const linkIndex of [0, 2]) {
+    await pressNode(buttons().filter(b => b.props.accessibilityRole === 'link')[linkIndex], 'linked destination');
+    await render(event);
+    assert.equal(renderer.toJSON(), null);
+    focused = true;
+    await render(event, false);
+    assert.equal(renderer.toJSON(), null);
+    await render({ ...event });
+    show();
+    assert.equal(reads.length, 1);
+    assert.equal(reads[0]?.aborted, false);
+    assert.deepEqual(states(), [false, true]);
+  }
+  assert.deepEqual(offsets, [127, 127]);
+  await render(null);
+  assert.equal(reads[0]?.aborted, true);
+  await render(event);
+  show();
+  assert.deepEqual(states(), [true, false]);
+  assert.deepEqual(offsets, [127, 127]);
+  await pressNode(toggles()[1], 'expand older');
+  await render({ ...event, id: 'another-occurrence' });
+  assert.deepEqual(states(), [true, false]);
+  assert.equal(reads.length, 3);
+  await act(() => renderer.unmount());
+});
+
 test('Calendar history keeps facts on failure, retries in place and groups verified windows and links', async () => {
   let reads = 0;
   const routes: unknown[] = [];
@@ -1069,20 +1152,14 @@ test('Calendar history keeps facts on failure, retries in place and groups verif
     ],
   };
   const prior = { ...release, date: '2024-10-14', startsAt: null, actual: 3.7, updateId: 'october', reactions: [] };
-  const mocks: PropsTable = {
+  const Sheet = calendarSheet({
     'expo-router': { useRouter: () => ({ push: (route: unknown) => routes.push(route) }) },
-    '../feed-stories': { storyHref: (slug: string) => '/story/' + slug },
-    './feed-notifications': { ReminderButton: host('Reminder') },
     './ui/FeedSheet': { FeedSheet: host('Sheet') },
-    './feed-section-state': { FeedSectionState: host('Status') },
     './calendar.api': { fetchCalendarHistory: async () => {
       if (++reads === 1) throw Error('offline');
       return { entity, markets, releases: reads === 2 ? [release, prior] : [] };
     } },
-  };
-  mocks['../use-calendar-history'] = loadFeedModule('./use-calendar-history.ts', { mocks });
-  mocks['./ReleaseHistory'] = loadFeedComponent('./components/ReleaseHistory.tsx', { mocks });
-  const Sheet = componentOf(loadFeedComponent('./components/CalendarEventSheet.tsx', { mocks }), 'CalendarEventSheet');
+  });
   const event = {
     title: 'Inflation Rate YoY (Nov)', type: 'economic', entitySlug: entity.slug, date: '2024-12-10',
     id: 'cpi', startsAt: null, actual: 3.1, estimate: null, previous: null, unit: '%',
@@ -1155,6 +1232,10 @@ test('Calendar agenda labels impact and released values and opens the selected e
   assert.ok(actual.parent?.findByProps({ children: '340.73 points' }), 'label and value are separate siblings');
   await pressNode(card(reported.title), reported.title);
   assert.equal(renderer.root.findByType('EventSheet' as never).props.event, reported);
+  await act(async () => renderer.update(React.createElement(Calendar, { embedded: true, day: reported.date, active: false })));
+  const hidden = renderer.root.findByType('EventSheet' as never);
+  assert.equal(hidden.props.event, reported);
+  assert.equal(hidden.props.active, false);
   await act(() => renderer.unmount());
 });
 

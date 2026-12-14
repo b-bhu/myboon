@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { CalendarHistoryRelease, CalendarHistoryResponse } from '@myboon/shared/calendar';
@@ -13,14 +12,14 @@ function endpoint(ms: number) {
     + ' ' + date.toISOString().slice(11, 16);
 }
 
-function Occurrence({ row, markets, now, initiallyOpen }: {
+function Occurrence({ row, markets, now, open, onToggle }: {
   row: CalendarHistoryRelease;
   markets: CalendarHistoryResponse['markets'];
   now: number;
-  initiallyOpen: boolean;
+  open: boolean;
+  onToggle: () => void;
 }) {
   const router = useRouter();
-  const [open, setOpen] = useState(initiallyOpen);
   const day = calendarDateLabel(releaseLocalDate(row), { day: 'numeric', month: 'short', year: 'numeric' });
   const { figures, comparison } = releaseSummary(row);
   const window = reactionWindow(row, markets, now);
@@ -49,7 +48,7 @@ function Occurrence({ row, markets, now, initiallyOpen }: {
       {window ? (
         <View style={s.markets}>
           <Pressable accessibilityRole="button" accessibilityLabel={'24h market moves in USD for ' + day}
-            accessibilityState={{ expanded: open }} style={[s.line, s.toggle]} onPress={() => setOpen(!open)}>
+            accessibilityState={{ expanded: open }} style={[s.line, s.toggle]} onPress={onToggle}>
             <Text style={s.action}>24h market moves · USD</Text>
             <Text style={s.action}>{open ? '−' : '+'}</Text>
           </Pressable>
@@ -73,7 +72,12 @@ function Occurrence({ row, markets, now, initiallyOpen }: {
   );
 }
 
-export function ReleaseHistory({ history, now }: { history: CalendarHistoryResponse; now: number }) {
+export function ReleaseHistory({ history, now, expanded, onExpandedChange }: {
+  history: CalendarHistoryResponse;
+  now: number;
+  expanded: Readonly<Record<string, boolean>>;
+  onExpandedChange: (id: string, open: boolean) => void;
+}) {
   const router = useRouter();
   const { entity, releases, markets } = history;
   const hasStory = releases.some(row => row.storySlug === entity.slug);
@@ -88,10 +92,14 @@ export function ReleaseHistory({ history, now }: { history: CalendarHistoryRespo
         )}
       </View>
       {!releases.length && <Text style={s.caption}>No earlier releases</Text>}
-      {releases.map((row, index) => (
-        <Occurrence key={entity.slug + row.date + row.title} row={row} markets={markets}
-          now={now} initiallyOpen={index === 0} />
-      ))}
+      {releases.map((row, index) => {
+        const id = entity.slug + row.date + row.title;
+        const open = expanded[id] ?? (index === 0);
+        return (
+          <Occurrence key={id} row={row} markets={markets} now={now}
+            open={open} onToggle={() => onExpandedChange(id, !open)} />
+        );
+      })}
     </View>
   );
 }

@@ -263,7 +263,7 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
           </View>
         ) : null}
       </ScrollView>
-      <CalendarEventSheet event={active ? sheetEvent : null} onClose={() => setSheetEvent(null)} />
+      <CalendarEventSheet event={sheetEvent} active={active} onClose={() => setSheetEvent(null)} />
     </View>
   );
 }
