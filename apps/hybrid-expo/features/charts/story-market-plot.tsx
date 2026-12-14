@@ -95,8 +95,9 @@ export function StoryMarketPlot({
             onPress={() => onGroupPress(index)}
             style={({ pressed }) => [styles.target, { left: box.left, width: box.width, opacity: pressed ? 0.6 : 1 }]}>
             <View style={[styles.marker, active && styles.active, { left: box.offset }]}>
-              {count > 1 ? <Text style={[styles.count, active && styles.selectedCount]} maxFontSizeMultiplier={1.15}>
-                {count > 99 ? '99+' : count}
+              {count > 1 ? <Text style={[styles.count, active && styles.selectedCount]} maxFontSizeMultiplier={1.15}
+                adjustsFontSizeToFit numberOfLines={1}>
+                {count}
               </Text> : <View style={[styles.dot, active && styles.selectedDot]} />}
             </View>
           </Pressable>;

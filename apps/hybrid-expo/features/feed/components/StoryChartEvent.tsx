@@ -10,6 +10,7 @@ type Props = {
   openPost: (id: string) => void;
   formatDate: (ms: number) => string;
   width: number;
+  partial?: boolean;
 };
 
 function Steps({ label, index, count, step }: {
@@ -31,12 +32,12 @@ function Steps({ label, index, count, step }: {
   </View>;
 }
 
-export function StoryChartEvent({ groups, selected, select, openPost, formatDate, width }: Props) {
+export function StoryChartEvent({ groups, selected, select, openPost, formatDate, width, partial }: Props) {
   const newest = groups.at(-1)?.items.at(-1);
   if (!newest) return null;
   if (!selected) {
     const count = groups.reduce((sum, group) => sum + group.items.length, 0);
-    const label = `${count} ${count === 1 ? 'update' : 'updates'} on chart`;
+    const label = partial ? `${count} shown · Loading older updates…` : `${count} ${count === 1 ? 'update' : 'updates'} on chart`;
     return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint="Show the newest update" onPress={() => select(newest)}
       style={[styles.row, styles.line]}>
       <Text style={styles.meta}>{label}</Text>
@@ -80,6 +81,7 @@ export function StoryChartEvent({ groups, selected, select, openPost, formatDate
     {item.updateId ? <Pressable accessibilityRole="link" style={styles.link} onPress={() => openPost(item.updateId!)}>
       <Text style={styles.action}>Open original update</Text>
     </Pressable> : null}
+    {partial ? <Text style={styles.meta}>Loading older updates…</Text> : null}
     <View style={width >= 352 ? styles.controls : undefined}>
       <Steps label="Group" index={groupIndex} count={groups.length} step={delta => {
         const next = groups[groupIndex + delta]?.items.at(-1);

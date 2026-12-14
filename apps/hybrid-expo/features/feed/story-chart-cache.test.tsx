@@ -79,6 +79,7 @@ test('range changes restore the last chart and timeline, ignore late requests an
   t.mock.timers.enable({ apis: ['Date'], now });
   const candles: Parameters<typeof pending<MarketCandle[]>>[0] = [];
   const events: Parameters<typeof pending<StoryMarker[]>>[0] = [];
+  const previews: ((items: StoryMarker[]) => void)[] = [];
   const mocks: Record<string, unknown> = {
     react: React,
     'react-native': { FlatList: 'List', View: 'View', Text: 'Text', Pressable: 'Pressable', StyleSheet: { create: (x: unknown) => x } },
@@ -89,7 +90,11 @@ test('range changes restore the last chart and timeline, ignore late requests an
     '../story-chart-cache': cache, '../story-markers': markers, '../feed-mosaic': mosaic,
     '../stories.api': {
       fetchStoryMarketCandles: (_symbol: string, options: { signal: AbortSignal }) => pending(candles, options.signal),
-      fetchMarkers: (_slug: string, _symbol: string, _from: string, _to: string, signal: AbortSignal) => pending(events, signal),
+      fetchMarkers: (_slug: string, _symbol: string, _from: string, _to: string, signal: AbortSignal,
+        preview: (items: StoryMarker[]) => void) => {
+        previews.push(preview);
+        return pending(events, signal);
+      },
     },
     './ui/SegmentedTabs': { SegmentedTabs: 'Tabs' },
     './feed-section-state': { FeedSectionState: 'State' },
@@ -122,7 +127,11 @@ test('range changes restore the last chart and timeline, ignore late requests an
     candles[0]!.resolve([candle(2), candle(1)]);
   });
   assert.ok(view.root.findByProps({ accessibilityLabel: 'Loading developments' }));
+  await act(async () => previews[0]!([event]));
+  assert.equal(view.root.findByType('Events' as never).props.partial, true);
+  assert.equal(timeline.length, 0);
   await act(async () => { events[0]!.resolve([event]); });
+  assert.equal(view.root.findByType('Events' as never).props.partial, false);
   assert.deepEqual(timeline, [event]);
   await act(async () => toolbar.props.onModeChange('candles'));
   assert.equal(view.root.findByType('Plot' as never).props.mode, 'candles');
@@ -130,6 +139,8 @@ test('range changes restore the last chart and timeline, ignore late requests an
   assert.deepEqual(timeline, [event]);
   await switchTo('4h');
   assert.equal(timeline.length, 0);
+  await act(async () => previews[0]!([event]));
+  assert.equal(view.root.findAllByType('Events' as never).length, 0);
   await act(async () => { candles[1]!.resolve([candle(11), candle(7)]); });
   await act(async () => { events[1]!.reject(); });
   await act(async () => { view.root.findByProps({ title: 'Markers unavailable' }).props.onRetry(); });
@@ -139,6 +150,8 @@ test('range changes restore the last chart and timeline, ignore late requests an
   assert.deepEqual(timeline, [event]);
   assert.equal(view.root.findByType('Plot' as never).props.loading, false);
   assert.equal(view.root.findByType('Events' as never).props.groups.length, 1);
+  await act(async () => previews[3]!([]));
+  assert.equal(view.root.findByType('Events' as never).props.partial, false);
   await act(async () => { candles[2]!.reject(); events[3]!.reject(); });
   assert.equal(view.root.findAllByType('State' as never).length, 0);
   assert.deepEqual(timeline, [event]);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fetchStoryMarketCandles, parseStorySummary } from './stories.api';
+import { fetchMarkers, fetchStoryMarketCandles, parseStorySummary } from './stories.api';
 import type { StorySummary } from './feed.types';
 
 const rawStory = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -114,6 +114,35 @@ test('a story without market fields still parses', () => {
 });
 
 const originalFetch = globalThis.fetch;
+
+test('marker preview is first-page only, paired and windowed, and cancellation cannot resolve a partial result', async () => {
+  const from = '2026-12-13T00:00:00Z', to = '2026-12-14T00:00:00Z';
+  const event = { id: 'development:a', text: 'A', occurredAt: from, developmentId: 'a' };
+  const linked = { ...event, id: 'update:a', updateId: 'post' };
+  const older = { ...event, id: 'development:b', developmentId: 'b' };
+  const pages = [
+    { items: [event, linked, { ...older, occurredAt: to }], nextCursor: 'first' },
+    { items: [older, linked], nextCursor: 'second' },
+    { items: [], nextCursor: null },
+  ];
+  let call = 0;
+  const received: string[][] = [];
+  globalThis.fetch = async () => Response.json(pages[call++]);
+  try {
+    const controller = new AbortController();
+    const rows = await fetchMarkers('test', 'BTC', from, to, controller.signal, items => {
+      assert.equal(call, 1);
+      received.push(items.map(item => item.id));
+    });
+    assert.deepEqual(received, [[linked.id]]);
+    assert.deepEqual(rows.map(item => item.id), [linked.id, older.id]);
+    call = 0;
+    await assert.rejects(fetchMarkers('test', 'BTC', from, to, controller.signal, () => controller.abort()));
+    assert.equal(call, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 const candleRow = (timeMs: number, close: number) => ({
   timeMs,
