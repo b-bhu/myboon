@@ -64,3 +64,15 @@ test('the selected linked development stays visible across a server page merge',
   assert.equal(after.items.at(-1)?.id, after.selectedId);
   assert.equal(after.items.at(-1)?.updateId, selected.updateId);
 });
+
+test('legacy selection survives head inserts without linking a simultaneous post by time or copy', () => {
+  const legacy = { ...event, id: undefined };
+  const selected = mergeTimeline([legacy], [])[0]!;
+  const post = { ...marker(0), occurredAt: event.eventAt, text: event.text };
+  const rows = mergeTimeline([{ ...legacy, text: 'Inserted' }, legacy], [post]);
+  assert.equal(rows.length, 3);
+  assert.equal(timelinePage(rows, null, selected).selectedId, selected.id);
+  assert.equal(rows.find(row => row.id === selected.id)?.text, event.text);
+  assert.equal(rows.find(row => row.id === selected.id)?.updateId, undefined);
+  assert.deepEqual(rows.filter(row => row.updateId), [post]);
+});

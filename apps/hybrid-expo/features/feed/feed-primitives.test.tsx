@@ -549,8 +549,8 @@ test('SegmentedTabs: active/inactive states and presses report the option key', 
   const segments = renderer.root.findAllByProps({ accessibilityRole: 'tab' });
   assert.equal(segments.length, options.length, 'every option renders as a tab segment');
 
-  const textFromInstance = (node: { children: ReadonlyArray<unknown> } | string): string =>
-    typeof node === 'string' ? node : node.children.map((c) => textFromInstance(c as { children: ReadonlyArray<unknown> } | string)).join('');
+  const textFromInstance = (node: { children: readonly unknown[] } | string): string =>
+    typeof node === 'string' ? node : node.children.map((c) => textFromInstance(c as { children: readonly unknown[] } | string)).join('');
   const segmentByLabel = (label: string) => segments.find((node) => textFromInstance(node).includes(label));
   for (const option of options) {
     const segment = segmentByLabel(option.label);
@@ -666,7 +666,11 @@ test('FeedSheet keeps one native animation per opening when reduced motion resol
 test('Story opens original updates in place and closing cancels pending lookups', async () => {
   const marker = { id: 'event', updateId: 'sol', text: 'Event'.repeat(80), occurredAt: '2026-12-14' };
   const post = { id: 'sol', entityName: 'Solana', headline: 'SOL', publishedAt: '2026-12-14', body: 'Original body' };
-  const story = { name: 'Solana', storySlug: 'solana', markets: [{}] };
+  const story = { name: 'Solana', storySlug: 'solana', markets: [
+    {symbol: 'coin:solana', displaySymbol: 'SOL', displayName: 'Solana', rank: 1},
+    {symbol: 'coin:bitcoin', displaySymbol: 'BTC', displayName: 'Bitcoin', rank: 2},
+    {symbol: 'xyz:MSTR', displaySymbol: 'MSTR', displayName: 'Strategy', rank: 3},
+  ] };
   const requests: { signal: AbortSignal; id: string; resolve: (value: { updates: unknown[] }) => void }[] = [];
   const writes: string[] = [];
   const hooks = loadFeedModule('./use-timeline.ts', { mocks: {
@@ -689,6 +693,7 @@ test('Story opens original updates in place and closing cancels pending lookups'
     '@react-navigation/native': { useIsFocused: () => true }, '@myboon/shared/latest-updates': { editorialIdentities: [] },
     './components/feed-notifications': { AlertSettings: () => null },
     './components/StoryMarketsSection': { StoryMarketsSection: 'Chart' },
+    './components/latest-destinations': { StoryDestinations: 'StoryActions' },
     './use-story-detail': { useStoryDetail: () => ({ detail: { story, events: [], pagination: {} } }) },
     './feed-stories': { storyAge: () => '', storyCountLabel: () => '' },
     './use-timeline': hooks, './use-reduced-motion': { useReducedMotion: () => false },
@@ -702,9 +707,18 @@ test('Story opens original updates in place and closing cancels pending lookups'
   const renderer = await mount(Story);
   const chart = renderer.root.findByType('Chart' as never);
   const scroll = renderer.root.findByType('ScrollView' as never);
+  const actions = () => renderer.root.findByType('StoryActions' as never).props;
+  assert.equal(actions().asset.assetKey, 'solana');
+  await act(async () => { chart.props.onMarketChange('xyz:MSTR'); });
+  assert.equal(actions().asset, undefined);
+  await act(async () => { chart.props.onMarketChange('coin:bitcoin'); });
+  assert.equal(actions().asset.assetKey, 'bitcoin');
+  assert.equal(actions().slug, 'solana');
+  assert.deepEqual([...actions().asset.actions], ['perps']);
   await act(async () => { chart.props.publish([marker]); chart.props.select(marker); });
   await pressNode(renderer.root.find(node => node.props.accessibilityState?.expanded === false), 'Expand');
   await act(async () => { chart.props.openPost('first'); });
+  assert.equal(actions().active, false);
   assert.equal(renderer.root.findByProps({ accessibilityLabel: 'Loading update' }).props.accessibilityState.busy, true);
   await act(async () => { renderer.root.findByType('Modal' as never).props.onRequestClose(); });
   assert.equal(requests[0]?.signal.aborted, true);
@@ -717,6 +731,7 @@ test('Story opens original updates in place and closing cancels pending lookups'
   await act(async () => { renderer.root.findByProps({ title: 'This update is unavailable' }).props.onRetry(); });
   await act(async () => { requests[2]!.resolve({ updates: [post] }); });
   assert.ok(renderer.root.findByProps({ children: post.body }));
+  assert.equal(renderer.root.findByType('Destinations' as never).props.returnStorySlug,'solana');
   await pressNode(renderer.root.findByProps({ accessibilityLabel: 'Save update' }), 'Bookmark');
   assert.deepEqual(writes, ['feed.visit.v1:live:wallet:reader']);
   await pressNode(renderer.root.findByProps({ accessibilityLabel: 'Close update' }), 'Close');
@@ -733,8 +748,89 @@ test('Story opens original updates in place and closing cancels pending lookups'
   assert.equal(renderer.root.findByType('ScrollView' as never), scroll);
   assert.equal(renderer.root.findByType('Chart' as never), chart);
   assert.equal(chart.props.selected, marker);
+  assert.equal(chart.props.market.symbol,'coin:bitcoin');
+  assert.equal(actions().active, true);
   assert.ok(renderer.root.findByProps({ children: 'Show less' }));
   await act(async () => renderer.unmount());
+});
+
+test('Story links a measured timeline row to the chart and back, preserving the reader on navigation', async () => {
+  const offsets: number[] = [];
+  const routes: string[] = [];
+  const Scroll = React.forwardRef(function ReaderScroll(props: PropsTable, ref) {
+    React.useImperativeHandle(ref, () => ({ scrollTo: ({ y }: { y: number }) => offsets.push(y) }));
+    return React.createElement('ScrollView', props);
+  });
+  let focused = true;
+  let hasStack = true;
+  let market = 'coin:solana';
+  let failed = false;
+  const story = { name: 'Google', storySlug: 'google', markets: [
+    {symbol: 'xyz:GOOGL', displaySymbol: 'GOOGL', displayName: 'Alphabet', rank: 1},
+    {symbol: 'coin:solana', displaySymbol: 'SOL', displayName: 'Solana', rank: 2},
+  ] };
+  const events = Array.from({length: 23}, (_, index) => ({
+    id: String(index), eventAt: new Date(Date.UTC(2026,11,14,12,-index)).toISOString(), text: 'Event ' + index,
+  }));
+  const Story = componentOf(loadFeedComponent('./StoryScreen.tsx', { mocks: {
+    'react-native': { ...makeReactNativeMocks(), RefreshControl: 'RefreshControl', ScrollView: Scroll },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+    'expo-router': { useRouter: () => ({ canGoBack: () => hasStack, back: () => routes.push('back'),
+      replace: (route: { params: { tab: string } }) => routes.push(route.params.tab) }),
+      useLocalSearchParams: () => ({ slug: 'google', market }) },
+    '@react-navigation/native': { useIsFocused: () => focused },
+    './components/feed-notifications': { AlertSettings: () => null },
+    './components/StoryMarketsSection': { StoryMarketsSection: 'Chart' },
+    './components/latest-destinations': { StoryDestinations: 'StoryActions' },
+    './components/update-detail': { UpdateDetail: 'Update' },
+    './use-story-detail': { useStoryDetail: () => ({ detail: { story, events, pagination: {hasMore:false} }, refreshError: failed }) },
+    './feed-stories': { storyAge: () => '', storyCountLabel: () => '' },
+    './use-timeline': { useReadingKey: () => 'reader' }, './use-reduced-motion': {},
+    './components/feed-section-state': { FeedSectionState: 'State' },
+  } }), 'default');
+  const view = await mount(Story);
+  const rerender = () => act(async () => { view.update(React.createElement(Story)); });
+  const chart = view.root.findByType('Chart' as never);
+  const actions = () => view.root.findByType('StoryActions' as never).props;
+  assert.equal(actions().slug, 'google');
+  assert.equal(actions().asset.assetKey, 'solana');
+  assert.equal(chart.props.market.symbol, market);
+  const layout = (y: number) => ({nativeEvent: {layout: {y}}});
+  await act(async () => { chart.parent!.props.onLayout(layout(92)); });
+  const entry = () => view.root.findAll(node => typeof node.props.onPosition === 'function')[2]!;
+  entry().parent!.props.onLayout(layout(800));
+  entry().props.onPosition(180);
+  await pressNode(entry().findByProps({accessibilityHint:'Show on chart'}), 'Go to chart');
+  assert.equal(chart.props.selected.developmentId, '2');
+  assert.deepEqual(offsets,[92]);
+  const jump = () => pressNode(view.root.findByProps({accessibilityLabel:'View selected update in timeline'}), 'Return to row');
+  await jump();
+  assert.deepEqual(offsets,[92,968]);
+  await pressNode(view.root.findByProps({accessibilityLabel:'Load earlier developments'}), 'Older');
+  assert.equal(entry().props.item.developmentId,'22');
+  await jump();
+  assert.equal(entry().props.item.developmentId,'2');
+  entry().parent!.props.onLayout(layout(820));
+  entry().props.onPosition(210);
+  assert.equal(offsets.at(-1),1018);
+  focused = false;
+  await rerender();
+  assert.equal(actions().active,false);
+  focused = true;
+  failed = true;
+  await rerender();
+  assert.equal(view.root.findByType('Chart' as never),chart);
+  assert.equal(chart.props.selected.developmentId,'2');
+  assert.equal(view.root.findByType('State' as never).props.title,'Couldn’t refresh this story');
+  await pressNode(view.root.findByProps({accessibilityLabel:'Back to Feed'}),'Back');
+  hasStack = false;
+  market = 'coin:unlinked';
+  await rerender();
+  assert.equal(actions().asset,undefined);
+  assert.equal(view.root.findByType('Chart' as never).props.market.symbol,'xyz:GOOGL');
+  await pressNode(view.root.findByProps({accessibilityLabel:'Back to Feed'}),'Feed');
+  assert.deepEqual(routes,['back','Stories']);
+  await act(async () => { view.unmount(); });
 });
 
 test('Latest detail fits short posts and keeps the toolbar outside its bounded scroll body', async () => {

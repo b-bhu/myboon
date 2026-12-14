@@ -25,9 +25,9 @@ function group(action: MarketAction): Group {
   }
 }
 
-export function destinationPath(id: string, asset?: TimelineAsset, retry?: Group[]) {
-  return '/feed/destinations?subjectType=update&subjectId=' + encodeURIComponent(id)
-    + (asset ? '&assetId=' + encodeURIComponent(asset.assetKey) : '')
+export function destinationPath(subjectType: 'update' | 'story', id: string, assetKey?: string, retry?: Group[]) {
+  return '/feed/destinations?subjectType=' + subjectType + '&subjectId=' + encodeURIComponent(id)
+    + (assetKey ? '&assetId=' + encodeURIComponent(assetKey) : '')
     + (retry?.length ? '&retry=' + retry.join(',') : '');
 }
 
@@ -61,9 +61,9 @@ export function orderedApps(entries = appGroups().flatMap(section => section.ent
   return [...entries.filter(e => e.id === 'phoenix'), ...entries.filter(e => e.id !== 'phoenix')];
 }
 
-export function exploring(postSlug: string, asset: TimelineAsset | undefined, data: Destinations | null) {
+export function exploring(postSlug: string | undefined, asset: TimelineAsset | undefined, data: Destinations | null) {
   const links = data?.related ?? [];
-  const story = links.find(link => link.kind === 'story' && link.id === postSlug);
+  const story = postSlug ? links.find(link => link.kind === 'story' && link.id === postSlug) : undefined;
   const verified = asset?.mint && editorialIdentities.some(item => item.assetKey === asset.assetKey
     && item.mint === asset.mint && item.symbol === asset.symbol);
   const activity = verified ? links.find(link => link.kind === 'activity' && link.id && link.id === asset?.mint) : undefined;

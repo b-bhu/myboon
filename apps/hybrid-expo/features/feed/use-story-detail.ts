@@ -1,96 +1,165 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchStoryDetail, fetchStoryQuotes } from './stories.api';
+import type { StoryMarket } from '@myboon/shared/stories';
+import { fetchStoryDetail, fetchStoryQuotes, StoryRequestError } from './stories.api';
 import type { StoryDetail } from './feed.types';
+import { developmentKey, timelinePageSize } from './story-timeline';
+
+type Quote = Pick<StoryMarket, 'price' | 'asOf' | 'change24hPct'>;
+
+function withNewerQuotes(detail: StoryDetail, prices: ReadonlyMap<string, Quote>) {
+  const markets = detail.story.markets.map(market => {
+    const quote = prices.get(market.symbol);
+    if (!quote?.asOf || !quote.price || quote.price <= 0 || Date.parse(quote.asOf) > Date.now()) return market;
+    if (market.asOf && Date.parse(market.asOf) >= Date.parse(quote.asOf)) return market;
+    return { ...market, price: quote.price, asOf: quote.asOf, change24hPct: quote.change24hPct };
+  });
+  return { ...detail, story: { ...detail.story, markets } };
+}
+
+function removed(error: unknown) {
+  return error instanceof StoryRequestError && (error.status === 404 || error.status === 410);
+}
+
+async function readPage(slug: string, limit: number, offset: number, signal: AbortSignal) {
+  const page = await fetchStoryDetail(slug, limit, offset, { signal });
+  if (page.story.storySlug !== slug || page.pagination.offset !== offset) throw new Error('Wrong story page');
+  const { nextOffset, total } = page.pagination;
+  if (nextOffset === null || nextOffset <= offset || nextOffset > 10_000 || nextOffset >= total) {
+    page.pagination = { ...page.pagination, hasMore: false, nextOffset: null };
+  }
+  return page;
+}
+
+function mergePages(head: StoryDetail, tail?: StoryDetail): StoryDetail {
+  const seen = new Set<string>();
+  const events = (tail ? [...head.events, ...tail.events] : head.events).filter(event => {
+    const key = developmentKey(event);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { story: head.story, events, pagination: tail?.pagination ?? head.pagination };
+}
 
 export function useStoryDetail(storySlug: string | undefined) {
-  const [detail, setDetail] = useState<StoryDetail | null>(null);
+  const [value, setValue] = useState<StoryDetail | null>(null);
+  const latest = useRef<StoryDetail | null>(null);
+  const publish = useCallback((next: StoryDetail | null) => {
+    latest.current = next;
+    setValue(next);
+  }, []);
+  const detail = value?.story.storySlug === storySlug ? value : null;
+  const [refreshRevision, setRefreshRevision] = useState(0);
   const [loading, setLoading] = useState(Boolean(storySlug));
   const [error, setError] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
-  const [retryVersion, setRetryVersion] = useState(0);
-  const generation = useRef(0);
-  const earlierRequest = useRef<AbortController | null>(null);
+  const request = useRef<AbortController | null>(null);
   const quoteRequest = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    const currentGeneration = ++generation.current;
+  const retry = useCallback(async () => {
+    request.current?.abort();
+    quoteRequest.current?.abort();
+    quoteRequest.current = null;
     const controller = new AbortController();
-    earlierRequest.current?.abort();
-    earlierRequest.current = null;
-    setDetail(null);
+    const { signal } = controller;
+    request.current = storySlug ? controller : null;
+    const previous = latest.current?.story.storySlug === storySlug ? latest.current : null;
+    if (!previous) publish(null);
     setError(false);
     setLoadMoreError(false);
     setLoadingMore(false);
     setLoading(Boolean(storySlug));
-    if (storySlug) {
-      void fetchStoryDetail(storySlug, 20, 0, { signal: controller.signal }).then((result) => {
-        if (!controller.signal.aborted && currentGeneration === generation.current) setDetail(result);
-      }).catch(() => {
-        if (!controller.signal.aborted && currentGeneration === generation.current) setError(true);
-      }).finally(() => {
-        if (!controller.signal.aborted && currentGeneration === generation.current) setLoading(false);
-      });
+    if (!storySlug) return;
+    try {
+      // Rebuild the loaded window from offset zero. A new head can shift every
+      // subsequent offset, so never splice a stale tail onto a refreshed head.
+      const target = previous?.events.length ?? 0;
+      const limit = Math.min(50, Math.max(timelinePageSize, target));
+      const loaded = await readPage(storySlug, limit, 0, signal);
+      while (!signal.aborted && loaded.pagination.hasMore && loaded.pagination.nextOffset !== null &&
+          loaded.pagination.nextOffset < target) {
+        const offset = loaded.pagination.nextOffset;
+        const tail = await readPage(storySlug, Math.min(50, target - offset), offset, signal);
+        loaded.events.push(...tail.events);
+        loaded.pagination = tail.pagination;
+      }
+      if (signal.aborted) return;
+      const next = mergePages(loaded);
+      if (previous) setRefreshRevision(revision => revision + 1);
+      publish(previous ? withNewerQuotes(next, new Map(previous.story.markets.map(m => [m.symbol, m]))) : next);
+    } catch (reason) {
+      if (signal.aborted) return;
+      if (removed(reason)) publish(null);
+      setError(true);
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setLoading(false);
+      }
     }
+  }, [storySlug, publish]);
+
+  useEffect(() => {
+    void retry();
     return () => {
-      generation.current += 1;
-      controller.abort();
-      earlierRequest.current?.abort();
+      request.current?.abort();
+      request.current = null;
       quoteRequest.current?.abort();
       quoteRequest.current = null;
     };
-  }, [storySlug, retryVersion]);
+  }, [retry]);
 
-  // Reprice only the existing instruments. A quote response cannot reorder
-  // markets, replace timeline pages, or change the reader's selection.
   const refreshMarkets = useCallback(async (spot: boolean, current: () => boolean = () => true) => {
-    if (!storySlug || detail?.story.storySlug !== storySlug || quoteRequest.current) return;
+    const source = latest.current;
+    if (!storySlug || source?.story.storySlug !== storySlug || quoteRequest.current || loading) return;
     const controller = new AbortController();
     quoteRequest.current = controller;
-    const keys = detail.story.markets.filter(m => m.symbol.startsWith('coin:')).map(m => m.symbol.slice(5));
+    const keys = source.story.markets.filter(m => m.symbol.startsWith('coin:')).map(m => m.symbol.slice(5));
     try {
       const prices = spot && keys.length
         ? await fetchStoryQuotes(keys, controller.signal)
-        : new Map((await fetchStoryDetail(storySlug, 1, 0, { signal: controller.signal })).story.markets.map(m => [m.symbol, m]));
-      if (controller.signal.aborted || !current()) return;
-      setDetail(value => {
-        if (!value || value.story.storySlug !== storySlug) return value;
-        const markets = value.story.markets.map(market => {
-          const quote = prices.get(market.symbol);
-          if (!quote?.asOf || (market.asOf && Date.parse(market.asOf) >= Date.parse(quote.asOf))) return market;
-          return { ...market, price: quote.price, asOf: quote.asOf, change24hPct: quote.change24hPct };
-        });
-        return { ...value, story: { ...value.story, markets } };
-      });
-    } catch {
+        : new Map((await readPage(storySlug, 1, 0, controller.signal)).story.markets.map(m => [m.symbol, m]));
+      if (controller.signal.aborted || !current() || !latest.current) return;
+      publish(withNewerQuotes(latest.current, prices));
+    } catch (reason) {
+      if (!controller.signal.aborted && current() && !spot && removed(reason)) {
+        request.current?.abort();
+        request.current = null;
+        setLoadingMore(false);
+        publish(null);
+        setError(true);
+      }
       // Keep the last valid quote until it ages out. Price retry stays separate from timeline retry.
     } finally {
       if (quoteRequest.current === controller) quoteRequest.current = null;
     }
-  }, [detail, storySlug]);
+  }, [loading, publish, storySlug]);
 
   const loadEarlierMemories = useCallback(async () => {
-    if (!storySlug || !detail?.pagination.hasMore || detail.pagination.nextOffset === null || earlierRequest.current) return;
+    const source = latest.current;
+    if (!storySlug || source?.story.storySlug !== storySlug || !source.pagination.hasMore ||
+        source.pagination.nextOffset === null || request.current) return;
     const controller = new AbortController();
-    earlierRequest.current = controller;
-    const currentGeneration = generation.current;
+    request.current = controller;
     setLoadingMore(true);
     setLoadMoreError(false);
     try {
-      const next = await fetchStoryDetail(storySlug, 20, detail.pagination.nextOffset, { signal: controller.signal });
-      if (controller.signal.aborted || currentGeneration !== generation.current) return;
-      setDetail((current) => current?.story.storySlug === storySlug ? {
-        story: next.story, events: [...current.events, ...next.events], pagination: next.pagination,
-      } : current);
-    } catch {
-      if (!controller.signal.aborted && currentGeneration === generation.current) setLoadMoreError(true);
+      const next = await readPage(storySlug, timelinePageSize, source.pagination.nextOffset, controller.signal);
+      if (!controller.signal.aborted && latest.current) publish(mergePages(latest.current, next));
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      if (removed(reason)) {
+        publish(null);
+        setError(true);
+      } else setLoadMoreError(true);
     } finally {
-      if (currentGeneration === generation.current && earlierRequest.current === controller) {
-        earlierRequest.current = null;
+      if (request.current === controller) {
+        request.current = null;
         setLoadingMore(false);
       }
     }
-  }, [storySlug, detail]);
-  return { detail, loading, error, loadingMore, loadMoreError, loadEarlierMemories,
-    refreshMarkets, retry: () => setRetryVersion((value) => value + 1) };
+  }, [publish, storySlug]);
+  return { detail, loading: loading && !detail, error: error && !detail, refreshing: loading && !!detail,
+    refreshRevision, refreshError: error && !!detail, loadingMore, loadMoreError, loadEarlierMemories, refreshMarkets, retry };
 }

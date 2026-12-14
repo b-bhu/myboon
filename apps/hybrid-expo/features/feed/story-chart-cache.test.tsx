@@ -143,13 +143,22 @@ test('range changes restore the last chart and timeline, ignore late requests an
   const publish = (rows: StoryMarker[]) => { timeline = rows; };
   let retries = 0;
   const selections: (StoryMarker | null)[] = [];
-  const render = (active: boolean, age = 0, selected: StoryMarker | null = null, reranked = false) => React.createElement(components.StoryMarketsSection, {
-    active, publish, marketParam: 'xyz:GOOGL', select: (row: StoryMarker | null) => selections.push(row), selected, onRetryQuote: () => retries++,
-    story: { storySlug: 'story', markets: ['xyz:GOOGL', 'coin:bitcoin'].map((symbol, i) => ({
+  function Reader({active, age, selected, reranked, refreshRevision}: {
+    active: boolean; age: number; selected: StoryMarker | null; reranked: boolean; refreshRevision: number;
+  }) {
+    const [chosen, change] = React.useState('xyz:GOOGL');
+    const markets = ['xyz:GOOGL', 'coin:bitcoin'].map((symbol, i) => ({
       symbol, rank: reranked ? 2 - i : i + 1, price: 100, change24hPct: 1, asOf: new Date(now - age).toISOString(),
       displaySymbol: i ? 'BTC' : 'GOOGL', displayName: i ? 'Bitcoin' : 'Alphabet',
-    })) },
-  });
+    }));
+    return React.createElement(components.StoryMarketsSection, {
+      active, publish, market: markets.find(row => row.symbol === chosen), onMarketChange: change,
+      select: (row: StoryMarker | null) => selections.push(row), selected, onRetryQuote: () => retries++,
+      story: { storySlug: 'story', markets }, refreshRevision,
+    });
+  }
+  const render = (active: boolean, age = 0, selected: StoryMarker | null = null, reranked = false, refreshRevision = 0) =>
+    React.createElement(Reader, { active, age, selected, reranked, refreshRevision });
   let view!: ReactTestRenderer;
   await act(async () => { view = create(render(false)); });
   assert.equal(candles.length, 0);
@@ -258,5 +267,12 @@ test('range changes restore the last chart and timeline, ignore late requests an
   assert.equal(view.root.findByType('Plot' as never).props.selectedAt, 0);
   await act(async () => { tick(); });
   assert.equal(candles.length, 10);
+  await act(async () => { view.update(render(true, 0, event, false, 1)); });
+  assert.equal(timeline.length, 0);
+  assert.equal(candles.length, 10);
+  assert.equal(view.root.findByType('Plot' as never).props.loading, false);
+  await act(async () => { events[9]!.resolve([]); });
+  assert.equal(timeline.length, 0);
+  assert.equal(view.root.findByType('Plot' as never).props.selectedAt, -1);
   await act(async () => { view.unmount(); });
 });

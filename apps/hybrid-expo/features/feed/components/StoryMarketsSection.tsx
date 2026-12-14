@@ -4,9 +4,9 @@ import { MarketChartToolbar } from '@/features/charts/market-chart-toolbar';
 import { StoryMarketPlot } from '@/features/charts/story-market-plot';
 import type { MarketChartMode } from '@/features/charts/market-chart.types';
 import { StoryChartEvent } from './StoryChartEvent';
-import type { MarketCandle, StoryMarker } from '@myboon/shared/stories';
+import type { MarketCandle, StoryMarket, StoryMarker } from '@myboon/shared/stories';
 import type { StorySummary } from '../feed.types';
-import { formatMarketPrice, formatSignedPercent, pickDetailMarket } from '../feed-mosaic';
+import { formatMarketPrice, formatSignedPercent } from '../feed-mosaic';
 import { fetchStoryMarketCandles, fetchMarkers } from '../stories.api';
 import { FEED_TOKENS } from '../feed-design';
 import { clusterMarkers, containingCandle, rangeForEvent, selectedMarker, spotRanges, storyChartTime, storyRanges } from '../story-markers';
@@ -22,13 +22,12 @@ function dollars(value: number) {
 
 const noMarkers: StoryMarker[] = [];
 const noCandles: MarketCandle[] = [];
-export function StoryMarketsSection({ story, marketParam, selected, select, publish, openPost, active, onRetryQuote }: {
-  story: StorySummary; marketParam?: string; selected: StoryMarker | null; select: (marker: StoryMarker | null) => void;
+export function StoryMarketsSection({ story, market, onMarketChange, refreshRevision = 0, selected, select, publish, openPost, active, onRetryQuote }: {
+  story: StorySummary; market: StoryMarket; onMarketChange: (symbol: string) => void; refreshRevision?: number;
+  selected: StoryMarker | null; select: (marker: StoryMarker | null) => void;
   publish: (markers: StoryMarker[]) => void; openPost: (id: string) => void; active: boolean;
   onRetryQuote?: (spot: boolean, current?: () => boolean) => void;
 }) {
-  const [symbol, setSymbol] = useState(marketParam);
-  const market = pickDetailMarket(story.markets, symbol) ?? story.markets[0]!;
   const spot = market.symbol.startsWith('coin:');
   const ranges = spot ? spotRanges : storyRanges;
   const [interval, setIntervalKey] = useState('1h');
@@ -52,8 +51,9 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
   // A primary perpetual can become secondary when the Story also has a spot
   // asset. Only explicit publications belong on that secondary chart.
   const secondaryPerp = !spot && market.rank > 1;
-  const markers = useMemo(() => secondaryPerp && chart?.markers
-    ? chart.markers.filter(item => !!item.updateId) : chart?.markers ?? noMarkers, [secondaryPerp, chart?.markers]);
+  const complete = chart?.markerRevision === refreshRevision ? chart.markers : undefined;
+  const markers = useMemo(() => secondaryPerp && complete
+    ? complete.filter(item => !!item.updateId) : complete ?? noMarkers, [secondaryPerp, complete]);
   const from = chart?.from, to = chart?.to;
   useFocusedAppStateInterval(current => {
     tick(n => n + 1);
@@ -61,8 +61,8 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
     // Keep the prior closed window visible while the provider publishes the last bar.
     if (spot && to && Date.parse(to) < period * step) reload(n => n + 1);
   }, 60_000, { enabled: active, runImmediately: true });
-  const windowKey = JSON.stringify([key, from, to]);
-  const partial = !chart?.markers && active && preview?.key === windowKey && failedWindow !== windowKey;
+  const windowKey = JSON.stringify([key, from, to, refreshRevision]);
+  const partial = !complete && active && preview?.key === windowKey && failedWindow !== windowKey;
   const visibleMarkers = partial ? (secondaryPerp ? preview.items.filter(item => !!item.updateId) : preview.items) : markers;
 
   useEffect(() => {
@@ -87,10 +87,10 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
     void fetchMarkers(story.storySlug, market.symbol, from, to, controller.signal, items => {
       if (!controller.signal.aborted) setPreview({ key: windowKey, items });
     }).then(items => {
-      if (!controller.signal.aborted) setCache(previous => storeMarkers(previous, key, from, to, items));
+      if (!controller.signal.aborted) setCache(previous => storeMarkers(previous, key, from, to, items, refreshRevision));
     }).catch(() => { if (!controller.signal.aborted) failMarkers(windowKey); });
     return () => controller.abort();
-  }, [active, from, to, markerRetry, market.symbol, story.storySlug, key, windowKey]);
+  }, [active, from, to, markerRetry, market.symbol, story.storySlug, key, windowKey, refreshRevision]);
 
   // Publish the same window to the timeline before paint, including cold and unpriced states.
   useLayoutEffect(() => { publish(markers); }, [markers, publish]);
@@ -114,7 +114,7 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
     {story.markets.length > 1 ? <View style={styles.tabs}>
       <SegmentedTabs value={market.symbol}
         options={story.markets.map(row => ({ key: row.symbol, label: row.displaySymbol }))}
-        onChange={value => { if (value !== market.symbol) { select(null); setIntervalKey(range.interval); setSymbol(value); } }} />
+        onChange={value => { if (value !== market.symbol) { select(null); setIntervalKey(range.interval); onMarketChange(value); } }} />
     </View> : null}
     <View style={styles.instrument}>
       <Text style={styles.title} numberOfLines={1}
@@ -153,10 +153,10 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
       {chart && failedKey === key ? <Pressable accessibilityRole="button" onPress={() => reload(n => n + 1)}>
         <Text style={styles.link}>Price history refresh failed · Retry</Text>
       </Pressable> : null}
-      {chart?.markers && failedWindow === windowKey ? <Pressable accessibilityRole="button" onPress={() => reloadMarkers(n => n + 1)}>
+      {complete && failedWindow === windowKey ? <Pressable accessibilityRole="button" onPress={() => reloadMarkers(n => n + 1)}>
         <Text style={styles.link}>Marker refresh failed · Retry</Text>
       </Pressable> : null}
-      {chart && !chart.markers && (!partial || !groups.length || (selected && !event)) ? failedWindow === windowKey
+      {chart && !complete && (!partial || !groups.length || (selected && !event)) ? failedWindow === windowKey
         ? <FeedSectionState title="Markers unavailable" onRetry={() => reloadMarkers(n => n + 1)} />
         : <View accessible accessibilityLabel="Loading developments" accessibilityState={{ busy: true }} style={styles.pending} />
         : groups.length || (chart && selected) ? <StoryChartEvent groups={groups} partial={partial} selected={selected} select={select}

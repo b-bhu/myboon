@@ -1,15 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { useRouter } from 'expo-router';
-import type { TimelineAsset, TimelineUpdate } from '@myboon/shared/latest-updates';
-import type { MarketAction } from '@myboon/shared/market-data';
+import type { TimelineUpdate } from '@myboon/shared/latest-updates';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FEED_TOKENS } from '../feed-design';
-import { storyHref } from '../feed-stories';
 import { comparable, playback, type Playback, type Window } from '../inline-replay';
-import { resolveActions } from '../takeAction.routes';
-import { readFeed, useReplay } from '../use-replay';
-import { sampleTimeline } from '../timeline';
+import { useReplay } from '../use-replay';
 import { FeedSectionState } from './feed-section-state';
 import { FeedSheet } from './ui/FeedSheet';
 import { SegmentedTabs } from './ui/SegmentedTabs';
@@ -27,79 +22,12 @@ export function PricePreview({ post, active }: { post: TimelineUpdate; active: b
   return line ? <View pointerEvents="none"><InlineChart lines={[line]} index={line.history.points.length - 1} /></View> : null;
 }
 
-type Destinations = { actions: MarketAction[]; entitySlug: string | null; related?: { kind: string; id: string; date?: string }[]; partial?: boolean };
-
-export function DestinationRows({ subjectType = 'update', post, asset, active, pause, compare, expanded, expand, related }: {
-  subjectType?: 'story' | 'update'; post: Pick<TimelineUpdate, 'id' | 'entityName' | 'entitySlug'>; asset?: TimelineAsset; active: boolean; pause: () => void;
-  compare: boolean; expanded: boolean; expand: () => void; related: boolean;
-}) {
-  const router = useRouter();
-  const [data, setData] = useState<Destinations | null>(null);
-  const [error, setError] = useState(false);
-  const request = useRef<AbortController | null>(null);
-  async function load() {
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    const path = '/feed/destinations?subjectType=' + subjectType + '&subjectId=' + encodeURIComponent(post.id)
-      + (asset ? '&assetId=' + encodeURIComponent(asset.assetKey) : '');
-    try {
-      const result = await readFeed<Destinations>(path, controller.signal);
-      if (controller.signal.aborted) return;
-      setData(result);
-      setError(!!result?.partial);
-      return result;
-    } catch {
-      if (!controller.signal.aborted) { setData(null); setError(true); }
-    }
-  }
-  useEffect(() => {
-    if (active && !sampleTimeline) void load();
-    return () => { request.current?.abort(); setData(null); };
-  }, [active, post.id, asset?.assetKey]);
-  const choices = resolveActions(asset, data?.actions ?? [])
-    .filter(entry => related || entry.route.pathname !== '/markets/polymarket/market/[slug]');
-  const links = Array.isArray(data?.related) ? data.related : [];
-  const slug = subjectType === 'update' && related && (data?.entitySlug === post.entitySlug || links.some(link => link.kind === 'story' && link.id === post.entitySlug)) ? post.entitySlug : null;
-  const activity = (!compare || expanded) && asset?.mint && links.some(link => link.kind === 'activity' && link.id === asset.mint) ? asset.mint : null;
-  const calendar = related && links.find(link => link.kind === 'calendar' && link.date && link.id);
-  if (!error && !choices.length && !slug && !activity && !calendar) return null;
-  return <View style={{ gap: 6 }}>
-    {choices.length ? <>
-      {compare ? <Pressable style={styles.row} onPress={expand} accessibilityRole="button" accessibilityState={{ expanded }}>
-        <Text style={styles.link}>Act · {asset?.name} {expanded ? '−' : '+'}</Text>
-      </Pressable> : <Text style={styles.section}>Take action</Text>}
-      {!compare || expanded ? choices.map(({ label, route }) => <Pressable key={JSON.stringify(route)}
-        accessibilityRole="button" style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-        onPress={async () => {
-          pause();
-          const refreshed = await load();
-          const exact = resolveActions(asset, refreshed?.actions ?? []).find(row => JSON.stringify(row.route) === JSON.stringify(route));
-          if (exact?.label === label) router.push(exact.route);
-        }}><Text style={styles.link}>{label}  ›</Text></Pressable>) : null}
-    </> : null}
-    {slug || activity || calendar ? <>
-      <Text style={styles.section}>Continue exploring</Text>
-      {activity ? <Pressable style={styles.row} accessibilityRole="link" onPress={() => {
-        pause(); router.push({ pathname: '/feed', params: { tab: 'Activity', mint: activity } });
-      }}><Text style={styles.link}>{asset?.name} · Activity  ›</Text></Pressable> : null}
-      {calendar ? <Pressable style={styles.row} accessibilityRole="link" onPress={() => {
-        pause(); router.push({ pathname: '/feed', params: { tab: 'Calendar', eventId: calendar.id, day: calendar.date } });
-      }}><Text style={styles.link}>Calendar · {calendar.date}  ›</Text></Pressable> : null}
-      {slug ? <Pressable accessibilityRole="link" style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-        onPress={() => { pause(); router.push(storyHref(slug)); }}>
-        <Text style={styles.link}>{post.entityName} · Developing story  ›</Text>
-      </Pressable> : null}
-    </> : null}
-    {error ? <FeedSectionState title="Some destinations unavailable" onRetry={() => void load()} /> : null}
-  </View>;
-}
-
 type UpdateProps = {
   post: TimelineUpdate; now: Date; active: boolean; reduced: boolean; saved?: boolean; toggle?: () => void;
 };
 
 type DetailProps = Omit<UpdateProps, 'post'> & {
+  returnStorySlug?: string;
   post?: TimelineUpdate; onClose: () => void; onRetry?: () => void;
 };
 
@@ -191,6 +119,7 @@ export function UpdateDetail(props: DetailProps) {
       {failedActivity.length ? <FeedSectionState title={failedActivity.join(', ') + ' activity unavailable'} onRetry={retry} /> : null}
     </> : null}
     <LatestDestinations post={post} assets={destinations} active={active} pause={pause}
+      returnStorySlug={props.returnStorySlug} onReturnStory={props.onClose}
       comparing={comparing} expanded={expanded} onExpand={expand} />
   </UpdateFrame>;
 }
@@ -201,10 +130,6 @@ const styles = StyleSheet.create({
   close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   closeText: { color: c.textDim, fontSize: 24 },
   title: { fontWeight: '700', color: c.text, fontSize: 24, lineHeight: 28, letterSpacing: -0.6 },
-  section: { fontWeight: '700', fontSize: 17, color: c.text, marginTop: 8 },
   body: { color: c.text, lineHeight: 22, fontSize: 15 },
   note: { fontSize: 13, lineHeight: 19, color: c.textDim },
-  link: { color: c.accent, fontSize: 15, fontWeight: '600' },
-  row: { padding: 14, backgroundColor: c.card, borderRadius: 8 },
-  pressed: { backgroundColor: c.lift },
 });

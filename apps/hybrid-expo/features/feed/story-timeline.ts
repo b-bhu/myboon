@@ -1,6 +1,11 @@
 import type { StoryMarker } from '@myboon/shared/stories';
 import type { StoryEvent } from './feed.types';
 
+/** Older payloads lack IDs. Keep their keys stable when a new head shifts positions. */
+export function developmentKey(event: StoryEvent) {
+  return event.id ? 'development:' + event.id : 'legacy:' + JSON.stringify([event.eventAt, event.text]);
+}
+
 /** Keep the development's identity and copy when a chart update links to it. */
 export function mergeTimeline(events: readonly StoryEvent[], markers: readonly StoryMarker[]) {
   const rows: StoryMarker[] = [];
@@ -14,8 +19,8 @@ export function mergeTimeline(events: readonly StoryEvent[], markers: readonly S
     if (!existing) rows.push(row);
     else if (row.updateId && !existing.updateId) rows[index] = { ...existing, updateId: row.updateId };
   }
-  events.forEach((event, index) => add({
-    id: event.id ? 'development:' + event.id : 'legacy:' + index,
+  events.forEach((event) => add({
+    id: developmentKey(event),
     kind: 'development', developmentId: event.id, text: event.text, occurredAt: event.eventAt,
   }));
   markers.forEach(add);

@@ -407,3 +407,114 @@ test('callers with no storage key stay memory-only', async () => {
     assert.deepEqual(section.data, ['m']);
   } finally { if (renderer) await act(async () => renderer.unmount()); }
 });
+
+test('Story refresh retains readable pages on failure, replaces them together on success and hides a removed story', async () => {
+  const original = globalThis.fetch;
+  const asOf = new Date(Date.now() - 1000).toISOString();
+  const page = (ids: number[], offset: number, nextOffset: number | null) => Response.json({
+    story: { storySlug: 'btc', name: 'Bitcoin', latestDevelopment: 'Latest', eventCount: 60, updatedAt: asOf,
+      markets: [{ symbol: 'coin:bitcoin', displaySymbol: 'BTC', displayName: 'Bitcoin', rank: 1, price: null }] },
+    events: ids.map(id => ({ id: String(id), text: 'Development ' + id, eventAt: asOf })),
+    pagination: { limit: ids.length, offset, total: 60, hasMore: true, nextOffset },
+  });
+  const ids = Array.from({ length: 20 }, (_, i) => i);
+  const calls: string[] = [];
+  let respond: () => Promise<Response> = async () => page(ids, 0, 20);
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    if (url.pathname === '/market/snapshots') return Response.json({ items: [
+      { assetKey: 'bitcoin', priceUsd: 10, asOf, stale: false },
+    ] });
+    calls.push(url.searchParams.get('limit') + '/' + url.searchParams.get('offset'));
+    return respond();
+  };
+  let story!: ReturnType<typeof useStoryDetail>;
+  function Harness() { story = useStoryDetail('btc'); return null; }
+  let view!: ReactTestRenderer;
+  try {
+    await act(async () => { view = create(createElement(Harness)); });
+    await act(async () => { await story.refreshMarkets(true); });
+    respond = async () => page([19, 20, 21], 20, 23);
+    await act(async () => { await story.loadEarlierMemories(); });
+    const previous = story.detail;
+    assert.equal(previous?.events.length, 22);
+    assert.equal(previous?.story.markets[0]?.price, 10);
+    let complete!: (value: Response) => void;
+    respond = () => new Promise(resolve => { complete = resolve; });
+    let pending!: Promise<void>;
+    await act(async () => { pending = story.retry(); await story.loadEarlierMemories(); });
+    assert.equal(story.detail, previous);
+    assert.equal(story.refreshing, true);
+    assert.equal(story.loading, false);
+    await act(async () => { complete(new Response('', { status: 503 })); await pending; });
+    assert.equal(story.detail, previous);
+    assert.equal(story.refreshRevision, 0);
+    assert.equal(story.refreshError, true);
+    assert.equal(story.error, false);
+    assert.equal(story.refreshing, false);
+    respond = async () => page([99, ...ids, 20], 0, 22);
+    await act(async () => { await story.retry(); });
+    assert.equal(story.refreshRevision, 1);
+    assert.equal(story.refreshError, false);
+    assert.equal(story.detail?.story.markets[0]?.price, 10);
+    assert.deepEqual(story.detail?.events.map(event => event.id), [99, ...ids, 20].map(String));
+    respond = async () => page([20, 21], 22, 22);
+    await act(async () => { await story.loadEarlierMemories(); await story.loadEarlierMemories(); });
+    assert.equal(story.detail?.pagination.hasMore, false);
+    assert.deepEqual(calls, ['20/0', '20/20', '22/0', '22/0', '20/22']);
+    respond = async () => new Response('', { status: 404 });
+    await act(async () => { await story.retry(); });
+    assert.equal(story.detail, null);
+    assert.equal(story.error, true);
+    assert.equal(story.refreshRevision, 1);
+    assert.equal(story.refreshError, false);
+  } finally {
+    if (view) await act(async () => view.unmount());
+    globalThis.fetch = original;
+  }
+});
+
+test('Story refresh across the server limit commits only a complete current window', async () => {
+  const original = globalThis.fetch;
+  let version = 'initial';
+  let finishOld!: (value: Response) => void;
+  const at = '2026-10-06T12:00:00Z';
+  globalThis.fetch = async input => {
+    const params = new URL(String(input)).searchParams;
+    const offset = Number(params.get('offset'));
+    const limit = Number(params.get('limit'));
+    if (version === 'old' && offset === 50) return new Promise(resolve => { finishOld = resolve; });
+    if (version === 'failed' && offset === 50) return new Response('', { status: 503 });
+    return Response.json({
+      story: { storySlug: 'btc', name: version, latestDevelopment: 'Latest', eventCount: 80, updatedAt: at },
+      events: Array.from({ length: limit }, (_, i) => ({ id: String(i + offset), text: version, eventAt: at })),
+    });
+  };
+  let story!: ReturnType<typeof useStoryDetail>;
+  function Harness() { story = useStoryDetail('btc'); return null; }
+  let view!: ReactTestRenderer;
+  try {
+    await act(async () => { view = create(createElement(Harness)); });
+    await act(async () => { await story.loadEarlierMemories(); await story.loadEarlierMemories(); });
+    const previous = story.detail;
+    assert.equal(previous?.events.length, 60);
+    version = 'failed';
+    await act(async () => { await story.retry(); });
+    assert.equal(story.detail, previous);
+    assert.equal(story.refreshError, true);
+    version = 'old';
+    let pending!: Promise<void>;
+    await act(async () => { pending = story.retry(); });
+    assert.equal(story.detail, previous);
+    version = 'new';
+    await act(async () => { await story.retry(); });
+    await act(async () => { finishOld(new Response('', { status: 404 })); await pending; });
+    assert.equal(story.refreshRevision, 1);
+    assert.equal(story.detail?.events.length, 60);
+    assert.ok(story.detail?.events.every(event => event.text === 'new'));
+    assert.equal(story.detail?.pagination.nextOffset, 60);
+  } finally {
+    if (view) await act(async () => view.unmount());
+    globalThis.fetch = original;
+  }
+});

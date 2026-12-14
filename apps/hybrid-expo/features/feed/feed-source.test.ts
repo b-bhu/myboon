@@ -91,8 +91,9 @@ test('Story reads only linked instruments and routes through verified destinatio
   const root = fileURLToPath(new URL('.', import.meta.url).href);
   const screen = readFileSync(join(root, 'StoryScreen.tsx'), 'utf8');
   assert.doesNotMatch(screen, /topicMarket|\/markets\/phoenix/);
-  assert.match(screen, /DestinationRows/);
-  assert.match(screen, /story\.markets\.length > 0/);
+  assert.match(screen, /StoryDestinations/);
+  assert.match(screen, /pickDetailMarket\(story\.markets, symbol\)/);
+  assert.match(screen, /storyActionAsset\(market\)/);
   const market = readFileSync(join(root, 'components/StoryMarketsSection.tsx'), 'utf8');
   assert.match(market, /fetchMarkers\(story\.storySlug, market\.symbol/);
   // A stale quote must hide the current price without blocking independent closed history.

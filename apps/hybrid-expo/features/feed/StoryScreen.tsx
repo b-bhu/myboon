@@ -1,10 +1,12 @@
 import { AlertSettings } from './components/feed-notifications';
 import { useIsFocused } from '@react-navigation/native';
-import { editorialIdentities } from '@myboon/shared/latest-updates';
+import { pickDetailMarket } from './feed-mosaic';
+import { storyActionAsset } from './story-action';
 import type { StoryMarker } from '@myboon/shared/stories';
 import { useReading, useReadingKey, useSavedPosts } from './use-timeline';
 import { useReducedMotion } from './use-reduced-motion';
-import { DestinationRows, UpdateDetail } from './components/update-detail';
+import { UpdateDetail } from './components/update-detail';
+import { StoryDestinations } from './components/latest-destinations';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -15,7 +17,7 @@ import { FEED_TOKENS, monoFontFamily } from './feed-design';
 import { storyAge, storyCountLabel } from './feed-stories';
 import { storyChartTime } from './story-markers';
 import { useStoryDetail } from './use-story-detail';
-import { mergeTimeline, timelinePage } from './story-timeline';
+import { mergeTimeline, timelinePage, timelinePageSize } from './story-timeline';
 
 /**
  * Topic detail. Real story fields fill the header, latest development and
@@ -24,35 +26,55 @@ import { mergeTimeline, timelinePage } from './story-timeline';
  * returned by the API, so they stay off this screen.
  */
 export default function StoryScreen() {
-  const insets = useSafeAreaInsets();
-  const router = useRouter();
   const params = useLocalSearchParams<{ slug?: string | string[]; market?: string | string[] }>();
   const slug = Array.isArray(params.slug) ? params.slug[0] : params.slug;
   const marketParam = Array.isArray(params.market) ? params.market[0] : params.market;
-  const { detail, loading, error, loadingMore, loadMoreError, loadEarlierMemories, retry, refreshMarkets } = useStoryDetail(slug);
+  return <StoryReader key={JSON.stringify([slug, marketParam])} slug={slug} marketParam={marketParam} />;
+}
+
+function StoryReader({ slug, marketParam }: { slug?: string; marketParam?: string }) {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { detail, loading, error, loadingMore, loadMoreError, loadEarlierMemories, retry, refreshMarkets,
+    refreshing, refreshError, refreshRevision } = useStoryDetail(slug);
   const story = detail?.story ?? null;
+  const [symbol, setSymbol] = useState(marketParam);
+  const market = story && pickDetailMarket(story.markets, symbol);
+  const asset = storyActionAsset(market);
   const now = new Date();
   const focused = useIsFocused();
   const scroll = useRef<ScrollView>(null);
   const [selected, setSelected] = useState<StoryMarker | null>(null);
   const [requestedPage, setRequestedPage] = useState<number | null>(null);
   const timelineY = useRef(0);
+  const entriesY = useRef(0);
+  const positions = useRef(new Map<string, number>());
+  const jumpTo = useRef<string | null>(null);
   const pendingPage = useRef<number | null>(null);
   const select = useCallback((marker: StoryMarker | null) => {
     pendingPage.current = null;
+    jumpTo.current = null;
     setSelected(marker);
     setRequestedPage(null);
   }, []);
   const [markers, publish] = useState<StoryMarker[]>([]);
   const [chartY, setChartY] = useState(0);
-  const identity = editorialIdentities.find(item => item.assetKey === story?.storySlug);
   const rows = useMemo(() => mergeTimeline(detail?.events ?? [], markers), [detail?.events, markers]);
   const { page, items, hasEarlier, selectedId } = timelinePage(rows, requestedPage, selected);
+  function scrollToSelection() {
+    if (!jumpTo.current) return;
+    const offset = positions.current.get(jumpTo.current);
+    if (offset === undefined) return;
+    jumpTo.current = null;
+    scroll.current?.scrollTo({ y: Math.max(0, entriesY.current + offset - 12), animated: false });
+  }
   const goToPage = (next: number) => {
+    jumpTo.current = null;
     pendingPage.current = next;
     setRequestedPage(next);
   };
   useLayoutEffect(() => {
+    positions.current.clear();
     // If we need another server page, leave the loading or retry affordance in view until it arrives.
     if (pendingPage.current !== page) return;
     pendingPage.current = null;
@@ -63,10 +85,20 @@ export default function StoryScreen() {
   const [openEvents, setOpenEvents] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
+    if (story?.storySlug) return;
     openPost(null);
     select(null);
     setOpenEvents({});
-  }, [slug, marketParam, select]);
+    publish([]);
+  }, [story?.storySlug, select]);
+
+  // Keep the reader's choice across reranking. If a link disappears, reset
+  // the selection before showing actions for the new primary.
+  useLayoutEffect(() => {
+    if (!story || market?.symbol === symbol) return;
+    setSymbol(market?.symbol);
+    if (symbol) select(null);
+  }, [story, symbol, market?.symbol, select]);
 
   const share = () => {
     if (!story) return;
@@ -76,18 +108,21 @@ export default function StoryScreen() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
       <View style={styles.bar}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Back to Feed" onPress={() => router.back()} style={styles.iconButton}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Back to Feed" onPress={() => {
+          if (router.canGoBack()) router.back();
+          else router.replace({ pathname: '/feed', params: { tab: 'Stories' } });
+        }} style={styles.iconButton}>
           <Text style={styles.backGlyph}>‹</Text>
         </Pressable>
         <Text style={styles.barLabel}>Developing story</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Share topic" onPress={share} style={styles.iconButton}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Share topic" disabled={!story} onPress={share} style={styles.iconButton}>
           <Text style={styles.shareGlyph}>↑</Text>
         </Pressable>
       </View>
       <ScrollView ref={scroll}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={loading && !!detail} onRefresh={retry} tintColor={FEED_TOKENS.colors.accent} colors={[FEED_TOKENS.colors.accent]} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={retry} tintColor={FEED_TOKENS.colors.accent} colors={[FEED_TOKENS.colors.accent]} />}
       >
         {loading && !detail ? (
           <View accessible accessibilityLabel="Loading story" accessibilityState={{ busy: true }} style={styles.skeleton}>
@@ -120,29 +155,38 @@ export default function StoryScreen() {
               </View>
               <Text accessibilityRole="header" style={styles.title}>{story.name}</Text>
             </View>
-            {story.markets.length > 0 ? <View onLayout={event => setChartY(event.nativeEvent.layout.y)}>
-              <StoryMarketsSection key={JSON.stringify([story.storySlug, marketParam])} onRetryQuote={refreshMarkets}
-                story={story} marketParam={marketParam} selected={selected} select={select}
-                publish={publish} openPost={openPost} active={focused} />
+            {refreshError ? <FeedSectionState title="Couldn’t refresh this story" text="Showing the last loaded updates." onRetry={retry} /> : null}
+            {market ? <View onLayout={event => setChartY(event.nativeEvent.layout.y)}>
+              <StoryMarketsSection onRetryQuote={refreshMarkets} refreshRevision={refreshRevision}
+                story={story} market={market} onMarketChange={setSymbol} selected={selected} select={select}
+                publish={publish} openPost={openPost} active={focused && !updateId} />
+              {selectedId ? <Pressable accessibilityRole="button" accessibilityLabel="View selected update in timeline" style={styles.readMoreHit} onPress={() => {
+                jumpTo.current = selectedId;
+                pendingPage.current = null;
+                setRequestedPage(null);
+                scrollToSelection();
+              }}><Text style={styles.readMore}>View in timeline ↓</Text></Pressable> : null}
             </View> : null}
+            <StoryDestinations slug={story.storySlug} name={story.name} asset={asset} active={focused && !updateId} />
             <AlertSettings slug={story.storySlug} name={story.name} />
-            <DestinationRows post={{ id: story.storySlug, entityName: story.name, entitySlug: story.storySlug }}
-              subjectType="story" active={focused} related compare={false} expanded={false} expand={() => {}} pause={() => {}}
-              asset={identity ? { ...identity, actions: ['swap', 'spot', 'perps'], chart: null } : undefined} />
             <View style={styles.sectionHead} onLayout={event => { timelineY.current = event.nativeEvent.layout.y; }}>
-              <Text accessibilityRole="header" style={styles.sectionTitle}>How we got here</Text>
+              <Text accessibilityRole="header" style={styles.sectionTitle}>Story timeline</Text>
               {page > 0 ? <Pressable accessibilityRole="button" style={styles.readMoreHit} onPress={() => goToPage(page - 1)}>
                 <Text style={styles.readMore}>Show newer</Text>
               </Pressable> : <Text style={styles.kickerText}>Newest first</Text>}
             </View>
             {!rows.length ? <FeedSectionState title="No developments yet" text="New developments will appear here." /> : null}
-            <View>
+            <View key={page} onLayout={event => { entriesY.current = event.nativeEvent.layout.y; }}>
               {items.map((item, index) => (
                 <TimelineEntry key={item.id} item={item}
+                  onPosition={y => {
+                    positions.current.set(item.id, y);
+                    if (jumpTo.current === item.id) scrollToSelection();
+                  }}
                   last={index === items.length - 1} selected={selectedId === item.id}
                   expanded={!!openEvents[item.id]} openPost={openPost}
                   onToggle={() => setOpenEvents(current => ({ ...current, [item.id]: !current[item.id] }))}
-                  onSelect={story.markets.length ? () => {
+                  onSelect={market ? () => {
                     select(item);
                     scroll.current?.scrollTo({ y: chartY, animated: false });
                   } : undefined} />
@@ -155,16 +199,18 @@ export default function StoryScreen() {
                 onRetry={() => void loadEarlierMemories()}
               />
             ) : null}
-            {hasEarlier || detail?.pagination.hasMore ? (
+            {hasEarlier || (detail?.pagination.hasMore && !loadMoreError) ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Load earlier developments"
                 onPress={() => {
-                  // Page local markers and request at most one more development page per tap.
+                  // Chart markers can be ahead of the full development text.
+                  // Fetch at most one unread page, never refetch a page on the way back.
                   goToPage(page + 1);
-                  if (detail?.pagination.hasMore) void loadEarlierMemories();
+                  if (detail?.pagination.hasMore && (!hasEarlier || detail.events.length < (page + 2) * timelinePageSize))
+                    void loadEarlierMemories();
                 }}
-                disabled={loadingMore}
+                disabled={loadingMore || refreshing}
                 style={styles.loadEarlier}
               >
                 <Text style={styles.loadEarlierLabel}>{loadingMore ? 'Loading…' : 'Load earlier'}</Text>
@@ -174,37 +220,40 @@ export default function StoryScreen() {
         ) : null}
       </ScrollView>
       <View style={{ height: insets.bottom }} />
-      {updateId ? <OriginalUpdate key={JSON.stringify([storageKey, updateId])} id={updateId}
+      {story && updateId ? <OriginalUpdate key={JSON.stringify([storageKey, updateId])} id={updateId} storySlug={story.storySlug}
         storageKey={storageKey} active={focused} onClose={() => openPost(null)} /> : null}
     </View>
   );
 }
 
-function OriginalUpdate({ id, storageKey, active, onClose }: {
-  id: string; storageKey: string; active: boolean; onClose: () => void;
+function OriginalUpdate({ id, storageKey, active, onClose, storySlug }: {
+  id: string; storageKey: string; active: boolean; onClose: () => void; storySlug: string;
 }) {
   const ids = useMemo(() => [id], [id]);
   const { posts, error, retry } = useSavedPosts(ids, true);
   const { reading, toggle } = useReading(storageKey, active);
   const reduced = useReducedMotion();
   const post = posts?.find(item => item.id === id);
-  return <UpdateDetail post={post} now={new Date()} active={active} reduced={reduced} onClose={onClose}
+  return <UpdateDetail post={post} returnStorySlug={storySlug} now={new Date()} active={active} reduced={reduced} onClose={onClose}
     onRetry={error || posts ? retry : undefined}
     saved={reading?.saved.includes(id)} toggle={reading ? () => toggle(id) : undefined} />;
 }
 
-function TimelineEntry({ item, last, selected, expanded, onToggle, onSelect, openPost }: {
+function TimelineEntry({ item, last, selected, expanded, onToggle, onSelect, openPost, onPosition }: {
   item: StoryMarker; last: boolean; selected: boolean; expanded: boolean;
-  onToggle: () => void; onSelect?: () => void; openPost: (id: string) => void;
+  onToggle: () => void; onSelect?: () => void; openPost: (id: string) => void; onPosition: (y: number) => void;
 }) {
   const long = item.text.length > 320;
   const copy = <>
-    <Text style={[styles.eventDate, selected && styles.highlight]}>
-      {storyChartTime(Date.parse(item.occurredAt))}
-    </Text>
+    <View style={styles.stamp}>
+      <Text style={[styles.eventDate, selected && styles.highlight]}>
+        {storyChartTime(Date.parse(item.occurredAt))}
+      </Text>
+      {onSelect ? <Text style={[styles.chartLink, selected && styles.highlight]}>Chart ↑</Text> : null}
+    </View>
     <Text style={styles.eventText} numberOfLines={long && !expanded ? 5 : undefined}>{item.text}</Text>
   </>;
-  return <View style={styles.event}>
+  return <View style={styles.event} onLayout={event => onPosition(event.nativeEvent.layout.y)}>
     {!last ? <View style={styles.thread} /> : null}
     <View style={[styles.dot, selected && styles.dotActive]} />
     <View style={[styles.entry, selected && styles.selected]}>
@@ -262,8 +311,8 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   title: { color: FEED_TOKENS.colors.text, fontSize: 28, lineHeight: 34, fontWeight: '700', letterSpacing: -0.3 },
-  latest: { marginTop: 8, gap: 8, backgroundColor: FEED_TOKENS.colors.card },
-  latestBody: { color: FEED_TOKENS.colors.textDim, fontSize: 15, lineHeight: 22 },
+  stamp: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 8 },
+  chartLink: { color: FEED_TOKENS.colors.textDim, fontSize: 12 },
   sectionHead: { minHeight: 24, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, marginTop: 12 },
   sectionTitle: { color: FEED_TOKENS.colors.text, fontSize: FEED_TOKENS.type.section, lineHeight: 24, fontWeight: '700' },
   event: { paddingLeft: 16, paddingBottom: 10 },
@@ -287,8 +336,4 @@ const styles = StyleSheet.create({
   readMore: { color: FEED_TOKENS.colors.accent, fontSize: 13, fontWeight: '600' },
   loadEarlier: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   loadEarlierLabel: { color: FEED_TOKENS.colors.accent, fontSize: 15, fontWeight: '600' },
-  dock: { paddingHorizontal: 16, paddingTop: 12, borderTopWidth: 1, borderTopColor: FEED_TOKENS.colors.border, backgroundColor: FEED_TOKENS.colors.screen, gap: 8 },
-  action: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: FEED_TOKENS.colors.accent, borderRadius: 6 },
-  actionLabel: { color: FEED_TOKENS.colors.accent, fontSize: 15, lineHeight: 20, fontWeight: '600' },
-  actionNote: { textAlign: 'center', color: FEED_TOKENS.colors.textFaint, fontFamily: monoFontFamily(), fontSize: 11, letterSpacing: 1, textTransform: 'uppercase' },
 });

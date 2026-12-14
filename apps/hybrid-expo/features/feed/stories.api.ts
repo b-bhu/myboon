@@ -19,6 +19,12 @@ interface StoryDetailResponse {
 
 const DEFAULT_STORY_EVENT_LIMIT = 20;
 
+export class StoryRequestError extends Error {
+  constructor(readonly status: number) {
+    super(`Story request failed (${status})`);
+  }
+}
+
 export async function fetchStories(options?: { signal?: AbortSignal }): Promise<StorySummary[]> {
   return (await fetchStoriesPage(options)).stories;
 }
@@ -54,7 +60,7 @@ export async function fetchStoryDetail(
     `${resolveApiBaseUrl()}/stories/${encodeURIComponent(storySlug)}?limit=${safeLimit}&offset=${safeOffset}&markets=spot`,
     { signal: options?.signal },
   );
-  if (!response.ok) throw new Error(`Story request failed (${response.status})`);
+  if (!response.ok) throw new StoryRequestError(response.status);
 
   const payload = (await response.json()) as StoryDetailResponse;
   const story = parseStorySummary(payload?.story);
