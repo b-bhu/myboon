@@ -2,6 +2,7 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import type { TimelineUpdate } from '@myboon/shared/latest-updates';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { TokenIcon } from '@/components/TokenIcon';
 import { FEED_TOKENS } from '../feed-design';
 import { updateTimeAgo } from '../feed-updates';
 
@@ -13,9 +14,30 @@ export function Bookmark({ saved, toggle }: { saved: boolean; toggle: () => void
   </Pressable>;
 }
 
+// Reviewed Atlas asset slug → verified token seed ID. Attachments can refer
+// to a different subject, and even text-only updates have an entity.
+const assetIcons = new Map([
+  ['bitcoin', 'btc'],
+  ['cardano', 'ada'],
+  ['crude-oil-wti', 'cl'],
+  ['ethereum', 'eth'],
+  ['gold', 'gold'],
+  ['hyperliquid', 'hype'],
+  ['internet-computer', 'icp'],
+  ['shiba-inu', 'shib'],
+  ['solana', 'sol'],
+  ['stellar', 'xlm'],
+  ['tron', 'trx'],
+  ['venice-token', 'vvv'],
+  ['xrp', 'xrp'],
+]);
+
 export function Identity({ post, now }: { post: TimelineUpdate; now: Date }) {
+  const iconId = assetIcons.get(post.entitySlug);
   return <View style={styles.identity}>
-    {post.imageUrl ? <Image source={post.imageUrl} style={styles.avatar} cachePolicy="memory" />
+    {post.entityType === 'asset'
+      ? <TokenIcon identity={iconId ? { iconUrl: '/tokens/icon/' + iconId } : null} letter={post.entityName} size={28} />
+      : post.imageUrl ? <Image source={post.imageUrl} style={styles.avatar} cachePolicy="memory" />
       : <View style={styles.avatar}><Text style={styles.name}>{post.entityName[0]}</Text></View>}
     <Text style={styles.name} numberOfLines={1}>{post.entityName}</Text>
     <Text style={styles.small}>{updateTimeAgo(post.publishedAt, now)}</Text>

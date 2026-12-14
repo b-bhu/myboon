@@ -238,6 +238,7 @@ function loadFeedModule(relativePath: string, options: LoadOptions = {}): Record
     react_jsx_runtime: jsxRuntimeMock(),
     react_jsx_dev_runtime: jsxRuntimeMock(),
     'react-native': makeReactNativeMocks(),
+    '@/components/TokenIcon': { TokenIcon: 'TokenIcon' },
     ...options.mocks,
   };
 
