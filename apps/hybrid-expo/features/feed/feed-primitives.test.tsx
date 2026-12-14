@@ -661,6 +661,55 @@ test('FeedSheet keeps one native animation per opening when reduced motion resol
   assert.equal(await render(true, true), 'none');
 });
 
+test('Latest detail fits short posts and keeps the toolbar outside its bounded scroll body', async () => {
+  const insets = { top: 30, bottom: 24, left: 0, right: 0 };
+  const UpdateDetail = componentOf(loadFeedComponent('./components/update-detail.tsx', { mocks: {
+    'react-native-safe-area-context': { useSafeAreaInsets: () => insets },
+    'expo-router': { useRouter: () => ({}) }, '@expo/vector-icons/MaterialIcons': 'Icon', 'expo-image': {},
+    '../use-replay': { useReplay: () => ({ assets: [], lines: [] }) },
+    '../inline-replay': { comparable: () => [] }, '../takeAction.routes': { resolveActions: () => [] },
+    '../timeline': { sampleTimeline: true }, '../feed-stories': {}, './inline-chart': {}, './feed-section-state': {},
+  } }), 'UpdateDetail');
+  const post = { id: 'sol', entityName: 'Solana', headline: 'SOL', publishedAt: '2026-12-14', body: 'Short post' };
+  let closed = 0;
+  const props = { active: true, now: new Date(), reduced: false, post, onClose: () => { closed++; } };
+  const renderer = await mount(UpdateDetail, props);
+  const backdrop = renderer.root.findByProps({ testID: 'feed-sheet-backdrop' });
+  assert.equal(styleOfNode(backdrop).opacity, 0.72);
+  const viewWith = (property: string) => renderer.root.findAllByType('View' as never)
+    .find(view => property in styleOfNode(view));
+  assert.equal(styleOfNode(viewWith('justifyContent')).justifyContent, 'flex-end');
+  const sheet = viewWith('maxHeight');
+  assert.ok(sheet);
+  assert.equal(styleOfNode(sheet).height, undefined);
+  assert.equal(styleOfNode(sheet).maxHeight, 844 * 0.94);
+  const toolbar = viewWith('borderBottomWidth');
+  assert.ok(toolbar);
+  assert.equal(styleOfNode(toolbar).minHeight, 56);
+  assert.equal(styleOfNode(toolbar).borderBottomWidth, 1);
+  assert.ok(toolbar.findByProps({ children: 'Latest update' }));
+  const close = toolbar.findByProps({ accessibilityLabel: 'Close update' });
+  assert.equal(close.props.accessibilityRole, 'button');
+  assert.equal(styleOfNode(close).width, 44);
+  const scroll = sheet.findByType('ScrollView' as never);
+  assert.equal(styleOfNode(scroll).flexGrow, 0);
+  assert.equal(styleOfNode(scroll).flexShrink, 1);
+  assert.equal(scroll.findAllByProps({ accessibilityLabel: 'Close update' }).length, 0);
+  assert.ok(scroll.findByProps({ children: post.body }));
+  const body = styleOfNode(scroll.findAllByType('View' as never)[0]);
+  assert.equal(body.paddingLeft, 16);
+  assert.equal(body.paddingTop, 16);
+  assert.equal(body.paddingBottom, 28 + insets.bottom);
+  insets.top = 64;
+  const longer = { ...post, body: 'More text. '.repeat(500) };
+  await act(async () => renderer.update(React.createElement(UpdateDetail, { ...props, post: longer })));
+  assert.equal(styleOfNode(sheet).maxHeight, 844 - insets.top);
+  assert.ok(scroll.findByProps({ children: longer.body }));
+  await pressNode(close, 'Close update');
+  await pressNode(backdrop, 'Backdrop');
+  assert.equal(closed, 2);
+});
+
 test('Latest scrolls the catch-up controls and saves offsets relative to the post across header changes', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const rows = [{ id: 'new', body: '' }, { id: 'old', body: '' }];

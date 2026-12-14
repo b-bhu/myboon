@@ -45,6 +45,8 @@ const CLOSE_DRAG_VELOCITY = 0.8;
 interface FeedSheetProps {
   visible: boolean;
   reducedMotion?: boolean;
+  /** Fit the body up to this height, keeping the toolbar outside the scroll view. */
+  detail?: { toolbar: ReactNode; maxHeight: number };
   onClose: () => void;
   children?: ReactNode;
 }
@@ -52,6 +54,7 @@ interface FeedSheetProps {
 const styles = StyleSheet.create({
   host: {
     flex: 1,
+    justifyContent: 'flex-end',
   },
   backdrop: {
     position: 'absolute',
@@ -61,7 +64,14 @@ const styles = StyleSheet.create({
     left: 0,
     backgroundColor: FEED_TOKENS.colors.backdrop,
   },
+  detailBackdrop: {
+    opacity: 0.72,
+  },
   sheet: {
+    borderColor: FEED_TOKENS.colors.border,
+    overflow: 'hidden',
+  },
+  fixedSheet: {
     position: 'absolute',
     left: 0,
     right: 0,
@@ -70,9 +80,17 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: FEED_TOKENS.radius.sheet,
     borderTopRightRadius: FEED_TOKENS.radius.sheet,
     borderWidth: 1,
-    borderColor: FEED_TOKENS.colors.border,
     backgroundColor: FEED_TOKENS.colors.ground,
-    overflow: 'hidden',
+  },
+  detailSheet: {
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    borderTopWidth: 1,
+    backgroundColor: FEED_TOKENS.colors.screen,
+  },
+  detailScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   grabberArea: {
     alignItems: 'center',
@@ -128,7 +146,7 @@ function SheetGrabber({ style }: SheetGrabberProps) {
  * or dragging the grabber area down at least 80px (or a fast 0.8 vy flick);
  * shorter drags spring back.
  */
-export function FeedSheet({ visible, reducedMotion, onClose, children }: FeedSheetProps) {
+export function FeedSheet({ visible, reducedMotion, detail, onClose, children }: FeedSheetProps) {
   const systemReducedMotion = useMaybeReducedMotion();
   const reduced = reducedMotion ?? systemReducedMotion;
   // Android recreates the dialog if animationType changes while it is visible.
@@ -184,12 +202,16 @@ export function FeedSheet({ visible, reducedMotion, onClose, children }: FeedShe
       onRequestClose={onClose}
     >
       <View style={styles.host}>
-        <SheetBackdrop onPress={onClose} style={styles.backdrop} testID="feed-sheet-backdrop" />
-        <Animated.View style={[styles.sheet, { transform: [{ translateY }] }]}>
+        <SheetBackdrop onPress={onClose} style={[styles.backdrop, detail && styles.detailBackdrop]} testID="feed-sheet-backdrop" />
+        <Animated.View style={[styles.sheet, detail ? [styles.detailSheet, { maxHeight: detail.maxHeight }] : styles.fixedSheet,
+          { transform: [{ translateY }] }]}>
           <View style={styles.grabberArea} {...panResponder.panHandlers}>
             <SheetGrabber style={styles.grabber} testID="feed-sheet-grabber" />
           </View>
-          <ScrollView ref={scroll} onScroll={event => { offset.current = event.nativeEvent.contentOffset.y; }} scrollEventThrottle={16} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          {detail?.toolbar}
+          <ScrollView ref={scroll} style={detail ? styles.detailScroll : undefined}
+            onScroll={event => { offset.current = event.nativeEvent.contentOffset.y; }} scrollEventThrottle={16}
+            contentContainerStyle={detail ? undefined : styles.content} showsVerticalScrollIndicator={false}>
             {children}
           </ScrollView>
         </Animated.View>

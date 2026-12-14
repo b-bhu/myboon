@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { TimelineAsset, TimelineUpdate } from '@myboon/shared/latest-updates';
 import type { MarketAction } from '@myboon/shared/market-data';
@@ -97,6 +97,7 @@ export function UpdateDetail({ post, now, active, reduced, onClose, saved, toggl
   post: TimelineUpdate; now: Date; active: boolean; reduced: boolean; onClose: () => void; saved?: boolean; toggle?: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const [view, setView] = useState<Window>('at');
   const [choice, setChoice] = useState<string | null>(null);
   const [expanded, expand] = useState<string | null>(null);
@@ -118,15 +119,16 @@ export function UpdateDetail({ post, now, active, reduced, onClose, saved, toggl
   const options = assets.map(asset => ({ key: asset.assetKey, label: asset.symbol }));
   if (compare.length) options.push({ key: 'compare', label: 'Compare' });
   const destinations = comparing ? shown.map(line => line.asset) : [selected];
-  return <FeedSheet visible={active} reducedMotion={reduced} onClose={onClose}>
-    <View style={{ gap: 12, paddingBottom: insets.bottom }}>
-      <View style={styles.heading}>
-        <Text style={styles.section}>Latest update</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Close update" hitSlop={10} onPress={onClose}>
-          <Text style={styles.title}>×</Text>
-        </Pressable>
-      </View>
-      <View style={{ paddingVertical: 10 }}>
+  const toolbar = <View style={[styles.heading, { paddingLeft: 16 + insets.left, paddingRight: 8 + insets.right }]}>
+    <Text accessibilityRole="header" style={styles.headingText}>Latest update</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel="Close update" style={styles.close} onPress={onClose}>
+      <Text style={styles.closeText}>×</Text>
+    </Pressable>
+  </View>;
+  return <FeedSheet visible={active} reducedMotion={reduced} onClose={onClose}
+    detail={{ toolbar, maxHeight: Math.min(height * 0.94, height - insets.top) }}>
+    <View style={{ gap: 12, paddingTop: 16, paddingLeft: 16 + insets.left, paddingRight: 16 + insets.right, paddingBottom: 28 + insets.bottom }}>
+      <View style={{ minHeight: 44, justifyContent: 'center' }}>
         <Identity post={post} now={now} />
         {toggle ? <Bookmark toggle={toggle} saved={!!saved} /> : null}
       </View>
@@ -150,10 +152,13 @@ export function UpdateDetail({ post, now, active, reduced, onClose, saved, toggl
 }
 
 const styles = StyleSheet.create({
-  heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  title: { fontWeight: '700', color: c.text, fontSize: 24, lineHeight: 30 },
+  heading: { flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingVertical: 4, borderBottomColor: c.border, borderBottomWidth: 1 },
+  headingText: { flex: 1, fontWeight: '700', color: c.text, fontSize: 15 },
+  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  closeText: { color: c.textDim, fontSize: 24 },
+  title: { fontWeight: '700', color: c.text, fontSize: 24, lineHeight: 28, letterSpacing: -0.6 },
   section: { fontWeight: '700', fontSize: 17, color: c.text, marginTop: 8 },
-  body: { color: c.text, lineHeight: 23, fontSize: 15 },
+  body: { color: c.text, lineHeight: 22, fontSize: 15 },
   link: { color: c.accent, fontSize: 15, fontWeight: '600' },
   row: { padding: 14, backgroundColor: c.card, borderRadius: 8 },
   pressed: { backgroundColor: c.lift },
