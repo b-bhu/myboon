@@ -17,7 +17,7 @@ const CANDLES_TTL_MS = 60_000
 /** Keeps the candle cache bounded across symbols, intervals and counts. */
 const CANDLE_CACHE_PRUNE_SIZE = 256
 
-export const CANDLE_INTERVALS = ['15m', '1h', '4h', '1d'] as const
+export const CANDLE_INTERVALS = ['5m', '15m', '1h', '4h', '1d'] as const
 export type CandleInterval = (typeof CANDLE_INTERVALS)[number]
 
 const CANDLE_COUNT_DEFAULT = 168
@@ -25,6 +25,7 @@ const CANDLE_COUNT_MIN = 1
 const CANDLE_COUNT_MAX = 500
 
 const CANDLE_INTERVAL_MS: Record<CandleInterval, number> = {
+  '5m': 5 * 60_000,
   '15m': 15 * 60_000,
   '1h': 60 * 60_000,
   '4h': 4 * 60 * 60_000,
