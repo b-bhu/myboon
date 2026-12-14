@@ -16,3 +16,29 @@ export function checkedContext(result: TokenContext, mint: string, part: string)
   if (result?.mint !== mint || result.part !== part || !Array.isArray(result.rows)) return null;
   return result;
 }
+
+export function tokenOverview(data: TokenContext | null | undefined, mint: string) {
+  const context = data ? checkedContext(data, mint, 'overview') : null;
+  const name = context?.name?.trim();
+  const symbol = context?.symbol?.trim();
+  const title = name && symbol && name !== symbol ? name + ' · ' + symbol
+    : name || symbol || mint.slice(0, 4) + '…' + mint.slice(-4);
+  const pool = context?.rows.find(row => row.address)?.address;
+  return { context, title, pool };
+}
+
+function closePrice(price: number, digits: number) {
+  const rounded = Number(price.toPrecision(digits));
+  return '$' + (rounded < 0.000001 ? rounded.toString() : rounded.toLocaleString('en-US', { maximumSignificantDigits: digits }));
+}
+
+export function closeRange(min: number, max: number) {
+  if (!(min > 0 && max >= min && Number.isFinite(max))) return 'Unavailable';
+  for (const digits of [5, 7]) {
+    const low = closePrice(min, digits);
+    const high = closePrice(max, digits);
+    if (low !== high) return low + ' – ' + high;
+    if (min === max) return low;
+  }
+  return '≈' + closePrice(min, 7);
+}
