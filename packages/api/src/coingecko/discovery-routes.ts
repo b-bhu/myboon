@@ -13,7 +13,7 @@ function pageNumber(value?:string) {
 function pools(res:CoingeckoResult<CoingeckoPoolsListResponse>,scope:string,page:number,ranked=false) {
   if(!res.ok||res.stale||!Array.isArray(res.data?.data)) return null
   const seen=new Set<string>()
-  const items=res.data.data.flatMap((p,i)=>{
+  const items=res.data.data.flatMap(p=>{
     const a=p?.attributes, r=p?.relationships
     const network=r?.network?.data?.id??p?.id?.split('_')[0]
     const pool=a?.address,base=r?.base_token?.data?.id,quote=r?.quote_token?.data?.id
@@ -22,9 +22,13 @@ function pools(res:CoingeckoResult<CoingeckoPoolsListResponse>,scope:string,page
     const poolId=network+':'+pool
     if(seen.has(poolId)) return []
     seen.add(poolId)
+    // Trending search is zero-based. Preserve gaps when pools are filtered out.
+    const index=ranked?a.trending_rank:undefined
+    const rank=typeof index==='number'&&Number.isSafeInteger(index)&&index>=0&&index<Number.MAX_SAFE_INTEGER
+      ? index+1 : undefined
     return [{poolId,pool,base:base.slice(network.length+1),quote:quote.slice(network.length+1),network,
       name:a.name??a.pool_name??pool,venue:r.dex?.data?.id,createdAt:a.pool_created_at,
-      rank:ranked?a.trending_rank:undefined,rankAt:ranked?iso(res.fetchedAt):undefined,
+      rank,rankAt:rank===undefined?undefined:iso(res.fetchedAt),
       liquidityUsd:parseDecimal(a.reserve_in_usd),volumeUsd:parseDecimal(a.volume_usd?.h24??a.h24_volume_usd),period:'24h'}]
   })
   return {scope,asOf:iso(res.fetchedAt),attribution,items,coverage:'sample',

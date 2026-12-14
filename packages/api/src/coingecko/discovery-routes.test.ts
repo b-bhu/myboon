@@ -20,6 +20,52 @@ function fixture(response:(path:string)=>unknown) {
 const ref=(id:string)=>({data:{id}})
 const p={id:'solana_'+pool,attributes:{address:pool,name:'SOL/USDC',volume_usd:{h24:'20',m5:'10'}},
   relationships:{base_token:ref('solana_'+mint),quote_token:ref('solana_'+quote),dex:ref('pumpswap')}}
+function searchPool(i:number,rank:unknown) {
+  const address='0x'+(i+1).toString(16).padStart(40,'0')
+  return {id:'eth_'+address,type:'pool',attributes:{address,name:'WETH / USDC',trending_rank:rank,
+    reserve_in_usd:'25000',volume_usd:{h24:'125.5'}},relationships:{network:ref('eth'),dex:ref('uniswap_v3'),
+    base_token:ref('eth_0x'+'a'.repeat(40)),quote_token:ref('eth_0x'+'b'.repeat(40))}}
+}
+test('attention and search expose all ten provider ranks as one-based ranks',async()=>{
+  const data=Array.from({length:10},(_,i)=>searchPool(i,i))
+  const {client}=fixture(path=>path==='/onchain/pools/trending_search'?{data}:undefined)
+  const routes=discoveryRoutes(client)
+  for(const path of ['/market/activity/attention','/market/discovery?kind=search']){
+    const response=await routes.request(path)
+    assert.equal(response.status,200)
+    const page=await response.json()
+    assert.equal(page.scope,'cross-network')
+    assert.equal(page.nextCursor,null)
+    assert.equal(page.items.length,10)
+    for(const [i,row] of data.entries()){
+      assert.equal(page.items[i].poolId,'eth:'+row.attributes.address)
+      assert.equal(page.items[i].rank,i+1)
+      assert.equal(page.items[i].rankAt,iso(now))
+      assert.equal(page.items[i].volumeUsd,125.5)
+    }
+  }
+})
+test('search preserves gaps and keeps pools with absent or invalid ranks unranked',async()=>{
+  const data=[0,undefined,null,-1,1.5,'2',Number.MAX_SAFE_INTEGER,9].map((rank,i)=>searchPool(i,rank))
+  const {client}=fixture(()=>({data:[data[0],...data]}))
+  const page=await (await discoveryRoutes(client).request('/market/activity/attention')).json()
+  assert.equal(page.items.length,data.length)
+  assert.equal(page.items[0].rank,1)
+  for(const item of page.items.slice(1,-1)){
+    assert.equal(item.rank,undefined)
+    assert.equal(item.rankAt,undefined)
+  }
+  assert.equal(page.items.at(-1).rank,10)
+})
+test('unranked pool pages ignore provider search ranks',async()=>{
+  const {client}=fixture(()=>({data:[{...p,attributes:{...p.attributes,trending_rank:0}}]}))
+  const routes=discoveryRoutes(client)
+  for(const path of ['/market/discovery?kind=new','/market/discovery?kind=trending','/market/activity/sectors?categoryId=dex']){
+    const page=await (await routes.request(path)).json()
+    assert.equal(page.items[0].rank,undefined)
+    assert.equal(page.items[0].rankAt,undefined)
+  }
+})
 test('heatmap reads tokens once, deduplicates pool TV and uses matching periods',async()=>{
   const {client,calls}=fixture(path=>path.includes('trending_pools')?{data:[p,p]}:{data:[{attributes:{
     address:mint,name:'Solana',symbol:'SOL',price_usd:'2',price_change_percentage:{h24:'-1'},volume_usd:{h24:'85'},
