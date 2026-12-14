@@ -1088,6 +1088,8 @@ test('Calendar agenda labels impact and released values and opens the selected e
   assert.doesNotMatch(card(pending.title).props.accessibilityLabel, /impact|Actual/);
   assert.equal(textNodes(renderer).filter(text => text === 'High impact').length, 1);
   assert.ok(textNodes(renderer).includes('340.73 points'));
+  const actual = renderer.root.findByProps({ children: 'Actual' });
+  assert.ok(actual.parent?.findByProps({ children: '340.73 points' }), 'label and value are separate siblings');
   await pressNode(card(reported.title), reported.title);
   assert.equal(renderer.root.findByType('EventSheet' as never).props.event, reported);
   await act(() => renderer.unmount());

@@ -248,9 +248,10 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
                   {summary.figures.length > 0 && (
                     <View style={styles.comparison}>
                       {summary.figures.map(({ label: name, value }) => (
-                        <Text key={name} style={styles.figure}>
-                          {name} <Text style={styles.figureValue}>{value}</Text>
-                        </Text>
+                        <View key={name} style={styles.figure}>
+                          <Text style={styles.figureText}>{name}</Text>
+                          <Text style={[styles.figureText, styles.figureValue]}>{value}</Text>
+                        </View>
                       ))}
                     </View>
                   )}
@@ -504,6 +505,12 @@ const styles = StyleSheet.create({
     marginTop: FEED_TOKENS.space.xs,
   },
   figure: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: FEED_TOKENS.space.xs,
+    maxWidth: '100%',
+  },
+  figureText: {
     maxWidth: '100%',
     color: FEED_TOKENS.colors.textDim,
     fontSize: FEED_TOKENS.type.secondary,
@@ -512,6 +519,5 @@ const styles = StyleSheet.create({
   figureValue: {
     color: FEED_TOKENS.colors.text,
     fontWeight: '600',
-    fontVariant: ['tabular-nums'],
   },
 });
