@@ -19,12 +19,12 @@ const optionalText = (value: unknown): value is string | null => value === null 
 
 const optionalNumber = (value: unknown): value is number | null => value === null || typeof value === 'number';
 
-/** One saved release's consumed fields (#704); period/previous are not read by the table. */
+/** Validate release facts independently of the optional typed reaction window. */
 function isCalendarHistoryRelease(release: unknown): release is CalendarHistoryRelease {
   if (typeof release !== 'object' || release === null) return false;
   const row = release as {
     date: unknown; startsAt: unknown; title: unknown; unit: unknown;
-    actual: unknown; estimate: unknown; moves: unknown;
+    actual: unknown; estimate: unknown; previous?: unknown; moves: unknown;
   };
   return isText(row.date)
     && (row.startsAt === null || isText(row.startsAt))
@@ -32,6 +32,7 @@ function isCalendarHistoryRelease(release: unknown): release is CalendarHistoryR
     && optionalText(row.unit)
     && optionalNumber(row.actual)
     && optionalNumber(row.estimate)
+    && (row.previous === undefined || optionalNumber(row.previous))
     && Array.isArray(row.moves) && row.moves.every(isCalendarHistoryMove);
 }
 

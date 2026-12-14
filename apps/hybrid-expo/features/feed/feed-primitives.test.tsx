@@ -1052,6 +1052,69 @@ test('SampleDataLabel and MockOnly gate the sample tag on the mocks flag', async
   assert.ok(texts.includes('SAMPLE DATA'));
 });
 
+test('Calendar history keeps facts on failure, retries in place and groups verified windows and links', async () => {
+  let reads = 0;
+  const routes: unknown[] = [];
+  const entity = { name: 'US CPI', slug: 'us-cpi' };
+  const markets = ['BTC', 'xyz:GOLD'].map((symbol, index) => ({
+    symbol, displaySymbol: index ? 'GOLD' : symbol, displayName: index ? 'Gold' : 'Bitcoin', rank: index + 1,
+  }));
+  const window = { from: '2024-11-10T13:00:00Z', to: '2024-11-11T13:00:00Z', currency: 'USD' };
+  const release = {
+    title: 'Inflation Rate YoY (Oct)', date: '2024-11-10', startsAt: '2024-11-10T13:30:00Z',
+    unit: '%', actual: null, estimate: 3.9, previous: 3.7, storySlug: entity.slug, moves: [],
+    reactions: [
+      { ...window, instrument: 'Bitcoin', kind: 'spot', attribution: 'CoinGecko', changePct: -0.64 },
+      ...markets.map(m => ({ ...window, instrument: m.symbol, kind: 'perpetual', attribution: 'Hyperliquid', changePct: 0.41 })),
+    ],
+  };
+  const prior = { ...release, date: '2024-10-14', startsAt: null, actual: 3.7, updateId: 'october', reactions: [] };
+  const mocks: PropsTable = {
+    'expo-router': { useRouter: () => ({ push: (route: unknown) => routes.push(route) }) },
+    '../feed-stories': { storyHref: (slug: string) => '/story/' + slug },
+    './feed-notifications': { ReminderButton: host('Reminder') },
+    './ui/FeedSheet': { FeedSheet: host('Sheet') },
+    './feed-section-state': { FeedSectionState: host('Status') },
+    './calendar.api': { fetchCalendarHistory: async () => {
+      if (++reads === 1) throw Error('offline');
+      return { entity, markets, releases: reads === 2 ? [release, prior] : [] };
+    } },
+  };
+  mocks['../use-calendar-history'] = loadFeedModule('./use-calendar-history.ts', { mocks });
+  mocks['./ReleaseHistory'] = loadFeedComponent('./components/ReleaseHistory.tsx', { mocks });
+  const Sheet = componentOf(loadFeedComponent('./components/CalendarEventSheet.tsx', { mocks }), 'CalendarEventSheet');
+  const event = {
+    title: 'Inflation Rate YoY (Nov)', type: 'economic', entitySlug: entity.slug, date: '2024-12-10',
+    id: 'cpi', startsAt: null, actual: 3.1, estimate: null, previous: null, unit: '%',
+  };
+  const renderer = await mount(Sheet, { event });
+  const labels = () => textNodes(renderer).join('');
+  const failure = renderer.root.findByType('Status' as never);
+  assert.equal(failure.props.title, 'Release history unavailable');
+  assert.match(labels(), /3\.1%/);
+  await act(async () => failure.props.onRetry());
+  assert.match(labels(), /Unknown.*3\.9%.*3\.7%.*BTC spot−0\.64%.*BTC perpetual\+0\.41%.*Gold perpetual/);
+  assert.doesNotMatch(labels(), /xyz:|T13:00:00/);
+  for (const single of ['US CPI story', 'UTC', 'Hyperliquid', 'CoinGecko']) {
+    assert.equal(labels().split(single).length, 2);
+  }
+  assert.match(labels(), /0\.2 percentage points below forecast.*24h market moves unavailable/);
+  const buttons = () => renderer.root.findAllByType('Pressable' as never);
+  const toggle = () => buttons().find(b => b.props.accessibilityRole === 'button')!;
+  await pressNode(toggle(), 'collapse moves');
+  assert.doesNotMatch(labels(), /BTC spot/);
+  assert.match(labels(), /Unknown.*3\.9%/);
+  await pressNode(toggle(), 'expand moves');
+  assert.equal(reads, 2);
+  for (const link of buttons().filter(b => b.props.accessibilityRole === 'link')) await pressNode(link, 'calendar link');
+  assert.equal(routes[0], '/story/us-cpi');
+  assert.deepEqual(JSON.parse(JSON.stringify(routes[1])), { pathname: '/feed', params: { updateId: 'october' } });
+  await act(async () => renderer.update(React.createElement(Sheet, { event: { ...event, date: '2024-12-11' } })));
+  assert.match(labels(), /No earlier releases/);
+  assert.doesNotMatch(labels(), /BTC spot|US CPI story/);
+  await act(() => renderer.unmount());
+});
+
 test('Calendar agenda labels impact and released values and opens the selected event', async () => {
   const reported = {
     type: 'economic', id: 'core', title: 'Core CPI', date: '2026-12-10', startsAt: null, timePrecision: 'date',

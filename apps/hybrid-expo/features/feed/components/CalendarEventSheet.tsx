@@ -1,9 +1,7 @@
 import { ReminderButton } from './feed-notifications';
-import { useRouter } from 'expo-router';
-import { storyHref } from '../feed-stories';
+import { ReleaseHistory } from './ReleaseHistory';
 import { FeedSectionState } from './feed-section-state';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { CalendarHistoryResponse } from '@myboon/shared/calendar';
+import { StyleSheet, Text, View } from 'react-native';
 import { FEED_TOKENS, monoFontFamily } from '../feed-design';
 import {
   calendarDateLabel, eventFigures, eventLocalDate, eventLocalTime, eventMetaLabel, eventWhen,
@@ -62,43 +60,12 @@ export function CalendarEventSheet({ event, onClose }: CalendarEventSheetProps) 
           </View>
           <ReminderButton key={event.id} event={event} />
           {supported ? failed ? <FeedSectionState title="Release history unavailable" onRetry={retry} />
-            : !history ? <FeedSectionState loading title="Previous occurrences" />
-            : <ReleaseHistory history={history} /> : null}
+            : !history ? <FeedSectionState loading title="Previous releases" />
+            : <ReleaseHistory history={history} now={now.getTime()} /> : null}
         </View>
       ) : null}
     </FeedSheet>
   );
-}
-
-function ReleaseHistory({ history }: { history: CalendarHistoryResponse }) {
-  const router = useRouter();
-  return <View style={styles.reaction}>
-    <Text style={styles.reactionHeading}>Previous occurrences</Text>
-    {!history.releases.length ? <Text style={styles.when}>No earlier releases</Text> : null}
-    {history.releases.map(row => {
-      const figure = (value: number | null) => Number.isFinite(value) ? String(value) + (row.unit ?? '') : '—';
-      const reactions = Array.isArray(row.reactions) ? row.reactions.filter(item =>
-        item?.instrument && item.currency === 'USD' && ['spot', 'perpetual'].includes(item.kind) && item.attribution &&
-        Number.isFinite(item.changePct) && Date.parse(item.to) <= Date.now() &&
-        Date.parse(item.to) - Date.parse(item.from) === 86400000) : [];
-      return <View key={row.date + row.title} style={styles.figureBox}>
-        <Text style={styles.figureValue}>{row.date} {row.period}</Text>
-        <Text style={styles.meta}>Actual {figure(row.actual)}{row.estimate != null ? ' · Forecast ' + figure(row.estimate)
-          : row.previous != null ? ' · Previous ' + figure(row.previous) : ''}</Text>
-        {row.storySlug ? <Pressable accessibilityRole="link" onPress={() => router.push(storyHref(row.storySlug!))}>
-          <Text style={styles.sourceLinkLabel}>Related story  ›</Text>
-        </Pressable> : null}
-        {row.updateId ? <Pressable accessibilityRole="link" onPress={() => router.push({ pathname: '/feed', params: { updateId: row.updateId } })}>
-          <Text style={styles.sourceLinkLabel}>Latest update  ›</Text>
-        </Pressable> : null}
-        {reactions.map(item => <View key={item.instrument + item.kind}>
-          <Text style={styles.meta}>{item.instrument} · {item.kind} · USD · {item.changePct}%</Text>
-          <Text style={styles.when}>{item.from} – {item.to}</Text>
-          <Text style={{ color: FEED_TOKENS.colors.textDim }}>{item.attribution}</Text>
-        </View>)}
-      </View>;
-    })}
-  </View>;
 }
 
 const styles = StyleSheet.create({
@@ -152,23 +119,6 @@ const styles = StyleSheet.create({
     color: FEED_TOKENS.colors.text,
     fontFamily: monoFontFamily(),
     fontSize: FEED_TOKENS.type.cardTitle,
-    fontWeight: '700',
-  },
-  reaction: {
-    marginTop: FEED_TOKENS.space.xl,
-    gap: FEED_TOKENS.space.sm,
-  },
-  reactionHeading: {
-    color: FEED_TOKENS.colors.text,
-    fontFamily: monoFontFamily(),
-    fontSize: FEED_TOKENS.type.label,
-    fontWeight: '600',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-  },
-  sourceLinkLabel: {
-    color: FEED_TOKENS.colors.accent,
-    fontSize: FEED_TOKENS.type.caption,
     fontWeight: '700',
   },
 });
