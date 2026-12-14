@@ -13,6 +13,23 @@ const common = { scope: 'solana', coverage: 'sample', asOf, attribution: 'CG', n
 const item = { poolId: 'solana:' + pool, pool, network: 'solana', name: 'SOL / USDC', base, quote,
   volumeUsd: 33, liquidityUsd: null };
 
+test('attention and search accept ten one-based ranks and reject a zero-ranked first pool', () => {
+  const items = Array.from({ length: 10 }, (_, i) => {
+    const address = '0x' + (i + 1).toString(16).padStart(40, '0');
+    return { poolId: 'eth:' + address, pool: address, network: 'eth', name: 'WETH / USDC',
+      base: '0x' + 'a'.repeat(40), quote: '0x' + 'b'.repeat(40), venue: 'uniswap_v3',
+      rank: i + 1, rankAt: asOf, volumeUsd: 125.5, liquidityUsd: 25000, period: '24h' };
+  });
+  const page = { ...common, scope: 'cross-network', items };
+  for (const path of ['/market/activity/attention', '/market/discovery?kind=search']) {
+    assert.equal(isActivityPage(page, path), true);
+    for (const rank of [0, -1, 1.5, '1']) {
+      assert.equal(isActivityPage({ ...page, items: [{ ...items[0], rank }, ...items.slice(1)] }, path), false);
+    }
+    assert.equal(isActivityPage({ ...page, items: [item, items[9]] }, path), true);
+  }
+});
+
 test('pool and liquidity pages reject wrong networks, duplicates and unknown coverage', () => {
   const path = '/market/discovery?kind=trending';
   assert.equal(isActivityPage({ ...common, items: [item] }, path), true);
