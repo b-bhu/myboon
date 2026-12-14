@@ -6,7 +6,7 @@ import { useRouter } from 'expo-router';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { tokenRoute } from '../token-detail/state';
 import { FEED_COLORS as c } from './feed.constants';
-import { TokenTreemap } from './components/token-treemap';
+import { ActivityHeatmap } from './components/activity-heatmap';
 import { HEATMAP_INTERVALS, type HeatmapInterval } from './token-heatmap.types';
 import { useTokenHeatmap } from './use-token-heatmap';
 import { fetchWalletActivity } from './wallet-activity.api';
@@ -210,11 +210,10 @@ export default function ActivityScreen({active,mint}:{active:boolean;mint?:strin
   return <ScrollView contentContainerStyle={s.page}>
     <Text style={s.title}>Solana heatmap</Text>
     <View style={s.wrap}>{HEATMAP_INTERVALS.map(i=><Chip key={i} label={i} selected={i===interval} onPress={()=>select(i)}/>)}</View>
-    {tokens.length?<><TokenTreemap tokens={tokens} interval={interval} height={260} onPressToken={t=>open(t.address)}/>
-      <Text style={s.meta}>Area by volume · Colour by change · {data?.scope??'Solana'}</Text>
+    {tokens.length?<><ActivityHeatmap key={interval} tokens={tokens} interval={interval} stale={!!sample?.stale} open={open}/>
       {tokens.some(t=>t.volumeScope==='sampled pools')?<Text style={s.meta}>Sampled pool volume used where token totals are missing</Text>:null}
-      <Text style={s.meta}>{data?.attribution} · {when(data?.fetchedAt)} {sample?.stale?'· Saved sample · Prices hidden':data?.partial?'· Partial sample':''}</Text>
-    </>:loading?<Text style={s.meta}>Loading heatmap…</Text>:<Text style={s.meta}>{sample && data?.status==='ready'?'No volume in this interval':'Sample unavailable'}</Text>}
+      <Text style={s.meta}>{data?.attribution} · {data?.fetchedAt ? new Date(data.fetchedAt).toLocaleTimeString(undefined, {hour:'numeric',minute:'2-digit'}) : ''}{data?.partial && !sample?.stale ? ' · Partial sample' : ''}</Text>
+    </>:loading?<View accessible accessibilityState={{busy:true}} accessibilityLabel="Loading heatmap" style={{height:260,borderRadius:8,backgroundColor:c.card}}/>:<Text style={s.meta}>{sample && data?.status==='ready'?'No volume in this interval':'Sample unavailable'}</Text>}
     {error||(!tokens.length&&!loading)||sample?.stale||data?.partial?<Chip label="Refresh sample" onPress={()=>void load()}/>:null}
     <Active.Provider value={active}>
       <Section title="Search interest vs turnover" open>

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutVolumeTreemap, heatmapTone, formatHeatmapChange } from './token-heatmap-layout';
+import { layoutVolumeTreemap, heatmapTone, formatHeatmapChange, heatmapRows, heatmapCoverage } from './token-heatmap-layout';
 import { fetchTokenHeatmap } from './token-heatmap.api';
 import type { HeatmapInterval, HeatmapToken, TokenHeatmapResult } from './token-heatmap.types';
 
@@ -44,6 +44,19 @@ test('unknown/zero volume cannot invent tile area, and extreme finite volumes ke
   assert.ok(Math.abs(tiles[0]!.width * tiles[0]!.height / (tiles[1]!.width * tiles[1]!.height) - 2) < 1e-10);
 });
 
+test('volume fallback keeps equal symbols distinct, including identical short mint labels', () => {
+  const first = { ...token(30, 0, null), symbol: 'Punch', address: 'ABCD' + '1'.repeat(32) + 'pump' };
+  const second = { ...token(10, 1, null), symbol: 'PUNCH', address: 'ABCD' + '2'.repeat(32) + 'pump' };
+  const third = { ...token(20, 2, null), symbol: 'Punch' };
+  const rows = heatmapRows([second, third, first]);
+  assert.deepEqual(rows.map(row => row.token.volumeUsd), [30, 20, 10]);
+  assert.deepEqual(rows.map(row => row.mint), [first.address, 'Es9v…wNYB', second.address]);
+  assert.equal(heatmapCoverage([first, second]).volumeOnly, true);
+  const zero = { ...first, priceChangePct: 0, changeScope: 'top pool' as const };
+  assert.deepEqual(heatmapCoverage([zero, second]), { volumeOnly: false, missing: true, source: 'top pool' });
+  assert.equal(heatmapCoverage([zero, token(1, 0, 3)]).source, 'mixed');
+});
+
 test('gain/loss comes from price change, including tiny changes, while missing and zero stay neutral', () => {
   assert.equal(heatmapTone(0.00001), 'up');
   assert.equal(heatmapTone(-0.00001), 'down');
@@ -78,6 +91,12 @@ test('API adapter keeps unavailable separate from empty/stale and rejects anothe
     payload = heatmapFixture('1h', { tokens: [token(1, 0), token(2, 0)] });
     await assert.rejects(fetchTokenHeatmap('1h'), /could not be loaded/);
     payload = { ...heatmapFixture('1h'), source: 'birdeye' };
+    await assert.rejects(fetchTokenHeatmap('1h'), /could not be loaded/);
+    const cg = { ...heatmapFixture('1h'), source: 'coingecko', scope: 'Solana', attribution: 'CoinGecko' };
+    const pool = { ...token(10, 1, -1), volumeScope: 'token', changeScope: 'top pool' };
+    payload = { ...cg, tokens: [pool] };
+    assert.equal((await fetchTokenHeatmap('1h')).tokens[0]?.changeScope, 'top pool');
+    payload = { ...cg, tokens: [{ ...pool, changeScope: 'other' }] };
     await assert.rejects(fetchTokenHeatmap('1h'), /could not be loaded/);
     for (const interval of ['5m', '1h', '6h', '24h'] as const) {
       payload = heatmapFixture(interval);

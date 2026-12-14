@@ -25,6 +25,7 @@ function isResult(payload: unknown, interval: HeatmapInterval): payload is Token
       || typeof token.symbol !== 'string' || !token.symbol.trim() || typeof token.name !== 'string'
       || typeof token.volumeUsd !== 'number' || !Number.isFinite(token.volumeUsd) || token.volumeUsd <= 0
       || !finiteOrNull(token.priceChangePct) || !nonNegativeOrNull(token.priceUsd)
+      || (token.changeScope !== undefined && (token.priceChangePct === null || !['token', 'top pool'].includes(token.changeScope)))
       || !nonNegativeOrNull(token.marketCapUsd) || !nonNegativeOrNull(token.liquidityUsd)) return false;
     addresses.add(token.address);
     return true;
