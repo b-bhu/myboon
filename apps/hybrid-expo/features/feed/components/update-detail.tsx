@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { TimelineAsset, TimelineUpdate } from '@myboon/shared/latest-updates';
@@ -14,9 +14,11 @@ import { FeedSectionState } from './feed-section-state';
 import { FeedSheet } from './ui/FeedSheet';
 import { SegmentedTabs } from './ui/SegmentedTabs';
 import { InlineChart } from './inline-chart';
+import { LatestDestinations } from './latest-destinations';
 import { Bookmark, Identity } from './update-header';
 
 const c = FEED_TOKENS.colors;
+const COMPARE = ':compare';
 const windows = [{ key: 'at', label: 'At the time' }, { key: 'since', label: 'Since update' }];
 
 export function PricePreview({ post, active }: { post: TimelineUpdate; active: boolean }) {
@@ -97,9 +99,11 @@ type UpdateProps = {
   post: TimelineUpdate; now: Date; active: boolean; reduced: boolean; saved?: boolean; toggle?: () => void;
 };
 
-export function UpdateDetail({ post, onClose, onRetry, ...props }: Omit<UpdateProps, 'post'> & {
+type DetailProps = Omit<UpdateProps, 'post'> & {
   post?: TimelineUpdate; onClose: () => void; onRetry?: () => void;
-}) {
+};
+
+function UpdateFrame({ onClose, onRetry, children, ...props }: DetailProps & { children?: ReactNode }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const toolbar = <View style={[styles.heading, { paddingLeft: 16 + insets.left, paddingRight: 8 + insets.right }]}>
@@ -111,7 +115,7 @@ export function UpdateDetail({ post, onClose, onRetry, ...props }: Omit<UpdatePr
   return <FeedSheet visible={props.active} reducedMotion={props.reduced} onClose={onClose}
     detail={{ toolbar, maxHeight: Math.min(height * 0.94, height - insets.top) }}>
     <View style={{ gap: 12, paddingTop: 16, paddingLeft: 16 + insets.left, paddingRight: 16 + insets.right, paddingBottom: 28 + insets.bottom }}>
-      {post ? <UpdateContent {...props} post={post} />
+      {children ? children
         : onRetry ? <FeedSectionState title="This update is unavailable" onRetry={onRetry} />
         : <View accessible accessibilityLabel="Loading update" accessibilityState={{ busy: true }} style={{ gap: 12 }}>
             <View style={{ width: '34%', height: 28, borderRadius: 6, backgroundColor: c.lift }} />
@@ -125,49 +129,70 @@ export function UpdateDetail({ post, onClose, onRetry, ...props }: Omit<UpdatePr
   </FeedSheet>;
 }
 
-function UpdateContent({ post, now, active, reduced, saved, toggle }: UpdateProps) {
+// Android unmounts the modal body on blur. Keep the reading session above it.
+export function UpdateDetail(props: DetailProps) {
+  const { post, now, active, reduced, saved, toggle } = props;
   const [view, setView] = useState<Window>('at');
   const [choice, setChoice] = useState<string | null>(null);
   const [expanded, expand] = useState<string | null>(null);
   const [state, setState] = useState<Playback | null>(null);
-  const { assets, lines, error, loading, retry } = useReplay(post, active, view);
+  const { assets, lines, states, loading, retry } = useReplay(post, active, view);
   const compare = comparable(lines);
-  const comparing = choice === 'compare' && compare.length > 1;
+  const comparing = choice === COMPARE;
+  const pendingComparison = comparing && loading && !compare.length;
+  // Never offer the primary asset's shortcuts while a comparison is loading.
+  useEffect(() => {
+    if (active && comparing && !loading && !compare.length) {
+      setChoice(null); setState(null); expand(null);
+    }
+  }, [active, comparing, loading, compare.length]);
   const selected = assets.find(asset => asset.assetKey === choice) ?? assets[0];
   const shown = comparing ? compare : lines.filter(line => line.asset.assetKey === selected?.assetKey);
   const last = (shown[0]?.history.points.length ?? 1) - 1;
-  const current = state ?? { index: last, playing: false };
-  const pause = () => setState(value => value && { ...value, playing: false });
+  const current = state && state.index <= last ? state : { index: last, playing: false };
+  const pause = () => setState(value => value?.playing ? { ...value, playing: false } : value);
   useEffect(() => {
     if (!active || reduced || !last) { pause(); return; }
     if (!state?.playing) return;
     const timer = setInterval(() => setState(value => value && playback(value, 'tick', last)), 300);
     return () => clearInterval(timer);
   }, [active, reduced, last, state?.playing]);
-  const options = assets.map(asset => ({ key: asset.assetKey, label: asset.symbol }));
-  if (compare.length) options.push({ key: 'compare', label: 'Compare' });
-  const destinations = comparing ? shown.map(line => line.asset) : [selected];
-  return <>
+  if (!post) return <UpdateFrame {...props} />;
+  const options = assets.map(asset => ({ key: asset.assetKey, label: asset.displaySymbol || asset.symbol }));
+  if (compare.length || pendingComparison) options.push({ key: COMPARE, label: 'Compare' });
+  const destinations = comparing ? shown.map(line => line.asset) : selected ? [selected] : [];
+  const history = pendingComparison ? 'loading' : selected && states[selected.assetKey]?.history;
+  const failedActivity = shown.filter(line => states[line.asset.assetKey]?.activity === 'error')
+    .map(({ asset }) => asset.displaySymbol || asset.symbol);
+  return <UpdateFrame {...props}>
     <View style={{ minHeight: 44, justifyContent: 'center' }}>
       <Identity post={post} now={now} />
       {toggle ? <Bookmark toggle={toggle} saved={!!saved} /> : null}
     </View>
     <Text selectable accessibilityRole="header" style={styles.title}>{post.headline}</Text>
     <Text selectable style={styles.body}>{post.body}</Text>
-    {options.length > 1 ? <SegmentedTabs value={comparing ? 'compare' : selected!.assetKey} options={options}
-      onChange={key => { setChoice(key); setState(null); expand(null); }} /> : null}
-    {assets.some(item => item.chart) && (shown.length || error || loading || options.length > 1 || view === 'since') ? <>
-      <SegmentedTabs value={view} options={windows} onChange={key => { setView(key as Window); setState(null); }} />
+    {options.length > 1 ? <SegmentedTabs value={comparing ? COMPARE : selected!.assetKey} options={options}
+      onChange={key => {
+        if (key === (comparing ? COMPARE : selected?.assetKey)) return;
+        setChoice(key); setState(null); expand(null);
+      }} /> : null}
+    {assets.some(item => item.chart) ? <>
+      <SegmentedTabs value={view} options={windows} onChange={key => {
+        if (key === view) return;
+        setView(key as Window); setState(null); expand(null);
+      }} />
       {shown.length ? <InlineChart lines={shown} index={current.index} playing={current.playing} reduced={reduced}
         play={() => setState(playback(current, 'toggle', last, reduced))}
         inspect={index => setState(playback(current, index, last))} />
-        : !error ? <FeedSectionState title={loading ? 'Price history' : 'No complete history for this window'} loading={loading} /> : null}
-      {error ? <FeedSectionState title="Some market data unavailable" onRetry={retry} /> : null}
+        : history === 'loading' ? <View accessible accessibilityLabel="Loading price history" accessibilityState={{ busy: true }}
+            style={{ height: 160, borderRadius: 8, backgroundColor: c.card }} />
+        : history === 'error' ? <FeedSectionState title="Price history unavailable" onRetry={retry} />
+        : <Text style={styles.note}>{view === 'since' ? 'No comparable prices since this update.' : 'No complete price history for this window.'}</Text>}
+      {failedActivity.length ? <FeedSectionState title={failedActivity.join(', ') + ' activity unavailable'} onRetry={retry} /> : null}
     </> : null}
-    {destinations.map((asset, i) => <DestinationRows key={asset?.assetKey ?? post.id} post={post} active={active}
-      related={i === destinations.length - 1} asset={asset} compare={comparing} pause={pause}
-      expanded={expanded === asset?.assetKey} expand={() => expand(expanded === asset?.assetKey ? null : asset!.assetKey)} />)}
-  </>;
+    <LatestDestinations post={post} assets={destinations} active={active} pause={pause}
+      comparing={comparing} expanded={expanded} onExpand={expand} />
+  </UpdateFrame>;
 }
 
 const styles = StyleSheet.create({
@@ -178,6 +203,7 @@ const styles = StyleSheet.create({
   title: { fontWeight: '700', color: c.text, fontSize: 24, lineHeight: 28, letterSpacing: -0.6 },
   section: { fontWeight: '700', fontSize: 17, color: c.text, marginTop: 8 },
   body: { color: c.text, lineHeight: 22, fontSize: 15 },
+  note: { fontSize: 13, lineHeight: 19, color: c.textDim },
   link: { color: c.accent, fontSize: 15, fontWeight: '600' },
   row: { padding: 14, backgroundColor: c.card, borderRadius: 8 },
   pressed: { backgroundColor: c.lift },

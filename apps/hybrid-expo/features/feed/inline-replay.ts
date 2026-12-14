@@ -6,9 +6,12 @@ const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export type Window = 'at' | 'since';
 export type Playback = { index: number; playing: boolean };
 export type ReplayLine = { asset: TimelineAsset; history: MarketHistory; activity?: ReplayActivity | null };
-export const timeMs = (value: string) => Date.parse(value);
+// Require a timezone; local-time parsing can silently move a close onto the wrong grid.
+export const timeMs = (value: string) => typeof value === 'string' &&
+  /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value) ? Date.parse(value) : NaN;
 
 export function playback(state: Playback, command: number | 'toggle' | 'tick' | 'pause', last: number, reduced = false): Playback {
+  if (last <= 0) return { index: 0, playing: false };
   if (typeof command === 'number') return { index: Math.max(0, Math.min(last, Math.round(command))), playing: false };
   if (command === 'pause') return { ...state, playing: false };
   if (command === 'toggle') {
@@ -26,20 +29,25 @@ export function validIntent(asset: TimelineAsset, publication: string) {
   if (!identity || identity.symbol !== asset.symbol || identity.instrumentId !== asset.instrumentId
     || identity.mint !== (asset.mint ?? null) || !chart || chart.currency !== 'USD' || chart.interval !== '1h') return false;
   const start = timeMs(chart.from), end = timeMs(chart.to);
+  if (chart.kind === 'market') {
+    return end - start === 24 * HOUR && end === Math.floor(timeMs(publication) / HOUR) * HOUR;
+  }
+  if (chart.kind !== undefined && chart.kind !== 'evidence') return false;
   return start % HOUR === 0 && end % HOUR === 0 && end > start && end - start <= 168 * HOUR && end <= timeMs(publication);
 }
 
 export function validateHistory(asset: TimelineAsset, publication: string, view: Window, data: MarketHistory, now = Date.now()) {
   if (!validIntent(asset, publication) || !data || data.coverage !== 'complete' || data.currency !== 'USD'
     || data.interval !== '1h' || data.instrument !== asset.instrumentId || !Array.isArray(data.points)
-    || !data.attribution?.trim()) return null;
+    || typeof data.attribution !== 'string' || !data.attribution.trim()) return null;
   if (asset.mint === SOL_MINT && (data.baseAddress !== SOL_MINT || data.quoteAddress !== USDC)) return null;
+  if (asset.instrumentId?.startsWith('coin:') && (data.baseAddress != null || data.quoteAddress != null)) return null;
   const from = timeMs(data.from), to = timeMs(data.to), published = timeMs(publication), asOf = timeMs(data.asOf);
-  if (!(to <= asOf && asOf <= now && to > from) || from % HOUR || to % HOUR || data.points.length !== (to - from) / HOUR) return null;
+  if (!(published <= now && to <= asOf && asOf <= now && to > from) || from % HOUR || to % HOUR || data.points.length !== (to - from) / HOUR) return null;
   if (!data.points.every((point, i) => point && timeMs(point.time) === from + (i + 1) * HOUR &&
     Number.isFinite(point.close) && point.close > 0)) return null;
   if (view === 'at') {
-    if (from !== timeMs(asset.chart!.from) || to !== timeMs(asset.chart!.to) || data.points.length < 2) return null;
+    if (from !== timeMs(asset.chart!.from) || to !== timeMs(asset.chart!.to) || data.baseline != null) return null;
     return data;
   }
   const base = data.baseline;
@@ -51,34 +59,48 @@ export function validateHistory(asset: TimelineAsset, publication: string, view:
 export function comparable(lines: ReplayLine[]) {
   let longest: ReplayLine[] = [];
   for (const { history } of lines) {
+    if (history.points.length < 2) continue;
     const group = lines.filter(({ history: other }) =>
-      other.currency === history.currency && timeMs(other.from) === timeMs(history.from) &&
+      other.interval === history.interval && other.currency === history.currency && timeMs(other.from) === timeMs(history.from) &&
       timeMs(other.to) === timeMs(history.to) && other.points.length === history.points.length &&
       other.points.every((point, i) => timeMs(point.time) === timeMs(history.points[i]!.time)));
-    if (group.length > longest.length) longest = group;
+    const distinct = group.filter((line, i) => group.findIndex(other => other.asset.assetKey === line.asset.assetKey) === i);
+    if (distinct.length > longest.length) longest = distinct;
   }
   return longest.length > 1 ? longest : [];
 }
 
+export function validActivity(history: MarketHistory, activity: ReplayActivity, now = Date.now()) {
+  const asOf = timeMs(activity.asOf);
+  return Array.isArray(activity.buckets) && activity.instrument === history.instrument &&
+    activity.currency === history.currency && activity.interval === history.interval &&
+    timeMs(activity.from) === timeMs(history.from) && timeMs(activity.to) === timeMs(history.to) &&
+    asOf >= timeMs(history.to) && asOf <= now && typeof activity.attribution === 'string' &&
+    !!activity.attribution.trim() && (activity.coverage === 'complete' || activity.coverage === 'partial');
+}
+
 export function activityThrough({ history, activity }: ReplayLine, index: number) {
   const unknown = { volume: null, trades: null, buy: null, sell: null };
-  if (!Array.isArray(activity?.buckets)) return unknown;
-  const scope = activity as ReplayActivity & Partial<MarketHistory>;
-  if (scope.instrument !== history.instrument || scope.currency !== history.currency ||
-      scope.interval !== history.interval || scope.from !== history.from || scope.to !== history.to) return unknown;
-  const points = history.points.slice(timeMs(history.points[0]!.time) === timeMs(history.from) ? 1 : 0, index + 1);
-  if (!points.length || !points.every((point, i) => timeMs(point.time) === timeMs(activity.buckets[i]?.time ?? ''))) return unknown;
-  function sum(key: 'volumeUsd' | 'tradeCount' | 'buyVolumeUsd' | 'sellVolumeUsd') {
-    let total = 0;
-    for (let i = 0; i < points.length; i++) {
-      const n = activity!.buckets[i]![key];
-      if (n === null || n < 0 || !Number.isFinite(n) || (key === 'tradeCount' && !Number.isInteger(n))) return null;
-      total += n;
+  if (!activity || !validActivity(history, activity) || !Number.isInteger(index) || !history.points[index]) return unknown;
+  // The publication baseline is a price observation only, never an activity bucket.
+  const offset = history.baseline ? 1 : 0;
+  if (index < offset) return unknown;
+  const totals = { volumeUsd: 0, tradeCount: 0, buyVolumeUsd: 0, sellVolumeUsd: 0 };
+  for (let i = offset; i <= index; i++) {
+    const bucket = activity.buckets[i - offset];
+    const time = timeMs(history.points[i]!.time);
+    if (!bucket || timeMs(bucket.time) !== time || (bucket.endUtc !== undefined && timeMs(bucket.endUtc) !== time) ||
+        bucket.coverage === 'unavailable') return unknown;
+    for (const key of ['volumeUsd', 'tradeCount', 'buyVolumeUsd', 'sellVolumeUsd'] as const) {
+      const n = bucket[key];
+      if ((bucket.coverage === 'volume' && key !== 'volumeUsd') || n === null || n < 0 ||
+          !Number.isFinite(n) || (key === 'tradeCount' && !Number.isSafeInteger(n))) totals[key] = NaN;
+      else totals[key] += n;
     }
-    return total;
   }
-  const buy = sum('buyVolumeUsd'), sell = sum('sellVolumeUsd');
-  const classified = buy !== null && sell !== null ? buy + sell : 0;
-  return { volume: sum('volumeUsd'), trades: sum('tradeCount'),
-    buy: classified ? 100 * buy! / classified : null, sell: classified ? 100 * sell! / classified : null };
+  const { volumeUsd, tradeCount, buyVolumeUsd, sellVolumeUsd } = totals;
+  const classified = buyVolumeUsd + sellVolumeUsd;
+  const known = Number.isFinite(classified) && classified > 0;
+  return { volume: Number.isFinite(volumeUsd) ? volumeUsd : null, trades: Number.isSafeInteger(tradeCount) ? tradeCount : null,
+    buy: known ? buyVolumeUsd / classified * 100 : null, sell: known ? sellVolumeUsd / classified * 100 : null };
 }

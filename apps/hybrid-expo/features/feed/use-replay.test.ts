@@ -1,0 +1,173 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import React from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { coinIdentity, type TimelineAsset, type TimelineUpdate } from '@myboon/shared/latest-updates';
+import type { Window } from './inline-replay';
+import { useReplay } from './use-replay';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const when = (hour: number) => new Date(Date.UTC(2026, 9, 1, hour)).toISOString();
+function attachment(key: string): TimelineAsset {
+  return { ...coinIdentity(key)!, actions: [], chart: { from: when(0), to: when(3), interval: '1h', currency: 'USD', kind: 'evidence' } };
+}
+const post: TimelineUpdate = {
+  id: 'first', body: 'Text', entityName: 'Bitcoin', entityType: 'asset', entitySlug: 'bitcoin', headline: 'First',
+  publishedAt: when(3), asset: null, chart: null, actions: [], imageUrl: null, assets: [attachment('bitcoin'), attachment('ethereum')],
+};
+const series = (instrument: string) => ({
+  ...post.assets![0]!.chart!, instrument, coverage: 'complete', asOf: when(4), attribution: 'Data by Coingecko API',
+  points: [1, 2, 3].map(i => ({ time: when(i), close: 60 - i, volume: null })),
+});
+function harness() {
+  let root: ReactTestRenderer;
+  let current: ReturnType<typeof useReplay>;
+  const renders: boolean[] = [];
+  function Probe({ row, view, preview, active }: { row: TimelineUpdate; view: Window; preview: boolean; active: boolean }) {
+    current = useReplay(row, active, view, preview);
+    renders.push(current.loading);
+    return null;
+  }
+  return {
+    renders,
+    read: () => current,
+    async render(row = post, view: Window = 'at', preview = false, active = true) {
+      const element = React.createElement(Probe, { row, view, preview, active });
+      await act(async () => { if (root) root.update(element); else root = create(element); });
+    },
+    async close() { await act(async () => root?.unmount()); },
+  };
+}
+
+test('preview + detail share history, retries skip successes, cached window switches and inspection stay local', async () => {
+  const original = globalThis.fetch;
+  const card = harness(), detail = harness();
+  const calls: string[] = [];
+  try {
+    globalThis.fetch = async url => {
+      const { pathname, searchParams } = new URL(String(url));
+      const history = pathname === '/market/history';
+      const key = searchParams.get(history ? 'assetKey' : 'assetId')!;
+      const call = (history ? 'history-' : 'activity-') + key;
+      const first = !calls.includes(call);
+      calls.push(call);
+      if (searchParams.get('view') === 'since') return new Response(null, { status: 404 });
+      if (first && (call === 'history-ethereum' || call === 'activity-bitcoin')) return new Response(null, { status: 503 });
+      const data = series('coin:' + key);
+      return Response.json(history ? data : { ...data, buckets: data.points.map(({ time }) => ({
+        time, volumeUsd: 10, tradeCount: null, buyVolumeUsd: null, sellVolumeUsd: null,
+      })) });
+    };
+    await card.render(post, 'at', true, false);
+    assert.equal(calls.length, 0);
+    await card.render(post, 'at', true);
+    assert.deepEqual(calls, ['history-bitcoin']);
+    await detail.render();
+    assert.deepEqual(detail.read().states.bitcoin, { history: 'ready', activity: 'error' });
+    assert.equal(detail.read().states.ethereum.history, 'error');
+    await act(async () => { detail.read().retry(); detail.read().retry(); });
+    assert.equal(detail.read().error, false);
+    assert.equal(detail.read().lines.length, 2);
+    assert.deepEqual(calls.sort(), ['activity-bitcoin', 'activity-bitcoin', 'activity-ethereum',
+      'history-bitcoin', 'history-ethereum', 'history-ethereum']);
+    await detail.render(post, 'since');
+    assert.equal(detail.read().states.bitcoin.history, 'absent');
+    assert.equal(detail.read().lines.length, 0);
+    detail.renders.length = 0;
+    await detail.render();
+    await detail.render();
+    assert.equal(detail.renders.includes(true), false);
+    assert.equal(detail.read().lines.length, 2);
+    assert.equal(calls.length, 8);
+  } finally {
+    await card.close();
+    await detail.close();
+    globalThis.fetch = original;
+  }
+});
+
+test('last subscriber cancels, late responses cannot overwrite revised intent on the same post', async () => {
+  const original = globalThis.fetch;
+  const card = harness(), detail = harness();
+  let resolve!: (response: Response) => void;
+  let signal!: AbortSignal;
+  let calls = 0;
+  const row = { ...post, id: 'second', assets: [attachment('bitcoin')] };
+  try {
+    globalThis.fetch = async (_, init) => {
+      if (++calls > 1) return new Response(null, { status: 404 });
+      signal = init!.signal!;
+      return new Promise<Response>(complete => { resolve = complete; });
+    };
+    await card.render(row, 'at', true);
+    await detail.render(row);
+    await card.close();
+    assert.equal(signal.aborted, false);
+    assert.equal(calls, 1);
+    await detail.render({ ...row, publishedAt: when(4) });
+    assert.equal(signal.aborted, true);
+    assert.equal(calls, 2);
+    await act(async () => resolve(Response.json(series('coin:bitcoin'))));
+    assert.equal(detail.read().lines.length, 0);
+    assert.equal(detail.read().states.bitcoin.history, 'absent');
+    assert.equal(calls, 2);
+  } finally {
+    await detail.close();
+    globalThis.fetch = original;
+  }
+});
+
+test('refocusing an expired card refreshes even while another reader still holds the prior request', async () => {
+  const original = globalThis.fetch, clock = Date.now;
+  const card = harness(), other = harness();
+  let now = Date.parse(when(5)), calls = 0;
+  const row = { ...post, id: 'expiry' };
+  try {
+    Date.now = () => now;
+    globalThis.fetch = async () => ++calls === 1 ? Response.json(series('coin:bitcoin')) : new Response(null, { status: 404 });
+    await card.render(row, 'at', true);
+    await other.render(row, 'at', true);
+    assert.equal(calls, 1);
+    assert.equal(card.read().lines.length, 1);
+    await card.render(row, 'at', true, false);
+    assert.equal(card.read().lines.length, 1);
+    now += 60_001;
+    await card.render(row, 'at', true);
+    assert.equal(calls, 2);
+    assert.equal(card.read().states.bitcoin.history, 'absent');
+    assert.equal(card.read().lines.length, 0);
+  } finally {
+    await card.close();
+    await other.close();
+    Date.now = clock;
+    globalThis.fetch = original;
+  }
+});
+
+test('Since rechecks the closed hour even across a short warm switch', async () => {
+  const original = globalThis.fetch, clock = Date.now;
+  const detail = harness();
+  let now = Date.parse(when(5)) - 1, calls = 0;
+  const row = { ...post, id: 'hour', assets: [attachment('bitcoin')] };
+  try {
+    Date.now = () => now;
+    globalThis.fetch = async url => {
+      if (String(url).includes('/activity')) return new Response(null, { status: 404 });
+      const count = ++calls;
+      return Response.json({ ...series('coin:bitcoin'), from: when(3), to: when(3 + count), asOf: when(3 + count),
+        baseline: { time: when(3), close: 60 },
+        points: Array.from({ length: count }, (_, i) => ({ time: when(i + 4), close: 61 + i, volume: null })) });
+    };
+    await detail.render(row, 'since');
+    assert.equal(detail.read().lines[0].history.to, when(4));
+    await detail.render(row, 'since', false, false);
+    now += 2;
+    await detail.render(row, 'since');
+    assert.equal(calls, 2);
+    assert.equal(detail.read().lines[0].history.to, when(5));
+  } finally {
+    await detail.close();
+    Date.now = clock;
+    globalThis.fetch = original;
+  }
+});
