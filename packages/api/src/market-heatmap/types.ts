@@ -10,6 +10,7 @@ export interface MarketHeatmapToken {
   priceUsd: number | null
   volumeScope?: 'token' | 'sampled pools'
   volumeUsd: number
+  changeScope?: 'token' | 'top pool'
   priceChangePct: number | null
   marketCapUsd: number | null
   liquidityUsd: number | null
