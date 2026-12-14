@@ -634,6 +634,28 @@ test('FeedSheet: modal shell with backdrop close, grabber and no Close label; hi
   assert.equal(hidden.root.findByType('Modal' as never).props.visible, false);
 });
 
+test('FeedSheet keeps one native animation per opening when reduced motion resolves or changes', async () => {
+  const FeedSheet = componentOf(loadFeedComponent('./components/ui/FeedSheet.tsx'), 'FeedSheet');
+  const onClose = () => {};
+  // An early tap uses the safe default until the list receives the OS preference.
+  const renderer = await mount(FeedSheet, { visible: true, reducedMotion: true, onClose });
+  const modal = renderer.root.findByType('Modal' as never);
+  const render = async (visible: boolean, reducedMotion: boolean) => {
+    await act(async () => {
+      renderer.update(React.createElement(FeedSheet, { visible, reducedMotion, onClose }));
+    });
+    assert.equal(renderer.root.findByType('Modal' as never), modal);
+    return modal.props.animationType;
+  };
+  assert.equal(modal.props.animationType, 'none');
+  assert.equal(await render(true, false), 'none');
+  await render(false, false);
+  assert.equal(await render(true, false), 'slide');
+  assert.equal(await render(true, true), 'slide');
+  await render(false, true);
+  assert.equal(await render(true, true), 'none');
+});
+
 test('SampleDataLabel and MockOnly gate the sample tag on the mocks flag', async () => {
   const { FEED_TOKENS: tokens } = loadFeedDesign();
   const labelComponent = './components/ui/SampleDataLabel.tsx';

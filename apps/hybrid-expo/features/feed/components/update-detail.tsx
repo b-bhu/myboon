@@ -9,7 +9,6 @@ import { storyHref } from '../feed-stories';
 import { comparable, playback, type Playback, type Window } from '../inline-replay';
 import { resolveActions } from '../takeAction.routes';
 import { readFeed, useReplay } from '../use-replay';
-import { useReducedMotion } from '../use-reduced-motion';
 import { sampleTimeline } from '../timeline';
 import { FeedSectionState } from './feed-section-state';
 import { FeedSheet } from './ui/FeedSheet';
@@ -94,15 +93,14 @@ export function DestinationRows({ subjectType = 'update', post, asset, active, p
   </View>;
 }
 
-export function UpdateDetail({ post, active, onClose, saved, toggle }: {
-  post: TimelineUpdate; active: boolean; onClose: () => void; saved?: boolean; toggle?: () => void;
+export function UpdateDetail({ post, active, reduced, onClose, saved, toggle }: {
+  post: TimelineUpdate; active: boolean; reduced: boolean; onClose: () => void; saved?: boolean; toggle?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const [view, setView] = useState<Window>('at');
   const [choice, setChoice] = useState<string | null>(null);
   const [expanded, expand] = useState<string | null>(null);
   const [state, setState] = useState<Playback | null>(null);
-  const reduced = useReducedMotion();
   const { assets, lines, error, loading, retry } = useReplay(post, active, view);
   const compare = comparable(lines);
   const comparing = choice === 'compare' && compare.length > 1;
@@ -120,7 +118,7 @@ export function UpdateDetail({ post, active, onClose, saved, toggle }: {
   const options = assets.map(asset => ({ key: asset.assetKey, label: asset.symbol }));
   if (compare.length) options.push({ key: 'compare', label: 'Compare' });
   const destinations = comparing ? shown.map(line => line.asset) : [selected];
-  return <FeedSheet visible={active} onClose={onClose}>
+  return <FeedSheet visible={active} reducedMotion={reduced} onClose={onClose}>
     <View style={{ gap: 12, paddingBottom: insets.bottom }}>
       <View style={styles.heading}>
         <Text style={styles.section}>Latest update</Text>

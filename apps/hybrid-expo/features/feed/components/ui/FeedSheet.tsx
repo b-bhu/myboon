@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Modal,
@@ -44,6 +44,7 @@ const CLOSE_DRAG_VELOCITY = 0.8;
 
 interface FeedSheetProps {
   visible: boolean;
+  reducedMotion?: boolean;
   onClose: () => void;
   children?: ReactNode;
 }
@@ -127,8 +128,14 @@ function SheetGrabber({ style }: SheetGrabberProps) {
  * or dragging the grabber area down at least 80px (or a fast 0.8 vy flick);
  * shorter drags spring back.
  */
-export function FeedSheet({ visible, onClose, children }: FeedSheetProps) {
-  const reducedMotion = useMaybeReducedMotion();
+export function FeedSheet({ visible, reducedMotion, onClose, children }: FeedSheetProps) {
+  const systemReducedMotion = useMaybeReducedMotion();
+  const reduced = reducedMotion ?? systemReducedMotion;
+  // Android recreates the dialog if animationType changes while it is visible.
+  const [openingReducedMotion, setOpeningReducedMotion] = useState(reduced);
+  useEffect(() => {
+    if (!visible) setOpeningReducedMotion(reduced);
+  }, [visible, reduced]);
   const scroll = useRef<ScrollView>(null);
   const offset = useRef(0);
   const translateY = useRef(new Animated.Value(0)).current;
@@ -173,7 +180,7 @@ export function FeedSheet({ visible, onClose, children }: FeedSheetProps) {
       onShow={() => { if (offset.current > 0) scroll.current?.scrollTo({ y: offset.current, animated: false }); }}
       transparent
       statusBarTranslucent
-      animationType={reducedMotion ? 'none' : 'slide'}
+      animationType={openingReducedMotion ? 'none' : 'slide'}
       onRequestClose={onClose}
     >
       <View style={styles.host}>
