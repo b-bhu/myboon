@@ -5,6 +5,8 @@ import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-nativ
 import Svg, { Path } from 'react-native-svg';
 import { useRouter } from 'expo-router';
 import { fetchStoryMarketCandles } from '../stories.api';
+import { closedWindow } from '../story-chart-cache';
+import { storyRanges } from '../story-markers';
 import { FEED_TOKENS, monoFontFamily } from '../feed-design';
 import { storyAge, storyCountLabel, storyHref } from '../feed-stories';
 import {
@@ -27,40 +29,40 @@ interface TopicMosaicProps {
   stories: StorySummary[];
   now: Date;
   active?: boolean;
+  revision?: number;
+  onOpen?: (story: StorySummary) => void;
+  restore?: { key: string; position: (offset: number) => void };
 }
 
-export function TopicMosaic({ stories, now, active = true }: TopicMosaicProps) {
+export function TopicMosaic({ stories, now, active = true, revision = 0, onOpen, restore }: TopicMosaicProps) {
   const router = useRouter();
+  const grid = useRef<View>(null);
+  const tile = useRef<View>(null);
   const reduced = useReducedMotion();
   const pages = mosaicPages(stories, true);
-  const [sparks, setSparks] = useState<Record<string, number[]>>({});
-
-  const sparkKey = active ? pageSparkSymbols(pages, 0).join('|') : '';
-  const sparksRef = useRef(sparks);
-  sparksRef.current = sparks;
-
+  // A refreshed list can carry a newer quote for the same primary symbol.
+  // Never let an older response (including an empty one) mask the new read.
+  const sparkKey = pageSparkSymbols(pages, 0).join('|');
+  const version = revision + ':' + Math.floor(now.getTime() / 3600000) + ':' + sparkKey;
+  const [cache, setCache] = useState<{ version: string; sparks: Record<string, number[]> }>();
+  const sparks = cache?.version === version ? cache.sparks : {};
   useEffect(() => {
-    const symbols = sparkKey.split('|').filter(Boolean);
-    const missing = symbols.filter((symbol) => !(symbol in sparksRef.current));
-    if (!missing.length) return undefined;
+    if (!active || !sparkKey || cache?.version === version) return;
     const controller = new AbortController();
-    void (async () => {
-      await Promise.all(missing.map(async (symbol) => {
-        let closes: number[] = [];
-        try {
-          const candles = await fetchStoryMarketCandles(symbol, { signal: controller.signal });
-          closes = candles.map((candle) => candle.close).filter((close) => Number.isFinite(close));
-        } catch {
-          closes = [];
-        }
-        if (controller.signal.aborted) return;
-        const cached = closes.length >= 2 ? closes : [];
-        sparksRef.current = { ...sparksRef.current, [symbol]: cached };
-        setSparks(sparksRef.current);
-      }));
-    })();
+    const hourly = storyRanges.find(range => range.interval === '1h')!;
+    void Promise.all(sparkKey.split('|').map(async symbol => {
+      try {
+        const candles = await fetchStoryMarketCandles(symbol, { signal: controller.signal, count: 25 });
+        const { candles: closed } = closedWindow(candles, { ...hourly, count: 24 }, Date.now());
+        return [symbol, closed.map(candle => candle.close)] as const;
+      } catch {
+        return [symbol, []] as const;
+      }
+    })).then(entries => {
+      if (!controller.signal.aborted) setCache({ version, sparks: Object.fromEntries(entries) });
+    });
     return () => controller.abort();
-  }, [sparkKey]);
+  }, [active, version, sparkKey, cache?.version]);
 
   const group = pages[0];
   if (!group) return null;
@@ -71,27 +73,34 @@ export function TopicMosaic({ stories, now, active = true }: TopicMosaicProps) {
     return (
       <TopicTile
         key={story.storySlug}
+        target={restore?.key === (story.entityId ?? story.storySlug) ? { ref: tile, layout: () => {
+          if (grid.current) tile.current?.measureLayout(grid.current, (_, y) => restore.position(y));
+        } } : undefined}
         reduced={reduced}
         story={story}
         kind={placement.kind}
         now={now}
         shown={shown}
         closes={shown ? sparks[shown.symbol] ?? [] : []}
-        onPress={() => router.push(storyHref(story.storySlug, shown?.symbol ?? null))}
+        onPress={() => {
+          onOpen?.(story);
+          router.push(storyHref(story.storySlug, shown?.symbol ?? null));
+        }}
       />
     );
   };
-  return <TileGrid placements={group.placements} renderTile={renderTile} />;
+  return <TileGrid grid={grid} placements={group.placements} renderTile={renderTile} />;
 }
 
-function TileGrid({ placements, renderTile }: {
+function TileGrid({ placements, renderTile, grid }: {
+  grid?: React.Ref<View>;
   placements: MosaicPlacement[]; renderTile: (placement: MosaicPlacement) => React.ReactNode;
 }) {
   const { fontScale, width: screenWidth } = useWindowDimensions();
   const [width, setWidth] = useState(screenWidth);
   const { leads, side, regular, columns } = mosaicLayout(placements, width, fontScale);
   return (
-    <View onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+    <View ref={grid} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
       <View style={columns === 1 ? undefined : styles.row}>
         {leads.map(slot => (
           <View key={slot.index} style={columns === 1 ? undefined : { flex: side.length ? slot.colSpan : 1 }}>
@@ -124,6 +133,7 @@ export function TopicMosaicSkeleton() {
 }
 
 function TopicTile({
+  target,
   reduced,
   story,
   kind,
@@ -132,6 +142,7 @@ function TopicTile({
   closes,
   onPress,
 }: {
+  target?: { ref: React.Ref<View>; layout: () => void };
   reduced: boolean;
   story: StorySummary;
   kind: MosaicTileKind;
@@ -168,7 +179,7 @@ function TopicTile({
   const symbol = shown?.displaySymbol.trim() || shown?.symbol.trim();
   const quote = shown && symbol && move ? `Related market ${shown.displayName} (${symbol}) ${move.text} over 24 hours` : null;
   return (
-    <View style={styles.tileFrame}>
+    <View ref={target?.ref} onLayout={target?.layout} style={styles.tileFrame}>
       <GestureDetector gesture={tap}>
         <Animated.View
           accessible

@@ -168,3 +168,53 @@ test('a Story retry still requires a public item and a linked asset', async () =
   state.assets = []
   assert.equal((await app.request(path)).status,404)
 })
+
+test('a public Bitcoin Story keeps its reviewed question without inventing an unattached Bitcoin market', async () => {
+  const path = '/feed/destinations?subjectType=story&subjectId=bitcoin'
+  const checked: string[] = []
+  const attached = ['wrapped-bitcoin']
+  let available = false
+  const app = createDestinations({
+    supabaseUrl: 'https://example.invalid', serviceRoleKey: 'test',
+    reviewed: JSON.stringify([{ ...question, subjectType: 'story', subjectId: 'bitcoin' }]),
+    venueReaders: readers,
+    phoenix: async symbol => { checked.push(symbol); return available },
+    active: async () => false,
+    async read<T>(table: string, params: URLSearchParams) {
+      if (table === 'entities') {
+        assert.equal(params.get('slug'), 'eq.bitcoin')
+        assert.equal(params.get('status'), 'eq.active')
+        return [{ id: 'bitcoin-entity' }] as T[]
+      }
+      if (table === 'public_story_items') {
+        assert.equal(params.get('main_entity_id'), 'eq.bitcoin-entity')
+        return [{ main_entity_id: 'bitcoin-entity' }] as T[]
+      }
+      assert.equal(table, 'entity_assets')
+      assert.equal(params.get('entity_id'), 'eq.bitcoin-entity')
+      return attached.map(asset_key => ({ asset_key })) as T[]
+    },
+  })
+  const bitcoin = path + '&assetId=bitcoin'
+  assert.equal((await app.request(bitcoin)).status, 404)
+  assert.equal((await app.request(path + '&assetId=BTC')).status, 400)
+  async function expectQuestionOnly(url: string) {
+    const response = await app.request(url)
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.entitySlug, 'bitcoin')
+    assert.deepEqual(body.actions, [{
+      kind: 'prediction', id: question.slug, conditionId: question.conditionId,
+      label: market.question, endDate: market.endDate,
+    }])
+  }
+  await expectQuestionOnly(path)
+  await expectQuestionOnly(path + '&assetId=wrapped-bitcoin')
+  assert.deepEqual(checked, [])
+  attached.push('bitcoin')
+  await expectQuestionOnly(bitcoin)
+  available = true
+  const enabled = await (await app.request(bitcoin + '&retry=phoenix')).json()
+  assert.deepEqual(enabled.actions, [{ kind: 'perps', label: 'BTC perpetual on Phoenix', symbol: 'BTC-PERP' }])
+  assert.deepEqual(checked, ['BTC', 'BTC'])
+})

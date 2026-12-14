@@ -20,7 +20,11 @@ test('markers read the selected instrument and independent time window, rejectin
   const app=createStoryRoutes({supabaseUrl:'https://example.test',serviceRoleKey:'service',fetch:async input=>{
     const url=new URL(String(input))
     if(url.pathname.endsWith('entities'))return Response.json([{id,slug:'btc',name:'BTC'}])
-    if(url.pathname.endsWith('public_story_items'))return Response.json([],{headers:{'content-range':'0-0/77'}})
+    if(url.pathname.endsWith('public_story_items')){
+      assert.equal(url.searchParams.get('limit'),'1')
+      assert.equal(url.searchParams.get('main_entity_id'),'eq.'+id)
+      return Response.json([{id}])
+    }
     if(url.pathname.endsWith('entity_markets'))return Response.json([{entity_id:id,symbol:'BTC'}])
     assert.equal(url.searchParams.get('symbol'),'eq.BTC')
     assert.equal(url.searchParams.getAll('occurred_at').length,2)

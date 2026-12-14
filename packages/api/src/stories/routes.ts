@@ -116,6 +116,8 @@ export interface StoryRoutesConfig {
   fetch?: typeof globalThis.fetch
   /** Clock for the Atlas 7-day window; defaults to Date.now. Tests inject it. */
   now?: () => number
+  /** Emergency rollback to the bounded seven-day reader, still using public visibility. */
+  legacyDiscovery?: boolean
   /** Hyperliquid price reader (#691); injected like `fetch` and `now`. Absent keeps links but sends null prices. */
   prices?: HyperliquidQuotes
 }
@@ -381,14 +383,16 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
     if (raw && !cursor) return c.json({error:'Invalid Stories cursor'},400)
     try {
       const [state] = await rest.readRows<{reviewed:boolean}>('story_switch',new URLSearchParams({select:'reviewed'}),'atlas')
-      if (state?.reviewed && process.env.STORY_LEGACY_DISCOVERY !== 'true') {
+      if (typeof state?.reviewed !== 'boolean') throw new Error('Story review state unavailable')
+      if (!(config.legacyDiscovery ?? (process.env.STORY_LEGACY_DISCOVERY === 'true'))) {
+        if (cursor && !state.reviewed) return c.json({error:'Invalid Stories cursor'},400)
         const query = new URLSearchParams({
           select:'id,name,slug,type,image,development,event_count,latest_at',
-          order:'latest_at.desc,id.asc',limit:String(MAX_ATLAS_STORIES+1),
+          order:'latest_at.desc,id.asc',limit:String(MAX_ATLAS_STORIES + (state.reviewed ? 1 : 0)),
         })
         if (cursor) query.set('or','(latest_at.lt.'+cursor.at+',and(latest_at.eq.'+cursor.at+',id.gt.'+cursor.id+'))')
         type Tile = AtlasEntityRow & { id:string; development:string; event_count:number; latest_at:string }
-        const rows = await rest.readRows<Tile>('story_discovery',query,'atlas')
+        const rows = await rest.readRows<Tile>(state.reviewed ? 'story_discovery' : 'story_recent_discovery',query,'atlas')
         const page = rows.slice(0,MAX_ATLAS_STORIES)
         const markets = await storyMarkets(await entityMarketLinks(page.map(r => r.id)))
         const stories = page.map(row => {
@@ -400,7 +404,7 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
             markets:markets.get(row.id) ?? [] }
         })
         const tail = page.at(-1)
-        return c.json({ stories, nextCursor: rows.length > page.length && tail ? cursorFor('stories',tail.latest_at,tail.id) : null })
+        return c.json({ stories, nextCursor: state.reviewed && rows.length > page.length && tail ? cursorFor('stories',tail.latest_at,tail.id) : null })
       }
       if (cursor) return c.json({error:'Invalid Stories cursor'},400)
       const entities = await listEntities()
@@ -424,7 +428,12 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
     if (!SAFE_STORY_SLUG_RE.test(slug) || !request) return c.json({error:'Invalid marker request'},400)
     try {
       const entity = await entityBySlug(slug)
-      if (!entity || !await atlasItemsTotal(entity.id)) return c.json({error:'Story not found'},404)
+      if (!entity) return c.json({error:'Story not found'},404)
+      // Each marker page only needs proof of one public item, never a full Story count.
+      const visible = await rest.readRows<{id:string}>('public_story_items',new URLSearchParams({
+        select:'id',main_entity_id:'eq.' + entity.id,limit:'1',
+      }),'atlas')
+      if (!visible.length) return c.json({error:'Story not found'},404)
       const links = await rest.readRows<EntityMarketRow>('entity_markets',entityMarketsParams([entity.id]),'atlas')
       if (!links.some(l => l.entity_id === entity.id && l.symbol === request.symbol)) return c.json({error:'Story not found'},404)
       request.query.set('entity_id','eq.' + entity.id)

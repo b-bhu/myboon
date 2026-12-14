@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { StoryMarket } from '@myboon/shared/stories'
 import type { HyperliquidQuotes } from '../hyperliquid/prices.js'
-import { createStoryRoutes, storySummary } from './routes.js'
+import { createStoryRoutes, storySummary, type StorySummary } from './routes.js'
 
 const entityIds = [
   '00000000-0000-4000-8000-000000000001',
@@ -29,6 +29,7 @@ function app(fetchImpl: typeof fetch, prices?: HyperliquidQuotes) {
     fetch: (input,init) => new URL(String(input)).pathname.endsWith('/story_switch')
       ? Promise.resolve(jsonResponse([{reviewed:false}])) : fetchImpl(input,init),
     now: () => ATLAS_NOW,
+    legacyDiscovery: true,
   })
 }
 
@@ -969,10 +970,32 @@ function jsonResponse(body: unknown, total?: number): Response {
     headers,
   })
 }
+test('before review, discovery batches public counts and previews and keeps the seven-day cap',async()=>{
+  const paths:string[]=[]
+  const api=createStoryRoutes({supabaseUrl:'https://example.test',serviceRoleKey:'service',legacyDiscovery:false,fetch:async input=>{
+    const url=new URL(String(input))
+    paths.push(url.pathname.split('/').pop()!)
+    if(url.pathname.endsWith('/story_switch'))return jsonResponse([{reviewed:false}])
+    if(url.pathname.endsWith('/entity_markets'))return jsonResponse([])
+    assert.equal(url.searchParams.get('limit'),'20')
+    assert.equal(url.searchParams.get('order'),'latest_at.desc,id.asc')
+    return jsonResponse(Array.from({length:20},(_,i)=>({id:'01a17278-acb3-7ccd-8ec1-'+String(i+1).padStart(12,'0'),
+      name:'Recent',slug:'recent-'+i,development:'Public',latest_at:'2026-12-14T00:00:00Z',event_count:37})))
+  }})
+  const response=await api.request('/')
+  assert.equal(response.headers.get('Cache-Control'),'no-store')
+  const body=await response.json() as {stories:StorySummary[],nextCursor:string|null}
+  assert.deepEqual(paths,['story_switch','story_recent_discovery','entity_markets'])
+  assert.equal(body.stories.length,20)
+  assert.equal(body.stories[0]?.eventCount,37)
+  assert.equal(body.stories[0]?.latestDevelopment,'Public')
+  assert.equal(body.nextCursor,null)
+})
+
 test('reviewed discovery preserves microsecond ties and reaches the twenty-first quiet entity',async()=>{
   const rows=Array.from({length:21},(_,i)=>({id:'01a17278-acb3-7ccd-8ec1-'+String(i+1).padStart(12,'0'),
     name:'Quiet',slug:'quiet-'+i,development:'Public',latest_at:'2024-01-01T00:00:00.123456+00:00',event_count:3}))
-  const api=createStoryRoutes({supabaseUrl:'https://example.test',serviceRoleKey:'service',fetch:async(input)=>{
+  const api=createStoryRoutes({supabaseUrl:'https://example.test',serviceRoleKey:'service',legacyDiscovery:false,fetch:async(input)=>{
     const url=new URL(String(input))
     if(url.pathname.endsWith('story_switch'))return jsonResponse([{reviewed:true}])
     if(url.pathname.endsWith('entity_markets'))return jsonResponse([])

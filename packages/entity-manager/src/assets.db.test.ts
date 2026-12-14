@@ -20,6 +20,23 @@ describe.skipIf(!url)('isolated Atlas migration',()=>{
       await admin.query("insert into atlas.entities(slug,name,type,status) values('other-asset','Other','asset','active')");
       expect(await runAssetsPass(worker,llm,1,async()=>[editorialIdentities[0]!])).toMatchObject({attempted:1,failed:0});
       expect((await admin.query('select asset_key from atlas.entity_assets')).rows).toEqual([{asset_key:'bitcoin'}]);
+      // The checkpoint can survive a removed link. Repair it without waiting for a new article.
+      await admin.query("delete from atlas.entity_assets where entity_id=$1",[id]);
+      const pass = () => runAssetsPass(worker,llm,1,async()=>[editorialIdentities[0]!]);
+      expect(await pass()).toMatchObject({attempted:1,failed:0});
+      expect((await admin.query('select asset_key,set_by from atlas.entity_assets where entity_id=$1',[id])).rows)
+        .toEqual([{asset_key:'bitcoin',set_by:'identity'}]);
+      await pass(); // finish the other asset
+      await admin.query("insert into atlas.entity_items(item_key,title,main_entity_id,occurred_at) values('noise','BTC headline',$1,now())",[id]);
+      expect((await pass()).attempted).toBe(0);
+      await admin.query("delete from atlas.entity_items where item_key='noise'");
+      await replaceAssets(worker,id,null,['ethereum','hyperliquid','solana'].map(assetKey=>({
+        assetKey,reason:'manual',setBy:'manual',pinned:true,
+      })));
+      await pass();
+      expect((await pass()).attempted).toBe(0);
+      expect((await admin.query('select count(*)::int as n from atlas.entity_assets where entity_id=$1 and pinned',[id])).rows[0].n).toBe(3);
+      await admin.query('delete from atlas.entity_assets where entity_id=$1',[id]);
       await replaceAssets(worker,id,null,[{assetKey:'solana',reason:'reviewed',setBy:'manual',pinned:true}]);
       await runAssetsPass(worker,llm,10,async()=>[editorialIdentities[0]!]);
       expect((await admin.query('select asset_key from atlas.entity_assets order by rank')).rows).toEqual([{asset_key:'solana'},{asset_key:'bitcoin'}]);

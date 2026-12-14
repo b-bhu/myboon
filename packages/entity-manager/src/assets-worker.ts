@@ -33,15 +33,22 @@ export async function runAssetsPass(pool: pg.Pool, llm: Llm, limit: number, list
   // Only the first-party eligible set and local evidence contribute to the checkpoint.
   const { rows } = await pool.query<Subject & {id:string; revision:string; assets_revision:string|null}>(`
     with subjects as (
-      select e.id,e.slug,e.name,e.type,e.assets_revision,array(
+      select e.id,e.slug,e.name,e.type,e.assets_revision,
+        e.type='asset' and e.slug=any(string_to_array($1::text, ',')) as direct,
+        case when e.type='asset' then array[]::text[] else array(
         select concat_ws(' ',i.title,i.summary) from atlas.entity_items i
         where i.main_entity_id=e.id and i.status='active' and i.merged_into_id is null
-        order by i.occurred_at desc nulls last,i.id desc limit 7) as evidence
+        order by i.occurred_at desc nulls last,i.id desc limit 7) end as evidence
       from atlas.entities e where e.status='active'
     ), changed as (
-      select *,md5(jsonb_build_array(slug,name,type,evidence,$1::text)::text) as revision from subjects
-    ) select * from changed where revision is distinct from assets_revision
-      order by (type='asset' and slug=any(string_to_array($1::text, ','))) desc,
+      select *,case when type='asset' then md5(jsonb_build_array(slug,type,direct)::text)
+        else md5(jsonb_build_array(slug,name,type,evidence,$1::text)::text) end as revision,
+        direct and not exists (
+          select 1 from atlas.entity_assets a where a.entity_id=subjects.id and a.asset_key=subjects.slug
+        ) and (select count(*) from atlas.entity_assets a where a.entity_id=subjects.id and a.pinned)<3 as missing
+      from subjects
+    ) select * from changed where missing or revision is distinct from assets_revision
+      order by missing desc, direct desc,
         md5(id::text || date_trunc('hour',now() at time zone 'UTC')::text),id limit $2`,
     [eligible.map(a => a.assetKey).sort().join(','),limit]);
   let selectionFailed = 0;
