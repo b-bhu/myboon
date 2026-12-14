@@ -140,8 +140,10 @@ test('Orca evidence stays separate from the publication baseline and excludes op
   assert.deepEqual(Object.fromEntries(calls[1].searchParams),{
     currency:'usd',token:'base',include_empty_intervals:'false',limit:'3',before_timestamp:String(now/1000-1),
   })
-  assert.equal(calls[2].searchParams.get('from'),iso(time(-1.5)))
-  assert.equal(calls[2].searchParams.get('to'),iso(now))
+  for (const url of calls.slice(2)) {
+    assert.equal(url.searchParams.get('from'),String(time(-1.5)/1000))
+    assert.equal(url.searchParams.get('to'),String(now/1000))
+  }
   assert.equal(calls[3].searchParams.get('cursor'),'unfinished')
 })
 

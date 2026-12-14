@@ -28,6 +28,39 @@ test('publication cuts the first bucket without including earlier volume',async(
   assert.equal(buckets[0].volumeUsd,4)
   assert.equal(buckets[0].tradeCount,1)
 })
+
+for (const [kind, address] of [['pool', SOL_POOL], ['token', SOL_MINT]] as const) {
+  test(kind + ' pages use Unix seconds and preserve the exact publication cutoff', async () => {
+    const publication = at + HOUR / 2 + 789
+    const before = trade('before', 0.5)
+    before.attributes.block_timestamp = iso(publication - 1)
+    const opening = trade('opening', 0.5)
+    opening.attributes.block_timestamp = iso(publication)
+    const pages = [
+      { data: [trade('future', 2.5), trade('closing', 2, false), opening], meta: { next_cursor: 'next' } },
+      { data: [opening, before], meta: { next_cursor: null } },
+    ]
+    const calls: unknown[] = []
+    const source: CoingeckoClient = {
+      async get<T>(path: string, query: Parameters<CoingeckoClient['get']>[1]) {
+        calls.push({ path, query })
+        return { ok: true, data: pages.shift() as T, stale: false, fetchedAt: at + 2 * HOUR }
+      },
+    }
+    const result = await readActivity(source, {
+      ...history, instrument: 'solana:' + kind + ':' + address,
+      quoteAddress: kind === 'pool' ? USDC_MINT : undefined,
+    }, publication)
+    const path = '/onchain/networks/solana/' + kind + 's/' + address + '/trades/range'
+    const query = {
+      from: (at + HOUR / 2) / 1000, to: (at + 2 * HOUR) / 1000,
+      include_anomalous: false, per_page: 100,
+    }
+    assert.deepEqual(calls, [{ path, query }, { path, query: { ...query, cursor: 'next' } }])
+    assert.deepEqual(result.buckets.map(b => [b.tradeCount, b.buyUsd, b.sellUsd, b.volumeUsd]),
+      [[1, 3, 0, 3], [1, 0, 4, 4]])
+  })
+}
 test('truncated, malformed or looping pages suppress breakdowns but keep candle totals',async()=>{
   const page={data:[trade('a',0)],meta:{next_cursor:'again'}}
   for(const source of [client(page,page),client({data:[{}],meta:{next_cursor:null}}),client({data:[]})]) {
