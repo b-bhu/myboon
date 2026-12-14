@@ -105,6 +105,29 @@ test('Candles maps the upstream snapshot to MarketCandle rows oldest first', asy
   )
 })
 
+test('Candles requests five-minute bars and caches them separately from the same count of 15m bars', async () => {
+  const upstream: FakeUpstream = {
+    core: [{ name: 'BTC' }],
+    candles: [{ t: T0 - 300_000, T: T0 - 1, s: 'BTC', i: '5m', o: '100', h: '105', l: '99', c: '102', v: '5' }],
+  }
+  const { app, calls } = routeApp(upstream)
+  const path = '/candles?symbol=BTC&interval=5m&count=12'
+  const response = await app.request(path)
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.deepEqual(body, {
+    symbol: 'BTC', interval: '5m',
+    candles: [{ timeMs: T0 - 300_000, open: 100, high: 105, low: 99, close: 102, volume: 5 }],
+  })
+  upstream.candles = []
+  await app.request('/candles?symbol=BTC&interval=15m&count=12')
+  assert.deepEqual(await (await app.request(path)).json(), body)
+  assert.deepEqual(calls.filter(call => call.type === 'candleSnapshot').map(call => call.req), [
+    { coin: 'BTC', interval: '5m', startTime: T0 - HOUR_MS, endTime: T0 },
+    { coin: 'BTC', interval: '15m', startTime: T0 - 3 * HOUR_MS, endTime: T0 },
+  ])
+})
+
 test('Candles rejects a missing symbol with 400 and no upstream calls', async () => {
   const { app, calls } = routeApp({ core: [{ name: 'BTC' }] })
   for (const path of ['/candles', '/candles?symbol=', '/candles?interval=1h']) {
@@ -129,7 +152,7 @@ test('Candles 404 unknown and delisted symbols, 400 unsupported intervals before
   assert.equal(badInterval.status, 400)
   assert.deepEqual(await badInterval.json(), {
     error: 'Unsupported interval',
-    supportedIntervals: ['15m', '1h', '4h', '1d'],
+    supportedIntervals: ['5m', '15m', '1h', '4h', '1d'],
   })
   // The 404s loaded the price snapshot once (one POST per dex); nothing read candles.
   assert.equal(calls.filter((call) => call.type === 'metaAndAssetCtxs').length, 2)
