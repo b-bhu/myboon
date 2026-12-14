@@ -326,6 +326,23 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
       draft: { title: 't', body: 'w', claims: [], priceWindowHours: null, priceWindowEndsAt: null, actionKinds: [] }, itemIds: extraItem ? [newest, extraItem] : [newest], model: 'm', visibility: 'dark' as const,
     });
 
+    it('saves attachments atomically and retains them after a link changes', async () => {
+      const e = await entity('bitcoin');
+      const newest = await entityItem(e, 'item', hoursAgo(2));
+      await q("insert into atlas.entity_assets(entity_id,asset_key,rank,reason,set_by) values ($1,'bitcoin',1,'verified','identity')",[e]);
+      const attachment = { assetKey:'bitcoin', sourceItemId:newest, priceWindowHours:2,priceWindowEndsAt:hoursAgo(2),actionKinds:[] };
+      const base = publish(newest);
+      const w = { entityId:e,newestItemId:newest,decision:'published' as const,reason:'r',checkFailures:[],
+        publish:{ ...base,draft:{...base.draft,approvedAssets:[attachment]} } };
+      const eligible = async () => [{assetKey:'bitcoin',symbol:'BTC',coinId:'bitcoin',name:'Bitcoin',mint:null,instrumentId:'coin:bitcoin'}];
+      await expect(record(worker,{...w,publish:{...w.publish,itemIds:['01a1d000-0000-7000-8000-00000000dead']}},eligible)).rejects.toThrow();
+      expect(await q('select * from atlas.latest_update_assets')).toHaveLength(0);
+      await record(worker,w,eligible);
+      await q('delete from atlas.entity_assets');
+      expect((await q('select asset_key,ordinal,instrument_id from atlas.latest_update_assets'))[0]).toMatchObject({
+        asset_key:'bitcoin',ordinal:1,instrument_id:'coin:bitcoin'});
+    });
+
     it('a failure after the run and update rows are inserted rolls everything back', async () => {
       const e = await entity('bitcoin');
       const newest = await entityItem(e, 'item', hoursAgo(2));

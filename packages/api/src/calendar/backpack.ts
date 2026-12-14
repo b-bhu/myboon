@@ -82,7 +82,8 @@ export function normalizeBackpackCalendar(
       const country = type === 'economic' ? optionalText(row.country) : null
       // The identity hash is computed below (unchanged from #702); entitySlug
       // is derived data on the side and never joins the key.
-      const entitySlug = type === 'economic' ? matchSeries(title, country)?.entitySlug ?? null : null
+      const entitySlug = type === 'economic' ? matchSeries(title, country)?.entitySlug ?? null
+        : row.symbol === 'META' ? 'meta' : null
       const key = [type, timing.date, timing.startsAt, country, title.toLowerCase()].join('|')
       const common = {
         id: `backpack:${type}:${createHash('sha256').update(key).digest('hex').slice(0, 24)}`,
@@ -91,6 +92,7 @@ export function normalizeBackpackCalendar(
         source: 'backpack' as const,
         sourceUrl: BACKPACK_CALENDAR_URL,
         entitySlug,
+        ...(entitySlug ? {seriesId:type} : {}),
       }
       const event: CalendarEvent = type === 'earnings' ? {
         ...common, type: 'earnings', symbol: requiredText(row.symbol),

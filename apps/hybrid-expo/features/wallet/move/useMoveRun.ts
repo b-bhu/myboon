@@ -32,6 +32,7 @@ export type { MoveRunPhase, MoveRunState } from './move-run-store';
 
 /** The wallet call shapes the legs sign with, read from the panel's own useWallet(). */
 interface MoveRunWallet {
+  address: string | null;
   connected: boolean;
   /** The wallet session's identity; the adopt effect re-fires only when it changes. */
   sessionKey: string;
@@ -60,8 +61,16 @@ export function useMoveRun({
 }) {
   const connected = wallet.connected && solanaAddress !== null;
 
+  const currentSession = connected && wallet.address === solanaAddress ? wallet.sessionKey : null;
+  const liveSession = useRef(currentSession);
+  liveSession.current = currentSession;
+  useEffect(() => {
+    liveSession.current = currentSession;
+    return () => { liveSession.current = null; };
+  }, [currentSession]);
   const context = useMemo<MoveRunContext | null>(() => {
     if (!connected || solanaAddress === null) return null;
+    const signer = typeof wallet.signMessage === 'function' ? wallet.signMessage as NonNullable<MoveRunContext['signMessage']> : null;
     return {
       solanaAddress,
       // The connected external wallet's connection when it has one, else the
@@ -69,7 +78,12 @@ export function useMoveRun({
       connection: wallet.connection ?? new Connection(SOLANA_RPC, { commitment: 'confirmed', wsEndpoint: SOLANA_RPC_WS }),
       signTransaction: typeof wallet.signTransaction === 'function' ? (wallet.signTransaction as MoveRunContext['signTransaction']) : null,
       signAndSendTransaction: typeof wallet.signAndSendTransaction === 'function' ? (wallet.signAndSendTransaction as MoveRunContext['signAndSendTransaction']) : null,
-      signMessage: typeof wallet.signMessage === 'function' ? (wallet.signMessage as MoveRunContext['signMessage']) : null,
+      signMessage: !signer || !currentSession ? null : async bytes => {
+        if (liveSession.current !== currentSession) throw Error('Wallet changed');
+        const signed = await signer(bytes);
+        if (liveSession.current !== currentSession || !(signed instanceof Uint8Array)) throw Error('Wallet changed');
+        return signed;
+      },
       polymarketClient: poly.client,
       polymarketDepositWalletAddress: poly.depositWalletAddress,
       // A failed balance read rejects (#1059): the store decides — a read
@@ -86,7 +100,7 @@ export function useMoveRun({
         return balances;
       },
     };
-  }, [connected, solanaAddress, wallet.connection, wallet.signTransaction, wallet.signAndSendTransaction, wallet.signMessage, poly.client, poly.depositWalletAddress]);
+  }, [connected, currentSession, solanaAddress, wallet.connection, wallet.signTransaction, wallet.signAndSendTransaction, wallet.signMessage, poly.client, poly.depositWalletAddress]);
 
   // The surfaces at start/retry/adopt time; a mid-run session change never
   // reaches into a live loop (its surfaces were captured at its start).

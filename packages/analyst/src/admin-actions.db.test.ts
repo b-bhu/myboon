@@ -98,6 +98,12 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
   /** Every column except updated_at, which the touch trigger stamps on each write. */
   const comparable = (row: Row) => { const { updated_at: _u, ...rest } = row; return rest; };
 
+  // Review revisions are concurrency tokens. Assert their exact progression
+  // alongside every restored field so that undo cannot revive a stale review.
+  const afterStoryWrites = (row: Row, writes: number) => comparable({
+    ...row, story_revision: String(BigInt(String(row.story_revision)) + BigInt(writes)),
+  });
+
   it('edit name: one log row with caller, action, before and after; the entity changes', async () => {
     const e = await newEntity();
     const [row] = await edit(e.slug as string, { name: 'Renamed' }, 'bibhu', 'typo');
@@ -274,14 +280,22 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     expect(await logCount()).toBe(n);
   });
 
-  it('#977 undo of a move restores the item exactly; undo twice, or after the item changed, gives MBA09', async () => {
+  it('#977 undo of a move restores the item under a fresh review revision; undo twice, or after the item changed, gives MBA09', async () => {
     const from = await newEntity();
     const to = await newEntity();
-    const item = await newItem(from.id);
+    const initial = await newItem(from.id);
+    await as('service_role', "select atlas.review_story($1, 1, 'automated', true, 'verified cause')", [initial.id]);
+    await as('service_role', "select atlas.review_story($1, 2, 'override', false, 'hold')", [initial.id]);
+    const item = (await q('select * from atlas.entity_items where id=$1', [initial.id]))[0]!;
     const [action] = await move(item.id as string, to.slug as string);
+    expect((await q('select * from atlas.entity_items where id=$1', [item.id]))[0]).toMatchObject({
+      story_automated: null, story_reason: null, story_reviewed_at: null, story_override: false, story_revision: '4',
+    });
     const [u] = await undo(action!.id);
     expect(u).toMatchObject({ caller: 'bibhu', action: 'undo', undo_of: action!.id, reason: 'oops' });
-    expect(comparable((await q('select * from atlas.entity_items where id = $1', [item.id]))[0]!)).toEqual(comparable(item));
+    expect(comparable((await q('select * from atlas.entity_items where id = $1', [item.id]))[0]!)).toEqual(afterStoryWrites(item, 2));
+    await expect(as('service_role', "select atlas.review_story($1, 3, 'override', true, 'stale')", [item.id]))
+      .rejects.toThrow('Review conflict');
     await expect(undo(action!.id)).rejects.toMatchObject({ code: 'MBA09' });
 
     const changed = await newItem(from.id);
@@ -562,9 +576,9 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     expect(await storyRow(storyWinner.id)).toEqual(storyWinner);
 
     // items: non-clashing move; the clash tombstones into the winner's item for that signal; the old tombstone is untouched.
-    expect(comparable(await itemRow(itemMoves.id))).toEqual(comparable({ ...itemMoves, main_entity_id: winner.id }));
-    expect(comparable(await itemRow(itemNoSignal.id))).toEqual(comparable({ ...itemNoSignal, main_entity_id: winner.id }));
-    expect(comparable(await itemRow(itemClash.id))).toEqual(comparable({ ...itemClash, status: 'merged', merged_into_id: itemWinnerSame.id }));
+    expect(comparable(await itemRow(itemMoves.id))).toEqual(afterStoryWrites({ ...itemMoves, main_entity_id: winner.id }, 1));
+    expect(comparable(await itemRow(itemNoSignal.id))).toEqual(afterStoryWrites({ ...itemNoSignal, main_entity_id: winner.id }, 1));
+    expect(comparable(await itemRow(itemClash.id))).toEqual(afterStoryWrites({ ...itemClash, status: 'merged', merged_into_id: itemWinnerSame.id }, 1));
     expect(comparable(await itemRow(itemOldTombstone.id))).toEqual(oldTombstoneBefore);
 
     // aliases: same ids, now on the winner.
@@ -629,7 +643,7 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     expect(await logCount()).toBe(n);
   });
 
-  it('#979 undo of a merge restores every logged row exactly (the tombstone and the alias id included); undo twice gives MBA09', async () => {
+  it('#979 undo of a merge restores every logged row under fresh item revisions (the tombstone and the alias id included); undo twice gives MBA09', async () => {
     const winner = await newEntity('active');
     const loser = await newEntity('active');
     const sig = await newSignal();
@@ -647,8 +661,8 @@ describe.skipIf(ADMIN_URL === '')('#959 admin actions: edit, review, undo, appen
     expect(u).toMatchObject({ caller: 'bibhu', action: 'undo', undo_of: action!.id, reason: 'oops' });
     expect(comparable(await entity(winner.slug as string))).toEqual(comparable(winner));
     expect(comparable(await entity(loser.slug as string))).toEqual(comparable(loser));
-    expect(comparable(await itemRow(moved.id))).toEqual(comparable(moved));
-    expect(comparable(await itemRow(clashLoser.id))).toEqual(comparable(clashLoser));
+    expect(comparable(await itemRow(moved.id))).toEqual(afterStoryWrites(moved, 2));
+    expect(comparable(await itemRow(clashLoser.id))).toEqual(afterStoryWrites(clashLoser, 2));
     expect(comparable(await itemRow(clashWinner.id))).toEqual(comparable(clashWinner));
     expect(await aliasRow(alias.id)).toEqual(alias);
     expect(await contextRow(ctx.id)).toEqual(ctx);

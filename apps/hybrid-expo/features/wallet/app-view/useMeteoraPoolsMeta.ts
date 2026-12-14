@@ -25,6 +25,8 @@ import type { MeteoraPoolMeta } from './meteora-positions-view';
 /** The facts the view reads off one pool detail. */
 function toMeteoraPoolMeta(detail: MeteoraPoolDetail): MeteoraPoolMeta {
   return {
+    base: detail.tokenX.address,
+    quote: detail.tokenY.address,
     baseFeePct: detail.baseFeePct ?? null,
     currentPrice: detail.currentPrice ?? null,
     tokenXSymbol: detail.tokenX.symbol,

@@ -48,7 +48,7 @@ export function PrivyProvider({ children }: { children: React.ReactNode }) {
         },
       }}
     >
-      {children}
+      <>{children}</>
     </BasePrivyProvider>
   );
 }

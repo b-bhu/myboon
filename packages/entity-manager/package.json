@@ -8,6 +8,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "once": "tsx src/run.ts",
+    "stories-review": "tsx src/stories-cli.ts review",
+    "stories-visibility": "tsx src/stories-cli.ts visibility",
+    "assets:review": "tsx src/assets-apply.ts",
     "markets:preview": "tsx src/markets-preview.ts",
     "markets:apply": "tsx src/markets-apply.ts"
   },

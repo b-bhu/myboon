@@ -12,6 +12,7 @@ export function createCalendarRoutes(options: CalendarServiceOptions & {
   serviceRoleKey?: string
   /** The shared per-process Hyperliquid price service (#703), like /stories markets. */
   prices?: CalendarHistoryPrices
+  coingecko?: import('../coingecko/client.js').CoingeckoClient
   history?: CalendarHistoryReader
 } = {}): Hono {
   const routes = new Hono()
@@ -22,7 +23,7 @@ export function createCalendarRoutes(options: CalendarServiceOptions & {
     ? createCalendarHistory({
       supabaseUrl: options.supabaseUrl,
       serviceRoleKey: options.serviceRoleKey,
-      prices: options.prices,
+      prices: options.prices, coingecko: options.coingecko,
       fetch: options.fetchImpl,
       now: options.now,
     })
@@ -44,7 +45,7 @@ export function createCalendarRoutes(options: CalendarServiceOptions & {
     c.header('Cache-Control', 'no-store')
     if (!history) return c.json({ error: 'Calendar history unavailable' }, 503)
     try {
-      const result = await history.getHistory(c.req.query('entity') ?? '', c.req.query('before') ?? '')
+      const result = await history.getHistory(c.req.query('entity') ?? '', c.req.query('before') ?? '', c.req.query('seriesId'))
       return c.json(result)
     } catch (error) {
       if (error instanceof CalendarHistoryParamError) {

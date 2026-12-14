@@ -19,7 +19,11 @@ export type WalletActivity = {
 
 export type WalletActivityResult = {
   chain: 'solana';
-  source: 'birdeye';
+  source: 'birdeye' | 'coingecko'
+  attribution?: string
+  provenance?: {wallet:string; seed:string; role:'holder'|'trader'}[]
+  streams?: {trades:'ready'|'partial'|'unavailable'; transfers:'ready'|'partial'|'unavailable'}
+  transfers?: {id:string; wallet:string; signature:string; mint:string; direction:'in'|'out'; amount:number|null; observedAt:string}[];
   status: 'ready' | 'partial' | 'stale' | 'unavailable';
   activities: WalletActivity[];
   coverage: { tokens: ActivityToken[]; walletCount: number; limited: true; lookbackDays: 30 };

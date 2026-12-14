@@ -5,6 +5,21 @@
   "type": "module",
   "main": "src/index.ts",
   "exports": {
+    "./notifications": {
+      "import": "./src/notifications/index.ts",
+      "default": "./src/notifications/index.ts",
+      "types": "./src/notifications/index.ts"
+    },
+    "./market-data": {
+      "import": "./src/market-data/index.ts",
+      "default": "./src/market-data/index.ts",
+      "types": "./src/market-data/index.ts"
+    },
+    "./earn": {
+      "import": "./src/earn/index.ts",
+      "default": "./src/earn/index.ts",
+      "types": "./src/earn/index.ts"
+    },
     ".": {
       "import": "./src/index.ts",
       "default": "./src/index.ts",

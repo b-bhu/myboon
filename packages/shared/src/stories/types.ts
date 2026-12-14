@@ -36,6 +36,15 @@ export interface MarketCandle {
   volume: number | null
 }
 
+export interface StoryMarker {
+  id: string
+  occurredAt: string
+  kind: 'development' | 'update'
+  text: string
+  developmentId?: string
+  updateId?: string
+}
+
 /** `GET /market/hyperliquid/candles` response. `candles` is oldest first. */
 export interface HyperliquidCandlesResponse {
   symbol: string

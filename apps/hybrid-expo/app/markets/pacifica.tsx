@@ -1,5 +1,5 @@
-import { VenueMarketListScreen } from '@/features/markets/VenueMarketListScreen';
+import { Redirect } from 'expo-router';
 
-export default function PacificaRoute() {
-  return <VenueMarketListScreen venueId="pacifica" />;
+export default function PacificaExitRoute() {
+  return <Redirect href={{ pathname: '/', params: { openApp: 'pacifica' } }} />;
 }

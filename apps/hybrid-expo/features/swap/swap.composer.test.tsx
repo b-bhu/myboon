@@ -105,6 +105,7 @@ function loadComposer() {
       TextInput: host('TextInput'),
       View: host('View'),
     },
+    '@/features/swap/components/SwapChecks': { SwapChecks: () => null },
     '@/features/swap/components/AssetSwap': { AssetSwap, SwapTokenAvatar },
     '@/features/swap/components/SwapTokenPicker': { SwapTokenPicker: () => null },
     '@/features/swap/components/SwipeToConfirm': { SwipeToConfirm },

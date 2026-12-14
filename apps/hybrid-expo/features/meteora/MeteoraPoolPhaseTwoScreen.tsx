@@ -1,3 +1,4 @@
+import { PoolActivity, SampledRange } from './components/MeteoraContext';
 /**
  * Meteora pool detail — composed onto the shared MarketScreen (#651).
  *
@@ -1860,6 +1861,7 @@ export function MeteoraPoolPhaseTwoScreen({
             defaultMode="line"
             height={208}
           />
+          {pool.address === poolAddress && <PoolActivity pool={pool.address} x={pool.tokenX} y={pool.tokenY} />}
         </>
       ) : null}
     </View>
@@ -2080,6 +2082,16 @@ export function MeteoraPoolPhaseTwoScreen({
                 />
               </>
             ) : null}
+            {pool && pool.address === poolAddress && (
+              <SampledRange pair={{
+                pool: pool.address,
+                base: priceInverted ? pool.tokenY.address : pool.tokenX.address,
+                quote: priceInverted ? pool.tokenX.address : pool.tokenY.address,
+              }}
+                min={selectedLiquidityWindow || addModePosition ? Number(chartMinPrice) : undefined}
+                max={selectedLiquidityWindow || addModePosition ? Number(chartMaxPrice) : undefined}
+              />
+            )}
             <View style={styles.amountHeading}>
               <Text style={styles.amountTitle}>Amount</Text>
               {!positionAddress ? (

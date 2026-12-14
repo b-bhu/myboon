@@ -81,11 +81,11 @@ export async function apply(pool: pg.Pool, c: Claim, h: AnalystHandoff, entity: 
     await db.query("select pg_advisory_xact_lock(hashtext('atlas.entity:' || $1))", [entity.slug]);
     if (d.decision === 'story') {
       const ins = await db.query<{ id: string }>(
-        `insert into atlas.entity_items (item_key, title, summary, main_entity_id, occurred_at, signal_id, angle, note, image_url)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        `insert into atlas.entity_items (item_key, title, summary, main_entity_id, occurred_at, signal_id, angle, note, image_url, story_automated, story_reason, story_reviewed_at)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, case when $10::boolean is not null then now() end)
          on conflict (item_key) do nothing returning id`,
         [`${h.signal_id}:${entity.slug}`, d.title, d.summary, entity.id, h.signal.occurred_at ?? h.signal.created_at, h.signal_id,
-          h.entity!.angle, h.entity!.note, signalImage(h)],
+          h.entity!.angle, h.entity!.note, signalImage(h), d.readerValue ?? null, d.readerReason ?? null],
       );
       const itemId = ins.rows[0]?.id;
       if (itemId) {

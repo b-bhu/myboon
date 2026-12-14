@@ -120,17 +120,20 @@ test('confirmation keeps the entered amount and the receive number, and the next
   assert.equal(h.fixture.calls.execute, 2);
 });
 
-test('a press needs no earlier quote: it fetches one, then builds for this wallet', async (t) => {
+test('a press without a quote requests one and waits for approval', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
   await h.run((c) => c.swap());
+  await h.settle(PAST_DEBOUNCE);
   assert.equal(h.fixture.calls.quotes.length, 1);
+  assert.equal(h.fixture.calls.orders.length, 0);
+  await h.run((c) => c.swap());
   assert.equal(h.fixture.calls.orders.length, 1);
   assert.equal(h.current.phase, 'confirmed');
 });
 
-test('a quote older than 30 seconds is fetched again, silently, when Swap is pressed', async (t) => {
+test('a stale quote is replaced for review before another approval', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
@@ -147,8 +150,10 @@ test('a quote older than 30 seconds is fetched again, silently, when Swap is pre
   const realNow = Date.now;
   t.mock.method(Date, 'now', () => realNow() + 31_000);
   await h.run((c) => c.swap());
+  await h.settle(PAST_DEBOUNCE);
   assert.equal(h.fixture.calls.quotes.length, quotes + 1);
-  assert.equal(h.current.phase, 'confirmed');
+  assert.equal(h.current.phase, 'compose');
+  assert.equal(h.fixture.calls.orders.length, 1);
   assert.equal(h.current.failure, null);
 });
 
@@ -173,6 +178,7 @@ test('same-tick press blocks reverse and input, and leaving the Wallet discards 
   t.after(() => h.dispose());
   const balance = deferred<Record<string, string>>();
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   h.fixture.balanceRequest = () => balance.promise;
   let preparation!: Promise<void>;
   await h.run((c) => {
@@ -193,6 +199,7 @@ test('same-tick press blocks reverse and input, and leaving the Wallet discards 
   assert.equal(h.current.amount, '1');
   assert.equal(h.current.phase, 'compose');
   await h.run((c) => c.setManualAmount('2'));
+  await h.settle(PAST_DEBOUNCE);
   assert.equal(h.current.amount, '2');
 });
 
@@ -222,6 +229,7 @@ test('slippage above 15% needs CONFIRM before a press builds anything, and reset
   await h.run((c) => c.setManualAmount('1'));
   await h.run((c) => c.setSlippageMode('custom'));
   await h.run((c) => c.setCustomSlippage('20'));
+  await h.settle(PAST_DEBOUNCE);
   await h.run((c) => c.swap());
   assert.equal(h.fixture.calls.orders.length, 0);
   assert.equal(h.current.phase, 'compose');
@@ -230,7 +238,8 @@ test('slippage above 15% needs CONFIRM before a press builds anything, and reset
   assert.equal(h.current.activeOrder?.slippageBps, 2000);
   await h.update({ active: false });
   await h.update({ active: true });
-  assert.equal(h.current.slippageMode, 'auto');
+  // Only the acknowledgement is session-bound. Preserve the choice, as in compose-state.
+  assert.equal(h.current.slippageMode, 'custom');
   assert.equal(h.current.extremeConfirmation, '');
   assert.equal(h.current.activeOrder, null);
   assert.equal(h.current.amount, '1');
@@ -240,6 +249,7 @@ test('an unresolved pending status check blocks a press', async (t) => {
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   h.fixture.storageReadError = new Error('Fixture pending status is still unavailable');
   await h.run((c) => c.reconcilePending());
   assert.equal(h.current.pendingReady, false);
@@ -253,13 +263,16 @@ test('not enough balance or SOL for fees builds nothing and the slider says why;
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('2.996'));
+  await h.settle(PAST_DEBOUNCE);
   assert.equal(h.current.balanceError, 'Keep 0.005 SOL for fees');
   await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'compose');
   assert.equal(h.fixture.calls.orders.length, 0);
   await h.run((c) => c.setManualAmount('4'));
+  await h.settle(PAST_DEBOUNCE);
   assert.equal(h.current.balanceError, 'Not enough SOL');
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   h.fixture.balanceError = new Error('Fixture balance unavailable');
   await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'failed');
@@ -277,6 +290,7 @@ test('a refused check never reaches the wallet; an unavailable simulation is ref
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   h.fixture.simulationError = code('SIMULATED_OUTPUT_BELOW_MINIMUM');
   await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'failed');
@@ -309,6 +323,7 @@ test('closing the wallet popup goes back to ready with no error; a failed swap o
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   h.fixture.signError = new Error('User rejected the request.');
   await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'compose');
@@ -339,6 +354,7 @@ test('unknown execution persists reviewed parameters across navigation and recon
   h.fixture.executionOutcome = 'unknown';
   h.fixture.statusError = new Error('Fixture RPC offline');
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'unknown');
   assert.equal(h.current.activeOrder?.requestId, h.current.unknownRequestId);
@@ -371,6 +387,7 @@ test('an unknown outcome keeps checking the chain by itself', async (t) => {
   h.fixture.executionOutcome = 'unknown';
   h.fixture.statusError = new Error('Fixture RPC offline');
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'unknown');
   h.fixture.statusError = null;
@@ -407,6 +424,7 @@ test('blocked changes while a swap runs leave the in-flight order intact', async
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   await h.run(async (c) => {
     const running = c.swap();
     c.reversePair();
@@ -427,6 +445,7 @@ test('a wallet change during signing discards the old order and its late signatu
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   const approval = deferred<VersionedTransaction>();
   h.fixture.signRequest = () => approval.promise;
   let running!: Promise<void>;
@@ -533,6 +552,7 @@ test('leaving during wallet approval cannot submit a late signature and releases
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   const approval = deferred<VersionedTransaction>();
   h.fixture.signRequest = () => approval.promise;
   let running!: Promise<void>;
@@ -549,6 +569,7 @@ test('leaving during wallet approval cannot submit a late signature and releases
   assert.equal(h.current.phase, 'compose');
   assert.equal(h.current.activeOrder, null);
   await h.run((c) => c.setManualAmount('2'));
+  await h.settle(PAST_DEBOUNCE);
   assert.equal(h.current.amount, '2');
   // And the draft can be swapped afterwards: nothing is left locked.
   await h.run((c) => c.swap());
@@ -559,6 +580,7 @@ test('leaving after submission preserves recovery and return never resubmits', a
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   const response = deferred<SwapExecuteResponse>();
   h.fixture.executeRequest = () => response.promise;
   h.fixture.statusError = new Error('Fixture status unavailable');
@@ -588,6 +610,7 @@ test('a context change during pending persistence cannot start submission', asyn
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   const persisted = deferred<void>();
   h.fixture.storageWriteRequest = () => persisted.promise;
   let running!: Promise<void>;
@@ -625,6 +648,7 @@ test('pending-store read failure is visible and a manual status check safely ret
 test('unmount during wallet approval cannot submit a late signature', async () => {
   const h = await createControllerFixture();
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   const approval = deferred<VersionedTransaction>();
   h.fixture.signRequest = () => approval.promise;
   let running!: Promise<void>;
@@ -644,6 +668,7 @@ test('switching wallet during execution isolates recovery and a late response ca
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   const oldAddress = h.fixture.wallet.address!;
   const response = deferred<SwapExecuteResponse>();
   h.fixture.executeRequest = () => response.promise;
@@ -669,6 +694,8 @@ test('switching wallet during execution isolates recovery and a late response ca
   assert.equal((await h.fixture.store.list(address)).length, 0);
   assert.equal((await h.fixture.store.list(oldAddress)).length, 1);
   h.fixture.executeRequest = null;
+  assert.equal(h.current.quoteCurrent, false);
+  await h.settle(PAST_DEBOUNCE);
   await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'confirmed');
   assert.equal((h.current as SwapController).activeOrder?.taker, address);
@@ -679,6 +706,7 @@ test('changing the routed token during a swap discards it before any late signat
   const h = await createControllerFixture({ mode: 'buy', requestedMint: fixtureUsdc });
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   const approval = deferred<VersionedTransaction>();
   h.fixture.signRequest = () => approval.promise;
   let running!: Promise<void>;
@@ -705,6 +733,7 @@ test('changing the routed token during a swap discards it before any late signat
   assert.equal(h.current.pendingReady, true);
   h.fixture.signRequest = null;
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   await h.run((c) => c.swap());
   assert.equal((h.current as SwapController).activeOrder?.outputMint, mint);
 });
@@ -713,6 +742,7 @@ test('a cancelled preparation can stay unresolved without locking the next compo
   const h = await createControllerFixture();
   t.after(() => h.dispose());
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   const oldBalance = deferred<Record<string, string>>();
   h.fixture.balanceRequest = () => oldBalance.promise;
   let oldPreparation!: Promise<void>;
@@ -723,6 +753,7 @@ test('a cancelled preparation can stay unresolved without locking the next compo
   h.fixture.balanceRequest = null;
   await h.update({ active: true });
   await h.run((c) => c.setManualAmount('2'));
+  await h.settle(PAST_DEBOUNCE);
   assert.equal(h.current.amount, '2');
   await h.run((c) => c.swap());
   const currentRequestId = h.current.activeOrder?.requestId;
@@ -756,6 +787,7 @@ test('an unresolved swap belongs to its original wallet and cannot restore itsel
   h.fixture.executionOutcome = 'unknown';
   h.fixture.statusError = new Error('Fixture RPC unavailable');
   await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
   const oldAddress = h.fixture.wallet.address!;
   await h.run((c) => c.swap());
   assert.equal(h.current.phase, 'unknown');
@@ -889,6 +921,7 @@ test('an edit while the receive balance is catching up stops the catch-up', asyn
   const readsAfterFirstTick = h.fixture.calls.balance;
   assert.equal(h.current.outputBalanceWait, 'polling');
   await h.run((c) => c.setManualAmount('1.2'));
+  await h.settle(PAST_DEBOUNCE);
   assert.equal(h.current.outputBalanceWait, null);
   shiftClock(6_100);
   await h.run(() => t.mock.timers.tick(RECEIVED_POLL_MS));

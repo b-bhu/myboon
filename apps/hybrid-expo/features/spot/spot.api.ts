@@ -1,3 +1,4 @@
+import type { MarketSnapshot } from '@myboon/shared/market-data';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { apiClientSessionHeaders } from '@/lib/api-client-session';
 import type { TokenIdentity } from '@/lib/token-identity.core';
@@ -43,16 +44,42 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
-export function fetchSpotTokens(limit = 30, options?: { signal?: AbortSignal }): Promise<SpotTokenListResponse> {
-  return request<SpotTokenListResponse>(`/swap/tokens?limit=${Math.min(50, Math.max(1, Math.floor(limit)))}`, { signal: options?.signal });
+async function snapshots(mints: readonly string[], signal?: AbortSignal) {
+  const keys = Array.from(new Set(mints)).slice(0, 50);
+  if (!keys.length) return new Map<string, MarketSnapshot>();
+  const result = await request<{ items: MarketSnapshot[] }>('/market/snapshots?assets=' + encodeURIComponent(keys.join(',')), { signal });
+  return new Map(result.items.filter(row => !row.stale && row.priceUsd != null && row.priceUsd > 0)
+    .map(row => [row.assetKey, row]));
 }
 
-export function searchSpotTokens(query: string, options?: { signal?: AbortSignal }): Promise<SpotTokenSearchResponse> {
-  return request<SpotTokenSearchResponse>(`/swap/tokens/search?query=${encodeURIComponent(query.trim())}`, { signal: options?.signal });
+async function enrich<T extends SpotTokenListResponse | SpotTokenSearchResponse>(result: T, signal?: AbortSignal): Promise<T> {
+  try {
+    const prices = await snapshots(result.items.flatMap(item => item.identity.mint ? [item.identity.mint] : []), signal);
+    return { ...result, items: result.items.map(item => {
+      const priced = item.identity.mint && prices.get(item.identity.mint);
+      return priced ? { ...item, usdPrice: priced.priceUsd, updatedAt: priced.asOf } : item;
+    }) };
+  } catch { return result; }
+}
+
+export async function fetchSpotTokens(limit = 30, options?: { signal?: AbortSignal }): Promise<SpotTokenListResponse> {
+  return enrich(await request<SpotTokenListResponse>(`/swap/tokens?limit=${Math.min(50, Math.max(1, Math.floor(limit)))}`, options), options?.signal);
+}
+
+export async function searchSpotTokens(query: string, options?: { signal?: AbortSignal }): Promise<SpotTokenSearchResponse> {
+  return enrich(await request<SpotTokenSearchResponse>(`/swap/tokens/search?query=${encodeURIComponent(query.trim())}`, options), options?.signal);
 }
 
 export async function fetchSpotPrices(mints: readonly string[]): Promise<SpotPriceResponse> {
   const unique = Array.from(new Set(mints)).slice(0, 50);
   if (unique.length === 0) return { prices: [], asOf: new Date().toISOString() };
-  return request<SpotPriceResponse>(`/swap/prices?ids=${encodeURIComponent(unique.join(','))}`);
+  const shared = await snapshots(unique).catch(() => new Map<string, MarketSnapshot>());
+  const missing = unique.filter(mint => !shared.has(mint));
+  const fallback = missing.length ? await request<SpotPriceResponse>(`/swap/prices?ids=${encodeURIComponent(missing.join(','))}`)
+    .catch(error => { if (!shared.size) throw error; return null; }) : null;
+  const all = Array.from(shared.values());
+  return {
+    prices: [...all.map(row => ({ mint: row.assetKey, usdPrice: row.priceUsd, blockId: null })), ...(fallback?.prices ?? [])],
+    asOf: [...all.map(row => row.asOf), ...(fallback ? [fallback.asOf] : [])].sort()[0],
+  };
 }

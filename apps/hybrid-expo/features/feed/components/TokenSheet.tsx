@@ -1,3 +1,4 @@
+import { tokenRoute } from '@/features/token-detail/state';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { changeText, formatTokenPrice, marketSample, sampleNews } from '../feed-market';
@@ -75,6 +76,14 @@ export function TokenSheet({ token, interval, onClose }: TokenSheetProps) {
               <Text style={styles.figureValue}>{tokenFigureUsd(token.liquidityUsd)}</Text>
             </View>
           </View>
+          {tokenRoute(token.address) && (
+            <Pressable accessibilityRole="button" style={styles.secondaryButton} onPress={() => {
+              onClose();
+              router.push(tokenRoute(token.address)!);
+            }}>
+              <Text style={styles.secondaryLabel}>Token details and safety</Text>
+            </Pressable>
+          )}
           {news ? (
             <View style={styles.sample}>
               <MockOnly>

@@ -276,6 +276,9 @@ export async function startMoveRunFromPanel(
   if (state.run !== null || !plan.ok || !Number.isFinite(amountUi) || amountUi <= 0) return false;
   const resolved = resolveDeps(deps);
   const run = startMoveRun(plan, from, to, amountUi);
+  if (plan.steps.some(step => step.kind === 'withdraw' && step.app === 'pacifica')) {
+    run.pacificaOwner = context.solanaAddress;
+  }
   publish({ run, phase: 'running', error: null, feesUsd: quote.fees.totalUsd, doneAt: null, ranMs: null });
   await resolved.save(run);
   void driveRun(run, context, resolved);
@@ -362,11 +365,25 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
       await deps.save(run);
       publish({ phase: 'running', error: null });
       try {
+        // Check the whole remaining path before moving any funds for a saved inbound run.
+        // Already submitted work takes the checkUnknownStep path above.
+        if (run.steps.slice(index).some(step => step.kind === 'deposit' && step.app === 'pacifica')) {
+          throw new MoveStepFailed('deposit', 'Pacifica is exit only. Dismiss and choose a different destination.');
+        }
         // The step's 'before' read is part of the step (#1059): a failed read
         // fails the run before anything was signed, while after a send the
         // arrival reads inside executeStep turn a failed read — or a withdraw
         // that measurably arrived nothing — into MoveStepUnknown (Checking).
+        const step = run.steps[index];
+        if (run.steps.some(leg => leg.kind === 'withdraw' && leg.app === 'pacifica')
+          && (!run.pacificaOwner || context?.solanaAddress !== run.pacificaOwner)) {
+          throw new MoveStepFailed(step.kind, 'Check the original Pacifica wallet before continuing. Dismiss an unsigned move and start again.');
+        }
         const before = await beforeBalances(run, index, context);
+        if (step.kind === 'withdraw' && step.app === 'pacifica') {
+          run.pacificaBaseline = before.get(USDC_MINT) ?? 0;
+          await deps.save(run);
+        }
         measured = { runId: run.id, step: index, balances: before };
         const settled = await executeStep(run, index, arrivedAtomic, before, context, deps);
         measured = null;
@@ -711,35 +728,23 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
           startedAt: run.createdAt,
         });
     }
-  } else if (step.kind === 'withdraw' && step.app === 'pacifica' && tracked === '') {
-    // The balance check: the leg waits for baseline + amount − the $1 fee, so
-    // a same-session check measures the diff; after a restart, reaching
-    // `amount − 1` USDC means the payout landed.
-    if (before && context) {
-      try {
-        arrival = (await walletArrival(tracked, before, context)).held;
-        outcome = 'confirmed';
-      } catch (readError) {
-        console.warn('[move][check] arrival read failed:', readError);
-        outcome = 'pending';
-      }
-    } else {
-      let balances: BalanceMap | null = null;
-      if (context) {
-        try {
-          balances = await context.readBalances(context.solanaAddress);
-        } catch (readError) {
-          console.warn('[move][check] balance read failed:', readError);
-        }
-      }
-      if (balances === null) {
-        outcome = 'pending';
-      } else {
-        const reached = Math.max(0, run.amountUi - 1);
-        outcome = (balances.get(USDC_MINT) ?? 0) >= reached ? 'confirmed' : 'pending';
-        arrival = { amountUi: run.amountUi - 1, symbol: 'USDC' };
-      }
+  } else if (step.kind === 'withdraw' && step.app === 'pacifica') {
+    // Pacifica has no chain signature for the request. Never credit a pre-existing
+    // wallet balance, another owner's funds, or a smaller unrelated transfer.
+    if (run.pacificaBaseline == null || !run.pacificaOwner) {
+      run.nothingToCheck = true;
+      await deps.save(run);
+      publish({ run });
+      return;
     }
+    if (!context || context.solanaAddress !== run.pacificaOwner) return;
+    const net = run.amountUi - 1;
+    try {
+      const balance = (await context.readBalances(context.solanaAddress)).get(USDC_MINT) ?? 0;
+      if (!(net > 0 && balance >= run.pacificaBaseline + net)) return;
+      arrival = { amountUi: net, symbol: 'USDC' };
+      outcome = 'confirmed';
+    } catch { return; }
   } else if (tracked !== '' && context != null) {
     // A Solana step with a signature: read its status once —
     // getSignatureStatuses with searchTransactionHistory, so a settled

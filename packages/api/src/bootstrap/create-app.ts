@@ -4,11 +4,19 @@ import { logger } from 'hono/logger'
 import { createSupabaseClient } from '@myboon/shared/supabase-client'
 import { createCalendarRoutes } from '../calendar/routes.js'
 import { createCoingeckoClient } from '../coingecko/client.js'
+import { createEditorialShortlist } from '../coingecko/shortlist.js'
+import { createMarketReadRoutes } from '../coingecko/market-routes.js'
+import { discoveryRoutes } from '../coingecko/discovery-routes.js'
+import { createDestinations } from '../latest-updates/destinations.js'
+import { createEarnRoutes } from '../earn/routes.js'
+import { createContextRoutes } from '../tokens/context.js'
+import { createNotificationRoutes } from '../notifications/routes.js'
 import { createMarketHeatmapRoutes } from '../market-heatmap/routes.js'
-import { MarketHeatmapService } from '../market-heatmap/service.js'
+import { createCoinHeatmap } from '../market-heatmap/coingecko.js'
+import { coinWalletActivity } from '../wallet-activity/coingecko.js'
 import { createMeteoraRoutes } from '../meteora/routes.js'
 import { createTokenSafetyRoutes } from '../token-safety/routes.js'
-import { createWalletActivityRoutes, createWalletActivityService } from '../wallet-activity/index.js'
+import { createWalletActivityRoutes } from '../wallet-activity/index.js'
 import { createClobRoutes } from '../clob.js'
 import { createInternalPolymarketCatalogRoutes } from '../internal/polymarket-catalog.js'
 import { createInternalAtlasRoutes } from '../internal/atlas-routes.js'
@@ -131,7 +139,18 @@ export function createApp(config: ApiConfig, options: {
     console.warn('[api] INTERNAL_POLYMARKET_CATALOG_WRITE_TOKEN must be at least 32 bytes; Polymarket catalog writes will return 503.')
   }
 
+  const coingecko = createCoingeckoClient({
+    apiKey: config.coingeckoApiKey,
+    apiBase: config.coingeckoApiBase,
+    rpm: config.coingeckoRpm,
+  })
+  const editorialAssets = createEditorialShortlist(coingecko)
+  app.route('/',discoveryRoutes(coingecko))
+  app.route('/', createMarketReadRoutes({
+    client: coingecko, supabaseUrl: config.supabaseUrl, serviceRoleKey: config.supabaseServiceRoleKey,
+  }))
   app.route('/internal/atlas', createInternalAtlasRoutes({
+    editorialAssets,
     supabaseUrl: config.supabaseUrl,
     serviceRoleKey: config.supabaseServiceRoleKey,
     callers: buildCallerRegistry({
@@ -166,16 +185,15 @@ export function createApp(config: ApiConfig, options: {
     },
   }))
   app.route('/calendar', createCalendarRoutes({
+    coingecko,
     enabled: config.calendarBackpackEnabled,
     supabaseUrl: config.supabaseUrl,
     serviceRoleKey: config.supabaseServiceRoleKey,
     prices: hyperliquidPrices,
   }))
-  const heatmapService = new MarketHeatmapService({ jupApiKey: config.jupApiKey, jupApiBase: config.jupApiBase })
+  const heatmapService = createCoinHeatmap(coingecko)
   app.route('/market', createMarketHeatmapRoutes({ service: heatmapService }))
-  app.route('/market', createWalletActivityRoutes({ service: createWalletActivityService({
-    apiKey: config.birdeyeApiKey,
-    getSeedTokens: async () => {
+  app.route('/market', createWalletActivityRoutes({ service: coinWalletActivity(coingecko, async () => {
       const heatmap = await heatmapService.getHeatmap('24h')
       if (heatmap.status === 'unavailable') throw new Error('Verified token sample unavailable')
       return {
@@ -183,7 +201,6 @@ export function createApp(config: ApiConfig, options: {
         fetchedAt: heatmap.fetchedAt,
         stale: heatmap.stale,
       }
-    },
   }) }))
   app.route('/market/hyperliquid', createHyperliquidRoutes({ prices: hyperliquidPrices }))
   app.route('/perps/pacifica', createPacificaRoutes({
@@ -192,9 +209,19 @@ export function createApp(config: ApiConfig, options: {
   }))
   // One Phoenix upstream (caches + SDK clients) shared by the routes and the wallet summary.
   const phoenixUpstream = createPhoenixUpstream(config.phoenix ?? createPhoenixConfig())
+  app.route('/',createDestinations({
+    supabaseUrl:config.supabaseUrl, serviceRoleKey:config.supabaseServiceRoleKey,
+    phoenix:async symbol=>(await phoenixUpstream.getMarketByVenueSymbol(symbol))?.market.marketStatus==='active',
+    active:async mint=>{
+      const heatmap=await heatmapService.getHeatmap('24h')
+      if (heatmap.status==='unavailable') throw new Error('Activity unavailable')
+      return !heatmap.stale && heatmap.tokens.some(t=>t.address===mint)
+    },
+  }))
   app.route('/perps/phoenix', createPhoenixRoutes({ upstream: phoenixUpstream }))
   app.route('/spot', createSpotRoutes({ heliusRpcUrl: config.heliusRpcUrl, balances: spotBalances }))
   app.route('/wallet', createWalletSummaryRoutes({
+    coingecko, heliusRpcUrl: config.heliusRpcUrl,
     service: createWalletSummaryService({
       venues: walletVenues({
         phoenix: phoenixUpstream,
@@ -238,17 +265,11 @@ export function createApp(config: ApiConfig, options: {
     observe: (event) => console.info('[swap:event]', JSON.stringify(event)),
   }))
 
-  // #1184: one CoinGecko client for the Meteora routes; the key stays
-  // server-held and unset means the routes answer 503 not_configured.
-  // #1192: the token safety route shares it under /tokens (next to the
-  // flag-gated /tokens routes mounted further up).
-  const coingecko = createCoingeckoClient({
-    apiKey: config.coingeckoApiKey,
-    apiBase: config.coingeckoApiBase,
-    rpm: config.coingeckoRpm,
-  })
   app.route('/meteora', createMeteoraRoutes({ coingecko }))
+  app.route('/', createEarnRoutes())
   app.route('/tokens', createTokenSafetyRoutes({ coingecko }))
+  app.route('/tokens', createContextRoutes(coingecko))
+  app.route('/notifications', createNotificationRoutes())
 
   app.get('/health', (c) => c.json({ status: 'ok' }))
 

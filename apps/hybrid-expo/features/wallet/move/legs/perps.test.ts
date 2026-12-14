@@ -61,6 +61,9 @@ function stubFetch(handler: (url: string, body: Record<string, unknown>) => Resp
     } catch {
       body = {};
     }
+    if (url.includes('/account?account=')) {
+      return Response.json({ success: true, data: { available_to_withdraw: '20' } });
+    }
     calls.push({ url, body });
     return handler(url, body);
   }) as typeof fetch;
@@ -183,47 +186,12 @@ describe('withdrawFromPhoenix', () => {
   });
 });
 
-describe('depositToPacifica', () => {
-  it('sends the buildDepositInstruction transaction for that wallet and amount', async () => {
-    const { wallet, sent } = makeWallet();
-    const { connection, confirmations } = makeConnection(() => 0);
-    const { calls, restore } = phoenixFetch({});
-
-    try {
-      const result = await depositToPacifica({ amountUi: 10, wallet, connection });
-      assert.equal(result.signature, 'sig-1');
-      assert.deepEqual(confirmations, ['sig-1']);
-      assert.equal(calls.length, 0);
-      assert.equal(sent.length, 1);
-
-      const expected = buildDepositInstruction(new PublicKey(TRADER), 10);
-      const actual = sent[0].instructions[0];
-      assert.equal(Buffer.from(actual.data).toString('hex'), Buffer.from(expected.data).toString('hex'));
-      assert.equal(actual.programId.toBase58(), expected.programId.toBase58());
-      assert.equal(actual.keys[0].pubkey.toBase58(), TRADER);
-    } finally {
-      restore();
-    }
-  });
-
-  it('refuses 0.5 USDC before any prompt', async () => {
-    const { wallet, sent } = makeWallet();
-    const { connection } = makeConnection(() => 0);
-    const { calls, restore } = phoenixFetch({});
-
-    try {
-      await assert.rejects(
-        () => depositToPacifica({ amountUi: 0.5, wallet, connection }),
-        (err: unknown) => err instanceof MoveStepFailed
-          && err.message === 'Pacifica needs at least $1'
-          && (err as MoveStepFailed).step === 'deposit',
-      );
-      assert.equal(calls.length, 0);
-      assert.equal(sent.length, 0);
-    } finally {
-      restore();
-    }
-  });
+it('rejects a Pacifica deposit before prompting, even with an old instruction builder', async () => {
+  const { wallet, sent } = makeWallet();
+  const { connection } = makeConnection(() => 0);
+  await assert.rejects(depositToPacifica({ amountUi: 10, wallet, connection }), /exit only/);
+  assert.throws(() => buildDepositInstruction(new PublicKey(TRADER), 10), /exit only/);
+  assert.equal(sent.length, 0);
 });
 
 describe('withdrawFromPacifica', () => {
@@ -421,22 +389,6 @@ describe('rejected prompts', () => {
     }
   });
 
-  it('depositToPacifica → cancelled by the prompt text alone', async () => {
-    const { wallet, sent } = makeWallet(Object.assign(new Error('The user dismissed the send prompt'), {}));
-    const { connection } = makeConnection(() => 0);
-    const { restore } = phoenixFetch({});
-
-    try {
-      await assert.rejects(
-        () => depositToPacifica({ amountUi: 10, wallet, connection }),
-        (err: unknown) => err instanceof MoveStepCancelled,
-      );
-      assert.equal(sent.length, 1);
-    } finally {
-      restore();
-    }
-  });
-
   it('withdrawFromPacifica → cancelled by the signMessage prompt', async () => {
     const { wallet } = makeWallet();
     const { connection, reads } = makeConnection(() => 5);
@@ -563,24 +515,6 @@ describe('a confirm that never settles (#1060)', () => {
         () => withdrawFromPhoenix({ amountUi: 10, wallet, connection }),
         (err: unknown) => err instanceof MoveStepUnknown && (err as MoveStepUnknown).signature === 'sig-1',
       );
-    } finally {
-      restoreWarnings();
-      restore();
-    }
-  });
-
-  it('depositToPacifica whose confirm throws is MoveStepUnknown with the signature', async () => {
-    const { wallet, sent } = makeWallet();
-    const { connection } = makeConfirmThrowingConnection(new Error('RPC is down'));
-    const { restore } = phoenixFetch({});
-    const { restore: restoreWarnings } = captureWarnings();
-
-    try {
-      await assert.rejects(
-        () => depositToPacifica({ amountUi: 10, wallet, connection }),
-        (err: unknown) => err instanceof MoveStepUnknown && (err as MoveStepUnknown).signature === 'sig-1',
-      );
-      assert.equal(sent.length, 1);
     } finally {
       restoreWarnings();
       restore();

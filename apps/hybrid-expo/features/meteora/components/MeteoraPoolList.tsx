@@ -1,3 +1,4 @@
+import { SampledRange } from './MeteoraContext';
 /**
  * Meteora's own pool list — the sliding pool table (#1112): the pool column
  * pinned on the left (the star, the pair icons, the pair name and its marks,
@@ -626,7 +627,12 @@ const PoolBodyRow = memo(function PoolBodyRow({
         <PoolLeadCopy row={row} styles={styles} iconReloadKey={iconReloadKey} onOpenTiers={onOpenTiers} />
       </View>
 
-      {row.cells.map((cell, index) => (
+      {row.cells.map((cell, index) => index === 4 && row.pair ? (
+        <View key={index}>
+          <Text style={styles.cell} numberOfLines={1}>{cell.text}</Text>
+          <SampledRange key={row.key} pair={row.pair} compact />
+        </View>
+      ) : (
         <Text
           key={index}
           style={[styles.cell, cell.tone === 'dim' && styles.cellDim]}

@@ -26,7 +26,8 @@ function app(fetchImpl: typeof fetch, prices?: HyperliquidQuotes) {
     supabaseUrl: 'https://project.supabase.co',
     serviceRoleKey: 'service-role-test-key',
     ...(prices ? { prices } : {}),
-    fetch: fetchImpl,
+    fetch: (input,init) => new URL(String(input)).pathname.endsWith('/story_switch')
+      ? Promise.resolve(jsonResponse([{reviewed:false}])) : fetchImpl(input,init),
     now: () => ATLAS_NOW,
   })
 }
@@ -35,9 +36,9 @@ function app(fetchImpl: typeof fetch, prices?: HyperliquidQuotes) {
 const ATLAS_NOW = Date.parse('2026-07-13T00:00:00.000Z')
 const DAY_MS = 24 * 60 * 60 * 1000
 
-/** True for the one bounded 7-day eligibility read of atlas.entity_items. */
+/** True for the one bounded 7-day eligibility read of atlas.public_story_items. */
 function isWindowRead(url: URL): boolean {
-  return url.pathname.endsWith('/entity_items') && url.searchParams.get('select') === 'main_entity_id,occurred_at'
+  return url.pathname.endsWith('/public_story_items') && url.searchParams.get('select') === 'main_entity_id,occurred_at'
 }
 
 /** Window rows for `entityId`: `count` active items, newest at `latest`, one hour apart going back. */
@@ -168,7 +169,7 @@ test('Story Atlas list selects eligible active entities by latest development an
         ...windowRows(atlasEntityIds[1], 3, '2026-07-09T00:00:00.000Z'),
       ])
     }
-    if (url.pathname.endsWith('/entity_items')) {
+    if (url.pathname.endsWith('/public_story_items')) {
       const entityId = String(url.searchParams.get('main_entity_id') ?? '').replace(/^eq\./, '')
       assert.ok(entityId in itemsByEntity, `unexpected entity: ${entityId}`)
       assert.equal(url.searchParams.get('status'), 'eq.active')
@@ -217,7 +218,7 @@ test('Story Atlas list selects eligible active entities by latest development an
     ],
   })
   assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/entities')).length, 1)
-  assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/entity_items') && !isWindowRead(url)).length, 6)
+  assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/public_story_items') && !isWindowRead(url)).length, 6)
   assert.equal(requests.filter(({ url }) => isWindowRead(url)).length, 1)
 })
 
@@ -230,7 +231,7 @@ test('Story Atlas list returns an entity with a production UUIDv7 id', async () 
       return jsonResponse([{ id: atlasEntityIds[0], slug: 'story-v7', name: 'Story v7' }])
     }
     if (isWindowRead(url)) return windowResponse(url, windowRows(atlasEntityIds[0], 3))
-    if (url.pathname.endsWith('/entity_items')) {
+    if (url.pathname.endsWith('/public_story_items')) {
       assert.equal(url.searchParams.get('main_entity_id'), `eq.${atlasEntityIds[0]}`)
       if (headers.Prefer === 'count=exact') return jsonResponse([], 1)
       return jsonResponse([
@@ -277,7 +278,7 @@ test('Story Atlas list carries the entity card image with kind content and the e
     if (isWindowRead(url)) {
       return windowResponse(url, [...windowRows(atlasEntityIds[0], 3), ...windowRows(atlasEntityIds[1], 3, '2026-07-11T00:00:00.000Z')])
     }
-    if (url.pathname.endsWith('/entity_items')) {
+    if (url.pathname.endsWith('/public_story_items')) {
       const entityId = String(url.searchParams.get('main_entity_id') ?? '').replace(/^eq\./, '')
       assert.ok(itemEntityIds.includes(entityId))
       if (headers.Prefer === 'count=exact') return jsonResponse([], 1)
@@ -332,7 +333,7 @@ test('Story Atlas entity image and entity type also flow into the detail story s
         { id: atlasEntityIds[0], slug: 'us-and-iran', name: 'US and Iran', type: 'news', image: 'https://cdn.example.com/entity.jpg' },
       ])
     }
-    if (url.pathname.endsWith('/entity_items')) {
+    if (url.pathname.endsWith('/public_story_items')) {
       if (headers.Prefer === 'count=exact') return jsonResponse([], 1)
       return jsonResponse([
         { id: 'item-1', title: 'Latest development', summary: 'Latest event', occurred_at: '2026-07-12T00:00:00.000Z' },
@@ -374,7 +375,7 @@ test('Story Atlas entity images fail closed on empty and non-https values', asyn
     if (isWindowRead(url)) {
       return windowResponse(url, entityRows.flatMap((row, index) => windowRows(row.id, 3, new Date(Date.parse('2026-07-12T00:00:00.000Z') - index * 3_600_000).toISOString())))
     }
-    if (url.pathname.endsWith('/entity_items')) {
+    if (url.pathname.endsWith('/public_story_items')) {
       if (headers.Prefer === 'count=exact') return jsonResponse([], 1)
       return jsonResponse([
         { id: 'item-1', title: 'Latest development', summary: 'Latest summary', occurred_at: '2026-07-12T00:00:00.000Z' },
@@ -413,7 +414,7 @@ test('Story Atlas detail pages items newest-first with pagination fields', async
       assert.equal(url.searchParams.get('limit'), '1')
       return jsonResponse([{ id: atlasEntityIds[0], slug: 'us-and-iran', name: 'US and Iran' }])
     }
-    if (url.pathname.endsWith('/entity_items')) {
+    if (url.pathname.endsWith('/public_story_items')) {
       assert.equal(url.searchParams.get('main_entity_id'), `eq.${atlasEntityIds[0]}`)
       assert.equal(url.searchParams.get('status'), 'eq.active')
       assert.equal(url.searchParams.get('merged_into_id'), 'is.null')
@@ -452,8 +453,8 @@ test('Story Atlas detail pages items newest-first with pagination fields', async
       markets: [],
     },
     events: [
-      { text: 'Second event', eventAt: '2026-07-11T00:00:00.000Z', imageUrl: null, imageKind: null, imageAttribution: null },
-      { text: 'Third event', eventAt: '2026-07-10T00:00:00.000Z', imageUrl: null, imageKind: null, imageAttribution: null },
+      { id:'item-2', text: 'Second event', eventAt: '2026-07-11T00:00:00.000Z', imageUrl: null, imageKind: null, imageAttribution: null },
+      { id:'item-3', text: 'Third event', eventAt: '2026-07-10T00:00:00.000Z', imageUrl: null, imageKind: null, imageAttribution: null },
     ],
     pagination: {
       limit: 2,
@@ -463,7 +464,7 @@ test('Story Atlas detail pages items newest-first with pagination fields', async
       nextOffset: 3,
     },
   })
-  assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/entity_items')).length, 3)
+  assert.equal(requests.filter(({ url }) => url.pathname.endsWith('/public_story_items')).length, 3)
 })
 
 test('Story Atlas detail reuses the first page row as the latest at offset 0', async () => {
@@ -479,7 +480,7 @@ test('Story Atlas detail reuses the first page row as the latest at offset 0', a
     if (url.pathname.endsWith('/entities')) {
       return jsonResponse([{ id: atlasEntityIds[0], slug: 'bitcoin', name: 'Bitcoin' }])
     }
-    if (url.pathname.endsWith('/entity_items')) {
+    if (url.pathname.endsWith('/public_story_items')) {
       itemRequests += 1
       if (headers.Prefer === 'count=exact') return jsonResponse([], 3)
       assert.equal(url.searchParams.get('limit'), '20')
@@ -602,7 +603,7 @@ function atlasFake(entities: FakeEntity[], items: FakeItem[], options: { maxRows
       const limit = Number(url.searchParams.get('limit') ?? rows.length)
       return jsonResponse(rows.slice(0, limit).map(({ id: rowId, slug: rowSlug, name }) => ({ id: rowId, slug: rowSlug, name })))
     }
-    assert.ok(url.pathname.endsWith('/entity_items'), `unexpected table: ${url}`)
+    assert.ok(url.pathname.endsWith('/public_story_items'), `unexpected table: ${url}`)
     const gte = url.searchParams.getAll('occurred_at').find((value) => value.startsWith('gte.'))
     const lte = url.searchParams.getAll('occurred_at').find((value) => value.startsWith('lte.'))
     const entityFilter = url.searchParams.get('main_entity_id') ?? ''
@@ -968,3 +969,25 @@ function jsonResponse(body: unknown, total?: number): Response {
     headers,
   })
 }
+test('reviewed discovery preserves microsecond ties and reaches the twenty-first quiet entity',async()=>{
+  const rows=Array.from({length:21},(_,i)=>({id:'01a17278-acb3-7ccd-8ec1-'+String(i+1).padStart(12,'0'),
+    name:'Quiet',slug:'quiet-'+i,development:'Public',latest_at:'2024-01-01T00:00:00.123456+00:00',event_count:3}))
+  const api=createStoryRoutes({supabaseUrl:'https://example.test',serviceRoleKey:'service',fetch:async(input)=>{
+    const url=new URL(String(input))
+    if(url.pathname.endsWith('story_switch'))return jsonResponse([{reviewed:true}])
+    if(url.pathname.endsWith('entity_markets'))return jsonResponse([])
+    assert.equal(url.searchParams.get('order'),'latest_at.desc,id.asc')
+    if(url.searchParams.has('or')){
+      assert.ok(url.searchParams.get('or')?.includes('id.gt.'+rows[19]!.id))
+      assert.ok(url.searchParams.get('or')?.includes('.123456+00:00'))
+      return jsonResponse(rows.slice(20))
+    }
+    return jsonResponse(rows)
+  }})
+  const first=await (await api.request('/')).json() as {stories:unknown[],nextCursor:string}
+  assert.equal(first.stories.length,20)
+  const next=await (await api.request('/?cursor='+first.nextCursor)).json() as {stories:{entityId:string}[],nextCursor:string|null}
+  assert.equal(next.stories[0]?.entityId,rows[20]?.id)
+  assert.equal(next.nextCursor,null)
+  assert.equal((await api.request('/?cursor=bad')).status,400)
+})

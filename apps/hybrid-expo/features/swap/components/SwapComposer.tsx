@@ -1,3 +1,5 @@
+import { SwapChecks } from '@/features/swap/components/SwapChecks';
+import { impactLabel, routeReady } from '@/features/swap/swap.checks';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { RefObject } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -286,6 +288,7 @@ export function SwapComposer({
   else if (c.phase === 'failed' && c.failure) slide = failureSlide(c.failure.reason, c.failure.action, c.failure.retryable);
   else if (c.quoteError?.kind === 'no-route') { noRoute = true; slide = failureSlide(c.quoteError.reason, c.quoteError.action, false); }
   else if (c.quoteError) slide = failureSlide(c.quoteError.reason, c.quoteError.action, c.quoteError.retryable);
+  else if (order && !routeReady(order, Date.now())) { status = 'Refresh route'; statusAction = c.retry; }
   else if (c.balancesError) { status = 'Retry balance'; statusAction = () => void c.retryBalances().catch(() => {}); }
   else if (!c.amountAtomic) status = amountError ?? 'Enter an amount';
   else if (!c.balancesResolved) { status = 'Checking balance…'; loading = true; }
@@ -314,13 +317,14 @@ export function SwapComposer({
     </Text>
   ) : (
     <View style={[styles.quoteStrip, factsDimmed && styles.dimmed]}>
-      <View style={[styles.metric, styles.metricRate]}>
-        <Text style={styles.metricLabel}>{inWallet ? 'Rate' : 'Exchange rate'}</Text>
+      <Pressable style={[styles.metric, styles.metricRate]} accessibilityRole="button"
+        accessibilityLabel="Rate and token checks" onPress={() => openSurface('details')} disabled={c.interactionBusy}>
+        <Text style={styles.metricLabel}>{inWallet ? 'Rate · Checks ⌄' : 'Exchange rate'}</Text>
         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
           accessibilityLabel={rateText === '—' ? 'Rate unavailable' : rateText} style={styles.metricValue}>
           {rateText}
         </Text>
-      </View>
+      </Pressable>
       <Pressable style={[styles.metric, styles.metricSlippage]}
         onPress={() => openSurface('slippage')} disabled={c.interactionBusy}
         accessibilityRole="button" accessibilityLabel="Slippage settings" accessibilityState={{ disabled: c.interactionBusy }}>
@@ -461,8 +465,11 @@ export function SwapComposer({
             ))
           : null}
         {surface === 'details' && !pickerOpen ? <View style={styles.fees}>
+          {[c.inputToken, c.outputToken].map(token => (
+            <SwapChecks key={token.address} mint={token.address} symbol={token.symbol} onClose={closeSurface} />
+          ))}
           <FeeDetail label="Slippage tolerance" value={order ? `${order.slippageBps / 100}%` : 'Unavailable'} />
-          <FeeDetail label="Price impact" value={order?.priceImpactPct == null ? 'Unavailable' : `${order.priceImpactPct.toLocaleString('en-US', { maximumFractionDigits: 2 })}%`} />
+          <FeeDetail label="Price impact" value={impactLabel(order, c.quoteCurrent, Date.now())} />
           <FeeDetail label="Provider fee" value={feeOrder ? providerFee(feeOrder, c.inputToken, c.outputToken) : 'Unavailable'} />
           <FeeDetail label="Signature fee" value={feeOrder?.fees.signatureFeeLamports == null ? 'Unavailable' : `${formatAtomicAmount(feeOrder.fees.signatureFeeLamports, 9, 9)} SOL`} />
           <FeeDetail label="Priority fee" value={feeOrder?.fees.priorityFeeLamports == null ? 'Unavailable' : `${formatAtomicAmount(feeOrder.fees.priorityFeeLamports, 9, 9)} SOL`} />

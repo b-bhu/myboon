@@ -399,7 +399,8 @@ export interface CalendarHistoryRequest {
 }
 
 export function calendarHistoryRequest(event: CalendarEvent | null): CalendarHistoryRequest | null {
-  if (!event || event.type !== 'economic' || !event.entitySlug) return null;
+  if (!event?.entitySlug) return null;
+  if (event.type === 'earnings' && !(event.entitySlug === 'meta' && event.symbol === 'META' && event.seriesId === 'earnings')) return null;
   return { entity: event.entitySlug, before: event.date };
 }
 

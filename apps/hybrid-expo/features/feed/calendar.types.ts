@@ -1,5 +1,6 @@
 export type CalendarStatus = 'ready' | 'partial' | 'stale' | 'unavailable';
 interface EventBase {
+  seriesId?: string | null; entitySlug?: string | null;
   id: string; title: string; date: string; startsAt: string | null;
   timePrecision: 'date' | 'time'; source: 'backpack'; sourceUrl: string;
 }

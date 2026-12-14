@@ -210,3 +210,27 @@ export interface SpotSummary {
   tokenCount: number
   tokens: WalletSpotToken[]
 }
+
+// Wallet analytics reads are independent of summary valuation.
+export type Holding = {
+  assetKey:string; kind:'native'|'spl'; mint:string; assetRef?:string; symbol:string|null
+  quantityRaw:string; decimals:number; valueUsd:string|null; priceUsd:string|null
+  move24hPct:string|null; quoteAt:string|null; freshness:'fresh'|'stale'|'missing'; source:string
+}
+export type WalletCoverage = {asOf:string; gaps:string[]; attribution?:string}
+export type WalletHoldings = WalletCoverage & {partial:boolean; items:Holding[]}
+export type WalletLeg = {assetKey:string; deltaRaw:string; decimals:number; usd?:string}
+export type WalletEvent = {
+  id:string; at:string; tx?:string; venue?:string
+  kind:'transfer'|'swap'|'fee'|'reward'|'internal'|'unknown'
+  legs:WalletLeg[]; sources:string[]; status:'confirmed'|'unverified'|'ambiguous'
+}
+export type WalletHistoryPage = WalletCoverage & {events:WalletEvent[]; nextCursor:string|null}
+export type TradingResult = WalletCoverage & {
+  assetKey:string; scope:string; source:string; method:string; averageBuyUsd:string|null
+  acquisitionUsd:string|null; realizedUsd:string|null; unrealizedUsd:string|null
+}
+export type Contributions = Record<'opening'|'closing'|'delta'|'market'|'external'|'trading'|'fees'|'rewards'|'unexplained',string|null>
+export type WalletPerformanceResponse = WalletCoverage & Contributions & {
+  scope:string; byPosition:(Contributions & {assetKey:string})[]
+}

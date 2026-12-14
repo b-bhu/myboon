@@ -10,6 +10,12 @@
  * proxy, the forwarding headers are trusted only when TRUST_PROXY_HEADERS
  * is set, exactly as /rpc does.
  */
+import { historyPager,readLedger,type Period } from './wallet-history.js'
+import { readHoldings,validAssetKey } from './holdings.js'
+import { readPerformance } from './performance.js'
+import { readTradingResult } from './trading-result.js'
+import type { CoingeckoClient } from '../coingecko/client.js'
+import { COINGECKO_WALLET_MAX_WINDOW_MS } from '../coingecko/wallets.js'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { getConnInfo } from '@hono/node-server/conninfo'
@@ -81,6 +87,10 @@ function identityFromContext(context: Context, trustForwardedHeaders: boolean): 
 
 export function createWalletSummaryRoutes(options: {
   service: WalletSummaryService
+  heliusRpcUrl?: string
+  coingecko?: CoingeckoClient
+  holdings?: typeof readHoldings
+  ledger?: typeof readLedger
   /** Reads every Meteora position (#867); production uses the venue's reader. */
   meteoraPositions?: (solana: string | null) => Promise<MeteoraPositionsResponse>
   /** Reads every open Phoenix position (#899); production passes the reader on the shared Phoenix upstream. */
@@ -103,6 +113,41 @@ export function createWalletSummaryRoutes(options: {
   const phoenixOrders = options.phoenixOrders ?? createPhoenixOrdersReader(phoenixUpstream())
   const pacificaPositions = options.pacificaPositions ?? fetchPacificaPositions
   const identityFor = (c: Context) => identityFromContext(c, options.trustForwardedHeaders === true)
+
+  const page = historyPager()
+  for (const path of ['holdings','history','performance','trading-result'] as const) routes.get('/'+path,async c=>{
+    c.header('Cache-Control','private, no-store')
+    const {solana,evm,assetKey,from,to,cursor}=c.req.query()
+    const invalid=()=>c.json({error:'Invalid wallet query',code:'INVALID_QUERY'},400)
+    if(!solana)return c.json({error:'At least one of solana or evm is required',code:'MISSING_ADDRESS'},400)
+    if(!SOLANA_ADDRESS_PATTERN.test(solana))return c.json({error:'Invalid solana address',code:'INVALID_ADDRESS'},400)
+    if(evm&&!EVM_ADDRESS_PATTERN.test(evm))return c.json({error:'Invalid evm address',code:'INVALID_ADDRESS'},400)
+    const quota=limiter.consume(identityFor(c),1)
+    if(!quota.ok)return c.json({error:'Wallet summary rate limit exceeded',code:'RATE_LIMITED'},429,{'Retry-After':String(quota.retryAfterSeconds)})
+    const fields=['solana',...(path==='history'?['from','to','assetKey','cursor']:path==='performance'?['from','to','evm']:path==='trading-result'?['assetKey']:[])]
+    if(Object.entries(c.req.queries()).some(([k,v])=>!fields.includes(k)||v.length!==1||!v[0])
+      || (assetKey&&!validAssetKey(assetKey)) || (path==='trading-result'&&!assetKey))return invalid()
+    try {
+      if(path==='holdings'||path==='trading-result'){
+        const data=await (options.holdings??readHoldings)(solana,options.coingecko)
+        if(path==='holdings')return c.json(data)
+        const holding=data.items.find(h=>h.assetKey===assetKey)
+        if(!holding)return c.json({error:'Holding not found',code:'NOT_HELD'},404)
+        return c.json(await readTradingResult(solana,holding,options.coingecko))
+      }
+      const utc=(s:string)=>/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?Z$/.test(s)
+        && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s.slice(0,10)
+      if(!utc(from)||!utc(to)||Date.parse(to)<=Date.parse(from)||Date.parse(to)-Date.parse(from)>COINGECKO_WALLET_MAX_WINDOW_MS)return invalid()
+      const period:Period={solana,evm,assetKey,from,to}
+      if(cursor){
+        const continuation=page(period,cursor)
+        return continuation?c.json(continuation):c.json({error:'Restart history',code:'CURSOR_EXPIRED'},400)
+      }
+      const ledger=await (options.ledger??readLedger)(period,options.coingecko,options.heliusRpcUrl)
+      if(path==='performance')return c.json(await readPerformance(period,ledger,options.coingecko))
+      return c.json(page(period,undefined,ledger))
+    }catch{return c.json({error:'Wallet data unavailable',code:'UNAVAILABLE'},503)}
+  })
 
   routes.get('/summary', async (c) => {
     const solana = c.req.query('solana') || null

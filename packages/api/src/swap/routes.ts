@@ -744,7 +744,8 @@ export function createSwapRoutes(config: CreateSwapRoutesConfig): Hono {
     if (!allow(c, 'discovery')) return errorResponse(c, new SwapGatewayError('RATE_LIMITED', 'Token discovery is rate limited.', 429, true), requestId)
     const query = (c.req.query('query') ?? '').trim()
     if (query.length < 1 || query.length > 120) return errorResponse(c, new SwapGatewayError('INVALID_QUERY', 'query must contain 1 through 120 characters.', 400), requestId)
-    const key = query.toLowerCase()
+    // Solana mint identity is case-sensitive. Never share a search hit across two contracts.
+    const key = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(query) ? 'mint:' + query : 'text:' + query.toLowerCase()
     const cached = searchCache.get(key)
     if (cached && cached.expiresAt > Date.now()) return c.json(cached.value)
     try {

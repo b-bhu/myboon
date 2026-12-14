@@ -6,6 +6,7 @@ export type HeatmapToken = {
   symbol: string;
   name: string;
   priceUsd: number | null;
+  volumeScope?: 'token' | 'sampled pools'
   volumeUsd: number;
   priceChangePct: number | null;
   marketCapUsd: number | null;
@@ -16,7 +17,9 @@ export type TokenHeatmapResult = {
   chain: 'solana';
   interval: HeatmapInterval;
   limit: 20;
-  source: 'jupiter';
+  source: 'jupiter' | 'coingecko'
+  scope?: string
+  attribution?: string;
   status: 'ready' | 'partial' | 'stale' | 'unavailable';
   tokens: HeatmapToken[];
   fetchedAt: string | null;

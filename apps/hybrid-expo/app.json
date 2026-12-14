@@ -33,6 +33,8 @@
     },
     "plugins": [
       "expo-router",
+      "expo-notifications",
+      "./plugins/feed-widget",
       [
         "expo-splash-screen",
         {

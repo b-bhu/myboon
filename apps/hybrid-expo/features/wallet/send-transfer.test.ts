@@ -278,7 +278,9 @@ test('send refused by the RPC: failed at send, a retry builds and sends again', 
   let refuse = true;
   const { connection, calls } = fakeWire({
     send: () => {
-      if (refuse) throw new SendTransactionError('Transaction simulation failed');
+      if (refuse) throw new SendTransactionError({
+        action: 'send', signature: '', transactionMessage: 'Transaction simulation failed',
+      });
       return 'sig-1';
     },
   });

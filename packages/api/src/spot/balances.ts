@@ -37,6 +37,21 @@ interface HeliusGetAssetsByOwnerResult {
   }
 }
 
+// Preserve provenance without changing JSON returned by the legacy Spot route.
+// Helius emits integer balances as JSON numbers. Capture original digits before
+// the JS number conversion loses precision, keeping the existing wire response.
+const preciseAmounts = new WeakMap<object,string>()
+export function balanceRaw(row:SpotTokenBalance) {
+  return preciseAmounts.get(row) ?? (Number.isSafeInteger(Number(row.amount)) ? row.amount : null)
+}
+function rememberOrigin(row:SpotTokenBalance,kind:'native'|'spl',source?:object){
+  origins.set(row,kind)
+  const raw=source && preciseAmounts.get(source)
+  if(raw)preciseAmounts.set(row,raw)
+}
+const origins = new WeakMap<SpotTokenBalance,'native'|'spl'>()
+export function balanceOrigin(row:SpotTokenBalance) { return origins.get(row) }
+
 export interface SpotTokenBalance {
   mint: string
   symbol: string | null
@@ -138,7 +153,12 @@ export function createSpotBalances(options: SpotBalancesOptions = {}): SpotBalan
       throw new Error(`Helius ${method} failed (${res.status})`)
     }
 
-    const json = await res.json() as { result?: T; error?: { message?: string } }
+    const json = JSON.parse(await res.text(),function(this:object,key:string,value:unknown,context?:{source?:string}){
+      if((key==='balance'||key==='lamports') && context?.source && /^\d{1,20}$/.test(context.source)){
+        preciseAmounts.set(this,context.source)
+      }
+      return value
+    }) as { result?: T; error?: { message?: string } }
     if (json.error) throw new Error(json.error.message ?? `Helius ${method} returned an error`)
     if (json.result === undefined) throw new Error(`Helius ${method} returned no result`)
     return json.result
@@ -162,12 +182,12 @@ export function createSpotBalances(options: SpotBalancesOptions = {}): SpotBalan
 
     const tokens: SpotTokenBalance[] = []
     const sol = nativeSolBalance(result)
-    if (sol) tokens.push(sol)
+    if (sol) { rememberOrigin(sol,'native',result.nativeBalance); tokens.push(sol) }
 
     for (const asset of result.items ?? []) {
       if (asset.interface !== 'FungibleToken' && asset.interface !== 'FungibleAsset') continue
       const token = fungibleTokenBalance(asset)
-      if (token) tokens.push(token)
+      if (token) { rememberOrigin(token,'spl',asset.token_info); tokens.push(token) }
     }
 
     tokens.sort((a, b) => (b.valueUsd ?? 0) - (a.valueUsd ?? 0))

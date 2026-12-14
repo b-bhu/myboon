@@ -5,7 +5,8 @@ import type pg from 'pg';
 
 import { createJev, createOllamaLlm, type Jev, type Llm } from './clients.js';
 import type { MarketsRunConfig, RunConfig } from './config.js';
-import { marketsConfig } from './config.js';
+import { runAssetsPass } from './assets-worker.js';
+import { marketsConfig, assetsConfig } from './config.js';
 import { runMarketsPass } from './markets-worker.js';
 import { createPool, lagWarning, oldestReadyEntityAgeMinutes, runOnce } from './worker.js';
 
@@ -64,6 +65,12 @@ export async function runEntityManager(cfg: RunConfig, event: string, workerSuff
       } catch (e) {
         console.error(`entity-manager: markets pass failed: ${e instanceof Error ? e.message : String(e)}`);
       }
+    }
+    const assets = assetsConfig();
+    if (!workerSuffix && assets.enabled) {
+      try {
+        console.log(JSON.stringify({ event: 'entity_assets', ...await runAssetsPass(pool,llm,assets.limit) }));
+      } catch { console.error('entity-manager: asset pass unavailable'); }
     }
   } finally {
     await pool.end();

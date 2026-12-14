@@ -1,4 +1,4 @@
-import type { TimelinePage, TimelineUpdate } from '@myboon/shared/latest-updates'
+import { coinIdentity, SOL_MINT, SOL_POOL, type TimelineAsset, type TimelinePage, type TimelineUpdate } from '@myboon/shared/latest-updates'
 
 type Cursor = Pick<TimelineUpdate, 'id' | 'publishedAt'>
 type Attachments = Pick<TimelineUpdate, 'asset' | 'actions' | 'chart'>
@@ -13,6 +13,7 @@ type TimelineRow = {
   price_window_hours: unknown
   price_window_ends_at: unknown
   action_kinds: unknown
+  approved_assets?: unknown
 }
 
 // The cursor is round-tripped as text. Date.toISOString() here would silently drop
@@ -37,15 +38,41 @@ export function parseCursor(raw: string): Cursor | null {
 
 // First-party mapping for the SOL/USDC example in the pinned Feed design.
 // No symbol lookup or model-provided address. The Orca pool quotes wrapped SOL in USDC.
-const SOL = { network: 'solana', mint: 'So11111111111111111111111111111111111111112', symbol: 'SOL' } as const
-const SOL_USDC = { venue: 'Orca', pair: 'SOL/USDC', poolAddress: 'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE' }
+const SOL = { network: 'solana', mint: SOL_MINT, symbol: 'SOL' } as const
+const SOL_USDC = { venue: 'Orca', pair: 'SOL/USDC', poolAddress: SOL_POOL }
 const ROUTES = ['swap', 'spot', 'perps'] as const
 const HOUR_MS = 3_600_000
 
-function attachments(row: TimelineRow): Attachments {
-  if (row.entity_slug !== 'solana' || row.entity_type !== 'asset') {
-    return { asset: null, actions: [], chart: null }
+function attachments(row: TimelineRow): Attachments & { assets: TimelineAsset[] } {
+  const legacy = row.approved_assets == null
+  const entries = legacy && row.entity_type === 'asset' && row.entity_slug === 'solana'
+    ? [{ ...row, asset_key: 'solana', instrument_id: 'solana:pool:' + SOL_POOL }]
+    : Array.isArray(row.approved_assets) ? row.approved_assets : []
+  const assets: TimelineAsset[] = []
+  for (const entry of entries) {
+    const identity = coinIdentity(entry?.asset_key)
+    if (!identity || assets.some(a => a.assetKey === identity.assetKey)) continue
+    const { assetKey, symbol, mint } = identity
+    const name = row.entity_slug === assetKey && row.entity_type === 'asset' ? row.entity_name : identity.name
+    const instrumentId = entry.instrument_id === identity.instrumentId ? identity.instrumentId : null
+    const { actions, chart } = windowFor({ ...row, action_kinds: entry.action_kinds,
+      price_window_hours: entry.price_window_hours, price_window_ends_at: entry.price_window_ends_at })
+    assets.push({ assetKey, symbol, name, mint, instrumentId, actions,
+      chart: instrumentId && chart ? { from: chart.from, to: chart.to, interval: '1h', currency: 'USD' } : null })
   }
+  const primary = assets[0]
+  if (primary?.assetKey !== 'solana') return { assets, asset: null, actions: [], chart: null }
+  return { assets, asset: SOL, actions: primary.actions, chart: primary.chart && { ...primary.chart, ...SOL_USDC } }
+}
+
+type Reader = <T>(table: string, params: URLSearchParams) => Promise<T[]>
+export async function loadTimelineUpdate(readRows: Reader, id: string): Promise<TimelineUpdate | null> {
+  if (!UUID.test(id)) return null
+  const page = await loadTimeline(readRows, async () => new Map(), 1, null, [id])
+  return page.updates.find(u => u.id === id.toLowerCase()) ?? null
+}
+
+function windowFor(row: TimelineRow): Attachments {
   const kinds = row.action_kinds
   const actions = Array.isArray(kinds) ? ROUTES.filter(kind => kinds.includes(kind)) : []
   const hours = row.price_window_hours
@@ -70,18 +97,22 @@ export async function loadTimeline(
   images: (ids: string[]) => Promise<Map<string, { imageUrl: string | null }>>,
   limit: number,
   cursor: Cursor | null,
+  ids?: string[],
+  assets?: string[],
 ): Promise<TimelinePage> {
   // The invoker view joins active entities and filters live, readable posts before LIMIT.
   const query = new URLSearchParams({
-    select: 'id,headline,body,published_at,entity_slug,entity_name,entity_type,price_window_hours,price_window_ends_at,action_kinds',
+    select: 'id,headline,body,published_at,entity_slug,entity_name,entity_type,price_window_hours,price_window_ends_at,action_kinds,approved_assets',
     order: 'published_at.desc,id.desc',
     limit: String(limit + 1),
   })
+  if (assets) query.set('asset_refs', 'ov.{' + assets.join(',') + '}')
+  if (ids) query.set('id', 'in.(' + ids.join(',') + ')')
   if (cursor) {
     const { publishedAt, id } = cursor
     query.set('or', `(published_at.lt.${publishedAt},and(published_at.eq.${publishedAt},id.lt.${id}))`)
   }
-  const rows = await readRows<TimelineRow>('latest_update_timeline', query)
+  const rows = await readRows<TimelineRow>(assets ? 'latest_updates_by_asset' : 'latest_update_timeline', query)
   const page = rows.slice(0, limit)
   const media = await images(page.map(row => row.id))
   const updates = page.map((row): TimelineUpdate => ({

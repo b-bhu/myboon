@@ -13,7 +13,7 @@ const token = (value: unknown): value is ActivityToken => {
 export function isWalletActivityResult(value: unknown): value is WalletActivityResult {
   if (!value || typeof value !== 'object') return false;
   const data = value as WalletActivityResult;
-  if (data.chain !== 'solana' || data.source !== 'birdeye'
+  if (data.chain !== 'solana' || !['birdeye','coingecko'].includes(data.source)
     || !['ready', 'partial', 'stale', 'unavailable'].includes(data.status)
     || typeof data.stale !== 'boolean' || typeof data.partial !== 'boolean'
     || !(data.fetchedAt === null || iso(data.fetchedAt)) || !(data.nextRefreshAt === null || iso(data.nextRefreshAt))
@@ -27,10 +27,32 @@ export function isWalletActivityResult(value: unknown): value is WalletActivityR
   if (data.status === 'unavailable') return data.activities.length === 0 && !!data.error;
   if (!iso(data.fetchedAt)) return false;
   const covered = new Set(data.coverage.tokens.map((row) => row.address));
+  const sample = new Set<string>();
+  if (data.source === 'coingecko') {
+    const states = ['ready', 'partial', 'unavailable'];
+    if (typeof data.attribution !== 'string' || !data.streams || !states.includes(data.streams.trades)
+      || !states.includes(data.streams.transfers) || !Array.isArray(data.provenance)
+      || !Array.isArray(data.transfers) || data.transfers.length > 20) return false;
+    for (const p of data.provenance) {
+      if (!p || !mint(p.wallet) || !covered.has(p.seed) || !['holder', 'trader'].includes(p.role)) return false;
+      sample.add(p.wallet);
+    }
+    if (sample.size !== data.coverage.walletCount || (data.streams.trades === 'unavailable' && data.activities.length)
+      || (data.streams.transfers === 'unavailable' && data.transfers.length)) return false;
+    const transfers = new Set<string>();
+    for (const row of data.transfers) {
+      if (!row || typeof row.id !== 'string' || !row.id.trim() || transfers.has(row.id)
+        || !sample.has(row.wallet) || !mint(row.mint) || !['in', 'out'].includes(row.direction)
+        || typeof row.signature !== 'string' || !/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(row.signature)
+        || !metric(row.amount) || !iso(row.observedAt)) return false;
+      transfers.add(row.id);
+    }
+  } else if (data.streams || data.transfers || data.provenance) return false;
   const ids = new Set<string>();
   return data.activities.every((row) => {
     if (!row || typeof row.id !== 'string' || !row.id.trim() || ids.has(row.id) || !mint(row.walletAddress)
-      || !Array.isArray(row.walletLabels) || row.walletLabels.length === 0 || row.walletLabels.length > 2
+      || !Array.isArray(row.walletLabels) || (data.source === 'birdeye' && row.walletLabels.length === 0) || row.walletLabels.length > 2
+      || (data.source === 'coingecko' && (!sample.has(row.walletAddress) || row.walletLabels.length !== 0))
       || !row.walletLabels.every((label) => label === 'kol' || label === 'smart_trader')
       || new Set(row.walletLabels).size !== row.walletLabels.length
       || !token(row.classificationToken) || !covered.has(row.classificationToken.address)

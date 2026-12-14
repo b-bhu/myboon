@@ -1,3 +1,4 @@
+import { routeReady, termsChanged } from '@/features/swap/swap.checks';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { AppState, type AppStateStatus } from 'react-native';
@@ -429,6 +430,7 @@ export function useSwapController({
   const preparedWalletRef = useRef<{ address: string; sessionKey?: string } | null>(null);
   const quoteRef = useRef<SwapOrderResponse | null>(null);
   const quoteAtRef = useRef(0);
+  const quoteOwner = useRef<string | undefined>(undefined);
   /** True while the quote on screen is the Auto re-ask at the 0.5% floor: the order build asks for the floor too, so the built order's minimum is the minimum on screen. */
   const autoFloorQuoteRef = useRef(false);
   const immediateQuoteRef = useRef(false);
@@ -731,6 +733,7 @@ export function useSwapController({
       cancelled = true;
     };
   }, [active, inputToken.address, outputToken.address, requestTokenPrices]);
+  const quoteContext = JSON.stringify([wallet.address, wallet.sessionKey, slippageMode, slippageBps]);
   // Quote while typing (spec 3.2): follows the amount after a short pause, keeps
   // the previous quote on screen until the new one lands, and never builds a
   // transaction. Only a Swap press builds one.
@@ -768,6 +771,7 @@ export function useSwapController({
       const show = (settled: SwapOrderResponse, onFloor: boolean) => {
         if (controller.signal.aborted || sequence !== quoteSequence.current || !mountedRef.current) return;
         quoteAtRef.current = Date.now();
+        quoteOwner.current = quoteContext;
         autoFloorQuoteRef.current = onFloor;
         setQuote(settled);
         setQuoteError(null);
@@ -808,6 +812,9 @@ export function useSwapController({
     outputToken.address,
     phase,
     quoteRefreshKey,
+    quoteContext,
+    wallet.address,
+    wallet.sessionKey,
     requestSwapOrder,
     slippageBps,
   ]);
@@ -820,7 +827,7 @@ export function useSwapController({
     }
   }, [amount, inputToken.decimals]);
   const quoteCurrent =
-    !!quote &&
+    routeReady(quote, Date.now()) && quoteOwner.current === quoteContext &&
     quote.inputMint === inputToken.address &&
     quote.outputMint === outputToken.address &&
     quote.inAmountAtomic === amountAtomic &&
@@ -994,6 +1001,7 @@ export function useSwapController({
     quoteSequence.current += 1;
     clearPrepared('compose', true, false);
     if (active) {
+      setQuoteRefreshKey(key => key + 1);
       void reconcilePending().catch((error) => {
         if (activeRef.current) {
           setPendingReady(false);
@@ -1066,6 +1074,12 @@ export function useSwapController({
     try {
       amountAtomicNow = parseUiAmountToAtomic(amount, inputToken.decimals);
     } catch {
+      return;
+    }
+    if (!quoteCurrent || !routeReady(quoteRef.current, Date.now()) || Date.now() - quoteAtRef.current > QUOTE_STALE_MS) {
+      setQuote(null);
+      immediateQuoteRef.current = true;
+      setQuoteRefreshKey(v => v + 1);
       return;
     }
     const signTransaction = wallet.signTransaction as
@@ -1244,6 +1258,9 @@ export function useSwapController({
       };
       // What the user is looking at. A quote older than ~30 s is fetched again first, silently.
       const onScreen = quoteRef.current;
+      if (!routeReady(onScreen, Date.now()) || Date.now() - quoteAtRef.current > QUOTE_STALE_MS) {
+        throw new SwapOrderExpiredError('Review a fresh route.');
+      }
       let seen =
         onScreen &&
         onScreen.inputMint === quoteRequest.inputMint &&
@@ -1272,7 +1289,7 @@ export function useSwapController({
           quoteAtRef.current = Date.now();
           quoteRef.current = settled;
           setQuote(settled);
-          if (seen && BigInt(settled.outAmountAtomic) < BigInt(seen.minimumOutAmountAtomic))
+          if (!routeReady(settled, Date.now()) || termsChanged(onScreen, settled))
             throw new SwapPriceChangedError();
           if (
             !seen &&
@@ -1300,7 +1317,7 @@ export function useSwapController({
         )
           throw new Error('The order does not match the swap on screen.');
         // The price the user saw is the price they agreed to: worse than its minimum means ask again.
-        if (BigInt(built.outAmountAtomic) < BigInt(seen.minimumOutAmountAtomic)) {
+        if (!routeReady(built, Date.now()) || termsChanged(seen, built)) {
           quoteAtRef.current = Date.now();
           quoteRef.current = built;
           setQuote(built);
@@ -1368,8 +1385,10 @@ export function useSwapController({
       step = 'sign';
       movePhase('awaiting_signature');
       const unsigned = VersionedTransaction.deserialize(Buffer.from(built.transaction, 'base64'));
+      if (!routeReady(built, Date.now())) throw new SwapOrderExpiredError('Refresh the expired route.');
       const walletSigned = await signTransaction(unsigned);
       if (!isCurrent()) return;
+      if (!routeReady(built, Date.now())) throw new SwapOrderExpiredError('Refresh the expired route.');
       step = 'send';
       const signed = await requestFinalizeTransaction({
         reviewedTransactionBase64: built.transaction,
@@ -1561,6 +1580,7 @@ export function useSwapController({
     wallet.connected,
     wallet.sessionKey,
     wallet.signTransaction,
+    quoteCurrent,
     walletSheet,
   ]);
 

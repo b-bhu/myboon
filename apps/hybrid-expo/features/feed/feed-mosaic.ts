@@ -106,8 +106,8 @@ function compareStoryActivity(a: StorySummary, b: StorySummary): number {
  * Splits the ranked list into pages of 10; page k holds ranks 10k+1 to
  * 10k+10 and slot n on a page holds that page's n-th busiest story.
  */
-export function mosaicPages<T extends StorySummary>(items: readonly T[]): MosaicPage<T>[] {
-  const ranked = rankStories(items) as T[];
+export function mosaicPages<T extends StorySummary>(items: readonly T[], serverOrder = false): MosaicPage<T>[] {
+  const ranked = serverOrder ? items : rankStories(items) as T[];
   const pages: MosaicPage<T>[] = [];
   for (let first = 0; first < ranked.length; first += MOSAIC_PAGE_SIZE) {
     const slice = ranked.slice(first, first + MOSAIC_PAGE_SIZE);

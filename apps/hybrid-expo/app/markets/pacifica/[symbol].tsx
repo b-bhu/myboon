@@ -1,7 +1,5 @@
-import { useLocalSearchParams } from 'expo-router';
-import { PacificaMarketDetailScreen } from '@/features/perps/PacificaMarketDetailScreen';
+import { Redirect } from 'expo-router';
 
-export default function PacificaSymbolRoute() {
-  const { symbol } = useLocalSearchParams<{ symbol: string }>();
-  return <PacificaMarketDetailScreen symbol={symbol ?? 'BTC'} />;
+export default function PacificaExitRoute() {
+  return <Redirect href={{ pathname: '/', params: { openApp: 'pacifica' } }} />;
 }

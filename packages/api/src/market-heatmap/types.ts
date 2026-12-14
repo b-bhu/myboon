@@ -8,6 +8,7 @@ export interface MarketHeatmapToken {
   symbol: string
   name: string
   priceUsd: number | null
+  volumeScope?: 'token' | 'sampled pools'
   volumeUsd: number
   priceChangePct: number | null
   marketCapUsd: number | null
@@ -24,7 +25,9 @@ export interface MarketHeatmapResponse {
   chain: 'solana'
   interval: MarketHeatmapInterval
   limit: 20
-  source: 'jupiter'
+  source: 'jupiter' | 'coingecko'
+  scope?: string
+  attribution?: string
   status: MarketHeatmapStatus
   tokens: MarketHeatmapToken[]
   fetchedAt: string | null

@@ -129,6 +129,8 @@ function SheetGrabber({ style }: SheetGrabberProps) {
  */
 export function FeedSheet({ visible, onClose, children }: FeedSheetProps) {
   const reducedMotion = useMaybeReducedMotion();
+  const scroll = useRef<ScrollView>(null);
+  const offset = useRef(0);
   const translateY = useRef(new Animated.Value(0)).current;
   const onCloseRef = useRef(onClose);
 
@@ -168,6 +170,7 @@ export function FeedSheet({ visible, onClose, children }: FeedSheetProps) {
   return (
     <Modal
       visible={visible}
+      onShow={() => { if (offset.current > 0) scroll.current?.scrollTo({ y: offset.current, animated: false }); }}
       transparent
       statusBarTranslucent
       animationType={reducedMotion ? 'none' : 'slide'}
@@ -179,7 +182,7 @@ export function FeedSheet({ visible, onClose, children }: FeedSheetProps) {
           <View style={styles.grabberArea} {...panResponder.panHandlers}>
             <SheetGrabber style={styles.grabber} testID="feed-sheet-grabber" />
           </View>
-          <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          <ScrollView ref={scroll} onScroll={event => { offset.current = event.nativeEvent.contentOffset.y; }} scrollEventThrottle={16} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
             {children}
           </ScrollView>
         </Animated.View>

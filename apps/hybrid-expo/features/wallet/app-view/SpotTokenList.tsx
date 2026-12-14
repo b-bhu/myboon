@@ -14,6 +14,8 @@
  * summary has neither.
  */
 
+import {useRouter} from 'expo-router';
+import {holdingHref} from './holding-detail';
 import { memo } from 'react';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
@@ -36,6 +38,8 @@ export const SpotTokenList = memo(function SpotTokenList({
 }) {
   const { summary, loading } = useWalletSummary(solana, evm);
   const list = spotTokenList(summary);
+  const router = useRouter();
+  const unpriced = summary?.apps.spot.summary?.tokens.filter(t=>t.valueUsd===null||t.valueUsd<1)??[];
 
   return (
     <ScrollView
@@ -59,9 +63,10 @@ export const SpotTokenList = memo(function SpotTokenList({
       </View>
       {list ? (
         <View style={styles.rows}>
-          {list.rows.map((row) => (
-            <View key={row.mint} style={styles.row}>
-              <View style={styles.rowLeft}>
+          {list.rows.map((row,index) => (
+            <View key={row.mint+index} style={styles.row}>
+              <Pressable style={styles.rowLeft} accessibilityRole="button" accessibilityLabel={'Open '+row.symbol}
+                onPress={()=>router.push(holdingHref(row.mint))}>
                 {row.iconUrl ? (
                   <Image source={row.iconUrl} style={styles.icon} contentFit="cover" />
                 ) : (
@@ -75,7 +80,7 @@ export const SpotTokenList = memo(function SpotTokenList({
                     <Text numberOfLines={1} style={styles.subLine}>{row.line}</Text>
                   ) : null}
                 </View>
-              </View>
+              </Pressable>
               <View style={styles.rowRight}>
                 <Text style={styles.value}>{row.value}</Text>
                 <Pressable
@@ -105,6 +110,11 @@ export const SpotTokenList = memo(function SpotTokenList({
       ) : (
         <Text style={styles.empty}>Nothing to show until Spot loads.</Text>
       )}
+      {unpriced.length?<Text style={styles.note}>Small and unpriced holdings</Text>:null}
+      {unpriced.map((t,i)=><Pressable key={t.mint+i} style={styles.row} accessibilityRole="button"
+        onPress={()=>router.push(holdingHref(t.mint))}>
+        <Text style={styles.symbol}>{t.symbol??t.mint}</Text><Text style={styles.value}>{t.balance??'—'}</Text>
+      </Pressable>)}
       <Text style={styles.note}>Swap opens Swap mode here with the token filled in.</Text>
     </ScrollView>
   );

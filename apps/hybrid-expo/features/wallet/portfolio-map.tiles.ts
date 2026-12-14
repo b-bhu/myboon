@@ -35,3 +35,11 @@ export function portfolioMapTileText(
         : 0,
   };
 }
+
+export function holdingMovement(value:string|null,freshness:'fresh'|'stale'|'missing'){
+  const move=Number(value);
+  if(freshness==='stale')return {label:'Stale',fill:'#163944'};
+  if(value===null||freshness!=='fresh'||!Number.isFinite(move))return {label:'Unavailable',fill:'#163944'};
+  if(move===0)return {label:'Flat · 0%',fill:'#163944'};
+  return {label:(move>0?'+':'')+move.toFixed(2)+'%',fill:move>0?'#075B4D':'#753647'};
+}

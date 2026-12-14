@@ -1,12 +1,15 @@
-import { useState } from 'react';
+import { AlertSettings } from './components/feed-notifications';
+import { useIsFocused } from '@react-navigation/native';
+import { editorialIdentities } from '@myboon/shared/latest-updates';
+import type { StoryMarker } from '@myboon/shared/stories';
+import { DestinationRows } from './components/update-detail';
+import { useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FeedSectionState } from './components/feed-section-state';
-import { FeedBox } from './components/ui/FeedBox';
 import { StoryMarketsSection } from './components/StoryMarketsSection';
 import { FEED_TOKENS, monoFontFamily } from './feed-design';
-import { topicMarket } from './feed-mosaic';
 import { storyAge, storyCountLabel, timelineEvents, timelineLabel } from './feed-stories';
 import { useStoryDetail } from './use-story-detail';
 import type { StoryEvent } from './feed.types';
@@ -27,11 +30,22 @@ export default function StoryScreen() {
   const story = detail?.story ?? null;
   const events = detail ? timelineEvents(detail.events) : [];
   const now = new Date();
-  const link = story ? topicMarket(story.storySlug) : null;
-  const latest = events[0];
-  const timeline = story
-    ? events.filter((event, index) => index !== 0 || event.text !== story.latestDevelopment)
-    : [];
+  const focused = useIsFocused();
+  const scroll = useRef<ScrollView>(null);
+  const [selected, select] = useState<StoryMarker | null>(null);
+  const [markers, publish] = useState<StoryMarker[]>([]);
+  const [chartY, setChartY] = useState(0);
+  const identity = editorialIdentities.find(item => item.assetKey === story?.storySlug);
+  const rows: StoryMarker[] = events.map((event, i) => ({
+    id: 'development:' + (event.id ?? i), text: event.text, occurredAt: event.eventAt, developmentId: event.id, kind: 'development',
+  }));
+  for (const marker of markers) {
+    const i = rows.findIndex(item => item.id === marker.id || (marker.developmentId && item.developmentId === marker.developmentId));
+    if (i === -1) rows.push(marker);
+    else if (marker.updateId) rows[i] = marker;
+  }
+  rows.sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt));
+  const openPost = (updateId: string) => router.push({ pathname: '/feed', params: { updateId } });
   const [openEvents, setOpenEvents] = useState<Record<string, boolean>>({});
 
   const share = () => {
@@ -50,7 +64,7 @@ export default function StoryScreen() {
           <Text style={styles.shareGlyph}>↑</Text>
         </Pressable>
       </View>
-      <ScrollView
+      <ScrollView ref={scroll}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={retry} tintColor={FEED_TOKENS.colors.accent} colors={[FEED_TOKENS.colors.accent]} />}
@@ -68,30 +82,36 @@ export default function StoryScreen() {
                 <Text style={styles.kickerText} numberOfLines={1}>{storyAge(story.updatedAt, now)}</Text>
               </View>
               <Text accessibilityRole="header" style={styles.title}>{story.name}</Text>
-              <FeedBox tone="card" style={styles.latest}>
-                <View style={styles.kicker}>
-                  <Text style={styles.kickerText}>Latest development</Text>
-                  {latest ? <Text style={styles.kickerText}>{timelineLabel(latest.eventAt, now, true)}</Text> : null}
-                </View>
-                <Text style={styles.latestBody} numberOfLines={4}>{story.latestDevelopment}</Text>
-              </FeedBox>
             </View>
-            {story && story.markets.length > 0 ? <StoryMarketsSection story={story} marketParam={marketParam} /> : null}
+            {story.markets.length > 0 ? <View onLayout={event => setChartY(event.nativeEvent.layout.y)}>
+              <StoryMarketsSection story={story} marketParam={marketParam} selected={selected} select={select}
+                publish={publish} openPost={openPost} active={focused} />
+            </View> : null}
+            <AlertSettings slug={story.storySlug} />
+            <DestinationRows post={{ id: story.storySlug, entityName: story.name, entitySlug: story.storySlug }}
+              subjectType="story" active={focused} related compare={false} expanded={false} expand={() => {}} pause={() => {}}
+              asset={identity ? { ...identity, actions: ['swap', 'spot', 'perps'], chart: null } : undefined} />
             <View style={styles.sectionHead}>
               <Text accessibilityRole="header" style={styles.sectionTitle}>How we got here</Text>
               <Text style={styles.kickerText}>Newest first</Text>
             </View>
             {events.length === 0 ? <FeedSectionState title="No developments yet" text="New developments will appear here." /> : null}
-            {timeline.map((event, index) => (
-              <TimelineEntry
-                key={`${event.eventAt}-${index}`}
-                event={event}
-                latest={index === 0}
-                now={now}
-                expanded={openEvents[`${event.eventAt}-${index}`] === true}
-                onToggle={() => setOpenEvents((current) => ({ ...current, [`${event.eventAt}-${index}`]: !current[`${event.eventAt}-${index}`] }))}
-              />
-            ))}
+            {rows.map((item, index) => {
+              const on = selected?.id === item.id || !!item.developmentId && item.developmentId === selected?.developmentId;
+              return <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: on }}
+                style={{ backgroundColor: on ? FEED_TOKENS.colors.lift : 'transparent', padding: 8, borderRadius: 8 }}
+                onPress={() => {
+                  select(item);
+                  if (story.markets.length) scroll.current?.scrollTo({ y: chartY, animated: false });
+                }}>
+                <TimelineEntry event={{ text: item.text, eventAt: item.occurredAt, imageUrl: null, imageKind: null, imageAttribution: null }}
+                  latest={index === 0} now={now} expanded={!!openEvents[item.id]}
+                  onToggle={() => setOpenEvents(current => ({ ...current, [item.id]: !current[item.id] }))} />
+                {item.updateId ? <Pressable accessibilityRole="button" onPress={() => openPost(item.updateId!)}>
+                  <Text style={styles.readMore}>Open original update</Text>
+                </Pressable> : null}
+              </Pressable>;
+            })}
             {detail && loadMoreError ? (
               <FeedSectionState
                 title="Earlier developments unavailable"
@@ -113,19 +133,7 @@ export default function StoryScreen() {
           </>
         ) : null}
       </ScrollView>
-      {link ? (
-        <View style={[styles.dock, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${link.action} for ${story?.name ?? 'this topic'}`}
-            onPress={() => router.push({ pathname: '/markets/phoenix/[symbol]', params: { symbol: link.symbol } })}
-            style={styles.action}
-          >
-            <Text style={styles.actionLabel}>{link.action}</Text>
-          </Pressable>
-          <Text style={styles.actionNote}>Optional · continues in MyBoon</Text>
-        </View>
-      ) : <View style={{ height: insets.bottom }} />}
+      <View style={{ height: insets.bottom }} />
     </View>
   );
 }

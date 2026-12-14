@@ -76,6 +76,8 @@ import {
   POLYMARKET_MARK_SVG,
 } from '@/features/home/marketBrandAssets';
 import { PortfolioCards, type PortfolioCardItem } from '@/features/wallet/components/PortfolioCards';
+import { WalletInsights } from './WalletInsights';
+import { SpotMap } from './SpotMap';
 import { PortfolioMap, type PortfolioMapItem } from '@/features/wallet/components/PortfolioMap';
 import { pnlChipText, portfolioCardPnl } from '@/features/wallet/portfolio-cards';
 import { portfolioRowOpen, type PortfolioAppSelectKey } from '@/features/wallet/portfolio-row-open';
@@ -521,6 +523,7 @@ export const PortfolioSection = memo(function PortfolioSection({
         </>
       )}
 
+      {solana && !isMock && summary ? <WalletInsights key={identityKey} solana={solana} evm={evm}/> : null}
       <View
         accessibilityRole="tablist"
         style={styles.seg}
@@ -567,7 +570,7 @@ export const PortfolioSection = memo(function PortfolioSection({
             <View style={[styles.mapSkeleton, styles.skeleton]} />
           ) : (
             <>
-              {mapItems.length > 0 ? <PortfolioMap items={mapItems} totalUsd={total} /> : null}
+              {seg === 'spot' && solana && !isMock ? <SpotMap key={identityKey} solana={solana} openList={openSpotRow}/> : mapItems.length > 0 ? <PortfolioMap items={mapItems} totalUsd={total} /> : null}
               {mapFailNames.length > 0 ? (
                 // #1016: the frame's "One app failing" copy with the existing
                 // failure-row styles, under the map; empty tiles draw no box,

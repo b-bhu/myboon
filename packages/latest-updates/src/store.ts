@@ -1,3 +1,4 @@
+import { editorialCandidates } from '@myboon/shared/latest-updates';
 /**
  * Reads and writes against Atlas, as the insert-only latest_update_worker role (LATEST_UPDATES_DATABASE_URL).
  *
@@ -158,7 +159,18 @@ export async function loadBundle(db: Q, c: Candidate, opts: { now: Date; windowH
     numbers: s.numbers, link: s.link, occurred_at: iso(s.occurred_at), created_at: iso(s.created_at),
   }));
 
-  return { entity, newest_item_id: c.newestItemId, new_items: newItems, prior_items: priorItems, origin_signals: signals, last_update: lastUpdate, now: opts.now.toISOString() };
+  const {rows: links} = await db.query<{asset_key:string}>(
+    'select asset_key from atlas.entity_assets where entity_id=$1 order by rank',[entity.id]);
+  // A second active entity independently linked to the same source can supply a
+  // secondary subject. Never infer these links by scanning prose for tickers.
+  const secondary = await db.query<{sourceItemId:string;assetKey:string}>(`
+    select distinct i.id as "sourceItemId",a.asset_key as "assetKey"
+    from atlas.entity_items i join atlas.entity_items sibling on sibling.signal_id=i.signal_id
+    join atlas.entities e on e.id=sibling.main_entity_id and e.status='active'
+    join atlas.entity_assets a on a.entity_id=e.id
+    where i.id=any($1::uuid[]) and sibling.main_entity_id<>i.main_entity_id
+      and sibling.status='active' and sibling.merged_into_id is null order by 1,2`,[newItems.map(i=>i.id)]);
+  return { entity, secondarySubjects:secondary.rows, candidateKeys: links.map(a => a.asset_key), newest_item_id: c.newestItemId, new_items: newItems, prior_items: priorItems, origin_signals: signals, last_update: lastUpdate, now: opts.now.toISOString() };
 }
 
 /**
@@ -167,7 +179,11 @@ export async function loadBundle(db: Q, c: Candidate, opts: { now: Date; windowH
  * `hold` (retries_exhausted). A second final decision for the pair is refused by the partial unique index and
  * reported as `already_decided` with nothing written.
  */
-export async function record(pool: pg.Pool, w: DecisionWrite): Promise<WriteResult> {
+export async function record(pool: pg.Pool, w: DecisionWrite, shortlist = async () =>
+  editorialCandidates(process.env.EDITORIAL_ASSETS_URL ?? '',process.env.EDITORIAL_ASSETS_TOKEN ?? '')): Promise<WriteResult> {
+  const requested = w.publish?.draft.approvedAssets ?? [];
+  // Resolve before opening a transaction. An unavailable shortlist means text only.
+  const eligible = requested.length ? await shortlist().catch(() => []) : [];
   const db = await pool.connect();
   try {
     await db.query('begin');
@@ -199,11 +215,28 @@ export async function record(pool: pg.Pool, w: DecisionWrite): Promise<WriteResu
       const { draft, itemIds, model, visibility } = w.publish;
       const upd = await db.query<{ id: string }>(
         `insert into atlas.latest_updates
-           (entity_id, headline, body, price_window_hours, price_window_ends_at, action_kinds, what_happened, how_we_got_here, what_to_watch, claims, newest_entity_item_id, editor_version, model, run_id, visibility)
-         values ($1, $2, $3, $4, $5, $6::text[], null, null, null, $7::jsonb, $8, $9, $10, $11, $12) returning id`,
+           (entity_id, headline, body, price_window_hours, price_window_ends_at, action_kinds, what_happened, how_we_got_here, what_to_watch, claims, newest_entity_item_id, editor_version, model, run_id, visibility, assets_reviewed)
+         values ($1, $2, $3, $4, $5, $6::text[], null, null, null, $7::jsonb, $8, $9, $10, $11, $12, $13) returning id`,
         [w.entityId, draft.title, draft.body, draft.priceWindowHours, draft.priceWindowEndsAt, draft.actionKinds, JSON.stringify(draft.claims),
-          w.newestItemId, EDITOR_VERSION, model, runId, visibility]);
+          w.newestItemId, EDITOR_VERSION, model, runId, visibility, draft.approvedAssets !== undefined]);
       const updateId = upd.rows[0]!.id;
+      let ordinal = 0;
+      for (const a of requested) {
+        const identity = eligible.find(i => i.assetKey === a.assetKey);
+        if (!identity) continue;
+        const saved = await db.query(`insert into atlas.latest_update_assets
+          (latest_update_id,ordinal,asset_key,instrument_id,price_window_hours,price_window_ends_at,action_kinds)
+          select $1,$2,$3,$4,case when $6::timestamptz <= u.published_at then $5::int end,
+            case when $6::timestamptz <= u.published_at then $6::timestamptz end,$7::text[]
+          from atlas.latest_updates u where u.id=$1 and exists (
+            select 1 from atlas.entity_assets e join atlas.entities subject on subject.id=e.entity_id and subject.status='active'
+            where e.asset_key=$3 and (e.entity_id=u.entity_id or exists (
+              select 1 from atlas.entity_items i join atlas.entity_items sibling on sibling.signal_id=i.signal_id
+              where i.id=$8 and i.main_entity_id=u.entity_id and sibling.main_entity_id=e.entity_id
+                and sibling.status='active' and sibling.merged_into_id is null)))`,
+          [updateId,ordinal+1,a.assetKey,identity.instrumentId,a.priceWindowHours,a.priceWindowEndsAt,a.actionKinds,a.sourceItemId]);
+        if (saved.rowCount) ordinal++;
+      }
       for (const itemId of new Set(itemIds)) {
         await db.query('insert into atlas.latest_update_items (latest_update_id, entity_item_id) values ($1, $2)', [updateId, itemId]);
       }

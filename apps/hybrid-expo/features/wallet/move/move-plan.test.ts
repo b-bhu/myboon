@@ -177,11 +177,11 @@ describe('Move planner routes', () => {
   });
 
   describe('moveDestinations', () => {
-    it('offers the three apps, SOL and USDC — no Other token… row', () => {
+    it('offers enabled apps, SOL and USDC — no Other token… row', () => {
       const destinations = moveDestinations([SOL_TOKEN, USDC_TOKEN]);
       assert.deepStrictEqual(
         destinations.map((opt) => opt.id),
-        ['polymarket', 'phoenix', 'pacifica', SOL_MINT, USDC_MINT],
+        ['polymarket', 'phoenix', SOL_MINT, USDC_MINT],
       );
       assert.ok(destinations.every((opt) => opt.place.kind === 'app' || opt.place.kind === 'token'));
       assert.ok(!destinations.some((opt) => opt.name === 'Other token…'));
@@ -191,7 +191,7 @@ describe('Move planner routes', () => {
       const held = [JUP_TOKEN, SOL_TOKEN, USDC_TOKEN];
       assert.deepStrictEqual(
         moveDestinations(held).map((opt) => opt.id),
-        ['polymarket', 'phoenix', 'pacifica', SOL_MINT, USDC_MINT],
+        ['polymarket', 'phoenix', SOL_MINT, USDC_MINT],
       );
       assert.ok(moveSourcesFrom(summaryFixture(1, 1, 1), held).some((opt) => opt.id === JUP_MINT));
     });
@@ -204,6 +204,10 @@ describe('Move planner routes', () => {
         const from = PLACES[fromIndex];
         const to = PLACES[toIndex];
         it(`${PLACE_NAMES[fromIndex]} → ${PLACE_NAMES[toIndex]}`, () => {
+          if (to === pacifica && from !== pacifica) {
+            expectReject(planRequest(from, to), { line: 'Pacifica is exit only', strong: 'Choose another To' });
+            return;
+          }
           if (expected === null) {
             expectReject(planRequest(from, to), SAME_PLACE);
             return;
@@ -214,9 +218,9 @@ describe('Move planner routes', () => {
     }
 
     it('carries the exact step copy', () => {
-      assert.deepStrictEqual(expectOk(planRequest(polymarket, pacifica)), [
+      assert.deepStrictEqual(expectOk(planRequest(polymarket, phoenix)), [
         { kind: 'withdraw', app: 'polymarket', name: 'Withdrawing from Polymarket' },
-        { kind: 'deposit', app: 'pacifica', name: 'Depositing to Pacifica' },
+        { kind: 'deposit', app: 'phoenix', name: 'Depositing to Phoenix' },
       ]);
       assert.deepStrictEqual(expectOk(planRequest(sol, phoenix)), [
         { kind: 'swap', fromSymbol: 'SOL', toSymbol: 'USDC', name: 'Swapping SOL → USDC' },
@@ -263,14 +267,6 @@ describe('Move planner routes', () => {
       assert.ok(expectOk(planRequest(pacifica, polymarket, { amountUsd: 1.01 })).length >= 1);
     });
 
-    it('Pacifica destination below $1 needs at least $1', () => {
-      expectReject(planRequest(polymarket, pacifica, { amountUsd: 0.99 }), {
-        line: 'Not possible · Pacifica needs at least $1',
-        strong: 'Enter $1 or more',
-      });
-      assert.ok(expectOk(planRequest(polymarket, pacifica, { amountUsd: 1 })).length >= 1);
-    });
-
     it('SOL below 0.005 left over rejects the Solana legs', () => {
       // `needsSol` tells the tile to show the wallet address and a copy button
       // in place of the small line.
@@ -307,10 +303,10 @@ describe('Move planner routes', () => {
 
 describe('Move run record', () => {
   it('starts at the source and walks withdraw → deposit', () => {
-    const run = startRun(runRequest(polymarket, pacifica, 100));
+    const run = startRun(runRequest(polymarket, phoenix, 100));
     assert.ok(run.id.length >= 10);
     assert.equal(typeof run.createdAt, 'number');
-    assert.notEqual(run.id, startRun(runRequest(polymarket, pacifica, 100)).id);
+    assert.notEqual(run.id, startRun(runRequest(polymarket, phoenix, 100)).id);
     assert.deepStrictEqual(moneyLocation(run), { where: 'Polymarket', amountUi: 100, symbol: 'USDC' });
     assert.deepStrictEqual(run.stepResults, ['', '']);
 
@@ -325,7 +321,7 @@ describe('Move run record', () => {
     assert.equal(beginStep(run), 1);
     completeStep(run, 'deposit done');
     assert.equal(run.completed, 2);
-    assert.deepStrictEqual(moneyLocation(run), { where: 'Pacifica', amountUi: 100, symbol: 'USDC' });
+    assert.deepStrictEqual(moneyLocation(run), { where: 'Phoenix', amountUi: 100, symbol: 'USDC' });
 
     // A spent record: nothing begins or completes again.
     assert.equal(beginStep(run), null);
@@ -360,7 +356,7 @@ describe('Move run record', () => {
   });
 
   it('a failed withdraw leaves the money in Polymarket and retry re-runs it', () => {
-    const run = startRun(runRequest(polymarket, pacifica, 100));
+    const run = startRun(runRequest(polymarket, phoenix, 100));
     assert.equal(beginStep(run), 0);
     failStep(run);
     assert.equal(run.failedAt, 0);
@@ -398,7 +394,7 @@ describe('Move run persistence', () => {
   });
 
   it('saves under the exact key and reads the record back on a fresh call', async () => {
-    const request = runRequest(polymarket, pacifica, 100);
+    const request = runRequest(polymarket, phoenix, 100);
     const run = startRun(request);
     await saveMoveRun(run);
     assert.ok(disk.get(RUNS_STORE));
@@ -411,7 +407,7 @@ describe('Move run persistence', () => {
   });
 
   it('keeps runs newest first and replaces an older copy by id', async () => {
-    const first = startRun(runRequest(polymarket, pacifica, 100));
+    const first = startRun(runRequest(polymarket, phoenix, 100));
     const second = startRun(runRequest(sol, phoenix, 200));
     await saveMoveRun(first);
     await saveMoveRun(second);
@@ -426,7 +422,7 @@ describe('Move run persistence', () => {
   });
 
   it('drops a fully completed run when it is saved', async () => {
-    const run = startRun(runRequest(polymarket, pacifica, 100));
+    const run = startRun(runRequest(polymarket, phoenix, 100));
     await saveMoveRun(run);
     assert.equal((await loadMoveRuns()).length, 1);
     run.completed = run.steps.length;
@@ -437,7 +433,7 @@ describe('Move run persistence', () => {
   });
 
   it('forgets one run by id', async () => {
-    const first = startRun(runRequest(polymarket, pacifica, 100));
+    const first = startRun(runRequest(polymarket, phoenix, 100));
     await saveMoveRun(first);
     const second = startRun(runRequest(sol, phoenix, 200));
     await saveMoveRun(second);

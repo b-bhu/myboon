@@ -13,8 +13,7 @@
  *   / `buildPhoenixWithdraw` (`authority = wallet.address`, `amountUsdc =
  *   amountUi`) and send with `sendPhoenixBuiltTransaction`; resolve
  *   `{ signature }` once confirmed.
- * - `depositToPacifica`: one transaction with `buildDepositInstruction`;
- *   resolve `{ signature }` once confirmed.
+ * - `depositToPacifica`: exit-only, always refused before signing.
  * - `withdrawFromPacifica`: read the wallet's Solana USDC balance (baseline),
  *   send `requestWithdrawal`, then poll that balance every 5 s up to 5 min
  *   until it is at least baseline + amountUi − 1 (the $1 fee). Resolves
@@ -23,8 +22,7 @@
  * - Balance reads (#1059): a failed baseline read fails the step with
  *   `MoveStepFailed` and `BALANCE_READ_FAILED` — nothing was requested; a
  *   failed poll read skips that poll (the timeout still gives `MoveStepUnknown`).
- * - A Pacifica deposit below $1 (`Pacifica needs at least $1`) or a
- *   withdrawal of $1 or less (`Pacifica charges $1 to withdraw`) is refused
+ * - A Pacifica withdrawal of $1 or less (`Pacifica charges $1 to withdraw`) is refused
  *   before any wallet prompt.
  * - Once a leg holds a signature, any later error (#1060) is
  *   `MoveStepUnknown(signature)` — a failed confirm is a sent transaction whose
@@ -37,14 +35,13 @@
  */
 
 import { getAssociatedTokenAddressSync } from '@solana/spl-token';
-import { PublicKey, Transaction } from '@solana/web3.js';
+import { PublicKey } from '@solana/web3.js';
 import { sendPhoenixBuiltTransaction, type PhoenixSignAndSendTransactionFn } from '@/features/perps/phoenix.execution';
 import {
   buildPhoenixDeposit,
   buildPhoenixWithdraw,
 } from '@/features/perps/phoenix.api';
-import { buildDepositInstruction } from '@/features/perps/perps.deposit-api';
-import { requestWithdrawal, type SignMessageFn } from '@/features/perps/perps.signed-api';
+import { PacificaOutcomeUnknown, requestWithdrawal, type SignMessageFn } from '@/features/perps/perps.signed-api';
 import { USDC_MINT } from '@/features/perps/pacific.config';
 import { BALANCE_READ_FAILED, MoveStepCancelled, MoveStepFailed, MoveStepUnknown } from '../move-errors';
 
@@ -103,11 +100,9 @@ export const PACIFICA_TIMEOUT_MS = 300_000;
 const PACIFICA_WITHDRAWAL_FEE = 1;
 const PACIFICA_MIN_DEPOSIT = 1;
 
-const PACIFICA_MIN_DEPOSIT_MESSAGE = 'Pacifica needs at least $1';
 const PACIFICA_WITHDRAW_FEE_MESSAGE = 'Pacifica charges $1 to withdraw';
 const PHOENIX_DEPOSIT_FAILED_MESSAGE = "Phoenix couldn't take this deposit. Your USDC is still in your Solana wallet.";
 const PHOENIX_WITHDRAW_FAILED_MESSAGE = "Phoenix couldn't send the money. It is still in Phoenix.";
-const PACIFICA_DEPOSIT_FAILED_MESSAGE = "Pacifica couldn't take this deposit. Your USDC is still in your Solana wallet.";
 const PACIFICA_WITHDRAW_FAILED_MESSAGE = "Pacifica couldn't send the money. It is still in Pacifica.";
 
 /** Seams so the fake-clock tests stay deterministic; defaults are production. */
@@ -188,37 +183,8 @@ export async function withdrawFromPhoenix({ amountUi, wallet, connection }: Move
   }
 }
 
-export async function depositToPacifica({ amountUi, wallet, connection }: MovePacificaDepositLegInput): Promise<MoveLegSignature> {
-  if (amountUi < PACIFICA_MIN_DEPOSIT) {
-    throw new MoveStepFailed('deposit', PACIFICA_MIN_DEPOSIT_MESSAGE);
-  }
-
-  try {
-    const depositor = new PublicKey(wallet.address);
-    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash();
-    const transaction = new Transaction({
-      feePayer: depositor,
-      blockhash,
-      lastValidBlockHeight,
-    }).add(buildDepositInstruction(depositor, amountUi));
-
-    const sent = await wallet.signAndSendTransaction(transaction);
-    const signature = typeof sent === 'string' ? sent : sent?.signature;
-    if (!signature) throw new Error('Pacifica deposit send did not return a signature');
-    // The signature exists: the deposit already went out (#1060). A failing
-    // confirm is an unknown outcome now, never the money-safe Failed, whose
-    // Retry would deposit a second time.
-    try {
-      await connection.confirmTransaction(signature, { commitment: 'confirmed' });
-      return { signature };
-    } catch (err) {
-      console.warn('[move][deposit] confirm failed:', err);
-      throw new MoveStepUnknown(signature);
-    }
-  } catch (err) {
-    if (err instanceof MoveStepUnknown) throw err;
-    throw moveLegError('deposit', PACIFICA_DEPOSIT_FAILED_MESSAGE, err);
-  }
+export async function depositToPacifica(_input: MovePacificaDepositLegInput): Promise<MoveLegSignature> {
+  throw new MoveStepFailed('deposit', 'Pacifica is exit only. Choose another destination.');
 }
 
 export async function withdrawFromPacifica(
@@ -263,6 +229,7 @@ export async function withdrawFromPacifica(
     }
   } catch (err) {
     if (err instanceof MoveStepUnknown) throw err;
+    if (err instanceof PacificaOutcomeUnknown) throw new MoveStepUnknown('');
     throw moveLegError('withdraw', PACIFICA_WITHDRAW_FAILED_MESSAGE, err);
   }
 }

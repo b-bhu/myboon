@@ -47,6 +47,7 @@ export interface LatestUpdatesResponse {
 /** GET /latest-updates/timeline. No raw evidence links or provider prices. */
 export type TimelineUpdate = Pick<LatestUpdate,
   'id' | 'entitySlug' | 'entityName' | 'entityType' | 'headline' | 'publishedAt'> & {
+  assets?: TimelineAsset[]
   body: string
   imageUrl: string | null
   asset: { network: 'solana', mint: string, symbol: string } | null
@@ -61,6 +62,16 @@ export type TimelineUpdate = Pick<LatestUpdate,
     interval: '1h'
     currency: 'USD'
   } | null
+}
+
+export interface TimelineAsset {
+  assetKey: string
+  symbol: string
+  name: string
+  mint?: string | null
+  instrumentId: string | null
+  actions: TimelineUpdate['actions']
+  chart: Pick<NonNullable<TimelineUpdate['chart']>, 'from' | 'to' | 'interval' | 'currency'> | null
 }
 
 export interface TimelinePage {

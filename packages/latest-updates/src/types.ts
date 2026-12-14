@@ -37,6 +37,8 @@ type LastUpdateBase = {
 export type LastUpdate = LastUpdateBase & { kind: 'published' | 'earlier_item' };
 
 export type Bundle = {
+  candidateKeys?: string[];
+  secondarySubjects?: { sourceItemId: string; assetKey: string }[];
   entity: { id: string; slug: string; name: string; type: string; summary: string | null };
   /** The newest eligible item: with the entity it is the key of the decision. */
   newest_item_id: string;
@@ -50,7 +52,10 @@ export type Bundle = {
 
 export type Claim = { text: string; source_item_id: string | null; source_signal_id: string | null };
 
+export type AssetIntent = { assetKey: string; sourceItemId: string; priceWindowHours: number|null; actionKinds: ActionKind[] };
 export type Draft = {
+  assets?: AssetIntent[];
+  approvedAssets?: (AssetIntent & { priceWindowEndsAt: string|null })[];
   title: string;
   body: string;
   claims: Claim[];
