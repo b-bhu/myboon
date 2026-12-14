@@ -27,13 +27,15 @@ export function coinIdentity(key: string): EditorialIdentity | undefined {
   }
 }
 
-export async function editorialCandidates(url: string, token: string, request = fetch, now = Date.now()) {
+export async function editorialCandidates(url: string, token: string, request = fetch, validationTime?: number) {
   if (!url || !token) throw new Error('Editorial assets unavailable')
   const response = await request(url, {
     headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(5000), redirect: 'error',
   })
   if (!response.ok) throw new Error('Editorial assets unavailable')
   const body = await response.json() as { asOf: string, expiresAt: string, assets: { coinId: string }[] }
+  // A cold cache can generate the shortlist after the request starts.
+  const now = validationTime ?? Date.now()
   if (!(Date.parse(body.asOf) <= now && now < Date.parse(body.expiresAt)) ||
       !Array.isArray(body.assets) || !body.assets.length ||
       body.assets.some(a => !a || typeof a.coinId !== 'string' || !a.coinId.trim())) {
