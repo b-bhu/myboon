@@ -104,7 +104,7 @@ function fixture() {
         latest_update_timeline: [{id:subject.subjectId,entity_slug:'report',entity_type:'organization',
           entity_name:'Report',published_at:'2026-03-01T00:00:00Z',approved_assets:state.assets}],
         entities: [{ id:'entity' }], public_story_items: state.public ? [{main_entity_id:'entity'}] : [],
-        event_releases: state.releases, entity_assets: state.assets,
+        event_releases: state.releases, entity_assets: state.assets.map((row, index) => ({entity_id:'entity', rank:index+1, ...row})),
       }
       return rows[table] as T[]
     },
@@ -192,7 +192,7 @@ test('a public Bitcoin Story keeps its reviewed question without inventing an un
       }
       assert.equal(table, 'entity_assets')
       assert.equal(params.get('entity_id'), 'eq.bitcoin-entity')
-      return attached.map(asset_key => ({ asset_key })) as T[]
+      return attached.map((asset_key,index) => ({ entity_id:'bitcoin-entity', rank:index+1, asset_key })) as T[]
     },
   })
   const bitcoin = path + '&assetId=bitcoin'
@@ -217,4 +217,85 @@ test('a public Bitcoin Story keeps its reviewed question without inventing an un
   const enabled = await (await app.request(bitcoin + '&retry=phoenix')).json()
   assert.deepEqual(enabled.actions, [{ kind: 'perps', label: 'BTC perpetual on Phoenix', symbol: 'BTC-PERP' }])
   assert.deepEqual(checked, ['BTC', 'BTC'])
+})
+
+test('ambiguous Story parameters and malformed coin keys fail before any reads', async () => {
+  const {app, seen} = fixture()
+  const path = '/feed/destinations?subjectType=story&subjectId=report'
+  for (const extra of ['subjectType=story','subjectId=other','assetId=solana&assetId=bitcoin',
+    'retry=phoenix&retry=activity','retry=phoenix,phoenix','assetId=coin:bitcoin','assetId='+'x'.repeat(65)]) {
+    assert.equal((await app.request(path + '&' + extra)).status, 400, extra)
+  }
+  assert.deepEqual(seen, [])
+})
+
+test('Story ownership uses exact ranked coin keys, independent of the display symbol and venue shortlist', async () => {
+  const seen: string[] = []
+  const row = {entity_id:'topic',rank:3,asset_key:'bitcoin',display_symbol:'SOL'}
+  let assets = [row]
+  const app = createDestinations({
+    supabaseUrl:'https://example.invalid',serviceRoleKey:'test',reviewed:'[]',
+    phoenix: async symbol => { seen.push(symbol); return true },
+    jupiter: async mint => { seen.push(mint); return true },
+    active: async mint => { seen.push(mint); return true },
+    async read<T>(table:string) {
+      if (table === 'entities') return [{id:'topic'}] as T[]
+      if (table === 'public_story_items') return [{main_entity_id:'topic'}] as T[]
+      assert.equal(table,'entity_assets')
+      return assets as T[]
+    },
+  })
+  const path = '/feed/destinations?subjectType=story&subjectId=' + 'x'.repeat(128) + '&assetId='
+  for (assets of [[{...row,rank:4}], [{...row,entity_id:'other'}], [row,{...row,asset_key:'solana'}], [row,{...row,rank:1}]]) {
+    assert.equal((await app.request(path + 'bitcoin&retry=phoenix')).status,404)
+  }
+  assets = [{...row,asset_key:'another-coin',display_symbol:'BTC'}]
+  const response = await app.request(path + 'another-coin')
+  assert.equal(response.status,200)
+  const body = await response.json()
+  assert.deepEqual([body.actions,body.related,body.failed],[[],[],[]])
+  assert.deepEqual(seen,[])
+  assets = [row]
+  assert.equal((await (await app.request(path + 'bitcoin')).json()).actions[0].symbol,'BTC-PERP')
+  assert.deepEqual(seen,['BTC'])
+})
+
+test('hidden questions and ambiguous token pairs are omitted independently of a current pool', async () => {
+  for (const patch of [{hidden:true},{archived:true},{clobTokenIds:['123','456','123']},{clobTokenIds:['123',' ']}]) {
+    const result = await resolveReviewedLinks(links,subject,sol,{
+      ...readers, prediction:async () => [{...market,...patch}],
+    })
+    assert.deepEqual(result.actions.map(action => action.kind), ['pool'])
+    assert.equal(result.partial,false)
+  }
+})
+
+test('a question expiring during the parallel pool lookup cannot leave the resolver', async t => {
+  const expiry = Date.parse(market.endDate)
+  const clock = t.mock.method(Date, 'now', () => expiry - 1)
+  const result = await resolveReviewedLinks(links,subject,sol,{
+    ...readers,
+    async pool(address) {
+      const current = await readers.pool(address)
+      clock.mock.mockImplementation(() => expiry)
+      return current
+    },
+  })
+  assert.deepEqual(result.actions.map(action => action.kind),['pool'])
+})
+
+test('a Story with ranked SOL retains mint actions when Activity fails and retries only Activity', async () => {
+  const {app,seen,state} = fixture()
+  const path = '/feed/destinations?subjectType=story&subjectId=report&assetId=solana'
+  state.activityFails = true
+  const first = await (await app.request(path)).json()
+  assert.deepEqual(first.actions.map((item: {kind:string}) => item.kind),['swap','spot','perps'])
+  assert.deepEqual(first.failed,['activity'])
+  assert.deepEqual(first.related,[])
+  state.activityFails = false
+  seen.length = 0
+  const next = await (await app.request(path + '&retry=activity')).json()
+  assert.deepEqual(next.related,[{kind:'activity',id:SOL_MINT}])
+  assert.deepEqual(next.actions,[])
+  assert.deepEqual(seen,['entities','public_story_items','entity_assets','activity'])
 })

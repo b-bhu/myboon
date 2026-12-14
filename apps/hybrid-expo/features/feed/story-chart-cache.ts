@@ -9,6 +9,7 @@ type Chart = {
   to: string;
   // Undefined until the entire marker response has loaded. [] is a confirmed empty window.
   markers?: StoryMarker[];
+  markerRevision?: number;
 };
 export type ChartCache = ReadonlyMap<string, Chart>;
 const capacity = 3 * storyRanges.length; // Three ranked markets per story.
@@ -49,12 +50,12 @@ export function storeWindow(cache: ChartCache, key: string, window: ReturnType<t
   next.delete(key);
   if (next.size >= capacity) next.delete(next.keys().next().value!);
   const markers = last?.from === window.from && last.to === window.to ? last.markers : undefined;
-  next.set(key, { ...window, markers });
+  next.set(key, { ...window, markers, markerRevision: markers && last?.markerRevision });
   return next;
 }
 
-export function storeMarkers(cache: ChartCache, key: string, from: string, to: string, markers: StoryMarker[]): ChartCache {
+export function storeMarkers(cache: ChartCache, key: string, from: string, to: string, markers: StoryMarker[], markerRevision = 0): ChartCache {
   const entry = cache.get(key);
   if (entry?.from !== from || entry.to !== to) return cache;
-  return new Map(cache).set(key, { ...entry, markers });
+  return new Map(cache).set(key, { ...entry, markers, markerRevision });
 }

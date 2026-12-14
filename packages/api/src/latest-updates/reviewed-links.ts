@@ -63,12 +63,13 @@ async function currentQuestion(link: Prediction, read: ReviewedReaders['predicti
   const rows = await read(link.slug)
   if (!Array.isArray(rows) || rows.length !== 1) return null
   const row = rows[0]
+  const tokens = parseStringArray(row?.clobTokenIds)
   if (!row || row.slug !== link.slug || row.conditionId !== link.conditionId ||
-      row.active !== true || row.closed !== false || row.archived === true ||
+      row.active !== true || row.closed !== false || row.archived === true || row.hidden === true ||
       row.acceptingOrders !== true || row.enableOrderBook !== true ||
       typeof row.question !== 'string' || !row.question.trim() ||
       typeof row.endDate !== 'string' || !(Date.parse(row.endDate) > Date.now()) ||
-      new Set(parseStringArray(row.clobTokenIds)).size !== 2) return null
+      tokens.length !== 2 || !tokens.every(token => token.trim()) || tokens[0] === tokens[1]) return null
   return { kind: 'prediction', id: row.slug, conditionId: link.conditionId, endDate: row.endDate,
     label: row.question.trim() }
 }
@@ -76,7 +77,7 @@ async function currentQuestion(link: Prediction, read: ReviewedReaders['predicti
 async function currentPool(link: Pool, read: ReviewedReaders['pool']): Promise<MarketAction | null> {
   const { data, freshness } = await read(link.poolAddress)
   if (!['live','fresh'].includes(freshness.state) || data.address !== link.poolAddress ||
-      !data.approvedByMeteora || !data.pair?.trim()) return null
+      data.approvedByMeteora !== true || !data.pair?.trim()) return null
   const pair = [data.tokenX.address, data.tokenY.address]
   if (!pair.includes(link.mint) || !pair.includes(link.pairMint)) return null
   return { kind: 'pool', id: link.poolAddress, mint: link.mint, pairMint: link.pairMint,
@@ -97,7 +98,9 @@ export async function resolveReviewedLinks(links: Link[], subject: Subject,
   const results = await Promise.allSettled(requests.map(request => request.read))
   results.forEach((result, index) => {
     if (result.status === 'rejected') failed.push(requests[index]!.kind)
-    else if (result.value) actions.push(result.value)
+    // A slower pool lookup can outlive a question that was open when it returned.
+    else if (result.value && (result.value.kind !== 'prediction' ||
+        Date.parse(result.value.endDate ?? '') > Date.now())) actions.push(result.value)
   })
   return { actions, partial: failed.length > 0, failed, attempted: requests.length }
 }

@@ -24,7 +24,8 @@ const assets = ['solana', 'bitcoin'].map(key => ({
 }));
 const post = { id: 'update', entityName: 'Solana', entitySlug: 'solana' };
 
-async function mount(read: (path: string) => Destinations | Promise<Destinations>, comparing = false) {
+async function mount(read: (path: string) => Destinations | Promise<Destinations>, comparing = false, story?: { asset?: number },
+  origin?: { returnStorySlug: string; onReturnStory: () => void }) {
   const routes: unknown[] = [];
   const paths: string[] = [];
   let paused = 0;
@@ -34,25 +35,30 @@ async function mount(read: (path: string) => Destinations | Promise<Destinations
     'expo-router': { useRouter: () => ({ push: (route: unknown) => routes.push(route) }) },
     'react-native-svg': { SvgXml: 'Svg' }, '@expo/vector-icons/MaterialIcons': { default: 'Icon' },
     '../../home/marketBrandAssets': {}, '../feed-design': { FEED_TOKENS: { colors: {} } },
-    '../feed-stories': { storyHref: (slug: string) => '/story/' + slug }, '../timeline': { sampleTimeline: false },
+    '../feed-stories': { storyHref: (slug: string) => '/story/' + slug }, '../timeline': { sampleTimeline: !!story || !!origin },
     '../latest-destination-model': model, './feed-section-state': { FeedSectionState: 'State' },
     '../use-replay': { readFeed: (path: string) => { paths.push(path); return read(path); } },
   };
-  const exports: { LatestDestinations?: React.ComponentType<Record<string, unknown>> } = {};
+  const exports: Record<string, React.ComponentType<Record<string, unknown>>> = {};
   runInNewContext(compiled, { exports, AbortController, setTimeout, clearTimeout, require: (key: string) => {
     assert.ok(key in mocks, 'Unexpected dependency ' + key);
     return mocks[key];
   } });
-  const Component = exports.LatestDestinations!;
-  function Detail({ active }: { active: boolean }) {
+  const Component = story ? exports.StoryDestinations! : exports.LatestDestinations!;
+  function Detail({ active, index = story?.asset }: { active: boolean; index?: number }) {
     const [expanded, onExpand] = React.useState<string | null>(null);
-    return React.createElement(Component, { post, active, comparing, expanded, onExpand, assets, pause: () => paused++ });
+    if (story) return React.createElement(Component, { active, name: post.entityName, slug: post.entitySlug,
+      asset: index === undefined ? undefined : assets[index] });
+    return React.createElement(Component, { ...origin, post, active, comparing, expanded, onExpand, assets, pause: () => paused++ });
   }
   let renderer!: ReactTestRenderer;
   await act(async () => { renderer = create(React.createElement(Detail, { active: true })); });
   const find = (accessibilityLabel: string) => renderer.root.findByProps({ accessibilityLabel });
   return {
-    routes, paths, find, pauses: () => paused,
+    routes, paths, find,
+    panel: () => renderer.root.find(node => typeof node.props.onLayout === 'function'),
+    select: (index: number) => act(async () => { renderer.update(React.createElement(Detail, { active: true, index })); }),
+    pauses: () => paused,
     labels: () => renderer.root.findAllByType('Pressable' as never).map(row => row.props.accessibilityLabel),
     press: (label: string) => act(async () => { await find(label).props.onPress(); }),
     retry: () => act(async () => { renderer.root.findByType('State' as never).props.onRetry(); }),
@@ -166,5 +172,85 @@ test('failed recheck preserves working groups and retries that group alone', asy
   assert.match(view.paths.at(-1)!, /&retry=phoenix$/);
   assert.ok(view.find('SOL perpetual · Phoenix'));
   assert.ok(view.find('Solana · Developing story'));
+  await view.close();
+});
+
+test('story checks run in Latest sample mode, omit absent assets and exclude self-links', async () => {
+  const view = await mount(() => ({ ...phoenix, related: [
+    { kind: 'story', id: 'solana' }, { kind: 'activity', id: SOL_MINT },
+  ] }), false, {});
+  assert.deepEqual(view.paths, ['/feed/destinations?subjectType=story&subjectId=solana']);
+  assert.equal(view.labels().length, catalog.length);
+  assert.equal(view.labels()[0], 'Open Phoenix');
+  await view.press('Open Phoenix');
+  assert.deepEqual(view.routes, ['/markets/phoenix']);
+  await view.close();
+});
+
+test('story rechecks the selected asset, retries a failed group and never redirects an expired shortcut', async () => {
+  let result: Destinations = { ...phoenix, partial: true, failed: ['phoenix'] };
+  const view = await mount(() => result, false, { asset: 0 });
+  const path = '/feed/destinations?subjectType=story&subjectId=solana&assetId=solana';
+  assert.deepEqual(view.paths, [path]);
+  assert.equal(view.labels()[0], 'Open Phoenix');
+  result = phoenix;
+  await view.retry();
+  assert.equal(view.labels()[0], 'SOL perpetual · Phoenix');
+  result = empty;
+  await view.press('SOL perpetual · Phoenix');
+  assert.deepEqual(view.paths, [path, path + '&retry=phoenix', path + '&retry=phoenix']);
+  assert.deepEqual(view.routes, []);
+  await view.close();
+});
+
+test('pending story rechecks cannot navigate after blur or a change of asset', async () => {
+  for (const blur of [true, false]) {
+    let complete!: (data: Destinations) => void;
+    const pending = new Promise<Destinations>(resolve => { complete = resolve; });
+    const view = await mount(path => path.includes('retry=') ? pending : phoenix, false, { asset: 0 });
+    let tap!: Promise<void>;
+    await act(async () => { tap = view.find('SOL perpetual · Phoenix').props.onPress(); });
+    if (blur) await view.active(false);
+    else await view.select(1);
+    await act(async () => { complete(phoenix); await tap; });
+    assert.deepEqual(view.routes, []);
+    assert.equal(view.labels()[0], 'Open Phoenix');
+    if (!blur) assert.match(view.paths.at(-1)!, /assetId=bitcoin$/);
+    await view.close();
+  }
+});
+
+test('returning to a story keeps measured height and hides stale targets until refresh', async () => {
+  let complete!: (data: Destinations) => void;
+  const pending = new Promise<Destinations>(resolve => { complete = resolve; });
+  let refresh = false;
+  const view = await mount(() => refresh ? pending : phoenix, false, { asset: 0 });
+  await act(async () => { view.panel().props.onLayout({ nativeEvent: { layout: { height: 180 } } }); });
+  await view.active(false);
+  refresh = true;
+  await view.active(true);
+  assert.equal(view.panel().props.style[1].minHeight, 180);
+  assert.equal(view.labels()[0], 'Open Phoenix');
+  await act(async () => { complete(phoenix); });
+  assert.equal(view.labels()[0], 'SOL perpetual · Phoenix');
+  await view.press('SOL perpetual · Phoenix');
+  assert.equal(view.routes.length, 1);
+  await view.close();
+});
+
+test('an original update returns to its source story only after revalidation', async () => {
+  let returned = 0;
+  const current: Destinations = { ...empty, related: [{ kind: 'story', id: 'solana' }] };
+  let result = current;
+  const view = await mount(() => result, false, undefined, {
+    returnStorySlug: 'solana', onReturnStory: () => { returned++; },
+  });
+  await view.press('Solana · Developing story');
+  assert.equal(returned, 1);
+  assert.match(view.paths.at(-1)!, /subjectType=update&subjectId=update&assetId=solana&retry=story$/);
+  result = empty;
+  await view.press('Solana · Developing story');
+  assert.equal(returned, 1);
+  assert.deepEqual(view.routes, []);
   await view.close();
 });

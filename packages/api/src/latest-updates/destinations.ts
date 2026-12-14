@@ -1,9 +1,10 @@
 import { reviewedLinks, resolveReviewedLinks, type ReviewedReaders } from './reviewed-links.js'
 import { Hono } from 'hono'
 import { createSupabaseRest } from '@myboon/shared/supabase-rest'
-import { editorialIdentities, eligibleActionKinds, reviewedPhoenixSymbol, type TimelineAsset } from '@myboon/shared/latest-updates'
+import { coinIdentity, editorialIdentities, eligibleActionKinds, reviewedPhoenixSymbol, type TimelineAsset } from '@myboon/shared/latest-updates'
 import type { MarketAction } from '@myboon/shared/market-data'
 import { fetchJupiterTokenBatch } from '../tokens/jupiter-tokens.js'
+import type { AssetLink } from '../stories/spot.js'
 import { loadTimelineUpdate } from './timeline.js'
 
 type Reader = <T>(table:string,params:URLSearchParams)=>Promise<T[]>
@@ -19,6 +20,8 @@ interface Options {
 }
 type Related = {kind:'story'|'calendar'|'activity',id:string,date?:string}
 const slug = /^[a-z0-9][a-z0-9-]{0,95}$/
+// Keep in sync with /stories/:storySlug.
+const storySlug = /^[a-z0-9](?:[a-z0-9-]{0,126}[a-z0-9])?$/
 const groups = ['story', 'calendar', 'activity', 'jupiter', 'phoenix', 'pool', 'prediction'] as const
 type Group = typeof groups[number]
 
@@ -38,21 +41,26 @@ export function createDestinations(options:Options) {
   })
   routes.get('/feed/destinations',async c=>{
     c.header('Cache-Control','no-store')
+    if (['subjectType','subjectId','assetId','retry'].some(key => (c.req.queries(key)?.length ?? 0) > 1)) {
+      return c.json({error:'Invalid subject'},400)
+    }
     const {subjectType,subjectId,assetId,retry} = c.req.query()
     const requested = retry?.split(',')
-    if (requested && (requested.length > groups.length || requested.some(key => !groups.some(group => key === group)))) {
+    if (requested && (new Set(requested).size !== requested.length ||
+        requested.some(key => !groups.some(group => key === group)))) {
       return c.json({error:'Invalid subject'},400)
     }
     // A retry narrows independent reads only. Always revalidate public status and attachment ownership.
     const wants = (group: Group) => !requested || requested.includes(group)
     const story = subjectType==='story'
-    if ((!story && subjectType!=='update') || !subjectId || !slug.test(subjectId) ||
-        (assetId!==undefined && !slug.test(assetId))) return c.json({error:'Invalid subject'},400)
+    const storyAsset = story && assetId ? coinIdentity(assetId) : undefined
+    if ((!story && subjectType!=='update') || !subjectId || !(story ? storySlug : slug).test(subjectId) ||
+        (assetId!==undefined && (story ? !storyAsset : !slug.test(assetId)))) return c.json({error:'Invalid subject'},400)
     const missing = ()=>c.json({error:'Subject unavailable'},404)
     try {
       const post = story ? null : await loadTimelineUpdate(read,subjectId)
       const entitySlug = story ? subjectId : post?.entitySlug
-      if (!entitySlug || !slug.test(entitySlug)) return missing()
+      if (!entitySlug || (!story && !slug.test(entitySlug))) return missing()
       let selected: TimelineAsset | undefined = post?.assets?.find(asset => asset.assetKey === assetId)
       if (!story && assetId && !selected) return missing()
       const [entity] = await read<{id:string}>('entities',new URLSearchParams({
@@ -69,21 +77,23 @@ export function createDestinations(options:Options) {
         try { return await load() }
         catch { failed.push(group) }
       }
-      const publicStory = () => read('public_story_items',new URLSearchParams({
+      const publicStory = async () => (await read<{main_entity_id:string}>('public_story_items',new URLSearchParams({
         select:'main_entity_id',main_entity_id:'eq.'+entity.id,limit:'1',
-      }))
+      }))).some(item => item.main_entity_id === entity.id)
       const visible = story ? await publicStory() : await check('story', publicStory)
       if (story) {
-        if (!visible?.length) return missing()
-        if (assetId) {
-          const keys = await read<{asset_key:string}>('entity_assets',new URLSearchParams({
-            select:'asset_key',entity_id:'eq.'+entity.id,order:'rank.asc',limit:'3',
+        if (!visible) return missing()
+        if (storyAsset) {
+          const attachments = await read<AssetLink>('entity_assets',new URLSearchParams({
+            select:'entity_id,rank,asset_key',entity_id:'eq.'+entity.id,order:'rank.asc',limit:'3',
           }))
-          if (!keys.some(key => key.asset_key === assetId)) return missing()
-          const identity = editorialIdentities.find(a => a.assetKey === assetId)
-          if (identity) selected = {...identity,chart:null,actions:eligibleActionKinds(assetId)}
+          const owned = attachments.filter(row => row.entity_id === entity.id && [1,2,3].includes(row.rank))
+          const [match, duplicate] = owned.filter(row => row.asset_key === storyAsset.assetKey)
+          if (!match || duplicate || owned.some(row => row !== match && row.rank === match.rank)) return missing()
+          // A Story may attach any exact coin key. Only reviewed keys have venue capabilities.
+          selected = {...storyAsset,chart:null,actions:eligibleActionKinds(storyAsset.assetKey)}
         }
-      } else if (visible?.length) related.push({kind:'story',id:entitySlug})
+      } else if (visible) related.push({kind:'story',id:entitySlug})
       if (post) {
         const releases = await check('calendar', () => read<{release_date:string,source_event_id:string}>('event_releases',new URLSearchParams({
           select:'release_date,source_event_id',entity_id:'eq.'+entity.id,update_id:'eq.'+post.id,limit:'2',
@@ -118,7 +128,7 @@ export function createDestinations(options:Options) {
       failed.push(...extras.failed)
       attempted += extras.attempted
       if (attempted && failed.length === attempted) return c.json({error:'Destinations unavailable',failed},503)
-      return c.json({actions,related,entitySlug:visible?.length ? entitySlug : null,partial:failed.length > 0,failed,asOf:new Date().toISOString()})
+      return c.json({actions,related,entitySlug:visible ? entitySlug : null,partial:failed.length > 0,failed,asOf:new Date().toISOString()})
     } catch {return c.json({error:'Destinations unavailable'},503)}
   })
   return routes

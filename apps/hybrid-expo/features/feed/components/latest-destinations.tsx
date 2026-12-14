@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -23,12 +23,14 @@ const marks = {
   orca: ORCA_MARK_SVG, raydium: RAYDIUM_MARK_SVG, kamino: KAMINO_MARK_SVG,
 };
 
-type Props = {
+type StoryReturn = { returnStorySlug?: string; onReturnStory?: () => void };
+
+type Props = StoryReturn & {
   post: TimelineUpdate; assets: TimelineAsset[]; active: boolean; pause: () => void;
   comparing: boolean; expanded: string | null; onExpand: (key: string | null) => void;
 };
 
-export function LatestDestinations({ post, assets, active, pause, comparing, expanded, onExpand }: Props) {
+export function LatestDestinations({ post, assets, active, pause, comparing, expanded, onExpand, returnStorySlug, onReturnStory }: Props) {
   const selected = comparing ? assets.find(a => a.assetKey === expanded) : assets[0];
   return <View style={styles.section}>
     <Text accessibilityRole="header" style={styles.heading}>Take action</Text>
@@ -41,26 +43,47 @@ export function LatestDestinations({ post, assets, active, pause, comparing, exp
         <Text style={styles.link}>{open ? '−' : '+'}</Text>
       </Pressable>;
     }) : null}
-    <Targets key={JSON.stringify([post.id, selected?.assetKey])} post={post} asset={selected} active={active} pause={pause} />
+    <Targets key={JSON.stringify([post.id, selected?.assetKey])}
+      subjectType="update" id={post.id} postSlug={post.entitySlug} name={post.entityName} asset={selected}
+      active={active} pause={pause} returnStorySlug={returnStorySlug} onReturnStory={onReturnStory} />
   </View>;
 }
 
-function Targets({ post, asset, active, pause }: Pick<Props, 'post' | 'active' | 'pause'> & { asset?: TimelineAsset }) {
+type StoryProps = { slug: string; name: string; asset?: TimelineAsset; active: boolean };
+
+export function StoryDestinations({ slug, name, asset, active }: StoryProps) {
+  return <View style={styles.section}>
+    <Text accessibilityRole="header" style={styles.heading}>Take action</Text>
+    <Targets key={JSON.stringify([slug, asset?.assetKey])}
+      subjectType="story" id={slug} name={name} asset={asset} active={active} />
+  </View>;
+}
+
+function Targets({ subjectType, id, postSlug, name, asset, active, pause, returnStorySlug, onReturnStory }: StoryReturn & {
+  subjectType: 'story' | 'update'; id: string; postSlug?: string; name: string;
+  asset?: TimelineAsset; active: boolean; pause?: () => void;
+}) {
   const router = useRouter();
+  const enabled = subjectType === 'story' || !!returnStorySlug || !sampleTimeline;
+  const [loading, setLoading] = useState(enabled);
+  const [retrying, setRetrying] = useState(false);
+  const [height, setHeight] = useState(0);
+  const assetKey = asset?.assetKey;
   const [data, setData] = useState<Destinations | null>(null);
   const [error, setError] = useState(false);
   const [notice, setNotice] = useState('');
   const [checking, setChecking] = useState<Group | null>(null);
   const request = useRef<AbortController | null>(null);
 
-  const load = useCallback(async (previous: Destinations | null, retry?: Group[]) => {
+  const load = useCallback(async (previous: Destinations | null, retry?: Group[], isRetry = false) => {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
+    setRetrying(isRetry);
     setNotice('');
     setChecking(retry?.length === 1 ? retry[0]! : null);
     try {
-      const result = await readFeed<Destinations>(destinationPath(post.id, asset, retry), controller.signal);
+      const result = await readFeed<Destinations>(destinationPath(subjectType, id, assetKey, retry), controller.signal);
       if (controller.signal.aborted) return;
       const next = mergeDestinations(previous, result, retry);
       setData(next);
@@ -73,14 +96,23 @@ function Targets({ post, asset, active, pause }: Pick<Props, 'post' | 'active' |
         setError(true);
       }
     } finally {
-      if (!controller.signal.aborted) setChecking(null);
+      if (!controller.signal.aborted) {
+        setChecking(null);
+        setLoading(false);
+        setRetrying(false);
+      }
     }
-  }, [post.id, asset]);
+  }, [subjectType, id, assetKey]);
 
-  useEffect(() => {
-    if (active && !sampleTimeline) void load(null);
-    return () => { request.current?.abort(); setData(null); };
-  }, [active, load]);
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    setLoading(true);
+    setData(null);
+    setError(false);
+    setNotice('');
+    if (active) void load(null);
+    return () => request.current?.abort();
+  }, [active, enabled, load]);
 
   const prediction = data?.actions.find(a => a.kind === 'prediction')?.endDate;
   useEffect(() => {
@@ -96,32 +128,39 @@ function Targets({ post, asset, active, pause }: Pick<Props, 'post' | 'active' |
   }, [prediction]);
 
   async function navigate(push: () => void, check?: { group: Group; valid: (next: Destinations | null) => boolean }) {
-    pause();
+    if (!active) return;
+    pause?.();
     if (check) {
-      const next = await load(data, [check.group]);
+      const pending = load(data, [check.group]);
+      const controller = request.current;
+      const next = await pending;
+      if (controller?.signal.aborted) return;
       if (next === undefined || next?.failed.includes(check.group)) return;
       if (!check.valid(next)) {
         setNotice('This destination is no longer available.');
         return;
       }
     }
-    request.current?.abort();
+    if (!loading) request.current?.abort();
     setChecking(null);
+    setRetrying(false);
     try { push(); } catch { setNotice('Could not open. Tap again to retry.'); }
   }
 
   const apps = orderedApps();
   const exact = shortcuts(asset, data).filter(item => apps.some(app => app.id === item.app));
-  const related = exploring(post.entitySlug, asset, data);
-  return <>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
+  const related = exploring(postSlug, asset, data);
+  // Preserve scroll position while refreshing without leaving old links actionable.
+  return <View style={[styles.section, loading && { minHeight: height }]}
+    onLayout={event => { if (!loading) setHeight(event.nativeEvent.layout.height); }}>
+    <ScrollView style={styles.scroller} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.strip}>
       {apps.map(entry => {
         const target = exact.find(item => item.app === entry.id);
         const readOnly = entry.purpose.includes('Read only');
         const busy = target?.group === checking;
         const label = target ? target.label + ' · ' + entry.name : 'Open ' + entry.name + (readOnly ? ' · Read only' : '');
         return <Pressable key={entry.id} accessibilityRole="button" accessibilityLabel={label}
-          accessibilityState={{ busy }} disabled={busy}
+          accessibilityState={{ busy }} disabled={!active || busy}
           style={({ pressed }) => [styles.app, target && styles.exact, (pressed || busy) && styles.pressed]}
           onPress={() => target
             ? navigate(() => router.push(target.route), {
@@ -132,40 +171,45 @@ function Targets({ post, asset, active, pause }: Pick<Props, 'post' | 'active' |
             ? <MaterialIcons name={entry.id === 'spot' ? 'show-chart' : 'swap-horiz'} color={c.accent} size={25} />
             : <SvgXml xml={marks[entry.id]} width={24} height={24} />}
           <Text style={[styles.caption, target && styles.highlight]}>{busy ? 'Checking…' : entry.name}</Text>
-          {target || readOnly ? <Text style={[styles.caption, target && styles.highlight]}>
-            {target ? (target.group === 'prediction' ? 'Question' : asset?.symbol) : 'Read only'}
-          </Text> : null}
+          <Text style={[styles.caption, target && styles.highlight]}>
+            {target ? (target.group === 'prediction' ? 'Question' : asset?.symbol) : readOnly ? 'Read only' : 'Open app'}
+          </Text>
         </Pressable>;
       })}
     </ScrollView>
+    {loading ? <Text accessibilityLiveRegion="polite" style={styles.detail}>Checking shortcuts…</Text> : null}
     {exact.filter(item => item.group === 'prediction' || item.group === 'pool').map(item =>
       <Text key={item.app} style={styles.detail}>{item.label}</Text>)}
     {related.length ? <Text accessibilityRole="header" style={styles.heading}>Continue exploring</Text> : null}
     {related.map(link => {
-      const label = link.kind === 'story' ? post.entityName + ' · Developing story'
+      const label = link.kind === 'story' ? name + ' · Developing story'
         : link.kind === 'activity' ? asset?.name + ' · Activity' : 'Calendar · ' + link.date;
       return <Pressable key={link.kind} accessibilityRole="link" accessibilityLabel={label}
-        accessibilityState={{ busy: checking === link.kind }} disabled={checking === link.kind}
+        accessibilityState={{ busy: checking === link.kind }} disabled={!active || checking === link.kind}
         style={({ pressed }) => [styles.row, pressed && styles.pressed]}
         onPress={() => navigate(() => {
-          if (link.kind === 'story') router.push(storyHref(link.id));
-          else if (link.kind === 'activity') router.push({ pathname: '/feed', params: { tab: 'Activity', mint: link.id } });
+          if (link.kind === 'story') {
+            if (link.id === returnStorySlug && onReturnStory) onReturnStory();
+            else router.push(storyHref(link.id));
+          } else if (link.kind === 'activity') router.push({ pathname: '/feed', params: { tab: 'Activity', mint: link.id } });
           else router.push({ pathname: '/feed', params: { tab: 'Calendar', eventId: link.id, day: link.date } });
         }, {
-          group: link.kind, valid: next => exploring(post.entitySlug, asset, next)
+          group: link.kind, valid: next => exploring(postSlug, asset, next)
             .some(item => item.kind === link.kind && item.id === link.id && item.date === link.date),
         })}>
         <Text style={styles.link}>{label}{checking === link.kind ? ' · Checking…' : '  ›'}</Text>
       </Pressable>;
     })}
     {notice ? <Text accessibilityLiveRegion="polite" style={styles.detail}>{notice}</Text> : null}
-    {error ? <FeedSectionState title="Some destinations unavailable" onRetry={() => void load(data, data?.failed)} /> : null}
-  </>;
+    {error ? <FeedSectionState title="Some destinations unavailable" loading={retrying}
+      onRetry={retrying ? undefined : () => void load(data, data?.failed, true)} /> : null}
+  </View>;
 }
 
 const styles = StyleSheet.create({
   section: { gap: 6 },
   heading: { fontWeight: '700', fontSize: 17, color: c.text, marginTop: 8 },
+  scroller: { flexGrow: 0 },
   strip: { gap: 6, paddingVertical: 4 },
   app: { minWidth: 58, minHeight: 44, padding: 6, gap: 3, alignItems: 'center', backgroundColor: c.card,
     borderRadius: 8, borderWidth: 1, borderColor: c.border },
