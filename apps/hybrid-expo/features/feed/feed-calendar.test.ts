@@ -830,16 +830,16 @@ test('eventWhen labels date-only events by their local day', { skip: IST_SKIP },
   assert.equal(eventWhen(economic('2026-10-29', null), istNow), '1d ago');
   assert.equal(eventWhen(economic('2026-10-27', null), istNow), '3d ago');
   // Ahead: counts to the end of that local day (23:59:59 IST).
-  assert.equal(eventWhen(economic('2026-11-01', null), istNow), 'in 2d 06h');
-  assert.equal(eventWhen(economic('2026-10-31', null), istNow), 'in 1d 06h');
+  assert.equal(eventWhen(economic('2026-11-01', null), istNow), 'in 2d');
+  assert.equal(eventWhen(economic('2026-10-31', null), istNow), 'in 1d');
   assert.equal(eventWhen(economic('not-a-date', null), istNow), '');
 });
 test('eventCountdown labels date-only events in caps', { skip: IST_SKIP }, () => {
   assert.equal(eventCountdown(economic('2026-10-30', null), istNow), 'TODAY');
   assert.equal(eventCountdown(economic('2026-10-29', null), istNow), '1D AGO');
   assert.equal(eventCountdown(economic('2026-10-27', null), istNow), '3D AGO');
-  assert.equal(eventCountdown(economic('2026-11-01', null), istNow), '2D 06H');
-  assert.equal(eventCountdown(economic('2026-10-31', null), istNow), '1D 06H');
+  assert.equal(eventCountdown(economic('2026-11-01', null), istNow), '2D');
+  assert.equal(eventCountdown(economic('2026-10-31', null), istNow), '1D');
   assert.equal(eventCountdown(economic('not-a-date', null), istNow), '');
 });
 

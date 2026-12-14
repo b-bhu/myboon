@@ -5,7 +5,8 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { fetchCalendar } from './calendar.api';
-import type { CalendarEvent } from './calendar.types';
+import { refreshedOccurrence } from './calendar-occurrence';
+import type { CalendarEvent, CalendarResult } from './calendar.types';
 import { eventCardMeta, eventCardSummary, eventImpactPips, eventLocalDate, eventLocalTime, eventWhen, eventsByDay, isHighImpact, localDateKey, monthGrid, monthRange, shiftDate, shiftMonth } from './feed-calendar';
 import { FEED_TOKENS, monoFontFamily } from './feed-design';
 import { useFeedSection } from './use-feed-section';
@@ -24,7 +25,7 @@ function ImpactPips({ filled }: { filled: number }) {
   return (
     <View style={styles.pipRow} accessibilityElementsHidden>
       {Array.from({ length: 3 }, (_, index) => (
-        <View key={index} style={[styles.pip, index < filled ? styles.pipOn : null]} />
+        <View key={index} style={[styles.pip, index < filled && styles.pipOn, filled === 3 && styles.pipHigh]} />
       ))}
     </View>
   );
@@ -45,11 +46,13 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
   );
   const monthDate = monthRange(selectedDay).from;
   const [sheetEvent, setSheetEvent] = useState<CalendarEvent | null>(null);
+  const [withdrawn, setWithdrawn] = useState(false);
   const [pendingEventId, setPendingEventId] = useState(eventId);
   const scroll = useRef<ScrollView>(null);
 
   // A manual choice supersedes a reminder even if its request is still pending.
   const selectDay = useCallback((date: string) => {
+    setWithdrawn(false);
     setPendingEventId(undefined);
     setSelectedDay(date);
   }, []);
@@ -57,6 +60,16 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
     selectDay(eventLocalDate(event));
     setSheetEvent(event);
   }, [selectDay]);
+  const refreshEvent = useCallback((result: CalendarResult) => {
+    if (!sheetEvent) return;
+    const next = refreshedOccurrence(sheetEvent, result);
+    if (next === sheetEvent) return;
+    if (next) openEvent(next);
+    else {
+      setSheetEvent(null);
+      setWithdrawn(true);
+    }
+  }, [openEvent, sheetEvent]);
   const goToDay = (date: string) => {
     selectDay(date);
     scroll.current?.scrollTo({ y: 0, animated: false });
@@ -115,6 +128,7 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
         </View>
       </View>
       {/* Each month gets a fresh section and cancels the previous month's reads. */}
+      {withdrawn && <Text accessibilityLiveRegion="polite" style={styles.sourceNote}>This event is no longer on the schedule.</Text>}
       <CalendarMonth
         key={monthDate}
         monthDate={monthDate}
@@ -124,13 +138,14 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
         scroll={scroll}
         selectDay={selectDay}
         openEvent={openEvent}
+        refreshEvent={refreshEvent}
       />
       <CalendarEventSheet event={sheetEvent} active={active} onClose={() => setSheetEvent(null)} />
     </View>
   );
 }
 
-function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, selectDay, openEvent }: {
+function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, selectDay, openEvent, refreshEvent }: {
   monthDate: string;
   selectedDay: string;
   active: boolean;
@@ -138,6 +153,7 @@ function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, select
   scroll: RefObject<ScrollView | null>;
   selectDay: (date: string) => void;
   openEvent: (event: CalendarEvent) => void;
+  refreshEvent: (result: CalendarResult) => void;
 }) {
   const fetchMonth = useCallback((signal: AbortSignal) => {
     const range = monthRange(monthDate);
@@ -146,12 +162,23 @@ function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, select
     // best-effort requests; the month request owns status and errors.
     const before = shiftDate(range.from, -1);
     const after = shiftDate(range.to, 1);
-    const edge = (day: string) => fetchCalendar(day, day, signal).then((result) => result.events).catch(() => []);
+    // Never extend the authoritative range across a failed edge read.
+    // Doing so would silently cancel reminders on that day.
+    const edge = (day: string) => fetchCalendar(day, day, signal).then(result =>
+      result.status === 'ready' && !result.stale && !result.partial &&
+      ['economic', 'earnings'].every(type => result.sources.some(source =>
+        source.type === type && source.status === 'ready' && source.invalidEvents === 0)) ? result : null
+    ).catch(() => null);
     return Promise.all([fetchCalendar(range.from, range.to, signal), edge(before), edge(after)])
       .then(([month, early, late]) => {
-        const seen = new Set(month.events.map((event) => event.id));
-        const extra = [...early, ...late].filter((event) => !seen.has(event.id));
-        return { ...month, range: { ...month.range, from: before, to: after }, events: [...extra, ...month.events] };
+        if (month.status === 'unavailable') throw new Error('Calendar unavailable');
+        const seen = new Set(month.events.map(event => event.id));
+        const extra = [...(early?.events ?? []), ...(late?.events ?? [])].filter(event => !seen.has(event.id));
+        return {
+          ...month,
+          range: { ...month.range, from: early ? before : range.from, to: late ? after : range.to },
+          events: [...extra, ...month.events],
+        };
       });
   }, [monthDate]);
   const section = useFeedSection(fetchMonth, active);
@@ -162,7 +189,12 @@ function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, select
   useEffect(() => {
     if (active && data) reconcileReminders(data);
   }, [active, data]);
-  const usable = !!data && data.status !== 'unavailable';
+  useEffect(() => {
+    if (active && data) refreshEvent(data);
+  }, [active, data, refreshEvent]);
+  const usable = !!data;
+  const missingEdge = data && ((selectedDay === from && data.range.from === from) ||
+    (selectedDay === to && data.range.to === to));
 
   const linked = eventId ? data?.events.find(item => item.id === eventId) : undefined;
   useEffect(() => {
@@ -180,14 +212,14 @@ function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, select
     }))
     : {};
   const dayEvents = byDay[selectedDay] ?? [];
-  const sourceNotes = usable
-    ? data.sources.filter((source) => source.status !== 'ready')
-      .map((source) => `${source.type === 'earnings' ? 'Earnings' : 'Economic'} ${source.status}`).join(' · ')
-    : '';
+  const incomplete = data && (data.partial || data.status === 'partial' || missingEdge);
+  const warning = section.error || data?.stale || data?.status === 'stale'
+    ? 'Showing the last available schedule.'
+    : incomplete ? 'Some events may be missing.' : '';
 
   return (
     <>
-      {eventId && usable && !linked ? <Text style={styles.barLabel}>This occurrence is unavailable.</Text> : null}
+      {eventId && usable && !linked && !warning ? <Text style={styles.sourceNote}>This occurrence is unavailable.</Text> : null}
       <ScrollView
         ref={scroll}
         showsVerticalScrollIndicator={false}
@@ -235,7 +267,7 @@ function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, select
                       isToday && styles.chipToday,
                     ]}
                   >
-                    <Text style={[styles.cellDate, isPast ? styles.cellDim : null]}>
+                    <Text style={[styles.cellDate, isPast && !isSelected ? styles.cellDim : null]}>
                       {Number(cell.date.slice(8))}
                     </Text>
                     <View
@@ -252,11 +284,12 @@ function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, select
         {section.error && !data ? (
           <FeedSectionState title="Calendar unavailable" text="Calendar could not be loaded." onRetry={() => { void section.load(); }} />
         ) : null}
-        {data?.status === 'unavailable' ? (
-          <FeedSectionState title="Calendar unavailable" text="Calendar could not be loaded." onRetry={() => { void section.load(); }} />
+        {data && warning ? (
+          <Pressable accessibilityRole="button" onPress={() => { void section.load(); }} style={styles.warning}>
+            <Text style={styles.sourceNote}>{warning}</Text>
+            <Text style={styles.todayLabel}>Try again</Text>
+          </Pressable>
         ) : null}
-        {section.error && data ? <Text selectable style={styles.sourceNote}>Refresh failed; showing saved schedule.</Text> : null}
-        {usable && sourceNotes ? <Text selectable style={styles.sourceNote}>{sourceNotes}</Text> : null}
         {usable ? (
           <View style={styles.dayBlock}>
             <View style={styles.dayHeading}>
@@ -267,7 +300,8 @@ function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, select
             </View>
             {dayEvents.length ? dayEvents.map((event) => {
               const summary = eventCardSummary(event);
-              const time = eventLocalTime(event);
+              const localTime = eventLocalTime(event);
+              const time = localTime === 'All day' ? 'Time unconfirmed' : localTime;
               const impact = eventImpactPips(event);
               const label = [
                 event.title, calendarDateLabel(selectedDay, { weekday: 'short', day: 'numeric', month: 'long' }),
@@ -284,7 +318,7 @@ function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, select
                     <Text style={styles.eventTime}>{[time, summary.context].filter(Boolean).join(' · ')}</Text>
                     {impact > 0 && (
                       <View style={styles.impact}>
-                        <Text style={styles.impactText}>{IMPACT_LABELS[impact]}</Text>
+                        <Text style={[styles.impactText, impact === 3 && styles.highImpact]}>{IMPACT_LABELS[impact]}</Text>
                         <ImpactPips filled={impact} />
                       </View>
                     )}
@@ -303,7 +337,7 @@ function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, select
                 </FeedBox>
               );
             }) : (
-              <FeedSectionState title="No events this day" />
+              warning ? null : <FeedSectionState title="No events this day" />
             )}
           </View>
         ) : null}
@@ -458,6 +492,7 @@ const styles = StyleSheet.create({
     borderRadius: FEED_TOKENS.radius.chip,
   },
   chipSelected: {
+    borderColor: FEED_TOKENS.colors.textDim,
     backgroundColor: FEED_TOKENS.colors.lift,
   },
   chipToday: {
@@ -485,6 +520,7 @@ const styles = StyleSheet.create({
   dotLow: {
     backgroundColor: FEED_TOKENS.colors.textFaint,
   },
+  warning: { minHeight: 44, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   sourceNote: {
     color: FEED_TOKENS.colors.textFaint,
     fontSize: FEED_TOKENS.type.caption,
@@ -532,6 +568,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: FEED_TOKENS.space.sm,
   },
+  highImpact: { color: FEED_TOKENS.colors.accent },
   impactText: {
     color: FEED_TOKENS.colors.textDim,
     fontSize: FEED_TOKENS.type.caption,
@@ -545,6 +582,10 @@ const styles = StyleSheet.create({
     height: 6,
     borderWidth: 1,
     borderColor: FEED_TOKENS.colors.textFaint,
+  },
+  pipHigh: {
+    backgroundColor: FEED_TOKENS.colors.accent,
+    borderColor: FEED_TOKENS.colors.accent,
   },
   pipOn: {
     backgroundColor: FEED_TOKENS.colors.text,

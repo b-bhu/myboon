@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AppState, StyleSheet, View, type ScrollViewProps } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
@@ -26,13 +26,25 @@ const tabs = ['Latest', 'Stories', 'Calendar', 'Activity'].map(label => ({ key: 
 export function FeedTabs({ active, bottomPadding, onScroll }: {
   active: boolean; bottomPadding: number; onScroll?: ScrollViewProps['onScroll'];
 }) {
-  const raw = useLocalSearchParams<{ widget?: string; observed?: string; tab?: string; updateId?: string; eventId?: string; day?: string; mint?: string }>();
-  const params: typeof raw = raw.widget === '1' ? widgetTarget(raw) : raw;
+  const raw = useLocalSearchParams<{ widget?: string; observed?: string; expires?: string; status?: string; tab?: string; updateId?: string; eventId?: string; day?: string; mint?: string }>();
+  // Resolve a widget at entry. Expiry during reading must not close an open sheet.
+  const { widget, tab: targetTab, observed, expires, status, updateId, day, eventId, mint } = raw;
+  const params: typeof raw = useMemo(() => {
+    const target = { tab: targetTab, observed, expires, status, updateId, day, eventId, mint };
+    return widget === '1' ? widgetTarget(target) : target;
+  }, [widget, targetTab, observed, expires, status, updateId, day, eventId, mint]);
+  const calendarEntry = targetTab === 'Calendar' ? JSON.stringify([day, eventId, observed, expires]) : undefined;
   const initial = tabs.find(value => value.key === params.tab)?.key ?? 'Latest';
   const [tab, setTab] = useState(initial);
   const [foreground, setForeground] = useState(AppState.currentState !== 'background');
   const [visited, setVisited] = useState([initial]);
   const storageKey = useReadingKey();
+  // A warm Android intent can update the params of an existing Feed route.
+  useEffect(() => {
+    if (!calendarEntry) return;
+    setVisited(names => names.includes('Calendar') ? names : [...names, 'Calendar']);
+    setTab('Calendar');
+  }, [calendarEntry]);
   useEffect(() => {
     const listener = AppState.addEventListener('change', state => setForeground(state === 'active'));
     return () => listener.remove();
@@ -49,7 +61,7 @@ export function FeedTabs({ active, bottomPadding, onScroll }: {
       return <View key={name} style={{ flex: 1, display: tab === name ? 'flex' : 'none' }}>
         {name === 'Latest' ? <LatestList updateId={params.updateId} key={storageKey} storageKey={storageKey} active={visible} bottomPadding={bottomPadding} onScroll={onScroll} />
           : name === 'Stories' ? <StoryMosaicList active={visible} />
-          : name === 'Calendar' ? <CalendarScreen active={visible} embedded day={params.day} eventId={params.eventId} />
+          : name === 'Calendar' ? <CalendarScreen key={calendarEntry} active={visible} embedded day={params.day} eventId={params.eventId} />
           : <ActivityScreen active={visible} mint={params.mint} />}
       </View>;
     })}

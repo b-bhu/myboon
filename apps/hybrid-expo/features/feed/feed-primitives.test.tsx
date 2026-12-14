@@ -1206,6 +1206,7 @@ test('SampleDataLabel and MockOnly gate the sample tag on the mocks flag', async
 
 function calendarSheet(overrides: PropsTable) {
   const mocks: PropsTable = {
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
     '@react-navigation/native': { useIsFocused: () => true },
     '../feed-stories': { storyHref: (slug: string) => '/story/' + slug },
     './feed-notifications': { ReminderButton: host('Reminder') },
@@ -1216,6 +1217,53 @@ function calendarSheet(overrides: PropsTable) {
   mocks['./ReleaseHistory'] = loadFeedComponent('./components/ReleaseHistory.tsx', { mocks });
   return componentOf(loadFeedComponent('./components/CalendarEventSheet.tsx', { mocks }), 'CalendarEventSheet');
 }
+
+test('Calendar detail ticks while visible and compares a refreshed print without resetting loading history', async t => {
+  const startsAt = '2026-11-12T13:30:00Z';
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse(startsAt) - 60_000 });
+  let reads = 0;
+  const Sheet = calendarSheet({
+    '@/hooks/useFocusedAppStateInterval': loadFeedModule('../../hooks/useFocusedAppStateInterval.ts', { mocks: {
+      'expo-router': { useFocusEffect: (effect: () => () => void) => React.useEffect(effect, [effect]) },
+      'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
+    } }),
+    'expo-router': { useRouter: () => ({}) },
+    './ui/FeedSheet': { FeedSheet: host('Sheet') },
+    './calendar.api': { fetchCalendarHistory: () => { reads++; return new Promise(() => {}); } },
+  });
+  const event = {
+    id: 'ppi', title: 'Producer prices', entitySlug: 'us-ppi', type: 'economic',
+    date: startsAt.slice(0, 10), timePrecision: 'time', startsAt, estimate: 0.2, actual: null, previous: 0, unit: '%',
+  };
+  const renderer = await mount(Sheet, { event });
+  const labels = () => textNodes(renderer).join('');
+  assert.match(labels(), /in 0h 01m.*Forecast0\.2%Previous0%/);
+  assert.equal(renderer.root.findByType('Status' as never).props.loading, true);
+  await act(async () => { t.mock.timers.tick(60_000); });
+  assert.match(labels(), / · now/);
+  await act(async () => renderer.update(React.createElement(Sheet, { event: { ...event, actual: 0 } })));
+  assert.match(labels(), /Actual0%.*0\.2 percentage points below forecast/);
+  assert.equal(reads, 1);
+  await act(() => renderer.unmount());
+});
+
+test('Calendar detail keeps earnings comparisons separate and avoids inventing a release time', async () => {
+  const Sheet = calendarSheet({
+    'expo-router': { useRouter: () => ({}) },
+    './ui/FeedSheet': { FeedSheet: host('Sheet') },
+    './calendar.api': {},
+  });
+  const event = {
+    id: 'earnings', title: 'Quarterly results', symbol: 'ABC', type: 'earnings', date: '2024-11-10',
+    startsAt: null, timePrecision: 'date', epsActual: 0, epsEstimated: -0.25,
+    revenueActual: 1_000_000, revenueEstimated: 2_000_000,
+  };
+  const renderer = await mount(Sheet, { event });
+  const labels = textNodes(renderer).join('');
+  assert.match(labels, /Time unconfirmed.*EPS actual\$0.*\$0\.25 above forecast.*Revenue actual\$1M.*\$1M below forecast/);
+  assert.equal(renderer.root.findAllByType('Status' as never).length, 0);
+  await act(() => renderer.unmount());
+});
 
 test('Calendar Back restores history, disclosures and offset after the native modal unmounts', async () => {
   const event = {
@@ -1323,6 +1371,8 @@ test('Calendar history keeps facts on failure, retries in place and groups verif
   assert.match(labels(), /3\.1%/);
   await act(async () => failure.props.onRetry());
   assert.match(labels(), /Unknown.*3\.9%.*3\.7%.*BTC spot−0\.64%.*BTC perpetual\+0\.41%.*Gold perpetual/);
+  assert.ok(renderer.root.findByProps({ accessibilityLabel: 'BTC spot down 0.64%' }));
+  assert.ok(renderer.root.findByProps({ accessibilityLabel: 'BTC perpetual up 0.41%' }));
   assert.doesNotMatch(labels(), /xyz:|T13:00:00/);
   for (const single of ['US CPI story', 'UTC', 'Hyperliquid', 'CoinGecko']) {
     assert.equal(labels().split(single).length, 2);
@@ -1346,6 +1396,7 @@ test('Calendar history keeps facts on failure, retries in place and groups verif
 
 function calendarScreen(read: (from: string, to: string, signal: AbortSignal) => Promise<unknown[]>) {
   const offsets: number[] = [];
+  const synced: { from: string; to: string }[] = [];
   const ScrollView = React.forwardRef(function CalendarScroll(props: PropsTable, ref) {
     React.useImperativeHandle(ref, () => ({ scrollTo: ({ y }: { y: number }) => offsets.push(y) }));
     return React.createElement('ScrollView', props);
@@ -1355,11 +1406,12 @@ function calendarScreen(read: (from: string, to: string, signal: AbortSignal) =>
     'expo-router': { useRouter: () => ({}) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
-    './components/feed-notifications': { reconcileReminders: () => {} },
+    './components/feed-notifications': { reconcileReminders: (data: { range: { from: string; to: string } }) => synced.push(data.range) },
     './components/feed-section-state': { FeedSectionState: host('SectionState') },
     './calendar.api': {
       fetchCalendar: async (from: string, to: string, signal: AbortSignal) => ({
-        status: 'ready', sources: [], range: { from, to }, events: await read(from, to, signal),
+        status: 'ready', range: { from, to }, events: await read(from, to, signal),
+        sources: ['economic', 'earnings'].map(type => ({ type, status: 'ready', invalidEvents: 0 })),
       }),
     },
     './use-feed-section': loadFeedModule('./use-feed-section.ts', { mocks: {
@@ -1370,8 +1422,77 @@ function calendarScreen(read: (from: string, to: string, signal: AbortSignal) =>
       CalendarEventSheet: host('EventSheet'),
     },
   } }), 'default');
-  return { Calendar, offsets };
+  return { Calendar, offsets, synced };
 }
+
+test('Calendar refreshes an open release, follows a unique correction and retires a withdrawn event', async () => {
+  const event = { id: 'one', title: 'CPI', type: 'economic', country: 'US', date: '2026-12-10',
+    timePrecision: 'time', startsAt: '2026-12-10T09:00:00Z', actual: null as number | null };
+  let events = [event];
+  let offline = false;
+  const { Calendar, synced } = calendarScreen(async (from, to) => {
+    if (offline || from === to) throw new Error('Offline');
+    return events;
+  });
+  const renderer = await mount(Calendar, { embedded: true, day: event.date, eventId: event.id });
+  const selected = () => renderer.root.findByType('EventSheet' as never).props.event;
+  const refresh = () => act(async () => {
+    renderer.root.findByType('ScrollView' as never).props.refreshControl.props.onRefresh();
+  });
+  assert.equal(selected(), event);
+  assert.equal(synced[0].from, '2026-12-01');
+  assert.equal(synced[0].to, '2026-12-31');
+  events = [{ ...event, actual: 0 }];
+  await refresh();
+  assert.equal(selected().actual, 0);
+  events = [{ ...event, id: 'corrected', startsAt: '2026-12-10T10:00:00Z' }];
+  await refresh();
+  assert.equal(selected().id, 'corrected');
+  offline = true;
+  events = [];
+  await refresh();
+  assert.equal(selected().id, 'corrected');
+  offline = false;
+  await refresh();
+  assert.equal(selected(), null);
+  assert.ok(textNodes(renderer).includes('This event is no longer on the schedule.'));
+  await act(() => renderer.unmount());
+});
+
+test('Calendar warm link on a mounted Feed selects the new event once and honours manual tabs', async () => {
+  let params: Record<string, string> = {};
+  const Tabs = componentOf(loadFeedComponent('./FeedScreen.tsx', { mocks: {
+    'react-native': { ...makeReactNativeMocks(), AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
+    'expo-router': { useLocalSearchParams: () => params },
+    '@react-navigation/native': {}, 'react-native-safe-area-context': {},
+    './feed.constants': { FEED_COLORS: TOKEN_COLORS },
+    './use-timeline': { useReadingKey: () => 'test' },
+    './components/FeedHeader': {},
+    './components/ui/SegmentedTabs': { SegmentedTabs: host('Tabs') },
+    './components/latest-list': { LatestList: host('Latest') },
+    './ActivityScreen': {}, './AllStoriesScreen': {},
+    './CalendarScreen': { __esModule: true, default: host('Calendar') },
+  } }), 'FeedTabs');
+  const props = { active: true, bottomPadding: 0 };
+  const renderer = await mount(Tabs, props);
+  const tabs = () => renderer.root.findByType('Tabs' as never).props;
+  const calendar = () => renderer.root.findByType('Calendar' as never).props;
+  const render = () => act(async () => renderer.update(React.createElement(Tabs, props)));
+  assert.equal(tabs().value, 'Latest');
+  params = { tab: 'Calendar', day: '2026-12-10', eventId: 'first' };
+  await render();
+  assert.equal(calendar().active, true);
+  assert.equal(calendar().eventId, 'first');
+  await act(() => tabs().onChange('Latest'));
+  await render();
+  assert.equal(tabs().value, 'Latest');
+  params = { ...params, day: '2026-12-11', eventId: 'second' };
+  await render();
+  assert.equal(tabs().value, 'Calendar');
+  assert.equal(calendar().day, params.day);
+  assert.equal(calendar().eventId, 'second');
+  await act(() => renderer.unmount());
+});
 
 test('Calendar keeps the day across tabs, resets on Today and cancels obsolete month reads', async () => {
   const { localDateKey, monthRange, shiftMonth, shiftDate } = require('./feed-calendar.ts');
@@ -1469,6 +1590,7 @@ test('Calendar agenda labels impact and released values and opens the selected e
     assert.ok(node, title);
     return node;
   };
+  assert.match(card(reported.title).props.accessibilityLabel, /Time unconfirmed/);
   assert.match(card(reported.title).props.accessibilityLabel, /High impact, USD · Actual 340\.73 points · Consensus 340\.6 points/);
   assert.match(card(pending.title).props.accessibilityLabel, /Consensus 340\.6 points · Previous 339\.9 points/);
   assert.doesNotMatch(card(pending.title).props.accessibilityLabel, /impact|Actual/);
