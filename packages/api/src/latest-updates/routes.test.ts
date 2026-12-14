@@ -462,7 +462,7 @@ test('/stories and /stories/:slug are unchanged and never touch the latest-updat
 test('create-app mounts /latest-updates and leaves the /stories mount as it was', () => {
   const source = readFileSync(new URL('../bootstrap/create-app.ts', import.meta.url), 'utf8')
   assert.match(source, /app\.route\('\/latest-updates', createLatestUpdateRoutes\(\{\s*supabaseUrl: config\.supabaseUrl,\s*serviceRoleKey: config\.supabaseServiceRoleKey,\s*\}\)\)/)
-  assert.match(source, /app\.route\('\/stories', createStoryRoutes\(\{\s*supabaseUrl: config\.supabaseUrl,\s*serviceRoleKey: config\.supabaseServiceRoleKey,\s*prices: hyperliquidPrices,\s*\}\)\)/)
+  assert.match(source, /app\.route\('\/stories', createStoryRoutes\(\{\s*supabaseUrl: config\.supabaseUrl,\s*serviceRoleKey: config\.supabaseServiceRoleKey,\s*coingecko,\s*prices: hyperliquidPrices,\s*\}\)\)/)
   // #691: /market/hyperliquid serves the same shared price instance /stories receives.
   assert.match(source, /app\.route\('\/market\/hyperliquid', createHyperliquidRoutes\(\{ prices: hyperliquidPrices \}\)\)/)
 })

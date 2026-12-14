@@ -145,6 +145,42 @@ test('calendar adapter distinguishes 503 unavailable from a successful empty per
   } finally { globalThis.fetch = original; }
 });
 
+test('spot quote refresh stays on the linked coin, preserves reading state and ignores background results', async () => {
+  const original = globalThis.fetch;
+  const requests: URL[] = [];
+  const asOf = new Date(Date.now() - 60_000).toISOString();
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    requests.push(url);
+    if (url.pathname === '/market/snapshots') return Response.json({items:[
+      {assetKey:'wrapped-bitcoin', priceUsd:1, asOf, stale:false},
+      {assetKey:'bitcoin', priceUsd:48000, asOf, change24hPct:2, stale:false},
+    ]});
+    return Response.json({
+      story:{storySlug:'bitcoin', name:'Bitcoin', latestDevelopment:'Latest', eventCount:2, updatedAt:asOf,
+        markets:[{symbol:'coin:bitcoin',displaySymbol:'BTC',displayName:'Bitcoin',rank:1,price:null}]},
+      events:[{text:'Event',eventAt:asOf}],
+    });
+  };
+  let story!: ReturnType<typeof useStoryDetail>;
+  function Harness() { story = useStoryDetail('bitcoin'); return null; }
+  let view!: ReactTestRenderer;
+  try {
+    await act(async () => { view = create(createElement(Harness)); });
+    const previous = story.detail;
+    await act(async () => { await story.refreshMarkets(true, () => false); });
+    assert.equal(story.detail, previous);
+    await act(async () => { await story.refreshMarkets(true); });
+    assert.equal(story.detail?.story.markets[0]?.price,48000);
+    assert.equal(story.detail?.events,previous?.events);
+    assert.equal(story.detail?.pagination,previous?.pagination);
+    assert.deepEqual(requests.slice(1).map(url => url.searchParams.get('assets')),['bitcoin','bitcoin']);
+  } finally {
+    await act(async () => { view.unmount(); });
+    globalThis.fetch = original;
+  }
+});
+
 test('closing/switching/retrying Story aborts older-page requests and cannot leak their failures into the new view', async () => {
   const original = globalThis.fetch;
   let resolveEarlier!: (value: Response) => void;

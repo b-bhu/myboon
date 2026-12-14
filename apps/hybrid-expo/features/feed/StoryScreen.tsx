@@ -29,7 +29,7 @@ export default function StoryScreen() {
   const params = useLocalSearchParams<{ slug?: string | string[]; market?: string | string[] }>();
   const slug = Array.isArray(params.slug) ? params.slug[0] : params.slug;
   const marketParam = Array.isArray(params.market) ? params.market[0] : params.market;
-  const { detail, loading, error, loadingMore, loadMoreError, loadEarlierMemories, retry } = useStoryDetail(slug);
+  const { detail, loading, error, loadingMore, loadMoreError, loadEarlierMemories, retry, refreshMarkets } = useStoryDetail(slug);
   const story = detail?.story ?? null;
   const now = new Date();
   const focused = useIsFocused();
@@ -66,7 +66,7 @@ export default function StoryScreen() {
     openPost(null);
     select(null);
     setOpenEvents({});
-  }, [slug, select]);
+  }, [slug, marketParam, select]);
 
   const share = () => {
     if (!story) return;
@@ -121,7 +121,8 @@ export default function StoryScreen() {
               <Text accessibilityRole="header" style={styles.title}>{story.name}</Text>
             </View>
             {story.markets.length > 0 ? <View onLayout={event => setChartY(event.nativeEvent.layout.y)}>
-              <StoryMarketsSection story={story} marketParam={marketParam} selected={selected} select={select}
+              <StoryMarketsSection key={JSON.stringify([story.storySlug, marketParam])} onRetryQuote={refreshMarkets}
+                story={story} marketParam={marketParam} selected={selected} select={select}
                 publish={publish} openPost={openPost} active={focused} />
             </View> : null}
             <AlertSettings slug={story.storySlug} name={story.name} />

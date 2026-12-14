@@ -137,7 +137,8 @@ export function dropStaleMarketPrices(stories: readonly StorySummary[], now: num
     const markets = story.markets.map((market) => {
       if (market.price === null) return market;
       const snapshotMs = market.asOf == null ? Number.NaN : Date.parse(market.asOf);
-      const stale = !Number.isFinite(snapshotMs) || now - snapshotMs > PRICE_STALE_MS;
+      const maxAge = market.symbol.startsWith('coin:') ? 300_000 : PRICE_STALE_MS;
+      const stale = !Number.isFinite(snapshotMs) || now - snapshotMs > maxAge;
       if (!stale) return market;
       changed = true;
       return { ...market, price: null, change24hPct: null, asOf: null };

@@ -37,6 +37,17 @@ test('toolbar intervals use closed candles, exact event time and tap targets cle
   }
 });
 
+test('timeline selection uses only ranges that have a closed candle for the entry', () => {
+  const { rangeForEvent, spotRanges, storyRanges } = markers;
+  assert.equal(rangeForEvent(spotRanges, range, candle(48).timeMs, now), range);
+  assert.equal(rangeForEvent(spotRanges, range, candle(49).timeMs, now).interval, '4h');
+  assert.equal(rangeForEvent(spotRanges, range, candle(200).timeMs, now).interval, '1d');
+  assert.equal(rangeForEvent(spotRanges, range, candle(2000).timeMs, now), range);
+  assert.equal(rangeForEvent(spotRanges, range, candle(0).timeMs, now), range);
+  assert.equal(rangeForEvent(storyRanges, range, candle(0).timeMs, now).interval, '5m');
+  assert.equal(rangeForEvent(spotRanges, storyRanges[3]!, candle(1).timeMs, now), range);
+});
+
 test('only valid closed candles are reused within the freshness limit', () => {
   const window = cache.closedWindow([candle(2), candle(1), candle(0)], range, now);
   assert.deepEqual(window.candles, [candle(2), candle(1)]);
@@ -49,6 +60,23 @@ test('only valid closed candles are reused within the freshness limit', () => {
     [{ ...candle(2), close: 0 }, candle(1)], [{ ...candle(2), timeMs: candle(2).timeMs + 1 }, candle(1)],
     [{ ...candle(2), high: 90 }, candle(1)], [{ ...candle(2), volume: -1 }, candle(1)],
   ]) assert.throws(() => cache.closedWindow(series, range, now));
+});
+
+test('spot tolerates bounded publication lag but never gaps, including in warm windows', () => {
+  for (const option of markers.spotRanges) {
+    const step = option.hours * hour;
+    const end = Math.floor(now / step) * step;
+    const limit = end + (option.interval === '1d' ? 40 : 20) * 60_000;
+    const bars = [3, 2].map(offset => ({ ...candle(1), timeMs: end - offset * step }));
+    const window = cache.closedWindow(bars, option, limit, true);
+    const entries = cache.storeWindow(new Map(), key, window);
+    assert.deepEqual(cache.currentChart(entries, key, limit, step, true)?.candles, bars);
+    assert.equal(cache.currentChart(entries, key, limit + 1, step, true), undefined);
+    assert.equal(cache.currentChart(entries, key, limit, step), undefined);
+    assert.throws(() => cache.closedWindow(bars, option, limit + 1, true));
+    assert.throws(() => cache.closedWindow(bars, option, limit));
+    assert.throws(() => cache.closedWindow([{ ...candle(1), timeMs: end - 5 * step }, ...bars], option, limit, true));
+  }
 });
 
 test('entries are bounded and isolated by story, symbol, range and exact marker window', () => {
@@ -80,6 +108,8 @@ test('range changes restore the last chart and timeline, ignore late requests an
   const candles: Parameters<typeof pending<MarketCandle[]>>[0] = [];
   const events: Parameters<typeof pending<StoryMarker[]>>[0] = [];
   const previews: ((items: StoryMarker[]) => void)[] = [];
+  const requests: string[] = [];
+  let tick!: () => void;
   const mocks: Record<string, unknown> = {
     react: React,
     'react-native': { FlatList: 'List', View: 'View', Text: 'Text', Pressable: 'Pressable', StyleSheet: { create: (x: unknown) => x } },
@@ -89,7 +119,10 @@ test('range changes restore the last chart and timeline, ignore late requests an
     '../feed-design': { FEED_TOKENS: { colors: {} } },
     '../story-chart-cache': cache, '../story-markers': markers, '../feed-mosaic': mosaic,
     '../stories.api': {
-      fetchStoryMarketCandles: (_symbol: string, options: { signal: AbortSignal }) => pending(candles, options.signal),
+      fetchStoryMarketCandles: (symbol: string, options: { signal: AbortSignal; interval: string }) => {
+        requests.push(symbol + '/' + options.interval);
+        return pending(candles, options.signal);
+      },
       fetchMarkers: (_slug: string, _symbol: string, _from: string, _to: string, signal: AbortSignal,
         preview: (items: StoryMarker[]) => void) => {
         previews.push(preview);
@@ -98,7 +131,7 @@ test('range changes restore the last chart and timeline, ignore late requests an
     },
     './ui/SegmentedTabs': { SegmentedTabs: 'Tabs' },
     './feed-section-state': { FeedSectionState: 'State' },
-    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: (callback: () => void) => { tick = callback; } },
   };
   const source = readFileSync(new URL('./components/StoryMarketsSection.tsx', import.meta.url), 'utf8');
   const code = ts.transpileModule(source, { compilerOptions: {
@@ -108,9 +141,14 @@ test('range changes restore the last chart and timeline, ignore late requests an
   runInNewContext(code, { React, Date, AbortController, exports: components, require: (name: string) => mocks[name] });
   let timeline: StoryMarker[] = [];
   const publish = (rows: StoryMarker[]) => { timeline = rows; };
-  const render = (active: boolean, age = 0) => React.createElement(components.StoryMarketsSection, {
-    active, publish, select: () => {}, selected: null,
-    story: { storySlug: 'story', markets: [{ symbol: 'BTC', rank: 1, price: 100, change24hPct: 1, asOf: new Date(now - age).toISOString() }] },
+  let retries = 0;
+  const selections: (StoryMarker | null)[] = [];
+  const render = (active: boolean, age = 0, selected: StoryMarker | null = null, reranked = false) => React.createElement(components.StoryMarketsSection, {
+    active, publish, marketParam: 'xyz:GOOGL', select: (row: StoryMarker | null) => selections.push(row), selected, onRetryQuote: () => retries++,
+    story: { storySlug: 'story', markets: ['xyz:GOOGL', 'coin:bitcoin'].map((symbol, i) => ({
+      symbol, rank: reranked ? 2 - i : i + 1, price: 100, change24hPct: 1, asOf: new Date(now - age).toISOString(),
+      displaySymbol: i ? 'BTC' : 'GOOGL', displayName: i ? 'Bitcoin' : 'Alphabet',
+    })) },
   });
   let view!: ReactTestRenderer;
   await act(async () => { view = create(render(false)); });
@@ -119,6 +157,8 @@ test('range changes restore the last chart and timeline, ignore late requests an
   const toolbar = view.root.findByType('Toolbar' as never);
   assert.deepEqual(toolbar.props.timeframes.map((opt: { key: string }) => opt.key), ['5m', '1h', '4h', '1d']);
   assert.equal(toolbar.props.timeframeKey, '1h');
+  assert.equal(requests[0], 'xyz:GOOGL/1h');
+  assert.ok(view.root.findByProps({ children: 'Hyperliquid' }));
   assert.equal(view.root.findByType('Plot' as never).props.loading, true);
   assert.equal(view.root.findAllByType('State' as never).length, 0);
   const switchTo = (label: string) => act(async () => { view.root.findByType('Toolbar' as never).props.onTimeframeChange(label); });
@@ -132,6 +172,11 @@ test('range changes restore the last chart and timeline, ignore late requests an
   assert.equal(timeline.length, 0);
   await act(async () => { events[0]!.resolve([event]); });
   assert.equal(view.root.findByType('Events' as never).props.partial, false);
+  assert.deepEqual(timeline, [event]);
+  // A newly linked spot primary must not duplicate its topic events on a secondary perpetual.
+  await act(async () => { view.update(render(true, 0, null, true)); });
+  assert.equal(timeline.length, 0);
+  await act(async () => { view.update(render(true)); });
   assert.deepEqual(timeline, [event]);
   await act(async () => toolbar.props.onModeChange('candles'));
   assert.equal(view.root.findByType('Plot' as never).props.mode, 'candles');
@@ -169,6 +214,49 @@ test('range changes restore the last chart and timeline, ignore late requests an
   await act(async () => { view.update(render(true, hour)); });
   assert.equal(timeline.length, 0);
   assert.ok(view.root.findByProps({ children: 'Price unavailable' }));
+  assert.equal(toolbar.props.price, '—');
+  assert.equal(view.root.findByType('Plot' as never).props.loading, false);
+  await switchTo('5m');
   assert.ok(candles[5]!.signal.aborted && events[6]!.signal.aborted);
+  assert.equal(requests.at(-1), 'xyz:GOOGL/5m');
+  await act(async () => { view.root.findByType('Tabs' as never).props.onChange('coin:bitcoin'); });
+  assert.equal(selections.at(-1), null);
+  assert.equal(requests.at(-1), 'coin:bitcoin/1h');
+  assert.deepEqual(toolbar.props.timeframes.map((opt: { key: string }) => opt.key), ['1h', '4h', '1d']);
+  assert.ok(view.root.findByProps({ children: 'Data by Coingecko API' }));
+  assert.ok(view.root.findByProps({ accessibilityLabel: 'Bitcoin · Spot price in US dollars' }));
+  await switchTo('5m');
+  assert.equal(toolbar.props.timeframeKey, '1h');
+  assert.ok(candles[6]!.signal.aborted);
+  await act(async () => { candles[7]!.resolve([candle(2), candle(1)]); });
+  await act(async () => { events[7]!.resolve([event]); });
+  await act(async () => { view.update(render(true, 300_001, event)); });
+  assert.deepEqual(timeline, [event]);
+  assert.equal(view.root.findByType('Plot' as never).props.selectedAt, 1);
+  assert.equal(toolbar.props.price, '—');
+  view.root.findByProps({ children: 'Retry price' }).parent!.props.onPress();
+  assert.equal(retries, 1);
+  await act(async () => { view.update(render(true, 0, event)); });
+  assert.equal(toolbar.props.price, '$100.0');
+  assert.match(JSON.stringify(view.toJSON()), /close .*101.0.*14 Dec · 11:00 UTC/);
+  assert.equal(candles.length, 8);
+
+  // At 12:01 the provider still has history through 11:00. Retain the linked
+  // timeline until the new close arrives, then request the exact new window.
+  t.mock.timers.tick(31 * 60_000);
+  await act(async () => { tick(); });
+  await act(async () => { candles[8]!.resolve([candle(2), candle(1)]); });
+  assert.deepEqual(timeline, [event]);
+  t.mock.timers.tick(60_000);
+  await act(async () => { tick(); });
+  assert.equal(candles.length, 10);
+  await act(async () => { candles[9]!.resolve([candle(1), candle(0)]); });
+  assert.equal(timeline.length, 0);
+  assert.ok(events[7]!.signal.aborted);
+  await act(async () => { events[8]!.resolve([event]); });
+  assert.deepEqual(timeline, [event]);
+  assert.equal(view.root.findByType('Plot' as never).props.selectedAt, 0);
+  await act(async () => { tick(); });
+  assert.equal(candles.length, 10);
   await act(async () => { view.unmount(); });
 });

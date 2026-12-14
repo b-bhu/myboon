@@ -939,6 +939,60 @@ test('Story Atlas detail carries markets the same way as the list', async () => 
   assert.equal(body.events.length > 0, true)
 })
 
+test('spot list and detail use the same verified asset IDs and keep explicit non-crypto perps separate', async () => {
+  const calls: PricesStubCall[] = []
+  const fake = atlasFake([fakeEntity(1)],fakeItems(1,4,6),{entityMarkets:[
+    {entity_id:entityUuid(1),rank:1,symbol:'BTC'}, {entity_id:entityUuid(1),rank:2,symbol:'xyz:MSTR'},
+  ]})
+  const queries: unknown[] = []
+  let stale = false
+  let missing = false
+  const api = createStoryRoutes({
+    supabaseUrl:'https://example.test',serviceRoleKey:'service',now:()=>ATLAS_NOW,legacyDiscovery:false,
+    prices:pricesStub({},calls),
+    coingecko:{async get<T>(path: string, query: unknown) {
+      queries.push([path,query])
+      return {ok:true as const, fetchedAt:ATLAS_NOW,stale,data:[
+        {id:'wrapped-bitcoin',symbol:'btc',name:'Wrong',current_price:1234,last_updated:new Date(ATLAS_NOW).toISOString()},
+        {id:'bitcoin',symbol:'btc',name:'Bitcoin',current_price:48_123,price_change_percentage_24h:-1.2,last_updated:new Date(ATLAS_NOW).toISOString()},
+        {id:'solana',symbol:'sol',name:'Solana',current_price:100,last_updated:new Date(ATLAS_NOW-300_001).toISOString()},
+      ] as T}
+    }},
+    fetch:async (input,init)=>{
+      const path = new URL(String(input)).pathname
+      if (path.endsWith('/story_switch')) return jsonResponse([{reviewed:false}])
+      if (path.endsWith('/story_recent_discovery')) return jsonResponse([{
+        ...fakeEntity(1),development:'Public',latest_at:new Date(ATLAS_NOW).toISOString(),event_count:4,
+      }])
+      if (path.endsWith('/entity_assets')) return jsonResponse(missing ? [] : [
+        {entity_id:entityUuid(1),rank:2,asset_key:'solana'},
+        {entity_id:entityUuid(1),rank:1,asset_key:'bitcoin'},
+      ])
+      return fake.fetchImpl(input,init)
+    },
+  })
+  const list = await (await api.request('/?markets=spot')).json() as {stories:StorySummary[]}
+  const load = async () => await (await api.request('/topic-1?markets=spot')).json() as {story:StorySummary}
+  const {story} = await load()
+  assert.deepEqual(list.stories[0]?.markets,story.markets)
+  assert.deepEqual(story.markets.map(m=>[m.symbol,m.rank,m.price,m.change24hPct]),[
+    ['coin:bitcoin',1,48123,-1.2],['coin:solana',2,null,null],['xyz:MSTR',3,null,null],
+  ])
+  assert.equal(story.markets[0]?.attribution,'Data by Coingecko API')
+  assert.deepEqual(queries,Array(2).fill(['/coins/markets',{ids:'bitcoin,solana',vs_currency:'usd'}]))
+  assert.deepEqual(calls.map(c=>c.symbols),[['xyz:MSTR'],['xyz:MSTR']])
+  stale = true
+  const degraded = await load()
+  assert.equal(degraded.story.markets[0]?.symbol,'coin:bitcoin')
+  assert.equal(degraded.story.markets[0]?.price,null)
+  missing = true
+  const withoutPrimary = await load()
+  assert.deepEqual(withoutPrimary.story.markets.map(m => [m.symbol,m.rank]),[['xyz:MSTR',2]])
+  const old = await (await api.request('/topic-1')).json() as {story:StorySummary}
+  assert.equal(old.story.markets[0]?.symbol,'BTC')
+  assert.equal(queries.length,3)
+})
+
 test('Story Atlas list with no linked markets ships every story with markets: []', async () => {
   const fake = atlasFake([fakeEntity(1), fakeEntity(2)], [...fakeItems(1, 3, 5), ...fakeItems(2, 3, 4)])
   const response = await app(fake.fetchImpl).request('/')

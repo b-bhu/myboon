@@ -166,6 +166,7 @@ export function createApp(config: ApiConfig, options: {
   app.route('/stories', createStoryRoutes({
     supabaseUrl: config.supabaseUrl,
     serviceRoleKey: config.supabaseServiceRoleKey,
+    coingecko,
     prices: hyperliquidPrices,
   }))
   app.route('/latest-updates', createLatestUpdateRoutes({

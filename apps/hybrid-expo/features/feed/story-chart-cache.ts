@@ -17,19 +17,25 @@ export function chartKey(slug: string, symbol: string, range: Range) {
   return JSON.stringify([slug, symbol, range.label, range.interval, range.hours, range.count]);
 }
 
-export function currentChart(cache: ChartCache, key: string, now: number, step: number) {
+// Global OHLC may publish the last close just after a UTC boundary.
+function ageLimit(step: number, spot: boolean) {
+  return step * 2 + (spot ? (step === 86_400_000 ? 40 : 20) * 60_000 : 0);
+}
+
+export function currentChart(cache: ChartCache, key: string, now: number, step: number, spot = false) {
   const entry = cache.get(key);
   if (!entry) return;
   const age = now - entry.candles.at(-1)!.timeMs;
-  return age >= step && age <= step * 2 ? entry : undefined;
+  return age >= step && age <= ageLimit(step, spot) ? entry : undefined;
 }
 
-export function closedWindow(series: MarketCandle[], range: Range, now: number) {
+export function closedWindow(series: MarketCandle[], range: Range, now: number, spot = false) {
   const step = range.hours * 3600000;
   const candles = series.filter(row => row.timeMs + step <= now).slice(-range.count);
   if (candles.length < 2 || !candles.every((row, i) => !validateMarketCandle(row) && row.low > 0 &&
     row.timeMs % step === 0 && (i === 0 || row.timeMs > candles[i - 1]!.timeMs)) ||
-    now - candles.at(-1)!.timeMs > step * 2) throw new Error('Missing closes');
+    now - candles.at(-1)!.timeMs > ageLimit(step, spot) ||
+    (spot && candles.some((row, i) => i > 0 && row.timeMs - candles[i - 1]!.timeMs !== step))) throw new Error('Missing closes');
   return {
     candles,
     from: new Date(candles[0]!.timeMs).toISOString(),

@@ -1,5 +1,4 @@
 import type {
-  HyperliquidCandlesResponse,
   MarketCandle,
   StoryMarket,
   StoryMarker,
@@ -25,8 +24,8 @@ export async function fetchStories(options?: { signal?: AbortSignal }): Promise<
 }
 
 export async function fetchStoriesPage(options?: { signal?: AbortSignal; cursor?: string | null }) {
-  const suffix = options?.cursor ? '?cursor=' + encodeURIComponent(options.cursor) : '';
-  const response = await fetchWithTimeout(`${resolveApiBaseUrl()}/stories${suffix}`, { signal: options?.signal });
+  const suffix = options?.cursor ? '&cursor=' + encodeURIComponent(options.cursor) : '';
+  const response = await fetchWithTimeout(`${resolveApiBaseUrl()}/stories?markets=spot${suffix}`, { signal: options?.signal });
   if (!response.ok) throw new Error(`Stories request failed (${response.status})`);
 
   const payload = (await response.json()) as StoriesResponse;
@@ -52,7 +51,7 @@ export async function fetchStoryDetail(
   const safeLimit = Math.min(50, Math.max(1, Math.floor(limit)));
   const safeOffset = Math.min(10_000, Math.max(0, Math.floor(offset)));
   const response = await fetchWithTimeout(
-    `${resolveApiBaseUrl()}/stories/${encodeURIComponent(storySlug)}?limit=${safeLimit}&offset=${safeOffset}`,
+    `${resolveApiBaseUrl()}/stories/${encodeURIComponent(storySlug)}?limit=${safeLimit}&offset=${safeOffset}&markets=spot`,
     { signal: options?.signal },
   );
   if (!response.ok) throw new Error(`Story request failed (${response.status})`);
@@ -134,7 +133,7 @@ export function parseStorySummary(value: unknown): StorySummary | null {
 }
 
 /**
- * The story's linked Hyperliquid markets (#691). A missing or non-array value
+ * The story's linked spot and perpetual markets. A missing or non-array value
  * gives `[]`; a malformed entry is dropped, never the story.
  */
 function parseStoryMarkets(value: unknown): StoryMarket[] {
@@ -150,9 +149,12 @@ function parseStoryMarkets(value: unknown): StoryMarket[] {
     ) {
       continue;
     }
+    const symbol = entry.symbol.trim();
+    if (!/^(?:coin:[a-z0-9][a-z0-9-]{0,63}|(?:xyz:)?[A-Za-z0-9]{1,24})$/.test(symbol)) continue;
     const price = finiteOrNull(entry.price);
     const market: StoryMarket = {
-      symbol: entry.symbol.trim(),
+      symbol,
+      ...(nonEmptyString(entry.attribution) ? { attribution: entry.attribution.trim() } : {}),
       displaySymbol: entry.displaySymbol.trim(),
       displayName: entry.displayName.trim(),
       rank: entry.rank,
@@ -177,27 +179,44 @@ function isoOrNull(value: unknown): string | null {
   return nonEmptyString(value) && Number.isFinite(Date.parse(value)) ? value.trim() : null;
 }
 
-/**
- * 1h candles for one Hyperliquid market, `count` bars oldest first. The
- * endpoint answers 400 (missing symbol or bad interval), 404 (unknown
- * market), 503 (no price snapshot) or 502 (candle upstream down).
- */
+/** Read the exact instrument used by the quote, cache and marker window. */
 export async function fetchStoryMarketCandles(
   symbol: string,
   options?: { readonly signal?: AbortSignal; interval?: string; count?: number },
 ): Promise<MarketCandle[]> {
+  const spot = symbol.startsWith('coin:');
+  const path = spot ? '/market/story-candles?instrumentId=' : '/market/hyperliquid/candles?symbol=';
   const response = await fetchWithTimeout(
-    `${resolveApiBaseUrl()}/market/hyperliquid/candles?symbol=${encodeURIComponent(symbol)}&interval=${options?.interval ?? '1h'}&count=${options?.count ?? 24}`,
+    `${resolveApiBaseUrl()}${path}${encodeURIComponent(symbol)}&interval=${options?.interval ?? '1h'}&count=${options?.count ?? 24}`,
     { signal: options?.signal },
   );
   if (!response.ok) throw new Error(`Candles request failed (${response.status})`);
 
-  const payload = (await response.json()) as HyperliquidCandlesResponse | null;
+  const payload = (await response.json()) as { symbol: string; interval: string; candles: MarketCandle[] } | null;
   if (!payload || !Array.isArray(payload.candles)) {
     throw new Error('Invalid Candles response');
   }
   if (payload.symbol !== symbol || payload.interval !== (options?.interval ?? '1h')) throw new Error('Wrong instrument');
   return payload.candles;
+}
+
+/** Passive quote refresh reads just the linked coins, without reloading the Story or its timeline. */
+export async function fetchStoryQuotes(keys: string[], signal: AbortSignal) {
+  const response = await fetchWithTimeout(
+    `${resolveApiBaseUrl()}/market/snapshots?assets=${encodeURIComponent(keys.join(','))}`, { signal });
+  if (!response.ok) throw new Error(`Story prices unavailable (${response.status})`);
+  const data = await response.json() as { items?: unknown };
+  if (!Array.isArray(data?.items)) throw new Error('Invalid Story quotes');
+  const prices = new Map<string, Pick<StoryMarket, 'price' | 'asOf' | 'change24hPct'>>();
+  for (const item of data.items) {
+    if (!isRecord(item) || item.stale !== false || !nonEmptyString(item.assetKey) || !keys.includes(item.assetKey)) continue;
+    const price = finiteOrNull(item.priceUsd);
+    const asOf = isoOrNull(item.asOf);
+    if (price && price > 0 && asOf && Date.parse(asOf) <= Date.now()) {
+      prices.set('coin:' + item.assetKey, { price, asOf, change24hPct: finiteOrNull(item.change24hPct) });
+    }
+  }
+  return prices;
 }
 
 function parseStoryEvent(value: unknown): StoryEvent | null {

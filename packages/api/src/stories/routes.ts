@@ -1,4 +1,6 @@
 import { cursorFor, readCursor, markerPage, markerRequest, type MarkerRow } from './markers.js'
+import { assetParams, spotMarkets, type AssetLink } from './spot.js'
+import type { CoingeckoClient } from '../coingecko/client.js'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import type { StoryMarket } from '@myboon/shared/stories'
@@ -120,6 +122,7 @@ export interface StoryRoutesConfig {
   legacyDiscovery?: boolean
   /** Hyperliquid price reader (#691); injected like `fetch` and `now`. Absent keeps links but sends null prices. */
   prices?: HyperliquidQuotes
+  coingecko?: CoingeckoClient
 }
 
 /**
@@ -356,6 +359,32 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
     return marketsByEntity
   }
 
+  // Older builds always send their market symbol to the perpetual candle endpoint.
+  // Only clients that understand spot instruments opt into the combined response.
+  async function marketsFor(ids: string[], spot: boolean) {
+    if (!spot || !ids.length) return storyMarkets(await entityMarketLinks(ids))
+    const [coins, other] = await Promise.all([
+      rest.readRows<AssetLink>('entity_assets', assetParams(ids), 'atlas')
+        .then(rows => spotMarkets(config.coingecko, ids, rows, config.now ?? Date.now, MARKETS_QUOTES_WAIT_MS))
+        .catch(() => new Map<string, StoryMarket[]>()),
+      entityMarketLinks(ids).then(links => {
+        for (const [id, markets] of links) links.set(id, markets.filter(link => link.symbol.startsWith('xyz:')))
+        return storyMarkets(links)
+      }),
+    ])
+    const result = new Map<string, StoryMarket[]>()
+    for (const id of ids) {
+      // A missing BTC link must never promote rank-two MSTR onto the Bitcoin tile.
+      const markets = [...(coins.get(id) ?? [])]
+      for (const market of other.get(id) ?? []) {
+        const rank = ([1, 2, 3] as const).find(r => r >= market.rank && !markets.some(m => m.rank === r))
+        if (rank) markets.push({...market, rank})
+      }
+      result.set(id, markets.sort((a,b) => a.rank - b.rank))
+    }
+    return result
+  }
+
   async function quotesWithinCap(symbols: string[]): Promise<HyperliquidQuoteMap | null> {
     let timerHandle: ReturnType<typeof setTimeout> | undefined
     const guard = new Promise<null>((resolve) => {
@@ -394,7 +423,7 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
         type Tile = AtlasEntityRow & { id:string; development:string; event_count:number; latest_at:string }
         const rows = await rest.readRows<Tile>(state.reviewed ? 'story_discovery' : 'story_recent_discovery',query,'atlas')
         const page = rows.slice(0,MAX_ATLAS_STORIES)
-        const markets = await storyMarkets(await entityMarketLinks(page.map(r => r.id)))
+        const markets = await marketsFor(page.map(r => r.id), c.req.query('markets') === 'spot')
         const stories = page.map(row => {
           const entity = atlasSelectedEntity(row)
           if (!entity) throw new Error('Invalid public story')
@@ -409,7 +438,7 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
       if (cursor) return c.json({error:'Invalid Stories cursor'},400)
       const entities = await listEntities()
       const { memoriesByEntity, totalsByEntity } = await listMemories(entities.map((entity) => entity.id))
-      const marketsByEntity = await storyMarkets(await entityMarketLinks(entities.map((entity) => entity.id)))
+      const marketsByEntity = await marketsFor(entities.map(entity => entity.id), c.req.query('markets') === 'spot')
       const stories = entities.flatMap((entity) => {
         const memories = memoriesByEntity.get(entity.id) ?? []
         const story = storySummary(entity, memories, totalsByEntity.get(entity.id) ?? memories.length)
@@ -434,10 +463,15 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
         select:'id',main_entity_id:'eq.' + entity.id,limit:'1',
       }),'atlas')
       if (!visible.length) return c.json({error:'Story not found'},404)
-      const links = await rest.readRows<EntityMarketRow>('entity_markets',entityMarketsParams([entity.id]),'atlas')
-      if (!links.some(l => l.entity_id === entity.id && l.symbol === request.symbol)) return c.json({error:'Story not found'},404)
+      const spot = request.symbol.startsWith('coin:')
+      const linked = spot
+        ? (await rest.readRows<AssetLink>('entity_assets',assetParams([entity.id]),'atlas'))
+          .some(l => l.entity_id === entity.id && 'coin:' + l.asset_key === request.symbol)
+        : (await rest.readRows<EntityMarketRow>('entity_markets',entityMarketsParams([entity.id]),'atlas'))
+          .some(l => l.entity_id === entity.id && l.symbol === request.symbol)
+      if (!linked) return c.json({error:'Story not found'},404)
       request.query.set('entity_id','eq.' + entity.id)
-      const rows = await rest.readRows<MarkerRow>('story_markers',request.query,'atlas')
+      const rows = await rest.readRows<MarkerRow>(spot ? 'story_spot_markers' : 'story_markers',request.query,'atlas')
       return c.json(markerPage(request.scope,rows))
     } catch { return c.json({error:'Markers unavailable'},503) }
   })
@@ -457,7 +491,7 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
       const page = await memoryPage(entity.id, limit, offset)
       const story = storySummary(entity, page.latest ? [page.latest] : [], page.total)
       if (!story) return c.json({ error: 'Story not found' }, 404)
-      const marketsByEntity = await storyMarkets(await entityMarketLinks([entity.id]))
+      const marketsByEntity = await marketsFor([entity.id], c.req.query('markets') === 'spot')
 
       const events: StoryEvent[] = page.memories.map((memory) => ({
         ...(memory.id ? {id: memory.id} : {}),

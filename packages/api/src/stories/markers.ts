@@ -1,4 +1,5 @@
 import type { StoryMarker } from '@myboon/shared/stories'
+import { validCoin } from '../coingecko/market-reads.js'
 
 const time = /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|\+00:00)$/
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
@@ -24,7 +25,9 @@ export function markerRequest(slug: string, params: URLSearchParams) {
   const symbol = params.get('instrumentId')
   const from = params.get('from')
   const to = params.get('to')
-  if (!symbol || !/^(xyz:)?[A-Za-z0-9]{1,24}$/.test(symbol) || !from || !to || !utc(from) || !utc(to)
+  if (!symbol) return null
+  const validInstrument = symbol.startsWith('coin:') ? validCoin(symbol.slice(5)) : /^(xyz:)?[A-Za-z0-9]{1,24}$/.test(symbol)
+  if (!validInstrument || !from || !to || !utc(from) || !utc(to)
     || Date.parse(from) >= Date.parse(to) || [...params.keys()].some(k => params.getAll(k).length !== 1)) return null
   const scope = [slug,symbol,from,to].join('|')
   const cursor = readCursor(params.get('cursor') ?? '',scope)
