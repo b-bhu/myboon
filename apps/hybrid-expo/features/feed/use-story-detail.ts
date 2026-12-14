@@ -4,7 +4,7 @@ import type { StoryDetail } from './feed.types';
 
 export function useStoryDetail(storySlug: string | undefined) {
   const [detail, setDetail] = useState<StoryDetail | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(storySlug));
   const [error, setError] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);

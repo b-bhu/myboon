@@ -67,9 +67,26 @@ export default function StoryScreen() {
       <ScrollView ref={scroll}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={retry} tintColor={FEED_TOKENS.colors.accent} colors={[FEED_TOKENS.colors.accent]} />}
+        refreshControl={<RefreshControl refreshing={loading && !!detail} onRefresh={retry} tintColor={FEED_TOKENS.colors.accent} colors={[FEED_TOKENS.colors.accent]} />}
       >
-        {loading && !detail ? <FeedSectionState title="Loading story…" loading /> : null}
+        {loading && !detail ? (
+          <View accessible accessibilityLabel="Loading story" accessibilityState={{ busy: true }} style={styles.skeleton}>
+            <View style={[styles.placeholder, { width: '32%' }]} />
+            <View style={[styles.placeholder, { width: '56%', height: 28 }]} />
+            {marketParam ? <View style={styles.chartPlaceholder}>
+              <View style={[styles.placeholder, { width: '44%', height: 22 }]} />
+              <View style={styles.skeletonGrid}>
+                {[0, 1, 2, 3].map(i => <View key={i} style={styles.guide} />)}
+              </View>
+              <View style={[styles.placeholder, { width: '28%' }]} />
+            </View> : null}
+            {[0, 1, 2].map(i => <View key={i} style={styles.storyPlaceholder}>
+              <View style={[styles.placeholder, { width: '25%' }]} />
+              <View style={styles.placeholder} />
+              <View style={[styles.placeholder, { width: '75%' }]} />
+            </View>)}
+          </View>
+        ) : null}
         {error && !detail ? (
           <FeedSectionState title="Story unavailable" text="This story could not be loaded. If you are offline, reconnect and try again." onRetry={retry} />
         ) : null}
@@ -190,6 +207,12 @@ const styles = StyleSheet.create({
   },
   content: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 24, gap: 12 },
   intro: { gap: 8, marginBottom: 12 },
+  skeleton: { gap: 16 },
+  placeholder: { height: 12, backgroundColor: FEED_TOKENS.colors.lift, borderRadius: 4 },
+  chartPlaceholder: { padding: 16, backgroundColor: FEED_TOKENS.colors.ground, height: 390, borderRadius: 12, justifyContent: 'space-around' },
+  skeletonGrid: { height: 156, justifyContent: 'space-between' },
+  guide: { height: StyleSheet.hairlineWidth, backgroundColor: FEED_TOKENS.colors.border },
+  storyPlaceholder: { gap: 12, padding: 16, backgroundColor: FEED_TOKENS.colors.ground, borderRadius: 8 },
   kicker: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   kickerText: {
     color: FEED_TOKENS.colors.textFaint,
