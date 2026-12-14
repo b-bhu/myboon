@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View, type ScrollViewProps, type ViewToken } from 'react-native';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { FEED_TOKENS } from '../feed-design';
+import { latestPreview } from '../latest-preview';
 import { sampleTimeline, timeline } from '../timeline';
 import { useReducedMotion } from '../use-reduced-motion';
 import { useReading, useSavedPosts, useTimeline } from '../use-timeline';
@@ -19,6 +20,11 @@ const viewabilityConfig = { itemVisiblePercentThreshold: 1, minimumViewTime: 60 
 // but hold the current post when live updates are prepended.
 const maintainPosition = { minIndexForVisible: 0 };
 const maintainTop = { ...maintainPosition, autoscrollToTopThreshold: 0 };
+
+function LatestPreview({ item }: { item: TimelineUpdate }) {
+  const preview = latestPreview(item.headline, item.body);
+  return preview ? <Text style={styles.body} numberOfLines={2}>{preview}</Text> : null;
+}
 
 export function UpdatesListSkeleton() {
   return <View accessibilityLabel="Loading updates" style={{ gap: 12 }}>
@@ -138,7 +144,7 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
             style={({ pressed }) => [styles.post, pressed && styles.pressed]}>
             <Identity post={item} now={now} />
             <Text style={styles.title}>{item.headline}</Text>
-            <Text style={styles.body} numberOfLines={5}>{item.body.split(/\n\s*\n/)[0]}</Text>
+            <LatestPreview item={item} />
             <PricePreview post={item} active={active && visible.includes(item.id)} />
           </Pressable>
           <Bookmark saved={saved.includes(item.id)} toggle={() => toggle(item.id)} />
