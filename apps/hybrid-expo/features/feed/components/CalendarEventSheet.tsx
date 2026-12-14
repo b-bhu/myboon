@@ -21,7 +21,7 @@ export { calendarDateLabel };
  * screen). All days and times follow the device's local zone; no zone label.
  */
 
-/** One-figure summary line, e.g. 'Est 4.25%' / 'EPS est $5.25'. Empty when absent. */
+/** Lead with the reported figure when available, otherwise the estimate. */
 export function eventFigureSummary(event: CalendarEvent): string {
   const figure = eventFigures(event)[0];
   if (!figure || figure.value === '—') return '';
