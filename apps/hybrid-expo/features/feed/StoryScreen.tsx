@@ -124,7 +124,7 @@ export default function StoryScreen() {
               <StoryMarketsSection story={story} marketParam={marketParam} selected={selected} select={select}
                 publish={publish} openPost={openPost} active={focused} />
             </View> : null}
-            <AlertSettings slug={story.storySlug} />
+            <AlertSettings slug={story.storySlug} name={story.name} />
             <DestinationRows post={{ id: story.storySlug, entityName: story.name, entitySlug: story.storySlug }}
               subjectType="story" active={focused} related compare={false} expanded={false} expand={() => {}} pause={() => {}}
               asset={identity ? { ...identity, actions: ['swap', 'spot', 'perps'], chart: null } : undefined} />

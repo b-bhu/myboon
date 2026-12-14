@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Keyboard,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -17,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SvgXml } from 'react-native-svg';
 import { AppTopBarLogo } from '@/components/AppTopBar';
 import { AvatarTrigger } from '@/components/AvatarTrigger';
+import { AlertSettings } from '@/features/feed/components/feed-notifications';
 import {
   KAMINO_MARK_SVG,
   ORCA_MARK_SVG,
@@ -361,7 +363,18 @@ export default function HomeScreen() {
         title="Notifications"
         onClose={() => setNotificationsOpen(false)}
       >
-        <Text style={styles.notificationText}>Notifications are not available yet.</Text>
+        {Platform.OS === 'android' ? <>
+          <View style={styles.notificationSection}>
+            <Text accessibilityRole="header" style={styles.notificationTitle}>Calendar reminders</Text>
+            <Text style={styles.notificationText}>
+              Open an upcoming event in Calendar and tap “Remind me” to get a reminder on this device.
+            </Text>
+          </View>
+          <View style={styles.notificationSection}>
+            <Text accessibilityRole="header" style={styles.notificationTitle}>Story and activity alerts</Text>
+            {focused && notificationsOpen ? <AlertSettings /> : null}
+          </View>
+        </> : <Text style={styles.notificationText}>Notifications are unavailable on this device.</Text>}
       </WalletSecondarySheet>
 
     </KeyboardAvoidingView>
@@ -414,6 +427,8 @@ const styles = StyleSheet.create({
   hiddenDestination: { display: 'none' },
   walletContent: { flexGrow: 1, backgroundColor: tokens.colors.walletCore },
   headerAction: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  notificationSection: { gap: 4, paddingVertical: 4 },
+  notificationTitle: { color: semantic.text.primary, fontSize: 16, fontWeight: '600' },
   notificationText: { color: semantic.text.dim, fontSize: 14, lineHeight: 20 },
   screen: {
     flex: 1,
