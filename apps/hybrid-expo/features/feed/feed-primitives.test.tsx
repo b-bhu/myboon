@@ -1051,3 +1051,84 @@ test('SampleDataLabel and MockOnly gate the sample tag on the mocks flag', async
   assert.ok(texts.includes('Portfolio'), 'MockOnly default follows the flag (env on)');
   assert.ok(texts.includes('SAMPLE DATA'));
 });
+
+function activityIndicators() {
+  const requests: { path: string; signal: AbortSignal; reply: (status: number, body: unknown) => void }[] = [];
+  const Activity = componentOf(loadFeedComponent('./ActivityScreen.tsx', { mocks: {
+    '@/lib/api': {
+      resolveApiBaseUrl: () => '',
+      fetchWithTimeout: (path: string, { signal }: { signal: AbortSignal }) =>
+        new Promise(resolve => requests.push({ path, signal, reply: (status, body) =>
+          resolve({ status, ok: status === 200, json: async () => body }) })),
+    },
+    'expo-router': { useRouter: () => ({}) },
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
+    './feed.constants': { FEED_COLORS: TOKEN_COLORS },
+    './components/activity-heatmap': {},
+    './use-token-heatmap': { useTokenHeatmap: () => ({ loading: true }) },
+    './wallet-activity.api': {},
+    './use-replay': { readFeed: async () => null },
+  } }), 'default');
+  return { Activity, requests };
+}
+
+const asOf = '2026-12-11T20:00:00Z';
+const report = { provider: 'Provider', attribution: 'Source', scope: 'US', asOf, updatedAt: asOf, stale: false };
+
+test('Activity indicators hide pending and disabled rows and expand dated reports without fetching again', async () => {
+  const { Activity, requests } = activityIndicators();
+  const renderer = await mount(Activity, { active: true });
+  const labels = () => textNodes(renderer).join('');
+  assert.doesNotMatch(labels(), /Sentiment|US ETF net flows/);
+  assert.deepEqual(requests.map(r => r.path), ['/market/indicators/sentiment', '/market/indicators/us-etf-flows']);
+  await act(async () => requests[1].reply(200, { ...report, items: [
+    { assetId: 'btc', tradingDate: '2026-12-11', netFlow: null, currency: 'USD', status: 'missing', revision: 1 },
+  ] }));
+  assert.match(labels(), /US ETF net flows/);
+  assert.doesNotMatch(labels(), /Report missing/);
+  await act(async () => requests[0].reply(503, { retryable: false }));
+  assert.doesNotMatch(labels(), /Sentiment|No approved source/);
+  const toggle = () => pressNode(renderer.root.findByProps({ children: 'US ETF net flows' }).parent, 'flows');
+  await toggle();
+  assert.match(labels(), /btc · 2026-12-11 USReport missing/);
+  assert.doesNotMatch(labels(), /\$0/);
+  await toggle();
+  await toggle();
+  assert.equal(requests.length, 2);
+  await act(async () => renderer.unmount());
+});
+
+test('Activity indicators retry only the failed request and abort on blur and unmount', async () => {
+  const { Activity, requests } = activityIndicators();
+  const renderer = await mount(Activity, { active: false });
+  const focus = (active: boolean) => act(async () => renderer.update(React.createElement(Activity, { active })));
+  assert.equal(requests.length, 0);
+  await focus(true);
+  await focus(false);
+  assert.ok(requests.every(r => r.signal.aborted));
+  await focus(true);
+  assert.equal(requests.length, 4);
+  await act(async () => {
+    requests[2].reply(503, { retryable: true });
+    requests[3].reply(503, { retryable: false });
+    requests[1].reply(200, { ...report, items: [] });
+  });
+  const labels = () => textNodes(renderer).join('');
+  assert.doesNotMatch(labels(), /US ETF net flows/);
+  const retry = () => pressNode(renderer.root.findByProps({ label: 'Retry' }), 'retry');
+  assert.match(labels(), /Couldn’t load Sentiment/);
+  await retry();
+  assert.match(labels(), /Loading Sentiment…/);
+  await act(async () => requests[4].reply(200, { items: [] }));
+  assert.match(labels(), /Couldn’t load Sentiment/);
+  await retry();
+  assert.deepEqual(requests.slice(4).map(r => r.path), Array(2).fill('/market/indicators/sentiment'));
+  await act(async () => requests[5].reply(200, { ...report, stale: true, items: [
+    { observedAt: asOf, value: 52, scale: '0–100' },
+  ] }));
+  await pressNode(renderer.root.findByProps({ children: 'Sentiment' }).parent, 'sentiment');
+  assert.match(labels(), /52 · 0–100/);
+  await retry();
+  await act(async () => renderer.unmount());
+  assert.ok(requests[6].signal.aborted);
+});
