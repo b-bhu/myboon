@@ -263,6 +263,7 @@ function loadFeedModule(relativePath: string, options: LoadOptions = {}): Record
     {
       exports: exportsTable,
       React,
+      AbortController,
       Date,
       require: sandboxRequire,
       console,
@@ -660,6 +661,79 @@ test('FeedSheet keeps one native animation per opening when reduced motion resol
   assert.equal(await render(true, true), 'slide');
   await render(false, true);
   assert.equal(await render(true, true), 'none');
+});
+
+test('Story opens original updates in place and closing cancels pending lookups', async () => {
+  const marker = { id: 'event', updateId: 'sol', text: 'Event'.repeat(80), occurredAt: '2026-12-14' };
+  const post = { id: 'sol', entityName: 'Solana', headline: 'SOL', publishedAt: '2026-12-14', body: 'Original body' };
+  const story = { name: 'Solana', storySlug: 'solana', markets: [{}] };
+  const requests: { signal: AbortSignal; id: string; resolve: (value: { updates: unknown[] }) => void }[] = [];
+  const writes: string[] = [];
+  const hooks = loadFeedModule('./use-timeline.ts', { mocks: {
+    '@/hooks/useFocusedAppStateInterval': {}, '@/hooks/useWallet': { useWallet: () => ({ connected: true, address: 'wallet' }) },
+    './use-reader-id': { useReaderId: () => 'reader' },
+    '@react-native-async-storage/async-storage': {
+      getItem: async () => null, setItem: async (key: string) => { writes.push(key); },
+    },
+    './timeline': {
+      readPosition: () => ({ saved: [] }),
+      timeline: (signal: AbortSignal, _: unknown, [id]: string[]) =>
+        new Promise<{ updates: unknown[] }>(resolve => requests.push({ signal, id, resolve })),
+    },
+  } });
+  const Story = componentOf(loadFeedComponent('./StoryScreen.tsx', { mocks: {
+    'react-native': { ...makeReactNativeMocks(), RefreshControl: 'RefreshControl',
+      PanResponder: { create: (panHandlers: unknown) => ({ panHandlers }) } },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+    'expo-router': { useRouter: () => ({}), useLocalSearchParams: () => ({ slug: 'solana' }) },
+    '@react-navigation/native': { useIsFocused: () => true }, '@myboon/shared/latest-updates': { editorialIdentities: [] },
+    './components/feed-notifications': { AlertSettings: () => null },
+    './components/StoryMarketsSection': { StoryMarketsSection: 'Chart' },
+    './use-story-detail': { useStoryDetail: () => ({ detail: { story, events: [], pagination: {} } }) },
+    './feed-stories': { storyAge: () => '', storyCountLabel: () => '' },
+    './use-timeline': hooks, './use-reduced-motion': { useReducedMotion: () => false },
+    '@expo/vector-icons/MaterialIcons': 'Icon', 'expo-image': {},
+    '../use-replay': { useReplay: () => ({ assets: [], lines: [] }) },
+    '../inline-replay': { comparable: () => [] }, '../takeAction.routes': { resolveActions: () => [] },
+    '../timeline': { sampleTimeline: true }, '../feed-stories': {}, './inline-chart': {},
+    './feed-section-state': { FeedSectionState: 'State' }, './components/feed-section-state': { FeedSectionState: 'State' },
+  } }), 'default');
+  const renderer = await mount(Story);
+  const chart = renderer.root.findByType('Chart' as never);
+  const scroll = renderer.root.findByType('ScrollView' as never);
+  await act(async () => { chart.props.publish([marker]); chart.props.select(marker); });
+  await pressNode(renderer.root.find(node => node.props.accessibilityState?.expanded === false), 'Expand');
+  await act(async () => { chart.props.openPost('first'); });
+  assert.equal(renderer.root.findByProps({ accessibilityLabel: 'Loading update' }).props.accessibilityState.busy, true);
+  await act(async () => { renderer.root.findByType('Modal' as never).props.onRequestClose(); });
+  assert.equal(requests[0]?.signal.aborted, true);
+  assert.equal(renderer.root.findAllByType('Modal' as never).length, 0);
+  await pressNode(renderer.root.findByProps({ accessibilityRole: 'link' }), 'Timeline update');
+  assert.deepEqual(requests.map(row => row.id), ['first', 'sol']);
+  await act(async () => { requests[0]!.resolve({ updates: [post] }); });
+  assert.ok(renderer.root.findByProps({ accessibilityLabel: 'Loading update' }));
+  await act(async () => { requests[1]!.resolve({ updates: [] }); });
+  await act(async () => { renderer.root.findByProps({ title: 'This update is unavailable' }).props.onRetry(); });
+  await act(async () => { requests[2]!.resolve({ updates: [post] }); });
+  assert.ok(renderer.root.findByProps({ children: post.body }));
+  await pressNode(renderer.root.findByProps({ accessibilityLabel: 'Save update' }), 'Bookmark');
+  assert.deepEqual(writes, ['feed.visit.v1:live:wallet:reader']);
+  await pressNode(renderer.root.findByProps({ accessibilityLabel: 'Close update' }), 'Close');
+  for (const dismiss of ['back', 'swipe']) {
+    await act(async () => { chart.props.openPost(marker.updateId); });
+    await act(async () => { requests.at(-1)!.resolve({ updates: [post] }); });
+    assert.ok(renderer.root.findByProps({ children: post.body }));
+    await act(async () => {
+      if (dismiss === 'back') renderer.root.findByType('Modal' as never).props.onRequestClose();
+      else renderer.root.find(node => !!node.props.onPanResponderRelease).props.onPanResponderRelease(null, { dy: 100, vy: 0 });
+    });
+    assert.equal(renderer.root.findAllByType('Modal' as never).length, 0);
+  }
+  assert.equal(renderer.root.findByType('ScrollView' as never), scroll);
+  assert.equal(renderer.root.findByType('Chart' as never), chart);
+  assert.equal(chart.props.selected, marker);
+  assert.ok(renderer.root.findByProps({ children: 'Show less' }));
+  await act(async () => renderer.unmount());
 });
 
 test('Latest detail fits short posts and keeps the toolbar outside its bounded scroll body', async () => {

@@ -2,7 +2,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { TimelinePage, TimelineUpdate } from '@myboon/shared/latest-updates';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
-import { type Anchor, type Reading, readPosition, refreshTimeline, timeline, uniquePosts } from './timeline';
+import { useWallet } from '@/hooks/useWallet';
+import { useReaderId } from './use-reader-id';
+import { type Anchor, type Reading, readPosition, refreshTimeline, sampleTimeline, timeline, uniquePosts } from './timeline';
+
+export function useReadingKey() {
+  const wallet = useWallet();
+  const readerId = useReaderId();
+  return ['feed.visit.v1', sampleTimeline ? 'sample' : 'live', wallet.connected ? wallet.address : '', readerId].join(':');
+}
 
 export function useReading(key: string, active: boolean) {
   const [reading, setReading] = useState<Reading | null>(null);

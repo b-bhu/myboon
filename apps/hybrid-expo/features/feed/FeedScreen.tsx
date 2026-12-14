@@ -3,8 +3,7 @@ import { AppState, StyleSheet, View, type ScrollViewProps } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useWallet } from '@/hooks/useWallet';
-import { useReaderId } from './use-reader-id';
+import { useReadingKey } from './use-timeline';
 import { FeedHeader } from './components/FeedHeader';
 import { SegmentedTabs } from './components/ui/SegmentedTabs';
 import { LatestList } from './components/latest-list';
@@ -13,7 +12,6 @@ import { StoryMosaicList } from './AllStoriesScreen';
 import CalendarScreen from './CalendarScreen';
 import { FEED_COLORS as color } from './feed.constants';
 import { widgetTarget } from './widget-state';
-import { sampleTimeline } from './timeline';
 
 export default function FeedScreen() {
   const insets = useSafeAreaInsets();
@@ -34,9 +32,7 @@ export function FeedTabs({ active, bottomPadding, onScroll }: {
   const [tab, setTab] = useState(initial);
   const [foreground, setForeground] = useState(AppState.currentState !== 'background');
   const [visited, setVisited] = useState([initial]);
-  const wallet = useWallet();
-  const readerId = useReaderId();
-  const storageKey = ['feed.visit.v1', sampleTimeline ? 'sample' : 'live', wallet.connected ? wallet.address : '', readerId].join(':');
+  const storageKey = useReadingKey();
   useEffect(() => {
     const listener = AppState.addEventListener('change', state => setForeground(state === 'active'));
     return () => listener.remove();
