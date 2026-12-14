@@ -57,7 +57,7 @@ describe('the prompt and memory', () => {
     expect(SYSTEM_PROMPT).toMatch(/actionKinds/);
     expect(SYSTEM_PROMPT).toMatch(/Relative time words .* must be correct for NOW/);
     expect(SYSTEM_PROMPT).not.toMatch(/what_to_watch|three parts|how_we_got_here/);
-    expect(EDITOR_VERSION).toBe('latest-updates-v3');
+    expect(EDITOR_VERSION).toBe('latest-updates-v4');
   });
   it('shows last publication memory as title and combined text', () => {
     const a = item({ title: 'New thing', summary: 'sum' });

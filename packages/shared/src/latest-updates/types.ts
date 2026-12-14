@@ -66,12 +66,17 @@ export type TimelineUpdate = Pick<LatestUpdate,
 
 export interface TimelineAsset {
   assetKey: string
+  /** Display only. Keep the original symbol for older identity checks. */
+  displaySymbol?: string
   symbol: string
   name: string
   mint?: string | null
   instrumentId: string | null
   actions: TimelineUpdate['actions']
-  chart: Pick<NonNullable<TimelineUpdate['chart']>, 'from' | 'to' | 'interval' | 'currency'> | null
+  chart: (Pick<NonNullable<TimelineUpdate['chart']>, 'from' | 'to' | 'interval' | 'currency'> & {
+    /** Neutral publication context or a measured move. Older posts have neither tag. */
+    kind?: 'market' | 'evidence'
+  }) | null
 }
 
 export interface TimelinePage {

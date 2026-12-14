@@ -38,6 +38,11 @@ export type LastUpdate = LastUpdateBase & { kind: 'published' | 'earlier_item' }
 
 export type Bundle = {
   candidateKeys?: string[];
+  /** Local validation data, never sent as provider payloads to the editor. */
+  eligibleIdentities?: import('@myboon/shared/latest-updates').EditorialIdentity[];
+  ambiguousLabels?: string[];
+  verifiedAssetKey?: string | null;
+  assetInput?: 'unlinked' | 'shortlist_failed' | 'no_eligible_match' | 'eligible';
   secondarySubjects?: { sourceItemId: string; assetKey: string }[];
   entity: { id: string; slug: string; name: string; type: string; summary: string | null };
   /** The newest eligible item: with the entity it is the key of the decision. */

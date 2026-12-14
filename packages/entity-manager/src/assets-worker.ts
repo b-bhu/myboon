@@ -17,6 +17,7 @@ export async function replaceAssets(pool: pg.Pool, id: string, revision: string 
       [id,a.assetKey,a.rank,a.reason,a.setBy,a.pinned]);
     await db.query('update atlas.entities set assets_revision=$2 where id=$1',[id,revision]);
     await db.query('commit');
+    return pins.rows.length + rows.length;
   } catch (error) {
     await db.query('rollback');
     throw error;
@@ -25,7 +26,10 @@ export async function replaceAssets(pool: pg.Pool, id: string, revision: string 
 
 export async function runAssetsPass(pool: pg.Pool, llm: Llm, limit: number, list = () =>
   editorialCandidates(process.env.EDITORIAL_ASSETS_URL ?? '', process.env.EDITORIAL_ASSETS_TOKEN ?? '')) {
-  const eligible = await list();
+  const eligible = await list().catch(() => {
+    // Never propagate provider errors (which can include the URL and auth headers).
+    throw new Error('Asset shortlist unavailable');
+  });
   // Only the first-party eligible set and local evidence contribute to the checkpoint.
   const { rows } = await pool.query<Subject & {id:string; revision:string; assets_revision:string|null}>(`
     with subjects as (
@@ -37,15 +41,25 @@ export async function runAssetsPass(pool: pg.Pool, llm: Llm, limit: number, list
     ), changed as (
       select *,md5(jsonb_build_array(slug,name,type,evidence,$1::text)::text) as revision from subjects
     ) select * from changed where revision is distinct from assets_revision
-      order by md5(id::text || current_date::text),id limit $2`,
+      order by (type='asset' and slug=any(string_to_array($1::text, ','))) desc,
+        md5(id::text || date_trunc('hour',now() at time zone 'UTC')::text),id limit $2`,
     [eligible.map(a => a.assetKey).sort().join(','),limit]);
-  let failed = 0;
+  let selectionFailed = 0;
+  let persistenceFailed = 0;
+  let noMatch = 0;
   for (const row of rows) {
+    const {slug,type,name,evidence} = row;
+    let picks: AssetPick[];
     try {
-      const {slug,type,name,evidence} = row;
-      const picks = await chooseAssets({slug,type,name,evidence},eligible,llm);
-      await replaceAssets(pool,row.id,row.revision,picks,row.assets_revision);
-    } catch { failed++; }
+      picks = await chooseAssets({slug,type,name,evidence},eligible,llm);
+    } catch {
+      selectionFailed++;
+      continue;
+    }
+    try {
+      const linked = await replaceAssets(pool,row.id,row.revision,picks,row.assets_revision);
+      if (!linked) noMatch++;
+    } catch { persistenceFailed++; }
   }
-  return { attempted: rows.length, failed };
+  return { attempted: rows.length, noMatch, selectionFailed, persistenceFailed, failed: selectionFailed + persistenceFailed };
 }

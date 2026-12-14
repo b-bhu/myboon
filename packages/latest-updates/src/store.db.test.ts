@@ -3,6 +3,7 @@
  * migration applied, #639 included. The job's pool connects as latest_update_worker, so the grants are proven too:
  * what it reads, what it inserts, and that UPDATE, DELETE and any other table are refused.
  */
+import { editorialIdentities } from '@myboon/shared/latest-updates';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -142,7 +143,7 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
       expect(first).toMatchObject({ candidates: 1, published: 1, failed: 0 });
       const updates = await q<{ visibility: string; newest_entity_item_id: string; model: string; editor_version: string; run_id: string; claims: unknown[] }>('select * from atlas.latest_updates');
       expect(updates).toHaveLength(1);
-      expect(updates[0]).toMatchObject({ visibility: 'dark', newest_entity_item_id: newest, model: 'glm-5.3-flash', editor_version: 'latest-updates-v3',
+      expect(updates[0]).toMatchObject({ visibility: 'dark', newest_entity_item_id: newest, model: 'glm-5.3-flash', editor_version: 'latest-updates-v4',
         body: expect.stringContaining('Spot funds'), what_happened: null, how_we_got_here: null, what_to_watch: null });
       expect(updates[0]!.claims).toHaveLength(1);
       expect((await q('select entity_item_id from atlas.latest_update_items')).map((r) => r.entity_item_id)).toEqual([newest]);
@@ -326,6 +327,28 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
       draft: { title: 't', body: 'w', claims: [], priceWindowHours: null, priceWindowEndsAt: null, actionKinds: [] }, itemIds: extraItem ? [newest, extraItem] : [newest], model: 'm', visibility: 'dark' as const,
     });
 
+    it('loads ranked eligible links into the editor and fixes neutral UTC context at publication', async () => {
+      const e = await entity('bitcoin');
+      const newest = await entityItem(e, 'Spot funds see withdrawals', hoursAgo(2), {summary:BTC_SUMMARY});
+      await q(`insert into atlas.entity_assets(entity_id,asset_key,rank,reason,set_by) values
+        ($1,'unavailable',1,'excluded','model'),($1,'bitcoin',2,'verified','identity')`,[e]);
+      const store = createPgStore(worker,async () => [...editorialIdentities]);
+      let prompt = '';
+      const llm = async (messages:{content:string}[]) => {
+        prompt = messages[1]!.content;
+        return goodWrite(newest);
+      };
+      expect(await runOnce({store,llm,config:cfg(),now:()=>NOW})).toMatchObject({published:1,failed:0});
+      expect(prompt).toContain('RANKED ASSET KEYS: ["bitcoin"]');
+      await q('delete from atlas.entity_assets');
+      expect(await q(`select a.asset_key,a.context_kind,a.price_window_hours,a.action_kinds,a.display_name,a.display_symbol,
+        a.price_window_ends_at=date_trunc('hour',u.published_at,'UTC') as closed
+        from atlas.latest_update_assets a join atlas.latest_updates u on u.id=a.latest_update_id`)).toEqual([{
+          asset_key:'bitcoin',context_kind:'market',price_window_hours:24,closed:true,
+          action_kinds:['perps'],display_name:'Bitcoin',display_symbol:'BTC',
+        }]);
+    });
+
     it('saves attachments atomically and retains them after a link changes', async () => {
       const e = await entity('bitcoin');
       const newest = await entityItem(e, 'item', hoursAgo(2));
@@ -339,8 +362,8 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
       expect(await q('select * from atlas.latest_update_assets')).toHaveLength(0);
       await record(worker,w,eligible);
       await q('delete from atlas.entity_assets');
-      expect((await q('select asset_key,ordinal,instrument_id from atlas.latest_update_assets'))[0]).toMatchObject({
-        asset_key:'bitcoin',ordinal:1,instrument_id:'coin:bitcoin'});
+      expect((await q('select asset_key,ordinal,instrument_id,context_kind,price_window_hours from atlas.latest_update_assets'))[0]).toMatchObject({
+        asset_key:'bitcoin',ordinal:1,instrument_id:'coin:bitcoin',context_kind:'evidence',price_window_hours:2});
     });
 
     it('a failure after the run and update rows are inserted rolls everything back', async () => {

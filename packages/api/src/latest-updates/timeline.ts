@@ -53,16 +53,33 @@ function attachments(row: TimelineRow): Attachments & { assets: TimelineAsset[] 
     const identity = coinIdentity(entry?.asset_key)
     if (!identity || assets.some(a => a.assetKey === identity.assetKey)) continue
     const { assetKey, symbol, mint } = identity
-    const name = row.entity_slug === assetKey && row.entity_type === 'asset' ? row.entity_name : identity.name
+    const name = row.entity_slug === assetKey && row.entity_type === 'asset' ? row.entity_name
+      : displayText(entry.display_name, 128) ?? identity.name
+    const displaySymbol = displayText(entry.display_symbol, 32)
     const instrumentId = entry.instrument_id === identity.instrumentId ? identity.instrumentId : null
     const { actions, chart } = windowFor({ ...row, action_kinds: entry.action_kinds,
       price_window_hours: entry.price_window_hours, price_window_ends_at: entry.price_window_ends_at })
+    const kind = entry.context_kind
+    const validKind = kind == null || kind === 'evidence' || (kind === 'market'
+      && entry.price_window_hours === 24
+      && Date.parse(entry.price_window_ends_at) === Math.floor(Date.parse(row.published_at) / HOUR_MS) * HOUR_MS)
     assets.push({ assetKey, symbol, name, mint, instrumentId, actions,
-      chart: instrumentId && chart ? { from: chart.from, to: chart.to, interval: '1h', currency: 'USD' } : null })
+      ...(displaySymbol && displaySymbol !== symbol ? { displaySymbol } : {}),
+      chart: instrumentId && chart && validKind ? {
+        from: chart.from, to: chart.to, interval: '1h', currency: 'USD', ...(kind ? { kind } : {}),
+      } : null })
   }
   const primary = assets[0]
   if (primary?.assetKey !== 'solana') return { assets, asset: null, actions: [], chart: null }
-  return { assets, asset: SOL, actions: primary.actions, chart: primary.chart && { ...primary.chart, ...SOL_USDC } }
+  const chart = primary.chart
+  return { assets, asset: SOL, actions: primary.actions, chart: chart && {
+    ...SOL_USDC, from: chart.from, to: chart.to, interval: chart.interval, currency: chart.currency,
+  } }
+}
+
+function displayText(value: unknown, max: number) {
+  if (typeof value !== 'string' || value.length > max || /[\p{Cc}\p{Cf}]/u.test(value)) return null
+  return value.trim() || null
 }
 
 type Reader = <T>(table: string, params: URLSearchParams) => Promise<T[]>

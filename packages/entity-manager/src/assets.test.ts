@@ -10,7 +10,8 @@ it('resolves approved identities without model calls and never infers a mint fro
   expect((await chooseAssets(subject,editorialIdentities,llm))[0]?.assetKey).toBe('bitcoin');
   expect(llm).not.toHaveBeenCalled();
   expect(await chooseAssets({...subject,slug:'btc'},editorialIdentities,llm)).toEqual([]);
-  expect(llm).toHaveBeenCalledOnce();
+  expect(await chooseAssets({...subject,slug:'btc',evidence:['BTC']},editorialIdentities,llm)).toEqual([]);
+  expect(llm).not.toHaveBeenCalled();
 });
 it('checks shortlist freshness on receipt, including a first request that builds the cache', async () => {
   const start = Date.parse('2026-12-14T00:00:00Z');
@@ -41,6 +42,23 @@ it('rechecks eligibility and rejects invalid candidates or invented addresses',a
   expect(()=>validatedAssets([{...pick,mint:'bad'}],[btc])).toThrow();
   expect(availableRanks(validatedAssets([pick,pick],[btc]),[{rank:1,asset_key:'solana'}])).toMatchObject([{rank:2,assetKey:'bitcoin'}]);
   const query=vi.fn();
-  await expect(runAssetsPass({query} as unknown as pg.Pool,vi.fn(),1,async()=>{ throw new Error('offline'); })).rejects.toThrow();
+  await expect(runAssetsPass({query} as unknown as pg.Pool,vi.fn(),1,async()=>{ throw new Error('offline'); })).rejects.toThrow('Asset shortlist unavailable');
   expect(query).not.toHaveBeenCalled();
+});
+
+it('distinguishes empty selections, invalid model output and failed persistence without exposing data', async () => {
+  const rows = ['btc', 'cpi', 'bitcoin'].map(slug => ({
+    ...subject, id:slug, slug, type:slug === 'cpi' ? 'event' : 'asset', evidence:['private evidence'],
+  }));
+  const query = vi.fn(async () => ({rows}));
+  const db = { query: vi.fn(async (sql:string) => {
+    if (sql.includes('insert into atlas.entity_assets')) throw new Error('private failure');
+    return {rows: sql.includes('for update') ? [{}] : []};
+  }), release: vi.fn() };
+  const pool = {query, connect:async()=>db} as unknown as pg.Pool;
+  const llm = vi.fn(async () => '{"assets":[{"assetKey":"unknown","reason":"private"}]}');
+  const result = await runAssetsPass(pool,llm,3,async()=>[...editorialIdentities]);
+  expect(result).toEqual({attempted:3,noMatch:1,selectionFailed:1,persistenceFailed:1,failed:2});
+  expect(llm).toHaveBeenCalledOnce();
+  expect(db.query).toHaveBeenCalledWith('rollback');
 });

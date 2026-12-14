@@ -57,11 +57,14 @@ export async function readHistory(client: CoingeckoClient, window: Window, now: 
   let quoteAddress: string | undefined
   let asOf = now
   function add(closeAt: number, close: number, volume: number | null) {
-    if (!Number.isSafeInteger(closeAt) || closeAt % step !== 0 || !Number.isFinite(close) || close <= 0 ||
-        (volume !== null && (!Number.isFinite(volume) || volume < 0))) throw new MarketError(404)
+    if (!Number.isSafeInteger(closeAt) || closeAt % step !== 0 || !Number.isFinite(close) || close <= 0) throw new MarketError(404)
     if (closeAt <= start || closeAt > to) return
     if (points.has(closeAt)) throw new MarketError(404)
-    points.set(closeAt, {time: iso(closeAt), close, volume})
+    // Never attribute pre-publication volume to the partial first hour.
+    // A missing volume cannot invalidate an independently observed close.
+    const partial = since && closeAt === from + step && window.publishedAt !== from
+    points.set(closeAt, {time: iso(closeAt), close,
+      volume: !partial && volume !== null && Number.isFinite(volume) && volume >= 0 ? volume : null})
   }
   if (kind === 'coin') {
     // Global OHLC timestamps are *closes* in milliseconds. The endpoint
@@ -77,7 +80,7 @@ export async function readHistory(client: CoingeckoClient, window: Window, now: 
       if (result.ok) asOf = Math.min(asOf, result.fetchedAt)
       if (!Array.isArray(data)) throw new MarketError(404)
       for (const row of data) {
-        if (!Array.isArray(row) || row.length < 5) throw new MarketError(404)
+        if (!Array.isArray(row) || row.length < 5 || !Number.isSafeInteger(row[0])) throw new MarketError(404)
         if (row[0] > left && row[0] <= end) add(row[0], row[4], null)
       }
     }
@@ -104,12 +107,13 @@ export async function readHistory(client: CoingeckoClient, window: Window, now: 
       const dataRows = data?.data?.attributes?.ohlcv_list
       if (!Array.isArray(dataRows)) throw new MarketError(404)
       for (const row of dataRows) {
-        if (!Array.isArray(row) || row.length < 6 || !Number.isFinite(row[0])) throw new MarketError(404)
+        if (!Array.isArray(row) || row.length < 5 || !Number.isSafeInteger(row[0])) throw new MarketError(404)
         const t = row[0] * 1000
         if (t >= left && t < end) add(t + step, row[4], row[5])
       }
     }
   }
+  if (!Number.isFinite(asOf) || asOf < to) throw new MarketError(503)
   const baseline = since ? points.get(from) : undefined
   if (since && !baseline) throw new MarketError(404)
   const coverage = points.size === rows ? 'complete' : 'partial'

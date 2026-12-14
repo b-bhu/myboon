@@ -7,6 +7,7 @@ import { loadBundle } from './store.js';
 
 const version = '20261213120000_atlas_latest_update_body';
 const assetVersion = '20261213130000_atlas_editorial_assets';
+const contextVersion = '20261214150000_atlas_latest_context';
 const adminUrl = process.env.LU_TEST_ADMIN_URL?.trim() ?? '';
 
 // A populated pre-migration DB catches cases missed by a clean worker setup.
@@ -45,6 +46,13 @@ it.skipIf(!adminUrl)('upgrades a legacy feed, limits timeline access and refuses
     }, { now: fresh.clock, windowHours: 24 });
     expect(memory?.last_update?.text).toBe('Legacy\n\nNews\n\nContext\n\nOutlook');
     expect(memory?.candidateKeys).toEqual([]);
+    const contextUp = await readFile(join(MIGRATIONS_DIR, contextVersion + '.sql'), 'utf8');
+    const contextDown = await readFile(join(ROLLBACKS_DIR, contextVersion + '.down.sql'), 'utf8');
+    await client.query(contextUp);
+    await client.query('set role service_role');
+    expect((await client.query('select approved_assets from atlas.latest_update_timeline')).rows).toEqual([{ approved_assets: null }]);
+    await client.query('reset role');
+    await client.query(contextDown);
     await client.query(assetsDown);
     expect(await read()).toEqual([{ body: 'News\n\nContext\n\nOutlook' }]);
     await client.query(rollback);
@@ -76,6 +84,44 @@ it.skipIf(!adminUrl)('upgrades a legacy feed, limits timeline access and refuses
     await expect(client.query(rollback)).rejects.toThrow('Cannot roll back');
     await client.query('rollback');
     expect((await client.query('select count(*)::int as count from atlas.latest_updates')).rows[0].count).toBe(3);
+  } finally {
+    await client.end();
+    await db.drop();
+  }
+}, 60_000);
+
+it.skipIf(!adminUrl)('keeps published market context through the public and held views and prevents lossy rollback', async () => {
+  const db = await createThrowawayDatabase(adminUrl);
+  const client = new pg.Client({ connectionString: db.url });
+  try {
+    await client.connect();
+    await client.query(`
+      insert into atlas.entities (slug, name, type) values ('bitcoin','Bitcoin','asset');
+      insert into atlas.entity_items (item_key, title, main_entity_id, occurred_at)
+        select 'price-item','Development',id,now() from atlas.entities where slug='bitcoin';
+      insert into atlas.latest_update_runs (entity_id, newest_entity_item_id, decision, attempt)
+        select main_entity_id,id,'published',1 from atlas.entity_items where item_key='price-item';
+      insert into atlas.latest_updates (entity_id,headline,body,newest_entity_item_id,editor_version,model,run_id,visibility,assets_reviewed)
+        select entity_id,'News','Development',newest_entity_item_id,'v3','fixture',id,'live',true from atlas.latest_update_runs;
+      set role latest_update_worker;
+      insert into atlas.latest_update_assets (latest_update_id, ordinal, asset_key, instrument_id, price_window_hours,
+        price_window_ends_at, context_kind, display_name, display_symbol)
+        select id,1,'bitcoin','coin:bitcoin',24,date_trunc('hour',published_at,'UTC'),'market','Bitcoin','BTC'
+        from atlas.latest_updates;
+      reset role;
+      set role service_role;
+    `);
+    for (const view of ['latest_update_timeline', 'latest_updates_by_asset']) {
+      const { rows } = await client.query(`select approved_assets from atlas.${view}`);
+      expect(rows[0].approved_assets).toMatchObject([{
+        asset_key: 'bitcoin', context_kind: 'market', price_window_hours: 24, display_name: 'Bitcoin', display_symbol: 'BTC',
+      }]);
+    }
+    await client.query('reset role');
+    const down = await readFile(join(ROLLBACKS_DIR, contextVersion + '.down.sql'), 'utf8');
+    await expect(client.query(down)).rejects.toThrow('Cannot roll back published Latest context');
+    await client.query('rollback');
+    expect((await client.query('select context_kind from atlas.latest_update_assets')).rows).toEqual([{ context_kind: 'market' }]);
   } finally {
     await client.end();
     await db.drop();

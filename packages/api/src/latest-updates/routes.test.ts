@@ -743,6 +743,43 @@ test('timeline reads approved assets in order, with independent charts and no SO
   assert.deepEqual((await timeline(app)).updates[0]?.assets,[])
   assert.equal((await app.request('/timeline?ids=bad')).status,400)
 })
+test('timeline freezes market context and separates display metadata from route identity', async () => {
+  const db = emptyDb()
+  const market = {
+    asset_key: 'shiba-inu', instrument_id: 'coin:shiba-inu', display_name: 'Shiba Inu', display_symbol: 'SHIB',
+    context_kind: 'market', price_window_hours: 24, price_window_ends_at: '2026-12-08T13:00:00+00:00', action_kinds: [],
+  }
+  const row = timelineRow({ entity_slug: 'exchange', entity_type: 'organization', approved_assets: [
+    market,
+    { ...market, asset_key: 'ethereum', instrument_id: 'coin:ethereum', display_name: 'Ethereum', display_symbol: 'ETH',
+      context_kind: 'evidence', price_window_hours: 6, price_window_ends_at: '2026-12-08T11:00:00Z' },
+  ] })
+  db.latest_update_timeline.push(row)
+  const app = routes(fakeRest(db).fetchImpl)
+  const read = async () => (await timeline(app, '?ids=' + row.id)).updates[0]!
+  const post = await read()
+  const [shib, eth] = post.assets!
+  assert.equal(shib!.displaySymbol, 'SHIB')
+  assert.equal(shib!.name, 'Shiba Inu')
+  assert.equal(shib!.assetKey, 'shiba-inu')
+  assert.deepEqual(shib!.chart, {
+    from: '2026-12-07T13:00:00.000Z', to: '2026-12-08T13:00:00.000Z',
+    currency: 'USD', interval: '1h', kind: 'market',
+  })
+  assert.equal(eth!.chart!.kind, 'evidence')
+  assert.equal(eth!.chart!.from, '2026-12-08T05:00:00.000Z')
+  assert.equal(post.chart, null)
+  for (const malformed of [
+    { price_window_hours: 23 }, { price_window_ends_at: '2026-12-08T12:00:00Z' },
+    { context_kind: 'other' }, { instrument_id: 'coin:bitcoin' },
+  ]) {
+    row.approved_assets = [{ ...market, ...malformed }]
+    const result = await read()
+    assert.equal(result.assets![0]!.chart, null)
+    assert.equal(result.body, row.body)
+  }
+})
+
 test('by-assets filters approved references before paging, binding cursors to the asset set',async()=>{
   const rows=Array.from({length:13},()=>timelineRow())
   const app=routes(async input=>{

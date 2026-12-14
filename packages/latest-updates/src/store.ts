@@ -1,4 +1,4 @@
-import { editorialCandidates } from '@myboon/shared/latest-updates';
+import { editorialCandidates, eligibleActionKinds } from '@myboon/shared/latest-updates';
 /**
  * Reads and writes against Atlas, as the insert-only latest_update_worker role (LATEST_UPDATES_DATABASE_URL).
  *
@@ -8,7 +8,7 @@ import { editorialCandidates } from '@myboon/shared/latest-updates';
  *   atlas.item_signals   item_id, signal_id, role
  *   atlas.signals        signal_id, type, source, text, excerpt, numbers, link, occurred_at, created_at
  *   atlas.latest_updates / latest_update_items / latest_update_runs   (our own rows, to know what we last published)
- * Writes: INSERT into atlas.latest_update_runs, atlas.latest_updates, atlas.latest_update_items only. There is no
+ * Writes: INSERT into atlas.latest_update_runs, atlas.latest_updates, atlas.latest_update_assets, atlas.latest_update_items only. There is no
  * UPDATE and no DELETE anywhere in this package, and no write to any other table.
  *
  * The window is ALWAYS entity_items.occurred_at: there is no parameter for the basis.
@@ -34,7 +34,7 @@ export type DecisionWrite = {
   reason: string;
   checkFailures: Array<{ check: string; detail: string }>;
   /** Only for `published`: the draft and the new item ids that become latest_update_items. */
-  publish?: { draft: Draft; itemIds: string[]; model: string; visibility: Visibility };
+  publish?: { assetInput?: Bundle['assetInput']; candidateKeys?: string[]; draft: Draft; itemIds: string[]; model: string; visibility: Visibility };
 };
 export type WriteResult = { outcome: 'written'; decision: Decision; attempt: number } | { outcome: 'already_decided' };
 
@@ -98,7 +98,10 @@ const toItem = (r: ItemRow): Item => ({
 
 const itemAsText = (i: Item) => [i.title, i.summary ?? '', i.note ?? ''].filter(Boolean).join('\n');
 
-export async function loadBundle(db: Q, c: Candidate, opts: { now: Date; windowHours: number }): Promise<Bundle | null> {
+const readShortlist = () => editorialCandidates(
+  process.env.EDITORIAL_ASSETS_URL ?? '', process.env.EDITORIAL_ASSETS_TOKEN ?? '');
+
+export async function loadBundle(db: Q, c: Candidate, opts: { now: Date; windowHours: number }, shortlist = readShortlist): Promise<Bundle | null> {
   const ent = await db.query<{ id: string; slug: string; name: string; type: string; summary: string | null }>(
     "select id, slug, name, type, summary from atlas.entities where id = $1 and status = 'active'", [c.entityId]);
   const entity = ent.rows[0];
@@ -159,8 +162,8 @@ export async function loadBundle(db: Q, c: Candidate, opts: { now: Date; windowH
     numbers: s.numbers, link: s.link, occurred_at: iso(s.occurred_at), created_at: iso(s.created_at),
   }));
 
-  const {rows: links} = await db.query<{asset_key:string}>(
-    'select asset_key from atlas.entity_assets where entity_id=$1 order by rank',[entity.id]);
+  const {rows: links} = await db.query<{asset_key:string;set_by:string;pinned:boolean}>(
+    'select asset_key,set_by,pinned from atlas.entity_assets where entity_id=$1 order by rank',[entity.id]);
   // A second active entity independently linked to the same source can supply a
   // secondary subject. Never infer these links by scanning prose for tickers.
   const secondary = await db.query<{sourceItemId:string;assetKey:string}>(`
@@ -170,7 +173,29 @@ export async function loadBundle(db: Q, c: Candidate, opts: { now: Date; windowH
     join atlas.entity_assets a on a.entity_id=e.id
     where i.id=any($1::uuid[]) and sibling.main_entity_id<>i.main_entity_id
       and sibling.status='active' and sibling.merged_into_id is null order by 1,2`,[newItems.map(i=>i.id)]);
-  return { entity, secondarySubjects:secondary.rows, candidateKeys: links.map(a => a.asset_key), newest_item_id: c.newestItemId, new_items: newItems, prior_items: priorItems, origin_signals: signals, last_update: lastUpdate, now: opts.now.toISOString() };
+  const linked = links.length > 0 || secondary.rows.length > 0;
+  const identities = linked ? await shortlist().catch(() => {
+    console.warn(JSON.stringify({event:'latest_assets_shortlist_failed', stage:'editor', entityId:entity.id}));
+    return null;
+  }) : [];
+  const byKey = new Map((identities ?? []).map(identity => [identity.assetKey, identity]));
+  const candidates = links.filter(link => byKey.has(link.asset_key));
+  const candidateKeys = candidates.map(link => link.asset_key);
+  const secondarySubjects = secondary.rows.filter(subject => byKey.has(subject.assetKey));
+  const verified = candidates.find(link => link.asset_key === entity.slug &&
+    (link.set_by === 'identity' || link.set_by === 'manual' || link.pinned));
+  const labels = new Set<string>();
+  const ambiguous = new Set<string>();
+  for (const identity of byKey.values()) {
+    for (const label of new Set([identity.name.toLowerCase(), identity.symbol.toLowerCase()])) {
+      if (labels.has(label)) ambiguous.add(label);
+      labels.add(label);
+    }
+  }
+  const keys = new Set([...candidateKeys, ...secondarySubjects.map(subject => subject.assetKey)]);
+  const assetInput = !linked ? 'unlinked' : !identities ? 'shortlist_failed' : keys.size ? 'eligible' : 'no_eligible_match';
+  return { entity, secondarySubjects, candidateKeys, assetInput, ambiguousLabels:[...ambiguous], verifiedAssetKey: verified?.asset_key ?? null,
+    eligibleIdentities: [...keys].map(key => byKey.get(key)!), newest_item_id: c.newestItemId, new_items: newItems, prior_items: priorItems, origin_signals: signals, last_update: lastUpdate, now: opts.now.toISOString() };
 }
 
 /**
@@ -179,11 +204,17 @@ export async function loadBundle(db: Q, c: Candidate, opts: { now: Date; windowH
  * `hold` (retries_exhausted). A second final decision for the pair is refused by the partial unique index and
  * reported as `already_decided` with nothing written.
  */
-export async function record(pool: pg.Pool, w: DecisionWrite, shortlist = async () =>
-  editorialCandidates(process.env.EDITORIAL_ASSETS_URL ?? '',process.env.EDITORIAL_ASSETS_TOKEN ?? '')): Promise<WriteResult> {
+export async function record(pool: pg.Pool, w: DecisionWrite, shortlist = readShortlist): Promise<WriteResult> {
   const requested = w.publish?.draft.approvedAssets ?? [];
   // Resolve before opening a transaction. An unavailable shortlist means text only.
-  const eligible = requested.length ? await shortlist().catch(() => []) : [];
+  const input = w.publish?.assetInput;
+  let status = requested.length ? 'no_eligible_match' : input && input !== 'eligible' ? input : 'empty_selection';
+  const eligible = requested.length ? await shortlist().catch(() => {
+    status = 'shortlist_failed';
+    return [];
+  }) : [];
+  const savedKeys: string[] = [];
+  let publishedId: string | undefined;
   const db = await pool.connect();
   try {
     await db.query('begin');
@@ -220,28 +251,41 @@ export async function record(pool: pg.Pool, w: DecisionWrite, shortlist = async 
         [w.entityId, draft.title, draft.body, draft.priceWindowHours, draft.priceWindowEndsAt, draft.actionKinds, JSON.stringify(draft.claims),
           w.newestItemId, EDITOR_VERSION, model, runId, visibility, draft.approvedAssets !== undefined]);
       const updateId = upd.rows[0]!.id;
-      let ordinal = 0;
+      publishedId = updateId;
       for (const a of requested) {
         const identity = eligible.find(i => i.assetKey === a.assetKey);
         if (!identity) continue;
         const saved = await db.query(`insert into atlas.latest_update_assets
-          (latest_update_id,ordinal,asset_key,instrument_id,price_window_hours,price_window_ends_at,action_kinds)
-          select $1,$2,$3,$4,case when $6::timestamptz <= u.published_at then $5::int end,
-            case when $6::timestamptz <= u.published_at then $6::timestamptz end,$7::text[]
-          from atlas.latest_updates u where u.id=$1 and exists (
+          (latest_update_id,ordinal,asset_key,instrument_id,price_window_hours,price_window_ends_at,
+           action_kinds,context_kind,display_name,display_symbol)
+          select $1,$2,$3,$4,
+            case when supported then $5::int when $4::text is not null then 24 end,
+            case when supported then $6::timestamptz
+              when $4::text is not null then date_trunc('hour', u.published_at, 'UTC') end,
+            $7::text[], case when supported then 'evidence' when $4::text is not null then 'market' end,$9,$10
+          from atlas.latest_updates u
+          cross join lateral (select $4::text is not null and $5::int between 1 and 168
+            and $6::timestamptz <= u.published_at and isfinite($6::timestamptz)
+            and $6::timestamptz = date_trunc('hour', $6::timestamptz, 'UTC') as supported) evidence
+          where u.id=$1 and exists (
             select 1 from atlas.entity_assets e join atlas.entities subject on subject.id=e.entity_id and subject.status='active'
             where e.asset_key=$3 and (e.entity_id=u.entity_id or exists (
               select 1 from atlas.entity_items i join atlas.entity_items sibling on sibling.signal_id=i.signal_id
               where i.id=$8 and i.main_entity_id=u.entity_id and sibling.main_entity_id=e.entity_id
                 and sibling.status='active' and sibling.merged_into_id is null)))`,
-          [updateId,ordinal+1,a.assetKey,identity.instrumentId,a.priceWindowHours,a.priceWindowEndsAt,a.actionKinds,a.sourceItemId]);
-        if (saved.rowCount) ordinal++;
+          [updateId,savedKeys.length+1,a.assetKey,identity.instrumentId,a.priceWindowHours,a.priceWindowEndsAt,
+            eligibleActionKinds(a.assetKey),a.sourceItemId,identity.name,identity.symbol]);
+        if (saved.rowCount) savedKeys.push(a.assetKey);
       }
       for (const itemId of new Set(itemIds)) {
         await db.query('insert into atlas.latest_update_items (latest_update_id, entity_item_id) values ($1, $2)', [updateId, itemId]);
       }
     }
     await db.query('commit');
+    if (publishedId) console.info(JSON.stringify({
+      event:'latest_assets_published', updateId:publishedId, entityId:w.entityId,
+      status:savedKeys.length ? 'attached' : status, input, candidates:w.publish?.candidateKeys, approved:requested.map(a => a.assetKey), savedKeys,
+    }));
     return { outcome: 'written', decision, attempt };
   } catch (e) {
     await db.query('rollback').catch(() => {});
@@ -251,13 +295,13 @@ export async function record(pool: pg.Pool, w: DecisionWrite, shortlist = async 
   }
 }
 
-export function createPgStore(pool: pg.Pool): Store {
+export function createPgStore(pool: pg.Pool, shortlist = readShortlist): Store {
   return {
     async listCandidates({ now, windowHours, limit }) {
       const r = await pool.query<{ entity_id: string; slug: string; newest_item_id: string; occurred_at: Date; errors: number }>(CANDIDATES_SQL, [now, windowHours, limit]);
       return r.rows.map((x) => ({ entityId: x.entity_id, slug: x.slug, newestItemId: x.newest_item_id, newestOccurredAt: x.occurred_at.toISOString(), errorCount: x.errors }));
     },
-    loadBundle: (candidate, opts) => loadBundle(pool, candidate, opts),
-    record: (w) => record(pool, w),
+    loadBundle: (candidate, opts) => loadBundle(pool, candidate, opts, shortlist),
+    record: (w) => record(pool, w, shortlist),
   };
 }
