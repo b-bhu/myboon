@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
@@ -115,50 +115,101 @@ export function NotificationListener() {
   return null;
 }
 
-export function AlertSettings({ slug }: { slug?: string }) {
+type AlertTarget = { slug?: string; name?: string };
+type Delivery = 'checking' | 'available' | 'off' | 'error';
+
+async function checkDelivery(): Promise<Delivery> {
+  try {
+    const response = await fetchWithTimeout(resolveApiBaseUrl() + '/notifications/capabilities');
+    if (!response.ok) return 'error';
+    const { delivery } = await response.json();
+    return delivery === true ? 'available' : delivery === false ? 'off' : 'error';
+  } catch { return 'error'; }
+}
+
+async function readPreferences(storage: string): Promise<AlertPreferences> {
+  const raw = await AsyncStorage.getItem(storage);
+  if (!raw) return defaults;
+  const saved = JSON.parse(raw);
+  if (typeof saved?.activity !== 'boolean' || typeof saved?.stories !== 'boolean' ||
+      !Array.isArray(saved.entities) || !saved.entities.every((v: unknown) => typeof v === 'string') ||
+      saved.stories !== (saved.entities.length > 0)) throw new Error('Invalid preferences');
+  return { activity: saved.activity, stories: saved.stories, entities: saved.entities };
+}
+
+export function AlertSettings(target: AlertTarget) {
   const { user, getAccessToken } = usePrivy();
+  const storage = user ? 'alerts.v1.' + encodeURIComponent(user.id) : null;
+  return <AlertControl key={JSON.stringify([storage, target.slug])} {...target} storage={storage} getAccessToken={getAccessToken} />;
+}
+
+function AlertControl({ slug, name, storage, getAccessToken }: AlertTarget & {
+  storage: string | null; getAccessToken: ReturnType<typeof usePrivy>['getAccessToken'];
+}) {
   const [prefs, set] = useState(defaults);
+  const [delivery, setDelivery] = useState<Delivery>('checking');
+  const [attempt, retry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, warn] = useState('');
-  // Store only non-secret preferences and a random installation identifier.
-  // Tokens stay in memory. The backend verifies ownership independently.
-  const storage = 'alerts.v1.' + encodeURIComponent(user?.id ?? '');
+  const live = useRef(false);
   useEffect(() => {
-    let live = true;
-    set(defaults);
+    live.current = true;
+    let cancelled = false;
+    setDelivery('checking');
     warn('');
-    if (user) void AsyncStorage.getItem(storage).then(async raw => {
-      if (!raw) return;
-      const granted = (await Notifications.getPermissionsAsync()).granted;
-      if (live) {
-        const saved = JSON.parse(raw);
-        if (typeof saved?.activity !== 'boolean' || typeof saved?.stories !== 'boolean' ||
-          !Array.isArray(saved.entities) || !saved.entities.every((v: unknown) => typeof v === 'string')) return;
-        set({activity:saved.activity,stories:saved.stories,entities:saved.entities});
-        if (!granted) warn('Notifications are disabled. Check Android settings.');
+    void Promise.all([checkDelivery(), storage ? readPreferences(storage) : defaults]).then(async ([state, saved]) => {
+      if (cancelled) return;
+      set(saved);
+      // An existing subscription can outlive the device permission. Inspect it without prompting.
+      if (state === 'available' && (slug ? saved.entities.includes(slug) : saved.activity || saved.stories)) {
+        const permission = await Notifications.getPermissionsAsync();
+        if (cancelled) return;
+        if (!permission.granted) warn('Notifications are off in Android settings.');
       }
-    }).catch(() => { if (live) warn('Cannot read preferences. Retry.'); });
-    return () => { live = false; };
-  }, [storage]);
+      setDelivery(state);
+    }).catch(() => {
+      if (!cancelled) setDelivery('error');
+    });
+    return () => { cancelled = true; live.current = false; };
+  }, [storage, slug, attempt]);
+
   const selected = slug ? prefs.entities.includes(slug) : prefs.activity;
   async function save() {
+    if (!storage || !live.current) return;
     setBusy(true);
+    warn('');
     try {
-      const next = togglePreference(prefs, slug);
+      // Other screens can change this account's preferences while this one is open.
+      const latest = await readPreferences(storage);
+      if ((slug ? latest.entities.includes(slug) : latest.activity) !== selected) {
+        set(latest);
+        return;
+      }
+      const next = togglePreference(latest, slug);
       const removing = !next.activity && !next.stories;
-      const auth = await getAccessToken();
-      if (!auth) { warn('Sign in to manage alerts.'); return; }
       if (!removing) {
-        const capability = await fetchWithTimeout(resolveApiBaseUrl() + '/notifications/capabilities');
-        if (!capability.ok || (await capability.json()).delivery !== true) {
-          warn('Push delivery is unavailable. Calendar reminders still work on this device.');
+        const state = await checkDelivery();
+        setDelivery(state);
+        if (state !== 'available') {
+          if (selected) warn('Could not turn off this alert. Try again.');
+          else if (slug && state === 'off') warn('Alerts are unavailable right now.');
           return;
         }
       }
-      if (!removing && !await native.permission()) { warn('Allow notifications in Android settings.'); return; }
+      if (!live.current) return;
+      const auth = await getAccessToken();
+      if (!auth) { warn('Sign in to manage alerts.'); return; }
+      if (!live.current) return;
+      if (!removing) {
+        // Removing one of several alerts still requires a PUT, but must never prompt.
+        const allowed = selected ? (await Notifications.getPermissionsAsync()).granted : await native.permission();
+        if (!allowed) { warn('Notifications are off in Android settings. Your alerts have not changed.'); return; }
+      }
       const existing = await AsyncStorage.getItem('feed.installation');
+      if (!live.current) return;
       const installation = existing ?? randomUUID();
       const token = removing ? null : (await Notifications.getExpoPushTokenAsync()).data;
+      if (!live.current) return;
       const response = await fetchWithTimeout(resolveApiBaseUrl() + '/notifications/preferences', {
         method: removing ? 'DELETE' : 'PUT',
         headers: { Authorization: 'Bearer ' + auth, 'Content-Type': 'application/json' },
@@ -169,21 +220,34 @@ export function AlertSettings({ slug }: { slug?: string }) {
       if (!existing) await AsyncStorage.setItem('feed.installation', installation);
       await AsyncStorage.setItem(storage, JSON.stringify(accepted));
       set(accepted);
-      warn('');
-    } catch { warn('Alert delivery unavailable. Try again.'); }
+    } catch { warn('Could not save your alerts. Try again.'); }
     finally { setBusy(false); }
   }
-  const label = slug ? 'Story follow-ups' : 'Unusual activity';
+
+  if (delivery === 'checking') return slug ? null : <Text style={styles.note}>Checking alerts…</Text>;
+  if (delivery === 'off' && slug && !selected) return error ? <Text style={styles.note}>{error}</Text> : null;
+  if (delivery === 'available' && !storage) return <Text style={styles.note}>Sign in to manage alerts.</Text>;
+
+  const subject = slug ? (name ? `new ${name} updates` : 'updates to this story') : 'unusual market activity';
+  const label = selected ? `Stop alerts for ${subject}` : `Notify me about ${subject}`;
   return <View>
-    <Pressable disabled={busy} accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: selected }}
-      style={styles.control} onPress={() => {
+    {delivery === 'off' ? <Text style={styles.note}>Alerts are unavailable right now.</Text> : null}
+    {delivery === 'available' && !slug ? <Text style={styles.note}>Open a story to turn on alerts for new updates.</Text> : null}
+    {delivery === 'error' ? <View>
+      <Text style={styles.note}>Could not check alerts.</Text>
+      <Pressable disabled={busy} accessibilityRole="button" style={styles.control} onPress={() => retry(value => value + 1)}>
+        <Text style={styles.action}>Retry</Text>
+      </Pressable>
+    </View> : null}
+    {selected || delivery === 'available' ? <Pressable disabled={busy} accessibilityRole="button" accessibilityLabel={label}
+      accessibilityState={{ busy, disabled: busy }} style={styles.control} onPress={() => {
         if (selected) void save();
-        else Alert.alert(label, 'Allow public updates on this device. MyBoon will register this installation for notifications.', [
-          { text: 'Cancel', style: 'cancel' }, { text: 'Enable', onPress: () => void save() },
+        else Alert.alert('Turn on alerts?', `MyBoon will send notifications to this device about ${subject}. You can turn them off here anytime.`, [
+          { text: 'Cancel', style: 'cancel' }, { text: 'Turn on', onPress: () => void save() },
         ]);
       }}>
-      <Text style={styles.action}>{label} · {selected ? 'On' : 'Off'}</Text>
-    </Pressable>
+      <Text style={styles.action}>{label}</Text>
+    </Pressable> : null}
     {error ? <Text style={styles.note}>{error}</Text> : null}
   </View>;
 }

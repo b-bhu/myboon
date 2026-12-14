@@ -1,8 +1,9 @@
-import { AlertSettings } from './feed-notifications';
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { TimelineUpdate } from '@myboon/shared/latest-updates';
 import { Bookmark, Identity } from './update-header';
 import { useEffect, useRef, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View, type ScrollViewProps, type ViewToken } from 'react-native';
+import { FlatList, Pressable, StyleSheet, Text, useWindowDimensions, View, type ScrollViewProps, type ViewToken } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { FEED_TOKENS } from '../feed-design';
 import { latestPreview } from '../latest-preview';
@@ -39,6 +40,8 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
 }) {
   const { reading, toggle, remember, persist, failed } = useReading(storageKey, active);
   const reduced = useReducedMotion();
+  const { height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const anchor = reading?.anchor ?? null;
   const { page, error, index, newest, clearNew, load, busy, hold, release } = useTimeline(active, anchor);
   const [visible, setVisible] = useState<string[]>([]);
@@ -60,7 +63,8 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
     return () => controller.abort();
   }, [updateId, active, attempt]);
   const saved = reading?.saved ?? empty;
-  const savedList = useSavedPosts(saved, active && menu === 'saved');
+  const showSaved = menu === 'saved';
+  const savedList = useSavedPosts(saved, active && showSaved && saved.length > 0);
   const ref = useRef<FlatList<TimelineUpdate>>(null);
   const heights = useRef(new Map<string, number>());
   const headerHeight = useRef(0);
@@ -93,20 +97,50 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
     ref.current?.scrollToIndex({ index, animated: false, viewOffset: -anchor.offset });
   }
   const missed = rows.slice(0, Math.max(0, index));
-  const menuIds = menu === 'saved' ? saved : missed.map(item => item.id);
-  const menuPosts = menu === 'saved' ? savedList.posts : missed;
+  const closeMenu = () => setMenu(null);
+  function savedContent() {
+    if (!reading || (saved.length && !savedList.posts && !savedList.error)) {
+      return <View accessible accessibilityLabel="Loading saved updates" accessibilityState={{ busy: true }} style={{ gap: 24, paddingVertical: 16 }}>
+        {(['82%', '64%'] as const).map(width => <View key={width} style={{ width, height: 14, borderRadius: 4, backgroundColor: colors.lift }} />)}
+      </View>;
+    }
+    if (!saved.length) {
+      if (failed) return <FeedSectionState title="Device reading history unavailable" />;
+      return <View style={styles.empty}>
+        <MaterialIcons name="bookmark-border" size={24} color={colors.textDim} />
+        <Text style={[styles.body, { flex: 1 }]}>Tap the bookmark on an update to save it here.</Text>
+      </View>;
+    }
+    if (savedList.error) return <FeedSectionState title="Saved updates unavailable" onRetry={savedList.retry} />;
+    return saved.map(id => {
+      const item = savedList.posts?.find(row => row.id === id);
+      return <View key={id} style={{ paddingVertical: 8 }}>
+        <Pressable accessibilityRole="button" disabled={!item} style={{ paddingRight: 52, minHeight: 44 }}
+          onPress={() => item && open(item)}><Text style={styles.body}>{item?.headline ?? 'Update unavailable'}</Text></Pressable>
+        <Bookmark saved toggle={() => toggle(id)} />
+      </View>;
+    });
+  }
+  const menuToolbar = <View style={[styles.menuHeading, { paddingLeft: 16 + insets.left, paddingRight: 8 + insets.right }]}>
+    <Text accessibilityRole="header" style={[styles.title, { flex: 1 }]}>{showSaved ? 'Saved updates' : 'Since your last visit'}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={showSaved ? 'Close saved updates' : 'Close missed updates'} onPress={closeMenu} style={styles.close}>
+      <MaterialIcons name="close" size={22} color={colors.text} />
+    </Pressable>
+  </View>;
   const newIndex = newest ? rows.findIndex(row => row.id === newest) : -1;
   const header = <View onLayout={event => { headerHeight.current = event.nativeEvent.layout.height; }}>
     <View style={styles.toolbar}>
       {index > 0 ? <>
-        <Pressable accessibilityRole="button" onPress={() => setMenu('missed')} style={styles.action}>
-          <Text style={styles.small}>{index} new since your visit</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={`${index} new since your visit`} onPress={() => setMenu('missed')} style={styles.action}>
+          <Text style={styles.small}>{index} new</Text>
         </Pressable>
         <Pressable accessibilityRole="button" onPress={jump} style={styles.action}><Text style={styles.link}>Resume →</Text></Pressable>
       </> : null}
       {sampleTimeline ? <Text style={styles.small}>Sample data</Text> : null}
-      <Pressable accessibilityRole="button" onPress={() => setMenu('saved')} style={[styles.action, { marginLeft: 'auto' }]}>
-        <Text style={styles.link}>Saved</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Saved updates" onPress={() => setMenu('saved')}
+        style={({ pressed }) => [styles.action, styles.savedAction, pressed && styles.pressed]}>
+        <MaterialIcons name="bookmark" size={17} color={colors.accent} />
+        <Text style={styles.link}>Saved updates</Text>
       </Pressable>
     </View>
     {error === 'head' ? <FeedSectionState title="Updates unavailable"
@@ -151,19 +185,12 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
         </View>
       </View>}
     />
-    <FeedSheet visible={active && !!menu && !post} onClose={() => setMenu(null)}>
-      <Text style={styles.title}>{menu === 'saved' ? 'Saved updates' : 'Since your last visit'}</Text>
-      {menu === 'saved' && savedList.error ? <FeedSectionState title="Saved updates unavailable" onRetry={savedList.retry} />
-        : !menuPosts ? <UpdatesListSkeleton /> : menuIds.map(id => {
-          const item = menuPosts.find(row => row.id === id);
-          return <View key={id} style={{ paddingVertical: 8 }}>
-            <Pressable accessibilityRole="button" disabled={!item} style={{ paddingRight: 52, minHeight: 44 }}
-              onPress={() => item && open(item)}><Text style={styles.body}>{item?.headline ?? 'Update unavailable'}</Text></Pressable>
-            {menu === 'saved' ? <Bookmark saved toggle={() => toggle(id)} /> : null}
-          </View>;
-        })}
-      {menu === 'saved' ? <AlertSettings /> : null}
-      {!menuIds.length ? <Text style={styles.body}>No saved updates</Text> : null}
+    <FeedSheet visible={active && !!menu && !post} onClose={closeMenu}
+      detail={{ toolbar: menuToolbar, maxHeight: Math.min(height * 0.94, height - insets.top) }}>
+      <View style={{ paddingLeft: 16 + insets.left, paddingRight: 16 + insets.right, paddingBottom: 28 + insets.bottom }}>
+        {showSaved ? savedContent() : missed.map(item => <Pressable key={item.id} accessibilityRole="button" style={{ paddingVertical: 8, minHeight: 44 }}
+          onPress={() => open(item)}><Text style={styles.body}>{item.headline}</Text></Pressable>)}
+      </View>
     </FeedSheet>
     {post ? <UpdateDetail post={post} now={now} active={active} reduced={reduced} onClose={() => open(null)}
       saved={saved.includes(post.id)} toggle={() => toggle(post.id)} /> : null}
@@ -171,7 +198,11 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
 }
 
 const styles = StyleSheet.create({
-  toolbar: { flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
+  toolbar: { flexDirection: 'row', alignItems: 'center', columnGap: 12, flexWrap: 'wrap' },
+  savedAction: { flexDirection: 'row', gap: 4, marginLeft: 'auto', paddingHorizontal: 4, borderRadius: 8 },
+  menuHeading: { flexDirection: 'row', alignItems: 'center' },
+  close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  empty: { flexDirection: 'row', gap: 12, paddingVertical: 12, alignItems: 'center' },
   small: { color: colors.textDim, fontSize: 12 },
   action: { minHeight: 40, alignItems: 'center', justifyContent: 'center' },
   link: { color: colors.accent, fontSize: 13, fontWeight: '600' },
