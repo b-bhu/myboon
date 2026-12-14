@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import type { MarketCandle, StoryMarker } from '@myboon/shared/stories';
@@ -7,11 +7,14 @@ import { formatMarketPrice, formatSignedPercent, pickDetailMarket } from '../fee
 import { fetchStoryMarketCandles, fetchMarkers } from '../stories.api';
 import { FEED_TOKENS } from '../feed-design';
 import { clusterMarkers, storyRanges } from '../story-markers';
+import { chartKey, closedWindow, currentChart, storeMarkers, storeWindow, type ChartCache } from '../story-chart-cache';
 import { SegmentedTabs } from './ui/SegmentedTabs';
 import { FeedSectionState } from './feed-section-state';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 
 const c = FEED_TOKENS.colors;
+const noMarkers: StoryMarker[] = [];
+const noCandles: MarketCandle[] = [];
 export function StoryMarketsSection({ story, marketParam, selected, select, publish, openPost, active }: {
   story: StorySummary; marketParam?: string; selected: StoryMarker | null; select: (marker: StoryMarker | null) => void;
   publish: (markers: StoryMarker[]) => void; openPost: (id: string) => void; active: boolean;
@@ -20,52 +23,59 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
   const market = pickDetailMarket(story.markets, symbol) ?? story.markets[0]!;
   const [range, setRange] = useState(storyRanges[1]!);
   const step = range.hours * 3600000;
-  const [candles, setCandles] = useState<MarketCandle[]>([]);
-  const [markers, setMarkers] = useState<StoryMarker[]>([]);
-  const [failed, fail] = useState(false);
-  const [markerError, failMarkers] = useState(false);
+  const [cache, setCache] = useState<ChartCache>(() => new Map());
+  const key = chartKey(story.storySlug, market.symbol, range);
+  const [failedKey, fail] = useState<string | null>(null);
+  const [failedWindow, failMarkers] = useState<string | null>(null);
   const [retry, reload] = useState(0);
   const [markerRetry, reloadMarkers] = useState(0);
   const [width, setWidth] = useState(0);
-  const [now, setNow] = useState(Date.now);
+  const [, tick] = useState(0);
   const cards = useRef<FlatList<StoryMarker>>(null);
-  useFocusedAppStateInterval(() => setNow(Date.now()), 60_000);
-  const hasPrice = market.price !== null && market.asOf && Math.abs(now - Date.parse(market.asOf)) <= 900000;
+  useFocusedAppStateInterval(() => tick(n => n + 1), 60_000, { enabled: active, runImmediately: true });
+  const now = Date.now();
+  const hasPrice = market.price !== null && !!market.asOf && Math.abs(now - Date.parse(market.asOf)) <= 900000;
+  const period = Math.floor(now / step);
+  const chart = hasPrice ? currentChart(cache, key, now, step) : undefined;
+  const candles = chart?.candles ?? noCandles;
+  const markers = chart?.markers ?? noMarkers;
+  const from = chart?.from, to = chart?.to;
+  const windowKey = JSON.stringify([key, from, to]);
+
   useEffect(() => {
     if (!active) return;
+    fail(null);
+    if (!hasPrice) return;
     const controller = new AbortController();
-    fail(false);
-    if (!hasPrice) { setCandles([]); return; }
     void fetchStoryMarketCandles(market.symbol, { signal: controller.signal, count: range.count + 1, interval: range.interval })
       .then(series => {
         if (controller.signal.aborted) return;
-        const closed = series.filter(row => row.timeMs + step <= Date.now()).slice(-range.count);
-        if (closed.length < 2 || !closed.every((row, i) => Number.isFinite(row.close) && row.close > 0 &&
-          row.timeMs % step === 0 && (i === 0 || row.timeMs > closed[i - 1]!.timeMs)) ||
-          Date.now() - closed.at(-1)!.timeMs > step * 2) throw new Error('Missing closes');
-        setCandles(closed);
-      }).catch(() => { if (!controller.signal.aborted) fail(true); });
+        const window = closedWindow(series, range, Date.now());
+        setCache(previous => storeWindow(previous, key, window));
+      }).catch(() => { if (!controller.signal.aborted) fail(key); });
     return () => controller.abort();
-  }, [active, hasPrice, market.symbol, range, retry, step]);
-  useEffect(() => {
-    if (!active || !candles.length) return;
-    const controller = new AbortController();
-    failMarkers(false);
-    const from = new Date(candles[0]!.timeMs).toISOString();
-    const to = new Date(candles.at(-1)!.timeMs + step).toISOString();
-    void fetchMarkers(story.storySlug, market.symbol, from, to, controller.signal).then(items => {
-      if (!controller.signal.aborted) { setMarkers(items); publish(items); }
-    }).catch(() => { if (!controller.signal.aborted) failMarkers(true); });
-    return () => controller.abort();
-  }, [active, candles, markerRetry, market.symbol, step, story.storySlug, publish]);
+  }, [active, hasPrice, key, market.symbol, range, retry, period]);
 
-  const clear = () => { setCandles([]); setMarkers([]); publish([]); };
+  // Refresh warm windows in parallel. An advancing candle boundary cancels the old marker request.
+  useEffect(() => {
+    if (!active || !from || !to) return;
+    const controller = new AbortController();
+    failMarkers(null);
+    void fetchMarkers(story.storySlug, market.symbol, from, to, controller.signal).then(items => {
+      if (!controller.signal.aborted) setCache(previous => storeMarkers(previous, key, from, to, items));
+    }).catch(() => { if (!controller.signal.aborted) failMarkers(windowKey); });
+    return () => controller.abort();
+  }, [active, from, to, markerRetry, market.symbol, story.storySlug, key, windowKey]);
+
+  // Publish the same window to the timeline before paint, including cold and unpriced states.
+  useLayoutEffect(() => { publish(markers); }, [markers, publish]);
+  useLayoutEffect(() => () => publish(noMarkers), [publish]);
   useEffect(() => {
     if (!selected) return;
     const age = Date.now() - Date.parse(selected.occurredAt);
     if (age <= range.count * step) return;
     const larger = storyRanges.find(value => age <= value.hours * value.count * 3600000);
-    if (larger) { clear(); setRange(larger); }
+    if (larger) setRange(larger);
   }, [selected, range, step]);
   const groups = useMemo(() => clusterMarkers(markers, candles, step, width), [markers, candles, step, width]);
   const items = groups.flatMap(group => group.items);
@@ -80,15 +90,15 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
   return <View style={styles.section}>
     {story.markets.length > 1 ? <SegmentedTabs value={market.symbol}
       options={story.markets.map(row => ({ key: row.symbol, label: row.displaySymbol }))}
-      onChange={key => { select(null); clear(); setSymbol(key); }} /> : null}
+      onChange={key => { if (key !== market.symbol) { select(null); setSymbol(key); } }} /> : null}
     <Text style={styles.title}>{market.displayName} · Hyperliquid perpetual</Text>
     {hasPrice ? <>
       <Text style={styles.title}>{formatMarketPrice(market.price!)} {market.change24hPct !== null ? formatSignedPercent(market.change24hPct) + ' · 24h' : ''}</Text>
       <Text style={styles.body}>{market.asOf} · Data by Hyperliquid</Text>
       <SegmentedTabs value={range.label} options={storyRanges.map(({ label }) => ({ label, key: label }))}
-        onChange={key => { if (key !== range.label) { select(null); clear(); setRange(storyRanges.find(value => value.label === key)!); } }} />
-      <View onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-        {failed ? <FeedSectionState title="Price history unavailable" onRetry={() => reload(n => n + 1)} />
+        onChange={key => { if (key !== range.label) { select(null); setRange(storyRanges.find(value => value.label === key)!); } }} />
+      <View style={{ minHeight: 158 }} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+        {!chart && failedKey === key ? <FeedSectionState title="Price history unavailable" onRetry={() => reload(n => n + 1)} />
           : !candles.length ? <FeedSectionState loading title="Historical prices" /> : width > 0 ? <>
           <Svg width={width} height={140}><Path d={path} stroke={c.up} fill="none" strokeWidth={2} /></Svg>
           {groups.map(({ at, items: cluster }) => {
@@ -118,10 +128,18 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
                 <Text style={index < items.length - 1 ? styles.link : styles.body}>Next</Text>
               </Pressable>
             </View>
-          </> : selected ? <Text style={styles.body}>This entry is outside the available market coverage.</Text> : null}
+          </> : selected && chart?.markers ? <Text style={styles.body}>This entry is outside the available market coverage.</Text> : null}
         </> : null}
       </View>
-      {markerError ? <FeedSectionState title="Markers unavailable" onRetry={() => reloadMarkers(n => n + 1)} /> : null}
+      {chart && failedKey === key ? <Pressable accessibilityRole="button" onPress={() => reload(n => n + 1)}>
+        <Text style={styles.link}>Price history refresh failed · Retry</Text>
+      </Pressable> : null}
+      {chart?.markers && failedWindow === windowKey ? <Pressable accessibilityRole="button" onPress={() => reloadMarkers(n => n + 1)}>
+        <Text style={styles.link}>Marker refresh failed · Retry</Text>
+      </Pressable> : chart && !chart.markers ? failedWindow === windowKey
+        ? <FeedSectionState title="Markers unavailable" onRetry={() => reloadMarkers(n => n + 1)} />
+        : <Text accessibilityLiveRegion="polite" style={styles.body}>Loading developments…</Text>
+        : chart && !markers.length && !selected ? <Text style={styles.body}>No developments in this range.</Text> : null}
     </> : <Text style={styles.body}>Price unavailable</Text>}
   </View>;
 }
