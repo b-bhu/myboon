@@ -5,7 +5,8 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { Svg, Polyline } from 'react-native-svg';
 import { editorialIdentities, type TimelinePage, type TimelineUpdate } from '@myboon/shared/latest-updates';
 import type { MarketHistory } from '@myboon/shared/market-data';
-import { publicUpdates, validMint } from '@/features/token-detail/state';
+import { TokenOverview } from '@/features/token-detail/TokenOverview';
+import { closeRange, publicUpdates, validMint } from '@/features/token-detail/state';
 import { ReadStatus, styles, TokenChecks, usePublicRead } from '@/features/token-detail/TokenChecks';
 import { WalletPosition } from '@/features/wallet/app-view/WalletPosition';
 import { useWallet } from '@/hooks/useWallet';
@@ -30,7 +31,7 @@ function History({ mint }: { mint: string }) {
     <Svg width="100%" height={76} viewBox="0 0 300 76" preserveAspectRatio="none">
       <Polyline points={coords} fill="none" stroke={tokens.colors.primaryDim} strokeWidth={2} />
     </Svg>
-    <Text style={styles.note}>${min} – ${max} · {points.length}/24 hourly closes</Text>
+    <Text style={styles.note}>{closeRange(min, max)} · {points.length}/24 hourly closes</Text>
     <Text style={styles.note}>{data.attribution} · {new Date(data.asOf).toLocaleString()}</Text>
     {data.coverage === 'partial' && <ReadStatus label="Partial coverage" retry={retry} />}
   </View>;
@@ -70,8 +71,7 @@ export default function TokenDetail() {
     </View>
     {!validMint(mint) ? <Text style={styles.text}>Invalid mint</Text> :
       <ScrollView key={mint} contentContainerStyle={{ gap: 12, paddingBottom: 40 }}>
-        <Text selectable style={styles.note}>{mint}</Text>
-        <TokenChecks mint={mint} part="overview" />
+        <TokenOverview mint={mint} />
         <History mint={mint} />
         <WalletPosition key={wallet.address + mint} solana={wallet.connected ? wallet.address : null} mint={mint} assetKey={assetKey} />
         <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/spot', params: { token: mint } })}>
