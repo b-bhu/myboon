@@ -42,7 +42,7 @@ export function StoryMosaicList({ active }: { active: boolean }) {
     const index = rows.findIndex(row => storyKey(row) === key);
     if (index < 0 || rank === index) anchor.current = null;
     else list.current?.scrollToIndex({ index: Math.floor(index / MOSAIC_PAGE_SIZE), animated: false, viewPosition: 0.5 });
-  }, [revision]);
+  }, [pending, rows]);
 
   return <FlatList ref={list} data={mosaicPages(dropStaleMarketPrices(rows, now.getTime()), true)}
     contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 36 }}
