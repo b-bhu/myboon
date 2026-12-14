@@ -2,7 +2,9 @@ import { AlertSettings } from './components/feed-notifications';
 import { useIsFocused } from '@react-navigation/native';
 import { editorialIdentities } from '@myboon/shared/latest-updates';
 import type { StoryMarker } from '@myboon/shared/stories';
-import { DestinationRows } from './components/update-detail';
+import { useReading, useReadingKey, useSavedPosts } from './use-timeline';
+import { useReducedMotion } from './use-reduced-motion';
+import { DestinationRows, UpdateDetail } from './components/update-detail';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -56,10 +58,12 @@ export default function StoryScreen() {
     pendingPage.current = null;
     scroll.current?.scrollTo({ y: timelineY.current, animated: false });
   }, [page]);
-  const openPost = (updateId: string) => router.push({ pathname: '/feed', params: { updateId } });
+  const [updateId, openPost] = useState<string | null>(null);
+  const storageKey = useReadingKey();
   const [openEvents, setOpenEvents] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
+    openPost(null);
     select(null);
     setOpenEvents({});
   }, [slug, select]);
@@ -169,8 +173,23 @@ export default function StoryScreen() {
         ) : null}
       </ScrollView>
       <View style={{ height: insets.bottom }} />
+      {updateId ? <OriginalUpdate key={JSON.stringify([storageKey, updateId])} id={updateId}
+        storageKey={storageKey} active={focused} onClose={() => openPost(null)} /> : null}
     </View>
   );
+}
+
+function OriginalUpdate({ id, storageKey, active, onClose }: {
+  id: string; storageKey: string; active: boolean; onClose: () => void;
+}) {
+  const ids = useMemo(() => [id], [id]);
+  const { posts, error, retry } = useSavedPosts(ids, true);
+  const { reading, toggle } = useReading(storageKey, active);
+  const reduced = useReducedMotion();
+  const post = posts?.find(item => item.id === id);
+  return <UpdateDetail post={post} now={new Date()} active={active} reduced={reduced} onClose={onClose}
+    onRetry={error || posts ? retry : undefined}
+    saved={reading?.saved.includes(id)} toggle={reading ? () => toggle(id) : undefined} />;
 }
 
 function TimelineEntry({ item, last, selected, expanded, onToggle, onSelect, openPost }: {

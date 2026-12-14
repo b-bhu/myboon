@@ -93,11 +93,39 @@ export function DestinationRows({ subjectType = 'update', post, asset, active, p
   </View>;
 }
 
-export function UpdateDetail({ post, now, active, reduced, onClose, saved, toggle }: {
-  post: TimelineUpdate; now: Date; active: boolean; reduced: boolean; onClose: () => void; saved?: boolean; toggle?: () => void;
+type UpdateProps = {
+  post: TimelineUpdate; now: Date; active: boolean; reduced: boolean; saved?: boolean; toggle?: () => void;
+};
+
+export function UpdateDetail({ post, onClose, onRetry, ...props }: Omit<UpdateProps, 'post'> & {
+  post?: TimelineUpdate; onClose: () => void; onRetry?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
+  const toolbar = <View style={[styles.heading, { paddingLeft: 16 + insets.left, paddingRight: 8 + insets.right }]}>
+    <Text accessibilityRole="header" style={styles.headingText}>Latest update</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel="Close update" style={styles.close} onPress={onClose}>
+      <Text style={styles.closeText}>×</Text>
+    </Pressable>
+  </View>;
+  return <FeedSheet visible={props.active} reducedMotion={props.reduced} onClose={onClose}
+    detail={{ toolbar, maxHeight: Math.min(height * 0.94, height - insets.top) }}>
+    <View style={{ gap: 12, paddingTop: 16, paddingLeft: 16 + insets.left, paddingRight: 16 + insets.right, paddingBottom: 28 + insets.bottom }}>
+      {post ? <UpdateContent {...props} post={post} />
+        : onRetry ? <FeedSectionState title="This update is unavailable" onRetry={onRetry} />
+        : <View accessible accessibilityLabel="Loading update" accessibilityState={{ busy: true }} style={{ gap: 12 }}>
+            <View style={{ width: '34%', height: 28, borderRadius: 6, backgroundColor: c.lift }} />
+            <View style={{ height: 48, borderRadius: 6, backgroundColor: c.lift }} />
+            {[0, 1, 2].map(i => <View key={i} style={{ gap: 9, marginVertical: 8 }}>
+              {(['100%', '93%', '98%', '65%'] as const).map(width =>
+                <View key={width} style={{ width, height: 13, borderRadius: 4, backgroundColor: c.lift }} />)}
+            </View>)}
+          </View>}
+    </View>
+  </FeedSheet>;
+}
+
+function UpdateContent({ post, now, active, reduced, saved, toggle }: UpdateProps) {
   const [view, setView] = useState<Window>('at');
   const [choice, setChoice] = useState<string | null>(null);
   const [expanded, expand] = useState<string | null>(null);
@@ -119,36 +147,27 @@ export function UpdateDetail({ post, now, active, reduced, onClose, saved, toggl
   const options = assets.map(asset => ({ key: asset.assetKey, label: asset.symbol }));
   if (compare.length) options.push({ key: 'compare', label: 'Compare' });
   const destinations = comparing ? shown.map(line => line.asset) : [selected];
-  const toolbar = <View style={[styles.heading, { paddingLeft: 16 + insets.left, paddingRight: 8 + insets.right }]}>
-    <Text accessibilityRole="header" style={styles.headingText}>Latest update</Text>
-    <Pressable accessibilityRole="button" accessibilityLabel="Close update" style={styles.close} onPress={onClose}>
-      <Text style={styles.closeText}>×</Text>
-    </Pressable>
-  </View>;
-  return <FeedSheet visible={active} reducedMotion={reduced} onClose={onClose}
-    detail={{ toolbar, maxHeight: Math.min(height * 0.94, height - insets.top) }}>
-    <View style={{ gap: 12, paddingTop: 16, paddingLeft: 16 + insets.left, paddingRight: 16 + insets.right, paddingBottom: 28 + insets.bottom }}>
-      <View style={{ minHeight: 44, justifyContent: 'center' }}>
-        <Identity post={post} now={now} />
-        {toggle ? <Bookmark toggle={toggle} saved={!!saved} /> : null}
-      </View>
-      <Text selectable accessibilityRole="header" style={styles.title}>{post.headline}</Text>
-      <Text selectable style={styles.body}>{post.body}</Text>
-      {options.length > 1 ? <SegmentedTabs value={comparing ? 'compare' : selected!.assetKey} options={options}
-        onChange={key => { setChoice(key); setState(null); expand(null); }} /> : null}
-      {assets.some(item => item.chart) && (shown.length || error || loading || options.length > 1 || view === 'since') ? <>
-        <SegmentedTabs value={view} options={windows} onChange={key => { setView(key as Window); setState(null); }} />
-        {shown.length ? <InlineChart lines={shown} index={current.index} playing={current.playing} reduced={reduced}
-          play={() => setState(playback(current, 'toggle', last, reduced))}
-          inspect={index => setState(playback(current, index, last))} />
-          : !error ? <FeedSectionState title={loading ? 'Price history' : 'No complete history for this window'} loading={loading} /> : null}
-        {error ? <FeedSectionState title="Some market data unavailable" onRetry={retry} /> : null}
-      </> : null}
-      {destinations.map((asset, i) => <DestinationRows key={asset?.assetKey ?? post.id} post={post} active={active}
-        related={i === destinations.length - 1} asset={asset} compare={comparing} pause={pause}
-        expanded={expanded === asset?.assetKey} expand={() => expand(expanded === asset?.assetKey ? null : asset!.assetKey)} />)}
+  return <>
+    <View style={{ minHeight: 44, justifyContent: 'center' }}>
+      <Identity post={post} now={now} />
+      {toggle ? <Bookmark toggle={toggle} saved={!!saved} /> : null}
     </View>
-  </FeedSheet>;
+    <Text selectable accessibilityRole="header" style={styles.title}>{post.headline}</Text>
+    <Text selectable style={styles.body}>{post.body}</Text>
+    {options.length > 1 ? <SegmentedTabs value={comparing ? 'compare' : selected!.assetKey} options={options}
+      onChange={key => { setChoice(key); setState(null); expand(null); }} /> : null}
+    {assets.some(item => item.chart) && (shown.length || error || loading || options.length > 1 || view === 'since') ? <>
+      <SegmentedTabs value={view} options={windows} onChange={key => { setView(key as Window); setState(null); }} />
+      {shown.length ? <InlineChart lines={shown} index={current.index} playing={current.playing} reduced={reduced}
+        play={() => setState(playback(current, 'toggle', last, reduced))}
+        inspect={index => setState(playback(current, index, last))} />
+        : !error ? <FeedSectionState title={loading ? 'Price history' : 'No complete history for this window'} loading={loading} /> : null}
+      {error ? <FeedSectionState title="Some market data unavailable" onRetry={retry} /> : null}
+    </> : null}
+    {destinations.map((asset, i) => <DestinationRows key={asset?.assetKey ?? post.id} post={post} active={active}
+      related={i === destinations.length - 1} asset={asset} compare={comparing} pause={pause}
+      expanded={expanded === asset?.assetKey} expand={() => expand(expanded === asset?.assetKey ? null : asset!.assetKey)} />)}
+  </>;
 }
 
 const styles = StyleSheet.create({
