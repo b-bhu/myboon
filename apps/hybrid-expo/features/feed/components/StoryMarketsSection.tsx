@@ -34,6 +34,7 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
   const key = chartKey(story.storySlug, market.symbol, range);
   const [failedKey, fail] = useState<string | null>(null);
   const [failedWindow, failMarkers] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ key: string; items: StoryMarker[] } | null>(null);
   const [retry, reload] = useState(0);
   const [markerRetry, reloadMarkers] = useState(0);
   const [width, setWidth] = useState(0);
@@ -48,6 +49,8 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
   const markers = chart?.markers ?? noMarkers;
   const from = chart?.from, to = chart?.to;
   const windowKey = JSON.stringify([key, from, to]);
+  const partial = !chart?.markers && active && preview?.key === windowKey && failedWindow !== windowKey;
+  const visibleMarkers = partial ? preview.items : markers;
 
   useEffect(() => {
     if (!active) return;
@@ -65,10 +68,13 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
 
   // Refresh warm windows in parallel. An advancing candle boundary cancels the old marker request.
   useEffect(() => {
+    setPreview(null);
     if (!active || !from || !to) return;
     const controller = new AbortController();
     failMarkers(null);
-    void fetchMarkers(story.storySlug, market.symbol, from, to, controller.signal).then(items => {
+    void fetchMarkers(story.storySlug, market.symbol, from, to, controller.signal, items => {
+      if (!controller.signal.aborted) setPreview({ key: windowKey, items });
+    }).then(items => {
       if (!controller.signal.aborted) setCache(previous => storeMarkers(previous, key, from, to, items));
     }).catch(() => { if (!controller.signal.aborted) failMarkers(windowKey); });
     return () => controller.abort();
@@ -89,7 +95,7 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
     });
     if (larger) setRange(larger);
   }, [selected, range, step, period]);
-  const groups = useMemo(() => clusterMarkers(markers, candles, step, width), [markers, candles, step, width]);
+  const groups = useMemo(() => clusterMarkers(visibleMarkers, candles, step, width), [visibleMarkers, candles, step, width]);
   const matches = (item: StoryMarker) => !!selected && (item.id === selected.id ||
     (!!selected.developmentId && selected.developmentId === item.developmentId));
   const group = groups.findIndex(g => g.items.some(matches));
@@ -144,10 +150,10 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
         {chart?.markers && failedWindow === windowKey ? <Pressable accessibilityRole="button" onPress={() => reloadMarkers(n => n + 1)}>
           <Text style={styles.link}>Marker refresh failed · Retry</Text>
         </Pressable> : null}
-        {chart && !chart.markers ? failedWindow === windowKey
+        {chart && !chart.markers && (!partial || !groups.length || (selected && !event)) ? failedWindow === windowKey
           ? <FeedSectionState title="Markers unavailable" onRetry={() => reloadMarkers(n => n + 1)} />
           : <View accessible accessibilityLabel="Loading developments" accessibilityState={{ busy: true }} style={styles.pending} />
-          : groups.length ? <StoryChartEvent groups={groups} selected={selected} select={select}
+          : groups.length ? <StoryChartEvent groups={groups} partial={partial} selected={selected} select={select}
               openPost={openPost} formatDate={ms => storyChartTime(ms)} width={width - 24} />
           : chart && failedWindow !== windowKey ? <Text style={styles.body}>{selected
               ? 'This entry is outside the available market coverage.' : 'No developments in this range.'}</Text> : null}

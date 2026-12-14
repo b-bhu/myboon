@@ -250,7 +250,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export async function fetchMarkers(slug: string, instrumentId: string, from: string, to: string, signal: AbortSignal) {
+function pairedMarkers(markers: Map<string, StoryMarker>) {
+  const rows = [...markers.values()];
+  const paired = new Set(rows.filter(m => m.updateId && m.developmentId).map(m => m.developmentId));
+  return rows.filter(m => m.updateId || !m.developmentId || !paired.has(m.developmentId));
+}
+
+export async function fetchMarkers(slug: string, instrumentId: string, from: string, to: string, signal: AbortSignal,
+  preview?: (newest: StoryMarker[]) => void) {
   const query = new URLSearchParams({ instrumentId, from, to });
   const seen = new Set<string>();
   const markers = new Map<string, StoryMarker>();
@@ -258,15 +265,18 @@ export async function fetchMarkers(slug: string, instrumentId: string, from: str
     const response = await fetchWithTimeout(resolveApiBaseUrl() + '/stories/' + encodeURIComponent(slug) + '/markers?' + query, { signal });
     if (!response.ok) throw new Error('Markers unavailable');
     const page: { items: StoryMarker[]; nextCursor: string | null } = await response.json();
+    if (signal.aborted) throw new Error('Marker request canceled');
     for (const marker of page.items) {
       if (marker.id && marker.text && Date.parse(marker.occurredAt) >= Date.parse(from) && Date.parse(marker.occurredAt) < Date.parse(to))
         markers.set(marker.id, marker);
     }
     if (!page.nextCursor) break;
     if (seen.has(page.nextCursor)) throw new Error('Bad continuation');
+    // Publish once so group anchors stay put while the rest of the pages arrive.
+    if (!seen.size && markers.size) preview?.(pairedMarkers(markers));
     seen.add(page.nextCursor);
     query.set('cursor', page.nextCursor);
   } while (!signal.aborted);
-  const paired = new Set([...markers.values()].filter(m => m.updateId && m.developmentId).map(m => m.developmentId));
-  return [...markers.values()].filter(m => m.updateId || !m.developmentId || !paired.has(m.developmentId));
+  if (signal.aborted) throw new Error('Marker request canceled');
+  return pairedMarkers(markers);
 }
