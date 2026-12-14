@@ -1,4 +1,5 @@
 import type { MarketCandle, StoryMarker } from '@myboon/shared/stories';
+import { validateMarketCandle } from '../charts/market-chart.normalization';
 import { storyRanges } from './story-markers';
 
 type Range = typeof storyRanges[number];
@@ -26,7 +27,7 @@ export function currentChart(cache: ChartCache, key: string, now: number, step: 
 export function closedWindow(series: MarketCandle[], range: Range, now: number) {
   const step = range.hours * 3600000;
   const candles = series.filter(row => row.timeMs + step <= now).slice(-range.count);
-  if (candles.length < 2 || !candles.every((row, i) => Number.isFinite(row.close) && row.close > 0 &&
+  if (candles.length < 2 || !candles.every((row, i) => !validateMarketCandle(row) && row.low > 0 &&
     row.timeMs % step === 0 && (i === 0 || row.timeMs > candles[i - 1]!.timeMs)) ||
     now - candles.at(-1)!.timeMs > step * 2) throw new Error('Missing closes');
   return {

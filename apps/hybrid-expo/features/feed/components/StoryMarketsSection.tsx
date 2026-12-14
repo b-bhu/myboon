@@ -1,18 +1,25 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { MarketChartToolbar } from '@/features/charts/market-chart-toolbar';
+import { StoryMarketPlot } from '@/features/charts/story-market-plot';
+import type { MarketChartMode } from '@/features/charts/market-chart.types';
+import { StoryChartEvent } from './StoryChartEvent';
 import type { MarketCandle, StoryMarker } from '@myboon/shared/stories';
 import type { StorySummary } from '../feed.types';
 import { formatMarketPrice, formatSignedPercent, pickDetailMarket } from '../feed-mosaic';
 import { fetchStoryMarketCandles, fetchMarkers } from '../stories.api';
 import { FEED_TOKENS } from '../feed-design';
-import { clusterMarkers, storyRanges } from '../story-markers';
+import { clusterMarkers, containingCandle, storyChartTime, storyRanges } from '../story-markers';
 import { chartKey, closedWindow, currentChart, storeMarkers, storeWindow, type ChartCache } from '../story-chart-cache';
 import { SegmentedTabs } from './ui/SegmentedTabs';
 import { FeedSectionState } from './feed-section-state';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 
 const c = FEED_TOKENS.colors;
+function dollars(value: number) {
+  return '$' + formatMarketPrice(value);
+}
+
 const noMarkers: StoryMarker[] = [];
 const noCandles: MarketCandle[] = [];
 export function StoryMarketsSection({ story, marketParam, selected, select, publish, openPost, active }: {
@@ -31,7 +38,7 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
   const [markerRetry, reloadMarkers] = useState(0);
   const [width, setWidth] = useState(0);
   const [, tick] = useState(0);
-  const cards = useRef<FlatList<StoryMarker>>(null);
+  const [mode, setMode] = useState<MarketChartMode>('line');
   useFocusedAppStateInterval(() => tick(n => n + 1), 60_000, { enabled: active, runImmediately: true });
   const now = Date.now();
   const hasPrice = market.price !== null && !!market.asOf && Math.abs(now - Date.parse(market.asOf)) <= 900000;
@@ -72,84 +79,95 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
   useLayoutEffect(() => () => publish(noMarkers), [publish]);
   useEffect(() => {
     if (!selected) return;
-    const age = Date.now() - Date.parse(selected.occurredAt);
-    if (age <= range.count * step) return;
-    const larger = storyRanges.find(value => age <= value.hours * value.count * 3600000);
+    const occurred = Date.parse(selected.occurredAt);
+    // A partial current candle is never displayed. Align the left edge to the
+    // last closed candle so tapping the oldest visible event keeps its interval.
+    if (occurred >= (period - range.count) * step) return;
+    const larger = storyRanges.find(value => {
+      const duration = value.hours * 3600000;
+      return duration > step && occurred >= (Math.floor(Date.now() / duration) - value.count) * duration;
+    });
     if (larger) setRange(larger);
-  }, [selected, range, step]);
+  }, [selected, range, step, period]);
   const groups = useMemo(() => clusterMarkers(markers, candles, step, width), [markers, candles, step, width]);
-  const items = groups.flatMap(group => group.items);
-  const index = items.findIndex(item => item.id === selected?.id || (!!selected?.developmentId && item.developmentId === selected.developmentId));
-  useEffect(() => {
-    if (index >= 0 && width) cards.current?.scrollToOffset({ offset: index * width, animated: false });
-  }, [index, width]);
-  const low = Math.min(...candles.map(point => point.close)), high = Math.max(...candles.map(point => point.close));
-  const x = (i: number) => 18 + (width - 36) * i / (candles.length - 1);
-  const y = (i: number) => 114 - 86 * (candles[i]!.close - low) / (high - low || 1);
-  const path = candles.map((row, i) => (i && row.timeMs === candles[i-1]!.timeMs + step ? 'L' : 'M') + x(i) + ' ' + y(i)).join(' ');
+  const matches = (item: StoryMarker) => !!selected && (item.id === selected.id ||
+    (!!selected.developmentId && selected.developmentId === item.developmentId));
+  const group = groups.findIndex(g => g.items.some(matches));
+  const event = groups[group]?.items.find(matches);
+  const at = event ? containingCandle(candles, Date.parse(event.occurredAt), step) : -1;
+  const change = market.change24hPct;
+  const part = range.interval === '5m' ? 'time' : range.interval === '1d' ? 'date' : 'axis';
+  const intervalChanged = (interval: string) => {
+    const next = storyRanges.find(option => option.interval === interval);
+    if (next && next !== range) { select(null); setRange(next); }
+  };
+
   return <View style={styles.section}>
-    {story.markets.length > 1 ? <SegmentedTabs value={market.symbol}
-      options={story.markets.map(row => ({ key: row.symbol, label: row.displaySymbol }))}
-      onChange={key => { if (key !== market.symbol) { select(null); setSymbol(key); } }} /> : null}
-    <Text style={styles.title}>{market.displayName} · Hyperliquid perpetual</Text>
+    {story.markets.length > 1 ? <View style={styles.tabs}>
+      <SegmentedTabs value={market.symbol}
+        options={story.markets.map(row => ({ key: row.symbol, label: row.displaySymbol }))}
+        onChange={value => { if (value !== market.symbol) { select(null); setSymbol(value); } }} />
+    </View> : null}
+    <View style={styles.instrument}>
+      <Text style={styles.title} numberOfLines={1}
+        accessibilityLabel={market.displayName + ' · Hyperliquid perpetual in US dollars'}>
+        {market.displaySymbol} · Perpetual
+      </Text>
+      {hasPrice && change !== null ? <Text style={[styles.move, { color: change > 0 ? c.up : change < 0 ? c.down : c.textDim }]}>
+        {formatSignedPercent(change)} <Text style={styles.body}>24h</Text>
+      </Text> : null}
+    </View>
     {hasPrice ? <>
-      <Text style={styles.title}>{formatMarketPrice(market.price!)} {market.change24hPct !== null ? formatSignedPercent(market.change24hPct) + ' · 24h' : ''}</Text>
-      <Text style={styles.body}>{market.asOf} · Data by Hyperliquid</Text>
-      <SegmentedTabs value={range.label} options={storyRanges.map(({ label }) => ({ label, key: label }))}
-        onChange={key => { if (key !== range.label) { select(null); setRange(storyRanges.find(value => value.label === key)!); } }} />
-      <View style={{ minHeight: 158 }} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
-        {!chart && failedKey === key ? <FeedSectionState title="Price history unavailable" onRetry={() => reload(n => n + 1)} />
-          : !candles.length ? <FeedSectionState loading title="Historical prices" /> : width > 0 ? <>
-          <Svg width={width} height={140}><Path d={path} stroke={c.up} fill="none" strokeWidth={2} /></Svg>
-          {groups.map(({ at, items: cluster }) => {
-            const on = cluster.some(item => item.id === items[index]?.id);
-            return <Pressable key={at} onPress={() => select(cluster[0]!)} accessibilityRole="button" accessibilityState={{ selected: on }}
-              accessibilityLabel={cluster.length + ' developments, ' + cluster[0]!.occurredAt}
-              style={[styles.dot, { left: x(at) - 16, top: y(at) - 16 }, on && styles.selected]}>
-              <Text style={{ color: cluster.some(item => item.updateId) ? c.accent : c.text }}>{cluster.length > 1 ? cluster.length : cluster[0]?.updateId ? '★' : '•'}</Text>
-            </Pressable>;
-          })}
-          <Text style={styles.body}>{new Date(candles[0]!.timeMs).toISOString().slice(0, 16)} – {new Date(candles.at(-1)!.timeMs + step).toISOString().slice(0, 16)} UTC</Text>
-          {index >= 0 ? <>
-            <FlatList ref={cards} horizontal pagingEnabled showsHorizontalScrollIndicator={false}
-              data={items} keyExtractor={item => item.id}
-              onMomentumScrollEnd={event => select(items[Math.round(event.nativeEvent.contentOffset.x / width)] ?? null)}
-              renderItem={({ item }) => <View style={{ width, gap: 6, paddingVertical: 12 }}>
-                <Text style={styles.body}>{item.occurredAt}</Text>
-                <Text style={styles.title}>{item.text}</Text>
-                {item.updateId ? <Pressable accessibilityRole="button" onPress={() => openPost(item.updateId!)}><Text style={styles.link}>Open original update</Text></Pressable> : null}
-              </View>} />
-            <View style={styles.row}>
-              <Pressable accessibilityRole="button" disabled={!index} onPress={() => select(items[index-1]!)}>
-                <Text style={index ? styles.link : styles.body}>Previous</Text>
-              </Pressable>
-              <Text style={styles.body}>{index + 1} / {items.length}</Text>
-              <Pressable accessibilityRole="button" disabled={index === items.length - 1} onPress={() => select(items[index+1]!)}>
-                <Text style={index < items.length - 1 ? styles.link : styles.body}>Next</Text>
+      <MarketChartToolbar price={dollars(market.price!)} timeframes={storyRanges} timeframeKey={range.interval}
+        onTimeframeChange={intervalChanged} mode={mode} onModeChange={setMode} />
+      <View style={styles.quote}>
+        <Text style={styles.body}>Hyperliquid · {storyChartTime(Date.parse(market.asOf!), 'time')} UTC</Text>
+        {at >= 0 ? <Text style={styles.close}>Close {dollars(candles[at]!.close)}</Text> : null}
+      </View>
+      <View style={styles.plot} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
+        {!chart && failedKey === key
+          ? <View style={styles.unavailable}>
+              <Text style={styles.body}>{range.label} candles unavailable</Text>
+              <Pressable accessibilityRole="button" onPress={() => reload(n => n + 1)}>
+                <Text style={styles.link}>Try again</Text>
               </Pressable>
             </View>
-          </> : selected && chart?.markers ? <Text style={styles.body}>This entry is outside the available market coverage.</Text> : null}
-        </> : null}
+          : <StoryMarketPlot width={width} candles={candles} mode={mode} step={step} loading={!chart}
+              formatTime={ms => storyChartTime(ms, part)} formatPrice={dollars} selectedAt={at} selectedGroup={group}
+              groups={groups.map(g => ({ at: g.at, count: g.items.length }))}
+              onGroupPress={i => select(groups[i]?.items.at(-1) ?? null)} />}
       </View>
-      {chart && failedKey === key ? <Pressable accessibilityRole="button" onPress={() => reload(n => n + 1)}>
-        <Text style={styles.link}>Price history refresh failed · Retry</Text>
-      </Pressable> : null}
-      {chart?.markers && failedWindow === windowKey ? <Pressable accessibilityRole="button" onPress={() => reloadMarkers(n => n + 1)}>
-        <Text style={styles.link}>Marker refresh failed · Retry</Text>
-      </Pressable> : chart && !chart.markers ? failedWindow === windowKey
-        ? <FeedSectionState title="Markers unavailable" onRetry={() => reloadMarkers(n => n + 1)} />
-        : <Text accessibilityLiveRegion="polite" style={styles.body}>Loading developments…</Text>
-        : chart && !markers.length && !selected ? <Text style={styles.body}>No developments in this range.</Text> : null}
-    </> : <Text style={styles.body}>Price unavailable</Text>}
+      <View style={styles.events}>
+        {chart && failedKey === key ? <Pressable accessibilityRole="button" onPress={() => reload(n => n + 1)}>
+          <Text style={styles.link}>Price history refresh failed · Retry</Text>
+        </Pressable> : null}
+        {chart?.markers && failedWindow === windowKey ? <Pressable accessibilityRole="button" onPress={() => reloadMarkers(n => n + 1)}>
+          <Text style={styles.link}>Marker refresh failed · Retry</Text>
+        </Pressable> : null}
+        {chart && !chart.markers ? failedWindow === windowKey
+          ? <FeedSectionState title="Markers unavailable" onRetry={() => reloadMarkers(n => n + 1)} />
+          : <View accessible accessibilityLabel="Loading developments" accessibilityState={{ busy: true }} style={styles.pending} />
+          : groups.length ? <StoryChartEvent groups={groups} selected={selected} select={select}
+              openPost={openPost} formatDate={ms => storyChartTime(ms)} width={width - 24} />
+          : chart && failedWindow !== windowKey ? <Text style={styles.body}>{selected
+              ? 'This entry is outside the available market coverage.' : 'No developments in this range.'}</Text> : null}
+      </View>
+    </> : <Text style={[styles.tabs, styles.body]}>Price unavailable</Text>}
   </View>;
 }
 
 const styles = StyleSheet.create({
-  section: { gap: 10, backgroundColor: c.ground, padding: 12, borderRadius: 8 },
-  title: { color: c.text, fontSize: 16, fontWeight: '600' },
-  body: { color: c.textDim, fontSize: 12, lineHeight: 18 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  section: { backgroundColor: c.ground, borderRadius: 12, overflow: 'hidden', borderColor: c.border, borderWidth: StyleSheet.hairlineWidth },
+  tabs: { padding: 12 },
+  instrument: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 10, paddingBottom: 6, gap: 6 },
+  title: { color: c.text, fontSize: 14, fontWeight: '600', flex: 1 },
+  move: { fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  quote: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', paddingHorizontal: 12, paddingTop: 8, gap: 4 },
+  body: { color: c.textDim, fontSize: 12, lineHeight: 18, fontWeight: '400' },
+  close: { color: c.accent, fontSize: 12, fontWeight: '600', lineHeight: 18 },
+  plot: { minHeight: 232, justifyContent: 'center' },
+  events: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 12 },
+  pending: { height: 10, width: '35%', backgroundColor: c.lift, borderRadius: 4 },
+  unavailable: { alignItems: 'center', justifyContent: 'center' },
   link: { color: c.accent, fontWeight: '600', paddingVertical: 10 },
-  dot: { position: 'absolute', width: 32, height: 32, borderRadius: 16, backgroundColor: c.lift, alignItems: 'center', justifyContent: 'center' },
-  selected: { borderColor: c.accent, borderWidth: 2 },
 });
