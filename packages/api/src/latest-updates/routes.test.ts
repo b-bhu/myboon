@@ -431,25 +431,26 @@ test('/stories and /stories/:slug are unchanged and never touch the latest-updat
   const stub = (async (input: RequestInfo | URL) => {
     const url = new URL(String(input))
     seen.push(url.pathname.split('/').pop() as string)
+    if (url.pathname.endsWith('/story_switch')) return Response.json([{ reviewed: false }])
     if (url.pathname.endsWith('/entities') && url.searchParams.get('slug')) return Response.json([])
     return Response.json([])
   }) as typeof fetch
   const app = new Hono()
   // Same mounting order as bootstrap/create-app.ts.
   app.route('/stories', createStoryRoutes({
-    supabaseUrl: 'https://project.supabase.co', serviceRoleKey: SERVICE_KEY, fetch: stub,
+    supabaseUrl: 'https://project.supabase.co', serviceRoleKey: SERVICE_KEY, fetch: stub, legacyDiscovery: false,
   }))
   app.route('/latest-updates', routes(stub))
 
   const stories = await app.request('/stories')
   assert.equal(stories.status, 200)
-  assert.deepEqual(await stories.json(), { stories: [] })
+  assert.deepEqual(await stories.json(), { stories: [], nextCursor: null })
   const missing = await app.request('/stories/bitcoin')
   assert.equal(missing.status, 404)
   assert.deepEqual(await missing.json(), { error: 'Story not found' })
   assert.ok(seen.length > 0)
   assert.ok(!seen.some((table) => table.startsWith('latest_update')), `stories read ${seen.join(',')}`)
-  assert.ok(seen.includes('public_story_items'))
+  assert.ok(seen.includes('story_recent_discovery'))
 
   seen.length = 0
   const latest = await app.request('/latest-updates')
