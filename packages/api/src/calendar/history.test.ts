@@ -201,6 +201,7 @@ test('returns the entity, its ranked markets and at most 3 releases strictly bef
     ['id,slug,name', 'eq.us-cpi', 'eq.active', '1'],
   )
   const releasesRead = rest.reads.find((read) => read.table === 'event_releases')!
+  assert.equal(releasesRead.params.has('or'), false)
   assert.deepEqual(
     ['select', 'entity_id', 'release_date', 'order', 'limit'].map((key) => releasesRead.params.get(key)),
     ['release_date,starts_at,source_title,period,unit,actual,estimate,previous', `eq.${ENTITY_ID}`, `lt.${BEFORE}`, 'release_date.desc,source_title.desc', '3'],
@@ -446,11 +447,47 @@ test('an unavailable market link read keeps CPI facts and a retry excludes core 
 test('Meta earnings use an explicit company and earnings filter, preserving legitimate zero EPS',async()=>{
   const rest=fakeRest({entities:[{...ENTITY,slug:'meta'}],markets:[],releases:[
     releaseRow({source_title:'META earnings',actual:0,estimate:null,starts_at:null}),releaseRow({source_title:'Other news'})]})
-  const history=reader({fetch:rest.fetchImpl})
+  const history=reader({fetch:rest.fetchImpl,now:()=>NOW})
   const body=await history.getHistory('meta',BEFORE,'earnings')
   assert.equal(rest.reads.find(r=>r.table==='event_releases')?.params.get('series_id'),'eq.earnings')
   assert.equal(body.releases.length,1)
   assert.equal(body.releases[0]?.actual,0)
   assert.deepEqual(body.releases[0]?.reactions,[])
   await assert.rejects(history.getHistory('meta',BEFORE,'economic'),CalendarHistoryParamError)
+})
+
+test('future selections exclude pending releases before the limit and include timed CPI at its start', async () => {
+  const rest = fakeRest({
+    entities: [ENTITY], markets: [], releases: [
+      releaseRow({ release_date: '2026-11-13', starts_at: '2026-11-13T13:30:00Z' }),
+      releaseRow({ actual: null }),
+      ...['2026-09-11', '2026-08-12', '2026-07-10'].map(date =>
+        releaseRow({ release_date: date, starts_at: null, actual: null })),
+    ],
+  })
+  let now = RELEASE_AT - 1
+  const history = reader({ fetch: rest.fetchImpl, now: () => now })
+  const dates = async () => (await history.getHistory('us-cpi', BEFORE, 'economic')).releases.map(row => row.date)
+  assert.deepEqual(await dates(), ['2026-09-11', '2026-08-12', '2026-07-10'])
+  const query = rest.reads.find(read => read.table === 'event_releases')!.params
+  assert.equal(query.get('limit'), '3')
+  assert.equal(query.get('or'), '(release_date.lt.2026-10-13,and(release_date.eq.2026-10-13,starts_at.lte.2026-10-13T13:29:59.999Z),and(release_date.eq.2026-10-13,starts_at.is.null,actual.not.is.null))')
+  now = RELEASE_AT
+  assert.deepEqual(await dates(), ['2026-10-13', '2026-09-11', '2026-08-12'])
+})
+
+test('date-only Meta earnings today need a reported EPS, including zero', async () => {
+  const earnings = releaseRow({ source_title: 'META earnings', starts_at: null, actual: null })
+  const rest = fakeRest({
+    entities: [{ ...ENTITY, slug: 'meta' }], markets: [], releases: [
+      { ...earnings, release_date: '2026-10-14', actual: 1 },
+      earnings,
+      { ...earnings, release_date: '2026-07-13' },
+    ],
+  })
+  const history = reader({ fetch: rest.fetchImpl, now: () => RELEASE_AT })
+  const read = async () => (await history.getHistory('meta', BEFORE, 'earnings')).releases
+  assert.deepEqual((await read()).map(row => row.date), ['2026-07-13'])
+  earnings['actual'] = 0
+  assert.deepEqual((await read()).map(row => [row.date, row.actual]), [['2026-10-13', 0], ['2026-07-13', null]])
 })
