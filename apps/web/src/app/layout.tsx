@@ -1,24 +1,8 @@
 import type { Metadata, Viewport } from 'next'
-import { Space_Grotesk, Inter, Geist_Mono } from 'next/font/google'
+import '@fontsource-variable/space-grotesk'
+import '@fontsource-variable/inter'
+import '@fontsource-variable/geist-mono'
 import './globals.css'
-
-const spaceGrotesk = Space_Grotesk({
-  subsets: ['latin'],
-  variable: '--font-headline',
-  weight: ['300', '400', '500', '700'],
-})
-
-const inter = Inter({
-  subsets: ['latin'],
-  variable: '--font-body',
-  weight: ['400', '500', '600'],
-})
-
-const geistMono = Geist_Mono({
-  subsets: ['latin'],
-  variable: '--font-mono',
-  weight: ['400', '500'],
-})
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://myboon.tech'),
@@ -56,7 +40,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <body
-        className={`${spaceGrotesk.variable} ${inter.variable} ${geistMono.variable} bg-background text-on-background font-body selection:bg-primary-container selection:text-on-primary-container`}
+        className="bg-background text-on-background font-body selection:bg-primary-container selection:text-on-primary-container"
       >
         {children}
       </body>

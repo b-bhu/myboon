@@ -2,6 +2,12 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --font-headline: 'Space Grotesk Variable';
+  --font-body: 'Inter Variable';
+  --font-mono: 'Geist Mono Variable';
+}
+
 html,
 body {
   height: 100%;

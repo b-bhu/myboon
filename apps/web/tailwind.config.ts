@@ -44,9 +44,9 @@ const config: Config = {
         'on-primary-fixed-variant': '#9CB8C2',
       },
       fontFamily: {
-        headline: ['Space Grotesk', 'sans-serif'],
-        body: ['Inter', 'sans-serif'],
-        label: ['Space Grotesk', 'sans-serif'],
+        headline: ['var(--font-headline)', 'sans-serif'],
+        body: ['var(--font-body)', 'sans-serif'],
+        label: ['var(--font-headline)', 'sans-serif'],
       },
       borderRadius: {
         DEFAULT: '0.125rem',
