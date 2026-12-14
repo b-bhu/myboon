@@ -1,5 +1,5 @@
 import { reconcileReminders } from './components/feed-notifications';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -40,71 +40,32 @@ function ImpactPips({ filled }: { filled: number }) {
 export default function CalendarScreen({ embedded = false, active = true, day, eventId }: { day?: string; eventId?: string; embedded?: boolean; active?: boolean } = {}) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const startDay = day && /^\d{4}-\d\d-\d\d$/.test(day) && Number.isFinite(Date.parse(day)) ? day : null;
-  const [monthDate, setMonthDate] = useState(() => `${(startDay ?? localDateKey(new Date())).slice(0, 7)}-01`);
-  const [pickedDay, setPickedDay] = useState<string | null>(startDay);
+  const [selectedDay, setSelectedDay] = useState(() =>
+    day && /^\d{4}-\d\d-\d\d$/.test(day) && shiftDate(day, 0) === day ? day : localDateKey(new Date())
+  );
+  const monthDate = monthRange(selectedDay).from;
   const [sheetEvent, setSheetEvent] = useState<CalendarEvent | null>(null);
+  const [pendingEventId, setPendingEventId] = useState(eventId);
+  const scroll = useRef<ScrollView>(null);
 
-  const fetchMonth = useCallback((signal: AbortSignal) => {
-    const range = monthRange(monthDate);
-    // Events can shift across a local midnight, so also read the day on each
-    // side. The API caps a request at 31 days, so the edge days are separate
-    // best-effort requests; the month request owns status and errors.
-    const before = shiftDate(range.from, -1);
-    const after = shiftDate(range.to, 1);
-    const edge = (day: string) => fetchCalendar(day, day, signal).then((result) => result.events).catch(() => []);
-    return Promise.all([fetchCalendar(range.from, range.to, signal), edge(before), edge(after)])
-      .then(([month, early, late]) => {
-        const seen = new Set(month.events.map((event) => event.id));
-        const extra = [...early, ...late].filter((event) => !seen.has(event.id));
-        return { ...month, range: { ...month.range, from: before, to: after }, events: [...extra, ...month.events] };
-      });
-  }, [monthDate]);
-  const section = useFeedSection(fetchMonth, active);
-  useFocusedAppStateInterval(() => { void section.load(); }, 5 * 60_000, { enabled: active });
-
-  const { from, to } = monthRange(monthDate);
-  const fetchFrom = shiftDate(from, -1);
-  const fetchTo = shiftDate(to, 1);
-  // Keep the last month on screen while the next one loads.
-  const data = section.data?.range.from === fetchFrom && section.data.range.to === fetchTo ? section.data : null;
-  useEffect(() => {
-    if (active && data) reconcileReminders(data);
-  }, [active, data]);
-  const usable = !!data && data.status !== 'unavailable';
-
-  const [handled, setHandled] = useState(false);
-  const linked = data?.events.find(item => eventId && item.id === eventId);
-  useEffect(() => {
-    if (linked && !handled && active) {
-      setSheetEvent(linked);
-      setPickedDay(eventLocalDate(linked));
-      setHandled(true);
-    }
-  }, [active, linked, handled]);
-
-  // One instant per render so the today ring and event labels agree.
-  const now = new Date();
-  const today = localDateKey(now);
-  // Default selection: today when it is on this grid, otherwise day one.
-  const selectedDay = pickedDay ?? (today.slice(0, 7) === monthDate.slice(0, 7) ? today : monthDate);
-  const stepMonth = (delta: number) => {
-    setPickedDay(null);
-    setMonthDate((value) => shiftMonth(value, delta));
+  // A manual choice supersedes a reminder even if its request is still pending.
+  const selectDay = useCallback((date: string) => {
+    setPendingEventId(undefined);
+    setSelectedDay(date);
+  }, []);
+  const openEvent = useCallback((event: CalendarEvent) => {
+    selectDay(eventLocalDate(event));
+    setSheetEvent(event);
+  }, [selectDay]);
+  const goToDay = (date: string) => {
+    selectDay(date);
+    scroll.current?.scrollTo({ y: 0, animated: false });
   };
-
-  const grid = monthGrid(monthDate);
-  const byDay = usable
-    ? eventsByDay(data.events.filter((event) => {
-      const day = eventLocalDate(event);
-      return day >= from && day <= to;
-    }))
-    : {};
-  const dayEvents = byDay[selectedDay] ?? [];
-  const sourceNotes = usable
-    ? data.sources.filter((source) => source.status !== 'ready')
-      .map((source) => `${source.type === 'earnings' ? 'Earnings' : 'Economic'} ${source.status}`).join(' · ')
-    : '';
+  const stepMonth = (delta: number) => {
+    const next = shiftMonth(monthDate, delta);
+    const today = localDateKey(new Date());
+    goToDay(monthRange(today).from === next ? today : next);
+  };
 
   return (
     <View style={[styles.screen, !embedded && { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
@@ -122,23 +83,11 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
           <Text style={styles.marketsLinkLabel}>Markets →</Text>
         </Pressable>
       </View>}
-      {eventId && usable && !handled && !linked ? <Text style={styles.barLabel}>This occurrence is unavailable.</Text> : null}
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.content}
-        refreshControl={
-          <RefreshControl
-            refreshing={section.loading}
-            onRefresh={() => { void section.load(); }}
-            tintColor={FEED_TOKENS.colors.accent}
-            colors={[FEED_TOKENS.colors.accent]}
-          />
-        }
-      >
-        <View style={styles.monthRow}>
-          <Text accessibilityRole="header" style={styles.monthLabel}>
-            {calendarDateLabel(monthDate, { month: 'long', year: 'numeric' })}
-          </Text>
+      <View style={styles.monthRow}>
+        <Text accessibilityRole="header" style={styles.monthLabel}>
+          {calendarDateLabel(selectedDay, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}
+        </Text>
+        <View style={styles.controls}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Previous month"
@@ -149,6 +98,14 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
           </Pressable>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel="Today"
+            onPress={() => goToDay(localDateKey(new Date()))}
+            style={styles.today}
+          >
+            <Text style={styles.todayLabel}>Today</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
             accessibilityLabel="Next month"
             onPress={() => stepMonth(1)}
             style={styles.step}
@@ -156,6 +113,94 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
             <Text style={styles.stepGlyph}>›</Text>
           </Pressable>
         </View>
+      </View>
+      {/* Each month gets a fresh section and cancels the previous month's reads. */}
+      <CalendarMonth
+        key={monthDate}
+        monthDate={monthDate}
+        selectedDay={selectedDay}
+        active={active}
+        eventId={pendingEventId}
+        scroll={scroll}
+        selectDay={selectDay}
+        openEvent={openEvent}
+      />
+      <CalendarEventSheet event={sheetEvent} active={active} onClose={() => setSheetEvent(null)} />
+    </View>
+  );
+}
+
+function CalendarMonth({ monthDate, selectedDay, active, eventId, scroll, selectDay, openEvent }: {
+  monthDate: string;
+  selectedDay: string;
+  active: boolean;
+  eventId?: string;
+  scroll: RefObject<ScrollView | null>;
+  selectDay: (date: string) => void;
+  openEvent: (event: CalendarEvent) => void;
+}) {
+  const fetchMonth = useCallback((signal: AbortSignal) => {
+    const range = monthRange(monthDate);
+    // Events can shift across a local midnight, so also read the day on each
+    // side. The API caps a request at 31 days, so the edge days are separate
+    // best-effort requests; the month request owns status and errors.
+    const before = shiftDate(range.from, -1);
+    const after = shiftDate(range.to, 1);
+    const edge = (day: string) => fetchCalendar(day, day, signal).then((result) => result.events).catch(() => []);
+    return Promise.all([fetchCalendar(range.from, range.to, signal), edge(before), edge(after)])
+      .then(([month, early, late]) => {
+        const seen = new Set(month.events.map((event) => event.id));
+        const extra = [...early, ...late].filter((event) => !seen.has(event.id));
+        return { ...month, range: { ...month.range, from: before, to: after }, events: [...extra, ...month.events] };
+      });
+  }, [monthDate]);
+  const section = useFeedSection(fetchMonth, active);
+  useFocusedAppStateInterval(() => { void section.load(true); }, 5 * 60_000, { enabled: active });
+
+  const { from, to } = monthRange(monthDate);
+  const data = section.data;
+  useEffect(() => {
+    if (active && data) reconcileReminders(data);
+  }, [active, data]);
+  const usable = !!data && data.status !== 'unavailable';
+
+  const linked = eventId ? data?.events.find(item => item.id === eventId) : undefined;
+  useEffect(() => {
+    if (linked && active) openEvent(linked);
+  }, [active, linked, openEvent]);
+
+  // One instant per render so the today ring and event labels agree.
+  const now = new Date();
+  const today = localDateKey(now);
+  const grid = monthGrid(monthDate);
+  const byDay = usable
+    ? eventsByDay(data.events.filter((event) => {
+      const day = eventLocalDate(event);
+      return day >= from && day <= to;
+    }))
+    : {};
+  const dayEvents = byDay[selectedDay] ?? [];
+  const sourceNotes = usable
+    ? data.sources.filter((source) => source.status !== 'ready')
+      .map((source) => `${source.type === 'earnings' ? 'Earnings' : 'Economic'} ${source.status}`).join(' · ')
+    : '';
+
+  return (
+    <>
+      {eventId && usable && !linked ? <Text style={styles.barLabel}>This occurrence is unavailable.</Text> : null}
+      <ScrollView
+        ref={scroll}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={!!data && section.loading}
+            onRefresh={() => { void section.load(); }}
+            tintColor={FEED_TOKENS.colors.accent}
+            colors={[FEED_TOKENS.colors.accent]}
+          />
+        }
+      >
         <View style={styles.weekdayRow}>
           {WEEKDAYS.map((weekday, index) => (
             <Text key={`${weekday}-${index}`} style={styles.weekday}>{weekday}</Text>
@@ -180,7 +225,7 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
                   accessibilityRole="button"
                   accessibilityLabel={`Day ${Number(cell.date.slice(8))}, ${events.length} events`}
                   accessibilityState={{ selected: isSelected }}
-                  onPress={() => setPickedDay(cell.date)}
+                  onPress={() => selectDay(cell.date)}
                   style={styles.cell}
                 >
                   <View
@@ -232,7 +277,7 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
                 <FeedBox
                   key={event.id}
                   tone="ground"
-                  onPress={() => setSheetEvent(event)}
+                  onPress={() => openEvent(event)}
                   accessibilityLabel={label}
                 >
                   <View style={styles.eventMeta}>
@@ -263,8 +308,7 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
           </View>
         ) : null}
       </ScrollView>
-      <CalendarEventSheet event={sheetEvent} active={active} onClose={() => setSheetEvent(null)} />
-    </View>
+    </>
   );
 }
 
@@ -344,20 +388,36 @@ const styles = StyleSheet.create({
   },
   monthRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: FEED_TOKENS.space.md,
+    justifyContent: 'space-between',
+    paddingHorizontal: FEED_TOKENS.space.lg,
+    paddingVertical: FEED_TOKENS.space.xs,
+    columnGap: FEED_TOKENS.space.sm,
   },
   monthLabel: {
-    flex: 1,
+    maxWidth: '100%',
     color: FEED_TOKENS.colors.text,
-    fontFamily: monoFontFamily(),
-    fontSize: FEED_TOKENS.type.label,
+    fontSize: FEED_TOKENS.type.cardTitle,
+    fontWeight: '700',
+  },
+  controls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  today: {
+    minHeight: 44,
+    minWidth: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  todayLabel: {
+    color: FEED_TOKENS.colors.accent,
+    fontSize: FEED_TOKENS.type.secondary,
     fontWeight: '600',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
   },
   step: {
-    width: 32,
+    width: 44,
     minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',

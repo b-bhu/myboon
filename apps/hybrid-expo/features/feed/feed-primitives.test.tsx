@@ -1192,30 +1192,124 @@ test('Calendar history keeps facts on failure, retries in place and groups verif
   await act(() => renderer.unmount());
 });
 
+function calendarScreen(read: (from: string, to: string, signal: AbortSignal) => Promise<unknown[]>) {
+  const offsets: number[] = [];
+  const ScrollView = React.forwardRef(function CalendarScroll(props: PropsTable, ref) {
+    React.useImperativeHandle(ref, () => ({ scrollTo: ({ y }: { y: number }) => offsets.push(y) }));
+    return React.createElement('ScrollView', props);
+  });
+  const Calendar = componentOf(loadFeedComponent('./CalendarScreen.tsx', { mocks: {
+    'react-native': { ...makeReactNativeMocks(), RefreshControl: host('RefreshControl'), ScrollView },
+    'expo-router': { useRouter: () => ({}) },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
+    './components/feed-notifications': { reconcileReminders: () => {} },
+    './components/feed-section-state': { FeedSectionState: host('SectionState') },
+    './calendar.api': {
+      fetchCalendar: async (from: string, to: string, signal: AbortSignal) => ({
+        status: 'ready', sources: [], range: { from, to }, events: await read(from, to, signal),
+      }),
+    },
+    './use-feed-section': loadFeedModule('./use-feed-section.ts', { mocks: {
+      './feed-section-cache': { writeSectionCache: () => {} },
+    } }),
+    './components/CalendarEventSheet': {
+      calendarDateLabel: (date: string, options: Intl.DateTimeFormatOptions) => options.year ? date : date.slice(8),
+      CalendarEventSheet: host('EventSheet'),
+    },
+  } }), 'default');
+  return { Calendar, offsets };
+}
+
+test('Calendar keeps the day across tabs, resets on Today and cancels obsolete month reads', async () => {
+  const { localDateKey, monthRange, shiftMonth, shiftDate } = require('./feed-calendar.ts');
+  const today = localDateKey(new Date());
+  const current = monthRange(today);
+  const previous = monthRange(shiftMonth(today, -1));
+  const reads: string[] = [];
+  const delayed: { signal: AbortSignal; finish: () => void }[] = [];
+  const { Calendar, offsets } = calendarScreen(async (from, to, signal) => {
+    reads.push(from + '/' + to);
+    if (from === previous.from && to === previous.to) {
+      await new Promise<void>(finish => delayed.push({ signal, finish }));
+    }
+    return [];
+  });
+  const renderer = await mount(Calendar, { embedded: true });
+  const tap = (accessibilityLabel: string) => pressNode(renderer.root.findByProps({ accessibilityLabel }), accessibilityLabel);
+  const heading = () => textNodes(renderer)[0];
+  assert.equal(heading(), today);
+  const scroll = renderer.root.findByType('ScrollView' as never);
+  assert.equal(scroll.findAllByProps({ accessibilityLabel: 'Today' }).length, 0);
+  assert.equal(scroll.findAllByProps({ children: today }).length, 0);
+  const other = today === current.from ? 2 : 1;
+  await tap('Day ' + other + ', 0 events');
+  for (const active of [false, true]) {
+    await act(() => renderer.update(React.createElement(Calendar, { embedded: true, active })));
+  }
+  assert.equal(heading(), shiftDate(current.from, other - 1));
+  assert.deepEqual(offsets, []);
+  assert.equal(reads.length, 3);
+  await tap('Today');
+  assert.equal(heading(), today);
+  await tap('Today');
+  assert.deepEqual(offsets, [0, 0]);
+  await tap('Previous month');
+  assert.equal(heading(), previous.from);
+  assert.equal(reads[3], previous.from + '/' + previous.to);
+  assert.equal(renderer.root.findAllByType('SectionState' as never).length, 0, 'no previous empty agenda while loading');
+  await tap('Next month');
+  assert.equal(delayed[0].signal.aborted, true);
+  await act(async () => delayed[0].finish());
+  assert.equal(heading(), today);
+  assert.deepEqual(reads.slice(6), reads.slice(0, 3));
+  assert.deepEqual(offsets, [0, 0, 0, 0]);
+  await act(() => renderer.unmount());
+});
+
+test('Calendar opens a linked event on its local day once and respects manual navigation', async () => {
+  const event = {
+    type: 'economic', id: 'linked', title: 'CPI', date: '2024-11-30', timePrecision: 'time',
+    startsAt: new Date(2024, 11, 1, 1).toISOString(), currency: 'USD', impact: 'High',
+  };
+  const { Calendar } = calendarScreen(async (from, to) => from <= event.date && to >= event.date ? [event] : []);
+  const props = { embedded: true, day: event.date, eventId: event.id };
+  const renderer = await mount(Calendar, props);
+  const sheet = () => renderer.root.findByType('EventSheet' as never).props;
+  assert.equal(sheet().event, event);
+  assert.equal(textNodes(renderer)[0], '2024-12-01');
+  await act(() => sheet().onClose());
+  await pressNode(renderer.root.findByProps({ accessibilityLabel: 'Previous month' }), 'Previous month');
+  assert.equal(textNodes(renderer)[0], '2024-11-01');
+  assert.equal(sheet().event, null);
+  await pressNode(renderer.root.findByProps({ accessibilityLabel: 'Today' }), 'Today');
+  assert.equal(sheet().event, null);
+  await act(() => renderer.unmount());
+});
+
+test('Calendar ignores a pending event link after a manual day selection', async () => {
+  const event = { id: 'linked', date: '2024-11-18', timePrecision: 'date' };
+  let finish!: () => void;
+  const { Calendar } = calendarScreen(async (from, to) => {
+    if (from === to) return [];
+    await new Promise<void>(resolve => { finish = resolve; });
+    return [event];
+  });
+  const renderer = await mount(Calendar, { embedded: true, day: event.date, eventId: event.id });
+  await pressNode(renderer.root.findByProps({ accessibilityLabel: 'Day 2, 0 events' }), 'Day 2');
+  await act(async () => finish());
+  assert.equal(textNodes(renderer)[0], '2024-11-02');
+  assert.equal(renderer.root.findByType('EventSheet' as never).props.event, null);
+  await act(() => renderer.unmount());
+});
+
 test('Calendar agenda labels impact and released values and opens the selected event', async () => {
   const reported = {
     type: 'economic', id: 'core', title: 'Core CPI', date: '2026-12-10', startsAt: null, timePrecision: 'date',
     currency: 'USD', impact: 'High', unit: 'INDEX', estimate: 340.6, actual: 340.73, previous: 339.9,
   };
   const pending = { ...reported, id: 'pending', title: 'Unrated release', impact: null, actual: null };
-  const data = {
-    status: 'ready', sources: [], events: [reported, pending],
-    range: { from: '2026-11-30', to: '2027-01-01' },
-  };
-  const Calendar = componentOf(loadFeedComponent('./CalendarScreen.tsx', { mocks: {
-    'react-native': { ...makeReactNativeMocks(), RefreshControl: host('RefreshControl') },
-    'expo-router': { useRouter: () => ({}) },
-    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
-    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
-    './components/feed-notifications': { reconcileReminders: () => {} },
-    './components/feed-section-state': {},
-    './calendar.api': {},
-    './use-feed-section': { useFeedSection: () => ({ data }) },
-    './components/CalendarEventSheet': {
-      calendarDateLabel: (date: string) => date,
-      CalendarEventSheet: host('EventSheet'),
-    },
-  } }), 'default');
+  const { Calendar } = calendarScreen(async (from, to) => from === to ? [] : [reported, pending]);
   const renderer = await mount(Calendar, { embedded: true, day: reported.date });
   const card = (title: string) => {
     const node = renderer.root.findAllByType('Pressable' as never)
