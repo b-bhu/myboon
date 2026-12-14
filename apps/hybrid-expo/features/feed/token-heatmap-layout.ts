@@ -2,6 +2,28 @@ import type { HeatmapToken } from './token-heatmap.types';
 
 export type HeatmapTile = { token: HeatmapToken; x: number; y: number; width: number; height: number };
 
+// Short mint fragments can also collide (for example two pump endings).
+export function heatmapRows(tokens: readonly HeatmapToken[]) {
+  const sorted = [...tokens].sort((a, b) => b.volumeUsd - a.volumeUsd || a.address.localeCompare(b.address));
+  const ticker = (t: HeatmapToken) => t.symbol.trim().toUpperCase();
+  const short = (t: HeatmapToken) => t.address.slice(0, 4) + '…' + t.address.slice(-4);
+  return sorted.map(token => {
+    const peers = sorted.filter(t => t.address !== token.address && ticker(t) === ticker(token));
+    const mint = !peers.length ? null : peers.some(t => short(t) === short(token)) ? token.address : short(token);
+    return { token, mint };
+  });
+}
+
+export function heatmapCoverage(tokens: readonly HeatmapToken[]) {
+  const moves = tokens.filter(token => token.priceChangePct !== null);
+  const pools = moves.filter(token => token.changeScope === 'top pool');
+  return {
+    volumeOnly: moves.length === 0,
+    missing: moves.length < tokens.length,
+    source: !pools.length ? 'token' : pools.length === moves.length ? 'top pool' : 'mixed',
+  };
+}
+
 // Binary treemap: each split preserves the exact share of the interval's USD volume.
 // Scaling weights by the largest token avoids overflow without changing their ratios.
 export function layoutVolumeTreemap(tokens: readonly HeatmapToken[], width: number, height: number): HeatmapTile[] {

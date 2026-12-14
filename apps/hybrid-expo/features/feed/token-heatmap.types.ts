@@ -9,6 +9,7 @@ export type HeatmapToken = {
   volumeScope?: 'token' | 'sampled pools'
   volumeUsd: number;
   priceChangePct: number | null;
+  changeScope?: 'token' | 'top pool';
   marketCapUsd: number | null;
   liquidityUsd: number | null;
 };

@@ -785,6 +785,37 @@ test('Latest detail fits short posts and keeps the toolbar outside its bounded s
   assert.equal(closed, 2);
 });
 
+test('Activity offers every mint when tiles are tiny and falls back to volume when all changes are missing', async () => {
+  const Heatmap = componentOf(loadFeedComponent('./components/activity-heatmap.tsx', { mocks: {
+    '../feed-tokens': { FEED_TOKENS: { colors: {} } }, '../feed-format': { formatFeedUsd: (n: number) => '$' + n },
+    './token-treemap': { TokenTreemap: 'Map' },
+  } }), 'ActivityHeatmap');
+  const tokens = Array.from({ length: 7 }, (_, i) => ({
+    address: String(i + 1).repeat(32), symbol: 'Punch', name: 'Punch', volumeUsd: 10 - i,
+    priceChangePct: i ? null : 0, changeScope: i ? undefined : 'top pool',
+  }));
+  const opened: string[] = [];
+  const props = { tokens, interval: '1h', stale: false, open: (id: string) => opened.push(id) };
+  const renderer = await mount(Heatmap, props);
+  const root = renderer.root;
+  const buttons = () => root.findAllByType('Pressable' as never);
+  const pressText = (text: string) => pressNode(buttons().find(b => b.findAllByProps({ children: text }).length), text);
+  assert.ok(root.findByType('Map' as never));
+  await pressText('View list');
+  assert.match(JSON.stringify(renderer.toJSON()), /0\.00%/);
+  await pressNode(buttons().at(-1), 'Smallest tile');
+  assert.deepEqual(opened, [tokens[6]!.address]);
+  await pressText('Show map');
+  const unavailable = tokens.map(t => ({ ...t, priceChangePct: null, changeScope: undefined }));
+  await act(async () => renderer.update(React.createElement(Heatmap, { ...props, tokens: unavailable })));
+  assert.equal(root.findAllByType('Map' as never).length, 0);
+  assert.doesNotMatch(JSON.stringify(renderer.toJSON()), /0\.00%/);
+  await pressText('View all 7 tokens');
+  await pressNode(buttons()[5], 'Sixth mint');
+  assert.equal(opened[1], tokens[5]!.address);
+  await act(async () => renderer.unmount());
+});
+
 test('Latest keeps Saved updates independent of alerts and resolves bookmarks for readers and wallets', async () => {
   const post = { id: 'sol', headline: 'Solana update' };
   const storage = new Map<string, string>();
