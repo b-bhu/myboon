@@ -108,8 +108,10 @@ test('tiles keep lead previews in a vertical mosaic', () => {
   assert.match(source, /storyHref\(story\.storySlug, shown\?\.symbol \?\? null\)/);
   assert.match(source, /story\.latestDevelopment/);
   assert.match(source, /mosaicPages\(stories, true\)/);
-  // Slim tiles keep the move visible on one grid cell: a reserved minimum
-  // width, never shrink-to-fit (#711).
-  assert.match(source, /moveLabelSlim: \{ letterSpacing: 0, marginHorizontal: -4, minWidth: SLIM_MOVE_MIN_WIDTH \}/);
+  // Only the lead preview may truncate. A quote always includes its market.
+  assert.deepEqual(source.match(/.*numberOfLines.*/g)?.map(line => line.includes('story.latestDevelopment')), [true]);
+  assert.match(source, /\{symbol\} <Text [^>]+>\{move\.text\}/);
+  assert.match(source, /<Text style=\{styles.meta\}>.*\{count\}<\/Text>/);
+  assert.match(source, /accessibilityLabel=\{.*story\.name.*count/);
   assert.equal(source.includes('adjustsFontSizeToFit'), false);
 });
