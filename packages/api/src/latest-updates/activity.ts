@@ -1,7 +1,7 @@
 import type { ActivityBucket, MarketHistory, ReplayActivity } from '@myboon/shared/market-data'
 import { getPoolTradesRange, getTokenTradesRange, COINGECKO_TRADES_RANGE_MAX_WINDOW_MS } from '../coingecko/charts.js'
 import type { CoingeckoClient } from '../coingecko/client.js'
-import { instrumentParts, HOUR, iso, validMint } from '../coingecko/market-reads.js'
+import { instrumentParts, HOUR, validMint } from '../coingecko/market-reads.js'
 
 const PAGE_LIMIT = 4
 type Sum = { buys:number, sells:number, count:number }
@@ -27,13 +27,17 @@ async function tradeTotals(client: CoingeckoClient, history: MarketHistory, from
   const seen = new Map<string, string>()
   const cursors = new Set<string>()
   const totals = new Map<number, Sum>()
+  // CoinGecko rejects ISO timestamps with fractional seconds. Request the
+  // entire publication second and apply the original millisecond bounds below.
+  const fromSeconds = Math.floor(from / 1000)
+  const toSeconds = Math.floor(to / 1000)
   const deadline = Date.now() + 6000
   let cursor: string | undefined
   for (let i=0; i<PAGE_LIMIT && Date.now()<deadline; i++) {
     const options = {cursor, includeAnomalous:false, perPage:100}
     const request = kind === 'pool'
-      ? getPoolTradesRange(client,'solana',id,iso(from),iso(to),options)
-      : getTokenTradesRange(client,'solana',id,iso(from),iso(to),options)
+      ? getPoolTradesRange(client,'solana',id,fromSeconds,toSeconds,options)
+      : getTokenTradesRange(client,'solana',id,fromSeconds,toSeconds,options)
     const page = await byDeadline(request,deadline)
     if (!page?.ok || page.stale || !Array.isArray(page.data?.data)) return null
     for (const trade of page.data.data) {
