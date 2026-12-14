@@ -22,3 +22,44 @@ test('Android receiver isolates instances, deletes on removal and does not retai
   assert.doesNotMatch(java, /putString|priceUsd|wallet|\/swap/);
   assert.match(java, /setUseCaches\(false\)/);
 });
+
+test('Calendar taps keep the exact public occurrence only while both event and observation are current', () => {
+  const now = Date.parse('2026-12-14T23:55:00Z');
+  const eventId = 'backpack:economic:0123456789abcdef01234567';
+  const day = '2026-12-15';
+  const expires = Date.parse(day + 'T00:05:00Z');
+  const source = { tab: 'Calendar', observed: String(now), expires: String(expires), eventId, day,
+    wallet: 'secret', mint: '1'.repeat(32), path: '/swap', price: 42000 };
+  assert.deepEqual(widgetTarget(source, now), { tab: 'Calendar', eventId, day });
+  assert.deepEqual(widgetTarget(source, expires), { tab: 'Calendar' });
+  for (const override of [
+    { eventId: eventId + '&tab=Latest' }, { day: '2026-12-14' }, { day: '2026-12-32' },
+    { observed: now + 1 }, { observed: now - 3_600_001 }, { observed: [now] },
+    { expires: undefined }, { expires: 'bad' }, { expires: [expires] },
+    ...['offline', 'stale', 'withdrawn', 'unavailable'].map(status => ({ status })),
+  ]) assert.deepEqual(widgetTarget({ ...source, ...override }, now), { tab: 'Calendar' });
+});
+
+test('date-only releases keep their stated day through local midnight', () => {
+  const expires = new Date(2026, 11, 14, 23, 59, 59, 999).getTime();
+  const target = { tab: 'Calendar', day: '2026-12-14', eventId: 'backpack:earnings:0123456789abcdef01234567' };
+  const source = { ...target, expires, observed: expires - 60_000 };
+  assert.deepEqual(widgetTarget(source, expires - 1), target);
+  assert.deepEqual(widgetTarget(source, expires + 1), { tab: 'Calendar' });
+});
+
+test('Expo registers one private Android widget receiver even when the plugin runs twice', async () => {
+  const app = JSON.parse(readFileSync(join(__dirname, '../../app.json'), 'utf8')).expo;
+  assert.ok(app.plugins.includes('./plugins/feed-widget'));
+  const configure = require('../../plugins/feed-widget');
+  const config = configure(configure(app));
+  const application = { $: { 'android:name': '.MainApplication' }, receiver: [] };
+  const mod = await config.mods.android.manifest({
+    ...config, modRequest: {}, modResults: { manifest: { application: [application] } },
+  });
+  const receivers = mod.modResults.manifest.application[0].receiver;
+  assert.equal(receivers.length, 1);
+  assert.equal(receivers[0].$['android:name'], '.FeedWidget');
+  assert.equal(receivers[0].$['android:exported'], 'false');
+  assert.equal(receivers[0]['meta-data'][0].$['android:resource'], '@xml/feed_widget_info');
+});

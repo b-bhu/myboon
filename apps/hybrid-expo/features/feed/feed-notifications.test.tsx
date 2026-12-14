@@ -7,6 +7,8 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import * as alerts from './alerts';
+import * as reminders from './event-reminders';
+import type { CalendarEvent } from './calendar.types';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const source = readFileSync(new URL('./components/feed-notifications.android.tsx', import.meta.url), 'utf8');
@@ -152,4 +154,145 @@ test('partial opt-out never asks for permission and preserves other alerts', asy
   await f.press();
   assert.deepEqual(JSON.parse(f.store.get(accountKey)!), saved);
   assert.equal(f.calls.includes('prompt'), false);
+});
+
+const occurrence = {
+  type: 'economic', title: 'Inflation', date: '2099-11-01', country: 'US', timePrecision: 'time',
+  id: 'backpack:economic:' + 'a'.repeat(24), startsAt: '2099-11-01T23:59:00Z',
+} as CalendarEvent;
+
+type Request = { identifier: string; content: { data: reminders.Reminder }; trigger: { date: Date } };
+type Response = { notification: { date: number; request: Request } };
+async function calendarFixture() {
+  const requests = new Map<string, Request>();
+  const routes: unknown[] = [];
+  const state = { granted: false, fail: '', prompts: 0, message: '', confirm: () => {},
+    ready: false, onReady: () => {}, cold: null as Response | null, warm: (_: Response) => {}, resume: () => {} };
+  const router = { push: (route: unknown) => routes.push(route) };
+  const mocks: Record<string, unknown> = {
+    react: React, '../event-reminders': reminders, '../alerts': alerts,
+    '../feed-design': { FEED_TOKENS: { colors: {} } }, 'expo-router': {
+      useRouter: () => router,
+      useNavigationContainerRef: () => ({
+        isReady: () => state.ready,
+        addListener: (event: string, callback: () => void) => {
+          assert.equal(event, 'ready');
+          state.onReady = callback;
+          return () => {};
+        },
+      }),
+    },
+    'react-native': {
+      Text: 'Text', View: 'View', Pressable: 'Pressable', StyleSheet: { create: Object },
+      Alert: { alert: (_: string, message: string, buttons: { onPress: () => void }[]) => {
+        state.message = message;
+        state.confirm = buttons[1].onPress;
+      } },
+      AppState: { addEventListener: (_: string, fn: (status: string) => void) => {
+        state.resume = () => fn('active');
+        return { remove() {} };
+      } },
+    },
+    'expo-notifications': {
+      AndroidImportance: { DEFAULT: 3 }, SchedulableTriggerInputTypes: { DATE: 'date' },
+      setNotificationChannelAsync: async () => {},
+      getPermissionsAsync: async () => ({ granted: state.granted, canAskAgain: true }),
+      requestPermissionsAsync: async () => { state.prompts++; return { granted: false }; },
+      getAllScheduledNotificationsAsync: async () => {
+        if (state.fail === 'list') throw new Error();
+        return [...requests.values()];
+      },
+      scheduleNotificationAsync: async (request: Request) => {
+        if (state.fail === 'add') throw new Error();
+        requests.set(request.identifier, request);
+      },
+      cancelScheduledNotificationAsync: async (id: string) => {
+        if (state.fail === 'remove') throw new Error();
+        requests.delete(id);
+      },
+      setNotificationHandler() {},
+      getLastNotificationResponse: () => state.cold,
+      clearLastNotificationResponse: () => { state.cold = null; },
+      addNotificationResponseReceivedListener(fn: typeof state.warm) {
+        state.warm = fn;
+        return { remove() {} };
+      },
+    },
+  };
+  const exports = {} as typeof import('./components/feed-notifications.android');
+  runInNewContext(outputText, { React, exports, require: (name: string) => mocks[name] });
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(React.createElement(exports.ReminderButton, { event: occurrence })); });
+  return {
+    state, requests, routes, view: () => JSON.stringify(tree.toJSON()),
+    press: (accessibilityLabel: string) => act(async () => { tree.root.findByProps({ accessibilityLabel }).props.onPress(); }),
+    confirm: () => act(async () => state.confirm()),
+    listen: () => act(async () => tree.update(React.createElement(exports.NotificationListener))),
+  };
+}
+
+test('Android asks only after local-time confirmation and shows actual state through denial and scheduler failures', async () => {
+  const f = await calendarFixture();
+  await f.press('Remind me');
+  assert.ok(f.state.message.includes(new Date(occurrence.startsAt!).toLocaleString(undefined, {
+    day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+  })));
+  assert.equal(f.state.prompts, 0);
+  await f.confirm();
+  assert.equal(f.state.prompts, 1);
+  assert.equal(f.requests.size, 0);
+  assert.match(f.view(), /Open settings/);
+  f.state.granted = true;
+  f.state.fail = 'add';
+  await f.press('Remind me');
+  await f.confirm();
+  assert.match(f.view(), /Could not set reminder/);
+  assert.doesNotMatch(f.view(), /Remove reminder|Open settings/);
+  f.state.fail = '';
+  await f.press('Remind me');
+  await f.confirm();
+  assert.equal(f.requests.size, 1);
+  f.state.fail = 'remove';
+  await f.press('Remove reminder');
+  assert.match(f.view(), /Could not remove reminder/);
+  f.state.fail = 'list';
+  await act(async () => f.state.resume());
+  assert.match(f.view(), /Cannot check reminders/);
+  f.state.fail = '';
+  f.state.granted = false;
+  await f.press('Retry');
+  assert.match(f.view(), /Notifications are disabled/);
+  await f.press('Remove reminder');
+  assert.equal(f.requests.size, 0);
+  assert.equal(f.state.prompts, 1);
+  assert.match(f.view(), /Remind me/);
+});
+
+test('a native scheduled payload opens the exact occurrence once on cold launch and routes a later warm tap', async () => {
+  const f = await calendarFixture();
+  f.state.granted = true;
+  await f.press('Remind me');
+  await f.confirm();
+  const request = [...f.requests.values()][0]!;
+  assert.equal(request.trigger.date.getTime(), Date.parse(occurrence.startsAt!));
+  const cold = { notification: { date: 1, request } };
+  f.state.cold = cold;
+  await f.listen();
+  assert.equal(f.routes.length, 0);
+  assert.equal(f.state.cold, cold);
+  f.state.warm(cold);
+  assert.equal(f.routes.length, 0);
+  f.state.ready = true;
+  f.state.onReady();
+  assert.equal(f.state.cold, null);
+  f.state.warm(cold);
+  const eventId = 'backpack:economic:' + 'b'.repeat(24);
+  const day = '2099-12-01';
+  f.state.warm({ notification: { date: 2, request: {
+    ...request, identifier: 'calendar-' + eventId, content: { data: { ...request.content.data, eventId, day } },
+  } } });
+  assert.deepEqual(f.routes, [
+    { pathname: '/feed', params: { tab: 'Calendar', day: occurrence.date, eventId: occurrence.id } },
+    { pathname: '/feed', params: { tab: 'Calendar', day, eventId } },
+  ]);
 });

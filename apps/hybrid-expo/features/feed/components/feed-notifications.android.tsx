@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useNavigationContainerRef, useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { randomUUID } from 'expo-crypto';
@@ -8,7 +8,7 @@ import { usePrivy } from '@privy-io/expo';
 import type { AlertPreferences } from '@myboon/shared/notifications';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import type { CalendarEvent, CalendarResult } from '../calendar.types';
-import { reminderFor, reminderQueue, type Reminder, type Scheduler } from '../event-reminders';
+import { NotificationsDisabled, reminderFor, reminderQueue, type Reminder, type Scheduler } from '../event-reminders';
 import { alertRoute, defaults, togglePreference } from '../alerts';
 import { FEED_TOKENS } from '../feed-design';
 
@@ -24,7 +24,7 @@ const native: Scheduler = {
   },
   async schedule(entry) {
     const settings = await Notifications.getPermissionsAsync();
-    if (!settings.granted) throw new Error('Notifications are disabled.');
+    if (!settings.granted) throw new NotificationsDisabled();
     await Notifications.scheduleNotificationAsync({
       identifier: identifier(entry.eventId),
       content: { title: 'Calendar reminder', body: 'Your scheduled event is starting.',
@@ -43,75 +43,116 @@ const native: Scheduler = {
   },
 };
 const reminders = reminderQueue(native);
+const refreshControls = new Set<() => void>();
 export function reconcileReminders(month: CalendarResult) {
   void reminders.sync(month).catch(() => {
-    Alert.alert('Calendar', 'A reminder could not be updated. Open the event to check its schedule.');
-  });
+    Alert.alert('Calendar', 'A reminder could not be updated. Open the event to check its schedule and retry.');
+  }).finally(() => refreshControls.forEach(refresh => refresh()));
 }
 
 export function ReminderButton({ event }: { event: CalendarEvent }) {
-  const [scheduled, show] = useState(false);
-  const [message, warn] = useState('');
-  const [busy, setBusy] = useState(false);
   const entry = reminderFor(event);
-  useEffect(() => {
-    let mounted = true;
-    const check = async () => {
+  return entry ? <ReminderControl key={JSON.stringify([event.id, entry.at])} event={event} entry={entry} /> : null;
+}
+
+function ReminderControl({ event, entry }: { event: CalendarEvent; entry: Reminder }) {
+  const [scheduled, show] = useState<boolean | null>(null);
+  const [message, warn] = useState('');
+  const [settings, offerSettings] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const revision = useRef(0);
+  const { eventId, at } = entry;
+  const refresh = useCallback(async () => {
+    const current = ++revision.current;
+    try {
       const [list, permissions] = await Promise.all([native.list(), Notifications.getPermissionsAsync()]);
-      if (!mounted) return;
-      const saved = list.some(item => item.eventId === event.id);
+      if (current !== revision.current) return;
+      const saved = list.some(item => item.eventId === eventId && item.at === at);
       show(saved);
+      offerSettings(saved && !permissions.granted);
       warn(saved && !permissions.granted ? 'Notifications are disabled in Android settings.' : '');
-    };
-    const refresh = () => void check().catch(() => { if (mounted) warn('Cannot check reminders. Try again.'); });
-    refresh();
-    const listener = AppState.addEventListener('change', state => { if (state === 'active') refresh(); });
-    return () => { mounted = false; listener.remove(); };
-  }, [event.id]);
-  if (!entry) return null;
+    } catch {
+      if (current !== revision.current) return;
+      show(null);
+      offerSettings(false);
+      warn('Cannot check reminders.');
+    }
+  }, [eventId, at]);
+  useEffect(() => {
+    if (busy) return;
+    refreshControls.add(refresh);
+    const listener = AppState.addEventListener('change', state => { if (state === 'active') void refresh(); });
+    return () => { revision.current++; refreshControls.delete(refresh); listener.remove(); };
+  }, [busy, refresh]);
+  useEffect(() => { void refresh(); }, [refresh]);
+
   async function change() {
-    if (!entry) return;
     setBusy(true);
     try {
       if (scheduled) await reminders.remove(entry);
       else await reminders.add(event);
-      show(!scheduled);
-      warn('');
+      await refresh();
     } catch (cause) {
-      warn(cause instanceof Error ? cause.message : 'Could not change reminder. Try again.');
+      await refresh();
+      if (cause instanceof NotificationsDisabled) {
+        offerSettings(true);
+        warn(cause.message);
+      } else warn(scheduled ? 'Could not remove reminder. Try again.' : 'Could not set reminder. Try again.');
     } finally { setBusy(false); }
   }
+
+  if (!reminderFor(event)) return null;
+  const disabled = busy || (scheduled === null && !message);
+  const label = scheduled === null ? (message ? 'Retry' : 'Checking reminders…') : scheduled ? 'Remove reminder' : 'Remind me';
   return <View>
-    <Pressable accessibilityRole="button" style={styles.control} disabled={busy} onPress={() => {
-      if (scheduled) void change();
-      else Alert.alert('Set a reminder?', event.title + ' · ' + new Date(entry.at).toLocaleString() +
-        '\nAllow notifications to receive a local reminder on this device.', [
-        { text: 'Cancel', style: 'cancel' }, { text: 'Set reminder', onPress: () => void change() },
-      ]);
-    }}><Text style={styles.action}>{scheduled ? 'Remove reminder' : 'Remind me'}</Text></Pressable>
-    {message ? <Pressable accessibilityRole="button" onPress={() => void Linking.openSettings()}>
-      <Text style={styles.note}>{message} Open settings</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ busy, disabled }}
+      style={styles.control} disabled={disabled} onPress={() => {
+        if (scheduled === null) void refresh();
+        else if (scheduled) void change();
+        else Alert.alert('Set a reminder?', event.title + ' · ' + new Date(entry.at).toLocaleString(undefined, {
+          day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+        }) +
+          '\nAllow notifications to receive a local reminder on this device.', [
+          { text: 'Cancel', style: 'cancel' }, { text: 'Set reminder', onPress: () => void change() },
+        ]);
+      }}><Text style={styles.action}>{label}</Text></Pressable>
+    {message ? <Text style={styles.note}>{message}</Text> : null}
+    {settings ? <Pressable accessibilityRole="button" style={styles.control} onPress={() => void Linking.openSettings()}>
+      <Text style={styles.action}>Open settings</Text>
     </Pressable> : null}
   </View>;
 }
 
 export function NotificationListener() {
   const router = useRouter();
+  const navigation = useNavigationContainerRef();
+  const last = useRef<string | null>(null);
   useEffect(() => {
-    let last: string | null = null;
+    // On a cold start the native response can precede the root Stack.
+    // Retain it until navigation is ready, including taps during startup.
+    let pending: Notifications.NotificationResponse | null = null;
     function open(response: Notifications.NotificationResponse | null) {
-      if (!response || last === response.notification.request.identifier) return;
-      last = response.notification.request.identifier;
-      router.push(alertRoute(response.notification.request.content.data));
+      if (!response) return;
+      const { request, date } = response.notification;
+      const key = JSON.stringify([request.identifier, date]);
+      if (last.current === key) return;
+      if (!navigation.isReady()) {
+        pending = response;
+        return;
+      }
+      router.push(alertRoute(request.content.data ?? {}));
+      last.current = key;
+      pending = null;
       Notifications.clearLastNotificationResponse();
     }
     Notifications.setNotificationHandler({ handleNotification: async () => ({
       shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false,
     }) });
+    const unsubscribe = navigation.addListener('ready', () => open(pending));
     const listener = Notifications.addNotificationResponseReceivedListener(open);
     open(Notifications.getLastNotificationResponse());
-    return () => listener.remove();
-  }, [router]);
+    return () => { listener.remove(); unsubscribe(); };
+  }, [navigation, router]);
   return null;
 }
 

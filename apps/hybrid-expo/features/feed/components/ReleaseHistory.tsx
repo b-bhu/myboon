@@ -32,7 +32,7 @@ function Occurrence({ row, markets, now, open, onToggle }: {
       </View>
       <View style={s.figures}>
         {figures.map(({ label, value }) => (
-          <View key={label} style={s.cell}>
+          <View accessible key={label} style={s.cell}>
             <Text style={s.caption}>{label}</Text>
             <Text style={[s.number, value === 'Unknown' && s.caption]}>{value}</Text>
           </View>
@@ -55,15 +55,17 @@ function Occurrence({ row, markets, now, open, onToggle }: {
           {open && (
             <View style={s.moves}>
               <Text style={s.caption}>{endpoint(window.from)} – {endpoint(window.to)} UTC</Text>
-              {window.moves.map(move => (
-                <View key={move.name + move.kind} style={s.line} accessible>
+              {window.moves.map((move, index) => (
+                <View key={move.name + move.kind + index} style={s.line} accessible
+                  accessibilityLabel={[move.name, move.kind, move.dir === 'none' ? 'unavailable'
+                    : move.dir === 'flat' ? 'unchanged' : move.dir + ' ' + move.text.slice(1)].join(' ')}>
                   <Text style={s.instrument}>{move.name} <Text style={s.caption}>{move.kind}</Text></Text>
                   <Text style={[s.number, move.dir === 'up' && s.positive, move.dir === 'down' && s.negative]}>
                     {move.dir === 'none' ? 'Unavailable' : move.text}
                   </Text>
                 </View>
               ))}
-              <Text style={s.caption}>{window.credits.join(' · ')}</Text>
+              <Text style={s.caption}>Source{window.credits.length > 1 ? 's' : ''} · {window.credits.join(' · ')}</Text>
             </View>
           )}
         </View>
@@ -93,7 +95,7 @@ export function ReleaseHistory({ history, now, expanded, onExpandedChange }: {
       </View>
       {!releases.length && <Text style={s.caption}>No earlier releases</Text>}
       {releases.map((row, index) => {
-        const id = entity.slug + row.date + row.title;
+        const id = JSON.stringify([entity.slug, row.date, row.startsAt, row.title, row.period]);
         const open = expanded[id] ?? (index === 0);
         return (
           <Occurrence key={id} row={row} markets={markets} now={now}
@@ -116,7 +118,7 @@ const s = StyleSheet.create({
   date: { color: colors.text, fontSize: type.body, fontWeight: '700' },
   caption: { color: colors.textDim, fontSize: type.caption, lineHeight: 17 },
   figures: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  cell: { flexGrow: 1, flexBasis: '30%', gap: 2 },
+  cell: { flexGrow: 1, flexBasis: '29%', minWidth: 80, gap: 2 },
   number: { color: colors.text, fontSize: type.body, fontWeight: '600', fontVariant: ['tabular-nums'] },
   comparison: { color: colors.text, fontSize: type.secondary },
   link: { minHeight: 44, justifyContent: 'center', maxWidth: '100%' },

@@ -253,8 +253,7 @@ export function countdownLower(target: string, now: Date): string {
 /**
  * When-label for a whole event. Timed events speak their start instant
  * ('in 2d 07h', 'now', '5m ago'). Date-only events speak their local day:
- * 'today' when today, 'Nd ago' by day difference once behind, and counting
- * down to the end of that local day while ahead; '' when unusable.
+ * 'today', 'Nd ago', or 'in Nd'. A date alone cannot imply an hour.
  */
 function whenLabel(event: CalendarEvent, now: Date, caps: boolean): string {
   const startsAt = event.timePrecision === 'time' && event.startsAt ? event.startsAt : null;
@@ -263,12 +262,10 @@ function whenLabel(event: CalendarEvent, now: Date, caps: boolean): string {
   }
   const today = localDateKey(now);
   if (event.date === today) return caps ? 'TODAY' : 'today';
-  const dayEndMs = localDayEndMs(event.date);
-  if (Number.isNaN(dayEndMs)) return '';
   const behind = localDaySpan(event.date, today);
-  if (Number.isFinite(behind) && behind >= 1) return caps ? `${behind}D AGO` : `${behind}d ago`;
-  const target = new Date(dayEndMs).toISOString();
-  return caps ? countdown(target, now) : countdownLower(target, now);
+  if (!Number.isFinite(behind)) return '';
+  if (behind >= 1) return caps ? `${behind}D AGO` : `${behind}d ago`;
+  return caps ? `${-behind}D` : `in ${-behind}d`;
 }
 
 /** Lower-form when-label for an event, as spoken in the sheet and day list. */
@@ -420,10 +417,10 @@ export function releaseLocalDate(release: Pick<CalendarHistoryRelease, 'date' | 
 }
 
 /** Compare a release only with its own forecast or, without one, its prior print. */
-export function releaseSummary(row: CalendarHistoryRelease) {
+export function releaseSummary(row: Pick<CalendarHistoryRelease, 'unit' | 'actual' | 'estimate' | 'previous'>) {
   const unit = row.unit?.trim() ?? '';
   const eps = unit === 'EPS (USD)';
-  const format = (value: number | null) => eps ? compactUsd(value) : numbered(value, unit);
+  const format = (value: number | null) => eps || unit === 'Revenue (USD)' ? compactUsd(value) : numbered(value, unit);
   const figures: EventFigure[] = [
     { label: eps ? 'Actual EPS' : 'Actual', value: Number.isFinite(row.actual) ? format(row.actual) : 'Unknown' },
     { label: 'Forecast', value: format(row.estimate) },

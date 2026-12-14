@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
+import { refreshedOccurrence } from '../calendar-occurrence';
 import { fetchCalendar } from '../calendar.api';
 import type { CalendarEvent, CalendarResult } from '../calendar.types';
 import { eventCountdown, eventLocalDate, eventLocalTime, eventWhen, isHighImpact, localDateKey, nextBigEvent, shiftDate, weekCount } from '../feed-calendar';
@@ -49,6 +50,9 @@ export function CalendarSlide({ active, refreshVersion }: CalendarSlideProps) {
   // One instant per render so countdown and "+N this week" agree.
   const now = new Date();
   const data = section.data;
+  useEffect(() => {
+    if (active && data) setSheetEvent(current => current && refreshedOccurrence(current, data));
+  }, [active, data]);
   const usable = !!data && data.status !== 'unavailable';
   // Keep only events whose local day is inside the shown week.
   const weekFrom = localDateKey(now);
