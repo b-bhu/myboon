@@ -93,8 +93,8 @@ export function DestinationRows({ subjectType = 'update', post, asset, active, p
   </View>;
 }
 
-export function UpdateDetail({ post, active, reduced, onClose, saved, toggle }: {
-  post: TimelineUpdate; active: boolean; reduced: boolean; onClose: () => void; saved?: boolean; toggle?: () => void;
+export function UpdateDetail({ post, now, active, reduced, onClose, saved, toggle }: {
+  post: TimelineUpdate; now: Date; active: boolean; reduced: boolean; onClose: () => void; saved?: boolean; toggle?: () => void;
 }) {
   const insets = useSafeAreaInsets();
   const [view, setView] = useState<Window>('at');
@@ -127,7 +127,7 @@ export function UpdateDetail({ post, active, reduced, onClose, saved, toggle }: 
         </Pressable>
       </View>
       <View style={{ paddingVertical: 10 }}>
-        <Identity post={post} />
+        <Identity post={post} now={now} />
         {toggle ? <Bookmark toggle={toggle} saved={!!saved} /> : null}
       </View>
       <Text selectable accessibilityRole="header" style={styles.title}>{post.headline}</Text>

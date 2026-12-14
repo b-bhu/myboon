@@ -60,8 +60,8 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
   const headerHeight = useRef(0);
   const offset = useRef(0);
   const resume = useRef(0);
-  const [clock, tick] = useState(0);
-  useFocusedAppStateInterval(() => tick(x => x + 1), 60_000, { enabled: active });
+  const [now, setNow] = useState(() => new Date());
+  useFocusedAppStateInterval(() => setNow(new Date()), 60_000, { enabled: active, runImmediately: true });
   const viewChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<TimelineUpdate>[] }) =>
     setVisible(viewableItems.map(token => token.item.id))).current;
   const rows = page.updates;
@@ -113,7 +113,7 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
       onPress={() => { clearNew(); ref.current?.scrollToOffset({ offset: 0 }); }}>
       <Text style={styles.link}>↑ {newIndex > 0 ? newIndex + ' new updates' : 'New updates'}</Text>
     </Pressable> : null}
-    <FlatList ref={ref} data={rows} extraData={clock} keyExtractor={item => item.id}
+    <FlatList ref={ref} data={rows} extraData={now} keyExtractor={item => item.id}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: bottomPadding }}
       maintainVisibleContentPosition={newest ? maintainPosition : maintainTop}
       viewabilityConfig={viewabilityConfig} onViewableItemsChanged={viewChanged}
@@ -136,7 +136,7 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
         <View>
           <Pressable accessibilityRole="button" onPress={() => open(item)}
             style={({ pressed }) => [styles.post, pressed && styles.pressed]}>
-            <Identity post={item} />
+            <Identity post={item} now={now} />
             <Text style={styles.title}>{item.headline}</Text>
             <Text style={styles.body} numberOfLines={5}>{item.body.split(/\n\s*\n/)[0]}</Text>
             <PricePreview post={item} active={active && visible.includes(item.id)} />
@@ -159,7 +159,7 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
       {menu === 'saved' ? <AlertSettings /> : null}
       {!menuIds.length ? <Text style={styles.body}>No saved updates</Text> : null}
     </FeedSheet>
-    {post ? <UpdateDetail post={post} active={active} reduced={reduced} onClose={() => open(null)}
+    {post ? <UpdateDetail post={post} now={now} active={active} reduced={reduced} onClose={() => open(null)}
       saved={saved.includes(post.id)} toggle={() => toggle(post.id)} /> : null}
   </>;
 }

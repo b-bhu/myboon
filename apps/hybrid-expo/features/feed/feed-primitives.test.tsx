@@ -199,6 +199,9 @@ const SIBLING_PATHS: Record<string, string> = {
   'feed-design': './feed-design.ts',
   'feed-mocks': './feed-mocks.ts',
   'feed-fixtures': './feed-fixtures.ts',
+  'update-header': './components/update-header.tsx',
+  'update-detail': './components/update-detail.tsx',
+  useFocusedAppStateInterval: '../../hooks/useFocusedAppStateInterval.ts',
   FeedBox: './components/ui/FeedBox.tsx',
   SectionHeader: './components/ui/SectionHeader.tsx',
   SegmentedTabs: './components/ui/SegmentedTabs.tsx',
@@ -259,6 +262,7 @@ function loadFeedModule(relativePath: string, options: LoadOptions = {}): Record
     {
       exports: exportsTable,
       React,
+      Date,
       require: sandboxRequire,
       console,
       process: { env: sandboxEnv, platform: process.platform, version: process.version },
@@ -720,6 +724,63 @@ test('Latest scrolls the catch-up controls and saves offsets relative to the pos
   assert.equal(list.props.maintainVisibleContentPosition.minIndexForVisible, 0);
   assert.equal(list.findAllByType('Pressable' as never).length, 3);
   assert.equal(renderer.root.findAllByType('Pressable' as never).length, 4);
+});
+
+test('Latest cards and open detail share one clock across ticks, foreground and tab activation', async t => {
+  const start = Date.parse('2026-12-14T15:00:08+05:30');
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: start });
+  const rows = [
+    { id: 'pi', entityName: 'Pi Network', publishedAt: '2026-12-14T14:27:07+05:30', body: '' },
+    { id: 'tron', entityName: 'TRON', publishedAt: '2026-12-14T13:50:00+05:30', body: '' },
+  ];
+  let changeAppState!: (state: string) => void;
+  const AppState = {
+    currentState: 'active',
+    addEventListener: (_event: string, handler: typeof changeAppState) => {
+      changeAppState = handler;
+      return { remove() {} };
+    },
+  };
+  function FlatList({ renderItem }: { renderItem: (row: unknown) => React.ReactNode }) {
+    return rows.map((item, index) => <React.Fragment key={item.id}>{renderItem({ item, index })}</React.Fragment>);
+  }
+  const LatestList = componentOf(loadFeedComponent('./components/latest-list.tsx', { mocks: {
+    'react-native': { ...makeReactNativeMocks(), FlatList, AppState },
+    'expo-router': { useFocusEffect: (effect: React.EffectCallback) => React.useEffect(effect, [effect]), useRouter: () => ({}) },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
+    '@expo/vector-icons/MaterialIcons': 'Icon', 'expo-image': {},
+    '../use-reduced-motion': { useReducedMotion: () => false },
+    '../use-timeline': {
+      useTimeline: () => ({ page: { updates: rows }, index: -1 }),
+      useSavedPosts: () => ({}), useReading: () => ({}),
+    },
+    '../use-replay': { useReplay: () => ({ assets: [], lines: [] }) },
+    '../inline-replay': { comparable: () => [] }, '../takeAction.routes': { resolveActions: () => [] },
+    '../timeline': { sampleTimeline: true }, '../feed-stories': {}, './inline-chart': {},
+    './feed-notifications': {}, './feed-section-state': {}, './ui/FeedSheet': { FeedSheet: 'Sheet' },
+  } }), 'LatestList');
+  const props = { active: true, storageKey: 'test', bottomPadding: 0 };
+  const renderer = await mount(LatestList, props);
+  const ages = () => renderer.root.findAllByType('Text' as never)
+    .map(node => node.children.join('')).filter(value => value.endsWith(' ago'));
+  assert.deepEqual(ages(), ['33m ago', '1h ago']);
+  // Cross the publication minute just before the clock tick. Opening the sheet
+  // must use the same snapshot as the still-mounted row.
+  t.mock.timers.tick(59_000);
+  await pressNode(renderer.root.findAllByType('Pressable' as never)[0], 'Pi Network');
+  assert.deepEqual(ages(), ['33m ago', '1h ago', '33m ago']);
+  await act(async () => { t.mock.timers.tick(1_000); });
+  assert.deepEqual(ages(), ['34m ago', '1h ago', '34m ago']);
+  changeAppState('background');
+  await act(async () => { t.mock.timers.tick(600_000); });
+  assert.deepEqual(ages(), ['34m ago', '1h ago', '34m ago']);
+  await act(async () => changeAppState('active'));
+  assert.deepEqual(ages(), ['44m ago', '1h ago', '44m ago']);
+  await act(async () => renderer.update(React.createElement(LatestList, { ...props, active: false })));
+  t.mock.timers.tick(600_000);
+  await act(async () => renderer.update(React.createElement(LatestList, props)));
+  assert.deepEqual(ages(), ['54m ago', '1h ago', '54m ago']);
+  await act(async () => renderer.unmount());
 });
 
 test('SampleDataLabel and MockOnly gate the sample tag on the mocks flag', async () => {

@@ -13,12 +13,12 @@ export function Bookmark({ saved, toggle }: { saved: boolean; toggle: () => void
   </Pressable>;
 }
 
-export function Identity({ post }: { post: TimelineUpdate }) {
+export function Identity({ post, now }: { post: TimelineUpdate; now: Date }) {
   return <View style={styles.identity}>
     {post.imageUrl ? <Image source={post.imageUrl} style={styles.avatar} cachePolicy="memory" />
       : <View style={styles.avatar}><Text style={styles.name}>{post.entityName[0]}</Text></View>}
     <Text style={styles.name} numberOfLines={1}>{post.entityName}</Text>
-    <Text style={styles.small}>{updateTimeAgo(post.publishedAt, new Date())}</Text>
+    <Text style={styles.small}>{updateTimeAgo(post.publishedAt, now)}</Text>
   </View>;
 }
 
