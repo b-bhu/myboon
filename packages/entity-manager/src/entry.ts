@@ -81,7 +81,10 @@ export async function runEntityManager(cfg: RunConfig, event: string, workerSuff
       }
       try {
         console.log(JSON.stringify({ event: 'entity_assets', ...await runAssetsPass(pool,llm,assets.limit) }));
-      } catch { console.error('entity-manager: asset pass unavailable'); }
+      } catch (error) {
+        const stage = error instanceof Error && error.message === 'Asset shortlist unavailable' ? 'shortlist' : 'entity_read';
+        console.error(JSON.stringify({ event: 'entity_assets_failed', stage }));
+      }
     }
   } finally {
     await pool.end();

@@ -17,6 +17,19 @@ export const editorialIdentities: readonly EditorialIdentity[] = [
   { assetKey: 'solana', coinId: 'solana', name: 'Solana', symbol: 'SOL', mint: SOL_MINT, instrumentId: 'solana:pool:' + SOL_POOL },
 ]
 
+// The venue symbols are reviewed independently of the shortlist's display tickers.
+const phoenix = new Map([['bitcoin', 'BTC'], ['ethereum', 'ETH'], ['solana', 'SOL']])
+export function reviewedPhoenixSymbol(assetKey: string): string | undefined {
+  return phoenix.get(assetKey)
+}
+
+export function eligibleActionKinds(assetKey: string): ('swap' | 'spot' | 'perps')[] {
+  const actions: ('swap' | 'spot' | 'perps')[] = []
+  if (assetKey === 'solana') actions.push('swap', 'spot')
+  if (reviewedPhoenixSymbol(assetKey)) actions.push('perps')
+  return actions
+}
+
 /** Unreviewed networks can only use a coin-level history instrument. The key
  * is explicitly approved at editorial selection, with no contract or venue inferred. */
 export function coinIdentity(key: string): EditorialIdentity | undefined {
@@ -33,7 +46,7 @@ export async function editorialCandidates(url: string, token: string, request = 
     headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(5000), redirect: 'error',
   })
   if (!response.ok) throw new Error('Editorial assets unavailable')
-  const body = await response.json() as { asOf: string, expiresAt: string, assets: { coinId: string }[] }
+  const body = await response.json() as { asOf: string, expiresAt: string, assets: { coinId: string; name?: unknown; symbol?: unknown }[] }
   // A cold cache can generate the shortlist after the request starts.
   const now = validationTime ?? Date.now()
   if (!(Date.parse(body.asOf) <= now && now < Date.parse(body.expiresAt)) ||
@@ -41,8 +54,24 @@ export async function editorialCandidates(url: string, token: string, request = 
       body.assets.some(a => !a || typeof a.coinId !== 'string' || !a.coinId.trim())) {
     throw new Error('Invalid editorial assets')
   }
-  const ids = new Set(body.assets.map(a => a.coinId))
-  const identities = Array.from(ids, id => coinIdentity(id))
-  if (identities.some(id => !id)) throw new Error('Invalid editorial identity')
-  return identities as EditorialIdentity[]
+  const candidates = new Map<string, EditorialIdentity>()
+  for (const { coinId, name, symbol } of body.assets) {
+    if (candidates.has(coinId)) continue
+    const identity = coinIdentity(coinId)
+    if (!identity) throw new Error('Invalid editorial identity')
+    // Never let the provider override reviewed metadata or supply routing fields.
+    const reviewed = editorialIdentities.some(a => a.assetKey === coinId)
+    candidates.set(coinId, reviewed ? identity : {
+      ...identity,
+      name: displayText(name, 100) ?? identity.name,
+      symbol: displayText(symbol, 32)?.toUpperCase() ?? identity.symbol,
+    })
+  }
+  return [...candidates.values()]
+}
+
+function displayText(value: unknown, limit: number): string | undefined {
+  if (typeof value !== 'string' || /[\p{Cc}\p{Cf}<>]/u.test(value)) return undefined
+  const text = value.trim()
+  return text && text.length <= limit ? text : undefined
 }

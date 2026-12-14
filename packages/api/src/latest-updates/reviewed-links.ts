@@ -89,14 +89,15 @@ export async function resolveReviewedLinks(links: Link[], subject: Subject,
   const questions = exact.filter((item): item is Prediction => item.kind === 'prediction')
   const pools = exact.filter((item): item is Pool => item.kind === 'pool' &&
     item.assetKey === asset?.assetKey && item.mint === asset.mint)
-  const requests: Promise<MarketAction | null>[] = []
-  if (questions.length === 1) requests.push(currentQuestion(questions[0]!, readers.prediction))
-  if (pools.length === 1) requests.push(currentPool(pools[0]!, readers.pool))
+  const requests: { kind: Link['kind']; read: Promise<MarketAction | null> }[] = []
+  if (questions.length === 1) requests.push({ kind: 'prediction', read: currentQuestion(questions[0]!, readers.prediction) })
+  if (pools.length === 1) requests.push({ kind: 'pool', read: currentPool(pools[0]!, readers.pool) })
   const actions: MarketAction[] = []
-  let partial = false
-  for (const result of await Promise.allSettled(requests)) {
-    if (result.status === 'rejected') partial = true
+  const failed: Link['kind'][] = []
+  const results = await Promise.allSettled(requests.map(request => request.read))
+  results.forEach((result, index) => {
+    if (result.status === 'rejected') failed.push(requests[index]!.kind)
     else if (result.value) actions.push(result.value)
-  }
-  return { actions, partial }
+  })
+  return { actions, partial: failed.length > 0, failed, attempted: requests.length }
 }

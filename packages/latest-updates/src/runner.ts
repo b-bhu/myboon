@@ -76,7 +76,7 @@ async function handle(deps: RunDeps, c: Candidate, now: Date, summary: RunSummar
       ? { entityId: c.entityId, newestItemId: c.newestItemId, decision: 'hold', reason: `write bar failed: ${[...new Set(failures.map((f) => f.check))].join(', ')}`, checkFailures: failures }
       : {
           entityId: c.entityId, newestItemId: c.newestItemId, decision: 'published', reason: outcome.model.reason, checkFailures: [],
-          publish: { draft, itemIds: bundle.new_items.map((i) => i.id), model: config.model, visibility: config.visibility },
+          publish: { draft, assetInput:bundle.assetInput, candidateKeys:bundle.candidateKeys, itemIds: bundle.new_items.map((i) => i.id), model: config.model, visibility: config.visibility },
         };
   }
   const result = await store.record(write);
@@ -121,10 +121,10 @@ export async function runOnce(deps: RunDeps): Promise<RunSummary> {
       next += 1;
       try {
         await handle(deps, c, now, summary, log);
-      } catch (e) {
+      } catch {
         summary.failed += 1;
-        // The message only (no connection strings): the row is retried on the next tick because nothing was written.
-        log(JSON.stringify({ level: 'error', event: 'latest_updates_entity_failed', entity: c.slug, error: e instanceof Error ? e.message.slice(0, 300) : 'unknown' }));
+        // A database error may include row contents. Only log the retryable stage.
+        log(JSON.stringify({ level: 'error', event: 'latest_updates_entity_failed', entity: c.slug, error: 'store_failure' }));
       }
     }
   };

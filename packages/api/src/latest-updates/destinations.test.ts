@@ -68,3 +68,103 @@ test('public visibility gates independent venue reads and a transient venue outa
   assert.equal((await app.request(path)).status, 404)
   assert.equal(reads, 1)
 })
+
+const updatePath = '/feed/destinations?subjectType=update&subjectId=' + subject.subjectId
+const occurrence = { source_event_id: 'backpack:economic:' + 'a'.repeat(24), release_date: '2026-02-28' }
+
+function fixture() {
+  const seen: string[] = []
+  const state = {
+    active: true, public: true, calendarFails: false, storyFails: false, activityFails: false,
+    releases: [occurrence],
+    assets: [
+      {asset_key:'bitcoin', instrument_id:'coin:bitcoin', action_kinds:['swap','perps']},
+      {asset_key:'wrapped-bitcoin', instrument_id:'coin:wrapped-bitcoin', action_kinds:['perps'], display_symbol:'BTC'},
+      {asset_key:'solana', instrument_id:null, action_kinds:['swap','perps']},
+    ],
+  }
+  const app = createDestinations({
+    supabaseUrl:'https://example.invalid',serviceRoleKey:'test',reviewed:'[]',
+    phoenix: async symbol => { seen.push(symbol); return state.active },
+    jupiter: async mint => { seen.push('jupiter'); return mint === SOL_MINT },
+    active: async mint => {
+      seen.push('activity')
+      if (state.activityFails) throw new Error('offline')
+      return mint === SOL_MINT
+    },
+    async read<T>(table: string, params: URLSearchParams) {
+      seen.push(table)
+      if (table === 'public_story_items' && state.storyFails) throw new Error('offline')
+      if (table === 'event_releases') {
+        if (state.calendarFails) throw new Error('offline')
+        assert.equal(params.get('update_id'), 'eq.' + subject.subjectId)
+        assert.equal(params.get('entity_id'), 'eq.entity')
+      }
+      const rows: Record<string, unknown[]> = {
+        latest_update_timeline: [{id:subject.subjectId,entity_slug:'report',entity_type:'organization',
+          entity_name:'Report',published_at:'2026-03-01T00:00:00Z',approved_assets:state.assets}],
+        entities: [{ id:'entity' }], public_story_items: state.public ? [{main_entity_id:'entity'}] : [],
+        event_releases: state.releases, entity_assets: state.assets,
+      }
+      return rows[table] as T[]
+    },
+  })
+  return { app, seen, state }
+}
+
+test('Phoenix rechecks the selected approved ID, with no trade side, lookalike or fallback', async () => {
+  const {app,seen,state} = fixture()
+  const bitcoin = updatePath + '&assetId=bitcoin'
+  const body = await (await app.request(bitcoin)).json()
+  assert.deepEqual(body.actions, [{kind:'perps',label:'BTC perpetual on Phoenix',symbol:'BTC-PERP'}])
+  assert.deepEqual(body.related, [{kind:'story',id:'report'}, {kind:'calendar',id:occurrence.source_event_id,date:occurrence.release_date}])
+  state.active = false
+  assert.deepEqual((await (await app.request(bitcoin)).json()).actions, [])
+  state.active = true
+  state.assets[0]!.action_kinds = []
+  for (const path of [bitcoin, updatePath + '&assetId=wrapped-bitcoin', updatePath]) {
+    assert.deepEqual((await (await app.request(path)).json()).actions, [])
+  }
+  assert.equal(seen.filter(key => key === 'BTC').length, 2)
+  assert.equal((await app.request(updatePath + '&assetId=ethereum')).status, 404)
+})
+
+test('Story, Activity and Calendar resolve independently and retry only the requested reads', async () => {
+  const {app,seen,state} = fixture()
+  const path = updatePath + '&assetId=solana'
+  state.calendarFails = state.storyFails = true
+  const first = await (await app.request(path)).json()
+  assert.deepEqual(first.failed, ['story','calendar'])
+  assert.deepEqual(first.related, [{kind:'activity',id:SOL_MINT}])
+  assert.equal(first.partial, true)
+  assert.equal(first.entitySlug,null)
+  const retry = path + '&retry=story,calendar'
+  assert.equal((await app.request(retry)).status,503)
+  state.calendarFails = state.storyFails = state.public = false
+  seen.length = 0
+  const recovered = await (await app.request(retry)).json()
+  assert.deepEqual(recovered.related,[{kind:'calendar',id:occurrence.source_event_id,date:occurrence.release_date}])
+  assert.equal(recovered.partial,false)
+  assert.deepEqual(seen,['latest_update_timeline','entities','public_story_items','event_releases'])
+  state.activityFails = state.public = true
+  state.releases = [{...occurrence,release_date:'2026-02-31'}]
+  const partial = await (await app.request(path)).json()
+  assert.deepEqual(partial.failed,['activity'])
+  assert.deepEqual(partial.related,[{kind:'story',id:'report'}])
+  assert.equal((await app.request(path + '&retry=all')).status,400)
+  state.assets = []
+  assert.equal((await app.request(retry)).status,404)
+})
+
+test('a Story retry still requires a public item and a linked asset', async () => {
+  const {app,state} = fixture()
+  const path = '/feed/destinations?subjectType=story&subjectId=report&assetId=bitcoin&retry=phoenix'
+  assert.equal((await (await app.request(path)).json()).actions[0].symbol,'BTC-PERP')
+  const subjectOnly = await app.request('/feed/destinations?subjectType=story&subjectId=report')
+  assert.deepEqual((await subjectOnly.json()).actions, [])
+  state.public = false
+  assert.equal((await app.request(path)).status,404)
+  state.public = true
+  state.assets = []
+  assert.equal((await app.request(path)).status,404)
+})

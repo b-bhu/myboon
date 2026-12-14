@@ -194,7 +194,7 @@ describe('asset pass wiring', () => {
     const assets = await run();
     expect(assets.map(call => call.params)).toEqual([['bitcoin', 4]]);
     expect(fetch).toHaveBeenCalledOnce();
-    expect(console.log).toHaveBeenCalledWith(JSON.stringify({ event: 'entity_assets', attempted: 0, failed: 0 }));
+    expect(console.log).toHaveBeenCalledWith(JSON.stringify({ event: 'entity_assets', attempted: 0, noMatch: 0, selectionFailed: 0, persistenceFailed: 0, failed: 0 }));
   });
 
   it('honors the emergency stop and never links during retries', async () => {
@@ -228,7 +228,7 @@ describe('asset pass wiring', () => {
   it('keeps the run successful and redacts shortlist failures', async () => {
     vi.mocked(fetch).mockRejectedValueOnce(new Error('remote response fixture-token'));
     expect(await run()).toEqual([]);
-    expect(console.error).toHaveBeenCalledWith('entity-manager: asset pass unavailable');
+    expect(console.error).toHaveBeenCalledWith(JSON.stringify({ event: 'entity_assets_failed', stage: 'shortlist' }));
   });
 });
 

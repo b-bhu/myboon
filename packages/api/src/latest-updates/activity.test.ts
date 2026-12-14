@@ -39,3 +39,41 @@ test('global OHLC does not imply trade history',async()=>{
   const result=await readActivity(client(),{...history,instrument:'coin:bitcoin',points:[history.points[1]]})
   assert.equal(result.buckets[0].coverage,'unavailable')
 })
+
+test('Orca Replay fixture has aligned closes and independently verifiable shares through rewind',async()=>{
+  const page1 = {data:[trade('end',3,false),trade('mid',1.5)],meta:{next_cursor:'next'}}
+  const page2 = {data:[trade('mid',1.5),trade('sell',1,false),trade('open',0)],meta:{next_cursor:null}}
+  const result = await readActivity(client(page1,page2),{...history,to:t(3),asOf:t(3),
+    points:[...history.points,{time:t(3),volume:4,close:24}]})
+  assert.equal(result.coverage,'complete')
+  assert.deepEqual(result.buckets.map(b=>[b.endUtc,b.volumeUsd,b.tradeCount,b.buyUsd,b.sellUsd]),[
+    [t(1),7,2,3,4],[t(2),3,1,3,0],[t(3),4,1,0,4],
+  ])
+  // Reusable #1235 cursor expectations: [USD, trades, buy USD, sell USD].
+  assert.deepEqual([0,1,2,0].map(index=>{
+    const points = result.buckets.slice(0,index+1)
+    return (['volumeUsd','tradeCount','buyVolumeUsd','sellVolumeUsd'] as const).map(key=>
+      points.reduce((sum,b)=>sum+b[key]!,0))
+  }),[[7,2,3,4],[10,3,6,4],[14,4,6,8],[7,2,3,4]])
+})
+
+test('inconsistent quote, venue, event and direction suppress unverified breakdowns',async()=>{
+  const buy = trade('a',1)
+  for(const change of [{from_token_address:SOL_POOL},{pool_address:USDC_MINT},{kind:'sell'},{volume_in_usd:'0x12'},{volume_in_usd:'5'}]) {
+    const data = [buy,{...buy,attributes:{...buy.attributes,...change}}]
+    const result = await readActivity(client({data,meta:{next_cursor:null}}),history)
+    assert.equal(result.buckets[0].coverage,'volume')
+    assert.equal(result.buckets[0].tradeCount,null)
+    assert.equal(result.buckets[1].coverage,'unavailable')
+  }
+})
+
+test('trade request budget suppresses incomplete totals and never counts a missing page as zero',async()=>{
+  let calls = 0
+  const source:CoingeckoClient = {async get<T>() {
+    return {ok:true,stale:false,fetchedAt:at,data:{data:[],meta:{next_cursor:String(++calls)}} as T}
+  }}
+  const result = await readActivity(source,history)
+  assert.equal(calls,4)
+  assert.deepEqual(result.buckets.map(b=>[b.volumeUsd,b.tradeCount]),[[7,null],[null,null]])
+})

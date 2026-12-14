@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { createSupabaseRest } from '@myboon/shared/supabase-rest'
-import type { TimelineUpdate } from '@myboon/shared/latest-updates'
+import { coinIdentity, type TimelineUpdate } from '@myboon/shared/latest-updates'
 import { loadTimelineUpdate } from '../latest-updates/timeline.js'
 import { readActivity } from '../latest-updates/activity.js'
 import type { CoingeckoClient } from './client.js'
@@ -16,21 +16,32 @@ function directWindow(q:Query):Window {
   const {interval,currency,instrument,from,to} = q
   const utc = /^\d{4}-\d\d-\d\dT\d\d:00:00(?:\.000)?Z$/
   if (!instrument || (interval !== '1h' && interval !== '1d') || (currency !== 'USD' && currency !== 'quote')
-    || !utc.test(from) || !utc.test(to)) throw new MarketError(400)
+    || ![from,to].every(t => utc.test(t) && Number.isFinite(Date.parse(t)) &&
+      new Date(t).toISOString().slice(0,13) === t.slice(0,13))) throw new MarketError(400)
   return {instrument,interval,currency,from:Date.parse(from),to:Date.parse(to)}
 }
 async function updateWindow(load:Loader,id:string,key:string,view:string,now:number):Promise<Window> {
   if (!id || !key || (view !== 'at' && view !== 'since')) throw new MarketError(400)
   const update = await load(id)
   const asset = update?.assets?.find(a=>a.assetKey===key)
-  if (!asset?.chart || !asset.instrumentId || !update) throw new MarketError(404)
+  if (!asset?.chart || !asset.instrumentId || !update ||
+      asset.instrumentId !== coinIdentity(key)?.instrumentId) throw new MarketError(404)
   const publishedAt = Date.parse(update.publishedAt)
-  if (!Number.isFinite(publishedAt) || publishedAt>now) throw new MarketError(404)
+  const cutoff = Math.floor(publishedAt/HOUR)*HOUR
+  const { chart } = asset
+  const start = Date.parse(chart.from), end = Date.parse(chart.to)
+  // Even Since requires a valid frozen chart intent. Older timelines omitted
+  // kind on evidence windows, whose cutoff may precede publication.
+  if (!Number.isFinite(publishedAt) || publishedAt > now ||
+      chart.interval !== '1h' || chart.currency !== 'USD' ||
+      !(start > 0 && start < end && end <= cutoff) || start % HOUR || end % HOUR ||
+      end - start > 168*HOUR ||
+      (chart.kind === 'market' && (end !== cutoff || end - start !== 24*HOUR))) throw new MarketError(404)
   const since = view === 'since'
-  const from = since ? Math.floor(publishedAt/HOUR)*HOUR : Date.parse(asset.chart.from)
-  const to = since ? Math.floor(now/HOUR)*HOUR : Date.parse(asset.chart.to)
-  if (to<=from || (!since && to>publishedAt) || (since && to-from>743*HOUR)) throw new MarketError(404)
-  return {instrument:asset.instrumentId,from,to,since,publishedAt,interval:'1h',currency:'USD'}
+  const from = since ? cutoff : start
+  const to = since ? Math.floor(now/HOUR)*HOUR : end
+  if (to<=from || to-from>743*HOUR) throw new MarketError(404)
+  return {instrument:asset.instrumentId,from,to,since,publishedAt,interval:chart.interval,currency:chart.currency}
 }
 
 export function createMarketReadRoutes(options:{
@@ -52,6 +63,7 @@ export function createMarketReadRoutes(options:{
   })
   app.get('/market/history',async c=>{
     try {
+      if (Object.values(c.req.queries()).some(values=>values.length!==1)) throw new MarketError(400)
       const q = c.req.query()
       const at = now()
       const replay = 'updateId' in q
@@ -67,6 +79,7 @@ export function createMarketReadRoutes(options:{
   })
   app.get('/latest-updates/:id/activity',async c=>{
     try {
+      if (Object.values(c.req.queries()).some(values=>values.length!==1)) throw new MarketError(400)
       const q = c.req.query()
       validKeys(q,['assetId','view'])
       const at = now()

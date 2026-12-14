@@ -18,12 +18,16 @@ export interface MarketHistory {
 }
 export interface ActivityBucket {
   time: string
+  endUtc?: string
+  coverage?: 'complete' | 'volume' | 'unavailable'
   volumeUsd: number | null
   tradeCount: number | null
+  buyUsd?: number | null
+  sellUsd?: number | null
   buyVolumeUsd: number | null
   sellVolumeUsd: number | null
 }
-export interface ReplayActivity {
+export interface ReplayActivity extends Pick<MarketHistory, 'instrument' | 'from' | 'to' | 'currency' | 'interval' | 'asOf'> {
   buckets: ActivityBucket[]
   attribution: string
   coverage: 'complete' | 'partial'

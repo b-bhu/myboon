@@ -202,7 +202,7 @@ describe('cap, order, budget, isolation', () => {
     const s = await runOnce({ store, llm: hold, config: cfg({ concurrency: 1 }), log: (l) => logs.push(l) });
     expect(s.failed).toBe(1);
     expect(s.hold).toBe(2);
-    expect(JSON.parse(logs[0]!)).toMatchObject({ level: 'error', event: 'latest_updates_entity_failed', error: 'connection terminated' });
+    expect(JSON.parse(logs[0]!)).toMatchObject({ level: 'error', event: 'latest_updates_entity_failed', error: 'store_failure' });
   });
 
   it('with no candidates it does nothing', async () => {

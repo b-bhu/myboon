@@ -84,3 +84,55 @@ it('retains supported secondary subjects, dropping passing mentions and an inval
       priceWindowHours:assetKey==='hyperliquid'?180:24,actionKinds:[]}))},bundle);
   expect(result.approvedAssets).toMatchObject([{assetKey:'hyperliquid',priceWindowHours:null},{assetKey:'solana',priceWindowHours:24}]);
 });
+
+describe('ranked subject inheritance', () => {
+  const text = 'A new execution client is ready for testing.';
+  const source = item({title:text});
+  const eth = bundle({
+    new_items:[source], entity:{id:'eth',slug:'ethereum',name:'Ethereum',type:'asset',summary:null},
+    candidateKeys:['ethereum'],
+  });
+  const post = draft({body:text, claims:[{text, source_item_id:source.id, source_signal_id:null}]});
+
+  it('keeps verified ETH without any model request, verb, price or action intent', () => {
+    expect(sanitizeDraftIntent(post, eth).approvedAssets).toEqual([{
+      assetKey:'ethereum', sourceItemId:source.id, priceWindowHours:null, priceWindowEndsAt:null, actionKinds:['perps'],
+    }]);
+    for (const b of [{...eth, candidateKeys:[]}, {...eth, verifiedAssetKey:null},
+      {...eth, entity:{...eth.entity,slug:'eth'}}, {...eth,entity:{...eth.entity,type:'protocol'}}]) {
+      expect(sanitizeDraftIntent(post,b).approvedAssets).toEqual([]);
+    }
+  });
+
+  it('keeps reviewed rank for material non-asset news ahead of a requested secondary', () => {
+    const body = 'Ethereum’s developers agreed on a schedule. SOL resumed trading.';
+    const b = {...eth,entity:{...eth.entity,type:'event'}, candidateKeys:['ethereum','solana'],
+      new_items:[{...source,title:body}]};
+    const request = {assetKey:'solana',sourceItemId:source.id,priceWindowHours:null,actionKinds:[]};
+    const d = {...post,body,claims:[{...post.claims[0]!,text:body}],assets:[request,request]};
+    expect(sanitizeDraftIntent(d,b).approvedAssets?.map(a => a.assetKey)).toEqual(['ethereum','solana']);
+    expect(sanitizeDraftIntent({...d,body:'A panel discussed other networks including ETH and SOL.'},b).approvedAssets).toEqual([]);
+    expect(sanitizeDraftIntent({...d,claims:post.claims},b).approvedAssets).toEqual([]);
+  });
+
+  it('refuses ambiguous ticker evidence even when the model requests an attachment', () => {
+    const body = 'ETH rose 5% over the past 24 hours.';
+    const b = {...eth,entity:{...eth.entity,type:'event'}, ambiguousLabels:['eth'],
+      new_items:[{...source,title:body}]};
+    const request = {assetKey:'ethereum',sourceItemId:source.id,priceWindowHours:24,actionKinds:[]};
+    const d = {...post,body,claims:[{...post.claims[0]!,text:body}],assets:[request]};
+    expect(sanitizeDraftIntent(d,b).approvedAssets).toEqual([]);
+    expect(sanitizeDraftIntent(d,{...b,entity:eth.entity}).approvedAssets).toMatchObject([
+      {assetKey:'ethereum',priceWindowHours:null,priceWindowEndsAt:null}]);
+  });
+
+  it('inherits only a supported historical interval, independent of neutral context', () => {
+    const {b,d,source} = setup();
+    const linked = {...b,candidateKeys:['solana']};
+    expect(sanitizeDraftIntent(d,linked).approvedAssets).toMatchObject([
+      {assetKey:'solana',priceWindowHours:24,priceWindowEndsAt:'2026-11-14T06:00:00.000Z'}]);
+    const future = {...source,occurred_at:'2026-11-15T06:00:00Z'};
+    expect(sanitizeDraftIntent(d,{...linked,new_items:[future]}).approvedAssets).toMatchObject([
+      {assetKey:'solana',priceWindowHours:null,priceWindowEndsAt:null}]);
+  });
+});

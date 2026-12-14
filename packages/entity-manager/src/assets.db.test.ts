@@ -17,7 +17,9 @@ describe.skipIf(!url)('isolated Atlas migration',()=>{
       const llm=async()=>'{"assets":[]}';
       await runAssetsPass(worker,llm,10,async()=>[]);
       expect((await runAssetsPass(worker,llm,10,async()=>[])).attempted).toBe(0);
-      expect((await runAssetsPass(worker,llm,10,async()=>[editorialIdentities[0]!])).failed).toBe(0);
+      await admin.query("insert into atlas.entities(slug,name,type,status) values('other-asset','Other','asset','active')");
+      expect(await runAssetsPass(worker,llm,1,async()=>[editorialIdentities[0]!])).toMatchObject({attempted:1,failed:0});
+      expect((await admin.query('select asset_key from atlas.entity_assets')).rows).toEqual([{asset_key:'bitcoin'}]);
       await replaceAssets(worker,id,null,[{assetKey:'solana',reason:'reviewed',setBy:'manual',pinned:true}]);
       await runAssetsPass(worker,llm,10,async()=>[editorialIdentities[0]!]);
       expect((await admin.query('select asset_key from atlas.entity_assets order by rank')).rows).toEqual([{asset_key:'solana'},{asset_key:'bitcoin'}]);
