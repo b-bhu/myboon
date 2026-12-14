@@ -1,5 +1,6 @@
 import type { StoryMarker } from '@myboon/shared/stories';
 import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { selectedMarker } from '../story-markers';
 import { FEED_TOKENS } from '../feed-design';
 
 const { colors, type } = FEED_TOKENS;
@@ -34,8 +35,8 @@ function Steps({ label, index, count, step }: {
 
 export function StoryChartEvent({ groups, selected, select, openPost, formatDate, width, partial }: Props) {
   const newest = groups.at(-1)?.items.at(-1);
-  if (!newest) return null;
   if (!selected) {
+    if (!newest) return null;
     const count = groups.reduce((sum, group) => sum + group.items.length, 0);
     const label = partial ? `${count} shown · Loading older updates…` : `${count} ${count === 1 ? 'update' : 'updates'} on chart`;
     return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint="Show the newest update" onPress={() => select(newest)}
@@ -49,12 +50,9 @@ export function StoryChartEvent({ groups, selected, select, openPost, formatDate
     onPress={() => select(null)} style={styles.icon}>
     <Text style={styles.glyph}>×</Text>
   </Pressable>;
-  const matches = (item: StoryMarker) => item.id === selected.id ||
-    (!!selected.developmentId && item.developmentId === selected.developmentId);
-  const groupIndex = groups.findIndex(group => group.items.some(matches));
+  const { group: groupIndex, event: item } = selectedMarker(groups, selected);
   const items = groups[groupIndex]?.items ?? [];
-  const index = items.findIndex(matches);
-  const item = items[index];
+  const index = item ? items.indexOf(item) : -1;
   if (!item) return <View style={[styles.row, styles.line]}>
     <Text style={styles.meta}>This entry is outside the available market coverage.</Text>
     {close}

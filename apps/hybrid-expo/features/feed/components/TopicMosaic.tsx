@@ -53,7 +53,7 @@ export function TopicMosaic({ stories, now, active = true, revision = 0, onOpen,
     void Promise.all(sparkKey.split('|').map(async symbol => {
       try {
         const candles = await fetchStoryMarketCandles(symbol, { signal: controller.signal, count: 25 });
-        const { candles: closed } = closedWindow(candles, { ...hourly, count: 24 }, Date.now());
+        const { candles: closed } = closedWindow(candles, { ...hourly, count: 24 }, Date.now(), symbol.startsWith('coin:'));
         return [symbol, closed.map(candle => candle.close)] as const;
       } catch {
         return [symbol, []] as const;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fetchMarkers, fetchStoryMarketCandles, parseStorySummary } from './stories.api';
+import { fetchMarkers, fetchStoriesPage, fetchStoryDetail, fetchStoryMarketCandles, parseStorySummary } from './stories.api';
 import type { StorySummary } from './feed.types';
 
 const rawStory = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -168,6 +168,32 @@ test('fetchStoryMarketCandles requests 24 one-hour candles and returns them unsh
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('Story tiles and detail request the spot contract and never retry another instrument', async () => {
+  const requests: URL[] = [];
+  const story = rawStory({ markets: [rawMarket({symbol:'coin:bitcoin'}),rawMarket({symbol:'coin:bad|symbol'})] });
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    requests.push(url);
+    if (url.pathname === '/stories') return Response.json({stories:[story]});
+    if (url.pathname === '/stories/us-iran') return Response.json({story,events:[]});
+    return Response.json({symbol:requests.length === 3 ? 'coin:bitcoin' : 'BTC',interval:'4h',candles:[candleRow(0,10)]});
+  };
+  try {
+    const page = await fetchStoriesPage({cursor:'next'});
+    const detail = await fetchStoryDetail('us-iran');
+    assert.deepEqual(page.stories[0]?.markets.map(m => m.symbol), ['coin:bitcoin']);
+    assert.deepEqual(page.stories[0]?.markets, detail.story.markets);
+    assert.equal(requests[0]?.searchParams.get('cursor'), 'next');
+    assert.ok(requests.every(url => url.searchParams.get('markets') === 'spot'));
+    const read = () => fetchStoryMarketCandles('coin:bitcoin', {interval:'4h',count:49});
+    assert.equal((await read())[0]?.close,10);
+    await assert.rejects(read(), /Wrong instrument/);
+    assert.equal(requests.length,4);
+    assert.ok(requests.slice(2).every(url => url.pathname === '/market/story-candles' &&
+      url.searchParams.get('instrumentId') === 'coin:bitcoin' && url.searchParams.get('count') === '49'));
+  } finally { globalThis.fetch = originalFetch; }
 });
 
 test('a non-OK candles response throws', async () => {

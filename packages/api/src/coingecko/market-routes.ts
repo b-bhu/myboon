@@ -4,6 +4,7 @@ import { coinIdentity, type TimelineUpdate } from '@myboon/shared/latest-updates
 import { loadTimelineUpdate } from '../latest-updates/timeline.js'
 import { readActivity } from '../latest-updates/activity.js'
 import type { CoingeckoClient } from './client.js'
+import { readStoryCandles } from './story-candles.js'
 import { HOUR, MarketError, readHistory, readSnapshots, type Window } from './market-reads.js'
 
 type Query = Record<string,string>
@@ -59,6 +60,17 @@ export function createMarketReadRoutes(options:{
     } catch(e) {
       const err = e instanceof MarketError ? e : new MarketError(503)
       return c.json({error:err.message},err.status)
+    }
+  })
+  app.get('/market/story-candles', async c => {
+    try {
+      if (Object.values(c.req.queries()).some(values => values.length !== 1)) throw new MarketError(400)
+      const q = c.req.query()
+      validKeys(q, ['instrumentId', 'interval', 'count'])
+      return c.json(await readStoryCandles(client, q, now()))
+    } catch (e) {
+      const err = e instanceof MarketError ? e : new MarketError(503)
+      return c.json({ error: err.message }, err.status)
     }
   })
   app.get('/market/history',async c=>{

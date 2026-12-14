@@ -7,6 +7,7 @@ import type { StoryMarker } from '@myboon/shared/stories';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
+import * as markers from './story-markers';
 import { FEED_TOKENS } from './feed-tokens';
 
 type EventView = typeof import('./components/StoryChartEvent').StoryChartEvent;
@@ -16,6 +17,7 @@ function loadEvent(): EventView {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React,
   } }).outputText;
   const mocks: Record<string, unknown> = {
+    '../story-markers': markers,
     '../feed-design': { FEED_TOKENS },
     'react-native': {
       Pressable: 'Button', Text: 'Text', View: 'View',
@@ -37,8 +39,8 @@ test('chart annotation opens newest, separates group navigation from swipes, and
   const groups = [{ at: 1, items: [first] }, { at: 4, items: [middle, newest] }];
   const selections: (StoryMarker | null)[] = [];
   const posts: string[] = [];
-  const render = (selected: StoryMarker | null) => React.createElement(Event, {
-    groups, width: 280, selected, select: item => selections.push(item), openPost: id => posts.push(id),
+  const render = (selected: StoryMarker | null, visible = groups) => React.createElement(Event, {
+    groups: visible, width: 280, selected, select: item => selections.push(item), openPost: id => posts.push(id),
     formatDate: ms => new Date(ms).toISOString() + ' UTC',
   });
   let view!: ReactTestRenderer;
@@ -60,7 +62,12 @@ test('chart annotation opens newest, separates group navigation from swipes, and
   swipe.onPanResponderRelease(null, { dx: -80, dy: 1 });
   assert.equal(swipe.onMoveShouldSetPanResponder(null, { dx: 14, dy: 56 }), false);
   assert.deepEqual(selections, [newest, first, middle, middle]);
-  await act(async () => { view.update(render({ ...first, id: 'missing' })); });
+  await act(async () => { view.update(render(newest, [
+    { at: 1, items: [{ ...first, developmentId: newest.developmentId }] }, groups[1]!,
+  ])); });
+  assert.ok(view.root.findByProps({ children: newest.text }));
+  assert.ok(label('Group 2 of 2'));
+  await act(async () => { view.update(render({ ...first, id: 'missing' }, [])); });
   assert.ok(view.root.findByProps({ children: 'This entry is outside the available market coverage.' }));
   label('Close chart update').props.onPress();
   assert.equal(selections.at(-1), null);

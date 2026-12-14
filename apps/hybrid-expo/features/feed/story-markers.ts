@@ -8,6 +8,29 @@ export const storyRanges = [
   { interval: '1d', hours: 24 },
 ].map(({ interval, hours }) => ({ key: interval, label: interval, interval, count: 48, hours }));
 
+export const spotRanges = storyRanges.filter(range => range.interval !== '5m');
+
+export function rangeForEvent(ranges: typeof storyRanges, current: typeof storyRanges[number], occurred: number, now: number) {
+  const covers = (range: typeof current) => {
+    const step = range.hours * 3600000;
+    const end = Math.floor(now / step) * step;
+    return occurred >= end - range.count * step && occurred < end;
+  };
+  // A newer event may already have a close at a shorter interval.
+  return covers(current) ? current : ranges.find(covers) ?? current;
+}
+
+export function selectedMarker(groups: { items: StoryMarker[] }[], selected: StoryMarker | null) {
+  if (!selected) return { group: -1, event: undefined };
+  const find = (matches: (item: StoryMarker) => boolean) => {
+    const group = groups.findIndex(g => g.items.some(matches));
+    return { group, event: groups[group]?.items.find(matches) };
+  };
+  const exact = find(item => item.id === selected.id);
+  if (exact.event || !selected.developmentId) return exact;
+  return find(item => item.developmentId === selected.developmentId);
+}
+
 const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export function storyChartTime(ms: number, part: 'date' | 'time' | 'axis' | 'event' = 'event') {
   const d = new Date(ms);
