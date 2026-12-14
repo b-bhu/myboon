@@ -15,7 +15,10 @@ import { PricePreview, UpdateDetail } from './update-detail';
 const colors = FEED_TOKENS.colors;
 const empty: string[] = [];
 const viewabilityConfig = { itemVisiblePercentThreshold: 1, minimumViewTime: 60 };
-const maintainPosition = { minIndexForVisible: 1 };
+// FlatList already skips its header. Keep the top visible if the toolbar wraps,
+// but hold the current post when live updates are prepended.
+const maintainPosition = { minIndexForVisible: 0 };
+const maintainTop = { ...maintainPosition, autoscrollToTopThreshold: 0 };
 
 export function UpdatesListSkeleton() {
   return <View accessibilityLabel="Loading updates" style={{ gap: 12 }}>
@@ -54,6 +57,7 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
   const savedList = useSavedPosts(saved, active && menu === 'saved');
   const ref = useRef<FlatList<TimelineUpdate>>(null);
   const heights = useRef(new Map<string, number>());
+  const headerHeight = useRef(0);
   const offset = useRef(0);
   const resume = useRef(0);
   const [clock, tick] = useState(0);
@@ -64,7 +68,7 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
   const first = visible[0];
   function capture() {
     if (!active || !first || !reading || !rows.some(item => item.id === first)) return;
-    let y = offset.current;
+    let y = offset.current - headerHeight.current;
     for (const item of rows) {
       if (item.id === first) break;
       const height = heights.current.get(item.id);
@@ -79,13 +83,14 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
   function jump() {
     if (index < 0 || !anchor) return;
     if (!resume.current) resume.current = 6;
+    // Measured row positions already include the list header.
     ref.current?.scrollToIndex({ index, animated: false, viewOffset: -anchor.offset });
   }
   const missed = rows.slice(0, Math.max(0, index));
   const menuIds = menu === 'saved' ? saved : missed.map(item => item.id);
   const menuPosts = menu === 'saved' ? savedList.posts : missed;
   const newIndex = newest ? rows.findIndex(row => row.id === newest) : -1;
-  return <>
+  const header = <View onLayout={event => { headerHeight.current = event.nativeEvent.layout.height; }}>
     <View style={styles.toolbar}>
       {index > 0 ? <>
         <Pressable accessibilityRole="button" onPress={() => setMenu('missed')} style={styles.action}>
@@ -98,6 +103,10 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
         <Text style={styles.link}>Saved</Text>
       </Pressable>
     </View>
+    {error === 'head' ? <FeedSectionState title="Updates unavailable"
+      text={rows.length ? 'Showing the last loaded updates.' : undefined} onRetry={() => void load()} /> : null}
+  </View>;
+  return <>
     {unavailable ? <FeedSectionState title="This update is unavailable" onRetry={() => retry(n => n + 1)} /> : null}
     {failed ? <Text style={styles.notice}>Device reading history unavailable</Text> : null}
     {newest ? <Pressable accessibilityRole="button" style={styles.action}
@@ -106,20 +115,19 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
     </Pressable> : null}
     <FlatList ref={ref} data={rows} extraData={clock} keyExtractor={item => item.id}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: bottomPadding }}
-      maintainVisibleContentPosition={maintainPosition}
+      maintainVisibleContentPosition={newest ? maintainPosition : maintainTop}
       viewabilityConfig={viewabilityConfig} onViewableItemsChanged={viewChanged}
       onTouchStart={hold} onTouchCancel={release} onTouchEnd={release}
       onScroll={event => { offset.current = event.nativeEvent.contentOffset.y; onScroll?.(event); }}
       onScrollEndDrag={savePosition} onMomentumScrollEnd={savePosition} scrollEventThrottle={16}
       onScrollToIndexFailed={({ index: target, averageItemLength }) => {
-        ref.current?.scrollToOffset({ offset: target * averageItemLength, animated: false });
+        ref.current?.scrollToOffset({ offset: headerHeight.current + target * averageItemLength, animated: false });
         if (--resume.current > 0) setTimeout(() => { if (resume.current > 0 && ref.current) jump(); }, 100);
       }}
       onScrollBeginDrag={() => { resume.current = 0; }}
       refreshing={busy === 'head' && rows.length > 0} onRefresh={() => void load()}
       onEndReachedThreshold={0.7} onEndReached={() => { if (!busy && !error) void load('tail'); }}
-      ListHeaderComponent={error === 'head' ? <FeedSectionState title="Updates unavailable"
-        text={rows.length ? 'Showing the last loaded updates.' : undefined} onRetry={() => void load()} /> : null}
+      ListHeaderComponent={header}
       ListEmptyComponent={busy ? <UpdatesListSkeleton /> : !error ? <FeedSectionState title="No published updates yet" /> : null}
       ListFooterComponent={error === 'tail' ? <FeedSectionState title="Older updates unavailable" onRetry={() => void load('tail')} />
         : busy === 'tail' ? <FeedSectionState loading title="Earlier updates" /> : null}
@@ -157,7 +165,7 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
 }
 
 const styles = StyleSheet.create({
-  toolbar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 12, flexWrap: 'wrap' },
+  toolbar: { flexDirection: 'row', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
   small: { color: colors.textDim, fontSize: 12 },
   action: { minHeight: 40, alignItems: 'center', justifyContent: 'center' },
   link: { color: colors.accent, fontSize: 13, fontWeight: '600' },
