@@ -419,6 +419,36 @@ export function releaseLocalDate(release: Pick<CalendarHistoryRelease, 'date' | 
   return release.date;
 }
 
+/** Compare a release only with its own forecast or, without one, its prior print. */
+export function releaseSummary(row: CalendarHistoryRelease) {
+  const unit = row.unit?.trim() ?? '';
+  const eps = unit === 'EPS (USD)';
+  const format = (value: number | null) => eps ? compactUsd(value) : numbered(value, unit);
+  const figures: EventFigure[] = [
+    { label: eps ? 'Actual EPS' : 'Actual', value: Number.isFinite(row.actual) ? format(row.actual) : 'Unknown' },
+    { label: 'Forecast', value: format(row.estimate) },
+    { label: 'Previous', value: format(row.previous) },
+  ];
+  const forecast = Number.isFinite(row.estimate);
+  const reference = forecast ? row.estimate : row.previous;
+  const target = forecast ? 'forecast' : 'previous';
+  let comparison = '';
+  if (row.actual != null && reference != null && Number.isFinite(row.actual) && Number.isFinite(reference)) {
+    const delta = row.actual - reference;
+    const magnitude = Math.abs(delta);
+    const amount = unit === '%' ? numbered(magnitude, '') : format(magnitude);
+    if (delta === 0) comparison = forecast ? 'Matched forecast' : 'Unchanged from previous';
+    else {
+      const direction = delta > 0 ? 'above' : 'below';
+      const suffix = unit === '%' ? (magnitude === 1 ? ' percentage point' : ' percentage points') : '';
+      comparison = amount === (unit === '%' ? '0' : format(0))
+        ? (delta > 0 ? 'Above ' : 'Below ') + target
+        : amount + suffix + ' ' + direction + ' ' + target;
+    }
+  }
+  return { figures, comparison };
+}
+
 /**
  * The Result cell: `actual vs estimate` with units, the actual alone when no
  * estimate exists, or a plain '—' when the release has no actual at all.

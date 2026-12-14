@@ -13,6 +13,7 @@ import {
   countdownLower,
   eventCardMeta,
   eventCardSummary,
+  releaseSummary,
   eventCountdown,
   eventFigures,
   eventImpactPips,
@@ -468,6 +469,25 @@ const historyRelease = (patch: Partial<CalendarHistoryRelease> = {}): CalendarHi
 
 const historyResponse = (patch: { markets?: CalendarHistoryMarket[]; releases?: CalendarHistoryRelease[] } = {}): CalendarHistoryResponse =>
   ({ entity: { slug: 'us-cpi', name: 'US CPI' }, markets: patch.markets ?? [], releases: patch.releases ?? [] });
+
+test('release summaries preserve a missing print, compare percentage points and use previous only as fallback', () => {
+  const row = historyRelease({ unit: '%', estimate: 3.9, previous: 3.7 });
+  assert.deepEqual(releaseSummary(row), {
+    figures: [
+      { label: 'Actual', value: 'Unknown' },
+      { label: 'Forecast', value: '3.9%' },
+      { label: 'Previous', value: '3.7%' },
+    ],
+    comparison: '',
+  });
+  assert.equal(releaseSummary({ ...row, actual: 4 }).comparison, '0.1 percentage points above forecast');
+  assert.equal(releaseSummary({ ...row, actual: 3.9 }).comparison, 'Matched forecast');
+  assert.equal(releaseSummary({ ...row, estimate: null, actual: 2.7 }).comparison, '1 percentage point below previous');
+  assert.equal(releaseSummary({ ...row, unit: 'Index', actual: 340.73, estimate: 340.6 }).comparison, '0.13 points above forecast');
+  const eps = releaseSummary(historyRelease({ unit: 'EPS (USD)', actual: 0, estimate: -0.25 }));
+  assert.deepEqual(eps.figures[0], { label: 'Actual EPS', value: '$0' });
+  assert.equal(eps.comparison, '$0.25 above forecast');
+});
 
 test('historyTableColumns are Date, Result and one per market', () => {
   assert.deepEqual(

@@ -32,6 +32,27 @@ test('fetchCalendarHistory requests entity and before on /calendar/history', asy
   }
 });
 
+test('enriched history requests the matching series and keeps only earlier releases, newest first', async () => {
+  const original = globalThis.fetch;
+  const release = validHistory.releases[0]!;
+  const releases = ['2026-12-10', '2026-10-14', '2026-09-11', '2026-11-10', '2026-08-11', '2026-12-11']
+    .map(date => ({ ...release, date, previous: 0, actual: null, reactions: [] }));
+  try {
+    globalThis.fetch = async url => {
+      assert.match(String(url), /entity=us-cpi&before=2026-12-10&seriesId=economic$/);
+      return Response.json({ ...validHistory, releases });
+    };
+    const history = await fetchCalendarHistory('us-cpi', '2026-12-10', undefined, 'economic');
+    assert.deepEqual(history.releases.map(row => row.date), ['2026-11-10', '2026-10-14', '2026-09-11']);
+    assert.equal(history.releases[0]?.previous, 0);
+    assert.equal(history.releases[0]?.actual, null);
+    globalThis.fetch = async () => Response.json({ ...validHistory, releases: [{ ...release, previous: '0' }] });
+    await assert.rejects(fetchCalendarHistory('us-cpi', '2026-12-10', undefined, 'economic'));
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test('fetchCalendarHistory rejects a malformed payload and a failing status', async () => {
   const originalFetch = globalThis.fetch;
   try {
