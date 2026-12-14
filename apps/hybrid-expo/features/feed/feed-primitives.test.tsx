@@ -785,6 +785,75 @@ test('Latest detail fits short posts and keeps the toolbar outside its bounded s
   assert.equal(closed, 2);
 });
 
+test('Latest keeps Saved updates independent of alerts and resolves bookmarks for readers and wallets', async () => {
+  const post = { id: 'sol', headline: 'Solana update' };
+  const storage = new Map<string, string>();
+  const requests: { ids: string[]; resolve: (result: { updates: unknown[] }) => void; reject: () => void }[] = [];
+  const hooks = loadFeedModule('./use-timeline.ts', { mocks: {
+    '@/hooks/useFocusedAppStateInterval': {}, '@/hooks/useWallet': {}, './use-reader-id': {},
+    '@react-native-async-storage/async-storage': {
+      getItem: async (key: string) => storage.get(key),
+      setItem: async (key: string, value: string) => { storage.set(key, value); },
+    },
+    './timeline': {
+      readPosition: (raw?: string) => raw ? JSON.parse(raw) : { saved: [] },
+      timeline: (_signal: AbortSignal, _: unknown, ids: string[]) =>
+        new Promise<{ updates: unknown[] }>((resolve, reject) => requests.push({ ids, resolve, reject })),
+    },
+  } });
+  const LatestList = componentOf(loadFeedComponent('./components/latest-list.tsx', { mocks: {
+    'react-native': { ...makeReactNativeMocks(), FlatList: (props: PropsTable) => props.ListHeaderComponent },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
+    '../use-reduced-motion': { useReducedMotion: () => false },
+    '../use-timeline': { ...hooks, useTimeline: () => ({ page: { updates: [{ id: 'new', headline: 'New headline' }, post] }, index: 1 }) },
+    '../timeline': {}, '@expo/vector-icons/MaterialIcons': 'Icon', 'expo-image': {},
+    './feed-section-state': { FeedSectionState: 'State' }, './update-detail': { UpdateDetail: 'Detail' },
+  } }), 'LatestList');
+  for (const storageKey of ['feed.visit.v1:live::reader', 'feed.visit.v1:live:wallet:reader']) {
+    storage.set(storageKey, JSON.stringify({ saved: [post.id, 'missing'] }));
+    const renderer = await mount(LatestList, { active: true, storageKey, bottomPadding: 0 });
+    const root = renderer.root;
+    await pressNode(root.findByProps({ accessibilityLabel: '1 new since your visit' }), 'Missed updates');
+    assert.ok(root.findByProps({ children: 'Since your last visit' }));
+    assert.ok(root.findByProps({ children: 'New headline' }));
+    assert.equal(requests.length, 0);
+    await pressNode(root.findByProps({ accessibilityLabel: 'Close missed updates' }), 'Close missed updates');
+    const saved = root.findByProps({ accessibilityLabel: 'Saved updates' });
+    assert.equal(saved.findByType('Icon' as never).props.name, 'bookmark');
+    await pressNode(saved, 'Saved updates');
+    assert.equal(root.findByProps({ accessibilityLabel: 'Loading saved updates' }).props.accessibilityState.busy, true);
+    assert.deepEqual(requests[0]?.ids, [post.id, 'missing']);
+    await act(async () => requests.shift()!.reject());
+    await act(async () => root.findByProps({ title: 'Saved updates unavailable' }).props.onRetry());
+    await act(async () => requests.shift()!.resolve({ updates: [post] }));
+    assert.ok(root.findByProps({ children: 'Update unavailable' }));
+    await pressNode(root.findAllByType('Pressable' as never).find(node => node.props.children?.props?.children === post.headline), 'Saved post');
+    assert.equal(root.findByType('Detail' as never).props.post, post);
+    await act(async () => root.findByType('Detail' as never).props.onClose());
+    const remove = () => pressNode(root.findAllByType('Pressable' as never)
+      .filter(node => node.props.accessibilityLabel === 'Remove bookmark').at(-1), 'Remove bookmark');
+    await remove();
+    assert.deepEqual(requests[0]?.ids, [post.id]);
+    await act(async () => requests.shift()!.resolve({ updates: [post] }));
+    await remove();
+    assert.deepEqual(JSON.parse(storage.get(storageKey)!).saved, []);
+    assert.ok(root.findByProps({ children: 'Tap the bookmark on an update to save it here.' }));
+    assert.equal(root.findAllByType('State' as never).length, 0);
+    assert.equal(root.findAllByProps({ accessibilityLabel: 'Loading saved updates' }).length, 0);
+    assert.equal(root.findAllByProps({ children: post.headline }).length, 0);
+    const sheet = root.findAllByType('View' as never).find(view => 'maxHeight' in styleOfNode(view));
+    assert.ok(sheet);
+    assert.equal(styleOfNode(sheet).height, undefined);
+    await pressNode(root.findByProps({ accessibilityLabel: 'Close saved updates' }), 'Close');
+    assert.equal(root.findByType('Modal' as never).props.visible, false);
+    await pressNode(saved, 'Reopen empty Saved updates');
+    assert.ok(root.findByProps({ children: 'Tap the bookmark on an update to save it here.' }));
+    assert.equal(requests.length, 0);
+    await act(async () => renderer.unmount());
+  }
+});
+
 test('Latest scrolls the catch-up controls and saves offsets relative to the post across header changes', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const rows = [{ id: 'new', body: '' }, { id: 'old', body: '' }];
@@ -811,7 +880,8 @@ test('Latest scrolls the catch-up controls and saves offsets relative to the pos
       useTimeline: () => timeline, useSavedPosts: () => ({}),
       useReading: () => ({ reading, remember: (value: typeof reading.anchor) => { saved = value; }, persist: () => {} }),
     },
-    '../timeline': {}, './feed-notifications': {}, './update-header': {}, './update-detail': {},
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+    '@expo/vector-icons/MaterialIcons': 'Icon', '../timeline': {}, './update-header': {}, './update-detail': {},
     './ui/FeedSheet': { FeedSheet: () => null }, './feed-section-state': { FeedSectionState: 'SectionState' },
   } }), 'LatestList');
   const props = { active: true, storageKey: 'test', bottomPadding: 0 };
@@ -819,7 +889,8 @@ test('Latest scrolls the catch-up controls and saves offsets relative to the pos
   const list = renderer.root.findByType('FlatList' as never);
   const controls = list.findAllByType('Pressable' as never);
   assert.deepEqual(controls.map(button => button.findByType('Text' as never).children.join('')),
-    ['1 new since your visit', 'Resume →', 'Saved']);
+    ['1 new', 'Resume →', 'Saved updates']);
+  assert.equal(controls[0]?.props.accessibilityLabel, '1 new since your visit');
   assert.equal(list.props.stickyHeaderIndices, undefined);
   assert.equal(list.props.maintainVisibleContentPosition.autoscrollToTopThreshold, 0);
   assert.equal(list.findByType('SectionState' as never).props.title, 'Updates unavailable');
@@ -881,7 +952,7 @@ test('Latest cards and open detail share one clock across ticks, foreground and 
     '../use-replay': { useReplay: () => ({ assets: [], lines: [] }) },
     '../inline-replay': { comparable: () => [] }, '../takeAction.routes': { resolveActions: () => [] },
     '../timeline': { sampleTimeline: true }, '../feed-stories': {}, './inline-chart': {},
-    './feed-notifications': {}, './feed-section-state': {}, './ui/FeedSheet': { FeedSheet: 'Sheet' },
+    './feed-section-state': {}, './ui/FeedSheet': { FeedSheet: 'Sheet' },
   } }), 'LatestList');
   const props = { active: true, storageKey: 'test', bottomPadding: 0 };
   const renderer = await mount(LatestList, props);
