@@ -4,7 +4,6 @@ import type { StoryMarket } from '@myboon/shared/stories';
 import {
   formatSignedPercent,
   formatTileMove,
-  heldMarket,
   isOfflineMessage,
   mosaicPages,
   pageSparkSymbols,
@@ -156,57 +155,44 @@ test('pricedMarkets keeps priced markets in rank order and skips stale ones', ()
   assert.deepEqual(pricedMarkets(story('b', 1, { markets: [market(1, 'STALE', null, null)] })), []);
 });
 
-test('shownMarket cycles priced markets by tick and parks on rank 1 for reduce motion', () => {
-  const three = story('a', 3, { markets: [market(1, 'BTC', 2.8), market(2, 'ETH', 0.5), market(3, 'SOL', -0.9)] });
-  assert.deepEqual(
-    [0, 1, 2, 3].map((tick) => shownMarket(three, tick, false)?.symbol),
-    ['BTC', 'ETH', 'SOL', 'BTC'],
-  );
-  assert.equal(shownMarket(three, 41, true)?.symbol, 'BTC');
-
-  // A stale rank 2 never shows; the cycle runs over the remaining two.
-  const stale = story('b', 3, { markets: [market(1, 'BTC', 2.8), market(2, 'STALE', null), market(3, 'SOL', -0.9)] });
-  assert.deepEqual(
-    [0, 1, 2].map((tick) => shownMarket(stale, tick, false)?.symbol),
-    ['BTC', 'SOL', 'BTC'],
-  );
-  assert.equal(shownMarket(stale, 7, true)?.symbol, 'BTC');
-
-  assert.equal(shownMarket(story('c', 1, { markets: [market(1, 'STALE', null, null)] }), 0, false), null);
-  assert.equal(shownMarket(story('d', 1), 0, false), null);
+test('tiles use rank 1 regardless of market order and follow refreshed quotes', () => {
+  const primary = market(1, 'BTC', 0);
+  const secondary = market(2, 'ETH', 3);
+  const third = market(3, 'SOL', -1);
+  const markets = [secondary, primary, third];
+  assert.equal(shownMarket({ markets }), primary);
+  const refreshed = market(1, 'BTC', -2);
+  assert.equal(shownMarket({ markets: [secondary, refreshed] }), refreshed);
+  assert.equal(pickDetailMarket(markets, secondary.symbol), secondary);
+  assert.equal(pickDetailMarket(markets, third.symbol), third);
+  assert.deepEqual(markets, [secondary, primary, third]);
 });
 
-test('heldMarket holds the previous sparkline until the next market has candles (#798)', () => {
-  const three = story('a', 3, { markets: [market(1, 'BTC', 2.8), market(2, 'ETH', 0.5), market(3, 'SOL', -0.9)] });
-  // All candles ready: the display follows the rotation exactly.
-  const all = new Set(['BTC', 'ETH', 'SOL']);
-  assert.deepEqual(
-    [0, 1, 2, 3].map((tick) => heldMarket(three, tick, false, (symbol) => all.has(symbol))?.symbol),
-    ['BTC', 'ETH', 'SOL', 'BTC'],
-  );
-  // Rotation wants ETH next while only BTC has candles: the tile holds BTC
-  // instead of fading in a bare slot, then advances once ETH lands.
-  assert.equal(heldMarket(three, 1, false, (symbol) => symbol === 'BTC')?.symbol, 'BTC');
-  assert.equal(heldMarket(three, 2, false, (symbol) => symbol === 'BTC')?.symbol, 'BTC');
-  // A fetched-but-unusable answer still counts as ready: the fetched slot
-  // shows and stays, it can never loop the hold waiting on dead candles.
-  assert.equal(heldMarket(three, 1, false, (symbol) => symbol === 'ETH')?.symbol, 'ETH');
-  // Nothing ready anywhere in the tile's cycle: no slot at all, nothing flickers.
-  assert.equal(heldMarket(three, 2, false, () => false), null);
-  // Reduce motion never rotates, so the first market holds regardless.
-  assert.equal(heldMarket(three, 9, true, () => false)?.symbol, 'BTC');
-  assert.equal(heldMarket(three, 9, true, () => true)?.symbol, 'BTC');
-  // No priced market: nothing shows, with or without candles.
-  assert.equal(heldMarket(story('e', 1), 0, false, () => true), null);
+test('tiles omit the quote when the primary is absent or incomplete, even with a priced alternative', () => {
+  const secondary = market(2, 'ETH', 3);
+  assert.equal(shownMarket({ markets: [] }), null);
+  assert.equal(shownMarket({ markets: [secondary] }), null);
+  for (const primary of [
+    market(1, 'BTC', null, null),
+    market(1, 'BTC', null),
+    market(1, 'BTC', NaN),
+    market(1, 'BTC', 1, Infinity),
+  ]) {
+    const markets = [secondary, primary];
+    assert.equal(shownMarket({ markets }), null);
+    assert.equal(pickDetailMarket(markets, secondary.symbol), secondary);
+  }
 });
 
-test('pageSparkSymbols lists every priced lead-tile market of one page (#798)', () => {
+test('pageSparkSymbols prefetches only visible lead primaries and deduplicates across tiles', () => {
   const lead = story('btc', 9, { markets: [market(1, 'BTC', 2.8), market(2, 'ETH', 0.5)] });
-  const second = story('oil', 4, { markets: [market(1, 'WTIOIL', -0.9), market(2, 'STALE', null, null)] });
-  const pages = mosaicPages([story('quiet', 1), second, lead]);
-  // Page 1: ranks 1-2 are the large and tall tiles; only those tiles' markets
-  // load, and a symbol appears once however many tiles share it.
-  assert.deepEqual(pageSparkSymbols(pages, 0), ['BTC', 'ETH', 'WTIOIL']);
+  const second = story('oil', 4, { markets: [market(1, 'WTIOIL', -0.9)] });
+  const wide = story('quiet', 1, { markets: [market(1, 'SOL', 0.2)] });
+  const stale = story('stale', 1, { markets: [market(1, 'BTC', null), market(2, 'ETH', 3)] });
+  const pages = mosaicPages([lead, second, ...Array(8).fill(wide), lead, lead], true);
+  assert.deepEqual(pageSparkSymbols(pages, 0), ['BTC', 'WTIOIL']);
+  assert.deepEqual(pageSparkSymbols(pages, 1), ['BTC']);
+  assert.deepEqual(pageSparkSymbols(mosaicPages([stale]), 0), []);
   assert.deepEqual(pageSparkSymbols(pages, 5), []);
   assert.deepEqual(pageSparkSymbols([], 0), []);
 });

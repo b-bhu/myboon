@@ -102,6 +102,10 @@ test('tiles keep lead previews in a vertical mosaic', () => {
   const root = fileURLToPath(new URL('.', import.meta.url).href);
   const source = readFileSync(join(root, 'components/TopicMosaic.tsx'), 'utf8');
   assert.doesNotMatch(source, /Gesture\.Pan/);
+  assert.doesNotMatch(source, /setInterval|withTiming|heldMarket/);
+  assert.match(source, /const shown = shownMarket\(story\)/);
+  assert.match(source, /sparks\[shown\.symbol\]/);
+  assert.match(source, /storyHref\(story\.storySlug, shown\?\.symbol \?\? null\)/);
   assert.match(source, /story\.latestDevelopment/);
   assert.match(source, /mosaicPages\(stories, true\)/);
   // Slim tiles keep the move visible on one grid cell: a reserved minimum

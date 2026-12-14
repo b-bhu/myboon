@@ -127,58 +127,16 @@ export function mosaicPages<T extends StorySummary>(items: readonly T[], serverO
 /** Markets with both a price and a 24h move, in rank order. */
 export function pricedMarkets(story: Pick<StorySummary, 'markets'>): StoryMarket[] {
   return story.markets
-    .filter((market) => market.price !== null && market.change24hPct !== null)
+    .filter((market) => Number.isFinite(market.price) && Number.isFinite(market.change24hPct))
     .sort((a, b) => a.rank - b.rank);
 }
 
-/**
- * The market a tile shows on this rotation tick: the priced markets cycle
- * head to tail, reduce motion parks on rank 1, and no priced market shows
- * nothing.
- */
-export function shownMarket(
-  story: Pick<StorySummary, 'markets'>,
-  tick: number,
-  reduced: boolean,
-): StoryMarket | null {
-  const priced = pricedMarkets(story);
-  if (priced.length === 0) return null;
-  if (reduced || priced.length === 1) return priced[0] ?? null;
-  const index = ((tick % priced.length) + priced.length) % priced.length;
-  return priced[index] ?? null;
+/** Only the story's primary market belongs on its tile, even when others have fresher quotes. */
+export function shownMarket(story: Pick<StorySummary, 'markets'>): StoryMarket | null {
+  return pricedMarkets(story).find((market) => market.rank === 1) ?? null;
 }
 
-/**
- * The market a tile shows when a slot is only swapped in once its sparkline
- * data exists (#798): rotation still cycles priced markets (the 4-second
- * crossfade decided in #684), but a tick whose market has no candles yet
- * falls back to the newest earlier rotation that does, so a slot never
- * fades in bare and the previous sparkline holds until the next one loads.
- * Reduce motion never rotates, so it stays on rank 1 whatever is ready.
- */
-export function heldMarket(
-  story: Pick<StorySummary, 'markets'>,
-  tick: number,
-  reduced: boolean,
-  sparkReady: (symbol: string) => boolean,
-): StoryMarket | null {
-  const priced = pricedMarkets(story);
-  if (priced.length === 0) return null;
-  if (reduced || priced.length === 1) return priced[0] ?? null;
-  for (let back = 0; back < priced.length; back += 1) {
-    const index = (((tick - back) % priced.length) + priced.length) % priced.length;
-    const market = priced[index];
-    if (market && sparkReady(market.symbol)) return market;
-  }
-  return null;
-}
-
-/**
- * Symbols whose candles to prefetch for one page (#798): every priced market
- * of the page's lead tiles (large and tall), so the rotation between them
- * finds the next sparkline already on hand. Lead tiles are the only tiles
- * that paint a sparkline.
- */
+/** Only large and tall tiles display a sparkline. */
 export function pageSparkSymbols(pages: readonly MosaicPage<StorySummary>[], pageIndex: number): string[] {
   const page = pages[pageIndex];
   if (!page) return [];
@@ -187,7 +145,8 @@ export function pageSparkSymbols(pages: readonly MosaicPage<StorySummary>[], pag
     if (placement.kind !== 'large' && placement.kind !== 'tall') continue;
     const story = page.items[placement.index];
     if (!story) continue;
-    for (const market of pricedMarkets(story)) symbols.add(market.symbol);
+    const market = shownMarket(story);
+    if (market) symbols.add(market.symbol);
   }
   return [...symbols].sort();
 }

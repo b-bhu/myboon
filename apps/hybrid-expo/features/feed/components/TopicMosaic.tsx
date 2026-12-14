@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
 import { useRouter } from 'expo-router';
 import { fetchStoryMarketCandles } from '../stories.api';
@@ -9,7 +9,6 @@ import { FEED_TOKENS, monoFontFamily } from '../feed-design';
 import { storyAge, storyCountLabel, storyHref } from '../feed-stories';
 import {
   formatTileMove,
-  heldMarket,
   mosaicPages,
   pageSparkSymbols,
   PAGE_SLOTS,
@@ -21,11 +20,6 @@ import {
 import { useReducedMotion } from '../use-reduced-motion';
 import type { StoryMarket } from '@myboon/shared/stories';
 import type { StorySummary } from '../feed.types';
-
-/** One shared interval drives every tile's market rotation. */
-const ROTATE_MS = 4000;
-/** Crossfade of the market slot when the tile switches market. */
-const SLOT_FADE_MS = 250;
 
 /**
  * Reserved width for a slim tile's move (#711): six mono glyphs ('-10.6%',
@@ -44,24 +38,11 @@ export function TopicMosaic({ stories, now, active = true }: TopicMosaicProps) {
   const router = useRouter();
   const reduced = useReducedMotion();
   const pages = mosaicPages(stories, true);
-  const [tick, setTick] = useState(0);
   const [sparks, setSparks] = useState<Record<string, number[]>>({});
-  // Without reduce motion every priced market gets its 4 seconds; with it,
-  // the tiles stay parked on each story's rank-1 market.
-  useEffect(() => {
-    if (reduced || !active) return undefined;
-    const timer = setInterval(() => setTick((value) => value + 1), ROTATE_MS);
-    return () => clearInterval(timer);
-  }, [reduced, active]);
 
-  // Sparkline candles to prefetch (#798): every priced market on the current
-  // mosaic page's lead tiles, so a rotation tick finds its next market's
-  // sparkline already loaded instead of fading the slot in bare. The target
-  // set follows the page and the stories, never the rotation tick.
   const sparkKey = active ? pageSparkSymbols(pages, 0).join('|') : '';
   const sparksRef = useRef(sparks);
   sparksRef.current = sparks;
-  const sparkReady = (symbol: string) => symbol in sparksRef.current;
 
   useEffect(() => {
     const symbols = sparkKey.split('|').filter(Boolean);
@@ -92,15 +73,7 @@ export function TopicMosaic({ stories, now, active = true }: TopicMosaicProps) {
   {group.placements.map((placement) => {
     const story = group.items[placement.index];
     if (!story) return null;
-    // A lead slot only swaps in once its next market's candles
-    // exist (#798): heldMarket holds the previous sparkline
-    // during a rotation whose next market has not loaded yet.
-    // Wide and slim tiles paint no sparkline, so they keep the
-    // free rotation.
-    const lead = placement.kind === 'large' || placement.kind === 'tall';
-    const shown = lead
-      ? heldMarket(story, tick, reduced, sparkReady)
-      : shownMarket(story, tick, reduced);
+    const shown = shownMarket(story);
     return (
       <TopicTile
         key={story.storySlug}
@@ -189,20 +162,6 @@ function TopicTile({
   // corner space is claimed by the title (360×640 check, #711).
   const showArrow = tileShowsArrow(move, kind);
 
-  // The market slot (label, sparkline, move, arrow) crossfades on rotation;
-  // title, count and size never move.
-  const slot = shown?.symbol ?? null;
-  const fade = useSharedValue(1);
-  const slotRef = useRef(slot);
-  useEffect(() => {
-    if (slotRef.current === slot) return;
-    slotRef.current = slot;
-    if (reduced || slot === null) return;
-    fade.value = 0;
-    fade.value = withTiming(1, { duration: SLOT_FADE_MS });
-  }, [fade, reduced, slot]);
-  const slotStyle = useAnimatedStyle(() => ({ opacity: fade.value }));
-
   const pressed = useSharedValue(0);
   const reduceMotion = useSharedValue(reduced ? 1 : 0);
   useEffect(() => { reduceMotion.value = reduced ? 1 : 0; }, [reduceMotion, reduced]);
@@ -252,15 +211,15 @@ function TopicTile({
           </Text>
           {showExcerpt && lead ? <Text style={styles.excerpt} numberOfLines={shown ? 2 : 4}>{story.latestDevelopment}</Text> : null}
           {lead && shown ? (
-            <Animated.View style={[styles.market, slotStyle]}>
+            <View style={styles.market}>
               {closes.length >= 2 ? <LeadSpark closes={closes} /> : null}
               <Text style={styles.marketLabel} numberOfLines={1}>
                 {shown.displaySymbol} <Text style={[styles.moveText, tileMoveColour(move)]}>{move?.text}</Text>
               </Text>
-            </Animated.View>
+            </View>
           ) : null}
           {!lead && shown ? (
-            <Animated.View style={[styles.moveRow, slotStyle]}>
+            <View style={styles.moveRow}>
               {kind === 'wide' ? (
                 <Text style={styles.moveLabel} numberOfLines={1}>
                   {shown.displaySymbol} <Text style={[styles.moveText, tileMoveColour(move)]}>{move?.text}</Text>
@@ -276,13 +235,13 @@ function TopicTile({
                   {move?.text}
                 </Text>
               )}
-            </Animated.View>
+            </View>
           ) : null}
           {lead || !shown ? <Text style={styles.meta} numberOfLines={1}>{lead ? age + ' · ' + count : kind === 'slim' ? age : count}</Text> : null}
           {showArrow ? (
-            <Animated.Text style={[styles.direction, slotStyle, { color: tileMoveColour(move)?.color }]}>
+            <Text style={[styles.direction, { color: tileMoveColour(move)?.color }]}>
               {arrow === 'up' ? '↑' : '↓'}
-            </Animated.Text>
+            </Text>
           ) : null}
         </Animated.View>
       </GestureDetector>
