@@ -106,13 +106,11 @@ function Movements({pool}:{pool:string}) {
 }
 
 function IndicatorSection({ kind }: { kind: Kind }) {
-  const active = useContext(Active);
+  const title = kind === 'sentiment' ? 'Sentiment' : 'US ETF net flows';
   const [attempt, refresh] = useState(0);
-  const [result, set] = useState<Indicator | 'disabled' | null>();
+  const [result, set] = useState<Indicator | 'disabled' | 'retrying' | null>();
   useEffect(() => {
-    if (!active) return;
     const controller = new AbortController();
-    set(undefined);
     void fetchWithTimeout(resolveApiBaseUrl() + '/market/indicators/' + kind, { signal: controller.signal })
       .then(async response => {
         const raw = await response.json();
@@ -121,11 +119,24 @@ function IndicatorSection({ kind }: { kind: Kind }) {
         else set(response.ok ? decodeIndicator(kind, raw) : null);
       }).catch(() => { if (!controller.signal.aborted) set(null); });
     return () => controller.abort();
-  }, [kind, active, attempt]);
-  if (result === undefined) return <Text style={s.meta}>Loading…</Text>;
-  if (result === 'disabled') return <Text style={s.meta}>No approved source</Text>;
-  const retry = <Chip label="Retry" onPress={() => refresh(n => n + 1)} />;
-  if (!result) return <><Text style={s.meta}>Indicator unavailable</Text>{retry}</>;
+  }, [kind, attempt]);
+  if (result === 'disabled') return null;
+  if (result === undefined) return attempt === 0 ? null : <View style={s.panel}>
+    <Text style={s.meta}>Loading {title}…</Text>
+  </View>;
+  const retry = <Chip label="Retry" onPress={() => {
+    set(result ? 'retrying' : undefined);
+    refresh(n => n + 1);
+  }} />;
+  if (result === null) return <View style={s.panel}>
+    <Text style={s.meta}>Couldn’t load {title}.</Text>{retry}
+  </View>;
+  return <Section title={title}>
+    {result === 'retrying' ? <Text style={s.meta}>Loading…</Text> : <IndicatorRows result={result} retry={retry} />}
+  </Section>;
+}
+
+function IndicatorRows({ result, retry }: { result: Indicator; retry: ReactNode }) {
   return <>
     <Text style={s.meta}>{result.provider} · {result.scope} · As of {when(result.asOf)}</Text>
     {result.stale && <><Text style={s.label}>Stale observations</Text>{retry}</>}
@@ -222,8 +233,8 @@ export default function ActivityScreen({active,mint}:{active:boolean;mint?:strin
       </Section>
       <Section title="Trending pools"><List path="/market/discovery?kind=trending"/></Section>
       <Section title="New pools"><List path="/market/discovery?kind=new"/></Section>
-      <Section title="Sentiment"><IndicatorSection kind="sentiment" /></Section>
-      <Section title="US ETF net flows"><IndicatorSection kind="us-etf-flows" /></Section>
+      {active && <IndicatorSection kind="sentiment" />}
+      {active && <IndicatorSection kind="us-etf-flows" />}
       <Section title="Sectors">
         <Text style={s.meta}>Category totals cover all networks. Select one to see sampled Solana pools.</Text>
         <List path="/market/activity/sectors"/></Section>
