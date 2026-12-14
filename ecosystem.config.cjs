@@ -138,6 +138,9 @@ const V4_APPS = [
       // file. Default on; the shell can still switch it off:
       // `ENTITY_MANAGER_MARKETS_ENABLED=false pm2 restart ecosystem.config.cjs --only myboon-entity-manager --update-env`
       ENTITY_MANAGER_MARKETS_ENABLED: process.env.ENTITY_MANAGER_MARKETS_ENABLED ?? 'true',
+      // Main runs inherit editorial assets unless explicitly disabled.
+      // Shortlist credentials are supplied separately by the deployment.
+      ENTITY_MANAGER_ASSETS_ENABLED: process.env.ENTITY_MANAGER_ASSETS_ENABLED ?? 'true',
     },
   },
   {

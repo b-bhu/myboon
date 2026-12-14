@@ -9,11 +9,8 @@
  *    packages/analyst/src/config.ts reads optionally, plus ANALYST_ENABLED;
  *  - the myboon-entity-manager env block declares ENTITY_MANAGER_ENABLED (#593).
  *  - the myboon-latest-updates env block declares LATEST_UPDATES_ENABLED (#634).
- *  - #695: ENTITY_MANAGER_MARKETS_ENABLED (myboon-entity-manager) is
- *    persisted in the tracked env, keeps its default ('true') when the
- *    shell is silent, and follows the
- *    shell when it sets them — checked by clearing the require cache and
- *    re-requiring the file.
+ *  - Entity Manager markets and editorial assets default on and respect
+ *    shell overrides when the tracked PM2 configuration is reloaded.
  *  - #702: myboon-calendar-releases is registered in the MAIN apps list (also
  *    present with the V4 gate off), with its cwd and entry file on disk,
  *    cron_restart '0 21 * * *' and autorestart false, and it declares
@@ -59,8 +56,7 @@ const LATEST_UPDATES_NAME = 'myboon-latest-updates';
 const CALENDAR_RELEASES_NAME = 'myboon-calendar-releases';
 const CALENDAR_RELEASES_FLAG_KEY = 'CALENDAR_RELEASES_ENABLED';
 const API_NAME = 'myboon-api';
-// #695 the two flags this guard must keep persisted in the tracked env.
-const MARKETS_FLAG_KEY = 'ENTITY_MANAGER_MARKETS_ENABLED';
+const ENTITY_PASS_FLAGS = ['ENTITY_MANAGER_MARKETS_ENABLED', 'ENTITY_MANAGER_ASSETS_ENABLED'];
 // requireString keys in config.ts; they must never sit in the tracked env.
 const ANALYST_SECRET_KEYS = ['ANALYST_DATABASE_URL', 'OLLAMA_API_KEY', 'JEV_API_TOKEN'];
 const ANALYST_CONFIG_PATH = path.join(here(), '..', 'packages', 'analyst', 'src', 'config.ts');
@@ -141,10 +137,8 @@ function main(): void {
     if (entityManagerEnv['ENTITY_MANAGER_ENABLED'] === undefined) {
       failures.push(`${ENTITY_MANAGER_NAME} env: missing ENTITY_MANAGER_ENABLED`);
     }
-    // #695: the markets pass must survive a tracked-file restart, so the key is
-    // declared here with a process.env fallback (see the persistence checks below).
-    if (entityManagerEnv[MARKETS_FLAG_KEY] === undefined) {
-      failures.push(`${ENTITY_MANAGER_NAME} env: missing ${MARKETS_FLAG_KEY}`);
+    for (const key of ENTITY_PASS_FLAGS) {
+      if (entityManagerEnv[key] === undefined) failures.push(`${ENTITY_MANAGER_NAME} env: missing ${key}`);
     }
   }
 
@@ -159,7 +153,7 @@ function main(): void {
   }
 
   // #695 persistence values: clear the require cache and re-require the file
-  // twice — once with both keys unset in the shell (the blocks must keep their
+  // twice — once with the keys unset in the shell (the blocks must keep their
   // safe defaults) and once with each key overridden (the blocks must follow
   // the override so `pm2 restart --update-env` can still switch them).
   // Failure lines name keys only; no environment values are printed.
@@ -212,28 +206,32 @@ function main(): void {
     failures.push(`${CALENDAR_RELEASES_NAME}: src/calendar/run-releases.ts must reference certs/supabase-prod-ca-2021.crt`);
   }
 
-  delete process.env[MARKETS_FLAG_KEY];
+  for (const key of ENTITY_PASS_FLAGS) delete process.env[key];
   delete process.env[CALENDAR_RELEASES_FLAG_KEY];
   const defaultApps = reloadEcosystem();
-  if (envOf(defaultApps, ENTITY_MANAGER_NAME)[MARKETS_FLAG_KEY] !== 'true') {
-    failures.push(`${ENTITY_MANAGER_NAME} env: ${MARKETS_FLAG_KEY} must default to 'true' when the shell does not set it`);
+  for (const key of ENTITY_PASS_FLAGS) {
+    if (envOf(defaultApps, ENTITY_MANAGER_NAME)[key] !== 'true') {
+      failures.push(`${ENTITY_MANAGER_NAME} env: ${key} must default to 'true' when the shell does not set it`);
+    }
   }
   if (envOf(defaultApps, CALENDAR_RELEASES_NAME)[CALENDAR_RELEASES_FLAG_KEY] !== 'false') {
     failures.push(`${CALENDAR_RELEASES_NAME} env: ${CALENDAR_RELEASES_FLAG_KEY} must default to 'false' when the shell does not set it`);
   }
 
-  process.env[MARKETS_FLAG_KEY] = 'false';
+  for (const key of ENTITY_PASS_FLAGS) process.env[key] = 'false';
   process.env[CALENDAR_RELEASES_FLAG_KEY] = 'true';
   const overrideApps = reloadEcosystem();
-  if (envOf(overrideApps, ENTITY_MANAGER_NAME)[MARKETS_FLAG_KEY] !== 'false') {
-    failures.push(`${ENTITY_MANAGER_NAME} env: ${MARKETS_FLAG_KEY} must follow the shell override`);
+  for (const key of ENTITY_PASS_FLAGS) {
+    if (envOf(overrideApps, ENTITY_MANAGER_NAME)[key] !== 'false') {
+      failures.push(`${ENTITY_MANAGER_NAME} env: ${key} must follow the shell override`);
+    }
   }
   if (envOf(overrideApps, CALENDAR_RELEASES_NAME)[CALENDAR_RELEASES_FLAG_KEY] !== 'true') {
     failures.push(`${CALENDAR_RELEASES_NAME} env: ${CALENDAR_RELEASES_FLAG_KEY} must follow the shell override`);
   }
 
-  // Leave the process clean: both keys unset, file re-required on a clear cache.
-  delete process.env[MARKETS_FLAG_KEY];
+  // Leave the process clean with the keys unset and the file reloaded.
+  for (const key of ENTITY_PASS_FLAGS) delete process.env[key];
   delete process.env[CALENDAR_RELEASES_FLAG_KEY];
   reloadEcosystem();
 

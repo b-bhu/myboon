@@ -1,6 +1,6 @@
 /** #621 worker claim behaviour with a scripted pool (no database): which claim SQL runs, how many claims, what a no-entity claim does. */
 import type pg from 'pg';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Llm } from './clients.js';
 import { retryRunConfig } from './config.js';
@@ -160,7 +160,81 @@ describe('#621 lag signal', () => {
   });
 });
 
+describe('asset pass wiring', () => {
+  beforeEach(() => {
+    vi.stubEnv('ENTITY_MANAGER_ASSETS_ENABLED', undefined);
+    vi.stubEnv('ENTITY_MANAGER_ASSETS_MAX_PER_RUN', '4');
+    vi.stubEnv('EDITORIAL_ASSETS_URL', 'https://editorial.invalid/fixture');
+    vi.stubEnv('EDITORIAL_ASSETS_TOKEN', 'fixture-token');
+    vi.stubEnv('ENTITY_MANAGER_MARKETS_ENABLED', 'false');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
+      asOf: new Date(Date.now() - 60_000), expiresAt: new Date(Date.now() + 60_000), assets: [{ coinId: 'bitcoin' }],
+    }));
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  async function run(retry = false) {
+    const { pool, calls } = fakePool(0);
+    const end = vi.spyOn(pool, 'end');
+    if (retry) await runEntityManager(retryRunConfig(), 'em_retry_run', ':retry', { pool, llm });
+    else await runEntityManager({ scope: undefined, limit: 1 }, 'em_run', '', { pool, llm });
+    expect(claims(calls)).toHaveLength(1);
+    expect(end).toHaveBeenCalledOnce();
+    return calls.filter(call => call.sql.includes('assets_revision'));
+  }
+
+  it.each([undefined, 'true'])('uses the shortlist and batch after main claims with flag %s', async flag => {
+    vi.stubEnv('ENTITY_MANAGER_ASSETS_ENABLED', flag);
+    const assets = await run();
+    expect(assets.map(call => call.params)).toEqual([['bitcoin', 4]]);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(console.log).toHaveBeenCalledWith(JSON.stringify({ event: 'entity_assets', attempted: 0, failed: 0 }));
+  });
+
+  it('honors the emergency stop and never links during retries', async () => {
+    vi.stubEnv('ENTITY_MANAGER_ASSETS_ENABLED', 'false');
+    expect(await run()).toEqual([]);
+    vi.stubEnv('ENTITY_MANAGER_ASSETS_ENABLED', 'true');
+    expect(await run(true)).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('skips invalid overrides without logging their value', async () => {
+    vi.stubEnv('ENTITY_MANAGER_ASSETS_ENABLED', 'unexpected-value');
+    expect(await run()).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(console.warn).toHaveBeenCalledWith('entity-manager: asset pass skipped, invalid ENTITY_MANAGER_ASSETS_ENABLED');
+  });
+
+  it.each([
+    [undefined, 'fixture-token', 'EDITORIAL_ASSETS_URL'],
+    ['https://editorial.invalid/fixture', ' ', 'EDITORIAL_ASSETS_TOKEN'],
+    [undefined, undefined, 'EDITORIAL_ASSETS_URL, EDITORIAL_ASSETS_TOKEN'],
+  ])('warns only about missing key names (case %#)', async (url, token, missing) => {
+    vi.stubEnv('EDITORIAL_ASSETS_URL', url);
+    vi.stubEnv('EDITORIAL_ASSETS_TOKEN', token);
+    expect(await run()).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(console.warn).toHaveBeenCalledWith(`entity-manager: asset pass skipped, missing ${missing}`);
+  });
+
+  it('keeps the run successful and redacts shortlist failures', async () => {
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('remote response fixture-token'));
+    expect(await run()).toEqual([]);
+    expect(console.error).toHaveBeenCalledWith('entity-manager: asset pass unavailable');
+  });
+});
+
 describe('#690 markets pass wiring', () => {
+  beforeEach(() => { vi.stubEnv('ENTITY_MANAGER_ASSETS_ENABLED', 'false'); });
+  afterEach(() => { vi.unstubAllEnvs(); });
   /** console capture for the run lines. */
   function captureStdout() {
     const lines: string[] = [];
