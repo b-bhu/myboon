@@ -1052,7 +1052,7 @@ test('SampleDataLabel and MockOnly gate the sample tag on the mocks flag', async
   assert.ok(texts.includes('SAMPLE DATA'));
 });
 
-function activityIndicators() {
+function activityScreen(readFeed: (path: string) => Promise<unknown> = async () => null) {
   const requests: { path: string; signal: AbortSignal; reply: (status: number, body: unknown) => void }[] = [];
   const Activity = componentOf(loadFeedComponent('./ActivityScreen.tsx', { mocks: {
     '@/lib/api': {
@@ -1065,9 +1065,10 @@ function activityIndicators() {
     '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
     './feed.constants': { FEED_COLORS: TOKEN_COLORS },
     './components/activity-heatmap': {},
+    './components/activity-wallet': {},
     './use-token-heatmap': { useTokenHeatmap: () => ({ loading: true }) },
     './wallet-activity.api': {},
-    './use-replay': { readFeed: async () => null },
+    './use-replay': { readFeed },
   } }), 'default');
   return { Activity, requests };
 }
@@ -1076,7 +1077,7 @@ const asOf = '2026-12-11T20:00:00Z';
 const report = { provider: 'Provider', attribution: 'Source', scope: 'US', asOf, updatedAt: asOf, stale: false };
 
 test('Activity indicators hide pending and disabled rows and expand dated reports without fetching again', async () => {
-  const { Activity, requests } = activityIndicators();
+  const { Activity, requests } = activityScreen();
   const renderer = await mount(Activity, { active: true });
   const labels = () => textNodes(renderer).join('');
   assert.doesNotMatch(labels(), /Sentiment|US ETF net flows/);
@@ -1099,7 +1100,7 @@ test('Activity indicators hide pending and disabled rows and expand dated report
 });
 
 test('Activity indicators retry only the failed request and abort on blur and unmount', async () => {
-  const { Activity, requests } = activityIndicators();
+  const { Activity, requests } = activityScreen();
   const renderer = await mount(Activity, { active: false });
   const focus = (active: boolean) => act(async () => renderer.update(React.createElement(Activity, { active })));
   assert.equal(requests.length, 0);
@@ -1131,4 +1132,46 @@ test('Activity indicators retry only the failed request and abort on blur and un
   await retry();
   await act(async () => renderer.unmount());
   assert.ok(requests[6].signal.aborted);
+});
+
+test('Activity sectors preview page turnover and recover pool reads without disturbing the summary', async () => {
+  const path = '/market/activity/sectors';
+  const common = { coverage: 'sample', asOf, attribution: 'CG', nextCursor: null };
+  const categories = [null, 0, 5, 4, 30000, 2].map((volumeUsd, i) =>
+    ({ id: 'sector-' + i, name: 'Group ' + i, volumeUsd, change: 1.5 }));
+  const items = ['A', 'B'].map(letter => ({
+    network: 'solana', pool: letter.repeat(32), poolId: 'solana:' + letter.repeat(32),
+    name: 'SOL / USDC', base: 'C'.repeat(32), quote: 'D'.repeat(32), venue: 'meteora-damm-v2',
+    volumeUsd: 3200, liquidityUsd: null,
+  }));
+  let poolReads = 0;
+  const { Activity } = activityScreen(async url => {
+    if (url === path) return { ...common, network: 'cross-network', categories, nextCursor: 'second' };
+    if (url === path + '?cursor=second') return { ...common, network: 'cross-network', categories: [] };
+    if (url === path + '?categoryId=sector-4') {
+      if (++poolReads === 1) return null;
+      return { ...common, scope: 'solana', items };
+    }
+    return { ...common, scope: 'solana', items: [] };
+  });
+  const renderer = await mount(Activity, { active: true });
+  const labels = () => textNodes(renderer).join('');
+  const tap = (name: string) => pressNode(renderer.root.findByProps({ children: name }).parent, name);
+  await tap('Sectors');
+  assert.match(labels(), /24h turnover · All networks.*Group 4\$30\.0K.*Group 2.*Group 3.*Group 5.*Group 1\$0\.00/);
+  assert.doesNotMatch(labels(), /Group 0/);
+  await tap('Show all 6 sectors on this page');
+  assert.match(labels(), /Group 0Unavailable/);
+  await tap('Show fewer sectors');
+  await tap('Group 4');
+  assert.match(labels(), /24h price change · \+1\.50%.*Unavailable · Retry/);
+  await pressNode(renderer.root.findByProps({ label: 'Unavailable · Retry' }), 'retry pools');
+  assert.match(labels(), /Solana pools.*AAAA…AAAA.*Meteora DAMM v2.*BBBB…BBBB/);
+  assert.equal(poolReads, 2);
+  await pressNode(renderer.root.findByProps({ label: 'Next page' }), 'next');
+  assert.doesNotMatch(labels(), /Group 4|Meteora/);
+  await pressNode(renderer.root.findByProps({ label: 'First page' }), 'first');
+  assert.equal(poolReads, 2);
+  assert.match(labels(), /Group 4/);
+  await act(() => renderer.unmount());
 });
