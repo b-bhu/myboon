@@ -206,7 +206,7 @@ const SIBLING_PATHS: Record<string, string> = {
   SampleDataLabel: './components/ui/SampleDataLabel.tsx',
 };
 
-type LoadOptions = { feedMocksEnv?: string | undefined };
+type LoadOptions = { feedMocksEnv?: string | undefined; mocks?: PropsTable };
 
 function loadFeedModule(relativePath: string, options: LoadOptions = {}): Record<string, unknown> {
   const filePath = fileURLToPath(new URL(relativePath, import.meta.url).href);
@@ -235,6 +235,7 @@ function loadFeedModule(relativePath: string, options: LoadOptions = {}): Record
     react_jsx_runtime: jsxRuntimeMock(),
     react_jsx_dev_runtime: jsxRuntimeMock(),
     'react-native': makeReactNativeMocks(),
+    ...options.mocks,
   };
 
   const sandboxRequire = (specifier: string) => {
@@ -654,6 +655,71 @@ test('FeedSheet keeps one native animation per opening when reduced motion resol
   assert.equal(await render(true, true), 'slide');
   await render(false, true);
   assert.equal(await render(true, true), 'none');
+});
+
+test('Latest scrolls the catch-up controls and saves offsets relative to the post across header changes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const rows = [{ id: 'new', body: '' }, { id: 'old', body: '' }];
+  const reading = { anchor: { id: 'old', offset: 17 }, saved: [] };
+  const timeline = { page: { updates: rows }, index: 1, error: 'head', newest: null as string | null };
+  let saved: typeof reading.anchor | undefined;
+  const jumps: number[] = [];
+  const estimates: number[] = [];
+  const FlatList = React.forwardRef(function List(props: PropsTable, ref) {
+    React.useImperativeHandle(ref, () => ({
+      scrollToIndex: ({ index, viewOffset }: { index: number; viewOffset: number }) => {
+        assert.equal(index, 1);
+        jumps.push(viewOffset);
+      },
+      scrollToOffset: ({ offset }: { offset: number }) => estimates.push(offset),
+    }));
+    return React.createElement('FlatList', props, props.ListHeaderComponent as React.ReactNode);
+  });
+  const LatestList = componentOf(loadFeedComponent('./components/latest-list.tsx', { mocks: {
+    'react-native': { ...makeReactNativeMocks(), FlatList },
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
+    '../use-reduced-motion': { useReducedMotion: () => false },
+    '../use-timeline': {
+      useTimeline: () => timeline, useSavedPosts: () => ({}),
+      useReading: () => ({ reading, remember: (value: typeof reading.anchor) => { saved = value; }, persist: () => {} }),
+    },
+    '../timeline': {}, './feed-notifications': {}, './update-header': {}, './update-detail': {},
+    './ui/FeedSheet': { FeedSheet: () => null }, './feed-section-state': { FeedSectionState: 'SectionState' },
+  } }), 'LatestList');
+  const props = { active: true, storageKey: 'test', bottomPadding: 0 };
+  const renderer = await mount(LatestList, props);
+  const list = renderer.root.findByType('FlatList' as never);
+  const controls = list.findAllByType('Pressable' as never);
+  assert.deepEqual(controls.map(button => button.findByType('Text' as never).children.join('')),
+    ['1 new since your visit', 'Resume →', 'Saved']);
+  assert.equal(list.props.stickyHeaderIndices, undefined);
+  assert.equal(list.props.maintainVisibleContentPosition.autoscrollToTopThreshold, 0);
+  assert.equal(list.findByType('SectionState' as never).props.title, 'Updates unavailable');
+  const layout = (height: number) => ({ nativeEvent: { layout: { height } } });
+  list.props.renderItem({ item: rows[0], index: 0 }).props.onLayout(layout(150));
+  await act(async () => list.props.onViewableItemsChanged({ viewableItems: [{ item: rows[1] }] }));
+  for (const height of [120, 40]) {
+    list.props.ListHeaderComponent.props.onLayout(layout(height));
+    list.props.onScroll({ nativeEvent: { contentOffset: { y: height + 150 + 17 } } });
+    list.props.onScrollEndDrag();
+    assert.equal(saved?.id, 'old');
+    assert.equal(saved?.offset, 17);
+  }
+  await pressNode(controls[1], 'Resume');
+  list.props.onScrollToIndexFailed({ index: 1, averageItemLength: 150 });
+  assert.deepEqual(estimates, [190]);
+  t.mock.timers.tick(100);
+  assert.deepEqual(jumps, [-17, -17]);
+  list.props.onScrollToIndexFailed({ index: 1, averageItemLength: 150 });
+  list.props.onScrollBeginDrag();
+  t.mock.timers.tick(100);
+  assert.deepEqual(jumps, [-17, -17]);
+  timeline.newest = 'old';
+  await act(async () => { renderer.update(React.createElement(LatestList, props)); });
+  assert.equal(list.props.maintainVisibleContentPosition.autoscrollToTopThreshold, undefined);
+  assert.equal(list.props.maintainVisibleContentPosition.minIndexForVisible, 0);
+  assert.equal(list.findAllByType('Pressable' as never).length, 3);
+  assert.equal(renderer.root.findAllByType('Pressable' as never).length, 4);
 });
 
 test('SampleDataLabel and MockOnly gate the sample tag on the mocks flag', async () => {
