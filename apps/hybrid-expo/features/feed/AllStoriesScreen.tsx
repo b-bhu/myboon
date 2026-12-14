@@ -54,7 +54,11 @@ export function StoryMosaicList({ active }: { active: boolean }) {
     renderItem={({ item }) => <TopicMosaic active={active} stories={item.items} now={now} />}
     refreshing={loading && rows.length > 0} onRefresh={() => void load()}
     onEndReachedThreshold={0.7} onEndReached={() => { if (!failed) void load(true); }}
-    ListEmptyComponent={loading ? <View style={{ height: 426 }}><TopicMosaicSkeleton /></View>
+    ListHeaderComponent={loading || rows.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+      <Text accessibilityRole="header" style={{ color: FEED_TOKENS.colors.text, fontSize: FEED_TOKENS.type.section, fontWeight: '700' }}>Developing stories</Text>
+      <Text style={{ color: FEED_TOKENS.colors.textDim, fontSize: FEED_TOKENS.type.caption }}>Related markets · 24h</Text>
+    </View> : null}
+    ListEmptyComponent={loading ? <TopicMosaicSkeleton />
       : !failed ? <FeedSectionState title="No developing stories" /> : null}
     ListFooterComponent={failed ? <FeedSectionState title={failed === 'tail' ? 'More stories unavailable' : 'Stories unavailable'}
       text={rows.length ? 'Showing the last loaded stories.' : undefined} onRetry={() => void load(failed === 'tail')} /> : null}

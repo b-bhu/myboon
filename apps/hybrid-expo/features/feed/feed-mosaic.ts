@@ -124,6 +124,23 @@ export function mosaicPages<T extends StorySummary>(items: readonly T[], serverO
   return pages;
 }
 
+/**
+ * Give each tile room for a readable title and a labelled quote. The mock's
+ * stacked side column only fits if a single sixth is wide enough. Otherwise
+ * move both stories into the regular rows, keeping their source order.
+ */
+export function mosaicLayout(placements: readonly MosaicPlacement[], width: number, fontScale: number) {
+  const minWidth = 144 * Math.max(1, fontScale);
+  const columns = Math.max(1, Math.min(3, Math.floor(width / minWidth)));
+  const stacked = placements.length === MOSAIC_PAGE_SIZE && width >= MOSAIC_COLUMNS * minWidth;
+  return {
+    leads: placements.slice(0, 2),
+    side: stacked ? placements.filter(slot => slot.kind === 'slim') : [],
+    regular: placements.slice(2).filter(slot => !stacked || slot.kind !== 'slim'),
+    columns,
+  };
+}
+
 /** Markets with both a price and a 24h move, in rank order. */
 export function pricedMarkets(story: Pick<StorySummary, 'markets'>): StoryMarket[] {
   return story.markets

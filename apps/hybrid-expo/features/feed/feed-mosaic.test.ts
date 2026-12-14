@@ -5,6 +5,7 @@ import {
   formatSignedPercent,
   formatTileMove,
   isOfflineMessage,
+  mosaicLayout,
   mosaicPages,
   pageSparkSymbols,
   pickDetailMarket,
@@ -106,6 +107,39 @@ test('a full page holds all ten slots in the mock layout with no overlap', () =>
   assert.equal(emptyCells(ten[0]?.placements ?? []), 0);
   // Slot n carries the page's n-th busiest story.
   assert.deepEqual(ten[0]?.items.map((item) => item.storySlug), Array.from({ length: 10 }, (_, index) => `s${index}`));
+});
+
+test('phone mosaics reflow the side tiles into full rows without changing server order', () => {
+  const names = [
+    'Tokenization of real-world assets', 'US Securities and Exchange Commission',
+    'Anthropic', 'OKX', 'China', 'Bitcoin', 'Solana', 'Ethereum', 'Donald Trump', 'Changpeng Zhao',
+  ];
+  const [page] = mosaicPages(names.map((name, index) => story(name, index + 1)), true);
+  assert.ok(page);
+  const width = 360 - 2 * 14; // StoryMosaicList padding
+  const { leads, side, regular, columns } = mosaicLayout(page.placements, width, 1);
+  assert.equal(columns, 2);
+  assert.deepEqual(side, []);
+  assert.equal(leads.length, 2);
+  assert.deepEqual([...leads, ...regular].map(slot => page.items[slot.index]?.name), names);
+  assert.equal(mosaicLayout(page.placements, width, 1.5).columns, 1);
+});
+
+test('only a full mosaic with enough room for six columns stacks its side tiles', () => {
+  const [page] = mosaicPages(Array.from({ length: 10 }, (_, i) => story(String(i), 10 - i)));
+  assert.ok(page);
+  const wide = mosaicLayout(page.placements, 900, 1);
+  assert.deepEqual(wide.leads.map(slot => slot.colSpan), [3, 2]);
+  assert.deepEqual(wide.side.map(slot => slot.index), [8, 9]);
+  assert.equal(wide.columns, 3);
+  assert.equal(wide.regular.length, 6);
+  assert.equal(mosaicLayout(page.placements, 600, 1).regular.length, 8);
+  assert.equal(mosaicLayout(page.placements, 900, 1.5).regular.length, 8);
+  for (let count = 1; count < 10; count++) {
+    const partial = mosaicLayout(page.placements.slice(0, count), 900, 1);
+    assert.deepEqual(partial.side, []);
+    assert.deepEqual([...partial.leads, ...partial.regular], page.placements.slice(0, count));
+  }
 });
 
 test('pages split by ten with fixed tiles: one leftover large, three keep the first slots', () => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { runOnJS, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
@@ -9,24 +9,19 @@ import { FEED_TOKENS, monoFontFamily } from '../feed-design';
 import { storyAge, storyCountLabel, storyHref } from '../feed-stories';
 import {
   formatTileMove,
+  mosaicLayout,
   mosaicPages,
   pageSparkSymbols,
   PAGE_SLOTS,
   shownMarket,
   tileShowsArrow,
+  type MosaicPlacement,
   type MosaicTileKind,
   type TileMove,
 } from '../feed-mosaic';
 import { useReducedMotion } from '../use-reduced-motion';
 import type { StoryMarket } from '@myboon/shared/stories';
 import type { StorySummary } from '../feed.types';
-
-/**
- * Reserved width for a slim tile's move (#711): six mono glyphs ('-10.6%',
- * '-9.42%') measure 39.75px at 11px, so 42 keeps every one-decimal move whole
- * inside the tile's padding room at a 360-wide phone.
- */
-const SLIM_MOVE_MIN_WIDTH = 42;
 
 interface TopicMosaicProps {
   stories: StorySummary[];
@@ -69,8 +64,7 @@ export function TopicMosaic({ stories, now, active = true }: TopicMosaicProps) {
 
   const group = pages[0];
   if (!group) return null;
-  return <View style={styles.page}>
-  {group.placements.map((placement) => {
+  const renderTile = (placement: MosaicPlacement) => {
     const story = group.items[placement.index];
     if (!story) return null;
     const shown = shownMarket(story);
@@ -83,53 +77,50 @@ export function TopicMosaic({ stories, now, active = true }: TopicMosaicProps) {
         now={now}
         shown={shown}
         closes={shown ? sparks[shown.symbol] ?? [] : []}
-        showExcerpt
-        frame={placement}
         onPress={() => router.push(storyHref(story.storySlug, shown?.symbol ?? null))}
       />
     );
-  })}
-  </View>;
+  };
+  return <TileGrid placements={group.placements} renderTile={renderTile} />;
 }
 
-/**
- * Loading state for the mosaic slot (#797): the heading row with a page-1 dot
- * plus the real page-1 tile frames, empty, so nothing jumps when the first
- * stories land.
- */
-export function TopicMosaicSkeleton() {
+function TileGrid({ placements, renderTile }: {
+  placements: MosaicPlacement[]; renderTile: (placement: MosaicPlacement) => React.ReactNode;
+}) {
+  const { fontScale, width: screenWidth } = useWindowDimensions();
+  const [width, setWidth] = useState(screenWidth);
+  const { leads, side, regular, columns } = mosaicLayout(placements, width, fontScale);
   return (
-    <View style={styles.section} accessibilityLabel="Loading developing stories">
-      <View style={styles.head}>
-        <Text accessibilityRole="header" style={styles.heading}>Developing stories</Text>
-        <View style={styles.dots}>
-          <View style={[styles.dot, styles.dotOn]} />
-          <View style={styles.dot} />
-          <View style={styles.dot} />
-        </View>
+    <View onLayout={event => setWidth(event.nativeEvent.layout.width)}>
+      <View style={columns === 1 ? undefined : styles.row}>
+        {leads.map(slot => (
+          <View key={slot.index} style={columns === 1 ? undefined : { flex: side.length ? slot.colSpan : 1 }}>
+            {renderTile(slot)}
+          </View>
+        ))}
+        {side.length ? <View style={styles.side}>{side.map(renderTile)}</View> : null}
       </View>
-      <View style={styles.pager}>
-        <View style={[styles.page, { width: '100%' }]}>
-          {PAGE_SLOTS.map((slot, index) => (
-            <View
-              key={index}
-              style={[
-                styles.tileFrame,
-                {
-                  left: `${(slot.col / 6) * 100}%`,
-                  top: `${(slot.row / 4) * 100}%`,
-                  width: `${(slot.colSpan / 6) * 100}%`,
-                  height: `${(slot.rowSpan / 4) * 100}%`,
-                },
-              ]}
-            >
-              <View style={[styles.tile, (slot.kind === 'large' || slot.kind === 'tall') && styles.tileLead]} />
-            </View>
-          ))}
-        </View>
+      <View style={styles.grid}>
+        {regular.map(slot => (
+          <View key={slot.index} style={{ flexBasis: `${100 / columns}%`, flexGrow: 1 }}>
+            {renderTile(slot)}
+          </View>
+        ))}
       </View>
     </View>
   );
+}
+
+const emptyPlacements = PAGE_SLOTS.map((slot, index) => ({ ...slot, index }));
+
+export function TopicMosaicSkeleton() {
+  return <View accessible accessibilityLabel="Loading developing stories" accessibilityState={{ busy: true }}>
+    <TileGrid placements={emptyPlacements} renderTile={slot => (
+      <View key={slot.index} style={styles.tileFrame}>
+        <View style={[styles.tile, (slot.kind === 'large' || slot.kind === 'tall') && styles.tileLead]} />
+      </View>
+    )} />
+  </View>;
 }
 
 function TopicTile({
@@ -139,8 +130,6 @@ function TopicTile({
   now,
   shown,
   closes,
-  showExcerpt,
-  frame,
   onPress,
 }: {
   reduced: boolean;
@@ -149,8 +138,6 @@ function TopicTile({
   now: Date;
   shown: StoryMarket | null;
   closes: number[];
-  showExcerpt: boolean;
-  frame: { col: number; row: number; colSpan: number; rowSpan: number };
   onPress: () => void;
 }) {
   const lead = kind === 'large' || kind === 'tall';
@@ -158,8 +145,6 @@ function TopicTile({
   const age = storyAge(story.updatedAt, now).replace(' ago', '');
   const move = shown && shown.change24hPct !== null ? formatTileMove(shown.change24hPct) : null;
   const arrow = move && move.tone !== 'dim' ? move.tone : null;
-  // Slim tiles show the direction through the move's sign and colour: their
-  // corner space is claimed by the title (360×640 check, #711).
   const showArrow = tileShowsArrow(move, kind);
 
   const pressed = useSharedValue(0);
@@ -180,64 +165,34 @@ function TopicTile({
     .onEnd(() => {
       runOnJS(onPress)();
     });
-  const quote = shown && move ? `${shown.displayName} ${move.text}` : null;
+  const symbol = shown?.displaySymbol.trim() || shown?.symbol.trim();
+  const quote = shown && symbol && move ? `Related market ${shown.displayName} (${symbol}) ${move.text} over 24 hours` : null;
   return (
-    <View
-      style={[
-        styles.tileFrame,
-        {
-          left: `${(frame.col / 6) * 100}%`,
-          top: `${(frame.row / 4) * 100}%`,
-          width: `${(frame.colSpan / 6) * 100}%`,
-          height: `${(frame.rowSpan / 4) * 100}%`,
-        },
-      ]}
-    >
+    <View style={styles.tileFrame}>
       <GestureDetector gesture={tap}>
         <Animated.View
           accessible
           accessibilityRole="button"
           accessibilityLabel={`${story.name}, ${count}${quote ? `, ${quote}` : ''}`}
           onAccessibilityTap={onPress}
-          style={[styles.tile, lead && styles.tileLead, kind === 'slim' && styles.tileSlim, pressedStyle]}
+          style={[styles.tile, lead && styles.tileLead, pressedStyle]}
         >
           <Text
-            style={[styles.name, lead && styles.nameLead, kind === 'slim' && styles.nameSlim]}
-            numberOfLines={kind === 'slim' ? 1 : lead ? 2 : 2}
-            // Word-boundary wrapping only; a title that cannot fit ends in an ellipsis.
+            style={[styles.name, lead && styles.nameLead, showArrow && styles.withArrow]}
             textBreakStrategy="simple"
           >
             {story.name}
           </Text>
-          {showExcerpt && lead ? <Text style={styles.excerpt} numberOfLines={shown ? 2 : 4}>{story.latestDevelopment}</Text> : null}
-          {lead && shown ? (
-            <View style={styles.market}>
-              {closes.length >= 2 ? <LeadSpark closes={closes} /> : null}
-              <Text style={styles.marketLabel} numberOfLines={1}>
-                {shown.displaySymbol} <Text style={[styles.moveText, tileMoveColour(move)]}>{move?.text}</Text>
+          {lead ? <Text style={styles.excerpt} numberOfLines={shown ? 2 : 4}>{story.latestDevelopment}</Text> : null}
+          <View style={styles.footer}>
+            {lead && closes.length >= 2 ? <LeadSpark closes={closes} /> : null}
+            {symbol && move ? (
+              <Text style={styles.marketLabel}>
+                {symbol} <Text style={[styles.moveText, tileMoveColour(move)]}>{move.text}</Text>
               </Text>
-            </View>
-          ) : null}
-          {!lead && shown ? (
-            <View style={styles.moveRow}>
-              {kind === 'wide' ? (
-                <Text style={styles.moveLabel} numberOfLines={1}>
-                  {shown.displaySymbol} <Text style={[styles.moveText, tileMoveColour(move)]}>{move?.text}</Text>
-                </Text>
-              ) : (
-                // Slim: one un-nested text in the move's own colour inside a
-                // reserved minimum width — shrink-to-fit never fired on web
-                // and a 1px overflow ellipsized '-9.7%' to '-9. …' (#711).
-                <Text
-                  style={[styles.moveLabel, styles.moveLabelSlim, tileMoveColour(move)]}
-                  numberOfLines={1}
-                >
-                  {move?.text}
-                </Text>
-              )}
-            </View>
-          ) : null}
-          {lead || !shown ? <Text style={styles.meta} numberOfLines={1}>{lead ? age + ' · ' + count : kind === 'slim' ? age : count}</Text> : null}
+            ) : null}
+            <Text style={styles.meta}>{lead && age ? `${age} · ` : ''}{count}</Text>
+          </View>
           {showArrow ? (
             <Text style={[styles.direction, { color: tileMoveColour(move)?.color }]}>
               {arrow === 'up' ? '↑' : '↓'}
@@ -277,65 +232,40 @@ function LeadSpark({ closes }: { closes: number[] }) {
 }
 
 const styles = StyleSheet.create({
-  section: { flex: 1, height: '100%', minHeight: 0 },
-  head: { minHeight: 24, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
-  heading: { color: FEED_TOKENS.colors.text, fontSize: FEED_TOKENS.type.section, lineHeight: 24, fontWeight: '700' },
-  pager: { flex: 1, minHeight: 0, overflow: 'hidden' },
-  track: { flexDirection: 'row', height: '100%' },
-  page: { height: 396, position: 'relative' },
-  tileFrame: { position: 'absolute', padding: 2 },
+  row: { flexDirection: 'row' },
+  side: { flex: 1 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap' },
+  tileFrame: { flexGrow: 1, padding: 2 },
   tile: {
-    flex: 1,
-    minWidth: 0,
+    flexGrow: 1,
+    minHeight: 88,
+    gap: 4,
     borderWidth: 1,
     borderColor: FEED_TOKENS.colors.border,
     borderRadius: 6,
     backgroundColor: FEED_TOKENS.colors.card,
     padding: 8,
-    overflow: 'hidden',
-    justifyContent: 'space-between',
   },
-  tileLead: { backgroundColor: FEED_TOKENS.colors.ground },
-  // Slim tiles get 2px less padding on each side so the move always fits at 360.
-  tileSlim: { padding: 6 },
-  name: { color: FEED_TOKENS.colors.text, fontSize: FEED_TOKENS.type.secondary, lineHeight: 18, fontWeight: '600', paddingRight: 14 },
+  tileLead: { backgroundColor: FEED_TOKENS.colors.ground, minHeight: 180 },
+  name: { color: FEED_TOKENS.colors.text, fontSize: FEED_TOKENS.type.secondary, lineHeight: 18, fontWeight: '600' },
+  withArrow: { paddingRight: 16 },
   nameLead: { fontSize: FEED_TOKENS.type.cardTitle, lineHeight: 22, fontWeight: '700' },
-  nameSlim: { fontSize: FEED_TOKENS.type.caption, lineHeight: 16, paddingRight: 0 },
-  excerpt: { color: FEED_TOKENS.colors.textDim, fontSize: 13, lineHeight: 16, marginTop: 4 },
-  market: { marginTop: 'auto', marginBottom: 8, gap: 4 },
+  excerpt: { color: FEED_TOKENS.colors.textDim, fontSize: 13, lineHeight: 16 },
+  footer: { marginTop: 'auto', gap: 4 },
   marketLabel: {
     color: FEED_TOKENS.colors.textDim,
     fontFamily: monoFontFamily(),
-    fontSize: FEED_TOKENS.type.label,
-    lineHeight: 14,
+    fontSize: FEED_TOKENS.type.caption,
+    lineHeight: 16,
   },
-  moveRow: { marginTop: 'auto' },
-  moveLabel: {
-    color: FEED_TOKENS.colors.textDim,
-    fontFamily: monoFontFamily(),
-    fontSize: FEED_TOKENS.type.label,
-    lineHeight: 14,
-    fontWeight: '600',
-    letterSpacing: 0.4,
-  },
-  // No letter spacing on the slim move, a little room beyond the slim tile's
-  // 6px padding, and a reserved minimum width so the widest one-decimal move
-  // ('-10.6%') is never cut off at 360 (#711; SLIM_MOVE_MIN_WIDTH).
-  moveLabelSlim: { letterSpacing: 0, marginHorizontal: -4, minWidth: SLIM_MOVE_MIN_WIDTH },
   moveText: { fontWeight: '600' },
   meta: {
     color: FEED_TOKENS.colors.textDim,
     fontFamily: monoFontFamily(),
     fontSize: FEED_TOKENS.type.label,
     lineHeight: 14,
-    letterSpacing: 1,
+    letterSpacing: 0.4,
     textTransform: 'uppercase',
   },
   direction: { position: 'absolute', top: 6, right: 8, fontSize: FEED_TOKENS.type.secondary, fontWeight: '700' },
-  dots: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  // #185A70 (border) reads at ~1:1 on the real home background; textDim is
-  // dim but visible: 8.1:1 against the walletCore background token and 3.5:1
-  // against the measured home overlay (#125E74).
-  dot: { width: 8, height: 3, backgroundColor: FEED_TOKENS.colors.textDim },
-  dotOn: { width: 16, backgroundColor: FEED_TOKENS.colors.accent },
 });
