@@ -6,6 +6,7 @@ import { FlatList, Pressable, StyleSheet, Text, View, type ScrollViewProps, type
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { FEED_TOKENS } from '../feed-design';
 import { sampleTimeline, timeline } from '../timeline';
+import { useReducedMotion } from '../use-reduced-motion';
 import { useReading, useSavedPosts, useTimeline } from '../use-timeline';
 import { FeedSectionState } from './feed-section-state';
 import { FeedSheet } from './ui/FeedSheet';
@@ -28,6 +29,7 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
   updateId?: string; storageKey: string; active: boolean; onScroll?: ScrollViewProps['onScroll']; bottomPadding: number;
 }) {
   const { reading, toggle, remember, persist, failed } = useReading(storageKey, active);
+  const reduced = useReducedMotion();
   const anchor = reading?.anchor ?? null;
   const { page, error, index, newest, clearNew, load, busy, hold, release } = useTimeline(active, anchor);
   const [visible, setVisible] = useState<string[]>([]);
@@ -149,7 +151,7 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
       {menu === 'saved' ? <AlertSettings /> : null}
       {!menuIds.length ? <Text style={styles.body}>No saved updates</Text> : null}
     </FeedSheet>
-    {post ? <UpdateDetail post={post} active={active} onClose={() => open(null)}
+    {post ? <UpdateDetail post={post} active={active} reduced={reduced} onClose={() => open(null)}
       saved={saved.includes(post.id)} toggle={() => toggle(post.id)} /> : null}
   </>;
 }
