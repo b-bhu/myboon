@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import { ReminderButton } from './feed-notifications';
 import { ReleaseHistory } from './ReleaseHistory';
 import { FeedSectionState } from './feed-section-state';
@@ -28,42 +30,60 @@ export function eventFigureSummary(event: CalendarEvent): string {
 
 interface CalendarEventSheetProps {
   event: CalendarEvent | null;
+  active?: boolean;
   onClose: () => void;
 }
 
-export function CalendarEventSheet({ event, onClose }: CalendarEventSheetProps) {
+export function CalendarEventSheet({ event, active = true, onClose }: CalendarEventSheetProps) {
+  if (!event) return null;
+  const key = JSON.stringify([event.id, event.entitySlug, event.date, event.seriesId]);
+  return <CalendarEventSession key={key} event={event} active={active} onClose={onClose} />;
+}
+
+// Android drops the modal children on blur. Keep history and window choices
+// above it until the user dismisses the sheet or selects another event.
+function CalendarEventSession({ event, active, onClose }: {
+  event: CalendarEvent;
+  active: boolean;
+  onClose: () => void;
+}) {
+  const focused = useIsFocused();
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   // One instant per render so the countdown and table agree.
   const now = new Date();
   const { history, supported, failed, retry } = useHistoryState(event);
   return (
-    <FeedSheet visible={event !== null} onClose={onClose}>
-      {event ? (
-        <View>
-          <Text accessibilityRole="header" style={styles.meta}>
-            {eventMetaLabel(event)}
-          </Text>
-          <Text style={styles.title}>{event.title}</Text>
-          <Text style={styles.when}>
-            {calendarDateLabel(eventLocalDate(event), { weekday: 'short', day: 'numeric', month: 'short' })}
-            {' · '}
-            {eventLocalTime(event)}
-            {' · '}
-            {eventWhen(event, now)}
-          </Text>
-          <View style={styles.figures}>
-            {eventFigures(event).map((figure) => (
-              <View key={figure.label} style={styles.figureBox}>
-                <Text style={styles.figureLabel}>{figure.label}</Text>
-                <Text style={styles.figureValue}>{figure.value}</Text>
-              </View>
-            ))}
-          </View>
-          <ReminderButton key={event.id} event={event} />
-          {supported ? failed ? <FeedSectionState title="Release history unavailable" onRetry={retry} />
-            : !history ? <FeedSectionState loading title="Previous releases" />
-            : <ReleaseHistory history={history} now={now.getTime()} /> : null}
+    <FeedSheet visible={active && focused} onClose={onClose}>
+      <View>
+        <Text accessibilityRole="header" style={styles.meta}>
+          {eventMetaLabel(event)}
+        </Text>
+        <Text style={styles.title}>{event.title}</Text>
+        <Text style={styles.when}>
+          {calendarDateLabel(eventLocalDate(event), { weekday: 'short', day: 'numeric', month: 'short' })}
+          {' · '}
+          {eventLocalTime(event)}
+          {' · '}
+          {eventWhen(event, now)}
+        </Text>
+        <View style={styles.figures}>
+          {eventFigures(event).map((figure) => (
+            <View key={figure.label} style={styles.figureBox}>
+              <Text style={styles.figureLabel}>{figure.label}</Text>
+              <Text style={styles.figureValue}>{figure.value}</Text>
+            </View>
+          ))}
         </View>
-      ) : null}
+        <ReminderButton event={event} />
+        {supported ? failed ? <FeedSectionState title="Release history unavailable" onRetry={retry} />
+          : !history ? <FeedSectionState loading title="Previous releases" />
+          : <ReleaseHistory
+              history={history}
+              now={now.getTime()}
+              expanded={expanded}
+              onExpandedChange={(id, open) => setExpanded(previous => ({ ...previous, [id]: open }))}
+            /> : null}
+      </View>
     </FeedSheet>
   );
 }
