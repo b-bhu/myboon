@@ -374,8 +374,13 @@ export function createStoryRoutes(config: StoryRoutesConfig): Hono {
     ])
     const result = new Map<string, StoryMarket[]>()
     for (const id of ids) {
-      const markets = [...(coins.get(id) ?? []), ...(other.get(id) ?? [])].slice(0, 3)
-      result.set(id, markets.map((market, index) => ({...market, rank: (index + 1) as StoryMarket['rank']})))
+      // A missing BTC link must never promote rank-two MSTR onto the Bitcoin tile.
+      const markets = [...(coins.get(id) ?? [])]
+      for (const market of other.get(id) ?? []) {
+        const rank = ([1, 2, 3] as const).find(r => r >= market.rank && !markets.some(m => m.rank === r))
+        if (rank) markets.push({...market, rank})
+      }
+      result.set(id, markets.sort((a,b) => a.rank - b.rank))
     }
     return result
   }

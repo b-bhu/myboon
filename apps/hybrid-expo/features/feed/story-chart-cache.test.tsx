@@ -143,10 +143,10 @@ test('range changes restore the last chart and timeline, ignore late requests an
   const publish = (rows: StoryMarker[]) => { timeline = rows; };
   let retries = 0;
   const selections: (StoryMarker | null)[] = [];
-  const render = (active: boolean, age = 0, selected: StoryMarker | null = null) => React.createElement(components.StoryMarketsSection, {
-    active, publish, select: (row: StoryMarker | null) => selections.push(row), selected, onRetryQuote: () => retries++,
+  const render = (active: boolean, age = 0, selected: StoryMarker | null = null, reranked = false) => React.createElement(components.StoryMarketsSection, {
+    active, publish, marketParam: 'xyz:GOOGL', select: (row: StoryMarker | null) => selections.push(row), selected, onRetryQuote: () => retries++,
     story: { storySlug: 'story', markets: ['xyz:GOOGL', 'coin:bitcoin'].map((symbol, i) => ({
-      symbol, rank: i + 1, price: 100, change24hPct: 1, asOf: new Date(now - age).toISOString(),
+      symbol, rank: reranked ? 2 - i : i + 1, price: 100, change24hPct: 1, asOf: new Date(now - age).toISOString(),
       displaySymbol: i ? 'BTC' : 'GOOGL', displayName: i ? 'Bitcoin' : 'Alphabet',
     })) },
   });
@@ -172,6 +172,11 @@ test('range changes restore the last chart and timeline, ignore late requests an
   assert.equal(timeline.length, 0);
   await act(async () => { events[0]!.resolve([event]); });
   assert.equal(view.root.findByType('Events' as never).props.partial, false);
+  assert.deepEqual(timeline, [event]);
+  // A newly linked spot primary must not duplicate its topic events on a secondary perpetual.
+  await act(async () => { view.update(render(true, 0, null, true)); });
+  assert.equal(timeline.length, 0);
+  await act(async () => { view.update(render(true)); });
   assert.deepEqual(timeline, [event]);
   await act(async () => toolbar.props.onModeChange('candles'));
   assert.equal(view.root.findByType('Plot' as never).props.mode, 'candles');

@@ -95,7 +95,9 @@ test('Story reads only linked instruments and routes through verified destinatio
   assert.match(screen, /story\.markets\.length > 0/);
   const market = readFileSync(join(root, 'components/StoryMarketsSection.tsx'), 'utf8');
   assert.match(market, /fetchMarkers\(story\.storySlug, market\.symbol/);
-  assert.match(market, /if \(!hasPrice\)/);
+  // A stale quote must hide the current price without blocking independent closed history.
+  assert.match(market, /price=\{hasPrice \? dollars\(market\.price!\) : '—'\}/);
+  assert.match(market, /fetchStoryMarketCandles\(market\.symbol,/);
 });
 
 test('tiles keep lead previews in a vertical mosaic', () => {

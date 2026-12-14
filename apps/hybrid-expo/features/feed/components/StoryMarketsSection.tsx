@@ -49,7 +49,11 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
   const period = Math.floor(now / step);
   const chart = currentChart(cache, key, now, step, spot);
   const candles = chart?.candles ?? noCandles;
-  const markers = chart?.markers ?? noMarkers;
+  // A primary perpetual can become secondary when the Story also has a spot
+  // asset. Only explicit publications belong on that secondary chart.
+  const secondaryPerp = !spot && market.rank > 1;
+  const markers = useMemo(() => secondaryPerp && chart?.markers
+    ? chart.markers.filter(item => !!item.updateId) : chart?.markers ?? noMarkers, [secondaryPerp, chart?.markers]);
   const from = chart?.from, to = chart?.to;
   useFocusedAppStateInterval(current => {
     tick(n => n + 1);
@@ -59,7 +63,7 @@ export function StoryMarketsSection({ story, marketParam, selected, select, publ
   }, 60_000, { enabled: active, runImmediately: true });
   const windowKey = JSON.stringify([key, from, to]);
   const partial = !chart?.markers && active && preview?.key === windowKey && failedWindow !== windowKey;
-  const visibleMarkers = partial ? preview.items : markers;
+  const visibleMarkers = partial ? (secondaryPerp ? preview.items.filter(item => !!item.updateId) : preview.items) : markers;
 
   useEffect(() => {
     if (!active) return;

@@ -946,6 +946,7 @@ test('spot list and detail use the same verified asset IDs and keep explicit non
   ]})
   const queries: unknown[] = []
   let stale = false
+  let missing = false
   const api = createStoryRoutes({
     supabaseUrl:'https://example.test',serviceRoleKey:'service',now:()=>ATLAS_NOW,legacyDiscovery:false,
     prices:pricesStub({},calls),
@@ -963,7 +964,7 @@ test('spot list and detail use the same verified asset IDs and keep explicit non
       if (path.endsWith('/story_recent_discovery')) return jsonResponse([{
         ...fakeEntity(1),development:'Public',latest_at:new Date(ATLAS_NOW).toISOString(),event_count:4,
       }])
-      if (path.endsWith('/entity_assets')) return jsonResponse([
+      if (path.endsWith('/entity_assets')) return jsonResponse(missing ? [] : [
         {entity_id:entityUuid(1),rank:2,asset_key:'solana'},
         {entity_id:entityUuid(1),rank:1,asset_key:'bitcoin'},
       ])
@@ -984,6 +985,9 @@ test('spot list and detail use the same verified asset IDs and keep explicit non
   const degraded = await load()
   assert.equal(degraded.story.markets[0]?.symbol,'coin:bitcoin')
   assert.equal(degraded.story.markets[0]?.price,null)
+  missing = true
+  const withoutPrimary = await load()
+  assert.deepEqual(withoutPrimary.story.markets.map(m => [m.symbol,m.rank]),[['xyz:MSTR',2]])
   const old = await (await api.request('/topic-1')).json() as {story:StorySummary}
   assert.equal(old.story.markets[0]?.symbol,'BTC')
   assert.equal(queries.length,3)
