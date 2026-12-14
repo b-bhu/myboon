@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { mainRunConfig, marketsConfig, retryRunConfig } from './config.js';
+import { assetsConfig, mainRunConfig, marketsConfig, retryRunConfig } from './config.js';
 
 describe('#621 mainRunConfig', () => {
   it('flag unset: the #593 behaviour, no scope and batch 20', () => {
@@ -29,6 +29,23 @@ describe('#621 retryRunConfig', () => {
   it('claims only no-entity handoffs, batch 2000 unless overridden', () => {
     expect(retryRunConfig({})).toEqual({ scope: 'no_entity', limit: 2000 });
     expect(retryRunConfig({ ENTITY_MANAGER_RETRY_MAX_PER_RUN: '500' })).toEqual({ scope: 'no_entity', limit: 500 });
+  });
+});
+
+describe('assetsConfig', () => {
+  it('defaults on only when unset and accepts exact overrides', () => {
+    expect(assetsConfig({})).toEqual({ enabled: true, limit: 10 });
+    expect(assetsConfig({ ENTITY_MANAGER_ASSETS_ENABLED: 'true' }).enabled).toBe(true);
+    for (const flag of ['false', 'TRUE', '1', '', 'yes', ' true']) {
+      expect(assetsConfig({ ENTITY_MANAGER_ASSETS_ENABLED: flag }).enabled).toBe(false);
+    }
+  });
+
+  it('preserves the configured positive batch limit and fallback', () => {
+    expect(assetsConfig({ ENTITY_MANAGER_ASSETS_MAX_PER_RUN: '4' }).limit).toBe(4);
+    for (const limit of ['0', '-1', '1.5', 'invalid']) {
+      expect(assetsConfig({ ENTITY_MANAGER_ASSETS_MAX_PER_RUN: limit }).limit).toBe(10);
+    }
   });
 });
 

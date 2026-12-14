@@ -6,6 +6,10 @@ import { createPgStore, createPool } from './store.js';
 
 export async function runLatestUpdates(env: NodeJS.ProcessEnv = process.env): Promise<number> {
   const config = loadRunConfig(env);
+  const missing = ['EDITORIAL_ASSETS_URL', 'EDITORIAL_ASSETS_TOKEN'].filter(key => !env[key]?.trim());
+  if (missing.length) {
+    console.warn(`latest-updates: publishing text only, missing ${missing.join(', ')}`);
+  }
   const pool = createPool(requireEnv(env, 'LATEST_UPDATES_DATABASE_URL'), config.concurrency + 1);
   try {
     const summary = await runOnce({

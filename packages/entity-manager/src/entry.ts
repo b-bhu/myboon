@@ -66,8 +66,19 @@ export async function runEntityManager(cfg: RunConfig, event: string, workerSuff
         console.error(`entity-manager: markets pass failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
-    const assets = assetsConfig();
-    if (!workerSuffix && assets.enabled) {
+    if (!workerSuffix) {
+      const assets = assetsConfig();
+      if (!assets.enabled) {
+        if (process.env.ENTITY_MANAGER_ASSETS_ENABLED !== 'false') {
+          console.warn('entity-manager: asset pass skipped, invalid ENTITY_MANAGER_ASSETS_ENABLED');
+        }
+        return;
+      }
+      const missing = ['EDITORIAL_ASSETS_URL', 'EDITORIAL_ASSETS_TOKEN'].filter(key => !process.env[key]?.trim());
+      if (missing.length) {
+        console.warn(`entity-manager: asset pass skipped, missing ${missing.join(', ')}`);
+        return;
+      }
       try {
         console.log(JSON.stringify({ event: 'entity_assets', ...await runAssetsPass(pool,llm,assets.limit) }));
       } catch { console.error('entity-manager: asset pass unavailable'); }

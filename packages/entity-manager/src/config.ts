@@ -20,8 +20,12 @@ export const ENTITY_ONLY_DEFAULT_BATCH = 60;
 export const RETRY_DEFAULT_BATCH = 2000;
 export function assetsConfig(env: ProcessEnvLike = process.env) {
   const limit = Number(env.ENTITY_MANAGER_ASSETS_MAX_PER_RUN ?? 10);
-  return { enabled: isStageEnabled('ENTITY_MANAGER_ASSETS_ENABLED', env),
-    limit: Number.isSafeInteger(limit) && limit > 0 ? limit : 10 };
+  // Only an absent flag defaults on. Blank or malformed overrides stay off.
+  const flag = env.ENTITY_MANAGER_ASSETS_ENABLED;
+  return {
+    enabled: flag === undefined || flag === 'true',
+    limit: Number.isSafeInteger(limit) && limit > 0 ? limit : 10,
+  };
 }
 export const MARKETS_FLAG = 'ENTITY_MANAGER_MARKETS_ENABLED';
 export const MARKETS_DEFAULT_LIMIT = 10;
