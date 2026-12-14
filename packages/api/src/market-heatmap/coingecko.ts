@@ -1,11 +1,44 @@
 import type { CoingeckoClient } from '../coingecko/client.js'
 import { getNetworkTrendingPools } from '../coingecko/feeds.js'
-import { getTokensMulti } from '../coingecko/tokens.js'
+import type { CoingeckoOnchainPool } from '../coingecko/pools.js'
+import { getTokensMulti, type CoingeckoToken } from '../coingecko/tokens.js'
 import { COINGECKO_ATTRIBUTION, parseDecimal } from '../coingecko/helpers.js'
 import { iso, validMint } from '../coingecko/market-reads.js'
 import type { MarketHeatmapInterval, MarketHeatmapResponse, MarketHeatmapToken } from './types.js'
 
 const period = {'5m':'m5','1h':'h1','6h':'h6','24h':'h24'} as const
+function percentage(value: unknown): number | null {
+  if (typeof value !== 'string' || !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value.trim())) return null
+  const parsed = parseDecimal(value)
+  return parsed !== null && parsed >= -100 ? parsed : null
+}
+
+function readChange(
+  token: CoingeckoToken,
+  address: string,
+  key: typeof period[MarketHeatmapInterval],
+  included: CoingeckoOnchainPool[],
+): Pick<MarketHeatmapToken, 'priceChangePct' | 'changeScope'> {
+  const direct = percentage(token.attributes?.price_change_percentage?.[key])
+  if (direct !== null) return { priceChangePct: direct, changeScope: 'token' }
+
+  // The relationship sets the rank. Included resources can be in any order.
+  const links = token.relationships?.top_pools?.data
+  const first = Array.isArray(links) ? links[0] : undefined
+  const missing = { priceChangePct: null }
+  if (!first?.id || first.type !== 'pool') return missing
+  const pool = included.find(p => p?.id === first.id && p.type === 'pool')
+  const poolAddress = pool?.attributes?.address
+  const base = pool?.relationships?.base_token?.data
+  const id = 'solana_' + address
+  if (!poolAddress || !validMint(poolAddress) || first.id !== 'solana_' + poolAddress ||
+      base?.id !== id || (base.type !== undefined && base.type !== 'token') ||
+      pool?.relationships?.quote_token?.data?.id === id) return missing
+
+  const change = percentage(pool?.attributes?.price_change_percentage?.[key])
+  return change === null ? missing : { priceChangePct: change, changeScope: 'top pool' }
+}
+
 export function createCoinHeatmap(client:CoingeckoClient){
   return {async getHeatmap(interval:MarketHeatmapInterval):Promise<MarketHeatmapResponse>{
     const base = {chain:'solana',source:'coingecko',limit:20,interval,scope:'Solana trending pool base tokens',
@@ -35,21 +68,24 @@ export function createCoinHeatmap(client:CoingeckoClient){
     let stale=pools.stale
     let at=pools.fetchedAt
     if (volumes.size) {
-      const res=await getTokensMulti(client,'solana',[...volumes.keys()].sort())
+      const res=await getTokensMulti(client,'solana',[...volumes.keys()].sort(),{include:'top_pools'})
       if (!res.ok || !Array.isArray(res.data?.data)) return unavailable
       stale ||= res.stale
       at=Math.min(at,res.fetchedAt)
+      const included = Array.isArray(res.data.included) ? res.data.included : []
       for (const token of res.data.data) {
         const a=token?.attributes
         const address=a?.address
         if (!address || !volumes.has(address) || !a.symbol?.trim() || tokens.some(t=>t.address===address)) continue
+        if ((token.id !== undefined && token.id !== 'solana_' + address) ||
+            (token.type !== undefined && token.type !== 'token')) continue
         const total=parseDecimal(a.volume_usd?.[key])
         const volumeUsd=total ?? volumes.get(address)
         if (!volumeUsd || volumeUsd<=0) continue
-        const change=parseDecimal(a.price_change_percentage?.[key])
-        if (change===null) partial=true
+        const change = readChange(token, address, key, included)
+        if (change.priceChangePct===null) partial=true
         tokens.push({address,symbol:a.symbol,name:a.name??a.symbol,volumeUsd,volumeScope:total===null?'sampled pools':'token',
-          priceChangePct:stale?null:change,priceUsd:stale?null:parseDecimal(a.price_usd),
+          ...(stale ? { priceChangePct: null } : change),priceUsd:stale?null:parseDecimal(a.price_usd),
           marketCapUsd:stale?null:parseDecimal(a.market_cap_usd),liquidityUsd:stale?null:parseDecimal(a.total_reserve_in_usd)})
       }
     }
