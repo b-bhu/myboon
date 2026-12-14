@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { fetchCalendar } from './calendar.api';
 import type { CalendarEvent } from './calendar.types';
-import { eventCardMeta, eventImpactPips, eventLocalDate, eventLocalTime, eventWhen, eventsByDay, isHighImpact, localDateKey, monthGrid, monthRange, shiftDate, shiftMonth } from './feed-calendar';
+import { eventCardMeta, eventCardSummary, eventImpactPips, eventLocalDate, eventLocalTime, eventWhen, eventsByDay, isHighImpact, localDateKey, monthGrid, monthRange, shiftDate, shiftMonth } from './feed-calendar';
 import { FEED_TOKENS, monoFontFamily } from './feed-design';
 import { useFeedSection } from './use-feed-section';
 import { FeedBox } from './components/ui/FeedBox';
@@ -14,6 +14,7 @@ import { FeedSectionState } from './components/feed-section-state';
 import { CalendarEventSheet, calendarDateLabel } from './components/CalendarEventSheet';
 
 const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'] as const;
+const IMPACT_LABELS = ['', 'Low impact', 'Medium impact', 'High impact'];
 
 /**
  * The mock's impact pips on an event card (#s-calendar .imp, #798): three
@@ -220,20 +221,39 @@ export default function CalendarScreen({ embedded = false, active = true, day, e
               <Text style={styles.dayMeta}>{dayEvents.length === 1 ? '1 event' : `${dayEvents.length} events`}</Text>
             </View>
             {dayEvents.length ? dayEvents.map((event) => {
-              const meta = eventCardMeta(event);
+              const summary = eventCardSummary(event);
+              const time = eventLocalTime(event);
+              const impact = eventImpactPips(event);
+              const label = [
+                event.title, calendarDateLabel(selectedDay, { weekday: 'short', day: 'numeric', month: 'long' }),
+                time, eventWhen(event, now), IMPACT_LABELS[impact], eventCardMeta(event, summary),
+              ].filter(Boolean).join(', ');
               return (
                 <FeedBox
                   key={event.id}
                   tone="ground"
                   onPress={() => setSheetEvent(event)}
-                  accessibilityLabel={`${event.title}, ${calendarDateLabel(selectedDay, { weekday: 'short', day: 'numeric', month: 'long' })}, ${eventLocalTime(event)}, ${eventWhen(event, now)}`}
+                  accessibilityLabel={label}
                 >
                   <View style={styles.eventMeta}>
-                    <Text style={styles.eventTime}>{eventLocalTime(event)}</Text>
-                    <ImpactPips filled={eventImpactPips(event)} />
+                    <Text style={styles.eventTime}>{[time, summary.context].filter(Boolean).join(' · ')}</Text>
+                    {impact > 0 && (
+                      <View style={styles.impact}>
+                        <Text style={styles.impactText}>{IMPACT_LABELS[impact]}</Text>
+                        <ImpactPips filled={impact} />
+                      </View>
+                    )}
                   </View>
                   <Text style={styles.eventTitle} numberOfLines={2}>{event.title}</Text>
-                  {meta ? <Text style={styles.eventContext}>{meta}</Text> : null}
+                  {summary.figures.length > 0 && (
+                    <View style={styles.comparison}>
+                      {summary.figures.map(({ label: name, value }) => (
+                        <Text key={name} style={styles.figure}>
+                          {name} <Text style={styles.figureValue}>{value}</Text>
+                        </Text>
+                      ))}
+                    </View>
+                  )}
                 </FeedBox>
               );
             }) : (
@@ -433,6 +453,7 @@ const styles = StyleSheet.create({
   },
   eventMeta: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: FEED_TOKENS.space.sm,
@@ -444,6 +465,15 @@ const styles = StyleSheet.create({
     lineHeight: 14,
     letterSpacing: 1,
     textTransform: 'uppercase',
+  },
+  impact: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: FEED_TOKENS.space.sm,
+  },
+  impactText: {
+    color: FEED_TOKENS.colors.textDim,
+    fontSize: FEED_TOKENS.type.caption,
   },
   pipRow: {
     flexDirection: 'row',
@@ -466,14 +496,22 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 4,
   },
-  eventContext: {
+  comparison: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: FEED_TOKENS.space.lg,
+    rowGap: FEED_TOKENS.space.xs,
+    marginTop: FEED_TOKENS.space.xs,
+  },
+  figure: {
+    maxWidth: '100%',
     color: FEED_TOKENS.colors.textDim,
-    fontFamily: monoFontFamily(),
-    fontSize: FEED_TOKENS.type.label,
-    lineHeight: 14,
+    fontSize: FEED_TOKENS.type.secondary,
+    lineHeight: 20,
+  },
+  figureValue: {
+    color: FEED_TOKENS.colors.text,
     fontWeight: '600',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-    marginTop: 2,
+    fontVariant: ['tabular-nums'],
   },
 });

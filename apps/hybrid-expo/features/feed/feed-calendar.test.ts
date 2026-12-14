@@ -12,6 +12,7 @@ import {
   countdown,
   countdownLower,
   eventCardMeta,
+  eventCardSummary,
   eventCountdown,
   eventFigures,
   eventImpactPips,
@@ -327,12 +328,38 @@ test('eventMetaLabel reads Earnings with the symbol', () => {
   assert.equal(eventMetaLabel(earnings('2026-10-28', null)), 'Earnings · META');
 });
 
-// The day-list card's meta (mock #s-calendar card, #798): currency · Est · Prev.
-test('eventCardMeta paints currency, Est and Prev with the unit', () => {
-  assert.equal(eventCardMeta(economic('2026-10-28', null)), 'USD · Est 4.25% · Prev 4.5%');
+test('released Core CPI leads with actual and consensus, retaining previous in the sheet', () => {
+  const event = economic('2026-12-10', null, {
+    title: 'US Core CPI', actual: 340.6, estimate: 340.5, previous: 339.9, unit: ' INDEX ',
+  });
+  const figures = [
+    { label: 'Actual', value: '340.6 points' },
+    { label: 'Consensus', value: '340.5 points' },
+  ];
+  const summary = eventCardSummary(event);
+  assert.deepEqual(summary, { context: 'USD', figures });
+  assert.equal(eventCardMeta(event, summary), 'USD · Actual 340.6 points · Consensus 340.5 points');
+  assert.deepEqual(eventFigures(event), [...figures, { label: 'Previous', value: '339.9 points' }]);
+});
+test('eventCardMeta preserves zero and falls back to previous without consensus', () => {
+  const event = economic('2026-10-28', null, { actual: 0, estimate: NaN, previous: 0 });
+  assert.equal(eventCardMeta(event), 'USD · Actual 0% · Previous 0%');
+  assert.equal(eventFigures(event)[1].value, '—');
+});
+test('unreleased reports show consensus and previous without inferring an actual', () => {
+  assert.equal(eventCardMeta(economic('2026-10-28', null)), 'USD · Consensus 4.25% · Previous 4.5%');
+  const event = economic('2026-10-28', null, { actual: Infinity, estimate: 0, previous: -Infinity });
+  assert.equal(eventCardMeta(event), 'USD · Consensus 0%');
+  assert.deepEqual(eventFigures(event), [{ label: 'Consensus', value: '0%' }, { label: 'Previous', value: '—' }]);
+});
+test('word units get spaces and compact suffixes stay attached', () => {
+  for (const [unit, value] of [['Index', '1 point'], ['USD', '1 USD'], ...['K', 'M', 'B', 'T'].map((u) => [u, '1' + u])]) {
+    const event = economic('2026-10-28', null, { actual: 1, unit });
+    assert.equal(eventFigures(event)[0].value, value);
+  }
 });
 test('eventCardMeta omits whatever half the event lacks', () => {
-  assert.equal(eventCardMeta(economic('2026-10-28', null, { previous: null })), 'USD · Est 4.25%');
+  assert.equal(eventCardMeta(economic('2026-10-28', null, { previous: null })), 'USD · Consensus 4.25%');
   assert.equal(eventCardMeta(economic('2026-10-28', null, { estimate: null, previous: null })), 'USD');
   assert.equal(
     eventCardMeta(economic('2026-10-28', null, { currency: null, estimate: null, previous: null })),
@@ -341,12 +368,21 @@ test('eventCardMeta omits whatever half the event lacks', () => {
   // An empty unit drops the suffix: a non-% series speaks bare numbers.
   assert.equal(
     eventCardMeta(economic('2026-10-28', null, { unit: '', previous: 4.5 })),
-    'USD · Est 4.25 · Prev 4.5',
+    'USD · Consensus 4.25 · Previous 4.5',
   );
 });
 test('eventCardMeta speaks earnings as the symbol with its EPS estimate', () => {
-  assert.equal(eventCardMeta(earnings('2026-10-28', null)), 'META · EPS est $5.25');
+  assert.equal(eventCardMeta(earnings('2026-10-28', null)), 'META · EPS estimate $5.25');
   assert.equal(eventCardMeta(earnings('2026-10-28', null, { epsEstimated: null })), 'META');
+});
+
+test('earnings keep EPS and revenue comparisons separate and prefer a reported value', () => {
+  const eps = earnings('2026-10-28', null, { epsActual: 0, revenueActual: 100 });
+  assert.equal(eventCardMeta(eps), 'META · EPS actual $0 · EPS estimate $5.25');
+  const revenue = earnings('2026-10-28', null, { epsActual: NaN, revenueActual: 2_180_000_000, revenueEstimated: 2_040_000_000 });
+  assert.equal(eventCardMeta(revenue), 'META · Revenue actual $2.18B · Revenue estimate $2.04B');
+  assert.equal(eventCardMeta(earnings('2026-10-28', null, { revenueActual: 0 })), 'META · Revenue actual $0');
+  assert.equal(eventCardMeta(earnings('2026-10-28', null, { epsEstimated: null, revenueEstimated: 0 })), 'META · Revenue estimate $0');
 });
 
 // The card's impact pips (mock .imp, #798): the level lights the boxes.
@@ -374,9 +410,9 @@ test('eventFigures labels the economic boxes with their unit suffix', () => {
   assert.deepEqual(
     eventFigures(economic('2026-10-28', null, { estimate: 4.25, previous: 3.5, actual: 4.1, unit: '%' })),
     [
+      { label: 'Actual', value: '4.1%' },
       { label: 'Consensus', value: '4.25%' },
       { label: 'Previous', value: '3.5%' },
-      { label: 'Actual', value: '4.1%' },
     ],
   );
 });
@@ -402,10 +438,10 @@ test('eventFigures reads earnings compactly', () => {
   assert.deepEqual(
     eventFigures(earnings('2026-10-28', null, { epsEstimated: 5.25, epsActual: null, revenueEstimated: 2_040_000_000, revenueActual: 2_180_000_000 })),
     [
-      { label: 'EPS est', value: '$5.25' },
-      { label: 'EPS actual', value: '—' },
-      { label: 'Revenue est', value: '$2.04B' },
       { label: 'Revenue actual', value: '$2.18B' },
+      { label: 'Revenue estimate', value: '$2.04B' },
+      { label: 'EPS estimate', value: '$5.25' },
+      { label: 'EPS actual', value: '—' },
     ],
   );
 });

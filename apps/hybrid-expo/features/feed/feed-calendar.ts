@@ -303,24 +303,21 @@ export function eventMetaLabel(event: CalendarEvent): string {
 }
 
 /**
- * The day-list card's painted meta (mock #s-calendar, #798): 'currency · Est
- * x · Prev y' with the figure's unit suffix. Whatever half the event lacks
- * is dropped; '' renders no line. Earnings speak the symbol and the EPS
- * estimate, the one figure they share with the mock's shape.
+ * Show up to two available figures. For earnings keep the pair together so
+ * an EPS forecast can never be compared to a reported revenue figure.
  */
-export function eventCardMeta(event: CalendarEvent): string {
-  if (event.type === 'earnings') {
-    const parts = [event.symbol];
-    if (event.epsEstimated !== null && Number.isFinite(event.epsEstimated)) {
-      parts.push(`EPS est ${compactUsd(event.epsEstimated)}`);
-    }
-    return parts.filter(Boolean).join(' · ');
-  }
-  const unit = event.unit ?? '';
-  const parts = [event.currency ?? ''];
-  if (event.estimate !== null && Number.isFinite(event.estimate)) parts.push(`Est ${numbered(event.estimate, unit)}`);
-  if (event.previous !== null && Number.isFinite(event.previous)) parts.push(`Prev ${numbered(event.previous, unit)}`);
-  return parts.filter(Boolean).join(' · ');
+export function eventCardSummary(event: CalendarEvent): { context: string; figures: EventFigure[] } {
+  const figures = eventFigures(event);
+  const pair = event.type === 'earnings' ? figures.slice(0, 2) : figures;
+  return {
+    context: event.type === 'earnings' ? event.symbol : event.currency ?? '',
+    figures: pair.filter((figure) => figure.value !== '—').slice(0, 2),
+  };
+}
+
+export function eventCardMeta(event: CalendarEvent, summary = eventCardSummary(event)): string {
+  const values = summary.figures.map(({ label, value }) => `${label} ${value}`);
+  return [summary.context, ...values].filter(Boolean).join(' · ');
 }
 
 /**
@@ -361,29 +358,34 @@ function compactUsd(value: number | null): string {
 function numbered(value: number | null, unit: string): string {
   if (value === null || !Number.isFinite(value)) return '—';
   const decimals = Math.abs(value) < 1 ? 6 : 2;
-  return `${value.toLocaleString('en-US', { maximumFractionDigits: decimals })}${unit}`;
+  const number = value.toLocaleString('en-US', { maximumFractionDigits: decimals });
+  const suffix = unit.trim();
+  if (!suffix || /^[%KMBT]$/i.test(suffix)) return number + suffix.toUpperCase();
+  if (/^(index|points?)$/i.test(suffix)) return `${number} ${Math.abs(value) === 1 ? 'point' : 'points'}`;
+  return `${number} ${suffix}`;
 }
 
-/**
- * Figure boxes for the event sheet: Consensus/Previous for economic events
- * (Actual only once published) with the unit suffix, and the four earnings
- * values compactly formatted.
- */
+function earningsPair(metric: string, actual: number | null, estimate: number | null): EventFigure[] {
+  const result = { label: `${metric} actual`, value: compactUsd(actual) };
+  const forecast = { label: `${metric} estimate`, value: compactUsd(estimate) };
+  return Number.isFinite(actual) ? [result, forecast] : [forecast, result];
+}
+
+/** Sheet comparisons, with the headline figure first for Home and the agenda. */
 export function eventFigures(event: CalendarEvent): EventFigure[] {
   if (event.type === 'earnings') {
-    return [
-      { label: 'EPS est', value: compactUsd(event.epsEstimated) },
-      { label: 'EPS actual', value: compactUsd(event.epsActual) },
-      { label: 'Revenue est', value: compactUsd(event.revenueEstimated) },
-      { label: 'Revenue actual', value: compactUsd(event.revenueActual) },
-    ];
+    const eps = earningsPair('EPS', event.epsActual, event.epsEstimated);
+    const revenue = earningsPair('Revenue', event.revenueActual, event.revenueEstimated);
+    const revenueFirst = !Number.isFinite(event.epsActual)
+      && (Number.isFinite(event.revenueActual) || !Number.isFinite(event.epsEstimated));
+    return revenueFirst ? [...revenue, ...eps] : [...eps, ...revenue];
   }
   const unit = event.unit ?? '';
   const figures: EventFigure[] = [
     { label: 'Consensus', value: numbered(event.estimate, unit) },
     { label: 'Previous', value: numbered(event.previous, unit) },
   ];
-  if (event.actual !== null) figures.push({ label: 'Actual', value: numbered(event.actual, unit) });
+  if (Number.isFinite(event.actual)) figures.unshift({ label: 'Actual', value: numbered(event.actual, unit) });
   return figures;
 }
 

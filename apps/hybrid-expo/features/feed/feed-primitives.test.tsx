@@ -1052,6 +1052,47 @@ test('SampleDataLabel and MockOnly gate the sample tag on the mocks flag', async
   assert.ok(texts.includes('SAMPLE DATA'));
 });
 
+test('Calendar agenda labels impact and released values and opens the selected event', async () => {
+  const reported = {
+    type: 'economic', id: 'core', title: 'Core CPI', date: '2026-12-10', startsAt: null, timePrecision: 'date',
+    currency: 'USD', impact: 'High', unit: 'INDEX', estimate: 340.6, actual: 340.73, previous: 339.9,
+  };
+  const pending = { ...reported, id: 'pending', title: 'Unrated release', impact: null, actual: null };
+  const data = {
+    status: 'ready', sources: [], events: [reported, pending],
+    range: { from: '2026-11-30', to: '2027-01-01' },
+  };
+  const Calendar = componentOf(loadFeedComponent('./CalendarScreen.tsx', { mocks: {
+    'react-native': { ...makeReactNativeMocks(), RefreshControl: host('RefreshControl') },
+    'expo-router': { useRouter: () => ({}) },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
+    './components/feed-notifications': { reconcileReminders: () => {} },
+    './components/feed-section-state': {},
+    './calendar.api': {},
+    './use-feed-section': { useFeedSection: () => ({ data }) },
+    './components/CalendarEventSheet': {
+      calendarDateLabel: (date: string) => date,
+      CalendarEventSheet: host('EventSheet'),
+    },
+  } }), 'default');
+  const renderer = await mount(Calendar, { embedded: true, day: reported.date });
+  const card = (title: string) => {
+    const node = renderer.root.findAllByType('Pressable' as never)
+      .find(row => row.props.accessibilityLabel?.startsWith(title));
+    assert.ok(node, title);
+    return node;
+  };
+  assert.match(card(reported.title).props.accessibilityLabel, /High impact, USD · Actual 340\.73 points · Consensus 340\.6 points/);
+  assert.match(card(pending.title).props.accessibilityLabel, /Consensus 340\.6 points · Previous 339\.9 points/);
+  assert.doesNotMatch(card(pending.title).props.accessibilityLabel, /impact|Actual/);
+  assert.equal(textNodes(renderer).filter(text => text === 'High impact').length, 1);
+  assert.ok(textNodes(renderer).includes('340.73 points'));
+  await pressNode(card(reported.title), reported.title);
+  assert.equal(renderer.root.findByType('EventSheet' as never).props.event, reported);
+  await act(() => renderer.unmount());
+});
+
 function activityScreen(readFeed: (path: string) => Promise<unknown> = async () => null) {
   const requests: { path: string; signal: AbortSignal; reply: (status: number, body: unknown) => void }[] = [];
   const Activity = componentOf(loadFeedComponent('./ActivityScreen.tsx', { mocks: {
