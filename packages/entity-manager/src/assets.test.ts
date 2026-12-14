@@ -12,6 +12,25 @@ it('resolves approved identities without model calls and never infers a mint fro
   expect(await chooseAssets({...subject,slug:'btc'},editorialIdentities,llm)).toEqual([]);
   expect(llm).toHaveBeenCalledOnce();
 });
+it('checks shortlist freshness on receipt, including a first request that builds the cache', async () => {
+  const start = Date.parse('2026-12-14T00:00:00Z');
+  const stamp = (ms: number) => new Date(start + ms).toISOString();
+  const clock = vi.spyOn(Date, 'now');
+  const read = (asOf: number, expiresAt: number) => {
+    clock.mockReturnValue(start);
+    return editorialCandidates('url', 'fixture', async () => {
+      clock.mockReturnValue(start + 50);
+      return Response.json({ asOf: stamp(asOf), expiresAt: stamp(expiresAt), assets: [{ coinId: 'bitcoin' }] });
+    });
+  };
+  try {
+    await expect(read(10, 5000)).resolves.toMatchObject([{ assetKey: 'bitcoin' }]);
+    await expect(read(51, 5000)).rejects.toThrow('Invalid editorial assets');
+    await expect(read(-5000, 50)).rejects.toThrow('Invalid editorial assets');
+  } finally {
+    clock.mockRestore();
+  }
+});
 it('rechecks eligibility and rejects invalid candidates or invented addresses',async()=>{
   const btc = editorialIdentities[0]!;
   const req=async()=>Response.json({asOf:'2026-01-01',expiresAt:'2027-01-01',assets:[{coinId:'bitcoin'}]});
