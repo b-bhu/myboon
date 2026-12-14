@@ -192,7 +192,7 @@ export function LatestList({ updateId, storageKey, active, onScroll, bottomPaddi
           onPress={() => open(item)}><Text style={styles.body}>{item.headline}</Text></Pressable>)}
       </View>
     </FeedSheet>
-    {post ? <UpdateDetail post={post} now={now} active={active} reduced={reduced} onClose={() => open(null)}
+    {post ? <UpdateDetail key={post.id} post={post} now={now} active={active} reduced={reduced} onClose={() => open(null)}
       saved={saved.includes(post.id)} toggle={() => toggle(post.id)} /> : null}
   </>;
 }

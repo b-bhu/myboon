@@ -694,6 +694,7 @@ test('Story opens original updates in place and closing cancels pending lookups'
     './use-timeline': hooks, './use-reduced-motion': { useReducedMotion: () => false },
     '@expo/vector-icons/MaterialIcons': 'Icon', 'expo-image': {},
     '../use-replay': { useReplay: () => ({ assets: [], lines: [] }) },
+    './latest-destinations': { LatestDestinations: 'Destinations' },
     '../inline-replay': { comparable: () => [] }, '../takeAction.routes': { resolveActions: () => [] },
     '../timeline': { sampleTimeline: true }, '../feed-stories': {}, './inline-chart': {},
     './feed-section-state': { FeedSectionState: 'State' }, './components/feed-section-state': { FeedSectionState: 'State' },
@@ -741,6 +742,7 @@ test('Latest detail fits short posts and keeps the toolbar outside its bounded s
   const UpdateDetail = componentOf(loadFeedComponent('./components/update-detail.tsx', { mocks: {
     'react-native-safe-area-context': { useSafeAreaInsets: () => insets },
     'expo-router': { useRouter: () => ({}) }, '@expo/vector-icons/MaterialIcons': 'Icon', 'expo-image': {},
+    './latest-destinations': { LatestDestinations: 'Destinations' },
     '../use-replay': { useReplay: () => ({ assets: [], lines: [] }) },
     '../inline-replay': { comparable: () => [] }, '../takeAction.routes': { resolveActions: () => [] },
     '../timeline': { sampleTimeline: true }, '../feed-stories': {}, './inline-chart': {}, './feed-section-state': {},
@@ -783,6 +785,59 @@ test('Latest detail fits short posts and keeps the toolbar outside its bounded s
   await pressNode(close, 'Close update');
   await pressNode(backdrop, 'Backdrop');
   assert.equal(closed, 2);
+});
+
+test('Latest keeps a paused comparison above the native sheet and never offers a different market during refresh', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const assets = ['hyperliquid', 'solana'].map(assetKey => ({ assetKey, symbol: assetKey, chart: {} }));
+  const lines = assets.map(asset => ({ asset, history: { points: [1, 2, 3, 4] } }));
+  let loading = false;
+  const Detail = componentOf(loadFeedComponent('./components/update-detail.tsx', { mocks: {
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0, bottom: 0 }) },
+    'expo-router': {}, '../takeAction.routes': {}, '../timeline': {}, '../feed-stories': {},
+    './update-header': { Identity: 'Identity' }, './feed-section-state': {}, './inline-chart': { InlineChart: 'Chart' },
+    './latest-destinations': { LatestDestinations: 'Destinations' },
+    './ui/FeedSheet': { FeedSheet: ({ visible, children }: { visible: boolean; children: React.ReactNode }) =>
+      React.createElement('Sheet', {}, visible ? children : null) },
+    './ui/SegmentedTabs': { SegmentedTabs: 'Tabs' },
+    '../use-replay': { useReplay: () => ({ assets, lines: loading ? lines.slice(0, 1) : lines, loading, states: {} }) },
+    '../inline-replay': {
+      comparable: () => loading ? [] : lines,
+      playback: (current: { index: number }, command: string) => ({
+        index: command === 'toggle' ? 0 : current.index + 1, playing: true,
+      }),
+    },
+  } }), 'UpdateDetail');
+  const props = { now: new Date(), active: true, reduced: false, onClose: () => {} };
+  const renderer = await mount(Detail, props);
+  const node = (name: string) => renderer.root.findByType(name as never);
+  const sheet = node('Sheet');
+  const render = async (active: boolean) => act(async () => renderer.update(React.createElement(Detail,
+    { ...props, active, post: { id: 'update', body: 'Body', headline: 'Headline' } })));
+  await render(true);
+  assert.equal(node('Sheet'), sheet);
+  const tabs = () => renderer.root.findAllByType('Tabs' as never);
+  await act(async () => tabs()[0]!.props.onChange(tabs()[0]!.props.options[2].key));
+  loading = true;
+  await act(async () => tabs()[1]!.props.onChange('since'));
+  assert.equal(node('Destinations').props.assets.length, 0);
+  assert.equal(node('Destinations').props.comparing, true);
+  loading = false;
+  await render(true);
+  await act(async () => node('Destinations').props.onExpand('solana'));
+  await act(async () => node('Chart').props.play());
+  await act(async () => { t.mock.timers.tick(300); });
+  assert.equal(node('Chart').props.index, 1);
+  await render(false);
+  assert.equal(renderer.root.findAllByType('Chart' as never).length, 0);
+  await act(async () => { t.mock.timers.tick(900); });
+  await render(true);
+  assert.equal(tabs()[1]!.props.value, 'since');
+  assert.equal(node('Chart').props.index, 1);
+  assert.equal(node('Chart').props.playing, false);
+  assert.equal(node('Destinations').props.expanded, 'solana');
+  assert.equal(node('Destinations').props.comparing, true);
+  await act(async () => renderer.unmount());
 });
 
 test('Activity offers every mint when tiles are tiny and falls back to volume when all changes are missing', async () => {
@@ -980,6 +1035,7 @@ test('Latest cards and open detail share one clock across ticks, foreground and 
       useTimeline: () => ({ page: { updates: rows }, index: -1 }),
       useSavedPosts: () => ({}), useReading: () => ({}),
     },
+    './latest-destinations': { LatestDestinations: 'Destinations' },
     '../use-replay': { useReplay: () => ({ assets: [], lines: [] }) },
     '../inline-replay': { comparable: () => [] }, '../takeAction.routes': { resolveActions: () => [] },
     '../timeline': { sampleTimeline: true }, '../feed-stories': {}, './inline-chart': {},

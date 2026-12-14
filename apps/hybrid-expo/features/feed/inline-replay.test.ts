@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { TimelineAsset, TimelinePage, TimelineUpdate } from '@myboon/shared/latest-updates';
 import type { MarketHistory } from '@myboon/shared/market-data';
 import { SOL_MINT, SOL_POOL } from '@myboon/shared/latest-updates';
-import { playback, validateHistory, activityThrough, comparable } from './inline-replay';
+import { playback, validIntent, validateHistory, activityThrough, comparable } from './inline-replay';
 import { parseTimeline, readPosition, refreshTimeline, timeline } from './timeline';
 import { resolveActions } from './takeAction.routes';
 import { subscribeHistory } from './use-replay';
@@ -121,4 +121,57 @@ test('shared history readers retry a failed read and release outstanding request
     retry.release();
     assert.equal(calls, 2);
   } finally { globalThis.fetch = original; }
+});
+
+test('neutral market intent is exactly the 24 completed hours at publication, independent of display ticker', () => {
+  const market = { ...asset, displaySymbol: 'Wrapped', chart: { ...asset.chart!, kind: 'market' as const, from: when(-21) } };
+  assert.equal(validIntent(market, when(3.75)), true);
+  assert.equal(validIntent(market, when(4)), false);
+  assert.equal(validIntent({ ...market, chart: { ...market.chart, from: when(-20) } }, when(3)), false);
+  assert.equal(validIntent({ ...market, chart: { ...market.chart, to: when(3).slice(0, -1) } }, when(3)), false);
+  const data = { ...history, from: when(-21), points: Array.from({ length: 24 }, (_, i) =>
+    ({ time: when(i - 20), close: i + 1, volume: null })) };
+  assert.equal(validateHistory(market, when(3.5), 'at', data, Date.parse(when(4))), data);
+  assert.equal(validateHistory(market, when(3.5), 'at', { ...data, baseline: { time: when(-21), close: 1 } }), null);
+});
+
+test('one evidence close stays one observation, without playback or comparison', () => {
+  const item = { ...asset, chart: { ...asset.chart!, kind: 'evidence' as const, from: when(2) } };
+  const single = { ...history, from: when(2), points: history.points.slice(-1) };
+  assert.equal(validateHistory(item, when(3), 'at', single, Date.parse(when(4))), single);
+  assert.deepEqual(playback({ index: 0, playing: false }, 'toggle', 0), { index: 0, playing: false });
+  assert.deepEqual(comparable([{ asset: item, history: single }, { asset: { ...item, assetKey: 'bitcoin' }, history: single }]), []);
+});
+
+test('Compare chooses the aligned subset of three distinct assets without changing individual prices', () => {
+  const original = { asset, history };
+  const other = { asset: { ...asset, assetKey: 'bitcoin' }, history: { ...history, instrument: 'coin:bitcoin',
+    points: history.points.map(p => ({ ...p, close: p.close * 10 })) } };
+  const third = { asset: { ...asset, assetKey: 'ethereum' }, history: { ...history, instrument: 'coin:ethereum',
+    points: history.points.map((p, i) => i === 1 ? { ...p, time: when(2.5) } : p) } };
+  assert.deepEqual(comparable([third, original, other]), [original, other]);
+  assert.deepEqual(comparable([original, original]), []);
+  assert.deepEqual(comparable([original, { ...other, history: { ...other.history, currency: 'quote' } }]), []);
+});
+
+test('Since activity excludes the prior observation and respects missing fields, bucket boundaries and attribution', () => {
+  const data = { ...history, baseline: { time: when(0), close: 60 } };
+  const validated = validateHistory(asset, when(3), 'since', data, Date.parse(when(4)));
+  assert.equal(validated, null);
+  const earlier = { ...asset, chart: { ...asset.chart!, from: when(-3), to: when(0) } };
+  const since = validateHistory(earlier, when(0.5), 'since', data, Date.parse(when(4)))!;
+  assert.deepEqual(since.points[0], { ...data.baseline, volume: null });
+  const activity = { ...history, coverage: 'partial' as const, buckets: history.points.map((p, i) => ({
+    time: p.time, endUtc: i === 2 ? when(4) : p.time, coverage: i === 1 ? 'volume' as const : 'complete' as const,
+    tradeCount: 5, volumeUsd: 10, buyVolumeUsd: 3, sellVolumeUsd: 7,
+  })) };
+  const line = { asset: earlier, history: since, activity };
+  const unknown = { volume: null, trades: null, buy: null, sell: null };
+  assert.deepEqual(activityThrough(line, 0), unknown);
+  assert.deepEqual(activityThrough(line, 1), { volume: 10, trades: 5, buy: 30, sell: 70 });
+  assert.deepEqual(activityThrough(line, 2), { ...unknown, volume: 20 });
+  assert.deepEqual(activityThrough(line, 3), unknown);
+  for (const change of [{ attribution: '' }, { asOf: when(2) }, { instrument: 'coin:bitcoin' }]) {
+    assert.deepEqual(activityThrough({ ...line, activity: { ...activity, ...change } }, 1), unknown);
+  }
 });

@@ -156,6 +156,14 @@ export function FeedSheet({ visible, reducedMotion, detail, onClose, children }:
   }, [visible, reduced]);
   const scroll = useRef<ScrollView>(null);
   const offset = useRef(0);
+  // The dialog can show before revalidated charts or related links have laid out.
+  const restoring = useRef(0);
+  useEffect(() => {
+    if (!visible) restoring.current = offset.current;
+  }, [visible]);
+  function restoreOffset() {
+    if (visible && restoring.current > 0) scroll.current?.scrollTo({ y: restoring.current, animated: false });
+  }
   const translateY = useRef(new Animated.Value(0)).current;
   const onCloseRef = useRef(onClose);
 
@@ -195,7 +203,7 @@ export function FeedSheet({ visible, reducedMotion, detail, onClose, children }:
   return (
     <Modal
       visible={visible}
-      onShow={() => { if (offset.current > 0) scroll.current?.scrollTo({ y: offset.current, animated: false }); }}
+      onShow={restoreOffset}
       transparent
       statusBarTranslucent
       animationType={openingReducedMotion ? 'none' : 'slide'}
@@ -210,7 +218,15 @@ export function FeedSheet({ visible, reducedMotion, detail, onClose, children }:
           </View>
           {detail?.toolbar}
           <ScrollView ref={scroll} style={detail ? styles.detailScroll : undefined}
-            onScroll={event => { offset.current = event.nativeEvent.contentOffset.y; }} scrollEventThrottle={16}
+            onLayout={restoreOffset} onContentSizeChange={restoreOffset}
+            onScrollBeginDrag={() => { restoring.current = 0; }}
+            onScroll={event => {
+              if (!visible) return;
+              const y = event.nativeEvent.contentOffset.y;
+              if (y < restoring.current - 1) return;
+              restoring.current = 0;
+              offset.current = Math.max(0, y);
+            }} scrollEventThrottle={16}
             contentContainerStyle={detail ? undefined : styles.content} showsVerticalScrollIndicator={false}>
             {children}
           </ScrollView>
