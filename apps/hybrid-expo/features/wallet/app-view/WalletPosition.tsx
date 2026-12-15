@@ -28,7 +28,7 @@ function Position({solana,mint,assetKey}:Props&{solana:string}){
       active={selected===h.assetKey} onPress={()=>{choose(h.assetKey);set(undefined);}}/>)}</View>:null}
     {holding?<><Text style={s.body}>{quantity(holding.quantityRaw,holding.decimals)} {holding.symbol??holding.mint} · {usdText(holding.valueUsd)}</Text>
       <State read={read}/>
-      {data?<><Text style={s.note}>{data.scope} · {data.source}</Text>
+      {data?<><Text style={s.note}>{data.scope}{data.attribution && /coingecko/i.test(data.source) ? '' : ' · ' + data.source}</Text>
         <Text style={s.body}>Acquisition price   {usdText(data.acquisitionUsd)}{'\n'}Average buy   {usdText(data.averageBuyUsd)}
           {'\n'}Realized trading P&L   {usdText(data.realizedUsd,true)}{'\n'}Unrealized trading P&L   {usdText(data.unrealizedUsd,true)}</Text>
         <Text style={s.note}>{data.method}</Text><Coverage {...data}/></>:null}

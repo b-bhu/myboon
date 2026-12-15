@@ -1,3 +1,4 @@
+import { MarketCreditGroup } from '@/components/MarketCredit';
 import { useState } from 'react';
 import { Pressable, View, Text } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -17,9 +18,9 @@ export function SwapChecks({ mint, symbol, onClose }: { mint: string; symbol: st
         <Text style={styles.link}>Token details ›</Text>
       </Pressable>}
     </View>
-    {expanded && <>
+    {expanded && <MarketCreditGroup style={styles.note}>
       <TokenChecks part="overview" mint={mint} />
       <TokenChecks part="safety" mint={mint} />
-    </>}
+    </MarketCreditGroup>}
   </View>;
 }

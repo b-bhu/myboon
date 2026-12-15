@@ -1,3 +1,4 @@
+import { MarketCredit } from '@/components/MarketCredit';
 import { tokenRoute } from '@/features/token-detail/state';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -15,7 +16,7 @@ import { walletBalanceClient as spotClient } from '@/features/wallet/wallet.bala
 import { semantic, tokens } from '@/theme';
 import { spotStatus } from './spot-status';
 import { spotSwapRoute } from './spot-swap-params';
-import { fetchSpotPrices, fetchSpotTokens, searchSpotTokens, type SpotTokenSummary } from './spot.api';
+import { fetchSpotPrices, fetchSpotTokens, searchSpotTokens, type SpotTokenSummary, type SpotPriceResponse } from './spot.api';
 
 type Tab = 'terminal' | 'profile';
 const MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -47,6 +48,18 @@ function formatAtomicDisplay(value: string, decimals: number, maxFractionDigits 
   return fraction ? `${whole.toLocaleString('en-US')}.${fraction}` : whole.toLocaleString('en-US');
 }
 function shortMint(value: string): string { return `${value.slice(0, 5)}…${value.slice(-4)}`; }
+function PriceCredit({ quotes }: { quotes: Pick<SpotTokenSummary, 'priceSource'>[] }) {
+  const gecko = quotes.some(q => q.priceSource === 'coingecko');
+  const jupiter = quotes.some(q => q.priceSource === 'jupiter');
+  if (!gecko && !jupiter) return null;
+  return <MarketCredit style={styles.meta} sources={gecko ? 'coingecko' : undefined}
+    detail={jupiter ? (gecko ? '† Jupiter · Other prices' : 'Prices by Jupiter') : 'Prices'} />;
+}
+
+function priceTime(time: string | null) {
+  return time ? new Date(time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : 'time unavailable';
+}
+
 function TokenMark({ token }: { token: SpotTokenSummary }) {
   return <TokenIcon identity={token.identity} letter={token.identity.symbol} size={34} />;
 }
@@ -76,24 +89,24 @@ function ExpandedToken({ token, position, onTrade }: { token: SpotTokenSummary; 
       <Text style={styles.warningText}>{verification}</Text>
       <Text style={styles.warningText}>Organic activity · {token.warnings.organicActivity}</Text>
       {risk && <Text style={styles.warning}>{risk}</Text>}
-      <Text style={styles.warningText}>{token.updatedAt ? `as of ${new Date(token.updatedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : 'freshness unavailable'}</Text>
+      <Text style={styles.warningText}>{token.priceSource ? 'Price · ' + priceTime(token.priceAsOf) + ' · ' : ''}Jupiter stats · {priceTime(token.updatedAt)}</Text>
     </View>
     <View style={styles.actions}><Pressable onPress={() => onTrade('buy', token)} style={[styles.tradeButton, styles.buyButton]} accessibilityRole="button" accessibilityLabel={`Buy ${token.identity.symbol}`}><Text style={styles.tradeButtonText}>Buy {token.identity.symbol}</Text></Pressable><Pressable disabled={!heldPosition} onPress={() => onTrade('sell', token)} style={[styles.tradeButton, styles.sellButton, !heldPosition && styles.tradeButtonDisabled]} accessibilityRole="button" accessibilityState={{ disabled: !heldPosition }} accessibilityLabel={`Sell ${token.identity.symbol}`}><Text style={[styles.tradeButtonText, styles.sellText, !heldPosition && styles.tradeButtonTextDisabled]}>Sell {token.identity.symbol}</Text></Pressable><Pressable onPress={() => onTrade('swap', token)} style={[styles.tradeButton, styles.swapButton]} accessibilityRole="button" accessibilityLabel={`Swap ${token.identity.symbol}`}><Text style={styles.swapButtonText}>Swap</Text></Pressable></View>
   </View>;
 }
 
-function TokenRow({ token, position, expanded, onPress, onTrade }: { token: SpotTokenSummary; position: SpotTokenBalance | null; expanded: boolean; onPress: () => void; onTrade: (mode: 'buy' | 'sell' | 'swap', token: SpotTokenSummary) => void }) {
+function TokenRow({ mixed, token, position, expanded, onPress, onTrade }: { mixed: boolean; token: SpotTokenSummary; position: SpotTokenBalance | null; expanded: boolean; onPress: () => void; onTrade: (mode: 'buy' | 'sell' | 'swap', token: SpotTokenSummary) => void }) {
   const { verification, risk } = spotStatus(token.warnings);
   const holding = position ? ` · ${formatAtomicDisplay(position.amount, position.decimals, 4)} held` : '';
-  return <View style={styles.tokenItem}><Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ expanded }} accessibilityLabel={`Open ${token.identity.symbol} ${token.identity.name}`} style={({ pressed }) => [styles.tokenRow, expanded && styles.tokenRowExpanded, pressed && styles.pressed]}><TokenMark token={token} /><View style={styles.tokenName}><Text style={styles.symbol}>{token.identity.symbol}</Text><Text style={styles.name} numberOfLines={1}>{token.identity.name}</Text><Text style={styles.mint} numberOfLines={1}>Liq {formatCompactUsd(token.market.liquidityUsd)}{holding}</Text>
+  return <View style={styles.tokenItem}><Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ expanded }} accessibilityLabel={`Open ${token.identity.symbol} ${token.identity.name}${token.priceSource ? ', ' + formatTokenPriceUsd(token.usdPrice) + ' via ' + token.priceSource : ''}`} style={({ pressed }) => [styles.tokenRow, expanded && styles.tokenRowExpanded, pressed && styles.pressed]}><TokenMark token={token} /><View style={styles.tokenName}><Text style={styles.symbol}>{token.identity.symbol}</Text><Text style={styles.name} numberOfLines={1}>{token.identity.name}</Text><Text style={styles.mint} numberOfLines={1}>Liq {formatCompactUsd(token.market.liquidityUsd)}{holding}</Text>
     {!expanded && <Text style={styles.warningText}>{verification}</Text>}
-    {!expanded && risk && <Text style={styles.warning}>{risk}</Text>}</View><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.72} style={styles.price}>{formatTokenPriceUsd(token.usdPrice)}</Text><Text style={[styles.change, token.momentumPct.h24 !== null && token.momentumPct.h24 < 0 ? styles.negative : styles.positive]}>{formatPct(token.momentumPct.h24)}</Text></Pressable>{expanded ? <ExpandedToken token={token} position={position} onTrade={onTrade} /> : null}</View>;
+    {!expanded && risk && <Text style={styles.warning}>{risk}</Text>}</View><Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.72} style={styles.price}>{formatTokenPriceUsd(token.usdPrice)}{mixed && token.priceSource === 'jupiter' ? '†' : ''}</Text><Text style={[styles.change, token.momentumPct.h24 !== null && token.momentumPct.h24 < 0 ? styles.negative : styles.positive]}>{formatPct(token.momentumPct.h24)}</Text></Pressable>{expanded ? <ExpandedToken token={token} position={position} onTrade={onTrade} /> : null}</View>;
 }
 
 function Profile({ walletAddress }: { walletAddress: string | null }) {
   const [data, setData] = useState<SpotWalletBalances | null>(null);
   const router = useRouter();
-  const [prices, setPrices] = useState<Record<string, number | null>>({});
+  const [prices, setPrices] = useState<Record<string, SpotPriceResponse['prices'][number]>>({});
   const [balanceFreshness, setBalanceFreshness] = useState<string | null>(null);
   const [priceAsOf, setPriceAsOf] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -108,7 +121,7 @@ function Profile({ walletAddress }: { walletAddress: string | null }) {
       setData(balances.data); setBalanceFreshness(balances.freshness.state);
       try {
         const priced = await fetchSpotPrices(balances.data.tokens.map((token) => token.mint));
-        setPrices(Object.fromEntries(priced.prices.map((entry) => [entry.mint, entry.usdPrice])));
+        setPrices(Object.fromEntries(priced.prices.map((entry) => [entry.mint, entry])));
         setPriceAsOf(priced.asOf);
       } catch {
         setPrices({});
@@ -139,20 +152,22 @@ function Profile({ walletAddress }: { walletAddress: string | null }) {
               retryTextStyle={styles.stateButtonText}
             />;
   const tokensHeld = data?.tokens ?? [];
-  const rows = tokensHeld.map((token) => ({ token, usd: prices[token.mint] === null || prices[token.mint] === undefined ? null : prices[token.mint]! * token.uiAmount })).map((row) => ({ ...row, usd: row.usd !== null && Number.isFinite(row.usd) ? row.usd : null }));
+  const rows = tokensHeld.map((token) => ({ token, usd: prices[token.mint]?.usdPrice == null ? null : prices[token.mint]!.usdPrice! * token.uiAmount })).map((row) => ({ ...row, usd: row.usd !== null && Number.isFinite(row.usd) ? row.usd : null }));
   const total = rows.reduce<number | null>((sum, row) => row.usd === null ? sum : (sum ?? 0) + row.usd, null);
+  const quotes = Object.values(prices);
+  const mixed = quotes.some(q => q.priceSource === 'coingecko') && quotes.some(q => q.priceSource === 'jupiter');
   const pricedCount = rows.filter((row) => row.usd !== null).length;
-  const valuationFreshness = priceAsOf
-    ? `Prices as of ${new Date(priceAsOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+  const valuationFreshness = priceAsOf && pricedCount
+    ? `Oldest price ${new Date(priceAsOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
     : 'Prices freshness unavailable';
-  return <ScrollView contentInsetAdjustmentBehavior="automatic" refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={semantic.text.accentDim} />} contentContainerStyle={styles.profileContent}><Text style={styles.profileLabel}>Spot profile</Text>{error ? <Text style={styles.errorBanner}>{error}</Text> : null}<View style={styles.portfolioCard}><Text style={styles.meta}>{pricedCount === tokensHeld.length ? 'Current token value' : 'Priced token value'}</Text><Text style={styles.portfolioValue}>{formatUsd(total)}</Text><Text style={styles.meta}>{pricedCount} priced tokens · {tokensHeld.length - pricedCount} unpriced · {valuationFreshness} · balances {balanceFreshness ?? 'unknown'}</Text></View><Text style={styles.sectionTitle}>Your tokens</Text>{tokensHeld.length === 0 ? <DiscoveryStateCard
+  return <ScrollView contentInsetAdjustmentBehavior="automatic" refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={semantic.text.accentDim} />} contentContainerStyle={styles.profileContent}><Text style={styles.profileLabel}>Spot profile</Text>{error ? <Text style={styles.errorBanner}>{error}</Text> : null}<View style={styles.portfolioCard}><Text style={styles.meta}>{pricedCount === tokensHeld.length ? 'Current token value' : 'Priced token value'}</Text><Text style={styles.portfolioValue}>{formatUsd(total)}</Text><Text style={styles.meta}>{pricedCount} priced tokens · {tokensHeld.length - pricedCount} unpriced · {valuationFreshness} · balances {balanceFreshness ?? 'unknown'}</Text><PriceCredit quotes={quotes} /></View><Text style={styles.sectionTitle}>Your tokens</Text>{tokensHeld.length === 0 ? <DiscoveryStateCard
               title="No Spot balances"
               message="Held SPL tokens will appear here."
               icon={{ name: 'cloud-off', size: 23, color: semantic.text.accentDim }}
               containerStyle={styles.stateCard}
               titleStyle={styles.stateTitle}
               messageStyle={styles.stateText}
-            /> : tokensHeld.map((token) => { const row = rows.find((item) => item.token.mint === token.mint)!; return <Pressable accessibilityRole="button" onPress={() => { const route = tokenRoute(token.mint); if (route) router.push(route); }} style={styles.holdingRow} key={token.mint}><TokenIcon identity={token.mint === SOL_MINT ? SOL_ICON_IDENTITY : null} venueIconUrl={token.iconUrl} letter={token.symbol ?? shortMint(token.mint)} size={34} /><View style={styles.tokenName}><Text style={styles.symbol}>{token.symbol ?? shortMint(token.mint)}</Text><Text style={styles.name}>{formatAtomicDisplay(token.amount, token.decimals)} {token.symbol ?? ''}</Text></View><View style={styles.holdingValue}><Text style={styles.statValue}>{formatUsd(row.usd)}</Text><Text style={styles.meta}>Current value</Text></View></Pressable>; })}<Text style={styles.sectionTitle}>Valuation coverage</Text><View style={styles.stats}>{[['Tokens', String(tokensHeld.length)], ['Priced', String(pricedCount)], ['Unpriced', String(tokensHeld.length - pricedCount)]].map(([label, value]) => <View style={styles.stat} key={label}><Text style={styles.meta}>{label}</Text><Text style={styles.statValue}>{value}</Text></View>)}</View></ScrollView>;
+            /> : tokensHeld.map((token) => { const row = rows.find((item) => item.token.mint === token.mint)!; return <Pressable accessibilityRole="button" onPress={() => { const route = tokenRoute(token.mint); if (route) router.push(route); }} style={styles.holdingRow} key={token.mint}><TokenIcon identity={token.mint === SOL_MINT ? SOL_ICON_IDENTITY : null} venueIconUrl={token.iconUrl} letter={token.symbol ?? shortMint(token.mint)} size={34} /><View style={styles.tokenName}><Text style={styles.symbol}>{token.symbol ?? shortMint(token.mint)}</Text><Text style={styles.name}>{formatAtomicDisplay(token.amount, token.decimals)} {token.symbol ?? ''}</Text></View><View style={styles.holdingValue}><Text style={styles.statValue}>{formatUsd(row.usd)}</Text><Text style={styles.meta}>{row.usd == null ? 'Unpriced' : (mixed && prices[token.mint]?.priceSource === 'jupiter' ? '† ' : '') + priceTime(prices[token.mint]?.priceAsOf ?? null)}</Text></View></Pressable>; })}<Text style={styles.sectionTitle}>Valuation coverage</Text><View style={styles.stats}>{[['Tokens', String(tokensHeld.length)], ['Priced', String(pricedCount)], ['Unpriced', String(tokensHeld.length - pricedCount)]].map(([label, value]) => <View style={styles.stat} key={label}><Text style={styles.meta}>{label}</Text><Text style={styles.statValue}>{value}</Text></View>)}</View></ScrollView>;
 }
 
 export function SpotScreen() {
@@ -259,7 +274,8 @@ export function SpotScreen() {
               titleStyle={styles.stateTitle}
               messageStyle={styles.stateText}
             />;
-  return <View style={[styles.screen, { paddingTop: insets.top }]}><AppTopBar left={<AppTopBarIconButton icon="arrow-back" onPress={onBack} accessibilityLabel={expanded ? 'Collapse token' : 'Back to Wallet'} />} right={<Pressable style={styles.walletPill} onPress={() => walletSheet.open('solana')}><View style={styles.liveDot} /><Text style={styles.walletText}>{wallet.shortAddress ?? 'Connect wallet'}</Text></Pressable>} /><View style={styles.body}>{tab === 'terminal' ? <><View style={styles.tableHead}><Text style={styles.headToken}>Token</Text><Text style={styles.headCell}>Price</Text><Text style={styles.headCell}>24h</Text></View>{stale ? <Text style={styles.staleBanner}>Showing stale data · refresh to retry</Text> : null}{partial ? <Text style={styles.partialBanner}>Some token data is unavailable</Text> : null}{searchError ? <Text onPress={() => void load(true)} style={styles.errorBanner}>{searchError} · Retry</Text> : null}<FlatList ref={listRef} data={items} keyExtractor={(item) => item.identity.mint ?? item.identity.key} renderItem={({ item }) => <TokenRow token={item} position={item.identity.mint && balanceOwner && balanceOwner === wallet.address ? spotBalances[item.identity.mint] ?? null : null} expanded={expanded === item.identity.mint} onPress={() => onRow(item)} onTrade={onTrade} />} onScrollToIndexFailed={({ index, averageItemLength }) => listRef.current?.scrollToOffset({ offset: Math.max(0, index * averageItemLength), animated: true })} ListEmptyComponent={listEmpty} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={semantic.text.accentDim} />} contentContainerStyle={[styles.listContent, items.length === 0 && styles.listEmpty]} showsVerticalScrollIndicator={false} /></> : <Profile key={wallet.address} walletAddress={wallet.address} />}</View>{tab === 'terminal' ? <View style={styles.search}><MaterialIcons name="search" size={16} color={semantic.text.faint} /><TextInput value={query} onChangeText={(value) => { setQuery(value); setExpanded(null); router.setParams({ token: undefined }); }} placeholder="Search token or paste mint" placeholderTextColor={semantic.text.faint} autoCapitalize="none" autoCorrect={false} style={styles.searchInput} /><Pressable onPress={() => setQuery('')} hitSlop={8}><MaterialIcons name="close" size={15} color={query ? semantic.text.dim : 'transparent'} /></Pressable></View> : null}<View style={styles.tabs} accessibilityRole="tablist">{(['terminal', 'profile'] as Tab[]).map((value) => <Pressable key={value} onPress={() => setTab(value)} accessibilityRole="tab" accessibilityState={{ selected: tab === value }} style={[styles.tab, tab === value && styles.tabActive]}><MaterialIcons name={value === 'terminal' ? 'show-chart' : 'person'} size={16} color={tab === value ? semantic.text.primary : semantic.text.faint} /><Text style={[styles.tabText, tab === value && styles.tabTextActive]}>{value}</Text></Pressable>)}</View></View>;
+  const mixed = items.some(q => q.priceSource === 'coingecko') && items.some(q => q.priceSource === 'jupiter');
+  return <View style={[styles.screen, { paddingTop: insets.top }]}><AppTopBar left={<AppTopBarIconButton icon="arrow-back" onPress={onBack} accessibilityLabel={expanded ? 'Collapse token' : 'Back to Wallet'} />} right={<Pressable style={styles.walletPill} onPress={() => walletSheet.open('solana')}><View style={styles.liveDot} /><Text style={styles.walletText}>{wallet.shortAddress ?? 'Connect wallet'}</Text></Pressable>} /><View style={styles.body}>{tab === 'terminal' ? <><View style={styles.tableHead}><Text style={styles.headToken}>Token</Text><Text style={styles.headCell}>Price</Text><Text style={styles.headCell}>24h</Text></View>{stale ? <Text style={styles.staleBanner}>Showing stale data · refresh to retry</Text> : null}{partial ? <Text style={styles.partialBanner}>Some token data is unavailable</Text> : null}{searchError ? <Text onPress={() => void load(true)} style={styles.errorBanner}>{searchError} · Retry</Text> : null}<PriceCredit quotes={items} /><FlatList ref={listRef} data={items} keyExtractor={(item) => item.identity.mint ?? item.identity.key} renderItem={({ item }) => <TokenRow mixed={mixed} token={item} position={item.identity.mint && balanceOwner && balanceOwner === wallet.address ? spotBalances[item.identity.mint] ?? null : null} expanded={expanded === item.identity.mint} onPress={() => onRow(item)} onTrade={onTrade} />} onScrollToIndexFailed={({ index, averageItemLength }) => listRef.current?.scrollToOffset({ offset: Math.max(0, index * averageItemLength), animated: true })} ListEmptyComponent={listEmpty} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={semantic.text.accentDim} />} contentContainerStyle={[styles.listContent, items.length === 0 && styles.listEmpty]} showsVerticalScrollIndicator={false} /></> : <Profile key={wallet.address} walletAddress={wallet.address} />}</View>{tab === 'terminal' ? <View style={styles.search}><MaterialIcons name="search" size={16} color={semantic.text.faint} /><TextInput value={query} onChangeText={(value) => { setQuery(value); setExpanded(null); router.setParams({ token: undefined }); }} placeholder="Search token or paste mint" placeholderTextColor={semantic.text.faint} autoCapitalize="none" autoCorrect={false} style={styles.searchInput} /><Pressable onPress={() => setQuery('')} hitSlop={8}><MaterialIcons name="close" size={15} color={query ? semantic.text.dim : 'transparent'} /></Pressable></View> : null}<View style={styles.tabs} accessibilityRole="tablist">{(['terminal', 'profile'] as Tab[]).map((value) => <Pressable key={value} onPress={() => setTab(value)} accessibilityRole="tab" accessibilityState={{ selected: tab === value }} style={[styles.tab, tab === value && styles.tabActive]}><MaterialIcons name={value === 'terminal' ? 'show-chart' : 'person'} size={16} color={tab === value ? semantic.text.primary : semantic.text.faint} /><Text style={[styles.tabText, tab === value && styles.tabTextActive]}>{value}</Text></Pressable>)}</View></View>;
 }
 
 const styles = StyleSheet.create({

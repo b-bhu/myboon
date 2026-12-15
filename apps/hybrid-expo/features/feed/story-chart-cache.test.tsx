@@ -1,3 +1,4 @@
+import { creditFixture } from '../../components/market-credit.fixture';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -138,7 +139,7 @@ test('range changes restore the last chart and timeline, ignore late requests an
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React,
   } }).outputText;
   const components = {} as { StoryMarketsSection: React.ComponentType<Record<string, unknown>> };
-  runInNewContext(code, { React, Date, AbortController, exports: components, require: (name: string) => mocks[name] });
+  runInNewContext(code, { React, Date, AbortController, exports: components, require: (name: string) => name === '@/components/MarketCredit' ? creditFixture() : mocks[name] });
   let timeline: StoryMarker[] = [];
   const publish = (rows: StoryMarker[]) => { timeline = rows; };
   let retries = 0;
@@ -232,7 +233,7 @@ test('range changes restore the last chart and timeline, ignore late requests an
   assert.equal(selections.at(-1), null);
   assert.equal(requests.at(-1), 'coin:bitcoin/1h');
   assert.deepEqual(toolbar.props.timeframes.map((opt: { key: string }) => opt.key), ['1h', '4h', '1d']);
-  assert.ok(view.root.findByProps({ children: 'Data by Coingecko API' }));
+  assert.equal(view.root.findAllByProps({ accessibilityRole: 'link' }).length, 0);
   assert.ok(view.root.findByProps({ accessibilityLabel: 'Bitcoin · Spot price in US dollars' }));
   await switchTo('5m');
   assert.equal(toolbar.props.timeframeKey, '1h');
@@ -247,6 +248,7 @@ test('range changes restore the last chart and timeline, ignore late requests an
   assert.equal(retries, 1);
   await act(async () => { view.update(render(true, 0, event)); });
   assert.equal(toolbar.props.price, '$100.0');
+  assert.ok(view.root.findByProps({ children: 'Powered by Coingecko API' }));
   assert.match(JSON.stringify(view.toJSON()), /close .*101.0.*14 Dec · 11:00 UTC/);
   assert.equal(candles.length, 8);
 

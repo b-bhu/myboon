@@ -1,3 +1,4 @@
+import { creditFixture } from '../../components/market-credit.fixture';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -14,6 +15,7 @@ import { activityThrough, type ReplayLine } from './inline-replay';
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 // Render the chart with the real price, comparison and activity logic.
+let opened = '';
 const mocks: Record<string, unknown> = {
   react: React,
   'react-native': {
@@ -31,7 +33,7 @@ const { outputText } = ts.transpileModule(source, { compilerOptions: {
   module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,
 } });
 const loaded = {} as typeof import('./components/inline-chart');
-runInNewContext(outputText, { React, exports: loaded, require: (id: string) => mocks[id] });
+runInNewContext(outputText, { React, exports: loaded, require: (id: string) => id === '@/components/MarketCredit' ? creditFixture(async url => { opened = url; }) : mocks[id] });
 const { InlineChart, PreviewPlaceholder } = loaded;
 
 const time = (h: number) => new Date(Date.UTC(2025, 0, 1, h)).toISOString();
@@ -69,7 +71,14 @@ test('pending previews reserve the plot and time axis without fabricating a trac
 test('compact preview shows the period, display ticker, change and source, with no replay button', async () => {
   let view!: ReactTestRenderer;
   await act(() => { view = create(<InlineChart lines={[line('alpha', [10, 11, 12])]} index={2} />); });
-  assert.match(content(view), /ALPHA \/ USD.*\+20.00%.*2H.*Market context.*UTC.*Data by Coingecko API/);
+  assert.match(content(view), /ALPHA \/ USD.*\+20.00%.*2H.*UTC.*Powered by Coingecko API/);
+  assert.doesNotMatch(content(view), /Market context/);
+  const links = view.root.findAllByProps({ accessibilityRole: 'link' });
+  assert.equal(links.length, 1);
+  let stopped = false;
+  links[0]!.props.onPress({ stopPropagation: () => { stopped = true; } });
+  assert.ok(stopped);
+  assert.equal(opened, 'https://www.coingecko.com/en/api');
   assert.equal(view.root.findAllByProps({ accessibilityRole: 'button' }).length, 0);
   assert.equal(view.root.findByType('Circle' as never).props.fill, FEED_TOKENS.colors.accent);
   await act(() => view.unmount());

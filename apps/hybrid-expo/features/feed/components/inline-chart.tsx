@@ -1,3 +1,4 @@
+import { MarketCredit } from '@/components/MarketCredit';
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
@@ -153,47 +154,48 @@ export function InlineChart({ lines, index, playing, play, inspect, reduced }: C
     <Text style={[styles.number, inspect && styles.stat]}>{formatFeedUsd(point.close)}</Text>
     {last > 0 ? <Change value={values[0]![cursor]!} /> : null}
   </View>;
-  const kind = first.asset.chart?.kind;
   const context = !last ? 'One hourly close' : baseline ? 'Last close before update · ' + stamp(baseline.time)
-    : compare ? 'Hourly closes' : kind === 'market' ? 'Market context' : kind === 'evidence' ? 'Price move' : 'Hourly closes';
-  const source = Array.from(new Set(lines.flatMap(line => [line.history.attribution, line.activity?.attribution]).filter(Boolean))).join(' · ');
+    : '';
+  const source = lines.flatMap(line => [line.history.attribution, line.activity?.attribution ?? '']);
   const text = stamp(point.time) + ', ' + lines.map((line, i) =>
     symbol(line) + ' ' + formatFeedUsd(line.history.points[cursor]!.close) + (cursor || compare ? ', ' + formatSignedPercent(values[i]![cursor]!) : '')).join(', ');
-  return <View style={styles.frame} accessible={!inspect} accessibilityLabel={!inspect ? [pair(first), text, context, source].join(', ') : undefined}>
-    <View style={[styles.row, inspect && last > 0 && styles.heading]}>
-      <Text style={styles.pair}>{compare ? 'Compare · change from start' : pair(first)}</Text>
-      {!inspect ? price : null}
-      {last > 0 ? <Text style={styles.axis}>{window}</Text> : null}
-      {last > 0 && play && (!reduced || cursor === last) ? <Pressable accessibilityRole="button" onPress={play} style={({ pressed }) => [styles.control, pressed && styles.pressed]}>
-        <Text style={styles.link}>{playing ? 'Pause' : cursor === last ? 'Replay' : 'Play'}</Text>
-      </Pressable> : null}
-    </View>
-    {inspect || !last ? <View style={styles.row}>
-      {!compare && inspect ? price : null}
-      <Text style={styles.dim}>{stamp(point.time)}</Text>
-    </View> : null}
-    {last > 0 ? <Plot values={values} cursor={cursor} times={points.map(p => p.time)} inspect={inspect} text={text} /> : null}
-    {inspect && last > 0 ? <View style={styles.row}>
-      {[
-        { label: 'Start', target: 0 },
-        { label: 'Previous', target: cursor - 1 },
-        { label: 'Next', target: cursor + 1 },
-        { label: 'Last', target: last },
-      ].map(({ label, target }) => <Pressable key={label} accessibilityRole="button"
-        disabled={target < 0 || target > last} onPress={() => inspect(target)}
-        style={({ pressed }) => [styles.control, pressed && styles.pressed]}>
-        <Text style={[styles.link, (target < 0 || target > last) && styles.disabled]}>{label}</Text>
-      </Pressable>)}
-    </View> : null}
-    {inspect ? lines.map((line, i) => <Fragment key={line.asset.assetKey}>
-      {compare ? <View style={styles.row}>
-        <Text style={[styles.pair, { color: palette[i % palette.length] }]}>● {pair(line)}</Text>
-        <Text style={styles.number}>{formatFeedUsd(line.history.points[cursor]!.close)}</Text>
-        <Change value={values[i]![cursor]!} />
+  return <View style={styles.frame}>
+    <View style={{ gap: space.xs }} accessible={!inspect} accessibilityLabel={!inspect ? [pair(first), text].join(', ') : undefined}>
+      <View style={[styles.row, inspect && last > 0 && styles.heading]}>
+        <Text style={styles.pair}>{compare ? 'Compare · change from start' : pair(first)}</Text>
+        {!inspect ? price : null}
+        {last > 0 ? <Text style={styles.axis}>{window}</Text> : null}
+        {last > 0 && play && (!reduced || cursor === last) ? <Pressable accessibilityRole="button" onPress={play} style={({ pressed }) => [styles.control, pressed && styles.pressed]}>
+          <Text style={styles.link}>{playing ? 'Pause' : cursor === last ? 'Replay' : 'Play'}</Text>
+        </Pressable> : null}
+      </View>
+      {inspect || !last ? <View style={styles.row}>
+        {!compare && inspect ? price : null}
+        <Text style={styles.dim}>{stamp(point.time)}</Text>
       </View> : null}
-      <Activity line={line} cursor={cursor} />
-    </Fragment>) : null}
-    <Text style={styles.dim}>{context} · {!inspect && last ? 'UTC · ' : ''}{source}</Text>
+      {last > 0 ? <Plot values={values} cursor={cursor} times={points.map(p => p.time)} inspect={inspect} text={text} /> : null}
+      {inspect && last > 0 ? <View style={styles.row}>
+        {[
+          { label: 'Start', target: 0 },
+          { label: 'Previous', target: cursor - 1 },
+          { label: 'Next', target: cursor + 1 },
+          { label: 'Last', target: last },
+        ].map(({ label, target }) => <Pressable key={label} accessibilityRole="button"
+          disabled={target < 0 || target > last} onPress={() => inspect(target)}
+          style={({ pressed }) => [styles.control, pressed && styles.pressed]}>
+          <Text style={[styles.link, (target < 0 || target > last) && styles.disabled]}>{label}</Text>
+        </Pressable>)}
+      </View> : null}
+      {inspect ? lines.map((line, i) => <Fragment key={line.asset.assetKey}>
+        {compare ? <View style={styles.row}>
+          <Text style={[styles.pair, { color: palette[i % palette.length] }]}>● {pair(line)}</Text>
+          <Text style={styles.number}>{formatFeedUsd(line.history.points[cursor]!.close)}</Text>
+          <Change value={values[i]![cursor]!} />
+        </View> : null}
+        <Activity line={line} cursor={cursor} />
+      </Fragment>) : null}
+    </View>
+    <MarketCredit style={styles.dim} sources={source} detail={[context, !inspect && last ? 'UTC' : ''].filter(Boolean).join(' · ')} />
   </View>;
 }
 

@@ -1,3 +1,4 @@
+import { MarketCredit } from '@/components/MarketCredit';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ContextPart, TokenContext, TokenSafetyResponse } from '@myboon/shared/tokens';
@@ -58,7 +59,7 @@ export function TokenChecks({ mint, part }: { mint: string; part: ContextPart | 
       <Text style={styles.text}>Mint authority · {authority(safety.facts.mintAuthority)}</Text>
       <Text style={styles.text}>Freeze authority · {authority(safety.facts.freezeAuthority)}</Text>
       {safety.flags.map(flag => <Text key={flag.code} style={styles.text}>{flag.label}</Text>)}
-      <Text style={styles.note}>CoinGecko · {observationTime(data.fetchedAt)}</Text>
+      <MarketCredit style={styles.note} sources="coingecko" detail={observationTime(data.fetchedAt)} />
       {data.stale && <ReadStatus label="Stale" retry={retry} />}
     </View>;
   }
@@ -72,7 +73,7 @@ export function TokenChecks({ mint, part }: { mint: string; part: ContextPart | 
       <View style={styles.line}><Text style={styles.text}>{part === 'holders' ? holderDay(row.name) : row.name}</Text><Text style={styles.value}>{row.value}</Text></View>
       {row.address && <Text selectable style={styles.note}>{row.address}</Text>}
     </View>)}
-    <Text style={styles.note}>{context.source} · {observationTime(context.fetchedAt)}</Text>
+    <MarketCredit style={styles.note} sources={context.source} detail={observationTime(context.fetchedAt)} />
     {label && <ReadStatus label={label} retry={retry} />}
   </View>;
 }

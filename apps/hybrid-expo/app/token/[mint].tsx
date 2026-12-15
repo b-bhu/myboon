@@ -1,3 +1,4 @@
+import { MarketCredit, MarketCreditGroup } from '@/components/MarketCredit';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -34,7 +35,7 @@ function History({ mint }: { mint: string }) {
       <Polyline points={coords} fill="none" stroke={tokens.colors.primaryDim} strokeWidth={2} />
     </Svg>
     <Text style={styles.note}>{closeRange(min, max)} · {points.length}/24 hourly closes</Text>
-    <Text style={styles.note}>{data.attribution} · {observationTime(data.asOf)}</Text>
+    <MarketCredit style={styles.note} sources={data.attribution} detail={observationTime(data.asOf)} />
     {(data.coverage === 'partial' || points.length < 24) && <ReadStatus label="Partial coverage" retry={retry} />}
   </View>;
 }
@@ -74,14 +75,18 @@ export default function TokenDetail() {
     </View>
     {!isTokenAddress(mint) ? <Text style={styles.text}>Invalid mint</Text> :
       <ScrollView key={mint} contentContainerStyle={{ gap: 12, paddingBottom: 40 }}>
-        <TokenOverview mint={mint} />
-        <View style={styles.panel}>
-          <Text style={styles.value}>Price history</Text>
-          <History mint={mint} />
-        </View>
+        <MarketCreditGroup style={styles.note}>
+          <TokenOverview mint={mint} />
+          <View style={styles.panel}>
+            <Text style={styles.value}>Price history</Text>
+            <History mint={mint} />
+          </View>
+        </MarketCreditGroup>
         {!!activeAddress && <WalletPosition key={activeAddress} solana={activeAddress} mint={mint} assetKey={assetKey} />}
         <View style={styles.panel}>
-          {sections.map(section => <DetailSection key={section[0]} mint={mint} section={section} />)}
+          <MarketCreditGroup style={styles.note}>
+            {sections.map(section => <DetailSection key={section[0]} mint={mint} section={section} />)}
+          </MarketCreditGroup>
         </View>
         <TokenConnections mint={mint} />
       </ScrollView>}

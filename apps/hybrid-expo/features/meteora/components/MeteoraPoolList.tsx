@@ -1,3 +1,4 @@
+import { MarketCreditGroup } from '@/components/MarketCredit';
 import { SampledRange } from './MeteoraContext';
 /**
  * Meteora's own pool list — the sliding pool table (#1112): the pool column
@@ -489,6 +490,7 @@ export function MeteoraPoolList({
           ) : null}
 
           {showTable ? (
+            <MarketCreditGroup style={{ color: METEORA_COLORS.textDim, fontSize: 12 }} detail="24h changes">
             <View style={styles.tableBody} onLayout={handleTableLayout}>
               {/* ONE horizontal scroller for every body row — the header
                   titles above slide off its x and cannot drift from it. */}
@@ -551,6 +553,7 @@ export function MeteoraPoolList({
                 ))}
               </Animated.View>
             </View>
+            </MarketCreditGroup>
           ) : null}
 
           {footer as React.ReactElement | undefined}

@@ -1,3 +1,4 @@
+import { creditFixture } from '../../components/market-credit.fixture';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
@@ -27,6 +28,7 @@ test('public token panels load independently, retry locally and ignore late read
   let finish!: () => void;
   let back = 0;
   const mocks: Record<string, unknown> = {
+    '@/components/MarketCredit': creditFixture(),
     react: React, './state': state, '@/features/token-detail/state': state,
     'react-native': { View: 'View', Pressable: 'Pressable', Text: 'Text', ScrollView: 'ScrollView',
       StyleSheet: { create: (s: unknown) => s } },
@@ -41,7 +43,7 @@ test('public token panels load independently, retry locally and ignore late read
       calls.push(path);
       const part = path.split('part=')[1];
       if (!part) return { status: 503 };
-      const data = { mint: params.mint, part, source: 'Source', fetchedAt: 123, stale: part === 'concentration',
+      const data = { mint: params.mint, part, source: 'Data by CoinGecko', fetchedAt: 123, stale: part === 'concentration',
         rows: part === 'traders' ? [{ name: 'Late trader', value: '$9' }] : [] };
       if (part === 'traders') await new Promise<void>(resolve => { finish = resolve; });
       return { ok: true, json: async () => data };
@@ -66,6 +68,8 @@ test('public token panels load independently, retry locally and ignore late read
   await press('Holder trend');
   await press('Ownership concentration');
   assert.equal(labels().filter(label => label === 'No observations · Retry').length, 2);
+  // Overview and the two expanded checks form two independent groups.
+  assert.equal(labels().filter(label => label === 'Powered by Coingecko API').length, 2);
   await press('Stale data');
   assert.equal(calls.length, 5);
   assert.ok(calls.at(-1)?.endsWith('part=concentration'));

@@ -1,3 +1,4 @@
+import { MarketCredit } from '@/components/MarketCredit';
 import { useRef, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -80,7 +81,8 @@ export function ActivityTimeline({ active, header, legacy, reports, onOpenEvent 
       {page && <>
         {!page.items.length && <Text style={s.meta}>{page.partial ? 'No events in the available sample' : 'No matching events'}</Text>}
         {page.nextCursor && !error && !loading && action('Load more', more)}
-        <Text style={s.meta}>As of {new Date(page.asOf).toLocaleString()}</Text>
+        <MarketCredit style={s.meta} sources={page.items.map(item => item.attribution)}
+          detail={'As of ' + new Date(page.asOf).toLocaleString()} />
       </>}
     </View>}
   />;

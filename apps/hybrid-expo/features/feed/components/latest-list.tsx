@@ -192,11 +192,13 @@ function ReaderList({ updateId, storageKey, active, onScroll, bottomPadding, fee
       renderItem={({ item, index: i }) => <View onLayout={event => heights.current.set(item.id, event.nativeEvent.layout.height)} style={{ paddingBottom: 12 }}>
         {i === index && index > 0 ? <Text style={styles.notice}>Your last visit</Text> : null}
         <View>
-          <Pressable accessibilityRole="button" onPress={() => open(item)}
+          <Pressable accessible={false} accessibilityRole="button" onPress={() => open(item)}
             style={({ pressed }) => [styles.post, pressed && styles.pressed]}>
-            <Identity post={item} now={now} />
-            <Text style={styles.title}>{item.headline}</Text>
-            <LatestPreview item={item} />
+            <View style={{ gap: 6 }} accessible accessibilityRole="button" onAccessibilityTap={() => open(item)}>
+              <Identity post={item} now={now} />
+              <Text style={styles.title}>{item.headline}</Text>
+              <LatestPreview item={item} />
+            </View>
             <PricePreview post={item} active={active && visible.includes(item.id)} />
           </Pressable>
           <Bookmark saved={saved.includes(item.id)} toggle={() => toggle(item.id)} />

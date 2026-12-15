@@ -1,3 +1,4 @@
+import { MarketCredit } from '@/components/MarketCredit';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { CalendarHistoryRelease, CalendarHistoryResponse } from '@myboon/shared/calendar';
@@ -65,7 +66,7 @@ function Occurrence({ row, markets, now, open, onToggle }: {
                   </Text>
                 </View>
               ))}
-              <Text style={s.caption}>Source{window.credits.length > 1 ? 's' : ''} · {window.credits.join(' · ')}</Text>
+              <MarketCredit style={s.caption} sources={window.credits} />
             </View>
           )}
         </View>
