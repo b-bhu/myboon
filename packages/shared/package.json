@@ -10,6 +10,11 @@
       "default": "./src/notifications/index.ts",
       "types": "./src/notifications/index.ts"
     },
+    "./activity-engine": {
+      "import": "./src/activity-engine.ts",
+      "default": "./src/activity-engine.ts",
+      "types": "./src/activity-engine.ts"
+    },
     "./market-data": {
       "import": "./src/market-data/index.ts",
       "default": "./src/market-data/index.ts",
