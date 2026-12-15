@@ -3,7 +3,7 @@ import type { MarketAction } from '@myboon/shared/market-data';
 import { appGroups, type CatalogEntry } from '../home/apps-catalog';
 import { resolveActions } from './takeAction.routes';
 
-type Related = { kind: 'story' | 'activity' | 'calendar'; id: string; date?: string };
+type Related = { kind: 'story' | 'activity' | 'calendar'; id: string; date?: string; activityEventId?: string };
 const groups = ['story', 'activity', 'calendar', 'phoenix', 'jupiter', 'pool', 'prediction'] as const;
 export type Group = typeof groups[number];
 export type Destinations = {
@@ -66,7 +66,8 @@ export function exploring(postSlug: string | undefined, asset: TimelineAsset | u
   const story = postSlug ? links.find(link => link.kind === 'story' && link.id === postSlug) : undefined;
   const verified = asset?.mint && editorialIdentities.some(item => item.assetKey === asset.assetKey
     && item.mint === asset.mint && item.symbol === asset.symbol);
-  const activity = verified ? links.find(link => link.kind === 'activity' && link.id && link.id === asset?.mint) : undefined;
+  const activity = verified ? links.find(link => link.kind === 'activity' && link.id && link.id === asset?.mint
+    && (link.activityEventId === undefined || (typeof link.activityEventId === 'string' && /^[a-zA-Z0-9_-]{1,180}$/.test(link.activityEventId)))) : undefined;
   const calendar = links.find(link => link.kind === 'calendar' && /^backpack:(economic|earnings):[a-f0-9]{24}$/.test(link.id)
     && link.date && /^\d{4}-\d{2}-\d{2}$/.test(link.date) && Number.isFinite(Date.parse(link.date))
     && new Date(link.date).toISOString().slice(0, 10) === link.date);

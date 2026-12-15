@@ -120,6 +120,19 @@ test('one expanded asset, ignore late replies and drop stale targets on return',
   await view.close();
 });
 
+test('Activity keeps the exact event and rejects a replaced target at tap', async () => {
+  let activityEventId = 'trade-123';
+  const view = await mount(() => ({ ...empty, related: [{ kind: 'activity', id: SOL_MINT, activityEventId }] }));
+  await view.press('Solana · Activity');
+  assert.deepEqual(JSON.parse(JSON.stringify(view.routes)), [
+    { pathname: '/feed', params: { tab: 'Activity', mint: SOL_MINT, activityEventId } },
+  ]);
+  activityEventId = 'trade-124';
+  await view.press('Solana · Activity');
+  assert.equal(view.routes.length, 1);
+  await view.close();
+});
+
 test('partial failures retry only failed groups and preserve exact related links', async () => {
   const id = 'backpack:economic:' + 'a'.repeat(24);
   const view = await mount(path => {

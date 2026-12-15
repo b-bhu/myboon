@@ -8,20 +8,33 @@ import { TokenTreemap } from './token-treemap';
 
 const c = FEED_TOKENS.colors;
 const previewSize = 5;
+const mapSize = 8;
 
 export function ActivityHeatmap({ tokens, interval, stale, open }: {
   tokens: HeatmapToken[]; interval: HeatmapInterval; stale: boolean; open: (address: string) => void;
 }) {
   const [list, setList] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const { volumeOnly, missing, source } = heatmapCoverage(tokens);
   const rows = heatmapRows(tokens);
+  const { volumeOnly } = heatmapCoverage(tokens);
+  const mapped = rows.slice(0, mapSize).map(row => row.token);
+  const { missing, source, volumeOnly: noMappedChanges } = heatmapCoverage(list ? tokens : mapped);
   const displayed = volumeOnly && !expanded ? rows.slice(0, previewSize) : rows;
   const topPool = source === 'top pool';
+  const scope = topPool ? 'top pool' : source === 'mixed' ? 'token or top pool' : 'token';
+  const count = !list && !volumeOnly && mapped.length < rows.length ? 'Top ' + mapped.length + ' of ' : '';
+  const ranking = count + rows.length + ' trending token' + (rows.length === 1 ? '' : 's');
 
   return <View style={s.section}>
+    {!volumeOnly && !list && <TokenTreemap tokens={mapped} activityRows={rows} interval={interval} height={208}
+      onPressToken={token => open(token.address)} />}
     <View style={s.heading}>
-      <Text style={s.caption}>Trending on Solana · {interval} volume</Text>
+      <View style={s.subject}>
+        <Text style={s.caption}>{ranking}{volumeOnly || list ? ' by ' : ' · Size by '}{interval} volume</Text>
+        {!volumeOnly && <Text style={s.caption}>{noMappedChanges ? 'No price changes available for these tokens' :
+          (list ? 'Price change' : 'Color shows price change') + ' (' + scope + ')'}</Text>}
+        {!volumeOnly && missing && !noMappedChanges && <Text style={s.caption}>A dash means no change data.</Text>}
+      </View>
       {!volumeOnly ? <Pressable accessibilityRole="button" onPress={() => setList(!list)} style={s.toggle}>
         <Text style={s.action}>{list ? 'Show map' : 'View list'}</Text>
       </Pressable> : null}
@@ -56,19 +69,14 @@ export function ActivityHeatmap({ tokens, interval, stale, open }: {
         onPress={() => setExpanded(!expanded)} style={[s.toggle, s.divider]}>
         <Text style={s.action}>{expanded ? 'Show fewer' : `View all ${rows.length} tokens`}</Text>
       </Pressable> : null}
-    </View> : <TokenTreemap tokens={tokens} interval={interval} height={260} onPressToken={token => open(token.address)} />}
-    {!volumeOnly ? <Text style={s.caption}>
-      {list ? '' : 'Area shows volume. '}{topPool ? 'Changes reflect each token’s top pool.' :
-        source === 'mixed' ? 'Changes use token prices or the top pool when needed.' : 'Changes reflect token prices.'}
-      {missing ? ' A dash means no change data.' : ''}
-    </Text> : null}
+    </View> : null}
   </View>;
 }
 
 const s = StyleSheet.create({
-  section: { gap: 8 },
-  heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' },
-  caption: { color: c.textDim, fontSize: 13, lineHeight: 18 },
+  section: { gap: 4 },
+  heading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
+  caption: { color: c.textDim, fontSize: 12, lineHeight: 16 },
   toggle: { minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4 },
   action: { color: c.accent, fontWeight: '600', fontSize: 14 },
   table: { backgroundColor: c.card, borderRadius: 10, paddingHorizontal: 12 },

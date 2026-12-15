@@ -191,11 +191,13 @@ function Targets({ subjectType, id, postSlug, name, asset, active, pause, return
           if (link.kind === 'story') {
             if (link.id === returnStorySlug && onReturnStory) onReturnStory();
             else router.push(storyHref(link.id));
-          } else if (link.kind === 'activity') router.push({ pathname: '/feed', params: { tab: 'Activity', mint: link.id } });
+          } else if (link.kind === 'activity') router.push({ pathname: '/feed', params: {
+            tab: 'Activity', mint: link.id, ...(link.activityEventId ? { activityEventId: link.activityEventId } : {}),
+          } });
           else router.push({ pathname: '/feed', params: { tab: 'Calendar', eventId: link.id, day: link.date } });
         }, {
           group: link.kind, valid: next => exploring(postSlug, asset, next)
-            .some(item => item.kind === link.kind && item.id === link.id && item.date === link.date),
+            .some(item => item.kind === link.kind && item.id === link.id && item.date === link.date && item.activityEventId === link.activityEventId),
         })}>
         <Text style={styles.link}>{label}{checking === link.kind ? ' · Checking…' : '  ›'}</Text>
       </Pressable>;
