@@ -2,7 +2,7 @@ import type { ActivityEvent, ActivityKind, ActivityPage } from '@myboon/shared/a
 import type { CoingeckoClient } from '../coingecko/client.js'
 
 export type Collector = (client: CoingeckoClient, now: number) => Promise<ActivityEvent[] & { partial?: boolean }>
-export type Source = Collector | { collect: Collector; cadenceMs: number; suppressMs?: number }
+export type Source = Collector | { collect: Collector; kind?: ActivityKind; cadenceMs?: number; suppressMs?: number }
 
 const HOUR = 3_600_000
 const REFRESH = 300_000
@@ -25,7 +25,7 @@ async function timed<T>(work: Promise<T>, ms: number) {
 type Entry = { event: ActivityEvent; time: number; sequence: number }
 export function createActivityEngine(client: CoingeckoClient, collectors: Source[], clock = Date.now, timeout = 11_000) {
   const sources = collectors.map(source => ({
-    ...(typeof source === 'function' ? { collect: source, cadenceMs: REFRESH, suppressMs: HOUR } : source),
+    ...(typeof source === 'function' ? { collect: source, kind: undefined, cadenceMs: REFRESH, suppressMs: HOUR } : source),
     next: 0, failed: false, partial: false,
   }))
   const counters = { attempts: 0, failed: 0, partial: 0, accepted: 0, suppressed: 0, rejected: 0 }
@@ -45,7 +45,7 @@ export function createActivityEngine(client: CoingeckoClient, collectors: Source
     const due = sources.filter(source => now >= source.next)
     if (!due.length) return
     const batches = await Promise.all(due.map(async source => {
-      source.next = now + Math.max(REFRESH, source.cadenceMs)
+      source.next = now + Math.max(REFRESH, source.cadenceMs ?? REFRESH)
       counters.attempts++
       try {
         const events = await timed(source.collect(client, now), timeout)
@@ -56,6 +56,8 @@ export function createActivityEngine(client: CoingeckoClient, collectors: Source
       } catch {
         counters.failed++
         source.failed = true
+        // Retry a failed long-cadence source at the next shared refresh, never per viewer.
+        source.next = now + REFRESH
         return []
       }
     }))
@@ -122,11 +124,13 @@ export function createActivityEngine(client: CoingeckoClient, collectors: Source
       const rows = history.filter(e => e.sequence <= ceiling && (!kind || e.event.kind === kind))
       const start = after ? rows.findIndex(e => e.event.id === after) + 1 : 0
       if (after && (!start || rows.length !== expectedRows)) return 'expired'
-      if (!rows.length && sources.every(s => s.failed)) return 'unavailable'
+      // A wallet failure must not mark an otherwise healthy pool feed as incomplete.
+      const coverage = sources.filter(s => !kind || !s.kind || s.kind === kind)
+      if (!rows.length && coverage.length && coverage.every(s => s.failed)) return 'unavailable'
       const items = rows.slice(start, start + PAGE).map(e => e.event)
       const nextCursor = rows.length > start + PAGE
         ? [kind ?? 'all', ceiling, snapshot, rows.length, items.at(-1)!.id].join('.') : null
-      return { items, nextCursor, asOf: new Date(snapshot).toISOString(), partial: sources.some(s => s.failed || s.partial) }
+      return { items, nextCursor, asOf: new Date(snapshot).toISOString(), partial: coverage.some(s => s.failed || s.partial) }
     },
   }
 }

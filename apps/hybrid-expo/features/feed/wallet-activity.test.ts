@@ -81,3 +81,24 @@ test('leaving the screen cancels the wallet activity request', async () => {
     assert.equal(sentSignal?.aborted, true);
   } finally { globalThis.fetch = original; }
 });
+
+test('wallet coverage accepts a paired window and safe gap metadata, including stale seed failures', () => {
+  const data = fixture();
+  const from = '2026-09-08T10:00:00Z';
+  const to = '2026-10-08T10:00:00Z';
+  const failure = {
+    ...data, source: 'coingecko', status: 'unavailable', stale: true, partial: true,
+    coverage: { ...data.coverage, from, to, walletCount: 0, tokens: [] },
+    gaps: ['stale_seeds'], activities: [], transfers: [], fetchedAt: null,
+    error: { code: 'PROVIDER_UNAVAILABLE', retryable: true, message: 'Wallet activity unavailable' },
+  };
+  assert.ok(isWalletActivityResult(failure));
+  for (const gaps of [null, 'rate_limited', [123], [{}]]) {
+    assert.equal(isWalletActivityResult({ ...failure, stale: false, gaps }), false);
+  }
+  for (const window of [{ from }, { to }, { from: 'invalid', to }, { from: to, to: from }, { from, to: from }]) {
+    assert.equal(isWalletActivityResult({ ...failure, coverage: { ...data.coverage, ...window } }), false);
+  }
+  assert.equal(isWalletActivityResult({ ...failure, transfers: [{}] }), false);
+  assert.equal(isWalletActivityResult({ ...failure, stale: false, gaps: ['future_code'] }), true);
+});

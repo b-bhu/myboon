@@ -22,9 +22,16 @@ export function isWalletActivityResult(value: unknown): value is WalletActivityR
     || !Array.isArray(data.coverage.tokens) || data.coverage.tokens.length > 3 || !data.coverage.tokens.every(token)
     || new Set(data.coverage.tokens.map((row) => row.address)).size !== data.coverage.tokens.length
     || !Array.isArray(data.activities) || data.activities.length > 20) return false;
+  const { from, to } = data.coverage;
+  if ((from !== undefined || to !== undefined) && (!iso(from) || !iso(to) || !from.includes('T') || !to.includes('T') || Date.parse(from) >= Date.parse(to))) return false;
+  if (data.gaps !== undefined && (!Array.isArray(data.gaps) || !data.gaps.every(code => typeof code === 'string'))) return false;
   if (data.error && (typeof data.error.code !== 'string' || typeof data.error.retryable !== 'boolean' || typeof data.error.message !== 'string')) return false;
+  if (data.status === 'unavailable') {
+    return (!data.stale || (data.source === 'coingecko' && data.gaps?.includes('stale_seeds') === true))
+      && data.activities.length === 0 && !!data.error
+      && (data.transfers === undefined || (Array.isArray(data.transfers) && !data.transfers.length));
+  }
   if ((data.status === 'stale') !== data.stale || (data.status === 'partial' && !data.partial)) return false;
-  if (data.status === 'unavailable') return data.activities.length === 0 && !!data.error;
   if (!iso(data.fetchedAt)) return false;
   const covered = new Set(data.coverage.tokens.map((row) => row.address));
   const sample = new Set<string>();

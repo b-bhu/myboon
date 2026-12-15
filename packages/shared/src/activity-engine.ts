@@ -15,6 +15,8 @@ export type ActivityEvent = {
   /** Verified Solana mint and pool only. */
   mint?: string
   pool?: string
+  quoteMint?: string
+  dex?: string
   symbol?: string
   metric: { label: string; value: number; unit: 'usd' | 'rank' | 'score' | 'percent'; signed?: boolean }
   pressure?: { buyUsd: number; sellUsd: number; previousSellPct?: number }
@@ -22,7 +24,7 @@ export type ActivityEvent = {
   summary: string
   coverage: string
   facts: { label: string; value: string; mint?: string }[]
-  sectors?: { name: string; volumeUsd: number }[]
+  sectors?: { categoryId?: string; name: string; volumeUsd: number }[]
   attribution: string
 }
 

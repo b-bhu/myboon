@@ -27,7 +27,7 @@ export const attention: Collector = async (client, now) => {
     }
     items.push({
       id: signal + '_' + response.fetchedAt, signal, kind: 'discovery', observedAt: iso(response.fetchedAt),
-      mint: p.base, pool: p.pool, symbol: p.symbol, subject: p.venue + ' · ' + p.pair, window: 'Search snapshot',
+      mint: p.base, quoteMint: p.quote, dex: p.dex, pool: p.pool, symbol: p.symbol, subject: p.venue + ' · ' + p.pair, window: 'Search snapshot',
       headline: p.pair + ' ranks #' + p.rank + ' in pool searches',
       metric: { label: 'Search rank', value: p.rank, unit: 'rank' },
       summary: p.volume ? 'Traders exchanged ' + usd.format(p.volume) + ' in this pool over the last day. Turnover includes both buying and selling.'
@@ -54,7 +54,7 @@ export const sectors: Collector = async (client, now) => {
       seen.add(p.pool)
       return [{ ...p, volume }]
     })
-    return { name, pools, at: res.fetchedAt, volumeUsd: pools.reduce((n,p) => n + p.volume, 0) }
+    return { categoryId: category, name, pools, at: res.fetchedAt, volumeUsd: pools.reduce((n,p) => n + p.volume, 0) }
   }))
   const observed = slices.filter(s => s.pools.length).sort((a,b)=> b.volumeUsd - a.volumeUsd)
   if (observed.length < 2) return []
@@ -72,7 +72,7 @@ export const sectors: Collector = async (client, now) => {
     headline: lead.volumeUsd === observed[1]!.volumeUsd ? 'Solana sector turnover in focus' : lead.name + ' leads turnover in the Solana sample',
     window: '24h', subject: 'Solana · ' + all.size + ' sampled pools',
     metric: { label: lead.name + ' turnover', unit: 'usd', value: lead.volumeUsd },
-    sectors: observed.map(({ name,volumeUsd }) => ({name,volumeUsd})), facts,
+    sectors: observed.map(({ categoryId, name, volumeUsd }) => ({ categoryId, name, volumeUsd })), facts,
     summary: 'Across the sampled sectors, ' + usd.format(combined) + ' changed hands. Overlapping pools count once in that total. The breakdown below covers ' + lead.name + '.',
     coverage: 'Solana pools among the first 20 global pools by turnover in each tracked sector. Missing values are excluded. These are sample totals.',
     attribution

@@ -119,3 +119,20 @@ test('partial coverage keeps missing changes ranked and rejects conflicting toke
     [b, -100, 'token'],
   ])
 })
+
+test('ambiguous trending pool identity is partial and cannot contribute turnover', async () => {
+  for (const trending of [
+    [{ ...pool(), id: 'ethereum_' + x }],
+    [{ ...pool(), type: 'token' }],
+    [pool(x, a, a)],
+    [pool(), pool(x, b, a)],
+    [pool(x, b, a), pool()],
+    [{ ...pool(), relationships: { ...pool().relationships, base_token: { data: ref(a, 'pool') } } }],
+  ]) {
+    const service = fixture([token(), token(b)], [], trending)
+    const result = await service.getHeatmap('24h')
+    assert.equal(result.status, 'partial')
+    assert.deepEqual(result.tokens, [])
+    assert.equal(service.calls.length, 1)
+  }
+})

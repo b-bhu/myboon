@@ -18,7 +18,8 @@ function validEvent(e: ActivityEvent): boolean {
     || (e.symbol != null && !nonempty(e.symbol))
     || !Array.isArray(e.facts) || !e.facts.every(f => f && nonempty(f.label) && nonempty(f.value))) return false;
   if (e.sectors != null && (e.kind !== 'sectors' || !Array.isArray(e.sectors)
-    || !e.sectors.every(row => row && nonempty(row.name) && Number.isFinite(row.volumeUsd) && row.volumeUsd >= 0))) return false;
+    || !e.sectors.every(row => row && nonempty(row.name)
+      && (row.categoryId == null || validId(row.categoryId)) && Number.isFinite(row.volumeUsd) && row.volumeUsd >= 0))) return false;
   const p = e.pressure;
   return p == null || (e.kind === 'trades' && Number.isFinite(p.buyUsd + p.sellUsd) && p.buyUsd >= 0 && p.sellUsd >= 0
     && p.buyUsd + p.sellUsd > 0 && (p.previousSellPct == null ||

@@ -15,6 +15,10 @@ export function amount(raw: unknown) {
   if (value > 0 && value <= Number.MAX_SAFE_INTEGER) return value
 }
 
+export function supportsLiquidity(dex?: string) {
+  return dex === 'pumpswap' || dex === 'meteora-damm-v2' || dex === 'meteora-dynamic-amm-v2'
+}
+
 function mint(id?: string) {
   if (typeof id === 'string' && id.startsWith('solana_') && validMint(id.slice(7))) return id.slice(7)
 }
@@ -61,7 +65,7 @@ export async function discovery(client: CoingeckoClient, now: number): Promise<A
         at < now - 60_000 || (fresh ? !(created <= at && created >= at - 86_400_000) : rank > 3)) continue
     const signal = (fresh ? 'new-' : 'trending-') + pool
     events.push({
-      id: signal + '-' + (fresh ? created : at), signal, kind: 'discovery', pool, mint: base, symbol,
+      id: signal + '-' + (fresh ? created : at), signal, kind: 'discovery', pool, mint: base, quoteMint: p.quote, dex: p.dex, symbol,
       observedAt: iso(fresh ? created : at), subject: venue + ' · Solana', window: fresh ? 'Since open' : '24h',
       headline: fresh ? 'A new ' + pair + ' pool opens on ' + venue : pair + ' ranks #' + rank + ' among trending Solana pools',
       metric: fresh ? { label: 'Liquidity', value: reserve, unit: 'usd' } :

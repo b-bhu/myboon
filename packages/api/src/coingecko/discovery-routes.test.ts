@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { SOL_MINT as mint, SOL_POOL as pool } from '@myboon/shared/latest-updates'
 import { USDC_MINT as quote, iso } from './market-reads.js'
 import type { CoingeckoClient } from './client.js'
+import { discovery } from '../activity-engine/discovery.js'
 import { discoveryRoutes } from './discovery-routes.js'
 import { createCoinHeatmap } from '../market-heatmap/coingecko.js'
 import { coinWalletActivity } from '../wallet-activity/coingecko.js'
@@ -132,4 +133,80 @@ test('gated indicators reject live reads until enabled. Revisions replace earlie
   const value={observedAt:iso(now),scale:'0–100',value:44}
   const result=await indicator('sentiment',{read:async()=>({...base,items:[value]}),maxAgeMs:1},now)
   assert.deepEqual(result.items,[value])
+})
+
+test('retained discovery verifies DAMM v2, pair identity and scoped event cursors',async()=>{
+  const damm={...p,relationships:{...p.relationships,dex:ref('meteora-damm-v2')},
+    attributes:{...p.attributes,reserve_in_usd:'250000',volume_usd:{h24:'450000'}}}
+  const [event]=await discovery(fixture(()=>({data:[damm]})).client,now)
+  assert.equal(event.quoteMint,quote)
+  assert.equal(event.dex,'meteora-damm-v2')
+  const add={id:'1',attributes:{kind:'add',base_token_address:mint,quote_token_address:quote,
+    block_timestamp:iso(now),volume_in_usd:'12'}}
+  const {client,calls}=fixture(()=>({data:[add,add,
+    {id:'2',attributes:{...add.attributes,kind:'remove',quote_token_address:mint}}],
+    meta:{next_cursor:'next'}}))
+  const routes=discoveryRoutes(client,{},id=>id===event.id?event:
+    id==='dlmm'?{...event,id,dex:'meteora-dlmm'}:undefined)
+  const path='/market/discovery/solana/'+pool+'/liquidity?eventId='
+  for(const id of ['dlmm','expired']){
+    assert.equal((await (await routes.request(path+id)).json()).coverage,'unsupported')
+  }
+  assert.equal((await routes.request(path+event.id+'&cursor=forged')).status,400)
+  assert.equal(calls.length,0)
+  const page=await (await routes.request(path+event.id)).json()
+  assert.equal(page.coverage,'partial')
+  assert.deepEqual(page.items.map((item:{id:string})=>item.id),['1'])
+  assert.ok(page.nextCursor)
+  const cursor='&cursor='+page.nextCursor
+  assert.equal((await routes.request(path+'dlmm'+cursor)).status,400)
+  const repeated=await (await routes.request(path+event.id+cursor)).json()
+  assert.equal(repeated.nextCursor,null)
+  assert.equal(repeated.coverage,'partial')
+  assert.equal(calls.length,2)
+})
+
+test('malformed pools cannot authorize liquidity, missing pagination cannot confirm empty',async()=>{
+  const {client,calls}=fixture(path=>path.includes('liquidity_events')?{data:[]}:
+    path.includes('trending_pools')?{data:[p]}:{data:[
+      {...p,id:'eth_'+pool},
+      {...p,relationships:{...p.relationships,quote_token:ref('solana_invalid')}},
+      {...p,relationships:{...p.relationships,dex:ref('meteora-dlmm')}}]})
+  const routes=discoveryRoutes(client)
+  const path='/market/discovery/solana/'+pool+'/liquidity'
+  assert.equal((await (await routes.request('/market/discovery?kind=new')).json()).items.length,1)
+  assert.equal((await (await routes.request(path)).json()).coverage,'unsupported')
+  assert.equal(calls.length,1)
+  await routes.request('/market/discovery?kind=trending')
+  assert.equal((await (await routes.request(path)).json()).coverage,'partial')
+})
+
+test('Solana sector pagination survives a full foreign page and keeps missing turnover unknown',async()=>{
+  const client:CoingeckoClient={async get<T>(path:string,query:Parameters<CoingeckoClient['get']>[1]){
+    assert.equal(path,'/onchain/categories/ai/pools')
+    assert.equal(query.sort,'h24_volume_usd_desc')
+    const sol={...p,attributes:{address:pool,h24_volume_usd:'-12',pool_created_at:iso(now+60000)}}
+    const data=query.page===1?Array.from({length:20},(_,i)=>searchPool(i,i)):[sol,sol]
+    return {ok:true,stale:false,fetchedAt:now,data:{data} as T}
+  }}
+  const routes=discoveryRoutes(client)
+  const path='/market/activity/sectors?categoryId=ai'
+  const page=await (await routes.request(path)).json()
+  assert.deepEqual(page.constituents,[])
+  assert.equal(page.nextCursor,'2')
+  const next=await (await routes.request(path+'&cursor='+page.nextCursor)).json()
+  assert.equal(next.constituents.length,1)
+  assert.equal(next.constituents[0].volumeUsd,null)
+  assert.equal(next.constituents[0].createdAt,undefined)
+  assert.equal(next.nextCursor,null)
+  assert.equal((await routes.request(path+'&cursor=11')).status,400)
+})
+
+test('a valid liquidity continuation alone does not mean observations were dropped',async()=>{
+  const {client}=fixture(path=>path.includes('liquidity_events')?{data:[],meta:{next_cursor:'more'}}:{data:[p]})
+  const routes=discoveryRoutes(client)
+  await routes.request('/market/discovery?kind=trending')
+  const body=await (await routes.request('/market/discovery/solana/'+pool+'/liquidity')).json()
+  assert.equal(body.coverage,'page')
+  assert.ok(body.nextCursor)
 })

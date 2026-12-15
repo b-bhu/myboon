@@ -103,3 +103,27 @@ test('legacy trade-only samples do not invent transfers or selection roles', asy
   assert.doesNotMatch(view.text(), /transfers|Why these wallets/i);
   await view.close();
 });
+
+test('partial wallet samples name the gaps and window without implying zero events or exposing provider text', async () => {
+  const view = await render({
+    ...sample, status: 'partial', partial: true, activities: [],
+    streams: { trades: 'partial', transfers: 'ready' },
+    coverage: { ...sample.coverage, from: '2026-09-05T12:00:00Z', to: sample.fetchedAt! },
+    gaps: ['rate_limited', 'incomplete_history', 'rate_limited', 'secret detail', 'constructor'],
+  });
+  assert.match(view.text(), /trades incomplete · 4 transfers.*Sample window.*As of/);
+  assert.match(view.text(), /Request limit reached · Some history is missing · Other coverage gaps/);
+  assert.doesNotMatch(view.text(), /0 trades|secret detail|constructor|Request limit reached.*Request limit reached/);
+  await view.close();
+});
+
+test('unavailable wallet samples show requested dates and seed failure with no counts or freshness claim', async () => {
+  const view = await render({
+    ...sample, status: 'unavailable', stale: true, partial: true, fetchedAt: null,
+    activities: [], transfers: [], gaps: ['stale_seeds'],
+    coverage: { ...sample.coverage, from: '2026-09-05T12:00:00Z', to: sample.fetchedAt! },
+  });
+  assert.match(view.text(), /Wallet activity unavailable.*Requested window.*Token sample is out of date.*Data by Coingecko API/);
+  assert.doesNotMatch(view.text(), /sampled wallet|As of|trades|transfers|Why these wallets/);
+  await view.close();
+});
