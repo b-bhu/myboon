@@ -1,3 +1,4 @@
+import { MarketCredit } from '@/components/MarketCredit';
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MarketChartToolbar } from '@/features/charts/market-chart-toolbar';
@@ -133,7 +134,7 @@ export function StoryMarketsSection({ story, market, onMarketChange, refreshRevi
       {!hasPrice && onRetryQuote ? <Pressable accessibilityRole="button" onPress={() => onRetryQuote(spot)} hitSlop={8}>
         <Text style={styles.retry}>Retry price</Text>
       </Pressable> : null}
-      <Text style={styles.body}>{spot ? 'Data by Coingecko API' : 'Hyperliquid'}</Text>
+      {(hasPrice || chart) && <MarketCredit style={styles.body} sources={spot ? 'coingecko' : 'Hyperliquid'} />}
     </View>
     {at >= 0 ? <Text style={styles.close}>{range.label} close {dollars(candles[at]!.close)} · {storyChartTime(candles[at]!.timeMs + step)}</Text> : null}
     <View style={styles.plot} onLayout={e => setWidth(e.nativeEvent.layout.width)}>

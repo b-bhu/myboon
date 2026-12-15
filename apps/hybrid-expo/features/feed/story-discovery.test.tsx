@@ -1,3 +1,4 @@
+import { creditFixture } from '../../components/market-credit.fixture';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -160,7 +161,7 @@ test('only visible primary sparks refetch on refresh, rejecting old windows and 
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,
   } });
   const loaded = {} as typeof import('./components/TopicMosaic');
-  runInNewContext(outputText, { React, Date, AbortController, exports: loaded, require: (id: string) => mocks[id] });
+  runInNewContext(outputText, { React, Date, AbortController, exports: loaded, require: (id: string) => id === '@/components/MarketCredit' ? creditFixture() : mocks[id] });
   const story = row('a');
   story.markets = [{ symbol: 'BTC', displaySymbol: 'BTC', displayName: 'Bitcoin', rank: 1, price: 10, change24hPct: 1, asOf: now.toISOString() }];
   const render = (revision: number, active = true) => <loaded.TopicMosaic now={now} stories={[story]} active={active} revision={revision} />;
@@ -179,6 +180,11 @@ test('only visible primary sparks refetch on refresh, rejecting old windows and 
   await act(async () => requests[2]!.resolve(candles.map(c => ({ ...c, timeMs: c.timeMs - 24 * hour }))));
   assert.equal(paths(), 0);
   assert.deepEqual(requests.map(r => r.symbol), ['BTC', 'BTC', 'BTC']);
+  const credits = () => view.root.findAllByProps({ children: 'Powered by CoinGecko API' });
+  assert.equal(credits().length, 0);
+  story.markets = [{ ...story.markets[0]!, symbol: 'coin:bitcoin' }];
+  await act(() => view.update(render(4)));
+  assert.equal(credits().length, 1);
   await act(() => view.unmount());
 });
 
@@ -203,7 +209,7 @@ test('a reopened, reranked tile restores its group and measured position once', 
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,
   } });
   const loaded = {} as typeof import('./AllStoriesScreen');
-  runInNewContext(outputText, { React, exports: loaded, require: (id: string) => mocks[id] });
+  runInNewContext(outputText, { React, exports: loaded, require: (id: string) => id === '@/components/MarketCredit' ? creditFixture() : mocks[id] });
   const jumps: { index: number; viewOffset?: number }[] = [];
   let view!: ReactTestRenderer;
   await act(async () => {

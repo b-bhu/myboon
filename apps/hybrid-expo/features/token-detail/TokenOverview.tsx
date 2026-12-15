@@ -1,3 +1,4 @@
+import { MarketCredit } from '@/components/MarketCredit';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { TokenContext } from '@myboon/shared/tokens';
@@ -17,7 +18,7 @@ export function TokenOverview({ mint }: { mint: string }) {
         <Text style={row.name === 'Price' ? overview.price : styles.value}>{row.value}</Text>
       </View>)}
       {!!context.note && <Text style={styles.note}>{context.note}</Text>}
-      <Text style={styles.note}>{context.source} · {observationTime(context.fetchedAt)}</Text>
+      <MarketCredit style={styles.note} sources={context.source} detail={observationTime(context.fetchedAt)} />
       {label && <ReadStatus label={label} retry={retry} />}
     </>}
     <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}>

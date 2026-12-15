@@ -1,3 +1,4 @@
+import { MarketCreditScope, MarketCreditSummary } from '@/components/MarketCredit';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { TimelineUpdate } from '@myboon/shared/latest-updates';
 import { Bookmark, Identity } from './update-header';
@@ -161,6 +162,7 @@ function ReaderList({ updateId, storageKey, active, onScroll, bottomPadding, fee
         <Text style={styles.link}>Saved updates</Text>
       </Pressable>
     </View>
+    <MarketCreditSummary style={styles.small} />
     {error === 'head' ? <FeedSectionState title="Updates unavailable"
       text={rows.length ? 'Showing the last loaded updates.' : undefined} onRetry={() => void load()} /> : null}
   </View>;
@@ -171,7 +173,7 @@ function ReaderList({ updateId, storageKey, active, onScroll, bottomPadding, fee
       onPress={jumpToLatest}>
       <Text style={styles.link}>↑ {newIndex > 0 ? newIndex + ' new updates' : 'New updates'}</Text>
     </Pressable> : null}
-    <FlatList ref={ref} data={rows} extraData={now} keyExtractor={item => item.id}
+    <MarketCreditScope><FlatList ref={ref} data={rows} extraData={now} keyExtractor={item => item.id}
       contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: bottomPadding }}
       maintainVisibleContentPosition={newest ? maintainPosition : maintainTop}
       viewabilityConfig={viewabilityConfig} onViewableItemsChanged={viewChanged}
@@ -192,17 +194,19 @@ function ReaderList({ updateId, storageKey, active, onScroll, bottomPadding, fee
       renderItem={({ item, index: i }) => <View onLayout={event => heights.current.set(item.id, event.nativeEvent.layout.height)} style={{ paddingBottom: 12 }}>
         {i === index && index > 0 ? <Text style={styles.notice}>Your last visit</Text> : null}
         <View>
-          <Pressable accessibilityRole="button" onPress={() => open(item)}
+          <Pressable accessible={false} accessibilityRole="button" onPress={() => open(item)}
             style={({ pressed }) => [styles.post, pressed && styles.pressed]}>
-            <Identity post={item} now={now} />
-            <Text style={styles.title}>{item.headline}</Text>
-            <LatestPreview item={item} />
+            <View style={{ gap: 6 }} accessible accessibilityRole="button" onAccessibilityTap={() => open(item)}>
+              <Identity post={item} now={now} />
+              <Text style={styles.title}>{item.headline}</Text>
+              <LatestPreview item={item} />
+            </View>
             <PricePreview post={item} active={active && visible.includes(item.id)} />
           </Pressable>
           <Bookmark saved={saved.includes(item.id)} toggle={() => toggle(item.id)} />
         </View>
       </View>}
-    />
+    /></MarketCreditScope>
     <FeedSheet visible={active && !!menu && !post} onClose={closeMenu}
       detail={{ toolbar: menuToolbar, maxHeight: Math.min(height * 0.94, height - insets.top) }}>
       <View style={{ paddingLeft: 16 + insets.left, paddingRight: 16 + insets.right, paddingBottom: 28 + insets.bottom }}>

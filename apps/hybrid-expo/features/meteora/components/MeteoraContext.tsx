@@ -1,3 +1,4 @@
+import { MarketCredit, MarketCreditGroup, useMarketCredit } from '@/components/MarketCredit';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { MarketHistory } from '@myboon/shared/market-data';
@@ -63,6 +64,7 @@ export function SampledRange({ pair, min, max, compact = false }: {
   const change = closes && change24h(closes, now);
   const end = historyWindow(now).to;
   const stale = !!data && !(Date.parse(data.asOf) >= Date.parse(end));
+  useMarketCredit(compact && change != null && /coingecko/i.test(data?.attribution ?? ''));
   if (compact) {
     const label = !enabled ? '24h change' : change == null ? data ? 'Unavailable' : state
       : (change > 0 ? '+' : '') + change.toFixed(1) + '%';
@@ -78,8 +80,9 @@ export function SampledRange({ pair, min, max, compact = false }: {
     <Line text={closes ? summary : state} retry={(!sample || stale) && state !== 'Loading…' ? retry : undefined} />
     {closes && <Text style={styles.note}>
       {closes.size}/{EXPECTED} valid · {EXPECTED - closes.size} gaps · through {end.slice(0, 16).replace('T', ' ')} UTC
-      {stale ? ' · Stale' : ''} · {data?.attribution}
+      {stale ? ' · Stale' : ''}
     </Text>}
+    {closes && <MarketCredit style={styles.note} sources={data?.attribution} />}
   </View>;
 }
 
@@ -87,6 +90,7 @@ function Safety({ token }: { token: Token }) {
   const { data, state, retry } = useRead<TokenSafetyResponse>('/tokens/' + encodeURIComponent(token.address) + '/safety');
   const safe = data?.status === 'ok' && data.safety?.token?.address === token.address && Array.isArray(data.safety.flags)
     ? data.safety : null;
+  useMarketCredit(!!safe);
   return <Line text={token.symbol + ' · ' + (safe && data?.status === 'ok'
     ? [safe.risk === 'unknown' ? 'Risk unknown' : safe.risk + ' risk', ...safe.flags.map(flag => flag.label),
       data.stale ? 'Stale' : new Date(data.fetchedAt).toLocaleTimeString()].join(' · ') : state)}
@@ -98,10 +102,11 @@ export function PoolActivity({ pool, x, y }: { pool: string; x: Token; y: Token 
   const { data, state, retry } = useRead<MeteoraPoolTradesResponse>('/meteora/pools/' + encodeURIComponent(pool) + '/trades?limit=5');
   const trades = data?.status === 'ok' && Array.isArray(data.trades) ? data.trades : null;
   return <View style={styles.context}>
+    <MarketCreditGroup style={styles.note}>
     <Text style={styles.title}>Token safety</Text>
     <Safety token={x} />
     <Safety token={y} />
-    <Text style={styles.title}>Recent trades · CoinGecko</Text>
+    <Text style={styles.title}>Recent trades</Text>
     {!trades ? <Line text={state} retry={state === 'Loading…' ? undefined : retry} /> : <>
       {data?.status === 'ok' && data.stale && <Line text="Stale" retry={retry} />}
       {trades.length === 0 && <Line text="No recent trades" retry={retry} />}
@@ -109,6 +114,8 @@ export function PoolActivity({ pool, x, y }: { pool: string; x: Token; y: Token 
         text={[trade.side, Number.isFinite(trade.valueUsd) ? '$' + trade.valueUsd!.toFixed(2) : '—',
           new Date(trade.at).toLocaleTimeString()].join('   ·   ')} />)}
     </>}
+    {trades && <MarketCredit style={styles.note} sources="coingecko" />}
+    </MarketCreditGroup>
   </View>;
 }
 

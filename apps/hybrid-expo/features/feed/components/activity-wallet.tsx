@@ -1,3 +1,4 @@
+import { MarketCredit } from '@/components/MarketCredit';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -136,7 +137,7 @@ export function WalletRows({ data }: { data: WalletActivityResult }) {
     <View style={s.summary}>
       <Text style={s.title}>Wallet activity unavailable</Text>
       <Coverage data={data} />
-      <Text style={s.meta}>{data.source === 'birdeye' ? 'Birdeye' : 'Data by Coingecko API'}</Text>
+      <MarketCredit style={s.meta} sources={data.source === 'birdeye' ? 'Birdeye' : 'coingecko'} />
     </View>
   );
   const { walletCount, lookbackDays, tokens } = data.coverage;
@@ -167,7 +168,7 @@ export function WalletRows({ data }: { data: WalletActivityResult }) {
         </>
       )}
       <Selection data={data} unit={unit} />
-      <Text style={s.meta}>{data.attribution || (data.source === 'birdeye' ? 'Birdeye' : 'CoinGecko')}</Text>
+      <MarketCredit style={s.meta} sources={data.source === 'birdeye' ? 'Birdeye' : 'coingecko'} />
     </>
   );
 }

@@ -1,3 +1,4 @@
+import { creditFixture } from '../../components/market-credit.fixture';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -32,7 +33,7 @@ async function render() {
     },
   };
   const exports = {} as typeof import('./components/activity-macro');
-  runInNewContext(code, { exports, React, AbortController, require: (id: string) => mocks[id] });
+  runInNewContext(code, { exports, React, AbortController, require: (id: string) => id === '@/components/MarketCredit' ? creditFixture() : mocks[id] });
   const view = (active: boolean) => React.createElement(exports.ActivityMacro, { active });
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(view(true)); });

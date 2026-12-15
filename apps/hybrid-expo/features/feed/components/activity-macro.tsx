@@ -1,3 +1,4 @@
+import { MarketCredit } from '@/components/MarketCredit';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
@@ -160,7 +161,7 @@ function Tile({ source }: { source: ReturnType<typeof useIndicator> }) {
       </View>
       {item?.facts}
       <Text style={s.source}>{result.provider} · {result.scope} · As of {timestamp(result.asOf)}</Text>
-      <Text style={s.meta}>{result.attribution} · Updated {timestamp(result.updatedAt)}</Text>
+      <MarketCredit standalone style={s.meta} sources={result.attribution} detail={'Updated ' + timestamp(result.updatedAt)} />
     </FeedSheet>}
   </>;
 }
@@ -170,11 +171,15 @@ function Strip() {
   const funds = useIndicator('us-etf-flows');
   const visible = [sentiment, funds].filter(source => source.result !== undefined);
   if (!visible.length) return null;
-  return <View style={s.strip}>
+  const credits = visible.flatMap(({ result }) => result && result !== 'loading' && /coingecko/i.test(result.attribution)
+    ? [result.attribution] : []);
+  return <><View style={s.strip}>
     {visible.map((source, index) => <View key={source.kind} style={[s.cell, index > 0 && s.divider]}>
       <Tile source={source} />
     </View>)}
-  </View>;
+  </View>
+    <MarketCredit style={s.meta} sources={credits} />
+  </>;
 }
 
 export function ActivityMacro({ active }: { active: boolean }) {

@@ -1,6 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {reconcile} from './performance.js'
+import {readPerformance,reconcile} from './performance.js'
+import type {CoingeckoClient} from '../coingecko/client.js'
+
+test('native SOL uses the global USD closes and keeps the unsupported portfolio total unknown', async () => {
+  const end=Date.UTC(2025,0,1,12)
+  const start=end-3600000
+  const paths:string[]=[]
+  const client:CoingeckoClient={async get<T>(path:string){
+    paths.push(path)
+    return {ok:true,stale:false,fetchedAt:end,data:[[start,50,50,50,50],[end,55,55,55,55]] as T}
+  }}
+  const period={solana:'owner',from:new Date(start).toISOString(),to:new Date(end).toISOString()}
+  const result=await readPerformance(period,{
+    asOf:period.to,events:[],gaps:[],native:{opening:2000000000n,closing:2000000000n},
+  },client)
+  assert.deepEqual(paths,['/coins/solana/ohlc/range'])
+  assert.equal(Number(result.byPosition[0]?.market),10)
+  assert.equal(result.delta,null)
+})
 test('only quantities held between verified events contribute, internal moves cancel and the remainder stays visible',()=>{
   const result=reconcile({opening:'10',closing:'51',segments:[
     {quantityRaw:'1',decimals:0,from:'10',to:'12'},

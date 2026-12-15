@@ -3,12 +3,22 @@ import assert from 'node:assert/strict';
 import type { TimelineAsset, TimelinePage, TimelineUpdate } from '@myboon/shared/latest-updates';
 import type { MarketHistory } from '@myboon/shared/market-data';
 import { SOL_MINT, SOL_POOL } from '@myboon/shared/latest-updates';
-import { playback, validActivity, validIntent, validateHistory, activityThrough, comparable } from './inline-replay';
+import { replayUnavailable, playback, validActivity, validIntent, validateHistory, activityThrough, comparable } from './inline-replay';
 import { parseTimeline, readPosition, refreshTimeline, timeline } from './timeline';
 import { resolveActions } from './takeAction.routes';
 import { subscribeHistory } from './use-replay';
 
 const h = 3600000;
+test('missing Replay data distinguishes an open hour, a gap and archived history', () => {
+  const start = Date.UTC(2026, 11, 15, 10);
+  const post = new Date(start + h - 1000).toISOString();
+  assert.match(replayUnavailable('since', post, start + h - 1), /first hourly price/);
+  for (const hours of [1, 743]) {
+    assert.match(replayUnavailable('since', post, start + hours * h), /incomplete/);
+  }
+  assert.match(replayUnavailable('since', post, start + 744 * h), /outside/);
+  assert.match(replayUnavailable('at', post, start + 744 * h), /No complete/);
+});
 test('older APIs still provide readable updates, without assuming market intent or masking an outage', async () => {
   const original = globalThis.fetch;
   const calls: string[] = [];

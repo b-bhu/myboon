@@ -1,3 +1,4 @@
+import { MarketCredit } from '@/components/MarketCredit';
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -89,7 +90,16 @@ export function TopicMosaic({ stories, now, active = true, revision = 0, onOpen,
       />
     );
   };
-  return <TileGrid grid={grid} placements={group.placements} renderTile={renderTile} />;
+  const spot = group.placements.some(({ index, kind }) => {
+    const story = group.items[index];
+    const market = story && shownMarket(story);
+    return market?.symbol.startsWith('coin:') && (market.change24hPct !== null ||
+      ((kind === 'large' || kind === 'tall') && (sparks[market.symbol]?.length ?? 0) >= 2));
+  });
+  return <>
+    <TileGrid grid={grid} placements={group.placements} renderTile={renderTile} />
+    {spot && <MarketCredit style={{ color: FEED_TOKENS.colors.textDim, fontSize: 12, marginTop: 6 }} sources="coingecko" />}
+  </>;
 }
 
 function TileGrid({ placements, renderTile, grid }: {

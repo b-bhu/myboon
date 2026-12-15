@@ -1,3 +1,4 @@
+import { MarketCredit } from '@/components/MarketCredit';
 import { ActivityMacro } from './components/activity-macro';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -127,7 +128,7 @@ function Movements({pool, eventId}:{pool:string; eventId?:string}) {
     {incomplete ? <Text style={s.meta}>Event coverage incomplete</Text>
       : !items.size && !last.nextCursor && <Text style={s.meta}>No liquidity events in this sample</Text>}
     {controls}
-    <Text style={s.meta}>{last.attribution}</Text>
+    <MarketCredit style={s.meta} sources={last.attribution} />
   </>;
 }
 
@@ -143,7 +144,7 @@ function PoolList({path}:{path:string}) {
     <PoolRows items={[...pools.values()]} />
     {!pools.size && <Text style={s.meta}>{last.nextCursor ? 'No matching pools on these pages' : 'No results in this sample'}</Text>}
     {controls}
-    <Text style={s.meta}>{last.attribution}</Text>
+    <MarketCredit style={s.meta} sources={last.attribution} />
   </>;
 }
 
@@ -265,7 +266,7 @@ function CategoryList({path}:{path:string}){
     {!data.items?.length&&!data.categories?.length?<Text style={s.meta}>No results in this sample</Text>:null}
     <View style={s.wrap}>{page?<Chip label="First page" onPress={()=>setPage(undefined)}/>:null}
       {data.nextCursor?<Chip label="Next page" onPress={()=>setPage(data.nextCursor??undefined)}/>:null}</View>
-    <Text style={s.meta}>{data.attribution}</Text>
+    <MarketCredit style={s.meta} sources={data.attribution} />
   </>}</Remote>;
 }
 export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
@@ -302,7 +303,8 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
     </View>
     {tokens.length?<><ActivityHeatmap key={interval} tokens={tokens} interval={interval} stale={!!sample?.stale} open={open}/>
       {tokens.some(t=>t.volumeScope==='sampled pools')?<Text style={s.meta}>Sampled pool volume used where token totals are missing</Text>:null}
-      <Text style={s.meta}>{data?.attribution} · {data?.fetchedAt ? new Date(data.fetchedAt).toLocaleTimeString(undefined, {hour:'numeric',minute:'2-digit'}) : ''}{data?.partial && !sample?.stale ? ' · Partial sample' : ''}</Text>
+      <MarketCredit style={s.meta} sources={data?.source === 'jupiter' ? 'Jupiter' : data?.attribution}
+        detail={(data?.fetchedAt ? new Date(data.fetchedAt).toLocaleTimeString(undefined, {hour:'numeric',minute:'2-digit'}) : '') + (data?.partial && !sample?.stale ? ' · Partial sample' : '')} />
     </>:loading?<View accessible accessibilityState={{busy:true}} accessibilityLabel="Loading heatmap" style={{height:260,borderRadius:8,backgroundColor:c.card}}/>:<Text style={s.meta}>{sample && data?.status==='ready'?'No volume in this interval':'Sample unavailable'}</Text>}
     {error||(!tokens.length&&!loading)||sample?.stale||data?.partial?<Chip label="Refresh sample" onPress={()=>void load()}/>:null}
     <ActivityMacro active={active} />

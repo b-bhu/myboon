@@ -1,3 +1,4 @@
+import { MarketCredit } from '@/components/MarketCredit';
 import {useEffect,useState} from 'react';
 import {Pressable,StyleSheet,Text,View} from 'react-native';
 import {fetchWithTimeout,resolveApiBaseUrl} from '@/lib/api';
@@ -38,7 +39,7 @@ export function State({read,restart}:{read:{loading:boolean;error?:string;data?:
     <Action label={expired?'Restart history':'Retry'} onPress={expired||read.retry}/></View>;
 }
 export function Coverage({gaps,attribution,asOf}:{gaps:string[];attribution?:string;asOf:string}){
-  return <Text style={s.note}>{[...gaps,attribution,'As of '+new Date(asOf).toLocaleString()].filter(Boolean).join(' · ')}</Text>;
+  return <MarketCredit style={s.note} sources={attribution} detail={[...gaps,'As of '+new Date(asOf).toLocaleString()].join(' · ')} />;
 }
 export const s=StyleSheet.create({
   panel:{gap:10,paddingVertical:10},row:{flexDirection:'row',alignItems:'center',flexWrap:'wrap',gap:8},

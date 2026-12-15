@@ -1,3 +1,4 @@
+import { creditFixture } from '../../components/market-credit.fixture';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -18,7 +19,7 @@ const mocks: Record<string, unknown> = {
   '../feed.constants': { FEED_COLORS: {} },
 };
 const components: Record<string, unknown> = {};
-runInNewContext(outputText, { React, exports: components, require: (id: string) => mocks[id] });
+runInNewContext(outputText, { React, exports: components, require: (id: string) => id === '@/components/MarketCredit' ? creditFixture() : mocks[id] });
 const WalletRows = components.WalletRows as React.ComponentType<{ data: WalletActivityResult }>;
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -70,7 +71,7 @@ test('wallet preview sorts without mutating, labels units, and expands streams i
   assert.match(initial, /Buy\|1.00e-9 TEST.*Sell\|3M TEST/);
   assert.match(initial, /Received\|Amount unknown DDDD…DDDD.*Sent\|3 TEST/);
   assert.doesNotMatch(initial, /1M TEST|Sent\|1 TEST|\$|holder/);
-  assert.match(initial, /Data by CoinGecko/);
+  assert.match(initial, /Powered by CoinGecko API/);
   await view.press('Show all 4 trades');
   assert.match(view.text(), /1M TEST/);
   assert.doesNotMatch(view.text(), /Sent\|1 TEST/);
@@ -123,7 +124,7 @@ test('unavailable wallet samples show requested dates and seed failure with no c
     activities: [], transfers: [], gaps: ['stale_seeds'],
     coverage: { ...sample.coverage, from: '2026-09-05T12:00:00Z', to: sample.fetchedAt! },
   });
-  assert.match(view.text(), /Wallet activity unavailable.*Requested window.*Token sample is out of date.*Data by Coingecko API/);
+  assert.match(view.text(), /Wallet activity unavailable.*Requested window.*Token sample is out of date.*Powered by CoinGecko API/);
   assert.doesNotMatch(view.text(), /sampled wallet|As of|trades|transfers|Why these wallets/);
   await view.close();
 });

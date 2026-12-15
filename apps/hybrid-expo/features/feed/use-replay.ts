@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { SOL_POOL_INSTRUMENT, solUpdateInstrument, type TimelineUpdate } from '@myboon/shared/latest-updates';
 import type { MarketHistory, ReplayActivity } from '@myboon/shared/market-data';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
-import { validActivity, validIntent, validateHistory, type ReplayLine, type Window } from './inline-replay';
+import { MAX_AFTER_HOURS, validActivity, validIntent, validateHistory, type ReplayLine, type Window } from './inline-replay';
 import { postAssets } from './timeline';
 
 export async function readFeed<T>(path: string, signal: AbortSignal): Promise<T | null> {
@@ -116,7 +116,7 @@ function replayReads(id: string, publishedAt: string, assets: ReturnType<typeof 
       if (legacyPool) {
         const start = view === 'at' ? Date.parse(asset.chart!.from) : Math.floor(Date.parse(publishedAt) / HOUR) * HOUR;
         const end = view === 'at' ? Date.parse(asset.chart!.to) : through! * HOUR;
-        if (end <= start || end - start > 743 * HOUR) return null;
+        if (end <= start || end - start > MAX_AFTER_HOURS * HOUR) return null;
         const data = await publicCloses('coin:solana', start, end, signal);
         if (!data) return null;
         const { time, close } = data.points[0]!;

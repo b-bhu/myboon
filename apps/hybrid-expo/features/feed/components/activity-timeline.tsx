@@ -1,3 +1,4 @@
+import { MarketCredit, MarketCreditScope, MarketCreditSummary } from '@/components/MarketCredit';
 import { useRef, useState, type ReactNode } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -52,8 +53,11 @@ export function ActivityTimeline({ active, header, legacy, reports, onOpenEvent 
     : error === 'more' ? 'Couldn’t load more · Retry'
     : error === 'legacy' ? 'Timeline unavailable · Retry'
     : page ? 'Couldn’t refresh · Retry' : 'Couldn’t load activity · Retry';
-  return <FlatList<Row> ref={list} contentContainerStyle={s.page}
-    ListHeaderComponent={<View onLayout={e => { headerHeight.current = e.nativeEvent.layout.height; }}>{header}</View>}
+  return <MarketCreditScope><FlatList<Row> ref={list} contentContainerStyle={s.page}
+    ListHeaderComponent={<View onLayout={e => { headerHeight.current = e.nativeEvent.layout.height; }}>
+      {header}
+      <MarketCreditSummary style={s.credit} />
+    </View>}
     data={error === 'legacy' ? [] : [
       'filters', ...(reports?.[kind] ? ['sample' as const] : []), ...(page?.items ?? []),
     ]}
@@ -80,14 +84,16 @@ export function ActivityTimeline({ active, header, legacy, reports, onOpenEvent 
       {page && <>
         {!page.items.length && <Text style={s.meta}>{page.partial ? 'No events in the available sample' : 'No matching events'}</Text>}
         {page.nextCursor && !error && !loading && action('Load more', more)}
-        <Text style={s.meta}>As of {new Date(page.asOf).toLocaleString()}</Text>
+        <MarketCredit style={s.meta} sources={page.items.map(item => item.attribution)}
+          detail={'As of ' + new Date(page.asOf).toLocaleString()} />
       </>}
     </View>}
-  />;
+  /></MarketCreditScope>;
 }
 
 const s = StyleSheet.create({
   page: { paddingHorizontal: 16, paddingBottom: 110 },
+  credit: { color: c.textDim, fontSize: 12, lineHeight: 18, marginTop: 6 },
   sticky: { backgroundColor: c.screen },
   filters: { marginTop: 4, borderBottomWidth: 1, borderColor: c.border },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4, flexWrap: 'wrap' },

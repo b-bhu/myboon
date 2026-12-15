@@ -19,9 +19,9 @@ export function WalletHistory({solana,assetKey}:{solana:string;assetKey?:string}
     {rows.map(e=><Pressable key={e.id} style={s.entry} accessibilityRole="button"
       accessibilityState={{expanded:expanded===e.id}} onPress={()=>expand(expanded===e.id?undefined:e.id)}>
       <Text style={s.title}>{e.kind==='unknown'?'Balance change':e.kind} · {e.status}</Text>
-      <Text style={s.note}>{new Date(e.at).toLocaleString()} · {e.venue??'Solana'} · {e.sources.join(' + ')}</Text>
+      <Text style={s.note}>{new Date(e.at).toLocaleString()} · {e.venue??'Solana'}</Text>
       {e.legs.map((l,i)=><Text key={i} style={s.body}>{quantity(l.deltaRaw,l.decimals,true)} {l.assetKey.includes(':native:')?'SOL':l.assetKey.split(':').pop()}</Text>)}
-      {expanded===e.id?<Text selectable style={s.note}>{e.tx??e.id}{rows.filter(f=>e.tx&&f.tx===e.tx&&f.kind==='fee'&&f.id!==e.id)
+      {expanded===e.id?<Text selectable style={s.note}>{e.sources.join(' + ')}{'\n'}{e.tx??e.id}{rows.filter(f=>e.tx&&f.tx===e.tx&&f.kind==='fee'&&f.id!==e.id)
         .map(f=>'\nFee '+f.legs.map(l=>quantity(l.deltaRaw,l.decimals)+' SOL').join(' · '))}</Text>:null}
     </Pressable>)}
     {!rows.length&&data&&!data.events.length?<Text style={s.note}>No records in the covered period.</Text>:null}

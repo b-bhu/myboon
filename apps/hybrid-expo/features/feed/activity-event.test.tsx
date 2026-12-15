@@ -1,3 +1,4 @@
+import { creditFixture } from '../../components/market-credit.fixture';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { URL } from 'node:url';
@@ -27,7 +28,7 @@ function component(path: string, mocks: Record<string, unknown>) {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,
   } });
   const exports: Record<string, unknown> = {};
-  runInNewContext(outputText, { React, AbortController, exports, require: (id: string) => mocks[id] });
+  runInNewContext(outputText, { React, AbortController, exports, require: (id: string) => id === '@/components/MarketCredit' ? creditFixture() : mocks[id] });
   return exports;
 }
 
