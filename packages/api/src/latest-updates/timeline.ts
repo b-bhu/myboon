@@ -1,4 +1,4 @@
-import { coinIdentity, SOL_MINT, SOL_POOL, type TimelineAsset, type TimelinePage, type TimelineUpdate } from '@myboon/shared/latest-updates'
+import { coinIdentity, matchesUpdateInstrument, solUpdateInstrument, SOL_MINT, SOL_POOL, SOL_POOL_INSTRUMENT, type TimelineAsset, type TimelinePage, type TimelineUpdate } from '@myboon/shared/latest-updates'
 
 type Cursor = Pick<TimelineUpdate, 'id' | 'publishedAt'>
 type Attachments = Pick<TimelineUpdate, 'asset' | 'actions' | 'chart'>
@@ -46,7 +46,7 @@ const HOUR_MS = 3_600_000
 function attachments(row: TimelineRow): Attachments & { assets: TimelineAsset[] } {
   const legacy = row.approved_assets == null
   const entries = legacy && row.entity_type === 'asset' && row.entity_slug === 'solana'
-    ? [{ ...row, asset_key: 'solana', instrument_id: 'solana:pool:' + SOL_POOL }]
+    ? [{ ...row, asset_key: 'solana', instrument_id: SOL_POOL_INSTRUMENT }]
     : Array.isArray(row.approved_assets) ? row.approved_assets : []
   const assets: TimelineAsset[] = []
   for (const entry of entries) {
@@ -56,7 +56,8 @@ function attachments(row: TimelineRow): Attachments & { assets: TimelineAsset[] 
     const name = row.entity_slug === assetKey && row.entity_type === 'asset' ? row.entity_name
       : displayText(entry.display_name, 128) ?? identity.name
     const displaySymbol = displayText(entry.display_symbol, 32)
-    const instrumentId = entry.instrument_id === identity.instrumentId ? identity.instrumentId : null
+    const instrumentId = !matchesUpdateInstrument(assetKey, entry.instrument_id) ? null
+      : entry.instrument_id === SOL_POOL_INSTRUMENT ? solUpdateInstrument(row.headline, row.body) : identity.instrumentId
     const { actions, chart } = windowFor({ ...row, action_kinds: entry.action_kinds,
       price_window_hours: entry.price_window_hours, price_window_ends_at: entry.price_window_ends_at })
     const kind = entry.context_kind
@@ -72,9 +73,9 @@ function attachments(row: TimelineRow): Attachments & { assets: TimelineAsset[] 
   const primary = assets[0]
   if (primary?.assetKey !== 'solana') return { assets, asset: null, actions: [], chart: null }
   const chart = primary.chart
-  return { assets, asset: SOL, actions: primary.actions, chart: chart && {
+  return { assets, asset: SOL, actions: primary.actions, chart: primary.instrumentId === SOL_POOL_INSTRUMENT && chart ? {
     ...SOL_USDC, from: chart.from, to: chart.to, interval: chart.interval, currency: chart.currency,
-  } }
+  } : null }
 }
 
 function displayText(value: unknown, max: number) {

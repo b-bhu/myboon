@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { createSupabaseRest } from '@myboon/shared/supabase-rest'
-import { coinIdentity, type TimelineUpdate } from '@myboon/shared/latest-updates'
+import { matchesUpdateInstrument, type TimelineUpdate } from '@myboon/shared/latest-updates'
 import { loadTimelineUpdate } from '../latest-updates/timeline.js'
 import { readActivity } from '../latest-updates/activity.js'
 import type { CoingeckoClient } from './client.js'
@@ -26,7 +26,7 @@ async function updateWindow(load:Loader,id:string,key:string,view:string,now:num
   const update = await load(id)
   const asset = update?.assets?.find(a=>a.assetKey===key)
   if (!asset?.chart || !asset.instrumentId || !update ||
-      asset.instrumentId !== coinIdentity(key)?.instrumentId) throw new MarketError(404)
+      !matchesUpdateInstrument(key, asset.instrumentId)) throw new MarketError(404)
   const publishedAt = Date.parse(update.publishedAt)
   const cutoff = Math.floor(publishedAt/HOUR)*HOUR
   const { chart } = asset
@@ -42,7 +42,7 @@ async function updateWindow(load:Loader,id:string,key:string,view:string,now:num
   const from = since ? cutoff : start
   const to = since ? Math.floor(now/HOUR)*HOUR : end
   if (to<=from || to-from>743*HOUR) throw new MarketError(404)
-  return {instrument:asset.instrumentId,from,to,since,publishedAt,interval:chart.interval,currency:chart.currency}
+  return {instrument:asset.instrumentId,from,to,since,opening:!since,publishedAt,interval:chart.interval,currency:chart.currency}
 }
 
 export function createMarketReadRoutes(options:{

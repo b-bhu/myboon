@@ -11,7 +11,7 @@ const palette = [c.text, c.accent, c.up, c.down];
 const PREVIEW_HEIGHT = 92;
 const symbol = ({ asset }: ReplayLine) => asset.displaySymbol || asset.symbol;
 const pairName = (asset: ReplayLine['asset']) =>
-  (asset.displaySymbol || asset.symbol) + (asset.assetKey === 'solana' ? ' / USDC · Orca' : ' / USD');
+  (asset.displaySymbol || asset.symbol) + (asset.assetKey === 'solana' && asset.instrumentId?.startsWith('solana:pool:') ? ' / USDC · Orca' : ' / USD');
 const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 function day(iso: string) {
   const date = new Date(iso);
@@ -32,32 +32,27 @@ function Change({ value }: { value: number }) {
 }
 
 function Activity({ line, cursor }: { line: ReplayLine; cursor: number }) {
+  if (line.history.instrument.startsWith('coin:')) return null;
   const { volume, trades, buy, sell } = activityThrough(line, cursor);
   const classified = buy !== null && sell !== null;
-  // Undefined activity is still loading or has a separate retry prompt.
-  const note = line.history.baseline && cursor === 0 ? 'Price only at baseline'
-    : line.activity === undefined || classified ? null
-    : volume === null && trades === null ? 'Activity totals unavailable'
-    : trades === null ? 'Only volume available'
-    : volume === null ? 'Only trade count available'
-    : null;
-  return <>
-    <View style={styles.row}>
-      <Text style={styles.dim}>Volume <Text style={styles.number}>{volume === null ? '—' : formatFeedUsd(volume, true)}</Text></Text>
-      <Text style={styles.dim}>Trades <Text style={styles.number}>{trades?.toLocaleString('en-US') ?? '—'}</Text></Text>
-    </View>
-    <View style={styles.breakdown}>
-      {classified ? <View style={styles.bar}>
+  if (!classified && volume === null && trades === null) return null;
+  return <View style={styles.activity}>
+    {volume !== null || trades !== null ? <View style={styles.row}>
+      {volume !== null && <Text style={styles.dim}>Volume <Text style={styles.number}>{formatFeedUsd(volume, true)}</Text></Text>}
+      {trades !== null && <Text style={styles.dim}>Trades <Text style={styles.number}>{trades.toLocaleString('en-US')}</Text></Text>}
+    </View> : null}
+    {classified && <>
+      <View style={styles.bar}>
         <View style={{ backgroundColor: c.up, flex: buy }} />
         <View style={{ backgroundColor: c.down, flex: sell }} />
-      </View> : note ? <Text style={styles.dim}>{note}</Text> : null}
-    </View>
-    <View style={styles.row}>
-      <Text style={[styles.dim, classified && { color: c.up }]}>Buy {buy === null ? '—' : buy.toFixed(1) + '%'}</Text>
-      <Text style={styles.dim}>Classified USD</Text>
-      <Text style={[styles.dim, classified && { color: c.down }]}>Sell {sell === null ? '—' : sell.toFixed(1) + '%'}</Text>
-    </View>
-  </>;
+      </View>
+      <View style={styles.row}>
+        <Text style={[styles.dim, { color: c.up }]}>Buy {buy.toFixed(1)}%</Text>
+        <Text style={styles.dim}>Classified USD</Text>
+        <Text style={[styles.dim, { color: c.down }]}>Sell {sell.toFixed(1)}%</Text>
+      </View>
+    </>}
+  </View>;
 }
 
 // Only mount when the validated series contains at least two closes.
@@ -122,15 +117,15 @@ export function PreviewPlaceholder({ asset }: { asset: ReplayLine['asset'] }) {
   if (!asset.chart) return null;
   const { from, to } = asset.chart;
   const hours = (Date.parse(to) - Date.parse(from)) / 3_600_000;
-  const first = new Date(Date.parse(from) + 3_600_000).toISOString();
+  const first = from;
   return <View style={styles.frame} accessible accessibilityState={{ busy: true }}
     accessibilityLabel={'Loading ' + pairName(asset) + ' price history'}>
     <View style={styles.row}>
       <Text style={styles.pair}>{pairName(asset)}</Text>
       <View style={styles.pendingPrice} />
-      {hours > 1 ? <Text style={styles.axis}>{hours}H</Text> : null}
+      <Text style={styles.axis}>{hours}H</Text>
     </View>
-    {hours > 1 ? <View>
+    <View>
       <View style={styles.pendingPlot}>
         {[0, 1, 2].map(i => <View key={i} style={styles.gridLine} />)}
       </View>
@@ -138,14 +133,14 @@ export function PreviewPlaceholder({ asset }: { asset: ReplayLine['asset'] }) {
         <Text style={styles.axis}>{day(first)} {hour(first)}</Text>
         <Text style={styles.axis}>{day(to)} {hour(to)}</Text>
       </View>
-    </View> : <Text style={styles.dim}>{stamp(to)}</Text>}
+    </View>
     <View style={styles.pendingFooter}><View style={styles.pendingSource} /></View>
   </View>;
 }
 
 export function InlineChart({ lines, index, playing, play, inspect, reduced }: ChartProps) {
   const first = lines[0]!;
-  const { points, baseline, from, to } = first.history;
+  const { points, baseline, to } = first.history;
   const compare = lines.length > 1;
   const last = points.length - 1;
   const cursor = Math.max(0, Math.min(index, last));
@@ -153,13 +148,13 @@ export function InlineChart({ lines, index, playing, play, inspect, reduced }: C
   const values = lines.map(({ history }) => history.points.slice(0, cursor + 1)
     .map(p => 100 * (p.close / history.points[0]!.close - 1)));
   const pair = (line: ReplayLine) => pairName(line.asset);
-  const window = (Date.parse(to) - Date.parse(from)) / 3600000 + 'H';
-  const price = <View style={styles.row}>
+  const window = (Date.parse(to) - Date.parse(points[0]!.time)) / 3600000 + 'H';
+  const price = <View style={inspect ? styles.priceStack : styles.row}>
     <Text style={[styles.number, inspect && styles.stat]}>{formatFeedUsd(point.close)}</Text>
-    {cursor > 0 ? <Change value={values[0]![cursor]!} /> : null}
+    {last > 0 ? <Change value={values[0]![cursor]!} /> : null}
   </View>;
   const kind = first.asset.chart?.kind;
-  const context = !last ? 'One hourly close' : baseline ? 'Publication baseline · ' + stamp(baseline.time)
+  const context = !last ? 'One hourly close' : baseline ? 'Last close before update · ' + stamp(baseline.time)
     : compare ? 'Hourly closes' : kind === 'market' ? 'Market context' : kind === 'evidence' ? 'Price move' : 'Hourly closes';
   const source = Array.from(new Set(lines.flatMap(line => [line.history.attribution, line.activity?.attribution]).filter(Boolean))).join(' · ');
   const text = stamp(point.time) + ', ' + lines.map((line, i) =>
@@ -190,14 +185,14 @@ export function InlineChart({ lines, index, playing, play, inspect, reduced }: C
         <Text style={[styles.link, (target < 0 || target > last) && styles.disabled]}>{label}</Text>
       </Pressable>)}
     </View> : null}
-    {inspect ? lines.map((line, i) => <View key={line.asset.assetKey} style={styles.activity}>
+    {inspect ? lines.map((line, i) => <Fragment key={line.asset.assetKey}>
       {compare ? <View style={styles.row}>
         <Text style={[styles.pair, { color: palette[i % palette.length] }]}>● {pair(line)}</Text>
         <Text style={styles.number}>{formatFeedUsd(line.history.points[cursor]!.close)}</Text>
         <Change value={values[i]![cursor]!} />
       </View> : null}
       <Activity line={line} cursor={cursor} />
-    </View>) : null}
+    </Fragment>) : null}
     <Text style={styles.dim}>{context} · {!inspect && last ? 'UTC · ' : ''}{source}</Text>
   </View>;
 }
@@ -215,6 +210,7 @@ const styles = StyleSheet.create({
   axis: { color: c.textDim, fontSize: type.label, fontFamily: monoFontFamily() },
   number: { color: c.text, fontSize: type.secondary, fontWeight: '600', fontFamily: monoFontFamily() },
   stat: { fontSize: type.section, fontWeight: '700' },
+  priceStack: { gap: space.xs },
   link: { color: c.accent, fontWeight: '600', fontSize: type.secondary },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, flexWrap: 'wrap' },
   control: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
@@ -224,6 +220,5 @@ const styles = StyleSheet.create({
   progress: { height: 3, backgroundColor: c.accent },
   knob: { position: 'absolute', width: 14, height: 14, top: -5, borderRadius: 7, backgroundColor: c.accent },
   activity: { borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: space.sm, gap: space.xs },
-  breakdown: { minHeight: 17, justifyContent: 'center' },
   bar: { backgroundColor: c.border, flexDirection: 'row', height: 4, borderRadius: 2, overflow: 'hidden' },
 });

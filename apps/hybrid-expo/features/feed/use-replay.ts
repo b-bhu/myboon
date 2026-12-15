@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { TimelineAsset, TimelineUpdate } from '@myboon/shared/latest-updates';
+import { SOL_POOL_INSTRUMENT, solUpdateInstrument, type TimelineUpdate } from '@myboon/shared/latest-updates';
 import type { MarketHistory, ReplayActivity } from '@myboon/shared/market-data';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { validActivity, validIntent, validateHistory, type ReplayLine, type Window } from './inline-replay';
@@ -22,13 +22,14 @@ function marketCache<T>() {
     const entry = entries.get(path + identity);
     return entry && entry.expires > Date.now() ? entry.value : undefined;
   }
-  function subscribe(path: string, identity: string, publication?: (data: T | null) => T | null) {
+  function subscribe(path: string, identity: string, publication?: (data: T | null) => T | null,
+    read: (path: string, signal: AbortSignal) => Promise<T | null> = readFeed) {
     const key = path + identity;
     for (const [id, entry] of entries) if (entry.expires <= Date.now()) entries.delete(id);
     let entry = entries.get(key);
     if (!entry) {
       const controller = new AbortController();
-      const promise = readFeed<T>(path, controller.signal);
+      const promise = read(path, controller.signal);
       const pending: Request<T> = { controller, promise, readers: 0, expires: Infinity };
       entries.set(key, pending);
       entry = pending;
@@ -69,22 +70,70 @@ export const subscribeHistory = histories.subscribe;
 type Status = 'loading' | 'ready' | 'absent' | 'error';
 type Result = { history?: MarketHistory | null; activity?: ReplayActivity | null; error?: boolean; activityError?: boolean };
 
-function replayReads(id: string, publishedAt: string, assets: TimelineAsset[], view: Window, preview: boolean) {
+const HOUR = 3_600_000;
+
+// Older timelines hard-coded the reviewed Orca pool even for general SOL news.
+// Keep the original attachment for validation. Only replace that exact legacy mapping.
+function replayAssets(post: TimelineUpdate) {
+  return postAssets(post).map(asset => {
+    if (asset.assetKey !== 'solana' || asset.instrumentId !== SOL_POOL_INSTRUMENT ||
+        !validIntent(asset, post.publishedAt)) return { ...asset, legacyPool: false };
+    const instrumentId = solUpdateInstrument(post.headline, post.body);
+    return { ...asset, instrumentId, chart: instrumentId ? asset.chart : null, legacyPool: instrumentId === 'coin:solana' };
+  });
+}
+
+// During a rolling API deployment, use the existing public history endpoint
+// for an exact UTC grid only. The extra first close is never a volume bucket.
+async function publicCloses(instrument: string, start: number, end: number, signal: AbortSignal) {
+  const from = new Date(start - HOUR).toISOString();
+  const query = new URLSearchParams({ instrument, interval: '1h', currency: 'USD', from, to: new Date(end).toISOString() });
+  const data = await readFeed<MarketHistory>('/market/history?' + query, signal);
+  if (!data || data.instrument !== instrument || data.interval !== '1h' || data.currency !== 'USD' ||
+      data.coverage !== 'complete' || Date.parse(data.from) !== start - HOUR || Date.parse(data.to) !== end ||
+      !Array.isArray(data.points) || data.points.length !== 1 + (end - start) / HOUR ||
+      Date.parse(data.points[0]?.time ?? '') !== start || data.baseline || data.opening) return null;
+  return data;
+}
+
+function replayReads(id: string, publishedAt: string, assets: ReturnType<typeof replayAssets>, view: Window, preview: boolean) {
   // Since can gain a new closed candle even within the cache lifetime.
   const through = view === 'since' ? Math.floor(Date.now() / 3_600_000) : null;
   return (preview ? assets.slice(0, 1) : assets).filter(asset => validIntent(asset, publishedAt)).map(asset => {
     const key = encodeURIComponent(asset.assetKey);
-    const identity = JSON.stringify([publishedAt, asset.chart, asset.instrumentId, through]);
+    const { legacyPool } = asset;
+    const identity = JSON.stringify([publishedAt, asset.chart, asset.instrumentId, through, legacyPool]);
     const path = '/market/history?updateId=' + encodeURIComponent(id) + '&assetKey=' + key + '&view=' + view;
     const activityPath = '/latest-updates/' + encodeURIComponent(id) + '/activity?assetId=' + key + '&view=' + view;
     const validate = (data: MarketHistory | null) => data && validateHistory(asset, publishedAt, view, data);
     const cached = histories.peek(path, identity);
     const history = cached === undefined ? undefined : validate(cached);
-    const activity = history && !preview ? activities.peek(activityPath, identity) : undefined;
+    const wantsActivity = !preview && asset.instrumentId === SOL_POOL_INSTRUMENT;
+    const activity = history && wantsActivity ? activities.peek(activityPath, identity) : undefined;
     const initial: Result = { history };
     if (history && activity !== undefined) initial.activity = activity && validActivity(history, activity) ? activity : null;
-    const subscribe = () => subscribeHistory(path, identity, view === 'at' ? validate : undefined);
-    return { asset, identity, subscribe, activityPath, validate, initial };
+    const read = async (url: string, signal: AbortSignal) => {
+      if (legacyPool) {
+        const start = view === 'at' ? Date.parse(asset.chart!.from) : Math.floor(Date.parse(publishedAt) / HOUR) * HOUR;
+        const end = view === 'at' ? Date.parse(asset.chart!.to) : through! * HOUR;
+        if (end <= start || end - start > 743 * HOUR) return null;
+        const data = await publicCloses('coin:solana', start, end, signal);
+        if (!data) return null;
+        const { time, close } = data.points[0]!;
+        return { ...data, from: time, points: data.points.slice(1),
+          ...(view === 'at' ? { opening: { time, close } } : { baseline: { time, close } }) };
+      }
+      const data = await readFeed<MarketHistory>(url, signal);
+      if (!data || view !== 'at' || data.opening || !validate(data) || signal.aborted) return data;
+      // Pre-upgrade servers omitted the left boundary. Never extrapolate it.
+      const start = Date.parse(data.from);
+      const extra = await publicCloses(data.instrument, start, start, signal);
+      if (!extra || extra.baseAddress !== data.baseAddress || extra.quoteAddress !== data.quoteAddress) return null;
+      const { time, close } = extra.points[0]!;
+      return { ...data, opening: { time, close } };
+    };
+    const subscribe = () => subscribeHistory(path, identity, view === 'at' ? validate : undefined, read);
+    return { asset, identity, subscribe, activityPath, wantsActivity, validate, initial };
   });
 }
 
@@ -92,14 +141,14 @@ export function prefetchLatestPreviews(posts: TimelineUpdate[]) {
   // Only the first row is known to be visible on initial entry. Let FlatList
   // decide which later rows need a request, especially on smaller screens.
   const first = posts[0];
-  const preview = first && replayReads(first.id, first.publishedAt, postAssets(first), 'at', true)[0];
+  const preview = first && replayReads(first.id, first.publishedAt, replayAssets(first), 'at', true)[0];
   return preview ? preview.subscribe().release : () => {};
 }
 
 export function useReplay(post: TimelineUpdate | undefined, active: boolean, view: Window, preview = false) {
   // Timeline refreshes can replace a post without changing any market inputs.
-  const serializedAssets = useMemo(() => JSON.stringify(post ? postAssets(post) : []), [post]);
-  const assets = useMemo<TimelineAsset[]>(() => JSON.parse(serializedAssets), [serializedAssets]);
+  const serializedAssets = useMemo(() => JSON.stringify(post ? replayAssets(post) : []), [post]);
+  const assets = useMemo<ReturnType<typeof replayAssets>>(() => JSON.parse(serializedAssets), [serializedAssets]);
   // Reselecting a window reads its warm values synchronously. Recheck freshness on focus.
   // A measured preview needs its footprint even before FlatList reports visibility.
   // Only active subscribers start reads below.
@@ -113,7 +162,7 @@ export function useReplay(post: TimelineUpdate | undefined, active: boolean, vie
     let live = true;
     const release: (() => void)[] = [];
     const failed = failures.current;
-    for (const { asset, subscribe, identity, activityPath, validate, initial } of reads) {
+    for (const { asset, subscribe, identity, activityPath, wantsActivity, validate, initial } of reads) {
       const key = asset.assetKey;
       const update = (value: Result) => {
         if (!live) return;
@@ -140,7 +189,7 @@ export function useReplay(post: TimelineUpdate | undefined, active: boolean, vie
           if (!live) return;
           const history = validate(data);
           update({ history });
-          if (history && !preview) loadActivity(history);
+          if (history && wantsActivity) loadActivity(history);
         }, () => {
           if (!live) return;
           failed.set(key, () => { update({ error: false }); loadHistory(); });
@@ -148,7 +197,7 @@ export function useReplay(post: TimelineUpdate | undefined, active: boolean, vie
         });
       };
       if (initial.history === undefined) loadHistory();
-      else if (initial.history && !preview && initial.activity === undefined) loadActivity(initial.history);
+      else if (initial.history && wantsActivity && initial.activity === undefined) loadActivity(initial.history);
     }
     return () => { live = false; failed.clear(); release.forEach(stop => stop()); };
   }, [active, reads, preview]);
@@ -156,13 +205,13 @@ export function useReplay(post: TimelineUpdate | undefined, active: boolean, vie
   const states: Record<string, { history: Status; activity: Status }> = {};
   for (const asset of assets) states[asset.assetKey] = { history: 'absent', activity: 'absent' };
   const lines: ReplayLine[] = [];
-  for (const { asset, initial } of reads) {
+  for (const { asset, initial, wantsActivity } of reads) {
     const value = (snapshot?.reads === reads && snapshot.results[asset.assetKey]) || initial;
     const { history, activity } = value;
     if (history) lines.push({ asset, history, activity });
     states[asset.assetKey] = {
       history: value.error ? 'error' : history ? 'ready' : history === null ? 'absent' : 'loading',
-      activity: value.activityError ? 'error' : activity ? 'ready' : !history || preview || activity === null ? 'absent' : 'loading',
+      activity: value.activityError ? 'error' : activity ? 'ready' : !history || !wantsActivity || activity === null ? 'absent' : 'loading',
     };
   }
   const retry = () => {

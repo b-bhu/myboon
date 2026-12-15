@@ -173,6 +173,21 @@ test('neutral market intent is exactly the 24 completed hours at publication, in
   assert.equal(validateHistory(market, when(3.5), 'at', { ...data, baseline: { time: when(-21), close: 1 } }), null);
 });
 
+test('the extra opening close is a price only and cannot shift the activity buckets', () => {
+  const data = { ...history, opening: { time: when(0), close: 60 } };
+  const before = validateHistory(asset, when(3), 'at', data, Date.parse(when(4)))!;
+  assert.equal(before.points.length, 4);
+  assert.equal(before.points[0].time, when(0));
+  const activity = { ...history, buckets: history.points.map(p => ({ time: p.time, volumeUsd: 3,
+    tradeCount: 2, buyVolumeUsd: 2, sellVolumeUsd: 1 })) };
+  const line = { history: before, activity, asset };
+  assert.equal(activityThrough(line, 0).volume, null);
+  assert.equal(activityThrough(line, 1).volume, 3);
+  assert.equal(activityThrough(line, 3).volume, 9);
+  for (const opening of [{ time: when(1), close: 60 }, { time: when(0), close: 0 }])
+    assert.equal(validateHistory(asset, when(3), 'at', { ...data, opening }), null);
+});
+
 test('one evidence close stays one observation, without playback or comparison', () => {
   const item = { ...asset, chart: { ...asset.chart!, kind: 'evidence' as const, from: when(2) } };
   const single = { ...history, from: when(2), points: history.points.slice(-1) };

@@ -14,7 +14,7 @@ import { Bookmark, Identity } from './update-header';
 
 const c = FEED_TOKENS.colors;
 const COMPARE = ':compare';
-const windows = [{ key: 'at', label: 'At the time' }, { key: 'since', label: 'Since update' }];
+const windows = [{ key: 'at', label: 'Before update' }, { key: 'since', label: 'After update' }];
 
 export function PricePreview({ post, active }: { post: TimelineUpdate; active: boolean }) {
   const { assets, lines, loading } = useReplay(post, active, 'at', true);
@@ -120,7 +120,7 @@ export function UpdateDetail(props: DetailProps) {
         : history === 'loading' ? <View accessible accessibilityLabel="Loading price history" accessibilityState={{ busy: true }}
             style={{ height: chartHeight, borderRadius: 8, backgroundColor: c.card }} />
         : history === 'error' ? <FeedSectionState title="Price history unavailable" onRetry={retry} />
-        : <Text style={styles.note}>{view === 'since' ? 'No comparable prices since this update.' : 'No complete price history for this window.'}</Text>}
+        : <Text style={styles.note}>{view === 'since' ? 'No completed hourly prices available after this update.' : 'No complete price history for this window.'}</Text>}
       {failedActivity.length ? <FeedSectionState title={failedActivity.join(', ') + ' activity unavailable'} onRetry={retry} /> : null}
     </> : null}
     <LatestDestinations post={post} assets={destinations} active={active} pause={pause}

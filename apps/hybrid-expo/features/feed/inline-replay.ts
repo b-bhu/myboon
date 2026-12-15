@@ -1,4 +1,4 @@
-import { coinIdentity, SOL_MINT, type TimelineAsset } from '@myboon/shared/latest-updates';
+import { coinIdentity, matchesUpdateInstrument, SOL_MINT, SOL_POOL_INSTRUMENT, type TimelineAsset } from '@myboon/shared/latest-updates';
 import type { MarketHistory, ReplayActivity } from '@myboon/shared/market-data';
 
 const HOUR = 3600000;
@@ -32,7 +32,7 @@ export function playback(state: Playback, command: number | 'toggle' | 'tick' | 
 export function validIntent(asset: TimelineAsset, publication: string) {
   const identity = coinIdentity(asset.assetKey);
   const chart = asset.chart;
-  if (!identity || identity.symbol !== asset.symbol || identity.instrumentId !== asset.instrumentId
+  if (!identity || identity.symbol !== asset.symbol || !matchesUpdateInstrument(asset.assetKey, asset.instrumentId)
     || identity.mint !== (asset.mint ?? null) || !chart || chart.currency !== 'USD' || chart.interval !== '1h') return false;
   const start = timeMs(chart.from), end = timeMs(chart.to);
   if (chart.kind === 'market') {
@@ -46,7 +46,7 @@ export function validateHistory(asset: TimelineAsset, publication: string, view:
   if (!validIntent(asset, publication) || !data || data.coverage !== 'complete' || data.currency !== 'USD'
     || data.interval !== '1h' || data.instrument !== asset.instrumentId || !Array.isArray(data.points)
     || typeof data.attribution !== 'string' || !data.attribution.trim()) return null;
-  if (asset.mint === SOL_MINT && (data.baseAddress !== SOL_MINT || data.quoteAddress !== USDC)) return null;
+  if (asset.instrumentId === SOL_POOL_INSTRUMENT && (data.baseAddress !== SOL_MINT || data.quoteAddress !== USDC)) return null;
   if (asset.instrumentId?.startsWith('coin:') && (data.baseAddress != null || data.quoteAddress != null)) return null;
   const from = timeMs(data.from), to = timeMs(data.to), published = timeMs(publication), asOf = timeMs(data.asOf);
   if (!(published <= now && validObservation(to, asOf, now) && to > from) || from % HOUR || to % HOUR || data.points.length !== (to - from) / HOUR) return null;
@@ -54,8 +54,12 @@ export function validateHistory(asset: TimelineAsset, publication: string, view:
     Number.isFinite(point.close) && point.close > 0)) return null;
   if (view === 'at') {
     if (from !== timeMs(asset.chart!.from) || to !== timeMs(asset.chart!.to) || data.baseline != null) return null;
-    return data;
+    if (!data.opening) return data;
+    const { time, close } = data.opening;
+    if (timeMs(time) !== from || !Number.isFinite(close) || close <= 0) return null;
+    return { ...data, points: [{ time, close, volume: null }, ...data.points] };
   }
+  if (data.opening != null) return null;
   const base = data.baseline;
   if (!base || !Number.isFinite(base.close) || base.close <= 0 || timeMs(base.time) !== from ||
     !(from <= published && published - from < HOUR && to > published && now - to < 2 * HOUR)) return null;
@@ -88,8 +92,8 @@ export function validActivity(history: MarketHistory, activity: ReplayActivity, 
 export function activityThrough({ history, activity }: ReplayLine, index: number) {
   const unknown = { volume: null, trades: null, buy: null, sell: null };
   if (!activity || !validActivity(history, activity) || !Number.isInteger(index) || !history.points[index]) return unknown;
-  // The publication baseline is a price observation only, never an activity bucket.
-  const offset = history.baseline ? 1 : 0;
+  // The price at the start of either window has no activity bucket.
+  const offset = history.baseline || history.opening ? 1 : 0;
   if (index < offset) return unknown;
   const totals = { volumeUsd: 0, tradeCount: 0, buyVolumeUsd: 0, sellVolumeUsd: 0 };
   for (let i = offset; i <= index; i++) {
