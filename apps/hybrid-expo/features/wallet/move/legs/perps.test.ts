@@ -100,9 +100,9 @@ function makeConnection(balance: () => number): { connection: MoveLegConnection;
     async getLatestBlockhash() {
       return { blockhash: 'fake-blockhash', lastValidBlockHeight: 12345 };
     },
-    async confirmTransaction(signature) {
+    async getSignatureStatuses([signature]) {
       confirmations.push(signature);
-      return {};
+      return { context: { slot: 1 }, value: [{ slot: 1, confirmations: 1, confirmationStatus: 'confirmed', err: null }] };
     },
     async getTokenAccountBalance() {
       const uiAmount = balance();
@@ -269,8 +269,8 @@ describe('withdrawFromPacifica balance reads (#1059)', () => {
       async getLatestBlockhash() {
         return { blockhash: 'fake-blockhash', lastValidBlockHeight: 1 };
       },
-      async confirmTransaction() {
-        return {};
+      async getSignatureStatuses() {
+        throw Error();
       },
       async getTokenAccountBalance() {
         readCalls += 1;
@@ -466,7 +466,7 @@ describe('a confirm that never settles (#1060)', () => {
       async getLatestBlockhash() {
         return { blockhash: 'fake-blockhash', lastValidBlockHeight: 1 };
       },
-      async confirmTransaction(signature) {
+      async getSignatureStatuses([signature]) {
         confirmCalls.push(signature);
         throw confirmError;
       },
@@ -497,7 +497,7 @@ describe('a confirm that never settles (#1060)', () => {
       );
       assert.equal(sent.length, 1); // sent once; its outcome is now the check's job
       assert.deepEqual(confirmCalls(), ['sig-1']);
-      assert.ok(warnings.some((line) => line.includes('[move][deposit] confirm failed') && line.includes('connection lost mid-confirm')));
+      assert.equal(warnings.length, 0);
     } finally {
       restoreWarnings();
       restore();
@@ -538,4 +538,17 @@ describe('a confirm that never settles (#1060)', () => {
       restore();
     }
   });
+});
+
+it('a confirmed Phoenix transaction with a chain error never reports success', async () => {
+  const { wallet } = makeWallet();
+  const { connection } = makeConnection(() => 0);
+  connection.getSignatureStatuses = async () => ({
+    context: { slot: 1 }, value: [{ slot: 1, confirmations: 1, confirmationStatus: 'confirmed', err: 'AccountInUse' }],
+  });
+  const { restore } = phoenixFetch({});
+  try {
+    await assert.rejects(depositToPhoenix({ amountUi: 10, wallet, connection }), MoveStepFailed);
+    await assert.rejects(withdrawFromPhoenix({ amountUi: 10, wallet, connection }), MoveStepFailed);
+  } finally { restore(); }
 });

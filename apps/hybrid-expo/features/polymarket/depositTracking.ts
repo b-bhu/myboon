@@ -7,6 +7,7 @@ export interface TrackedDepositEvidence {
   destinationChainId?: string;
   destinationTokenAddress?: string;
   intendedAmount?: number;
+  sourceAtomic?: string;
   baselineTransactionKeys: string[];
   hasStatusSnapshot: boolean;
   startedAt: number;
@@ -15,8 +16,8 @@ export interface TrackedDepositEvidence {
 const TRANSACTION_TIME_TOLERANCE_MS = 30_000;
 const MINIMUM_AMOUNT_TOLERANCE = 0.01;
 const RELATIVE_AMOUNT_TOLERANCE = 0.005;
-const MINIMUM_BALANCE_TOLERANCE = 0.05;
-const RELATIVE_BALANCE_TOLERANCE = 0.02;
+const POLYGON_PUSD = '0xc011a7e12a19f7b1f670d46f03b03f3342e82dfb';
+const POLYGON_USDCE = '0x2791bca1f2de4661ed88a30c99a7a9449aa84174';
 
 export function depositTransactionKey(transaction: DepositBridgeTransaction): string {
   return [
@@ -25,7 +26,6 @@ export function depositTransactionKey(transaction: DepositBridgeTransaction): st
     transaction.fromAmountBaseUnit ?? '',
     transaction.toChainId ?? '',
     transaction.toTokenAddress ?? '',
-    transaction.status ?? '',
     transaction.txHash ?? '',
     transaction.createdTimeMs ?? '',
   ].join(':');
@@ -52,10 +52,19 @@ export function matchingDepositTransactions(
   return transactions.filter((transaction) => {
     if (!tracked.chainId || transaction.fromChainId !== tracked.chainId) return false;
     if (!tracked.tokenAddress) return false;
-    if (transaction.fromTokenAddress?.toLowerCase() !== tracked.tokenAddress.toLowerCase()) return false;
+    const solana = tracked.chainId === '1151111081099710';
+    if (solana ? transaction.fromTokenAddress !== tracked.tokenAddress
+      : transaction.fromTokenAddress?.toLowerCase() !== tracked.tokenAddress.toLowerCase()) return false;
     if (!tracked.destinationChainId || transaction.toChainId !== tracked.destinationChainId) return false;
     if (!tracked.destinationTokenAddress) return false;
-    if (transaction.toTokenAddress?.toLowerCase() !== tracked.destinationTokenAddress.toLowerCase()) return false;
+    const destination = transaction.toTokenAddress?.toLowerCase();
+    const expected = tracked.destinationTokenAddress.toLowerCase();
+    if (destination !== expected && !(transaction.toChainId === '137' && expected === POLYGON_PUSD && destination === POLYGON_USDCE)) return false;
+    if (tracked.sourceAtomic !== undefined) {
+      if (!transaction.txHash || transaction.fromAmountBaseUnit !== tracked.sourceAtomic) return false;
+      const time = transaction.createdTimeMs;
+      if (!Number.isSafeInteger(time) || time! < tracked.startedAt || time! > tracked.startedAt + 600_000) return false;
+    }
     if (!amountMatches(transaction, tracked)) return false;
     if (baselineKeys.has(depositTransactionKey(transaction))) return false;
     if (typeof transaction.createdTimeMs === 'number') {
@@ -80,34 +89,13 @@ export function isCompletedDepositEvidence(transaction: DepositBridgeTransaction
   return transaction?.status === 'COMPLETED';
 }
 
-function balanceMatchesTrackedDeposit(
-  balanceDelta: number | null,
-  intendedAmount: number | undefined,
-): boolean {
-  if (balanceDelta === null || !Number.isFinite(balanceDelta) || balanceDelta <= 0) return false;
-  if (intendedAmount === undefined || !Number.isFinite(intendedAmount) || intendedAmount <= 0) return false;
-
-  // A small tolerance allows for bridge fees and decimal rounding, while
-  // preventing an unrelated minor balance change from completing this flow.
-  const tolerance = Math.max(
-    MINIMUM_BALANCE_TOLERANCE,
-    intendedAmount * RELATIVE_BALANCE_TOLERANCE,
-  );
-  return balanceDelta >= intendedAmount - tolerance;
-}
-
-/**
- * Either upstream completion or a matching spendable-balance credit is final.
- * The Bridge status feed can lag behind the CLOB balance, and the user should
- * not remain stuck in "Waiting" after the deposited funds are usable.
- */
+// A wallet credit alone could belong to another transfer.
 export function canCompleteTrackedDeposit(
-  balanceDelta: number | null,
-  intendedAmount: number | undefined,
+  _balanceDelta: number | null,
+  _intendedAmount: number | undefined,
   transaction: DepositBridgeTransaction | null,
 ): boolean {
-  return isCompletedDepositEvidence(transaction)
-    || balanceMatchesTrackedDeposit(balanceDelta, intendedAmount);
+  return isCompletedDepositEvidence(transaction);
 }
 
 // --- Deposit tracking persistence -------------------------------------------

@@ -44,8 +44,9 @@
  *   boundary (nothing in flight, no outcome) continues from `completed`.
  */
 
+import bs58 from 'bs58';
 import type { Connection, VersionedTransaction } from '@solana/web3.js';
-import type { SendUsdcSignTransaction } from '@/features/wallet/send-transfer';
+import { boundedSolanaRpc, statusOf, type SendUsdcSignTransaction } from '@/features/wallet/send-transfer';
 import { BALANCE_READ_FAILED, MoveStepCancelled, MoveStepFailed, MoveStepUnknown, NOTHING_TO_CHECK } from './move-errors';
 import {
   beginStep,
@@ -261,6 +262,7 @@ function bumpRefresh(): void {
  */
 let measured: { runId: string; step: number; balances: BalanceMap } | null = null;
 
+let checking = false;
 let drivingRunId: string | null = null;
 
 /** Open a run on a planned move and drive it. Returns false when a run is already live or the plan was rejected. */
@@ -275,12 +277,20 @@ export async function startMoveRunFromPanel(
 ): Promise<boolean> {
   if (state.run !== null || !plan.ok || !Number.isFinite(amountUi) || amountUi <= 0) return false;
   const resolved = resolveDeps(deps);
+  await ensureMoveRunsLoaded(context, deps);
+  if (state.run !== null) return false;
   const run = startMoveRun(plan, from, to, amountUi);
+  run.solanaOwner = context.solanaAddress;
   if (plan.steps.some(step => step.kind === 'withdraw' && step.app === 'pacifica')) {
     run.pacificaOwner = context.solanaAddress;
   }
   publish({ run, phase: 'running', error: null, feesUsd: quote.fees.totalUsd, doneAt: null, ranMs: null });
-  await resolved.save(run);
+  try {
+    await resolved.save(run);
+  } catch (error) {
+    publish({ run: null, phase: 'ready' });
+    throw error;
+  }
   void driveRun(run, context, resolved);
   return true;
 }
@@ -288,17 +298,19 @@ export async function startMoveRunFromPanel(
 /** Retry a failed or stopped run, or run the unknown step's status check only. */
 export async function retryMoveRun(context: MoveRunContext | null, deps: MoveRunDependencies = {}): Promise<void> {
   const run = state.run;
-  if (!run) return;
+  if (!run || (run.solanaOwner && run.solanaOwner !== context?.solanaAddress)) return;
   const resolved = resolveDeps(deps);
   if (run.unknownAt != null) {
-    await checkUnknownStep(run, context, resolved);
+    if (checking) return;
+    checking = true;
+    try { await checkUnknownStep(run, context, resolved); } finally { checking = false; }
     return;
   }
   if (run.failedAt == null && run.cancelledAt == null) return;
   retryRun(run);
   run.failedMessage = undefined;
   publish({ phase: 'running', error: null });
-  await resolved.save(run);
+  // driveRun persists the running step before any wallet request.
   void driveRun(run, context, resolved);
 }
 
@@ -314,7 +326,7 @@ export async function dismissMoveRun(deps: MoveRunDependencies = {}): Promise<vo
   const run = state.run;
   // A run in motion is never dismessable; done, failed (failed or stopped,
   // live or adopted) and the nothingToCheck dead end are.
-  const dismessable = state.phase === 'done' || state.phase === 'failed'
+  const dismessable = state.phase === 'done' || (state.phase === 'failed' && run?.unknownAt == null)
     || (run !== null && run.unknownAt != null && run.nothingToCheck === true);
   if (run === null || !dismessable) return;
   const resolved = resolveDeps(deps);
@@ -322,7 +334,8 @@ export async function dismissMoveRun(deps: MoveRunDependencies = {}): Promise<vo
   publish({ run: null, phase: 'ready', error: null, doneAt: null, ranMs: null, refreshTick: state.refreshTick + 1 });
 }
 
-let runsLoaded = false;
+let loadedOwner: string | undefined;
+let loading: Promise<MoveRun[]> | undefined;
 
 /**
  * The app-start hook (issue #1050: `loadMoveRuns`): adopt the saved run in
@@ -333,12 +346,20 @@ let runsLoaded = false;
  */
 export async function ensureMoveRunsLoaded(context: MoveRunContext | null, deps: MoveRunDependencies = {}): Promise<void> {
   const resolved = resolveDeps(deps);
-  if (state.run === null && !runsLoaded) {
-    runsLoaded = true;
-    const [saved] = await resolved.load();
+  if (!context) return;
+  if (state.run?.solanaOwner && state.run.solanaOwner !== context.solanaAddress) {
+    if (drivingRunId || checking) return;
+    publish({ run: null, phase: 'ready', error: null, doneAt: null, ranMs: null });
+    loadedOwner = undefined;
+  }
+  if (state.run === null && loadedOwner !== context.solanaAddress) {
+    loading ??= resolved.load().finally(() => { loading = undefined; });
+    const saved = (await loading).find(run => !run.solanaOwner || run.solanaOwner === context.solanaAddress);
+    loadedOwner = context.solanaAddress;
     if (state.run === null && saved) publish({ run: saved, phase: 'running', error: null });
   }
   const run = state.run;
+  if (run?.solanaOwner && run.solanaOwner !== context?.solanaAddress) return;
   // A run at a step boundary (nothing in flight, no outcome) continues.
   if (run && run.unknownAt == null && run.failedAt == null && run.cancelledAt == null && run.runningStep == null && drivingRunId !== run.id) {
     void driveRun(run, context, resolved);
@@ -348,7 +369,7 @@ export async function ensureMoveRunsLoaded(context: MoveRunContext | null, deps:
 // ---- the step loop ---------------------------------------------------------
 
 async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: ResolvedMoveRunDependencies): Promise<void> {
-  if (drivingRunId !== null && drivingRunId !== run.id) return;
+  if (drivingRunId !== null) return;
   drivingRunId = run.id;
   // What the previous step delivered in exact atomic units (a swap's output)
   // — null after an app restart, when the converted hold is the best known.
@@ -362,7 +383,15 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
       }
       const index = beginStep(run);
       if (index === null) return;
-      await deps.save(run);
+      run.stepResults[index] = '';
+      try {
+        await deps.save(run);
+      } catch {
+        failStep(run);
+        run.failedMessage = 'Could not save this move. Check device storage before retrying.';
+        publish({ phase: 'failed', error: run.failedMessage });
+        return;
+      }
       publish({ phase: 'running', error: null });
       try {
         // Check the whole remaining path before moving any funds for a saved inbound run.
@@ -391,7 +420,11 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
         // What the next step spends: the exact atomic output when the step
         // reported one, else the converted hold (never the quote).
         arrivedAtomic = nextArrivedAtomic(settled, run);
-        await deps.save(run);
+        try { await deps.save(run); } catch {
+          // The durable running record remains check-only. The next step
+          // must itself save the completed prefix before it can run.
+          console.warn('[move] Could not save completed step');
+        }
         bumpRefresh();
         if (run.completed >= run.steps.length) {
           publish({
@@ -423,7 +456,10 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
           // signature, the relayer transfer id, or '' for a Pacifica
           // withdrawal (whose check is the balance). Never re-sent.
           run.stepResults[index] = error.signature;
-          await deps.save(run);
+          try { await deps.save(run); } catch {
+            // The running record is already durable; keep checking in memory.
+            console.warn('[move] Could not save receipt');
+          }
           publish({ phase: 'failed', error: null });
           return;
         }
@@ -472,17 +508,42 @@ function nextArrivedAtomic(settled: MoveStepSettled, run: MoveRun): string | nul
  * legs are unchanged: once the send returns, their #1060 rule owns the
  * outcome (any later error is `MoveStepUnknown`).
  */
-function contextSignAndSend(context: MoveRunContext): ((transaction: unknown) => Promise<string>) | null {
-  if (context.signAndSendTransaction != null) return context.signAndSendTransaction;
+function contextSignAndSend(context: MoveRunContext, saveSignature: (signature: string) => Promise<void>) {
+  const walletSend = context.signAndSendTransaction;
+  if (walletSend) return async (transaction: unknown) => {
+    // The running step is already durable. The wallet can broadcast before
+    // returning a receipt, so only a clear user cancellation permits retry.
+    let signature: string;
+    try {
+      signature = await walletSend(transaction);
+    } catch (error) {
+      const code = (error as { code?: unknown })?.code;
+      if (String(code) === '4001' || /user (rejected|cancelled|denied|dismissed)/i.test(String(error))) {
+        throw new MoveStepCancelled();
+      }
+      throw new MoveStepUnknown('');
+    }
+    if (!signature || typeof signature !== 'string') throw new MoveStepUnknown('');
+    try { await saveSignature(signature); } catch { throw new MoveStepUnknown(signature); }
+    return signature;
+  };
   const sign = context.signTransaction;
-  if (sign == null) return null;
-  return async (transaction: unknown): Promise<string> => {
-    const signed = (await sign(transaction)) as { serialize(): Uint8Array };
-    return context.connection.sendRawTransaction(signed.serialize());
+  if (!sign) return null;
+  return async (transaction: unknown) => {
+    const signed = (await sign(transaction)) as { signature: Uint8Array; serialize(): Uint8Array };
+    const wire = signed.serialize();
+    if (signed.signature?.length !== 64) throw new Error('Missing signature');
+    const signature = bs58.encode(signed.signature);
+    await saveSignature(signature);
+    try {
+      await boundedSolanaRpc(context.connection.sendRawTransaction(wire));
+    } catch {
+      throw new MoveStepUnknown(signature);
+    }
+    return signature;
   };
 }
 
-/** Run one step: build the leg's input from what actually arrived, run it, and measure what it left. */
 async function executeStep(
   run: MoveRun,
   index: number,
@@ -492,6 +553,10 @@ async function executeStep(
   deps: ResolvedMoveRunDependencies,
 ): Promise<MoveStepSettled> {
   if (!context) throw new MoveStepFailed(run.steps[index].kind, UNSUPPORTED_WALLET);
+  const saveSignature = async (signature: string) => {
+    run.stepResults[index] = signature;
+    await deps.save(run);
+  };
   const step = run.steps[index];
   switch (step.kind) {
     case 'withdraw': {
@@ -509,7 +574,7 @@ async function executeStep(
       // The perps withdraw acts through the wallet's send, or (#1061) the
       // Privy fallback built from `signTransaction`; without either signer
       // the step fails before anything was built.
-      const send = contextSignAndSend(context);
+      const send = contextSignAndSend(context, saveSignature);
       if (send == null) throw new MoveStepFailed('withdraw', UNSUPPORTED_WALLET);
       // The Phoenix (and Pacifica) send prompt opens inside this call: Confirming.
       const wallet = { address: context.solanaAddress, signAndSendTransaction: signPromptGate(send) };
@@ -564,6 +629,10 @@ async function executeStep(
         }
         const result = await deps.depositSolanaToPolymarket({
           depositWalletAddress: context.polymarketDepositWalletAddress,
+          beforeBroadcast: async (signature, bridge) => {
+            run.bridge = bridge;
+            await saveSignature(signature);
+          },
           amountAtomic,
           balanceAtomic: toAtomic(before.get(USDC_MINT) ?? 0, USDC_DECIMALS),
           wallet: {
@@ -577,7 +646,7 @@ async function executeStep(
       // The perps deposit acts through the wallet's send, or (#1061) the
       // Privy fallback built from `signTransaction`; without either signer
       // the step fails before anything was built.
-      const send = contextSignAndSend(context);
+      const send = contextSignAndSend(context, saveSignature);
       if (send == null) throw new MoveStepFailed('deposit', UNSUPPORTED_WALLET);
       // The Phoenix/Pacifica deposit prompt opens inside this call: Confirming.
       const wallet = { address: context.solanaAddress, signAndSendTransaction: signPromptGate(send) };
@@ -600,13 +669,13 @@ async function executeStep(
  * its bridge flow, which owns its own prompts — the step name stays.
  */
 function signPromptGate<T, R>(sign: (transaction: T) => Promise<R>): (transaction: T) => Promise<R> {
-  return (transaction) => {
+  return async (transaction) => {
     publish({ phase: 'confirming' });
-    const settled = sign(transaction);
-    void Promise.resolve(settled).finally(() => {
-      publish({ phase: state.phase === 'confirming' ? 'running' : state.phase });
-    });
-    return settled;
+    try {
+      return await sign(transaction);
+    } finally {
+      if (state.phase === 'confirming') publish({ phase: 'running' });
+    }
   };
 }
 
@@ -724,6 +793,10 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
         ? 'pending'
         : await deps.checkPolymarketDeposit({
           depositWalletAddress: context.polymarketDepositWalletAddress,
+          signature: tracked,
+          connection: context.connection,
+          owner: context.solanaAddress,
+          bridge: run.bridge,
           intendedAmountUi: run.heldAmountUi,
           startedAt: run.createdAt,
         });
@@ -756,15 +829,8 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
     // timeout or an RPC outage into the money-safe Failed, whose Retry sends
     // the step again.
     try {
-      const response = await context.connection.getSignatureStatuses([tracked], { searchTransactionHistory: true });
-      const status = response.value[0] ?? null;
-      if (status?.err != null) {
-        outcome = 'failed';
-      } else if (status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized') {
-        outcome = 'confirmed';
-      } else {
-        outcome = 'pending';
-      }
+      const status = await statusOf(context.connection, tracked);
+      outcome = status === 'failed' || status === 'confirmed' ? status : 'pending';
     } catch (error) {
       console.warn('[move][check] signature status read failed:', error);
       outcome = 'pending';
@@ -843,5 +909,7 @@ export function resetMoveRunStateForTests(): void {
   listeners.clear();
   measured = null;
   drivingRunId = null;
-  runsLoaded = false;
+  loadedOwner = undefined;
+  loading = undefined;
+  checking = false;
 }

@@ -35,10 +35,10 @@ const matching: DepositBridgeTransaction = {
   txHash: 'matching',
 };
 
-test('matching spendable balance credit completes even while Bridge status lags', () => {
-  assert.equal(canCompleteTrackedDeposit(25, 25, null), true);
-  assert.equal(canCompleteTrackedDeposit(24.6, 25, { ...matching, status: 'FAILED' }), true);
-  assert.equal(canCompleteTrackedDeposit(25, 25, { ...matching, status: 'PROCESSING' }), true);
+test('balance credit alone cannot confirm a deposit', () => {
+  assert.equal(canCompleteTrackedDeposit(25, 25, null), false);
+  assert.equal(canCompleteTrackedDeposit(24.6, 25, { ...matching, status: 'FAILED' }), false);
+  assert.equal(canCompleteTrackedDeposit(25, 25, { ...matching, status: 'PROCESSING' }), false);
 });
 
 test('an unrelated small balance increase does not complete deposit tracking', () => {
@@ -363,4 +363,17 @@ test('fulfilled transactions classify as data regardless of balance outcome', ()
     }),
     { outcome: 'data', balanceFailed: false },
   );
+});
+
+test('Solana USDC to Polygon matches USDC.e or pUSD only for the intended exact transfer', () => {
+  const evidence = { ...tracked, chainId: '1151111081099710', tokenAddress: 'SolUSDC',
+    destinationTokenAddress: '0xc011a7e12a19f7b1f670d46f03b03f3342e82dfb', sourceAtomic: '3000000', intendedAmount: 3 };
+  const row = { ...matching, fromChainId: evidence.chainId, fromTokenAddress: evidence.tokenAddress,
+    fromAmountBaseUnit: '3000000', status: 'COMPLETED' as const, toTokenAddress: '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' };
+  const pusd = { ...row, toTokenAddress: evidence.destinationTokenAddress };
+  assert.deepEqual(matchingDepositTransactions([row, pusd,
+    { ...row, fromTokenAddress: 'solusdc' }, { ...row, fromAmountBaseUnit: '3000001' },
+    { ...row, toChainId: '1' }, { ...row, createdTimeMs: undefined }, { ...row, createdTimeMs: 999999 },
+    { ...row, createdTimeMs: 2000000 }, { ...row, txHash: '' }, { ...row, toTokenAddress: '0xother' },
+  ], evidence), [row, pusd]);
 });

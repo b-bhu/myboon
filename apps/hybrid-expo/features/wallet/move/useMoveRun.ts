@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useMemo, useSyncExternalStore, useRef } from 'react';
 import { Connection } from '@solana/web3.js';
-import { SOLANA_RPC, SOLANA_RPC_WS } from '@/features/perps/pacific.config';
+import { SOLANA_RPC } from '@/features/perps/pacific.config';
 import { walletBalanceClient } from '@/features/wallet/wallet.balance-client';
 import type { MovePlace, MovePlan } from './move-plan';
 import type { MoveQuote } from './move-quote';
@@ -69,15 +69,25 @@ export function useMoveRun({
     return () => { liveSession.current = null; };
   }, [currentSession]);
   const context = useMemo<MoveRunContext | null>(() => {
-    if (!connected || solanaAddress === null) return null;
+    if (!connected || solanaAddress === null || !currentSession) return null;
+    const sign = wallet.signTransaction as MoveRunContext['signTransaction'];
+    const send = wallet.signAndSendTransaction as MoveRunContext['signAndSendTransaction'];
     const signer = typeof wallet.signMessage === 'function' ? wallet.signMessage as NonNullable<MoveRunContext['signMessage']> : null;
     return {
       solanaAddress,
       // The connected external wallet's connection when it has one, else the
       // app RPC — the same choice the swap controller and the perps modals make.
-      connection: wallet.connection ?? new Connection(SOLANA_RPC, { commitment: 'confirmed', wsEndpoint: SOLANA_RPC_WS }),
-      signTransaction: typeof wallet.signTransaction === 'function' ? (wallet.signTransaction as MoveRunContext['signTransaction']) : null,
-      signAndSendTransaction: typeof wallet.signAndSendTransaction === 'function' ? (wallet.signAndSendTransaction as MoveRunContext['signAndSendTransaction']) : null,
+      connection: wallet.connection ?? new Connection(SOLANA_RPC, { commitment: 'confirmed' }),
+      signTransaction: typeof sign !== 'function' ? null : async transaction => {
+        if (liveSession.current !== currentSession) throw Error('Wallet changed');
+        const signed = await sign(transaction);
+        if (liveSession.current !== currentSession) throw Error('Wallet changed');
+        return signed;
+      },
+      signAndSendTransaction: typeof send !== 'function' ? null : async transaction => {
+        if (liveSession.current !== currentSession) throw Error('Wallet changed');
+        return send(transaction);
+      },
       signMessage: !signer || !currentSession ? null : async bytes => {
         if (liveSession.current !== currentSession) throw Error('Wallet changed');
         const signed = await signer(bytes);
@@ -118,7 +128,7 @@ export function useMoveRun({
     void ensureMoveRunsLoaded(contextRef.current).catch((error) => {
       console.warn('[move][run] failed to load saved runs:', error);
     });
-  }, [connected, wallet.sessionKey, solanaAddress]);
+  }, [connected, currentSession, solanaAddress]);
 
   const start = useCallback((plan: MovePlan, quote: MoveQuote, from: MovePlace, to: MovePlace, amountUi: number) => {
     if (contextRef.current === null) return;

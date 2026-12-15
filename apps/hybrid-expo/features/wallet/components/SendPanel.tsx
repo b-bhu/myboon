@@ -106,9 +106,9 @@ export function SendPanel({
     amountAtomic,
     balanceAtomic,
     ready,
-    onConfirmed: () => {
+    onConfirmed: (recovered) => {
       // Issue #1132: a confirmed send only. The balance before the send minus the amount.
-      if (balanceAtomic !== null && amountAtomic !== null) {
+      if (!recovered && balanceAtomic !== null && amountAtomic !== null) {
         setSent({
           forAddress: solanaAddress,
           staleAtomics: [...(activeSent?.staleAtomics ?? []), balanceAtomic],

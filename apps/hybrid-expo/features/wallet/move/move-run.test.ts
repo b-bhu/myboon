@@ -1096,13 +1096,14 @@ describe('the Privy fallback send and the signer gap (#1061)', () => {
       signTransaction: async (transaction: unknown) => {
         signed.push(transaction);
         return {
+          signature: new Uint8Array(64),
           serialize: () => new Uint8Array([9]),
         } as unknown;
       },
       connection: {
         sendRawTransaction: async (raw: Uint8Array) => {
           sent.push(new Uint8Array(raw));
-          return 'sig-privy';
+          return '1'.repeat(64);
         },
         getSignatureStatuses: async (signatures: string[]) => ({
           value: signatures.map((signature) => ({ err: null, confirmationStatus: 'confirmed', slot: 1, confirmations: 1 })),
@@ -1173,7 +1174,7 @@ describe('the Privy fallback send and the signer gap (#1061)', () => {
     assert.deepEqual(Array.from(sent[0] ?? []), [9]); // the serialized bytes, not a signed call
     const { run } = moveRunSnapshot();
     assert.ok(run);
-    assert.equal(run.stepResults[0], 'sig-privy');
+    assert.equal(run.stepResults[0], '1'.repeat(64));
     assert.deepEqual(moneyLocation(run), { where: 'Phoenix', amountUi: 50, symbol: 'USDC' });
   });
 
@@ -1228,8 +1229,51 @@ describe('the Privy fallback send and the signer gap (#1061)', () => {
     assert.equal(sent.length, 1);
     const { run } = moveRunSnapshot();
     assert.ok(run);
-    assert.equal(run.stepResults[0], 'sig-privy');
+    assert.equal(run.stepResults[0], '1'.repeat(64));
     assert.deepEqual(moneyLocation(run), { where: 'Phoenix', amountUi: 50, symbol: 'USDC' });
+  });
+
+  it('saves the Privy signature before a raw send times out and checks it after restart', async () => {
+    const { context: privy, signed } = privyContext();
+    let atBroadcast = '';
+    privy.connection.sendRawTransaction = async () => {
+      atBroadcast = disk.get(RUNS_STORE) ?? '';
+      throw Error('lost reply');
+    };
+    const deps: MoveRunDependencies = {
+      depositToPhoenix: async input => ({ signature: await gatedSend(input)({}) }),
+    };
+    await startMoveRunFromPanel(planOf([{ kind: 'deposit', app: 'phoenix', name: 'Phoenix' }]),
+      QUOTE as never, solPlace, phoenixPlace, 50, privy, deps);
+    await waitFor(() => moveRunSnapshot().phase === 'failed', 'unknown');
+    assert.equal(moveRunSnapshot().run?.unknownAt, 0);
+    assert.equal(JSON.parse(atBroadcast)[0].stepResults[0], '1'.repeat(64));
+    await dismissMoveRun();
+    assert.equal(moveRunSnapshot().run?.unknownAt, 0);
+    resetMoveRunStateForTests();
+    disk.set(RUNS_STORE, atBroadcast);
+    await ensureMoveRunsLoaded({ ...privy, solanaAddress: 'different' }, deps);
+    assert.equal(moveRunSnapshot().run, null);
+    await ensureMoveRunsLoaded(privy, deps);
+    await retryMoveRun(privy, deps);
+    assert.equal(moveRunSnapshot().phase, 'done');
+    assert.equal(signed.length, 1);
+  });
+
+  it('an external wallet timeout with no signature never repeats the wallet call', async () => {
+    const wallet = context();
+    let prompts = 0;
+    wallet.signAndSendTransaction = async () => { prompts++; throw Error('lost reply'); };
+    const deps: MoveRunDependencies = {
+      depositToPhoenix: async input => ({ signature: await gatedSend(input)({}) }),
+    };
+    await startMoveRunFromPanel(planOf([{ kind: 'deposit', app: 'phoenix', name: 'Phoenix' }]),
+      QUOTE as never, solPlace, phoenixPlace, 50, wallet, deps);
+    await waitFor(() => moveRunSnapshot().phase === 'failed', 'unknown');
+    await retryMoveRun(wallet, deps);
+    assert.equal(moveRunSnapshot().run?.unknownAt, 0);
+    assert.equal(moveRunSnapshot().run?.nothingToCheck, true);
+    assert.equal(prompts, 1);
   });
 
   it('a send that returns a signature keeps the #1060 rule: a thrown confirm is Checking', async () => {
@@ -1263,7 +1307,7 @@ describe('the Privy fallback send and the signer gap (#1061)', () => {
     const { run } = moveRunSnapshot();
     assert.ok(run);
     assert.equal(run.unknownAt, 0);
-    assert.equal(run.stepResults[0], 'sig-privy'); // what the check tap reads
+    assert.equal(run.stepResults[0], '1'.repeat(64)); // what the check tap reads
 
     // The tap: only the status check runs (one read), never the leg a second time.
     await retryMoveRun(privy, deps);

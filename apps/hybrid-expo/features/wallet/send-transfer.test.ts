@@ -14,7 +14,6 @@ import {
   planSendUsdc,
   sendUsdcOnSolana,
   usdcAssociatedTokenAddress,
-  type UsdcTransferInput,
 } from './send-transfer';
 
 // Issue #824: one Solana USDC transfer built, signed, sent and confirmed,
@@ -71,7 +70,7 @@ function fakeWire(overrides: Partial<WireHandlers> = {}): {
     blockhash: () => BLOCKHASH,
     blockHeight: () => 100, // well inside the blockhash's validity
     signatureStatuses: () => [{ err: null, confirmationStatus: 'confirmed' }],
-    send: () => 'sig-1',
+    send: () => SIG_TEXT,
     confirm: () => ({ value: { err: null } }),
     ...overrides,
   };
@@ -121,7 +120,15 @@ const signingHarness = (mode: 'sign' | 'reject' | 'unserializable' | 'no-signatu
   return { signTransaction, unsigned };
 };
 
-const baseInput = (amountAtomic: string, connection: Connection): UsdcTransferInput => ({
+const disk = new Map<string, string>();
+const storage = {
+  getItem: async (key: string) => disk.get(key) ?? null,
+  setItem: async (key: string, value: string) => { disk.set(key, value); },
+  removeItem: async (key: string) => { disk.delete(key); },
+};
+
+const baseInput = (amountAtomic: string, connection: Connection) => ({
+  storage,
   fromAddress: SENDER,
   toAddress: RECIPIENT,
   amountAtomic,
@@ -140,22 +147,19 @@ const asFailed = (result: { status: string } & Record<string, unknown>) => resul
 test('confirmed: exactly one transaction is signed and sent', async () => {
   const { connection, calls, handlers } = fakeWire();
   const sentWires: Uint8Array[] = [];
-  const confirmStrategies: { blockhash: string; lastValidBlockHeight: number; signature: string }[] = [];
+
   handlers.send = (wire) => {
     sentWires.push(wire);
-    return 'sig-1';
-  };
-  handlers.confirm = (strategy) => {
-    confirmStrategies.push(strategy as (typeof confirmStrategies)[number]);
-    return { value: { err: null } };
+    return SIG_TEXT;
   };
   const { signTransaction, unsigned } = signingHarness();
 
   const result = await sendUsdcOnSolana({ ...baseInput('250000', connection), signTransaction });
 
-  assert.deepEqual(result, { status: 'confirmed', signature: 'sig-1' });
+  assert.deepEqual(result, { status: 'confirmed', signature: SIG_TEXT });
   assert.deepEqual(Array.from(sentWires[0]), Array.from(WIRE));
-  assert.deepEqual(confirmStrategies[0], { ...BLOCKHASH, signature: 'sig-1' });
+  assert.equal(calls.signatures, 1);
+  assert.equal(calls.confirm, 0);
 
   assert.equal(unsigned.length, 1); // signed exactly once
   assert.equal(calls.send, 1); // sent exactly once
@@ -281,7 +285,7 @@ test('send refused by the RPC: failed at send, a retry builds and sends again', 
       if (refuse) throw new SendTransactionError({
         action: 'send', signature: '', transactionMessage: 'Transaction simulation failed',
       });
-      return 'sig-1';
+      return SIG_TEXT;
     },
   });
   const { signTransaction, unsigned } = signingHarness();
@@ -296,48 +300,36 @@ test('send refused by the RPC: failed at send, a retry builds and sends again', 
 
   refuse = false;
   const retry = await sendUsdcOnSolana({ ...input, signTransaction });
-  assert.deepEqual(retry, { status: 'confirmed', signature: 'sig-1' });
+  assert.deepEqual(retry, { status: 'confirmed', signature: SIG_TEXT });
   assert.equal(calls.send, 2);
   assert.equal(unsigned.length, 2);
 });
 
-// A signer that gives no `.signature` (Move's deposit harness does this) still
-// sends: the signature comes back from the RPC, so nothing is checked later.
-test('signed transaction with no signature: a good send still returns confirmed', async () => {
+test('missing signature prevents any broadcast', async () => {
   const { connection, calls } = fakeWire();
-  const { signTransaction, unsigned } = signingHarness('no-signature');
-
-  const result = await sendUsdcOnSolana({ ...baseInput('330000', connection), signTransaction });
-
-  assert.deepEqual(result, { status: 'confirmed', signature: 'sig-1' });
-  assert.equal(calls.send, 1);
-  assert.equal(unsigned.length, 1);
+  const { signTransaction } = signingHarness('no-signature');
+  const result = asFailed(await sendUsdcOnSolana({ ...baseInput('330000', connection), signTransaction }));
+  assert.equal(result.step, 'sign');
+  assert.equal(calls.send, 0);
 });
 
-// With no signature there is nothing to check later, so a send that threw
-// without an RPC rejection is a plain failure at send, and nothing is saved.
-test('signed transaction with no signature: a send error that is not a rejection is failed at send, nothing saved', async () => {
-  let dropped = true;
-  const { connection, calls } = fakeWire({
-    send: () => {
-      if (dropped) throw new Error('fetch failed');
-      return 'sig-1';
-    },
-  });
-  const { signTransaction, unsigned } = signingHarness('no-signature');
-  const input = baseInput('340000', connection);
-
-  const first = asFailed(await sendUsdcOnSolana({ ...input, signTransaction }));
-  assert.equal(first.status, 'failed');
-  assert.equal(first.step, 'send');
+test('a fresh storage adapter recovers the signature persisted before broadcast', async () => {
+  const { connection, calls, handlers } = fakeWire();
+  const { signTransaction, unsigned } = signingHarness();
+  const input = { ...baseInput('980001', connection), signTransaction };
+  let snapshot = '';
+  handlers.send = () => {
+    snapshot = [...disk.values()].join('');
+    throw new Error('RPC lost');
+  };
+  await sendUsdcOnSolana(input);
+  assert.ok(snapshot.includes(SIG_TEXT));
+  const recovered = await sendUsdcOnSolana({ ...input, storage: { ...storage } });
+  assert.deepEqual(recovered, { status: 'confirmed', signature: SIG_TEXT });
+  assert.equal(unsigned.length, 1);
   assert.equal(calls.send, 1);
-
-  // Nothing was saved, so the retry builds and sends again rather than checking.
-  dropped = false;
-  const retry = await sendUsdcOnSolana({ ...input, signTransaction });
-  assert.deepEqual(retry, { status: 'confirmed', signature: 'sig-1' });
-  assert.equal(calls.send, 2);
-  assert.equal(unsigned.length, 2);
+  await assert.rejects(sendUsdcOnSolana({ ...input, storage: { ...storage, setItem: async () => { throw Error('full'); } } }));
+  assert.equal(calls.send, 1);
 });
 
 // #1122: a send that failed without the RPC answering (a timeout) may still
@@ -347,7 +339,7 @@ test('send with no RPC answer: unknown with the signature, and no resend while t
   const { connection, calls, handlers } = fakeWire({
     send: () => {
       if (dropped) throw new Error('fetch failed');
-      return 'sig-2';
+      return SIG_TEXT;
     },
   });
   const { signTransaction, unsigned } = signingHarness();
@@ -371,16 +363,17 @@ test('send with no RPC answer: unknown with the signature, and no resend while t
   assert.equal(calls.send, 1);
 
   // With the record cleared, the next swipe builds and sends a new transfer.
+  handlers.signatureStatuses = () => [{ err: null, confirmationStatus: 'confirmed' }];
   dropped = false;
   const retry = await sendUsdcOnSolana({ ...input, signTransaction });
-  assert.deepEqual(retry, { status: 'confirmed', signature: 'sig-2' });
+  assert.deepEqual(retry, { status: 'confirmed', signature: SIG_TEXT });
   assert.equal(calls.send, 2);
   assert.equal(unsigned.length, 2);
 });
 
 test('confirm does not arrive: unknown with the signature; the check finds it confirmed and never sends', async () => {
   const { connection, calls, handlers } = fakeWire({
-    confirm: () => {
+    signatureStatuses: () => {
       throw new Error('Transaction was not confirmed in 30.00 seconds');
     },
   });
@@ -388,7 +381,7 @@ test('confirm does not arrive: unknown with the signature; the check finds it co
   const input = baseInput('310000', connection);
 
   const first = await sendUsdcOnSolana({ ...input, signTransaction });
-  assert.deepEqual(first, { status: 'unknown', signature: 'sig-1' });
+  assert.deepEqual(first, { status: 'unknown', signature: SIG_TEXT });
   assert.equal(calls.send, 1);
 
   // A retry with the same inputs only checks the chain, and the chain has it.
@@ -399,33 +392,33 @@ test('confirm does not arrive: unknown with the signature; the check finds it co
   };
   const repeat = await sendUsdcOnSolana({ ...input, signTransaction });
 
-  assert.deepEqual(repeat, { status: 'confirmed', signature: 'sig-1' });
+  assert.deepEqual(repeat, { status: 'confirmed', signature: SIG_TEXT });
   assert.equal(calls.send, 1, 'no second send when the chain confirmed the first');
   assert.equal(unsigned.length, 1, 'nothing is built or signed again');
-  assert.deepEqual(statusSignatures, [['sig-1']]);
+  assert.deepEqual(statusSignatures, [[SIG_TEXT]]);
 });
 
 test('landed send: the check resolves to confirmed even though the balance now sits below the amount', async () => {
   const { connection, calls, handlers } = fakeWire({
-    confirm: () => {
+    signatureStatuses: () => {
       throw new Error('Transaction was not confirmed in 30.00 seconds');
     },
   });
   const { signTransaction } = signingHarness();
   const input = baseInput('310100', connection);
   const first = await sendUsdcOnSolana({ ...input, signTransaction });
-  assert.deepEqual(first, { status: 'unknown', signature: 'sig-1' });
+  assert.deepEqual(first, { status: 'unknown', signature: SIG_TEXT });
 
   handlers.signatureStatuses = () => [{ err: null, confirmationStatus: 'finalized' }];
   // The send landed, so the wallet balance is now below the amount.
   const repeat = await sendUsdcOnSolana({ ...input, balanceAtomic: '1000', signTransaction });
-  assert.deepEqual(repeat, { status: 'confirmed', signature: 'sig-1' });
+  assert.deepEqual(repeat, { status: 'confirmed', signature: SIG_TEXT });
   assert.equal(calls.send, 1);
 });
 
 test('a failing chain lookup stays unknown and sends nothing', async () => {
   const { connection, calls, handlers } = fakeWire({
-    confirm: () => {
+    signatureStatuses: () => {
       throw new Error('Transaction was not confirmed in 30.00 seconds');
     },
   });
@@ -433,35 +426,35 @@ test('a failing chain lookup stays unknown and sends nothing', async () => {
   const input = baseInput('500000', connection);
 
   const first = await sendUsdcOnSolana({ ...input, signTransaction });
-  assert.deepEqual(first, { status: 'unknown', signature: 'sig-1' });
+  assert.deepEqual(first, { status: 'unknown', signature: SIG_TEXT });
 
   handlers.signatureStatuses = () => {
     throw new Error('rpc unavailable');
   };
   const repeat = await sendUsdcOnSolana({ ...input, signTransaction });
 
-  assert.deepEqual(repeat, { status: 'unknown', signature: 'sig-1' });
+  assert.deepEqual(repeat, { status: 'unknown', signature: SIG_TEXT });
   assert.equal(calls.send, 1, 'the lookup failure must not lead to a duplicate send');
   assert.equal(unsigned.length, 1);
 });
 
 test('a transaction rejected on chain: failed at confirm with the signature, and a retry sends again', async () => {
   const { connection, calls, handlers } = fakeWire({
-    confirm: () => ({ value: { err: { InstructionError: [0, 'Custom'] } } }),
+    signatureStatuses: () => [{ err: { InstructionError: [0, 'Custom'] }, confirmationStatus: 'finalized' }],
   });
   const { signTransaction } = signingHarness();
 
   const first = asFailed(await sendUsdcOnSolana({ ...baseInput('700000', connection), signTransaction }));
   assert.equal(first.step, 'confirm');
   assert.match(first.message, /rejected the transfer/);
-  assert.equal(first.signature, 'sig-1');
+  assert.equal(first.signature, SIG_TEXT);
 
   // Solana finished it with an error: nothing is saved, so the retry sends.
-  handlers.send = () => 'sig-2';
-  handlers.confirm = () => ({ value: { err: null } });
+  handlers.send = () => SIG_TEXT;
+  handlers.signatureStatuses = () => [{ err: null, confirmationStatus: 'confirmed' }];
   const repeat = await sendUsdcOnSolana({ ...baseInput('700000', connection), signTransaction });
 
-  assert.deepEqual(repeat, { status: 'confirmed', signature: 'sig-2' });
+  assert.deepEqual(repeat, { status: 'confirmed', signature: SIG_TEXT });
   assert.equal(calls.send, 2);
 });
 
@@ -483,7 +476,7 @@ test('checkSavedSend: confirmed, rejected, still processing, and not found befor
   assert.equal(await check(null, 333), 'unknown', 'the last valid height itself is still valid');
   assert.equal(await check(null, 334), 'failed', 'past the last valid height the send cannot land');
 
-  const { connection: heightDown } = fakeWire({ blockHeight: () => { throw new Error('rpc down'); } });
+  const { connection: heightDown } = fakeWire({ signatureStatuses: () => [null], blockHeight: () => { throw new Error('rpc down'); } });
   assert.equal(await checkSavedSend(heightDown, record), 'unknown');
 
   const { connection: statusDown } = fakeWire({
@@ -496,7 +489,7 @@ test('checkSavedSend: confirmed, rejected, still processing, and not found befor
 test('checkUnresolvedSend: no saved send means null, nothing is checked or sent', async () => {
   const { connection, calls } = fakeWire();
   assert.equal(
-    await checkUnresolvedSend({ fromAddress: SENDER, toAddress: RECIPIENT, amountAtomic: '999999', connection }),
+    await checkUnresolvedSend({ storage, fromAddress: SENDER, toAddress: RECIPIENT, amountAtomic: '999999', connection }),
     null,
   );
   assert.deepEqual(calls, { accountInfo: 0, rent: 0, blockhash: 0, signatures: 0, send: 0, confirm: 0 });
