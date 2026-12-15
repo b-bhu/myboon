@@ -33,9 +33,9 @@ function Filters({ kind, select }: { kind: Filter; select: (kind: Filter) => voi
   </View>;
 }
 
-type Row = ActivityEvent | 'filters';
-export function ActivityTimeline({ active, header, legacy, onOpenEvent }: {
-  active: boolean; header: ReactNode; legacy: ReactNode; onOpenEvent: (id: string) => void;
+type Row = ActivityEvent | 'filters' | 'sample';
+export function ActivityTimeline({ active, header, legacy, walletSample, onOpenEvent }: {
+  active: boolean; header: ReactNode; legacy: ReactNode; walletSample?: ReactNode; onOpenEvent: (id: string) => void;
 }) {
   const list = useRef<FlatList<Row>>(null);
   const headerHeight = useRef(0);
@@ -54,14 +54,16 @@ export function ActivityTimeline({ active, header, legacy, onOpenEvent }: {
     : page ? 'Couldn’t refresh · Retry' : 'Couldn’t load activity · Retry';
   return <FlatList<Row> ref={list} contentContainerStyle={s.page}
     ListHeaderComponent={<View onLayout={e => { headerHeight.current = e.nativeEvent.layout.height; }}>{header}</View>}
-    data={error === 'legacy' ? [] : ['filters', ...page?.items ?? []]}
+    data={error === 'legacy' ? [] : [
+      'filters', ...(kind === 'wallets' && walletSample ? ['sample' as const] : []), ...(page?.items ?? []),
+    ]}
     stickyHeaderIndices={error === 'legacy' ? [] : [1]}
-    keyExtractor={item => item === 'filters' ? item : 'event-' + item.id}
+    keyExtractor={item => typeof item === 'string' ? item : 'event-' + item.id}
     renderItem={({ item }) => item === 'filters' ? <View style={s.sticky}>
       <Filters kind={kind} select={value => { top(); select(value); }} />
       {pending && action('Show latest activity', () => { top(); showPending(); })}
       {page?.partial && <Text style={s.meta}>Partial coverage</Text>}
-    </View> : <EventCard event={item} onOpen={onOpenEvent} />}
+    </View> : item === 'sample' ? <View style={{ marginTop: 10 }}>{walletSample}</View> : <EventCard event={item} onOpen={onOpenEvent} />}
     onScroll={e => {
       position.current = Math.max(0, e.nativeEvent.contentOffset.y);
       reading.current = position.current > headerHeight.current;

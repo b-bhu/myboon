@@ -265,7 +265,7 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
   },[active,mint,opened,tokens]);
   const header = <View style={s.page}>
     <View style={s.row}>
-    <Text style={[s.title, { fontSize: 16, flexShrink: 1 }]}>Solana</Text>
+    <Text style={[s.title, { fontSize: 16, flexShrink: 1 }]}>Solana heatmap</Text>
     <View style={{ flexDirection: 'row' }}>{HEATMAP_INTERVALS.map(i =>
         <Pressable key={i} accessibilityRole="button" accessibilityState={{ selected: i === interval }}
           style={[s.period, i === interval && { backgroundColor: c.cardActive }]} onPress={() => select(i)}>
@@ -291,8 +291,13 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
         <List path="/market/activity/sectors"/></Section>
       <Section title="Wallet activity"><Remote path="wallet" read={readWallet}>{data=><WalletRows data={data}/>}</Remote></Section>
     </Active.Provider>
+  const walletSample = <Active.Provider value={active}>
+    <Section title="Sampled trades and transfers">
+      <Remote path="wallet" read={readWallet}>{data=><WalletRows data={data}/>}</Remote>
+    </Section>
+  </Active.Provider>;
   return <View style={{ flex: 1 }}>
-    <ActivityTimeline active={active} header={header} legacy={legacy} onOpenEvent={choose} />
+    <ActivityTimeline active={active} header={header} legacy={legacy} walletSample={walletSample} onOpenEvent={choose} />
     {active && id && <ActivityEventSheet key={id} id={id} close={() => choose(undefined)} open={open} />}
   </View>;
 }

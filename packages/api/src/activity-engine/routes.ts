@@ -2,11 +2,17 @@ import type { ActivityKind } from '@myboon/shared/activity-engine'
 import { Hono } from 'hono'
 import type { CoingeckoClient } from '../coingecko/client.js'
 import { createActivityEngine, type Source } from './engine.js'
+import { discovery } from './discovery.js'
+import { liquidity } from './liquidity.js'
+import { wallets } from './wallets.js'
 import { collectTrades } from './trades.js'
 
 const kinds = new Set<ActivityKind>(['trades', 'wallets', 'liquidity', 'discovery', 'sectors', 'macro'])
 const engines = new WeakMap<CoingeckoClient, ReturnType<typeof createActivityEngine>>()
-const collectors: Source[] = [collectTrades]
+const collectors: Source[] = [
+  collectTrades, discovery, liquidity,
+  { collect: wallets, cadenceMs: 15 * 60_000 },
+]
 
 export function activityRoutes(client: CoingeckoClient) {
   const app = new Hono()
