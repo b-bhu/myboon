@@ -62,6 +62,8 @@ function UpdateFrame({ onClose, onRetry, children, ...props }: DetailProps & { c
 export function UpdateDetail(props: DetailProps) {
   const { post, now, active, reduced, saved, toggle } = props;
   const [view, setView] = useState<Window>('at');
+  // Shrinking the sheet during a fetch clamps its scroll offset on long posts.
+  const [chartHeight, setChartHeight] = useState(160);
   const [choice, setChoice] = useState<string | null>(null);
   const [expanded, expand] = useState<string | null>(null);
   const [state, setState] = useState<Playback | null>(null);
@@ -110,11 +112,13 @@ export function UpdateDetail(props: DetailProps) {
         if (key === view) return;
         setView(key as Window); setState(null); expand(null);
       }} />
-      {shown.length ? <InlineChart lines={shown} index={current.index} playing={current.playing} reduced={reduced}
-        play={() => setState(playback(current, 'toggle', last, reduced))}
-        inspect={index => setState(playback(current, index, last))} />
+      {shown.length ? <View onLayout={event => setChartHeight(event.nativeEvent.layout.height)}>
+        <InlineChart lines={shown} index={current.index} playing={current.playing} reduced={reduced}
+          play={() => setState(playback(current, 'toggle', last, reduced))}
+          inspect={index => setState(playback(current, index, last))} />
+      </View>
         : history === 'loading' ? <View accessible accessibilityLabel="Loading price history" accessibilityState={{ busy: true }}
-            style={{ height: 160, borderRadius: 8, backgroundColor: c.card }} />
+            style={{ height: chartHeight, borderRadius: 8, backgroundColor: c.card }} />
         : history === 'error' ? <FeedSectionState title="Price history unavailable" onRetry={retry} />
         : <Text style={styles.note}>{view === 'since' ? 'No comparable prices since this update.' : 'No complete price history for this window.'}</Text>}
       {failedActivity.length ? <FeedSectionState title={failedActivity.join(', ') + ' activity unavailable'} onRetry={retry} /> : null}

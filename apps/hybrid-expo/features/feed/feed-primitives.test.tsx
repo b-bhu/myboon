@@ -889,17 +889,21 @@ test('Latest keeps a paused comparison above the native sheet and never offers a
   const assets = ['hyperliquid', 'solana'].map(assetKey => ({ assetKey, symbol: assetKey, chart: {} }));
   const lines = assets.map(asset => ({ asset, history: { points: [1, 2, 3, 4] } }));
   let loading = false;
+  let failed = false;
   const Detail = componentOf(loadFeedComponent('./components/update-detail.tsx', { mocks: {
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0, bottom: 0 }) },
     'expo-router': {}, '../takeAction.routes': {}, '../timeline': {}, '../feed-stories': {},
-    './update-header': { Identity: 'Identity' }, './feed-section-state': {}, './inline-chart': { InlineChart: 'Chart' },
+    './update-header': { Identity: 'Identity' }, './feed-section-state': { FeedSectionState: 'ErrorState' }, './inline-chart': { InlineChart: 'Chart' },
     './latest-destinations': { LatestDestinations: 'Destinations' },
     './ui/FeedSheet': { FeedSheet: ({ visible, children }: { visible: boolean; children: React.ReactNode }) =>
       React.createElement('Sheet', {}, visible ? children : null) },
     './ui/SegmentedTabs': { SegmentedTabs: 'Tabs' },
-    '../use-replay': { useReplay: () => ({ assets, lines: loading ? lines.slice(0, 1) : lines, loading, states: {} }) },
+    '../use-replay': { useReplay: () => ({
+      assets, lines: loading || failed ? lines.slice(0, 1) : lines, loading,
+      states: { solana: { history: failed ? 'error' : loading ? 'loading' : 'ready' } },
+    }) },
     '../inline-replay': {
-      comparable: () => loading ? [] : lines,
+      comparable: () => loading || failed ? [] : lines,
       playback: (current: { index: number }, command: string) => ({
         index: command === 'toggle' ? 0 : current.index + 1, playing: true,
       }),
@@ -914,13 +918,33 @@ test('Latest keeps a paused comparison above the native sheet and never offers a
   await render(true);
   assert.equal(node('Sheet'), sheet);
   const tabs = () => renderer.root.findAllByType('Tabs' as never);
+  const measure = (height: number) => act(async () =>
+    node('Chart').parent!.props.onLayout({ nativeEvent: { layout: { height } } }));
+  const pending = () => renderer.root.findAllByProps({ accessibilityLabel: 'Loading price history' });
+  await measure(395);
+  loading = true;
+  await act(async () => tabs()[0]!.props.onChange('solana'));
+  assert.equal(styleOfNode(pending()[0]).height, 395);
+  assert.equal(renderer.root.findAllByType('Chart' as never).length, 0);
+  loading = false;
+  failed = true;
+  await render(true);
+  assert.equal(pending().length, 0);
+  assert.equal(node('ErrorState').props.title, 'Price history unavailable');
+  failed = false;
+  await render(true);
   await act(async () => tabs()[0]!.props.onChange(tabs()[0]!.props.options[2].key));
+  await measure(510);
   loading = true;
   await act(async () => tabs()[1]!.props.onChange('since'));
+  assert.equal(styleOfNode(pending()[0]).height, 510);
+  assert.equal(renderer.root.findAllByType('Chart' as never).length, 0);
   assert.equal(node('Destinations').props.assets.length, 0);
   assert.equal(node('Destinations').props.comparing, true);
   loading = false;
   await render(true);
+  assert.equal(pending().length, 0);
+  assert.equal(node('Chart').parent!.props.style, undefined);
   await act(async () => node('Destinations').props.onExpand('solana'));
   await act(async () => node('Chart').props.play());
   await act(async () => { t.mock.timers.tick(300); });
