@@ -4,7 +4,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { coinIdentity, type TimelineAsset, type TimelineUpdate } from '@myboon/shared/latest-updates';
 import type { Window } from './inline-replay';
-import { useReplay } from './use-replay';
+import { prefetchLatestPreviews, useReplay } from './use-replay';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const when = (hour: number) => new Date(Date.UTC(2026, 9, 1, hour)).toISOString();
@@ -133,6 +133,11 @@ test('refocusing an expired card refreshes even while another reader still holds
     assert.equal(card.read().lines.length, 1);
     now += 60_001;
     await card.render(row, 'at', true);
+    assert.equal(calls, 1);
+    assert.equal(card.read().lines.length, 1);
+    await card.render(row, 'at', true, false);
+    now += 29 * 60_000;
+    await card.render(row, 'at', true);
     assert.equal(calls, 2);
     assert.equal(card.read().states.bitcoin.history, 'absent');
     assert.equal(card.read().lines.length, 0);
@@ -169,5 +174,73 @@ test('Since rechecks the closed hour even across a short warm switch', async () 
     await detail.close();
     Date.now = clock;
     globalThis.fetch = original;
+  }
+});
+
+test('prefetch shares the first visible preview and leaves all other rows to viewability', async () => {
+  const original = globalThis.fetch;
+  const card = harness();
+  const requests = new Map<string, AbortSignal>();
+  const rows = ['warm', 'invalid', 'unused', 'fourth'].map(id => ({ ...post, id }));
+  rows[1]!.assets = [{ ...attachment('bitcoin'), chart: null }, attachment('ethereum')];
+  try {
+    globalThis.fetch = async (url, init) => {
+      requests.set(String(url), init!.signal!);
+      return new Promise<Response>((_, reject) => init!.signal!.addEventListener('abort', () => reject(new Error('aborted'))));
+    };
+    prefetchLatestPreviews(rows.slice(1))();
+    assert.equal(requests.size, 0, 'an ineligible first asset does not trigger its secondary or the next row');
+    const release = prefetchLatestPreviews(rows);
+    await card.render(rows[0], 'at', true, false);
+    assert.equal(card.read().loading, true, 'reserve the chart while measuring the first row');
+    assert.equal(requests.size, 1);
+    await card.render(rows[0], 'at', true);
+    assert.deepEqual([...requests.keys()].map(url => new URL(url).pathname + new URL(url).search), [
+      '/market/history?updateId=warm&assetKey=bitcoin&view=at',
+    ]);
+    release();
+    await Promise.resolve();
+    assert.deepEqual([...requests.values()].map(signal => signal.aborted), [false]);
+    prefetchLatestPreviews(rows.slice(2))();
+    await Promise.resolve();
+    assert.deepEqual([...requests.values()].map(signal => signal.aborted), [false, true]);
+    await card.close();
+    assert.ok([...requests.values()].every(signal => signal.aborted));
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('only 32 validated publication series survive the short cache lifetime', async () => {
+  const original = globalThis.fetch, clock = Date.now;
+  const card = harness();
+  const row = (id: string) => ({ ...post, id });
+  let now = Date.parse(when(6)), calls = 0;
+  try {
+    Date.now = () => now;
+    globalThis.fetch = async url => {
+      calls++;
+      return Response.json(series(String(url).includes('invalid') ? 'coin:ethereum' : 'coin:bitcoin'));
+    };
+    for (let i = 0; i < 33; i++) await card.render(row('bounded-' + i), 'at', true);
+    await card.render(row('invalid-series'), 'at', true);
+    assert.equal(card.read().lines.length, 0);
+    now += 60_001;
+    card.renders.length = 0;
+    await card.render(row('bounded-1'), 'at', true, false);
+    assert.equal(card.read().lines.length, 1);
+    await card.render(row('bounded-1'), 'at', true);
+    assert.equal(card.renders.includes(true), false);
+    assert.equal(calls, 34);
+    await card.render(row('bounded-0'), 'at', true);
+    assert.equal(calls, 35);
+    await card.render(row('invalid-series'), 'at', true);
+    assert.equal(calls, 36);
+    await card.render({ ...row('bounded-32'), publishedAt: when(4) }, 'at', true);
+    assert.equal(calls, 37);
+  } finally {
+    await card.close();
+    globalThis.fetch = original;
+    Date.now = clock;
   }
 });

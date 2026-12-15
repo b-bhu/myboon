@@ -14,7 +14,7 @@ export async function readFeed<T>(path: string, signal: AbortSignal): Promise<T 
 
 // Public market reads only. A card and its detail may overlap or hand off in one commit.
 type Request<T> = {
-  controller: AbortController; promise: Promise<T | null>; value?: T | null; readers: number; expires: number;
+  controller: AbortController; promise: Promise<T | null>; value?: T | null; readers: number; expires: number; publication?: boolean;
 };
 function marketCache<T>() {
   const entries = new Map<string, Request<T>>();
@@ -22,7 +22,7 @@ function marketCache<T>() {
     const entry = entries.get(path + identity);
     return entry && entry.expires > Date.now() ? entry.value : undefined;
   }
-  function subscribe(path: string, identity: string) {
+  function subscribe(path: string, identity: string, publication?: (data: T | null) => T | null) {
     const key = path + identity;
     for (const [id, entry] of entries) if (entry.expires <= Date.now()) entries.delete(id);
     let entry = entries.get(key);
@@ -33,7 +33,17 @@ function marketCache<T>() {
       entries.set(key, pending);
       entry = pending;
       promise.then(value => {
+        if (entries.get(key) !== pending) return;
         pending.value = value;
+        // Closed publication windows are fixed. Keep a bounded set across
+        // feed remounts, in memory only. Never evict a pending request.
+        if (publication?.(value)) {
+          pending.publication = true;
+          pending.expires = Date.now() + 30 * 60_000;
+          const saved = Array.from(entries).filter(([, request]) => request.publication);
+          if (saved.length > 32) entries.delete(saved[0]![0]);
+          return;
+        }
         pending.expires = Date.now() + 60_000;
       }, () => {
         if (entries.get(key) === pending) entries.delete(key);
@@ -73,8 +83,17 @@ function replayReads(id: string, publishedAt: string, assets: TimelineAsset[], v
     const activity = history && !preview ? activities.peek(activityPath, identity) : undefined;
     const initial: Result = { history };
     if (history && activity !== undefined) initial.activity = activity && validActivity(history, activity) ? activity : null;
-    return { asset, identity, path, activityPath, validate, initial };
+    const subscribe = () => subscribeHistory(path, identity, view === 'at' ? validate : undefined);
+    return { asset, identity, subscribe, activityPath, validate, initial };
   });
+}
+
+export function prefetchLatestPreviews(posts: TimelineUpdate[]) {
+  // Only the first row is known to be visible on initial entry. Let FlatList
+  // decide which later rows need a request, especially on smaller screens.
+  const first = posts[0];
+  const preview = first && replayReads(first.id, first.publishedAt, postAssets(first), 'at', true)[0];
+  return preview ? preview.subscribe().release : () => {};
 }
 
 export function useReplay(post: TimelineUpdate | undefined, active: boolean, view: Window, preview = false) {
@@ -82,9 +101,10 @@ export function useReplay(post: TimelineUpdate | undefined, active: boolean, vie
   const serializedAssets = useMemo(() => JSON.stringify(post ? postAssets(post) : []), [post]);
   const assets = useMemo<TimelineAsset[]>(() => JSON.parse(serializedAssets), [serializedAssets]);
   // Reselecting a window reads its warm values synchronously. Recheck freshness on focus.
-  // Preserve loaded card heights as the list scrolls, without starting offscreen reads.
+  // A measured preview needs its footprint even before FlatList reports visibility.
+  // Only active subscribers start reads below.
   const reads = useMemo(() => replayReads(post?.id ?? '', post?.publishedAt ?? '', assets, view, preview)
-    .filter(read => active || read.initial.history),
+    .filter(read => preview || active || read.initial.history),
     [post?.id, post?.publishedAt, assets, view, preview, active]);
   const [snapshot, setSnapshot] = useState<{ reads: typeof reads; results: Record<string, Result> }>();
   const failures = useRef(new Map<string, () => void>());
@@ -93,7 +113,7 @@ export function useReplay(post: TimelineUpdate | undefined, active: boolean, vie
     let live = true;
     const release: (() => void)[] = [];
     const failed = failures.current;
-    for (const { asset, path, identity, activityPath, validate, initial } of reads) {
+    for (const { asset, subscribe, identity, activityPath, validate, initial } of reads) {
       const key = asset.assetKey;
       const update = (value: Result) => {
         if (!live) return;
@@ -114,7 +134,7 @@ export function useReplay(post: TimelineUpdate | undefined, active: boolean, vie
         });
       };
       const loadHistory = () => {
-        const sub = subscribeHistory(path, identity);
+        const sub = subscribe();
         release.push(sub.release);
         sub.promise.then(data => {
           if (!live) return;

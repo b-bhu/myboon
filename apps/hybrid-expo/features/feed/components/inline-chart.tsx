@@ -8,7 +8,10 @@ import { activityThrough, type ReplayLine } from '../inline-replay';
 
 const { colors: c, type, space, radius } = FEED_TOKENS;
 const palette = [c.text, c.accent, c.up, c.down];
+const PREVIEW_HEIGHT = 92;
 const symbol = ({ asset }: ReplayLine) => asset.displaySymbol || asset.symbol;
+const pairName = (asset: ReplayLine['asset']) =>
+  (asset.displaySymbol || asset.symbol) + (asset.assetKey === 'solana' ? ' / USDC · Orca' : ' / USD');
 const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 function day(iso: string) {
   const date = new Date(iso);
@@ -53,7 +56,7 @@ function Plot({ values, cursor, times, inspect, text }: {
   values: number[][]; cursor: number; times: string[]; inspect: ChartProps['inspect']; text: string;
 }) {
   const [width, setWidth] = useState(320);
-  const height = inspect ? 144 : 92;
+  const height = inspect ? 144 : PREVIEW_HEIGHT;
   const last = times.length - 1;
   const compare = values.length > 1;
   const low = Math.min(...values.flat()), high = Math.max(...values.flat());
@@ -104,6 +107,33 @@ function Plot({ values, cursor, times, inspect, text }: {
   </View>;
 }
 
+// Match the loaded card's text metrics and plot height. Only the published
+// pair and time window are known here. Never draw a synthetic price line.
+export function PreviewPlaceholder({ asset }: { asset: ReplayLine['asset'] }) {
+  if (!asset.chart) return null;
+  const { from, to } = asset.chart;
+  const hours = (Date.parse(to) - Date.parse(from)) / 3_600_000;
+  const first = new Date(Date.parse(from) + 3_600_000).toISOString();
+  return <View style={styles.frame} accessible accessibilityState={{ busy: true }}
+    accessibilityLabel={'Loading ' + pairName(asset) + ' price history'}>
+    <View style={styles.row}>
+      <Text style={styles.pair}>{pairName(asset)}</Text>
+      <View style={styles.pendingPrice} />
+      {hours > 1 ? <Text style={styles.axis}>{hours}H</Text> : null}
+    </View>
+    {hours > 1 ? <View>
+      <View style={styles.pendingPlot}>
+        {[0, 1, 2].map(i => <View key={i} style={styles.gridLine} />)}
+      </View>
+      <View style={styles.row}>
+        <Text style={styles.axis}>{day(first)} {hour(first)}</Text>
+        <Text style={styles.axis}>{day(to)} {hour(to)}</Text>
+      </View>
+    </View> : <Text style={styles.dim}>{stamp(to)}</Text>}
+    <View style={styles.pendingFooter}><View style={styles.pendingSource} /></View>
+  </View>;
+}
+
 export function InlineChart({ lines, index, playing, play, inspect, reduced }: ChartProps) {
   const first = lines[0]!;
   const { points, baseline, from, to } = first.history;
@@ -113,7 +143,7 @@ export function InlineChart({ lines, index, playing, play, inspect, reduced }: C
   const point = points[cursor]!;
   const values = lines.map(({ history }) => history.points.slice(0, cursor + 1)
     .map(p => 100 * (p.close / history.points[0]!.close - 1)));
-  const pair = (line: ReplayLine) => symbol(line) + (line.asset.assetKey === 'solana' ? ' / USDC · Orca' : ' / USD');
+  const pair = (line: ReplayLine) => pairName(line.asset);
   const window = (Date.parse(to) - Date.parse(from)) / 3600000 + 'H';
   const price = <View style={styles.row}>
     <Text style={[styles.number, inspect && styles.stat]}>{formatFeedUsd(point.close)}</Text>
@@ -165,6 +195,11 @@ export function InlineChart({ lines, index, playing, play, inspect, reduced }: C
 
 const styles = StyleSheet.create({
   frame: { gap: space.xs, marginTop: space.sm, padding: space.md, backgroundColor: c.ground, borderWidth: 1, borderColor: c.border, borderRadius: radius.card },
+  pendingPrice: { width: '35%', height: 11, backgroundColor: c.lift, borderRadius: radius.chip },
+  pendingPlot: { height: PREVIEW_HEIGHT, justifyContent: 'space-between', paddingVertical: PREVIEW_HEIGHT / 5 },
+  gridLine: { height: 1, backgroundColor: c.border, opacity: 0.55 },
+  pendingFooter: { height: 17, justifyContent: 'center' },
+  pendingSource: { width: '58%', height: 8, backgroundColor: c.lift, borderRadius: radius.chip },
   heading: { minHeight: 44 },
   pair: { color: c.text, fontSize: type.secondary, fontWeight: '700', flexShrink: 1 },
   dim: { color: c.textDim, fontSize: type.caption, lineHeight: 17 },

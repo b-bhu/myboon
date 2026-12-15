@@ -3,6 +3,7 @@ import type { TimelinePage, TimelineUpdate } from '@myboon/shared/latest-updates
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { useWallet } from '@/hooks/useWallet';
+import { prefetchLatestPreviews } from './use-replay';
 import { useReaderId } from './use-reader-id';
 import { type Anchor, type Reading, readPosition, refreshTimeline, sampleTimeline, timeline, uniquePosts } from './timeline';
 
@@ -54,7 +55,7 @@ export function useReading(key: string, active: boolean) {
   return { reading, remember, toggle, persist, failed };
 }
 
-export function useTimeline(active: boolean, anchor: Anchor | null) {
+export function useTimeline(active: boolean) {
   const [page, setPage] = useState<TimelinePage>({ updates: [], nextCursor: null });
   const [busy, setBusy] = useState<'head' | 'tail' | null>('head');
   const [error, setError] = useState<'head' | 'tail' | null>(null);
@@ -63,12 +64,14 @@ export function useTimeline(active: boolean, anchor: Anchor | null) {
   const request = useRef<AbortController | null>(null);
   const holding = useRef(false);
   const pending = useRef<(() => void) | null>(null);
+  const stopPreviews = useRef<(() => void) | null>(null);
   const load = useCallback(async (which: 'head' | 'tail' = 'head') => {
     const old = current.current;
     if (!active || request.current || (which === 'tail' && !old.nextCursor)) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(which);
+    setError(null);
     try {
       const result = which === 'head' ? await refreshTimeline(old, controller.signal)
         : await timeline(controller.signal, old.nextCursor);
@@ -82,6 +85,12 @@ export function useTimeline(active: boolean, anchor: Anchor | null) {
         current.current = which === 'head' ? result : {
           updates: uniquePosts([...old.updates, ...result.updates]), nextCursor: result.nextCursor,
         };
+        if (which === 'head') {
+          stopPreviews.current?.();
+          // Only the initial page is known to be at the top of the viewport.
+          stopPreviews.current = !old.updates.length && result.updates.length
+            ? prefetchLatestPreviews(result.updates) : null;
+        }
         setPage(current.current);
         setError(null);
         request.current = null;
@@ -99,6 +108,8 @@ export function useTimeline(active: boolean, anchor: Anchor | null) {
   useEffect(() => {
     if (active && !current.current.updates.length) void load();
     return () => {
+      stopPreviews.current?.();
+      stopPreviews.current = null;
       request.current?.abort();
       request.current = null;
       pending.current = null;
@@ -107,6 +118,18 @@ export function useTimeline(active: boolean, anchor: Anchor | null) {
     };
   }, [active, load]);
   useFocusedAppStateInterval(() => { if (error !== 'tail') void load(); }, 300_000, { enabled: active });
+  const release = useCallback(() => {
+    holding.current = false;
+    pending.current?.();
+    pending.current = null;
+  }, []);
+  return {
+    page, load, busy, error, newest, clearNew: () => setNewest(null),
+    hold: () => { holding.current = true; }, release,
+  };
+}
+
+export function useAnchorIndex(active: boolean, anchor: Anchor | null, { page, busy, error, load }: ReturnType<typeof useTimeline>) {
   const index = anchor ? page.updates.findIndex(post => post.id === anchor.id) : -1;
   // Probe by ID first. A withdrawn anchor should never cause a crawl
   // of every historical page.
@@ -122,11 +145,7 @@ export function useTimeline(active: boolean, anchor: Anchor | null) {
   useEffect(() => {
     if (active && !busy && !error && anchor && available === anchor.id && index < 0 && page.nextCursor) void load('tail');
   }, [active, busy, error, anchor, available, index, page.nextCursor, load]);
-  return {
-    page, load, busy, error, index, newest, clearNew: () => setNewest(null),
-    hold: () => { holding.current = true; },
-    release: () => { holding.current = false; pending.current?.(); pending.current = null; },
-  };
+  return index;
 }
 
 export function useSavedPosts(ids: string[], active: boolean) {

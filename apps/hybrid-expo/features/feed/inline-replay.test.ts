@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { TimelineAsset, TimelinePage, TimelineUpdate } from '@myboon/shared/latest-updates';
 import type { MarketHistory } from '@myboon/shared/market-data';
 import { SOL_MINT, SOL_POOL } from '@myboon/shared/latest-updates';
-import { playback, validIntent, validateHistory, activityThrough, comparable } from './inline-replay';
+import { playback, validActivity, validIntent, validateHistory, activityThrough, comparable } from './inline-replay';
 import { parseTimeline, readPosition, refreshTimeline, timeline } from './timeline';
 import { resolveActions } from './takeAction.routes';
 import { subscribeHistory } from './use-replay';
@@ -62,6 +62,44 @@ test('complete history validates exact asset, orientation, UTC grid and publicat
   const valid = { ...since, baseline: { time: when(3), close: 55 } };
   assert.equal(validateHistory(asset, when(3.5), 'since', valid, Date.parse(when(4)))?.points[0]?.close, 55);
   assert.equal(validateHistory(asset, when(3.5), 'since', valid, Date.parse(when(6))), null);
+});
+
+test('first page retries a transport timeout once and never retries a cancelled or loaded feed', async () => {
+  const empty = { updates: [], nextCursor: null };
+  const loaded = { updates: [post('fresh')], nextCursor: null };
+  const signal = new AbortController().signal;
+  const timeout = Object.assign(new Error('Aborted'), { name: 'AbortError' });
+  let calls = 0;
+  const stall = async (): Promise<TimelinePage> => { calls++; throw timeout; };
+  const result = await refreshTimeline(empty, signal, async () => calls ? loaded : stall());
+  assert.deepEqual(result, loaded);
+  calls = 0;
+  await assert.rejects(refreshTimeline(empty, signal, stall), timeout);
+  assert.equal(calls, 2);
+  const leaving = new AbortController();
+  await assert.rejects(refreshTimeline(empty, leaving.signal, async () => { leaving.abort(); return stall(); }), timeout);
+  assert.equal(calls, 3);
+  await assert.rejects(refreshTimeline(loaded, signal, stall), timeout);
+  assert.equal(calls, 4);
+  await assert.rejects(refreshTimeline(empty, signal, async () => { calls++; throw new Error('Unavailable'); }));
+  assert.equal(calls, 5);
+});
+
+test('device skew is allowed only on response metadata, never a publication or candle close', () => {
+  const now = Date.parse(when(4));
+  const stamp = (ms: number) => new Date(now + ms).toISOString();
+  const recent = { ...history, asOf: stamp(3528) };
+  const activity = { ...recent, buckets: [] };
+  assert.equal(validateHistory(asset, when(3), 'at', recent, now), recent);
+  assert.ok(validActivity(recent, activity, now));
+  assert.equal(validateHistory(asset, when(3), 'at', { ...recent, asOf: stamp(10_001) }, now), null);
+  assert.equal(validActivity(recent, { ...activity, asOf: stamp(10_001) }, now), false);
+  assert.equal(validateHistory(asset, stamp(1), 'at', recent, now), null);
+  const since = { ...recent, from: when(3), to: when(4), baseline: { time: when(3), close: 55 },
+    points: [{ time: when(4), close: 54, volume: null }] };
+  assert.equal(validateHistory(asset, when(3.5), 'since', since, now - 1), null);
+  assert.equal(validActivity(since, { ...since, buckets: [] }, now - 1), false);
+  assert.ok(validateHistory(asset, when(3.5), 'since', since, now));
 });
 
 test('replay starts deliberately, pauses on inspection, ends and respects reduced motion', () => {
