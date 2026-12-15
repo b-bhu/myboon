@@ -429,7 +429,7 @@ test('picking a token and the wallet-sheet gate: the slider will not swipe while
 
 test('Swap waits during restore and offers chain-specific recovery for signed-in accounts', async () => {
   for (const access of [
-    { kind: 'restoring', label: 'Restoring account…' },
+    { kind: 'restoring', label: 'Restoring accountâ€¦' },
     { kind: 'setup', label: 'Finish Solana setup' },
     { kind: 'external', label: 'Reconnect Solana wallet' },
   ]) {
