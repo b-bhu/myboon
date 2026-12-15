@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { loadRunConfig, type RunConfig } from './config.js';
 import { runOnce } from './runner.js';
-import { passingCase, uuid } from './fixtures.js';
+import { editorialIdentities, SOL_POOL } from '@myboon/shared/latest-updates';
+import type pg from 'pg';
+import { loadBundle, record } from './store.js';
+import { FIXTURE_NOW, item, passingCase, uuid } from './fixtures.js';
 import type { Candidate, DecisionWrite, Store, WriteResult } from './store.js';
 import type { Bundle } from './types.js';
 
@@ -43,6 +46,88 @@ describe('runOnce decisions', () => {
     expect(writes[0]).toMatchObject({ decision: 'published', entityId: c.entityId, newestItemId: c.newestItemId, checkFailures: [] });
     expect(writes[0]!.publish).toMatchObject({ model: 'glm-5.3-flash', visibility: 'live' });
     expect(writes[0]!.publish!.itemIds).toEqual([c.newestItemId]);
+  });
+
+  it.each(['ranked', 'sibling'])('publishes HYPE first and material SOL second via a %s link', async mode => {
+    const c = cand('hyperliquid', '2026-11-14T06:00:00.000Z');
+    const facts = ['HYPE rose 12% over the past 24 hours.', 'SOL fell 5% over the past 6 hours.'];
+    const report = item({ id: c.newestItemId, signal_id: 'market-report', title: 'HYPE rose while SOL fell', summary: facts.join(' ') });
+    const updateId = uuid();
+    const inserts: unknown[][] = [];
+    let reads = 0;
+    const shortlist = async () => {
+      reads++;
+      return [...editorialIdentities];
+    };
+    // Stub only the database responses. The worker builds the prompt and the insert parameters.
+    const query = async (sql: string, params: unknown[]) => {
+      if (sql.includes('from atlas.entities where')) return { rows: [
+        { id: c.entityId, slug: c.slug, name: 'Hyperliquid', type: 'asset', summary: null },
+      ] };
+      if (sql.includes('occurred_at >= ')) return { rows: [report] };
+      if (sql.includes('from atlas.entity_assets where')) return { rows: [
+        { asset_key: 'hyperliquid', set_by: 'identity', pinned: false },
+        ...(mode === 'ranked' ? [{ asset_key: 'solana', set_by: 'manual', pinned: true }] : []),
+      ] };
+      if (sql.includes('join atlas.entity_items sibling on sibling.signal_id=i.signal_id') && sql.includes('select distinct')) {
+        return { rows: mode === 'sibling' ? [{ sourceItemId: report.id, assetKey: 'solana' }] : [] };
+      }
+      if (sql.startsWith('insert into atlas.latest_update_runs')) return { rows: [{ id: uuid() }] };
+      if (sql.startsWith('insert into atlas.latest_updates')) return { rows: [{ id: updateId }] };
+      if (sql.startsWith('insert into atlas.latest_update_assets')) {
+        inserts.push(params);
+        return { rowCount: 1 };
+      }
+      return { rows: [] };
+    };
+    const pool = { query, connect: async () => ({ query, release() {} }) } as unknown as pg.Pool;
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    let prompt = '';
+    const result = await runOnce({
+      now: () => new Date(FIXTURE_NOW), config: cfg(),
+      store: {
+        listCandidates: async () => [c],
+        loadBundle: (candidate, opts) => loadBundle(pool, candidate, opts, shortlist),
+        record: write => record(pool, write, shortlist),
+      },
+      llm: async messages => {
+        prompt = messages[1]!.content;
+        return JSON.stringify({
+          decision: 'write', reason: 'New measured moves', title: report.title, body: report.summary,
+          claims: facts.map(text => ({ text, source_item_id: report.id, source_signal_id: null })),
+          assets: [
+            { assetKey: 'hyperliquid', sourceItemId: report.id, priceWindowHours: 24 },
+            { assetKey: 'solana', sourceItemId: report.id, priceWindowHours: 6 },
+            { assetKey: 'bitcoin', sourceItemId: report.id, priceWindowHours: null },
+          ],
+          priceWindowHours: null, actionKinds: [],
+        });
+      },
+    });
+    const line = info.mock.calls[0]?.[0];
+    info.mockRestore();
+    const candidates = mode === 'ranked' ? ['hyperliquid', 'solana'] : ['hyperliquid'];
+    const secondaryKeys = mode === 'sibling' ? ['solana'] : [];
+    expect(prompt).toContain('slug: hyperliquid');
+    expect(prompt).toContain('RANKED ASSET KEYS: ' + JSON.stringify(candidates));
+    expect(prompt).toContain('SECONDARY SUBJECTS BY SOURCE: ' +
+      JSON.stringify(secondaryKeys.map(assetKey => ({ sourceItemId: report.id, assetKey }))));
+    expect(JSON.parse(line)).toMatchObject({
+      event: 'latest_assets_published', updateId, candidates, secondaryKeys,
+      requestedKeys: ['hyperliquid', 'solana'], approved: ['hyperliquid', 'solana'],
+      savedKeys: ['hyperliquid', 'solana'], eligibleAtPublication: ['hyperliquid', 'solana'],
+      publicationShortlist: 'validated', editorShortlistObservedAt: expect.any(String),
+      publicationShortlistObservedAt: expect.any(String),
+    });
+    expect(line).not.toContain(report.id);
+    expect(line).not.toContain('bitcoin');
+    expect(prompt).toContain(report.id);
+    expect(result.published).toBe(1);
+    expect(reads).toBe(2);
+    expect(inserts.map(row => row.slice(0, 8))).toEqual([
+      [updateId, 1, 'hyperliquid', 'coin:hyperliquid', 24, c.newestOccurredAt, [], report.id],
+      [updateId, 2, 'solana', 'solana:pool:' + SOL_POOL, 6, c.newestOccurredAt, ['swap', 'spot', 'perps'], report.id],
+    ]);
   });
 
   it('defaults to dark', async () => {

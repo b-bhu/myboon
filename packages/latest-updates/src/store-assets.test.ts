@@ -54,7 +54,8 @@ async function publish(mode: 'asset' | 'event' | 'unlinked' | 'unavailable' | 'e
   const logs = JSON.stringify([info.mock.calls,warn.mock.calls,errors]);
   expect(logs).not.toContain('private');
   expect(logs).not.toContain(draft.body.slice(0,20));
-  return {summary, provider, prompt:llm.mock.calls[0]![0][1]!.content, attachmentParams, query, logs};
+  const publication = info.mock.calls.length ? JSON.parse(info.mock.calls[0]![0]) : null;
+  return {summary, provider, publication, prompt:llm.mock.calls[0]![0][1]!.content, attachmentParams, query, logs};
 }
 
 it.each(['asset','event'] as const)('passes ranked eligible keys from a linked %s through publication',async mode=>{
@@ -74,6 +75,13 @@ it.each([
   expect(result.provider).toHaveBeenCalledTimes(calls);
   expect(result.attachmentParams).toEqual([]);
   expect(result.logs).toContain(status);
+  expect(result.publication).toMatchObject({
+    publicationShortlist: mode === 'expired' ? 'failed' : mode === 'removed' ? 'validated' : 'not_checked',
+    eligibleAtPublication: mode === 'removed' ? ['ethereum'] : null,
+    editorShortlistObservedAt: calls === 2 ? expect.any(String) : null,
+    publicationShortlistObservedAt: mode === 'removed' ? expect.any(String) : null,
+    requestedKeys: [], savedKeys: [],
+  });
 });
 
 it('rolls back attachment persistence failure and only logs a safe failure code',async()=>{

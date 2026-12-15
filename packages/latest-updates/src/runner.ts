@@ -76,7 +76,12 @@ async function handle(deps: RunDeps, c: Candidate, now: Date, summary: RunSummar
       ? { entityId: c.entityId, newestItemId: c.newestItemId, decision: 'hold', reason: `write bar failed: ${[...new Set(failures.map((f) => f.check))].join(', ')}`, checkFailures: failures }
       : {
           entityId: c.entityId, newestItemId: c.newestItemId, decision: 'published', reason: outcome.model.reason, checkFailures: [],
-          publish: { draft, assetInput:bundle.assetInput, candidateKeys:bundle.candidateKeys, itemIds: bundle.new_items.map((i) => i.id), model: config.model, visibility: config.visibility },
+          publish: {
+            draft, assetInput: bundle.assetInput, candidateKeys: bundle.candidateKeys,
+            secondaryKeys: [...new Set(bundle.secondarySubjects?.map(subject => subject.assetKey))],
+            editorShortlistObservedAt: bundle.editorShortlistObservedAt,
+            itemIds: bundle.new_items.map((i) => i.id), model: config.model, visibility: config.visibility,
+          },
         };
   }
   const result = await store.record(write);

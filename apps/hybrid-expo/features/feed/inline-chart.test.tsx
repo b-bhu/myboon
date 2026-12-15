@@ -79,9 +79,31 @@ test('one dated close cannot invent a change, trend, ratio or playback', async (
   let view!: ReactTestRenderer;
   await act(() => { view = create(<InlineChart lines={[line('a', [20])]} index={0} inspect={() => assert.fail()} play={assert.fail} />); });
   assert.match(content(view), /\$20.00.*Jan 1, 2025 · 01:00 UTC.*Volume \$0.00.*Trades 0.*Buy —.*Sell —/);
-  assert.doesNotMatch(content(view), /%|Replay|NaN/);
+  assert.doesNotMatch(content(view), /%|Replay|NaN|unavailable|Only volume/);
   assert.equal(view.root.findAllByType('Svg' as never).length, 0);
   assert.equal(view.root.findAllByType('Pressable' as never).length, 0);
+  await act(() => view.unmount());
+});
+
+test('Replay describes cumulative coverage through the cursor and leaves transient errors to Retry', async () => {
+  let view!: ReactTestRenderer;
+  const a = line('a', [20, 21, 22]);
+  const activity = a.activity!;
+  const render = (index: number) => <InlineChart lines={[a]} index={index} inspect={() => {}} />;
+  a.activity = undefined;
+  await act(() => { view = create(render(2)); });
+  assert.doesNotMatch(content(view), /unavailable|Only volume/);
+  a.activity = { ...activity, coverage: 'partial', buckets: activity.buckets.map((bucket, i) =>
+    i === 1 ? { ...bucket, coverage: 'volume' } : { ...bucket }) };
+  await act(() => view.update(render(2)));
+  assert.match(content(view), /Volume \$12.*Trades —.*Only volume available.*Buy —.*Sell —/);
+  a.activity.buckets[0]!.coverage = 'unavailable';
+  await act(() => view.update(render(2)));
+  assert.match(content(view), /Volume —.*Trades —.*Activity totals unavailable.*Buy —.*Sell —/);
+  a.activity = activity;
+  await act(() => view.update(render(2)));
+  assert.doesNotMatch(content(view), /unavailable|Only volume/);
+  assert.match(content(view), /Trades 3.*Buy 75.0%/);
   await act(() => view.unmount());
 });
 
@@ -92,6 +114,7 @@ test('comparison normalizes visible history and steps both series with one acces
   const selected: number[] = [];
   await act(() => { view = create(<InlineChart lines={[a, b]} index={1} reduced inspect={i => selected.push(i)} play={assert.fail} />); });
   assert.match(content(view), /A \/ USD.*\+20.00%.*Trades 1.*Buy 75.0%.*Sell 25.0%.*B \/ USD.*-10.00%.*Volume —.*Trades —/);
+  assert.match(content(view), /B \/ USD.*Activity totals unavailable/);
   assert.doesNotMatch(content(view), /999|Play/);
   const traces = view.root.findAllByProps({ strokeWidth: 2 });
   assert.equal(traces.length, 2);
@@ -124,6 +147,6 @@ test('reduced replay starts on the prior close at its observed time, with no fut
   await act(() => { press('Next'); });
   assert.match(content(view), /\$60.00.*Trades 0/);
   await act(() => { press('Previous'); });
-  assert.match(content(view), /\$55.00.*Trades —/);
+  assert.match(content(view), /\$55.00.*Trades —.*Price only at baseline/);
   await act(() => view.unmount());
 });

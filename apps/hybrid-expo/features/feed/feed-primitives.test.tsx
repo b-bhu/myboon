@@ -1041,6 +1041,14 @@ test('Latest keeps one public load through startup, warms before viewability and
   assert.equal(list().data.length, 3);
   assert.equal(heads.length, 1);
   assert.equal(stopped, 0);
+  await act(async () => list().onTouchStart());
+  await act(async () => list().onRefresh());
+  await act(async () => finish());
+  assert.equal(list().refreshing, true);
+  assert.equal(list().data.length, 3);
+  await act(async () => list().onTouchCancel());
+  assert.equal(list().refreshing, false);
+  assert.equal(list().data.length, 2);
   await render('reader', false);
   assert.equal(stopped, 1);
   await act(async () => renderer.unmount());
@@ -1124,14 +1132,14 @@ test('Latest scrolls the catch-up controls and saves offsets relative to the pos
   const timeline = { page: { updates: rows }, index: 1, error: 'head', newest: null as string | null };
   let saved: typeof reading.anchor | undefined;
   const jumps: number[] = [];
-  const estimates: number[] = [];
+  const offsets: { offset: number; animated?: boolean }[] = [];
   const FlatList = React.forwardRef(function List(props: PropsTable, ref) {
     React.useImperativeHandle(ref, () => ({
       scrollToIndex: ({ index, viewOffset }: { index: number; viewOffset: number }) => {
-        assert.equal(index, 1);
+        assert.equal(index, timeline.index);
         jumps.push(viewOffset);
       },
-      scrollToOffset: ({ offset }: { offset: number }) => estimates.push(offset),
+      scrollToOffset: (request: { offset: number; animated?: boolean }) => offsets.push(request),
     }));
     return React.createElement('FlatList', props, props.ListHeaderComponent as React.ReactNode);
   });
@@ -1140,7 +1148,8 @@ test('Latest scrolls the catch-up controls and saves offsets relative to the pos
     '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
     '../use-reduced-motion': { useReducedMotion: () => false },
     '../use-timeline': {
-      useAnchorIndex: () => timeline.index, useTimeline: () => ({ ...timeline, release() {} }), useSavedPosts: () => ({}),
+      useAnchorIndex: () => timeline.index, useSavedPosts: () => ({}),
+      useTimeline: () => ({ ...timeline, clearNew() { timeline.newest = null; }, release() {} }),
       useReading: () => ({ reading, remember: (value: typeof reading.anchor) => { saved = value; }, persist: () => {} }),
     },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
@@ -1169,7 +1178,7 @@ test('Latest scrolls the catch-up controls and saves offsets relative to the pos
   }
   await pressNode(controls[1], 'Resume');
   list.props.onScrollToIndexFailed({ index: 1, averageItemLength: 150 });
-  assert.deepEqual(estimates, [190]);
+  assert.equal(offsets[0]?.offset, 190);
   t.mock.timers.tick(100);
   assert.deepEqual(jumps, [-17, -17]);
   list.props.onScrollToIndexFailed({ index: 1, averageItemLength: 150 });
@@ -1177,11 +1186,24 @@ test('Latest scrolls the catch-up controls and saves offsets relative to the pos
   t.mock.timers.tick(100);
   assert.deepEqual(jumps, [-17, -17]);
   timeline.newest = 'old';
+  timeline.page.updates = [...Array.from({ length: 38 }, (_, i) => ({ id: String(i), body: '' })), ...rows];
+  timeline.index = 39;
   await act(async () => { renderer.update(React.createElement(LatestList, props)); });
   assert.equal(list.props.maintainVisibleContentPosition.autoscrollToTopThreshold, undefined);
   assert.equal(list.props.maintainVisibleContentPosition.minIndexForVisible, 0);
   assert.equal(list.findAllByType('Pressable' as never).length, 3);
   assert.equal(renderer.root.findAllByType('Pressable' as never).length, 4);
+  await pressNode(controls[1], 'Resume');
+  list.props.onScrollToIndexFailed({ index: 39, averageItemLength: 150 });
+  const latest = renderer.root.findAllByType('Pressable' as never).find(button =>
+    button.findByType('Text' as never).children.join('') === '↑ 39 new updates');
+  await pressNode(latest, 'New updates');
+  t.mock.timers.tick(100);
+  assert.equal(offsets.at(-1)?.offset, 0);
+  assert.equal(offsets.at(-1)?.animated, false);
+  assert.equal(timeline.newest, null);
+  assert.deepEqual(jumps, [-17, -17, -17]);
+  await act(async () => renderer.unmount());
 });
 
 test('Latest cards and open detail share one clock across ticks, foreground and tab activation', async t => {

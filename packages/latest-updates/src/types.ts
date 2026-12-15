@@ -38,6 +38,8 @@ export type LastUpdate = LastUpdateBase & { kind: 'published' | 'earlier_item' }
 
 export type Bundle = {
   candidateKeys?: string[];
+  /** Worker observation time. The shared decoder returns identities without the snapshot creation time. */
+  editorShortlistObservedAt?: string | null;
   /** Local validation data, never sent as provider payloads to the editor. */
   eligibleIdentities?: import('@myboon/shared/latest-updates').EditorialIdentity[];
   ambiguousLabels?: string[];

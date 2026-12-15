@@ -34,15 +34,24 @@ function Change({ value }: { value: number }) {
 function Activity({ line, cursor }: { line: ReplayLine; cursor: number }) {
   const { volume, trades, buy, sell } = activityThrough(line, cursor);
   const classified = buy !== null && sell !== null;
+  // Undefined activity is still loading or has a separate retry prompt.
+  const note = line.history.baseline && cursor === 0 ? 'Price only at baseline'
+    : line.activity === undefined || classified ? null
+    : volume === null && trades === null ? 'Activity totals unavailable'
+    : trades === null ? 'Only volume available'
+    : volume === null ? 'Only trade count available'
+    : null;
   return <>
     <View style={styles.row}>
       <Text style={styles.dim}>Volume <Text style={styles.number}>{volume === null ? '—' : formatFeedUsd(volume, true)}</Text></Text>
       <Text style={styles.dim}>Trades <Text style={styles.number}>{trades?.toLocaleString('en-US') ?? '—'}</Text></Text>
     </View>
-    {classified ? <View style={styles.bar}>
-      <View style={{ backgroundColor: c.up, flex: buy }} />
-      <View style={{ backgroundColor: c.down, flex: sell }} />
-    </View> : null}
+    <View style={styles.breakdown}>
+      {classified ? <View style={styles.bar}>
+        <View style={{ backgroundColor: c.up, flex: buy }} />
+        <View style={{ backgroundColor: c.down, flex: sell }} />
+      </View> : note ? <Text style={styles.dim}>{note}</Text> : null}
+    </View>
     <View style={styles.row}>
       <Text style={[styles.dim, classified && { color: c.up }]}>Buy {buy === null ? '—' : buy.toFixed(1) + '%'}</Text>
       <Text style={styles.dim}>Classified USD</Text>
@@ -215,5 +224,6 @@ const styles = StyleSheet.create({
   progress: { height: 3, backgroundColor: c.accent },
   knob: { position: 'absolute', width: 14, height: 14, top: -5, borderRadius: 7, backgroundColor: c.accent },
   activity: { borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: space.sm, gap: space.xs },
+  breakdown: { minHeight: 17, justifyContent: 'center' },
   bar: { backgroundColor: c.border, flexDirection: 'row', height: 4, borderRadius: 2, overflow: 'hidden' },
 });
