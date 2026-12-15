@@ -109,36 +109,35 @@ test('a full page holds all ten slots in the mock layout with no overlap', () =>
   assert.deepEqual(ten[0]?.items.map((item) => item.storySlug), Array.from({ length: 10 }, (_, index) => `s${index}`));
 });
 
-test('phone mosaics reflow the side tiles into full rows without changing server order', () => {
-  const names = [
-    'Tokenization of real-world assets', 'US Securities and Exchange Commission',
-    'Anthropic', 'OKX', 'China', 'Bitcoin', 'Solana', 'Ethereum', 'Donald Trump', 'Changpeng Zhao',
-  ];
-  const [page] = mosaicPages(names.map((name, index) => story(name, index + 1)), true);
+test('a 360dp phone keeps two asymmetric leads, a slim stack and two rows of three', () => {
+  const [page] = mosaicPages(Array.from({ length: 10 }, (_, i) => story(String(i), i)), true);
   assert.ok(page);
   const width = 360 - 2 * 14; // StoryMosaicList padding
-  const { leads, side, regular, columns } = mosaicLayout(page.placements, width, 1);
-  assert.equal(columns, 2);
-  assert.deepEqual(side, []);
-  assert.equal(leads.length, 2);
-  assert.deepEqual([...leads, ...regular].map(slot => page.items[slot.index]?.name), names);
-  assert.equal(mosaicLayout(page.placements, width, 1.5).columns, 1);
+  const { leads, side, rows, sideWidth, secondWidth } = mosaicLayout(page.placements, width, 1);
+  assert.deepEqual(leads.map(slot => slot.index), [0, 1]);
+  assert.deepEqual(side.map(slot => slot.index), [8, 9]);
+  assert.deepEqual(rows.map(row => row.map(slot => slot.index)), [[2, 3, 4], [5, 6, 7]]);
+  assert.ok(width - secondWidth - sideWidth > secondWidth);
+  assert.ok(secondWidth > sideWidth && sideWidth >= 96);
+  assert.equal(mosaicLayout(page.placements, 900, 1).sideWidth, 150);
+  assert.equal(mosaicLayout(page.placements, 900, 1).secondWidth, 300);
 });
 
-test('only a full mosaic with enough room for six columns stacks its side tiles', () => {
-  const [page] = mosaicPages(Array.from({ length: 10 }, (_, i) => story(String(i), 10 - i)));
+test('text zoom and short pages reflow without losing, duplicating or reordering any group', () => {
+  const [page] = mosaicPages(Array.from({ length: 10 }, (_, i) => story(String(i), i)), true);
   assert.ok(page);
-  const wide = mosaicLayout(page.placements, 900, 1);
-  assert.deepEqual(wide.leads.map(slot => slot.colSpan), [3, 2]);
-  assert.deepEqual(wide.side.map(slot => slot.index), [8, 9]);
-  assert.equal(wide.columns, 3);
-  assert.equal(wide.regular.length, 6);
-  assert.equal(mosaicLayout(page.placements, 600, 1).regular.length, 8);
-  assert.equal(mosaicLayout(page.placements, 900, 1.5).regular.length, 8);
-  for (let count = 1; count < 10; count++) {
-    const partial = mosaicLayout(page.placements.slice(0, count), 900, 1);
-    assert.deepEqual(partial.side, []);
-    assert.deepEqual([...partial.leads, ...partial.regular], page.placements.slice(0, count));
+  for (const [width, scale, columns] of [[292, 1, 2], [332, 1.2, 2], [332, 1.5, 1], [383, 1, 3], [900, 2, 3]] as const) {
+    for (let count = 1; count <= 10; count++) {
+      const slots = page.placements.slice(0, count);
+      const layout = mosaicLayout(slots, width, scale);
+      assert.equal(layout.columns, columns);
+      assert.ok(layout.rows.every(row => row.length > 0 && row.length <= columns));
+      assert.equal(layout.side.length, columns === 3 && count === 10 ? 2 : 0);
+      assert.deepEqual([...layout.leads, ...layout.rows.flat(), ...layout.side].map(slot => slot.index),
+        slots.map(slot => slot.index));
+      if (columns === 1 || count < 2) assert.equal(layout.secondWidth, 0);
+      else assert.ok(layout.secondWidth >= 104 * scale);
+    }
   }
 });
 
@@ -238,18 +237,16 @@ test('formatTileMove colours one-decimal moves and dims a 0.0 move', () => {
   assert.deepEqual(formatTileMove(-0.04), { text: '0.0%', tone: 'dim' });
 });
 
-test('tileShowsArrow gives the corner arrow to lead and wide tiles, never slim (#711)', () => {
+test('only the largest tile reserves headline space for an arrow', () => {
   const up = formatTileMove(2.84);
   const down = formatTileMove(-0.61);
   const dim = formatTileMove(0.04);
-  // Slim tiles: the colour and sign carry the direction alone.
   assert.equal(tileShowsArrow(up, 'slim'), false);
   assert.equal(tileShowsArrow(down, 'slim'), false);
   assert.equal(tileShowsArrow(dim, 'slim'), false);
-  // Lead and wide tiles keep the corner arrow for a priced move.
   assert.equal(tileShowsArrow(up, 'large'), true);
-  assert.equal(tileShowsArrow(down, 'tall'), true);
-  assert.equal(tileShowsArrow(up, 'wide'), true);
+  assert.equal(tileShowsArrow(down, 'tall'), false);
+  assert.equal(tileShowsArrow(up, 'wide'), false);
   // A dim move shows no arrow on any tile, and no move means no arrow.
   assert.equal(tileShowsArrow(dim, 'large'), false);
   assert.equal(tileShowsArrow(null, 'wide'), false);

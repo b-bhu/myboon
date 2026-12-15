@@ -98,24 +98,22 @@ function TileGrid({ placements, renderTile, grid }: {
 }) {
   const { fontScale, width: screenWidth } = useWindowDimensions();
   const [width, setWidth] = useState(screenWidth);
-  const { leads, side, regular, columns } = mosaicLayout(placements, width, fontScale);
+  const { leads, side, rows, columns, sideWidth, secondWidth } = mosaicLayout(placements, width, fontScale);
   return (
     <View ref={grid} onLayout={event => setWidth(event.nativeEvent.layout.width)}>
       <View style={columns === 1 ? undefined : styles.row}>
         {leads.map(slot => (
-          <View key={slot.index} style={columns === 1 ? undefined : { flex: side.length ? slot.colSpan : 1 }}>
+          <View key={slot.index} style={columns === 1 ? undefined : slot.index === 0 ? styles.fill : { width: secondWidth }}>
             {renderTile(slot)}
           </View>
         ))}
-        {side.length ? <View style={styles.side}>{side.map(renderTile)}</View> : null}
+        {side.length ? <View style={{ width: sideWidth }}>{side.map(renderTile)}</View> : null}
       </View>
-      <View style={styles.grid}>
-        {regular.map(slot => (
-          <View key={slot.index} style={{ flexBasis: `${100 / columns}%`, flexGrow: 1 }}>
-            {renderTile(slot)}
-          </View>
-        ))}
-      </View>
+      {rows.map(row => (
+        <View key={row[0]!.index} style={styles.row}>
+          {row.map(slot => <View key={slot.index} style={styles.fill}>{renderTile(slot)}</View>)}
+        </View>
+      ))}
     </View>
   );
 }
@@ -126,10 +124,14 @@ export function TopicMosaicSkeleton() {
   return <View accessible accessibilityLabel="Loading developing stories" accessibilityState={{ busy: true }}>
     <TileGrid placements={emptyPlacements} renderTile={slot => (
       <View key={slot.index} style={styles.tileFrame}>
-        <View style={[styles.tile, (slot.kind === 'large' || slot.kind === 'tall') && styles.tileLead]} />
+        <View style={tileStyle(slot.kind)} />
       </View>
     )} />
   </View>;
+}
+
+function tileStyle(kind: MosaicTileKind) {
+  return [styles.tile, kind === 'large' && styles.hero, kind === 'tall' && styles.tileLead, kind === 'slim' && styles.slim];
 }
 
 function TopicTile({
@@ -186,23 +188,24 @@ function TopicTile({
           accessibilityRole="button"
           accessibilityLabel={`${story.name}, ${count}${quote ? `, ${quote}` : ''}`}
           onAccessibilityTap={onPress}
-          style={[styles.tile, lead && styles.tileLead, pressedStyle]}
+          style={[tileStyle(kind), pressedStyle]}
         >
           <Text
-            style={[styles.name, lead && styles.nameLead, showArrow && styles.withArrow]}
+            style={[styles.name, kind === 'large' && styles.nameLead, kind === 'tall' && styles.nameTall,
+              kind === 'slim' && styles.nameSlim, showArrow && styles.withArrow]}
             textBreakStrategy="simple"
           >
             {story.name}
           </Text>
-          {lead ? <Text style={styles.excerpt} numberOfLines={shown ? 2 : 4}>{story.latestDevelopment}</Text> : null}
+          {lead ? <Text style={styles.excerpt} numberOfLines={shown ? 3 : 5}>{story.latestDevelopment}</Text> : null}
           <View style={styles.footer}>
             {lead && closes.length >= 2 ? <LeadSpark closes={closes} /> : null}
-            {symbol && move ? (
+            {kind !== 'slim' && symbol && move ? (
               <Text style={styles.marketLabel}>
                 {symbol} <Text style={[styles.moveText, tileMoveColour(move)]}>{move.text}</Text>
               </Text>
             ) : null}
-            <Text style={styles.meta}>{lead && age ? `${age} · ` : ''}{count}</Text>
+            <Text style={styles.meta}>{kind === 'large' && age ? `${age} · ` : ''}{count}</Text>
           </View>
           {showArrow ? (
             <Text style={[styles.direction, { color: tileMoveColour(move)?.color }]}>
@@ -236,7 +239,7 @@ function LeadSpark({ closes }: { closes: number[] }) {
     return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`;
   }).join(' ');
   return (
-    <Svg width="100%" height={28} viewBox="0 0 120 28">
+    <Svg width="100%" height={28} viewBox="0 0 120 28" preserveAspectRatio="none">
       <Path d={path} stroke={up ? FEED_TOKENS.colors.up : FEED_TOKENS.colors.down} strokeWidth={1.6} fill="none" />
     </Svg>
   );
@@ -244,8 +247,7 @@ function LeadSpark({ closes }: { closes: number[] }) {
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row' },
-  side: { flex: 1 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap' },
+  fill: { flex: 1 },
   tileFrame: { flexGrow: 1, padding: 2 },
   tile: {
     flexGrow: 1,
@@ -255,14 +257,18 @@ const styles = StyleSheet.create({
     borderColor: FEED_TOKENS.colors.border,
     borderRadius: 6,
     backgroundColor: FEED_TOKENS.colors.card,
-    padding: 8,
+    padding: 7,
   },
+  hero: { backgroundColor: FEED_TOKENS.colors.lift, minHeight: 188, padding: 9 },
   tileLead: { backgroundColor: FEED_TOKENS.colors.ground, minHeight: 180 },
+  slim: { backgroundColor: FEED_TOKENS.colors.screen, padding: 6 },
   name: { color: FEED_TOKENS.colors.text, fontSize: FEED_TOKENS.type.secondary, lineHeight: 18, fontWeight: '600' },
   withArrow: { paddingRight: 16 },
   nameLead: { fontSize: FEED_TOKENS.type.cardTitle, lineHeight: 22, fontWeight: '700' },
+  nameTall: { fontSize: FEED_TOKENS.type.body, lineHeight: 19, fontWeight: '700' },
+  nameSlim: { fontSize: 13, lineHeight: 16 },
   excerpt: { color: FEED_TOKENS.colors.textDim, fontSize: 13, lineHeight: 16 },
-  footer: { marginTop: 'auto', gap: 4 },
+  footer: { marginTop: 'auto', paddingTop: 4, gap: 4 },
   marketLabel: {
     color: FEED_TOKENS.colors.textDim,
     fontFamily: monoFontFamily(),

@@ -3,8 +3,8 @@ import type { StorySummary } from './feed.types';
 
 /**
  * Developing-stories layout and market helpers (issue #684).
- * Stories are ranked by activity, so the busiest story on every page of 10
- * gets the large tile and the two quietest get slim slots. The pinned trade
+ * Discovery keeps the server's most recently updated stories first. Each
+ * group leads with its freshest story and ends with two slim slots. The pinned trade
  * action still comes from the exact-slug market table below; the tiles and
  * the details price section read each story's `markets` instead.
  */
@@ -62,8 +62,7 @@ interface TileSpec {
 }
 
 /**
- * The mock's fixed slots on the 6×4 grid, in rank order within a page.
- * A short last page fills only the slots it has and is never re-laid out.
+ * The mock's six-column template. mosaicLayout adapts it for the available space.
  */
 export const PAGE_SLOTS: readonly TileSpec[] = [
   { kind: 'large', col: 0, row: 0, colSpan: 3, rowSpan: 2 },
@@ -103,8 +102,7 @@ function compareStoryActivity(a: StorySummary, b: StorySummary): number {
 }
 
 /**
- * Splits the ranked list into pages of 10; page k holds ranks 10k+1 to
- * 10k+10 and slot n on a page holds that page's n-th busiest story.
+ * Slice into groups without re-ranking the paginated discovery response.
  */
 export function mosaicPages<T extends StorySummary>(items: readonly T[], serverOrder = false): MosaicPage<T>[] {
   const ranked = serverOrder ? items : rankStories(items) as T[];
@@ -125,18 +123,28 @@ export function mosaicPages<T extends StorySummary>(items: readonly T[], serverO
 }
 
 /**
- * Give each tile room for a readable title and a labelled quote. The mock's
- * stacked side column only fits if a single sixth is wide enough. Otherwise
- * move both stories into the regular rows, keeping their source order.
+ * The slim stack only needs room for a name and count. Give it a minimum
+ * width on phones, then let it shrink to the original sixth on larger screens.
+ * Text zoom uses the available width at the reader's preferred scale.
  */
 export function mosaicLayout(placements: readonly MosaicPlacement[], width: number, fontScale: number) {
-  const minWidth = 144 * Math.max(1, fontScale);
-  const columns = Math.max(1, Math.min(3, Math.floor(width / minWidth)));
-  const stacked = placements.length === MOSAIC_PAGE_SIZE && width >= MOSAIC_COLUMNS * minWidth;
+  const scale = Math.max(1, fontScale);
+  const available = width / scale;
+  const columns = available >= 324 ? 3 : available >= 252 ? 2 : 1;
+  const stacked = placements.length === MOSAIC_PAGE_SIZE && columns === 3;
+  const sideWidth = stacked ? Math.max(96 * scale, width / MOSAIC_COLUMNS) : 0;
+  const leadWidth = width - sideWidth;
+  const regular = stacked ? placements.slice(2, -2) : placements.slice(2).map(slot =>
+    slot.kind === 'slim' ? { ...slot, kind: 'wide' as const } : slot);
+  const rows: MosaicPlacement[][] = [];
+  for (let i = 0; i < regular.length; i += columns) rows.push(regular.slice(i, i + columns));
   return {
+    sideWidth,
+    // Retain the 3:2 split where possible without squeezing the second headline.
+    secondWidth: columns === 1 || placements.length < 2 ? 0 : Math.max(104 * scale, leadWidth * 0.4),
     leads: placements.slice(0, 2),
-    side: stacked ? placements.filter(slot => slot.kind === 'slim') : [],
-    regular: placements.slice(2).filter(slot => !stacked || slot.kind !== 'slim'),
+    side: stacked ? placements.slice(-2) : [],
+    rows,
     columns,
   };
 }
@@ -186,14 +194,9 @@ export function formatTileMove(move: number): TileMove {
   return move > 0 ? { text: `+${text}`, tone: 'up' } : { text: `-${text}`, tone: 'down' };
 }
 
-/**
- * Corner arrow on a story tile (#711): a priced, non-dim move gets the arrow
- * on lead and wide tiles, but never on slim — a slim tile's one cell claims
- * the corner for the title and shows the direction through the move's sign
- * and colour.
- */
+/** Smaller tiles need the full line for the name. Signed quotes still convey direction. */
 export function tileShowsArrow(move: TileMove | null, kind: MosaicTileKind): boolean {
-  return move !== null && move.tone !== 'dim' && kind !== 'slim';
+  return move !== null && move.tone !== 'dim' && kind === 'large';
 }
 
 /** The details tab to open: the `market` param's symbol when linked, else rank 1. */
