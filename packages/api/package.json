@@ -9,7 +9,7 @@
     "e2e:featured-markets": "tsx src/e2e/api-e2e.ts",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "test:internal": "tsx --test src/internal/*.test.ts",
-    "test:feed": "tsx --test src/activity-engine/*.test.ts src/stories/*.test.ts src/hyperliquid/*.test.ts src/coingecko/shortlist.test.ts src/coingecko/market-reads.test.ts src/coingecko/story-candles.test.ts src/coingecko/discovery-routes.test.ts src/calendar/history.test.ts src/calendar/releases.test.ts src/earn/routes.test.ts src/tokens/context.test.ts src/notifications/routes.test.ts",
+    "test:feed": "tsx --test src/activity-engine/*.test.ts src/stories/*.test.ts src/hyperliquid/*.test.ts src/coingecko/shortlist.test.ts src/coingecko/market-reads.test.ts src/coingecko/story-candles.test.ts src/coingecko/discovery-routes.test.ts src/calendar/history.test.ts src/calendar/releases.test.ts src/earn/routes.test.ts src/tokens/context.test.ts src/tokens/actions.test.ts src/notifications/routes.test.ts",
     "test:latest-updates": "tsx --test src/latest-updates/*.test.ts",
     "calendar:releases": "tsx src/calendar/run-releases.ts",
     "calendar:backfill": "tsx src/calendar/run-releases.ts --backfill",

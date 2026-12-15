@@ -12,6 +12,7 @@ import { sentimentSource } from '../activity-engine/sentiment.js'
 import { createDestinations } from '../latest-updates/destinations.js'
 import { createEarnRoutes } from '../earn/routes.js'
 import { createContextRoutes } from '../tokens/context.js'
+import { createTokenActions } from '../tokens/actions.js'
 import { createNotificationRoutes } from '../notifications/routes.js'
 import { createMarketHeatmapRoutes } from '../market-heatmap/routes.js'
 import { createCoinHeatmap } from '../market-heatmap/coingecko.js'
@@ -278,6 +279,7 @@ export function createApp(config: ApiConfig, options: {
   app.route('/', createEarnRoutes())
   app.route('/tokens', createTokenSafetyRoutes({ coingecko }))
   app.route('/tokens', createContextRoutes(coingecko))
+  app.route('/tokens', createTokenActions({ phoenix: phoenixActive }))
   app.route('/notifications', createNotificationRoutes())
 
   app.get('/health', (c) => c.json({ status: 'ok' }))

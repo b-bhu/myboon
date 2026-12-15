@@ -1,4 +1,5 @@
-import { editorialIdentities, type TimelineAsset } from '@myboon/shared/latest-updates';
+import bs58 from 'bs58';
+import { editorialIdentities, reviewedPhoenixSymbol, type TimelineAsset } from '@myboon/shared/latest-updates';
 import type { MarketAction } from '@myboon/shared/market-data';
 
 /**
@@ -7,33 +8,6 @@ import type { MarketAction } from '@myboon/shared/market-data';
  * Keep this mapping pure so the story-to-market contract can be verified
  * without importing React Native or Expo Router.
  */
-
-export type PhoenixActionRoute =
-  | '/markets/phoenix'
-  | {
-      pathname: '/markets/phoenix/[symbol]';
-      params: {
-        symbol: 'BTC-PERP';
-      };
-    };
-
-/**
- * Bitcoin stories open the BTC-PERP detail route. Every other story keeps the
- * generic venue route used by the rest of the feed.
- */
-export function getPhoenixActionRoute(storySlug?: string): PhoenixActionRoute {
-  const normalizedSlug = storySlug?.trim().toLowerCase();
-  if (normalizedSlug === 'bitcoin') {
-    return {
-      pathname: '/markets/phoenix/[symbol]',
-      params: {
-        symbol: 'BTC-PERP',
-      },
-    };
-  }
-
-  return '/markets/phoenix';
-}
 
 /**
  * Trade targets for a token sheet (issue #500, #655): Swap is always first and
@@ -86,32 +60,45 @@ type ExactRoute = TokenTradeRoute['route']
   | { pathname: '/markets/meteora/[poolAddress]'; params: { poolAddress: string } }
   | { pathname: '/markets/polymarket/market/[slug]'; params: { slug: string } };
 
+function validAddress(value: unknown): value is string {
+  return typeof value === 'string' && MINT_RE.test(value) && bs58.decode(value).length === 32;
+}
+
 export function resolveActions(asset: TimelineAsset | undefined, actions: MarketAction[]) {
   const matches: { label: string; route: ExactRoute }[] = [];
   if (!Array.isArray(actions)) return matches;
+  const identity = editorialIdentities.find(row => row.assetKey === asset?.assetKey);
   for (const action of actions) {
-    if (!action || !action.label?.trim()) continue;
-    if (action.kind === 'prediction' && action.id && /^[a-z0-9-]+$/.test(action.id)
-      && /^0x[a-fA-F0-9]{64}$/.test(action.conditionId ?? '') && action.endDate && Date.parse(action.endDate) > Date.now()) {
-      matches.push({ label: action.label + ' · Ends ' + new Date(action.endDate).toLocaleDateString(), route: { pathname: '/markets/polymarket/market/[slug]', params: { slug: action.id } } });
+    if (typeof action?.label !== 'string' || !action.label.trim()) continue;
+    const { kind, label, mint, symbol, pairMint, id, conditionId, endDate } = action;
+    if (kind === 'prediction') {
+      if (mint != null || symbol != null || pairMint != null) continue;
+      if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,255}$/.test(id)
+        || typeof conditionId !== 'string' || !/^0x[a-fA-F0-9]{64}$/.test(conditionId)
+        || typeof endDate !== 'string' || !(Date.parse(endDate) > Date.now())) continue;
+      matches.push({ label: label + ' · Ends ' + new Date(endDate).toLocaleDateString(),
+        route: { pathname: '/markets/polymarket/market/[slug]', params: { slug: id } } });
       continue;
     }
-    if (!asset || action.kind === 'prediction') continue;
-    const identity = editorialIdentities.find(row => row.assetKey === asset.assetKey);
-    if (!identity || asset.symbol !== identity.symbol || identity.mint !== (asset.mint ?? null)) continue;
-    if (action.kind === 'pool') {
-      if (action.mint === asset.mint && action.mint && MINT_RE.test(action.mint) && action.id && MINT_RE.test(action.id) && action.pairMint && action.pairMint !== action.mint && MINT_RE.test(action.pairMint))
-        matches.push({ label: action.label, route: { pathname: '/markets/meteora/[poolAddress]', params: { poolAddress: action.id } } });
+    if (!asset || !identity || asset.symbol !== identity.symbol || identity.mint !== (asset.mint ?? null)
+      || conditionId != null || endDate != null) continue;
+    if (kind === 'pool') {
+      if (symbol == null && mint === identity.mint && mint && validAddress(id) && validAddress(pairMint)
+        && new Set([mint, pairMint, id]).size === 3) {
+        matches.push({ label, route: { pathname: '/markets/meteora/[poolAddress]', params: { poolAddress: id } } });
+      }
       continue;
     }
-    if (!asset.actions.includes(action.kind)) continue;
-    const target = tokenTradeRoutes({ address: asset.mint ?? '', symbol: asset.symbol })
-      .find(entry => entry.label.toLowerCase() === action.kind);
-    if (!target) continue;
-    if (target.route.pathname === '/markets/phoenix/[symbol]') {
-      if (target.route.params.symbol !== action.symbol) continue;
-    } else if (!action.mint || !MINT_RE.test(action.mint) || action.mint !== asset.mint) continue;
-    matches.push({ label: action.label, route: target.route });
+    if (id != null || pairMint != null || !asset.actions.includes(kind)) continue;
+    if (kind === 'perps') {
+      const contract = reviewedPhoenixSymbol(identity.assetKey);
+      if (mint == null && contract && symbol === contract + '-PERP') {
+        matches.push({ label, route: { pathname: '/markets/phoenix/[symbol]', params: { symbol } } });
+      }
+    } else if (symbol == null && mint && mint === identity.mint) {
+      const target = tokenTradeRoutes({ address: mint, symbol: '' }).find(entry => entry.label.toLowerCase() === kind);
+      if (target) matches.push({ label, route: target.route });
+    }
   }
   return matches;
 }

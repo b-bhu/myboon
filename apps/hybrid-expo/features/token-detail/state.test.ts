@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkedContext, closeRange, publicUpdates, tokenOverview, tokenRoute } from './state';
+import { checkedContext, closeRange, HOUR, historyInstrument, hourlyCloses, publicUpdates, tokenOverview, tokenRoute } from './state';
 
 test('token links and updates use a mint, never the ticker', () => {
   const mint = 'So11111111111111111111111111111111111111112';
   assert.equal(tokenRoute('SOL'), null);
+  assert.equal(tokenRoute('A'.repeat(32)), null);
   assert.deepEqual(tokenRoute(mint)?.params, { mint });
   const rows = [{ asset: { symbol: 'SOL' } }, { assets: [{ mint }] }, { asset: { mint } }];
   assert.deepEqual(publicUpdates({ updates: rows } as never, mint), rows.slice(1));
@@ -35,4 +36,24 @@ test('overview only identifies a token and sampled pool from the matching overvi
   assert.deepEqual(tokenOverview(undefined, mint), fallback);
   assert.deepEqual(tokenOverview({ ...data, mint: 'other' }, mint), fallback);
   assert.deepEqual(tokenOverview({ ...data, part: 'pools' }, mint), fallback);
+});
+
+test('hourly chart requires the requested asset, denomination, window and ordered closes', () => {
+  const mint = 'So11111111111111111111111111111111111111112';
+  const end = 48 * HOUR;
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const points = [1, 5, 24].map(hour => ({ time: iso(24 * HOUR + hour * HOUR), close: hour, volume: null }));
+  const history = { instrument: historyInstrument(mint), baseAddress: mint, quoteAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', interval: '1h' as const,
+    currency: 'USD' as const, from: iso(24 * HOUR), to: iso(end), asOf: iso(end), coverage: 'partial' as const,
+    points, attribution: 'CoinGecko' };
+  assert.equal(history.instrument, 'solana:pool:Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE');
+  assert.equal(historyInstrument(history.quoteAddress), 'solana:token:' + history.quoteAddress);
+  assert.deepEqual(hourlyCloses(history, mint, end), points);
+  assert.equal(hourlyCloses({ ...history, quoteAddress: mint }, mint, end), null);
+  assert.equal(hourlyCloses({ ...history, instrument: 'solana:token:' + mint }, mint, end), null);
+  assert.equal(hourlyCloses(history, mint, end + HOUR), null);
+  assert.equal(hourlyCloses({ ...history, baseAddress: 'other' }, mint, end), null);
+  assert.equal(hourlyCloses({ ...history, currency: 'quote' }, mint, end), null);
+  assert.equal(hourlyCloses({ ...history, points: [...points].reverse() }, mint, end), null);
+  assert.equal(hourlyCloses({ ...history, points: [{ ...points[0], time: 'bad' }] }, mint, end), null);
 });
