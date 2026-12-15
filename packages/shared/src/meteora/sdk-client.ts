@@ -69,6 +69,24 @@ import type {
 
 type DlmmPool = Awaited<ReturnType<typeof DLMM.create>>
 
+// Anchor removes the discriminator with subarray(). On Hermes the web3.js
+// Buffer shim can drop readUIntLE on that view. The app's native Buffer
+// preserves it. Only adapt affected DLMM reads, leaving other RPC data alone.
+class MeteoraPoolConnection extends Connection {
+  override async getMultipleAccountsInfoAndContext(
+    ...args: Parameters<Connection['getMultipleAccountsInfoAndContext']>
+  ) {
+    const result = await super.getMultipleAccountsInfoAndContext(...args)
+    const value = result.value.map(account => {
+      if (!account || typeof account.data.subarray(0, 0).readUIntLE === 'function'
+        || !Object.values(METEORA_DLMM_PROGRAM_IDS).some(id => id === account.owner.toBase58())
+        || !globalThis.Buffer) return account
+      return { ...account, data: globalThis.Buffer.from(account.data) }
+    })
+    return { ...result, value }
+  }
+}
+
 /**
  * Exact official strategy allocation for the dev fixture's legacy SPL test
  * mints. It is intentionally pure: no wallet, RPC, signing, or submission.
@@ -122,7 +140,7 @@ export class MeteoraSdkClient {
     }
     this.network = config.network ?? 'mainnet-beta'
     this.programId = METEORA_DLMM_PROGRAM_IDS[this.network]
-    this.connection = new Connection(
+    this.connection = new MeteoraPoolConnection(
       config.rpcUrl,
       config.rpcWsUrl ? { commitment: 'confirmed', wsEndpoint: config.rpcWsUrl } : 'confirmed',
     )
