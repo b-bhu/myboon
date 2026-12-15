@@ -1,7 +1,7 @@
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { decodeIndicator, type Indicator, type Kind } from './indicator-data';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { tokenRoute } from '../token-detail/state';
@@ -16,6 +16,9 @@ import type { WalletActivityResult } from './wallet-activity.types';
 import { readFeed } from './use-replay';
 
 import { isActivityPage, visibleSample, type Data, type Item, type Liquidity } from './activity-data';
+
+import { ActivityTimeline } from './components/activity-timeline';
+import { ActivityEventSheet } from './components/activity-event';
 
 const Active = createContext(false);
 const short = (id: string) => id.slice(0,4) + '…' + id.slice(-4);
@@ -237,7 +240,12 @@ function List({path}:{path:string}){
     <Text style={s.meta}>{data.attribution}</Text>
   </>}</Remote>;
 }
-export default function ActivityScreen({active,mint}:{active:boolean;mint?:string}){
+export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
+  active: boolean; mint?: string; eventId?: string; onOpenEvent?: (id?: string) => void;
+}){
+  const [selected, setSelected] = useState<string>();
+  const id = onOpenEvent ? eventId : selected;
+  const choose = onOpenEvent ?? setSelected;
   const [interval,select]=useState<HeatmapInterval>('24h');
   const [opened,mark]=useState<string>();
   const router=useRouter();
@@ -255,31 +263,42 @@ export default function ActivityScreen({active,mint}:{active:boolean;mint?:strin
       open(mint);
     }
   },[active,mint,opened,tokens]);
-  return <ScrollView contentContainerStyle={s.page}>
-    <Text style={s.title}>Solana heatmap</Text>
-    <View style={s.wrap}>{HEATMAP_INTERVALS.map(i=><Chip key={i} label={i} selected={i===interval} onPress={()=>select(i)}/>)}</View>
+  const header = <View style={s.page}>
+    <View style={s.row}>
+    <Text style={[s.title, { fontSize: 16, flexShrink: 1 }]}>Solana</Text>
+    <View style={{ flexDirection: 'row' }}>{HEATMAP_INTERVALS.map(i =>
+        <Pressable key={i} accessibilityRole="button" accessibilityState={{ selected: i === interval }}
+          style={[s.period, i === interval && { backgroundColor: c.cardActive }]} onPress={() => select(i)}>
+          <Text style={{ fontSize: 12, color: i === interval ? c.text : c.textDim }}>{i}</Text>
+        </Pressable>)}</View>
+    </View>
     {tokens.length?<><ActivityHeatmap key={interval} tokens={tokens} interval={interval} stale={!!sample?.stale} open={open}/>
       {tokens.some(t=>t.volumeScope==='sampled pools')?<Text style={s.meta}>Sampled pool volume used where token totals are missing</Text>:null}
       <Text style={s.meta}>{data?.attribution} · {data?.fetchedAt ? new Date(data.fetchedAt).toLocaleTimeString(undefined, {hour:'numeric',minute:'2-digit'}) : ''}{data?.partial && !sample?.stale ? ' · Partial sample' : ''}</Text>
     </>:loading?<View accessible accessibilityState={{busy:true}} accessibilityLabel="Loading heatmap" style={{height:260,borderRadius:8,backgroundColor:c.card}}/>:<Text style={s.meta}>{sample && data?.status==='ready'?'No volume in this interval':'Sample unavailable'}</Text>}
     {error||(!tokens.length&&!loading)||sample?.stale||data?.partial?<Chip label="Refresh sample" onPress={()=>void load()}/>:null}
-    <Active.Provider value={active}>
+    {active && <IndicatorSection kind="sentiment" />}
+    {active && <IndicatorSection kind="us-etf-flows" />}
+  </View>;
+  const legacy = <Active.Provider value={active}>
       <Section title="Search interest vs turnover" open>
         <Text style={s.meta}>Search rank is a snapshot. Turnover counts trades over the last 24 hours.</Text>
         <List path="/market/activity/attention"/>
       </Section>
       <Section title="Trending pools"><List path="/market/discovery?kind=trending"/></Section>
       <Section title="New pools"><List path="/market/discovery?kind=new"/></Section>
-      {active && <IndicatorSection kind="sentiment" />}
-      {active && <IndicatorSection kind="us-etf-flows" />}
       <Section title="Sectors">
         <List path="/market/activity/sectors"/></Section>
       <Section title="Wallet activity"><Remote path="wallet" read={readWallet}>{data=><WalletRows data={data}/>}</Remote></Section>
     </Active.Provider>
-  </ScrollView>;
+  return <View style={{ flex: 1 }}>
+    <ActivityTimeline active={active} header={header} legacy={legacy} onOpenEvent={choose} />
+    {active && id && <ActivityEventSheet key={id} id={id} close={() => choose(undefined)} open={open} />}
+  </View>;
 }
 const s=StyleSheet.create({
-  page:{paddingHorizontal:16,paddingBottom:110,gap:12},wrap:{flexDirection:'row',gap:8,flexWrap:'wrap'},
+  period:{ minWidth: 38, minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
+  page:{gap:8},wrap:{flexDirection:'row',gap:8,flexWrap:'wrap'},
   title:{color:c.text,fontSize:18,fontWeight:'600'},panel:{backgroundColor:c.card,borderRadius:18,padding:16,gap:12},
   text:{color:c.text,fontSize:15,lineHeight:22,flexShrink:1},label:{color:c.accent,fontSize:15,fontWeight:'600'},
   meta:{color:c.textDim,fontSize:13,lineHeight:20},row:{minHeight:42,flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:12},

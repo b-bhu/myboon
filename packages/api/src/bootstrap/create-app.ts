@@ -6,6 +6,7 @@ import { createCalendarRoutes } from '../calendar/routes.js'
 import { createCoingeckoClient } from '../coingecko/client.js'
 import { createEditorialShortlist } from '../coingecko/shortlist.js'
 import { createMarketReadRoutes } from '../coingecko/market-routes.js'
+import { activityRoutes } from '../activity-engine/routes.js'
 import { discoveryRoutes } from '../coingecko/discovery-routes.js'
 import { createDestinations } from '../latest-updates/destinations.js'
 import { createEarnRoutes } from '../earn/routes.js'
@@ -146,6 +147,7 @@ export function createApp(config: ApiConfig, options: {
   })
   const editorialAssets = createEditorialShortlist(coingecko)
   app.route('/',discoveryRoutes(coingecko))
+  app.route('/', activityRoutes(coingecko))
   app.route('/', createMarketReadRoutes({
     client: coingecko, supabaseUrl: config.supabaseUrl, serviceRoleKey: config.supabaseServiceRoleKey,
   }))
