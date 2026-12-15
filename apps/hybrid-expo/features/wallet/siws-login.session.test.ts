@@ -32,7 +32,6 @@ import { URL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
-import bs58 from 'bs58';
 
 import { POLYMARKET_REQUIREMENT } from '../chain/chain.contract';
 import {
@@ -93,13 +92,12 @@ test('a wallet sign-in keys one Privy account to the external address and never 
   assert.deepEqual(generated, [[PHANTOM_ADDRESS, { domain: SIWS_DOMAIN, uri: SIWS_URI }]]);
   assert.deepEqual(result, { mode: 'login' });
 
-  // The wallet signed exactly the Privy message; the signature arrived the
-  // Solana way, base58.
+  // The wallet signed exactly the Privy message; Privy received a base64 signature.
   assert.equal(signed.length, 1);
   assert.equal(Buffer.from(signed[0]).toString('utf8'), `MyBoon sign-in for ${PHANTOM_ADDRESS}`);
   assert.equal(submissions.login.length, 1);
   assert.equal(submissions.link.length, 0);
-  assert.deepEqual(bs58.decode(submissions.login[0].signature as string), SIGNATURE_BYTES);
+  assert.equal(submissions.login[0].signature, Buffer.from(SIGNATURE_BYTES).toString('base64'));
   assert.equal(submissions.login[0].message, `MyBoon sign-in for ${PHANTOM_ADDRESS}`);
 });
 
@@ -129,10 +127,49 @@ test('an already-authenticated email user links, and no second login runs', asyn
   assert.equal(submissions.link[0].signature, encodeSiwsSignature(SIGNATURE_BYTES));
 });
 
-test('encodeSiwsSignature is base58 over the raw 64 bytes', () => {
+test('MWA signed payload submits only the detached signature for the exact UTF-8 challenge', async () => {
+  const message = 'Sign in to MyBoon · 東京';
+  for (const authenticated of [false, true]) {
+    const calls: Array<{ message: string; signature: string }> = [];
+    const submit: SiwsSubmit = async (args) => { calls.push(args); };
+    const unexpected: SiwsSubmit = async () => assert.fail('wrong SIWS mode');
+    await runSiwsAuthentication({
+      address: PHANTOM_ADDRESS,
+      authenticated,
+      signMessage: async (bytes) => new Uint8Array([...bytes, ...SIGNATURE_BYTES]),
+      generateMessage: async () => ({ message }),
+      login: authenticated ? unexpected : submit,
+      link: authenticated ? submit : unexpected,
+    });
+    assert.deepEqual(calls, [{ message, signature: Buffer.from(SIGNATURE_BYTES).toString('base64') }]);
+  }
+});
+
+test('wrong message, missing bytes and extra signatures never reach Privy', async () => {
+  const message = 'test challenge';
+  const bytes = Buffer.from(message, 'utf8');
+  const submit: SiwsSubmit = async () => assert.fail('invalid payload submitted');
+  for (const signed of [
+    new Uint8Array(63),
+    new Uint8Array([...bytes, ...SIGNATURE_BYTES.slice(1)]),
+    new Uint8Array([0, ...bytes.slice(1), ...SIGNATURE_BYTES]),
+    new Uint8Array([...bytes, ...SIGNATURE_BYTES, ...SIGNATURE_BYTES]),
+  ]) {
+    await assert.rejects(runSiwsAuthentication({
+      address: PHANTOM_ADDRESS,
+      authenticated: false,
+      signMessage: async () => signed,
+      generateMessage: async () => ({ message }),
+      login: submit,
+      link: submit,
+    }), /Unexpected signed message/);
+  }
+});
+
+test('encodeSiwsSignature uses padded standard base64 for the detached 64 bytes', () => {
   const encoded = encodeSiwsSignature(SIGNATURE_BYTES);
-  assert.deepEqual(bs58.decode(encoded), SIGNATURE_BYTES);
-  assert.notEqual(encoded, Buffer.from(SIGNATURE_BYTES).toString('base64'));
+  assert.equal(encoded, Buffer.from(SIGNATURE_BYTES).toString('base64'));
+  assert.ok(encoded.endsWith('=='));
 });
 
 test('an empty address is refused before Privy is contacted', async () => {
