@@ -221,6 +221,16 @@ module.exports = ({ config }) => {
   assertRequiredEnvIsPresent(process.env);
   useSinglePageWebInDev(process.env, config);
   config.android = config.android ?? {};
+  // Android client config only. FCM sender credentials belong on the server.
+  const services = process.env.GOOGLE_SERVICES_JSON?.trim();
+  if (services) {
+    const client = JSON.parse(require('node:fs').readFileSync(services, 'utf8'));
+    if (client.private_key || client.type === 'service_account' ||
+        !client.client?.some(entry => entry.client_info?.android_client_info?.package_name === config.android.package)) {
+      throw new Error('GOOGLE_SERVICES_JSON must reference the Firebase Android client for this package.');
+    }
+    config.android.googleServicesFile = services;
+  }
   config.android.blockedPermissions = [
     ...new Set([...(config.android.blockedPermissions ?? []), ...BLOCKED_ANDROID_PERMISSIONS]),
   ];

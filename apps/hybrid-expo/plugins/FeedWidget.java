@@ -55,12 +55,13 @@ public final class FeedWidget extends AppWidgetProvider {
     final int mode;
     final Context context;
     final Runnable done;
-    final Runnable timeout = () -> finish(new Tile("Offline"));
+    final Runnable timeout;
     Future<?> request;
 
     Refresh(Context context, int mode, Runnable done) {
       this.context = context;
       this.mode = mode;
+      this.timeout = () -> finish(retry(mode, "Timed out"));
       this.done = done;
     }
 
@@ -210,6 +211,10 @@ public final class FeedWidget extends AppWidgetProvider {
     return item;
   }
 
+  private static Tile retry(int mode, String reason) {
+    return new Tile(reason + " · Tap " + MODES[mode] + " to retry");
+  }
+
   private static Tile read(int mode) {
     Tile item = new Tile();
     HttpURLConnection connection = null;
@@ -222,11 +227,12 @@ public final class FeedWidget extends AppWidgetProvider {
       String path = mode == 0 ? "/latest-updates/timeline?limit=1" :
         mode == 1 ? "/calendar?from=" + date.format(new Date(now - 86400000L)) + "&to=" + date.format(new Date(now + 86400000L)) : "/market/activity/timeline";
       connection = (HttpURLConnection)new URL(API + path).openConnection();
-      connection.setConnectTimeout(1000);
+      // Keep the overall broadcast deadline in Refresh even on slow mobile networks.
+      connection.setConnectTimeout(2500);
       connection.setReadTimeout(5500);
       connection.setUseCaches(false);
       connection.setInstanceFollowRedirects(false);
-      if (connection.getResponseCode() != 200) return item;
+      if (connection.getResponseCode() != 200) return retry(mode, "Unavailable");
       try (InputStream stream = connection.getInputStream()) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         byte[] buffer = new byte[8192];
@@ -236,7 +242,8 @@ public final class FeedWidget extends AppWidgetProvider {
         }
         return parse(mode, new JSONObject(bytes.toString("UTF-8")), System.currentTimeMillis());
       }
-    } catch (java.io.IOException offline) { return new Tile("Offline"); }
+    } catch (java.net.SocketTimeoutException timeout) { return retry(mode, "Timed out"); }
+    catch (java.io.IOException unavailable) { return retry(mode, "Network error"); }
     catch (Exception invalid) { return item; }
     finally { if (connection != null) connection.disconnect(); }
   }
