@@ -2,6 +2,7 @@
 // The SOL replay uses the first 48 complete hourly candles after the Dec 6 publication.
 (() => {
   const ui = document.getElementById('feed-preview');
+  const reviewingActivity = ui.hasAttribute('data-activity-review');
   const params = new URLSearchParams(location.search);
   const embedded = params.has('embed') || params.has('proto');
   const inFrame = window.parent !== window;
@@ -9,6 +10,8 @@
   const assets = '../../apps/web/public/wallet-mock/';
   const tabs = ['Latest', 'Stories', 'Calendar', 'Activity'];
   const glyphs = {
+    info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v2"/>',
+    compass:'<circle cx="12" cy="12" r="9"/><path d="m16 8-3 5-5 3 3-5z"/>',
     bell:'<path d="M6 10a6 6 0 0 1 12 0v4l2 3H4l2-3zM10 20q2 2 4 0M12 2v2"/>',
     save:'<path d="M6 3h12v18l-6-4-6 4z"/>',
     next:'<path d="m9 6 6 6-6 6"/>', back:'<path d="M20 12H4m7-7-7 7 7 7"/>',
@@ -102,7 +105,7 @@
   ];
   const flows = [
     ['SOL','Trades','4m','SOL sellers outpace buyers on Orca','Orca · SOL/USDC','$2.8M','Sell volume','63% of volume came from sellers in the last hour. The previous hour was nearly even.',0,63],
-    ['JUP','Wallets','11m','Three tracked wallets bought JUP','Jupiter · 3 wallets','+$420K','Net purchases','All three increased their JUP balances. One also transferred tokens to a second wallet.',1],
+    ['JUP','Wallets','11m','Three tracked wallets bought JUP','Solana · 3 wallets','+$420K','Net purchases','All three increased their JUP balances. One also transferred tokens to a second wallet.',1],
     ['MET','Liquidity','23m','Liquidity builds in a Meteora pool','Meteora · SOL/USDC','+$1.2M','Net liquidity','Deposits exceeded withdrawals across the last 30 minutes.',3],
     ['ETH','Liquidity','42m','One LP withdraws from ETH/USDC','Orca · ETH/USDC','−$860K','Net liquidity','One position accounts for most of the withdrawal. Its next destination is unknown.',5],
     ['SOL','Wallets','1h','Two wallets trim SOL holdings','Solana · 2 wallets','−$680K','Net sales','These are observed swaps only. The same wallets may hold SOL elsewhere.',0],
@@ -204,29 +207,48 @@
       output.textContent=direction.textContent+' ≈ '+units+' '+symbol+(route==='perps'?'-PERP':'');
     }
   }
-  function heatmap(){
-    // Three volume-weighted columns and volume-weighted rows within each column.
-    const columns=[['SOL','RAY'],['JUP','JTO','ORCA'],['BONK','WIF','PYTH']];
-    const vol=k=>instruments[k].vol;
-    return `<div class="row section-head"><h2>Token heat map</h2><small>Solana · 24h</small></div>
-      <div class="heatmap">${columns.map(keys=>`<div style="flex:${keys.reduce((n,k)=>n+vol(k),0)}">
-      ${keys.map(k=>{
-        const pct=changePct(points(k));
-        return `<button class="heat-token" data-do="token:${k}" aria-label="${k} ${signed(pct)}, open chart" style="flex:${vol(k)};--tone:var(--${pct<0?'red':'green'});--strength:${Math.min(78,29+Math.abs(pct)*7)}%">
-          <strong>${k}</strong><span>${signed(pct)}</span>${vol(k)>=120?`<small>$${vol(k)}M</small>`:''}</button>`;
-      }).join('')}</div>`).join('')}</div>
-      <small class="heat-key">Size by volume · Colour by price change</small>`;
+  // Activity is a design fixture. The heatmap window never changes the time
+  // attached to a reported event, a sentiment observation or a trading day.
+  const windows = ['5m','1h','6h','24h'];
+  const heatColumns = [['SOL','RAY'],['JUP','JTO','ORCA'],['BONK','WIF','PYTH']];
+  // Each pair is [USD turnover in millions, change in percent].
+  const shortWindows = {
+    SOL:[[1.4,0.3],[18,-1.2],[93,-2.1]], RAY:[[0.42,0.1],[6,1.3],[27,4.8]],
+    JUP:[[0.65,0.8],[10,2.2],[46,3.4]], JTO:[[0.36,-0.2],[4,-0.6],[20,1.3]],
+    ORCA:[[0.29,-0.3],[3,-1.1],[19,-3.8]], BONK:[[0.78,-0.6],[9,-1.9],[34,-2.8]],
+    WIF:[[0.41,0.4],[5,0.8],[22,-1.2]], PYTH:[[0.32,-0.1],[4,0.5],[18,1.6]]
+  };
+  function observation(key, period) {
+    const [volume,delta] = shortWindows[key][period] ?? [instruments[key].vol,changePct(points(key))];
+    return {volume,delta,amount:volume<1?'$'+Math.round(volume*1000)+'K':'$'+volume+'M'};
   }
-  function tokenDetail(key){
+  function heatmap(period){
+    const sample=k=>observation(k,period);
+    return `<div class="row ac-heading"><h2>${logo("SOL")}Solana heatmap</h2>
+      <div class="ac-periods" role="group" aria-label="Heatmap interval">${windows.map((w,i)=>
+        `<button data-do="period:${i}" aria-pressed="${i===period}">${w}</button>`).join('')}</div></div>
+      <div class="heatmap ac-map">${heatColumns.map(keys=>`<div style="flex:${keys.reduce((sum,k)=>sum+sample(k).volume,0)}">
+      ${keys.map(k=>{
+        const {volume,delta,amount}=sample(k);
+        const strength=Math.min(75,31+Math.abs(delta)*6);
+        return `<button class="heat-token" data-do="token:${k}:${period}" aria-label="${k} ${signed(delta)}, ${amount} volume in ${windows[period]}, open chart" style="flex:${volume};--tone:var(--${delta<0?'red':'green'});--strength:${strength}%">
+          <strong>${k}</strong><span>${signed(delta)}</span>${k==='SOL'?`${period===3?line(points(k),true):''}<small>${amount} vol</small>`:''}</button>`;
+      }).join('')}</div>`).join('')}</div>
+      <div class="ac-legend"><small>Size by volume · Color by price change</small>${button('coverage','Heatmap coverage',icon('info',16))}</div>`;
+  }
+  function tokenDetail(key,period=3){
     const t=instruments[key],series=points(key),pct=changePct(series);
-    return ['Token · Solana',`<div class="row"><h2>${t.name}</h2><span class="eyebrow">${key} / USDC</span></div>
+    const {amount,delta}=observation(key,period);
+    return ['Token · Solana',`<div class="row"><h2>${t.name}</h2><span class="eyebrow">${key} / USD</span></div>
+      ${period!==3?`<p class="fine">${windows[period]} heatmap · ${signed(delta)} · ${amount} volume</p>`:''}
       <article class="token-price"><div class="row"><b class="stat">${fmtPrice(t.price)}</b><span class="num ${signClass(pct)}">${signed(pct)} · 24h</span></div>
       <div class="${signClass(pct)}">${line(series)}</div>
       <div class="row"><small>24h ago · ${fmtPrice(series[0])}</small><small>Latest</small></div></article>
       <div class="figures">${[['24h volume','$'+t.vol+'M'],['Market cap',t.cap],['Liquidity',t.liq]].map(([label,val])=>`<div><small>${label}</small><b>${val}</b></div>`).join('')}</div>
       ${actions(key==='SOL'?['SOL','swap','spot','perps']:[key,'swap','spot'])}
+      ${activityEvents.filter(e=>e.asset===key).slice(0,2).map(e=>jump(e.cmd,e.headline,e.kind+' · '+e.age,'sliders')).join('')}
       ${t.post!=null?jump('post:'+t.post,updates[t.post].title,'Related update','feed'):''}
-`];
+      ${t.post!=null?linksto({...updates[t.post],flow:null}):''}`];
   }
   function hasReplay(u){
     const c=u.chart;
@@ -324,27 +346,135 @@
     const [day,t,name,key,forecast]=events[i];
     return `<article data-id="event-${i}" class="event">${press('event:'+i,name,`<div class="eyebrow">${t} UTC</div><h2>${name}</h2><p>${forecast?'Estimate <b>'+forecast+'</b> · Previous <b>'+events[i][5]+'</b>':'Federal Reserve · Remarks and Q&A'}</p>`)}${notice(i)}</article>`;
   }
-  function flow(i,detail=false){
-    const [key,type,age,headline,venue,amount,label,body,post,sell]=flows[i];
-    const content=`<div class="row">${meta(key,age)}<span class="eyebrow">${type}</span></div><h2>${headline}</h2>
-      <p>${venue}</p>
-      ${sell?`<div class="bar"><i style="width:${100-sell}%"></i></div><div class="row split"><span class="up">Buy ${100-sell}%</span><span class="down">Sell ${sell}%</span></div>`:''}
-      <div class="foot"><span class="stat ${amount.startsWith('−')||sell>50?'down':'up'}">${amount}</span><small>${label}</small>${detail?'':icon('next',16)}</div>`;
-    return `<article data-id="flow-${i}">${detail?content:press('flow:'+i,headline,content)}</article>`;
+  // Original event IDs stay stable for links from Latest, notifications and widgets.
+  const filterLabels=['All','Trades','Wallets','Liquidity','Discovery','Sectors','Macro'];
+  const evidence=[
+    {asset:'SOL',window:'1h',rows:[['Buy volume','$1.64M'],['Sell volume','$2.80M'],['Trades','1,482']],previous:51},
+    {asset:'JUP',window:'1h',rows:[['7xQk…3JTn','+$215K'],['B73e…paW6','+$130K'],['9aXZ…21Xk','+$75K']],transfer:'7xQk…3JTn sent 12,000 JUP to another address.'},
+    {asset:'SOL',window:'30m',rows:[['Added','$1.86M'],['Removed','$660K']],pool:'Meteora · DAMM v2'},
+    {window:'15m',rows:[['Removed','$860K'],['Position','9kTh…pT58']],pool:'Orca · Whirlpool'},
+    {asset:'SOL',window:'1h',rows:[['Pr1t…82bz','−$390K'],['6xDA…Fqp2','−$290K']]},
+    {asset:'JUP',window:'1h',rows:[['Buy volume','$1.60M'],['Sell volume','$622K'],['Trades','853']],previous:49},
+    {asset:'SOL',window:'1h',rows:[['Added','$1.2M'],['Removed','$280K']],pool:'Orca · Whirlpool'}
+  ];
+  const observations=[
+    {kind:'Discovery',tag:'Search interest',asset:'BONK',age:'16m',headline:'BONK leads Solana pool searches',
+      where:'Raydium · BONK/SOL',number:'#1',metric:'Search rank',secondary:'$8.4M traded · 24h',
+      note:'This pool tops the search sample. Its $8.4M in trading volume includes both buys and sells. Search rank alone cannot tell us how much money came in.',
+      rows:[['Search rank · 13:44 UTC','#1'],['Turnover · last 24h','$8.4M'],['Liquidity','$2.1M'],['Pool age','2 years']]},
+    {kind:'Sectors',tag:'Sectors',age:'29m',headline:'DEX pools lead Solana turnover',where:'Solana · 24h sample',number:'$92M',metric:'DEX turnover',
+      note:'Three pools account for $92M in the DEX sample. Each pool counts once, even if it appears in multiple categories.',
+      sectors:[['DEXs',92],['Memecoins',64],['Staking',31]],
+      pools:[['JUP','Orca · JUP/USDC','$43M'],['RAY','Raydium · RAY/SOL','$31M'],['ORCA','Orca · ORCA/SOL','$18M']]},
+    {kind:'Discovery',tag:'Trending pool',asset:'RAY',age:'36m',headline:'RAY/SOL tops the trending pool list',
+      where:'Raydium · Solana',number:'$31M',metric:'24h turnover',secondary:'$4.2M liquidity',
+      note:'This is the highest-ranked pool in the Solana trending sample. The trending list and search ranking use different signals.',
+      rows:[['Trending rank · 13:24 UTC','#1'],['Pool age','8 months'],['Liquidity','$4.2M'],['Turnover · 24h','$31M']]},
+    {kind:'Discovery',tag:'New pool',asset:'JTO',age:'52m',headline:'A new JTO/USDC pool opens on Orca',
+      where:'Orca · Solana',number:'$340K',metric:'Liquidity',secondary:'$76K traded since open',
+      note:'The pool opened today. JTO was already trading in other pools.',
+      rows:[['Created','Dec 8 · 13:08 UTC'],['Pool age at 14:00 UTC','52m'],['Liquidity','$340K'],['Turnover since open','$76K']]},
+    {kind:'Macro',tag:'US ETFs',age:'11h',headline:'US Bitcoin ETFs return to net inflows',where:'Dec 7 · Final',number:'+$184M',metric:'Net flow',cmd:'macro:1'},
+    {kind:'Macro',tag:'Sentiment',age:'14h',headline:'Fear eases as the index rises six points',where:'Crypto Fear & Greed · Dec 8',number:'38',metric:'Fear',cmd:'macro:0'}
+  ];
+  const eventsById=flows.map(([key,kind,age,headline,where,number,metric,note,post,sell],i)=>({
+    key,kind,age,headline,where,number,metric,note,post,sell,cmd:'flow:'+i,...evidence[i]
+  }));
+  const activityEvents=[
+    ...eventsById.slice(0,2),observations[0],eventsById[2],observations[1],observations[2],
+    eventsById[3],observations[3],...eventsById.slice(4),...observations.slice(4)
+  ];
+  observations.forEach((item,i)=>{item.cmd??='insight:'+i});
+  const facts=rows=>`<div class="ac-facts">${rows.map(([label,value])=>`<div class="row"><span>${label}</span><b>${value}</b></div>`).join('')}</div>`;
+  function pressure(sell){
+    return `<div class="ac-pressure">
+      <div class="row"><b class="up">Buy ${100-sell}%</b><b class="down">Sell ${sell}%</b></div>
+      <div class="ac-meter" aria-hidden="true"><i style="width:${100-sell}%"></i></div></div>`;
+  }
+  function sectorChart(sectors){
+    return `<div class="ac-sectors">${sectors.map(([k,n])=>`<div><span>${k}</span><i style="width:${100*n/sectors[0][1]}%"></i><b>$${n}M</b></div>`).join('')}</div>`;
+  }
+  function eventCard(e,detail=false){
+    const {key,kind,age,headline,where,number,metric,sell,cmd}=e;
+    const tone=number.startsWith('−')||sell>50?'down':number.startsWith('+')||sell?'up':'';
+    const badge=key?logo(key):`<span class="coin">${icon(({Sectors:'compare',Macro:'bank'})[kind]||'compass',17)}</span>`;
+    const content=`<div class="ac-byline">${badge}<strong>${e.tag||kind}</strong><time>${age} ago</time>${detail?'':icon('next',16)}</div>
+      <h2>${headline}</h2><small>${where}${e.window?' · '+e.window:''}</small>
+      ${sell?pressure(sell):e.sectors?sectorChart(e.sectors):''}
+      ${e.sectors?'':`<div class="ac-number"><b class="${tone}">${number}</b><small>${metric}</small>${e.secondary?`<small>${e.secondary}</small>`:''}</div>`}`;
+    return `<article class="ac-event" data-id="${cmd.replace(':','-')}">${detail?content:press(cmd,headline,content)}</article>`;
+  }
+  function eventDetail(e){
+    const {asset,kind,note,post,previous,window:duration}=e;
+    const wallet=kind==='Wallets';
+    const scope=wallet?'Public wallet sample from holder and trader lists. Net swaps exclude transfers. This sample covers only selected addresses.':
+      e.pool?e.pool+' · Only deposits and withdrawals in this pool are counted.':
+      kind==='Trades'?'Only classified swaps in this pool count toward the split.':
+      e.sectors?'Solana · 24h ending Dec 8 at 13:31 UTC. Totals cover only the sampled pools.':
+      'Solana pools only. Rank and turnover are separate observations.';
+    const related=post!==undefined && !(post===3 && asset==='SOL') ?
+      jump('post:'+post,updates[post].title,'Related update','feed')+linksto({...updates[post],flow:null}):'';
+    const routes=asset?[asset,'swap','spot',...(asset==='SOL'?['perps']:[])]:updates[post]?.actions;
+    return ['Market activity',`${eventCard(e,true)}<p>${note}</p>
+      ${e.rows?title(wallet?'Net trades by wallet':e.pool?'Liquidity events':kind==='Trades'?'Pool trades · '+duration:'Pool snapshot',facts(e.rows)):''}
+      ${previous?title('Previous hour',pressure(previous)):''}
+      ${e.transfer?title('Separate transfer',`<p>${e.transfer}</p>`):''}
+      ${e.pools?title('DEX pools · 24h turnover',e.pools.map(([k,name,amount])=>jump('token:'+k,name,amount+' · Open '+k,'compare')).join('')):''}
+      <small class="ac-source">${scope}</small>
+      ${actions(routes)}
+      ${asset?jump('token:'+asset,instruments[asset].name+' · '+asset,'Token details and chart','compare'):''}${related}`];
+  }
+  // The two macro readings have independent coverage and observation dates.
+  const etfDays=[['Nov 27',76],['Nov 30',-84],['Dec 1',-128],['Dec 2',46],['Dec 3',-140],['Dec 4',-95],['Dec 7',184]];
+  function fundPlot(){
+    return `<svg viewBox="0 0 82 40" aria-hidden="true"><path d="M0 20H82" stroke="var(--faint)"/>${etfDays.map(([,n],i)=>
+      `<rect x="${2+i*11.7}" y="${20-Math.max(0,n/10)}" width="8" height="${Math.abs(n)/10}" rx="1" fill="var(--${n<0?'red':'green'})"/>`).join('')}</svg>`;
+  }
+  function gauge(){
+    return `<svg viewBox="0 0 64 39" aria-hidden="true">
+      <path d="M5 33a27 27 0 0 1 54 0" stroke="var(--line)" stroke-width="7" fill="none"/>
+      ${['#ef476f','#f59e72','#ffd166','#71d6ac','#06d6a0'].map((color,i)=>`<path d="M5 33a27 27 0 0 1 54 0" stroke="${color}" pathLength="100" stroke-dasharray="18 100" stroke-dashoffset="-${i*20}" fill="none" stroke-width="7"/>`).join('')}
+      <g transform="rotate(-21.6 32 33)"><path d="M29 33L32 10L35 33Z" fill="currentColor"/><circle cx="32" cy="33" r="4" fill="currentColor"/></g></svg>`;
+  }
+  function macroStrip(){
+    return `<div class="ac-macro">
+      ${button('macro:0','Crypto Fear and Greed, 38, fear',`${gauge()}<span><small>Fear & Greed</small><b>38 <em>Fear</em></b></span>`)}
+      ${button('macro:1','US Bitcoin ETF flows, plus 184 million dollars, December 7',`${fundPlot()}<span><small>US BTC ETFs</small><b class="up">+$184M</b></span>`)}
+    </div>`;
+  }
+  function macroDetail(i){
+    if(i===0)return ['Fear & Greed',`<div class="ac-reading">${gauge()}<h1>38 · Fear</h1><p>Up 6 points since yesterday</p></div>
+      ${facts([['Previous reading','32 · Fear'],['Scale','0 fear – 100 greed'],['Observed','Dec 8 · 00:00 UTC']])}
+      <p>This daily sentiment index still sits in fear territory. It covers the wider crypto market.</p>
+      <small>Sample data · Daily crypto sentiment index.</small>`];
+    return ['US crypto ETF flows',`<div class="ac-reading">${fundPlot()}<h1 class="up">+$184M</h1><p>US spot Bitcoin ETFs · Dec 7</p>
+      <small>Net flows · Seven US trading days</small></div>
+      ${title('Dec 7 · US trading day',facts([['Bitcoin · final','+$184M'],['Ether · preliminary','−$21M'],['Solana','Awaiting report']]))}
+      ${jump('post:7',updates[7].title,'Related update','feed')}
+      ${title('Bitcoin · Net flows in USD',facts(etfDays.slice().reverse().map(([date,n])=>[date,(n>0?'+':'−')+'$'+Math.abs(n)+'M'])))}
+      ${title('Dec 7 · Bitcoin by fund',facts([['IBIT','+$151M'],['FBTC','+$48M'],['Other funds','−$15M']]))}
+      <small>Illustrative US trading reports. Weekends and holidays are excluded.</small>`];
+  }
+  function activityView(filter,period){
+    const choices=filterLabels.map((n,i)=>`<button data-do="filter:${i}" aria-pressed="${filter===i}">${n}</button>`);
+    return `<div class="ac"><div class="ac-heat">${heatmap(period)}</div>${macroStrip()}
+      <div class="ac-filters"><div class="row">${choices.slice(0,4).join('')}
+      <button data-do="more" aria-label="${filter>3?'Show all activity':'More activity filters'}" aria-expanded="${filter>3}">${icon('sliders',18)}</button></div>
+      <div class="row" ${filter>3?'':'hidden'}>${choices.slice(4).join('')}</div></div>
+      <div class="ac-stream">${activityEvents.filter(e=>!filter||e.kind===filterLabels[filter]).map(e=>eventCard(e)).join('')}</div>
+      <div class="end">Sample activity · Dec 8, 14:00 UTC</div></div>`;
   }
   function linksto(u){
     return (u.story!=null?jump('story:'+u.story,stories[u.story].name,'Story timeline'):'')+
       (u.flow!=null?jump('flow:'+u.flow,flows[u.flow][3],'Activity','sliders'):'')+
       (u.event!=null?jump('event:'+u.event,events[u.event][2],dateLabel(events[u.event][0]),'calendar'):'');
   }
-  function tabView(tab,filter,day,month) {
+  function tabView(tab,filter,day,month,period) {
     if(tab===0)return `<div class="catch">${button('digest','Catch up on three updates',icon('rewind',17)+' 3 new since your visit') }${action('marker','Resume','arrow')}</div>
       ${updates.map((u,i)=>(i===3?'<div class="marker">Your last visit</div>':'')+update(i)).join('')}<div class="end">End of sample · Dec 6</div>`;
     if(tab===1)return mosaic();
     if(tab===2)return calendar(month,day);
-    const filters=['All','Trades','Wallets','Liquidity'];
-    return `${heatmap()}<div class="filters">${filters.map((n,i)=>`<button aria-pressed="${i===filter}" data-do="filter:${i}">${n}</button>`).join('')}</div>
-      ${flows.map((f,i)=>!filter||f[1]===filters[filter]?flow(i):'').join('')}<div class="end">Sample of tracked pools and wallets</div>`;
+    return activityView(filter,period);
   }
 
   const checkpoints=[0,24,30,48];
@@ -386,7 +516,7 @@
         ${[0,1,2].map(j=>jump('post:'+j,updates[j].title,ticker[updates[j].key]+' · '+updates[j].age,'feed')).join('')}
         ${action('marker','Resume where you left off','arrow')}`];
       case 'saved':return ['Saved updates',[...saved].reverse().map(j=>jump('post:'+j,updates[j].title,ticker[updates[j].key],'save')).join('')||'<p>Tap the bookmark on an update to keep it here.</p>'];
-      case 'token':return tokenDetail(id);
+      case 'token':return tokenDetail(id,symbol===undefined?3:+symbol);
       case 'venue':return destination(id,symbol);
       case 'post':return ['Latest update',`<div class="row">${meta(u.key,u.age)}${star(i)}</div><h1>${u.title}</h1>
         ${u.body.map(p=>`<p>${p}</p>`).join('')}
@@ -402,11 +532,13 @@
           ${changes.length?title('Last 3 releases · '+(k==='OIL'?'WTI':'BTC')+' 24h move',changes.map((p,j)=>`<div class="row release">${['Previous release','2 releases ago','3 releases ago'][j]}<b class="${+p>0?'up':'down'}">${p}%</b></div>`).join('')):''}
           ${jump('story:'+s,stories[s].name,'Related story')}<small>Sample event and price history</small>`];
       }
-      case 'flow':{
-        const [,,,,,,,description,post]=flows[i];
-        return ['Market activity',`${flow(i,true)}<p>${description}</p>${actions(updates[post].actions)}${title('Coverage','<p>Only the selected pool or tracked wallets are included. Other venues and wallet owners’ intentions are unknown.</p>')}
-          ${jump('post:'+post,updates[post].title,'Related update','feed')}${linksto({...updates[post],flow:null})}`];
-      }
+      case 'flow':return eventDetail(eventsById[i]);
+      case 'insight':return eventDetail(observations[i]);
+      case 'macro':return macroDetail(i);
+      case 'coverage':return ['Solana heatmap',`<h1>What the tiles show</h1>
+        <p>Each tile represents a Solana token. Its area shows trading volume in USD, and its color shows the price change over the selected interval.</p>
+        <p>This example covers eight tokens. Each pool is counted once. Tap a token to see its 24-hour chart.</p>
+        <small>Illustrative CoinGecko sample · Dec 8, 14:00 UTC. Macro readings and events have their own time windows.</small>`];
       case 'alerts':return ['Notifications',`${jump('settings','Notification settings','Alerts and home-screen widget','sliders')}
         ${title('Sample alerts',(prefs.updates?jump('post:0','SOL closed below $60','Update · See what happened next','rewind'):'')+
         (prefs.activity?jump('flow:0',flows[0][3],'Trading activity','sliders'):'')+(!prefs.updates&&!prefs.activity?'<p>No alerts enabled.</p>':''))}
@@ -418,7 +550,7 @@
   }
   ui.innerHTML=`
     <div class="workspace">
-      <header class="reviewbar"><strong>Feed</strong><small>Final mock · Sample data</small>
+      <header class="reviewbar">${reviewingActivity?'<strong>Activity</strong><small>Interactive mock · Sample data</small>':'<strong>Feed</strong><small>Final mock · Sample data</small>'}
         <div class="tools">${button('mode','Single phone',icon('phone',16)+'<span>Single view</span>','mode')}
         ${button('reset','Reset preview',icon('rewind',16)+'Reset')}
         <a href="index.html">Design index</a></div>
@@ -455,16 +587,16 @@
     const $=q=>frame.querySelector(q);
     const scroll=$('.scroll'),sheet=$('.shade'),body=$('.body');
     const offsets=[0,0,0,0], stack=[];
-    let tab=start,filter=0,day=9,month=0,hour=48,focusBefore,timer;
-    const key='tabs-final-'+index;
-    const past=read(key);
+    let tab=start,filter=0,period=3,day=9,month=0,hour=48,focusBefore,timer;
+    const key=(reviewingActivity?'activity-preview-':'tabs-final-')+index;
+    const past=!reviewingActivity && read(key);
     if(past&&tabs[past.tab]){
-      tab=past.tab;filter=past.filter;day=past.day;month=past.month;
+      tab=past.tab;filter=past.filter;period=past.period??3;day=past.day;month=past.month;
       past.offsets.forEach((v,i)=>offsets[i]=v);
     }
     function remember(){
       offsets[tab]=scroll.scrollTop;
-      save(key,{tab,filter,day,month,offsets});
+      if(!reviewingActivity)save(key,{tab,filter,period,day,month,offsets});
     }
     function updateShortcut(){
       $('.newest').hidden=tab!==0 || scroll.scrollTop<scroll.clientHeight*0.6;
@@ -477,7 +609,7 @@
     }
     function render(){
       $('.tabs').innerHTML=segment(tabs,tab,'tab');
-      scroll.innerHTML=tabView(tab,filter,day,month);
+      scroll.innerHTML=tabView(tab,filter,day,month,period);
       scroll.setAttribute('aria-label',tabs[tab]);
       scroll.scrollTop=offsets[tab];
       updateShortcut();
@@ -521,7 +653,7 @@
     }
     function reset(){
       close();clearTimeout(timer);$('.toast').hidden=true;
-      offsets.fill(0);tab=start;filter=0;month=0;day=9;hour=48;render();remember();
+      offsets.fill(0);tab=start;filter=0;period=3;month=0;day=9;hour=48;render();remember();preview();
     }
     let playback=null;
     function stopPlayback(){
@@ -613,10 +745,28 @@
         case 'tab':return select(i);
         case 'close':return close();
         case 'back':stack.pop();return show();
-        case 'filter':
-          filter=i;offsets[tab]=0;render();remember();
-          $('.filters [aria-pressed=true]').focus({preventScroll:true});
+        case 'period':
+          period=i;
+          $('.ac-heat').innerHTML=heatmap(period);
+          $('.ac-periods [aria-pressed=true]').focus({preventScroll:true});
+          remember();
           return;
+        case 'more':{
+          const extra=$('.ac-filters .row:last-child');
+          if(filter>3 && !extra.hidden){
+            $('.ac-filters [data-do="filter:0"]').click();
+            return;
+          }
+          extra.hidden=!extra.hidden;
+          btn.setAttribute('aria-expanded',String(!extra.hidden));
+          return;
+        }
+        case 'filter':{
+          const top=Math.min(scroll.scrollTop,$('.ac-macro').offsetTop+$('.ac-macro').offsetHeight+4-scroll.offsetTop);
+          filter=i;offsets[tab]=top;render();remember();
+          $('.ac-filters [aria-pressed=true]').focus({preventScroll:true});
+          return;
+        }
         case 'today':
         case 'month':
         case 'day':
@@ -657,10 +807,23 @@
     scroll.addEventListener('scroll',updateShortcut,{passive:true});
     scroll.addEventListener('scrollend',remember);
     window.addEventListener('pagehide',()=>{if(frame.clientWidth)remember()});
+    function preview(){
+      if(!reviewingActivity || !index || !frame.clientWidth || embedded)return;
+      place(index===1?$('[data-id="flow-1"]'):$('.ac-filters'),index===1?$('.ac-filters').offsetHeight+10:0);
+      remember();
+      if(index===2){
+        focusBefore=$('[data-do="flow:0"]');
+        stack.push({cmd:'flow:0',offset:0});
+        show();
+        $('.toolbar button').blur();
+      }
+    }
     screens.push({reset,render});
     render();
+    preview();
   }
   ui.querySelector('[data-do=reset]').onclick=()=>{
+    if(reviewingActivity){screens.forEach(s=>s.reset());return}
     saved.clear();reminders.clear();prefs={updates:true,activity:false,widget:0};
     save('saved',[]);save('reminders',[]);save('prefs',prefs);
     screens.forEach(s=>s.reset());
@@ -671,6 +834,6 @@
     e.currentTarget.setAttribute('aria-label',single?'Compare':'Single phone');
     if(!single)screens.slice(1).forEach(s=>s.render());
   };
-  (embedded?[0]:[0,1,3]).forEach(phone);
+  (embedded?[reviewingActivity?3:0]:reviewingActivity?[3,3,3]:[0,1,3]).forEach(phone);
   if(inFrame)parent.postMessage({t:'mb-size',h:844},'*');
 })();

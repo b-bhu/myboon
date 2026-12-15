@@ -1688,25 +1688,50 @@ test('Calendar agenda labels impact and released values and opens the selected e
   await act(() => renderer.unmount());
 });
 
-function activityScreen(readFeed: (path: string) => Promise<unknown> = async () => null) {
+function activityScreen(readFeed: (path: string) => Promise<unknown> = async () => null, timeline = false) {
   const requests: { path: string; signal: AbortSignal; reply: (status: number, body: unknown) => void }[] = [];
-  const Activity = componentOf(loadFeedComponent('./ActivityScreen.tsx', { mocks: {
+  const routes: unknown[] = [];
+  let tick: (() => void) | undefined;
+  const mocks: Record<string, unknown> = {
     '@/lib/api': {
       resolveApiBaseUrl: () => '',
       fetchWithTimeout: (path: string, { signal }: { signal: AbortSignal }) =>
         new Promise(resolve => requests.push({ path, signal, reply: (status, body) =>
           resolve({ status, ok: status === 200, json: async () => body }) })),
     },
-    'expo-router': { useRouter: () => ({}) },
-    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
+    'expo-router': { useRouter: () => ({ push: (route: unknown) => routes.push(route) }) },
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: (fn: () => void) => { tick = fn; } },
     './feed.constants': { FEED_COLORS: TOKEN_COLORS },
+    './components/activity-timeline': {
+      ActivityTimeline: ({ header, legacy }: { header: React.ReactNode; legacy: React.ReactNode }) =>
+        React.createElement('View', null, header, legacy),
+    },
+    './components/activity-event': {},
     './components/activity-heatmap': {},
     './components/activity-wallet': {},
     './use-token-heatmap': { useTokenHeatmap: () => ({ loading: true }) },
     './wallet-activity.api': {},
     './use-replay': { readFeed },
-  } }), 'default');
-  return { Activity, requests };
+  };
+  if (timeline) {
+    mocks['react-native'] = {
+      ...makeReactNativeMocks(),
+      FlatList: ({ ListHeaderComponent, ListFooterComponent, data, renderItem, ...rest }: {
+        ListHeaderComponent: React.ReactNode; ListFooterComponent: React.ReactNode;
+        data: unknown[]; renderItem: (props: { item: unknown }) => React.ReactNode;
+      }) => React.createElement('List', rest, ListHeaderComponent,
+        ...data.map(item => renderItem({ item })), ListFooterComponent),
+    };
+    mocks['@expo/vector-icons/MaterialIcons'] = 'Icon';
+    mocks['./ui/FeedSheet'] = { FeedSheet: 'Sheet' };
+    mocks['../feed-design'] = { FEED_TOKENS: { colors: TOKEN_COLORS }, monoFontFamily: () => 'mono' };
+    mocks['../feed-tokens'] = { FEED_TOKENS: { colors: TOKEN_COLORS } };
+    mocks['../activity-timeline'] = loadFeedModule('./activity-timeline.ts', { mocks });
+    mocks['./activity-event'] = mocks['./components/activity-event'] = loadFeedModule('./components/activity-event.tsx', { mocks });
+    mocks['./components/activity-timeline'] = loadFeedModule('./components/activity-timeline.tsx', { mocks });
+  }
+  const Activity = componentOf(loadFeedComponent('./ActivityScreen.tsx', { mocks }), 'default');
+  return { Activity, requests, routes, refresh: () => tick?.() };
 }
 
 const asOf = '2026-12-11T20:00:00Z';
@@ -1809,5 +1834,84 @@ test('Activity sectors preview page turnover and recover pool reads without dist
   await pressNode(renderer.root.findByProps({ label: 'First page' }), 'first');
   assert.equal(poolReads, 2);
   assert.match(labels(), /Group 4/);
+  await act(() => renderer.unmount());
+});
+
+const trade = {
+  id: 'orca-sol', signal: 'sell', kind: 'trades', observedAt: asOf, headline: 'Sellers lead on Orca',
+  subject: 'Orca · SOL/USDC', window: '1h', mint: 'A'.repeat(32), symbol: 'SOL',
+  pressure: { buyUsd: 37, sellUsd: 63, previousSellPct: 0 },
+  metric: { label: 'Sell volume', value: 63, unit: 'usd' },
+  summary: 'Classified swaps only', coverage: 'One pool', attribution: 'Source',
+  facts: [{ label: 'Trades', value: '17' }],
+};
+const firstPage = { items: [trade], asOf, partial: false, nextCursor: 'a&b' };
+
+async function renderTimeline() {
+  const screen = activityScreen(undefined, true);
+  const renderer = await mount(screen.Activity, { active: true });
+  const calls = () => screen.requests.filter(r => r.path.startsWith('/market/activity/'));
+  const reply = (status: number, body: unknown) => act(async () => calls().at(-1)!.reply(status, body));
+  const tap = (name: string) => pressNode(renderer.root.findByProps({ children: name }).parent, name);
+  return { ...screen, renderer, calls, reply, tap, labels: () => textNodes(renderer).join('') };
+}
+
+test('Activity timeline cancels old filters, deduplicates pages and recovers expired cursors', async () => {
+  const { renderer, calls, reply, tap, labels } = await renderTimeline();
+  assert.equal(calls()[0].path, '/market/activity/timeline');
+  await tap('Trades');
+  assert.ok(calls()[0].signal.aborted);
+  assert.equal(calls()[1].path, '/market/activity/timeline?kind=trades');
+  await reply(200, firstPage);
+  await act(async () => calls()[0].reply(404, null));
+  assert.match(labels(), /Sellers lead.*Buy 37%Sell 63%/);
+  await tap('Load more');
+  assert.equal(calls()[2].path, '/market/activity/timeline?kind=trades&cursor=a%26b');
+  await reply(200, { ...firstPage, nextCursor: 'two', partial: true });
+  assert.equal(labels().split(trade.headline).length, 2);
+  assert.match(labels(), /Partial coverage/);
+  await tap('Load more');
+  await reply(410, null);
+  assert.match(labels(), /Sellers lead/);
+  await tap('Activity changed · Reload latest');
+  assert.equal(calls()[4].path, '/market/activity/timeline?kind=trades');
+  await reply(200, { ...firstPage, items: [], nextCursor: null });
+  assert.match(labels(), /No matching events/);
+  await act(() => renderer.unmount());
+});
+
+test('Activity timeline retains the reading position and isolates event retries and token routing', async () => {
+  const { renderer, calls, reply, tap, labels, refresh, routes } = await renderTimeline();
+  await reply(200, firstPage);
+  await act(async () => {
+    renderer.root.findByType('List' as never).props.onScroll({ nativeEvent: { contentOffset: { y: 500 } } });
+    refresh();
+  });
+  await reply(200, { ...firstPage, items: [{ ...trade, id: 'new', headline: 'New activity' }] });
+  assert.doesNotMatch(labels(), /New activity/);
+  await tap(trade.headline);
+  assert.equal(calls()[2].path, '/market/activity/events/orca-sol');
+  await reply(200, { ...trade, id: 'wrong' });
+  await tap('Event unavailable · Retry');
+  await reply(200, trade);
+  assert.match(labels(), /Classified swaps only.*Trades17Previous hourBuy 100%Sell 0%.*One pool.*Source/);
+  await tap('SOL · Token details and chart');
+  assert.equal(JSON.stringify(routes), JSON.stringify([{ pathname: '/token/[mint]', params: { mint: trade.mint } }]));
+  await tap('Show latest activity');
+  assert.match(labels(), /New activity/);
+  assert.doesNotMatch(labels(), /Sellers lead/);
+  await act(() => renderer.unmount());
+});
+
+test('Activity timeline offers reports only for missing endpoint and rejects malformed splits', async () => {
+  const { renderer, reply, tap, labels } = await renderTimeline();
+  await reply(200, { ...firstPage, items: [{ ...trade, pressure: { buyUsd: -1, sellUsd: 10 } }] });
+  assert.doesNotMatch(labels(), /Sellers lead|Trending pools/);
+  await tap('Couldn’t load activity · Retry');
+  await reply(404, null);
+  assert.match(labels(), /Timeline unavailable.*Trending pools/);
+  await tap('Timeline unavailable · Retry');
+  await reply(200, firstPage);
+  assert.doesNotMatch(labels(), /Trending pools/);
   await act(() => renderer.unmount());
 });
