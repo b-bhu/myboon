@@ -13,12 +13,18 @@ import { collectTrades } from './trades.js'
 const kinds = new Set<ActivityKind>(['trades', 'wallets', 'liquidity', 'discovery', 'sectors', 'macro'])
 const engines = new WeakMap<CoingeckoClient, ReturnType<typeof createActivityEngine>>()
 const collectors: Source[] = [
-  collectTrades, discovery, liquidity,
-  { collect: attention, cadenceMs: 15 * 60_000, suppressMs: 6 * 3_600_000 },
-  { collect: sectors, cadenceMs: 30 * 60_000, suppressMs: 6 * 3_600_000 },
-  { collect: sentiment, cadenceMs: 3_600_000 },
-  { collect: wallets, cadenceMs: 15 * 60_000 },
+  { collect: collectTrades, kind: 'trades' },
+  { collect: discovery, kind: 'discovery' },
+  { collect: liquidity, kind: 'liquidity' },
+  { collect: attention, kind: 'discovery', cadenceMs: 15 * 60_000, suppressMs: 6 * 3_600_000 },
+  { collect: sectors, kind: 'sectors', cadenceMs: 30 * 60_000, suppressMs: 6 * 3_600_000 },
+  { collect: sentiment, kind: 'macro', cadenceMs: 3_600_000 },
+  { collect: wallets, kind: 'wallets', cadenceMs: 15 * 60_000 },
 ]
+
+export function retainedEvent(client: CoingeckoClient, id: string) {
+  return engines.get(client)?.detail(id)
+}
 
 export function latestActivityEvent(client: CoingeckoClient, mint: string): string | undefined {
   return engines.get(client)?.latestByMint(mint)

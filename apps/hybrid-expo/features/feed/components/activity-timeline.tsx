@@ -34,8 +34,8 @@ function Filters({ kind, select }: { kind: Filter; select: (kind: Filter) => voi
 }
 
 type Row = ActivityEvent | 'filters' | 'sample';
-export function ActivityTimeline({ active, header, legacy, walletSample, onOpenEvent }: {
-  active: boolean; header: ReactNode; legacy: ReactNode; walletSample?: ReactNode; onOpenEvent: (id: string) => void;
+export function ActivityTimeline({ active, header, legacy, reports, onOpenEvent }: {
+  active: boolean; header: ReactNode; legacy: ReactNode; reports?: Partial<Record<Filter, ReactNode>>; onOpenEvent: (id: string) => void;
 }) {
   const list = useRef<FlatList<Row>>(null);
   const headerHeight = useRef(0);
@@ -55,15 +55,15 @@ export function ActivityTimeline({ active, header, legacy, walletSample, onOpenE
   return <FlatList<Row> ref={list} contentContainerStyle={s.page}
     ListHeaderComponent={<View onLayout={e => { headerHeight.current = e.nativeEvent.layout.height; }}>{header}</View>}
     data={error === 'legacy' ? [] : [
-      'filters', ...(kind === 'wallets' && walletSample ? ['sample' as const] : []), ...(page?.items ?? []),
+      'filters', ...(reports?.[kind] ? ['sample' as const] : []), ...(page?.items ?? []),
     ]}
     stickyHeaderIndices={error === 'legacy' ? [] : [1]}
-    keyExtractor={item => typeof item === 'string' ? item : 'event-' + item.id}
+    keyExtractor={item => typeof item === 'string' ? (item === 'sample' ? kind + '-sample' : item) : 'event-' + item.id}
     renderItem={({ item }) => item === 'filters' ? <View style={s.sticky}>
       <Filters kind={kind} select={value => { top(); select(value); }} />
       {pending && action('Show latest activity', () => { top(); showPending(); })}
       {page?.partial && <Text style={s.meta}>Partial coverage</Text>}
-    </View> : item === 'sample' ? <View style={{ marginTop: 10 }}>{walletSample}</View> : <EventCard event={item} onOpen={onOpenEvent} />}
+    </View> : item === 'sample' ? <View style={{ marginTop: 10 }}>{reports?.[kind]}</View> : <EventCard event={item} onOpen={onOpenEvent} />}
     onScroll={e => {
       position.current = Math.max(0, e.nativeEvent.contentOffset.y);
       reading.current = position.current > headerHeight.current;

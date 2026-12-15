@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createCoingeckoClient } from '../coingecko/client.js'
+import { coinWalletActivity } from '../wallet-activity/coingecko.js'
+import { createCoinHeatmap } from './coingecko.js'
 import { Hono } from 'hono'
 import {
   fetchJupiterVerifiedSnapshot,
@@ -269,4 +272,101 @@ test('times out and sanitizes provider failures without exposing credentials', a
   const noKey = await new MarketHeatmapService().getHeatmap('1h')
   assert.equal(noKey.error?.code, 'CONFIGURATION')
   assert.equal(JSON.stringify(noKey).includes(API_KEY), false)
+})
+
+test('paired provider snapshots compare rank, coverage, request coalescing and daily wallet seeds', async () => {
+  const [a, b, c, d] = ['A', 'B', 'C', 'D'].map(letter => letter.repeat(44))
+  const now = () => Date.UTC(2026, 11, 10)
+  const verified = (id: string, volumes: number[]) => token(id, {
+    symbol: 'SAME',
+    ...Object.fromEntries(INTERVALS.map((interval, i) => ['stats' + interval, metric(volumes[i], 0, i)])),
+  })
+  let legacyCalls = 0
+  const legacy = new MarketHeatmapService({
+    jupApiKey: API_KEY, now,
+    fetchImpl: async () => {
+      legacyCalls++
+      return response([verified(a, [10, 30, 60, 90]), verified(b, [15, 20, 70, 80]), verified(c, [1, 2, 3, 4])])
+    },
+  })
+
+  // C is verified but absent from trending. D trends outside the verified fixture.
+  const pool = (letter: string, mint: string, volume_usd: Record<string, string>) => ({
+    id: 'solana_' + letter.repeat(44), type: 'pool',
+    attributes: { address: letter.repeat(44), volume_usd },
+    relationships: { base_token: { data: { id: 'solana_' + mint, type: 'token' } } },
+  })
+  const first = pool('P', a, { m5: '10', h1: '15', h6: '35', h24: '80' })
+  const trending = [
+    first, first, pool('Q', a, { m5: '6', h1: '10', h6: '25', h24: '10' }),
+    pool('R', b, { m5: '2', h1: '4', h6: '5', h24: '7' }),
+    pool('S', d, { m5: '1', h1: '2', h24: '100' }),
+  ]
+  const resource = (address: string, name: string, extra = {}) => ({
+    id: 'solana_' + address, type: 'token',
+    attributes: { address, name, symbol: 'SAME', ...extra },
+  })
+  const changes = { m5: '-1', h1: '0', h6: '2', h24: '3' }
+  const alpha = resource(a, 'Alpha', { price_change_percentage: changes })
+  const tokens = [
+    resource(d, 'Delta', { price_change_percentage: { m5: '-1', h24: '3' } }),
+    resource(b, 'Beta', {
+      volume_usd: { m5: '15', h1: '30', h6: '60', h24: '80' },
+      price_change_percentage: changes,
+    }),
+    alpha, alpha,
+  ]
+  const calls: string[] = []
+  const client = createCoingeckoClient({
+    apiKey: 'fixture', apiBase: 'https://fixture.invalid', rpm: 30, now,
+    fetchImpl: async input => {
+      const path = new URL(String(input)).pathname
+      calls.push(path)
+      if (path.endsWith('/trending_pools')) return response({ data: trending })
+      if (path.includes('/tokens/multi/')) return response({ data: tokens })
+      return response({ data: { attributes: { holders: [], traders: [] } } })
+    },
+  })
+  const current = createCoinHeatmap(client)
+  const readAll = (reader: Pick<MarketHeatmapService, 'getHeatmap'>) =>
+    Promise.all(INTERVALS.map(interval => reader.getHeatmap(interval)))
+  const before = await readAll(legacy)
+  const after = await readAll(current)
+  assert.equal(legacyCalls, 1)
+  assert.equal(calls.length, 2)
+  assert.ok(calls[0].endsWith('/trending_pools'))
+  assert.ok(decodeURIComponent(calls[1]).endsWith('/tokens/multi/' + [a, b, d].join(',')))
+  assert.deepEqual(before.map(page => page.status), ['ready', 'ready', 'ready', 'ready'])
+  assert.deepEqual(before.map(page => page.tokens.map(t => t.address)), [
+    [b, a, c], [a, b, c], [b, a, c], [a, b, c],
+  ])
+  assert.deepEqual(after.map(page => page.status), ['ready', 'partial', 'partial', 'ready'])
+  assert.deepEqual(after.map(page => page.tokens.map(t => [t.address, t.volumeUsd, t.priceChangePct])), [
+    [[a, 16, -1], [b, 15, -1], [d, 1, -1]],
+    [[b, 30, 0], [a, 25, 0], [d, 2, null]],
+    [[a, 60, 2], [b, 60, 2]],
+    [[d, 100, 3], [a, 90, 3], [b, 80, 3]],
+  ])
+  for (const page of after) for (const row of page.tokens) {
+    assert.equal(row.symbol, 'SAME')
+    assert.equal(row.volumeScope, row.address === b ? 'token' : 'sampled pools')
+  }
+
+  const wallet = coinWalletActivity(client, async () => {
+    const daily = await current.getHeatmap('24h')
+    return {
+      tokens: daily.tokens.map(({ address, symbol, name }) => ({ address, symbol, name })),
+      stale: daily.stale, fetchedAt: daily.fetchedAt,
+    }
+  }, now)
+  const activity = await wallet.getActivity()
+  assert.deepEqual(activity.coverage.tokens, [
+    { address: d, symbol: 'SAME', name: 'Delta' },
+    { address: a, symbol: 'SAME', name: 'Alpha' },
+    { address: b, symbol: 'SAME', name: 'Beta' },
+  ])
+  assert.equal(calls.length, 8)
+  for (const mint of [a, b, d]) for (const endpoint of ['top_holders', 'top_traders']) {
+    assert.ok(calls.slice(2).some(path => path.endsWith('/' + mint + '/' + endpoint)))
+  }
 })

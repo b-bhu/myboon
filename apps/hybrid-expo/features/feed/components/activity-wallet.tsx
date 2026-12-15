@@ -98,13 +98,47 @@ function Selection({ data, unit }: { data: WalletActivityResult; unit: (mint: st
   );
 }
 
+const gapLabels = new Map([
+  ['stale_seeds', 'Token sample is out of date'],
+  ['unavailable_seeds', 'Token sample unavailable'],
+  ['incomplete_sample', 'Some wallets could not be sampled'],
+  ['rate_limited', 'Request limit reached'],
+  ['stale_stream', 'Outdated activity excluded'],
+  ['incomplete_history', 'Some history is missing'],
+  ['invalid_event', 'Unverified events excluded'],
+  ['upstream_error', 'Provider request failed'],
+]);
+
+function Coverage({ data }: { data: WalletActivityResult }) {
+  const { from, to } = data.coverage;
+  const labels = new Set(data.gaps?.map(code => gapLabels.get(code) ?? 'Other coverage gaps'));
+  return (
+    <>
+      {from && to && (
+        <Text style={s.meta}>
+          {data.status === 'unavailable' ? 'Requested window' : 'Sample window'} · {timestamp(from)} – {timestamp(to)}
+        </Text>
+      )}
+      {data.status !== 'unavailable' && data.fetchedAt && <Text style={s.meta}>As of {timestamp(data.fetchedAt)}</Text>}
+      {labels.size > 0 && <Text style={s.text}>{Array.from(labels).join(' · ')}</Text>}
+    </>
+  );
+}
+
 function count(name: string, size: number, state: StreamState) {
   if (state === 'unavailable') return name + 's unavailable';
+  if (!size && state === 'partial') return name + 's incomplete';
   return size + ' ' + name + (size === 1 ? '' : 's') + (state === 'partial' ? ' (partial)' : '');
 }
 
 export function WalletRows({ data }: { data: WalletActivityResult }) {
-  if (data.status === 'unavailable') return <Text style={s.meta}>Wallet activity unavailable</Text>;
+  if (data.status === 'unavailable') return (
+    <View style={s.summary}>
+      <Text style={s.title}>Wallet activity unavailable</Text>
+      <Coverage data={data} />
+      <Text style={s.meta}>{data.source === 'birdeye' ? 'Birdeye' : 'Data by Coingecko API'}</Text>
+    </View>
+  );
   const { walletCount, lookbackDays, tokens } = data.coverage;
   const unit = (mint: string) => tokens.find(t => t.address === mint)?.symbol ?? short(mint);
   const trades = data.streams?.trades ?? (data.partial ? 'partial' : 'ready');
@@ -124,7 +158,7 @@ export function WalletRows({ data }: { data: WalletActivityResult }) {
             {transfers && data.transfers ? ' · ' + count('transfer', data.transfers.length, transfers) : ''}
           </Text>
         )}
-        <Text style={s.meta}>{data.fetchedAt ? 'Fetched ' + timestamp(data.fetchedAt) : 'Fetch time unknown'}</Text>
+        <Coverage data={data} />
       </View>
       {walletCount > 0 && (
         <>

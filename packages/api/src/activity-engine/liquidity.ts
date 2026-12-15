@@ -4,7 +4,7 @@ import { getPoolLiquidityEvents } from '../coingecko/charts.js'
 import type { CoingeckoClient } from '../coingecko/client.js'
 import { COINGECKO_ATTRIBUTION } from '../coingecko/helpers.js'
 import { iso } from '../coingecko/market-reads.js'
-import { amount, samplePools, usd } from './discovery.js'
+import { amount, samplePools, supportsLiquidity, usd } from './discovery.js'
 
 type Pool = Awaited<ReturnType<typeof samplePools>>[number]
 
@@ -33,7 +33,7 @@ async function readPool(client: CoingeckoClient, p: Pool, now: number): Promise<
     if (prior && (prior.at !== at || prior.value !== value)) return []
     changes.set(e.id, { at, value })
   }
-  const common = { kind: 'liquidity', mint: base, pool, symbol, subject: venue + ' · ' + pair,
+  const common = { kind: 'liquidity', mint: base, quoteMint: quote, dex: p.dex, pool, symbol, subject: venue + ' · ' + pair,
     attribution: COINGECKO_ATTRIBUTION } as const
   if (!complete) {
     return [...changes].filter(([, e]) => Math.abs(e.value) >= 50_000).map(([id, { at, value }]) => {
@@ -64,7 +64,7 @@ async function readPool(client: CoingeckoClient, p: Pool, now: number): Promise<
 
 export async function liquidity(client: CoingeckoClient, now: number): Promise<ActivityEvent[]> {
   const pools = (await samplePools(client)).filter(p => p.at >= now - 60_000 &&
-    ['pumpswap', 'meteora-damm-v2', 'meteora-dynamic-amm-v2'].includes(p.dex)).slice(0, 2)
+    supportsLiquidity(p.dex)).slice(0, 2)
   const pages = await Promise.all(pools.map(p => readPool(client, p, now).catch(() => null)))
   const events = pages.flatMap(page => page ?? [])
   if (pages.includes(null)) {

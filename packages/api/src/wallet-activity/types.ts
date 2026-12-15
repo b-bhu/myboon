@@ -27,10 +27,14 @@ export type WalletActivity = {
   observedAt: string
 }
 
+export type WalletGap = 'stale_seeds' | 'unavailable_seeds' | 'incomplete_sample' | 'rate_limited'
+  | 'stale_stream' | 'incomplete_history' | 'invalid_event' | 'upstream_error'
+
 export type WalletActivityResult = {
   chain: 'solana'
   source: 'birdeye' | 'coingecko'
   attribution?: string
+  gaps?: WalletGap[]
   provenance?: {wallet:string; seed:string; role:'holder'|'trader'}[]
   streams?: {trades:'ready'|'partial'|'unavailable'; transfers:'ready'|'partial'|'unavailable'}
   transfers?: {id:string; wallet:string; signature:string; mint:string; direction:'in'|'out'; amount:number|null; observedAt:string}[]
@@ -41,6 +45,8 @@ export type WalletActivityResult = {
     walletCount: number
     limited: true
     lookbackDays: 30
+    from?: string
+    to?: string
   }
   fetchedAt: string | null
   nextRefreshAt: string | null

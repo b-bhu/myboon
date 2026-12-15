@@ -45,6 +45,22 @@ test('shared refresh, custom source cadence, duplicate IDs, rolling signals and 
   assert.equal(engine.detail('a1'), undefined)
 })
 
+test('partial coverage and outages follow the selected sources without starting new scans', async () => {
+  let called = 0
+  const failed = async () => { called++; throw Error('upstream unavailable') }
+  const engine = createActivityEngine(client, [
+    { kind: 'trades', collect: async () => [] },
+    { kind: 'discovery', collect: async () => [] },
+    { kind: 'discovery', collect: failed },
+    { kind: 'wallets', collect: failed },
+  ], () => start)
+  assert.equal(page(await engine.timeline()).partial, true)
+  assert.equal(page(await engine.timeline('trades')).partial, false)
+  assert.equal(page(await engine.timeline('discovery')).partial, true)
+  assert.equal(await engine.timeline('wallets'), 'unavailable')
+  assert.equal(called, 2)
+})
+
 test('filtered page cursor excludes late inserts, rejects cross-filter reuse and expires', async () => {
   let now = start
   const engine = createActivityEngine(client, [async () => now === start
@@ -111,4 +127,25 @@ test('Exact reverse links use newest retained observations without collecting or
   now += 86_400_000 - 1
   assert.equal(engine.latestByMint(mint), undefined)
   assert.equal(engine.diagnostics().attempts, 1)
+})
+
+test('failed long cadence retries once at the shared refresh, then resumes its normal cadence', async () => {
+  let now = start, calls = 0
+  const engine = createActivityEngine(client, [{
+    kind: 'sectors', cadenceMs: 3_600_000,
+    collect: async () => {
+      if (++calls === 1) throw Error('temporary')
+      return []
+    },
+  }], () => now)
+  assert.equal(await engine.timeline('sectors'), 'unavailable')
+  now += cadence - 1
+  assert.equal(await engine.timeline('sectors'), 'unavailable')
+  assert.equal(calls, 1)
+  now++
+  const rows = await Promise.all([engine.timeline(), engine.timeline('sectors')])
+  assert.ok(rows.every(p => !page(p).partial))
+  now += cadence
+  await engine.timeline()
+  assert.equal(calls, 2)
 })

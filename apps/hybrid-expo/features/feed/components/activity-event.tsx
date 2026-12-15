@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { ActivityEvent } from '@myboon/shared/activity-engine';
@@ -128,12 +128,15 @@ function Fact({ fact, open }: { fact: ActivityEvent['facts'][number]; open: (min
   </Pressable>;
 }
 
-function Evidence({ event, active, open }: { event: ActivityEvent; active: boolean; open: (mint: string) => void }) {
+type Explore = { explore?: (event: ActivityEvent) => ReactNode };
+
+function Evidence({ event, active, open, explore }: Explore & { event: ActivityEvent; active: boolean; open: (mint: string) => void }) {
   const previous = event.pressure?.previousSellPct;
   const mint = event.mint;
   return <>
     <EventCard event={event} />
     <Text style={s.body}>{event.summary}</Text>
+    {explore?.(event)}
     {!!event.facts.length && <View>
       <Text style={s.heading}>{evidenceTitle(event)}</Text>
       {event.facts.map((fact, i) => <Fact key={i} fact={fact} open={open} />)}
@@ -148,7 +151,7 @@ function Evidence({ event, active, open }: { event: ActivityEvent; active: boole
   </>;
 }
 
-export function ActivityEventSheet({ id, active = true, expectedMint, close, open }: {
+export function ActivityEventSheet({ id, active = true, expectedMint, close, open, explore }: Explore & {
   id: string; active?: boolean; expectedMint?: string; close: () => void; open: (mint: string) => void;
 }) {
   const [attempt, retry] = useState(0);
@@ -171,7 +174,7 @@ export function ActivityEventSheet({ id, active = true, expectedMint, close, ope
         set(undefined);
         retry(n => n + 1);
       }}><Text style={s.action}>Event unavailable · Retry</Text></Pressable>
-        : event?.id === id ? <Evidence event={event} active={active} open={open} />
+        : event?.id === id ? <Evidence explore={explore} event={event} active={active} open={open} />
           : <Text style={s.caption}>Loading event…</Text>}
     </View>
   </FeedSheet>;

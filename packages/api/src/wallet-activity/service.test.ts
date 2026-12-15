@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createCoingeckoClient } from '../coingecko/client.js'
+import { coinWalletActivity } from './coingecko.js'
 import { Hono } from 'hono'
 import { createWalletActivityRoutes } from './routes.js'
 import { createWalletActivityService } from './service.js'
@@ -419,4 +421,116 @@ test('empty or unsupported chain is rejected before reading providers', async ()
     assert.equal(response.status, 400)
   }
   assert.equal(reads, 0)
+})
+
+function coinFixture(handler: RequestHandler, stale = false) {
+  const paths: string[] = []
+  let clock = NOW + 59000
+  const now = () => clock
+  const client = createCoingeckoClient({ apiKey: 'fixture', apiBase: 'https://coin.test', rpm: 50, now,
+    fetchImpl: async input => {
+      const url = new URL(String(input))
+      paths.push(url.pathname)
+      return handler(url, paths.length)
+    } })
+  const instance = coinWalletActivity(client, async () => ({ tokens: TOKENS, fetchedAt: new Date(clock).toISOString(), stale }), now)
+  return { instance, paths, advance(ms: number) { clock += ms } }
+}
+
+const attributes = { tx_hash: SIG_1, tx_from_address: WALLET, block_timestamp: new Date(NOW - 60000).toISOString(),
+  from_token_address: TOKEN_B, to_token_address: TOKEN_A, from_token_amount: '3', to_token_amount: '2', volume_in_usd: '3' }
+const trade = { id: 'a', attributes }
+const transfer = { id: 'x', attributes: { ...attributes, direction: 'in', token_address: TOKEN_A, to_address: WALLET, amount: '7' } }
+const page = (data: unknown[], next_cursor: string | null = null) => Response.json({ data, meta: { next_cursor } })
+function sample(addresses = [WALLET]) {
+  const rows = addresses.map(address => ({ address }))
+  return Response.json({ data: { attributes: { holders: rows, traders: rows } } })
+}
+
+test('paired public sample records scope, omissions, ordering and cold upstream calls before provider retirement', async () => {
+  const older = NOW / 1000 - 120
+  const legacy = service(url => url.pathname.includes('/holder-positions')
+    ? holders([{ wallet_address: WALLET, labels: ['kol'] }])
+    : txs([tx({ tx_hash: SIG_2, block_unix_time: older }), tx(), tx(), tx({ tx_type: 'transfer' })]))
+  const coin = coinFixture(url => url.pathname.endsWith('/trades')
+    ? page([{ id: 'b', attributes: { ...attributes, tx_hash: SIG_2, block_timestamp: new Date(older * 1000).toISOString() } }, trade, trade])
+    : url.pathname.endsWith('/transfers') ? page([transfer, transfer]) : sample([WALLET, WALLET]))
+  const before = await legacy.instance.getActivity()
+  const after = await coin.instance.getActivity()
+  for (const result of [before, after]) {
+    assert.equal(result.status, 'ready')
+    assert.equal(result.coverage.walletCount, 1)
+    assert.equal(result.coverage.tokens.length, 2)
+    assert.deepEqual(result.activities.filter(a => a.tokenAddress === TOKEN_A).map(a => a.signature), [SIG_1, SIG_2])
+  }
+  assert.equal(before.activities.length, 4) // Birdeye expands each swap into both matched legs.
+  assert.equal(before.transfers, undefined)
+  assert.equal(after.activities.length, 2) // CoinGecko counts one event, using the first matching seed.
+  assert.deepEqual(after.activities.map(a => a.walletLabels), [[], []])
+  assert.deepEqual(after.transfers?.map(t => t.id), ['x'])
+  assert.equal(after.provenance?.length, 4)
+  assert.equal(legacy.calls(), 3)
+  assert.equal(coin.paths.length, 6)
+})
+
+test('429 cooldown then same GET across minute boundary repairs only transfers', async () => {
+  const coin = coinFixture((url, count) => url.pathname.endsWith('/trades') ? page([trade])
+    : url.pathname.endsWith('/transfers') ? count <= 6
+      ? new Response('', { status: 429, headers: { 'retry-after': '2' } }) : page([transfer])
+    : sample())
+  const first = await coin.instance.getActivity()
+  assert.deepEqual(first.streams, { trades: 'ready', transfers: 'unavailable' })
+  assert.deepEqual(first.gaps, ['rate_limited'])
+  coin.advance(1000)
+  assert.equal((await coin.instance.getActivity()).status, 'partial')
+  assert.equal(coin.paths.length, 6)
+  coin.advance(1100)
+  const retry = await coin.instance.getActivity()
+  assert.equal(retry.status, 'ready')
+  assert.deepEqual(retry.activities, first.activities)
+  assert.equal(retry.transfers?.length, 1)
+  assert.equal(coin.paths.length, 7)
+  assert.match(coin.paths[6], /transfers$/)
+})
+
+test('history gaps, repeated cursor and malformed observations preserve only verified events', async () => {
+  const coin = coinFixture(url => url.pathname.endsWith('/trades')
+    ? page([{ ...trade, id: 'z' }, trade, { id: 'missing' }], 'loop')
+    : url.pathname.endsWith('/transfers') ? page([]) : sample())
+  const result = await coin.instance.getActivity()
+  assert.deepEqual(result.activities.map(a => a.id), ['a', 'z'])
+  assert.deepEqual(result.gaps, ['incomplete_history', 'invalid_event'])
+  assert.deepEqual(result.streams, { trades: 'partial', transfers: 'ready' })
+  assert.equal(coin.paths.length, 7)
+})
+
+test('stale seeds issue no requests, healthy empty lists remain ready and transfer-only history has no trades', async () => {
+  const stale = coinFixture(() => sample(), true)
+  const unavailable = await stale.instance.getActivity()
+  assert.deepEqual(unavailable.gaps, ['stale_seeds'])
+  assert.equal(unavailable.status, 'unavailable')
+  assert.equal(stale.paths.length, 0)
+  const empty = await coinFixture(() => sample([])).instance.getActivity()
+  assert.equal(empty.status, 'ready')
+  assert.deepEqual(empty.streams, { trades: 'ready', transfers: 'ready' })
+  const only = await coinFixture(url => url.pathname.endsWith('/trades') ? page([])
+    : url.pathname.endsWith('/transfers') ? page([transfer]) : sample()).instance.getActivity()
+  assert.deepEqual(only.activities, [])
+  assert.equal(only.transfers?.length, 1)
+})
+
+test('conflicting trade identities are omitted and a transfer seen from both sampled wallets counts once', async () => {
+  const coin = coinFixture(url => {
+    const second = url.pathname.includes(WALLET_2)
+    if (url.pathname.endsWith('/trades')) return page(second ? [] : [trade, { ...trade, attributes: { ...attributes, to_token_amount: '99' } }])
+    if (url.pathname.endsWith('/transfers')) return page([{ ...transfer, attributes: {
+      ...transfer.attributes, from_address: WALLET_2, direction: second ? 'out' : 'in',
+    } }])
+    return sample([WALLET_2, WALLET])
+  })
+  const result = await coin.instance.getActivity()
+  assert.deepEqual(result.activities, [])
+  assert.deepEqual(result.gaps, ['invalid_event'])
+  assert.deepEqual(result.transfers?.map(t => t.wallet), [WALLET])
+  assert.equal(coin.paths.length, 8)
 })

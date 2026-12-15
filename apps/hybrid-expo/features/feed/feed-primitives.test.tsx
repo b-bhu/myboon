@@ -1917,8 +1917,8 @@ const trade = {
 };
 const firstPage = { items: [trade], asOf, partial: false, nextCursor: 'a&b' };
 
-async function renderTimeline() {
-  const screen = activityScreen(undefined, true);
+async function renderTimeline(readFeed?: (path: string) => Promise<unknown>) {
+  const screen = activityScreen(readFeed, true);
   const renderer = await mount(screen.Activity, { active: true });
   const calls = () => screen.requests.filter(r => r.path.startsWith('/market/activity/'));
   const reply = (status: number, body: unknown) => act(async () => calls().at(-1)!.reply(status, body));
@@ -1984,5 +1984,110 @@ test('Activity timeline offers reports only for missing endpoint and rejects mal
   await tap('Timeline unavailable · Retry');
   await reply(200, firstPage);
   assert.doesNotMatch(labels(), /Trending pools/);
+  await act(() => renderer.unmount());
+});
+
+const samplePage = { coverage: 'sample', scope: 'solana', asOf, attribution: 'CG', nextCursor: null };
+const discoveryPools = ['A', 'B'].map(letter => ({
+  pool: letter.repeat(32), poolId: 'solana:' + letter.repeat(32), network: 'solana',
+  name: 'Pair ' + letter, base: 'C'.repeat(32), quote: 'D'.repeat(32), venue: 'pumpswap',
+  liquidityUsd: 5000, volumeUsd: 1000, period: '24h',
+}));
+
+test('Activity Discovery opens lists lazily and retries an append without losing either list', async () => {
+  const reads: string[] = [];
+  const trending = '/market/discovery?kind=trending';
+  const recent = '/market/discovery?kind=new';
+  const next = trending + '&cursor=a%26b';
+  const { renderer, reply, tap, labels, calls } = await renderTimeline(async path => {
+    reads.push(path);
+    if (path === trending) return { ...samplePage, items: discoveryPools.slice(0, 1), nextCursor: 'a&b' };
+    if (path === recent) return { ...samplePage, items: [{ ...discoveryPools[1], name: 'Recent pair' }] };
+    if (path === next && reads.filter(r => r === next).length === 1) return null;
+    if (path === next) return { ...samplePage, items: discoveryPools };
+    return { ...samplePage, items: [] };
+  });
+  await reply(200, firstPage);
+  assert.match(labels(), /Sellers lead/);
+  assert.doesNotMatch(labels(), /Trending pools|New pools/);
+  assert.equal(reads.length, 0);
+  await pressNode(renderer.root.findByProps({ accessibilityLabel: 'More activity filters' }), 'more filters');
+  await tap('Discovery');
+  assert.equal(calls().at(-1)?.path, '/market/activity/timeline?kind=discovery');
+  await reply(200, { ...firstPage, items: [], nextCursor: null });
+  assert.match(labels(), /Trending pools.*New pools/);
+  const discoveryReads = () => reads.filter(path => path.startsWith('/market/discovery'));
+  assert.deepEqual(discoveryReads(), []);
+  await tap('Trending pools');
+  assert.deepEqual(discoveryReads(), [trending]);
+  await tap('New pools');
+  await tap('More pools');
+  assert.match(labels(), /Pair A.*Unavailable · Retry.*Recent pair/);
+  await tap('Unavailable · Retry');
+  assert.deepEqual(discoveryReads(), [trending, recent, next, next]);
+  assert.match(labels(), /Pair A.*Pair B.*Recent pair/);
+  assert.equal(textNodes(renderer).filter(text => text === 'Pair A').length, 1);
+  assert.doesNotMatch(labels(), /More pools|Unavailable · Retry/);
+  await tap('All');
+  assert.doesNotMatch(labels(), /Trending pools|New pools/);
+  await act(() => renderer.unmount());
+});
+
+test('Activity event liquidity follows the opened event through pagination and resets on close', async () => {
+  const events = discoveryPools.map(item => ({
+    ...trade, kind: 'discovery', pressure: undefined, signal: 'new-' + item.pool,
+    id: 'new-' + item.pool, headline: 'New ' + item.name, mint: item.base,
+    pool: item.pool, quoteMint: item.quote, dex: item.venue,
+  }));
+  const paths = events.map(e => '/market/discovery/solana/' + e.pool + '/liquidity?eventId=' + e.id);
+  const reads: string[] = [];
+  const add = { id: 'deposit', kind: 'add', observedAt: asOf, volumeUsd: 25 };
+  const remove = { id: 'withdrawal', kind: 'remove', observedAt: asOf, volumeUsd: 15 };
+  const { renderer, reply, tap, labels } = await renderTimeline(async path => {
+    reads.push(path);
+    if (path === paths[0]) return { ...samplePage, coverage: 'partial', nextCursor: 'x&y', items: [add] };
+    if (path === paths[1]) return { ...samplePage, coverage: 'page', items: [] };
+    return { ...samplePage, coverage: 'page', items: [add, remove] };
+  });
+  await reply(200, { ...firstPage, items: events });
+  await tap(events[0].headline);
+  await reply(200, events[0]);
+  assert.equal(reads.length, 0);
+  await tap('Pool liquidity events');
+  assert.deepEqual(reads, [paths[0]]);
+  await tap('More events');
+  const next = paths[0] + '&cursor=x%26y';
+  assert.deepEqual(reads, [paths[0], next]);
+  assert.match(labels(), /Added.*Removed/);
+  assert.equal(labels().match(/Added/g)?.length, 1);
+  await tap('Close');
+  await tap(events[1].headline);
+  await reply(200, events[1]);
+  assert.doesNotMatch(labels(), /Added|Removed/);
+  assert.deepEqual(reads, [paths[0], next]);
+  await tap('Pool liquidity events');
+  assert.deepEqual(reads, [paths[0], next, paths[1]]);
+  assert.match(labels(), /No liquidity events/);
+  await act(() => renderer.unmount());
+});
+
+test('Activity sector detail loads the chosen category by key independently of its chart', async () => {
+  const event = {
+    ...trade, id: 'sectors-1', headline: 'Sector turnover', kind: 'sectors',
+    mint: undefined, symbol: undefined, pressure: undefined,
+    sectors: [{ name: 'DeFi', categoryId: 'defi', volumeUsd: 900 }, { name: 'AI', categoryId: 'ai', volumeUsd: 500 }],
+  };
+  const reads: string[] = [];
+  const { renderer, reply, tap, labels } = await renderTimeline(async path => {
+    reads.push(path);
+    return { ...samplePage, items: discoveryPools, constituents: discoveryPools, network: 'solana', period: '24h' };
+  });
+  await reply(200, { ...firstPage, items: [event] });
+  await tap(event.headline);
+  await reply(200, event);
+  assert.equal(reads.length, 0);
+  await pressNode(renderer.root.findByProps({ label: 'AI' }), 'AI');
+  assert.deepEqual(reads, ['/market/activity/sectors?categoryId=ai']);
+  assert.match(labels(), /Pair A.*Pair B/);
   await act(() => renderer.unmount());
 });

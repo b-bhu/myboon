@@ -39,6 +39,7 @@ test('sector sample excludes global pools, deduplicates within and across catego
   const foreign = {...second, id:'eth_'+second.attributes.address}
   const client = fixture(path=>({data:path.includes('/defi/')?[sol,second,sol,foreign]:[sol,foreign]}))
   const [item] = await sectors(client,now)
+  assert.deepEqual(item.sectors?.map(s => s.categoryId), ['defi','meme','ai'])
   assert.equal(item.sectors?.[0].volumeUsd,15000)
   assert.equal(item.facts.length,2)
   assert.ok(item.summary.includes(usd.format(15000)))

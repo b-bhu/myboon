@@ -43,7 +43,7 @@ export function isActivityPage(value: unknown, path: string): value is Data | Li
       && unique(item.poolId) && item.poolId === item.network + ':' + item.pool && item.base !== item.quote
       && (item.venue == null || text(item.venue)) && (item.rank == null || (Number.isInteger(item.rank) && item.rank > 0))
       && (item.createdAt == null || date(item.createdAt)) && (item.rankAt == null || date(item.rankAt))
-      && (page.scope !== 'solana' || item.network === 'solana')
+      && ((page.scope !== 'solana' && !path.includes('categoryId=')) || item.network === 'solana')
       && (item.network !== 'solana' || (validMint(item.pool) && validMint(item.base) && validMint(item.quote)))
       && money(item.volumeUsd) && money(item.liquidityUsd));
 }

@@ -13,6 +13,21 @@ function percentage(value: unknown): number | null {
   return parsed !== null && parsed >= -100 ? parsed : null
 }
 
+function poolSubject(pool: CoingeckoOnchainPool) {
+  const address = pool?.attributes?.address
+  const base = pool?.relationships?.base_token?.data
+  const quote = pool?.relationships?.quote_token?.data
+  const network = pool?.relationships?.network?.data
+  if (typeof address !== 'string' || !validMint(address) || pool.id !== 'solana_' + address ||
+      (pool.type !== undefined && pool.type !== 'pool') ||
+      (network && network.id !== 'solana') ||
+      (base?.type !== undefined && base.type !== 'token') ||
+      typeof base?.id !== 'string' || !base.id.startsWith('solana_') ||
+      quote?.id === base.id) return null
+  const mint = base.id.slice('solana_'.length)
+  return validMint(mint) ? { address, mint } : null
+}
+
 function readChange(
   token: CoingeckoToken,
   address: string,
@@ -28,13 +43,7 @@ function readChange(
   const missing = { priceChangePct: null }
   if (!first?.id || first.type !== 'pool') return missing
   const pool = included.find(p => p?.id === first.id && p.type === 'pool')
-  const poolAddress = pool?.attributes?.address
-  const base = pool?.relationships?.base_token?.data
-  const id = 'solana_' + address
-  if (!poolAddress || !validMint(poolAddress) || first.id !== 'solana_' + poolAddress ||
-      base?.id !== id || (base.type !== undefined && base.type !== 'token') ||
-      pool?.relationships?.quote_token?.data?.id === id) return missing
-
+  if (!pool || poolSubject(pool)?.mint !== address) return missing
   const change = percentage(pool?.attributes?.price_change_percentage?.[key])
   return change === null ? missing : { priceChangePct: change, changeScope: 'top pool' }
 }
@@ -47,22 +56,32 @@ export function createCoinHeatmap(client:CoingeckoClient){
       fetchedAt:null,error:{code:'UPSTREAM_UNAVAILABLE',message:'Heatmap unavailable',retryable:true}}
     const pools = await getNetworkTrendingPools(client,'solana')
     if (!pools.ok || !Array.isArray(pools.data?.data)) return unavailable
-    const seen=new Set<string>()
+    const unique = new Map<string, {mint: string, volume: number | null} | null>()
     const volumes=new Map<string,number|null>()
     const key=period[interval]
     let partial=false
     for (const p of pools.data.data) {
-      const address=p?.attributes?.address
-      const mint=p?.relationships?.base_token?.data?.id?.replace(/^solana_/,'')
-      if (!address || !validMint(address) || !mint || !validMint(mint) || p.relationships?.base_token?.data?.id!=='solana_'+mint) {
-        partial=true
+      const subject = poolSubject(p)
+      if (!subject) {
+        partial = true
         continue
       }
-      if (seen.has(address)) continue
-      seen.add(address)
-      const v=parseDecimal(p.attributes?.volume_usd?.[key])
-      const previous=volumes.get(mint)
-      volumes.set(mint, v===null || v<0 || previous===null ? null : (previous??0)+v)
+      const { address, mint } = subject
+      const previous = unique.get(address)
+      const volume = parseDecimal(p.attributes?.volume_usd?.[key])
+      // Contradictory duplicates cannot be attributed by response order.
+      if (previous !== undefined && (previous?.mint !== mint || previous.volume !== volume)) {
+        unique.set(address, null)
+        partial = true
+      } else {
+        unique.set(address, { mint, volume })
+      }
+    }
+    for (const pool of unique.values()) {
+      if (!pool) continue
+      const { mint, volume } = pool
+      const previous = volumes.get(mint)
+      volumes.set(mint, volume === null || volume < 0 || previous === null ? null : (previous ?? 0) + volume)
     }
     const tokens:MarketHeatmapToken[]=[]
     let stale=pools.stale
@@ -76,15 +95,15 @@ export function createCoinHeatmap(client:CoingeckoClient){
       for (const token of res.data.data) {
         const a=token?.attributes
         const address=a?.address
-        if (!address || !volumes.has(address) || !a.symbol?.trim() || tokens.some(t=>t.address===address)) continue
+        if (!address || !volumes.has(address) || typeof a.symbol !== 'string' || !a.symbol.trim() || tokens.some(t=>t.address===address)) continue
         if ((token.id !== undefined && token.id !== 'solana_' + address) ||
             (token.type !== undefined && token.type !== 'token')) continue
         const total=parseDecimal(a.volume_usd?.[key])
         const volumeUsd=total ?? volumes.get(address)
-        if (!volumeUsd || volumeUsd<=0) continue
+        if (!volumeUsd || !Number.isFinite(volumeUsd) || volumeUsd<=0) continue
         const change = readChange(token, address, key, included)
         if (change.priceChangePct===null) partial=true
-        tokens.push({address,symbol:a.symbol,name:a.name??a.symbol,volumeUsd,volumeScope:total===null?'sampled pools':'token',
+        tokens.push({address,symbol:a.symbol,name:typeof a.name === 'string' && a.name.trim() ? a.name : a.symbol,volumeUsd,volumeScope:total===null?'sampled pools':'token',
           ...(stale ? { priceChangePct: null } : change),priceUsd:stale?null:parseDecimal(a.price_usd),
           marketCapUsd:stale?null:parseDecimal(a.market_cap_usd),liquidityUsd:stale?null:parseDecimal(a.total_reserve_in_usd)})
       }

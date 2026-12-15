@@ -3,7 +3,8 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
-import { tokenRoute } from '../token-detail/state';
+import type { ActivityEvent } from '@myboon/shared/activity-engine';
+import { validMint, tokenRoute } from '../token-detail/state';
 import { FEED_COLORS as c } from './feed.constants';
 import { WalletRows } from './components/activity-wallet';
 import { formatFeedUsd } from './feed-format';
@@ -21,7 +22,7 @@ import { ActivityEventSheet } from './components/activity-event';
 
 const Active = createContext(false);
 const short = (id: string) => id.slice(0,4) + '…' + id.slice(-4);
-const when = (s?: string | null) => s && Number.isFinite(Date.parse(s)) ? new Date(s).toLocaleString() : '';
+const when = (s?: string | null) => s && Number.isFinite(Date.parse(s)) ? new Date(s).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 function usd(v?: number | null) {
   return v == null || !Number.isFinite(v) ? '—' : '$' + v.toLocaleString(undefined,{maximumFractionDigits:2});
 }
@@ -45,8 +46,7 @@ async function readActivity<T extends Data | Liquidity>(path: string, signal: Ab
 }
 
 async function readWallet(_path: string, signal: AbortSignal): Promise<WalletActivityResult | null> {
-  const result = await fetchWalletActivity(signal);
-  return result.status === 'unavailable' ? null : result;
+  return fetchWalletActivity(signal);
 }
 
 function Remote<T>({ path, children, read }: {
@@ -56,43 +56,122 @@ function Remote<T>({ path, children, read }: {
 }) {
   const active = useContext(Active);
   const [version,set]=useState(0);
-  const [state,update]=useState<{path:string;value:T|null}|null>(null);
+  const [state,update]=useState<{path:string;value:T|null;failed?:boolean}|null>(null);
   useEffect(()=>{
     if (!active) return;
     const controller=new AbortController();
-    if (version) update(null);
-    void read(path, controller.signal).catch(()=>null).then(value=>{if(!controller.signal.aborted) update({path,value});});
+
+    void read(path, controller.signal).catch(()=>null).then(value=>{if (!controller.signal.aborted) {
+      update(old => !value && old?.value && old.path === path ? {...old, failed: true} : {path,value});
+    }});
     return ()=>controller.abort();
   },[active,path,version,read]);
   if(!state || state.path!==path) return <Text style={s.meta}>Loading…</Text>;
   if(!state.value) return <Chip label="Unavailable · Retry" onPress={()=>set(version+1)} />;
   return <>{children(state.value)}
-    {path === 'wallet' && typeof state.value === 'object' && 'status' in state.value && state.value.status !== 'ready'
+    {state.failed ? <Chip label="Couldn’t refresh · Retry" onPress={() => set(version + 1)} />
+      : path === 'wallet' && typeof state.value === 'object' && 'status' in state.value && state.value.status !== 'ready'
       ? <Chip label="Refresh wallet activity" onPress={() => set(version + 1)} /> : null}
   </>;
 }
-function Movements({pool}:{pool:string}) {
-  const [cursor, setCursor] = useState<string>();
+// Keep earlier pages visible while loading or retrying a continuation.
+// The parent keys each list by its source so cursors never cross pools or sectors.
+function usePages<T extends Data | Liquidity>(path: string) {
+  const active = useContext(Active);
+  const [pages, setPages] = useState<T[]>([]);
+  const [error, fail] = useState(false);
+  const [request, start] = useState<{ cursor?: string } | null>({});
+  useEffect(() => {
+    if (!active || !request) return;
+    const controller = new AbortController();
+    const { cursor } = request;
+    const target = cursor ? path + (path.includes('?') ? '&' : '?') + 'cursor=' + encodeURIComponent(cursor) : path;
+    void readActivity<T>(target, controller.signal).catch(() => null).then(page => {
+      if (controller.signal.aborted) return;
+      if (!page || (cursor && (page.coverage === 'unsupported' || pages.some(p => p.nextCursor === page.nextCursor)))) {
+        fail(true);
+      } else {
+        setPages(cursor ? [...pages, page] : [page]);
+      }
+      start(null);
+    });
+    return () => controller.abort();
+  }, [active, path, request, pages]);
+  const last = pages.at(-1);
+  const cursor = last?.nextCursor ?? undefined;
+  const load = (next?: string) => { fail(false); start({ cursor: next }); };
+  const controls = <View style={s.wrap}>
+    {request ? <Text style={s.meta}>Loading…</Text>
+      : error ? <Chip label="Unavailable · Retry" onPress={() => load(cursor)} />
+      : cursor ? <Chip label={path.includes('/liquidity') ? 'More events' : 'More pools'} onPress={() => load(cursor)} />
+      : null}
+    {!request && ((error && cursor) || (!error && pages.some(p => p.coverage === 'partial'))) &&
+      <Chip label="Refresh sample" onPress={() => load()} />}
+  </View>;
+  return { pages, last, controls };
+}
+
+function Movements({pool, eventId}:{pool:string; eventId?:string}) {
   const path = '/market/discovery/solana/' + encodeURIComponent(pool) + '/liquidity'
-    + (cursor ? '?cursor=' + encodeURIComponent(cursor) : '');
-  return <Remote<Liquidity> read={readActivity<Liquidity>} path={path}>{data => data.coverage === 'unsupported'
-    ? <Text style={s.meta}>Liquidity events unsupported for this pool</Text>
-    : <>
-      <Text style={s.meta}>Liquidity events · {when(data.asOf)} · {data.coverage}</Text>
-      {data.items.map(event => <Text key={event.id} style={s.meta}>
-        {event.kind === 'add' ? 'Added' : 'Removed'} · {usd(event.volumeUsd)} · {when(event.observedAt)}
-      </Text>)}
-      {!data.items.length && <Text style={s.meta}>{data.coverage === 'partial'
-        ? 'Event coverage incomplete' : 'No liquidity events on this page'}</Text>}
-      <View style={s.wrap}>
-        {cursor && <Chip label="First events" onPress={() => setCursor(undefined)} />}
-        {data.nextCursor && data.nextCursor !== cursor && <Chip label="Next events" onPress={() => setCursor(data.nextCursor ?? undefined)} />}
-      </View>
-      <Text style={s.meta}>{data.attribution}</Text>
-    </>}</Remote>;
+    + (eventId ? '?eventId=' + encodeURIComponent(eventId) : '');
+  const {pages, last, controls} = usePages<Liquidity>(path);
+  if (!last) return controls;
+  if (last.coverage === 'unsupported') return <Text style={s.meta}>Liquidity events unsupported for this pool</Text>;
+  const items = new Map(pages.flatMap(page => page.items.map(event => [event.id, event] as const)));
+  const incomplete = pages.some(page => page.coverage === 'partial');
+  return <>
+    <Text style={s.meta}>Liquidity events · {when(pages[0].asOf)}</Text>
+    {[...items.values()].map(event => <Text key={event.id} style={s.meta}>
+      {event.kind === 'add' ? 'Added' : 'Removed'} · {usd(event.volumeUsd)} · {when(event.observedAt)}
+    </Text>)}
+    {incomplete ? <Text style={s.meta}>Event coverage incomplete</Text>
+      : !items.size && !last.nextCursor && <Text style={s.meta}>No liquidity events in this sample</Text>}
+    {controls}
+    <Text style={s.meta}>{last.attribution}</Text>
+  </>;
+}
+
+function PoolList({path}:{path:string}) {
+  const {pages, last, controls} = usePages<Data>(path);
+  if (!last) return controls;
+  const pools = new Map<string, Item>();
+  for (const page of pages) for (const item of page.items ?? []) {
+    if (!pools.has(item.poolId)) pools.set(item.poolId, item);
+  }
+  return <>
+    <Text style={s.meta}>{path.includes('categoryId=') ? 'Solana pools' : marketName(last.scope ?? last.network ?? 'cross-network')} · {last.coverage} · {when(pages[0].asOf)}</Text>
+    <PoolRows items={[...pools.values()]} />
+    {!pools.size && <Text style={s.meta}>{last.nextCursor ? 'No matching pools on these pages' : 'No results in this sample'}</Text>}
+    {controls}
+    <Text style={s.meta}>{last.attribution}</Text>
+  </>;
+}
+
+function EventExploration({event}: {event: ActivityEvent}) {
+  const [sector, select] = useState<string>();
+  if (event.kind === 'sectors') {
+    const options = event.sectors?.filter(row => row.categoryId);
+    if (!options?.length) return null;
+    return <View style={s.summary}>
+      <Text style={s.value}>Explore current Solana pools</Text>
+      <View style={s.wrap}>{options.map(row => <Chip key={row.categoryId} label={row.name}
+        selected={sector === row.categoryId} onPress={() => select(sector === row.categoryId ? undefined : row.categoryId)} />)}</View>
+      {sector && <PoolList key={sector} path={'/market/activity/sectors?categoryId=' + encodeURIComponent(sector)} />}
+    </View>;
+  }
+  if ((event.kind !== 'discovery' && event.kind !== 'liquidity') || !validMint(event.pool) ||
+    !validMint(event.quoteMint) || !event.dex) return null;
+  if (!['pumpswap','meteora-damm-v2','meteora-dynamic-amm-v2'].includes(event.dex)) {
+    return <Text style={s.meta}>Liquidity events unavailable for this venue</Text>;
+  }
+  return <Section title="Pool liquidity events">
+    <Movements pool={event.pool} eventId={event.id} />
+  </Section>;
 }
 
 const venueNames: Record<string, string> = {
+  eth: 'Ethereum',
+  bsc: 'BNB Chain',
   pumpswap: 'PumpSwap',
   'pump-fun': 'Pump.fun',
   'meteora-damm-v2': 'Meteora DAMM v2',
@@ -175,11 +254,13 @@ function PoolRows({items}: {items: Item[]}) {
 }
 
 function List({path}:{path:string}){
+  return path === '/market/activity/sectors' ? <CategoryList path={path} /> : <PoolList key={path} path={path} />;
+}
+function CategoryList({path}:{path:string}){
   const [page,setPage]=useState<string>();
   const target=page?path+(path.includes('?')?'&':'?')+'cursor='+encodeURIComponent(page):path;
   return <Remote<Data> read={readActivity<Data>} path={target}>{data=><>
-    <Text style={s.meta}>{path.includes('categoryId=') ? 'Solana pools' : data.categories?.length ? 'Sectors' : marketName(data.scope ?? data.network ?? 'cross-network')} · {data.coverage} · {when(data.asOf)}</Text>
-    {data.items && <PoolRows items={data.items} />}
+    <Text style={s.meta}>Sectors · {data.coverage} · {when(data.asOf)}</Text>
     {!!data.categories?.length && <SectorRows categories={data.categories} />}
     {!data.items?.length&&!data.categories?.length?<Text style={s.meta}>No results in this sample</Text>:null}
     <View style={s.wrap}>{page?<Chip label="First page" onPress={()=>setPage(undefined)}/>:null}
@@ -226,27 +307,32 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
     {error||(!tokens.length&&!loading)||sample?.stale||data?.partial?<Chip label="Refresh sample" onPress={()=>void load()}/>:null}
     <ActivityMacro active={active} />
   </View>;
-  const legacy = <Active.Provider value={active}>
-      <Section title="Search interest vs turnover" open>
-        <Text style={s.meta}>Search rank is a snapshot. Turnover counts trades over the last 24 hours.</Text>
-        <List path="/market/activity/attention"/>
-      </Section>
-      <Section title="Trending pools"><List path="/market/discovery?kind=trending"/></Section>
-      <Section title="New pools"><List path="/market/discovery?kind=new"/></Section>
-      <Section title="Sectors">
-        <List path="/market/activity/sectors"/></Section>
-      <Section title="Wallet activity"><Remote path="wallet" read={readWallet}>{data=><WalletRows data={data}/>}</Remote></Section>
-    </Active.Provider>
-  const walletSample = <Active.Provider value={active}>
-    <Section title="Sampled trades and transfers">
-      <Remote path="wallet" read={readWallet}>{data=><WalletRows data={data}/>}</Remote>
-    </Section>
-  </Active.Provider>;
-  return <View style={{ flex: 1 }}>
-    <ActivityTimeline active={active} header={header} legacy={legacy} walletSample={walletSample} onOpenEvent={choose} />
+  const attention = (open = false) => <Section title="Search interest vs turnover" open={open}>
+    <Text style={s.meta}>Search rank is a snapshot. Turnover counts trades over the last 24 hours.</Text>
+    <List path="/market/activity/attention"/>
+  </Section>;
+  const pools = <>
+    <Section title="Trending pools"><List path="/market/discovery?kind=trending"/></Section>
+    <Section title="New pools"><List path="/market/discovery?kind=new"/></Section>
+  </>;
+  const sectors = <List path="/market/activity/sectors"/>;
+  const wallet = <Remote path="wallet" read={readWallet}>{result => <WalletRows data={result}/>}</Remote>;
+  const legacy = <>
+    {attention(true)}{pools}
+    <Section title="Sectors">{sectors}</Section>
+    <Section title="Wallet activity">{wallet}</Section>
+  </>;
+  const reports = {
+    wallets: <Section title="Sampled trades and transfers">{wallet}</Section>,
+    discovery: <View style={s.page}>{attention()}{pools}</View>,
+    liquidity: <Section title="Explore pool liquidity">{pools}</Section>,
+    sectors: <Section title="Browse sectors">{sectors}</Section>,
+  };
+  return <Active.Provider value={active}><View style={{ flex: 1 }}>
+    <ActivityTimeline active={active} header={header} legacy={legacy} reports={reports} onOpenEvent={choose} />
     {id && <ActivityEventSheet key={id} id={id} active={active} expectedMint={id === eventId ? mint : undefined}
-      close={() => choose(undefined)} open={open} />}
-  </View>;
+      explore={event => <EventExploration key={event.id} event={event} />} close={() => choose(undefined)} open={open} />}
+  </View></Active.Provider>;
 }
 const s=StyleSheet.create({
   period:{ minWidth: 38, minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 6 },
