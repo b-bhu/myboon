@@ -59,6 +59,14 @@ export default function BoonLanding() {
                   <path d={paused ? 'M4 1.5 14 8 4 14.5Z' : 'M3 2h3.5v12H3zm6.5 0H13v12H9.5z'} />
                 </svg>
               </button>
+              <button
+                type="button"
+                className={s.motion}
+                onClick={() => track.current?.dispatchEvent(new Event('boon-motion'))}
+              >
+                <span>Full animation</span>
+                <span>Use defaults</span>
+              </button>
             </div>
           </div>
         </div>

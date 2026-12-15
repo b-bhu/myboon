@@ -40,6 +40,19 @@ export function lowData(network?: { saveData?: boolean; effectiveType?: string }
   return Boolean(network?.saveData || network?.effectiveType === 'slow-2g' || network?.effectiveType === '2g')
 }
 
+// Reduced motion removes autoplay and inertia. As in the original film,
+// scrolling still scrubs the video, stopping exactly with the gesture.
+export function motionMode(reduced: boolean, network?: Parameters<typeof lowData>[0]) {
+  if (lowData(network)) return 'lite'
+  return reduced ? 'direct' : 'full'
+}
+
+export function advanceFrame(current: number, target: number, dt: number, mode: ReturnType<typeof motionMode>) {
+  if (mode !== 'full' || (current === 1 && target === frames)) return target
+  const delta = target - current
+  return current + Math.sign(delta) * Math.max(1, Math.round(Math.abs(delta) * (1 - Math.exp(-dt / 52))))
+}
+
 // Browser network hints are absent or stale on some phones. Use the opening
 // image as an in-band check without spending bytes on a separate probe.
 export function slowTransfer(timing?: Pick<PerformanceResourceTiming, 'encodedBodySize' | 'responseStart' | 'responseEnd' | 'transferSize'>) {

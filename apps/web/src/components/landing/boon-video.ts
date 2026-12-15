@@ -6,6 +6,7 @@ export function createClips(view: View, paint: (source: HTMLVideoElement, frame:
   const clips = new Map<string, HTMLVideoElement>()
   let request: { frame: number; screen: Screen } | undefined
   let backwards = false
+  let prefetch = true
   const decoded = new WeakMap<HTMLVideoElement, number>()
 
   function discard(name: string, video: HTMLVideoElement) {
@@ -60,12 +61,13 @@ export function createClips(view: View, paint: (source: HTMLVideoElement, frame:
     }
     paint(video, frame)
     const next = index + (backwards ? -1 : 1)
-    if (next >= 0 && next < cuts.length - 1 && (backwards ? fraction < .55 : fraction > .45)) {
+    if (prefetch && next >= 0 && next < cuts.length - 1 && (backwards ? fraction < .55 : fraction > .45)) {
       get(next === 0 ? screen : String(next))
     }
   }
 
   return {
+    setPrefetch(enabled: boolean) { prefetch = enabled },
     show(frame: number, screen: Screen) {
       if (request && request.frame !== frame) backwards = frame < request.frame
       request = { frame, screen }

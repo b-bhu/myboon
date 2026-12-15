@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
-import { clipAt, cuts, frameAt, frames, lowData, overlayAt, screens, slowTransfer, stillAt } from './boon-timeline'
+import { advanceFrame, clipAt, cuts, frameAt, frames, lowData, motionMode, overlayAt, screens, slowTransfer, stillAt } from './boon-timeline'
 
 test('even a small scroll leaves the opening, clamped at both ends', () => {
   assert.equal(frameAt(-12, 6800), 1)
@@ -42,6 +42,33 @@ test('still and motion payoffs are actionable only when their CTA appears', () =
     assert.equal(overlayAt(397, still).sample, true)
     assert.equal(overlayAt(frames, still).sample, false)
   }
+})
+
+test('reduced motion scrubs the actual clips in both directions without drift or autoplay', () => {
+  const mode = motionMode(true, { effectiveType: '4g' })
+  assert.equal(mode, 'direct')
+  assert.equal(motionMode(false), 'full')
+  assert.equal(motionMode(true, { saveData: true }), 'lite')
+  assert.equal(motionMode(false, { effectiveType: '2g' }), 'lite')
+  let current = 1
+  for (const next of [13, 26, 50, 75, 87, 97, 106, 116, 126, 126, 105, 89, 1]) {
+    current = advanceFrame(current, next, 16, mode)
+    assert.equal(current, next)
+  }
+})
+
+test('full motion eases through a long swipe and the return to the top', () => {
+  for (const [from, to] of [[1, 125], [125, 1], [290, 565], [565, 290]]) {
+    let current = advanceFrame(from, to, 16, 'full')
+    assert.ok(current > Math.min(from, to) && current < Math.max(from, to))
+    for (let i = 0; i < 50 && current !== to; i++) {
+      const next = advanceFrame(current, to, 16, 'full')
+      assert.ok(Math.abs(next - to) < Math.abs(current - to))
+      current = next
+    }
+    assert.equal(current, to)
+  }
+  assert.equal(advanceFrame(1, frames, 16, 'full'), frames)
 })
 
 test('data saving and 2G avoid motion even on an otherwise capable browser', () => {

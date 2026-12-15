@@ -1,5 +1,5 @@
 import { createClips } from './boon-video'
-import { frames, dwell, frameAt, lowData, overlayAt, screens, slowTransfer, stillAt } from './boon-timeline'
+import { advanceFrame, frames, dwell, frameAt, motionMode, overlayAt, screens, slowTransfer, stillAt } from './boon-timeline'
 
 type Network = EventTarget & { saveData?: boolean; effectiveType?: string }
 export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poster: HTMLImageElement) {
@@ -15,25 +15,41 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
   let dispose = () => {}
   let mode = ''
 
+  // Opting into automatic movement applies only to this tab.
+  let optedIn = false
+  try { optedIn = sessionStorage.getItem('boon-motion') === 'full' } catch {}
+
+  function toggleMotion() {
+    optedIn = !optedIn
+    try {
+      if (optedIn) sessionStorage.setItem('boon-motion', 'full')
+      else sessionStorage.removeItem('boon-motion')
+    } catch { /* Storage can be unavailable in private browsing. */ }
+    start()
+  }
+
   function start() {
     const view = portrait.matches ? 'tall' : 'wide'
-    const lite = reduced.matches || lowData(network)
+    const preference = motionMode(reduced.matches, network)
+    const playback = optedIn ? 'full' : preference
+    const lite = playback === 'lite'
+    track.dataset.preference = preference
     // Connection changes can fire for every bandwidth estimate. Only rebuild
     // the decoder pool when the actual presentation mode has changed.
-    const key = view + (lite ? '-lite' : '')
+    const key = view + playback
     if (mode === key) return
     mode = key
     dispose()
     track.dataset.atTop = 'true'
-    track.dataset.motion = lite ? 'lite' : 'full'
+    track.dataset.motion = playback
     const width = view === 'tall' ? 936 : 1664
     const height = view === 'tall' ? 1664 : 1040
     const images = new Map<string, HTMLImageElement>()
     let target = 1, current = 1, presented = 0, last = 0
-    let raf = 0, timer = 0, fallback = 0, disposed = false, failed = false
+    let raf = 0, timer = 0, fallback = 0, disposed = false
     let waitingFor = ''
     let rotation = 0
-    let stall = 0
+
     canvas.style.visibility = 'hidden'
     canvas.width = width
     canvas.height = height
@@ -48,6 +64,7 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
     }
 
     function draw(source: CanvasImageSource) {
+      track.dataset.render = source instanceof HTMLVideoElement ? 'video' : 'image'
       ctx.drawImage(source, 0, 0, width, height)
       canvas.style.visibility = 'visible'
     }
@@ -78,31 +95,24 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
 
     function cancelFallback() {
       window.clearTimeout(fallback)
-      window.clearTimeout(stall)
-      stall = fallback = 0
-    }
-
-    // Cancel unproductive video requests before they starve the fallback.
-    // Keep the original track height so switching never jumps the page.
-    function useStills() {
-      failed = true
-      cancelFallback()
-      clips.clear()
-      if (target !== 1) still()
+      fallback = 0
     }
 
     const clips = createClips(view, (video, frame) => {
-      if (disposed || target === 1 || failed) return
+      if (disposed || current === 1) return
       cancelFallback()
       waitingFor = ''
       draw(video)
       overlay(frame)
-    }, useStills)
+    }, () => {
+      cancelFallback()
+      if (current !== 1) still()
+    })
 
     function idle() {
       const cycle = ++rotation
       window.clearTimeout(timer)
-      if (paused || lite || document.hidden || disposed || target > 1) return
+      if (paused || playback !== 'full' || document.hidden || disposed || target > 1) return
       timer = window.setTimeout(() => {
         const next = (selected + 1) % screens.length
         const incoming = picture(screens[next])
@@ -136,6 +146,7 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
     function opening() {
       waitingFor = ''
       cancelFallback()
+      track.dataset.render = 'image'
       overlay(1)
       if (selected === 0) canvas.style.visibility = 'hidden'
       else {
@@ -148,23 +159,20 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
 
     function advance(time: number) {
       raf = 0
-      const delta = target - current
       const dt = Math.min(60, Math.max(1, time - last))
       last = time
       const skipped = current === 1 && target === frames
-      if (lite || failed || Math.abs(delta) > 100) current = target
-      else current += Math.sign(delta) * Math.max(1, Math.round(Math.abs(delta) * (1 - Math.exp(-dt / 52))))
+      current = advanceFrame(current, target, dt, playback)
       if (current === 1) {
         clips.clear()
         opening()
         return
       }
-      if (lite || failed || skipped) still()
+      if (lite || skipped) still()
       else {
         // Do not leave a stalled frame onscreen when a clip has yet to arrive.
         if (!fallback && Math.abs(current - presented) > 1) {
-          fallback = window.setTimeout(() => { fallback = 0; still() }, 350)
-          if (!stall) stall = window.setTimeout(useStills, 1200)
+          fallback = window.setTimeout(() => { fallback = 0; still() }, 650)
         }
         clips.show(current, screens[selected])
       }
@@ -174,9 +182,10 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
     function scroll() {
       const next = frameAt(-track.getBoundingClientRect().top, track.offsetHeight - viewport.clientHeight)
       if (target === next) return
-      if (target === 1) {
+      if (target === 1 && current === 1) {
         const timing = performance.getEntriesByName(poster.currentSrc, 'resource')[0] as PerformanceResourceTiming | undefined
-        failed = slowTransfer(timing)
+        // A slow response should only limit speculative downloads.
+        clips.setPrefetch(!slowTransfer(timing))
         cancelAnimationFrame(raf)
         raf = 0
         window.clearTimeout(timer)
@@ -197,14 +206,14 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
 
     function pause() {
       paused = true
-      if (target !== 1) return
+      if (target !== 1 || current !== 1) return
       cancelAnimationFrame(raf)
       raf = 0
       opening()
     }
     function resume() { paused = false; idle() }
     function visibility() {
-      if (target !== 1) return
+      if (target !== 1 || current !== 1) return
       cancelAnimationFrame(raf)
       raf = 0
       opening()
@@ -230,10 +239,12 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
   }
 
   start()
+  track.addEventListener('boon-motion', toggleMotion)
   const listeners = [portrait, reduced, network]
   for (const query of listeners) query?.addEventListener('change', start)
   return () => {
     dispose()
+    track.removeEventListener('boon-motion', toggleMotion)
     for (const query of listeners) query?.removeEventListener('change', start)
   }
 }
