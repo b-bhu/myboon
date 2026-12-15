@@ -44,6 +44,7 @@ export interface MoveSwapStepInput {
   amountAtomic: string;
   slippageBps?: number;
   wallet: MoveSwapStepWallet;
+  beforeSubmit?: (signature: string, lastValidBlockHeight?: number) => Promise<void>;
   connection: Connection;
 }
 
@@ -141,6 +142,7 @@ export async function runSwapStep(
     });
     stage = 'sign';
     const unsigned = VersionedTransaction.deserialize(Buffer.from(order.transaction, 'base64'));
+    const reviewedBlockhash = unsigned.message.recentBlockhash;
     const walletSigned = await wallet.signTransaction(unsigned);
     stage = 'send';
     const signed = await finalizeTransaction({
@@ -150,6 +152,12 @@ export async function runSwapStep(
       connection,
     });
     const signature = bs58.encode(signed.signatures[0]);
+    // A wallet can refresh the blockhash. The order expiry only applies to
+    // the original one. Save the signed receipt before the request can leave.
+    const height = Number(order.lastValidBlockHeight);
+    await input.beforeSubmit?.(signature,
+      signed.message.recentBlockhash === reviewedBlockhash && Number.isSafeInteger(height) && height > 0
+        ? height : undefined);
     // The wallet signed: from here the transaction can only be sent (#1060).
     // A submit answer that never arrives is MoveStepUnknown(signature) — the
     // outcome is unknown, never the money-safe Failed, whose Retry builds

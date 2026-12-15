@@ -30,7 +30,7 @@ import {
   createTransferCheckedInstruction,
   getAssociatedTokenAddressSync,
 } from '@solana/spl-token';
-import { PublicKey, SendTransactionError, Transaction, type Connection, type SignatureStatus } from '@solana/web3.js';
+import { PublicKey, SendTransactionError, Transaction, type Connection } from '@solana/web3.js';
 import bs58 from 'bs58';
 import { SEND_USDC_DECIMALS, SEND_USDC_MINT } from './send-panel.state';
 
@@ -122,97 +122,135 @@ export interface UnresolvedSend {
   lastValidBlockHeight: number;
 }
 
-/** Unresolved sends per `sender|recipient|amount`. Kept in memory only. */
-const unresolvedSends = new Map<string, UnresolvedSend>();
+export interface SendStorage {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  removeItem(key: string): Promise<void>;
+}
+
+type SendIdentity = Pick<UsdcTransferInput, 'fromAddress' | 'toAddress' | 'amountAtomic'>;
+type SendInput = UsdcTransferInput & { signTransaction: SendUsdcSignTransaction } & (
+  | { storage: SendStorage; onRecovery?: () => void; beforeBroadcast?: never }
+  | { storage?: never; beforeBroadcast: (record: UnresolvedSend) => Promise<void> }
+);
+
+function sendKey({ fromAddress, toAddress, amountAtomic }: SendIdentity): string {
+  return `wallet.send.v1|${fromAddress}|${toAddress}|${amountAtomic.replace(/^0+(?=\d)/, '')}`;
+}
+
+export async function readSavedSend(input: SendIdentity & { storage: SendStorage }): Promise<UnresolvedSend | null> {
+  const raw = await input.storage.getItem(sendKey(input));
+  if (raw === null) return null;
+  const record = JSON.parse(raw);
+  if (typeof record?.signature !== 'string' || bs58.decode(record.signature).length !== 64 ||
+      !Number.isSafeInteger(record.lastValidBlockHeight) || record.lastValidBlockHeight <= 0) {
+    throw new Error('Cannot read saved transfer');
+  }
+  return record;
+}
 
 export type SavedSendVerdict = 'confirmed' | 'failed' | 'unknown';
+type StatusReader = Pick<Connection, 'getSignatureStatuses'>;
 
-/** The signed transaction's first signature as base58, or null when the signer gives none. */
-function firstSignatureText(signed: Transaction): string | null {
+export async function statusOf(connection: StatusReader, signature: string): Promise<SavedSendVerdict | 'missing'> {
+  const [status] = (await boundedSolanaRpc(connection.getSignatureStatuses([signature], { searchTransactionHistory: true }))).value;
+  if (status === null) return 'missing';
+  if (status?.confirmationStatus !== 'confirmed' && status?.confirmationStatus !== 'finalized') return 'unknown';
+  if (status.err === undefined) return 'unknown';
+  return status.err === null ? 'confirmed' : 'failed';
+}
+
+export async function boundedSolanaRpc<T>(read: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const first = signed.signature;
-    return first ? bs58.encode(first) : null;
-  } catch {
-    return null;
+    return await Promise.race([read, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(Error('Solana RPC timeout')), 15_000);
+    })]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-function sendKey(fromAddress: string, toAddress: string, amountAtomic: string): string {
-  return `${fromAddress}|${toAddress}|${amountAtomic}`;
-}
+const pause = () => new Promise<void>(resolve => setTimeout(resolve, 1500));
 
-/**
- * Asks the chain about one unresolved send. It never builds, signs or sends.
- * The block height is read first: a "not found" after that is final once the
- * height is past the send's last valid height. Any lookup error is 'unknown'.
- */
+/** HTTP only. An error or a missing transaction inside its validity window proves nothing. */
 export async function checkSavedSend(connection: Connection, record: UnresolvedSend): Promise<SavedSendVerdict> {
-  let height: number;
   try {
-    height = await connection.getBlockHeight('confirmed');
+    const result = await statusOf(connection, record.signature);
+    if (result !== 'missing') return result;
+    if (!(await boundedSolanaRpc(connection.getBlockHeight('confirmed')) > record.lastValidBlockHeight)) return 'unknown';
+    for (let i = 0; i < 2; i++) {
+      await pause();
+      const recheck = await statusOf(connection, record.signature);
+      if (recheck !== 'missing') return recheck;
+    }
+    return 'failed';
   } catch {
     return 'unknown';
   }
-  let status: SignatureStatus | null;
-  try {
-    [status] = (await connection.getSignatureStatuses([record.signature], { searchTransactionHistory: true })).value;
-  } catch {
-    return 'unknown';
-  }
-  if (status) {
-    // Solana finished the transfer with an error: it did not move money.
-    if (status.err !== null) return 'failed';
-    // Only a confirmed or finalized success counts; a processed one is still unknown.
-    return status.confirmationStatus === 'confirmed' || status.confirmationStatus === 'finalized'
-      ? 'confirmed'
-      : 'unknown';
-  }
-  return height > record.lastValidBlockHeight ? 'failed' : 'unknown';
 }
 
-/**
- * Resolves the unresolved send for these inputs, if one is saved. Confirmed
- * or failed clears the record; unknown keeps it. Null when none is saved.
- */
-export async function checkUnresolvedSend({
-  fromAddress,
-  toAddress,
-  amountAtomic,
-  connection,
-}: Pick<UsdcTransferInput, 'fromAddress' | 'toAddress' | 'amountAtomic' | 'connection'>): Promise<SendResult | null> {
-  const key = sendKey(fromAddress, toAddress, amountAtomic);
-  const record = unresolvedSends.get(key);
+export async function pollSignature(connection: StatusReader, signature: string): Promise<SavedSendVerdict> {
+  try {
+    for (let i = 0; i < 20; i++) {
+      if (i) await pause();
+      const result = await statusOf(connection, signature);
+      if (result === 'failed' || result === 'confirmed') return result;
+    }
+  } catch {
+    return 'unknown';
+  }
+  return 'unknown';
+}
+
+async function clearRecord(storage: SendStorage, key: string) {
+  // A failed cleanup leaves a check-only record for the next visit.
+  try { await storage.removeItem(key); } catch { /* keep the guard */ }
+}
+
+type CheckInput = SendIdentity & { storage: SendStorage; connection: Connection };
+
+async function checkRecord(input: CheckInput): Promise<SendResult | null> {
+  const record = await readSavedSend(input);
   if (!record) return null;
-  const verdict = await checkSavedSend(connection, record);
+  const verdict = await checkSavedSend(input.connection, record);
   if (verdict === 'unknown') return { status: 'unknown', signature: record.signature };
-  unresolvedSends.delete(key);
+  await clearRecord(input.storage, sendKey(input));
   return verdict === 'confirmed'
     ? { status: 'confirmed', signature: record.signature }
     : failAt('confirm', new Error('Solana did not complete the transfer.'), record.signature);
 }
 
-/**
- * Build, sign, send once and confirm one USDC transfer. Each failure step is
- * reported in the result; only a failure at `confirm` leaves a signature the
- * next same-input call must check before it sends again.
- */
-export async function sendUsdcOnSolana({
-  fromAddress,
-  toAddress,
-  amountAtomic,
-  balanceAtomic,
-  connection,
-  signTransaction,
-}: UsdcTransferInput & { signTransaction: SendUsdcSignTransaction }): Promise<SendResult> {
-  const retryKey = sendKey(fromAddress, toAddress, amountAtomic);
+// Coalesce simultaneous swipes, including a remount during signing.
+const active = new Map<string, Promise<SendResult | null>>();
 
-  // An unresolved send for these inputs is checked, never rebuilt (#1122).
-  // The chain answers; nothing is built, signed or sent on this call. The
-  // check comes first: if that send landed, the balance has already dropped
-  // and the over-balance rule below would wrongly fail the retry.
-  if (unresolvedSends.has(retryKey)) {
-    const checked = await checkUnresolvedSend({ fromAddress, toAddress, amountAtomic, connection });
-    if (checked) return checked;
+export async function checkUnresolvedSend(input: CheckInput): Promise<SendResult | null> {
+  const key = sendKey(input);
+  const busy = active.get(key);
+  if (busy) return busy;
+  const checking = checkRecord(input).finally(() => active.delete(key));
+  active.set(key, checking);
+  return checking;
+}
+
+export async function sendUsdcOnSolana(input: SendInput): Promise<SendResult> {
+  const key = sendKey(input);
+  const busy = active.get(key);
+  if (busy) return await busy ?? failAt('build', 'Transfer check in progress');
+  const sending = sendOnce(input).finally(() => active.delete(key));
+  active.set(key, sending);
+  return sending;
+}
+
+async function sendOnce(input: SendInput): Promise<SendResult> {
+  const { fromAddress, toAddress, amountAtomic, balanceAtomic, connection, signTransaction, storage } = input;
+  const key = sendKey(input);
+  if (storage) {
+    const checked = await checkRecord({ ...input, storage });
+    if (checked) {
+      input.onRecovery?.();
+      return checked;
+    }
   }
 
   // Build, part 1: parse and the over-balance rule happen before any signer
@@ -289,44 +327,27 @@ export async function sendUsdcOnSolana({
   } catch (error) {
     return failAt('sign', error);
   }
-  // The first signature names the transaction, when the signer gives one. It
-  // is known before the network is asked; without it there is nothing to check.
-  const expectedSignature = firstSignatureText(signed);
+  const bytes = signed.signature;
+  if (!bytes || bytes.length !== 64) return failAt('sign', 'Missing transaction signature');
+  const signature = bs58.encode(bytes);
+  const record = { signature, lastValidBlockHeight };
+  // Save before broadcast, including when the process dies during the RPC.
+  if (storage) await storage.setItem(key, JSON.stringify(record));
+  else await input.beforeBroadcast(record);
 
-  let signature: string;
   try {
-    // Exactly one send attempt per call; a retried send is a new call.
-    signature = await connection.sendRawTransaction(wire);
+    await boundedSolanaRpc(connection.sendRawTransaction(wire));
   } catch (error) {
-    // The RPC refused it outright, so it was never accepted and cannot land.
-    if (error instanceof SendTransactionError) return failAt('send', error);
-    // No signature to check later: a plain failure, as before.
-    if (expectedSignature === null) return failAt('send', error);
-    // Anything else (a timeout, a dropped connection) may still have reached
-    // the network: the outcome is unknown, so it is checked, never sent again.
-    unresolvedSends.set(retryKey, { signature: expectedSignature, lastValidBlockHeight });
-    return { status: 'unknown', signature: expectedSignature };
+    if (!(error instanceof SendTransactionError) || !/simulation failed/i.test(error.message) ||
+        /already processed/i.test(error.message)) return { status: 'unknown', signature };
+    if (storage) await clearRecord(storage, key);
+    return failAt('send', error);
   }
 
-  try {
-    const confirmed = await connection.confirmTransaction(
-      { blockhash, lastValidBlockHeight, signature },
-      'confirmed',
-    );
-    if (confirmed.value.err) {
-      // Solana finished the transfer with an error: final, and nothing moved.
-      return failAt(
-        'confirm',
-        new Error(`Solana rejected the transfer: ${JSON.stringify(confirmed.value.err)}`),
-        signature,
-      );
-    }
-  } catch {
-    // Confirmation did not arrive: the send may still land, so it is checked
-    // on chain (never sent again) until the chain resolves it.
-    unresolvedSends.set(retryKey, { signature, lastValidBlockHeight });
-    return { status: 'unknown', signature };
-  }
-
-  return { status: 'confirmed', signature };
+  const verdict = await pollSignature(connection, signature);
+  if (verdict === 'unknown') return { status: 'unknown', signature };
+  if (storage) await clearRecord(storage, key);
+  return verdict === 'confirmed'
+    ? { status: 'confirmed', signature }
+    : failAt('confirm', 'Solana rejected the transfer', signature);
 }

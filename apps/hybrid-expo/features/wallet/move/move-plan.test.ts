@@ -457,11 +457,18 @@ describe('Move run persistence', () => {
     assert.equal(beginStep(loaded), null);
   });
 
-  it('skips unreadable stored data instead of throwing', async () => {
-    disk.set(RUNS_STORE, 'not json');
-    assert.deepStrictEqual(await loadMoveRuns(), []);
-    disk.set(RUNS_STORE, '{"a":1}');
-    assert.deepStrictEqual(await loadMoveRuns(), []);
+  it('protects unreadable pending receipts from being overwritten by a new move', async () => {
+    const run = startRun(runRequest(polymarket, phoenix, 100));
+    for (const broken of ['not json', '{"a":1}', '[null]', '[{"steps":[]}]']) {
+      disk.set(RUNS_STORE, broken);
+      await assert.rejects(loadMoveRuns(), /Cannot read saved moves/);
+      await assert.rejects(saveMoveRun(run), /Cannot read saved moves/);
+      await assert.rejects(removeMoveRun('anything'), /Cannot read saved moves/);
+      assert.equal(disk.get(RUNS_STORE), broken);
+    }
+  });
+
+  it('treats absent storage as a new wallet', async () => {
     disk.delete(RUNS_STORE);
     assert.deepStrictEqual(await loadMoveRuns(), []);
     await removeMoveRun('anything');

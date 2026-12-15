@@ -60,8 +60,8 @@ export function useSheetDisconnect({
       setOtpSession(emptyOtpSession());
       setEmailError(null);
       dispatch({ type: 'logout' });
-    } catch (error: unknown) {
-      setActionError(error instanceof Error && error.message ? error.message : 'Could not log out.');
+    } catch {
+      setActionError('Could not log out. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -92,8 +92,8 @@ export function useSheetDisconnect({
       setOtpSession(emptyOtpSession());
       dispatch({ type: 'disconnected' });
       onClose();
-    } catch (error: unknown) {
-      setActionError(error instanceof Error && error.message ? error.message : 'Could not disconnect.');
+    } catch {
+      setActionError('Could not disconnect. Please try again.');
     } finally {
       setBusy(false);
     }

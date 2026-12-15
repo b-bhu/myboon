@@ -47,7 +47,7 @@ export type ConnectFlowEvent =
       type: 'open';
       linked: LinkedKind | null;
       privyAuthenticated: boolean;
-      /** A Privy embedded wallet already exists on some chain. */
+      /** The requested chain already has an embedded wallet. */
       hasEmbeddedWallet: boolean;
       /**
        * The Privy session was signed in with the external wallet (SIWS, #948).
@@ -96,8 +96,6 @@ export const CONNECT_COPY = {
   emailDetail: 'Email',
   continue: 'Continue',
   connectExternal: 'Connect external wallet',
-  continueWithGoogle: 'Continue with Google',
-  googleLoginFailed: "Couldn't sign in with Google. Try again.",
   externalInstall: 'Install Phantom or Solflare to sign in with a wallet.',
   externalWallet: 'External wallet',
   externalDetail: 'Solana',
@@ -264,7 +262,9 @@ export function otpFailureMessage(error: unknown): string {
   // Privy's own "Already logged in, use `useLinkWithEmail` ..." is never shown
   // raw; the email step handles it, and this is the plain fallback.
   if (/already logged in|uselinkwithemail/i.test(message)) return alreadySignedInMessage(null);
-  return message || CONNECT_COPY.invalidCode;
+  if (/expired/i.test(message)) return 'Code expired';
+  if (/network|offline|timeout/i.test(message)) return 'Check your connection and try the code again.';
+  return CONNECT_COPY.invalidCode;
 }
 
 /**
@@ -370,7 +370,7 @@ export function reduceConnectFlow(state: ConnectFlowState, event: ConnectFlowEve
           externalError: null,
         };
       }
-      if (event.privyAuthenticated && (state.setupOutstanding || (!event.hasEmbeddedWallet && !event.walletLogin))) {
+      if (event.privyAuthenticated && !event.walletLogin && (state.setupOutstanding || !event.hasEmbeddedWallet)) {
         return {
           ...state,
           step: { kind: 'fail_setup' },

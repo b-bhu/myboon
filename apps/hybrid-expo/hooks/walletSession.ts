@@ -88,6 +88,9 @@ export type WalletSessionInput = {
   /** Safe read of the adapter address (`readMwaAddress`), before the cleared gate. */
   mwaAddress: string | null;
   privyIsPrivyUser: boolean;
+  /** Native linked accounts become authoritative after session restoration. */
+  privyReady?: boolean;
+  linkedSolanaAddresses?: readonly string[];
   privyIsPreparing: boolean;
   /**
    * The Privy session was signed in with the external wallet (SIWS, #948).
@@ -106,12 +109,18 @@ export type WalletSessionPick = {
 };
 
 export function pickWalletSession(input: WalletSessionInput): WalletSessionPick {
-  const mwaAddress = input.mwaAccountCleared ? null : input.mwaAddress;
+  if (input.privyReady === false) return { source: 'privy', address: null };
+  const belongsToAccount = !input.privyIsPrivyUser || !input.linkedSolanaAddresses
+    || input.linkedSolanaAddresses.includes(input.mwaAddress ?? '');
+  const mwaAddress = input.mwaAccountCleared || !belongsToAccount ? null : input.mwaAddress;
   // For a wallet-login account (#948) "no embedded wallet yet" never resolves:
   // the external wallet is the main Solana account the moment it is there.
   // An email/Google account keeps the hydration guard — its embedded wallet
   // does arrive, and a stale cached external account must not leak meanwhile.
-  const settledForSolana = !input.privyIsPreparing || input.privyWalletLogin;
+  // A native adapter address verified against this restored account may
+  // trade even when setup of a separate embedded wallet failed.
+  const settledForSolana = !input.privyIsPreparing || input.privyWalletLogin
+    || Boolean(mwaAddress && input.linkedSolanaAddresses?.includes(mwaAddress));
   const preferMwa = !!mwaAddress && settledForSolana;
   if (input.privyIsPrivyUser && !preferMwa) {
     return { source: 'privy', address: input.privyConnected ? input.privyAddress : null };

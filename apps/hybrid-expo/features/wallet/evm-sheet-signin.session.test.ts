@@ -10,7 +10,7 @@
  * under the vm-context fixture loader (`both-wallets.session.test.ts`
  * pattern): connect.flow real, Privy/EVM/activation faked, react-native's
  * Alert shimmed to a recorder, so CI stays renderer-free. Covered here too:
- * the Google row handler, the web missing-extension mapping, and the
+ * the web missing-extension mapping, and the
  * unchanged signed-out entry wiring of the four gates.
  *
  * Run: pnpm --filter hybrid-expo test:wallet
@@ -45,7 +45,6 @@ function transpile(file: string): string {
 }
 
 type WalletSetupHook = (deps: Record<string, unknown>) => {
-  handleGoogle: () => Promise<void>;
   handleExternalWallet: () => Promise<void>;
 };
 
@@ -107,7 +106,6 @@ function sheetDeps(overrides: {
   evmProvisioned?: boolean;
   connectExternal?: () => Promise<string | null>;
   authenticate?: (input: { address: string }) => Promise<string>;
-  loginWithGoogle?: () => Promise<void>;
 } = {}) {
   const calls: string[] = [];
   const events: { type: string; message?: string; linked?: string }[] = [];
@@ -119,7 +117,6 @@ function sheetDeps(overrides: {
       events.push({ ...(event as object) } as { type: string; message?: string; linked?: string });
     },
     privy: {
-      loginWithGoogle: overrides.loginWithGoogle ?? (async () => { calls.push('privy.loginWithGoogle'); }),
       waitForWallet: async () => { calls.push('privy.waitForWallet'); },
     },
     evm: {
@@ -167,12 +164,12 @@ test('every Polymarket gate still opens an evm sheet whose signed-out entry offe
   }
 
   // And what that sheet offers signed out: the wallet row next to email
-  // (and Google), with the un-flagged, backend-derived list untouched so a
+  //  with the un-flagged, backend-derived list untouched so a
   // signed-in evm sheet still has no wallet row.
   const entry = signedOutEntryOptions('evm');
   assert.ok(entry.includes('external_wallet'), 'the signed-out evm entry must offer the wallet row');
   assert.ok(entry.includes('email'), 'the signed-out evm entry must still offer email');
-  assert.ok(entry.includes('google'));
+  assert.deepEqual([...entry], ['email', 'external_wallet']);
 });
 
 test('the wallet row on the signed-out evm sheet signs in with SIWS, then provisions EVM once', async () => {
@@ -258,45 +255,6 @@ test('on web with no extension installed the sheet shows the install message and
   const hook = readFileSync(new URL('../../hooks/useWallet.web.ts', import.meta.url), 'utf8');
   assert.match(hook, /CONNECT_COPY\.externalInstall/);
   assert.equal(hook.includes('No Solana wallet extension found'), false);
-});
-
-test('the Google row signs in with Google, then both embedded wallets — never SIWS or the OTP path', async () => {
-  const { useWalletSetup } = loadWalletSetup();
-  const { calls, events, actionErrors, closedRef, deps } = sheetDeps();
-  const { handleGoogle } = useWalletSetup(deps);
-
-  await handleGoogle();
-
-  assert.deepEqual(calls, [
-    'privy.loginWithGoogle',
-    'privy.waitForWallet',
-    'evm.provision',
-    'activate(evm)',
-  ]);
-  assert.deepEqual(events, [{ type: 'wallet_setup_succeeded', linked: 'privy' }]);
-  assert.deepEqual(actionErrors, [null]);
-  assert.ok(!calls.some((entry) => entry.startsWith('siws.authenticate')), 'the Google row never runs SIWS');
-  assert.ok(!calls.includes('sendEmailOTP'), 'the Google row never goes through the email OTP path');
-  assert.equal(closedRef.closed, true);
-});
-
-test('a failed Google login stays on the entry step with the plain message', async () => {
-  const { useWalletSetup, vmError } = loadWalletSetup();
-  const { calls, events, actionErrors, closedRef, deps } = sheetDeps({
-    loginWithGoogle: async () => { throw new vmError('Google OAuth window closed'); },
-  });
-  const { handleGoogle } = useWalletSetup(deps);
-
-  await handleGoogle();
-
-  // The handler clears the slot first, then leaves the plain message there.
-  assert.deepEqual(actionErrors, [null, CONNECT_COPY.googleLoginFailed]);
-  assert.equal(CONNECT_COPY.googleLoginFailed, "Couldn't sign in with Google. Try again.");
-  // Nothing dispatched, nothing closed — the sheet is exactly where it was.
-  assert.deepEqual(events, []);
-  assert.equal(closedRef.closed, false);
-  assert.ok(!calls.includes('privy.waitForWallet'));
-  assert.ok(!calls.includes('evm.provision'));
 });
 
 test('the signed-out profile card button copy stays Connect wallet', () => {

@@ -59,7 +59,7 @@ function order(requestId: string, kind: 'quote' | 'signable' = 'quote') {
   };
 }
 
-function loadComposer() {
+function loadComposer(access?: { kind: string; label: string }) {
   const source = ts.transpileModule(
     readFileSync(new URL('./components/SwapComposer.tsx', import.meta.url), 'utf8'),
     {
@@ -127,7 +127,7 @@ function loadComposer() {
       sumAtomicStrings: (...values: (string | null)[]) =>
         values.reduce((sum, value) => sum + BigInt(value ?? '0'), 0n).toString(),
     },
-    '@/features/wallet/WalletSheetProvider': { useWalletSheet: () => ({ isOpen: false, open: () => {}, close: () => {} }) },
+    '@/features/wallet/WalletSheetProvider': { useWalletSheet: () => ({ access, isOpen: false, open: () => {}, close: () => {} }) },
     '@/features/wallet/WalletSecondarySheet': { WalletSecondarySheet },
     '@/features/wallet/wallet-action-gesture': {
       WALLET_ACTION_MENU: [
@@ -184,9 +184,9 @@ function controller(overrides: Record<string, unknown> = {}) {
 
 async function renderComposer(
   c: Record<string, unknown>,
-  options: { active?: boolean; surfaceKey?: string; walletActions?: boolean; inWallet?: boolean } = {},
+  options: { access?: { kind: string; label: string }; active?: boolean; surfaceKey?: string; walletActions?: boolean; inWallet?: boolean } = {},
 ) {
-  const loaded = loadComposer();
+  const loaded = loadComposer(options.access);
   const composer = loaded.SwapComposer;
   let renderer!: ReactTestRenderer;
   const walletSheet = { isOpen: false, open: () => { walletSheetCalls.open += 1; }, close: () => {} };
@@ -425,4 +425,21 @@ test('picking a token and the wallet-sheet gate: the slider will not swipe while
   await act(async () => slippage.props.onPress());
   assert.equal(h.renderer.root.findByType(h.SwipeToConfirm).props.disabled, true);
   await h.dispose();
+});
+
+test('Swap waits during restore and offers chain-specific recovery for signed-in accounts', async () => {
+  for (const access of [
+    { kind: 'restoring', label: 'Restoring account…' },
+    { kind: 'setup', label: 'Finish Solana setup' },
+    { kind: 'external', label: 'Reconnect Solana wallet' },
+  ]) {
+    const state = controller({ wallet: { connected: false, address: null }, quote: null, amount: '', amountAtomic: null });
+    const h = await renderComposer(state.c, { access });
+    const button = h.renderer.root.findAll((node) => node.props.accessibilityLabel === access.label && typeof node.props.onPress === 'function')[0];
+    assert.ok(button);
+    assert.equal(button.props.disabled, access.kind === 'restoring');
+    if (!button.props.disabled) await act(async () => button.props.onPress());
+    assert.equal(h.walletSheetCalls.open, access.kind === 'restoring' ? 0 : 1);
+    await h.dispose();
+  }
 });

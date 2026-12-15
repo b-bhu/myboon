@@ -14,10 +14,11 @@ import { useWallet } from '@/hooks/useWallet';
 import { semantic, tokens } from '@/theme';
 
 export function AvatarTrigger({ onPress, onBeforeOpen, tone }: { onPress?: () => void; onBeforeOpen?: () => void; tone?: 'wallet' }) {
-  const { open } = useWalletSheet();
-  const { connected, shortAddress } = useWallet();
+  const { open, access } = useWalletSheet();
+  const { shortAddress } = useWallet();
+  const connected = access.kind !== 'signedOut';
 
-  const letter = shortAddress ? shortAddress.charAt(0).toUpperCase() : 'U';
+  const letter = access.kind === 'restoring' ? '…' : shortAddress ? shortAddress.charAt(0).toUpperCase() : 'U';
 
   return (
     <Pressable
@@ -27,7 +28,7 @@ export function AvatarTrigger({ onPress, onBeforeOpen, tone }: { onPress?: () =>
         (onPress ?? open)();
       }}
       accessibilityRole="button"
-      accessibilityLabel="Wallet account and connection"
+      accessibilityLabel={access.kind === 'connected' ? 'Wallet account and connection' : access.label}
       style={[styles.trigger, tone === 'wallet' && styles.walletTrigger]}
     >
       <View
@@ -37,15 +38,13 @@ export function AvatarTrigger({ onPress, onBeforeOpen, tone }: { onPress?: () =>
           !connected && styles.ringDisconnected,
         ]}
       >
-        <View style={[styles.inner, tone === 'wallet' && connected && styles.walletInner]}>
-          {connected ? (
-            <Text style={[styles.letter, tone === 'wallet' && styles.walletLetter]}>{letter}</Text>
-          ) : (
-            <MaterialIcons name="account-balance-wallet" size={12} color={semantic.text.dim} />
-          )}
-        </View>
+        {connected ? (
+          <Text style={[styles.letter, tone === 'wallet' && styles.walletLetter]}>{letter}</Text>
+        ) : (
+          <MaterialIcons name="account-balance-wallet" size={12} color={semantic.text.dim} />
+        )}
       </View>
-      {connected && <View style={styles.dot} />}
+      {access.kind === 'connected' && <View style={styles.dot} />}
     </Pressable>
   );
 }
@@ -64,9 +63,6 @@ const styles = StyleSheet.create({
     borderWidth: 0,
     backgroundColor: '#021B26',
   },
-  walletInner: {
-    backgroundColor: 'transparent',
-  },
   walletLetter: {
     color: tokens.colors.primaryDim,
   },
@@ -74,6 +70,8 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
+    backgroundColor: semantic.background.lift,
+    overflow: 'hidden',
     borderWidth: 1.5,
     borderColor: tokens.colors.primary,
     alignItems: 'center',
@@ -82,14 +80,6 @@ const styles = StyleSheet.create({
   ringDisconnected: {
     borderColor: semantic.text.dim,
     borderStyle: 'dashed',
-  },
-  inner: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: semantic.background.lift,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   letter: {
     fontFamily: 'monospace',

@@ -24,6 +24,8 @@ description = "Catch-up POC item_key values, public Polygon/Solana contract and 
 paths = ['''(^|/)packages/collectors/artifacts/catch-up-poc/snapshot\.json$''']
 # Matches regardless of whether the captured secret keeps the 0x prefix.
 regexes = ['''(0x)?c011a7e12a19f7b1f670d46f03b03f3342e82dfb''',
+  # Polygon USDC.e contract used as toTokenAddress in bridge receipt fixtures (PR #1341).
+  '''^(0x)?2791Bca1f2de4661ED88A30C99A7a9449Aa84174$''',
   '''wallet\.move\.runs\.v1''',
   '''EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v''',
   '''Es9vMFV5nU2YfF3m3m3KkPm5i5ARwWn3FvVZ9rE4Fv5G''']

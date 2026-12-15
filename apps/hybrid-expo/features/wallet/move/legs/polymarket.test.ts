@@ -30,7 +30,7 @@ import type {
 } from '@/features/polymarket/polymarket.api';
 import { usdcAssociatedTokenAddress } from '@/features/wallet/send-transfer';
 import type { SendUsdcSignTransaction } from '@/features/wallet/send-transfer';
-import { depositSolanaToPolymarket, POLYMARKET_MAX_POLLS, POLYMARKET_POLL_MS, POLYMARKET_TIMEOUT_MS, withdrawPolymarketToSolana } from './polymarket';
+import { checkPolymarketDeposit, depositSolanaToPolymarket, POLYMARKET_MAX_POLLS, POLYMARKET_POLL_MS, POLYMARKET_TIMEOUT_MS, withdrawPolymarketToSolana } from './polymarket';
 import type { PolymarketLegDeps } from './polymarket';
 import { MoveStepCancelled, MoveStepFailed, MoveStepUnknown } from '../move-errors';
 import { withdrawalImpactError } from '@/features/polymarket/withdraw-impact';
@@ -241,7 +241,7 @@ function fakeWire(): { connection: Connection; calls: WireCalls } {
     getSignatureStatuses: async (signatures: string[]) => ({ value: signatures.map(() => ({ err: null, confirmationStatus: 'confirmed' })) }),
     sendRawTransaction: async () => {
       calls.send += 1;
-      return 'sol-sig-1';
+      return '1'.repeat(64);
     },
     confirmTransaction: async () => ({ value: { err: null } }),
   } as unknown as Connection;
@@ -253,13 +253,14 @@ function signingHarness(mode: 'sign' | 'reject' = 'sign'): { signTransaction: Se
   const signTransaction = async (transaction: Transaction): Promise<Transaction> => {
     unsigned.push(transaction);
     if (mode === 'reject') throw Object.assign(new Error('User rejected the request'), { code: 4001 });
-    return { serialize: () => WIRE } as unknown as Transaction;
+    return { signature: new Uint8Array(64), serialize: () => WIRE } as unknown as Transaction;
   };
   return { signTransaction, unsigned };
 }
 
 const depositInput = (connection: Connection, signTransaction: SendUsdcSignTransaction) => ({
   depositWalletAddress: PUBLIC_POLYGON_ADDRESS,
+  beforeBroadcast: async () => {},
   amountAtomic: '25000000',
   balanceAtomic: '30000000',
   wallet: { address: PUBLIC_SOLANA_ADDRESS, signTransaction },
@@ -280,7 +281,7 @@ function completedDepositRow(): DepositBridgeTransaction {
     toTokenAddress: POLYMARKET_PUSD,
     status: 'COMPLETED',
     txHash: '0xdeposit-hash',
-    createdTimeMs: Date.now(),
+    createdTimeMs: Date.now() + 8000,
   };
 }
 
@@ -447,7 +448,7 @@ describe('depositSolanaToPolymarket', () => {
     try {
       const result = await depositSolanaToPolymarket(depositInput(connection, signTransaction), deps);
 
-      assert.equal(result.signature, 'sol-sig-1');
+      assert.equal(result.signature, '1'.repeat(64));
       assert.equal(calls.send, 1);
       assert.equal(unsigned.length, 1);
       const transfer = unsigned[0].instructions.at(-1)!;
@@ -487,7 +488,7 @@ describe('depositSolanaToPolymarket', () => {
     try {
       await assert.rejects(
         () => depositSolanaToPolymarket(depositInput(connection, signTransaction), deps),
-        (err: unknown) => err instanceof MoveStepUnknown && (err as MoveStepUnknown).signature === 'sol-sig-1',
+        (err: unknown) => err instanceof MoveStepUnknown && (err as MoveStepUnknown).signature === '1'.repeat(64),
       );
       assert.equal(calls.send, 1);
       assert.equal(state.delays, POLYMARKET_MAX_POLLS);
@@ -497,4 +498,40 @@ describe('depositSolanaToPolymarket', () => {
       restore();
     }
   });
+});
+
+it('a saved USDC.e deposit needs one exact bridge record, the same address and a settled source signature', async () => {
+  const { connection } = fakeWire();
+  const row = { ...completedDepositRow(), toTokenAddress: '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' };
+  const { deps } = replayDeps({ depositStatusResponses: [[row], [row, { ...row, txHash: 'other' }]] });
+  const bridge = { svm: SVM_DEPOSIT, startedAt: Date.now(), amountAtomic: '25000000', baselineTransactionKeys: [] };
+  const input = { bridge, signature: '1'.repeat(64), connection, depositWalletAddress: PUBLIC_POLYGON_ADDRESS,
+    intendedAmountUi: 25, startedAt: bridge.startedAt, owner: PUBLIC_SOLANA_ADDRESS };
+  assert.equal(await checkPolymarketDeposit({ ...input, signature: '' }, deps), 'pending');
+  assert.equal(await checkPolymarketDeposit({ ...input, bridge: { ...bridge, svm: 'other' } }, deps), 'pending');
+  assert.equal(await checkPolymarketDeposit(input, deps), 'confirmed');
+  assert.equal(await checkPolymarketDeposit(input, deps), 'pending');
+  connection.getSignatureStatuses = async () => ({ context: { slot: 1 }, value: [null] });
+  assert.equal(await checkPolymarketDeposit(input, deps), 'pending');
+});
+
+it('a legacy USDC.e receipt requires a parsed transfer to this SVM recipient from this wallet', async () => {
+  const { connection } = fakeWire();
+  const row = { ...completedDepositRow(), fromAmountBaseUnit: '3000000', toTokenAddress: '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174' };
+  const { deps } = replayDeps({ depositStatusResponses: [[row]] });
+  const startedAt = Date.now();
+  const info = { mint: SOLANA_USDC_MINT, tokenAmount: { amount: '3000000' },
+    authority: PUBLIC_SOLANA_ADDRESS, destination: usdcAssociatedTokenAddress(SVM_DEPOSIT).toBase58() };
+  connection.getParsedTransaction = async () => ({
+    meta: { err: null }, blockTime: Math.floor(startedAt / 1000),
+    transaction: { message: { instructions: [{ program: 'spl-token', parsed: { type: 'transferChecked', info } }] } },
+  } as never);
+  const input = { signature: '1'.repeat(64), connection, depositWalletAddress: PUBLIC_POLYGON_ADDRESS,
+    intendedAmountUi: 3, startedAt, owner: PUBLIC_SOLANA_ADDRESS };
+  assert.equal(await checkPolymarketDeposit({ ...input, owner: 'different' }, deps), 'pending');
+  const destination = info.destination;
+  info.destination = 'different';
+  assert.equal(await checkPolymarketDeposit(input, deps), 'pending');
+  info.destination = destination;
+  assert.equal(await checkPolymarketDeposit(input, deps), 'confirmed');
 });

@@ -67,38 +67,12 @@ export function useWalletSetup({
     // Both are idempotent, so a retry after a failure never duplicates. The
     // SIWS / wallet-login path never comes through here — external users keep
     // the handleExternalWallet flow below.
+    if (privy.authMethod === 'wallet') throw new Error('Reconnect your external wallet.');
     await privy.waitForWallet();
     if (!evm.isProvisioned) await evm.provision();
     await activate(chain);
     finishActivated('privy');
   }, [activate, chain, evm, finishActivated, privy]);
-
-  /**
-   * The entry step's Google row (#1079). The existing `useLoginWithOAuth`
-   * wrapper (hooks/usePrivyWallet) signs the user in, then the same post-login
-   * step as the email path runs — both embedded wallets. Not the email OTP
-   * path and not SIWS. A failed login stays on the entry step with one plain
-   * message.
-   */
-  const handleGoogle = useCallback(async () => {
-    if (busy) return;
-    setBusy(true);
-    setActionError(null);
-    try {
-      await privy.loginWithGoogle();
-    } catch {
-      setActionError(CONNECT_COPY.googleLoginFailed);
-      setBusy(false);
-      return;
-    }
-    try {
-      await runWalletSetup();
-    } catch (error: unknown) {
-      dispatch({ type: 'wallet_setup_failed', failure: classifyWalletSetupError(error) });
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, dispatch, privy, runWalletSetup, setActionError, setBusy]);
 
   const handleExternalWallet = useCallback(async () => {
     // The wallet row is Sign-In With Solana on every sheet that shows it
@@ -114,14 +88,23 @@ export function useWalletSetup({
     setActionError(null);
     dispatch({ type: 'choose_external' });
     setBusy(true);
+    let connectedHere = false;
+    let wrongWallet = false;
     try {
       const address = await solana.connectExternal();
+      connectedHere = Boolean(address);
+      const alreadyLinked = address && privy.linkedSolanaAddresses?.includes(address);
+      if (privy.authMethod === 'wallet' && privy.linkedSolanaAddresses && !alreadyLinked) {
+        wrongWallet = true;
+        throw new Error('Wallet mismatch');
+      }
       if (chain === 'evm') {
         // A Polymarket gate opened this sheet: the wallet must sign in here —
         // it becomes the Privy account, never an external EVM transport.
         if (!siws.authenticate) throw new Error('Sign-In With Solana is not available here.');
         if (!address) throw new Error('Sign-In With Solana needs the connected wallet address.');
         await siws.authenticate({ address });
+        solana.acceptExternal?.();
         try {
           // The signed-in part of the #1073/#1074 path on this same account:
           // provision the embedded EVM wallet once and activate 'evm', then
@@ -139,25 +122,31 @@ export function useWalletSetup({
         }
         return;
       }
-      if (siws.authenticate) {
+      if (siws.authenticate && !alreadyLinked) {
         if (!address) throw new Error('Sign-In With Solana needs the connected wallet address.');
         await siws.authenticate({ address });
       }
+      solana.acceptExternal?.();
       await activate('solana');
       finishActivated('external');
     } catch (error: unknown) {
-      if (isUserCancelled(error)) {
+      if (connectedHere && solana.disconnectMwa) {
+        await solana.disconnectMwa().catch(() => {});
+      }
+      if (wrongWallet) {
+        dispatch({ type: 'external_failed', message: 'Choose the Solana wallet you signed in with.' });
+      } else if (isUserCancelled(error)) {
         dispatch({ type: 'external_cancelled' });
       } else {
-        const message = error instanceof Error && error.message
-          ? error.message
+        const message = error instanceof Error && error.message === CONNECT_COPY.externalInstall
+          ? CONNECT_COPY.externalInstall
           : 'Could not connect that wallet.';
         dispatch({ type: 'external_failed', message });
       }
     } finally {
       setBusy(false);
     }
-  }, [activate, busy, chain, dispatch, evm, finishActivated, onClose, setActionError, setBusy, siws, solana]);
+  }, [activate, busy, chain, dispatch, evm, finishActivated, onClose, privy, setActionError, setBusy, siws, solana]);
 
   const handleRetryWallet = useCallback(async () => {
     if (busy) return;
@@ -173,5 +162,5 @@ export function useWalletSetup({
     }
   }, [busy, dispatch, runWalletSetup, setActionError, setBusy]);
 
-  return { runWalletSetup, handleGoogle, handleExternalWallet, handleRetryWallet };
+  return { runWalletSetup, handleExternalWallet, handleRetryWallet };
 }

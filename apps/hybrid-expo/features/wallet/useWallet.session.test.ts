@@ -190,3 +190,16 @@ test('a non-string adapter address without a safe toBase58 is no external addres
   assert.equal(readMwaAddress({ address: { toBase58: () => EMAIL } }), EMAIL);
   assert.equal(readMwaAddress({ address: '' }), null);
 });
+
+test('native MWA cache stays hidden during restore and cannot replace a different account', () => {
+  assert.equal(pickWalletSession(sessionInput({ privyReady: false })).address, null);
+  const email = sessionInput({
+    privyIsPrivyUser: true, privyConnected: true, privyAddress: EMAIL, linkedSolanaAddresses: [EMAIL],
+  });
+  assert.equal(pickWalletSession(email).address, EMAIL);
+  assert.equal(pickWalletSession({ ...email, linkedSolanaAddresses: [EMAIL, EXTERNAL] }).address, EXTERNAL);
+  assert.equal(pickWalletSession({ ...email, privyWalletLogin: true, privyConnected: false }).address, null);
+  const missing = { ...email, privyConnected: false, privyIsPreparing: true, linkedSolanaAddresses: [EXTERNAL] };
+  assert.equal(pickWalletSession(missing).address, EXTERNAL);
+  assert.equal(pickWalletSession({ ...missing, mwaAccountCleared: true }).address, null);
+});

@@ -12,22 +12,22 @@ import { availableOptions, BACKEND_OPTIONS, signedOutEntryOptions, type ConnectO
 import { CHAIN_BACKENDS } from '@/features/chain/chain.contract';
 
 describe('availableOptions', () => {
-  it('offers external wallet, email and google on Solana', () => {
+  it('offers external wallet, email on Solana', () => {
     assert.deepEqual(
       [...availableOptions('solana')].sort(),
-      ['email', 'external_wallet', 'google'],
+      ['email', 'external_wallet'],
     );
   });
 
   it('drops only the external wallet row on EVM', () => {
-    assert.deepEqual([...availableOptions('evm')].sort(), ['email', 'google']);
+    assert.deepEqual([...availableOptions('evm')].sort(), ['email']);
   });
 
-  it('offers Privy as two auth methods on every chain', () => {
+  it('offers email on every chain', () => {
     for (const chain of ['solana', 'evm'] as const) {
       const options = availableOptions(chain);
       assert.ok(options.includes('email'), `${chain} should offer email`);
-      assert.ok(options.includes('google'), `${chain} should offer google`);
+      assert.equal(options.some((option: string) => option === 'google'), false);
     }
   });
 
@@ -44,20 +44,20 @@ describe('availableOptions', () => {
 
   it('returns options in a stable order across calls', () => {
     assert.deepEqual(availableOptions('solana'), availableOptions('solana'));
-    assert.deepEqual([...availableOptions('solana')], ['email', 'google', 'external_wallet']);
+    assert.deepEqual([...availableOptions('solana')], ['email', 'external_wallet']);
   });
 });
 
 describe('signedOutEntryOptions (#1079)', () => {
-  it('the signed-out EVM entry adds the wallet row alongside email and Google', () => {
+  it('the signed-out EVM entry adds the wallet row alongside email', () => {
     // A Polymarket gate opens an 'evm' sheet with no session: Sign-In With
     // Solana can sign in there, so `external_wallet` joins the rows even
     // though CHAIN_BACKENDS.evm still has no external transport.
-    assert.deepEqual([...signedOutEntryOptions('evm')], ['email', 'google', 'external_wallet']);
+    assert.deepEqual([...signedOutEntryOptions('evm')], ['email', 'external_wallet']);
   });
 
   it('the signed-out Solana entry is the existing list — it already offered the row', () => {
-    assert.deepEqual([...signedOutEntryOptions('solana')], ['email', 'google', 'external_wallet']);
+    assert.deepEqual([...signedOutEntryOptions('solana')], ['email', 'external_wallet']);
     assert.deepEqual([...signedOutEntryOptions('solana')], [...availableOptions('solana')]);
   });
 

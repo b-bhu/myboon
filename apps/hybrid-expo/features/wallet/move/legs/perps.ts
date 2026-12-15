@@ -35,7 +35,8 @@
  */
 
 import { getAssociatedTokenAddressSync } from '@solana/spl-token';
-import { PublicKey } from '@solana/web3.js';
+import { pollSignature } from '../../send-transfer';
+import { PublicKey, type Connection } from '@solana/web3.js';
 import { sendPhoenixBuiltTransaction, type PhoenixSignAndSendTransactionFn } from '@/features/perps/phoenix.execution';
 import {
   buildPhoenixDeposit,
@@ -58,7 +59,7 @@ export interface MovePerpsWallet {
  */
 export interface MoveLegConnection {
   getLatestBlockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }>;
-  confirmTransaction(signature: string, options?: { commitment?: string }): Promise<unknown>;
+  getSignatureStatuses: Connection['getSignatureStatuses'];
   getTokenAccountBalance(tokenAccount: PublicKey): Promise<{ value: { uiAmount: number | null } | null }>;
 }
 
@@ -142,18 +143,12 @@ export async function depositToPhoenix({ amountUi, wallet, connection }: MovePho
       builtTransaction,
       signAndSendTransaction: wallet.signAndSendTransaction,
     });
-    // The signature exists: the deposit already went out (#1060). A failing
-    // confirm — timeout, RPC down — is an unknown outcome now, never the
-    // money-safe Failed, whose Retry would deposit a second time.
-    try {
-      await connection.confirmTransaction(signature, { commitment: 'confirmed' });
-      return { signature };
-    } catch (err) {
-      console.warn('[move][deposit] confirm failed:', err);
-      throw new MoveStepUnknown(signature);
-    }
+    const verdict = await pollSignature(connection, signature);
+    if (verdict === 'unknown') throw new MoveStepUnknown(signature);
+    if (verdict === 'failed') throw new MoveStepFailed('deposit', PHOENIX_DEPOSIT_FAILED_MESSAGE);
+    return { signature };
   } catch (err) {
-    if (err instanceof MoveStepUnknown) throw err;
+    if (err instanceof MoveStepUnknown || err instanceof MoveStepCancelled || err instanceof MoveStepFailed) throw err;
     throw moveLegError('deposit', PHOENIX_DEPOSIT_FAILED_MESSAGE, err);
   }
 }
@@ -167,18 +162,12 @@ export async function withdrawFromPhoenix({ amountUi, wallet, connection }: Move
       builtTransaction,
       signAndSendTransaction: wallet.signAndSendTransaction,
     });
-    // The signature exists: the withdraw already went out (#1060). A failing
-    // confirm is an unknown outcome now, never the money-in-Phoenix Failed,
-    // whose Retry would withdraw a second time.
-    try {
-      await connection.confirmTransaction(signature, { commitment: 'confirmed' });
-      return { signature };
-    } catch (err) {
-      console.warn('[move][withdraw] confirm failed:', err);
-      throw new MoveStepUnknown(signature);
-    }
+    const verdict = await pollSignature(connection, signature);
+    if (verdict === 'unknown') throw new MoveStepUnknown(signature);
+    if (verdict === 'failed') throw new MoveStepFailed('withdraw', PHOENIX_WITHDRAW_FAILED_MESSAGE);
+    return { signature };
   } catch (err) {
-    if (err instanceof MoveStepUnknown) throw err;
+    if (err instanceof MoveStepUnknown || err instanceof MoveStepCancelled || err instanceof MoveStepFailed) throw err;
     throw moveLegError('withdraw', PHOENIX_WITHDRAW_FAILED_MESSAGE, err);
   }
 }

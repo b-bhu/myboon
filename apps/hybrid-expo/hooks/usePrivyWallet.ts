@@ -25,6 +25,7 @@ export interface PrivyWalletState {
   connected: boolean;
   /** Whether the user is authenticated via Privy (may not have wallet yet) */
   isPrivyUser: boolean;
+  linkedSolanaAddresses: readonly string[];
   /** Privy has finished restoring the session. False until then — do not guess. */
   isReady: boolean;
   /** Whether Privy auth is complete but the embedded wallet is still hydrating/creating */
@@ -65,22 +66,13 @@ export function usePrivyWallet(): PrivyWalletState {
 
   const authenticated = isReady && !!user;
   const walletConnected = isConnected(solanaWallet);
-  const wallet = walletConnected ? solanaWallet.wallets?.[0] ?? null : null;
+  const wallet = authenticated && walletConnected ? solanaWallet.wallets?.[0] ?? null : null;
   const address = wallet?.address ?? null;
   const isPreparing = authenticated && !wallet;
   const solanaWalletStatus = solanaWallet.status;
   const createSolanaWallet = solanaWallet.create;
 
-  // Provisioning is deferred, not automatic. Privy is configured with
-  // `createOnLogin: 'off'` for both chains (providers/PrivyProvider.tsx), so
-  // authenticating creates nothing — a dormant chain has no wallet in existence
-  // and therefore no address that can receive funds by accident.
-  //
-  // `create()` is called from `waitForWallet()` instead, which every caller
-  // reaches only from an explicit Solana-connect intent: the drawer's
-  // email/passkey login flows and `useWallet().connect()`. So logging in through
-  // an EVM application provisions no Solana wallet, while the existing Solana
-  // flows are unchanged from the caller's point of view.
+  // Setup is requested by email login, app-open recovery or an explicit retry.
   const creatingRef = useRef(false);
   const walletWaitersRef = useRef<{ resolve: () => void; reject: (err: Error) => void }[]>([]);
 
@@ -104,6 +96,7 @@ export function usePrivyWallet(): PrivyWalletState {
    */
   const provisionSolanaWallet = useCallback(() => {
     if (!authenticated || solanaWalletStatus !== 'not-created') return;
+    if (!user.linked_accounts?.some((account) => account.type === 'email' || account.type === 'google_oauth')) return;
     if (!createSolanaWallet || creatingRef.current) return;
 
     creatingRef.current = true;
@@ -115,7 +108,7 @@ export function usePrivyWallet(): PrivyWalletState {
         reject(err instanceof Error ? err : new Error('Failed to create Privy wallet'));
       });
     });
-  }, [authenticated, solanaWalletStatus, createSolanaWallet]);
+  }, [authenticated, user, solanaWalletStatus, createSolanaWallet]);
 
   const waitForEmbeddedWallet = useCallback(async () => {
     if (address) return;
@@ -126,15 +119,16 @@ export function usePrivyWallet(): PrivyWalletState {
 
     await new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => {
-        walletWaitersRef.current = walletWaitersRef.current.filter((waiter) => waiter.resolve !== resolve);
+        walletWaitersRef.current = walletWaitersRef.current.filter((waiter) => waiter.resolve !== finish);
         reject(new Error('Privy wallet is still preparing. Please try again in a moment.'));
       }, 15000);
 
+      const finish = () => {
+        clearTimeout(timeout);
+        resolve();
+      };
       walletWaitersRef.current.push({
-        resolve: () => {
-          clearTimeout(timeout);
-          resolve();
-        },
+        resolve: finish,
         reject: (err) => {
           clearTimeout(timeout);
           reject(err);
@@ -204,6 +198,9 @@ export function usePrivyWallet(): PrivyWalletState {
   return {
     connected: authenticated && !!wallet,
     isPrivyUser: authenticated,
+    linkedSolanaAddresses: linkedAccounts.flatMap((account) =>
+      account.type === 'wallet' && account.chain_type === 'solana' && typeof account.address === 'string'
+        ? [account.address] : []),
     isReady,
     isPreparing,
     address,

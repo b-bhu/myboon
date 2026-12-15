@@ -257,9 +257,6 @@ describe('external wallet is the shared adapter and never Privy', () => {
     assert.equal(externalConnectBackend(), 'external_mwa');
     assert.equal(CONNECT_COPY.connectExternal, 'Connect external wallet');
     assert.equal(CONNECT_COPY.externalWallet, 'External wallet');
-    // #1079: the Google row and the missing-extension message are part of the
-    // sheet's own copy — never a wallet provider list.
-    assert.equal(CONNECT_COPY.continueWithGoogle, 'Continue with Google');
     assert.equal(CONNECT_COPY.externalInstall, 'Install Phantom or Solflare to sign in with a wallet.');
     assert.equal(JSON.stringify(CONNECT_COPY).includes('Solana Wallet'), false);
     assert.equal(JSON.stringify(CONNECT_COPY).includes('Seeker'), false);
@@ -499,11 +496,8 @@ describe('ConnectionSheet wires the external path off Privy', () => {
   const sources = scanSources();
 
   it('does not offer a generic Solana Wallet row, or the Privy-creating connect()', () => {
-    // #1079 deliberately drops the loginWithGoogle / "Continue with Google"
-    // ban from this scan: the entry step now offers the Google row, and its
-    // handler calls privy.loginWithGoogle() from useWalletSetup.ts. The
-    // email-code-request scan below still forbids it there.
     for (const { file, text } of sources) {
+      assert.doesNotMatch(text, /Continue with Google|loginWithGoogle/);
       assert.equal(text.includes('Solana Wallet'), false, `${file}: generic Solana Wallet row`);
       assert.equal(text.includes('solana.connect('), false, `${file}: Privy-creating connect()`);
       assert.equal(text.includes('482193'), false, `${file}: demo pin`);

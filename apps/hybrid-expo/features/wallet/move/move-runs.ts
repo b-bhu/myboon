@@ -24,7 +24,7 @@ export async function saveMoveRun(run: MoveRun): Promise<void> {
   await writeAll([run, ...runs.filter((saved) => saved.id !== run.id)]);
 }
 
-/** Every saved run, newest first; unreadable entries are skipped. */
+/** Every saved run, newest first; an unreadable record blocks new sends. */
 export async function loadMoveRuns(): Promise<MoveRun[]> {
   const runs = await readAll();
   // A run with `runningStep` set and no outcome was interrupted before it
@@ -33,6 +33,9 @@ export async function loadMoveRuns(): Promise<MoveRun[]> {
     if (run.runningStep != null && run.failedAt == null && run.unknownAt == null && run.cancelledAt == null) {
       run.unknownAt = run.runningStep;
     }
+    // Older builds persisted Dismiss after one missing RPC response.
+    // A saved signature must be checked again before offering that action.
+    if (run.unknownAt != null && run.stepResults[run.unknownAt]) run.nothingToCheck = undefined;
     return run;
   });
 }
@@ -55,13 +58,14 @@ async function writeAll(runs: MoveRun[]): Promise<void> {
 }
 
 function parseRuns(raw: string | null): MoveRun[] {
-  if (!raw) return [];
+  if (raw === null) return [];
+  // An unreadable pending receipt must never look like an empty wallet.
   let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return [];
+  try { parsed = JSON.parse(raw); }
+  catch { throw new Error('Cannot read saved moves'); }
+  if (!Array.isArray(parsed) || !parsed.every(item => item && Array.isArray(item.steps)
+      && Number.isSafeInteger(item.completed) && Array.isArray(item.stepResults))) {
+    throw new Error('Cannot read saved moves');
   }
-  if (!Array.isArray(parsed)) return [];
-  return parsed.filter((item): item is MoveRun => typeof item === 'object' && item !== null && Array.isArray((item as MoveRun).steps));
+  return parsed;
 }

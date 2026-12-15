@@ -7,12 +7,13 @@
  * rent so the panel can show it before the swipe.
  */
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Connection, type Transaction } from '@solana/web3.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SOLANA_RPC, SOLANA_RPC_WS } from '@/features/perps/pacific.config';
+import { SOLANA_RPC } from '@/features/perps/pacific.config';
 import { useWallet } from '@/hooks/useWallet';
 import { notifyWalletDataChanged } from '@/features/wallet/wallet.refresh';
-import { checkUnresolvedSend, planSendUsdc, sendUsdcOnSolana } from '@/features/wallet/send-transfer';
+import { checkUnresolvedSend, readSavedSend, planSendUsdc, sendUsdcOnSolana } from '@/features/wallet/send-transfer';
 import type { SendStage } from '@/features/wallet/send-panel.state';
 
 export interface SendTransferInputs {
@@ -25,7 +26,7 @@ export interface SendTransferInputs {
   /** The slider is on: valid address and an amount within a known balance. */
   ready: boolean;
   /** Called when a send is confirmed, in the same update that shows done (#1120). */
-  onConfirmed?: () => void;
+  onConfirmed?: (recovered: boolean) => void;
 }
 
 export function useSendTransfer({
@@ -38,13 +39,29 @@ export function useSendTransfer({
 }: SendTransferInputs) {
   const wallet = useWallet();
   const connection = useMemo(
-    () => wallet.connection ?? new Connection(SOLANA_RPC, { commitment: 'confirmed', wsEndpoint: SOLANA_RPC_WS }),
+    () => wallet.connection ?? new Connection(SOLANA_RPC, { commitment: 'confirmed' }),
     [wallet.connection],
   );
   const [stage, setStage] = useState<SendStage>('idle');
   const [tookSeconds, setTookSeconds] = useState(1);
   const [rentLamports, setRentLamports] = useState<number | null>(null);
   const runningRef = useRef(false);
+
+  const recovered = useRef(false);
+  useEffect(() => {
+    recovered.current = false;
+    if (!fromAddress || !toAddress || !amountAtomic) return;
+    let stale = false;
+    void readSavedSend({ storage: AsyncStorage, fromAddress, toAddress, amountAtomic }).then(record => {
+      if (!stale && record && !runningRef.current) {
+        recovered.current = true;
+        setStage('checking');
+      }
+    }).catch(() => {
+      if (!stale && !runningRef.current) setStage('checking');
+    });
+    return () => { stale = true; };
+  }, [fromAddress, toAddress, amountAtomic]);
 
   // The rent line shows before the swipe. It is planned from the address and
   // amount only, so a balance refresh after a send does not change it (#1120).
@@ -94,10 +111,13 @@ export function useSendTransfer({
       return;
     }
     runningRef.current = true;
+    recovered.current = false;
     setStage('pending');
     const startedAt = Date.now();
     try {
       const result = await sendUsdcOnSolana({
+        storage: AsyncStorage,
+        onRecovery: () => { recovered.current = true; },
         fromAddress,
         toAddress,
         amountAtomic,
@@ -108,7 +128,7 @@ export function useSendTransfer({
       if (result.status === 'confirmed') {
         setTookSeconds(Math.max(1, Math.round((Date.now() - startedAt) / 1000)));
         setStage('done');
-        onConfirmed?.();
+        onConfirmed?.(recovered.current);
         notifyWalletDataChanged();
       } else if (result.status === 'cancelled') {
         // The person turned the signature down: nothing was sent, back to the swipe.
@@ -120,7 +140,7 @@ export function useSendTransfer({
         setStage('failed');
       }
     } catch {
-      setStage('failed');
+      setStage('checking');
     } finally {
       runningRef.current = false;
     }
@@ -132,12 +152,14 @@ export function useSendTransfer({
     if (runningRef.current || !fromAddress || !toAddress || !amountAtomic) return;
     runningRef.current = true;
     try {
-      const result = await checkUnresolvedSend({ fromAddress, toAddress, amountAtomic, connection });
+      const result = await checkUnresolvedSend({ storage: AsyncStorage, fromAddress, toAddress, amountAtomic, connection });
       if (result?.status === 'confirmed') {
         setStage('done');
-        onConfirmed?.();
+        onConfirmed?.(recovered.current);
         notifyWalletDataChanged();
-      } else if (result?.status === 'failed') {
+      } else if (!result) {
+        setStage('idle');
+      } else if (result.status === 'failed') {
         setStage('failed');
       }
     } catch {

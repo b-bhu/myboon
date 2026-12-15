@@ -15,29 +15,21 @@
 
 import { CHAIN_BACKENDS, type Chain, type WalletBackend } from '@/features/chain/chain.contract';
 
-/**
- * A row the user can tap. `email` and `google` are two auth methods that both
- * land on the same Privy embedded wallet — which is why Privy is two rows, not
- * one.
- *
- * Passkey was a third; it is disabled in the Privy dashboard, so offering it
- * would fail at the point of tapping.
- */
-export type ConnectOption = 'external_wallet' | 'email' | 'google';
+export type ConnectOption = 'external_wallet' | 'email';
 
 /** Which options each backend contributes. */
 export const BACKEND_OPTIONS: Record<WalletBackend, readonly ConnectOption[]> = {
-  privy_embedded: ['email', 'google'],
+  privy_embedded: ['email'],
   external_mwa: ['external_wallet'],
 };
 
 /** Stable display order, independent of backend resolution preference. */
-const OPTION_ORDER: readonly ConnectOption[] = ['email', 'google', 'external_wallet'];
+const OPTION_ORDER: readonly ConnectOption[] = ['email', 'external_wallet'];
 
 /**
  * Options offered for a chain.
  *
- * Solana -> email + Google + external wallet. EVM -> email + Google, because
+ * Solana -> email + external wallet. EVM -> email, because
  * `CHAIN_BACKENDS.evm` contains no `external_mwa`. The EVM case drops the wallet
  * row and nothing else.
  */
@@ -54,7 +46,7 @@ export function availableOptions(chain: Chain): readonly ConnectOption[] {
  *
  * The backend-derived list plus the Sign-In With Solana row: signed out, the
  * external wallet can *sign in* — it becomes the Privy account — so the wallet
- * row stands alongside email and Google on every sheet the Polymarket gates
+ * row stands alongside email on every sheet the Polymarket gates
  * open, including `'evm'`. `CHAIN_BACKENDS` and `availableOptions` are
  * untouched: no external EVM transport exists, `external_mwa` still cannot
  * reach EVM, and the wallet row stays out of every signed-in `'evm'` sheet.
