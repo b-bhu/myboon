@@ -38,7 +38,7 @@ export default function BoonLanding() {
               </div>
               <header className={s.header}>
                 <span className="sr-only">MyBoon</span>
-                <span className={s.sample} aria-hidden>Sample story</span>
+                <span className={s.sample} aria-hidden>Dec 7 · Replay</span>
                 <a href={STORE_URL} className={s.install}>Get MyBoon <Arrow /></a>
               </header>
               <a className={s.payoff} href={STORE_URL} aria-label="Get MyBoon on the Solana dApp Store" />
@@ -73,13 +73,14 @@ export default function BoonLanding() {
         <section id="try" className={s.summary} tabIndex={-1} aria-labelledby="caught-up">
           <div>
             <h2 id="caught-up">Every move has a story.</h2>
-            <p>The MyBoon Feed connects headlines with price moves. Follow a story as it unfolds, then open Solana apps like Jupiter and Phoenix right inside MyBoon.</p>
+            <p>Bitcoin rallied hours before the White House called for a rate cut. The MyBoon Feed puts headlines, posts and price moves in order so you can see what happened first. Then open apps like Jupiter and Phoenix right inside MyBoon.</p>
+            <a className={s.source} href={`${X_URL}/status/2129752886628520022`}>Read the December 7 post on X <Arrow /></a>
           </div>
           <a href={STORE_URL} className={s.install}>Get MyBoon <Arrow /></a>
         </section>
       </main>
       <footer className={s.footer}>
-        <span>© 2026 MyBoon · Example data shown · Not financial advice.</span>
+        <span>© 2026 MyBoon · Illustrated example · Not financial advice.</span>
         <nav aria-label="MyBoon links">
           <a href={X_URL}>X @myboonapp</a>
           <PolicyLinks />

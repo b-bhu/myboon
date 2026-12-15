@@ -8,9 +8,40 @@ export const cuts = [0, 120, 192, 360, 528, 660, 792] as const
 export const frames = cuts[cuts.length - 1]
 const fps = 24
 
+// Scroll landmarks are independent of clip cuts. The final landmark matches
+// the 13 screens of travel in BoonLanding.module.css.
+const chapters = [
+  { at: 0, frame: 1 },      // Wake and pickup
+  { at: 2.5, frame: 195 },  // Noise
+  { at: 5.5, frame: 302 },  // Connect
+  { at: 7, frame: 397 },    // Developing story
+  { at: 9.5, frame: 528 },  // Action
+  { at: 11.5, frame: 663 }, // Coffee
+  { at: 13, frame: frames },
+]
+const speeds = chapters.slice(1).map(({ frame, at }, i) =>
+  (frame - chapters[i].frame) / (at - chapters[i].at),
+)
+// Share a speed at each join. The harmonic mean keeps the cubic monotone
+// even where a short, fast chapter flows into a longer reading beat.
+const tangents = chapters.map((_, i) => {
+  if (i === 0) return speeds[0]
+  if (i === speeds.length) return speeds[i - 1]
+  return 2 / (1 / speeds[i - 1] + 1 / speeds[i])
+})
+
 export function frameAt(position: number, distance: number) {
   if (distance <= 0 || position <= 0) return 1
-  return Math.max(2, Math.min(frames, 1 + Math.round((position / distance) * (frames - 1))))
+  if (position >= distance) return frames
+  const travel = position / distance * chapters[chapters.length - 1].at
+  const i = chapters.findIndex(chapter => travel <= chapter.at)
+  const start = chapters[i - 1], end = chapters[i]
+  const span = end.at - start.at
+  const t = (travel - start.at) / span
+  // Cubic Hermite interpolation passes through each chapter's exact frame.
+  const frame = start.frame + (end.frame - start.frame) * t * t * (3 - 2 * t)
+    + span * t * (1 - t) * ((1 - t) * tangents[i - 1] - t * tangents[i])
+  return Math.max(2, Math.round(frame))
 }
 
 export function clipAt(frame: number, screen: Screen) {
@@ -66,6 +97,6 @@ export function overlayAt(frame: number, still: boolean) {
   return {
     intro: still ? Number(frame < 215) : 1 - t * t * (3 - 2 * t),
     payoff: frame >= (still ? 657 : 724),
-    sample: still ? frame >= 215 && frame < 525 : frame >= 193 && frame <= 490,
+    sample: still ? frame >= 215 && frame < 525 : frame >= 193 && frame <= 540,
   }
 }

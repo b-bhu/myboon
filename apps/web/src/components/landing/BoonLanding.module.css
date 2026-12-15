@@ -34,7 +34,9 @@
 
 .skip:focus { transform: none; }
 
-.track[data-motion='direct'], .track[data-motion='full'] { height: 950svh; }
+/* Subtracting the sticky viewport leaves 13 screens of travel, even as
+   mobile browser controls expand or collapse. */
+.track[data-motion='direct'], .track[data-motion='full'] { height: calc(1300svh + 100dvh); }
 .track[data-motion='lite'] { height: 560svh; }
 
 .viewport {
@@ -229,6 +231,16 @@
   text-wrap: balance;
 }
 .summary p { max-width: 60ch; margin-top: 16px; color: var(--c-textDim); line-height: 1.55; text-wrap: pretty; }
+.source {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 8px;
+  gap: .4em;
+  color: var(--c-accent);
+}
+.source:hover { text-decoration: underline; text-underline-offset: .2em; }
+
 .summary .install { min-height: 52px; }
 
 .footer {

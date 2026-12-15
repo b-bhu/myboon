@@ -8,9 +8,34 @@ test('even a small scroll leaves the opening, clamped at both ends', () => {
   assert.equal(frameAt(-12, 6800), 1)
   assert.equal(frameAt(0, 6800), 1)
   assert.equal(frameAt(0.5, 6800), 2)
-  assert.equal(frameAt(3400, 6800), 397)
   assert.equal(frameAt(7000, 6800), 792)
   assert.equal(frameAt(10, 0), 1)
+})
+
+test('scrolling lands exactly on the six chapter starts and the last frame', () => {
+  const points = [0, 2.5, 5.5, 7, 9.5, 11.5, 13]
+  const expected = [1, 195, 302, 397, 528, 663, 792]
+  for (const height of [375, 844, 1080]) {
+    const forward = points.map(n => frameAt(n * height, 13 * height))
+    const back = [...points].reverse().map(n => frameAt(n * height, 13 * height))
+    assert.deepEqual(forward, expected)
+    assert.deepEqual(back, [...expected].reverse())
+  }
+})
+
+test('scrubbing reaches every frame in order and does not stop or lurch at joins', () => {
+  const distance = 13_000
+  let previous = 1
+  for (let pixel = 1; pixel <= distance; pixel++) {
+    const current = frameAt(pixel, distance)
+    assert.ok(current === previous || current === previous + 1)
+    previous = current
+  }
+  for (const join of [2500, 5500, 7000, 9500, 11500]) {
+    const before = frameAt(join, distance) - frameAt(join - 100, distance)
+    const after = frameAt(join + 100, distance) - frameAt(join, distance)
+    assert.ok(before > 0 && after > 0 && Math.abs(before - after) <= 1)
+  }
 })
 
 test('each clip begins and ends inside its own media duration', () => {
@@ -42,6 +67,15 @@ test('still and motion payoffs are actionable only when their CTA appears', () =
     assert.equal(overlayAt(397, still).sample, true)
     assert.equal(overlayAt(frames, still).sample, false)
   }
+})
+
+test('the replay date stays with the story until the paper folds away', () => {
+  assert.equal(overlayAt(192, false).sample, false)
+  assert.equal(overlayAt(193, false).sample, true)
+  assert.equal(overlayAt(528, false).sample, true)
+  assert.equal(overlayAt(541, false).sample, false)
+  assert.equal(overlayAt(500, true).sample, true)
+  assert.equal(overlayAt(525, true).sample, false)
 })
 
 test('reduced motion scrubs the actual clips in both directions without drift or autoplay', () => {
