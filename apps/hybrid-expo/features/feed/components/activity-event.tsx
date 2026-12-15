@@ -7,6 +7,7 @@ import { timeAgoLong } from '../feed-wallets';
 import { formatFeedUsd } from '../feed-format';
 import { FEED_TOKENS, monoFontFamily } from '../feed-design';
 import { readEvent } from '../activity-timeline';
+import { ActivityContext } from './activity-context';
 import { FeedSheet } from './ui/FeedSheet';
 
 const c = FEED_TOKENS.colors;
@@ -127,7 +128,7 @@ function Fact({ fact, open }: { fact: ActivityEvent['facts'][number]; open: (min
   </Pressable>;
 }
 
-function Evidence({ event, open }: { event: ActivityEvent; open: (mint: string) => void }) {
+function Evidence({ event, active, open }: { event: ActivityEvent; active: boolean; open: (mint: string) => void }) {
   const previous = event.pressure?.previousSellPct;
   const mint = event.mint;
   return <>
@@ -140,25 +141,27 @@ function Evidence({ event, open }: { event: ActivityEvent; open: (mint: string) 
     {previous != null && <View><Text style={s.heading}>Previous hour</Text><Pressure sell={previous} /></View>}
     <Text style={s.caption}>{localDates(event.coverage)}</Text>
     <Text style={s.caption}>{event.attribution} · {new Date(event.observedAt).toLocaleString()}</Text>
+    {active && <ActivityContext event={event} />}
     {validMint(mint) && <Pressable accessibilityRole="button" style={s.link} onPress={() => open(mint)}>
       <Text style={s.action}>{(event.symbol ? event.symbol + ' · ' : '') + 'Token details and chart'}</Text>
     </Pressable>}
   </>;
 }
 
-export function ActivityEventSheet({ id, close, open }: {
-  id: string; close: () => void; open: (mint: string) => void;
+export function ActivityEventSheet({ id, active = true, expectedMint, close, open }: {
+  id: string; active?: boolean; expectedMint?: string; close: () => void; open: (mint: string) => void;
 }) {
   const [attempt, retry] = useState(0);
   const [event, set] = useState<ActivityEvent | null>();
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     void readEvent(id, controller.signal).catch(() => null).then(result => {
-      if (!controller.signal.aborted) set(result);
+      if (!controller.signal.aborted) set(expectedMint && result?.mint !== expectedMint ? null : result);
     });
     return () => controller.abort();
-  }, [id, attempt]);
-  return <FeedSheet visible onClose={close}>
+  }, [active, id, attempt, expectedMint]);
+  return <FeedSheet visible={active} onClose={close}>
     <View style={s.detail}>
       <View style={s.row}>
         <Text accessibilityRole="header" style={s.heading}>Market activity</Text>
@@ -168,7 +171,7 @@ export function ActivityEventSheet({ id, close, open }: {
         set(undefined);
         retry(n => n + 1);
       }}><Text style={s.action}>Event unavailable · Retry</Text></Pressable>
-        : event?.id === id ? <Evidence event={event} open={mint => { close(); open(mint); }} />
+        : event?.id === id ? <Evidence event={event} active={active} open={open} />
           : <Text style={s.caption}>Loading event…</Text>}
     </View>
   </FeedSheet>;

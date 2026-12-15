@@ -6,7 +6,7 @@ import { createCalendarRoutes } from '../calendar/routes.js'
 import { createCoingeckoClient } from '../coingecko/client.js'
 import { createEditorialShortlist } from '../coingecko/shortlist.js'
 import { createMarketReadRoutes } from '../coingecko/market-routes.js'
-import { activityRoutes } from '../activity-engine/routes.js'
+import { activityRoutes, latestActivityEvent } from '../activity-engine/routes.js'
 import { discoveryRoutes } from '../coingecko/discovery-routes.js'
 import { sentimentSource } from '../activity-engine/sentiment.js'
 import { createDestinations } from '../latest-updates/destinations.js'
@@ -148,7 +148,6 @@ export function createApp(config: ApiConfig, options: {
   })
   const editorialAssets = createEditorialShortlist(coingecko)
   app.route('/',discoveryRoutes(coingecko, { sentiment: sentimentSource(coingecko) }))
-  app.route('/', activityRoutes(coingecko))
   app.route('/', createMarketReadRoutes({
     client: coingecko, supabaseUrl: config.supabaseUrl, serviceRoleKey: config.supabaseServiceRoleKey,
   }))
@@ -213,9 +212,15 @@ export function createApp(config: ApiConfig, options: {
   }))
   // One Phoenix upstream (caches + SDK clients) shared by the routes and the wallet summary.
   const phoenixUpstream = createPhoenixUpstream(config.phoenix ?? createPhoenixConfig())
+  const phoenixActive = async (symbol: string) =>
+    (await phoenixUpstream.getMarketByVenueSymbol(symbol))?.market.marketStatus === 'active'
+  const activityContext = {
+    supabaseUrl: config.supabaseUrl, serviceRoleKey: config.supabaseServiceRoleKey, phoenix: phoenixActive,
+  }
+  app.route('/', activityRoutes(coingecko, activityContext))
   app.route('/',createDestinations({
-    supabaseUrl:config.supabaseUrl, serviceRoleKey:config.supabaseServiceRoleKey,
-    phoenix:async symbol=>(await phoenixUpstream.getMarketByVenueSymbol(symbol))?.market.marketStatus==='active',
+    ...activityContext,
+    activityEvent: mint => latestActivityEvent(coingecko, mint),
     active:async mint=>{
       const heatmap=await heatmapService.getHeatmap('24h')
       if (heatmap.status==='unavailable') throw new Error('Activity unavailable')

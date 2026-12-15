@@ -1551,7 +1551,7 @@ test('Calendar warm link on a mounted Feed selects the new event once and honour
     './components/FeedHeader': {},
     './components/ui/SegmentedTabs': { SegmentedTabs: host('Tabs') },
     './components/latest-list': { LatestList: host('Latest') },
-    './ActivityScreen': {}, './AllStoriesScreen': {},
+    './ActivityScreen': { __esModule: true, default: host('Activity') }, './AllStoriesScreen': {},
     './CalendarScreen': { __esModule: true, default: host('Calendar') },
   } }), 'FeedTabs');
   const props = { active: true, bottomPadding: 0 };
@@ -1572,6 +1572,23 @@ test('Calendar warm link on a mounted Feed selects the new event once and honour
   assert.equal(tabs().value, 'Calendar');
   assert.equal(calendar().day, params.day);
   assert.equal(calendar().eventId, 'second');
+  params = { tab: 'Activity', mint: 'So11111111111111111111111111111111111111112', activityEventId: 'trade-123' };
+  await render();
+  assert.equal(tabs().value, 'Activity');
+  assert.equal(renderer.root.findByType('Activity' as never).props.eventId, 'trade-123');
+  await act(() => tabs().onChange('Latest'));
+  await render();
+  assert.equal(tabs().value, 'Latest');
+  params = { ...params, activityEventId: 'trade-124' };
+  await render();
+  assert.equal(renderer.root.findByType('Activity' as never).props.eventId, 'trade-124');
+  params = { ...params, activityEventId: '../wrong' };
+  await render();
+  assert.equal(renderer.root.findByType('Activity' as never).props.eventId, undefined);
+  params = { tab: 'Latest', updateId: 'b62a4dd9-7934-42d6-bd2c-1ff614a54100' };
+  await render();
+  assert.equal(tabs().value, 'Latest');
+  assert.equal(renderer.root.findByType('Latest' as never).props.updateId, params.updateId);
   await act(() => renderer.unmount());
 });
 
@@ -1727,6 +1744,7 @@ function activityScreen(readFeed: (path: string) => Promise<unknown> = async () 
     mocks['../feed-design'] = { FEED_TOKENS: { colors: TOKEN_COLORS }, monoFontFamily: () => 'mono' };
     mocks['../feed-tokens'] = { FEED_TOKENS: { colors: TOKEN_COLORS } };
     mocks['../activity-timeline'] = loadFeedModule('./activity-timeline.ts', { mocks });
+    mocks['./activity-context'] = { ActivityContext: () => null };
     mocks['./activity-event'] = mocks['./components/activity-event'] = loadFeedModule('./components/activity-event.tsx', { mocks });
     mocks['./components/activity-timeline'] = loadFeedModule('./components/activity-timeline.tsx', { mocks });
   }
@@ -1903,6 +1921,7 @@ test('Activity timeline retains the reading position and isolates event retries 
   assert.match(labels(), /Classified swaps only.*Trades17Previous hourBuy 100%Sell 0%.*One pool.*Source/);
   await tap('SOL · Token details and chart');
   assert.equal(JSON.stringify(routes), JSON.stringify([{ pathname: '/token/[mint]', params: { mint: trade.mint } }]));
+  await tap('Close');
   await tap('Show latest activity');
   assert.match(labels(), /New activity/);
   assert.doesNotMatch(labels(), /Sellers lead/);

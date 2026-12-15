@@ -95,3 +95,20 @@ test('history is bounded across refreshes', async () => {
   assert.equal(engine.diagnostics().retained, 500)
   assert.equal(engine.detail(start + '_299'), undefined)
 })
+
+test('Exact reverse links use newest retained observations without collecting or matching tickers', async () => {
+  let now = start
+  const mint = 'So11111111111111111111111111111111111111112'
+  const engine = createActivityEngine(client, [async () => [
+    { ...event('first', start - 10), mint },
+    { ...event('latest', start - 1), mint },
+    { ...event('lookalike', start), symbol: 'SOL', mint: mint.toLowerCase() },
+  ]], () => now)
+  assert.equal(engine.latestByMint(mint), undefined)
+  await engine.timeline()
+  assert.equal(engine.latestByMint(mint), 'latest')
+  assert.equal(engine.latestByMint('SOL'), undefined)
+  now += 86_400_000 - 1
+  assert.equal(engine.latestByMint(mint), undefined)
+  assert.equal(engine.diagnostics().attempts, 1)
+})

@@ -31,27 +31,35 @@ function component(path: string, mocks: Record<string, unknown>) {
   return exports;
 }
 
-async function render(event: unknown) {
+async function render(event: unknown, expectedMint?: string) {
   const mocks: Record<string, unknown> = {
     react: React,
     'react-native': { View: 'View', Pressable: 'Pressable', Text: 'Text', StyleSheet: { create: (s: unknown) => s } },
     '../feed-design': { FEED_TOKENS: { colors: { up: 'green' } }, monoFontFamily: () => 'mono' },
     '../feed-format': { formatFeedUsd }, '../feed-wallets': { timeAgoLong: () => '1h ago' },
-    '../../token-detail/state': { validMint }, './ui/FeedSheet': { FeedSheet: 'Sheet' },
+    '../../token-detail/state': { validMint }, './activity-context': { ActivityContext: () => null },
+    './ui/FeedSheet': { FeedSheet: 'Sheet' },
     '@expo/vector-icons/MaterialIcons': { default: 'Icon' },
     '@/lib/api': { resolveApiBaseUrl: () => '', fetchWithTimeout: async () => ({ ok: true, json: async () => event }) },
   };
   mocks['../activity-timeline'] = component('./activity-timeline.ts', mocks);
   const Sheet = component('./components/activity-event.tsx', mocks).ActivityEventSheet as
-    React.ComponentType<{ id: string; close: () => void; open: (mint: string) => void }>;
+    React.ComponentType<{ id: string; expectedMint?: string; close: () => void; open: (mint: string) => void }>;
   const actions: string[] = [];
   let view!: ReactTestRenderer;
   await act(async () => {
-    view = create(<Sheet id={sample.id} close={() => actions.push('close')} open={value => actions.push(value)} />);
+    view = create(<Sheet id={sample.id} expectedMint={expectedMint} close={() => actions.push('close')} open={value => actions.push(value)} />);
   });
   const labels = view.root.findAllByType('Text' as never).map(node => node.children.join('')).join('|');
   return { labels, actions, view, close: () => act(() => view.unmount()) };
 }
+
+test('Activity event links reject a valid event for a different mint', async () => {
+  const { labels, close } = await render({ ...sample, mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN' }, mint);
+  assert.match(labels, /Event unavailable/);
+  assert.doesNotMatch(labels, /DEXs lead/);
+  await close();
+});
 
 test('Activity sector evidence scales bars, opens only mint-backed facts and keeps scope', async () => {
   const { labels, view, actions, close } = await render(sample);
@@ -61,7 +69,7 @@ test('Activity sector evidence scales bars, opens only mint-backed facts and kee
   const links = view.root.findAllByType('Pressable' as never).filter(n => n.props.accessibilityHint);
   assert.equal(links.length, 1);
   await act(() => { links[0].props.onPress(); });
-  assert.deepEqual(actions, ['close', mint]);
+  assert.deepEqual(actions, [mint]);
   await close();
 });
 

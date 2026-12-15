@@ -190,7 +190,7 @@ function List({path}:{path:string}){
 export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
   active: boolean; mint?: string; eventId?: string; onOpenEvent?: (id?: string) => void;
 }){
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | undefined>(eventId);
   const id = onOpenEvent ? eventId : selected;
   const choose = onOpenEvent ?? setSelected;
   const [interval,select]=useState<HeatmapInterval>('24h');
@@ -205,11 +205,11 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
     if(route) router.push(route);
   }
   useEffect(()=>{
-    if(active && mint && mint!==opened && tokens.some(t=>t.address===mint)){
+    if(active && !eventId && mint && mint!==opened && tokens.some(t=>t.address===mint)){
       mark(mint);
       open(mint);
     }
-  },[active,mint,opened,tokens]);
+  },[active,eventId,mint,opened,tokens]);
   const header = <View style={s.page}>
     <View style={s.row}>
     <Text style={[s.title, { fontSize: 16, flexShrink: 1 }]}>Solana heatmap</Text>
@@ -244,7 +244,8 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
   </Active.Provider>;
   return <View style={{ flex: 1 }}>
     <ActivityTimeline active={active} header={header} legacy={legacy} walletSample={walletSample} onOpenEvent={choose} />
-    {active && id && <ActivityEventSheet key={id} id={id} close={() => choose(undefined)} open={open} />}
+    {id && <ActivityEventSheet key={id} id={id} active={active} expectedMint={id === eventId ? mint : undefined}
+      close={() => choose(undefined)} open={open} />}
   </View>;
 }
 const s=StyleSheet.create({

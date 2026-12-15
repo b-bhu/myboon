@@ -26,7 +26,7 @@ const tabs = ['Latest', 'Stories', 'Calendar', 'Activity'].map(label => ({ key: 
 export function FeedTabs({ active, bottomPadding, onScroll }: {
   active: boolean; bottomPadding: number; onScroll?: ScrollViewProps['onScroll'];
 }) {
-  const raw = useLocalSearchParams<{ widget?: string; observed?: string; expires?: string; status?: string; tab?: string; updateId?: string; eventId?: string; day?: string; mint?: string }>();
+  const raw = useLocalSearchParams<{ widget?: string; observed?: string; expires?: string; status?: string; tab?: string; updateId?: string; eventId?: string; day?: string; mint?: string; activityEventId?: string }>();
   // Resolve a widget at entry. Expiry during reading must not close an open sheet.
   const { widget, tab: targetTab, observed, expires, status, updateId, day, eventId, mint } = raw;
   const params: typeof raw = useMemo(() => {
@@ -34,17 +34,23 @@ export function FeedTabs({ active, bottomPadding, onScroll }: {
     return widget === '1' ? widgetTarget(target) : target;
   }, [widget, targetTab, observed, expires, status, updateId, day, eventId, mint]);
   const calendarEntry = targetTab === 'Calendar' ? JSON.stringify([day, eventId, observed, expires]) : undefined;
+  const activityId = widget !== '1' && targetTab === 'Activity' && typeof mint === 'string'
+    && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint) && typeof raw.activityEventId === 'string'
+    && /^[a-zA-Z0-9_-]{1,180}$/.test(raw.activityEventId) ? raw.activityEventId : undefined;
+  const activityEntry = targetTab === 'Activity' ? JSON.stringify([params.mint, activityId, observed]) : undefined;
   const initial = tabs.find(value => value.key === params.tab)?.key ?? 'Latest';
   const [tab, setTab] = useState(initial);
   const [foreground, setForeground] = useState(AppState.currentState !== 'background');
   const [visited, setVisited] = useState([initial]);
   const storageKey = useReadingKey();
   // A warm Android intent can update the params of an existing Feed route.
+  const latestEntry = targetTab === 'Latest' ? params.updateId : undefined;
   useEffect(() => {
-    if (!calendarEntry) return;
-    setVisited(names => names.includes('Calendar') ? names : [...names, 'Calendar']);
-    setTab('Calendar');
-  }, [calendarEntry]);
+    const target = calendarEntry ? 'Calendar' : activityEntry ? 'Activity' : latestEntry ? 'Latest' : null;
+    if (!target) return;
+    setVisited(names => names.includes(target) ? names : [...names, target]);
+    setTab(target);
+  }, [calendarEntry, activityEntry, latestEntry]);
   useEffect(() => {
     const listener = AppState.addEventListener('change', state => setForeground(state === 'active'));
     return () => listener.remove();
@@ -62,7 +68,7 @@ export function FeedTabs({ active, bottomPadding, onScroll }: {
         {name === 'Latest' ? <LatestList updateId={params.updateId} storageKey={storageKey} active={visible} bottomPadding={bottomPadding} onScroll={onScroll} />
           : name === 'Stories' ? <StoryMosaicList active={visible} />
           : name === 'Calendar' ? <CalendarScreen key={calendarEntry} active={visible} embedded day={params.day} eventId={params.eventId} />
-          : <ActivityScreen active={visible} mint={params.mint} />}
+          : <ActivityScreen key={activityEntry} active={visible} mint={params.mint} eventId={activityId} />}
       </View>;
     })}
   </View>;

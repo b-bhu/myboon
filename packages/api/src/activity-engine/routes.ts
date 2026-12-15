@@ -2,6 +2,7 @@ import type { ActivityKind } from '@myboon/shared/activity-engine'
 import { Hono } from 'hono'
 import type { CoingeckoClient } from '../coingecko/client.js'
 import { createActivityEngine, type Source } from './engine.js'
+import { createActivityContext, type ActivityContextOptions } from './context.js'
 import { discovery } from './discovery.js'
 import { liquidity } from './liquidity.js'
 import { wallets } from './wallets.js'
@@ -19,10 +20,15 @@ const collectors: Source[] = [
   { collect: wallets, cadenceMs: 15 * 60_000 },
 ]
 
-export function activityRoutes(client: CoingeckoClient) {
+export function latestActivityEvent(client: CoingeckoClient, mint: string): string | undefined {
+  return engines.get(client)?.latestByMint(mint)
+}
+
+export function activityRoutes(client: CoingeckoClient, context?: ActivityContextOptions) {
   const app = new Hono()
   const engine = engines.get(client) ?? createActivityEngine(client, collectors)
   engines.set(client, engine)
+  if (context) app.route('/', createActivityContext(engine.detail, context))
   app.get('/market/activity/timeline', async c => {
     const { kind, cursor } = c.req.query()
     if (kind !== undefined && !kinds.has(kind as ActivityKind)) return c.json({ error: 'Invalid kind' }, 400)

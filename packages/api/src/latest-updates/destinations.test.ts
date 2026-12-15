@@ -72,7 +72,7 @@ test('public visibility gates independent venue reads and a transient venue outa
 const updatePath = '/feed/destinations?subjectType=update&subjectId=' + subject.subjectId
 const occurrence = { source_event_id: 'backpack:economic:' + 'a'.repeat(24), release_date: '2026-02-28' }
 
-function fixture() {
+function fixture(activityEvent?: (mint: string) => string | undefined) {
   const seen: string[] = []
   const state = {
     active: true, public: true, calendarFails: false, storyFails: false, activityFails: false,
@@ -85,6 +85,7 @@ function fixture() {
   }
   const app = createDestinations({
     supabaseUrl:'https://example.invalid',serviceRoleKey:'test',reviewed:'[]',
+    activityEvent,
     phoenix: async symbol => { seen.push(symbol); return state.active },
     jupiter: async mint => { seen.push('jupiter'); return mint === SOL_MINT },
     active: async mint => {
@@ -298,4 +299,34 @@ test('a Story with ranked SOL retains mint actions when Activity fails and retri
   assert.deepEqual(next.related,[{kind:'activity',id:SOL_MINT}])
   assert.deepEqual(next.actions,[])
   assert.deepEqual(seen,['entities','public_story_items','entity_assets','activity'])
+})
+
+test('Updates and Stories prefer a retained event only after public ownership checks and for Activity retries', async () => {
+  let current: string | undefined = 'observed-1'
+  const lookups: string[] = []
+  const { app, seen, state } = fixture(mint => { lookups.push(mint); return current })
+  const story = '/feed/destinations?subjectType=story&subjectId=report&assetId=solana'
+  const update = updatePath + '&assetId=solana'
+  state.activityFails = true
+  for (const path of [story, update]) {
+    const body = await (await app.request(path + '&retry=activity')).json()
+    assert.deepEqual(body.related, [{ kind:'activity', id:SOL_MINT, activityEventId:current }])
+    assert.equal(body.partial, false)
+  }
+  assert.ok(!seen.includes('activity'))
+  await app.request(story + '&retry=phoenix')
+  await app.request(updatePath + '&assetId=wrapped-bitcoin&retry=activity')
+  state.public = false
+  assert.equal((await app.request(story + '&retry=activity')).status, 404)
+  state.public = true
+  state.assets.pop()
+  assert.equal((await app.request(update + '&retry=activity')).status, 404)
+  assert.deepEqual(lookups, [SOL_MINT, SOL_MINT])
+
+  current = undefined
+  state.activityFails = false
+  state.assets.push({asset_key:'solana', instrument_id:null, action_kinds:[]})
+  const fallback = await (await app.request(story + '&retry=activity')).json()
+  assert.deepEqual(fallback.related, [{ kind:'activity', id:SOL_MINT }])
+  assert.equal(seen.at(-1), 'activity')
 })

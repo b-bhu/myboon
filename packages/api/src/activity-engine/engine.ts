@@ -89,6 +89,11 @@ export function createActivityEngine(client: CoingeckoClient, collectors: Source
 
   return {
     diagnostics: () => ({ ...counters, retained: history.length }),
+    latestByMint(mint: string) {
+      // History is newest first and bounded. Destination reads never trigger collection.
+      const cutoff = clock() - DAY
+      return history.find(e => e.time > cutoff && e.event.mint === mint)?.event.id
+    },
     detail(id: string) {
       expire(clock())
       return history.find(e => e.event.id === id)?.event

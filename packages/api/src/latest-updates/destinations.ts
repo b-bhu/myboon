@@ -13,12 +13,13 @@ interface Options {
   serviceRoleKey:string
   phoenix:(symbol:string)=>Promise<boolean>
   active:(mint:string)=>Promise<boolean>
+  activityEvent?:(mint:string)=>string|undefined
   jupiter?:(mint:string)=>Promise<boolean>
   read?:Reader
   reviewed?:string
   venueReaders?:ReviewedReaders
 }
-type Related = {kind:'story'|'calendar'|'activity',id:string,date?:string}
+type Related = {kind:'story'|'calendar',id:string,date?:string} | {kind:'activity',id:string,activityEventId?:string}
 const slug = /^[a-z0-9][a-z0-9-]{0,95}$/
 // Keep in sync with /stories/:storySlug.
 const storySlug = /^[a-z0-9](?:[a-z0-9-]{0,126}[a-z0-9])?$/
@@ -112,14 +113,18 @@ export function createDestinations(options:Options) {
         const [spot, perps, activity] = await Promise.all([
           mint && approved.some(k => k === 'swap' || k === 'spot') && check('jupiter', () => jupiter(mint)),
           symbol && approved.includes('perps') && check('phoenix', () => options.phoenix(symbol)),
-          mint && check('activity', () => options.active(mint)),
+          mint && check('activity', async (): Promise<Related | undefined> => {
+            const activityEventId = options.activityEvent?.(mint)
+            if (activityEventId) return { kind:'activity', id:mint, activityEventId }
+            if (await options.active(mint)) return { kind:'activity', id:mint }
+          }),
         ])
         if (spot && mint) {
           if (approved.includes('swap')) actions.push({kind:'swap',label:'Swap '+identity.symbol+' on Jupiter',mint})
           if (approved.includes('spot')) actions.push({kind:'spot',label:'Trade '+identity.symbol+' spot',mint})
         }
         if (perps && symbol) actions.push({kind:'perps',label:symbol+' perpetual on Phoenix',symbol:symbol+'-PERP'})
-        if (activity && mint) related.push({kind:'activity',id:mint})
+        if (activity) related.push(activity)
       }
       const extras = await resolveReviewedLinks(links.filter(link => wants(link.kind)), {
         subjectType: story ? 'story' : 'update', subjectId,
