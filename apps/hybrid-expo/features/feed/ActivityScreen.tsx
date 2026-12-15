@@ -331,6 +331,7 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
   return <Active.Provider value={active}><View style={{ flex: 1 }}>
     <ActivityTimeline active={active} header={header} legacy={legacy} reports={reports} onOpenEvent={choose} />
     {id && <ActivityEventSheet key={id} id={id} active={active} expectedMint={id === eventId ? mint : undefined}
+      onWithdrawn={id === eventId ? choose : undefined}
       explore={event => <EventExploration key={event.id} event={event} />} close={() => choose(undefined)} open={open} />}
   </View></Active.Provider>;
 }

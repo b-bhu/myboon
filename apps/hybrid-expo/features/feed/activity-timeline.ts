@@ -30,9 +30,10 @@ async function request(path: string, signal: AbortSignal) {
   return fetchWithTimeout(resolveApiBaseUrl() + '/market/activity/' + path, { signal });
 }
 
-export async function readEvent(id: string, signal: AbortSignal): Promise<ActivityEvent> {
+export async function readEvent(id: string, signal: AbortSignal): Promise<ActivityEvent | null> {
   if (!validId(id)) throw Error('Invalid event');
   const response = await request('events/' + id, signal);
+  if (response.status === 404 || response.status === 410) return null;
   if (!response.ok) throw Error('Event unavailable');
   const event = await response.json();
   if (!validEvent(event) || event.id !== id) throw Error('Invalid response');

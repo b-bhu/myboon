@@ -17,3 +17,13 @@ test('notification data carries typed public identifiers only', () => {
   const target = { kind: 'calendar', eventId: 'backpack:economic:' + 'a'.repeat(24), day: '2026-12-12' };
   assert.deepEqual(alertRoute(target), { pathname: '/feed', params: { eventId: target.eventId, day: target.day, tab: 'Calendar' } });
 });
+
+test('Activity notifications bind the exact event and ignore arbitrary navigation fields', () => {
+  const mint = 'So11111111111111111111111111111111111111112';
+  const data = { kind: 'activity', activityEventId: 'trade-1', mint, tab: 'Swap', url: '/wallet', private: 'secret' };
+  assert.deepEqual(alertRoute(data), { pathname: '/feed', params: { tab: 'Activity', activityEventId: 'trade-1', mint } });
+  for (const overrides of [{ activityEventId: undefined }, { activityEventId: '../swap' }, { mint: 'A'.repeat(32) }])
+    assert.deepEqual(alertRoute({ ...data, ...overrides }), { pathname: '/feed', params: { tab: 'Activity' } });
+  assert.equal(alertRoute({ kind: 'latest', updateId: '-'.repeat(36) }), '/feed');
+  assert.equal(alertRoute({ kind: 'calendar', day: '2026-02-31', eventId: 'backpack:economic:' + 'a'.repeat(24) }), '/feed');
+});

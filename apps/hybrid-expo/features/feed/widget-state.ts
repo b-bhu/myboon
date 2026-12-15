@@ -11,7 +11,7 @@ export function widgetTarget(input: Record<string, unknown>, now = Date.now()) {
   const tab: WidgetMode = input.tab === 'Calendar' || input.tab === 'Activity' ? input.tab : 'Latest';
   const observed = timestamp(input.observed);
   const ttl = tab === 'Latest' ? 86400000 : 3600000;
-  if ((input.status !== undefined && input.status !== 'ready') || !Number.isSafeInteger(observed) ||
+  if (tab !== input.tab || (input.status !== undefined && input.status !== 'ready') || !Number.isSafeInteger(observed) ||
       observed > now || now - observed > ttl) return { tab };
   if (tab === 'Calendar') {
     // Android can delay refreshes. Recheck the occurrence independently of the source age.
@@ -22,6 +22,7 @@ export function widgetTarget(input: Record<string, unknown>, now = Date.now()) {
       date.getSeconds() === 59 && date.getMilliseconds() === 999;
     if (input.day !== date.toISOString().slice(0, 10) && !(allDay && input.day === localDateKey(date))) return { tab };
   }
-  const route = alertRoute({ ...input, kind: tab.toLowerCase() });
-  return typeof route === 'string' ? { tab } : { tab, ...route.params };
+  // OS surfaces carry only an event ID. Resolve its market through the public detail read.
+  const route = alertRoute({ ...input, mint: undefined, kind: tab.toLowerCase() });
+  return typeof route === 'string' ? { tab } : { ...route.params, tab };
 }
