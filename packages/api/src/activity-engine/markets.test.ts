@@ -4,6 +4,7 @@ import { SOL_POOL, SOL_MINT } from '@myboon/shared/latest-updates'
 import type { CoingeckoClient } from '../coingecko/client.js'
 import { USDC_MINT } from '../coingecko/market-reads.js'
 import { discoveryRoutes } from '../coingecko/discovery-routes.js'
+import { usd } from './discovery.js'
 import { attention, sectors } from './markets.js'
 import { sentiment, sentimentSource } from './sentiment.js'
 
@@ -40,7 +41,7 @@ test('sector sample excludes global pools, deduplicates within and across catego
   const [item] = await sectors(client,now)
   assert.equal(item.sectors?.[0].volumeUsd,15000)
   assert.equal(item.facts.length,2)
-  assert.match(item.summary,/\$15K/)
+  assert.ok(item.summary.includes(usd.format(15000)))
   assert.equal(item.facts[0].mint,SOL_MINT)
   assert.deepEqual(await sectors(fixture(()=>({data:[foreign]})),now),[])
 })
