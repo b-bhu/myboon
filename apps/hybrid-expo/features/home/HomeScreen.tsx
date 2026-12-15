@@ -1,4 +1,5 @@
-import { appGroups, launchApp, type CatalogEntry } from './apps-catalog';
+import { AppsLanding } from './components/AppsLanding';
+import type { CatalogEntry } from './apps-catalog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -15,18 +16,9 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { SvgXml } from 'react-native-svg';
 import { AppTopBarLogo } from '@/components/AppTopBar';
 import { AvatarTrigger } from '@/components/AvatarTrigger';
 import { AlertSettings } from '@/features/feed/components/feed-notifications';
-import {
-  KAMINO_MARK_SVG,
-  ORCA_MARK_SVG,
-  RAYDIUM_MARK_SVG,
-  METEORA_MARK_SVG,
-  PHOENIX_MARK_SVG,
-  POLYMARKET_MARK_SVG,
-} from '@/features/home/marketBrandAssets';
 import { HomeWalletOverview } from '@/features/wallet/HomeWalletOverview';
 import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
 import { HomeFeedOverview } from '@/features/home/components/HomeFeedOverview';
@@ -52,15 +44,6 @@ import { semantic, tokens } from '@/theme';
 
 const HEADER_SCROLL_DISTANCE = 920;
 
-const marks = {
-  orca: ORCA_MARK_SVG,
-  raydium: RAYDIUM_MARK_SVG,
-  kamino: KAMINO_MARK_SVG,
-  phoenix: PHOENIX_MARK_SVG,
-  polymarket: POLYMARKET_MARK_SVG,
-  meteora: METEORA_MARK_SVG,
-};
-
 export default function HomeScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -75,6 +58,7 @@ export default function HomeScreen() {
   useEffect(() => {
     if (openApp) setDestination('wallet');
   }, [openApp]);
+  const [searchApps, setSearchApps] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [surfaceVersion, setSurfaceVersion] = useState(0);
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -271,6 +255,10 @@ export default function HomeScreen() {
           logoHeight={destination === 'wallet' ? 30 : undefined}
         />
         <View style={styles.headerSpacer} />
+        {destination === 'apps' && <Pressable accessibilityRole="button" accessibilityLabel="Search apps"
+          style={styles.headerAction} onPress={() => setSearchApps(true)}>
+          <MaterialIcons name="search" size={24} color={semantic.text.primary} />
+        </Pressable>}
         <Pressable
           style={styles.headerAction}
           accessibilityRole="button"
@@ -305,13 +293,8 @@ export default function HomeScreen() {
       </View>
 
       <View style={[styles.destination, destination !== 'apps' && styles.hiddenDestination]}>
-        <Animated.ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={[styles.content, { paddingBottom: 24 }]}
-        >
-          <HomeSectionTitle title="Apps" />
-          <MarketsHomeLauncher onAppPress={handleMarketAppPress} />
-        </Animated.ScrollView>
+        <AppsLanding active={focused && destination === 'apps'} search={searchApps}
+          closeSearch={() => setSearchApps(false)} navigate={handleMarketAppPress} />
       </View>
 
       <View style={[styles.destination, destination !== 'wallet' && styles.hiddenDestination]}>
@@ -381,47 +364,6 @@ export default function HomeScreen() {
   );
 }
 
-function HomeSectionTitle({ title }: { title: string }) {
-  return (
-    <View style={styles.sectionHead}>
-      <Text style={styles.sectionTitle}>{title}</Text>
-    </View>
-  );
-}
-
-function MarketsHomeLauncher({ onAppPress }: { onAppPress: (route: CatalogEntry['route']) => void }) {
-  const [failed, setFailed] = useState<string | null>(null);
-  return (
-    <View style={{ gap: 22 }}>
-      {appGroups().map(({ task, entries }) => (
-        <View key={task}>
-          <Text accessibilityRole="header" style={styles.task}>{task}</Text>
-          {entries.map(entry => (
-            <Pressable
-              key={entry.id}
-              accessibilityRole="button"
-              onPress={() => setFailed(launchApp(entry, onAppPress))}
-              style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-            >
-              <View style={styles.mark}>
-                {entry.id === 'spot' || entry.id === 'swap' ? (
-                  <MaterialIcons name={entry.id === 'spot' ? 'show-chart' : 'swap-horiz'}
-                    color={tokens.colors.primaryDim} size={30} />
-                ) : <SvgXml xml={marks[entry.id]} width={29} height={29} />}
-              </View>
-              <View style={{ flex: 1, gap: 3 }}>
-                <Text style={styles.name}>{entry.name}</Text>
-                <Text style={styles.purpose}>{failed === entry.id ? 'Could not open. Tap to retry.' : entry.purpose}</Text>
-              </View>
-              <MaterialIcons name="chevron-right" color={semantic.text.dim} size={22} />
-            </Pressable>
-          ))}
-        </View>
-      ))}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   destination: { flex: 1 },
   hiddenDestination: { display: 'none' },
@@ -449,24 +391,5 @@ const styles = StyleSheet.create({
   },
   headerSpacer: {
     flex: 1,
-  },
-  content: {
-    paddingHorizontal: tokens.spacing.lg,
-  },
-  sectionHead: { paddingTop: 12, paddingBottom: 23 },
-  sectionTitle: { color: semantic.text.primary, fontSize: 36, fontWeight: '800', letterSpacing: -1 },
-  task: { color: tokens.colors.primaryDim, fontSize: 16, fontWeight: '700', marginBottom: 4 },
-  row: {
-    flexDirection: 'row', alignItems: 'center', gap: 13, paddingVertical: 13,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'rgba(187,220,235,0.21)',
-  },
-  mark: {
-    width: 46, height: 46, alignItems: 'center', justifyContent: 'center',
-    borderRadius: 14, backgroundColor: 'rgba(121,183,207,0.09)',
-  },
-  name: { color: semantic.text.primary, fontSize: 17, fontWeight: '600' },
-  purpose: { color: semantic.text.dim, fontSize: 14, lineHeight: 19 },
-  pressed: {
-    opacity: 0.82,
   },
 });
