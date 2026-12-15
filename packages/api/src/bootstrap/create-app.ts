@@ -281,7 +281,8 @@ export function createApp(config: ApiConfig, options: {
   app.route('/tokens', createTokenSafetyRoutes({ coingecko }))
   app.route('/tokens', createContextRoutes(coingecko))
   app.route('/tokens', createTokenActions({ phoenix: phoenixActive }))
-  app.route('/notifications', createNotificationRoutes(notificationRegistry(config), config.notificationsEnabled === true))
+  app.route('/notifications', createNotificationRoutes(notificationRegistry(config),
+    config.notificationsEnabled === true, config.notificationActivityEnabled === true))
 
   app.get('/health', (c) => c.json({ status: 'ok' }))
 

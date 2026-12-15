@@ -43,13 +43,14 @@ const request = selector.extend({
   })).max(20).refine(rules => new Set(rules.map(r => r.id)).size === rules.length).optional(),
 }).refine(p => p.stories === !!p.entities.length && !!(p.activity || p.stories || p.general || p.prices || p.rules?.length))
 
-export function createNotificationRoutes(registry?: Registry, enabled = !!registry) {
+export function createNotificationRoutes(registry?: Registry, enabled = !!registry, activity = false) {
   const app = new Hono()
   app.use('*', async (c, next) => {
     c.header('cache-control', 'private, no-store')
     await next()
   })
-  app.get('/capabilities', c => c.json({ delivery: enabled && !!registry && registry.available !== false }))
+  app.get('/capabilities', c => c.json(enabled && registry && registry.available !== false
+    ? { delivery: true, activity } : { delivery: false }))
   app.use('/preferences', bodyLimit({ maxSize: 24 * 1024, onError: c => c.json({ error: 'invalid_preference' }, 413) }))
   app.on(['GET', 'PUT', 'DELETE'], ['/preferences', '/history'], async c => {
     const method = c.req.method

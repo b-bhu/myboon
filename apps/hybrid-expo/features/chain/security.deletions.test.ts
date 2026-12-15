@@ -264,19 +264,28 @@ describe('TC-SEC-009: exactly two wallet backends exist', () => {
     // not have landed: it would reintroduce a key this app can read.
     //
     // Polymarket stores revocable Polymarket API credentials in SecureStore. That
-    // reviewed cache is not wallet key material and is the only application-level
-    // import allowed here; any additional caller must still be reviewed.
+    // cache and the revocable notification token + installation proof are the
+    // only reviewed imports. Pin every notification write to those values.
     const hits = appSourceHits("from 'expo-secure-store'|require\\('expo-secure-store'\\)");
     const allowedPolymarketCredentialCache = /apps\/hybrid-expo\/features\/polymarket\/polymarket\.client\.ts:\d+:import \* as SecureStore from 'expo-secure-store';/;
+    const notificationPath = 'features/feed/components/feed-notifications.android.tsx';
+    const notificationImport = /apps\/hybrid-expo\/features\/feed\/components\/feed-notifications\.android\.tsx:\d+:import \* as SecureStore from 'expo-secure-store';/;
+    const notificationSource = readFileSync(path.join(APP_ROOT, notificationPath), 'utf8');
+    assert.deepEqual(notificationSource.match(/SecureStore\.set\w*\([^;]+/g), [
+      'SecureStore.setItemAsync(proofKey(id), proof)',
+      'SecureStore.setItemAsync(tokenKey(id), token)',
+      'SecureStore.setItemAsync(tokenKey(installation), token)',
+    ]);
+    assert.equal(hits.filter(hit => notificationImport.test(hit)).length, 1);
     assert.deepEqual(
-      hits.filter((hit) => !allowedPolymarketCredentialCache.test(hit)),
+      hits.filter((hit) => !allowedPolymarketCredentialCache.test(hit) && !notificationImport.test(hit)),
       [],
       `secure-store import to review for key material: ${hits.join(', ')}`,
     );
     assert.equal(
       hits.filter((hit) => allowedPolymarketCredentialCache.test(hit)).length,
       1,
-      'expected only the reviewed Polymarket API-credential cache to import SecureStore',
+      'expected exactly one reviewed Polymarket API-credential cache',
     );
   });
 });

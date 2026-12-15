@@ -1,5 +1,8 @@
+-- squawk-ignore-file prefer-bigint-over-int
+-- Bounded application values, never sequence IDs.
 begin;
 set local lock_timeout = '3s';
+set local statement_timeout = '60s';
 
 -- Append-only. The producer never scans historical publications to populate these rows.
 create table atlas.notification_batches (

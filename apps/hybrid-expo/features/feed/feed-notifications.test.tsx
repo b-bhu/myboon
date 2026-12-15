@@ -107,7 +107,7 @@ async function fixture(target: Partial<typeof story> & { close?: () => void }, d
           return { ok, status: ok ? options.method === 'DELETE' ? 204 : 200 : 401,
             json: async () => state.fail === 'response' ? alerts.defaults : prefs };
         }
-        return { ok: state.ok, json: async () => ({ delivery: state.delivery }) };
+        return { ok: state.ok, json: async () => ({ delivery: state.delivery, activity: true }) };
       },
     },
     '../event-reminders': { reminderQueue: () => ({}) },
@@ -343,6 +343,9 @@ test('foreground pushes dedup by delivery, hide verification, rotate registratio
   await f.confirm();
   await f.listen();
   const data = { kind: 'story', slug: 'google', deliveryId: 'one' };
+  const leave = alerts.readingAlert('story', 'google');
+  assert.equal((await f.foreground({ ...data, deliveryId: 'reading' })).shouldShowBanner, false);
+  leave?.();
   assert.equal((await f.foreground(data)).shouldShowBanner, true);
   assert.equal((await f.foreground(data)).shouldShowBanner, false);
   assert.equal((await f.foreground({ kind: 'verification' })).shouldShowBanner, false);

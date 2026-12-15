@@ -4,6 +4,27 @@ import { isTokenAddress } from '../token-detail/state';
 
 export const defaults: AlertPreferences = { activity: false, stories: false, entities: [] };
 
+// Track only visible detail screens. The Feed can keep multiple tabs mounted.
+const reading = new Map<string, number>();
+export function readingAlert(kind: 'latest' | 'story' | 'activity', id?: string) {
+  if (!id) return;
+  const key = kind + ':' + id;
+  reading.set(key, (reading.get(key) ?? 0) + 1);
+  return () => {
+    const count = reading.get(key) ?? 0;
+    if (count > 1) reading.set(key, count - 1);
+    else reading.delete(key);
+  };
+}
+
+export function alreadyReading(data: Record<string, unknown>) {
+  if (data.kind === 'price') return reading.has('story:' +
+    (data.asset === 'BTC' ? 'bitcoin' : data.asset === 'SOL' ? 'solana' : ''));
+  const id = data.kind === 'latest' ? data.updateId : data.kind === 'story' ? data.slug :
+    data.kind === 'activity' ? data.activityEventId : undefined;
+  return typeof id === 'string' && reading.has(data.kind + ':' + id);
+}
+
 export function alertRoute(value: Record<string, unknown>) {
   const { kind, slug, eventId, day, mint, updateId, activityEventId } = value;
   if (kind === 'price' && (value.asset === 'BTC' || value.asset === 'SOL'))

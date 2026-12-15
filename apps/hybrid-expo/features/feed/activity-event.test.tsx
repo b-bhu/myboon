@@ -1,3 +1,4 @@
+import { readingAlert } from './alerts';
 import { creditFixture } from '../../components/market-credit.fixture';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -34,7 +35,7 @@ function component(path: string, mocks: Record<string, unknown>) {
 
 async function render(event: unknown, expectedMint?: string) {
   const mocks: Record<string, unknown> = {
-    react: React,
+    react: React, '../alerts': { readingAlert },
     'react-native': { View: 'View', Pressable: 'Pressable', Text: 'Text', StyleSheet: { create: (s: unknown) => s } },
     '../feed-design': { FEED_TOKENS: { colors: { up: 'green' } }, monoFontFamily: () => 'mono' },
     '../feed-format': { formatFeedUsd }, '../feed-wallets': { timeAgoLong: () => '1h ago' },

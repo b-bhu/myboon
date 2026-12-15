@@ -11,7 +11,7 @@ import type { AlertPreferences, PriceRule, NotificationHistoryItem } from '@mybo
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import type { CalendarEvent, CalendarResult } from '../calendar.types';
 import { NotificationsDisabled, reminderFor, reminderQueue, type Reminder, type Scheduler } from '../event-reminders';
-import { alertRoute, defaults, togglePreference } from '../alerts';
+import { alertRoute, alreadyReading, defaults, togglePreference } from '../alerts';
 import { FEED_TOKENS } from '../feed-design';
 
 const channel = 'feed-alerts';
@@ -168,7 +168,7 @@ export function NotificationListener() {
       const show = !verification && (typeof data.deliveryId !== 'string' || remember(displayed, data.deliveryId));
       if (verification) acceptChallenge(data);
       else if (show && data.kind !== 'calendar') refreshHistory.forEach(fn => fn());
-      return { shouldShowBanner: show, shouldShowList: show, shouldPlaySound: false, shouldSetBadge: false };
+      return { shouldShowBanner: show && !alreadyReading(data), shouldShowList: show, shouldPlaySound: false, shouldSetBadge: false };
     } });
     const unsubscribe = navigation.addListener('ready', () => open(pending));
     const listener = Notifications.addNotificationResponseReceivedListener(open);
@@ -181,11 +181,12 @@ export function NotificationListener() {
 type AlertTarget = { slug?: string; name?: string; close?: () => void };
 type Delivery = 'checking' | 'available' | 'off' | 'error';
 
-async function checkDelivery(): Promise<Delivery> {
+async function checkDelivery(activity?: (enabled: boolean) => void): Promise<Delivery> {
   try {
     const response = await fetchWithTimeout(resolveApiBaseUrl() + '/notifications/capabilities');
     if (!response.ok) return 'error';
-    const { delivery } = await response.json();
+    const { delivery, activity: supported } = await response.json();
+    activity?.(supported === true);
     return delivery === true ? 'available' : delivery === false ? 'off' : 'error';
   } catch { return 'error'; }
 }
@@ -437,6 +438,7 @@ function AlertControl({ slug, name, storage, getAccessToken }: AlertTarget & {
 }) {
   const [prefs, set] = useState(defaults);
   const [pending, setPending] = useState(false);
+  const [activityEnabled, showActivity] = useState(false);
   const [delivery, setDelivery] = useState<Delivery>('checking');
   const [busy, setBusy] = useState(false);
   const [error, warn] = useState('');
@@ -451,7 +453,9 @@ function AlertControl({ slug, name, storage, getAccessToken }: AlertTarget & {
     setBlocked(false);
     warn('');
     try {
-      const [state, saved] = await Promise.all([checkDelivery(), storage ? readAlerts(storage, getAccessToken) : null]);
+      const [state, saved] = await Promise.all([checkDelivery(enabled => {
+        if (current === revision.current) showActivity(enabled);
+      }), storage ? readAlerts(storage, getAccessToken) : null]);
       if (current !== revision.current) return;
       if (saved) {
         set(saved.prefs);
@@ -574,7 +578,7 @@ function AlertControl({ slug, name, storage, getAccessToken }: AlertTarget & {
   const label = stopAll ? 'Stop all Feed alerts on this device' : selected ? `Stop alerts for ${subject}` : `Notify me about ${subject}`;
   return <View>
     {delivery === 'off' ? <Text style={styles.note}>Alerts are unavailable right now.</Text> : null}
-    {delivery === 'available' && !slug && !pending && !blocked ? <Text style={styles.title}>Reviewed Activity</Text> : null}
+    {activityEnabled && delivery === 'available' && !slug && !pending && !blocked ? <Text style={styles.title}>Unusual market activity</Text> : null}
     {delivery === 'error' ? <View>
       <Text style={styles.note}>Could not check alerts.</Text>
       <Pressable disabled={busy} accessibilityRole="button" style={styles.control} onPress={() => void refresh()}>
@@ -583,7 +587,7 @@ function AlertControl({ slug, name, storage, getAccessToken }: AlertTarget & {
     </View> : null}
     {blocked ? <Text style={styles.note}>Notifications are off in Android settings.</Text> : null}
     {pending ? <Text style={styles.note}>Could not confirm saved alerts on this device.</Text> : null}
-    {stopAll || selected || delivery === 'available' ? <Pressable disabled={busy} accessibilityRole="button" accessibilityLabel={label}
+    {stopAll || selected || (delivery === 'available' && (slug || activityEnabled)) ? <Pressable disabled={busy} accessibilityRole="button" accessibilityLabel={label}
       accessibilityState={{ busy, disabled: busy }} style={styles.control} onPress={() => {
         if (stopAll) void save(true);
         else if (selected) void save();
@@ -680,7 +684,7 @@ function Categories({ prefs, busy, change }: {
   };
   return <View style={styles.group}>
     <Text style={styles.title}>Market Intelligence · Recommended</Text>
-    <Text style={styles.note}>Get major news even when you don’t follow a story.</Text>
+    <Text style={styles.note}>Get major news even when you don’t follow a story. Up to three news alerts a day, muted from 10 PM to 7 AM local time.</Text>
     <Action disabled={busy} label={(prefs.general ? 'Stop' : 'Turn on') + ' Market Intelligence'}
       press={() => change({ ...prefs, general: !prefs.general }, prefs.general ? undefined : 'major market news')} />
     <Text style={styles.title}>Story alerts</Text>

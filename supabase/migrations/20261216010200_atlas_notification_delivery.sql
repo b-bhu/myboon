@@ -1,5 +1,8 @@
+-- squawk-ignore-file prefer-bigint-over-int
+-- Bounded application values, never sequence IDs.
 begin;
 set local lock_timeout = '3s';
+set local statement_timeout = '60s';
 
 grant select on atlas.notification_candidates to notification_worker;
 
@@ -23,7 +26,7 @@ create table atlas.notification_deliveries (
   created_at timestamptz not null default clock_timestamp(),
   state text not null default 'pending' check (state in
     ('pending','sending','unknown','ticket','confirmed','failed','skipped','invalid')),
-  attempts integer not null default 0,
+  attempts integer not null default 0 check (attempts between 0 and 3),
   next_attempt timestamptz not null default clock_timestamp(),
   accepted_at timestamptz,
   ticket text,

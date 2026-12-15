@@ -14,6 +14,7 @@ export type ApiConfig = {
   notificationDatabaseUrl?: string
   notificationCaFile?: string
   notificationsEnabled?: boolean
+  notificationActivityEnabled?: boolean
   privyAppId?: string
   expoAccessToken?: string
   internalDashboardToken?: string
@@ -171,6 +172,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     notificationDatabaseUrl: env.NOTIFICATIONS_DATABASE_URL?.trim(),
     notificationCaFile: env.NOTIFICATIONS_CA_FILE?.trim(),
     notificationsEnabled: env.NOTIFICATIONS_ENABLED === 'true',
+    notificationActivityEnabled: env.NOTIFICATIONS_ACTIVITY_ENABLED === 'true',
     privyAppId: env.PRIVY_APP_ID?.trim(),
     expoAccessToken: env.EXPO_ACCESS_TOKEN?.trim(),
     ...x402Settings,
