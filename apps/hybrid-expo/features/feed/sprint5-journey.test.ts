@@ -32,7 +32,7 @@ const post: TimelineUpdate = {
 function series(asset: TimelineAsset): MarketHistory {
   return {
     instrument: asset.instrumentId!, ...asset.chart!, coverage: 'complete', asOf: stamp(4),
-    ...(asset.mint ? { baseAddress: asset.mint, quoteAddress: usdc } : {}),
+    opening: { time: stamp(0), close: 10 },
     attribution: 'Data by Coingecko API', points: [1, 2, 3].map(i => ({ time: stamp(i), close: 10 + i, volume: null })),
   };
 }
@@ -49,7 +49,7 @@ test('offline Latest → Compare → Story → Swap → confirmed holding → pa
         if (offline) throw new Error('offline');
         return Response.json({ updates: visible ? [post] : [], nextCursor: null });
       case '/stories/solana/markers':
-        assert.equal(url.searchParams.get('instrumentId'), 'SOL');
+        assert.equal(url.searchParams.get('instrumentId'), 'coin:solana');
         return Response.json({ items: visible ? [development, { ...development, id: 'update:' + id, updateId: id, kind: 'update' }] : [], nextCursor: null });
       case '/swap/execute':
         submissions++;
@@ -65,14 +65,21 @@ test('offline Latest → Compare → Story → Swap → confirmed holding → pa
     assert.equal(row.id, post.id);
     const lines = postAssets(row).map(asset => ({ asset,
       history: validateHistory(asset, row.publishedAt, 'at', series(asset), Date.parse(stamp(4)))! }));
+    // A global SOL chart has no pool addresses. The mint remains available for Swap.
+    assert.equal(lines[0]!.history.instrument, 'coin:solana');
+    assert.equal(lines[0]!.asset.mint, SOL_MINT);
+    assert.deepEqual(lines[0]!.history.points.map(p => p.close), [10, 11, 12, 13]);
+    assert.equal(validateHistory(primary, row.publishedAt, 'at',
+      { ...series(primary), baseAddress: SOL_MINT, quoteAddress: usdc }, Date.parse(stamp(4))), null);
     assert.equal(comparable(lines).length, 2);
-    const markers = () => fetchMarkers(row.entitySlug, 'SOL', stamp(0), stamp(3), controller.signal);
+    const markers = () => fetchMarkers(row.entitySlug, lines[0]!.history.instrument, stamp(0), stamp(3), controller.signal);
     const linked = await markers();
     assert.deepEqual(linked.map(item => item.updateId), [row.id]);
     const candles = [0, 1, 2].map(i => ({ timeMs: Date.parse(stamp(i)), open: 1, close: 1, high: 1, low: 1, volume: null }));
     assert.equal(clusterMarkers(linked, candles.slice(0, 2), 3600000, 320).length, 0);
     assert.equal(clusterMarkers(linked, candles, 3600000, 320)[0]?.at, 2);
-    const paused = playback({ index: 2, playing: true }, 1, 2);
+    const last = lines[0]!.history.points.length - 1;
+    const paused = playback({ index: last, playing: true }, 1, last);
     const anchor = readPosition(JSON.stringify({ anchor: { id: row.id, offset: 18 }, saved: [row.id] }));
     const [choice] = resolveActions(primary, [{ kind: 'swap', label: 'Swap', mint: SOL_MINT }]);
     if (!choice || choice.route.pathname !== '/swap') assert.fail('Expected exact Swap route');
@@ -101,7 +108,7 @@ test('offline Latest → Compare → Story → Swap → confirmed holding → pa
     assert.deepEqual(holdingHref(mint), tokenRoute(mint));
     assert.equal(updatePath(publicReferences([holding])), '/latest-updates/by-assets?asset=solana');
     assert.equal(mergeUpdates([row], page.updates).length, 1);
-    assert.equal(playback(paused, 'tick', 2).index, 1);
+    assert.equal(playback(paused, 'tick', last).index, 1);
     assert.deepEqual(anchor.anchor, { id, offset: 18 });
     visible = false;
     assert.deepEqual(await markers(), []);
