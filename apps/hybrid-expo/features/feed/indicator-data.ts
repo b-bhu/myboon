@@ -1,5 +1,5 @@
 export type Kind = 'sentiment' | 'us-etf-flows';
-type Sentiment = { observedAt: string; value: number; scale: string; priorChange?: number };
+type Sentiment = { observedAt: string; classification?: string; value: number; scale: string; priorChange?: number };
 type Flow = { assetId: string; tradingDate: string; status: 'preliminary' | 'final' | 'closed' | 'missing';
   currency: 'USD'; netFlow: number | null; revision: number };
 type Envelope = { provider: string; scope: string; attribution: string; asOf: string; updatedAt: string; stale: boolean };
@@ -15,7 +15,7 @@ export function decodeIndicator(kind: Kind, value: unknown): Indicator | null {
     || !date(data.updatedAt) || typeof data.stale !== 'boolean' || !Array.isArray(data.items)) return null;
   if (kind === 'sentiment') {
     const items = data.items as Sentiment[];
-    if (!items.every(item => item && date(item.observedAt) && text(item.scale) && Number.isFinite(item.value)
+    if (!items.every(item => item && date(item.observedAt) && (item.classification == null || text(item.classification)) && text(item.scale) && Number.isFinite(item.value)
       && (item.priorChange == null || Number.isFinite(item.priorChange)))) return null;
     return { ...data, kind, items };
   }

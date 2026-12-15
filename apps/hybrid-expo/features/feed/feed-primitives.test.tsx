@@ -1730,6 +1730,10 @@ function activityScreen(readFeed: (path: string) => Promise<unknown> = async () 
     mocks['./activity-event'] = mocks['./components/activity-event'] = loadFeedModule('./components/activity-event.tsx', { mocks });
     mocks['./components/activity-timeline'] = loadFeedModule('./components/activity-timeline.tsx', { mocks });
   }
+  mocks['./ui/FeedSheet'] = { FeedSheet: 'Sheet' };
+  mocks['../feed-tokens'] = { FEED_TOKENS: { colors: TOKEN_COLORS } };
+  mocks['react-native-svg'] = { __esModule: true, default: 'Svg', G:'G', Path:'Path', Circle:'Circle', Rect:'Rect' };
+  mocks['./components/activity-macro'] = loadFeedModule('./components/activity-macro.tsx', { mocks });
   const Activity = componentOf(loadFeedComponent('./ActivityScreen.tsx', { mocks }), 'default');
   return { Activity, requests, routes, refresh: () => tick?.() };
 }
@@ -1750,7 +1754,8 @@ test('Activity indicators hide pending and disabled rows and expand dated report
   assert.doesNotMatch(labels(), /Report missing/);
   await act(async () => requests[0].reply(503, { retryable: false }));
   assert.doesNotMatch(labels(), /Sentiment|No approved source/);
-  const toggle = () => pressNode(renderer.root.findByProps({ children: 'US ETF net flows' }).parent, 'flows');
+  const toggle = () => pressNode(renderer.root.findAllByType('Pressable' as never)
+    .find(row => row.props.accessibilityLabel?.startsWith('US ETF net flows')), 'flows');
   await toggle();
   assert.match(labels(), /btc · 2026-12-11 USReport missing/);
   assert.doesNotMatch(labels(), /\$0/);
@@ -1788,7 +1793,8 @@ test('Activity indicators retry only the failed request and abort on blur and un
   await act(async () => requests[5].reply(200, { ...report, stale: true, items: [
     { observedAt: asOf, value: 52, scale: '0–100' },
   ] }));
-  await pressNode(renderer.root.findByProps({ children: 'Sentiment' }).parent, 'sentiment');
+  await pressNode(renderer.root.findAllByType('Pressable' as never)
+    .find(row => row.props.accessibilityLabel?.startsWith('Sentiment')), 'sentiment');
   assert.match(labels(), /52 · 0–100/);
   await retry();
   await act(async () => renderer.unmount());
