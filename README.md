@@ -1,135 +1,56 @@
-# myboon
+# MyBoon
 
-> **MyBoon sticks market context to the next action — understand why it moved, then act in the same app.**
+**Crypto intelligence that lets you act.** Follow a developing story, see how the market moved around each update, and open a Solana market from the same screen.
 
-Crypto users currently understand the market in one place and act in another.
-myboon brings those two parts together: it turns scattered signals into
-researched, developing stories, connects each story to the relevant market, and
-keeps the resulting positions visible from one mobile experience.
+[Download the signed Android APK](https://github.com/b-bhu/myboon/releases/download/v1.0.6-long-tail/MyBoon-1.0.6-7.apk) · [Release notes and checksum](https://github.com/b-bhu/myboon/releases/tag/v1.0.6-long-tail) · [Project wiki](https://github.com/b-bhu/myboon/wiki)
 
----
+## Try it on Android
 
-## How it works
+Install the APK on a Seeker or another compatible Android device. The beta connects to MyBoon's hosted API and Solana mainnet. You can explore the Feed without connecting a wallet. You don't need Expo Go, Metro or an API key.
 
-```
-Markets move -> myboon explains why -> you open the relevant market -> myboon tracks what happens next
-```
+1. Open **Feed → Latest** and pick an update with a price chart. Switch between **Before update** and **After update**. Drag the Replay cursor to see the price at each point.
+2. Open the developing story. Tap a chart marker to read what happened at that point in the story. Calendar puts upcoming events alongside earlier releases.
+3. In **Activity**, change the Solana heatmap interval and open a token. Check turnover and liquidity before opening a supported market from **Take action**.
+4. To try signing, install an Android wallet that supports Mobile Wallet Adapter. Choose the external wallet option in MyBoon, authorize the connection and review the sign-in message in your wallet. Signing in requires no transfer. On an emulator, use the [Solana Mobile Fake Wallet](https://github.com/solana-mobile/mobile-wallet-adapter/releases) with a disposable account. Never put real funds in a test wallet.
 
-A funding rate spikes on BTC perps. Odds shift in a prediction market. A token
-narrative develops across social and news sources. myboon researches the signal,
-shows how the story developed, and brings the relevant market into the app.
+## What we built from 1 December 2026
 
----
+MyBoon already had a mobile app, an editorial feed and wallet connectivity. Our Long Tail feature is **market context attached to a story over time**. MyBoon now links updates to identified assets, anchors price history to publication, and lets readers compare that history with what followed. The Activity timeline surfaces Solana pool activity that readers can explore independently of the news.
 
-## The app
+[CoinGecko client](https://github.com/b-bhu/myboon/pull/1187) · [Market integration](https://github.com/b-bhu/myboon/pull/1263) · [Publication context](https://github.com/b-bhu/myboon/pull/1318) · [Replay](https://github.com/b-bhu/myboon/pull/1320) · [SOL price selection](https://github.com/b-bhu/myboon/pull/1337)
 
-myboon is built around one loop, not a row of disconnected crypto tools.
+| Stories | Chart markers |
+| --- | --- |
+| ![Stories arranged by topic in the MyBoon mosaic](.github/long-tail/stories.jpg) | ![Opening a Bitcoin update from the price chart](.github/long-tail/story-chart.jpg) |
+| **Calendar** | **Solana activity** |
+| ![Retail sales event and previous releases](.github/long-tail/calendar.jpg) | ![Solana heatmap with price changes and volume](.github/long-tail/activity.jpg) |
 
-| Layer | What happens |
-|-------|--------------|
-| **Understand** | Follow researched updates, developing stories, and important market dates |
-| **Act** | Inspect or act through integrated prediction markets, perps, swaps, and liquidity products |
-| **Track** | See wallet balances, open positions, venues, and outcomes together |
+*Screen excerpts from the MyBoon demo. Prices and rankings reflect the recording.*
 
-The feed explains what matters. Markets brings the next step into the app.
-Wallet and position views show what the user owns and what changed.
+## How CoinGecko API is used
 
----
+- The [server-side client](packages/api/src/coingecko/client.ts) holds the provider key, caches requests and limits outbound calls. The mobile app requests data from MyBoon.
+- [Charts](packages/api/src/coingecko/charts.ts) use price history for the selected asset. A general SOL story uses global SOL/USD. A story about a specific pool can instead show that pool's market. The publication timestamp separates the two Replay views.
+- The [Activity engine](packages/api/src/activity-engine/engine.ts) turns market observations into a timeline. The Solana heatmap sizes tiles by volume and colors them by price change. Pool liquidity and turnover help readers distinguish a busy market from a large percentage move on thin volume.
 
-## Current status
+[Powered by CoinGecko API](https://www.coingecko.com/en/api)
 
-myboon is a working beta built by a solo founder. It does not yet have external
-users or revenue. The immediate milestone is to distribute the Android beta
-through Solana Mobile, onboard the first users, and validate whether this
-connected experience reduces confusion and unnecessary app switching.
+## How Solana Mobile is used
 
----
+The [React Native app](apps/hybrid-expo) connects to an external Android wallet through [Mobile Wallet Adapter](apps/hybrid-expo/hooks/useWallet.native.ts). [Sign In With Solana](apps/hybrid-expo/hooks/usePrivySiws.native.ts) asks that wallet to sign a message for a Privy session. Transaction approval happens separately in the wallet. Email sign-in through Privy is also available.
 
-## Architecture
+## Run from source
 
-Start with the current [`product vision`](./docs/VISION.md), the
-[`product brief`](./docs/PRODUCT_BRIEF.md), the
-[`documentation index`](./docs/README.md), the
-[`founder application Q&A`](./docs/applications/2026-08-founder-application-qa.md),
-and the CI behavior in [`docs/CI.md`](./docs/CI.md).
+Use Node.js 22 or newer, pnpm 10.28.0, a JDK compatible with the Android Gradle plugin, Android SDK 36 and a connected Android device or emulator.
 
----
-
-## Packages
-
-```
-apps/
-  hybrid-expo/    Mobile app (Expo / React Native)
-  web/            Landing page (Next.js 15)
-
-packages/
-  api/            API server (Hono) — Feed, markets, wallet/action data
-  scout-news/ analyst/ entity-manager/ web-reader/ latest-updates/
-                  V4 pipeline workers (scout, analyst, entity manager, web reader, latest updates)
-  contracts/ atlas-schema/  Shared V4 types and Atlas schema/migrations
-  shared/         Shared SDK — PolymarketClient, PacificClient, types
-  entity-memory/  Entity store (pre-persistence)
-```
-
----
-
-## Getting started
-
-### Prerequisites
-
-- Node.js 18+
-- pnpm
-
-### Install
-
-```bash
+```sh
 git clone https://github.com/b-bhu/myboon.git
 cd myboon
-pnpm install
-```
-
-### Run the API
-
-```bash
-cp packages/api/.env.example packages/api/.env
-# fill in SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
-pnpm --filter @myboon/api start
-```
-
-Internal bots and Bibhu read the pipeline's tables through the key-guarded internal Atlas API, for example `atlas entity-items --entity aave --limit 5`. Keys, resources and flags are in [docs/DEPLOY.md](docs/DEPLOY.md#internal-atlas-api-internalatlas-958). Bibhu's write key can also fix data through named actions, `atlas action edit-entity|review-entity|undo`, and `atlas actions` lists every write (#959).
-
-A daily "vibes" report for the content producer (yesterday's totals, top entities, latest updates, example headlines) comes from `scripts/atlas-daily-report.ts`; usage, env and schedule are in [docs/DEPLOY.md](docs/DEPLOY.md#daily-vibes-report-content-producer).
-
-### Run the mobile app
-
-```bash
+pnpm install --frozen-lockfile
 cd apps/hybrid-expo
-pnpm start
+cp .env.example .env
 ```
 
----
+In the [mobile environment file](apps/hybrid-expo/.env.example), set `EXPO_PUBLIC_API_BASE_URL` to `https://api.myboon.tech` and provide the public `EXPO_PUBLIC_PRIVY_APP_ID` and `EXPO_PUBLIC_PRIVY_CLIENT_ID` for your Privy project. For a push-enabled build, set `GOOGLE_SERVICES_JSON` to the path of your Android Firebase client configuration. Leave it unset to skip that integration.
 
-## Planned revenue
-
-myboon is currently pre-revenue.
-
-- **Prediction market actions** — Polymarket builder affiliate %
-- **Perps / swap routes** — fee share
-- **Context API / intelligence** — x402 micropayments, paid per call. Agent guide: [`/x402/v1/guide.md`](https://api.myboon.tech/x402/v1/guide.md)
-
----
-
-## Infrastructure
-
-- **Runtime:** Node.js / TypeScript (ESM)
-- **Database:** Supabase (Postgres)
-- **LLM:** configurable CLI-agent runners for feed research/editor/publisher
-- **Mobile:** Expo (React Native)
-- **Monorepo:** pnpm workspaces
-- **VPS:** API + V4 pipeline workers on US VPS
-
----
-
-<p align="center">
-  <sub>Built on Solana</sub>
-</p>
+Run `pnpm android` from `apps/hybrid-expo`. This builds the native app and starts Metro. If you host your own API, keep `COINGECKO_API_KEY` exclusively in the [server environment](packages/api/.env.example). Never put a provider secret in an `EXPO_PUBLIC_` variable.
