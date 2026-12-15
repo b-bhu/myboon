@@ -18,6 +18,7 @@ import {
 import type { Transaction, VersionedTransaction } from '@solana/web3.js';
 
 import { clearActivation } from '@/features/chain/activation';
+import { disconnectAlerts } from '@/features/feed/components/feed-notifications';
 import { runFullSignOut } from '@/features/wallet/signOut';
 
 export interface PrivyWalletState {
@@ -59,7 +60,7 @@ export interface PrivyWalletState {
 }
 
 export function usePrivyWallet(): PrivyWalletState {
-  const { user, isReady, logout } = usePrivy();
+  const { user, isReady, logout, getAccessToken } = usePrivy();
   const solanaWallet = useEmbeddedSolanaWallet();
   const { login: loginWithOAuth } = useLoginWithOAuth();
   const { sendCode: sendEmailCode, loginWithCode: loginWithEmailCode } = useLoginWithEmail();
@@ -225,6 +226,7 @@ export function usePrivyWallet(): PrivyWalletState {
       // Logout is one of the two explicit session boundaries (the other is
       // disconnecting a wallet). Everything else — backgrounding, process death,
       // app restart — leaves activation intact.
+      if (user) await disconnectAlerts(user.id, getAccessToken);
       await runFullSignOut({ disconnectMwa, clearActivation, logout });
     },
     waitForWallet: waitForEmbeddedWallet,

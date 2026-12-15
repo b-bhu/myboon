@@ -10,6 +10,13 @@ import { createPhoenixConfig, type PhoenixConfig } from '../phoenix/config.js'
 export type ApiConfig = {
   supabaseUrl: string
   supabaseServiceRoleKey: string
+  notificationTokenKey?: string
+  notificationDatabaseUrl?: string
+  notificationCaFile?: string
+  notificationsEnabled?: boolean
+  notificationActivityEnabled?: boolean
+  privyAppId?: string
+  expoAccessToken?: string
   internalDashboardToken?: string
   /** #958: `name:role:sha256hex` entries, comma-separated; see docs/DEPLOY.md. */
   internalApiKeys?: string
@@ -161,6 +168,13 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   } : {}
 
   return {
+    notificationTokenKey: env.NOTIFICATIONS_TOKEN_KEY?.trim(),
+    notificationDatabaseUrl: env.NOTIFICATIONS_DATABASE_URL?.trim(),
+    notificationCaFile: env.NOTIFICATIONS_CA_FILE?.trim(),
+    notificationsEnabled: env.NOTIFICATIONS_ENABLED === 'true',
+    notificationActivityEnabled: env.NOTIFICATIONS_ACTIVITY_ENABLED === 'true',
+    privyAppId: env.PRIVY_APP_ID?.trim(),
+    expoAccessToken: env.EXPO_ACCESS_TOKEN?.trim(),
     ...x402Settings,
     x402Enabled,
     supabaseUrl: supabaseUrl!,

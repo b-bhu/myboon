@@ -8,8 +8,8 @@ import { editorialCandidates, eligibleActionKinds, solUpdateInstrument } from '@
  *   atlas.item_signals   item_id, signal_id, role
  *   atlas.signals        signal_id, type, source, text, excerpt, numbers, link, occurred_at, created_at
  *   atlas.latest_updates / latest_update_items / latest_update_runs   (our own rows, to know what we last published)
- * Writes: INSERT into atlas.latest_update_runs, atlas.latest_updates, atlas.latest_update_assets, atlas.latest_update_items only. There is no
- * UPDATE and no DELETE anywhere in this package, and no write to any other table.
+ * Writes: INSERT into atlas.latest_update_runs, atlas.latest_updates, atlas.latest_update_assets, atlas.latest_update_items
+ * and optionally notification batches, events and completion markers. Never UPDATE or DELETE.
  *
  * The window is ALWAYS entity_items.occurred_at: there is no parameter for the basis.
  */
@@ -35,6 +35,7 @@ export type DecisionWrite = {
   checkFailures: Array<{ check: string; detail: string }>;
   /** Only for `published`: the draft and the new item ids that become latest_update_items. */
   publish?: {
+    batchId?: string;
     assetInput?: Bundle['assetInput']; candidateKeys?: string[]; secondaryKeys?: string[];
     editorShortlistObservedAt?: string | null;
     draft: Draft; itemIds: string[]; model: string; visibility: Visibility;
@@ -43,6 +44,8 @@ export type DecisionWrite = {
 export type WriteResult = { outcome: 'written'; decision: Decision; attempt: number } | { outcome: 'already_decided' };
 
 export interface Store {
+  openBatch?(id: string, budgetMs: number): Promise<void>;
+  completeBatch?(id: string): Promise<void>;
   listCandidates(opts: { now: Date; windowHours: number; limit: number }): Promise<Candidate[]>;
   loadBundle(candidate: Candidate, opts: { now: Date; windowHours: number }): Promise<Bundle | null>;
   /** One transaction: the run row, and for `published` the update and its items. All or nothing. */
@@ -265,6 +268,27 @@ export async function record(pool: pg.Pool, w: DecisionWrite, shortlist = readSh
           w.newestItemId, EDITOR_VERSION, model, runId, visibility, draft.approvedAssets !== undefined]);
       const updateId = upd.rows[0]!.id;
       publishedId = updateId;
+      if (visibility === 'live' && w.publish.batchId) {
+        const n = draft.notification;
+        const batch = w.publish.batchId;
+        // Keep successful events atomic with publication, including when the process dies before COMMIT.
+        // A missing migration or notification-only constraint failure must leave the post publishable.
+        await db.query('savepoint notification_event');
+        try {
+          await db.query('select pg_advisory_xact_lock_shared(hashtextextended($1, 0))', [batch]);
+          await db.query(`insert into atlas.notification_events
+            (batch_id, update_id, development_id, importance, audience, headline, body)
+            select b.id, $2, coalesce(nullif(i.signal_id, ''), i.id::text), $4, $5, $6, $7
+            from atlas.notification_batches b cross join atlas.entity_items i
+            where b.id = $1 and i.id = $3 and i.occurred_at between now() - interval '24 hours' and now()
+              and not exists (select from atlas.notification_completions c where c.batch_id = b.id)`,
+          [batch, updateId, w.newestItemId, n?.importance, n?.audience, n?.headline, n?.body]);
+        } catch {
+          await db.query('rollback to savepoint notification_event');
+          console.warn(JSON.stringify({ event: 'notification_event_unavailable', batchId: batch }));
+        }
+        await db.query('release savepoint notification_event');
+      }
       for (const a of requested) {
         const identity = eligible.find(i => i.assetKey === a.assetKey);
         if (!identity) continue;
@@ -322,6 +346,22 @@ export async function record(pool: pg.Pool, w: DecisionWrite, shortlist = readSh
 
 export function createPgStore(pool: pg.Pool, shortlist = readShortlist): Store {
   return {
+    async openBatch(id, budgetMs) {
+      // Recover even on an otherwise empty pass. Skip batches with in-flight event transactions.
+      await pool.query(`with abandoned as materialized (
+          select b.id from atlas.notification_batches b
+          where b.recover_after <= now()
+            and not exists (select from atlas.notification_completions c where c.batch_id = b.id)
+        )
+        insert into atlas.notification_completions(batch_id)
+        select id from abandoned where pg_try_advisory_xact_lock(hashtextextended(id::text, 0))
+        on conflict do nothing`);
+      await pool.query(`insert into atlas.notification_batches(id, recover_after)
+        values ($1, now() + $2::double precision * interval '1 millisecond')`, [id, budgetMs]);
+    },
+    async completeBatch(id) {
+      await pool.query('insert into atlas.notification_completions(batch_id) values ($1) on conflict do nothing', [id]);
+    },
     async listCandidates({ now, windowHours, limit }) {
       const r = await pool.query<{ entity_id: string; slug: string; newest_item_id: string; occurred_at: Date; errors: number }>(CANDIDATES_SQL, [now, windowHours, limit]);
       return r.rows.map((x) => ({ entityId: x.entity_id, slug: x.slug, newestItemId: x.newest_item_id, newestOccurredAt: x.occurred_at.toISOString(), errorCount: x.errors }));

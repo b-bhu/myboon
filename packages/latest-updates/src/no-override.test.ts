@@ -1,6 +1,6 @@
 /**
- * Source pins for the must-preserve rules in #631: the runner has no window-basis override, writes only the four
- * publication tables, never updates or deletes, and does not import the eval-only code.
+ * Source pins for the must-preserve rules in #631: the runner has no window-basis override, writes only publication
+ * and notification batch records, never updates or deletes, and does not import the eval-only code.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -33,13 +33,14 @@ describe('the runner has no window override and only ever reads occurred_at for 
   });
 });
 
-describe('the runner is insert-only on the four publication tables', () => {
-  it('has no UPDATE or DELETE statement and writes only to the four tables', () => {
+describe('the runner is insert-only on publication and notification batch tables', () => {
+  it('has no UPDATE or DELETE statement and writes only to the approved tables', () => {
     for (const f of RUNTIME) {
       const text = read(f).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
       expect(text, f).not.toMatch(/\b(update\s+atlas\.|delete\s+from|truncate\s|drop\s+table|alter\s+table)/i);
       for (const m of text.matchAll(/insert\s+into\s+(atlas\.\w+)/gi)) {
-        expect(['atlas.latest_update_runs', 'atlas.latest_updates', 'atlas.latest_update_items', 'atlas.latest_update_assets'], `${f}: ${m[0]}`).toContain(m[1]!.toLowerCase());
+        expect(['atlas.latest_update_runs', 'atlas.latest_updates', 'atlas.latest_update_items', 'atlas.latest_update_assets',
+          'atlas.notification_batches', 'atlas.notification_events', 'atlas.notification_completions'], `${f}: ${m[0]}`).toContain(m[1]!.toLowerCase());
       }
     }
   });

@@ -15,6 +15,8 @@
  * the model is not called again until a newer item arrives. Every entity commits on its own, so a kill loses at
  * most the entity in flight. The run stops starting entities once the budget is spent.
  */
+import { randomUUID } from 'node:crypto';
+import { DEFAULT_WINDOW_HOURS } from './config.js';
 import type { RunConfig } from './config.js';
 import { askEditor } from './editor.js';
 import { runWriteBar } from './checks.js';
@@ -56,14 +58,14 @@ const emptySummary = (): RunSummary => ({ candidates: 0, published: 0, hold: 0, 
 const errorBucket = (code: ErrorCode): 'error_timeout' | 'error_bad_json' | 'error_other' =>
   code === 'timeout' ? 'error_timeout' : code === 'bad_json' ? 'error_bad_json' : 'error_other';
 
-async function handle(deps: RunDeps, c: Candidate, now: Date, summary: RunSummary, log: (line: string) => void): Promise<void> {
+async function handle(deps: RunDeps, c: Candidate, now: Date, summary: RunSummary, log: (line: string) => void, batchId?: string): Promise<void> {
   const { store, llm, config } = deps;
   const bundle: Bundle | null = await store.loadBundle(c, { now, windowHours: config.windowHours });
   if (!bundle) {
     summary.no_bundle += 1;
     return;
   }
-  const outcome = await askEditor(bundle, llm);
+  const outcome = await askEditor(bundle, llm, !!batchId);
   let write: Parameters<Store['record']>[0];
   if (outcome.kind === 'error') {
     write = { entityId: c.entityId, newestItemId: c.newestItemId, decision: 'error', reason: `${outcome.code}: ${outcome.message}`, checkFailures: [] };
@@ -77,7 +79,7 @@ async function handle(deps: RunDeps, c: Candidate, now: Date, summary: RunSummar
       : {
           entityId: c.entityId, newestItemId: c.newestItemId, decision: 'published', reason: outcome.model.reason, checkFailures: [],
           publish: {
-            draft, assetInput: bundle.assetInput, candidateKeys: bundle.candidateKeys,
+            batchId, draft, assetInput: bundle.assetInput, candidateKeys: bundle.candidateKeys,
             secondaryKeys: [...new Set(bundle.secondarySubjects?.map(subject => subject.assetKey))],
             editorShortlistObservedAt: bundle.editorShortlistObservedAt,
             itemIds: bundle.new_items.map((i) => i.id), model: config.model, visibility: config.visibility,
@@ -117,6 +119,19 @@ export async function runOnce(deps: RunDeps): Promise<RunSummary> {
   const candidates = (await deps.store.listCandidates({ now, windowHours: deps.config.windowHours, limit: deps.config.maxPerRun })).slice(0, deps.config.maxPerRun);
   summary.candidates = candidates.length;
 
+  let batchId: string | undefined;
+  const { config, store } = deps;
+  if (config.notificationsEnabled && config.visibility === 'live' && config.windowHours <= DEFAULT_WINDOW_HOURS &&
+      store.openBatch && store.completeBatch) {
+    try {
+      const id = randomUUID();
+      await store.openBatch(id, config.runBudgetMs + config.timeoutMs);
+      batchId = id;
+    } catch {
+      log(JSON.stringify({ level: 'warn', event: 'notification_batch_unavailable' }));
+    }
+  }
+
   let next = 0;
   const worker = async (): Promise<void> => {
     for (;;) {
@@ -125,7 +140,7 @@ export async function runOnce(deps: RunDeps): Promise<RunSummary> {
       if (!c) return;
       next += 1;
       try {
-        await handle(deps, c, now, summary, log);
+        await handle(deps, c, now, summary, log, batchId);
       } catch {
         summary.failed += 1;
         // A database error may include row contents. Only log the retryable stage.
@@ -134,6 +149,13 @@ export async function runOnce(deps: RunDeps): Promise<RunSummary> {
     }
   };
   await Promise.all(Array.from({ length: Math.min(deps.config.concurrency, Math.max(candidates.length, 1)) }, worker));
+  if (batchId) {
+    try {
+      await store.completeBatch!(batchId);
+    } catch {
+      log(JSON.stringify({ level: 'warn', event: 'notification_batch_pending_recovery', batchId }));
+    }
+  }
   summary.budget_stopped = Math.max(0, candidates.length - next);
   return summary;
 }

@@ -22,26 +22,41 @@ const installationKey = 'feed.installation';
 const recordKey = 'alerts.v2.device-identifier';
 const saved = { stories: true, activity: false, entities: ['google'] };
 
-async function fixture(target: Partial<typeof story>, delivery: unknown, prefs?: typeof saved, granted = true) {
+async function fixture(target: Partial<typeof story> & { close?: () => void }, delivery: unknown, prefs?: typeof saved, granted = true) {
   const calls: string[] = [];
   const store = new Map([['feed.installation', 'device-identifier']]);
   if (prefs) store.set(recordKey, JSON.stringify({ owner: accountKey, prefs }));
-  const state = { resume: () => {}, fail: '', body: {}, delivery, ok: true, granted, user: 'alice', message: '', confirm: () => {} };
+  const resumes = new Set<() => void>();
+  let receive = (_: unknown) => {};
+  let remote: Record<string, unknown> | undefined;
+  let serial = 0;
+  let rotate = () => {};
+  let foreground = async (_: unknown) => ({ shouldShowBanner: false });
+  const routes: unknown[] = [];
+  const state = { token: 'secret', challenge: false, history: [] as unknown[], resume: () => {}, fail: '', body: {}, delivery, ok: true, granted, user: 'alice', message: '', confirm: () => {} };
   const mocks: Record<string, unknown> = {
     react: React,
-    'expo-crypto': { randomUUID: () => 'device-identifier' },
+    'expo-router': { useRouter: () => ({ push: (route: unknown) => routes.push(route) }),
+      useNavigationContainerRef: () => ({ isReady: () => true, addListener: () => () => {} }) },
+    'expo-crypto': { randomUUID: () => store.has(installationKey) ? '2574cd2a-d252-47a9-9416-7ac204a4818' + (++serial + 1) : 'device-identifier', getRandomBytesAsync: async () => new Uint8Array(32) },
+    'expo-constants': { default: { easConfig: { projectId: 'project-id' } } },
+    'expo-secure-store': { getItemAsync: async () => 'a'.repeat(64), setItemAsync: async () => {}, deleteItemAsync: async () => {} },
     'react-native': {
       AppState: { addEventListener: (_: string, fn: (status: string) => void) => {
-        state.resume = () => fn('active');
-        return { remove() {} };
+        const resume = () => fn('active');
+        resumes.add(resume);
+        state.resume = () => resumes.forEach(fn => fn());
+        return { remove() { resumes.delete(resume); } };
       } },
-      Text: 'Text', View: 'View', Pressable: 'Pressable', StyleSheet: { create: Object },
+      Text: 'Text', TextInput: 'TextInput', View: 'View', Pressable: 'Pressable', StyleSheet: { create: Object },
       Alert: { alert: (_: string, message: string, buttons: { onPress: () => void }[]) => {
+        if (!buttons) return;
         state.message = message;
         state.confirm = buttons[1].onPress;
       } },
     },
     'expo-notifications': {
+      addNotificationReceivedListener: (fn: typeof receive) => { receive = fn; return { remove() {} }; },
       AndroidImportance: { DEFAULT: 3 },
       setNotificationChannelAsync: async () => calls.push('channel'),
       getPermissionsAsync: async () => {
@@ -49,7 +64,11 @@ async function fixture(target: Partial<typeof story>, delivery: unknown, prefs?:
         return { granted: state.granted, canAskAgain: true };
       },
       requestPermissionsAsync: async () => { calls.push('prompt'); return { granted: false }; },
-      getExpoPushTokenAsync: async () => { calls.push('token'); return { data: 'secret' }; },
+      getExpoPushTokenAsync: async () => { calls.push('token'); return { data: state.token }; },
+      addPushTokenListener: (fn: () => void) => { rotate = fn; return { remove() {} }; },
+      setNotificationHandler: (handler: { handleNotification: typeof foreground }) => { foreground = handler.handleNotification; },
+      getLastNotificationResponse: () => null,
+      addNotificationResponseReceivedListener: () => ({ remove() {} }),
     },
     '@react-native-async-storage/async-storage': { default: {
       getItem: async (key: string) => store.get(key),
@@ -67,29 +86,55 @@ async function fixture(target: Partial<typeof story>, delivery: unknown, prefs?:
       fetchWithTimeout: async (url: string, options?: RequestInit) => {
         calls.push((options?.method ?? 'GET') + ' ' + url);
         if (options) {
+          const headers = options.headers as Record<string, string>;
+          assert.equal(headers['X-Installation-Key'], 'a'.repeat(64));
+          if (!options.method) return {
+            status: state.fail === 'history' && url.includes('history') ? 500 : 200,
+            json: async () => url.includes('history') ? { items: state.history } : remote,
+          };
           const body = JSON.parse(String(options.body));
+          const { installation, token, ...prefs } = body;
+          if (state.challenge && token && !headers['X-Notification-Challenge']) {
+            receive({ request: { content: { data: { kind: 'verification', installation, challenge: 'e'.repeat(64) } } } });
+            return { status: 202, ok: true, json: async () => ({ challenge: true }) };
+          }
+          if (state.challenge && token) assert.equal(headers['X-Notification-Challenge'], 'e'.repeat(64));
           state.body = body;
           assert.equal(body.installation, store.get(installationKey));
           if (state.fail === 'network') throw new Error();
           const ok = state.ok && state.fail !== 'reject';
+          if (ok) remote = prefs;
           return { ok, status: ok ? options.method === 'DELETE' ? 204 : 200 : 401,
-            json: async () => state.fail === 'response' ? alerts.defaults : body };
+            json: async () => state.fail === 'response' ? alerts.defaults : prefs };
         }
-        return { ok: state.ok, json: async () => ({ delivery: state.delivery }) };
+        return { ok: state.ok, json: async () => ({ delivery: state.delivery, activity: true }) };
       },
     },
     '../event-reminders': { reminderQueue: () => ({}) },
     '../alerts': alerts, '../feed-design': { FEED_TOKENS: { colors: {} } },
   };
-  const exports = {} as { AlertSettings: React.ComponentType<{ slug?: string; name?: string }> };
-  runInNewContext(outputText, { React, exports, require: (name: string) => mocks[name] });
+  const exports = {} as typeof import('./components/feed-notifications.android');
+  runInNewContext(outputText, { React, exports, setTimeout, clearTimeout, require: (name: string) => mocks[name] });
   let tree!: ReactTestRenderer;
   const render = () => React.createElement(exports.AlertSettings, target);
   await act(async () => { tree = create(render()); });
   return {
-    state, calls, store, view: () => JSON.stringify(tree.toJSON()),
+    state, calls, store, routes,
+    listen: () => act(async () => tree.update(React.createElement(exports.NotificationListener))),
+    foreground: (data: unknown) => foreground({ request: { content: { data } } }),
+    rotate: () => act(async () => rotate()),
+    fire: () => {
+      const [rule] = remote!.rules as { armed: boolean }[];
+      rule!.armed = false;
+      return act(async () => state.resume());
+    },
+    logout: () => act(async () => exports.disconnectAlerts('alice', async () => 'auth')),
+    tap: (accessibilityLabel: string) => act(async () => tree.root.findByProps({ accessibilityLabel }).props.onPress()),
+    price: (value: string) => act(async () => tree.root.findByProps({ accessibilityLabel: 'Target price in USD' }).props.onChangeText(value)),
+    openHistory: () => act(async () => tree.root.findAllByProps({ accessibilityRole: 'button' })[0]!.props.onPress()),
+    view: () => JSON.stringify(tree.toJSON()),
     rerender: () => act(async () => tree.update(render())),
-    press: () => act(async () => { tree.root.findByProps({ accessibilityRole: 'button' }).props.onPress(); }),
+    press: () => act(async () => { tree.root.findAllByProps({ accessibilityRole: 'button' })[0]!.props.onPress(); }),
     confirm: () => act(async () => state.confirm()),
   };
 }
@@ -139,7 +184,7 @@ test('denial never registers, and successful opt-in stores only user preferences
   await f.press();
   await f.confirm();
   assert.deepEqual(f.calls.slice(-3), ['token', 'PUT /notifications/preferences', 'check permission']);
-  assert.deepEqual(JSON.parse(f.store.get(recordKey)!).prefs, saved);
+  assert.deepEqual(JSON.parse(f.store.get(recordKey)!).prefs, { ...saved, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   assert.match(f.view(), /Stop (all Feed )?alerts/);
   f.state.user = 'bob';
   await f.rerender();
@@ -173,7 +218,7 @@ test('partial opt-out never asks for permission and preserves other alerts when 
   await act(async () => f.state.resume());
   assert.match(f.view(), /Stop alerts for unusual market activity/);
   await f.press();
-  assert.deepEqual(JSON.parse(f.store.get(recordKey)!).prefs, saved);
+  assert.deepEqual(JSON.parse(f.store.get(recordKey)!).prefs, { ...saved, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   assert.equal(f.calls.includes('prompt'), false);
 });
 
@@ -243,6 +288,77 @@ test('stale account confirmation cannot register and switching devices ignores o
   assert.match(f.view(), /Notify me/);
 });
 
+test('Market Intelligence opts in without follows, proves installation and loads private history', async () => {
+  let closed = false;
+  const f = await fixture({ close: () => { closed = true; } }, true);
+  assert.match(f.view(), /No recent alerts/);
+  f.state.challenge = true;
+  f.state.history = [{ id: 'one', title: 'BTC moved', body: 'Price alert', at: 123, data: { kind: 'price', asset: 'BTC' } }];
+  await f.tap('Turn on Market Intelligence');
+  assert.equal(f.calls.includes('token'), false);
+  await f.confirm();
+  assert.equal(f.calls.filter(c => c.startsWith('PUT')).length, 2);
+  assert.deepEqual(JSON.parse(f.store.get(recordKey)!).prefs,
+    { ...alerts.defaults, general: true, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  assert.match(f.view(), /BTC moved/);
+  await f.openHistory();
+  assert.equal(closed, true);
+  assert.deepEqual(f.routes, ['/story/bitcoin']);
+  f.state.fail = 'history';
+  await act(async () => f.state.resume());
+  assert.match(f.view(), /Couldn’t load alerts/);
+  f.state.fail = '';
+  await f.tap('Couldn’t load alerts · Retry');
+  assert.match(f.view(), /BTC moved/);
+  await f.logout();
+  assert.equal(f.calls.at(-1), 'DELETE /notifications/preferences');
+  assert.equal(f.store.has(installationKey), false);
+  assert.equal(f.store.has(recordKey), false);
+});
+
+test('automatic and custom price alerts stay independent', async () => {
+  const f = await fixture({}, true);
+  await f.tap('Turn on automatic BTC and SOL alerts');
+  await f.confirm();
+  await f.price('20000');
+  await f.tap('Add price alert');
+  await f.confirm();
+  const prefs = () => JSON.parse(f.store.get(recordKey)!).prefs;
+  assert.equal(prefs().prices, true);
+  assert.deepEqual(prefs().rules[0], { id: '2574cd2a-d252-47a9-9416-7ac204a48182', asset: 'BTC', direction: 'above', usd: 20000, armed: true });
+  await f.fire();
+  assert.match(f.view(), /Triggered/);
+  await f.tap('Rearm');
+  await f.confirm();
+  assert.equal(prefs().rules[0].armed, true);
+  assert.equal(prefs().rules[0].id, '2574cd2a-d252-47a9-9416-7ac204a48183');
+  await f.tap('Remove');
+  assert.deepEqual(prefs().rules, []);
+  assert.equal(prefs().prices, true);
+});
+
+test('foreground pushes dedup by delivery, hide verification, rotate registration and remove on revocation', async () => {
+  const f = await fixture(story, true);
+  await f.press();
+  await f.confirm();
+  await f.listen();
+  const data = { kind: 'story', slug: 'google', deliveryId: 'one' };
+  const leave = alerts.readingAlert('story', 'google');
+  assert.equal((await f.foreground({ ...data, deliveryId: 'reading' })).shouldShowBanner, false);
+  leave?.();
+  assert.equal((await f.foreground(data)).shouldShowBanner, true);
+  assert.equal((await f.foreground(data)).shouldShowBanner, false);
+  assert.equal((await f.foreground({ kind: 'verification' })).shouldShowBanner, false);
+  f.state.token = 'rotated';
+  await f.rotate();
+  assert.equal((f.state.body as { token: string }).token, 'rotated');
+  f.state.granted = false;
+  await act(async () => f.state.resume());
+  assert.equal(f.calls.at(-1), 'DELETE /notifications/preferences');
+  assert.equal(f.store.has(recordKey), false);
+  assert.equal(f.calls.includes('prompt'), false);
+});
+
 const occurrence = {
   type: 'economic', title: 'Inflation', date: '2099-11-01', country: 'US', timePrecision: 'time',
   id: 'backpack:economic:' + 'a'.repeat(24), startsAt: '2099-11-01T23:59:00Z',
@@ -259,6 +375,7 @@ async function calendarFixture() {
     ready: false, onReady: () => {}, cold: null as Response | null, warm: (_: Response) => {}, resume: () => {} };
   const router = { push: (route: unknown) => routes.push(route) };
   const mocks: Record<string, unknown> = {
+    '@privy-io/expo': { usePrivy: () => ({}) },
     react: React, '../event-reminders': reminders, '../alerts': alerts,
     '../feed-design': { FEED_TOKENS: { colors: {} } }, 'expo-router': {
       useRouter: () => router,
@@ -272,8 +389,9 @@ async function calendarFixture() {
       }),
     },
     'react-native': {
-      Text: 'Text', View: 'View', Pressable: 'Pressable', StyleSheet: { create: Object },
+      Text: 'Text', TextInput: 'TextInput', View: 'View', Pressable: 'Pressable', StyleSheet: { create: Object },
       Alert: { alert: (_: string, message: string, buttons: { onPress: () => void }[]) => {
+        if (!buttons) return;
         state.message = message;
         state.confirm = buttons[1].onPress;
       } },
@@ -309,7 +427,7 @@ async function calendarFixture() {
     },
   };
   const exports = {} as typeof import('./components/feed-notifications.android');
-  runInNewContext(outputText, { React, exports, require: (name: string) => mocks[name] });
+  runInNewContext(outputText, { React, exports, setTimeout, clearTimeout, require: (name: string) => mocks[name] });
   let tree!: ReactTestRenderer;
   await act(async () => { tree = create(React.createElement(exports.ReminderButton, { event: occurrence })); });
   return {

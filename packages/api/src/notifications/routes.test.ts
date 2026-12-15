@@ -2,6 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createNotificationRoutes, deliverSignal, type DeliveryProvider, type Registration, type Signal } from './routes.js'
 
+const key = 'a'.repeat(64)
+const reads = { async read() { return null }, async history() { return [] } }
+
 const registration: Registration = {
   installation: 'example-installation', token: 'example-test-token', entities: ['bitcoin'], activity: false, stories: true, since: 100,
 }
@@ -11,17 +14,18 @@ test('preferences require verified ownership and disabled delivery never accepts
   assert.deepEqual(await disabled.json(), { delivery: false })
   let current: string | undefined
   const app = createNotificationRoutes({
-    async owns(auth, id) { return auth === 'Bearer valid' && id === registration.installation },
-    async put(body) { current = body.installation },
-    async remove() { current = undefined },
+    ...reads,
+    async authenticate(auth, installation) { return auth === 'Bearer valid' ? { installation, owner: 'test', keyHash: 'hash' } : null },
+    async put(_, { installation, token, ...prefs }) { current = installation; return prefs },
+    async remove() { current = undefined; return true },
   })
   const { since, ...request } = registration
   const opts = {
     method: 'PUT', body: JSON.stringify(request),
-    headers: { 'content-type': 'application/json', authorization: 'Bearer valid' },
+    headers: { 'x-installation-key': key, 'content-type': 'application/json', authorization: 'Bearer valid' },
   }
   assert.equal((await createNotificationRoutes().request('/preferences', opts)).status, 503)
-  assert.equal((await app.request('/preferences', { ...opts, headers: { authorization: 'Bearer other' } })).status, 401)
+  assert.equal((await app.request('/preferences', { ...opts, headers: { 'x-installation-key': key, authorization: 'Bearer other' } })).status, 401)
   assert.equal((await app.request('/preferences', { ...opts, body: '{}' })).status, 400)
   const result = await app.request('/preferences', opts)
   assert.deepEqual(await result.json(), { activity: false, stories: true, entities: ['bitcoin'] })
@@ -67,18 +71,19 @@ test('controlled registration, linked delivery, revocation and device changes', 
   let clock = since
   let unavailable = false
   const app = createNotificationRoutes({
-    async owns(auth, id, value) {
-      return auth === 'Bearer test' && id === installation &&
-        (value === undefined || value === token || value === rotated)
-    },
-    async put(body) {
+    ...reads,
+    async authenticate(auth, installation) { return auth === 'Bearer test' ? { installation, owner: 'test', keyHash: 'hash' } : null },
+    async put(_, body) {
+      if (body.token !== token && body.token !== rotated) return null
       if (unavailable) throw new Error(body.token)
       active = { ...body, since: clock }
+      const { token: value, installation: id, ...prefs } = body
+      return prefs
     },
-    async remove() { active = undefined },
+    async remove() { active = undefined; return true },
   })
   const update = (body: object, method = 'PUT') => app.request('/preferences', {
-    method, body: JSON.stringify(body), headers: { authorization: 'Bearer test' },
+    method, body: JSON.stringify(body), headers: { 'x-installation-key': key, authorization: 'Bearer test' },
   })
   const claims = new Set<string>()
   const messages: unknown[] = []

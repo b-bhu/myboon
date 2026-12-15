@@ -1,3 +1,4 @@
+import { readingAlert } from '../alerts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { TimelineUpdate } from '@myboon/shared/latest-updates';
@@ -61,6 +62,7 @@ function UpdateFrame({ onClose, onRetry, children, ...props }: DetailProps & { c
 // Android unmounts the modal body on blur. Keep the reading session above it.
 export function UpdateDetail(props: DetailProps) {
   const { post, now, active, reduced, saved, toggle } = props;
+  useEffect(() => readingAlert('latest', active ? post?.id : undefined), [active, post?.id]);
   const [view, setView] = useState<Window>('at');
   // Shrinking the sheet during a fetch clamps its scroll offset on long posts.
   const [chartHeight, setChartHeight] = useState(160);

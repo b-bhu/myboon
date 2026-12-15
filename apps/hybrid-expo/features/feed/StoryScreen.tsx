@@ -1,3 +1,4 @@
+import { readingAlert } from './alerts';
 import { AlertSettings } from './components/feed-notifications';
 import { useIsFocused } from '@react-navigation/native';
 import { pickDetailMarket } from './feed-mosaic';
@@ -43,6 +44,7 @@ function StoryReader({ slug, marketParam }: { slug?: string; marketParam?: strin
   const asset = storyActionAsset(market);
   const now = new Date();
   const focused = useIsFocused();
+  useEffect(() => readingAlert('story', focused ? story?.storySlug : undefined), [focused, story?.storySlug]);
   const scroll = useRef<ScrollView>(null);
   const [selected, setSelected] = useState<StoryMarker | null>(null);
   const [requestedPage, setRequestedPage] = useState<number | null>(null);

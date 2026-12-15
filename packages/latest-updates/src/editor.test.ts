@@ -75,3 +75,17 @@ describe('the prompt and memory', () => {
     expect(msg).toContain('occurred_at: 2026-11-17T03:00:00.000Z');
   });
 });
+
+describe('optional notification copy', () => {
+  const notification = { importance: 85, audience: 'followers', headline: WRITE.title, body: WRITE.body };
+  it.each(['general', 'followers', 'none'])('keeps grounded copy for %s', audience => {
+    const n = { ...notification, audience };
+    expect(parseModelReply(JSON.stringify({ ...WRITE, notification: n }))).toMatchObject({ draft: { notification: n } });
+  });
+  it.each([{ importance: 0 }, { importance: 101 }, { importance: 9.5 }, { importance: '85' },
+    { audience: 'all' }, { headline: 'Unsupported' }, { body: 'Unverified 100%' }, { body: '' }])(
+    'drops invalid metadata %o without changing publication', invalid => {
+      expect(parseModelReply(JSON.stringify({ ...WRITE, notification: { ...notification, ...invalid } })))
+        .toEqual(parseModelReply(JSON.stringify(WRITE)));
+    });
+});

@@ -1,4 +1,5 @@
 import { MarketCredit, MarketCreditGroup } from '@/components/MarketCredit';
+import { readingAlert } from '../alerts';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -158,6 +159,7 @@ export function ActivityEventSheet({ id, active = true, expectedMint, close, ope
 }) {
   const [attempt, retry] = useState(0);
   const [event, set] = useState<ActivityEvent | null>();
+  useEffect(() => readingAlert('activity', active ? event?.id : undefined), [active, event?.id]);
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();

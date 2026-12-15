@@ -18,6 +18,12 @@ test('notification data carries typed public identifiers only', () => {
   assert.deepEqual(alertRoute(target), { pathname: '/feed', params: { eventId: target.eventId, day: target.day, tab: 'Calendar' } });
 });
 
+test('price taps resolve only reviewed public assets', () => {
+  assert.equal(alertRoute({ kind: 'price', asset: 'BTC', route: '/swap' }), '/story/bitcoin');
+  assert.equal(alertRoute({ kind: 'price', asset: 'SOL' }), '/story/solana');
+  assert.equal(alertRoute({ kind: 'price', asset: '../wallet' }), '/feed');
+});
+
 test('Activity notifications bind the exact event and ignore arbitrary navigation fields', () => {
   const mint = 'So11111111111111111111111111111111111111112';
   const data = { kind: 'activity', activityEventId: 'trade-1', mint, tab: 'Swap', url: '/wallet', private: 'secret' };
