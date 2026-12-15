@@ -34,7 +34,11 @@ export type DecisionWrite = {
   reason: string;
   checkFailures: Array<{ check: string; detail: string }>;
   /** Only for `published`: the draft and the new item ids that become latest_update_items. */
-  publish?: { assetInput?: Bundle['assetInput']; candidateKeys?: string[]; draft: Draft; itemIds: string[]; model: string; visibility: Visibility };
+  publish?: {
+    assetInput?: Bundle['assetInput']; candidateKeys?: string[]; secondaryKeys?: string[];
+    editorShortlistObservedAt?: string | null;
+    draft: Draft; itemIds: string[]; model: string; visibility: Visibility;
+  };
 };
 export type WriteResult = { outcome: 'written'; decision: Decision; attempt: number } | { outcome: 'already_decided' };
 
@@ -178,6 +182,7 @@ export async function loadBundle(db: Q, c: Candidate, opts: { now: Date; windowH
     console.warn(JSON.stringify({event:'latest_assets_shortlist_failed', stage:'editor', entityId:entity.id}));
     return null;
   }) : [];
+  const editorShortlistObservedAt = linked && identities ? new Date().toISOString() : null;
   const byKey = new Map((identities ?? []).map(identity => [identity.assetKey, identity]));
   const candidates = links.filter(link => byKey.has(link.asset_key));
   const candidateKeys = candidates.map(link => link.asset_key);
@@ -194,8 +199,14 @@ export async function loadBundle(db: Q, c: Candidate, opts: { now: Date; windowH
   }
   const keys = new Set([...candidateKeys, ...secondarySubjects.map(subject => subject.assetKey)]);
   const assetInput = !linked ? 'unlinked' : !identities ? 'shortlist_failed' : keys.size ? 'eligible' : 'no_eligible_match';
-  return { entity, secondarySubjects, candidateKeys, assetInput, ambiguousLabels:[...ambiguous], verifiedAssetKey: verified?.asset_key ?? null,
+  return { entity, secondarySubjects, candidateKeys, assetInput, editorShortlistObservedAt, ambiguousLabels:[...ambiguous], verifiedAssetKey: verified?.asset_key ?? null,
     eligibleIdentities: [...keys].map(key => byKey.get(key)!), newest_item_id: c.newestItemId, new_items: newItems, prior_items: priorItems, origin_signals: signals, last_update: lastUpdate, now: opts.now.toISOString() };
+}
+
+// Keep diagnostics within the ranked-link and global shortlist limits. Never log
+// arbitrary model strings, source IDs, provider payloads or the editor's prose.
+function diagnosticKeys(keys: string[] = [], limit = 3) {
+  return [...new Set(keys.filter(key => /^[a-z0-9][a-z0-9-]{0,63}$/.test(key)))].slice(0, limit);
 }
 
 /**
@@ -213,6 +224,8 @@ export async function record(pool: pg.Pool, w: DecisionWrite, shortlist = readSh
     status = 'shortlist_failed';
     return [];
   }) : [];
+  const publicationShortlist = !requested.length ? 'not_checked' : status === 'shortlist_failed' ? 'failed' : 'validated';
+  const publicationShortlistObservedAt = publicationShortlist === 'validated' ? new Date().toISOString() : null;
   const savedKeys: string[] = [];
   let publishedId: string | undefined;
   const db = await pool.connect();
@@ -282,10 +295,21 @@ export async function record(pool: pg.Pool, w: DecisionWrite, shortlist = readSh
       }
     }
     await db.query('commit');
-    if (publishedId) console.info(JSON.stringify({
-      event:'latest_assets_published', updateId:publishedId, entityId:w.entityId,
-      status:savedKeys.length ? 'attached' : status, input, candidates:w.publish?.candidateKeys, approved:requested.map(a => a.assetKey), savedKeys,
-    }));
+    if (publishedId && w.publish) {
+      const candidates = diagnosticKeys(w.publish.candidateKeys);
+      const secondaryKeys = diagnosticKeys(w.publish.secondaryKeys, 100);
+      const inputs = new Set([...candidates, ...secondaryKeys]);
+      const requestedKeys = diagnosticKeys(w.publish.draft.assets?.map(a => a.assetKey).filter(key => inputs.has(key)));
+      console.info(JSON.stringify({
+        event: 'latest_assets_published', updateId: publishedId, entityId: w.entityId,
+        status: savedKeys.length ? 'attached' : status, input, candidates, secondaryKeys, requestedKeys,
+        approved: diagnosticKeys(requested.map(a => a.assetKey)), savedKeys: diagnosticKeys(savedKeys),
+        editorShortlistObservedAt: w.publish.editorShortlistObservedAt ?? null,
+        publicationShortlist, publicationShortlistObservedAt,
+        eligibleAtPublication: publicationShortlist === 'validated'
+          ? [...inputs].filter(key => eligible.some(identity => identity.assetKey === key)) : null,
+      }));
+    }
     return { outcome: 'written', decision, attempt };
   } catch (e) {
     await db.query('rollback').catch(() => {});

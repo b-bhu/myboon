@@ -108,6 +108,12 @@ function ReaderList({ updateId, storageKey, active, onScroll, bottomPadding, fee
     // Measured row positions already include the list header.
     ref.current?.scrollToIndex({ index, animated: false, viewOffset: -anchor.offset });
   }
+  function jumpToLatest() {
+    // Android can cancel an animated scroll when it reanchors variable-height rows.
+    resume.current = 0;
+    ref.current?.scrollToOffset({ offset: 0, animated: false });
+    clearNew();
+  }
   const missed = rows.slice(0, Math.max(0, index));
   const closeMenu = () => setMenu(null);
   function savedContent() {
@@ -162,7 +168,7 @@ function ReaderList({ updateId, storageKey, active, onScroll, bottomPadding, fee
     {unavailable ? <FeedSectionState title="This update is unavailable" onRetry={() => retry(n => n + 1)} /> : null}
     {failed ? <Text style={styles.notice}>Device reading history unavailable</Text> : null}
     {newest ? <Pressable accessibilityRole="button" style={styles.action}
-      onPress={() => { clearNew(); ref.current?.scrollToOffset({ offset: 0 }); }}>
+      onPress={jumpToLatest}>
       <Text style={styles.link}>↑ {newIndex > 0 ? newIndex + ' new updates' : 'New updates'}</Text>
     </Pressable> : null}
     <FlatList ref={ref} data={rows} extraData={now} keyExtractor={item => item.id}
