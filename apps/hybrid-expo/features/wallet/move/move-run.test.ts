@@ -548,8 +548,12 @@ describe('the app reload', () => {
 
   it('an unknown swap with no saved baseline never spends the original SOL amount as USDC', async () => {
     disk.set(RUNS_STORE, JSON.stringify([interrupted()]));
-    await ensureMoveRunsLoaded(context());
-    await retryMoveRun(context());
+    const wallet = context();
+    wallet.connection.getSignatureStatuses = async () => ({
+      context: { slot: 1 }, value: [{ slot: 1, confirmations: 1, confirmationStatus: 'confirmed', err: null }],
+    });
+    await ensureMoveRunsLoaded(wallet);
+    await retryMoveRun(wallet);
     assert.equal(moveRunSnapshot().run?.nothingToCheck, true);
     assert.equal(moveRunSnapshot().run?.completed, 0);
   });
@@ -951,6 +955,43 @@ describe('the check tap reads signature statuses (#1060)', () => {
     assert.equal(depositCalls, 1);
   });
 
+  it('a missing external wallet receipt stays check-only across restart until confirmed', async () => {
+    const wallet = context();
+    let reads = 0;
+    let prompts = 0;
+    wallet.signAndSendTransaction = async () => { prompts++; return 'external-signature'; };
+    wallet.connection.getSignatureStatuses = async signatures => {
+      assert.deepEqual(signatures, ['external-signature']);
+      return { context: { slot: 1 }, value: [++reads === 1 ? null :
+        { slot: 1, confirmations: 1, confirmationStatus: 'confirmed', err: null }] };
+    };
+    const deps: MoveRunDependencies = {
+      depositToPhoenix: async input => {
+        await input.wallet.signAndSendTransaction({} as never);
+        throw new MoveStepUnknown('external-signature');
+      },
+    };
+    const plan = planOf([{ kind: 'deposit', app: 'phoenix', name: 'Phoenix' }]);
+    await startMoveRunFromPanel(plan, QUOTE as never, solPlace, phoenixPlace, 5, wallet, deps);
+    await waitFor(() => moveRunSnapshot().phase === 'failed', 'unknown receipt');
+    await retryMoveRun(wallet, deps);
+    assert.equal(moveRunSnapshot().run?.nothingToCheck, undefined);
+    await dismissMoveRun();
+    assert.equal(moveRunSnapshot().run?.unknownAt, 0);
+    assert.equal(await startMoveRunFromPanel(plan, QUOTE as never, solPlace, phoenixPlace, 5, wallet, deps), false);
+    const saved = JSON.parse(disk.get(RUNS_STORE)!);
+    saved[0].nothingToCheck = true; // stale flag written by a previous version
+    disk.set(RUNS_STORE, JSON.stringify(saved));
+    resetMoveRunStateForTests();
+    await ensureMoveRunsLoaded(wallet, deps);
+    assert.equal(moveRunSnapshot().run?.nothingToCheck, undefined);
+    await dismissMoveRun();
+    await retryMoveRun(wallet, deps);
+    assert.equal(moveRunSnapshot().phase, 'done');
+    assert.equal(prompts, 1);
+    assert.equal(reads, 2);
+  });
+
   it('a missing status and a failing status read keep Checking, and nothing was ever sent again', async () => {
     let reads = 0;
     // First tap: the signature has no status yet (`value[0] === null`).
@@ -1000,6 +1041,9 @@ describe('the check tap reads signature statuses (#1060)', () => {
     assert.equal(moveRunSnapshot().run?.unknownAt, 0);
     assert.equal(moveRunSnapshot().error, null); // Checking, not Failed
     assert.equal(reads, 1);
+    assert.equal(moveRunSnapshot().run?.nothingToCheck, undefined);
+    await dismissMoveRun(deps);
+    assert.equal(moveRunSnapshot().run?.unknownAt, 0);
 
     await retryMoveRun(checkContext, deps);
     await new Promise((resolve) => setTimeout(resolve, 0));

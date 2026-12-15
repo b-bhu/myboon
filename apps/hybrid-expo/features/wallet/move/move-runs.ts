@@ -33,6 +33,9 @@ export async function loadMoveRuns(): Promise<MoveRun[]> {
     if (run.runningStep != null && run.failedAt == null && run.unknownAt == null && run.cancelledAt == null) {
       run.unknownAt = run.runningStep;
     }
+    // Older builds persisted Dismiss after one missing RPC response.
+    // A saved signature must be checked again before offering that action.
+    if (run.unknownAt != null && run.stepResults[run.unknownAt]) run.nothingToCheck = undefined;
     return run;
   });
 }

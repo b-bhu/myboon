@@ -493,6 +493,7 @@ async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: Reso
           // The check-only tap needs the step's tracking key later: the
           // signature, the relayer transfer id, or '' for a Pacifica
           // withdrawal (whose check is the balance). Never re-sent.
+          if (run.stepResults[index] !== error.signature) run.lastValidBlockHeight = undefined;
           run.stepResults[index] = error.signature;
           try { await deps.save(run); } catch {
             // The running record is already durable; keep checking in memory.
@@ -644,6 +645,7 @@ async function executeStep(
       if (BigInt(amountAtomic) <= 0n) throw new MoveStepFailed('swap', NOTHING_ARRIVED);
       if (context.signTransaction == null) throw new MoveStepFailed('swap', UNSUPPORTED_WALLET);
       const result = await deps.runSwapStep({
+        beforeSubmit: saveSignature,
         inputMint: input.address,
         outputMint: output.address,
         amountAtomic,
@@ -801,7 +803,7 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
     ? new Map([[baseline.mint, baseline.amountUi]]) : null;
   // A signature without a baseline cannot establish the output to spend.
   // A bridge deposit without a signature cannot be matched by amount alone.
-  if (!pacifica && (!tracked || (step.kind !== 'deposit' && !before))) {
+  if (!pacifica && !tracked) {
     if (!run.nothingToCheck) {
       run.nothingToCheck = true;
       await deps.save(run);
@@ -827,16 +829,6 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
         }
       }
     } else {
-      if (context && !run.lastValidBlockHeight) {
-        try {
-          if (await statusOf(context.connection, tracked) === 'missing') {
-            run.nothingToCheck = true;
-            await deps.save(run);
-            publish({ run });
-            return;
-          }
-        } catch { return; }
-      }
       // The deposit's sent amount is what the record says the user held.
       outcome = !context?.polymarketDepositWalletAddress
         ? 'pending'
@@ -882,11 +874,6 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
       const status = run.lastValidBlockHeight
         ? await checkSavedSend(context.connection, { signature: tracked, lastValidBlockHeight: run.lastValidBlockHeight })
         : await statusOf(context.connection, tracked);
-      if (status === 'missing') {
-        run.nothingToCheck = true;
-        await deps.save(run);
-        publish({ run });
-      }
       outcome = status === 'failed' || status === 'confirmed' ? status : 'pending';
     } catch (error) {
       console.warn('[move][check] signature status read failed:', error);
@@ -923,7 +910,14 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
     publish({ phase: 'failed', error: CHECK_FAILED_MESSAGE });
     return;
   }
-  if (step.kind !== 'deposit' && !arrival) return;
+  if (step.kind !== 'deposit' && !arrival) {
+    // Only a settled receipt can be dismissed when its exact output is
+    // unavailable. A missing status never grants permission to move again.
+    run.nothingToCheck = true;
+    await deps.save(run);
+    publish({ run });
+    return;
+  }
   // A confirmed result completes the step and the run continues.
   run.unknownAt = null;
   if (run.runningStep == null) run.runningStep = index;

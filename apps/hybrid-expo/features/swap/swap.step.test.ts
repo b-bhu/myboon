@@ -347,3 +347,23 @@ test('the real signability check (fee payer = wallet, only signer = wallet) runs
   );
   assert.deepEqual(result, { signature: 'execute-signature-1', outputAmountAtomic: '555' });
 });
+
+test('Move saves the signature before execute and trusts expiry only for the reviewed blockhash', async () => {
+  for (const refresh of [false, true]) {
+    const { seams, input, calls } = createSeams();
+    if (refresh) input.wallet.signTransaction = async transaction => {
+      transaction.message.recentBlockhash = '11111111111111111111111111111111';
+      return transaction;
+    };
+    let saved = false;
+    input.beforeSubmit = async (signature, height) => {
+      assert.ok(signature);
+      assert.equal(height, refresh ? undefined : Number(fixture.lastValidBlockHeight));
+      assert.equal(calls.at(-1)?.seam, 'finalize');
+      saved = true;
+    };
+    await runSwapStep(input, seams);
+    assert.ok(saved);
+    assert.equal(calls.at(-1)?.seam, 'execute');
+  }
+});
