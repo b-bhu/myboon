@@ -5,12 +5,17 @@ import { createActivityEngine, type Source } from './engine.js'
 import { discovery } from './discovery.js'
 import { liquidity } from './liquidity.js'
 import { wallets } from './wallets.js'
+import { attention, sectors } from './markets.js'
+import { sentiment } from './sentiment.js'
 import { collectTrades } from './trades.js'
 
 const kinds = new Set<ActivityKind>(['trades', 'wallets', 'liquidity', 'discovery', 'sectors', 'macro'])
 const engines = new WeakMap<CoingeckoClient, ReturnType<typeof createActivityEngine>>()
 const collectors: Source[] = [
   collectTrades, discovery, liquidity,
+  { collect: attention, cadenceMs: 15 * 60_000, suppressMs: 6 * 3_600_000 },
+  { collect: sectors, cadenceMs: 30 * 60_000, suppressMs: 6 * 3_600_000 },
+  { collect: sentiment, cadenceMs: 3_600_000 },
   { collect: wallets, cadenceMs: 15 * 60_000 },
 ]
 

@@ -1,5 +1,4 @@
-import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
-import { decodeIndicator, type Indicator, type Kind } from './indicator-data';
+import { ActivityMacro } from './components/activity-macro';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -91,58 +90,6 @@ function Movements({pool}:{pool:string}) {
       </View>
       <Text style={s.meta}>{data.attribution}</Text>
     </>}</Remote>;
-}
-
-function IndicatorSection({ kind }: { kind: Kind }) {
-  const title = kind === 'sentiment' ? 'Sentiment' : 'US ETF net flows';
-  const [attempt, refresh] = useState(0);
-  const [result, set] = useState<Indicator | 'disabled' | 'retrying' | null>();
-  useEffect(() => {
-    const controller = new AbortController();
-    void fetchWithTimeout(resolveApiBaseUrl() + '/market/indicators/' + kind, { signal: controller.signal })
-      .then(async response => {
-        const raw = await response.json();
-        if (controller.signal.aborted) return;
-        if (response.status === 503 && raw?.retryable === false) set('disabled');
-        else set(response.ok ? decodeIndicator(kind, raw) : null);
-      }).catch(() => { if (!controller.signal.aborted) set(null); });
-    return () => controller.abort();
-  }, [kind, attempt]);
-  if (result === 'disabled') return null;
-  if (result === undefined) return attempt === 0 ? null : <View style={s.panel}>
-    <Text style={s.meta}>Loading {title}…</Text>
-  </View>;
-  const retry = <Chip label="Retry" onPress={() => {
-    set(result ? 'retrying' : undefined);
-    refresh(n => n + 1);
-  }} />;
-  if (result === null) return <View style={s.panel}>
-    <Text style={s.meta}>Couldn’t load {title}.</Text>{retry}
-  </View>;
-  return <Section title={title}>
-    {result === 'retrying' ? <Text style={s.meta}>Loading…</Text> : <IndicatorRows result={result} retry={retry} />}
-  </Section>;
-}
-
-function IndicatorRows({ result, retry }: { result: Indicator; retry: ReactNode }) {
-  return <>
-    <Text style={s.meta}>{result.provider} · {result.scope} · As of {when(result.asOf)}</Text>
-    {result.stale && <><Text style={s.label}>Stale observations</Text>{retry}</>}
-    {!result.items.length && <Text style={s.meta}>No observations reported</Text>}
-    {result.kind === 'sentiment' ? result.items.map((row, i) => (
-      <View key={row.observedAt + i}>
-        <Text style={s.text}>{row.value} · {row.scale}</Text>
-        <Text style={s.meta}>{when(row.observedAt)}{row.priorChange == null ? '' : ' · Change ' + (row.priorChange > 0 ? '+' : '') + row.priorChange}</Text>
-      </View>
-    )) : result.items.map(row => (
-      <View key={row.assetId + row.tradingDate}>
-        <Text style={s.text}>{row.assetId} · {row.tradingDate} US</Text>
-        <Text style={s.meta}>{row.status === 'closed' ? 'Market closed' : row.status === 'missing'
-          ? 'Report missing' : row.netFlow?.toLocaleString('en-US', { style: 'currency', currency: 'USD' }) + ' · ' + row.status + ' · Revision ' + row.revision}</Text>
-      </View>
-    ))}
-    <Text style={s.meta}>{result.attribution} · Updated {when(result.updatedAt)}</Text>
-  </>;
 }
 
 const venueNames: Record<string, string> = {
@@ -277,8 +224,7 @@ export default function ActivityScreen({active, mint, eventId, onOpenEvent}: {
       <Text style={s.meta}>{data?.attribution} · {data?.fetchedAt ? new Date(data.fetchedAt).toLocaleTimeString(undefined, {hour:'numeric',minute:'2-digit'}) : ''}{data?.partial && !sample?.stale ? ' · Partial sample' : ''}</Text>
     </>:loading?<View accessible accessibilityState={{busy:true}} accessibilityLabel="Loading heatmap" style={{height:260,borderRadius:8,backgroundColor:c.card}}/>:<Text style={s.meta}>{sample && data?.status==='ready'?'No volume in this interval':'Sample unavailable'}</Text>}
     {error||(!tokens.length&&!loading)||sample?.stale||data?.partial?<Chip label="Refresh sample" onPress={()=>void load()}/>:null}
-    {active && <IndicatorSection kind="sentiment" />}
-    {active && <IndicatorSection kind="us-etf-flows" />}
+    <ActivityMacro active={active} />
   </View>;
   const legacy = <Active.Provider value={active}>
       <Section title="Search interest vs turnover" open>
