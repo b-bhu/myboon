@@ -1586,7 +1586,7 @@ test('Calendar refreshes an open release, follows a unique correction and retire
   await act(() => renderer.unmount());
 });
 
-test('Calendar warm link on a mounted Feed selects the new event once and honours manual tabs', async () => {
+test('Feed handles fresh and warm widget links and honours manual tabs', async () => {
   let params: Record<string, string> = {};
   const Tabs = componentOf(loadFeedComponent('./FeedScreen.tsx', { mocks: {
     'react-native': { ...makeReactNativeMocks(), AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
@@ -1635,7 +1635,35 @@ test('Calendar warm link on a mounted Feed selects the new event once and honour
   await render();
   assert.equal(tabs().value, 'Latest');
   assert.equal(renderer.root.findByType('Latest' as never).props.updateId, params.updateId);
+  params = { tab: 'Activity', widget: '1', activityEventId: 'sectors_123', observed: String(Date.now()) };
+  await render();
+  assert.equal(tabs().value, 'Activity');
+  assert.equal(renderer.root.findByType('Activity' as never).props.eventId, 'sectors_123');
+  assert.equal(renderer.root.findByType('Activity' as never).props.mint, undefined);
+  params = { widget: '1', tab: 'Latest', status: 'offline' };
+  await render();
+  assert.equal(tabs().value, 'Latest');
+  assert.equal(renderer.root.findByType('Latest' as never).props.updateId, undefined);
   await act(() => renderer.unmount());
+
+  const now = Date.now();
+  const widget = { widget: '1', observed: String(now) };
+  const expires = now + 60_000;
+  const day = new Date(expires).toISOString().slice(0, 10);
+  const eventId = 'backpack:economic:abcdef0123456789abcdef01';
+  const updateId = 'b62a4dd9-7934-42d6-bd2c-1ff614a54100';
+  const checkInitial = async (link: Record<string, string>, expected: Record<string, unknown>) => {
+    params = { ...widget, ...link };
+    const cold = await mount(Tabs, props);
+    assert.equal(cold.root.findByType('Tabs' as never).props.value, link.tab);
+    const screen = cold.root.findByType(link.tab as never).props;
+    for (const [key, value] of Object.entries(expected)) assert.equal(screen[key], value);
+    await act(() => cold.unmount());
+  };
+  await checkInitial({ tab: 'Latest', updateId }, { updateId });
+  await checkInitial({ tab: 'Activity', activityEventId: 'sectors_123' }, { eventId: 'sectors_123', mint: undefined });
+  await checkInitial({ tab: 'Calendar', expires: String(expires), day, eventId }, { day, eventId });
+  await checkInitial({ tab: 'Latest', status: 'offline', updateId }, { updateId: undefined });
 });
 
 test('Calendar keeps the day across tabs, resets on Today and cancels obsolete month reads', async () => {
@@ -1971,6 +1999,19 @@ test('Activity timeline retains the reading position and isolates event retries 
   await tap('Show latest activity');
   assert.match(labels(), /New activity/);
   assert.doesNotMatch(labels(), /Sellers lead/);
+  await act(() => renderer.unmount());
+});
+
+test('withdrawn Activity entry falls back to the timeline while a temporary outage keeps retry', async () => {
+  const screen = activityScreen(undefined, true);
+  const renderer = await mount(screen.Activity, { active: true, eventId: 'sectors_123' });
+  const reads = () => screen.requests.filter(r => r.path === '/market/activity/events/sectors_123');
+  const answer = (status: number) => act(async () => reads().at(-1)!.reply(status, null));
+  await answer(503);
+  await pressNode(renderer.root.findByProps({ children: 'Event unavailable · Retry' }).parent, 'Retry');
+  await answer(404);
+  assert.doesNotMatch(textNodes(renderer).join(''), /Event unavailable|Loading event|Market activity/);
+  assert.equal(renderer.root.findAllByType('List' as never).length, 1);
   await act(() => renderer.unmount());
 });
 

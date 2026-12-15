@@ -151,7 +151,8 @@ function Evidence({ event, active, open, explore }: Explore & { event: ActivityE
   </>;
 }
 
-export function ActivityEventSheet({ id, active = true, expectedMint, close, open, explore }: Explore & {
+export function ActivityEventSheet({ id, active = true, expectedMint, close, open, explore, onWithdrawn }: Explore & {
+  onWithdrawn?: () => void;
   id: string; active?: boolean; expectedMint?: string; close: () => void; open: (mint: string) => void;
 }) {
   const [attempt, retry] = useState(0);
@@ -159,11 +160,16 @@ export function ActivityEventSheet({ id, active = true, expectedMint, close, ope
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
-    void readEvent(id, controller.signal).catch(() => null).then(result => {
-      if (!controller.signal.aborted) set(expectedMint && result?.mint !== expectedMint ? null : result);
-    });
+    void readEvent(id, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      if (onWithdrawn && (!result || (expectedMint && result.mint !== expectedMint))) {
+        onWithdrawn();
+        return;
+      }
+      set(expectedMint && result?.mint !== expectedMint ? null : result);
+    }, () => { if (!controller.signal.aborted) set(null); });
     return () => controller.abort();
-  }, [active, id, attempt, expectedMint]);
+  }, [active, id, attempt, expectedMint, onWithdrawn]);
   return <FeedSheet visible={active} onClose={close}>
     <View style={s.detail}>
       <View style={s.row}>

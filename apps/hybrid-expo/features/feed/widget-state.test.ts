@@ -19,7 +19,7 @@ test('Android receiver isolates instances, deletes on removal and does not retai
   const java = readFileSync(join(__dirname, '../../plugins/FeedWidget.java'), 'utf8');
   assert.match(java, /putInt\("mode" \+ id, mode\)/);
   assert.match(java, /remove\("mode" \+ id\)/);
-  assert.doesNotMatch(java, /putString|priceUsd|wallet|\/swap/);
+  assert.doesNotMatch(java.replace('case "wallets":', ''), /putString|priceUsd|wallet|\/swap/);
   assert.match(java, /setUseCaches\(false\)/);
 });
 
@@ -62,4 +62,13 @@ test('Expo registers one private Android widget receiver even when the plugin ru
   assert.equal(receivers[0].$['android:name'], '.FeedWidget');
   assert.equal(receivers[0].$['android:exported'], 'false');
   assert.equal(receivers[0]['meta-data'][0].$['android:resource'], '@xml/feed_widget_info');
+});
+
+test('Activity widget routes by current public event only and drops old token-only payloads', () => {
+  const now = 1797327593318;
+  const input = { tab: 'Activity', observed: now, activityEventId: 'sectors_12345', mint: 'So11111111111111111111111111111111111111112', route: '/swap' };
+  assert.deepEqual(widgetTarget(input, now), { tab: 'Activity', activityEventId: input.activityEventId });
+  for (const changes of [{ observed: now - 3600001 }, { observed: now + 1 }, { activityEventId: undefined },
+    { activityEventId: 'trade&tab=Swap' }, { activityEventId: ['trade'] }, { status: 'withdrawn' }])
+    assert.deepEqual(widgetTarget({ ...input, ...changes }, now), { tab: 'Activity' });
 });

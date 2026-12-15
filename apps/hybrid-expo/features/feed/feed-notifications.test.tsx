@@ -18,16 +18,23 @@ const { outputText } = ts.transpileModule(source, { compilerOptions: {
 
 const story = { slug: 'google', name: 'Google' };
 const accountKey = 'alerts.v1.alice';
+const installationKey = 'feed.installation';
+const recordKey = 'alerts.v2.device-identifier';
 const saved = { stories: true, activity: false, entities: ['google'] };
 
 async function fixture(target: Partial<typeof story>, delivery: unknown, prefs?: typeof saved, granted = true) {
   const calls: string[] = [];
   const store = new Map([['feed.installation', 'device-identifier']]);
-  if (prefs) store.set(accountKey, JSON.stringify(prefs));
-  const state = { delivery, ok: true, granted, user: 'alice', message: '', confirm: () => {} };
+  if (prefs) store.set(recordKey, JSON.stringify({ owner: accountKey, prefs }));
+  const state = { resume: () => {}, fail: '', body: {}, delivery, ok: true, granted, user: 'alice', message: '', confirm: () => {} };
   const mocks: Record<string, unknown> = {
     react: React,
+    'expo-crypto': { randomUUID: () => 'device-identifier' },
     'react-native': {
+      AppState: { addEventListener: (_: string, fn: (status: string) => void) => {
+        state.resume = () => fn('active');
+        return { remove() {} };
+      } },
       Text: 'Text', View: 'View', Pressable: 'Pressable', StyleSheet: { create: Object },
       Alert: { alert: (_: string, message: string, buttons: { onPress: () => void }[]) => {
         state.message = message;
@@ -46,7 +53,11 @@ async function fixture(target: Partial<typeof story>, delivery: unknown, prefs?:
     },
     '@react-native-async-storage/async-storage': { default: {
       getItem: async (key: string) => store.get(key),
-      setItem: async (key: string, value: string) => store.set(key, value),
+      removeItem: async (key: string) => store.delete(key),
+      setItem: async (key: string, value: string) => {
+        if (state.fail === key || (state.fail === 'commit' && JSON.parse(value).prefs)) throw new Error();
+        store.set(key, value);
+      },
     } },
     '@privy-io/expo': { usePrivy: () => ({
       user: { id: state.user }, getAccessToken: async () => { calls.push('auth'); return 'auth'; },
@@ -55,6 +66,15 @@ async function fixture(target: Partial<typeof story>, delivery: unknown, prefs?:
       resolveApiBaseUrl: () => '',
       fetchWithTimeout: async (url: string, options?: RequestInit) => {
         calls.push((options?.method ?? 'GET') + ' ' + url);
+        if (options) {
+          const body = JSON.parse(String(options.body));
+          state.body = body;
+          assert.equal(body.installation, store.get(installationKey));
+          if (state.fail === 'network') throw new Error();
+          const ok = state.ok && state.fail !== 'reject';
+          return { ok, status: ok ? options.method === 'DELETE' ? 204 : 200 : 401,
+            json: async () => state.fail === 'response' ? alerts.defaults : body };
+        }
         return { ok: state.ok, json: async () => ({ delivery: state.delivery }) };
       },
     },
@@ -114,13 +134,13 @@ test('denial never registers, and successful opt-in stores only user preferences
   await f.press();
   await f.confirm();
   assert.deepEqual(f.calls, [check, check, 'auth', 'channel', 'check permission', 'prompt']);
-  assert.equal(f.store.has(accountKey), false);
+  assert.equal(f.store.has(recordKey), false);
   f.state.granted = true;
   await f.press();
   await f.confirm();
-  assert.deepEqual(f.calls.slice(-2), ['token', 'PUT /notifications/preferences']);
-  assert.deepEqual(JSON.parse(f.store.get(accountKey)!), saved);
-  assert.match(f.view(), /Stop alerts/);
+  assert.deepEqual(f.calls.slice(-3), ['token', 'PUT /notifications/preferences', 'check permission']);
+  assert.deepEqual(JSON.parse(f.store.get(recordKey)!).prefs, saved);
+  assert.match(f.view(), /Stop (all Feed )?alerts/);
   f.state.user = 'bob';
   await f.rerender();
   assert.match(f.view(), /Notify me/);
@@ -128,11 +148,11 @@ test('denial never registers, and successful opt-in stores only user preferences
 
 test('last opt-out remains available without delivery or permission', async () => {
   const f = await fixture(story, false, saved);
-  assert.match(f.view(), /Stop alerts/);
+  assert.match(f.view(), /Stop (all Feed )?alerts/);
   assert.deepEqual(f.calls, [check]);
   await f.press();
   assert.deepEqual(f.calls, [check, 'auth', 'DELETE /notifications/preferences']);
-  assert.deepEqual(JSON.parse(f.store.get(accountKey)!), alerts.defaults);
+  assert.deepEqual(JSON.parse(f.store.get(recordKey)!).prefs, alerts.defaults);
 });
 
 test('rejected removal keeps the saved alert visible for another attempt', async () => {
@@ -140,20 +160,87 @@ test('rejected removal keeps the saved alert visible for another attempt', async
   f.state.ok = false;
   await f.press();
   assert.match(f.view(), /Could not save/);
-  assert.match(f.view(), /Stop alerts/);
-  assert.deepEqual(JSON.parse(f.store.get(accountKey)!), saved);
+  assert.match(f.view(), /Stop (all Feed )?alerts/);
+  assert.deepEqual(JSON.parse(f.store.get(recordKey)!).prefs, saved);
 });
 
-test('partial opt-out never asks for permission and preserves other alerts', async () => {
+test('partial opt-out never asks for permission and preserves other alerts when permission returns', async () => {
   const f = await fixture({}, true, { ...saved, activity: true }, false);
   assert.match(f.view(), /Notifications are off in Android settings/);
   assert.deepEqual(f.calls, [check, 'check permission']);
-  await f.press();
-  assert.deepEqual(f.calls, [check, 'check permission', check, 'auth', 'check permission']);
+  assert.match(f.view(), /Stop all Feed alerts/);
   f.state.granted = true;
+  await act(async () => f.state.resume());
+  assert.match(f.view(), /Stop alerts for unusual market activity/);
   await f.press();
-  assert.deepEqual(JSON.parse(f.store.get(accountKey)!), saved);
+  assert.deepEqual(JSON.parse(f.store.get(recordKey)!).prefs, saved);
   assert.equal(f.calls.includes('prompt'), false);
+});
+
+test('revocation on resume offers device-wide removal without a token or a prompt', async () => {
+  const f = await fixture({}, true, { ...saved, activity: true });
+  f.state.granted = false;
+  await act(async () => f.state.resume());
+  assert.match(f.view(), /Stop all Feed alerts/);
+  assert.doesNotMatch(f.view(), /Stop alerts for unusual/);
+  await f.press();
+  assert.deepEqual(f.state.body, { installation: 'device-identifier' });
+  assert.deepEqual(f.calls.slice(-2), ['auth', 'DELETE /notifications/preferences']);
+});
+
+test('installation and recovery record must be durable before PUT', async () => {
+  for (const key of [installationKey, recordKey]) {
+    const f = await fixture(story, true);
+    f.store.delete(installationKey);
+    f.state.fail = key;
+    await f.press();
+    await f.confirm();
+    assert.match(f.view(), /Could not save/);
+    assert.equal(f.calls.includes('PUT /notifications/preferences'), false);
+  }
+});
+
+test('unconfirmed saves survive resume and allow deletion without claiming success', async () => {
+  for (const fail of ['commit', 'network', 'response']) {
+    const f = await fixture(story, true);
+    f.state.fail = fail;
+    await f.press();
+    await f.confirm();
+    assert.match(f.view(), /Could not save/);
+    assert.doesNotMatch(f.view(), /Stop alerts for/);
+    assert.doesNotMatch(f.store.get(recordKey)!, /secret/);
+    f.state.fail = '';
+    await act(async () => f.state.resume());
+    assert.match(f.view(), /Could not confirm/);
+    await f.press();
+    assert.equal(f.calls.at(-1), 'DELETE /notifications/preferences');
+    assert.deepEqual(JSON.parse(f.store.get(recordKey)!).prefs, alerts.defaults);
+  }
+});
+
+test('repeated confirmation writes once, and rejection never becomes saved consent', async () => {
+  const f = await fixture(story, true);
+  await f.press();
+  f.state.fail = 'reject';
+  await act(async () => { f.state.confirm(); f.state.confirm(); });
+  assert.equal(f.calls.filter(call => call.startsWith('PUT')).length, 1);
+  assert.doesNotMatch(f.view(), /Stop/);
+  assert.equal(f.store.has(recordKey), false);
+});
+
+test('stale account confirmation cannot register and switching devices ignores old saves', async () => {
+  const f = await fixture(story, true);
+  await f.press();
+  f.state.user = 'bob';
+  await f.rerender();
+  await f.confirm();
+  assert.equal(f.calls.includes('auth'), false);
+  await f.press();
+  await f.confirm();
+  assert.match(f.view(), /Stop alerts/);
+  f.store.set(installationKey, 'replacement-device');
+  await act(async () => f.state.resume());
+  assert.match(f.view(), /Notify me/);
 });
 
 const occurrence = {
@@ -162,7 +249,9 @@ const occurrence = {
 } as CalendarEvent;
 
 type Request = { identifier: string; content: { data: reminders.Reminder }; trigger: { date: Date } };
-type Response = { notification: { date: number; request: Request } };
+type Response = { notification: { date: number; request: {
+  identifier: string; content: { data: unknown };
+} } };
 async function calendarFixture() {
   const requests = new Map<string, Request>();
   const routes: unknown[] = [];
@@ -294,5 +383,28 @@ test('a native scheduled payload opens the exact occurrence once on cold launch 
   assert.deepEqual(f.routes, [
     { pathname: '/feed', params: { tab: 'Calendar', day: occurrence.date, eventId: occurrence.id } },
     { pathname: '/feed', params: { tab: 'Calendar', day, eventId } },
+  ]);
+});
+
+test('notification taps open only public story, activity or latest targets and ignore untrusted routes', async () => {
+  const f = await calendarFixture();
+  f.state.ready = true;
+  await f.listen();
+  const updateId = '2574cd2a-d252-47a9-9416-7ac204a48182';
+  const targets = [
+    { kind: 'story', slug: 'google', route: '/wallet' },
+    { kind: 'activity', activityEventId: 'event_123' },
+    { kind: 'latest', updateId },
+    { kind: 'story', slug: '../wallet' },
+    { kind: 'unknown', route: '/wallet' },
+  ];
+  targets.forEach((data, date) => f.state.warm({
+    notification: { date, request: { identifier: String(date), content: { data } } },
+  }));
+  assert.deepEqual(f.routes, [
+    '/story/google',
+    { pathname: '/feed', params: { tab: 'Activity', activityEventId: 'event_123' } },
+    { pathname: '/feed', params: { tab: 'Latest', updateId } },
+    '/feed', '/feed',
   ]);
 });
