@@ -18,7 +18,6 @@ import { URL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
-import bs58 from 'bs58';
 import { encodeSiwsSignature } from '../../hooks/siwsAuthentication';
 
 const PHANTOM_ADDRESS = 'SiwsWebPhantom11111111111111111111111111111';
@@ -100,7 +99,6 @@ function makeWebSiws(input: { authenticated: boolean }): {
       // runSiwsAuthentication signs Buffer bytes; the realm needs it injected.
       Buffer,
       require: (name: string) => {
-        if (name === 'bs58') return bs58;
         throw new Error(`unexpected require: ${name}`);
       },
     },
@@ -152,7 +150,7 @@ test('a signed-out browser-wallet connect signs in — one Privy login session',
   // One account keyed to the extension address: Privy generated for it first.
   assert.deepEqual(fakes.generateCalls, [PHANTOM_ADDRESS]);
   assert.equal(fakes.loginCalls[0].message, `siws login for ${PHANTOM_ADDRESS}`);
-  assert.deepEqual(bs58.decode(fakes.loginCalls[0].signature), SIGNATURE_BYTES);
+  assert.equal(fakes.loginCalls[0].signature, Buffer.from(SIGNATURE_BYTES).toString('base64'));
 });
 
 test('an already-authenticated email user links, never a second login', async () => {

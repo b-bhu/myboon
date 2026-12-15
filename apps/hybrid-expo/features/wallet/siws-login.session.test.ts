@@ -32,7 +32,6 @@ import { URL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
-import bs58 from 'bs58';
 
 import { POLYMARKET_REQUIREMENT } from '../chain/chain.contract';
 import {
@@ -93,13 +92,12 @@ test('a wallet sign-in keys one Privy account to the external address and never 
   assert.deepEqual(generated, [[PHANTOM_ADDRESS, { domain: SIWS_DOMAIN, uri: SIWS_URI }]]);
   assert.deepEqual(result, { mode: 'login' });
 
-  // The wallet signed exactly the Privy message; the signature arrived the
-  // Solana way, base58.
+  // The wallet signed exactly the Privy message; Privy received a base64 signature.
   assert.equal(signed.length, 1);
   assert.equal(Buffer.from(signed[0]).toString('utf8'), `MyBoon sign-in for ${PHANTOM_ADDRESS}`);
   assert.equal(submissions.login.length, 1);
   assert.equal(submissions.link.length, 0);
-  assert.deepEqual(bs58.decode(submissions.login[0].signature as string), SIGNATURE_BYTES);
+  assert.equal(submissions.login[0].signature, Buffer.from(SIGNATURE_BYTES).toString('base64'));
   assert.equal(submissions.login[0].message, `MyBoon sign-in for ${PHANTOM_ADDRESS}`);
 });
 
@@ -143,7 +141,7 @@ test('MWA signed payload submits only the detached signature for the exact UTF-8
       login: authenticated ? unexpected : submit,
       link: authenticated ? submit : unexpected,
     });
-    assert.deepEqual(calls, [{ message, signature: bs58.encode(SIGNATURE_BYTES) }]);
+    assert.deepEqual(calls, [{ message, signature: Buffer.from(SIGNATURE_BYTES).toString('base64') }]);
   }
 });
 
@@ -168,10 +166,10 @@ test('wrong message, missing bytes and extra signatures never reach Privy', asyn
   }
 });
 
-test('encodeSiwsSignature is base58 over the raw 64 bytes', () => {
+test('encodeSiwsSignature uses padded standard base64 for the detached 64 bytes', () => {
   const encoded = encodeSiwsSignature(SIGNATURE_BYTES);
-  assert.deepEqual(bs58.decode(encoded), SIGNATURE_BYTES);
-  assert.notEqual(encoded, Buffer.from(SIGNATURE_BYTES).toString('base64'));
+  assert.equal(encoded, Buffer.from(SIGNATURE_BYTES).toString('base64'));
+  assert.ok(encoded.endsWith('=='));
 });
 
 test('an empty address is refused before Privy is contacted', async () => {

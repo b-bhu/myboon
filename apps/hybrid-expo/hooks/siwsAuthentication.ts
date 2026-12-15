@@ -13,8 +13,6 @@
  * `hooks/usePrivySiws.native.ts` is the wiring that feeds it.
  */
 
-import bs58 from 'bs58';
-
 /**
  * The app's own identity for the SIWS message. Both platform ids in
  * `app.json` are `xyz.myboon.app`. Privy records these in the message; nothing
@@ -68,10 +66,10 @@ export function pickSiwsMode(privyAuthenticated: boolean): SiwsMode {
 
 /**
  * Encode a detached 64-byte Ed25519 signature.
- * Privy's SIWS API expects the Solana convention, base58.
+ * Privy's SIWS API expects standard base64 for message signatures.
  */
 export function encodeSiwsSignature(signature: Uint8Array): string {
-  return bs58.encode(signature);
+  return Buffer.from(signature).toString('base64');
 }
 
 /**
@@ -94,7 +92,7 @@ function detachedSignature(message: Uint8Array, signed: Uint8Array): Uint8Array 
 /**
  * One SIWS round trip: Privy generates the message for the address, the
  * external wallet signs exactly those bytes, Privy receives the message and
- * the base58 signature. Order matters — the message exists before the wallet
+ * the base64 signature. Order matters — the message exists before the wallet
  * is asked to sign, and the submission never runs without both.
  */
 export async function runSiwsAuthentication(
