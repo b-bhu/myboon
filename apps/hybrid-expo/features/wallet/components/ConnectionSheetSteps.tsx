@@ -31,7 +31,6 @@ import {
   DangerButton,
   EmailMark,
   FailBlock,
-  GoogleMark,
   PrimaryButton,
   SecondaryButton,
   WaitBlock,
@@ -41,7 +40,6 @@ import {
 export function EntryStep({
   flow,
   emailAvailable,
-  googleAvailable,
   externalAvailable,
   busy,
   emailField,
@@ -49,9 +47,7 @@ export function EntryStep({
   emailError,
   emailFocused,
   otpSession,
-  googleError,
   handleContinue,
-  handleGoogle,
   handleExternalWallet,
   setEmailInput,
   setEmailError,
@@ -59,7 +55,6 @@ export function EntryStep({
 }: {
   flow: ConnectFlowState;
   emailAvailable: boolean;
-  googleAvailable: boolean;
   externalAvailable: boolean;
   busy: boolean;
   emailField: RefObject<TextInput | null>;
@@ -67,10 +62,7 @@ export function EntryStep({
   emailError: string | null;
   emailFocused: boolean;
   otpSession: OtpCodeSession;
-  /** The failed Google login's plain message; null while the sheet is quiet. */
-  googleError: string | null;
   handleContinue: () => Promise<void>;
-  handleGoogle: () => Promise<void>;
   handleExternalWallet: () => Promise<void>;
   setEmailInput: Dispatch<SetStateAction<string>>;
   setEmailError: Dispatch<SetStateAction<string | null>>;
@@ -127,25 +119,6 @@ export function EntryStep({
           {otpSession.phase === 'sending' ? (
             <Text accessibilityLiveRegion="polite" style={styles.otpStatus}>{otpSession.status}</Text>
           ) : null}
-        </View>
-      ) : null}
-      {googleAvailable ? (
-        <View style={styles.externalWrap}>
-          {googleError ? <Text style={styles.errorText}>{googleError}</Text> : null}
-          <Pressable
-            style={({ pressed }) => [
-              styles.externalEntry,
-              busy && styles.disabled,
-              pressed && !busy && styles.pressed,
-            ]}
-            disabled={busy}
-            onPress={() => void handleGoogle()}
-            accessibilityRole="button"
-            accessibilityLabel={CONNECT_COPY.continueWithGoogle}
-          >
-            <GoogleMark color={semantic.text.dim} />
-            <Text style={styles.externalEntryText}>{CONNECT_COPY.continueWithGoogle}</Text>
-          </Pressable>
         </View>
       ) : null}
       {externalAvailable ? (

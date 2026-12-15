@@ -260,7 +260,7 @@ export function SwapComposer({
   // A number from an older quote stays visible, dimmed, until the new quote lands.
   const factsDimmed = !!order && !c.quoteCurrent;
   const canSwipe = active && surface === null && !walletSheet.isOpen && c.phase === 'compose' &&
-    c.wallet.connected && c.pendingReady && !c.pendingError && !c.interactionBusy &&
+    runtimeWalletSheet.access?.kind !== 'restoring' && c.wallet.connected && c.pendingReady && !c.pendingError && !c.interactionBusy &&
     !!order && c.quoteCurrent && !c.balanceError && !c.customSlippageError &&
     (!c.isExtremeSlippage || c.extremeConfirmation.trim().toUpperCase() === 'CONFIRM');
   let status: string | null = null;
@@ -282,7 +282,10 @@ export function SwapComposer({
   else if (c.phase === 'preparing') slide = stepCopy('Preparing…', 1);
   else if (c.phase === 'awaiting_signature') slide = stepCopy('Confirming', 2);
   else if (c.phase === 'executing') slide = stepCopy('Swapping…', 3);
-  else if (!c.wallet.connected) { status = 'Connect wallet'; statusAction = () => walletSheet.open('solana'); }
+  else if (!c.wallet.connected || runtimeWalletSheet.access?.kind === 'restoring') {
+    status = runtimeWalletSheet.access?.label || 'Connect wallet';
+    if (runtimeWalletSheet.access?.kind !== 'restoring') statusAction = () => walletSheet.open('solana');
+  }
   else if (c.pendingError) { status = 'Retry pending status check'; statusAction = () => void c.reconcilePending(); }
   else if (!c.pendingReady) { status = 'Checking previous swap…'; loading = true; }
   else if (c.phase === 'failed' && c.failure) slide = failureSlide(c.failure.reason, c.failure.action, c.failure.retryable);

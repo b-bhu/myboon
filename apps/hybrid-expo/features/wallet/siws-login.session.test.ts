@@ -462,7 +462,7 @@ test('a failed SIWS sign-in surfaces the message and stays connectable', async (
 
   assert.deepEqual(events, [
     { type: 'choose_external' },
-    { type: 'external_failed', message: 'Privy rejected the signature' },
+    { type: 'external_failed', message: 'Could not connect that wallet.' },
   ]);
   assert.ok(!calls.includes('activate(solana)'));
   assert.equal(closedRef.closed, false);
@@ -502,7 +502,7 @@ test('an unreadable address never reaches SIWS and is reported, not swallowed', 
 
   assert.deepEqual(events, [
     { type: 'choose_external' },
-    { type: 'external_failed', message: 'Sign-In With Solana needs the connected wallet address.' },
+    { type: 'external_failed', message: 'Could not connect that wallet.' },
   ]);
   assert.ok(!calls.some((entry) => entry.startsWith('siws.authenticate')));
   assert.ok(!calls.includes('activate(solana)'));
@@ -763,4 +763,26 @@ test('with a signer present the existing Polymarket setup path continues unchang
   // The normal enable path — not provision, not the sheet, no alert.
   assert.deepEqual(calls, ['poly.enable']);
   assert.deepEqual(scratch.alerts, []);
+});
+
+test('SIWS reconnect only restores the linked account and never links a replacement', async () => {
+  for (const matching of [true, false]) {
+    const { useWalletSetup } = loadWalletSetup();
+    const { deps, calls } = walletSetupDeps();
+    const events: { type: string }[] = [];
+    const { handleExternalWallet } = useWalletSetup({
+      ...deps,
+      privy: { ...deps.privy, authMethod: 'wallet', linkedSolanaAddresses: [matching ? PHANTOM_ADDRESS : 'other'] },
+      solana: {
+        ...deps.solana, disconnectMwa: async () => { calls.push('disconnectMwa'); },
+        acceptExternal: () => { calls.push('acceptExternal'); },
+      },
+      dispatch: (event: { type: string }) => events.push(event),
+    });
+    await handleExternalWallet();
+    assert.deepEqual(calls, matching
+      ? ['connectExternal', 'acceptExternal', 'activate(solana)']
+      : ['connectExternal', 'disconnectMwa']);
+    assert.equal(events.at(-1)?.type, matching ? 'wallet_setup_succeeded' : 'external_failed');
+  }
 });

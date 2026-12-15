@@ -45,3 +45,19 @@ export function planWalletBackfill(input: WalletBackfillInput): WalletBackfillPl
   if (!input.hasEmbeddedEvm) missing.push('evm');
   return missing;
 }
+
+/** A Polymarket session alone cannot sign a Solana swap. */
+export function solanaAccess(input: {
+  ready: boolean;
+  signedIn: boolean;
+  walletLogin: boolean;
+  connected: boolean;
+  preparing: boolean;
+}) {
+  if (!input.ready) return { kind: 'restoring', label: 'Restoring account…' } as const;
+  if (input.connected) return { kind: 'connected', label: '' } as const;
+  if (!input.signedIn) return { kind: 'signedOut', label: 'Connect wallet' } as const;
+  if (input.walletLogin) return { kind: 'external', label: 'Reconnect Solana wallet' } as const;
+  if (input.preparing) return { kind: 'restoring', label: 'Setting up Solana…' } as const;
+  return { kind: 'setup', label: 'Finish Solana setup' } as const;
+}

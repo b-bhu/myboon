@@ -19,7 +19,7 @@ import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
 
-import { planWalletBackfill } from './walletBackfill';
+import { planWalletBackfill, solanaAccess } from './walletBackfill';
 
 const EVM_ADDRESS = '0xBackfillEvm0000000000000000000000000001';
 
@@ -123,10 +123,12 @@ function makeBackfillSession(input: {
   hasEmbeddedSolana?: boolean;
   hasEmbeddedEvm?: boolean;
   provisionFails?: boolean;
-}): { calls: string[]; mountBackfill: () => void } {
+  startSignedOut?: boolean;
+}): { calls: string[]; mountBackfill: () => void; signIn: () => void } {
   const calls: string[] = [];
   const privy = {
-    isPrivyUser: true,
+    isReady: true,
+    isPrivyUser: !input.startSignedOut,
     authMethod: input.authMethod,
     address: (input.hasEmbeddedSolana ?? false) ? 'BackfillSol111111111111111111111111111' : null,
     waitForWallet: async () => { calls.push('privy.waitForWallet'); },
@@ -169,7 +171,7 @@ function makeBackfillSession(input: {
     void useMissingWalletBackfill();
     effects.splice(0).forEach((fn) => fn());
   };
-  return { calls, mountBackfill };
+  return { calls, mountBackfill, signIn: () => { privy.isPrivyUser = true; } };
 }
 
 test('an email user with only the Solana wallet gets exactly one EVM provision, silently', () => {
@@ -211,4 +213,22 @@ test('a Google user is backfilled the same as an email user', () => {
   const { calls, mountBackfill } = makeBackfillSession({ authMethod: 'google', hasEmbeddedSolana: true });
   mountBackfill();
   assert.deepEqual(calls, ['evm.provision']);
+});
+
+test('Solana actions distinguish account restoration, embedded setup, SIWS reconnect and signed out', () => {
+  const account = { ready: true, signedIn: true, walletLogin: false, connected: false, preparing: false };
+  assert.equal(solanaAccess({ ...account, ready: false, connected: true }).kind, 'restoring');
+  assert.equal(solanaAccess({ ...account, preparing: true }).kind, 'restoring');
+  assert.equal(solanaAccess(account).label, 'Finish Solana setup');
+  assert.equal(solanaAccess({ ...account, walletLogin: true, preparing: true }).label, 'Reconnect Solana wallet');
+  assert.equal(solanaAccess({ ...account, signedIn: false }).label, 'Connect wallet');
+  assert.equal(solanaAccess({ ...account, connected: true }).kind, 'connected');
+});
+
+test('a new OTP login owns its setup after a signed-out app open', () => {
+  const { calls, mountBackfill, signIn } = makeBackfillSession({ authMethod: 'email', startSignedOut: true });
+  mountBackfill();
+  signIn();
+  mountBackfill();
+  assert.deepEqual(calls, []);
 });

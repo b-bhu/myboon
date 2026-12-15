@@ -14,10 +14,11 @@ import { useWallet } from '@/hooks/useWallet';
 import { semantic, tokens } from '@/theme';
 
 export function AvatarTrigger({ onPress, onBeforeOpen, tone }: { onPress?: () => void; onBeforeOpen?: () => void; tone?: 'wallet' }) {
-  const { open } = useWalletSheet();
-  const { connected, shortAddress } = useWallet();
+  const { open, access } = useWalletSheet();
+  const { shortAddress } = useWallet();
+  const connected = access.kind !== 'signedOut';
 
-  const letter = shortAddress ? shortAddress.charAt(0).toUpperCase() : 'U';
+  const letter = access.kind === 'restoring' ? '…' : shortAddress ? shortAddress.charAt(0).toUpperCase() : 'U';
 
   return (
     <Pressable
@@ -27,7 +28,7 @@ export function AvatarTrigger({ onPress, onBeforeOpen, tone }: { onPress?: () =>
         (onPress ?? open)();
       }}
       accessibilityRole="button"
-      accessibilityLabel="Wallet account and connection"
+      accessibilityLabel={access.kind === 'connected' ? 'Wallet account and connection' : access.label}
       style={[styles.trigger, tone === 'wallet' && styles.walletTrigger]}
     >
       <View
@@ -45,7 +46,7 @@ export function AvatarTrigger({ onPress, onBeforeOpen, tone }: { onPress?: () =>
           )}
         </View>
       </View>
-      {connected && <View style={styles.dot} />}
+      {access.kind === 'connected' && <View style={styles.dot} />}
     </Pressable>
   );
 }

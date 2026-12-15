@@ -20,9 +20,13 @@ import React, { createContext, useCallback, useContext, useMemo, useState } from
 import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
 import { useActivationReconciler } from '@/features/chain/useActivationReconciler';
 import { useMissingWalletBackfill } from '@/features/wallet/useMissingWalletBackfill';
+import { usePrivyWallet } from '@/hooks/usePrivyWallet';
+import { useWallet } from '@/hooks/useWallet';
+import { solanaAccess } from '@/features/wallet/walletBackfill';
 import type { Chain } from '@/features/chain/chain.contract';
 
 interface WalletSheetContextValue {
+  access: ReturnType<typeof solanaAccess>;
   isOpen: boolean;
   /** Open for a specific chain. Defaults to Solana, the primary chain. */
   open: (chain?: Chain) => void;
@@ -30,6 +34,7 @@ interface WalletSheetContextValue {
 }
 
 const WalletSheetContext = createContext<WalletSheetContextValue>({
+  access: { kind: 'signedOut', label: 'Connect wallet' },
   isOpen: false,
   open: () => {},
   close: () => {},
@@ -47,7 +52,17 @@ export function WalletSheetProvider({ children }: { children: React.ReactNode })
   useActivationReconciler();
   // App-open backfill (#1073): an email/Google user missing one of their two
   // embedded wallets gets it silently here, once per app open.
-  useMissingWalletBackfill();
+  const privy = usePrivyWallet();
+  const solana = useWallet();
+  const [preparing, setPreparing] = useState(false);
+  useMissingWalletBackfill(setPreparing);
+  const access = useMemo(() => solanaAccess({
+    ready: privy.isReady,
+    signedIn: privy.isPrivyUser,
+    walletLogin: privy.authMethod === 'wallet',
+    connected: solana.connected,
+    preparing,
+  }), [privy.isReady, privy.isPrivyUser, privy.authMethod, solana.connected, preparing]);
 
   const open = useCallback((next: Chain = 'solana') => {
     setChain(next);
@@ -56,12 +71,12 @@ export function WalletSheetProvider({ children }: { children: React.ReactNode })
 
   const close = useCallback(() => setIsOpen(false), []);
 
-  const value = useMemo(() => ({ isOpen, open, close }), [isOpen, open, close]);
+  const value = useMemo(() => ({ access, isOpen, open, close }), [access, isOpen, open, close]);
 
   return (
     <WalletSheetContext.Provider value={value}>
       {children}
-      <ConnectionSheet visible={isOpen} chain={chain} onClose={close} />
+      <ConnectionSheet preparingSolana={preparing} visible={isOpen} chain={chain} onClose={close} />
     </WalletSheetContext.Provider>
   );
 }

@@ -7,6 +7,7 @@
 
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { tokens } from '@/theme';
 import { WALLET_ACTION_BODY_HEIGHT } from '@/features/wallet/wallet-mode';
 
@@ -14,19 +15,21 @@ export const NOT_CONNECTED_TITLE = 'Connect to MyBoon';
 export const NOT_CONNECTED_BODY = 'Connect a wallet to swap, move, send and receive.';
 
 export function WalletNotConnectedPanel({ onConnect }: { onConnect: () => void }) {
+  const { access } = useWalletSheet();
+  const signedOut = access.kind === 'signedOut';
   return (
     <View style={styles.body}>
       <MaterialIcons name="lock-outline" size={32} color={tokens.colors.textFaint} />
-      <Text style={styles.title}>{NOT_CONNECTED_TITLE}</Text>
-      <Text style={styles.text}>{NOT_CONNECTED_BODY}</Text>
-      <Pressable
+      <Text style={styles.title}>{signedOut ? NOT_CONNECTED_TITLE : access.label}</Text>
+      <Text style={styles.text}>{signedOut ? NOT_CONNECTED_BODY : 'Swaps require a Solana wallet.'}</Text>
+      {access.kind !== 'restoring' && <Pressable
         onPress={onConnect}
         accessibilityRole="button"
-        accessibilityLabel="Connect wallet"
+        accessibilityLabel={access.label}
         style={({ pressed }) => [styles.button, pressed && styles.pressed]}
       >
-        <Text style={styles.buttonLabel}>Connect</Text>
-      </Pressable>
+        <Text style={styles.buttonLabel}>{signedOut ? 'Connect' : 'Continue'}</Text>
+      </Pressable>}
     </View>
   );
 }

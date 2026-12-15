@@ -1,8 +1,7 @@
 /**
  * ConnectionSheet — the one connection surface in the product.
  *
- * The first step is an email field and Continue (Privy email OTP), Continue
- * with Google, and Connect external wallet underneath when the signed-out
+ * The first step is an email field and Continue (Privy email OTP) and Connect external wallet underneath when the signed-out
  * entry list offers it. That wallet action calls `connectExternal` (Mobile
  * Wallet Adapter on the phone, the selected extension on web) and then signs
  * the Privy session in with that wallet via SIWS (#948) — one Privy account
@@ -76,7 +75,11 @@ export function ConnectionSheet({
   chain,
   onClose,
   onConnected,
+  externalOnly = false,
+  preparingSolana = false,
 }: {
+  externalOnly?: boolean;
+  preparingSolana?: boolean;
   visible: boolean;
   /** The chain the requesting application needs. Drives which choices exist. */
   chain: Chain;
@@ -99,9 +102,11 @@ export function ConnectionSheet({
     : (evm.isProvisioned && evm.address ? 'privy' : null);
 
   const { flow, dispatch, deciding } = useConnectFlow(visible, {
-    linked,
-    privyAuthenticated: privy.isPrivyUser,
-    hasEmbeddedWallet: Boolean((privy.connected && privy.address) || (evm.isProvisioned && evm.address)),
+    linked: externalOnly ? null : linked,
+    privyAuthenticated: !externalOnly && privy.isPrivyUser,
+    hasEmbeddedWallet: chain === 'solana'
+      ? Boolean(privy.connected && privy.address)
+      : Boolean(evm.isProvisioned && evm.address),
     walletLogin: privy.authMethod === 'wallet',
     privyReady: privy.isReady,
   });
@@ -119,7 +124,7 @@ export function ConnectionSheet({
     onClose();
   }, [keyboardLift, onClose]);
 
-  const { runWalletSetup, handleGoogle, handleExternalWallet, handleRetryWallet } = useWalletSetup({
+  const { runWalletSetup, handleExternalWallet, handleRetryWallet } = useWalletSetup({
     chain,
     dispatch,
     privy,
@@ -161,8 +166,8 @@ export function ConnectionSheet({
   const options = flow.step.kind === 'entry' && !privy.isPrivyUser
     ? signedOutEntryOptions(chain)
     : availableOptions(chain);
-  const emailAvailable = options.includes('email');
-  const googleAvailable = options.includes('google');
+  const reconnect = chain === 'solana' && privy.isPrivyUser && privy.authMethod === 'wallet';
+  const emailAvailable = !externalOnly && !reconnect && options.includes('email');
   const externalAvailable = options.includes('external_wallet');
   const chrome = sheetChrome(flow, { email: sentEmail });
 
@@ -235,7 +240,9 @@ export function ConnectionSheet({
               <View style={styles.iconBtn} />
             )}
             <View style={styles.headerText}>
-              <Text style={styles.title}>{deciding ? 'Connect' : chrome.title}</Text>
+              <Text style={styles.title}>
+                {deciding ? 'Connect' : flow.step.kind === 'entry' && (reconnect || externalOnly) ? 'Connect Solana' : chrome.title}
+              </Text>
               {!deciding && chrome.subtitle ? (
                 <Text style={styles.subtitle}>{chrome.subtitle}</Text>
               ) : null}
@@ -262,120 +269,144 @@ export function ConnectionSheet({
           >
             {deciding ? (
               <WaitBlock title="Connect" body="Checking your session." />
-            ) : null}
+            ) : (
+              <View>
+                {flow.step.kind === 'entry' && (externalOnly || reconnect) && (
+                  <Text style={styles.subtitle}>
+                    {reconnect
+                      ? evm.isProvisioned
+                        ? 'Polymarket uses your EVM wallet. Reconnect the Solana wallet you signed in with.'
+                        : 'Reconnect the Solana wallet you signed in with.'
+                      : 'Phoenix needs an external Solana wallet to sign and send orders. Connecting makes it your active Solana account.'}
+                  </Text>
+                )}
 
-            {flow.step.kind === 'entry' ? (
-              <EntryStep
-                flow={flow}
-                emailAvailable={emailAvailable}
-                googleAvailable={googleAvailable}
-                externalAvailable={externalAvailable}
-                busy={busy}
-                emailField={emailField}
-                emailInput={emailInput}
-                emailError={emailError}
-                emailFocused={emailFocused}
-                otpSession={otpSession}
-                googleError={actionError}
-                handleContinue={handleContinue}
-                handleGoogle={handleGoogle}
-                handleExternalWallet={handleExternalWallet}
-                setEmailInput={setEmailInput}
-                setEmailError={setEmailError}
-                setEmailFocused={setEmailFocused}
-              />
-            ) : null}
-
-            {flow.step.kind === 'otp' ? (
-              <OtpStep
-                busy={busy}
-                otpClock={otpClock}
-                otpCode={otpCode}
-                otpError={otpError}
-                otpSession={otpSession}
-                handleResend={handleResend}
-                handleVerifyOTP={handleVerifyOTP}
-                setOtpCode={setOtpCode}
-                setOtpError={setOtpError}
-              />
-            ) : null}
-
-            {flow.step.kind === 'creating' ? (
-              <WaitBlock title={CONNECT_COPY.creatingTitle} body={CONNECT_COPY.creatingBody} />
-            ) : null}
-
-            {flow.step.kind === 'connecting_external' ? (
-              <WaitBlock title={CONNECT_COPY.approveTitle} body={CONNECT_COPY.approveBody} />
-            ) : null}
-
-            {flow.step.kind === 'fail_login' ? (
-              <FailBlock title={CONNECT_COPY.signInFailedTitle} body={CONNECT_COPY.signInFailedBody}>
-                <PrimaryButton
-                  label={CONNECT_COPY.trySignInAgain}
-                  onPress={() => dispatch({ type: 'retry_login' })}
-                />
-              </FailBlock>
-            ) : null}
-
-            {flow.step.kind === 'fail_setup' ? (
-              <FailBlock
-                title={flow.setupFailure ? CONNECT_COPY.setupFailedTitle : CONNECT_COPY.finishSetupTitle}
-                body={flow.setupFailure === 'timeout'
-                  ? `${CONNECT_COPY.setupFailedLead} ${CONNECT_COPY.setupTimeoutDetail}`
-                  : flow.setupFailure === 'create'
-                    ? `${CONNECT_COPY.setupFailedLead} ${CONNECT_COPY.setupCreateDetail}`
-                    : CONNECT_COPY.finishSetupBody}
-              >
-                {actionError ? <Text style={styles.errorText}>{actionError}</Text> : null}
-                <PrimaryButton
-                  label={CONNECT_COPY.retryWallet}
-                  busy={busy}
-                  onPress={() => void handleRetryWallet()}
-                />
-                {showsLogout(flow) ? (
-                  <Pressable
-                    onPress={() => void handleLogout()}
-                    disabled={busy}
-                    accessibilityRole="button"
-                    style={styles.logoutBtn}
-                  >
-                    <Text style={styles.logoutText}>{CONNECT_COPY.logoutAndRestart}</Text>
-                  </Pressable>
+                {flow.step.kind === 'entry' ? (
+                  <EntryStep
+                    flow={flow}
+                    emailAvailable={emailAvailable}
+                    externalAvailable={externalAvailable}
+                    busy={busy}
+                    emailField={emailField}
+                    emailInput={emailInput}
+                    emailError={emailError}
+                    emailFocused={emailFocused}
+                    otpSession={otpSession}
+                    handleContinue={handleContinue}
+                    handleExternalWallet={handleExternalWallet}
+                    setEmailInput={setEmailInput}
+                    setEmailError={setEmailError}
+                    setEmailFocused={setEmailFocused}
+                  />
                 ) : null}
-              </FailBlock>
-            ) : null}
 
-            {flow.step.kind === 'connected' ? (
-              <ConnectedStep
-                busy={busy}
-                chainRows={chainRows}
-                copiedKey={copiedKey}
-                dispatch={dispatch}
-                flow={flow}
-                handleCopy={handleCopy}
-                privyLabel={privyLabel}
-              />
-            ) : null}
+                {flow.step.kind === 'entry' && reconnect && !externalOnly && (
+                  <>
+                    {actionError && <Text style={styles.errorText}>{actionError}</Text>}
+                    <Pressable disabled={busy} accessibilityRole="button" style={styles.logoutBtn} onPress={() => void handleLogout()}>
+                      <Text style={styles.logoutText}>{CONNECT_COPY.logoutAndRestart}</Text>
+                    </Pressable>
+                  </>
+                )}
 
-            {flow.step.kind === 'export'
-              || flow.step.kind === 'export_opening'
-              || flow.step.kind === 'export_failed' ? (
-              <ExportSteps
-                dispatch={dispatch}
-                onContinue={handleExportContinue}
-                step={flow.step}
-              />
-            ) : null}
+                {flow.step.kind === 'otp' ? (
+                  <OtpStep
+                    busy={busy}
+                    otpClock={otpClock}
+                    otpCode={otpCode}
+                    otpError={otpError}
+                    otpSession={otpSession}
+                    handleResend={handleResend}
+                    handleVerifyOTP={handleVerifyOTP}
+                    setOtpCode={setOtpCode}
+                    setOtpError={setOtpError}
+                  />
+                ) : null}
 
-            {flow.step.kind === 'confirm_disconnect' ? (
-              <ConfirmDisconnectStep
-                actionError={actionError}
-                busy={busy}
-                confirmDisconnect={confirmDisconnect}
-                dispatch={dispatch}
-                flow={flow}
-              />
-            ) : null}
+                {flow.step.kind === 'creating' ? (
+                  <WaitBlock title={CONNECT_COPY.creatingTitle} body={CONNECT_COPY.creatingBody} />
+                ) : null}
+
+                {flow.step.kind === 'connecting_external' ? (
+                  <WaitBlock title={CONNECT_COPY.approveTitle} body={CONNECT_COPY.approveBody} />
+                ) : null}
+
+                {flow.step.kind === 'fail_login' ? (
+                  <FailBlock title={CONNECT_COPY.signInFailedTitle} body={CONNECT_COPY.signInFailedBody}>
+                    <PrimaryButton
+                      label={CONNECT_COPY.trySignInAgain}
+                      onPress={() => dispatch({ type: 'retry_login' })}
+                    />
+                  </FailBlock>
+                ) : null}
+
+                {flow.step.kind === 'fail_setup' && preparingSolana ? (
+                  <WaitBlock title="Setting up Solana" body="You're signed in. Checking your Solana wallet." />
+                ) : flow.step.kind === 'fail_setup' ? (
+                  <FailBlock
+                    title={flow.setupFailure ? CONNECT_COPY.setupFailedTitle : CONNECT_COPY.finishSetupTitle}
+                    body={flow.setupFailure === 'timeout'
+                      ? `${CONNECT_COPY.setupFailedLead} ${CONNECT_COPY.setupTimeoutDetail}`
+                      : flow.setupFailure === 'create'
+                        ? `${CONNECT_COPY.setupFailedLead} ${CONNECT_COPY.setupCreateDetail}`
+                        : chain === 'solana'
+                          ? evm.isProvisioned
+                            ? 'Polymarket uses your EVM wallet. Finish setting up Solana to swap.'
+                            : "You're signed in. Finish setting up Solana to swap."
+                          : CONNECT_COPY.finishSetupBody}
+                  >
+                    {actionError ? <Text style={styles.errorText}>{actionError}</Text> : null}
+                    <PrimaryButton
+                      label={chain === 'solana' && !flow.setupFailure ? 'Finish Solana setup' : CONNECT_COPY.retryWallet}
+                      busy={busy}
+                      onPress={() => void handleRetryWallet()}
+                    />
+                    {showsLogout(flow) ? (
+                      <Pressable
+                        onPress={() => void handleLogout()}
+                        disabled={busy}
+                        accessibilityRole="button"
+                        style={styles.logoutBtn}
+                      >
+                        <Text style={styles.logoutText}>{CONNECT_COPY.logoutAndRestart}</Text>
+                      </Pressable>
+                    ) : null}
+                  </FailBlock>
+                ) : null}
+
+                {flow.step.kind === 'connected' ? (
+                  <ConnectedStep
+                    busy={busy}
+                    chainRows={chainRows}
+                    copiedKey={copiedKey}
+                    dispatch={dispatch}
+                    flow={flow}
+                    handleCopy={handleCopy}
+                    privyLabel={privyLabel}
+                  />
+                ) : null}
+
+                {flow.step.kind === 'export'
+                  || flow.step.kind === 'export_opening'
+                  || flow.step.kind === 'export_failed' ? (
+                  <ExportSteps
+                    dispatch={dispatch}
+                    onContinue={handleExportContinue}
+                    step={flow.step}
+                  />
+                ) : null}
+
+                {flow.step.kind === 'confirm_disconnect' ? (
+                  <ConfirmDisconnectStep
+                    actionError={actionError}
+                    busy={busy}
+                    confirmDisconnect={confirmDisconnect}
+                    dispatch={dispatch}
+                    flow={flow}
+                  />
+                ) : null}
+              </View>
+            )}
           </ScrollView>
         </Animated.View>
       </KeyboardAvoidingView>

@@ -129,9 +129,21 @@ interface PhoenixMarketDetailScreenProps {
 }
 
 export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenProps) {
-  const router = useRouter();
   const wallet = useWallet();
   const connectSheet = useConnectionSheet('solana');
+  return (
+    <>
+      <PhoenixSession key={wallet.sessionKey} symbol={symbol} wallet={wallet} onConnect={() => connectSheet.open('solana')} />
+      <ConnectionSheet externalOnly visible={connectSheet.visible} chain={connectSheet.chain} onClose={connectSheet.close} />
+    </>
+  );
+}
+
+function PhoenixSession({ symbol, wallet, onConnect }: PhoenixMarketDetailScreenProps & {
+  wallet: ReturnType<typeof useWallet>;
+  onConnect: () => void;
+}) {
+  const router = useRouter();
 
   const [market, setMarket] = useState<PhoenixMarket | null>(null);
   const [loadingMarket, setLoadingMarket] = useState(true);
@@ -198,6 +210,7 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
     phoenixSignAndSendTransaction,
   ]);
 
+  const canTrade = readiness.canTrade && Boolean(wallet.connection);
   const displayedPrice = scrubPrice ?? latestPrice ?? market?.markPrice ?? null;
   const change24h = market?.change24h ?? null;
   const isUp = (change24h ?? 0) >= 0;
@@ -212,8 +225,8 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
     setMarketError(null);
     try {
       setMarket(await fetchPhoenixMarket(symbol));
-    } catch (err) {
-      setMarketError(err instanceof Error ? err.message : 'Phoenix market unavailable');
+    } catch {
+      setMarketError('Phoenix market unavailable');
     } finally {
       setLoadingMarket(false);
     }
@@ -232,9 +245,9 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
     try {
       const state = await fetchPhoenixTraderState(wallet.address);
       setPositions(normalizePhoenixPositions(state));
-    } catch (err) {
+    } catch {
       setPositions([]);
-      setPositionActionMessage(err instanceof Error ? err.message : 'Phoenix positions unavailable.');
+      setPositionActionMessage('Phoenix positions unavailable.');
     }
   }, [wallet.address]);
 
@@ -311,7 +324,7 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
         slippageBps: 50,
       }, context);
 
-      setTicketMessage(result.error?.message ?? (result.txSignature ? `Submitted: ${shortKey(result.txSignature)}` : 'Phoenix order submitted.'));
+      setTicketMessage(result.error ? 'Check your Phoenix orders before trying again.' : (result.txSignature ? `Submitted: ${shortKey(result.txSignature)}` : 'Phoenix order submitted.'));
       if (result.status !== 'failed') {
         const signature = result.txSignature;
         if (signature) {
@@ -331,8 +344,8 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
         setAmountText('');
         void loadPositions();
       }
-    } catch (err) {
-      setTicketMessage(err instanceof Error ? err.message : 'Phoenix order failed.');
+    } catch {
+      setTicketMessage('Phoenix order could not be confirmed. Check your orders and positions before retrying.');
     } finally {
       setTicketBusy(false);
     }
@@ -391,8 +404,8 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
 
       setPositionActionMessage(`Close submitted: ${shortKey(signature)}`);
       void loadPositions();
-    } catch (err) {
-      setPositionActionMessage(err instanceof Error ? err.message : 'Phoenix close failed.');
+    } catch {
+      setPositionActionMessage('Phoenix close could not be confirmed. Check your orders and positions before retrying.');
     } finally {
       setClosingPositionId(null);
     }
@@ -472,17 +485,8 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
       setTpslModalTp('');
       setTpslModalSl('');
       void loadPositions();
-    } catch (err) {
-      console.error('[phoenix][tpsl][market-detail]', {
-        symbol: tpslModalPosition.symbol,
-        side: tpslModalPosition.side,
-        takeProfitPrice: tpValue === null ? null : nextTpPrice,
-        stopLossPrice: slValue === null ? null : nextSlPrice,
-        traderPdaIndex: tpslModalPosition.traderPdaIndex,
-        traderSubaccountIndex: tpslModalPosition.traderSubaccountIndex,
-        walletAddress: wallet.address,
-      }, err);
-      setTpslModalMessage(err instanceof Error ? err.message : 'Phoenix TP/SL failed.');
+    } catch {
+      setTpslModalMessage('Phoenix TP/SL could not be confirmed. Check your orders and positions before retrying.');
     } finally {
       setTpslModalBusy(false);
     }
@@ -544,21 +548,14 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
       ]);
       setPositionActionMessage(`TP/SL clear submitted: ${shortKey(signature)}`);
       void loadPositions();
-    } catch (err) {
-      setPositionActionMessage(err instanceof Error ? err.message : 'Phoenix TP/SL clear failed.');
+    } catch {
+      setPositionActionMessage('Phoenix TP/SL clear could not be confirmed. Check your orders and positions before retrying.');
     } finally {
       setClearingTpslKey(null);
     }
   }, [loadPositions, phoenixSignAndSendTransaction, wallet.address, wallet.connection]);
 
   const primaryButton = useMemo(() => {
-    if (!readiness.wallet.canSignAndSendTransaction) {
-      return {
-        label: 'Solana TX Wallet Required',
-        disabled: true,
-        onPress: undefined as (() => void) | undefined,
-      };
-    }
     if (!market?.tradeable) {
       return {
         label: 'Market Not Active',
@@ -593,7 +590,6 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
       onPress: handleSubmit as (() => void) | undefined,
     };
   }, [
-    readiness.wallet.canSignAndSendTransaction,
     market?.tradeable,
     amountUsdc,
     amountBase,
@@ -745,11 +741,11 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
     positionsTitle: 'My Positions',
     positionsMessage: positionActionMessage ?? undefined,
     positionRows,
-    actionBar: !wallet.connected
+    actionBar: !canTrade
       ? {
           connected: false,
-          connectReason: `Connect your wallet to trade ${market?.baseSymbol ?? symbol} perpetuals`,
-          onConnect: () => connectSheet.open('solana'),
+          connectReason: 'Connect external Solana wallet for Phoenix',
+          onConnect,
           buttons: [
             { label: 'Long', variant: 'primary' as const },
             { label: 'Short', variant: 'secondary' as const },
@@ -762,7 +758,7 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
             { label: 'Short', variant: 'secondary' as const, disabled: !market?.tradeable, onPress: () => setSide('short') },
           ],
         },
-    actionSheet: (
+    actionSheet: !canTrade ? null : (
       <View style={styles.orderSheet}>
         <View style={styles.sideToggle}>
           <Pressable
@@ -841,11 +837,7 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
 
         <View style={styles.leverageRow}>
           <Text style={styles.availText}>$-- balance</Text>
-          {readiness.wallet.canSignAndSendTransaction ? (
-            <Text style={styles.leverageText}>Phoenix ready</Text>
-          ) : (
-            <Text style={styles.leverageTextWarn}>TX wallet needed</Text>
-          )}
+          <Text style={styles.leverageText}>Phoenix ready</Text>
           <Text style={styles.availText}>max {market?.maxLeverage ?? '--'}x</Text>
         </View>
 
@@ -936,12 +928,6 @@ export function PhoenixMarketDetailScreen({ symbol }: PhoenixMarketDetailScreenP
           if (!tpslModalBusy) setTpslModalPosition(null);
         }}
         onSubmit={handleSetPositionTpsl}
-      />
-
-      <ConnectionSheet
-        visible={connectSheet.visible}
-        chain={connectSheet.chain}
-        onClose={connectSheet.close}
       />
     </>
   );

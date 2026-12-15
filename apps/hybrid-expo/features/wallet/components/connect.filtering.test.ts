@@ -42,7 +42,7 @@ function optionsFrom(
   backends: Record<Chain, readonly WalletBackend[]>,
   chain: Chain,
 ): readonly ConnectOption[] {
-  const order: readonly ConnectOption[] = ['email', 'google', 'external_wallet'];
+  const order: readonly ConnectOption[] = ['email', 'external_wallet'];
   const offered = new Set<ConnectOption>();
   for (const backend of backends[chain]) {
     for (const option of BACKEND_OPTIONS[backend]) offered.add(option);
@@ -91,7 +91,7 @@ describe('TC-MODAL-001/002: option filtering per chain', () => {
     for (const chain of CHAINS) {
       const options = availableOptions(chain);
       assert.ok(options.includes('email'), `${chain} must offer email`);
-      assert.ok(options.includes('google'), `${chain} must offer google`);
+      assert.equal(options.some((option: string) => option === 'google'), false);
     }
   });
 
@@ -193,7 +193,7 @@ describe('the signed-out entry list (#1079)', () => {
     // availableOptions is what signed-in sheets render; MWA still cannot reach
     // EVM and the shipped table is unchanged.
     assert.equal(availableOptions('evm').includes('external_wallet'), false);
-    assert.deepEqual([...signedOutEntryOptions('evm')], ['email', 'google', 'external_wallet']);
+    assert.deepEqual([...signedOutEntryOptions('evm')], ['email', 'external_wallet']);
   });
 
   it('the signed-out entry keeps a duplicate-free list', () => {

@@ -31,12 +31,15 @@ export function resetMissingWalletBackfillForTests(): void {
   attemptedThisOpen = false;
 }
 
-export function useMissingWalletBackfill(): void {
+export function useMissingWalletBackfill(onSolanaSetup?: (pending: boolean) => void): void {
   const privy = usePrivyWallet();
   const evm = usePrivyEvmWallet();
 
   useEffect(() => {
-    if (attemptedThisOpen) return;
+    if (attemptedThisOpen || !privy.isReady) return;
+    // Only the restored session belongs to app-open recovery. If signed out,
+    // a subsequent OTP login owns setup and must not race a second create.
+    attemptedThisOpen = true;
     const plan = planWalletBackfill({
       sessionReady: privy.isPrivyUser,
       authMethod: privy.authMethod,
@@ -44,18 +47,21 @@ export function useMissingWalletBackfill(): void {
       hasEmbeddedEvm: evm.isProvisioned,
     });
     if (plan.length === 0) return;
-    // Claimed before the work starts, success or failure: at most one attempt
-    // per app open, whichever mounts won the race.
-    attemptedThisOpen = true;
     void (async () => {
       try {
         for (const chain of plan) {
-          if (chain === 'solana') await privy.waitForWallet();
-          else await evm.provision();
+          if (chain === 'solana') {
+            onSolanaSetup?.(true);
+            try {
+              await privy.waitForWallet();
+            } finally {
+              onSolanaSetup?.(false);
+            }
+          } else await evm.provision();
         }
       } catch {
-        // Silent by design: no sheet, no screen. The next app open retries.
+        // Leave manual setup available. The next app open also retries.
       }
     })();
-  }, [evm, privy]);
+  }, [evm, privy, onSolanaSetup]);
 }

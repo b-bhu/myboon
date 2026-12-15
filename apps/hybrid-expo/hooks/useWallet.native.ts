@@ -27,8 +27,23 @@ export function useWallet() {
   // Resolves with the connected external address — `connect()` resolves the
   // adapter account, and the SIWS message is keyed to that address (#948).
   const connectMwa = useCallback(async (): Promise<string | null> => {
-    restoreMwaAccount();
-    return readMwaAddress(await connect());
+    const address = readMwaAddress(await connect());
+    if (address) restoreMwaAccount();
+    return address;
+  }, [connect]);
+  // The sheet signs in with the adapter directly. Hold its candidate out
+  // of balances and signer selection until the SIWS step succeeds.
+  const connectExternal = useCallback(async (_walletName?: string) => {
+    const wasCleared = getMwaAccountCleared();
+    clearMwaAccount();
+    try {
+      const address = readMwaAddress(await connect());
+      if (!address) throw new Error('The wallet did not provide an address.');
+      return address;
+    } catch (error) {
+      if (!wasCleared) restoreMwaAccount();
+      throw error;
+    }
   }, [connect]);
   const disconnectMwa = useCallback(async () => {
     // Immediate UI guard, shared app-wide; store.persist(null) clears the
@@ -60,6 +75,7 @@ export function useWallet() {
       // Already-have must not share `connect`. That one creates a Privy wallet
       // when a Privy session is signed in. See the privy branch below.
       connectExternal: async () => fakeAddress,
+      acceptExternal: () => {},
       disconnect: async () => {},
       signMessage: async () => new Uint8Array(64).fill(1),
       signTransaction: async <T,>(transaction: T) => transaction,
@@ -99,6 +115,8 @@ export function useWallet() {
     mwaAccountCleared,
     mwaAddress,
     privyIsPrivyUser: privy.isPrivyUser,
+    privyReady: privy.isReady,
+    linkedSolanaAddresses: privy.linkedSolanaAddresses,
     privyIsPreparing: privy.isPreparing,
     // SIWS sign-in (#948): a wallet-login Privy account never gets an embedded
     // Solana wallet, so its external wallet is picked as soon as it exists.
@@ -118,9 +136,11 @@ export function useWallet() {
       // MWA → Privy path. Already-have calls `connectExternal` instead.
       connect: async (_walletName?: string) => {
         if (privy.connected) return;
+        if (!privy.isReady || privy.authMethod === 'wallet') throw new Error('Reconnect your Solana wallet.');
         await privy.waitForWallet();
       },
-      connectExternal: async (_walletName?: string) => connectMwa(),
+      connectExternal,
+      acceptExternal: restoreMwaAccount,
       disconnect: privy.disconnect,
       signMessage: privy.connected ? privy.signMessage : null,
       signTransaction: privy.connected ? privy.signTransaction : null,
@@ -133,7 +153,7 @@ export function useWallet() {
       walletName: null as string | null,
       hasMwaAccount: !!account?.address,
       disconnectMwa,
-      isPreparing: privy.isPreparing,
+      isPreparing: !privy.isReady || (privy.authMethod !== 'wallet' && privy.isPreparing),
       sessionKey: privy.connected && privy.address ? `privy:${privy.address}` : 'privy:disconnected',
     };
   }
@@ -146,7 +166,8 @@ export function useWallet() {
       ? `${mwaAddress.slice(0, 4)}···${mwaAddress.slice(-4)}`
       : null,
     connect: async (_walletName?: string) => connectMwa(),
-    connectExternal: async (_walletName?: string) => connectMwa(),
+    connectExternal,
+    acceptExternal: restoreMwaAccount,
     disconnect: disconnectMwa,
     signMessage,
     signTransaction,

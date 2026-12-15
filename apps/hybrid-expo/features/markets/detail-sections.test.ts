@@ -121,3 +121,11 @@ describe('#1125 only Meteora pool detail passes the outline variant', () => {
     }
   });
 });
+
+it('Phoenix gates the bar and order form together and requests an external signer', () => {
+  const screen = source('../perps/PhoenixMarketDetailScreen.tsx');
+  assert.match(screen, /const canTrade = readiness\.canTrade && Boolean\(wallet\.connection\)/);
+  assert.match(screen, /actionBar: !canTrade/);
+  assert.match(screen, /actionSheet: !canTrade \? null/);
+  assert.match(screen, /<ConnectionSheet externalOnly/);
+});
