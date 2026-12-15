@@ -54,18 +54,22 @@ interface SentBalance {
   summaryAtSend: WalletSummary | null;
 }
 
-export function SendPanel({
-  solanaAddress,
-  evmAddress,
-  onBusyChange,
-}: {
+interface SendPanelProps {
   solanaAddress: string | null;
   /** The Polymarket deposit wallet (#1137): Send loads the same address pair
    *  the Wallet's other surfaces load, so the one shared record serves it. */
   evmAddress: string | null;
   /** Tells the Wallet a send is pending or being checked, so the mode switch locks (#1122). */
   onBusyChange?: (busy: boolean) => void;
-}) {
+}
+
+// A new wallet gets fresh fields, status and callbacks, even when a previous
+// account's pending promise resolves after the switch.
+export function SendPanel(props: SendPanelProps) {
+  return <WalletSendPanel key={props.solanaAddress} {...props} />;
+}
+
+function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelProps) {
   const { summary, loading, error, retry } = useWalletSummary(solanaAddress, evmAddress);
   // Issue #1132: after a confirmed send, Send shows the balance before the send
   // minus the amount, at once. The server's refetched summary only replaces it

@@ -241,6 +241,8 @@ function buildSteps(from: MovePlace, to: MoveDestination): MoveStep[] {
 /** The saved run record: where the money is after each step, in plain numbers. */
 export interface MoveRun {
   solanaOwner?: string;
+  lastValidBlockHeight?: number;
+  arrivalBaseline?: { index: number; mint: string; amountUi: number };
   bridge?: { svm: string; startedAt: number; amountAtomic: string; baselineTransactionKeys: string[] };
   /** Saved before any Pacifica prompt. Existing cash must never count as a payout. */
   pacificaOwner?: string;

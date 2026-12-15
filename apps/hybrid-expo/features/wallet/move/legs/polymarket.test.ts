@@ -529,5 +529,9 @@ it('a legacy USDC.e receipt requires a parsed transfer to this SVM recipient fro
   const input = { signature: '1'.repeat(64), connection, depositWalletAddress: PUBLIC_POLYGON_ADDRESS,
     intendedAmountUi: 3, startedAt, owner: PUBLIC_SOLANA_ADDRESS };
   assert.equal(await checkPolymarketDeposit({ ...input, owner: 'different' }, deps), 'pending');
+  const destination = info.destination;
+  info.destination = 'different';
+  assert.equal(await checkPolymarketDeposit(input, deps), 'pending');
+  info.destination = destination;
   assert.equal(await checkPolymarketDeposit(input, deps), 'confirmed');
 });

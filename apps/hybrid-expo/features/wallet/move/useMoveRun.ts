@@ -23,9 +23,9 @@ import {
   retryMoveRun,
   startMoveRunFromPanel,
   subscribeMoveRun,
+  snapshotForWallet,
   type MoveRunContext,
   type MoveRunPhase,
-  type MoveRunState,
 } from './move-run-store';
 
 export type { MoveRunPhase, MoveRunState } from './move-run-store';
@@ -124,7 +124,6 @@ export function useMoveRun({
   // when the wallet identity changes (e.g. the hydrate completes); the store
   // latches the load itself.
   useEffect(() => {
-    if (!connected) return;
     void ensureMoveRunsLoaded(contextRef.current).catch((error) => {
       console.warn('[move][run] failed to load saved runs:', error);
     });
@@ -151,7 +150,7 @@ export function useMoveRun({
     });
   }, []);
 
-  const state: MoveRunState = snapshot;
+  const state = snapshotForWallet(snapshot, context?.solanaAddress ?? null);
   return {
     run: state.run,
     phase: state.phase as MoveRunPhase,

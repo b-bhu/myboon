@@ -48,7 +48,7 @@ import type {
   SendUsdcSignTransaction,
 } from '@/features/wallet/send-transfer';
 import type { MoveRun } from '../move-plan';
-import { usdcAssociatedTokenAddress, sendUsdcOnSolana, statusOf } from '@/features/wallet/send-transfer';
+import { usdcAssociatedTokenAddress, sendUsdcOnSolana, checkSavedSend, statusOf } from '@/features/wallet/send-transfer';
 import {
   depositTransactionKey,
   isCompletedDepositEvidence,
@@ -97,7 +97,7 @@ export interface PolymarketWithdrawLegInput {
 }
 
 export interface PolymarketDepositLegInput {
-  beforeBroadcast: (signature: string, bridge: NonNullable<MoveRun['bridge']>) => Promise<void>;
+  beforeBroadcast: (signature: string, bridge: NonNullable<MoveRun['bridge']>, height: number) => Promise<void>;
   /** The wallet whose Polymarket deposit addresses are derived (`tradingAddress ?? polygonAddress`). */
   depositWalletAddress: string;
   /** Atomic (6-decimals digit strings): the USDC amount and the wallet's balance. */
@@ -305,9 +305,9 @@ export async function depositSolanaToPolymarket(
     balanceAtomic,
     connection,
     signTransaction: wallet.signTransaction,
-    beforeBroadcast: ({ signature }) => beforeBroadcast(signature, {
+    beforeBroadcast: ({ signature, lastValidBlockHeight }) => beforeBroadcast(signature, {
       svm, startedAt, amountAtomic, baselineTransactionKeys: evidence.baselineTransactionKeys,
-    }),
+    }, lastValidBlockHeight),
   });
   if (sendResult.status === 'cancelled') throw new MoveStepCancelled();
   if (sendResult.status === 'failed') {
@@ -362,9 +362,9 @@ export async function checkPolymarketWithdrawal(
 }
 
 export async function checkPolymarketDeposit(
-  { depositWalletAddress, intendedAmountUi, startedAt, bridge, signature, connection, owner }: {
+  { depositWalletAddress, intendedAmountUi, startedAt, bridge, signature, connection, owner, lastValidBlockHeight }: {
     depositWalletAddress: string; intendedAmountUi: number; startedAt: number;
-    bridge?: MoveRun['bridge']; signature: string; connection: Connection; owner: string;
+    lastValidBlockHeight?: number; bridge?: MoveRun['bridge']; signature: string; connection: Connection; owner: string;
   },
   deps: PolymarketLegDeps = {},
 ): Promise<PolymarketCheckOutcome> {
@@ -373,7 +373,9 @@ export async function checkPolymarketDeposit(
     const addresses = await resolved.fetchDepositAddresses(depositWalletAddress);
     const svm = addresses.svm ?? '';
     if (!svm || !signature || (bridge && bridge.svm !== svm)) return 'pending';
-    const source = await statusOf(connection, signature);
+    const source = lastValidBlockHeight
+      ? await checkSavedSend(connection, { signature, lastValidBlockHeight })
+      : await statusOf(connection, signature);
     if (source === 'failed' && bridge) return 'failed';
     if (source !== 'confirmed') return 'pending';
     const atomic = bridge?.amountAtomic ?? String(Math.round(intendedAmountUi * 1e6));
