@@ -1,0 +1,29 @@
+/* The first two clips and the matching stills have lettering printed into
+   the frame. Keep this layer independent of the live heading's fade. */
+.cover {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--cover, 1);
+  background: linear-gradient(to right, var(--c-walletCore), #021e29 37.5%, #021e29b3 40%, transparent 44%);
+  mask-image: linear-gradient(to bottom, transparent 12%, black 27%, black 67%, transparent 82%);
+}
+
+@media (max-aspect-ratio: 1/1) {
+  .cover {
+    inset: 0 0 59%;
+    background: linear-gradient(var(--c-walletCore), #052535 55%, #032331);
+    mask-image: linear-gradient(to bottom, transparent 14%, black 25%, black 88%, transparent);
+  }
+
+  /* Match the ten-pixel print grid in the 810px portrait master. */
+  .cover::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    font-size: var(--cell);
+    background-image: var(--halftone);
+    background-size: var(--cell) var(--cell);
+    mask-image: linear-gradient(to bottom, black 35%, transparent 93%);
+  }
+}
