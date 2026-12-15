@@ -1,4 +1,4 @@
-// Offline print pass for the middle of Boon's film. Inputs are the original
+// Offline print pass for the story and close of Boon's film. Inputs are the original
 // Caught-Up-02 Graphics-source.html (includes the licensed art and type),
 // and the PNG directory produced by performance.py. No web server required.
 // node compose.cjs <artwork> <cycles-dir> <output-dir> [source frames...]
@@ -29,19 +29,22 @@ const layer = [
   before('const vapor=', 'function chart('),
   before('function bank(', 'function article('),
   before('function plane(', 'function telegram('),
-  before('function backdrop(', 'function tracer('),
+  before('function backdrop(', ' if(intro>0){').replace('land=e(342,404)', 'land=e(337,386)'),
+  before(' return [x+h*', 'function tracer('),
   before('function accent(', 'function markup('),
-  before('let origin', 'function paperBase('),
+  'let origin',
+  before('function sheetWindow(', 'function paperBase('),
   before('function storyLine(', 'function update('),
   read('story.js'),
   before('// Five app marks', 'function seal('),
   read('action.js'),
-  before('function steam(', 'const source=document'),
+  before('function steam(', 'function payoff('),
+  read('handoff.js'),
 ].join('\n').split('\n').filter(line => !line.includes("'SAMPLE STORY'") && !line.includes('box(W-201,35')).join('\n')
 
 async function compose() {
   const times = JSON.parse(fs.readFileSync(join(input, 'times.json')))
-  if (times.length !== 468) throw new Error('Expected frames 193–660')
+  if (times.length !== 600) throw new Error('Expected frames 193–792')
   fs.mkdirSync(out, {recursive: true})
   const browser = await chromium.launch({channel: 'chrome', headless: true})
   try {

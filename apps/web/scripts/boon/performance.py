@@ -133,15 +133,18 @@ else:
 # Spend extra frames on reading the sheet, the explanation and picking an app.
 # Render the rig at half ticks here so Boon keeps breathing through those beats.
 times = []
-for frame in range(193, 589):
+for frame in range(193, 721):
     times.append(frame)
     if 397 <= frame < 417 or 441 <= frame < 469 or 518 <= frame < 542:
         times.append(frame + .5)
-assert len(times) == 468
-(dest / 'times.json').write_text(str(times))
-for frame in dict.fromkeys([193, 215, 237, 265, 284, 318, 372, 411, 455, 479, 532, 546, 587, *times]):
+assert len(times) == 600
+if '--odd' not in sys.argv:
+    (dest / 'times.json').write_text(str(times))
+for frame in dict.fromkeys([193, 205, 214, 299, 319, 349, 358, 366, 379, 390, 410, 423, 431, 439, 463, 477, 483, 490, 496, 503, 512, 525, 545, 584, 607, 636, 684, 720, *times]):
     path = dest / (str(int(frame)).zfill(4) + ('.5' if frame % 1 else '') + '.png')
-    if '--half-only' in sys.argv and frame % 1 == 0:
+    if '--even' in sys.argv and int(frame) % 2:
+        continue
+    if '--odd' in sys.argv and not int(frame) % 2:
         continue
     if not path.exists():
         scene.frame_set(int(frame), subframe=frame % 1)

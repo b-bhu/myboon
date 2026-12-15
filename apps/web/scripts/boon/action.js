@@ -19,7 +19,8 @@ function seal(i,focus,travel){
 function act(){
  if(f>=591)return
  const [px,py]=devicePoint()
- const a=e(487,503)*(1-e(558,575)),b=e(494,510)*(1-e(564,579))
+ ripple(px,py)
+ const a=e(495,510)*(1-e(558,575)),b=e(501,517)*(1-e(564,579))
  const x=mobile?405:362, y=mobile?220:272
  start(x-38*(1-a),y,1,0,a)
  text('Ready to act?',0,0,mobile?91:79,gold,'Title','center',mobile?708:600)
@@ -32,21 +33,25 @@ function act(){
  [[162,493,-10,1.02],[1323,239,9,1.01],[217,709,7,1],[1320,600,-8,.99],[487,479,-6,1.13],[505,711,4,1.08]]
  for(let i of [0,1,2,3,5,4]){
   const [tx,ty,theta,size]=pos[i]
-  const enter=[492,496,500,503,508,504][i]
+  const enter=(mobile ? [498,499,508,503,504,509] : [500,502,503,506,507,505])[i]
   if(f<=enter)continue
-  const entry=ramp(f,enter,enter+16),s=1-(1-entry)**3
+  const entry=ramp(f,enter,enter+17),s=ease(entry)
   const select=i===4?e(530,541):0
   const tap=i===4?sin(e(542,550)*Math.PI):0
   const travel=i===4?e(550,573):0
   const leave=i===4?e(569,574):e(541+i*1.7,553+i*1.7)
   if(leave===1)continue
   const side=tx>W/2?1:-1,tr=Math.PI*travel
-  const fromX=mobile?405:px,fromY=mobile?507:py
-  const ox=mix(fromX,tx,s)+side*28*sin(Math.PI*entry)+sin(f*.13+i)*4
-  const oy=mix(fromY,ty,s)-42*sin(Math.PI*entry)+cos(f*.14+i)*4-18*select
+  // Pass outside Boon's cheeks. On phones the badges fan out from
+  // below his chin, then follow the edge of the illustration upwards.
+  const orbit=mobile?sin(Math.PI*s):0
+  const wing=i===4?1:side
+  const bend=mobile?wing*([198,92,198,335,222,88][i])*orbit:side*36*sin(Math.PI*entry)
+  const ox=mix(px,tx,s)+bend+sin(f*.13+i)*4
+  const oy=mix(py,ty,s)+(mobile?(i===3?-12:wing<0?83:0)*orbit:-42*sin(Math.PI*entry))+cos(f*.14+i)*4-18*select
   const dx=mix(ox,px,travel)+(mobile?198:0)*sin(tr)+side*50*leave*(i===4?0:1)
   const dy=mix(oy,py,travel)-(mobile?0:102)*sin(tr)+36*leave*(i===4?0:1)
-  const z=size*(s+.115*sin(Math.PI*entry))*(1+.105*select-.115*tap)*(1-.94*travel)*(1-.55*leave)
+  const z=size*(s+.065*sin(Math.PI*entry))*(1+.105*select-.115*tap)*(1-.94*travel)*(1-.55*leave)
   const rot=(1-travel)*theta+side*(1-s)*32+side*leave*19+sin(.12*f+i)*1.45+sin(tr)*22
   if(travel>0&&travel<1){
    const alpha=sin(tr)

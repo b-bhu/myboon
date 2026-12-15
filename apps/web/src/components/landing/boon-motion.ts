@@ -15,25 +15,10 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
   let dispose = () => {}
   let mode = ''
 
-  // Opting into automatic movement applies only to this tab.
-  let optedIn = false
-  try { optedIn = sessionStorage.getItem('boon-motion') === 'full' } catch {}
-
-  function toggleMotion() {
-    optedIn = !optedIn
-    try {
-      if (optedIn) sessionStorage.setItem('boon-motion', 'full')
-      else sessionStorage.removeItem('boon-motion')
-    } catch { /* Storage can be unavailable in private browsing. */ }
-    start()
-  }
-
   function start() {
     const view = portrait.matches ? 'tall' : 'wide'
-    const preference = motionMode(reduced.matches, network)
-    const playback = optedIn ? 'full' : preference
+    const playback = motionMode(reduced.matches, network)
     const lite = playback === 'lite'
-    track.dataset.preference = preference
     // Connection changes can fire for every bandwidth estimate. Only rebuild
     // the decoder pool when the actual presentation mode has changed.
     const key = view + playback
@@ -60,6 +45,8 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
       track.dataset.payoff = String(info.payoff)
       track.dataset.sample = String(info.sample)
       track.style.setProperty('--intro', String(info.intro))
+      track.style.setProperty('--cover', String(info.cover))
+      track.style.setProperty('--outro', String(info.outro))
       presented = frame
     }
 
@@ -112,13 +99,21 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
     function idle() {
       const cycle = ++rotation
       window.clearTimeout(timer)
-      if (paused || playback !== 'full' || document.hidden || disposed || target > 1) return
+      if (paused || lite || document.hidden || disposed || target > 1) return
       timer = window.setTimeout(() => {
         const next = (selected + 1) % screens.length
         const incoming = picture(screens[next])
         const outgoing = selected === 0 ? poster : picture(screens[selected])
         const animate = () => {
           if (disposed || cycle !== rotation || target !== 1 || paused || document.hidden) return
+          // In reduced motion the phone still changes content, without
+          // a moving transition. A scroll locks whichever screen is visible.
+          if (playback === 'direct') {
+            selected = next
+            draw(incoming)
+            idle()
+            return
+          }
           const startTime = performance.now()
           const fade = (time: number) => {
             const t = Math.min(1, Math.max(0, (time - startTime) / 360))
@@ -204,6 +199,22 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
       }
     }
 
+    function skip() {
+      // Jump directly to the download area without loading intervening clips.
+      cancelAnimationFrame(raf)
+      raf = 0
+      rotation++
+      window.clearTimeout(timer)
+      cancelFallback()
+      clips.clear()
+      target = current = frames
+      track.dataset.atTop = 'false'
+      window.scrollTo({ top: window.scrollY + track.getBoundingClientRect().bottom - viewport.clientHeight, behavior: 'instant' })
+      overlay(frames, true)
+      waitingFor = ''
+      still()
+    }
+
     function pause() {
       paused = true
       if (target !== 1 || current !== 1) return
@@ -225,6 +236,7 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
     window.addEventListener('scroll', scroll, options)
     window.addEventListener('resize', scroll, options)
     document.addEventListener('visibilitychange', visibility, options)
+    track.addEventListener('boon-skip', skip, options)
     track.addEventListener('boon-pause', pause, options)
     track.addEventListener('boon-resume', resume, options)
     dispose = () => {
@@ -239,12 +251,10 @@ export function mountMotion(track: HTMLElement, canvas: HTMLCanvasElement, poste
   }
 
   start()
-  track.addEventListener('boon-motion', toggleMotion)
   const listeners = [portrait, reduced, network]
   for (const query of listeners) query?.addEventListener('change', start)
   return () => {
     dispose()
-    track.removeEventListener('boon-motion', toggleMotion)
     for (const query of listeners) query?.removeEventListener('change', start)
   }
 }

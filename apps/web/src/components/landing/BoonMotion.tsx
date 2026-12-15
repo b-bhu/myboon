@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type RefObject } from 'react'
 import { mountMotion } from './boon-motion'
+import s from './BoonOpening.module.css'
 
 export default function BoonMotion({ track }: { track: RefObject<HTMLDivElement | null> }) {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -22,6 +23,7 @@ export default function BoonMotion({ track }: { track: RefObject<HTMLDivElement 
           width="1664" height="1040" fetchPriority="high" />
       </picture>
       <canvas ref={canvas} className="absolute inset-0 h-full w-full" aria-hidden="true" />
+      <div className={s.cover} aria-hidden="true" />
     </>
   )
 }

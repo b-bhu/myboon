@@ -59,13 +59,30 @@ test('only the pickup depends on the active phone screen, including in reverse',
 
 test('still and motion payoffs are actionable only when their CTA appears', () => {
   for (const still of [true, false]) {
-    const first = still ? 657 : 724
+    const first = still ? 657 : 697
     assert.equal(overlayAt(first - 1, still).payoff, false)
     assert.equal(overlayAt(first, still).payoff, true)
     assert.equal(overlayAt(1, still).intro, 1)
     assert.equal(overlayAt(397, still).intro, 0)
     assert.equal(overlayAt(397, still).sample, true)
     assert.equal(overlayAt(frames, still).sample, false)
+  }
+})
+
+test('the curtain lasts through the printed opening and the promise arrives with coffee', () => {
+  assert.equal(overlayAt(192, false).cover, 1)
+  assert.equal(overlayAt(211, false).cover, 0)
+  assert.equal(overlayAt(216, false).intro, 0)
+  assert.equal(overlayAt(669, false).outro, 0)
+  assert.equal(overlayAt(710, false).outro, 1)
+  assert.equal(overlayAt(214, true).cover, 1)
+  assert.equal(overlayAt(215, true).cover, 0)
+  assert.equal(overlayAt(657, true).outro, 1)
+  for (let frame = 2; frame <= frames; frame++) {
+    const prev = overlayAt(frame - 1, false), next = overlayAt(frame, false)
+    assert.ok(prev.cover >= next.cover && prev.intro >= next.intro)
+    assert.ok(prev.outro <= next.outro)
+    assert.equal(next.intro * next.outro, 0)
   }
 })
 
@@ -78,7 +95,7 @@ test('the replay date stays with the story until the paper folds away', () => {
   assert.equal(overlayAt(525, true).sample, false)
 })
 
-test('reduced motion scrubs the actual clips in both directions without drift or autoplay', () => {
+test('reduced motion scrubs the actual clips in both directions without drift or easing', () => {
   const mode = motionMode(true, { effectiveType: '4g' })
   assert.equal(mode, 'direct')
   assert.equal(motionMode(false), 'full')

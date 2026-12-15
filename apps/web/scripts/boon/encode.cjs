@@ -9,6 +9,7 @@ const clips = [
   { id: 2, first: 193, count: 168, stills: { noise: 298 } },
   { id: 3, first: 361, count: 168, stills: { story: 425, why: 493 } },
   { id: 4, first: 529, count: 132, stills: { action: 591 } },
+  { id: 5, first: 661, count: 132, stills: { coffee: 776 } },
 ]
 function ffmpeg(args, file) {
   execFileSync('ffmpeg', ['-y','-v','error',...args, file], {stdio: 'inherit'})

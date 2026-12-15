@@ -71,8 +71,8 @@ export function lowData(network?: { saveData?: boolean; effectiveType?: string }
   return Boolean(network?.saveData || network?.effectiveType === 'slow-2g' || network?.effectiveType === '2g')
 }
 
-// Reduced motion removes autoplay and inertia. As in the original film,
-// scrolling still scrubs the video, stopping exactly with the gesture.
+// Reduced motion removes fades and inertia. Direct scrolling still scrubs
+// the video and stops exactly with the gesture.
 export function motionMode(reduced: boolean, network?: Parameters<typeof lowData>[0]) {
   if (lowData(network)) return 'lite'
   return reduced ? 'direct' : 'full'
@@ -92,11 +92,19 @@ export function slowTransfer(timing?: Pick<PerformanceResourceTiming, 'encodedBo
   return ms > 450 && timing.encodedBodySize / ms < 300
 }
 
+function reveal(frame: number, from: number, to: number) {
+  const t = Math.min(1, Math.max(0, (frame - from) / (to - from)))
+  return t * t * (3 - 2 * t)
+}
+
 export function overlayAt(frame: number, still: boolean) {
-  const t = Math.min(1, Math.max(0, (frame - 185) / 31))
+  const opening = Number(frame < 215)
   return {
-    intro: still ? Number(frame < 215) : 1 - t * t * (3 - 2 * t),
-    payoff: frame >= (still ? 657 : 724),
-    sample: still ? frame >= 215 && frame < 525 : frame >= 193 && frame <= 540,
+    intro: still ? opening : 1 - reveal(frame, 182, 203),
+    // The first two older clips have printed lettering under the live title.
+    cover: still ? opening : 1 - reveal(frame, 193, 202),
+    outro: still ? Number(frame >= 657) : reveal(frame, 669, 710),
+    payoff: frame >= (still ? 657 : 697),
+    sample: still ? frame >= 215 && frame < 525 : frame >= 193 && frame <= 532,
   }
 }
