@@ -11,11 +11,25 @@ const publicEnv = {
   EXPO_PUBLIC_PRIVY_CLIENT_ID: 'public-client-id',
 };
 
-function evaluate(env, config = { extra: { eas: { projectId: 'public-project' } } }) {
+function evaluate(env, config = { extra: { eas: { projectId: 'public-project' } } }, services) {
   const module = { exports: {} };
-  runInNewContext(source, { module, process: { env }, URL });
+  runInNewContext(source, { module, process: { env }, URL, require(name) {
+    assert.equal(name, 'node:fs');
+    return { readFileSync: () => JSON.stringify(services) };
+  } });
   return module.exports({ config });
 }
+
+test('Android registration uses a matching Firebase client and rejects sender keys', () => {
+  const env = { ...publicEnv, GOOGLE_SERVICES_JSON: '/config/google-services.json' };
+  const client = { client: [{ client_info: { android_client_info: { package_name: 'xyz.myboon.app' } } }] };
+  const config = () => ({ android: { package: 'xyz.myboon.app' } });
+  assert.equal(evaluate(env, config(), client).android.googleServicesFile, env.GOOGLE_SERVICES_JSON);
+  assert.throws(() => evaluate(env, { android: { package: 'wrong' } }, client), /Android client/);
+  assert.throws(() => evaluate(env, config(), { ...client, type: 'service_account' }), /Android client/);
+  assert.throws(() => evaluate(env, config(), { ...client, private_key: 'fixture' }), /Android client/);
+  assert.equal(evaluate(publicEnv, config()).android.googleServicesFile, undefined);
+});
 
 test('development and release config need no client RPC credentials', () => {
   for (const flags of [{}, { NODE_ENV: 'production' }, { EAS_BUILD: 'true', EAS_BUILD_PROFILE: 'preview' }]) {

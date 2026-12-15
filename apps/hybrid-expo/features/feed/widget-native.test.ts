@@ -24,6 +24,9 @@ test('Android prebuild generates private Feed resources and only uses a public H
     assert.ok(receiver.includes('String API = "https://api.example.org/v1"'));
     assert.match(receiver, /\/market\/activity\/timeline/);
     assert.match(receiver, /&activityEventId=/);
+    assert.match(receiver, /SocketTimeoutException timeout/);
+    assert.match(receiver, /Tap " \+ MODES\[mode\] \+ " to retry/);
+    assert.doesNotMatch(receiver, /new Tile\("Offline"\)/);
     assert.doesNotMatch(receiver, /token-heatmap|&mint=|getString\("address"\)/);
     const provider = await readFile(join(main, 'res/xml/feed_widget_info.xml'), 'utf8');
     assert.match(provider, /updatePeriodMillis="1800000"/);
