@@ -752,6 +752,14 @@ export function MovePanel({
           strong={`+${formatTokenNumber(loc.amountUi)} ${loc.symbol} in ${loc.where}`}
         />
       );
+    } else if (run.needsOutputReview) {
+      sliderBody = (
+        <MoveRunSlider
+          kind="done"
+          small={`Step ${run.completed} of ${total} confirmed, move paused`}
+          strong="Review your wallet balance"
+        />
+      );
     } else if (run.unknownAt != null) {
       sliderBody = (
         <MoveRunSlider
@@ -938,6 +946,11 @@ export function MovePanel({
             {' · got '}
             <Text style={styles.runReceiptValue}>{`${money !== null ? formatTokenNumber(money.amountUi) : '0'} ${money?.symbol ?? ''}`}</Text>
           </Text>
+        ) : run?.needsOutputReview ? (
+          <View style={styles.runMoney}>
+            <Text numberOfLines={2} style={styles.runErrorLine}>Could not verify the amount received. The next step is paused.</Text>
+            <MoveRunDismiss onDismiss={() => mover.dismiss()} />
+          </View>
         ) : run != null && (run.failedAt != null || run.cancelledAt != null) ? (
           // The money line from the run record, and above the slider the
           // stopped line or the step's plain error message — with the Dismiss

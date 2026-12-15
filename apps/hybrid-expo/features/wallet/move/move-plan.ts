@@ -242,6 +242,7 @@ function buildSteps(from: MovePlace, to: MoveDestination): MoveStep[] {
 export interface MoveRun {
   solanaOwner?: string;
   lastValidBlockHeight?: number;
+  needsOutputReview?: boolean;
   arrivalBaseline?: { index: number; mint: string; amountUi: number };
   bridge?: { svm: string; startedAt: number; amountAtomic: string; baselineTransactionKeys: string[] };
   /** Saved before any Pacifica prompt. Existing cash must never count as a payout. */

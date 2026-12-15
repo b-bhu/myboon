@@ -433,6 +433,17 @@ describe('cancel, stop and fail', () => {
   });
 });
 
+function usdcReceipt(signature: string, amount: number, owner = 'W', mint = USDC_MINT) {
+  const row = (units: number) => ({ accountIndex: 1, mint, owner,
+    uiTokenAmount: { decimals: 6, amount: String(units * 1_000_000) } });
+  return {
+    transaction: { signatures: [signature], message: {
+      accountKeys: [{ signer: true, pubkey: { toBase58: () => 'W' } }, { signer: false }],
+    } },
+    meta: { err: null, preTokenBalances: [row(100)], postTokenBalances: [row(100 + amount)] },
+  } as never;
+}
+
 describe('the unknown step and its check-only tap', () => {
   it('marks the sent-but-unsettled swap unknown, and the tap re-checks without re-running the leg', async () => {
     const swapCalls: unknown[] = [];
@@ -441,6 +452,7 @@ describe('the unknown step and its check-only tap', () => {
     const checkContext: MoveRunContext = {
       ...context(),
       connection: {
+        getParsedTransaction: async (signature: string) => usdcReceipt(signature, 49),
         getSignatureStatuses: async (signatures: string[]) => {
           confirmCalls.push(...signatures);
           return {
@@ -554,12 +566,13 @@ describe('the app reload', () => {
     });
     await ensureMoveRunsLoaded(wallet);
     await retryMoveRun(wallet);
-    assert.equal(moveRunSnapshot().run?.nothingToCheck, true);
-    assert.equal(moveRunSnapshot().run?.completed, 0);
+    await waitFor(() => !!moveRunSnapshot().run?.needsOutputReview, 'review without output proof');
+    assert.equal(moveRunSnapshot().run?.completed, 1);
   });
 
-  it('a restored swap spends only credited USDC and waits while the wallet is flat', async () => {
+  it('a restored swap spends only its transaction output despite an unrelated credit', async () => {
     const ctx = context();
+    ctx.connection.getParsedTransaction = async signature => usdcReceipt(signature, 47);
     ctx.connection.getSignatureStatuses = async () => ({
       context: { slot: 1 }, value: [{ slot: 1, confirmations: 1, confirmationStatus: 'confirmed', err: null }],
     });
@@ -572,12 +585,30 @@ describe('the app reload', () => {
     await waitFor(() => moveRunSnapshot().phase === 'failed', 'swap unknown');
     resetMoveRunStateForTests();
     await ensureMoveRunsLoaded(ctx, deps);
-    await retryMoveRun(ctx, deps);
     assert.deepEqual(amounts, []);
-    balances.set(USDC_MINT, 147);
+    balances.set(USDC_MINT, 247); // 47 from swap, 100 unrelated
     await retryMoveRun(ctx, deps);
     await waitFor(() => moveRunSnapshot().phase === 'done', 'deposit done');
     assert.deepEqual(amounts, [47]);
+  });
+
+  it('a saved boundary with mismatched transaction, owner or mint pauses without signing', async () => {
+    for (const receipt of [usdcReceipt('other', 5), usdcReceipt('sig', 5, 'other'), usdcReceipt('sig', 5, 'W', 'wrong')]) {
+      resetMoveRunStateForTests();
+      const ctx = context();
+      ctx.connection.getParsedTransaction = async () => receipt;
+      const saved = { ...interrupted(), completed: 1, runningStep: null, heldAmountUi: 247, heldSymbol: 'USDC' };
+      disk.set(RUNS_STORE, JSON.stringify([saved]));
+      let calls = 0;
+      const deps: MoveRunDependencies = { depositToPhoenix: async () => { calls++; return { signature: 'unsafe' }; } };
+      await ensureMoveRunsLoaded(ctx, deps);
+      await waitFor(() => moveRunSnapshot().phase === 'failed', 'review');
+      assert.equal(moveRunSnapshot().run?.needsOutputReview, true);
+      await retryMoveRun(ctx, deps);
+      assert.equal(calls, 0);
+      await dismissMoveRun();
+      assert.equal(moveRunSnapshot().run, null);
+    }
   });
 
   it('hides a busy snapshot on wallet switch and loads the new owner once settled', async () => {
@@ -843,14 +874,14 @@ describe('real balance reads (#1059)', () => {
     assert.equal(snapshot.run.failedMessage, undefined);
     assert.equal(withdrawCalls, 1);
 
-    // The checking tap: the read recovers and sees the 50 land on the 100 before.
-    await retryMoveRun(context(async () => new Map([[USDC_MINT, 150]])), deps);
-    await waitFor(() => moveRunSnapshot().phase === 'done', 'the check settles the run');
-    assert.equal(withdrawCalls, 1); // never withdrawn twice
-    assert.equal(depositCalls, 1); // and the move continued to its deposit
-    const { run } = moveRunSnapshot();
-    assert.ok(run);
-    assert.deepEqual(moneyLocation(run), { where: 'Phoenix', amountUi: 50, symbol: 'USDC' });
+    // The relayer ID proves the withdrawal but cannot attribute a Solana
+    // wallet credit. Never spend that credit on the next leg automatically.
+    await retryMoveRun(context(async () => new Map([[USDC_MINT, 250]])), deps);
+    await waitFor(() => !!moveRunSnapshot().run?.needsOutputReview, 'review the credit');
+    assert.equal(withdrawCalls, 1);
+    assert.equal(depositCalls, 0);
+    await dismissMoveRun(deps);
+    assert.equal(moveRunSnapshot().run, null);
   });
 
   it('a confirmed withdraw whose wallet shows nothing arrived stays Checking', async () => {

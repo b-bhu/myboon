@@ -307,7 +307,7 @@ export async function startMoveRunFromPanel(
 /** Retry a failed or stopped run, or run the unknown step's status check only. */
 export async function retryMoveRun(context: MoveRunContext | null, deps: MoveRunDependencies = {}): Promise<void> {
   const run = state.run;
-  if (!run?.solanaOwner || run.solanaOwner !== context?.solanaAddress || run.solanaOwner !== requestedOwner) return;
+  if (run?.needsOutputReview || !run?.solanaOwner || run.solanaOwner !== context?.solanaAddress || run.solanaOwner !== requestedOwner) return;
   const resolved = resolveDeps(deps);
   if (run.unknownAt != null) {
     if (checking) return;
@@ -343,6 +343,7 @@ export async function dismissMoveRun(deps: MoveRunDependencies = {}): Promise<vo
   publish({ run: null, phase: 'ready', error: null, doneAt: null, ranMs: null, refreshTick: state.refreshTick + 1 });
 }
 
+const restored = new WeakSet<MoveRun>();
 let loadedOwner: string | undefined;
 let loading: Promise<MoveRun[]> | undefined;
 
@@ -389,10 +390,13 @@ export async function ensureMoveRunsLoaded(context: MoveRunContext | null, deps:
     const saved = await ownedMove(await loading, context);
     if (requestedOwner !== context.solanaAddress) return;
     loadedOwner = context.solanaAddress;
-    if (state.run === null && saved) publish({ run: saved, phase: 'running', error: null, feesUsd: null });
+    if (state.run === null && saved) {
+      restored.add(saved);
+      publish({ run: saved, phase: saved.needsOutputReview ? 'failed' : 'running', error: null, feesUsd: null });
+    }
   }
   const run = state.run;
-  if (!run?.solanaOwner || run.solanaOwner !== context.solanaAddress) return;
+  if (run?.needsOutputReview || !run?.solanaOwner || run.solanaOwner !== context.solanaAddress) return;
   // A run at a step boundary (nothing in flight, no outcome) continues.
   if (run && run.unknownAt == null && run.failedAt == null && run.cancelledAt == null && run.runningStep == null && drivingRunId !== run.id) {
     void driveRun(run, context, resolved);
@@ -401,13 +405,68 @@ export async function ensureMoveRunsLoaded(context: MoveRunContext | null, deps:
 
 // ---- the step loop ---------------------------------------------------------
 
+// Intermediate Move steps always deliver USDC. A wallet-wide balance change
+// can include unrelated credits, so a recovered run must prove the net from
+// the previous signed transaction before authorizing any further spending.
+async function recoveredUsdc(run: MoveRun, context: MoveRunContext): Promise<string | null> {
+  const index = run.completed - 1;
+  const leg = run.steps[index];
+  const signature = run.stepResults[index];
+  if (!signature || !(leg.kind === 'swap' || (leg.kind === 'withdraw' && leg.app === 'phoenix'))) return null;
+  try {
+    const tx = await boundedSolanaRpc(context.connection.getParsedTransaction(signature, {
+      commitment: 'confirmed', maxSupportedTransactionVersion: 0,
+    }));
+    if (tx?.meta?.err !== null || tx.transaction.signatures[0] !== signature) return null;
+    const keys = tx.transaction.message.accountKeys;
+    if (!keys.some(key => key.signer && key.pubkey.toBase58() === context.solanaAddress)) return null;
+    const { preTokenBalances, postTokenBalances } = tx.meta;
+    if (!preTokenBalances || !postTokenBalances) return null;
+    // Require complete, attributable rows. Newly created or closed accounts
+    // without matching rows go to manual review rather than assuming zero.
+    const amounts = (rows: typeof preTokenBalances) => {
+      const byAccount = new Map<number, bigint>();
+      for (const row of rows) {
+        if (row.mint !== USDC_MINT) continue;
+        if (!row.owner) return null;
+        if (row.owner !== context.solanaAddress) continue;
+        if (!keys[row.accountIndex] || byAccount.has(row.accountIndex)
+          || row.uiTokenAmount.decimals !== USDC_DECIMALS || !/^\d+$/.test(row.uiTokenAmount.amount)) return null;
+        byAccount.set(row.accountIndex, BigInt(row.uiTokenAmount.amount));
+      }
+      return byAccount;
+    };
+    const before = amounts(preTokenBalances);
+    const after = amounts(postTokenBalances);
+    if (!before || !after || before.size !== after.size) return null;
+    let received = 0n;
+    for (const [account, amount] of after) {
+      const previous = before.get(account);
+      if (previous == null) return null;
+      received += amount - previous;
+    }
+    return received > 0n && received <= BigInt(Number.MAX_SAFE_INTEGER) ? received.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 async function driveRun(run: MoveRun, context: MoveRunContext | null, deps: ResolvedMoveRunDependencies): Promise<void> {
   if (drivingRunId !== null || !run.solanaOwner || run.solanaOwner !== requestedOwner || run.solanaOwner !== context?.solanaAddress) return;
   drivingRunId = run.id;
-  // What the previous step delivered in exact atomic units (a swap's output)
-  // — null after an app restart, when the converted hold is the best known.
   let arrivedAtomic: string | null = null;
   try {
+    if (restored.has(run) && run.completed > 0 && !run.steps.slice(run.completed).some(step => step.kind === 'deposit' && step.app === 'pacifica')) {
+      arrivedAtomic = await recoveredUsdc(run, context);
+      if (arrivedAtomic === null) {
+        run.needsOutputReview = true;
+        try { await deps.save(run); } catch { console.warn('[move] Could not save review state'); }
+        publish({ phase: 'failed', error: null });
+        return;
+      }
+      run.heldAmountUi = fromAtomic(arrivedAtomic, USDC_DECIMALS);
+      run.heldSymbol = 'USDC';
+    }
     for (;;) {
       if (run.unknownAt != null) {
         // An unknown step is never re-run; only the checking tap decides.
@@ -820,7 +879,7 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
         : await deps.checkPolymarketWithdrawal({ client: context.polymarketClient as never, transactionId: tracked });
       // A confirmed withdraw must measurably have landed (#1059): a failed
       // arrival read or a flat wallet keeps the step checking.
-      if (outcome === 'confirmed' && before && context) {
+      if (outcome === 'confirmed' && before && context && index + 1 === run.steps.length) {
         try {
           arrival = (await walletArrival(tracked, before, context)).held;
         } catch (readError) {
@@ -879,7 +938,7 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
       console.warn('[move][check] signature status read failed:', error);
       outcome = 'pending';
     }
-    if (outcome === 'confirmed' && before && step.kind !== 'deposit') {
+    if (outcome === 'confirmed' && before && step.kind !== 'deposit' && index + 1 === run.steps.length) {
       // The arrival read is never the thing that fails a step (#1059): after
       // a confirmed wait it only keeps the step checking, and a withdraw
       // that measurably arrived nothing stays checking too — nothing to
@@ -910,7 +969,7 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
     publish({ phase: 'failed', error: CHECK_FAILED_MESSAGE });
     return;
   }
-  if (step.kind !== 'deposit' && !arrival) {
+  if (step.kind !== 'deposit' && !arrival && index + 1 === run.steps.length) {
     // Only a settled receipt can be dismissed when its exact output is
     // unavailable. A missing status never grants permission to move again.
     run.nothingToCheck = true;
@@ -921,6 +980,7 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
   // A confirmed result completes the step and the run continues.
   run.unknownAt = null;
   if (run.runningStep == null) run.runningStep = index;
+  restored.add(run);
   completeStep(run, tracked, arrival ?? undefined);
   await deps.save(run);
   bumpRefresh();
