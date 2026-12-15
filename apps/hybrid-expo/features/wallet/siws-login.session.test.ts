@@ -129,6 +129,45 @@ test('an already-authenticated email user links, and no second login runs', asyn
   assert.equal(submissions.link[0].signature, encodeSiwsSignature(SIGNATURE_BYTES));
 });
 
+test('MWA signed payload submits only the detached signature for the exact UTF-8 challenge', async () => {
+  const message = 'Sign in to MyBoon · 東京';
+  for (const authenticated of [false, true]) {
+    const calls: Array<{ message: string; signature: string }> = [];
+    const submit: SiwsSubmit = async (args) => { calls.push(args); };
+    const unexpected: SiwsSubmit = async () => assert.fail('wrong SIWS mode');
+    await runSiwsAuthentication({
+      address: PHANTOM_ADDRESS,
+      authenticated,
+      signMessage: async (bytes) => new Uint8Array([...bytes, ...SIGNATURE_BYTES]),
+      generateMessage: async () => ({ message }),
+      login: authenticated ? unexpected : submit,
+      link: authenticated ? submit : unexpected,
+    });
+    assert.deepEqual(calls, [{ message, signature: bs58.encode(SIGNATURE_BYTES) }]);
+  }
+});
+
+test('wrong message, missing bytes and extra signatures never reach Privy', async () => {
+  const message = 'test challenge';
+  const bytes = Buffer.from(message, 'utf8');
+  const submit: SiwsSubmit = async () => assert.fail('invalid payload submitted');
+  for (const signed of [
+    new Uint8Array(63),
+    new Uint8Array([...bytes, ...SIGNATURE_BYTES.slice(1)]),
+    new Uint8Array([0, ...bytes.slice(1), ...SIGNATURE_BYTES]),
+    new Uint8Array([...bytes, ...SIGNATURE_BYTES, ...SIGNATURE_BYTES]),
+  ]) {
+    await assert.rejects(runSiwsAuthentication({
+      address: PHANTOM_ADDRESS,
+      authenticated: false,
+      signMessage: async () => signed,
+      generateMessage: async () => ({ message }),
+      login: submit,
+      link: submit,
+    }), /Unexpected signed message/);
+  }
+});
+
 test('encodeSiwsSignature is base58 over the raw 64 bytes', () => {
   const encoded = encodeSiwsSignature(SIGNATURE_BYTES);
   assert.deepEqual(bs58.decode(encoded), SIGNATURE_BYTES);

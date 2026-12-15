@@ -67,11 +67,28 @@ export function pickSiwsMode(privyAuthenticated: boolean): SiwsMode {
 }
 
 /**
- * The Mobile Wallet Adapter returns the 64-byte Solana signature as raw bytes;
+ * Encode a detached 64-byte Ed25519 signature.
  * Privy's SIWS API expects the Solana convention, base58.
  */
 export function encodeSiwsSignature(signature: Uint8Array): string {
   return bs58.encode(signature);
+}
+
+/**
+ * MWA sign_messages returns the original message followed by one Ed25519
+ * signature per address. We request one address. Some adapters and the web
+ * signer return a detached signature instead. Privy verifies only the latter.
+ */
+function detachedSignature(message: Uint8Array, signed: Uint8Array): Uint8Array {
+  const signatureSize = 64;
+  if (signed.length === signatureSize) return signed;
+  if (
+    signed.length !== message.length + signatureSize ||
+    !message.every((byte, i) => signed[i] === byte)
+  ) {
+    throw new Error('Unexpected signed message from the Solana wallet.');
+  }
+  return signed.subarray(message.length);
 }
 
 /**
@@ -91,10 +108,9 @@ export async function runSiwsAuthentication(
     wallet: { address: deps.address },
     from: { domain: SIWS_DOMAIN, uri: SIWS_URI },
   });
-  const signatureBytes = await deps.signMessage(
-    Buffer.from(message, 'utf8'),
-  );
-  const signature = encodeSiwsSignature(signatureBytes);
+  const bytes = Buffer.from(message, 'utf8');
+  const signed = await deps.signMessage(bytes);
+  const signature = encodeSiwsSignature(detachedSignature(bytes, signed));
   const submit: SiwsSubmit = mode === 'link' ? deps.link : deps.login;
   await submit({ message, signature });
   return { mode };
