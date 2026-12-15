@@ -740,7 +740,9 @@ export function MovePanel({
   // came back unavailable, or a step this wallet cannot sign (the signer gap,
   // #1061) — the grey ⊘ tile.
   let sliderBody: ReactNode;
-  if (run !== null) {
+  if (run === null && mover.error) {
+    sliderBody = <MoveRunSlider kind="failed" small={mover.error} strong="Tap to check again" onPress={mover.restore} />;
+  } else if (run !== null) {
     const total = Math.max(1, run.steps.length);
     if (mover.phase === 'done') {
       const fees = mover.feesUsd != null ? formatUsd(mover.feesUsd) : null;

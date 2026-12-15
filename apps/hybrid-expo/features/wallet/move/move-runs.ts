@@ -60,7 +60,9 @@ async function writeAll(runs: MoveRun[]): Promise<void> {
 function parseRuns(raw: string | null): MoveRun[] {
   if (raw === null) return [];
   // An unreadable pending receipt must never look like an empty wallet.
-  const parsed: unknown = JSON.parse(raw);
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); }
+  catch { throw new Error('Cannot read saved moves'); }
   if (!Array.isArray(parsed) || !parsed.every(item => item && Array.isArray(item.steps)
       && Number.isSafeInteger(item.completed) && Array.isArray(item.stepResults))) {
     throw new Error('Cannot read saved moves');

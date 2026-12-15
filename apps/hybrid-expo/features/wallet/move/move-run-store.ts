@@ -387,9 +387,18 @@ export async function ensureMoveRunsLoaded(context: MoveRunContext | null, deps:
   }
   if (state.run === null && loadedOwner !== context.solanaAddress) {
     loading ??= resolved.load().finally(() => { loading = undefined; });
-    const saved = await ownedMove(await loading, context);
+    let saved: MoveRun | undefined;
+    try {
+      saved = await ownedMove(await loading, context);
+    } catch (error) {
+      if (requestedOwner === context.solanaAddress && !state.run) {
+        publish({ phase: 'failed', error: 'Could not check previous moves' });
+      }
+      throw error;
+    }
     if (requestedOwner !== context.solanaAddress) return;
     loadedOwner = context.solanaAddress;
+    if (!state.run && !saved && state.error) publish({ phase: 'ready', error: null });
     if (state.run === null && saved) {
       restored.add(saved);
       publish({ run: saved, phase: saved.needsOutputReview ? 'failed' : 'running', error: null, feesUsd: null });

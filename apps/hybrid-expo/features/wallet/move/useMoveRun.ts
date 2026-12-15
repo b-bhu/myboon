@@ -123,11 +123,12 @@ export function useMoveRun({
   // state, or continue a run that sits at a step boundary. Re-fires only
   // when the wallet identity changes (e.g. the hydrate completes); the store
   // latches the load itself.
-  useEffect(() => {
-    void ensureMoveRunsLoaded(contextRef.current).catch((error) => {
-      console.warn('[move][run] failed to load saved runs:', error);
+  const restore = useCallback(() => {
+    void ensureMoveRunsLoaded(contextRef.current).catch(() => {
+      console.warn('[move][run] failed to load saved runs');
     });
-  }, [connected, currentSession, solanaAddress]);
+  }, []);
+  useEffect(restore, [restore, connected, currentSession, solanaAddress]);
 
   const start = useCallback((plan: MovePlan, quote: MoveQuote, from: MovePlace, to: MovePlace, amountUi: number) => {
     if (contextRef.current === null) return;
@@ -160,6 +161,7 @@ export function useMoveRun({
     doneAt: state.doneAt,
     refreshTick: state.refreshTick,
     start,
+    restore,
     retry,
     dismiss,
   };

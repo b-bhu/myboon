@@ -159,6 +159,24 @@ beforeEach(() => {
   balances.set(USDC_MINT, 100);
 });
 
+it('blocks a new transfer until a failed receipt read can be retried', async () => {
+  let writes = 0;
+  const deps: MoveRunDependencies = {
+    load: async () => { throw new Error('unavailable'); },
+    save: async () => { writes++; },
+  };
+  await assert.rejects(startMoveRunFromPanel(
+    planOf([{ kind: 'withdraw', app: 'polymarket', name: 'Withdraw' }]),
+    QUOTE as never, polyPlace, phoenixPlace, 50, context(), deps,
+  ), /unavailable/);
+  assert.equal(writes, 0);
+  assert.equal(moveRunSnapshot().run, null);
+  assert.equal(moveRunSnapshot().error, 'Could not check previous moves');
+  await ensureMoveRunsLoaded(context(), { load: async () => [] });
+  assert.equal(moveRunSnapshot().error, null);
+  assert.equal(moveRunSnapshot().phase, 'ready');
+});
+
 describe('the step loop (Polymarket → Phoenix 50)', () => {
   it('runs the withdraw then the deposit, saves between steps, and settles done', async () => {
     let ticks = 0;
