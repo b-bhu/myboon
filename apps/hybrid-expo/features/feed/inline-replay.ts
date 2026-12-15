@@ -10,6 +10,18 @@ function validObservation(to: number, asOf: number, now: number) {
 }
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export type Window = 'at' | 'since';
+// One of the 744 hourly observations is the pre-publication reference close.
+export const MAX_AFTER_HOURS = 743;
+
+export function replayUnavailable(view: Window, publishedAt: string, now: number) {
+  if (view === 'at') return 'No complete price history for this window.';
+  const published = timeMs(publishedAt);
+  const hours = Math.floor(now / HOUR) - Math.floor(published / HOUR);
+  if (published <= now && hours === 0) return 'Waiting for the first hourly price after this update.';
+  if (hours > MAX_AFTER_HOURS) return 'This update is outside the hourly Replay window.';
+  return 'Price history is incomplete for this period.';
+}
+
 export type Playback = { index: number; playing: boolean };
 export type ReplayLine = { asset: TimelineAsset; history: MarketHistory; activity?: ReplayActivity | null };
 // Require a timezone; local-time parsing can silently move a close onto the wrong grid.

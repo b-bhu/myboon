@@ -75,6 +75,21 @@ test('URL-embedded credentials cannot hide in another public variable or manifes
   assert.throws(() => evaluate(publicEnv, { extra: { nested: { jupiterApiKey: 'fixture-sensitive-value' } } }), /extra.nested.jupiterApiKey/);
 });
 
+test('CoinGecko credentials stay server-side even when renamed or nested', () => {
+  const secret = 'CG-' + 'synthetic'.repeat(3);
+  for (const name of ['COINGECKO_KEY', 'CG_TOKEN', 'CG_PRO_KEY', 'GECKOTERMINAL_API_TOKEN']) {
+    assert.throws(() => evaluate({ ...publicEnv, ['EXPO_PUBLIC_' + name]: 'fixture' }), /forbidden/);
+  }
+  for (const run of [
+    () => evaluate({ ...publicEnv, EXPO_PUBLIC_ALIAS: secret }),
+    () => evaluate(publicEnv, { extra: { providers: [{ value: secret }] } }),
+    () => evaluate(publicEnv, { extra: { api: 'https://example.test/?x_cg_demo_api_key=fixture' } }),
+  ]) {
+    assert.throws(run, error => error.message.includes('forbidden') && !error.message.includes(secret));
+  }
+  assert.doesNotThrow(() => evaluate({ ...publicEnv, COINGECKO_API_KEY: secret }));
+});
+
 test('public authentication IDs remain usable and existing release fences stay active', () => {
   assert.doesNotThrow(() => evaluate({ ...publicEnv, EXPO_PUBLIC_TURNKEY_AUTH_PROXY_CONFIG_ID: 'public-id' }));
   assert.throws(() => evaluate({ ...publicEnv, NODE_ENV: 'production', EXPO_PUBLIC_PREDICT_E2E: '1' }), /E2E stub/);

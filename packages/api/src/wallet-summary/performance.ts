@@ -1,5 +1,5 @@
 import type { Contributions,WalletPerformanceResponse } from '@myboon/shared/wallet-summary'
-import { SOL_MINT,SOL_POOL } from '@myboon/shared/latest-updates'
+import { SOL_MINT } from '@myboon/shared/latest-updates'
 import { readHistory } from '../coingecko/market-reads.js'
 import type { CoingeckoClient } from '../coingecko/client.js'
 import { money,usd } from './trading-result.js'
@@ -29,7 +29,7 @@ export async function readPerformance(period:Period,ledger:Ledger,client?:Coinge
   const res:WalletPerformanceResponse={...blank,scope:period.from+' – '+period.to,asOf:ledger.asOf,gaps,byPosition:[],attribution:ledger.attribution}
   if(!ledger.native || !client){gaps.push('Native opening or closing evidence missing');return res}
   const key='solana:native:'+SOL_MINT
-  const history=await readHistory(client,{instrument:'solana:pool:'+SOL_POOL,from:Date.parse(period.from),to:Date.parse(period.to),
+  const history=await readHistory(client,{instrument:'coin:solana',from:Date.parse(period.from),to:Date.parse(period.to),
     interval:'1h',currency:'USD',since:true},Date.now()).catch(()=>null)
   if(!history){gaps.push('Matching historical marks unavailable');return res}
   res.attribution=history.attribution

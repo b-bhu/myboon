@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-na
 import type { TimelineUpdate } from '@myboon/shared/latest-updates';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FEED_TOKENS } from '../feed-design';
-import { comparable, playback, type Playback, type Window } from '../inline-replay';
+import { comparable, playback, replayUnavailable, type Playback, type Window } from '../inline-replay';
 import { useReplay } from '../use-replay';
 import { FeedSectionState } from './feed-section-state';
 import { FeedSheet } from './ui/FeedSheet';
@@ -19,7 +19,7 @@ const windows = [{ key: 'at', label: 'Before update' }, { key: 'since', label: '
 export function PricePreview({ post, active }: { post: TimelineUpdate; active: boolean }) {
   const { assets, lines, loading } = useReplay(post, active, 'at', true);
   const line = lines[0];
-  if (line) return <View pointerEvents="none"><InlineChart lines={[line]} index={line.history.points.length - 1} /></View>;
+  if (line) return <InlineChart lines={[line]} index={line.history.points.length - 1} />;
   return loading && assets[0] ? <PreviewPlaceholder asset={assets[0]} /> : null;
 }
 
@@ -120,7 +120,7 @@ export function UpdateDetail(props: DetailProps) {
         : history === 'loading' ? <View accessible accessibilityLabel="Loading price history" accessibilityState={{ busy: true }}
             style={{ height: chartHeight, borderRadius: 8, backgroundColor: c.card }} />
         : history === 'error' ? <FeedSectionState title="Price history unavailable" onRetry={retry} />
-        : <Text style={styles.note}>{view === 'since' ? 'No completed hourly prices available after this update.' : 'No complete price history for this window.'}</Text>}
+        : <Text style={styles.note}>{replayUnavailable(view, post.publishedAt, now.getTime())}</Text>}
       {failedActivity.length ? <FeedSectionState title={failedActivity.join(', ') + ' activity unavailable'} onRetry={retry} /> : null}
     </> : null}
     <LatestDestinations post={post} assets={destinations} active={active} pause={pause}

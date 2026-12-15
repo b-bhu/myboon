@@ -100,11 +100,15 @@ const RETIRED_RPC_ENV = new Set([
 function credentialName(name) {
   const normalized = name.toLowerCase().replace(/[^a-z0-9]/g, '');
   return /(?:apikey|apisecret|privatekey|secret|password|accesstoken)$/.test(normalized)
+    || /(?:coingecko|geckoterminal|cg)(?:pro|demo)?(?:api)?(?:key|token)$/.test(normalized)
     || /(?:jup(?:iter)?|helius|alchemy|quicknode|quiknode)(?:rpc)?(?:key|token|apitoken)$/.test(normalized);
 }
 
-function credentialUrl(value) {
-  if (typeof value !== 'string' || !/^(?:https?|wss?):\/\//i.test(value)) return false;
+function credentialValue(value) {
+  if (typeof value !== 'string') return false;
+  // A renamed env var or an opaque manifest string can still expose a provider key.
+  if (/\bCG-[A-Za-z0-9_-]{18,}/.test(value)) return true;
+  if (!/^(?:https?|wss?):\/\//i.test(value)) return false;
   try {
     const url = new URL(value);
     if (url.username || url.password) return true;
@@ -123,7 +127,7 @@ function assertClientCredentialsAreAbsent(env, config) {
   const forbidden = [];
   for (const [name, value] of Object.entries(env)) {
     if (!name.startsWith('EXPO_PUBLIC_') || !value?.trim()) continue;
-    if (RETIRED_RPC_ENV.has(name) || credentialName(name) || credentialUrl(value)) forbidden.push(name);
+    if (RETIRED_RPC_ENV.has(name) || credentialName(name) || credentialValue(value)) forbidden.push(name);
   }
   const seen = new Set();
   function inspect(value, path) {
@@ -131,7 +135,7 @@ function assertClientCredentialsAreAbsent(env, config) {
     seen.add(value);
     for (const [name, item] of Object.entries(value)) {
       const itemPath = `${path}.${name}`;
-      if (item && (credentialName(name) || credentialUrl(item))) forbidden.push(itemPath);
+      if (item && (credentialName(name) || credentialValue(item))) forbidden.push(itemPath);
       else inspect(item, itemPath);
     }
   }
@@ -139,7 +143,7 @@ function assertClientCredentialsAreAbsent(env, config) {
   if (forbidden.length === 0) return;
   throw new Error(
     `Client credentials are forbidden: ${forbidden.join(', ')}. `
-    + 'Keep Jupiter and RPC credentials in the API environment; the app uses the backend gateway. '
+    + 'Keep market data and RPC credentials in the API environment. The app uses the backend gateway. '
     + 'Remove retired public RPC overrides. Credential values are intentionally omitted.',
   );
 }
