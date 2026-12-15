@@ -27,35 +27,104 @@ function Pressure({ sell }: { sell: number }) {
   </View>;
 }
 
+function compactUsd(n: number) {
+  return formatFeedUsd(n, n >= 1000).replace(/\.0([KMB])$/, '$1');
+}
+
 function amount({ value, unit, signed }: ActivityEvent['metric']) {
   const sign = value < 0 ? '−' : signed && value > 0 ? '+' : '';
   const n = Math.abs(value);
-  return sign + (unit === 'usd' ? formatFeedUsd(n, true) : unit === 'rank' ? '#' + n : n + (unit === 'percent' ? '%' : ''));
+  return sign + (unit === 'usd' ? compactUsd(n) : unit === 'rank' ? '#' + n : n + (unit === 'percent' ? '%' : ''));
+}
+
+function discovery(event: ActivityEvent) {
+  if (event.metric.unit === 'rank') return 'Search interest';
+  if (event.facts.some(f => f.label === 'Trending rank')) return 'Trending pool';
+  return event.signal.startsWith('new-') ? 'New pool' : 'Discovery';
+}
+
+function secondary(event: ActivityEvent) {
+  if (event.kind !== 'discovery') return null;
+  const trending = discovery(event) === 'Trending pool';
+  const fact = event.facts.find(f => trending ? f.label === 'Liquidity' : f.label.startsWith('Turnover'));
+  return fact && fact.value !== 'Unavailable' ? fact.value + ' ' + fact.label.toLowerCase() : null;
+}
+
+function SectorChart({ rows }: { rows: NonNullable<ActivityEvent['sectors']> }) {
+  const max = rows.reduce((n, row) => Math.max(n, row.volumeUsd), 0);
+  return <View style={s.chart}>
+    {rows.map(({ name, volumeUsd }, i) => <View key={i} style={s.row}>
+      <Text style={s.sector}>{name}</Text>
+      <View style={{ flex: 1 }}>
+        <View style={[s.bar, { width: max ? `${100 * (volumeUsd / max)}%` : 0,
+          backgroundColor: volumeUsd === max ? c.accent : c.textDim }]} />
+      </View>
+      <Text style={s.total}>{compactUsd(volumeUsd)}</Text>
+    </View>)}
+  </View>;
 }
 
 export function EventCard({ event, onOpen }: { event: ActivityEvent; onOpen?: (id: string) => void }) {
-  const { pressure, metric, kind, symbol } = event;
+  const { pressure, metric, kind, symbol, sectors } = event;
+  const tag = kind === 'discovery' ? discovery(event) : kind[0].toUpperCase() + kind.slice(1);
+  const extra = secondary(event);
   const sell = pressure && 100 * (pressure.sellUsd / (pressure.sellUsd + pressure.buyUsd));
   const direction = sell != null ? 50 - sell : metric.signed ? metric.value : 0;
   const content = <>
     <View style={s.row}>
       <View style={s.badge}>{symbol ? <Text style={s.action}>{symbol[0]}</Text>
-        : <MaterialIcons name="explore" size={17} color={c.accent} />}</View>
-      <Text style={s.kind}>{kind[0].toUpperCase() + kind.slice(1)}</Text>
+        : <MaterialIcons name={kind === 'sectors' ? 'bar-chart' : kind === 'macro' ? 'account-balance' : 'explore'} size={17} color={c.accent} />}</View>
+      <Text style={s.kind}>{tag}</Text>
       <Text style={[s.caption, { flex: 1 }]}>{timeAgoLong(event.observedAt)}</Text>
       {onOpen && <MaterialIcons name="chevron-right" color={c.textDim} size={18} />}
     </View>
     <Text style={s.headline}>{event.headline}</Text>
     <Text style={s.caption}>{[event.subject, event.window].filter(Boolean).join(' · ')}</Text>
     {sell != null && <Pressure sell={sell} />}
-    <View style={s.number}>
+    {sectors?.length ? <SectorChart rows={sectors} /> : <View style={s.number}>
       <Text style={[s.amount, { color: direction < 0 ? down : direction > 0 ? c.up : c.text }]}>{amount(metric)}</Text>
       <Text style={s.caption}>{metric.label}</Text>
-    </View>
+      {extra && <Text style={[s.caption, { marginLeft: 'auto' }]}>{extra}</Text>}
+    </View>}
   </>;
   return onOpen ? <Pressable accessibilityRole="button" onPress={() => onOpen(event.id)}
     style={({ pressed }) => [s.card, pressed && { backgroundColor: c.lift }]}>{content}</Pressable>
     : <View style={s.card}>{content}</View>;
+}
+
+function localDates(value: string) {
+  return value.replace(/\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)?\b/g, iso => {
+    const date = new Date(iso);
+    if (!Number.isFinite(date.getTime())) return iso;
+    // A date without a time is a calendar label. Keep it on the same day in every timezone.
+    const day = { year: 'numeric', month: 'short', day: 'numeric' } as const;
+    return iso.length === 10 ? date.toLocaleDateString(undefined, { ...day, timeZone: 'UTC' })
+      : date.toLocaleString(undefined, { ...day, hour: 'numeric', minute: '2-digit' });
+  });
+}
+
+function evidenceTitle(event: ActivityEvent) {
+  switch (event.kind) {
+    case 'trades': return 'Pool trades · ' + event.window;
+    case 'wallets': return 'Net trades by wallet';
+    case 'liquidity': return 'Liquidity events';
+    case 'discovery': return 'Pool snapshot';
+    case 'sectors': return (event.sectors?.[0]?.name ?? 'Sector') + ' pools · ' + event.window + ' turnover';
+    case 'macro': return 'Evidence';
+  }
+}
+
+function Fact({ fact, open }: { fact: ActivityEvent['facts'][number]; open: (mint: string) => void }) {
+  const { label, value, mint } = fact;
+  const content = <>
+    <Text style={s.caption}>{localDates(label)}</Text>
+    <Text style={s.factValue}>{localDates(value)}</Text>
+  </>;
+  if (!validMint(mint)) return <View style={s.fact}>{content}</View>;
+  return <Pressable accessibilityRole="button" accessibilityHint="Open token details and chart"
+    style={s.fact} onPress={() => open(mint)}>
+    {content}<MaterialIcons name="chevron-right" size={18} color={c.accent} />
+  </Pressable>;
 }
 
 function Evidence({ event, open }: { event: ActivityEvent; open: (mint: string) => void }) {
@@ -65,14 +134,11 @@ function Evidence({ event, open }: { event: ActivityEvent; open: (mint: string) 
     <EventCard event={event} />
     <Text style={s.body}>{event.summary}</Text>
     {!!event.facts.length && <View>
-      <Text style={s.heading}>{event.kind === 'trades' ? 'Pool trades · ' + event.window : 'Evidence'}</Text>
-      {event.facts.map((fact, i) => <View key={i} style={s.fact}>
-        <Text style={s.caption}>{fact.label}</Text>
-        <Text style={[s.body, { textAlign: 'right', fontFamily: mono }]}>{fact.value}</Text>
-      </View>)}
+      <Text style={s.heading}>{evidenceTitle(event)}</Text>
+      {event.facts.map((fact, i) => <Fact key={i} fact={fact} open={open} />)}
     </View>}
     {previous != null && <View><Text style={s.heading}>Previous hour</Text><Pressure sell={previous} /></View>}
-    <Text style={s.caption}>{event.coverage}</Text>
+    <Text style={s.caption}>{localDates(event.coverage)}</Text>
     <Text style={s.caption}>{event.attribution} · {new Date(event.observedAt).toLocaleString()}</Text>
     {validMint(mint) && <Pressable accessibilityRole="button" style={s.link} onPress={() => open(mint)}>
       <Text style={s.action}>{(event.symbol ? event.symbol + ' · ' : '') + 'Token details and chart'}</Text>
@@ -125,7 +191,12 @@ const s = StyleSheet.create({
   detail: { gap: 16, paddingBottom: 24 },
   heading: { color: c.text, fontSize: 18, fontWeight: '600' },
   body: { color: c.text, fontSize: 15, lineHeight: 22, flexShrink: 1 },
-  fact: { flexDirection: 'row', gap: 8, justifyContent: 'space-between', paddingVertical: 10, borderBottomWidth: 1, borderColor: c.border },
+  chart: { marginTop: 14, gap: 8 },
+  sector: { width: 76, fontSize: 12, color: c.text },
+  bar: { height: 7, borderRadius: 2 },
+  total: { minWidth: 48, textAlign: 'right', fontFamily: mono, fontSize: 13, color: c.text },
+  factValue: { flexShrink: 1, fontFamily: mono, color: c.text, textAlign: 'right', fontSize: 13 },
+  fact: { minHeight: 44, alignItems: 'center', flexDirection: 'row', gap: 8, justifyContent: 'space-between', paddingVertical: 10, borderBottomWidth: 1, borderColor: c.border },
   link: { minHeight: 44, justifyContent: 'center' },
   action: { color: c.accent, fontSize: 15, fontWeight: '600' },
 });

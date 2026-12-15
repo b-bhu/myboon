@@ -10,15 +10,17 @@ const nonempty = (s: unknown) => typeof s === 'string' && s.trim().length > 0;
 const date = (s: string) => nonempty(s) && Number.isFinite(Date.parse(s));
 
 function validEvent(e: ActivityEvent): boolean {
-  if (!e || !validId(e.id) || !date(e.observedAt) || !filters.slice(1).includes(e.kind)
+  if (!e || !validId(e.id) || !date(e.observedAt) || filters.indexOf(e.kind) < 1
     || ![e.signal, e.headline, e.subject, e.summary, e.coverage, e.attribution, e.metric?.label].every(nonempty)
     || typeof e.window !== 'string' || !Number.isFinite(e.metric.value)
     || !['usd','rank','score','percent'].includes(e.metric.unit)
     || (e.metric.signed != null && typeof e.metric.signed !== 'boolean')
     || (e.symbol != null && !nonempty(e.symbol))
     || !Array.isArray(e.facts) || !e.facts.every(f => f && nonempty(f.label) && nonempty(f.value))) return false;
+  if (e.sectors != null && (e.kind !== 'sectors' || !Array.isArray(e.sectors)
+    || !e.sectors.every(row => row && nonempty(row.name) && Number.isFinite(row.volumeUsd) && row.volumeUsd >= 0))) return false;
   const p = e.pressure;
-  return p == null || (Number.isFinite(p.buyUsd + p.sellUsd) && p.buyUsd >= 0 && p.sellUsd >= 0
+  return p == null || (e.kind === 'trades' && Number.isFinite(p.buyUsd + p.sellUsd) && p.buyUsd >= 0 && p.sellUsd >= 0
     && p.buyUsd + p.sellUsd > 0 && (p.previousSellPct == null ||
       (Number.isFinite(p.previousSellPct) && p.previousSellPct >= 0 && p.previousSellPct <= 100)));
 }
