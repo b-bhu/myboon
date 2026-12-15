@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { isAddress } from '@solana/kit'
-import type { AlertPreferences, PreferenceRequest } from '@myboon/shared/notifications'
+import { z } from 'zod'
+import type { NotificationHistoryItem, AlertPreferences, PreferenceRequest } from '@myboon/shared/notifications'
 
 export type Registration = PreferenceRequest & { since: number }
 export type Signal = {
@@ -9,56 +10,85 @@ export type Signal = {
   visible: boolean; historical: boolean
 } & ({ kind: 'story'; slug: string } | { kind: 'activity'; mint?: string; reviewed: boolean })
 
-// Ownership and token verification are provided by the approved installation
-// service. There is intentionally no unauthenticated registration fallback.
+export type Identity = { owner: string; installation: string; keyHash: string }
 export interface Registry {
-  owns(authorization: string, installation: string, token?: string): Promise<boolean>
-  // Persist only verified registrations. Replace superseded token bindings atomically.
-  // Advance server-owned since on new consent or device changes, never on a replay.
-  put(request: PreferenceRequest): Promise<void>
-  remove(installation: string): Promise<void>
+  readonly available?: boolean
+  authenticate(auth: string, installation: string, key: string): Promise<Identity | null>
+  put(identity: Identity, request: PreferenceRequest, challenge?: string): Promise<AlertPreferences | 'challenge' | 'limited' | null>
+  remove(installation: string, key: string): Promise<boolean>
+  read(identity: Identity): Promise<AlertPreferences | null>
+  history(identity: Identity): Promise<NotificationHistoryItem[]>
 }
 
 const entity = /^[a-z0-9](?:[a-z0-9-]{0,126}[a-z0-9])?$/
 const installation = /^[a-zA-Z0-9_-]{16,128}$/
-function preferences(body: PreferenceRequest): AlertPreferences | null {
-  if (typeof body.token !== 'string' || !/^[!-~]{16,4096}$/.test(body.token) ||
-      typeof body.activity !== 'boolean' || typeof body.stories !== 'boolean' ||
-      !Array.isArray(body.entities) || body.entities.length > 100 ||
-      body.entities.some(value => typeof value !== 'string' || !entity.test(value)) ||
-      body.stories !== (body.entities.length > 0) || !(body.activity || body.stories)) return null
-  return { activity: body.activity, stories: body.stories, entities: [...new Set(body.entities)] }
-}
+const proof = /^[0-9a-f]{64}$/
+const selector = z.strictObject({ installation: z.string().regex(installation) })
+const request = selector.extend({
+  token: z.string().regex(/^[!-~]{16,4096}$/),
+  activity: z.boolean(),
+  stories: z.boolean(),
+  entities: z.array(z.string().regex(entity)).max(100),
+  general: z.boolean().optional(),
+  prices: z.boolean().optional(),
+  timezone: z.string().max(80).regex(/^[A-Za-z][A-Za-z0-9_+/-]*$/).refine(zone => {
+    try { new Intl.DateTimeFormat('en', { timeZone: zone }); return true } catch { return false }
+  }).optional(),
+  rules: z.array(z.strictObject({
+    id: z.uuid().toLowerCase(),
+    asset: z.enum(['BTC', 'SOL']),
+    direction: z.enum(['above', 'below']),
+    usd: z.number().positive().max(1e12),
+    armed: z.boolean(),
+  })).max(20).refine(rules => new Set(rules.map(r => r.id)).size === rules.length).optional(),
+}).refine(p => p.stories === !!p.entities.length && !!(p.activity || p.stories || p.general || p.prices || p.rules?.length))
 
-export function createNotificationRoutes(registry?: Registry) {
+export function createNotificationRoutes(registry?: Registry, enabled = !!registry) {
   const app = new Hono()
-  app.get('/capabilities', c => c.json({ delivery: !!registry }))
+  app.use('*', async (c, next) => {
+    c.header('cache-control', 'private, no-store')
+    await next()
+  })
+  app.get('/capabilities', c => c.json({ delivery: enabled && !!registry && registry.available !== false }))
   app.use('/preferences', bodyLimit({ maxSize: 24 * 1024, onError: c => c.json({ error: 'invalid_preference' }, 413) }))
-  app.on(['PUT', 'DELETE'], '/preferences', async c => {
+  app.on(['GET', 'PUT', 'DELETE'], ['/preferences', '/history'], async c => {
+    const method = c.req.method
+    const history = c.req.path.endsWith('/history')
+    if (history && method !== 'GET') return c.notFound()
     const auth = c.req.header('authorization')
-    if (!auth || auth.length > 8192 || !/^Bearer \S+$/.test(auth)) return c.json({ error: 'unauthorized' }, 401)
-    const body = await c.req.json<PreferenceRequest>().catch(() => null)
-    if (!body || typeof body.installation !== 'string' || !installation.test(body.installation))
-      return c.json({ error: 'invalid_preference' }, 400)
-    const deleting = c.req.method === 'DELETE'
-    const allowed = deleting ? ['installation'] : ['installation', 'token', 'activity', 'stories', 'entities']
-    if (Object.keys(body).some(key => !allowed.includes(key))) return c.json({ error: 'invalid_preference' }, 400)
-    const accepted = deleting ? null : preferences(body)
-    if (!deleting && !accepted) return c.json({ error: 'invalid_preference' }, 400)
-    if (!registry) return c.json({ error: 'delivery_unavailable' }, 503)
+    const key = c.req.header('x-installation-key')
+    const challenge = c.req.header('x-notification-challenge')
+    if ((method !== 'DELETE' && (!auth || auth.length > 8192 || !/^Bearer \S+$/.test(auth))) || !key || !proof.test(key) ||
+        (challenge !== undefined && !proof.test(challenge))) return c.json({ error: 'unauthorized' }, 401)
+    const body = method === 'GET' ? c.req.query() : await c.req.json().catch(() => null)
+    const submitted = method === 'PUT' ? request.safeParse(body) : undefined
+    const parsed = submitted ?? selector.safeParse(body)
+    if (!parsed.success) return c.json({ error: 'invalid_preference' }, 400)
+    if (!registry || (method === 'PUT' && (!enabled || registry.available === false))) return c.json({ error: 'delivery_unavailable' }, 503)
     try {
-      if (await registry.owns(auth, body.installation, deleting ? undefined : body.token) !== true)
-        return c.json({ error: 'unauthorized' }, 401)
-      if (!accepted) {
-        await registry.remove(body.installation)
-        return c.body(null, 204)
+      if (method === 'DELETE') return await registry.remove(parsed.data.installation, key)
+        ? c.body(null, 204) : c.json({ error: 'unauthorized' }, 401)
+      const identity = await registry.authenticate(auth!, parsed.data.installation, key)
+      if (!identity) return c.json({ error: 'unauthorized' }, 401)
+      if (history) return c.json({ items: await registry.history(identity) })
+      if (method === 'GET') {
+        const prefs = await registry.read(identity)
+        return prefs ? c.json(prefs) : c.json({ error: 'not_found' }, 404)
       }
-      await registry.put({ ...accepted, installation: body.installation, token: body.token })
-      return c.json(accepted)
+      if (submitted?.success) {
+        const result = await registry.put(identity, {
+          ...submitted.data, entities: [...new Set(submitted.data.entities)],
+        }, challenge)
+        if (result === 'challenge') return c.json({ challenge: true }, 202)
+        if (result === 'limited') return c.json({ error: 'retry_later' }, 429)
+        return result ? c.json(result) : c.json({ error: 'unauthorized' }, 401)
+      }
+      return c.json({ error: 'invalid_preference' }, 400)
     } catch { return c.json({ error: 'delivery_unavailable' }, 503) }
   })
   return app
 }
+
 
 export interface DeliveryProvider {
   current(id: string): Promise<Registration | null>
@@ -72,8 +102,10 @@ export interface DeliveryProvider {
   revoke(registration: Registration): Promise<void>
 }
 
+function withoutSince({ since, ...body }: Registration) { return body }
+
 function eligible(current: Registration | null, id: string, signal: Signal): current is Registration {
-  if (!current || current.installation !== id || !preferences(current) ||
+  if (!current || current.installation !== id || !request.safeParse(withoutSince(current)).success ||
       !Number.isSafeInteger(current.since) || current.since < 0 || signal.at <= current.since) return false
   return signal.kind === 'story'
     ? current.stories && current.entities.includes(signal.slug)

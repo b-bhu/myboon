@@ -221,6 +221,7 @@ const V4_APPS = [
       // Off-switch: set in the shell, never by editing this tracked file:
       // `LATEST_UPDATES_ENABLED=false MYBOON_V4_RUNTIME_ENABLED=1 pm2 restart ecosystem.config.cjs --only myboon-latest-updates --update-env`
       LATEST_UPDATES_ENABLED: process.env.LATEST_UPDATES_ENABLED ?? 'false',
+      LATEST_UPDATES_NOTIFICATIONS_ENABLED: process.env.LATEST_UPDATES_NOTIFICATIONS_ENABLED ?? 'false',
       LATEST_UPDATES_VISIBILITY: process.env.LATEST_UPDATES_VISIBILITY ?? 'dark',
     },
   },
@@ -270,6 +271,21 @@ module.exports = {
         CALENDAR_RELEASES_ENABLED: process.env.CALENDAR_RELEASES_ENABLED ?? 'false',
       },
     },
+    // Registration and the sender have separate switches. A normal PM2
+    // reload never provisions this job. Never store credentials in PM2 config.
+    ...(process.env.NOTIFICATIONS_WORKER_ENABLED === 'true' ? [{
+      name: 'myboon-notifications',
+      script: 'src/notifications/run.ts',
+      interpreter: TSX,
+      cwd: `${ROOT}/packages/api`,
+      watch: false,
+      autorestart: false,
+      cron_restart: '* * * * *',
+      kill_timeout: 10000,
+      max_memory_restart: '256M',
+      log_date_format: 'YYYY-MM-DD HH:mm:ss',
+      env: { NOTIFICATIONS_WORKER_ENABLED: 'true' },
+    }] : []),
     // #444: V4 apps are gated. Absent from the list unless the invoking shell
     // sets MYBOON_V4_RUNTIME_ENABLED=1.
     ...(process.env.MYBOON_V4_RUNTIME_ENABLED === '1' ? V4_APPS : []),

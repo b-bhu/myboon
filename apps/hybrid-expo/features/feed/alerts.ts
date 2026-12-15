@@ -6,6 +6,8 @@ export const defaults: AlertPreferences = { activity: false, stories: false, ent
 
 export function alertRoute(value: Record<string, unknown>) {
   const { kind, slug, eventId, day, mint, updateId, activityEventId } = value;
+  if (kind === 'price' && (value.asset === 'BTC' || value.asset === 'SOL'))
+    return storyHref(value.asset === 'BTC' ? 'bitcoin' : 'solana');
   if (kind === 'calendar' && typeof eventId === 'string' && /^backpack:(earnings|economic):[a-f0-9]{24}$/.test(eventId)
     && typeof day === 'string' && /^\d{4}-\d\d-\d\d$/.test(day)
     && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day)

@@ -13,6 +13,7 @@ import { createDestinations } from '../latest-updates/destinations.js'
 import { createEarnRoutes } from '../earn/routes.js'
 import { createContextRoutes } from '../tokens/context.js'
 import { createTokenActions } from '../tokens/actions.js'
+import { notificationRegistry } from '../notifications/registry.js'
 import { createNotificationRoutes } from '../notifications/routes.js'
 import { createMarketHeatmapRoutes } from '../market-heatmap/routes.js'
 import { createCoinHeatmap } from '../market-heatmap/coingecko.js'
@@ -131,7 +132,7 @@ export function createApp(config: ApiConfig, options: {
   const requestLogger = logger()
   app.use('*', async (c, next) => {
     if (c.req.path === '/internal/atlas' || c.req.path.startsWith('/internal/atlas/')) return next()
-    if (c.req.path.startsWith('/x402/')) return next()
+    if (c.req.path.startsWith('/x402/') || c.req.path.startsWith('/notifications/')) return next()
     return requestLogger(c, next)
   })
 
@@ -280,7 +281,7 @@ export function createApp(config: ApiConfig, options: {
   app.route('/tokens', createTokenSafetyRoutes({ coingecko }))
   app.route('/tokens', createContextRoutes(coingecko))
   app.route('/tokens', createTokenActions({ phoenix: phoenixActive }))
-  app.route('/notifications', createNotificationRoutes())
+  app.route('/notifications', createNotificationRoutes(notificationRegistry(config), config.notificationsEnabled === true))
 
   app.get('/health', (c) => c.json({ status: 'ok' }))
 

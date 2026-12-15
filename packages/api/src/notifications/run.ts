@@ -1,0 +1,26 @@
+import 'dotenv/config'
+import { createCoingeckoClient } from '../coingecko/client.js'
+import { createNotificationPool } from './registry.js'
+import { expoProvider } from './expo.js'
+import { activitySource, runPass } from './worker.js'
+
+async function run(env: NodeJS.ProcessEnv) {
+  if (env.NOTIFICATIONS_ENABLED !== 'true' || env.NOTIFICATIONS_WORKER_ENABLED !== 'true') return
+  const url = env.NOTIFICATIONS_DATABASE_URL
+  const tokenKey = env.NOTIFICATIONS_TOKEN_KEY
+  if (!url || !tokenKey || !/^[0-9a-f]{64}$/i.test(tokenKey)) throw new Error('Missing notification configuration')
+  const pool = createNotificationPool(url, env.NOTIFICATIONS_CA_FILE)
+  try {
+    const summary = await runPass({
+      pool, tokenKey, provider: expoProvider(env.EXPO_ACCESS_TOKEN),
+      activity: env.NOTIFICATIONS_ACTIVITY_ENABLED === 'true' ? activitySource(Number(env.PORT || 3000)) : undefined,
+      client: createCoingeckoClient({ apiKey: env.COINGECKO_API_KEY,
+        apiBase: env.COINGECKO_API_BASE || 'https://pro-api.coingecko.com/api/v3', rpm: 1 }),
+    })
+    console.info('[notifications]', summary)
+  } finally { await pool.end() }
+}
+run(process.env).catch(() => {
+  console.error('[notifications] pass failed')
+  process.exitCode = 1
+})

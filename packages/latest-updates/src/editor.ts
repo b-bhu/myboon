@@ -3,7 +3,7 @@
  * write bar and sanitizes optional presentation intent before storage.
  */
 import type { Llm } from './clients.js';
-import type { Bundle, Claim, EditorOutcome, Item, ModelDecision, Signal } from './types.js';
+import type { Bundle, Claim, EditorialNotification, EditorOutcome, Item, ModelDecision, Signal } from './types.js';
 
 export const EDITOR_VERSION = 'latest-updates-v4';
 
@@ -140,6 +140,25 @@ function parseClaims(value: unknown): Claim[] {
   });
 }
 
+const NOTIFICATION_PROMPT = `For write only, optionally include "notification" with integer importance from 1 to 100,
+audience ("general" for major developments affecting many readers, "followers" for material subject news,
+"none" for routine updates), headline (copy the exact title, up to 100 characters), and body (copy the
+first complete sentence from the post, up to 180 characters). Use only the supplied evidence. Omit for
+sensitive information, links, account data, advice, or uncertainty. Score routine news below 65, qualifying news 65-79, strong news 80-94 and exceptional news 95-100.`;
+
+// Constrain copy to the post that passes the existing evidence checks. Never fail the post over optional metadata.
+function parseNotification(raw: unknown, title: string, post: string): EditorialNotification | undefined {
+  if (!raw || typeof raw !== 'object') return;
+  const { importance, audience, headline, body } = raw as Record<string, unknown>;
+  if (typeof importance !== 'number' || !Number.isInteger(importance) || importance < 1 || importance > 100) return;
+  if (audience !== 'general' && audience !== 'followers' && audience !== 'none') return;
+  if (headline !== title || title.length > 100 || typeof body !== 'string' || body.length > 180 ||
+      !body.trim() || body !== body.trim() || !post.startsWith(body) ||
+      (body !== post && (!/[.!?]$/u.test(body) || !/^\s/u.test(post.slice(body.length))))) return;
+  if (/[\p{Cc}\p{Cf}]|https?:|www\.|[A-Za-z0-9_-]{32,}|\b(?:your (?:balance|position)|private key|seed phrase)\b/iu.test(title + ' ' + body)) return;
+  return { importance, audience, headline: title, body };
+}
+
 /** Throws on anything that is not the strict shape: the caller turns that into an `error` run row. */
 export function parseModelReply(raw: string): ModelDecision {
   const reply = parseJsonReply(raw);
@@ -161,17 +180,18 @@ export function parseModelReply(raw: string): ModelDecision {
       priceWindowHours: Number.isInteger(a.priceWindowHours) ? Number(a.priceWindowHours) : null,
       actionKinds: (['swap','spot','perps'] as const).filter(k => Array.isArray(a.actionKinds) && a.actionKinds.includes(k)) }];
   }) : undefined;
-  return { decision, reason, draft: { ...(assets ? {assets} : {}), title, body, claims: parseClaims(reply.claims), priceWindowHours, priceWindowEndsAt: null, actionKinds } };
+  const notification = parseNotification(reply.notification, title, body);
+  return { decision, reason, draft: { ...(notification ? { notification } : {}), ...(assets ? {assets} : {}), title, body, claims: parseClaims(reply.claims), priceWindowHours, priceWindowEndsAt: null, actionKinds } };
 }
 
 const snip = (text: string) => text.replace(/\s+/g, ' ').slice(0, 300);
 
 /** One model call. A timeout, a failed call or an unusable reply is an `error` outcome, never a decision. */
-export async function askEditor(bundle: Bundle, llm: Llm): Promise<EditorOutcome> {
+export async function askEditor(bundle: Bundle, llm: Llm, notifications = false): Promise<EditorOutcome> {
   let raw: string;
   try {
     raw = await llm([
-      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'system', content: notifications ? SYSTEM_PROMPT + '\n' + NOTIFICATION_PROMPT : SYSTEM_PROMPT },
       { role: 'user', content: buildUserMessage(bundle) },
     ]);
   } catch (error) {

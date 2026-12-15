@@ -68,6 +68,30 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
   });
   const BTC_SUMMARY = 'BTC lost $75,000 as ETF outflows swelled to $2.1 billion, with IBIT alone 78% of the withdrawals, ahead of the Dec 10 Fed decision.';
 
+  it('recovers a committed live post after interruption exactly once and rechecks visibility', async () => {
+    const e = await entity('bitcoin');
+    const sig = await signal('Bitcoin slips below $75,000 as ETF outflows hit $2.1 billion; IBIT 78%');
+    const id = await entityItem(e, 'Bitcoin slips below $75,000', new Date(Date.now() - 60000).toISOString(),
+      { summary: BTC_SUMMARY, signalId: sig });
+    const draft = JSON.parse(goodWrite(id));
+    const llm = async () => JSON.stringify({
+      ...draft, notification: { importance: 82, audience: 'general', headline: draft.title, body: draft.body.split('\n')[0] },
+    });
+    const config = cfg({ LATEST_UPDATES_VISIBILITY: 'live', LATEST_UPDATES_NOTIFICATIONS_ENABLED: 'true' });
+    const store = createPgStore(worker);
+    const interrupted = { ...store, completeBatch: async () => { throw Error('interrupted'); } };
+    expect((await runOnce({ store: interrupted, config, llm })).published).toBe(1);
+    expect(await count('notification_events')).toBe(1);
+    expect(await count('notification_candidates')).toBe(0);
+    await q("update atlas.notification_batches set recover_after = now() - interval '1 second'");
+    await runOnce({ store, config, llm });
+    await runOnce({ store, config, llm });
+    expect(await q('select development_id, slug, importance from atlas.notification_candidates'))
+      .toEqual([{ development_id: sig, slug: 'bitcoin', importance: 82 }]);
+    await q("update atlas.latest_updates set visibility = 'dark'");
+    expect(await count('notification_candidates')).toBe(0);
+  });
+
   it('persists approved presentation intent and binds the chart to the cited event hour', async () => {
     const e = await entity('solana');
     const body = 'SOL fell to $59.93 over the past 24 hours.';
@@ -398,7 +422,17 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
     });
   });
 
-  describe('grants: the worker is insert-only, on three tables', () => {
+  describe('grants: the worker is insert-only', () => {
+    it('permits service reads of the candidate view only', async () => {
+      expect(await q(`select
+        has_schema_privilege('service_role', 'atlas', 'usage') as schema_usage,
+        has_table_privilege('service_role', 'atlas.notification_candidates', 'select') as candidates,
+        has_table_privilege('service_role', 'atlas.notification_events', 'select') as events,
+        has_table_privilege('authenticated', 'atlas.notification_candidates', 'select') as reader,
+        has_table_privilege('anon', 'atlas.notification_candidates', 'select') as guest`))
+        .toEqual([{ schema_usage: true, candidates: true, events: false, reader: false, guest: false }]);
+    });
+
     const asWorker = async (sql: string, params: unknown[] = []) => worker.query(sql, params);
 
     it('can insert and select on the three new tables', async () => {
@@ -410,6 +444,9 @@ describe.skipIf(ADMIN_URL === '')('latest-updates store and runner (local Postgr
     });
 
     it.each([
+      ['UPDATE notification_batches', 'update atlas.notification_batches set recover_after = now()'],
+      ['DELETE notification_events', 'delete from atlas.notification_events'],
+      ['DELETE notification_completions', 'delete from atlas.notification_completions'],
       ['UPDATE latest_update_runs', "update atlas.latest_update_runs set reason = 'x'"],
       ['UPDATE latest_updates', "update atlas.latest_updates set visibility = 'live'"],
       ['UPDATE latest_update_items', 'update atlas.latest_update_items set entity_item_id = entity_item_id'],

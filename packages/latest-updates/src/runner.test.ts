@@ -4,7 +4,7 @@ import { loadRunConfig, type RunConfig } from './config.js';
 import { runOnce } from './runner.js';
 import { editorialIdentities } from '@myboon/shared/latest-updates';
 import type pg from 'pg';
-import { loadBundle, record } from './store.js';
+import { createPgStore, loadBundle, record } from './store.js';
 import { FIXTURE_NOW, item, passingCase, uuid } from './fixtures.js';
 import type { Candidate, DecisionWrite, Store, WriteResult } from './store.js';
 import type { Bundle } from './types.js';
@@ -295,5 +295,59 @@ describe('cap, order, budget, isolation', () => {
     const s = await runOnce({ store, llm: async () => { throw new Error('must not be called'); }, config: cfg() });
     expect(s.candidates).toBe(0);
     expect(writes).toEqual([]);
+  });
+});
+
+describe('editorial publication batches', () => {
+  const enabled = loadRunConfig({ LATEST_UPDATES_VISIBILITY: 'live', LATEST_UPDATES_NOTIFICATIONS_ENABLED: 'true' });
+  const c = cand('bitcoin', FIXTURE_NOW);
+  const d = passingCase().draft;
+  const notification = { importance: 86, audience: 'general', headline: d.title, body: d.body.split('\n')[0] };
+  it('uses one batch per pass across workers and closes only after every publication', async () => {
+    const other = cand('solana', FIXTURE_NOW);
+    const openBatch = vi.fn(async (_id: string) => {});
+    const completeBatch = vi.fn(async (_id: string) => {});
+    const { store, writes } = fakeStore([c, other], { openBatch, completeBatch });
+    const llm = vi.fn(async (messages: { content: string }[]) => {
+      expect(messages[0]!.content).toContain('notification');
+      return writeReply(messages[1]!.content.includes(c.newestItemId) ? c : other, { notification })();
+    });
+    await runOnce({ store, llm, config: enabled });
+    const id = openBatch.mock.calls[0]![0];
+    expect(writes.map(w => w.publish?.batchId)).toEqual([id, id]);
+    expect(writes[0]!.publish?.draft.notification).toEqual(notification);
+    expect(completeBatch).toHaveBeenCalledWith(id);
+    expect(llm).toHaveBeenCalledTimes(2);
+    await runOnce({ store, llm, config: enabled });
+    expect(openBatch.mock.calls[1]![0]).not.toBe(id);
+  });
+
+  it.each([cfg({ visibility: 'live' }), { ...enabled, visibility: 'dark' as const }, { ...enabled, windowHours: 120 }])(
+    'skips batching when disabled, dark, or backfilling', async config => {
+      const openBatch = vi.fn();
+      const { store, writes } = fakeStore([c], { openBatch, completeBatch: vi.fn() });
+      await runOnce({ store, llm: writeReply(c, { notification }), config });
+      expect(openBatch).not.toHaveBeenCalled();
+      expect(writes[0]!.publish?.batchId).toBeUndefined();
+    });
+
+  it.each(['open', 'event', 'complete'])('continues publishing through %s failure', async stage => {
+    const sql: string[] = [];
+    const query = async (s: string) => {
+      sql.push(s);
+      if (s.includes('insert into atlas.latest_update_runs')) return { rows: [{ id: uuid() }] };
+      if (s.includes('insert into atlas.latest_updates')) return { rows: [{ id: uuid() }] };
+      if ((stage === 'open' && s.includes('insert into atlas.notification_batches')) ||
+          (stage === 'event' && s.includes('insert into atlas.notification_events')) ||
+          (stage === 'complete' && s.startsWith('insert into atlas.notification_completions'))) throw Error('unavailable');
+      return { rows: [] };
+    };
+    const pgStore = createPgStore({ query, connect: async () => ({ query, release() {} }) } as unknown as pg.Pool);
+    const { store } = fakeStore([c], { openBatch: pgStore.openBatch, completeBatch: pgStore.completeBatch, record: pgStore.record });
+    const result = await runOnce({ store, config: enabled, llm: writeReply(c, { notification }), log: vi.fn() });
+    expect(result.published).toBe(1);
+    expect(sql).toContain('commit');
+    if (stage === 'event') expect(sql).toContain('rollback to savepoint notification_event');
+    if (stage === 'complete') expect(sql.at(-1)).toContain('notification_completions');
   });
 });

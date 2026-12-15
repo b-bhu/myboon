@@ -347,15 +347,12 @@ export default function HomeScreen() {
         onClose={() => setNotificationsOpen(false)}
       >
         {Platform.OS === 'android' ? <>
+          {focused && notificationsOpen ? <AlertSettings close={() => setNotificationsOpen(false)} /> : null}
           <View style={styles.notificationSection}>
             <Text accessibilityRole="header" style={styles.notificationTitle}>Calendar reminders</Text>
             <Text style={styles.notificationText}>
               Open an upcoming event in Calendar and tap “Remind me” to get a reminder on this device.
             </Text>
-          </View>
-          <View style={styles.notificationSection}>
-            <Text accessibilityRole="header" style={styles.notificationTitle}>Story and activity alerts</Text>
-            {focused && notificationsOpen ? <AlertSettings /> : null}
           </View>
         </> : <Text style={styles.notificationText}>Notifications are unavailable on this device.</Text>}
       </WalletSecondarySheet>

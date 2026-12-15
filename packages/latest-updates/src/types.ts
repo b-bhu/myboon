@@ -60,7 +60,15 @@ export type Bundle = {
 export type Claim = { text: string; source_item_id: string | null; source_signal_id: string | null };
 
 export type AssetIntent = { assetKey: string; sourceItemId: string; priceWindowHours: number|null; actionKinds: ActionKind[] };
+export type EditorialNotification = {
+  importance: number;
+  audience: 'general' | 'followers' | 'none';
+  headline: string;
+  body: string;
+};
+
 export type Draft = {
+  notification?: EditorialNotification;
   assets?: AssetIntent[];
   approvedAssets?: (AssetIntent & { priceWindowEndsAt: string|null })[];
   title: string;

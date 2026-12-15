@@ -35,6 +35,7 @@ export type RunConfig = {
   timeoutMs: number;
   concurrency: number;
   visibility: Visibility;
+  notificationsEnabled?: boolean;
   model: string;
 };
 
@@ -61,6 +62,7 @@ export function loadRunConfig(env: ProcessEnvLike = process.env): RunConfig {
     runBudgetMs: positiveInt(env, 'LATEST_UPDATES_RUN_BUDGET_MS', DEFAULT_RUN_BUDGET_MS),
     timeoutMs: positiveInt(env, 'LATEST_UPDATES_TIMEOUT_MS', DEFAULT_TIMEOUT_MS),
     concurrency,
+    ...(env.LATEST_UPDATES_NOTIFICATIONS_ENABLED === 'true' ? { notificationsEnabled: true } : {}),
     visibility: parseVisibility(env.LATEST_UPDATES_VISIBILITY),
     model: env.LATEST_UPDATES_LLM_MODEL?.trim() || DEFAULT_MODEL,
   };
