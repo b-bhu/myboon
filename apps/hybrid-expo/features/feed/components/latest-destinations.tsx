@@ -159,7 +159,8 @@ function Targets({ subjectType, id, postSlug, name, asset, active, pause, return
         const readOnly = entry.purpose.includes('Read only');
         const busy = target?.group === checking;
         const label = target ? target.label + ' · ' + entry.name : 'Open ' + entry.name + (readOnly ? ' · Read only' : '');
-        return <Pressable key={entry.id} accessibilityRole="button" accessibilityLabel={label}
+        // A disappearing shortcut must cancel an in-progress press, never turn it into an app launch.
+        return <Pressable key={target?.identity ?? entry.id} accessibilityRole="button" accessibilityLabel={label}
           accessibilityState={{ busy }} disabled={!active || busy}
           style={({ pressed }) => [styles.app, target && styles.exact, (pressed || busy) && styles.pressed]}
           onPress={() => target
@@ -184,7 +185,7 @@ function Targets({ subjectType, id, postSlug, name, asset, active, pause, return
     {related.map(link => {
       const label = link.kind === 'story' ? name + ' · Developing story'
         : link.kind === 'activity' ? asset?.name + ' · Activity' : 'Calendar · ' + link.date;
-      return <Pressable key={link.kind} accessibilityRole="link" accessibilityLabel={label}
+      return <Pressable key={JSON.stringify([link.kind, link.id, link.date, link.activityEventId])} accessibilityRole="link" accessibilityLabel={label}
         accessibilityState={{ busy: checking === link.kind }} disabled={!active || checking === link.kind}
         style={({ pressed }) => [styles.row, pressed && styles.pressed]}
         onPress={() => navigate(() => {

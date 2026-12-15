@@ -267,3 +267,45 @@ test('an original update returns to its source story only after revalidation', a
   assert.deepEqual(view.routes, []);
   await view.close();
 });
+
+test('Jupiter, pool and question taps recheck their own groups and only open the reviewed target', async () => {
+  const pool = { kind: 'pool' as const, label: 'SOL/USDC', mint: SOL_MINT, id: '11111111111111111111111111111111',
+    pairMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' };
+  const question = { kind: 'prediction' as const, label: 'Question?', id: 'question', conditionId: '0x' + 'a'.repeat(64),
+    endDate: '2099-01-01T00:00:00Z' };
+  const jupiter = [{ kind: 'swap' as const, label: 'Swap SOL', mint: SOL_MINT },
+    { kind: 'spot' as const, label: 'Spot SOL', mint: SOL_MINT }];
+  let result: Destinations = { ...empty, actions: [...jupiter, pool, question] };
+  const view = await mount(() => result);
+  const predictionLabel = view.labels().find(text => text.startsWith('Question?'));
+  await view.press('Swap SOL · Wallet Swap');
+  await view.press('Spot SOL · Spot');
+  await view.press('SOL/USDC · Meteora');
+  await view.press(predictionLabel);
+  assert.deepEqual(view.paths.slice(1).map(path => path.split('&retry=')[1]), ['jupiter', 'jupiter', 'pool', 'prediction']);
+  assert.deepEqual(JSON.parse(JSON.stringify(view.routes)), [
+    { pathname: '/swap', params: { mode: 'buy', token: SOL_MINT, caller: 'feed' } },
+    { pathname: '/spot', params: { token: SOL_MINT } },
+    { pathname: '/markets/meteora/[poolAddress]', params: { poolAddress: pool.id } },
+    { pathname: '/markets/polymarket/market/[slug]', params: { slug: question.id } },
+  ]);
+  const oldSpot = view.find('Spot SOL · Spot');
+  result = { ...empty, actions: [{ ...pool, pairMint: '11111111111111111111111111111112' }] };
+  await view.press('SOL/USDC · Meteora');
+  await view.press('Spot SOL · Spot');
+  await view.press(predictionLabel);
+  assert.equal(view.routes.length, 4);
+  assert.notEqual(view.find('Open Spot'), oldSpot);
+  await view.close();
+});
+
+test('multiple valid events cannot silently select the first Activity or Calendar target', () => {
+  const data: Destinations = { ...empty, related: [
+    { kind: 'activity', id: SOL_MINT, activityEventId: 'first' },
+    { kind: 'activity', id: SOL_MINT, activityEventId: 'second' },
+    { kind: 'calendar', id: 'backpack:economic:' + 'a'.repeat(24), date: '2026-12-14' },
+    { kind: 'calendar', id: 'backpack:economic:' + 'b'.repeat(24), date: '2026-12-14' },
+    { kind: 'story', id: 'solana' },
+  ] };
+  assert.deepEqual(model.exploring('solana', assets[0], data), [{ kind: 'story', id: 'solana' }]);
+});

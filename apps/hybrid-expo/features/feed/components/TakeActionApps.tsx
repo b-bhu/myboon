@@ -2,12 +2,10 @@ import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import { FEED_COLORS } from '@/features/feed/feed.constants';
-import { getPhoenixActionRoute } from '@/features/feed/takeAction.routes';
 import { PHOENIX_MARK_SVG, POLYMARKET_MARK_SVG } from '@/features/home/marketBrandAssets';
 
 interface TakeActionAppsProps {
   onBeforeNavigate?: () => void;
-  storySlug?: string;
   variant?: 'cards' | 'icons';
 }
 
@@ -24,29 +22,28 @@ const APPLICATIONS: {
   };
 }[] = [
   {
-    name: 'Polymarket',
-    hint: 'Prediction markets',
-    route: '/markets/polymarket',
-    icon: { xml: POLYMARKET_MARK_SVG, width: 22, height: 28 },
-  },
-  {
     name: 'Phoenix',
     hint: 'Perpetuals',
     route: '/markets/phoenix',
     icon: { xml: PHOENIX_MARK_SVG, width: 26, height: 28 },
   },
+  {
+    name: 'Polymarket',
+    hint: 'Prediction markets',
+    route: '/markets/polymarket',
+    icon: { xml: POLYMARKET_MARK_SVG, width: 22, height: 28 },
+  },
 ];
 
 export function TakeActionApps({
   onBeforeNavigate,
-  storySlug,
   variant = 'cards',
 }: TakeActionAppsProps) {
   const router = useRouter();
 
   function openApplication(route: ApplicationRoute) {
     onBeforeNavigate?.();
-    router.push(route === '/markets/phoenix' ? getPhoenixActionRoute(storySlug) : route);
+    router.push(route);
   }
 
   if (variant === 'icons') {

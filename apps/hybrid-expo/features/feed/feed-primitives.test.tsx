@@ -1909,7 +1909,7 @@ test('Activity sectors preview page turnover and recover pool reads without dist
 
 const trade = {
   id: 'orca-sol', signal: 'sell', kind: 'trades', observedAt: asOf, headline: 'Sellers lead on Orca',
-  subject: 'Orca · SOL/USDC', window: '1h', mint: 'A'.repeat(32), symbol: 'SOL',
+  subject: 'Orca · SOL/USDC', window: '1h', mint: 'So11111111111111111111111111111111111111112', symbol: 'SOL',
   pressure: { buyUsd: 37, sellUsd: 63, previousSellPct: 0 },
   metric: { label: 'Sell volume', value: 63, unit: 'usd' },
   summary: 'Classified swaps only', coverage: 'One pool', attribution: 'Source',

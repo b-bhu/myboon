@@ -6,7 +6,8 @@ import { assertSolanaAddress } from '@myboon/shared/meteora/data-validation'
 import { createSupabaseRest } from '@myboon/shared/supabase-rest'
 import { createDestinations } from '../latest-updates/destinations.js'
 import { loadTimeline } from '../latest-updates/timeline.js'
-import { fetchJupiterTokenBatch } from '../tokens/jupiter-tokens.js'
+import type { fetchJupiterTokenBatch } from '../tokens/jupiter-tokens.js'
+import { tokenActions } from '../tokens/actions.js'
 
 export type ActivityContextOptions = Pick<Parameters<typeof createDestinations>[0],
   'supabaseUrl' | 'serviceRoleKey' | 'phoenix' | 'read'> & {
@@ -26,7 +27,6 @@ export function createActivityContext(detail: Detail, options: ActivityContextOp
   const rest = createSupabaseRest({ supabaseUrl: options.supabaseUrl, serviceRoleKey: options.serviceRoleKey, timeoutMs: 5000 })
   const read: NonNullable<ActivityContextOptions['read']> = options.read ?? ((table, query) => rest.readRows(table, query, 'atlas'))
   const destinations = createDestinations({ ...options, read, active: async () => false })
-  const lookup = options.lookup ?? fetchJupiterTokenBatch
 
   app.get('/market/activity/events/:id/context', async c => {
     c.header('Cache-Control', 'no-store')
@@ -70,22 +70,16 @@ export function createActivityContext(detail: Detail, options: ActivityContextOp
       return { update, story }
     }
 
-    const [{ update, story }, verified, active] = await Promise.all([
+    const [{ update, story }, jupiter, phoenix] = await Promise.all([
       editorial(),
-      attempt(async () => {
-        const matches = await lookup([mint])
-        return matches.length === 1 && matches[0].mint === mint && matches[0].verified === true
-      }),
-      symbol && attempt(() => options.phoenix(symbol)),
+      attempt(() => tokenActions(mint, 'jupiter', options)),
+      symbol ? attempt(() => tokenActions(mint, 'phoenix', options)) : null,
     ])
     // A slow venue read can outlive an event. Never carry a target past retention.
     const current = detail(eventId)
     if (current?.id !== eventId || current.mint !== mint) return missing()
     if (failures === attempts) return c.json({ error: 'Activity context unavailable' }, 503)
-    if (verified) {
-      actions.push({ kind: 'swap', mint, label: 'Swap on Jupiter' }, { kind: 'spot', mint, label: 'Trade spot' })
-    }
-    if (symbol && active) actions.push({ kind: 'perps', symbol: symbol + '-PERP', label: symbol + ' perpetual on Phoenix' })
+    actions.push(...jupiter ?? [], ...phoenix ?? [])
     return c.json({ eventId, mint, update, story, actions, partial: failures > 0 })
   })
   return app

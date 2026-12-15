@@ -3,7 +3,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { changeText, formatTokenPrice, marketSample, sampleNews } from '../feed-market';
 import type { MarketInterval } from '../feed-market';
-import { tokenTradeRoutes } from '../takeAction.routes';
+import { TokenActions } from '../../token-detail/TokenConnections';
 import { FEED_TOKENS, monoFontFamily } from '../feed-design';
 import { formatFeedUsd } from '../feed-format';
 import { heatmapTone } from '../token-heatmap-layout';
@@ -30,15 +30,13 @@ const toneColor = (change: number | null): string => {
 /**
  * Token bottom sheet (feed-mock.html #s-tilesheet, DESIGN.md §12): identity
  * with a tone-tinted letter tile, big mono price with change, the volume /
- * mkt cap / liquidity boxes and the trade buttons (Swap primary, Spot and
- * Phoenix perps secondary when the token has one). Price and figures are
+ * mkt cap / liquidity boxes and verified trade shortcuts. Prices and figures are
  * real heatmap values; the "why it moved" card is a sample-gated mock.
  */
 export function TokenSheet({ token, interval, onClose }: TokenSheetProps) {
   const router = useRouter();
   const mocks = marketSample();
   const news = token && mocks !== null ? sampleNews(token) : null;
-  const routes = token ? tokenTradeRoutes(token) : [];
   const tint = token ? toneColor(token.priceChangePct) : null;
   const letter = token ? token.symbol.charAt(0).toUpperCase() : '';
 
@@ -95,22 +93,7 @@ export function TokenSheet({ token, interval, onClose }: TokenSheetProps) {
               </MockOnly>
             </View>
           ) : null}
-          {routes.map((entry, index) => (
-            <Pressable
-              key={entry.label}
-              accessibilityRole="button"
-              accessibilityLabel={`${entry.label} ${token.symbol}`}
-              onPress={() => {
-                onClose();
-                router.push(entry.route);
-              }}
-              style={index === 0 ? styles.primaryButton : styles.secondaryButton}
-            >
-              <Text style={index === 0 ? styles.primaryLabel : styles.secondaryLabel}>
-                {index === 0 ? `Swap ${token.symbol}` : entry.label}
-              </Text>
-            </Pressable>
-          ))}
+          <TokenActions mint={token.address} onOpen={onClose} />
           <Pressable
             accessibilityRole="link"
             accessibilityLabel="Open this token on Solscan"
@@ -256,20 +239,6 @@ const styles = StyleSheet.create({
     color: FEED_TOKENS.colors.textDim,
     fontSize: FEED_TOKENS.type.caption,
     lineHeight: 17,
-  },
-  primaryButton: {
-    marginTop: FEED_TOKENS.space.lg,
-    minHeight: 48,
-    borderWidth: 1,
-    borderColor: FEED_TOKENS.colors.accent,
-    borderRadius: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  primaryLabel: {
-    color: FEED_TOKENS.colors.accent,
-    fontSize: FEED_TOKENS.type.body,
-    fontWeight: '600',
   },
   secondaryButton: {
     marginTop: FEED_TOKENS.space.sm,
