@@ -25,10 +25,11 @@ function fixture(data:unknown) {
 }
 const replay = '/market/history?updateId=live&assetKey=bitcoin&view='
 test('published window stays frozen, since uses a separate closed baseline',async()=>{
-  const {request}=fixture([row(0),row(-1),row(-2),row(-3)])
+  const {request}=fixture([row(0),row(-1),row(-2),row(-3),row(-4)])
   const at = await (await request(replay+'at')).json()
   assert.deepEqual(at.points.map((r:{close:number})=>r.close),[7,8])
   assert.equal(at.baseline,undefined)
+  assert.deepEqual(at.opening,{time:iso(time(-4)),close:6})
   const since = await (await request(replay+'since')).json()
   assert.deepEqual(since.baseline,{time:iso(time(-2)),close:8})
   assert.deepEqual(since.points.map((r:{close:number})=>r.close),[9,10])
@@ -47,6 +48,7 @@ test('disallowed selectors, unpublished and unapproved assets never call provide
   assert.deepEqual(paths,[])
 })
 test('gaps, duplicates and missing baselines prevent Replay',async()=>{
+  assert.equal((await fixture([row(-3),row(-2)]).request(replay+'at')).status,404)
   for(const data of [[row(-2),row(0)],[row(-2),row(-1),row(-1),row(0)],[row(-1),row(0)]]) {
     assert.equal((await fixture(data).request(replay+'since')).status,404)
   }
@@ -87,7 +89,7 @@ function publicFixture(respond: (url:URL)=>Response) {
   ]
   const app = createMarketReadRoutes({client, supabaseUrl:'https://example.test',serviceRoleKey:'fake', now:()=>time(0.5),
     loadUpdate:id=>loadTimelineUpdate(async <T>()=>[{
-      id:publicId, published_at:iso(time(-1.5)), approved_assets:approved,
+      id:publicId, headline:'Orca SOL/USDC pool liquidity falls', published_at:iso(time(-1.5)), approved_assets:approved,
     } as T],id)})
   return {calls, approved, request:(url:string)=>app.request(url)}
 }
@@ -106,6 +108,7 @@ test('global market window freezes 24 UTC closes across midnight and coalesces d
   assert.equal(prices.attribution,'Data by Coingecko API')
   assert.equal(prices.from,iso(time(-26)))
   assert.equal(prices.to,iso(time(-2)))
+  assert.deepEqual(prices.opening,{time:iso(time(-26)),close:90})
   assert.deepEqual(prices.points,Array.from({length:24},(_,i)=>({time:iso(time(-25+i)),close:91+i,volume:null})))
   const flow = await activity.json() as ReplayActivity
   assert.equal(flow.buckets.length,24)
@@ -113,7 +116,7 @@ test('global market window freezes 24 UTC closes across midnight and coalesces d
   assert.equal((await request(historyUrl('bitcoin'))).status,200)
   assert.deepEqual(calls.map(url=>url.pathname),['/coins/bitcoin/ohlc/range'])
   assert.deepEqual(Object.fromEntries(calls[0].searchParams),{
-    interval:'hourly',vs_currency:'usd',from:String(time(-26)/1000),to:String(time(-2)/1000),
+    interval:'hourly',vs_currency:'usd',from:String(time(-27)/1000),to:String(time(-2)/1000),
   })
 })
 
@@ -122,9 +125,10 @@ test('Orca evidence stays separate from the publication baseline and excludes op
   const {calls,request} = publicFixture(url=>url.pathname.endsWith('trades/range')
     ? Response.json({data:[],meta:{next_cursor:'unfinished'}})
     : Response.json({meta:{base:{address:SOL_MINT},quote:{address:USDC_MINT}},
-      data:{attributes:{ohlcv_list:Array.from({length:8},(_,i)=>[time(-i)/1000,10,20,1,20-i,i===6?null:i])}}}))
+      data:{attributes:{ohlcv_list:Array.from({length:9},(_,i)=>[time(-i)/1000,10,20,1,20-i,i===6?null:i])}}}))
   const at = await (await request(historyUrl('solana'))).json() as MarketHistory
   assert.equal(at.instrument,'solana:pool:'+SOL_POOL)
+  assert.deepEqual(at.opening,{time:iso(time(-7)),close:12})
   assert.deepEqual(at.points,[
     {time:iso(time(-6)),close:13,volume:7},
     {time:iso(time(-5)),close:14,volume:null},
@@ -147,9 +151,20 @@ test('Orca evidence stays separate from the publication baseline and excludes op
   assert.equal(calls[3].searchParams.get('cursor'),'unfinished')
 })
 
+test('SOL spot uses the global USD series for both views',async()=>{
+  const {calls,request,approved} = publicFixture(()=>Response.json(Array.from({length:9},(_,i)=>row(-i))))
+  approved[1].instrument_id = 'coin:solana'
+  for (const view of ['at','since']) {
+    const response = await request(historyUrl('solana', view))
+    assert.equal(response.status,200)
+    assert.equal((await response.json()).instrument,'coin:solana')
+  }
+  assert.deepEqual(calls.map(u=>u.pathname),['/coins/solana/ohlc/range','/coins/solana/ohlc/range'])
+})
+
 test('unverified venue and shifted market window block both views before provider work',async()=>{
   const {calls,request,approved} = publicFixture(()=>Response.json([]))
-  approved[1].instrument_id = 'coin:solana'
+  approved[1].instrument_id = 'solana:pool:'+SOL_MINT
   approved[0].price_window_ends_at = iso(time(-3))
   for(const asset of ['solana','bitcoin']) {
     assert.equal((await request(historyUrl(asset))).status,404)

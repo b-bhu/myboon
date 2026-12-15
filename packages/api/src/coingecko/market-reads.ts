@@ -16,6 +16,7 @@ export type Window = {
   interval: '1h' | '1d'
   currency: 'USD' | 'quote'
   since?: boolean
+  opening?: boolean
   publishedAt?: number
 }
 
@@ -47,7 +48,8 @@ export async function readHistory(client: CoingeckoClient, window: Window, now: 
   const {from,to,instrument,currency,interval,since} = window
   const {kind,id} = instrumentParts(instrument)
   const step = interval === '1h' ? HOUR : 24 * HOUR
-  const start = since ? from - step : from
+  const needsStart = since || window.opening
+  const start = needsStart ? from - step : from
   const rows = (to - start) / step
   if (start <= 0 || !Number.isSafeInteger(start) || !Number.isSafeInteger(to) ||
       start % step || to % step || to <= from || to > now || rows > (interval === '1h' ? 744 : 366)
@@ -114,8 +116,8 @@ export async function readHistory(client: CoingeckoClient, window: Window, now: 
     }
   }
   if (!Number.isFinite(asOf) || asOf < to) throw new MarketError(503)
-  const baseline = since ? points.get(from) : undefined
-  if (since && !baseline) throw new MarketError(404)
+  const baseline = needsStart ? points.get(from) : undefined
+  if (needsStart && !baseline) throw new MarketError(404)
   const coverage = points.size === rows ? 'complete' : 'partial'
   if (baseline) points.delete(from)
   if (!points.size) throw new MarketError(404)
@@ -123,7 +125,8 @@ export async function readHistory(client: CoingeckoClient, window: Window, now: 
     instrument, from:iso(from), to:iso(to), interval, currency, coverage,
     baseAddress, quoteAddress, asOf: iso(asOf), attribution: COINGECKO_ATTRIBUTION,
     points: [...points.values()].sort((a,b) => a.time.localeCompare(b.time)),
-    ...(baseline ? {baseline:{time:baseline.time, close:baseline.close}} : {}),
+    ...(baseline && since ? {baseline:{time:baseline.time, close:baseline.close}} : {}),
+    ...(baseline && window.opening ? {opening:{time:baseline.time, close:baseline.close}} : {}),
   }
 }
 

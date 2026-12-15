@@ -1,5 +1,6 @@
 // Reviewed identities. Never infer a network, contract or trade route from a ticker.
 export const SOL_POOL = 'Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE'
+export const SOL_POOL_INSTRUMENT = 'solana:pool:' + SOL_POOL
 export const SOL_MINT = 'So11111111111111111111111111111111111111112'
 export interface EditorialIdentity {
   assetKey: string
@@ -14,8 +15,27 @@ export const editorialIdentities: readonly EditorialIdentity[] = [
   { assetKey: 'bitcoin', coinId: 'bitcoin', name: 'Bitcoin', symbol: 'BTC', mint: null, instrumentId: 'coin:bitcoin' },
   { assetKey: 'ethereum', coinId: 'ethereum', name: 'Ethereum', symbol: 'ETH', mint: null, instrumentId: 'coin:ethereum' },
   { assetKey: 'hyperliquid', coinId: 'hyperliquid', name: 'Hyperliquid', symbol: 'HYPE', mint: null, instrumentId: 'coin:hyperliquid' },
-  { assetKey: 'solana', coinId: 'solana', name: 'Solana', symbol: 'SOL', mint: SOL_MINT, instrumentId: 'solana:pool:' + SOL_POOL },
+  { assetKey: 'solana', coinId: 'solana', name: 'Solana', symbol: 'SOL', mint: SOL_MINT, instrumentId: 'coin:solana' },
 ]
+
+// Older publishers attached the Orca instrument to every SOL post. Only retain
+// that reviewed pool for explicit pool coverage. Never accept a URL or address
+// from the editor as a new market instrument.
+export function solUpdateInstrument(headline: string, body: string) {
+  const pair = String.raw`\bw?sol\s*[/-]\s*usdc\b`
+  const pool = String.raw`(?:liquidity\s+)?(?:whirl)?pool\b`
+  const reviewed = new RegExp(String.raw`\borca(?:['’]s)?\s+${pair}\s+${pool}|${pair}\s+(?:${pool}\s+)?on\s+orca\b`, 'i')
+  const namedPool = /\bw?sol\s*[/-]\s*[\w$]+\s+(?:liquidity\s+)?(?:whirl)?pool\b/i
+  const text = [headline, body].filter(value => typeof value === 'string')
+  if (text.some(value => reviewed.test(value) || value.split(/[^a-zA-Z0-9]+/).includes(SOL_POOL))) return SOL_POOL_INSTRUMENT
+  // A different named pool cannot be represented by our reviewed Orca pair.
+  return text.some(value => namedPool.test(value)) ? null : 'coin:solana'
+}
+
+export function matchesUpdateInstrument(key: string, instrument: string | null) {
+  return !!instrument && (instrument === coinIdentity(key)?.instrumentId ||
+    (key === 'solana' && instrument === SOL_POOL_INSTRUMENT))
+}
 
 // The venue symbols are reviewed independently of the shortlist's display tickers.
 const phoenix = new Map([['bitcoin', 'BTC'], ['ethereum', 'ETH'], ['solana', 'SOL']])

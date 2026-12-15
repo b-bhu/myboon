@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { loadRunConfig, type RunConfig } from './config.js';
 import { runOnce } from './runner.js';
-import { editorialIdentities, SOL_POOL } from '@myboon/shared/latest-updates';
+import { editorialIdentities } from '@myboon/shared/latest-updates';
 import type pg from 'pg';
 import { loadBundle, record } from './store.js';
 import { FIXTURE_NOW, item, passingCase, uuid } from './fixtures.js';
@@ -126,7 +126,7 @@ describe('runOnce decisions', () => {
     expect(reads).toBe(2);
     expect(inserts.map(row => row.slice(0, 8))).toEqual([
       [updateId, 1, 'hyperliquid', 'coin:hyperliquid', 24, c.newestOccurredAt, [], report.id],
-      [updateId, 2, 'solana', 'solana:pool:' + SOL_POOL, 6, c.newestOccurredAt, ['swap', 'spot', 'perps'], report.id],
+      [updateId, 2, 'solana', 'coin:solana', 6, c.newestOccurredAt, ['swap', 'spot', 'perps'], report.id],
     ]);
   });
 

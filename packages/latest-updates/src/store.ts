@@ -1,4 +1,4 @@
-import { editorialCandidates, eligibleActionKinds } from '@myboon/shared/latest-updates';
+import { editorialCandidates, eligibleActionKinds, solUpdateInstrument } from '@myboon/shared/latest-updates';
 /**
  * Reads and writes against Atlas, as the insert-only latest_update_worker role (LATEST_UPDATES_DATABASE_URL).
  *
@@ -268,6 +268,7 @@ export async function record(pool: pg.Pool, w: DecisionWrite, shortlist = readSh
       for (const a of requested) {
         const identity = eligible.find(i => i.assetKey === a.assetKey);
         if (!identity) continue;
+        const instrument = a.assetKey === 'solana' ? solUpdateInstrument(draft.title, draft.body) : identity.instrumentId;
         const saved = await db.query(`insert into atlas.latest_update_assets
           (latest_update_id,ordinal,asset_key,instrument_id,price_window_hours,price_window_ends_at,
            action_kinds,context_kind,display_name,display_symbol)
@@ -286,7 +287,7 @@ export async function record(pool: pg.Pool, w: DecisionWrite, shortlist = readSh
               select 1 from atlas.entity_items i join atlas.entity_items sibling on sibling.signal_id=i.signal_id
               where i.id=$8 and i.main_entity_id=u.entity_id and sibling.main_entity_id=e.entity_id
                 and sibling.status='active' and sibling.merged_into_id is null)))`,
-          [updateId,savedKeys.length+1,a.assetKey,identity.instrumentId,a.priceWindowHours,a.priceWindowEndsAt,
+          [updateId,savedKeys.length+1,a.assetKey,instrument,a.priceWindowHours,a.priceWindowEndsAt,
             eligibleActionKinds(a.assetKey),a.sourceItemId,identity.name,identity.symbol]);
         if (saved.rowCount) savedKeys.push(a.assetKey);
       }

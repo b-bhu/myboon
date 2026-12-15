@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { coinIdentity, type TimelineAsset, type TimelineUpdate } from '@myboon/shared/latest-updates';
+import { coinIdentity, SOL_POOL_INSTRUMENT, SOL_MINT, type TimelineAsset, type TimelineUpdate } from '@myboon/shared/latest-updates';
 import type { Window } from './inline-replay';
 import { prefetchLatestPreviews, useReplay } from './use-replay';
 
@@ -17,6 +17,7 @@ const post: TimelineUpdate = {
 };
 const series = (instrument: string) => ({
   ...post.assets![0]!.chart!, instrument, coverage: 'complete', asOf: when(4), attribution: 'Data by Coingecko API',
+  opening: { time: when(0), close: 60 },
   points: [1, 2, 3].map(i => ({ time: when(i), close: 60 - i, volume: null })),
 });
 function harness() {
@@ -52,7 +53,7 @@ test('preview + detail share history, retries skip successes, cached window swit
       const first = !calls.includes(call);
       calls.push(call);
       if (searchParams.get('view') === 'since') return new Response(null, { status: 404 });
-      if (first && (call === 'history-ethereum' || call === 'activity-bitcoin')) return new Response(null, { status: 503 });
+      if (first && call === 'history-ethereum') return new Response(null, { status: 503 });
       const data = series('coin:' + key);
       return Response.json(history ? data : { ...data, buckets: data.points.map(({ time }) => ({
         time, volumeUsd: 10, tradeCount: null, buyVolumeUsd: null, sellVolumeUsd: null,
@@ -63,13 +64,13 @@ test('preview + detail share history, retries skip successes, cached window swit
     await card.render(post, 'at', true);
     assert.deepEqual(calls, ['history-bitcoin']);
     await detail.render();
-    assert.deepEqual(detail.read().states.bitcoin, { history: 'ready', activity: 'error' });
+    assert.deepEqual(detail.read().states.bitcoin, { history: 'ready', activity: 'absent' });
+    assert.equal(detail.read().lines[0].history.points.length, 4);
     assert.equal(detail.read().states.ethereum.history, 'error');
     await act(async () => { detail.read().retry(); detail.read().retry(); });
     assert.equal(detail.read().error, false);
     assert.equal(detail.read().lines.length, 2);
-    assert.deepEqual(calls.sort(), ['activity-bitcoin', 'activity-bitcoin', 'activity-ethereum',
-      'history-bitcoin', 'history-ethereum', 'history-ethereum']);
+    assert.deepEqual(calls.sort(), ['history-bitcoin', 'history-ethereum', 'history-ethereum']);
     await detail.render(post, 'since');
     assert.equal(detail.read().states.bitcoin.history, 'absent');
     assert.equal(detail.read().lines.length, 0);
@@ -78,9 +79,68 @@ test('preview + detail share history, retries skip successes, cached window swit
     await detail.render();
     assert.equal(detail.renders.includes(true), false);
     assert.equal(detail.read().lines.length, 2);
-    assert.equal(calls.length, 8);
+    assert.equal(calls.length, 5);
   } finally {
     await card.close();
+    await detail.close();
+    globalThis.fetch = original;
+  }
+});
+
+test('legacy SOL news reads spot while explicit Orca coverage retries only pool activity', async () => {
+  const original = globalThis.fetch;
+  const detail = harness();
+  const asset = { ...attachment('solana'), instrumentId: SOL_POOL_INSTRUMENT };
+  const row = { ...post, id: 'sol-post', headline: 'Solana ETF inflows rise', assets: [asset] };
+  const calls: string[] = [];
+  try {
+    globalThis.fetch = async url => {
+      const { pathname, searchParams } = new URL(String(url));
+      calls.push(pathname);
+      if (searchParams.has('instrument')) {
+        assert.equal(searchParams.get('instrument'), 'coin:solana');
+        const data = series('coin:solana');
+        return Response.json({ ...data, opening: undefined, from: when(-1),
+          points: [{ ...data.opening, volume: null }, ...data.points] });
+      }
+      if (pathname.endsWith('/activity')) return new Response(null, { status: calls.length === 3 ? 503 : 404 });
+      return Response.json({ ...series(SOL_POOL_INSTRUMENT), baseAddress: SOL_MINT,
+        quoteAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v' });
+    };
+    await detail.render(row);
+    assert.equal(detail.read().lines[0].history.instrument, 'coin:solana');
+    assert.equal(detail.read().states.solana.activity, 'absent');
+    await detail.render({ ...row, headline: 'Liquidity on the Orca SOL/USDC pool' });
+    assert.equal(detail.read().lines[0].history.instrument, SOL_POOL_INSTRUMENT);
+    assert.equal(detail.read().states.solana.activity, 'error');
+    await act(async () => detail.read().retry());
+    assert.equal(detail.read().states.solana.activity, 'absent');
+    assert.deepEqual(calls, ['/market/history', '/market/history', '/latest-updates/sol-post/activity', '/latest-updates/sol-post/activity']);
+  } finally {
+    await detail.close();
+    globalThis.fetch = original;
+  }
+});
+
+test('an earlier server supplies the extra close only at the approved boundary', async () => {
+  const original = globalThis.fetch;
+  const detail = harness();
+  let reads = 0;
+  try {
+    globalThis.fetch = async url => {
+      const params = new URL(String(url)).searchParams;
+      const data = { ...series('coin:bitcoin'), opening: undefined };
+      if (params.has('updateId')) return Response.json(data);
+      assert.equal(params.get('from'), when(-1));
+      assert.equal(params.get('to'), when(0));
+      return Response.json({ ...data, from: when(-1), to: when(0),
+        points: [{ time: when(reads++), close: 60, volume: null }] });
+    };
+    await detail.render({ ...post, id: 'legacy', assets: [attachment('bitcoin')] });
+    assert.equal(detail.read().lines[0].history.points[0].close, 60);
+    await detail.render({ ...post, id: 'misaligned', assets: [attachment('bitcoin')] });
+    assert.equal(detail.read().lines.length, 0);
+  } finally {
     await detail.close();
     globalThis.fetch = original;
   }
@@ -159,7 +219,7 @@ test('Since rechecks the closed hour even across a short warm switch', async () 
     globalThis.fetch = async url => {
       if (String(url).includes('/activity')) return new Response(null, { status: 404 });
       const count = ++calls;
-      return Response.json({ ...series('coin:bitcoin'), from: when(3), to: when(3 + count), asOf: when(3 + count),
+      return Response.json({ ...series('coin:bitcoin'), opening: undefined, from: when(3), to: when(3 + count), asOf: when(3 + count),
         baseline: { time: when(3), close: 60 },
         points: Array.from({ length: count }, (_, i) => ({ time: when(i + 4), close: 61 + i, volume: null })) });
     };

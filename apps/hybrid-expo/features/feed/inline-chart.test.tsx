@@ -37,7 +37,7 @@ const { InlineChart, PreviewPlaceholder } = loaded;
 const time = (h: number) => new Date(Date.UTC(2025, 0, 1, h)).toISOString();
 function line(key: string, closes: number[]): ReplayLine {
   const interval = { currency: 'USD', interval: '1h', from: time(0), to: time(closes.length) } as const;
-  const instrument = 'coin:' + key;
+  const instrument = 'solana:pool:' + key;
   const points = closes.map((close, i) => ({ close, time: time(i + 1), volume: null }));
   const history = { ...interval, points, instrument, coverage: 'complete', attribution: 'Data by Coingecko API', asOf: interval.to } as const;
   return {
@@ -54,7 +54,7 @@ test('pending previews reserve the plot and time axis without fabricating a trac
   let view!: ReactTestRenderer;
   const a = line('alpha', [1, 2, 3]);
   await act(() => { view = create(<PreviewPlaceholder asset={a.asset} />); });
-  assert.match(content(view), /ALPHA \/ USD.*3H.*Jan 1 01:00.*Jan 1 03:00/);
+  assert.match(content(view), /ALPHA \/ USD.*3H.*Jan 1 00:00.*Jan 1 03:00/);
   assert.doesNotMatch(content(view), /\$|%/);
   assert.equal(view.root.findAllByType('Svg' as never).length, 0);
   const height = view.root.findAllByType('View' as never).find(v => v.props.style?.paddingVertical)?.props.style.height;
@@ -62,24 +62,38 @@ test('pending previews reserve the plot and time axis without fabricating a trac
   await act(() => view.update(<InlineChart lines={[a]} index={2} />));
   assert.equal(view.root.findByType('Svg' as never).props.height, height);
   await act(() => view.update(<PreviewPlaceholder asset={line('single', [1]).asset} />));
-  assert.equal(view.root.findAllByType('View' as never).some(v => v.props.style?.height === height), false);
+  assert.equal(view.root.findAllByType('View' as never).some(v => v.props.style?.height === height), true);
   await act(() => view.unmount());
 });
 
 test('compact preview shows the period, display ticker, change and source, with no replay button', async () => {
   let view!: ReactTestRenderer;
   await act(() => { view = create(<InlineChart lines={[line('alpha', [10, 11, 12])]} index={2} />); });
-  assert.match(content(view), /ALPHA \/ USD.*\+20.00%.*3H.*Market context.*UTC.*Data by Coingecko API/);
+  assert.match(content(view), /ALPHA \/ USD.*\+20.00%.*2H.*Market context.*UTC.*Data by Coingecko API/);
   assert.equal(view.root.findAllByProps({ accessibilityRole: 'button' }).length, 0);
   assert.equal(view.root.findByType('Circle' as never).props.fill, FEED_TOKENS.colors.accent);
+  await act(() => view.unmount());
+});
+
+test('BTC before update spans exactly 24 hours and suppresses unsupported activity even if supplied', async () => {
+  const btc = line('bitcoin', [47464, ...Array(22).fill(45000), 44411]);
+  const opening = { time: time(0), close: 47430 };
+  btc.asset.displaySymbol = 'BTC';
+  btc.asset.instrumentId = 'coin:bitcoin';
+  btc.history = { ...btc.history, instrument: 'coin:bitcoin', opening,
+    points: [{ ...opening, volume: null }, ...btc.history.points] };
+  let view!: ReactTestRenderer;
+  await act(() => { view = create(<InlineChart lines={[btc]} index={24} inspect={() => {}} />); });
+  assert.match(content(view), /BTC \/ USD.*24H.*-6.37%.*Jan 1 00:00.*Jan 2 00:00/);
+  assert.doesNotMatch(content(view), /-6.43%|Volume|Trades|Buy|Sell|Classified USD|unavailable/);
   await act(() => view.unmount());
 });
 
 test('one dated close cannot invent a change, trend, ratio or playback', async () => {
   let view!: ReactTestRenderer;
   await act(() => { view = create(<InlineChart lines={[line('a', [20])]} index={0} inspect={() => assert.fail()} play={assert.fail} />); });
-  assert.match(content(view), /\$20.00.*Jan 1, 2025 · 01:00 UTC.*Volume \$0.00.*Trades 0.*Buy —.*Sell —/);
-  assert.doesNotMatch(content(view), /%|Replay|NaN|unavailable|Only volume/);
+  assert.match(content(view), /\$20.00.*Jan 1, 2025 · 01:00 UTC.*Volume \$0.00.*Trades 0/);
+  assert.doesNotMatch(content(view), /%|Replay|NaN|unavailable|Buy|Sell/);
   assert.equal(view.root.findAllByType('Svg' as never).length, 0);
   assert.equal(view.root.findAllByType('Pressable' as never).length, 0);
   await act(() => view.unmount());
@@ -96,10 +110,11 @@ test('Replay describes cumulative coverage through the cursor and leaves transie
   a.activity = { ...activity, coverage: 'partial', buckets: activity.buckets.map((bucket, i) =>
     i === 1 ? { ...bucket, coverage: 'volume' } : { ...bucket }) };
   await act(() => view.update(render(2)));
-  assert.match(content(view), /Volume \$12.*Trades —.*Only volume available.*Buy —.*Sell —/);
+  assert.match(content(view), /Volume \$12/);
+  assert.doesNotMatch(content(view), /Trades|Buy|Sell|—/);
   a.activity.buckets[0]!.coverage = 'unavailable';
   await act(() => view.update(render(2)));
-  assert.match(content(view), /Volume —.*Trades —.*Activity totals unavailable.*Buy —.*Sell —/);
+  assert.doesNotMatch(content(view), /Volume|Trades|Buy|Sell|unavailable/);
   a.activity = activity;
   await act(() => view.update(render(2)));
   assert.doesNotMatch(content(view), /unavailable|Only volume/);
@@ -113,8 +128,8 @@ test('comparison normalizes visible history and steps both series with one acces
   b.activity = null;
   const selected: number[] = [];
   await act(() => { view = create(<InlineChart lines={[a, b]} index={1} reduced inspect={i => selected.push(i)} play={assert.fail} />); });
-  assert.match(content(view), /A \/ USD.*\+20.00%.*Trades 1.*Buy 75.0%.*Sell 25.0%.*B \/ USD.*-10.00%.*Volume —.*Trades —/);
-  assert.match(content(view), /B \/ USD.*Activity totals unavailable/);
+  assert.match(content(view), /A \/ USD.*\+20.00%.*Trades 1.*Buy 75.0%.*Sell 25.0%.*B \/ USD.*-10.00%/);
+  assert.doesNotMatch(content(view), /B \/ USD.*(Volume|Trades|unavailable)/);
   assert.doesNotMatch(content(view), /999|Play/);
   const traces = view.root.findAllByProps({ strokeWidth: 2 });
   assert.equal(traces.length, 2);
@@ -141,12 +156,14 @@ test('reduced replay starts on the prior close at its observed time, with no fut
   const press = (label: string) => view.root.findAllByType('Pressable' as never)
     .find(button => button.findAllByType('Text' as never).some(node => node.children.join('') === label))!.props.onPress();
   await act(() => { press('Replay'); });
-  assert.match(content(view), /\$55.00.*Volume —.*Trades —.*Publication baseline · Jan 1, 2025 · 00:00 UTC/);
-  assert.doesNotMatch(content(view), /999|\$60|Play|%/);
+  assert.match(content(view), /\$55.00.*Last close before update · Jan 1, 2025 · 00:00 UTC/);
+  assert.match(content(view), /0.00%/);
+  assert.doesNotMatch(content(view), /999|\$60|Play/);
   assert.equal(view.root.findAllByProps({ strokeWidth: 2 }).length, 0);
   await act(() => { press('Next'); });
   assert.match(content(view), /\$60.00.*Trades 0/);
   await act(() => { press('Previous'); });
-  assert.match(content(view), /\$55.00.*Trades —.*Price only at baseline/);
+  assert.match(content(view), /\$55.00/);
+  assert.doesNotMatch(content(view), /Volume|Trades|Buy|Sell/);
   await act(() => view.unmount());
 });

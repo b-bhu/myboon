@@ -665,7 +665,7 @@ test('timeline validates opaque cursors before querying and handles empty and fa
 
 test('timeline returns a safe image and verified SOL intent without leaking evidence or provider data', async () => {
   const db = emptyDb()
-  const row = timelineRow({ published_at: '2026-12-09T20:16:00Z' })
+  const row = timelineRow({ headline: 'Liquidity drops in the SOL/USDC pool on Orca', published_at: '2026-12-09T20:16:00Z' })
   db.latest_update_timeline.push(row)
   for (const [signal, host, day] of [[SIGNAL_1, 'example.org', '01'], [SIGNAL_2, 'lookonchain.com', '02']] as const) {
     const item = uuid()
@@ -687,6 +687,29 @@ test('timeline returns a safe image and verified SOL intent without leaking evid
   }])
 })
 
+test('old Orca defaults become SOL spot unless the update identifies the reviewed pool', async () => {
+  const db = emptyDb()
+  const orca = 'solana:pool:Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE'
+  for (const [headline, expected] of [
+    ['SOL ETF inflows rise', 'coin:solana'],
+    ['SOL falls 10% over 48 hours', 'coin:solana'],
+    ['Orca reports a new integration with Solana', 'coin:solana'],
+    ['Liquidity leaves Orca’s SOL/USDC pool', orca],
+    ['SOL/USDC pool on Raydium sees inflows', null],
+  ] as const) {
+    const row = timelineRow({ headline, approved_assets: [{
+      asset_key: 'solana', instrument_id: orca, context_kind: 'market', price_window_hours: 24,
+      price_window_ends_at: '2026-12-08T13:00:00Z', action_kinds: ['swap'],
+    }] })
+    db.latest_update_timeline.push(row)
+    const post = (await timeline(routes(fakeRest(db).fetchImpl), '?ids=' + row.id)).updates[0]!
+    assert.equal(post.assets?.[0]?.instrumentId, expected)
+    assert.equal(!!post.assets?.[0]?.chart, !!expected)
+    assert.equal(!!post.chart, expected === orca)
+    assert.deepEqual(post.actions, ['swap'])
+  }
+})
+
 test('timeline keeps the body when optional metadata is invalid and routes only independently verified actions', async () => {
   const db = emptyDb()
   for (const price_window_hours of [null, 0, -1, 169, 1.2, '48']) {
@@ -700,7 +723,9 @@ test('timeline keeps the body when optional metadata is invalid and routes only 
   const [security, chartOnly, ...rest] = updates
   assert.equal(security!.chart, null)
   assert.deepEqual(security!.actions, [])
-  assert.ok(chartOnly!.chart)
+  assert.equal(chartOnly!.chart, null)
+  assert.equal(chartOnly!.assets?.[0]?.instrumentId, 'coin:solana')
+  assert.ok(chartOnly!.assets?.[0]?.chart)
   assert.deepEqual(chartOnly!.actions, [])
   for (const u of rest) {
     assert.equal(u.chart, null)

@@ -14,6 +14,8 @@ export interface MarketHistory {
   coverage: 'complete' | 'partial'
   points: MarketPoint[]
   baseline?: { time: string; close: number }
+  /** Close at the left edge of a pre-publication window, outside the activity buckets. */
+  opening?: { time: string; close: number }
   attribution: string
 }
 export interface ActivityBucket {
