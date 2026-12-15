@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SpotTokenBalance, SpotWalletBalances } from '@myboon/shared/spot';
-import { AppTopBar, AppTopBarIconButton } from '@/components/AppTopBar';
+import { AppTopBar, AppTopBarIconButton, AppTopBarTitle } from '@/components/AppTopBar';
 import { TokenIcon } from '@/components/TokenIcon';
 import { DiscoveryStateCard } from '@/features/discovery/DiscoveryStateCard';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
@@ -52,8 +52,8 @@ function PriceCredit({ quotes }: { quotes: Pick<SpotTokenSummary, 'priceSource'>
   const gecko = quotes.some(q => q.priceSource === 'coingecko');
   const jupiter = quotes.some(q => q.priceSource === 'jupiter');
   if (!gecko && !jupiter) return null;
-  return <MarketCredit style={styles.meta} sources={gecko ? 'coingecko' : undefined}
-    detail={jupiter ? (gecko ? '† Jupiter · Other prices' : 'Prices by Jupiter') : 'Prices'} />;
+  return <MarketCredit style={styles.credit} sources={gecko ? 'coingecko' : undefined}
+    detail={jupiter ? (gecko ? '† Jupiter · Other prices' : 'Prices by Jupiter') : undefined} />;
 }
 
 function priceTime(time: string | null) {
@@ -256,7 +256,19 @@ export function SpotScreen() {
   const onRow = useCallback((token: SpotTokenSummary) => { const next = expanded === token.identity.mint ? null : token.identity.mint; setExpanded(next); if (next) router.setParams({ token: next }); else router.setParams({ token: undefined }); }, [expanded, router]);
   const onBack = useCallback(() => { if (expanded) { setExpanded(null); router.setParams({ token: undefined }); return; } router.back(); }, [expanded, router]);
   const onTrade = useCallback((mode: 'buy' | 'sell' | 'swap', token: SpotTokenSummary) => { if (!token.identity.mint) return; if (mode === 'swap') { const route = spotSwapRoute(token.identity.mint); if (route) router.navigate(route); return; } router.push({ pathname: '/swap', params: { mode, token: token.identity.mint, caller: 'spot' } }); }, [router]);
-  const listEmpty = loading ? null : error && items.length === 0 ? <DiscoveryStateCard
+  const listEmpty = loading || refreshing ? (
+    <View style={{ width: '100%' }} accessible accessibilityState={{ busy: true }}
+      accessibilityLabel={query.trim() ? 'Searching tokens' : 'Loading spot markets'}>
+      {[1, 2, 3, 4, 5].map(row => <View key={row} style={styles.placeholderRow}>
+        <View style={styles.placeholderIcon} />
+        <View style={styles.tokenName}>
+          <View style={[styles.placeholderLine, { width: '42%' }]} />
+          <View style={[styles.placeholderLine, { width: '74%', marginTop: 8 }]} />
+        </View>
+        <View style={[styles.placeholderLine, { width: 54 }]} />
+      </View>)}
+    </View>
+  ) : error && items.length === 0 ? <DiscoveryStateCard
               title="Spot terminal unavailable"
               message={error}
               icon={{ name: 'cloud-off', size: 23, color: semantic.text.accentDim }}
@@ -275,7 +287,7 @@ export function SpotScreen() {
               messageStyle={styles.stateText}
             />;
   const mixed = items.some(q => q.priceSource === 'coingecko') && items.some(q => q.priceSource === 'jupiter');
-  return <View style={[styles.screen, { paddingTop: insets.top }]}><AppTopBar left={<AppTopBarIconButton icon="arrow-back" onPress={onBack} accessibilityLabel={expanded ? 'Collapse token' : 'Back to Wallet'} />} right={<Pressable style={styles.walletPill} onPress={() => walletSheet.open('solana')}><View style={styles.liveDot} /><Text style={styles.walletText}>{wallet.shortAddress ?? 'Connect wallet'}</Text></Pressable>} /><View style={styles.body}>{tab === 'terminal' ? <><View style={styles.tableHead}><Text style={styles.headToken}>Token</Text><Text style={styles.headCell}>Price</Text><Text style={styles.headCell}>24h</Text></View>{stale ? <Text style={styles.staleBanner}>Showing stale data · refresh to retry</Text> : null}{partial ? <Text style={styles.partialBanner}>Some token data is unavailable</Text> : null}{searchError ? <Text onPress={() => void load(true)} style={styles.errorBanner}>{searchError} · Retry</Text> : null}<PriceCredit quotes={items} /><FlatList ref={listRef} data={items} keyExtractor={(item) => item.identity.mint ?? item.identity.key} renderItem={({ item }) => <TokenRow mixed={mixed} token={item} position={item.identity.mint && balanceOwner && balanceOwner === wallet.address ? spotBalances[item.identity.mint] ?? null : null} expanded={expanded === item.identity.mint} onPress={() => onRow(item)} onTrade={onTrade} />} onScrollToIndexFailed={({ index, averageItemLength }) => listRef.current?.scrollToOffset({ offset: Math.max(0, index * averageItemLength), animated: true })} ListEmptyComponent={listEmpty} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={semantic.text.accentDim} />} contentContainerStyle={[styles.listContent, items.length === 0 && styles.listEmpty]} showsVerticalScrollIndicator={false} /></> : <Profile key={wallet.address} walletAddress={wallet.address} />}</View>{tab === 'terminal' ? <View style={styles.search}><MaterialIcons name="search" size={16} color={semantic.text.faint} /><TextInput value={query} onChangeText={(value) => { setQuery(value); setExpanded(null); router.setParams({ token: undefined }); }} placeholder="Search token or paste mint" placeholderTextColor={semantic.text.faint} autoCapitalize="none" autoCorrect={false} style={styles.searchInput} /><Pressable onPress={() => setQuery('')} hitSlop={8}><MaterialIcons name="close" size={15} color={query ? semantic.text.dim : 'transparent'} /></Pressable></View> : null}<View style={styles.tabs} accessibilityRole="tablist">{(['terminal', 'profile'] as Tab[]).map((value) => <Pressable key={value} onPress={() => setTab(value)} accessibilityRole="tab" accessibilityState={{ selected: tab === value }} style={[styles.tab, tab === value && styles.tabActive]}><MaterialIcons name={value === 'terminal' ? 'show-chart' : 'person'} size={16} color={tab === value ? semantic.text.primary : semantic.text.faint} /><Text style={[styles.tabText, tab === value && styles.tabTextActive]}>{value}</Text></Pressable>)}</View></View>;
+  return <View style={[styles.screen, { paddingTop: insets.top }]}><AppTopBar left={<AppTopBarIconButton icon="arrow-back" onPress={onBack} accessibilityLabel={expanded ? 'Collapse token' : 'Go back'} />} center={<AppTopBarTitle tone="primary" uppercase={false}>Spot</AppTopBarTitle>} right={<Pressable style={styles.walletPill} onPress={() => walletSheet.open('solana')}><View style={styles.liveDot} /><Text style={styles.walletText}>{wallet.shortAddress ?? 'Connect wallet'}</Text></Pressable>} /><View style={styles.body}>{tab === 'terminal' ? <><View style={styles.tableHead}><Text style={styles.headToken}>Token</Text><Text style={styles.headCell}>Price</Text><Text style={styles.headCell}>24h</Text></View>{stale ? <Text style={styles.staleBanner}>Showing stale data · refresh to retry</Text> : null}{partial ? <Text style={styles.partialBanner}>Some token data is unavailable</Text> : null}{searchError ? <Text onPress={() => void load(true)} style={styles.errorBanner}>{searchError} · Retry</Text> : null}<PriceCredit quotes={items} /><FlatList ref={listRef} data={items} keyExtractor={(item) => item.identity.mint ?? item.identity.key} renderItem={({ item }) => <TokenRow mixed={mixed} token={item} position={item.identity.mint && balanceOwner && balanceOwner === wallet.address ? spotBalances[item.identity.mint] ?? null : null} expanded={expanded === item.identity.mint} onPress={() => onRow(item)} onTrade={onTrade} />} onScrollToIndexFailed={({ index, averageItemLength }) => listRef.current?.scrollToOffset({ offset: Math.max(0, index * averageItemLength), animated: true })} ListEmptyComponent={listEmpty} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={semantic.text.accentDim} />} contentContainerStyle={[styles.listContent, items.length === 0 && styles.listEmpty]} showsVerticalScrollIndicator={false} /></> : <Profile key={wallet.address} walletAddress={wallet.address} />}</View>{tab === 'terminal' ? <View style={styles.search}><MaterialIcons name="search" size={16} color={semantic.text.faint} /><TextInput value={query} onChangeText={(value) => { setQuery(value); setExpanded(null); router.setParams({ token: undefined }); }} placeholder="Search token or paste mint" placeholderTextColor={semantic.text.faint} autoCapitalize="none" autoCorrect={false} style={styles.searchInput} /><Pressable onPress={() => setQuery('')} hitSlop={8}><MaterialIcons name="close" size={15} color={query ? semantic.text.dim : 'transparent'} /></Pressable></View> : null}<View style={styles.tabs} accessibilityRole="tablist">{(['terminal', 'profile'] as Tab[]).map((value) => <Pressable key={value} onPress={() => setTab(value)} accessibilityRole="tab" accessibilityState={{ selected: tab === value }} style={[styles.tab, tab === value && styles.tabActive]}><MaterialIcons name={value === 'terminal' ? 'show-chart' : 'person'} size={16} color={tab === value ? semantic.text.primary : semantic.text.faint} /><Text style={[styles.tabText, tab === value && styles.tabTextActive]}>{value}</Text></Pressable>)}</View></View>;
 }
 
 const styles = StyleSheet.create({
@@ -284,6 +296,10 @@ const styles = StyleSheet.create({
   walletPill: { minHeight: 34, paddingHorizontal: 10, borderWidth: 1, borderColor: semantic.border.muted, borderRadius: 999, backgroundColor: 'rgba(6,51,67,.7)', flexDirection: 'row', alignItems: 'center', gap: 5 },
   liveDot: { width: 6, height: 6, borderRadius: 999, backgroundColor: semantic.sentiment.positive },
   walletText: { color: semantic.text.dim, fontFamily: 'monospace', fontSize: 8, fontWeight: '800' },
+  credit: { fontSize: 12, color: semantic.text.dim, paddingHorizontal: 16, paddingVertical: 5 },
+  placeholderRow: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 12, height: 74, paddingHorizontal: 16 },
+  placeholderIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: semantic.border.muted },
+  placeholderLine: { height: 10, borderRadius: 4, backgroundColor: semantic.border.muted },
   tableHead: { minHeight: 34, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: 'rgba(24,90,112,.58)' },
   headToken: { flex: 1, color: semantic.text.faint, fontFamily: 'monospace', fontSize: 8, letterSpacing: .7, textTransform: 'uppercase' },
   headCell: { width: 66, color: semantic.text.faint, fontFamily: 'monospace', fontSize: 8, letterSpacing: .7, textAlign: 'right', textTransform: 'uppercase' },

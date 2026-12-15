@@ -161,7 +161,7 @@ function Tile({ source }: { source: ReturnType<typeof useIndicator> }) {
       </View>
       {item?.facts}
       <Text style={s.source}>{result.provider} · {result.scope} · As of {timestamp(result.asOf)}</Text>
-      <MarketCredit style={s.meta} sources={result.attribution} detail={'Updated ' + timestamp(result.updatedAt)} />
+      <MarketCredit standalone style={s.meta} sources={result.attribution} detail={'Updated ' + timestamp(result.updatedAt)} />
     </FeedSheet>}
   </>;
 }

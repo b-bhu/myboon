@@ -248,7 +248,7 @@ test('range changes restore the last chart and timeline, ignore late requests an
   assert.equal(retries, 1);
   await act(async () => { view.update(render(true, 0, event)); });
   assert.equal(toolbar.props.price, '$100.0');
-  assert.ok(view.root.findByProps({ children: 'Powered by Coingecko API' }));
+  assert.ok(view.root.findByProps({ children: 'Powered by CoinGecko API' }));
   assert.match(JSON.stringify(view.toJSON()), /close .*101.0.*14 Dec · 11:00 UTC/);
   assert.equal(candles.length, 8);
 

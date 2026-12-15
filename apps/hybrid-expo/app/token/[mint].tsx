@@ -81,13 +81,11 @@ export default function TokenDetail() {
             <Text style={styles.value}>Price history</Text>
             <History mint={mint} />
           </View>
-        </MarketCreditGroup>
-        {!!activeAddress && <WalletPosition key={activeAddress} solana={activeAddress} mint={mint} assetKey={assetKey} />}
-        <View style={styles.panel}>
-          <MarketCreditGroup style={styles.note}>
+          {!!activeAddress && <WalletPosition key={activeAddress} solana={activeAddress} mint={mint} assetKey={assetKey} />}
+          <View style={styles.panel}>
             {sections.map(section => <DetailSection key={section[0]} mint={mint} section={section} />)}
-          </MarketCreditGroup>
-        </View>
+          </View>
+        </MarketCreditGroup>
         <TokenConnections mint={mint} />
       </ScrollView>}
   </SafeAreaView>;

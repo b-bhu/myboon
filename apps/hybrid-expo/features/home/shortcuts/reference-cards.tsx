@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { MarketCredit } from '@/components/MarketCredit';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { fetchStoryQuotes } from '@/features/feed/stories.api';
 import { createSwapOrder } from '@/features/swap/swap.api';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
@@ -61,8 +62,7 @@ export function useReference(venue: Venue, active: boolean, open: () => void): S
         <Text style={styles.label}>{label}</Text>
         <View style={styles.right}><Text style={styles.value}>{value}</Text><Text style={styles.meta}>{caption}</Text></View>
       </Pressable>
-      {venue === 'spot' && <Text accessibilityRole="link" style={styles.link}
-        onPress={() => void Linking.openURL('https://www.coingecko.com/en/api').catch(() => {})}>Powered by Coingecko API</Text>}
+      {venue === 'spot' && <MarketCredit sources="coingecko" style={styles.credit} />}
     </>,
   };
 }
@@ -74,5 +74,5 @@ const styles = StyleSheet.create({
   right: { alignItems: 'flex-end', flexShrink: 1, gap: 3 },
   value: { color: tokens.colors.bone, fontSize: 15, fontVariant: ['tabular-nums'] },
   meta: { fontSize: 12, color: tokens.colors.textDim },
-  link: { fontSize: 12, color: tokens.colors.textDim, textDecorationLine: 'underline', paddingVertical: 5 },
+  credit: { fontSize: 12, color: tokens.colors.textDim, paddingVertical: 5 },
 });

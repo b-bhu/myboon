@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { Linking, Text, View, type StyleProp, type TextStyle } from 'react-native';
+import { Text, View, type StyleProp, type TextStyle } from 'react-native';
 
 type Props = {
   sources?: string | readonly string[];
@@ -9,13 +9,29 @@ type Props = {
 
 const Group = createContext<React.Dispatch<React.SetStateAction<number>> | null>(null);
 
-// Independent panels can load, fail or collapse in any order. Only count visible credits.
-export function MarketCreditGroup({ children, style, detail }: Omit<Props, 'sources'> & { children: ReactNode }) {
+const Visible = createContext(false);
+const credit = 'Powered by CoinGecko API';
+
+// Panels load and collapse independently. The screen owns one credit slot,
+// while each panel keeps its timestamp and any other providers in place.
+export function MarketCreditScope({ children }: { children: ReactNode }) {
   const [count, setCount] = useState(0);
-  return <>
-    <Group.Provider value={setCount}>{children}</Group.Provider>
-    {count > 0 && <MarketCredit style={style} detail={detail} sources="coingecko" />}
-  </>;
+  return <Group.Provider value={setCount}>
+    <Visible.Provider value={count > 0}>{children}</Visible.Provider>
+  </Group.Provider>;
+}
+
+export function MarketCreditSummary({ style, detail }: Omit<Props, 'sources'>) {
+  const visible = useContext(Visible);
+  if (!visible) return null;
+  return <Text style={style}>{detail ? detail + ' · ' + credit : credit}</Text>;
+}
+
+export function MarketCreditGroup({ children, style, detail }: Omit<Props, 'sources'> & { children: ReactNode }) {
+  return <MarketCreditScope>
+    {children}
+    <MarketCreditSummary style={style} detail={detail} />
+  </MarketCreditScope>;
 }
 
 export function useMarketCredit(visible: boolean) {
@@ -28,20 +44,15 @@ export function useMarketCredit(visible: boolean) {
   return !!setCount;
 }
 
-// Keep the link independently focusable, even alongside timestamps and other providers.
-export function MarketCredit({ sources, detail, style }: Props) {
+export function MarketCredit({ sources, detail, style, standalone }: Props & { standalone?: boolean }) {
   const labels = typeof sources === 'string' ? [sources] : sources ?? [];
   const gecko = labels.some(label => /coingecko/i.test(label));
-  const grouped = useMarketCredit(gecko);
+  const grouped = useMarketCredit(gecko && !standalone);
   const other = [...new Set(labels.filter(label => label && !/coingecko/i.test(label)))];
   const text = [...other, detail].filter(Boolean).join(' · ');
-  if (!gecko || grouped) return text ? <Text style={style}>{text}</Text> : null;
+  if (!gecko || (grouped && !standalone)) return text ? <Text style={style}>{text}</Text> : null;
   return <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 6 }}>
     {text ? <Text style={style}>{text}</Text> : null}
-    <Text accessibilityRole="link" style={[style, { textDecorationLine: 'underline' }]}
-      onPress={event => {
-        event.stopPropagation();
-        void Linking.openURL('https://www.coingecko.com/en/api').catch(() => {});
-      }}>Powered by Coingecko API</Text>
+    <Text style={style}>{credit}</Text>
   </View>;
 }

@@ -71,7 +71,7 @@ test('wallet preview sorts without mutating, labels units, and expands streams i
   assert.match(initial, /Buy\|1.00e-9 TEST.*Sell\|3M TEST/);
   assert.match(initial, /Received\|Amount unknown DDDD…DDDD.*Sent\|3 TEST/);
   assert.doesNotMatch(initial, /1M TEST|Sent\|1 TEST|\$|holder/);
-  assert.match(initial, /Powered by Coingecko API/);
+  assert.match(initial, /Powered by CoinGecko API/);
   await view.press('Show all 4 trades');
   assert.match(view.text(), /1M TEST/);
   assert.doesNotMatch(view.text(), /Sent\|1 TEST/);
@@ -124,7 +124,7 @@ test('unavailable wallet samples show requested dates and seed failure with no c
     activities: [], transfers: [], gaps: ['stale_seeds'],
     coverage: { ...sample.coverage, from: '2026-09-05T12:00:00Z', to: sample.fetchedAt! },
   });
-  assert.match(view.text(), /Wallet activity unavailable.*Requested window.*Token sample is out of date.*Powered by Coingecko API/);
+  assert.match(view.text(), /Wallet activity unavailable.*Requested window.*Token sample is out of date.*Powered by CoinGecko API/);
   assert.doesNotMatch(view.text(), /sampled wallet|As of|trades|transfers|Why these wallets/);
   await view.close();
 });

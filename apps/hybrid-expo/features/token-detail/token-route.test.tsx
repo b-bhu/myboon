@@ -68,8 +68,8 @@ test('public token panels load independently, retry locally and ignore late read
   await press('Holder trend');
   await press('Ownership concentration');
   assert.equal(labels().filter(label => label === 'No observations · Retry').length, 2);
-  // Overview and the two expanded checks form two independent groups.
-  assert.equal(labels().filter(label => label === 'Powered by Coingecko API').length, 2);
+  // Overview and both expanded checks share a single static credit.
+  assert.equal(labels().filter(label => label === 'Powered by CoinGecko API').length, 1);
   await press('Stale data');
   assert.equal(calls.length, 5);
   assert.ok(calls.at(-1)?.endsWith('part=concentration'));

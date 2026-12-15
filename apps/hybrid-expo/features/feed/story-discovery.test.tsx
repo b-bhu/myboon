@@ -180,7 +180,7 @@ test('only visible primary sparks refetch on refresh, rejecting old windows and 
   await act(async () => requests[2]!.resolve(candles.map(c => ({ ...c, timeMs: c.timeMs - 24 * hour }))));
   assert.equal(paths(), 0);
   assert.deepEqual(requests.map(r => r.symbol), ['BTC', 'BTC', 'BTC']);
-  const credits = () => view.root.findAllByProps({ children: 'Powered by Coingecko API' });
+  const credits = () => view.root.findAllByProps({ children: 'Powered by CoinGecko API' });
   assert.equal(credits().length, 0);
   story.markets = [{ ...story.markets[0]!, symbol: 'coin:bitcoin' }];
   await act(() => view.update(render(4)));

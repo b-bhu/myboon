@@ -1,4 +1,4 @@
-import { MarketCredit } from '@/components/MarketCredit';
+import { MarketCredit, MarketCreditGroup } from '@/components/MarketCredit';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -181,7 +181,9 @@ export function ActivityEventSheet({ id, active = true, expectedMint, close, ope
         set(undefined);
         retry(n => n + 1);
       }}><Text style={s.action}>Event unavailable · Retry</Text></Pressable>
-        : event?.id === id ? <Evidence explore={explore} event={event} active={active} open={open} />
+        : event?.id === id ? <MarketCreditGroup style={s.caption}>
+            <Evidence explore={explore} event={event} active={active} open={open} />
+          </MarketCreditGroup>
           : <Text style={s.caption}>Loading event…</Text>}
     </View>
   </FeedSheet>;

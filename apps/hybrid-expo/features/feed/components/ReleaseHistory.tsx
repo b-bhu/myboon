@@ -1,4 +1,4 @@
-import { MarketCredit } from '@/components/MarketCredit';
+import { MarketCredit, MarketCreditGroup } from '@/components/MarketCredit';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { CalendarHistoryRelease, CalendarHistoryResponse } from '@myboon/shared/calendar';
@@ -95,14 +95,16 @@ export function ReleaseHistory({ history, now, expanded, onExpandedChange }: {
         )}
       </View>
       {!releases.length && <Text style={s.caption}>No earlier releases</Text>}
-      {releases.map((row, index) => {
-        const id = JSON.stringify([entity.slug, row.date, row.startsAt, row.title, row.period]);
-        const open = expanded[id] ?? (index === 0);
-        return (
-          <Occurrence key={id} row={row} markets={markets} now={now}
-            open={open} onToggle={() => onExpandedChange(id, !open)} />
-        );
-      })}
+      <MarketCreditGroup style={s.caption}>
+        {releases.map((row, index) => {
+          const id = JSON.stringify([entity.slug, row.date, row.startsAt, row.title, row.period]);
+          const open = expanded[id] ?? (index === 0);
+          return (
+            <Occurrence key={id} row={row} markets={markets} now={now}
+              open={open} onToggle={() => onExpandedChange(id, !open)} />
+          );
+        })}
+      </MarketCreditGroup>
     </View>
   );
 }

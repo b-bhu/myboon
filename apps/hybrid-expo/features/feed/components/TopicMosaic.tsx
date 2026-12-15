@@ -98,7 +98,7 @@ export function TopicMosaic({ stories, now, active = true, revision = 0, onOpen,
   });
   return <>
     <TileGrid grid={grid} placements={group.placements} renderTile={renderTile} />
-    {spot && <MarketCredit style={{ color: FEED_TOKENS.colors.textDim, fontSize: 12, marginTop: 6 }} sources="coingecko" detail="Spot prices" />}
+    {spot && <MarketCredit style={{ color: FEED_TOKENS.colors.textDim, fontSize: 12, marginTop: 6 }} sources="coingecko" />}
   </>;
 }
 

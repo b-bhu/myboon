@@ -1502,7 +1502,7 @@ test('Calendar history keeps facts on failure, retries in place and groups verif
   assert.ok(renderer.root.findByProps({ accessibilityLabel: 'BTC spot down 0.64%' }));
   assert.ok(renderer.root.findByProps({ accessibilityLabel: 'BTC perpetual up 0.41%' }));
   assert.doesNotMatch(labels(), /xyz:|T13:00:00/);
-  for (const single of ['US CPI story', 'UTC', 'Hyperliquid', 'Powered by Coingecko API']) {
+  for (const single of ['US CPI story', 'UTC', 'Hyperliquid', 'Powered by CoinGecko API']) {
     assert.equal(labels().split(single).length, 2);
   }
   assert.match(labels(), /0\.2 percentage points below forecast.*24h market moves unavailable/);

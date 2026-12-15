@@ -1,3 +1,4 @@
+import { MarketCreditScope, MarketCreditSummary } from '@/components/MarketCredit';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, FlatList, Pressable, Text, View, type ViewToken } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -44,7 +45,7 @@ export function StoryMosaicList({ active }: { active: boolean }) {
     else list.current?.scrollToIndex({ index: Math.floor(index / MOSAIC_PAGE_SIZE), animated: false, viewPosition: 0.5 });
   }, [pending, rows]);
 
-  return <FlatList ref={list} data={mosaicPages(dropStaleMarketPrices(rows, now.getTime()), true)}
+  return <MarketCreditScope><FlatList ref={list} data={mosaicPages(dropStaleMarketPrices(rows, now.getTime()), true)}
     contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 36 }}
     keyExtractor={item => storyKey(item.items[0]!)}
     maintainVisibleContentPosition={maintainPosition}
@@ -75,6 +76,7 @@ export function StoryMosaicList({ active }: { active: boolean }) {
     ListHeaderComponent={loading || rows.length ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
       <Text accessibilityRole="header" style={{ color: FEED_TOKENS.colors.text, fontSize: FEED_TOKENS.type.section, fontWeight: '700' }}>Developing stories</Text>
       <Text style={{ color: FEED_TOKENS.colors.textDim, fontSize: FEED_TOKENS.type.caption }}>Related markets · 24h</Text>
+      <MarketCreditSummary style={{ color: FEED_TOKENS.colors.textDim, fontSize: 12, width: '100%' }} detail="Spot prices" />
     </View> : null}
     ListEmptyComponent={loading ? <TopicMosaicSkeleton />
       : !failed && !next ? <FeedSectionState title="No developing stories" /> : null}
@@ -87,7 +89,7 @@ export function StoryMosaicList({ active }: { active: boolean }) {
         style={{ alignItems: 'center', justifyContent: 'center', minHeight: 48 }}>
         <Text style={{ color: FEED_TOKENS.colors.accent, fontSize: FEED_TOKENS.type.secondary }}>More stories</Text>
       </Pressable> : null}
-  />;
+  /></MarketCreditScope>;
 }
 
 export default function AllStoriesScreen() {
