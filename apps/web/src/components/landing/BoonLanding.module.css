@@ -1,0 +1,297 @@
+@font-face {
+  font-family: BoonTitle;
+  src: url('/boon/title.woff2') format('woff2');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: BoonSans;
+  src: url('/boon/sans.woff2') format('woff2');
+  font-display: swap;
+}
+
+.page {
+  color: var(--c-bone);
+  background: var(--c-walletCore);
+  font-family: BoonSans, var(--font-body), sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.page :focus-visible {
+  outline: 3px solid var(--c-viridian);
+  outline-offset: 3px;
+}
+
+.skip {
+  position: fixed;
+  z-index: 5;
+  left: 12px;
+  top: 12px;
+  transform: translateY(-180%);
+  background: var(--c-walletCore);
+  padding: 12px 20px;
+}
+
+.skip:focus { transform: none; }
+
+.track[data-motion='full'] { height: 950svh; }
+.track[data-motion='lite'] { height: 560svh; }
+
+.viewport {
+  --stage-width: min(100vw, 178dvh);
+  --stage-height: calc(var(--stage-width) * .625);
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--c-walletCore);
+  --stage-shift: .42;
+  --trim: min(
+    clamp(0px, (var(--stage-width) - 680px) * .026, var(--stage-width) * .0125),
+    max(0px, var(--stage-height) - 100dvh)
+  );
+}
+
+.stage {
+  position: relative;
+  container-type: inline-size;
+  margin-inline: auto;
+  width: var(--stage-width);
+  height: var(--stage-height);
+  top: max(env(safe-area-inset-top) - var(--trim), (100dvh - var(--stage-height)) * var(--stage-shift));
+}
+
+/* Soften the edges where the viewport extends beyond the illustrated frame. */
+.stage::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  background:
+    linear-gradient(to right, var(--c-walletCore), transparent var(--side), transparent calc(100% - var(--side)), var(--c-walletCore)),
+    linear-gradient(to bottom, var(--c-walletCore), transparent var(--edge), transparent calc(100% - 3 * var(--edge)), var(--c-walletCore));
+  --side: clamp(0px, 100vw - var(--stage-width), 3%);
+  --edge: clamp(0px, 100dvh - var(--stage-height), 2%);
+}
+
+/* The opening is selectable HTML. Match the baseline grid of the approved
+   film, then hand the letters to the film as the first clippings fly in. */
+.intro {
+  position: absolute;
+  inset: 0;
+  opacity: clamp(0, (var(--intro, 1) - .974) * 40, 1);
+  pointer-events: none;
+}
+
+.intro::before {
+  content: '';
+  position: absolute;
+  inset: 11% 54% 16% 0;
+  background: linear-gradient(90deg, var(--c-walletCore) 81%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, black 20%, black 80%, transparent);
+}
+
+.intro h1, .intro p {
+  position: absolute;
+  left: 5.14%;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.intro h1 {
+  top: 46.55%;
+  font: 400 4.514cqw/1 BoonTitle, var(--font-headline), sans-serif;
+}
+
+.intro h1 span {
+  display: block;
+  position: absolute;
+  left: -.49cqw;
+  bottom: 7.15cqw;
+  color: var(--c-accent);
+  font-size: 11.32cqw;
+}
+
+.intro p {
+  top: 57.4%;
+  font-size: 1.944cqw;
+  line-height: 1.43;
+}
+
+.header {
+  display: flex;
+  position: absolute;
+  z-index: 2;
+  top: 5.8%;
+  right: max(2.4%, env(safe-area-inset-right));
+  transform: translateY(-50%);
+  gap: 12px;
+  align-items: center;
+}
+
+.install, .hint, .sample {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.install {
+  gap: .6em;
+  padding: 0 1.3em;
+  min-height: max(44px, 3.1cqw);
+  min-width: 12.3cqw;
+  font: 400 clamp(15px, 1.22cqw, 24px)/1 BoonTitle, var(--font-headline), sans-serif;
+  color: var(--c-walletCore);
+  background: var(--c-accent);
+  box-shadow: 0 0 0 2px var(--c-walletCore);
+}
+
+.install:hover { background: var(--c-bone); }
+.install svg { width: 1em; height: 1em; }
+
+.sample {
+  visibility: hidden;
+  padding: .7em 1em;
+  font: 500 clamp(10px, 1cqw, 18px)/1 var(--font-mono), monospace;
+  text-transform: uppercase;
+  background: var(--c-walletCore);
+}
+
+.track[data-sample='true'] .sample { visibility: visible; }
+
+.payoff {
+  visibility: hidden;
+  position: absolute;
+  left: 5.4167%;
+  top: 58.22%;
+  width: 22.64%;
+  height: 8.89%;
+  border-radius: 999px;
+}
+
+.track[data-payoff='true'] .payoff { visibility: visible; }
+.payoff:hover { box-shadow: 0 0 0 3px var(--c-viridian); }
+
+.hint {
+  position: absolute;
+  left: calc((100vw - var(--stage-width)) * .5 + var(--stage-width) * .0514);
+  bottom: max(4dvh, env(safe-area-inset-bottom));
+  padding-left: 16px;
+  gap: 8px;
+  background: color-mix(in srgb, var(--c-walletCore) 91%, transparent);
+  font-size: 14px;
+  min-height: 44px;
+}
+
+.hint > svg { color: var(--c-accent); }
+
+.toggle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--c-accent);
+}
+
+.toggle:hover { color: var(--c-viridian); }
+.track[data-motion='lite'] .toggle { display: none; }
+.track[data-motion='lite'] .hint { padding-right: 16px; }
+.track:not([data-motion]) .hint, .track[data-at-top='false'] .hint { display: none; }
+
+.summary, .footer {
+  width: min(90%, 1360px);
+  margin: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+
+.summary { padding: clamp(40px, 5vw, 80px) 0; }
+.summary h2 {
+  font: 400 clamp(28px, min(7.2vw, max(36px, 3.5vw)), 60px)/1.1 BoonTitle, var(--font-headline), sans-serif;
+  text-wrap: balance;
+}
+.summary p { max-width: 60ch; margin-top: 16px; color: var(--c-textDim); line-height: 1.55; text-wrap: pretty; }
+.summary .install { min-height: 52px; }
+
+.footer {
+  padding: 22px 0 max(28px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--c-borderMuted);
+  color: var(--c-textDim);
+  font-size: 14px;
+}
+
+.footer nav { display: flex; flex-wrap: wrap; gap: 0 24px; }
+.footer a { display: inline-flex; align-items: center; min-height: 44px; color: var(--c-bone); }
+.footer a:hover { color: var(--c-accent); }
+
+@media (max-aspect-ratio: 1/1) {
+  .viewport {
+    --stage-width: min(100vw, 56.25dvh);
+    --stage-shift: .35;
+    --dot: color-mix(in srgb, var(--c-bone) 21%, transparent);
+    --cell: calc(var(--stage-width) / 81);
+    --halftone: radial-gradient(circle at 25% 25%, var(--dot) .08em, transparent .22em),
+      radial-gradient(circle at 75% 75%, var(--dot) .09em, transparent .22em);
+    --stage-height: calc(var(--stage-width) * 16 / 9);
+  }
+
+  .viewport::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    font-size: var(--cell);
+    background-image: var(--halftone);
+    background-size: var(--cell) var(--cell);
+    mask-image: linear-gradient(to bottom, black, black 9%, transparent 26%, transparent 85%, #0004);
+  }
+
+  .stage::after {
+    mask-image: linear-gradient(to bottom, transparent, black 3%);
+  }
+
+  .intro::before {
+    inset: 6% 0 61%;
+    font-size: var(--cell);
+    background-color: var(--c-walletCore);
+    background-image: var(--halftone);
+    background-size: var(--cell) var(--cell);
+    mask-image: linear-gradient(to bottom, transparent, black 15%, black 89%, transparent);
+  }
+
+  .intro h1, .intro p { width: 100%; left: 0; text-align: center; }
+  .intro h1 { top: 20.9%; font-size: 11.48cqw; }
+  .intro h1 span { left: 0; width: 100%; bottom: 13cqw; font-size: 20.99cqw; }
+  .intro p { top: 29.3%; font-size: 4.44cqw; line-height: 1.3056; }
+
+  .header { top: 3.5%; right: 3.1%; gap: 5px; }
+  .header .install {
+    position: relative;
+    font-size: clamp(13px, 3.25cqw, 20px);
+    min-height: max(36px, 8.75cqw);
+    min-width: 30cqw;
+    padding: 0 1em;
+  }
+
+  .header .install::after { content: ''; position: absolute; inset: -4px 0; }
+  .sample { font-size: clamp(9px, 2.3cqw, 14px); padding: .55em; }
+  .payoff { left: 26.05%; top: 30.7%; width: 47.9%; height: 6.67%; }
+
+  .hint {
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: max(clamp(4px, (100dvh - var(--stage-height)) * .18, 5dvh), env(safe-area-inset-bottom));
+    font-size: 13px;
+  }
+}
+
+@media (max-height: 540px) and (orientation: landscape) {
+  .header .install { min-height: 34px; font-size: 13px; }
+  .hint { font-size: 12px; bottom: 2dvh; }
+}
