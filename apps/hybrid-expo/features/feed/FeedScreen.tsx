@@ -59,7 +59,7 @@ export function FeedTabs({ active, bottomPadding, onScroll }: {
     {visited.map(name => {
       const visible = active && foreground && tab === name;
       return <View key={name} style={{ flex: 1, display: tab === name ? 'flex' : 'none' }}>
-        {name === 'Latest' ? <LatestList updateId={params.updateId} key={storageKey} storageKey={storageKey} active={visible} bottomPadding={bottomPadding} onScroll={onScroll} />
+        {name === 'Latest' ? <LatestList updateId={params.updateId} storageKey={storageKey} active={visible} bottomPadding={bottomPadding} onScroll={onScroll} />
           : name === 'Stories' ? <StoryMosaicList active={visible} />
           : name === 'Calendar' ? <CalendarScreen key={calendarEntry} active={visible} embedded day={params.day} eventId={params.eventId} />
           : <ActivityScreen active={visible} mint={params.mint} />}

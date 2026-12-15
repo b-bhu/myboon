@@ -674,6 +674,7 @@ test('Story opens original updates in place and closing cancels pending lookups'
   const requests: { signal: AbortSignal; id: string; resolve: (value: { updates: unknown[] }) => void }[] = [];
   const writes: string[] = [];
   const hooks = loadFeedModule('./use-timeline.ts', { mocks: {
+    './use-replay': {},
     '@/hooks/useFocusedAppStateInterval': {}, '@/hooks/useWallet': { useWallet: () => ({ connected: true, address: 'wallet' }) },
     './use-reader-id': { useReaderId: () => 'reader' },
     '@react-native-async-storage/async-storage': {
@@ -967,11 +968,91 @@ test('Activity offers every mint when tiles are tiny and falls back to volume wh
   await act(async () => renderer.unmount());
 });
 
+test('Latest keeps one public load through startup, warms before viewability and resets reader state', async () => {
+  let identity = 'boot';
+  const rows = [{ id: 'new' }, { id: 'old' }];
+  const heads: AbortSignal[] = [];
+  const warmed: unknown[] = [];
+  let stopped = 0;
+  let finish!: () => void;
+  const interval = { useFocusedAppStateInterval() {} };
+  const hooks = loadFeedModule('./use-timeline.ts', { mocks: {
+    '@/hooks/useFocusedAppStateInterval': interval, '@/hooks/useWallet': {}, './use-reader-id': {},
+    './use-replay': { prefetchLatestPreviews: (posts: unknown) => {
+      warmed.push(posts);
+      return () => { stopped++; };
+    } },
+    '@react-native-async-storage/async-storage': { getItem: async (key: string) => key },
+    './timeline': {
+      readPosition: (key: string) => key === 'wallet'
+        ? { anchor: { id: 'old', offset: 7 }, saved: ['old'] } : { anchor: null, saved: [] },
+      refreshTimeline: (_: unknown, signal: AbortSignal) => new Promise(resolve => {
+        heads.push(signal);
+        finish = () => resolve({ updates: rows, nextCursor: 'tail' });
+      }),
+      timeline: async () => ({ updates: [{ id: 'older' }], nextCursor: null }),
+      uniquePosts: (posts: unknown) => posts,
+    },
+  } });
+  const LatestList = componentOf(loadFeedComponent('./components/latest-list.tsx', { mocks: {
+    'react-native': { ...makeReactNativeMocks(), FlatList: (props: PropsTable) =>
+      React.createElement('FlatList', props, props.ListHeaderComponent as React.ReactNode) },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+    '@/hooks/useFocusedAppStateInterval': interval, '../use-reduced-motion': { useReducedMotion: () => false },
+    '../use-timeline': hooks, '../timeline': {}, '@expo/vector-icons/MaterialIcons': 'Icon',
+    './update-header': { Bookmark: 'Bookmark' }, './feed-section-state': {}, './update-detail': {},
+    './ui/FeedSheet': { FeedSheet: 'Sheet' },
+  } }), 'LatestList');
+  const Tabs = componentOf(loadFeedComponent('./FeedScreen.tsx', { mocks: {
+    'react-native': { ...makeReactNativeMocks(), AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
+    'expo-router': { useLocalSearchParams: () => ({}) },
+    '@react-navigation/native': {}, 'react-native-safe-area-context': {},
+    './feed.constants': { FEED_COLORS: TOKEN_COLORS },
+    './use-timeline': { useReadingKey: () => identity },
+    './components/FeedHeader': {}, './components/ui/SegmentedTabs': { SegmentedTabs: host('Tabs') },
+    './components/latest-list': { LatestList },
+    './ActivityScreen': {}, './AllStoriesScreen': {}, './CalendarScreen': {},
+  } }), 'FeedTabs');
+  const props = { active: true, bottomPadding: 0 };
+  const renderer = await mount(Tabs, props);
+  const render = (key: string, active = true) => act(async () => {
+    identity = key;
+    renderer.update(React.createElement(Tabs, { ...props, active }));
+  });
+  const list = () => renderer.root.findByType('FlatList' as never).props;
+  await render('reader');
+  await render('wallet');
+  assert.equal(heads.length, 1);
+  assert.equal(heads[0]!.aborted, false);
+  await act(async () => list().onTouchStart());
+  await act(async () => finish());
+  assert.equal(warmed.length, 0);
+  await act(async () => list().onTouchEnd());
+  assert.deepEqual(warmed, [rows]);
+  assert.ok(renderer.root.findByProps({ accessibilityLabel: '1 new since your visit' }));
+  await act(async () => list().onEndReached());
+  assert.equal(list().data.length, 3);
+  assert.equal(warmed.length, 1);
+  await pressNode(renderer.root.findByProps({ accessibilityLabel: 'Saved updates' }), 'Saved updates');
+  assert.equal(renderer.root.findByType('Sheet' as never).props.visible, true);
+  await render('reader');
+  assert.equal(renderer.root.findByType('Sheet' as never).props.visible, false);
+  assert.equal(renderer.root.findAllByProps({ accessibilityLabel: '1 new since your visit' }).length, 0);
+  assert.equal(list().data.length, 3);
+  assert.equal(heads.length, 1);
+  assert.equal(stopped, 0);
+  await render('reader', false);
+  assert.equal(stopped, 1);
+  await act(async () => renderer.unmount());
+  assert.equal(stopped, 1);
+});
+
 test('Latest keeps Saved updates independent of alerts and resolves bookmarks for readers and wallets', async () => {
   const post = { id: 'sol', headline: 'Solana update' };
   const storage = new Map<string, string>();
   const requests: { ids: string[]; resolve: (result: { updates: unknown[] }) => void; reject: () => void }[] = [];
   const hooks = loadFeedModule('./use-timeline.ts', { mocks: {
+    './use-replay': {},
     '@/hooks/useFocusedAppStateInterval': {}, '@/hooks/useWallet': {}, './use-reader-id': {},
     '@react-native-async-storage/async-storage': {
       getItem: async (key: string) => storage.get(key),
@@ -988,7 +1069,7 @@ test('Latest keeps Saved updates independent of alerts and resolves bookmarks fo
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
     '../use-reduced-motion': { useReducedMotion: () => false },
-    '../use-timeline': { ...hooks, useTimeline: () => ({ page: { updates: [{ id: 'new', headline: 'New headline' }, post] }, index: 1 }) },
+    '../use-timeline': { ...hooks, useAnchorIndex: () => 1, useTimeline: () => ({ page: { updates: [{ id: 'new', headline: 'New headline' }, post] }, release() {} }) },
     '../timeline': {}, '@expo/vector-icons/MaterialIcons': 'Icon', 'expo-image': {},
     './feed-section-state': { FeedSectionState: 'State' }, './update-detail': { UpdateDetail: 'Detail' },
   } }), 'LatestList');
@@ -1059,7 +1140,7 @@ test('Latest scrolls the catch-up controls and saves offsets relative to the pos
     '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
     '../use-reduced-motion': { useReducedMotion: () => false },
     '../use-timeline': {
-      useTimeline: () => timeline, useSavedPosts: () => ({}),
+      useAnchorIndex: () => timeline.index, useTimeline: () => ({ ...timeline, release() {} }), useSavedPosts: () => ({}),
       useReading: () => ({ reading, remember: (value: typeof reading.anchor) => { saved = value; }, persist: () => {} }),
     },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
@@ -1128,7 +1209,7 @@ test('Latest cards and open detail share one clock across ticks, foreground and 
     '@expo/vector-icons/MaterialIcons': 'Icon', 'expo-image': {},
     '../use-reduced-motion': { useReducedMotion: () => false },
     '../use-timeline': {
-      useTimeline: () => ({ page: { updates: rows }, index: -1 }),
+      useAnchorIndex: () => -1, useTimeline: () => ({ page: { updates: rows }, release() {} }),
       useSavedPosts: () => ({}), useReading: () => ({}),
     },
     './latest-destinations': { LatestDestinations: 'Destinations' },

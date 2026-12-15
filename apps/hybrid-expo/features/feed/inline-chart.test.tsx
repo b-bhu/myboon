@@ -32,7 +32,7 @@ const { outputText } = ts.transpileModule(source, { compilerOptions: {
 } });
 const loaded = {} as typeof import('./components/inline-chart');
 runInNewContext(outputText, { React, exports: loaded, require: (id: string) => mocks[id] });
-const { InlineChart } = loaded;
+const { InlineChart, PreviewPlaceholder } = loaded;
 
 const time = (h: number) => new Date(Date.UTC(2025, 0, 1, h)).toISOString();
 function line(key: string, closes: number[]): ReplayLine {
@@ -49,6 +49,22 @@ function line(key: string, closes: number[]): ReplayLine {
 }
 const content = (view: ReactTestRenderer) => view.root.findAllByType('Text' as never)
   .flatMap(node => node.children.filter(child => typeof child === 'string')).join('');
+
+test('pending previews reserve the plot and time axis without fabricating a trace or quote', async () => {
+  let view!: ReactTestRenderer;
+  const a = line('alpha', [1, 2, 3]);
+  await act(() => { view = create(<PreviewPlaceholder asset={a.asset} />); });
+  assert.match(content(view), /ALPHA \/ USD.*3H.*Jan 1 01:00.*Jan 1 03:00/);
+  assert.doesNotMatch(content(view), /\$|%/);
+  assert.equal(view.root.findAllByType('Svg' as never).length, 0);
+  const height = view.root.findAllByType('View' as never).find(v => v.props.style?.paddingVertical)?.props.style.height;
+  assert.ok(height);
+  await act(() => view.update(<InlineChart lines={[a]} index={2} />));
+  assert.equal(view.root.findByType('Svg' as never).props.height, height);
+  await act(() => view.update(<PreviewPlaceholder asset={line('single', [1]).asset} />));
+  assert.equal(view.root.findAllByType('View' as never).some(v => v.props.style?.height === height), false);
+  await act(() => view.unmount());
+});
 
 test('compact preview shows the period, display ticker, change and source, with no replay button', async () => {
   let view!: ReactTestRenderer;

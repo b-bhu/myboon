@@ -2,6 +2,12 @@ import { coinIdentity, SOL_MINT, type TimelineAsset } from '@myboon/shared/lates
 import type { MarketHistory, ReplayActivity } from '@myboon/shared/market-data';
 
 const HOUR = 3600000;
+// The API stamps the response with its clock. Allow minor device drift only
+// for that metadata. Publication and candle times must already have passed.
+const MAX_AS_OF_SKEW_MS = 10_000;
+function validObservation(to: number, asOf: number, now: number) {
+  return to <= now && to <= asOf && asOf <= now + MAX_AS_OF_SKEW_MS;
+}
 const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export type Window = 'at' | 'since';
 export type Playback = { index: number; playing: boolean };
@@ -43,7 +49,7 @@ export function validateHistory(asset: TimelineAsset, publication: string, view:
   if (asset.mint === SOL_MINT && (data.baseAddress !== SOL_MINT || data.quoteAddress !== USDC)) return null;
   if (asset.instrumentId?.startsWith('coin:') && (data.baseAddress != null || data.quoteAddress != null)) return null;
   const from = timeMs(data.from), to = timeMs(data.to), published = timeMs(publication), asOf = timeMs(data.asOf);
-  if (!(published <= now && to <= asOf && asOf <= now && to > from) || from % HOUR || to % HOUR || data.points.length !== (to - from) / HOUR) return null;
+  if (!(published <= now && validObservation(to, asOf, now) && to > from) || from % HOUR || to % HOUR || data.points.length !== (to - from) / HOUR) return null;
   if (!data.points.every((point, i) => point && timeMs(point.time) === from + (i + 1) * HOUR &&
     Number.isFinite(point.close) && point.close > 0)) return null;
   if (view === 'at') {
@@ -75,7 +81,7 @@ export function validActivity(history: MarketHistory, activity: ReplayActivity, 
   return Array.isArray(activity.buckets) && activity.instrument === history.instrument &&
     activity.currency === history.currency && activity.interval === history.interval &&
     timeMs(activity.from) === timeMs(history.from) && timeMs(activity.to) === timeMs(history.to) &&
-    asOf >= timeMs(history.to) && asOf <= now && typeof activity.attribution === 'string' &&
+    validObservation(timeMs(history.to), asOf, now) && typeof activity.attribution === 'string' &&
     !!activity.attribution.trim() && (activity.coverage === 'complete' || activity.coverage === 'partial');
 }
 

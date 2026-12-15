@@ -8,7 +8,7 @@ import { useReplay } from '../use-replay';
 import { FeedSectionState } from './feed-section-state';
 import { FeedSheet } from './ui/FeedSheet';
 import { SegmentedTabs } from './ui/SegmentedTabs';
-import { InlineChart } from './inline-chart';
+import { InlineChart, PreviewPlaceholder } from './inline-chart';
 import { LatestDestinations } from './latest-destinations';
 import { Bookmark, Identity } from './update-header';
 
@@ -17,9 +17,10 @@ const COMPARE = ':compare';
 const windows = [{ key: 'at', label: 'At the time' }, { key: 'since', label: 'Since update' }];
 
 export function PricePreview({ post, active }: { post: TimelineUpdate; active: boolean }) {
-  const { lines } = useReplay(post, active, 'at', true);
+  const { assets, lines, loading } = useReplay(post, active, 'at', true);
   const line = lines[0];
-  return line ? <View pointerEvents="none"><InlineChart lines={[line]} index={line.history.points.length - 1} /></View> : null;
+  if (line) return <View pointerEvents="none"><InlineChart lines={[line]} index={line.history.points.length - 1} /></View>;
+  return loading && assets[0] ? <PreviewPlaceholder asset={assets[0]} /> : null;
 }
 
 type UpdateProps = {

@@ -74,7 +74,13 @@ export async function refreshTimeline(previous: TimelinePage, signal: AbortSigna
   let cursor: string | null = null;
   const visited = new Set<string>();
   do {
-    const page: TimelinePage = await read(signal, cursor);
+    const page: TimelinePage = await read(signal, cursor).catch((error: unknown) => {
+      // The transport timeout aborts its own controller. Never retry a user
+      // cancellation, an HTTP error, pagination or a background refresh.
+      if (!signal.aborted && !previous.updates.length && !cursor &&
+          error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') return read(signal, null);
+      throw error;
+    });
     rows.push(...page.updates);
     cursor = page.nextCursor;
     if (!previous.updates.length || cursor === null) break;

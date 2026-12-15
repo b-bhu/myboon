@@ -9,7 +9,7 @@ import { FEED_TOKENS } from '../feed-design';
 import { latestPreview } from '../latest-preview';
 import { sampleTimeline, timeline } from '../timeline';
 import { useReducedMotion } from '../use-reduced-motion';
-import { useReading, useSavedPosts, useTimeline } from '../use-timeline';
+import { useAnchorIndex, useReading, useSavedPosts, useTimeline } from '../use-timeline';
 import { FeedSectionState } from './feed-section-state';
 import { FeedSheet } from './ui/FeedSheet';
 import { PricePreview, UpdateDetail } from './update-detail';
@@ -35,15 +35,27 @@ export function UpdatesListSkeleton() {
   </View>;
 }
 
-export function LatestList({ updateId, storageKey, active, onScroll, bottomPadding }: {
+type LatestListProps = {
   updateId?: string; storageKey: string; active: boolean; onScroll?: ScrollViewProps['onScroll']; bottomPadding: number;
+};
+
+export function LatestList(props: LatestListProps) {
+  const feed = useTimeline(props.active);
+  // A replaced list may never receive the touch end for its pending update.
+  useEffect(() => { feed.release(); }, [props.storageKey, feed.release]);
+  return <ReaderList key={props.storageKey} {...props} feed={feed} />;
+}
+
+function ReaderList({ updateId, storageKey, active, onScroll, bottomPadding, feed }: LatestListProps & {
+  feed: ReturnType<typeof useTimeline>;
 }) {
   const { reading, toggle, remember, persist, failed } = useReading(storageKey, active);
   const reduced = useReducedMotion();
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const anchor = reading?.anchor ?? null;
-  const { page, error, index, newest, clearNew, load, busy, hold, release } = useTimeline(active, anchor);
+  const { page, error, newest, clearNew, load, busy, hold, release } = feed;
+  const index = useAnchorIndex(active, anchor, feed);
   const [visible, setVisible] = useState<string[]>([]);
   const [menu, setMenu] = useState<'saved' | 'missed' | null>(null);
   const [post, open] = useState<TimelineUpdate | null>(null);
