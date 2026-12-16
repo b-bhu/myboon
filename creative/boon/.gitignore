@@ -1,0 +1,9 @@
+*.blend[0-9]*
+__pycache__/
+/scenes/Boon-Orbit-*
+/scenes/First-light/
+/scenes/seeker/
+/film/template/*.f32
+/film/template/*.wav
+/film/template/*.jpg
+/film/template/*.mp4

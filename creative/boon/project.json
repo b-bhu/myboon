@@ -1,0 +1,170 @@
+{
+  "name": "Boon Studio",
+  "blender": "5.2 LTS",
+  "master": "scenes/Boon-Seeker.blend",
+  "character": {
+    "model": "scenes/Boon-v2.blend",
+    "turntable": "scenes/Boon-360.mp4",
+    "rig": "scenes/Boon-rig-01.blend",
+    "controls": "BOON | Performance controls",
+    "expression": [
+      "Eye.L",
+      "Eye.R",
+      "Brow.L",
+      "Brow.R",
+      "Smile",
+      "Yawn"
+    ],
+    "turnarounds": [
+      "art/awake.png",
+      "art/relaxed.png"
+    ],
+    "illustrations": [
+      "art/wake.webp",
+      "art/room.webp",
+      "art/coffee.webp"
+    ],
+    "artDirection": [
+      "art/Boon-character-prompts.txt",
+      "art/Boon-art-prompts.txt"
+    ]
+  },
+  "seeker": {
+    "fps": 24,
+    "frames": 720,
+    "screenMaterial": "MyBoon • Feed preview",
+    "screenTexture": "feed.png",
+    "screenSource": "../../docs/design/assets/screens/feed.png",
+    "markers": {
+      "wake": 31,
+      "reach": 57,
+      "grip": 82,
+      "turn": 113,
+      "twoHands": 143,
+      "scan": 193,
+      "collect": 354,
+      "story": 396,
+      "understand": 446,
+      "choose": 546,
+      "coffee": 602,
+      "sip": 628,
+      "caughtUp": 667
+    },
+    "newShot": "blender -b scenes/Boon-Seeker.blend --python-exit-code 1 -P new_shot.py -- screen.png out/new-shot.blend"
+  },
+  "brand": {
+    "colors": "../../apps/hybrid-expo/theme/tokens.ts",
+    "logo": "../../apps/web/public/branding/myboon-wordmark-header.png",
+    "fonts": [
+      "../../apps/web/public/boon/title.woff2",
+      "../../apps/web/public/boon/sans.woff2"
+    ],
+    "license": "../../apps/web/public/boon/OFL.txt"
+  },
+  "web": {
+    "overlayMaster": "art/Graphics-source.html",
+    "overlaySha256": "de28694adb4c2be930b68eda39321f5faef366f8c2bd5d2442e3193d7b686c05",
+    "render": "../../apps/web/scripts/boon/performance.py",
+    "composite": "../../apps/web/scripts/boon/compose.cjs",
+    "encode": "../../apps/web/scripts/boon/encode.cjs",
+    "timing": "../../apps/web/src/components/landing/boon-timeline.ts",
+    "clips": "../../apps/web/public/boon/",
+    "views": [
+      "wide",
+      "tall"
+    ],
+    "openings": [
+      "sol",
+      "stories",
+      "wallet"
+    ]
+  },
+  "originalStudies": [
+    {
+      "source": "recipes/build.py",
+      "args": [
+        "final"
+      ],
+      "output": "out/Boon-v2.blend"
+    },
+    {
+      "source": "recipes/rig.py",
+      "input": "scenes/Boon-v2.blend",
+      "args": [
+        "final"
+      ],
+      "output": "out/Boon-rig-01.blend"
+    },
+    {
+      "source": "recipes/shot.py",
+      "input": "scenes/Boon-rig-01.blend",
+      "args": [
+        "final"
+      ],
+      "output": "out/Seeker-grab.blend"
+    },
+    {
+      "source": "recipes/ink_motion.py",
+      "input": "out/Seeker-grab.blend",
+      "output": "out/Boon-ink-motion.blend"
+    },
+    {
+      "source": "recipes/performance.py",
+      "input": "out/Boon-ink-motion.blend",
+      "output": "out/One-story.blend"
+    },
+    {
+      "source": "recipes/coffee.py",
+      "input": "out/One-story.blend",
+      "output": "out/Caught-up.blend"
+    }
+  ],
+  "film": {
+    "opening": "film/Boon-Open.mp4",
+    "closing": "film/Boon-Close.mp4",
+    "script": "film/Voiceover-Approved.txt",
+    "captions": "film/MyBoon-Cut-02.srt",
+    "template": "film/template/",
+    "fps": 24,
+    "size": [
+      1920,
+      1080
+    ],
+    "captures": [
+      "feed",
+      "heat",
+      "apps",
+      "wake",
+      "headline",
+      "sol",
+      "wallet",
+      "mosaic",
+      "story",
+      "points",
+      "more",
+      "go",
+      "timeline",
+      "pair",
+      "event",
+      "sectors",
+      "candle",
+      "holding",
+      "widget",
+      "article"
+    ],
+    "voiceCuesSeconds": {
+      "opening": 0.36,
+      "research": 5.104,
+      "fragmentation": 20.207,
+      "myboon": 28.475,
+      "intelligence": 34.711,
+      "connections": 46.407,
+      "discovery": 58.4,
+      "understanding": 61.43,
+      "action": 64.02,
+      "relevance": 73.2,
+      "ambition": 82.68,
+      "founder": 95.6
+    }
+  }
+}

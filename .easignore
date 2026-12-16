@@ -124,3 +124,6 @@ scripts/**/results/
 apps/hybrid-expo/test-results/
 apps/newsroom/locked/
 apps/newsroom/episodes/
+
+# Blender masters and production media are never part of an app build.
+/creative/boon/

@@ -1,0 +1,5 @@
+art/Graphics-source.html -text -diff
+*.blend binary
+*.mp4 binary
+*.png binary
+*.webp binary
