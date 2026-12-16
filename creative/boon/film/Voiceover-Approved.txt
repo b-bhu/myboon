@@ -1,0 +1,17 @@
+Crypto has a remarkably fragmented user experience.
+
+You discover information on X. You research assets on CoinGecko. You analyse markets on TradingView. You explore opportunities on different protocols. And eventually, you use a wallet to act.
+
+Every day, millions of crypto users piece together their own experience across disconnected applications.
+
+We're building MyBoon to bring that entire journey together on mobile.
+
+At the heart of MyBoon is an intelligence engine that organises information around assets, companies, people, events and emerging narratives. It connects individual developments into evolving stories, alongside the market activity surrounding them.
+
+You can discover what's happening, understand how things are connected, explore opportunities and act through integrated applications.
+
+And because MyBoon understands the assets you hold, the experience can become increasingly relevant to you.
+
+Our ambition is to make MyBoon the first application you open to understand what's happening in crypto, and the place you stay to do something about it.
+
+I am Bibhu, founder of MyBoon.

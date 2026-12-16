@@ -1,0 +1,115 @@
+1
+00:00:00,440 --> 00:00:04,640
+Crypto has a remarkably fragmented
+user experience.
+
+2
+00:00:05,184 --> 00:00:07,384
+You discover information on X.
+
+3
+00:00:07,454 --> 00:00:10,224
+You research assets on CoinGecko.
+
+4
+00:00:10,304 --> 00:00:13,004
+You analyse markets on TradingView.
+
+5
+00:00:13,104 --> 00:00:16,184
+You explore opportunities
+on different protocols.
+
+6
+00:00:16,274 --> 00:00:19,764
+And eventually, you use a wallet to act.
+
+7
+00:00:20,287 --> 00:00:23,557
+Every day, millions of crypto users
+
+8
+00:00:23,557 --> 00:00:28,117
+piece together their own experience
+across disconnected applications.
+
+9
+00:00:28,575 --> 00:00:30,735
+We're building MyBoon
+
+10
+00:00:30,735 --> 00:00:34,025
+to bring that entire journey
+together on mobile.
+
+11
+00:00:34,791 --> 00:00:38,821
+At the heart of MyBoon
+is an intelligence engine
+
+12
+00:00:38,821 --> 00:00:42,091
+that organises information
+around assets, companies,
+
+13
+00:00:42,091 --> 00:00:46,211
+people, events and emerging narratives.
+
+14
+00:00:46,497 --> 00:00:49,167
+It connects individual developments
+
+15
+00:00:49,167 --> 00:00:51,457
+into evolving stories,
+
+16
+00:00:51,457 --> 00:00:54,657
+alongside the market activity
+surrounding them.
+
+17
+00:00:58,439 --> 00:01:01,420
+You can discover what's happening,
+
+18
+00:01:01,450 --> 00:01:04,010
+understand how things are connected,
+
+19
+00:01:04,100 --> 00:01:08,760
+explore opportunities
+and act through integrated applications.
+
+20
+00:01:13,290 --> 00:01:18,090
+And because MyBoon understands
+the assets you hold,
+
+21
+00:01:18,130 --> 00:01:22,049
+the experience can become
+increasingly relevant to you.
+
+22
+00:01:22,770 --> 00:01:25,420
+Our ambition is to make MyBoon
+
+23
+00:01:25,420 --> 00:01:29,370
+the first application you open
+to understand
+
+24
+00:01:29,370 --> 00:01:31,490
+what's happening in crypto,
+
+25
+00:01:31,490 --> 00:01:34,870
+and the place you stay
+to do something about it.
+
+26
+00:01:35,720 --> 00:01:38,280
+I am Bibhu, founder of MyBoon.

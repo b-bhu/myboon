@@ -1,0 +1,7 @@
+{
+  "name": "@myboon/boon-film-template",
+  "private": true,
+  "dependencies": {
+    "@napi-rs/canvas": "0.1.80"
+  }
+}
