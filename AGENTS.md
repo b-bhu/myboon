@@ -2,6 +2,14 @@
 
 Read [CLAUDE.md](CLAUDE.md) for project communication, server-permission and scoped-verification rules.
 
+## Conversations in MyBoon
+
+- Keep everyday answers short and lead with the conclusion.
+- For complex discussions, present one topic at a time unless the user asks for the full response. Show progress in the heading, such as **2 of 12 — Asset selection**. Aim for 5–10 lines covering the recommendation, why it matters and any important tradeoff.
+- Offer **Next**, **Discuss this**, **Back** and **Show all**. Use clickable choices when available, otherwise accept a short text reply. Wait for the user's choice before advancing.
+- Keep track of the remaining topics and decisions. **Discuss this** explores the current point without losing the user's place. **Back** revisits the previous point. **Show all** gives the full discussion in one response.
+- Keep implementation and verification moving autonomously. Pause only when a decision or permission is needed, or the user asks to pause.
+
 ## Writing GitHub issues
 
 For every new issue or substantial issue rewrite, follow the [issue-writing skill](.agents/skills/write-issue/SKILL.md) and use the [agent-ready issue template](.github/ISSUE_TEMPLATE/agent-ready.md). This is the default for features, bugs and redesigns unless the user explicitly requests another format.
