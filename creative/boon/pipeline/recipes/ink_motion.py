@@ -319,7 +319,7 @@ The compositor traces occlusion edges from camera depth.
 The environment uses the packed sunrise illustration split at the quilt.
 The contact hands and the action are from the Seeker pickup study.""")
 sc.frame_set(1)
-out=Path(__file__).resolve().parent.parent/'out'
+out=Path(__file__).resolve().parents[2]/'out'
 out.mkdir(parents=True,exist_ok=True)
 draft=[]
 if draft:

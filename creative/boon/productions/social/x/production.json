@@ -1,0 +1,16 @@
+{
+  "title": "GM Seeker",
+  "status": "approved",
+  "xCover": {
+    "file": "productions/social/x/MyBoon-GM-Seeker-v2.png",
+    "status": "approved",
+    "headline": "GM. What did I miss?",
+    "width": 2172,
+    "height": 724,
+    "sha256": "5743dd4337f47e286f01adff11a4a5e68240567b0597525840745c1dbb4d83d7"
+  },
+  "local": {
+    "candidate": "productions/social/x/candidate/MyBoon-GM-Seeker-X-Fixed.png",
+    "explorations": "productions/social/x/explorations"
+  }
+}

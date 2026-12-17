@@ -1,0 +1,56 @@
+{
+  "title": "Long Tail — Cut 02",
+  "status": "approved",
+  "opening": "library/motion/Boon-Open.mp4",
+  "closing": "library/motion/Boon-Close.mp4",
+  "script": "productions/long-tail/Voiceover-Approved.txt",
+  "captions": "productions/long-tail/MyBoon-Cut-02.srt",
+  "template": "templates/feature-demo",
+  "fps": 24,
+  "size": [
+    1920,
+    1080
+  ],
+  "captures": [
+    "feed",
+    "heat",
+    "apps",
+    "wake",
+    "headline",
+    "sol",
+    "wallet",
+    "mosaic",
+    "story",
+    "points",
+    "more",
+    "go",
+    "timeline",
+    "pair",
+    "event",
+    "sectors",
+    "candle",
+    "holding",
+    "widget",
+    "article"
+  ],
+  "voiceCuesSeconds": {
+    "opening": 0.36,
+    "research": 5.104,
+    "fragmentation": 20.207,
+    "myboon": 28.475,
+    "intelligence": 34.711,
+    "connections": 46.407,
+    "discovery": 58.4,
+    "understanding": 61.43,
+    "action": 64.02,
+    "relevance": 73.2,
+    "ambition": 82.68,
+    "founder": 95.6
+  },
+  "local": {
+    "master": "productions/long-tail/MyBoon-Cut-02.mp4",
+    "mobile": "productions/long-tail/MyBoon-Cut-02-Mobile.mp4",
+    "edit": "productions/long-tail/Edit/Cut-02",
+    "recordings": "productions/long-tail/Recordings"
+  }
+}

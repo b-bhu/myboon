@@ -4,10 +4,10 @@ from math import pi, sin, cos, sqrt, exp, radians
 from mathutils import Vector, Euler
 from pathlib import Path
 sc=bpy.context.scene
-root=Path(__file__).parent
+studio = Path(__file__).resolve().parents[2]
 args=sys.argv[sys.argv.index('--')+1:]
 mode=args[0]
-out=Path(args[1]) if len(args)>1 else root.parent/'out'
+out=Path(args[1]) if len(args)>1 else studio/'out'
 out.mkdir(parents=True,exist_ok=True)
 cols={int(c.name[:2]):c for c in bpy.data.collections}
 for i in (2,3):

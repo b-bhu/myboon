@@ -1,6 +1,6 @@
 """Make a new performance with a different Seeker screen. Run on the master in background mode.
 
-blender -b scenes/Boon-Seeker.blend --python-exit-code 1 -P new_shot.py -- screen.png out/shot.blend
+blender -b library/motion/Boon-Seeker.blend --python-exit-code 1 -P pipeline/new_shot.py -- screen.png out/shot.blend
 """
 import json
 import sys
@@ -10,7 +10,8 @@ import bpy
 
 
 def main():
-    project = json.loads(Path(__file__).with_name("project.json").read_text(encoding="utf-8"))
+    studio = Path(__file__).resolve().parents[1]
+    project = json.loads((studio / "project.json").read_text(encoding="utf-8"))
     if not bpy.app.background or "--" not in sys.argv:
         raise ValueError("Run Blender in background mode with -- <portrait image> <new .blend>")
     source, target = (Path(arg).resolve() for arg in sys.argv[sys.argv.index("--") + 1:])

@@ -6,10 +6,10 @@ import bpy, math, sys, os
 from math import sin, cos, pi, sqrt, exp, atan2
 from mathutils import Vector
 from pathlib import Path
-root = Path(__file__).resolve().parent
+studio = Path(__file__).resolve().parents[2]
 args = sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
 mode = args[0] if args else 'draft'
-output = Path(args[1]) if len(args)>1 else root.parent/'out'
+output = Path(args[1]) if len(args)>1 else studio/'out'
 output.mkdir(parents=True,exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc=bpy.context.scene
