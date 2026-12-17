@@ -1,11 +1,19 @@
 {
   "name": "Boon Studio",
   "blender": "5.2 LTS",
-  "master": "scenes/Boon-Seeker.blend",
+  "productions": {
+    "website": "productions/website/production.json",
+    "long-tail": "productions/long-tail/production.json",
+    "social/x": "productions/social/x/production.json",
+    "understand": "productions/understand/production.json",
+    "move": "productions/move/production.json",
+    "feature-spotlights": "productions/feature-spotlights/production.json"
+  },
+  "master": "library/motion/Boon-Seeker.blend",
   "character": {
-    "model": "scenes/Boon-v2.blend",
-    "turntable": "scenes/Boon-360.mp4",
-    "rig": "scenes/Boon-rig-01.blend",
+    "model": "library/characters/boon/Boon-v2.blend",
+    "turntable": "library/characters/boon/Boon-360.mp4",
+    "rig": "library/characters/boon/Boon-rig-01.blend",
     "controls": "BOON | Performance controls",
     "expression": [
       "Eye.L",
@@ -16,17 +24,16 @@
       "Yawn"
     ],
     "turnarounds": [
-      "art/awake.png",
-      "art/relaxed.png"
+      "library/characters/boon/awake.png",
+      "library/characters/boon/relaxed.png"
     ],
     "illustrations": [
-      "art/wake.webp",
-      "art/room.webp",
-      "art/coffee.webp"
+      "library/art/wake.webp",
+      "library/art/coffee.webp"
     ],
     "artDirection": [
-      "art/Boon-character-prompts.txt",
-      "art/Boon-art-prompts.txt"
+      "library/characters/boon/Boon-character-prompts.txt",
+      "library/art/Boon-art-prompts.txt"
     ]
   },
   "seeker": {
@@ -50,7 +57,12 @@
       "sip": 628,
       "caughtUp": 667
     },
-    "newShot": "blender -b scenes/Boon-Seeker.blend --python-exit-code 1 -P new_shot.py -- screen.png out/new-shot.blend"
+    "newShot": "blender -b library/motion/Boon-Seeker.blend --python-exit-code 1 -P pipeline/new_shot.py -- screen.png out/new-shot.blend",
+    "collection": "10   /   Seeker • production CAD"
+  },
+  "environment": {
+    "collection": "11   /   Dawn • bedroom set",
+    "backdrop": "library/environments/room.webp"
   },
   "brand": {
     "colors": "../../apps/hybrid-expo/theme/tokens.ts",
@@ -61,120 +73,50 @@
     ],
     "license": "../../apps/web/public/boon/OFL.txt"
   },
-  "social": {
-    "xCover": {
-      "file": "social/x/MyBoon-GM-Seeker-v2.png",
-      "status": "approved",
-      "headline": "GM. What did I miss?",
-      "width": 2172,
-      "height": 724,
-      "sha256": "5743dd4337f47e286f01adff11a4a5e68240567b0597525840745c1dbb4d83d7"
-    }
-  },
-  "web": {
-    "overlayMaster": "art/Graphics-source.html",
-    "overlaySha256": "de28694adb4c2be930b68eda39321f5faef366f8c2bd5d2442e3193d7b686c05",
-    "render": "../../apps/web/scripts/boon/performance.py",
-    "composite": "../../apps/web/scripts/boon/compose.cjs",
-    "encode": "../../apps/web/scripts/boon/encode.cjs",
-    "timing": "../../apps/web/src/components/landing/boon-timeline.ts",
-    "clips": "../../apps/web/public/boon/",
-    "views": [
-      "wide",
-      "tall"
-    ],
-    "openings": [
-      "sol",
-      "stories",
-      "wallet"
-    ]
-  },
   "originalStudies": [
     {
-      "source": "recipes/build.py",
+      "source": "pipeline/recipes/build.py",
       "args": [
         "final"
       ],
       "output": "out/Boon-v2.blend"
     },
     {
-      "source": "recipes/rig.py",
-      "input": "scenes/Boon-v2.blend",
+      "source": "pipeline/recipes/rig.py",
+      "input": "library/characters/boon/Boon-v2.blend",
       "args": [
         "final"
       ],
       "output": "out/Boon-rig-01.blend"
     },
     {
-      "source": "recipes/shot.py",
-      "input": "scenes/Boon-rig-01.blend",
+      "source": "pipeline/recipes/shot.py",
+      "input": "library/characters/boon/Boon-rig-01.blend",
       "args": [
         "final"
       ],
       "output": "out/Seeker-grab.blend"
     },
     {
-      "source": "recipes/ink_motion.py",
+      "source": "pipeline/recipes/ink_motion.py",
       "input": "out/Seeker-grab.blend",
       "output": "out/Boon-ink-motion.blend"
     },
     {
-      "source": "recipes/performance.py",
+      "source": "pipeline/recipes/performance.py",
       "input": "out/Boon-ink-motion.blend",
       "output": "out/One-story.blend"
     },
     {
-      "source": "recipes/coffee.py",
+      "source": "pipeline/recipes/coffee.py",
       "input": "out/One-story.blend",
       "output": "out/Caught-up.blend"
     }
   ],
-  "film": {
-    "opening": "film/Boon-Open.mp4",
-    "closing": "film/Boon-Close.mp4",
-    "script": "film/Voiceover-Approved.txt",
-    "captions": "film/MyBoon-Cut-02.srt",
-    "template": "film/template/",
-    "fps": 24,
-    "size": [
-      1920,
-      1080
-    ],
-    "captures": [
-      "feed",
-      "heat",
-      "apps",
-      "wake",
-      "headline",
-      "sol",
-      "wallet",
-      "mosaic",
-      "story",
-      "points",
-      "more",
-      "go",
-      "timeline",
-      "pair",
-      "event",
-      "sectors",
-      "candle",
-      "holding",
-      "widget",
-      "article"
-    ],
-    "voiceCuesSeconds": {
-      "opening": 0.36,
-      "research": 5.104,
-      "fragmentation": 20.207,
-      "myboon": 28.475,
-      "intelligence": 34.711,
-      "connections": 46.407,
-      "discovery": 58.4,
-      "understanding": 61.43,
-      "action": 64.02,
-      "relevance": 73.2,
-      "ambition": 82.68,
-      "founder": 95.6
-    }
-  }
+  "local": {
+    "inventory": "inventory.json",
+    "seekerSources": "library/props/seeker",
+    "originalArt": "library/art/originals"
+  },
+  "check": "python pipeline/check.py"
 }

@@ -1,0 +1,24 @@
+{
+  "title": "MyBoon landing page",
+  "status": "approved",
+  "overlayMaster": "productions/website/Graphics-source.html",
+  "overlaySha256": "de28694adb4c2be930b68eda39321f5faef366f8c2bd5d2442e3193d7b686c05",
+  "render": "../../apps/web/scripts/boon/performance.py",
+  "composite": "../../apps/web/scripts/boon/compose.cjs",
+  "encode": "../../apps/web/scripts/boon/encode.cjs",
+  "timing": "../../apps/web/src/components/landing/boon-timeline.ts",
+  "clips": "../../apps/web/public/boon/",
+  "views": [
+    "wide",
+    "tall"
+  ],
+  "openings": [
+    "sol",
+    "stories",
+    "wallet"
+  ],
+  "local": {
+    "studies": "productions/website/studies",
+    "design": "productions/website/source/docs/design"
+  }
+}

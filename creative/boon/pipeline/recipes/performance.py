@@ -117,7 +117,7 @@ for f in range(193,481):
 sc.frame_set(193)
 sc.render.resolution_percentage=100
 sc.render.use_persistent_data=True
-out=Path(__file__).resolve().parent.parent/'out'
+out=Path(__file__).resolve().parents[2]/'out'
 out.mkdir(parents=True,exist_ok=True)
 sc.render.filepath='//Boon/frame-'
 bpy.context.preferences.filepaths.save_version=0

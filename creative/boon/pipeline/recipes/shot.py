@@ -1,14 +1,15 @@
 """Boon  /  Seeker 01. Build from Boon-rig-01.blend in Blender 5.2 LTS.
 Run from MyBoon checkout. All images are embedded on save.
 """
-import bpy, math, sys, os
+import bpy, json, math, sys, os
 from math import sin, cos, pi, sqrt, exp, atan2
 from mathutils import Vector
 from pathlib import Path
-root = Path(__file__).resolve().parent
+studio = Path(__file__).resolve().parents[2]
+project = json.loads((studio / "project.json").read_text(encoding="utf-8"))
 args = sys.argv[sys.argv.index('--')+1:] if '--' in sys.argv else []
 mode = args[0] if args else 'draft'
-output = Path(args[1]) if len(args)>1 else root.parent/'out'
+output = Path(args[1]) if len(args)>1 else studio/'out'
 output.mkdir(parents=True,exist_ok=True)
 
 from mathutils import Quaternion,Matrix,Euler
@@ -164,7 +165,7 @@ glass=mat('Bezel','080f15',.24)
 case=mat('Graphite satin','1b2e3d',.34,metal=.4)
 lens=mat('Optics','081428',.095,metal=.65)
 shine=mat('Lens tint','395e81',.125,metal=.77)
-display=textured('MyBoon • Feed preview',root.parents[2]/'docs/design/assets/screens/feed.png',1.22)
+display=textured('MyBoon • Feed preview',studio / project["seeker"]["screenSource"],1.22)
 w=1.254;h=2.64
 rounded('Chassis',w,h,.149,.178,(0,0,0),metal,.025)
 rounded('Front lip',w-.022,h-.02,.04,.174,(0,-.068,0),glass,.012)
@@ -197,7 +198,7 @@ for i,color in enumerate(['31e3bd','5d9ded','9760fc']):
 for o in list(group.objects):
     if o!=phone:o.parent=phone
 col('11   /   Dawn • bedroom set')
-city=textured('Morning view',root.parent/'art/room.webp',.59)
+city=textured('Morning view',studio / project["environment"]["backdrop"],.59)
 backdrop=rounded('Illustrated sunrise',32,16,.05,.002,(-3.53,5.45,3.345),city)
 backdrop.visible_shadow=False
 backdrop.visible_diffuse=False;backdrop.visible_glossy=False
