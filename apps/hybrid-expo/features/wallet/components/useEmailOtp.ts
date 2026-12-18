@@ -193,7 +193,17 @@ export function useEmailOtp({
     }
   }, [busy, dispatch, otpCode, privy, runWalletSetup, sentEmail, setBusy]);
 
+  const resetEmail = useCallback(() => {
+    setEmailInput('');
+    setSentEmail('');
+    setOtpCode('');
+    setOtpError(null);
+    setOtpSession(emptyOtpSession());
+    setEmailError(null);
+  }, []);
+
   return {
+    resetEmail,
     emailInput,
     setEmailInput,
     emailError,

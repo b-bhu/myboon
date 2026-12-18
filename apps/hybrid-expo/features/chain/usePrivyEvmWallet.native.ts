@@ -11,7 +11,8 @@
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { usePrivy, useEmbeddedEthereumWallet } from '@privy-io/expo';
+import { usePrivy, useEmbeddedEthereumWallet, useRecoverEmbeddedWallet } from '@privy-io/expo';
+import { recoverEmbedded, withWalletTimeout } from '@/hooks/embeddedSetup';
 import { logChainEvent, logChainState } from '@/features/chain/chain.debug';
 
 export interface PrivyEvmWalletState {
@@ -70,6 +71,8 @@ function findEmbeddedEvmAddress(
     (account) =>
       (account as { type?: string }).type === 'wallet'
       && (account as { chain_type?: string }).chain_type === 'ethereum'
+      && ((account as { connector_type?: string }).connector_type === 'embedded'
+        || String((account as { wallet_client_type?: unknown }).wallet_client_type).startsWith('privy'))
       && typeof (account as { address?: unknown }).address === 'string',
   );
   return (found as { address?: string } | undefined)?.address ?? null;
@@ -78,13 +81,15 @@ function findEmbeddedEvmAddress(
 export function usePrivyEvmWallet(): PrivyEvmWalletState {
   const { user, isReady } = usePrivy();
   const ethereumWallet = useEmbeddedEthereumWallet();
+  const { recover } = useRecoverEmbeddedWallet();
+  const session = useRef({ owner: user?.id, recover });
+  session.current = { owner: user?.id, recover };
   const [isProvisioning, setIsProvisioning] = useState(false);
   // Dedupe concurrent provision() calls — two features activating EVM in the
   // same tick must not race two create() calls into two wallets.
   const inflightRef = useRef<Promise<string> | null>(null);
 
   const authenticated = isReady && !!user;
-  const wallet = ethereumWallet.wallets?.[0] ?? null;
   const createWallet = ethereumWallet.create;
 
   // Two different questions, deliberately kept apart:
@@ -101,6 +106,9 @@ export function usePrivyEvmWallet(): PrivyEvmWalletState {
     () => findEmbeddedEvmAddress(user?.linked_accounts),
     [user?.linked_accounts],
   );
+  const wallet = authenticated && recordedEvmAddress
+    ? ethereumWallet.wallets?.find((item) => item.address.toLowerCase() === recordedEvmAddress.toLowerCase()) ?? null
+    : null;
   const address = wallet?.address ?? null;
   // A wallet exists but this device cannot sign with it. Privy's EVM hook has
   // no status field (unlike the Solana one), so this is the only way to tell
@@ -144,7 +152,7 @@ export function usePrivyEvmWallet(): PrivyEvmWalletState {
   const recordedEvmAddressRef = useRef(recordedEvmAddress);
   recordedEvmAddressRef.current = recordedEvmAddress;
 
-  const provision = useCallback(async (): Promise<string> => {
+  const ensureWallet = useCallback(async (): Promise<string> => {
     logChainEvent('evm.provision', 'called', {
       address: addressRef.current,
       recordedEvmAddress: recordedEvmAddressRef.current,
@@ -160,12 +168,7 @@ export function usePrivyEvmWallet(): PrivyEvmWalletState {
         throw new Error('Log in before activating an EVM wallet.');
       }
     }
-    const create = createWalletRef.current
-      ?? ((await waitFor(() => !!createWalletRef.current)) ? createWalletRef.current : null);
-    if (!create) {
-      throw new Error('Privy embedded EVM wallets are unavailable.');
-    }
-
+    const owner = session.current.owner;
     // `wallets` populates a render or two after login, so a wallet that is
     // merely late looks identical to one that is missing. Wait for it before
     // concluding anything — but only when Privy says a wallet exists, so a
@@ -173,23 +176,32 @@ export function usePrivyEvmWallet(): PrivyEvmWalletState {
     if (!addressRef.current && recordedEvmAddressRef.current) {
       await waitFor(() => !!addressRef.current);
     }
+    if (!owner || session.current.owner !== owner) throw new Error('Account changed');
     if (addressRef.current) return addressRef.current;
 
-    // Still nothing signable while Privy has one on file: entropy for this
-    // wallet is not on this device. `create()` would be rejected as a
-    // duplicate, so say what is actually wrong rather than surfacing Privy's
-    // "Wallet already exists" — which reads as a bug, not a recoverable state.
+    // Restore a recorded wallet through Privy instead of attempting a duplicate.
     if (recordedEvmAddressRef.current) {
+      await recoverEmbedded(owner, () => session.current.recover({ recoveryMethod: 'privy' }));
+      await waitFor(() => !!addressRef.current || session.current.owner !== owner);
+      if (session.current.owner !== owner) throw new Error('Account changed');
+      if (addressRef.current) return addressRef.current;
       throw new Error(
         'This account has a wallet that cannot be used on this device. Reconnect to restore it.',
       );
     }
+    const create = createWalletRef.current
+      ?? ((await waitFor(() => !!createWalletRef.current)) ? createWalletRef.current : null);
+    if (session.current.owner !== owner) throw new Error('Account changed');
+    if (addressRef.current) return addressRef.current;
+    if (recordedEvmAddressRef.current) throw new Error('Wallet recovery required');
+    if (!create) throw new Error('Privy embedded EVM wallets are unavailable.');
     if (inflightRef.current) return inflightRef.current;
 
     const pending = (async () => {
       setIsProvisioning(true);
       try {
         const { user: updated } = await create();
+        if (session.current.owner !== owner) throw new Error('Account changed');
         // `create()` resolves with the updated user before the hook's `wallets`
         // array re-renders, so read the address off the returned user rather
         // than waiting a tick for hook state.
@@ -210,6 +222,8 @@ export function usePrivyEvmWallet(): PrivyEvmWalletState {
     // Every value this reads is a ref, so the callback is stable by design —
     // callers can depend on it without re-running on each Privy render.
   }, []);
+
+  const provision = useCallback(() => withWalletTimeout(ensureWallet()), [ensureWallet]);
 
   const request = useMemo(() => {
     if (!wallet) return null;

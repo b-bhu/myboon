@@ -7,7 +7,7 @@
 
 import React from 'react';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { useWallet } from '@/hooks/useWallet';
@@ -16,7 +16,8 @@ import { semantic, tokens } from '@/theme';
 export function AvatarTrigger({ onPress, onBeforeOpen, tone }: { onPress?: () => void; onBeforeOpen?: () => void; tone?: 'wallet' }) {
   const { open, access } = useWalletSheet();
   const { shortAddress } = useWallet();
-  const connected = access.kind !== 'signedOut';
+  const signedIn = access.kind !== 'signedOut';
+  const connected = access.kind === 'connected';
 
   const letter = access.kind === 'restoring' ? '…' : shortAddress ? shortAddress.charAt(0).toUpperCase() : 'U';
 
@@ -28,7 +29,10 @@ export function AvatarTrigger({ onPress, onBeforeOpen, tone }: { onPress?: () =>
         (onPress ?? open)();
       }}
       accessibilityRole="button"
-      accessibilityLabel={access.kind === 'connected' ? 'Wallet account and connection' : access.label}
+      accessibilityLabel={signedIn ? 'My account' : 'Sign in to MyBoon'}
+      accessibilityHint={connected
+        ? Platform.OS === 'android' ? 'View wallets or log out' : 'Manage wallets or switch accounts'
+        : access.label}
       style={[styles.trigger, tone === 'wallet' && styles.walletTrigger]}
     >
       <View
@@ -38,7 +42,7 @@ export function AvatarTrigger({ onPress, onBeforeOpen, tone }: { onPress?: () =>
           !connected && styles.ringDisconnected,
         ]}
       >
-        {connected ? (
+        {signedIn ? (
           <Text style={[styles.letter, tone === 'wallet' && styles.walletLetter]}>{letter}</Text>
         ) : (
           <MaterialIcons name="account-balance-wallet" size={12} color={semantic.text.dim} />

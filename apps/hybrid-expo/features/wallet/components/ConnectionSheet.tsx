@@ -52,6 +52,7 @@ import { styles } from '@/features/wallet/components/ConnectionSheet.styles';
 import {
   FailBlock,
   PrimaryButton,
+  SecondaryButton,
   WaitBlock,
 } from '@/features/wallet/components/ConnectionSheetParts';
 import { useKeyboardLift } from '@/features/wallet/components/useKeyboardLift';
@@ -63,7 +64,7 @@ import { useCopyAddress } from '@/features/wallet/components/useCopyAddress';
 import { usePrivyExport } from '@/features/wallet/components/usePrivyExport';
 import { usePrivySiws } from '@/hooks/usePrivySiws';
 import {
-  ConnectedStep,
+  AccountDetails,
   ConfirmDisconnectStep,
   EntryStep,
   ExportSteps,
@@ -99,7 +100,7 @@ export function ConnectionSheet({
       : privy.connected && privy.address
         ? 'privy'
         : null)
-    : (evm.isProvisioned && evm.address ? 'privy' : null);
+    : (privy.isPrivyUser && evm.isProvisioned && evm.address ? 'privy' : null);
 
   const { flow, dispatch, deciding } = useConnectFlow(visible, {
     linked: externalOnly ? null : linked,
@@ -107,7 +108,7 @@ export function ConnectionSheet({
     hasEmbeddedWallet: chain === 'solana'
       ? Boolean(privy.connected && privy.address)
       : Boolean(evm.isProvisioned && evm.address),
-    walletLogin: privy.authMethod === 'wallet',
+    walletLogin: chain === 'solana' && privy.authMethod === 'wallet',
     privyReady: privy.isReady,
   });
 
@@ -118,11 +119,10 @@ export function ConnectionSheet({
   const requestClose = useCallback(() => {
     // The typed email stays. Closing and reopening, or backing out of the
     // code step, should still show it.
-    setBusy(false);
     setLifted(false);
     keyboardLift.setValue(0);
     onClose();
-  }, [keyboardLift, onClose]);
+  }, [keyboardLift, onClose, setLifted]);
 
   const { runWalletSetup, handleExternalWallet, handleRetryWallet } = useWalletSetup({
     chain,
@@ -140,6 +140,7 @@ export function ConnectionSheet({
   });
 
   const {
+    resetEmail,
     emailInput,
     setEmailInput,
     emailError,
@@ -153,7 +154,6 @@ export function ConnectionSheet({
     otpError,
     setOtpError,
     otpSession,
-    setOtpSession,
     otpClock,
     handleContinue,
     handleResend,
@@ -182,10 +182,7 @@ export function ConnectionSheet({
     busy,
     setBusy,
     setActionError,
-    setOtpCode,
-    setOtpError,
-    setOtpSession,
-    setEmailError,
+    resetEmail,
   });
   const { copiedKey, handleCopy } = useCopyAddress();
   const { handleExportContinue } = usePrivyExport({ flow, dispatch });
@@ -194,22 +191,35 @@ export function ConnectionSheet({
     setOtpError(null);
     setActionError(null);
     dispatch({ type: 'back' });
-  }, [dispatch]);
+  }, [dispatch, setOtpError]);
 
-  const chainRows = flow.linked === 'external'
-    ? (solana.address
-      ? [{ key: 'solana', label: connectedChainLabel('solana'), address: solana.address }]
-      : [])
-    : [
-      ...(privy.connected && privy.address
-        ? [{ key: 'solana', label: connectedChainLabel('solana'), address: privy.address }]
-        : []),
-      ...(evm.address
-        ? [{ key: 'evm', label: connectedChainLabel('evm'), address: evm.address }]
-        : []),
-    ];
-
-  const privyLabel = privy.identityEmail ?? privy.identityName ?? CONNECT_COPY.emailDetail;
+  const showAccount = !externalOnly && (showsLogout(flow)
+    || (privy.isPrivyUser && (flow.step.kind === 'entry' || flow.step.kind === 'otp' || flow.step.kind === 'fail_login')));
+  const external = solana.connected && solana.source === 'mwa';
+  const primaryAddress = solana.connected ? solana.address : null;
+  const linkedAddress = privy.authMethod === 'wallet' ? privy.linkedSolanaAddresses?.[0] : null;
+  const identity = privy.identityEmail ?? privy.identityName ?? (linkedAddress
+    ? `${linkedAddress.slice(0, 6)}…${linkedAddress.slice(-4)}`
+    : external ? CONNECT_COPY.externalWallet : 'MyBoon account');
+  const chainRows = [
+    {
+      key: 'solana', label: connectedChainLabel('solana'), address: primaryAddress,
+      status: primaryAddress ? external ? 'External · Connected' : 'Connected'
+        : reconnect ? 'Reconnect wallet' : preparingSolana ? 'Checking…'
+          : privy.needsRecovery ? 'Recovery needed' : 'Setup needed',
+    },
+    ...(external && privy.connected && privy.address && privy.address !== primaryAddress
+      ? [{ key: 'embedded', label: 'Solana', address: privy.address, status: 'Embedded · Available' }]
+      : []),
+    {
+      key: 'evm', label: connectedChainLabel('evm'), address: evm.isProvisioned ? evm.address : null,
+      status: evm.isProvisioned ? 'Connected' : evm.isProvisioning ? 'Checking…'
+        : evm.needsRecovery ? 'Recovery needed' : 'Not connected',
+    },
+  ];
+  const checkingSolana = chain === 'solana' && preparingSolana;
+  const recovery = flow.setupFailure === 'recovery'
+    || (chain === 'solana' ? privy.needsRecovery : evm.needsRecovery);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={requestClose} statusBarTranslucent navigationBarTranslucent>
@@ -241,7 +251,7 @@ export function ConnectionSheet({
             )}
             <View style={styles.headerText}>
               <Text style={styles.title}>
-                {deciding ? 'Connect' : flow.step.kind === 'entry' && (reconnect || externalOnly) ? 'Connect Solana' : chrome.title}
+                {deciding ? 'Connect' : showAccount ? 'My account' : externalOnly && flow.step.kind === 'entry' ? 'Connect Solana' : chrome.title}
               </Text>
               {!deciding && chrome.subtitle ? (
                 <Text style={styles.subtitle}>{chrome.subtitle}</Text>
@@ -270,7 +280,16 @@ export function ConnectionSheet({
             {deciding ? (
               <WaitBlock title="Connect" body="Checking your session." />
             ) : (
-              <View>
+              <View style={styles.stack}>
+                {showAccount && (
+                  <AccountDetails
+                    identity={identity}
+                    external={!privy.identityEmail && (external || reconnect)}
+                    chainRows={chainRows}
+                    copiedKey={copiedKey}
+                    handleCopy={handleCopy}
+                  />
+                )}
                 {flow.step.kind === 'entry' && (externalOnly || reconnect) && (
                   <Text style={styles.subtitle}>
                     {reconnect
@@ -299,15 +318,6 @@ export function ConnectionSheet({
                     setEmailFocused={setEmailFocused}
                   />
                 ) : null}
-
-                {flow.step.kind === 'entry' && reconnect && !externalOnly && (
-                  <>
-                    {actionError && <Text style={styles.errorText}>{actionError}</Text>}
-                    <Pressable disabled={busy} accessibilityRole="button" style={styles.logoutBtn} onPress={() => void handleLogout()}>
-                      <Text style={styles.logoutText}>{CONNECT_COPY.logoutAndRestart}</Text>
-                    </Pressable>
-                  </>
-                )}
 
                 {flow.step.kind === 'otp' ? (
                   <OtpStep
@@ -340,51 +350,52 @@ export function ConnectionSheet({
                   </FailBlock>
                 ) : null}
 
-                {flow.step.kind === 'fail_setup' && preparingSolana ? (
-                  <WaitBlock title="Setting up Solana" body="You're signed in. Checking your Solana wallet." />
+                {flow.step.kind === 'fail_setup' && checkingSolana ? (
+                  <WaitBlock title="Setting up Solana" body="Checking your Solana wallet." />
                 ) : flow.step.kind === 'fail_setup' ? (
                   <FailBlock
-                    title={flow.setupFailure ? CONNECT_COPY.setupFailedTitle : CONNECT_COPY.finishSetupTitle}
-                    body={flow.setupFailure === 'timeout'
-                      ? `${CONNECT_COPY.setupFailedLead} ${CONNECT_COPY.setupTimeoutDetail}`
-                      : flow.setupFailure === 'create'
-                        ? `${CONNECT_COPY.setupFailedLead} ${CONNECT_COPY.setupCreateDetail}`
-                        : chain === 'solana'
-                          ? evm.isProvisioned
-                            ? 'Polymarket uses your EVM wallet. Finish setting up Solana to swap.'
-                            : "You're signed in. Finish setting up Solana to swap."
-                          : CONNECT_COPY.finishSetupBody}
+                    icon={false}
+                    title={recovery ? 'Restore your wallet' : flow.setupFailure ? CONNECT_COPY.setupFailedTitle : CONNECT_COPY.finishSetupTitle}
+                    body={recovery
+                      ? flow.setupFailure ? CONNECT_COPY.setupRecoveryDetail : 'Restore your existing wallet to use it on this device.'
+                      : flow.setupFailure === 'timeout'
+                        ? CONNECT_COPY.setupTimeoutDetail
+                        : flow.setupFailure ? CONNECT_COPY.setupCreateDetail
+                        : chain === 'solana' ? 'Finish setting up Solana to swap.' : CONNECT_COPY.finishSetupBody}
                   >
-                    {actionError ? <Text style={styles.errorText}>{actionError}</Text> : null}
                     <PrimaryButton
-                      label={chain === 'solana' && !flow.setupFailure ? 'Finish Solana setup' : CONNECT_COPY.retryWallet}
-                      busy={busy}
+                      label={recovery ? 'Restore wallet' : chain === 'solana' && !flow.setupFailure ? 'Finish Solana setup' : CONNECT_COPY.retryWallet}
+                      disabled={busy}
                       onPress={() => void handleRetryWallet()}
                     />
-                    {showsLogout(flow) ? (
-                      <Pressable
-                        onPress={() => void handleLogout()}
-                        disabled={busy}
-                        accessibilityRole="button"
-                        style={styles.logoutBtn}
-                      >
-                        <Text style={styles.logoutText}>{CONNECT_COPY.logoutAndRestart}</Text>
-                      </Pressable>
-                    ) : null}
                   </FailBlock>
                 ) : null}
 
-                {flow.step.kind === 'connected' ? (
-                  <ConnectedStep
-                    busy={busy}
-                    chainRows={chainRows}
-                    copiedKey={copiedKey}
-                    dispatch={dispatch}
-                    flow={flow}
-                    handleCopy={handleCopy}
-                    privyLabel={privyLabel}
-                  />
-                ) : null}
+                {flow.step.kind === 'connected' && flow.linked === 'privy' && privy.authMethod !== 'wallet' && (
+                  <SecondaryButton label={CONNECT_COPY.export} disabled={busy} onPress={() => dispatch({ type: 'open_export' })} />
+                )}
+                {showAccount && (
+                  <>
+                    {actionError && <Text accessibilityLiveRegion="polite" style={styles.errorText}>{actionError}</Text>}
+                    {Platform.OS !== 'android' && (
+                      <SecondaryButton
+                        label={CONNECT_COPY.switchMethod}
+                        disabled={busy}
+                        onPress={() => void handleLogout(true)}
+                      />
+                    )}
+                    <Pressable
+                      disabled={busy}
+                      accessibilityRole="button"
+                      style={styles.logoutBtn}
+                      onPress={() => flow.step.kind === 'connected'
+                        ? dispatch({ type: 'request_disconnect' })
+                        : void handleLogout()}
+                    >
+                      <Text style={styles.logoutText}>{busy ? 'Logging out…' : CONNECT_COPY.logout}</Text>
+                    </Pressable>
+                  </>
+                )}
 
                 {flow.step.kind === 'export'
                   || flow.step.kind === 'export_opening'

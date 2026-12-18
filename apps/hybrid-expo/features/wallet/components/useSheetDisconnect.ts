@@ -10,7 +10,6 @@
  */
 
 import { useCallback, type Dispatch, type SetStateAction } from 'react';
-import { emptyOtpSession, type OtpCodeSession } from '@/features/wallet/components/otp-resend';
 import { runFullSignOut, selectMwaDisconnect } from '@/features/wallet/signOut';
 import type { Chain } from '@/features/chain/chain.contract';
 import type { ChainActivation } from '@/features/chain/activation';
@@ -29,10 +28,7 @@ export function useSheetDisconnect({
   busy,
   setBusy,
   setActionError,
-  setOtpCode,
-  setOtpError,
-  setOtpSession,
-  setEmailError,
+  resetEmail,
 }: {
   flow: ConnectFlowState;
   dispatch: (event: ConnectFlowEvent) => void;
@@ -44,28 +40,23 @@ export function useSheetDisconnect({
   busy: boolean;
   setBusy: Dispatch<SetStateAction<boolean>>;
   setActionError: Dispatch<SetStateAction<string | null>>;
-  setOtpCode: Dispatch<SetStateAction<string>>;
-  setOtpError: Dispatch<SetStateAction<string | null>>;
-  setOtpSession: Dispatch<SetStateAction<OtpCodeSession>>;
-  setEmailError: Dispatch<SetStateAction<string | null>>;
+  resetEmail: () => void;
 }) {
-  const handleLogout = useCallback(async () => {
+  const handleLogout = useCallback(async (switchMethod = false) => {
     if (busy) return;
     setBusy(true);
     setActionError(null);
     try {
       await privy.disconnect(selectMwaDisconnect(solana));
-      setOtpCode('');
-      setOtpError(null);
-      setOtpSession(emptyOtpSession());
-      setEmailError(null);
+      resetEmail();
       dispatch({ type: 'logout' });
+      if (!switchMethod) onClose();
     } catch {
       setActionError('Could not log out. Please try again.');
     } finally {
       setBusy(false);
     }
-  }, [busy, dispatch, privy, setActionError, setBusy, setEmailError, setOtpCode, setOtpError, setOtpSession, solana]);
+  }, [busy, dispatch, onClose, privy, setActionError, setBusy, resetEmail, solana]);
 
   const confirmDisconnect = useCallback(async () => {
     if (busy || !flow.linked) return;
@@ -87,9 +78,7 @@ export function useSheetDisconnect({
         await solana.disconnect();
         await deactivate(chain);
       }
-      setOtpCode('');
-      setOtpError(null);
-      setOtpSession(emptyOtpSession());
+      resetEmail();
       dispatch({ type: 'disconnected' });
       onClose();
     } catch {
@@ -97,7 +86,7 @@ export function useSheetDisconnect({
     } finally {
       setBusy(false);
     }
-  }, [busy, chain, deactivate, dispatch, flow.linked, onClose, privy, setActionError, setBusy, setOtpCode, setOtpError, setOtpSession, solana]);
+  }, [busy, chain, deactivate, dispatch, flow.linked, onClose, privy, setActionError, setBusy, resetEmail, solana]);
 
   return { handleLogout, confirmDisconnect };
 }

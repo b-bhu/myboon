@@ -7,16 +7,18 @@
  * works identically for both Privy and MWA users.
  */
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useRef } from 'react';
 import {
   usePrivy,
   useEmbeddedSolanaWallet,
+  useRecoverEmbeddedWallet,
   useLoginWithEmail,
   useLoginWithOAuth,
   isConnected,
 } from '@privy-io/expo';
 import type { Transaction, VersionedTransaction } from '@solana/web3.js';
 
+import { ensureSolana, type SolanaSetup } from './embeddedSetup';
 import { clearActivation } from '@/features/chain/activation';
 import { disconnectAlerts } from '@/features/feed/components/feed-notifications';
 import { runFullSignOut } from '@/features/wallet/signOut';
@@ -31,6 +33,7 @@ export interface PrivyWalletState {
   isReady: boolean;
   /** Whether Privy auth is complete but the embedded wallet is still hydrating/creating */
   isPreparing: boolean;
+  needsRecovery: boolean;
   /** Solana address from embedded wallet */
   address: string | null;
   /** Shortened address for display */
@@ -62,91 +65,34 @@ export interface PrivyWalletState {
 export function usePrivyWallet(): PrivyWalletState {
   const { user, isReady, logout, getAccessToken } = usePrivy();
   const solanaWallet = useEmbeddedSolanaWallet();
+  const { recover } = useRecoverEmbeddedWallet();
   const { login: loginWithOAuth } = useLoginWithOAuth();
   const { sendCode: sendEmailCode, loginWithCode: loginWithEmailCode } = useLoginWithEmail();
 
   const authenticated = isReady && !!user;
   const walletConnected = isConnected(solanaWallet);
-  const wallet = authenticated && walletConnected ? solanaWallet.wallets?.[0] ?? null : null;
+  const linkedAccounts = (user?.linked_accounts ?? []) as unknown as Record<string, unknown>[];
+  const embedded = linkedAccounts.filter((account) => account.type === 'wallet'
+    && account.chain_type === 'solana'
+    && (account.connector_type === 'embedded' || String(account.wallet_client_type).startsWith('privy')));
+  const wallet = authenticated && walletConnected
+    ? solanaWallet.wallets?.find((item) => embedded.some((account) => account.address === item.address)) ?? null
+    : null;
   const address = wallet?.address ?? null;
   const isPreparing = authenticated && !wallet;
-  const solanaWalletStatus = solanaWallet.status;
-  const createSolanaWallet = solanaWallet.create;
-
-  // Setup is requested by email login, app-open recovery or an explicit retry.
-  const creatingRef = useRef(false);
-  const walletWaitersRef = useRef<{ resolve: () => void; reject: (err: Error) => void }[]>([]);
-
-  useEffect(() => {
-    if (!authenticated) {
-      creatingRef.current = false;
-      walletWaitersRef.current.splice(0).forEach(({ reject }) => {
-        reject(new Error('Privy user is not authenticated'));
-      });
-    }
-  }, [authenticated]);
-
-  useEffect(() => {
-    if (!address) return;
-    walletWaitersRef.current.splice(0).forEach(({ resolve }) => resolve());
-  }, [address]);
-
-  /**
-   * Create the embedded Solana wallet on demand. Idempotent, and deduped via
-   * `creatingRef` so two concurrent callers cannot race two `create()` calls.
-   */
-  const provisionSolanaWallet = useCallback(() => {
-    if (!authenticated || solanaWalletStatus !== 'not-created') return;
-    if (!user.linked_accounts?.some((account) => account.type === 'email' || account.type === 'google_oauth')) return;
-    if (!createSolanaWallet || creatingRef.current) return;
-
-    creatingRef.current = true;
-    console.log('[PrivyWallet] Creating embedded Solana wallet on activation...');
-    createSolanaWallet().catch((err: unknown) => {
-      creatingRef.current = false;
-      console.error('[PrivyWallet] Failed to create wallet:', err);
-      walletWaitersRef.current.splice(0).forEach(({ reject }) => {
-        reject(err instanceof Error ? err : new Error('Failed to create Privy wallet'));
-      });
-    });
-  }, [authenticated, user, solanaWalletStatus, createSolanaWallet]);
-
-  const waitForEmbeddedWallet = useCallback(async () => {
-    if (address) return;
-
-    // Reaching here is an explicit Solana-connect intent, so this is the
-    // activation moment at which provisioning is allowed.
-    provisionSolanaWallet();
-
-    await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        walletWaitersRef.current = walletWaitersRef.current.filter((waiter) => waiter.resolve !== finish);
-        reject(new Error('Privy wallet is still preparing. Please try again in a moment.'));
-      }, 15000);
-
-      const finish = () => {
-        clearTimeout(timeout);
-        resolve();
-      };
-      walletWaitersRef.current.push({
-        resolve: finish,
-        reject: (err) => {
-          clearTimeout(timeout);
-          reject(err);
-        },
-      });
-    });
-  }, [address, provisionSolanaWallet]);
-
-  // `waitForWallet()` may be called the instant login resolves, before Privy has
-  // settled the embedded wallet status to 'not-created'. In that window the
-  // provision call above is a no-op, so re-attempt whenever the status settles
-  // and someone is still waiting. Without a pending waiter this never fires —
-  // authentication alone still provisions nothing.
-  useEffect(() => {
-    if (walletWaitersRef.current.length === 0) return;
-    provisionSolanaWallet();
-  }, [provisionSolanaWallet]);
+  const setup: SolanaSetup = {
+    owner: authenticated ? user.id : null,
+    eligible: linkedAccounts.some((account) => account.type === 'email' || account.type === 'google_oauth'),
+    address,
+    recorded: embedded.length > 0,
+    status: solanaWallet.status,
+    create: solanaWallet.create,
+    recover: () => recover({ recoveryMethod: 'privy' }),
+    reconnect: solanaWallet.getProvider,
+  };
+  const latest = useRef(setup);
+  latest.current = setup;
+  const waitForEmbeddedWallet = useCallback(() => ensureSolana(() => latest.current), []);
 
   const signMessage = wallet
     ? async (message: Uint8Array): Promise<Uint8Array> => {
@@ -181,7 +127,6 @@ export function usePrivyWallet(): PrivyWalletState {
     return 'wallet';
   })();
 
-  const linkedAccounts = (user?.linked_accounts ?? []) as unknown as Record<string, unknown>[];
   const googleAccount = linkedAccounts.find((account) => account.type === 'google_oauth');
   const emailAccount = linkedAccounts.find((account) => account.type === 'email');
   const identityEmail = (() => {
@@ -204,6 +149,7 @@ export function usePrivyWallet(): PrivyWalletState {
         ? [account.address] : []),
     isReady,
     isPreparing,
+    needsRecovery: solanaWallet.status === 'needs-recovery',
     address,
     shortAddress: address ? `${address.slice(0, 4)}···${address.slice(-4)}` : null,
     loginWithGoogle: async () => {

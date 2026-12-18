@@ -294,7 +294,7 @@ export const styles = StyleSheet.create({
     paddingHorizontal: tokens.spacing.md,
   },
   logoutText: {
-    color: semantic.text.faint,
+    color: semantic.text.primary,
     fontSize: tokens.fontSize.md,
     fontWeight: '500',
     textAlign: 'center',

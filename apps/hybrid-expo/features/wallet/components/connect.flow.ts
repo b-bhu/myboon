@@ -15,7 +15,7 @@
 
 export type LinkedKind = 'privy' | 'external';
 
-export type WalletSetupFailure = 'timeout' | 'create';
+export type WalletSetupFailure = 'timeout' | 'create' | 'recovery';
 
 export type ConnectStep =
   | { kind: 'entry' }
@@ -88,7 +88,8 @@ export type ConnectFlowEvent =
 export const CONNECT_COPY = {
   invalidCode: 'Invalid code',
   retryWallet: 'Try wallet again',
-  logoutAndRestart: 'Log out and start over',
+  switchMethod: 'Use another sign-in method',
+  logout: 'Log out',
   trySignInAgain: 'Try again',
   emailLabel: 'Email',
   emailPlaceholder: 'you@example.com',
@@ -117,12 +118,13 @@ export const CONNECT_COPY = {
   setupFailedTitle: 'Wallet setup failed',
   finishSetupTitle: 'Finish wallet setup',
   setupFailedLead: "You're signed in, but the wallet didn't finish connecting.",
-  setupTimeoutDetail: 'The wallet is still preparing.',
-  setupCreateDetail: "The wallet couldn't be created.",
+  setupTimeoutDetail: 'The connection timed out.',
+  setupRecoveryDetail: 'We couldn’t restore this wallet on this device. Try signing in again with the original account.',
+  setupCreateDetail: 'Try again or use another sign-in method.',
   finishSetupBody: "You're signed in. Finish connecting the wallet.",
   exportFailed: "Couldn't open Privy. Nothing was exported.",
   creatingTitle: 'Setting up your wallet',
-  creatingBody: 'This only takes a moment.',
+  creatingBody: 'Checking your account for an existing wallet.',
   approveTitle: 'Approve in your wallet',
   approveBody: 'Approve the request in your wallet.',
   openingPrivyTitle: 'Opening Privy',
@@ -155,9 +157,6 @@ export const EXPORT_INSTRUCTIONS: readonly (readonly { text: string; emphasis?: 
   ],
 ];
 
-/** Logout appears on the third wallet-setup failure, matching the approved mock. */
-export const WALLET_SETUP_LOGOUT_AFTER = 3;
-
 const BACK_STEPS = new Set<ConnectStep['kind']>([
   'otp',
   'export',
@@ -186,7 +185,7 @@ export function canGoBack(state: ConnectFlowState): boolean {
 }
 
 export function showsLogout(state: ConnectFlowState): boolean {
-  return state.step.kind === 'fail_setup' && state.setupAttempts >= WALLET_SETUP_LOGOUT_AFTER;
+  return state.step.kind === 'fail_setup' || state.step.kind === 'connected';
 }
 
 export function connectedTitle(linked: LinkedKind): 'Wallets' | 'Wallet' {
@@ -253,6 +252,7 @@ export function isUserCancelled(error: unknown): boolean {
  */
 export function classifyWalletSetupError(error: unknown): WalletSetupFailure {
   const message = error instanceof Error ? error.message : String(error ?? '');
+  if (/recover|restore|embedded_wallet_needs_recovery/i.test(message)) return 'recovery';
   if (/still preparing|timed out|timeout/i.test(message)) return 'timeout';
   return 'create';
 }
@@ -422,7 +422,7 @@ export function reduceConnectFlow(state: ConnectFlowState, event: ConnectFlowEve
         externalError: null,
       };
     case 'wallet_setup_failed':
-      if (state.step.kind !== 'creating') return state;
+      if (state.step.kind !== 'creating' && state.step.kind !== 'connecting_external') return state;
       return {
         ...state,
         step: { kind: 'fail_setup' },

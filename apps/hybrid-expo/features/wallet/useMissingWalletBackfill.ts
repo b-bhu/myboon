@@ -47,21 +47,12 @@ export function useMissingWalletBackfill(onSolanaSetup?: (pending: boolean) => v
       hasEmbeddedEvm: evm.isProvisioned,
     });
     if (plan.length === 0) return;
-    void (async () => {
-      try {
-        for (const chain of plan) {
-          if (chain === 'solana') {
-            onSolanaSetup?.(true);
-            try {
-              await privy.waitForWallet();
-            } finally {
-              onSolanaSetup?.(false);
-            }
-          } else await evm.provision();
-        }
-      } catch {
-        // Leave manual setup available. The next app open also retries.
-      }
-    })();
+    // Each chain can finish independently. Background failures leave
+    // the account controls and the explicit retry available.
+    if (plan.includes('solana')) {
+      onSolanaSetup?.(true);
+      void privy.waitForWallet().catch(() => {}).finally(() => onSolanaSetup?.(false));
+    }
+    if (plan.includes('evm')) void evm.provision().catch(() => {});
   }, [evm, privy, onSolanaSetup]);
 }

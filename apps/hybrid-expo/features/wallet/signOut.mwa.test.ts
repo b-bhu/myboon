@@ -115,14 +115,11 @@ type SheetDeps = {
   busy: boolean;
   setBusy: (value: boolean) => void;
   setActionError: (value: string | null) => void;
-  setOtpCode: (value: string) => void;
-  setOtpError: (value: string | null) => void;
-  setOtpSession: (value: unknown) => void;
-  setEmailError: (value: string | null) => void;
+  resetEmail: () => void;
 };
 
 type SheetDisconnectHook = (deps: SheetDeps) => {
-  handleLogout: () => Promise<void>;
+  handleLogout: (switchMethod?: boolean) => Promise<void>;
   confirmDisconnect: () => Promise<void>;
 };
 
@@ -181,10 +178,7 @@ function sheetDeps(overrides: Partial<SheetDeps> = {}): SheetDeps {
     busy: false,
     setBusy: () => {},
     setActionError: () => {},
-    setOtpCode: () => {},
-    setOtpError: () => {},
-    setOtpSession: () => {},
-    setEmailError: () => {},
+    resetEmail: () => {},
     ...overrides,
   };
 }
@@ -233,4 +227,34 @@ test('connection sheet external disconnect logs out of Privy even when the adapt
   assert.deepEqual(warns, [['Could not disconnect the external Solana wallet during sign-out.', failure]]);
   assert.equal(logoutCalls, 1);
   assert.equal(closed, true);
+});
+
+for (const switching of [true, false]) {
+  test('sign out with no usable wallet ' + (switching ? 'keeps the sign-in options open' : 'closes the sheet'), async () => {
+    const calls: string[] = [];
+    const { handleLogout } = loadSheetDisconnect()(sheetDeps({
+      flow: { linked: null },
+      solana: { hasMwaAccount: true, disconnectMwa: async () => { calls.push('adapter'); } },
+      privy: { isPrivyUser: true, disconnect: async (disconnect) => { await disconnect?.(); calls.push('logout'); } },
+      resetEmail: () => calls.push('clear email and OTP'),
+      dispatch: (event) => calls.push('flow:' + event.type),
+      onClose: () => calls.push('close'),
+    }));
+    await handleLogout(switching);
+    assert.deepEqual(calls, ['adapter', 'logout', 'clear email and OTP', 'flow:logout', ...(switching ? [] : ['close'])]);
+  });
+}
+
+test('failed logout leaves account controls available instead of opening a second login', async () => {
+  const calls: string[] = [];
+  const { handleLogout } = loadSheetDisconnect()(sheetDeps({
+    flow: { linked: null },
+    privy: { isPrivyUser: true, disconnect: async () => { throw new Error('offline'); } },
+    dispatch: () => calls.push('reset'),
+    setActionError: (error) => { if (error) calls.push(error); },
+    setBusy: (busy) => { if (!busy) calls.push('enabled'); },
+    onClose: () => calls.push('close'),
+  }));
+  await handleLogout(true);
+  assert.deepEqual(calls, ['Could not log out. Please try again.', 'enabled']);
 });

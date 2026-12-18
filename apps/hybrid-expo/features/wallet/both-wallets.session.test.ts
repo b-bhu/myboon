@@ -126,10 +126,7 @@ test('an email sign-in on the EVM sheet ends with both embedded wallets', async 
 
   await runWalletSetup();
 
-  // The embedded Solana wallet (waitForWallet) AND the embedded EVM wallet
-  // (provision), then activation of the chain the sheet opened for. The
-  // succeeded event — the sheet's close — only fires once both exist.
-  assert.deepEqual(calls, ['privy.waitForWallet', 'evm.provision', 'activate(evm)']);
+  assert.deepEqual(calls, ['evm.provision', 'privy.waitForWallet', 'activate(evm)']);
   assert.deepEqual(hostSnapshot(events[events.length - 1]), { type: 'wallet_setup_succeeded', linked: 'privy' });
 });
 
@@ -172,3 +169,21 @@ test('createOnLogin stays off for both chains on phone and web', () => {
     );
   }
 });
+
+for (const chain of ['solana', 'evm'] as const) {
+  test(chain + ' activates even if the other chain never resolves', async () => {
+    const { deps, calls } = sheetSigninDeps(chain);
+    if (chain === 'solana') deps.evm.provision = () => new Promise(() => {});
+    else deps.privy.waitForWallet = () => new Promise(() => {});
+    await loadWalletSetup()(deps).runWalletSetup();
+    assert.deepEqual(calls, [chain === 'solana' ? 'privy.waitForWallet' : 'evm.provision', 'activate(' + chain + ')']);
+  });
+  test(chain + ' does not activate when its own setup fails', async () => {
+    const { deps, calls } = sheetSigninDeps(chain);
+    const fail = async () => { throw new Error('setup failed'); };
+    if (chain === 'solana') deps.privy.waitForWallet = fail;
+    else deps.evm.provision = fail;
+    await assert.rejects(loadWalletSetup()(deps).runWalletSetup(), /setup failed/);
+    assert.deepEqual(calls, []);
+  });
+}

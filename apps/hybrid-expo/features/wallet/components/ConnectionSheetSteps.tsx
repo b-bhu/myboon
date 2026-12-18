@@ -232,27 +232,23 @@ export function OtpStep({
   );
 }
 
-export function ConnectedStep({
-  flow,
-  privyLabel,
+export function AccountDetails({
+  identity,
+  external,
   chainRows,
   copiedKey,
   handleCopy,
-  busy,
-  dispatch,
 }: {
-  flow: ConnectFlowState;
-  privyLabel: string;
-  chainRows: { key: string; label: string; address: string }[];
+  identity: string;
+  external: boolean;
+  chainRows: { key: string; label: string; address: string | null; status: string }[];
   copiedKey: string | null;
   handleCopy: (key: string, address: string) => Promise<void>;
-  busy: boolean;
-  dispatch: (event: ConnectFlowEvent) => void;
 }) {
   return (
     <View style={styles.stack}>
       <View style={styles.ident}>
-        {flow.linked === 'privy' ? (
+        {!external ? (
           <View style={[styles.identMark, styles.markEmail]}>
             <EmailMark color={tokens.colors.viridian} size={22} />
           </View>
@@ -263,45 +259,35 @@ export function ConnectedStep({
         )}
         <View style={styles.identText}>
           <Text style={styles.identName}>
-            {flow.linked === 'privy' ? privyLabel : CONNECT_COPY.externalWallet}
+            {identity}
           </Text>
           <Text style={styles.identDetail}>
-            {flow.linked === 'privy' ? CONNECT_COPY.emailDetail : CONNECT_COPY.externalDetail}
+            {external ? 'External wallet' : 'Signed in to MyBoon'}
           </Text>
         </View>
       </View>
-      {chainRows.map((row) => (
-        <View key={row.key} style={styles.chainCard}>
+      {chainRows.map(({ key, label, address, status }) => (
+        <View key={key} style={styles.chainCard}>
           <View style={styles.labRow}>
-            <Text style={styles.lab}>{row.label}</Text>
-            <Pressable
-              onPress={() => void handleCopy(row.key, row.address)}
-              accessibilityRole="button"
-              accessibilityLabel={`Copy ${row.label} address`}
-            >
-              <Text style={styles.copyText}>
-                {copiedKey === row.key ? CONNECT_COPY.copied : CONNECT_COPY.copy}
-              </Text>
-            </Pressable>
+            <Text style={styles.lab}>{label} · {status}</Text>
+            {address && (
+              <Pressable
+                hitSlop={8}
+                onPress={() => void handleCopy(key, address)}
+                accessibilityRole="button"
+                accessibilityLabel={`Copy ${label} address`}
+              >
+                <Text style={styles.copyText}>{copiedKey === key ? CONNECT_COPY.copied : CONNECT_COPY.copy}</Text>
+              </Pressable>
+            )}
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <Text selectable style={styles.addressValue}>{row.address}</Text>
-          </ScrollView>
+          {address && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <Text selectable style={styles.addressValue}>{address}</Text>
+            </ScrollView>
+          )}
         </View>
       ))}
-      <View style={styles.stack}>
-        {flow.linked === 'privy' ? (
-          <SecondaryButton
-            label={CONNECT_COPY.export}
-            onPress={() => dispatch({ type: 'open_export' })}
-          />
-        ) : null}
-        <DangerButton
-          label={CONNECT_COPY.disconnect}
-          disabled={busy}
-          onPress={() => dispatch({ type: 'request_disconnect' })}
-        />
-      </View>
     </View>
   );
 }
