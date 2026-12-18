@@ -918,7 +918,7 @@ export class MeteoraSdkClient {
   }
 
   /** Bind a fresh position read to its actual pair and rent-bearing account. */
-  async readManagePosition(poolAddress: string, positionAddress: string) {
+  private async verifiedPosition(poolAddress: string, positionAddress: string) {
     const pool = await this.getFreshPool(poolAddress)
     const key = assertPublicKey(positionAddress, 'positionAddress')
     const account = await this.connection.getAccountInfo(key, 'confirmed')
@@ -927,6 +927,15 @@ export class MeteoraSdkClient {
       throw new MeteoraClientError('INVALID_ARGUMENT', 'The position does not belong to this pool.')
     }
     const position = await pool.getPosition(key)
+    return { pool, account, position }
+  }
+
+  async getVerifiedPosition(poolAddress: string, positionAddress: string): Promise<LbPosition> {
+    return (await this.verifiedPosition(poolAddress, positionAddress)).position
+  }
+
+  async readManagePosition(poolAddress: string, positionAddress: string) {
+    const { pool, account, position } = await this.verifiedPosition(poolAddress, positionAddress)
     const tokens = [pool.tokenX, pool.tokenY, ...pool.rewards.filter(Boolean)]
     if (tokens.some(token => token?.owner.toBase58() !== 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')) {
       throw new MeteoraClientError('INVALID_ARGUMENT', 'Cannot verify transfer fees for this token program.')

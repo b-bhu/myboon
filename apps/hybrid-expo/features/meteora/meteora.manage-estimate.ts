@@ -29,6 +29,7 @@ export type ManageEstimate = ManageIntent & {
   networkLamports: string;
   rentReturnedLamports: string;
   rentRequiredLamports: string;
+  temporaryRentLamports: string;
   totalUsd: number | null;
 };
 
@@ -157,6 +158,7 @@ async function costsFor(
   if (intent.claimAndClose && !seen.has('closePositionIfEmpty')) throw unsupported;
   let returned = intent.claimAndClose ? lamports(snapshot.lamports) : 0n;
   let required = 0n;
+  let temporary = 0n;
   if (unwrap && !created.has(wrapped.toBase58())) throw unsupported;
   if (created.size) {
     const addresses = [...created.values()];
@@ -171,12 +173,14 @@ async function costsFor(
         if (account) {
           if (unpackAccount(address, account).amount !== 0n) throw unsupported;
           returned += lamports(account.lamports);
+        } else {
+          temporary = lamports(await connection.getMinimumBalanceForRentExemption(ACCOUNT_SIZE));
         }
       } else if (!account) missing++;
     }
     if (missing) required = BigInt(missing) * lamports(await connection.getMinimumBalanceForRentExemption(ACCOUNT_SIZE));
   }
-  return { networkLamports: String(network), rentReturnedLamports: String(returned), rentRequiredLamports: String(required) };
+  return { temporaryRentLamports: String(temporary), networkLamports: String(network), rentReturnedLamports: String(returned), rentRequiredLamports: String(required) };
 }
 
 export async function quoteManage(

@@ -39,6 +39,9 @@ export interface MeteoraRemovePreview {
 }
 
 export interface MeteoraAddLiquidityPreview {
+  walletAddress?: string;
+  lowerBinId?: number;
+  upperBinId?: number;
   positionAddress: string;
   poolAddress: string;
   strategy: MeteoraStrategy;

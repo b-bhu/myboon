@@ -117,6 +117,9 @@ export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
     return {
       positionAddress: position.positionAddress,
       poolAddress: position.poolAddress,
+      walletAddress: context.walletAddress ?? undefined,
+      lowerBinId: position.lowerBinId,
+      upperBinId: position.upperBinId,
       // Meteora's position read API does not return the position's original
       // distribution strategy; beta defaults added liquidity to Spot.
       strategy: 'spot',
@@ -127,11 +130,20 @@ export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
   },
 
   async executeAdd(context, preview, onProgress) {
+    if (!context.walletAddress || context.walletAddress !== preview.walletAddress
+      || context.pool.address !== preview.poolAddress) throw new Error('The wallet or pool changed. Review the deposit again.');
+    approvalClient.clearCache();
     const approvedPool = await approvalClient.getPool(preview.poolAddress);
-    if (!approvedPool.data.approvedByMeteora) {
+    if (!approvedPool.data.approvedByMeteora || approvedPool.data.address !== preview.poolAddress
+      || approvedPool.freshness.state === 'stale') {
       throw new Error('This pool is no longer approved with fresh Meteora data. Refresh before execution.');
     }
-    const position = await sdk.getPosition(preview.poolAddress, preview.positionAddress);
+    const position = await sdk.getVerifiedPosition(preview.poolAddress, preview.positionAddress);
+    if (position.positionData.owner.toBase58() !== context.walletAddress
+      || position.positionData.lowerBinId !== preview.lowerBinId
+      || position.positionData.upperBinId !== preview.upperBinId) {
+      throw new Error('The position owner or fixed range changed. Review the deposit again.');
+    }
     return runExecution(context, {
       intentId: `add_${preview.positionAddress}_${Date.now()}`,
       action: 'add_liquidity',
@@ -296,7 +308,7 @@ function normalizeExecutionResult(
       resourceAddress: result.resourceAddress ?? undefined,
     };
   }
-  if (result.status === 'confirmation_unknown') {
+  if (result.status === 'confirmation_unknown' || result.pending?.status === 'confirmation_unknown') {
     return {
       state: 'submitted',
       message: result.error?.message
