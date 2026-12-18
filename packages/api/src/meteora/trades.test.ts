@@ -50,6 +50,28 @@ function twoItemBody(mutate: (first: TradeItem) => void): unknown {
 
 // --- Mapping ---
 
+test('flow follows provider legs regardless of side and preserves exact decimals', () => {
+  for (const [from, to] of [[SOL, AURA], [AURA, SOL]]) {
+    const amount = '0.00000000000000012345678901234567890'
+    const [row] = mapPoolTrades(twoItemBody(({ attributes }) => Object.assign(attributes, {
+      kind: 'buy', from_token_address: from, from_token_amount: amount,
+      to_token_address: to, to_token_amount: '3.40',
+    })))
+    assert.deepEqual(row?.paid, { mint: from, amount })
+    assert.deepEqual(row?.received, { mint: to, amount: '3.40' })
+  }
+})
+
+test('invalid legs clear the pair without losing a legacy row', () => {
+  for (const patch of [{ from_token_address: 'abc' }, { to_token_address: FIRST.attributes.from_token_address },
+    ...[null, undefined, '0', '-1', '1e9', 'Infinity', '0x10', '9'.repeat(400)].map(to_token_amount => ({ to_token_amount }))]) {
+    const [row] = mapPoolTrades(twoItemBody(({ attributes }) => Object.assign(attributes, patch)))
+    assert.equal(row?.txHash, FIRST.attributes.tx_hash)
+    assert.equal(row?.paid, null)
+    assert.equal(row?.received, null)
+  }
+})
+
 test('the fixture buy maps to side buy with the base token as what was received', () => {
   const item = ITEMS.find((entry) => entry.attributes.kind === 'buy')!
   assert.equal(item.attributes.from_token_address, SOL, 'a buy sends the quote (SOL)')
@@ -248,6 +270,7 @@ test('two requests inside 15 seconds make one upstream call; the stale cover las
   assert.equal(fetched.length, 2, 'past the fresh window the read goes upstream again')
   assert.equal(third.ok, true)
   assert.equal(asServiceOk(third).stale, true, 'a failure within the 120-second stale window answers from cache')
+  assert.deepEqual(asServiceOk(third).trades[0]?.paid, first.trades[0]?.paid)
 
   now = 121_000
   const fourth = await read()
