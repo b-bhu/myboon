@@ -7,13 +7,7 @@ const UNAVAILABLE_MESSAGE = 'Managing a Meteora position requires the mobile app
  * genuinely mobile-only — it goes through the native execution controller
  * and Mobile Wallet Adapter — so the `execute*` methods below stay guarded.
  *
- * `prepare*`, however, is a read-only preview: it only needs to validate
- * inputs and report how many on-chain transactions the action will take.
- * Meteora's DLMM actions (claim, remove, close, add) are each a single
- * transaction, matching the native adapter's `transactionCount` values —
- * stubbing this to 0 on web left the action-sheet's "Transaction steps" row
- * stuck showing 0 regardless of the percentage selected (TC-POS-004
- * regression).
+ * Browser previews have no verified wallet estimate or signable plan.
  */
 export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
   async prepareClaim(context, position) {
@@ -23,8 +17,8 @@ export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
     return {
       positionAddress: position.positionAddress,
       poolAddress: position.poolAddress,
-      transactionCount: 1,
-      note: 'Claims all unclaimed fees and rewards on this position. This does not remove liquidity or close the position.',
+      transactionCount: 0,
+      note: UNAVAILABLE_MESSAGE,
     };
   },
   async executeClaim() {
@@ -42,7 +36,7 @@ export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
       poolAddress: position.poolAddress,
       removeBps,
       claimAndClose,
-      transactionCount: 1,
+      transactionCount: 0,
     };
   },
   async executeRemove() {
