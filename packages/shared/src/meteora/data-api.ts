@@ -21,6 +21,7 @@ import type {
   MeteoraPortfolioQuery,
   MeteoraPosition,
   MeteoraPositionEvent,
+  PositionLedger, LedgerEventKind,
   MeteoraPositionQuery,
   MeteoraResult,
   MeteoraTokenRef,
@@ -175,6 +176,8 @@ interface RawPositions {
 }
 
 interface RawPositionHistory {
+  complete?: boolean
+  hasNext?: boolean
   events: Array<Record<string, unknown>>
 }
 
@@ -199,6 +202,26 @@ const numberString = (value: unknown): string | null => {
 const stringValue = (record: Record<string, unknown>, key: string, fallback = ''): string => {
   const value = record[key]
   return typeof value === 'string' ? value : fallback
+}
+
+function decimalString(value: unknown): string | null {
+  if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? String(value) : null
+  if (typeof value !== 'string' || !/^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)) return null
+  const n = Number(value)
+  if (!Number.isFinite(n) || (n === 0 && /[1-9]/.test(value.split(/[eE]/)[0]!))) return null
+  return value
+}
+
+function positionAmounts(pnl: unknown, prefix: 'balanceToken' | 'unclaimedFeeToken') {
+  function leg(side: 'X' | 'Y') {
+    const raw = (pnl as Record<string, unknown> | null)?.[prefix + side] as Record<string, unknown> | null
+    const usd = decimalString(raw?.usd)
+    return { amount: decimalString(raw?.amount), usd: usd === null ? null : Number(usd) }
+  }
+  const x = leg('X')
+  const y = leg('Y')
+  const sum = x.usd === null || y.usd === null ? null : x.usd + y.usd
+  return { x, y, totalUsd: Number.isFinite(sum) ? sum : null }
 }
 
 const nullableString = (record: Record<string, unknown>, key: string): string | null => {
@@ -649,8 +672,11 @@ export class MeteoraDataApiClient {
       maxPrice: stringValue(record, 'maxPrice', '0'),
       lowerBinId: numberValue(record, 'lowerBinId'),
       upperBinId: numberValue(record, 'upperBinId'),
-      activeBinId: typeof record.poolActiveBinId === 'number' ? record.poolActiveBinId : null,
-      activePrice: nullableString(record, 'poolActivePrice'),
+      activeBinId: typeof record.poolActiveBinId === 'number' && Number.isSafeInteger(record.poolActiveBinId)
+        ? record.poolActiveBinId : null,
+      activePrice: decimalString(record.poolActivePrice),
+      balances: positionAmounts(record.unrealizedPnl, 'balanceToken'),
+      unclaimedFees: positionAmounts(record.unrealizedPnl, 'unclaimedFeeToken'),
       isClosed: record.isClosed === true,
       isOutOfRange: booleanValue(record, 'isOutOfRange'),
       pnlUsd: stringValue(record, 'pnlUsd', '0'),
@@ -669,6 +695,65 @@ export class MeteoraDataApiClient {
         totalPages: Math.ceil(result.data.totalCount / Math.max(1, result.data.pageSize)),
         hasNext: result.data.hasNext,
       },
+      freshness: result.freshness,
+    }
+  }
+
+  async getPositionLedger(positionAddress: string): Promise<MeteoraResult<PositionLedger>> {
+    assertSolanaAddress(positionAddress, 'positionAddress')
+    const result = await this.request<RawPositionHistory>(
+      `/positions/${encodeURIComponent(positionAddress)}/historical`, {}, METEORA_CACHE_POLICY.positions,
+    )
+    const history = result.data
+    if (!Array.isArray(history?.events)) {
+      throw new MeteoraClientError('UPSTREAM_UNAVAILABLE', 'Missing position history events')
+    }
+    const integer = (value: unknown) => {
+      const text = decimalString(value)
+      return text !== null && Number.isSafeInteger(Number(text)) ? Number(text) : null
+    }
+    const kinds: Record<string, LedgerEventKind> = {
+      initializeposition: 'open', openposition: 'open', open: 'open', createposition: 'open',
+      addliquidity: 'add', deposit: 'add', add: 'add',
+      removeliquidity: 'remove', withdraw: 'remove', remove: 'remove',
+      claimfee: 'claim', claimfees: 'claim', claim: 'claim',
+      claimreward: 'reward', claimrewards: 'reward', reward: 'reward',
+      closeposition: 'close', close: 'close',
+    }
+    let partial = history.hasNext === true || history.complete === false
+    const events: PositionLedger['events'] = []
+    for (const item of history.events) {
+      if (!item || item.confirmed === false || item.status === 'failed' || item.status === 'pending') {
+        partial = true
+        continue
+      }
+      const position = stringValue(item, 'positionAddress')
+      if (position && position !== positionAddress) {
+        throw new MeteoraClientError('INVALID_ARGUMENT', 'History belongs to another position')
+      }
+      const type = stringValue(item, 'eventType').toLowerCase().replace(/[^a-z]/g, '')
+      const eventType = kinds[type] ?? 'unknown'
+      const eventId = item.eventId ?? item.eventIndex ?? item.logIndex
+      const event = {
+        positionAddress: position || positionAddress,
+        walletAddress: stringValue(item, 'userAddress') || stringValue(item, 'walletAddress'),
+        poolAddress: stringValue(item, 'poolAddress'),
+        signature: stringValue(item, 'signature'),
+        instructionIndex: integer(item.ixIndex ?? item.instructionIndex),
+        eventId: typeof eventId === 'number' || typeof eventId === 'string' ? String(eventId) : null,
+        eventType, blockTime: integer(item.blockTime), slot: integer(item.slot),
+        mintX: stringValue(item, 'mintX') || stringValue(item, 'tokenXMint') || stringValue(item, 'rewardMint') || null,
+        mintY: stringValue(item, 'mintY') || stringValue(item, 'tokenYMint') || null,
+        amountX: decimalString(item.amountX ?? item.rewardAmount), amountY: decimalString(item.amountY),
+        amountXUsd: decimalString(item.amountXUsd ?? item.rewardUsd), amountYUsd: decimalString(item.amountYUsd),
+        totalUsd: decimalString(item.totalUsd), removalFraction: decimalString(item.removalFraction),
+      }
+      if (!event.walletAddress || !event.poolAddress || !event.signature || event.instructionIndex === null ||
+        eventType === 'unknown') partial = true
+      events.push(event)
+    }
+    return {
+      data: { events, coverage: partial ? 'partial' : history.complete === true ? 'complete' : 'unknown' },
       freshness: result.freshness,
     }
   }

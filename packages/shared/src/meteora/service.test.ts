@@ -594,6 +594,34 @@ async function testListPoolsForPair(): Promise<void> {
   )
 }
 
+async function testPositionValues() {
+  const client = new MeteoraDataApiClient({ fetch: async () => Response.json({
+    positions: [{ positionAddress: 'first', unrealizedPnl: {
+      balanceTokenX: { amount: '0.000000001', usd: '2' },
+      balanceTokenY: { amount: '1.000001', usd: 0 },
+      unclaimedFeeTokenX: { amount: '-1', usd: '0.25' },
+      unclaimedFeeTokenY: { amount: 0, usd: '1usd' },
+    } }, { positionAddress: 'second', unrealizedPnl: {
+      balanceTokenX: { amount: '1e999', usd: -1 },
+      balanceTokenY: { amount: '', usd: 'NaN' },
+    } }, { positionAddress: 'third' }],
+  }) })
+  const { data } = await client.getPositions(pool.address, pool.token_x.address)
+  const [first, second, third] = data.items
+  assert.deepEqual(first?.balances, {
+    x: { amount: '0.000000001', usd: 2 }, y: { amount: '1.000001', usd: 0 }, totalUsd: 2,
+  })
+  assert.deepEqual(first?.unclaimedFees, {
+    x: { amount: null, usd: 0.25 }, y: { amount: '0', usd: null }, totalUsd: null,
+  })
+  const missing = { amount: null, usd: null }
+  for (const row of [second, third]) {
+    assert.deepEqual(row?.balances, { x: missing, y: missing, totalUsd: null })
+    assert.deepEqual(row?.unclaimedFees, row?.balances)
+  }
+}
+
+await testPositionValues()
 async function testVolumeHistory() {
   const realNow = Date.now
   const hour = Date.UTC(2026, 11, 18, 3) / 1000
@@ -664,6 +692,29 @@ async function testVolumeHistory() {
 }
 
 await testVolumeHistory()
+async function testPositionLedgerRead() {
+  let calls = 0
+  const client = new MeteoraDataApiClient({ fetch: async url => {
+    calls++
+    assert.match(String(url), new RegExp('/positions/' + pool.address + '/historical$'))
+    return Response.json({ events: [{
+      eventType: 'AddLiquidity', ixIndex: 0, signature: 'sig', userAddress: 'wallet',
+      positionAddress: pool.address, poolAddress: 'pair', amountX: '0.000000000000000000001', amountYUsd: '0',
+    }, { confirmed: false, eventType: 'ClosePosition' }] })
+  } })
+  const read = await client.getPositionLedger(pool.address)
+  assert.equal(read.data.coverage, 'partial')
+  assert.equal(read.data.events.length, 1)
+  assert.equal(read.data.events[0]?.eventType, 'add')
+  assert.equal(read.data.events[0]?.instructionIndex, 0)
+  assert.equal(read.data.events[0]?.amountX, '0.000000000000000000001')
+  assert.equal(read.data.events[0]?.amountY, null)
+  assert.equal(read.data.events[0]?.amountYUsd, '0')
+  assert.equal(read.data.events[0]?.blockTime, null)
+  assert.equal((await client.getPositionHistory(pool.address)).data[0]?.amountY, '0')
+  assert.equal(calls, 1)
+}
+await testPositionLedgerRead()
 await testDefaultFetchKeepsGlobalReceiver()
 await testPoolNormalizationAndCache()
 await testFarmAprApyRideOnPoolDetail()
