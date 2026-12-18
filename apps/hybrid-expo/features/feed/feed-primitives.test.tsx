@@ -1040,7 +1040,9 @@ test('Latest progressively groups overlapping pages, includes cutoff ties and ke
   });
   const view = await mount(List, { active: true, storageKey: 'a' });
   const groups = () => view.root.findByType('FlatList' as never).props.data;
+  assert.deepEqual(cursors, [null, 'second']);
   assert.equal(groups().length, 3);
+  assert.ok(textNodes(view).includes('Report a'), 'the first page is readable while the second is pending');
   await act(async () => finish());
   assert.deepEqual(cursors, [null, 'second', 'third']);
   assert.deepEqual(Array.from(groups(), (g: any) => Array.from(g.items, (post: any) => post.id)), [['b'], ['a', 'y', 'x'], ['c']]);

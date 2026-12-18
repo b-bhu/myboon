@@ -52,7 +52,7 @@ export async function timeline(signal: AbortSignal, cursor?: string | null, ids?
       .filter(post => !ids || ids.includes(post.id)).map(post => parsePost({ ...post, imageUrl: post.imageUrl ?? null, body: '', chart: null, asset: null, actions: [] }));
     return { updates, nextCursor: null };
   }
-  const query = ids ? 'ids=' + encodeURIComponent(ids.join(',')) : 'limit=30' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+  const query = ids ? 'ids=' + encodeURIComponent(ids.join(',')) : 'limit=15' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
   const result = await fetchWithTimeout(resolveApiBaseUrl() + '/latest-updates/timeline?' + query, { signal });
   // Older API installations only expose a bounded public list. A cursor
   // cannot be translated, and a server error must still surface for retry.
