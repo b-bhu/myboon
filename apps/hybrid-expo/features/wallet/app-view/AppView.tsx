@@ -34,6 +34,7 @@ import { useWalletSummary } from '@/features/wallet/useWalletSummary';
 import type { MovePrefill } from '@/features/wallet/move-prefill';
 import { MeteoraAppTop } from './MeteoraAppTop';
 import { MeteoraMark } from './MeteoraMark';
+import { RecentPositions } from './MeteoraPerformance';
 import { MeteoraPositionsTab } from './MeteoraPositionsTab';
 import { PhoenixAppTop } from './PhoenixAppTop';
 import { PhoenixOrdersTab } from './PhoenixOrdersTab';
@@ -247,6 +248,7 @@ export const AppView = memo(function AppView({
               pools={pools}
             />
           </View>
+          {solana && <RecentPositions key={solana} wallet={solana} />}
         </ScrollView>
       ) : app === 'pacifica' ? (
         <PacificaExit key={solana} owner={solana} onOpenMove={onOpenMove} />
