@@ -1008,8 +1008,11 @@ export function createMeteoraExecutionController(
     );
 
     if (pending.steps.length === 0) {
+      // An existing account predates a claim, withdrawal or deposit. Its
+      // presence cannot prove that a signature-less wallet handoff landed.
+      const existingPosition = ['claim', 'remove_liquidity', 'add_liquidity'].includes(pending.action);
       let visible = false;
-      if (options?.reconcile) {
+      if (!existingPosition && options?.reconcile) {
         try {
           visible = (await options.reconcile(reconcileContext(pending))) === true;
         } catch {
@@ -1038,7 +1041,8 @@ export function createMeteoraExecutionController(
         );
       }
       if (
-        pending.preparedLastValidBlockHeight !== null
+        !existingPosition && pending.action !== 'close_position'
+        && pending.preparedLastValidBlockHeight !== null
         && dependencies.connection.getBlockHeight
       ) {
         const currentBlockHeight = await dependencies.connection.getBlockHeight(commitment);
@@ -1076,7 +1080,7 @@ export function createMeteoraExecutionController(
       await persistBestEffort(pendingStore, pending);
       const executionError: MeteoraExecutionError = {
         code: 'CONFIRMATION_UNKNOWN',
-        message: 'Wallet handoff began, but no signature was saved. Checking the public resource before any retry.',
+        message: 'Wallet handoff began without a saved signature. Check wallet activity before taking any further action.',
         retryable: true,
       };
       emitProgress(
