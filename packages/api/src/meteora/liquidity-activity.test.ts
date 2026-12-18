@@ -84,7 +84,7 @@ test('legacy and nested v0 events are scoped, exact, distinct and newest first',
   assert.deepEqual(result.events.map(e => e.id), ['nested:0.0:0', 'legacy:0:2', 'legacy:0:0'])
   assert.deepEqual(result.events[0], {
     id: 'nested:0.0:0', signature: 'nested', kind: 'withdrawal', slot: 5, at: '2023-11-14T22:13:20.000Z',
-    actor: key(4), owner: null, positionAddress: key(5), mintX: key(2), mintY: key(3),
+    actor: key(4), owner: null, classification: null, positionAddress: key(5), mintX: key(2), mintY: key(3),
     amountX: '12345678901.23456789', amountY: '0', valueUsd: null,
   })
 })
