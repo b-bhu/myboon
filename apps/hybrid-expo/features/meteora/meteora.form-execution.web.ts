@@ -607,5 +607,5 @@ function isExecutionConnection(value: unknown): value is Connection {
     && typeof value === 'object'
     && 'getLatestBlockhash' in value
     && 'simulateTransaction' in value
-    && 'confirmTransaction' in value;
+    && 'getSignatureStatuses' in value;
 }

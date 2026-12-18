@@ -118,7 +118,9 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
   // Empty list (#1157, mock frame `Your Meteora > empty`): the left-aligned
   // message with the gold-outline Browse pools button, then the Earning now
   // list — which draws nothing while loading, when failed, or empty.
-  if (positions.length === 0) {
+  // Keep Manage's result mounted until the user dismisses it, even when
+  // confirmation removes the last open row immediately.
+  if (positions.length === 0 && managed === null) {
     return (
       <View>
         <View style={styles.emptyBlock}>

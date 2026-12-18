@@ -524,6 +524,7 @@ export class MeteoraDataApiClient {
         sort_direction: query.sortDirection ?? 'desc',
       },
       METEORA_CACHE_POLICY.portfolio,
+      query.refresh,
     )
 
     const total = result.data.total ?? {}
@@ -589,6 +590,7 @@ export class MeteoraDataApiClient {
         page_size: Math.min(METEORA_MAX_PAGE_SIZE.positions, Math.max(1, query.pageSize ?? 20)),
       },
       METEORA_CACHE_POLICY.positions,
+      query.refresh,
     )
 
     const items = result.data.positions.map((record) => ({
@@ -740,8 +742,13 @@ export class MeteoraDataApiClient {
     path: string,
     query: Record<string, string | number | boolean | undefined>,
     policy: CachePolicy,
+    refresh = false,
   ): Promise<MeteoraResult<T>> {
     const url = this.buildUrl(path, query)
+    if (refresh) {
+      this.cache.delete(url)
+      this.inFlight.delete(url)
+    }
     const now = Date.now()
     const cached = this.cache.get(url)
     if (cached && now < cached.expiresAt) {
@@ -763,6 +770,8 @@ export class MeteoraDataApiClient {
 
     const request = this.fetchWithRetry<T>(url)
       .then((value) => {
+        // An older response must not overwrite a newer post-mutation read.
+        if (this.inFlight.get(url) !== request) return value
         const fetchedAt = Date.now()
         this.cache.set(url, {
           value,
@@ -772,7 +781,9 @@ export class MeteoraDataApiClient {
         })
         return value
       })
-      .finally(() => this.inFlight.delete(url))
+      .finally(() => {
+        if (this.inFlight.get(url) === request) this.inFlight.delete(url)
+      })
 
     this.inFlight.set(url, request)
 

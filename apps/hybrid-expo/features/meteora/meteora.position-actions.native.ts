@@ -74,11 +74,16 @@ export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
   },
 
   async executeRemove(context, preview, onProgress) {
+    if (preview.poolAddress !== context.pool.address) throw new Error('The selected pool changed. Refresh the position.');
+    approvalClient.clearCache();
     const approvedPool = await approvalClient.getPool(preview.poolAddress);
-    if (!approvedPool.data.approvedByMeteora) {
+    if (!approvedPool.data.approvedByMeteora || approvedPool.freshness.state === 'stale') {
       throw new Error('This pool is no longer approved with fresh Meteora data. Refresh before execution.');
     }
     const position = await sdk.getPosition(preview.poolAddress, preview.positionAddress);
+    if (position.positionData.owner.toBase58() !== context.walletAddress) {
+      throw new Error('The connected wallet does not own this position.');
+    }
     const lowerBinId = position.positionData.lowerBinId;
     const upperBinId = position.positionData.upperBinId;
     return runExecution(context, {
@@ -306,7 +311,7 @@ function isExecutionConnection(value: unknown): value is Connection {
     && typeof value === 'object'
     && 'getLatestBlockhash' in value
     && 'simulateTransaction' in value
-    && 'confirmTransaction' in value;
+    && 'getSignatureStatuses' in value;
 }
 
 export type { MeteoraPositionSummary, MeteoraClaimPreview, MeteoraRemovePreview };
