@@ -12,7 +12,7 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { usePrivy, useEmbeddedEthereumWallet, useRecoverEmbeddedWallet } from '@privy-io/expo';
-import { recoverEmbedded, withWalletTimeout } from '@/hooks/embeddedSetup';
+import { createEvmOnce, recoverEmbedded, withWalletTimeout } from '@/hooks/embeddedSetup';
 import { logChainEvent, logChainState } from '@/features/chain/chain.debug';
 
 export interface PrivyEvmWalletState {
@@ -84,12 +84,10 @@ export function usePrivyEvmWallet(): PrivyEvmWalletState {
   const { recover } = useRecoverEmbeddedWallet();
   const session = useRef({ owner: user?.id, recover });
   session.current = { owner: user?.id, recover };
-  const [isProvisioning, setIsProvisioning] = useState(false);
-  // Dedupe concurrent provision() calls — two features activating EVM in the
-  // same tick must not race two create() calls into two wallets.
-  const inflightRef = useRef<Promise<string> | null>(null);
+  const [provisioningOwner, setProvisioningOwner] = useState<string | null>(null);
 
   const authenticated = isReady && !!user;
+  const isProvisioning = authenticated && provisioningOwner === user.id;
   const createWallet = ethereumWallet.create;
 
   // Two different questions, deliberately kept apart:
@@ -195,30 +193,20 @@ export function usePrivyEvmWallet(): PrivyEvmWalletState {
     if (addressRef.current) return addressRef.current;
     if (recordedEvmAddressRef.current) throw new Error('Wallet recovery required');
     if (!create) throw new Error('Privy embedded EVM wallets are unavailable.');
-    if (inflightRef.current) return inflightRef.current;
-
-    const pending = (async () => {
-      setIsProvisioning(true);
-      try {
+    setProvisioningOwner(owner);
+    try {
+      const address = await withWalletTimeout(createEvmOnce(owner, async () => {
         const { user: updated } = await create();
-        if (session.current.owner !== owner) throw new Error('Account changed');
-        // `create()` resolves with the updated user before the hook's `wallets`
-        // array re-renders, so read the address off the returned user rather
-        // than waiting a tick for hook state.
+        // The hook may publish the signer a render after create() resolves.
         const created = findEmbeddedEvmAddress(updated?.linked_accounts);
-        logChainEvent('evm.provision', 'create() resolved', { created });
-        if (!created) {
-          throw new Error('EVM wallet creation did not return an address.');
-        }
+        if (!created) throw new Error('EVM wallet creation did not return an address.');
         return created;
-      } finally {
-        setIsProvisioning(false);
-        inflightRef.current = null;
-      }
-    })();
-
-    inflightRef.current = pending;
-    return pending;
+      }));
+      if (session.current.owner !== owner) throw new Error('Account changed');
+      return address;
+    } finally {
+      setProvisioningOwner((current) => current === owner ? null : current);
+    }
     // Every value this reads is a ref, so the callback is stable by design —
     // callers can depend on it without re-running on each Privy render.
   }, []);

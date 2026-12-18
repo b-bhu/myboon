@@ -15,6 +15,17 @@ export type SolanaSetup = {
 const pending = new Map<string, Promise<void>>();
 const creating = new Map<string, Promise<unknown>>();
 const recovering = new Map<string, Promise<void>>();
+const creatingEvm = new Map<string, Promise<string>>();
+
+// The account sheet and app-open backfill use separate hook instances. A
+// timeout releases the UI, but a retry must still join the original SDK call.
+export function createEvmOnce(owner: string, create: () => Promise<string>): Promise<string> {
+  const active = creatingEvm.get(owner);
+  if (active) return active;
+  const task = create().finally(() => creatingEvm.delete(owner));
+  creatingEvm.set(owner, task);
+  return task;
+}
 
 export function recoverEmbedded(owner: string, recover: () => Promise<void>): Promise<void> {
   const existing = recovering.get(owner);

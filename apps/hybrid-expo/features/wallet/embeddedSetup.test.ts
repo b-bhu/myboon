@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ensureSolana, type SolanaSetup } from '../../hooks/embeddedSetup';
+import { createEvmOnce, ensureSolana, type SolanaSetup } from '../../hooks/embeddedSetup';
 
 function fixture(status: SolanaSetup['status']) {
   const calls: string[] = [];
@@ -92,4 +92,17 @@ test('a timeout followed by retry cannot race a second create', async () => {
   finish();
   await retry;
   assert.deepEqual(calls, ['create']);
+});
+
+test('EVM backfill and manual setup join only requests for the same account', async () => {
+  let calls = 0;
+  const create = async () => { calls++; return 'address-a'; };
+  const first = createEvmOnce('a', create);
+  const again = createEvmOnce('a', create);
+  const other = createEvmOnce('b', async () => 'address-b');
+  assert.deepEqual(await Promise.all([first, again, other]), ['address-a', 'address-a', 'address-b']);
+  assert.equal(calls, 1);
+  await assert.rejects(createEvmOnce('a', async () => { throw new Error('Unavailable'); }));
+  assert.equal(await createEvmOnce('a', create), 'address-a');
+  assert.equal(calls, 2);
 });
