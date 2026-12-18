@@ -650,10 +650,13 @@ export function MeteoraPoolPhaseTwoScreen({
         const result = await meteoraClient.getPositions(pool.address, wallet.address!, {
           status: 'open',
           page: 1,
-          pageSize: 20,
+          pageSize: 100,
+          refresh: true,
         });
         if (cancelled) return;
-        const match = result.data.items.find((item) => item.address === positionAddress);
+        if (result.freshness.state === 'stale') throw new Error('Refresh this position before adding funds.');
+        const { visible } = meteoraPositionSync.reconcile(wallet.address!, pool.address, result.data.items);
+        const match = visible.find((item) => item.address === positionAddress && !item.isClosed);
         if (!match) {
           setAddModeLookup({
             key: addModeKey,
