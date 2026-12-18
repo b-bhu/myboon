@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { MeteoraPoolDetail, MeteoraVolumeBucket, MeteoraResult } from '@myboon/shared/meteora';
+import { METEORA_SCREEN_MARGIN } from '../meteora.layout';
 import { formatUsdCompact } from '@/lib/format';
 import { dailyBars, currentRead } from '../meteora.chart-adapter';
 import { sampledLiquidity } from '../meteora.liquidity-distribution';
@@ -88,7 +89,7 @@ export function PoolCharts({ pool, adapter, inverted, children }: {
       {!observed ? <Text style={s.note}>No {mode.toLowerCase()} observations</Text> : <>
         <View style={s.row}>
           <Text style={s.total}>{total == null ? observed + '/24 hours' : formatUsdCompact(String(total))}</Text>
-          <Text style={s.note}>{total == null ? 'Incomplete · gaps marked ×' : '24h total'}</Text>
+          <Text style={s.note}>{total == null ? 'Incomplete · gaps marked ×' : 'Last 24 complete hours'}</Text>
         </View>
         <Text style={s.note}>{mode} · hourly USD · peak {formatUsdCompact(String(peak))}</Text>
         <Bars heights={heights} />
@@ -97,7 +98,7 @@ export function PoolCharts({ pool, adapter, inverted, children }: {
     </>;
   }
   return <>
-    <PoolTabs options={modes} value={mode} select={setMode} />
+    <View style={s.inset}><PoolTabs options={modes} value={mode} select={setMode} /></View>
     <View style={mode === 'Price' ? undefined : { display: 'none' }}>{children}</View>
     {mode !== 'Price' && <View style={s.panel}>{panel()}</View>}
   </>;
@@ -124,7 +125,8 @@ const s = StyleSheet.create({
   total: { fontSize: 22, fontWeight: '800', color: c.text },
   note: { fontSize: 12, color: c.textDim },
   warning: { fontSize: 13, paddingVertical: 8, color: c.accent },
-  panel: { minHeight: 260, gap: 8, justifyContent: 'center' },
+  inset: { marginHorizontal: METEORA_SCREEN_MARGIN },
+  panel: { marginHorizontal: METEORA_SCREEN_MARGIN, minHeight: 260, gap: 8, justifyContent: 'center' },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   plot: { height: 174, flexDirection: 'row', gap: 1, borderBottomWidth: 1, borderColor: c.border },
   marker: { backgroundColor: METEORA_TINTS.warning, borderTopWidth: 3, borderColor: c.accent },

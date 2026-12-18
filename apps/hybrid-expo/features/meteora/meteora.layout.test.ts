@@ -124,7 +124,7 @@ describe('meteora layout gutters (#1110)', () => {
     );
     assert.match(
       screen.text,
-      /positionsBody: pool \? \(\s*<View style=\{styles\.screenSideMargin\}>/,
+      /<\/PoolCharts>\s*<View style=\{styles\.screenSideMargin\}>[\s\S]*?<MeteoraPoolPositions\b[\s\S]*?<PoolMetrics\b[\s\S]*?<PoolActivity\b/,
       `${screen.file}: the block below the chart must sit inside the gutter`,
     );
     assert.match(

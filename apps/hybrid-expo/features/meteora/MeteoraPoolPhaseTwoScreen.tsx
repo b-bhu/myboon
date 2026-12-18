@@ -1888,7 +1888,7 @@ export function MeteoraPoolPhaseTwoScreen({
       ) : pool && pool.address === poolAddress ? (
         <>
           <MeteoraPoolNumbers pool={pool} window={poolWindow} loading={!pool} />
-          <PoolCharts key={pool.address} pool={pool} adapter={adapter} inverted={priceInverted}>
+          <PoolCharts key={`charts:${pool.address}`} pool={pool} adapter={adapter} inverted={priceInverted}>
             <MeteoraPriceChart
               poolAddress={pool.address}
               currentPrice={chartCurrentPrice}
@@ -1897,13 +1897,15 @@ export function MeteoraPoolPhaseTwoScreen({
               height={208}
             />
           </PoolCharts>
-          {walletAddressOrNull && <MeteoraPoolPositions
-            key={pool.address + ':' + walletAddressOrNull}
-            pool={pool} walletAddress={walletAddressOrNull}
-            refreshNonce={walletBalanceNonce} onShortcut={setShortcut}
-          />}
-          <PoolMetrics pool={pool} />
-          <PoolActivity key={pool.address} pool={pool.address} x={pool.tokenX} y={pool.tokenY} />
+          <View style={styles.screenSideMargin}>
+            {walletAddressOrNull && <MeteoraPoolPositions
+              key={pool.address + ':' + walletAddressOrNull}
+              pool={pool} walletAddress={walletAddressOrNull}
+              refreshNonce={walletBalanceNonce} onShortcut={setShortcut}
+            />}
+            <PoolMetrics pool={pool} />
+            <PoolActivity key={pool.address} pool={pool.address} x={pool.tokenX} y={pool.tokenY} />
+          </View>
         </>
       ) : null}
     </View>
@@ -2503,12 +2505,12 @@ export function MeteoraPoolPhaseTwoScreen({
             connected: true as const,
             buttons: !positionAddress && matchesPosition(poolAddress, walletAddressOrNull, shortcut) ? [
               { label: 'Create position', variant: 'outline', disabled: executionBusy || poolDetailState !== 'loaded' },
-              { label: 'Manage your position', variant: 'primary', opensSheet: false, onPress: shortcut?.open,
+              { label: 'Manage your position', variant: 'outline', opensSheet: false, onPress: shortcut?.open,
                 disabled: executionBusy || poolDetailState !== 'loaded' },
             ] : [
               {
                 label: addModePosition ? 'Add liquidity' : 'Create position',
-                variant: 'primary' as const,
+                variant: 'outline' as const,
                 // #1126: the bar stays disabled until the pool is loaded —
                 // also during the could-not-load and not-available states.
                 disabled: executionBusy || poolDetailState !== 'loaded',
