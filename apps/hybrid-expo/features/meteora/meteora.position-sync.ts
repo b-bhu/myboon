@@ -5,11 +5,13 @@ type Change = {
   pool: string;
   address: string;
   state: 'opened' | 'closed';
+  signature?: string;
 };
 
 export const positionRefreshDelays = [2_000, 5_000, 10_000, 20_000];
 
 export function createPositionSync(now = Date.now) {
+  const listeners = new Set<(change: Change) => void>();
   const recent = new Map<string, Change & { until: number }>();
   function prune() {
     const time = now();
@@ -19,9 +21,14 @@ export function createPositionSync(now = Date.now) {
   }
 
   return {
+    subscribe(listener: (change: Change) => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
     confirmed(change: Change) {
       prune();
       recent.set(`${change.wallet}:${change.pool}:${change.address}`, { ...change, until: now() + 120_000 });
+      for (const listener of listeners) listener(change);
     },
     reconcile<T extends { address: string }>(wallet: string, pool: string | null, items: T[]) {
       prune();

@@ -129,7 +129,7 @@ export const AppView = memo(function AppView({
 
   // The Meteora positions' data (#901): the pools come from the same
   // summary slot, and the positions hook stays its own call.
-  const { positions, loading, error, retry } = useMeteoraPositions(isMeteora ? solana : null);
+  const { positions, loading, error, retry, hasMore } = useMeteoraPositions(isMeteora ? solana : null);
   const pools = useMemo(
     () => summaryState.summary?.apps.meteora.summary?.pools ?? [],
     [summaryState.summary],
@@ -235,6 +235,10 @@ export const AppView = memo(function AppView({
               stale. */}
           <View style={{ opacity: tabBodyOpacity(stale) }}>
             <MeteoraPositionsTab
+              key={solana}
+              walletAddress={solana}
+              hasMore={hasMore}
+              stale={stale}
               positions={positions}
               loading={loading}
               error={error}
