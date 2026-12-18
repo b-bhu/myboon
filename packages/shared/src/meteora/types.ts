@@ -620,3 +620,56 @@ export interface MeteoraTransactionPlan {
   expiresAt: string | null
   steps: MeteoraTransactionPlanStep[]
 }
+
+export type LedgerEventKind = 'open' | 'add' | 'remove' | 'claim' | 'reward' | 'close' | 'unknown'
+export interface PositionLedgerEvent {
+  walletAddress: string
+  poolAddress: string
+  positionAddress: string
+  signature: string
+  instructionIndex: number | null
+  eventId: string | null
+  eventType: LedgerEventKind
+  blockTime: number | null
+  slot: number | null
+  mintX: string | null
+  mintY: string | null
+  amountX: string | null
+  amountY: string | null
+  amountXUsd: string | null
+  amountYUsd: string | null
+  totalUsd: string | null
+  removalFraction: string | null
+}
+
+export interface PositionLedger {
+  events: PositionLedgerEvent[]
+  coverage: 'complete' | 'partial' | 'unknown'
+}
+
+export interface LedgerFeeEvidence {
+  signature: string
+  payer: string
+  feeLamports: string | null
+  allocated: boolean
+  blockTime: number | null
+}
+
+export interface LedgerMark {
+  mint: string
+  blockTime: number
+  usd: string
+}
+
+export interface PositionLedgerInput extends PositionLedger {
+  wallet: string
+  pool: string
+  position: string
+  marks: readonly LedgerMark[]
+  feeEvidence: readonly LedgerFeeEvidence[]
+  remaining: {
+    principalUsd: string | null
+    unclaimedUsd: string | null
+    blockTime: number
+  } | null
+}
