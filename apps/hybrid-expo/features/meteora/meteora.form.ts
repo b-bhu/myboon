@@ -67,6 +67,8 @@ export interface MeteoraExecutionWarning {
 }
 
 export interface MeteoraPhaseTwoPreview {
+  reviewedCosts?: import('@myboon/shared/meteora').MeteoraCreatePositionCostEstimate;
+  liquiditySlippageBps?: number;
   id: string;
   kind: MeteoraExecutionTab;
   createdAt: string;

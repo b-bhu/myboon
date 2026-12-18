@@ -102,6 +102,7 @@ test('slow create pricing gets a fresh review window and reuses only the wallet-
   t.mock.method(sdk.connection, 'getMinimumBalanceForRentExemption', async () => 1000)
   t.mock.method(sdk.connection, 'getLatestBlockhash', async () => ({ blockhash: poolAddress }))
   t.mock.method(sdk.connection, 'getFeeForMessage', async () => ({ value: 10000 }))
+  let reviewed: import('./types.js').MeteoraCreatePositionCostEstimate
   const prepare = async () => {
     const draft = await sdk.previewCreatePosition({
       poolAddress, strategy: 'spot', depositMode: 'two_token', tokenXAmount: '0.009', tokenYAmount: '0.50',
@@ -111,6 +112,7 @@ test('slow create pricing gets a fresh review window and reuses only the wallet-
     assert.throws(() => assertPreviewUsable(draft), { code: 'PREVIEW_EXPIRED' })
     assert.notEqual(result.preview.previewId, draft.previewId)
     assert.equal(Date.parse(result.preview.expiresAt) - Date.now(), 30_000)
+    reviewed = result.estimate
     return result.preview
   }
   const preview = await prepare()
@@ -127,6 +129,13 @@ test('slow create pricing gets a fresh review window and reuses only the wallet-
   const expired = await prepare()
   t.mock.timers.tick(30_000)
   await assert.rejects(sdk.buildCreatePositionFromPreview({ walletAddress, preview: expired }), { code: 'PREVIEW_EXPIRED' })
+  const changed = await prepare()
+  await assert.rejects(sdk.buildReviewedPosition({
+    walletAddress, preview: changed, reviewed: { ...reviewed!, maximumNetworkFeeLamports: '0' },
+  }), { code: 'PREVIEW_INPUT_CHANGED' })
+  const same = await prepare()
+  const matched = await sdk.buildReviewedPosition({ walletAddress, preview: same, reviewed: reviewed! })
+  assert.equal(matched.plan?.previewId, same.previewId)
   const moved = await prepare()
   binId += 4
   await assert.rejects(sdk.buildCreatePositionFromPreview({ walletAddress, preview: moved }), { code: 'POOL_STATE_CHANGED' })

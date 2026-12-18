@@ -53,6 +53,7 @@ export interface MeteoraPositionReviewStepProps {
   comesBack?: string | null;
   /** getMeteoraPreviewCta's busy label while the action runs, else null. */
   busyLabel?: string | null;
+  inline?: boolean;
   onBack: () => void;
   onConfirm: () => void;
 }
@@ -99,13 +100,14 @@ export function MeteoraPositionReviewStep({
   setAside,
   comesBack,
   busyLabel,
+  inline = false,
   onBack,
   onConfirm,
 }: MeteoraPositionReviewStepProps) {
   const warnings = preview?.warnings ?? [];
   const blockingWarning = warnings.some((warning) => warning.blocking);
   const swipeDisabled = confirmDisabled || !preview || !!blockerMessage || blockingWarning;
-  const swipeLabel = busyLabel ?? SWIPE_LABEL;
+  const swipeLabel = busyLabel ?? (inline ? 'Swipe to open position' : SWIPE_LABEL);
 
   const rows = preview
     ? reviewRows({ pool, preview, strategy, amountX, amountY, addMode, costs, setAside, comesBack })
@@ -119,11 +121,25 @@ export function MeteoraPositionReviewStep({
   // the final Set aside row carry none.
   const body: { key: string; bordered: boolean; node: ReactNode }[] = [];
   if (preview) {
+    if (inline && pool) {
+      const total = Number(amountX || '0') * Number(preview.currentPrice) + Number(amountY || '0');
+      const value = Number.isFinite(total) && total > 0 && Number(preview.currentPrice) > 0
+        ? `≈ ${total.toLocaleString('en-US', { maximumSignificantDigits: 7 })} ${pool.tokenY.symbol}` : NO_DATA;
+      body.push({ key: 'deposit', bordered: true, node: <FactRow row={{ key: 'deposit', label: 'Deposit', value }} bordered /> });
+      headerRows.push({
+        key: 'execution', label: 'Slippage · transactions',
+        value: `${Number(preview.liquiditySlippageBps) / 100}% · ${preview.transactionCount}`,
+      });
+    }
     for (const row of headerRows) body.push({ key: row.key, bordered: true, node: <FactRow row={row} bordered /> });
     if (costsUnavailable) {
       body.push({ key: 'costs-unavailable', bordered: false, node: <Text style={styles.unavailable}>{COST_UNAVAILABLE}</Text> });
     } else {
-      for (const row of costRows) body.push({ key: row.key, bordered: true, node: <FactRow row={row} bordered /> });
+      for (const row of costRows) {
+        const fact = inline && row.label.startsWith('Bin-array') ? { ...row, sub: 'Nonrefundable setup' }
+          : inline && row.sub ? { ...row, sub: 'Refundable rent' } : row;
+        body.push({ key: row.key, bordered: true, node: <FactRow row={fact} bordered /> });
+      }
     }
     if (setAsideRow) {
       body.push({ key: setAsideRow.key, bordered: false, node: <FactRow row={setAsideRow} bordered={false} /> });
@@ -142,8 +158,8 @@ export function MeteoraPositionReviewStep({
   }
 
   return (
-    <View testID="meteora-review-step">
-      <View style={styles.header}>
+    <View testID={inline ? 'meteora-inline-deposit' : 'meteora-review-step'}>
+      {!inline && <View style={styles.header}>
         <Pressable
           onPress={onBack}
           style={styles.backButton}
@@ -154,7 +170,7 @@ export function MeteoraPositionReviewStep({
           <MaterialIcons name="chevron-left" size={22} color={METEORA_COLORS.text} />
         </Pressable>
         <Text style={styles.title} accessibilityRole="header">Review</Text>
-      </View>
+      </View>}
 
       {blockerMessage || warnings.length ? (
         <View style={styles.strips}>

@@ -619,6 +619,22 @@ export class MeteoraSdkClient {
     return { preview, estimate }
   }
 
+  /** Reprice the exact unsigned bundle before the controller refreshes its signing blockhash. */
+  async buildReviewedPosition(input: {
+    walletAddress: string
+    preview: MeteoraCreatePositionPreview
+    reviewed: MeteoraCreatePositionCostEstimate
+  }): Promise<MeteoraTransactionBundle> {
+    const { bundle, estimate } = await this.priceCreatePosition(input)
+    assertPreviewUsable(input.preview)
+    if (!estimate.complete || estimate.maximumNetworkFeeLamports === null
+      || (Object.keys(estimate) as (keyof MeteoraCreatePositionCostEstimate)[])
+        .some(key => estimate[key] !== input.reviewed[key])) {
+      throw new MeteoraClientError('PREVIEW_INPUT_CHANGED', 'Position costs changed. Refresh and confirm the new estimate.')
+    }
+    return bundle
+  }
+
   private async priceCreatePosition(input: {
     walletAddress: string
     preview: MeteoraCreatePositionPreview

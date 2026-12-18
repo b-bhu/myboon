@@ -39,3 +39,25 @@ export function isMeteoraReviewCurrent(
     && !preview.warnings.some((warning) => warning.blocking)
     && Date.parse(preview.expiresAt) > (context.nowMs ?? Date.now());
 }
+
+/** Bind a gesture to immutable displayed economics, even if a provider reuses its quote id. */
+export function depositConsentKey(review: MeteoraPositionReview) {
+  const { preview } = review;
+  return JSON.stringify([
+    review.walletAddress, review.pool.address, review.inputKey, review.amountX, review.amountY,
+    review.strategy, preview.id, preview.createdAt, preview.expiresAt,
+    preview.minBinId, preview.maxBinId, preview.executableMinPrice, preview.executableMaxPrice,
+    preview.requiredAmountX, preview.requiredAmountY, preview.currentPrice, preview.liquiditySlippageBps,
+    preview.nativeReserve, preview.reviewedCosts, review.costs, preview.transactionCount,
+  ]);
+}
+
+export function missingDepositCost(preview: MeteoraPhaseTwoPreview): string | null {
+  const costs = preview.reviewedCosts;
+  if (!costs || !costs.complete || costs.tokenAccountRentLamports == null) return 'Token account rent unavailable';
+  if (costs.maximumNetworkFeeLamports == null) return 'Network fee unavailable';
+  if (!preview.nativeReserve || !Number.isFinite(Number(preview.nativeReserve))) return 'Total SOL estimate unavailable';
+  if (!Number.isInteger(preview.liquiditySlippageBps)) return 'Slippage unavailable';
+  if (!Number.isInteger(preview.transactionCount) || preview.transactionCount < 1) return 'Transaction count unavailable';
+  return null;
+}

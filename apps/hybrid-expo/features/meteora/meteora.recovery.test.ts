@@ -105,3 +105,14 @@ test('same-scope dependency cleanup restarts a finished pending poll without cle
   assert.equal(coordinator.beginAttempt(), null);
   assert.equal(second.isCurrent(), true);
 });
+
+test('retry after a failed build checks for a pending signature before another consent', () => {
+  const { coordinator } = fixture();
+  coordinator.beginAttempt();
+  const run = coordinator.beginExecution();
+  coordinator.requestRecheck();
+  assert.equal(coordinator.beginAttempt(), null);
+  run.finish(null);
+  coordinator.requestRecheck();
+  assert.ok(coordinator.beginAttempt());
+});

@@ -250,7 +250,7 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
         // The approval API and the on-chain active-bin check are independent.
         // Both must succeed before simulation or any wallet interaction.
         const [bundle] = await Promise.all([
-          buildFromPreview(sourcePreview, context.walletAddress),
+          buildFromPreview(sourcePreview, context.walletAddress, preview.reviewedCosts),
           sourcePreview.kind === 'create_position' ? checkApproval() : null,
         ]);
         return executionBundle(bundle);
@@ -410,7 +410,9 @@ async function normalizePreview(
       : {}),
     spendableBalanceX: balances.x?.display,
     spendableBalanceY: balances.y?.display,
-    transactionCount: source.transactionPlan.expectedSteps.length,
+    reviewedCosts: costEstimate ?? undefined,
+    liquiditySlippageBps: source.defaults.liquiditySlippageBps,
+    transactionCount: costEstimate?.transactionCount ?? source.transactionPlan.expectedSteps.length,
     costs: costEstimate ? [
       { label: 'Position rent', value: `${formatLamports(costEstimate.positionRentLamports)} SOL`, refundable: true },
       { label: 'Position extension rent', value: `${formatLamports(costEstimate.positionReallocRentLamports)} SOL`, refundable: true },
@@ -496,10 +498,12 @@ function percentDistance(value: string, current: string): string {
   return `${percent >= 0 ? '+' : ''}${percent.toFixed(2)}%`;
 }
 
-async function buildFromPreview(source: SharedPreview, walletAddress: string | null) {
+async function buildFromPreview(source: SharedPreview, walletAddress: string | null,
+  reviewed?: MeteoraPhaseTwoPreview['reviewedCosts']) {
   if (!walletAddress) throw new Error('Connect a Solana wallet before building.');
   if (source.kind === 'create_position') {
-    return sdk.buildCreatePositionFromPreview({ walletAddress, preview: source });
+    if (!reviewed) throw new Error('Position costs unavailable. Refresh the preview.');
+    return sdk.buildReviewedPosition({ walletAddress, preview: source, reviewed });
   }
   if (source.kind === 'limit_order') {
     return sdk.buildLimitOrderFromPreview({ walletAddress, preview: source });
