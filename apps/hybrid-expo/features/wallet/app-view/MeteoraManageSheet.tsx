@@ -106,7 +106,7 @@ export function MeteoraManageSheet({
   const [strip, setStrip] = useState<ManageStrip | null>(null);
 
   const dollarLine = manageDollarLine(option, {
-    feesUsd: position.poolUnclaimedFeesUsd,
+    feesUsd: position.unclaimedFees?.totalUsd ?? null,
     valueUsd,
     preset,
   });
@@ -144,7 +144,7 @@ export function MeteoraManageSheet({
       setProgress(null);
       if ((result.state === 'confirmed' || result.state === 'syncing') && option === 'close' && context.walletAddress) {
         meteoraPositionSync.confirmed({
-          wallet: context.walletAddress, pool: position.poolAddress, address: position.address, state: 'closed',
+          wallet: context.walletAddress, pool: position.poolAddress, address: position.address, state: 'closed', signature: result.signature,
         });
       }
       if (outcome.reload) {

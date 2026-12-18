@@ -26,3 +26,14 @@ test('an open waits for a real row and a subsequent close supersedes that expect
   sync.confirmed({ ...change, state: 'closed' });
   assert.deepEqual(sync.reconcile('w', 'p', []), { visible: [], pending: false });
 });
+
+test('confirmed close notifies detail once and preserves the signature', () => {
+  const sync = createPositionSync();
+  const signatures: (string | undefined)[] = [];
+  const unsubscribe = sync.subscribe(change => signatures.push(change.signature));
+  const close = { wallet: 'w', pool: 'p', address: 'x', state: 'closed' as const, signature: 'confirmed' };
+  sync.confirmed(close);
+  unsubscribe();
+  sync.confirmed(close);
+  assert.deepEqual(signatures, ['confirmed']);
+});
