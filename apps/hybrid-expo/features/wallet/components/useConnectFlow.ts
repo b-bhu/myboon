@@ -30,6 +30,10 @@ export function useConnectFlow(
 ) {
   const [flow, setFlow] = useState<ConnectFlowState>(INITIAL_CONNECT_FLOW);
   const decided = useRef(false);
+  // logout() can resolve before Privy publishes its signed-out render.
+  // Never relink the old wallet while switching accounts.
+  const signingOut = useRef(false);
+  if (session.privyReady && !session.privyAuthenticated && !session.linked) signingOut.current = false;
   let display = flow;
 
   const openEvent: ConnectFlowEvent = {
@@ -40,7 +44,7 @@ export function useConnectFlow(
     walletLogin: session.walletLogin,
   };
 
-  if (!visible) {
+  if (!visible || signingOut.current) {
     decided.current = false;
   } else if (!decided.current && session.privyReady) {
     decided.current = true;
@@ -60,8 +64,9 @@ export function useConnectFlow(
   }
 
   const dispatch = useCallback((event: ConnectFlowEvent) => {
+    if (event.type === 'logout' || event.type === 'disconnected') signingOut.current = true;
     setFlow((current) => reduceConnectFlow(current, event));
   }, []);
 
-  return { flow: display, dispatch, deciding: visible && !session.privyReady };
+  return { flow: display, dispatch, deciding: visible && (!session.privyReady || signingOut.current) };
 }

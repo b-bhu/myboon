@@ -164,7 +164,7 @@ describe('login and wallet setup stay separate (#316)', () => {
 
     assert.equal(opened.step.kind, 'fail_setup');
     assert.equal(opened.setupFailure, null);
-    assert.equal(showsLogout(opened), false);
+    assert.equal(showsLogout(opened), true);
   });
 
   it('a signed-in user who already has a wallet on another chain is not told setup failed', () => {
@@ -178,25 +178,29 @@ describe('login and wallet setup stay separate (#316)', () => {
     assert.equal(opened.step.kind, 'entry');
   });
 
-  it('the third wallet-setup failure offers log out, and that sign-out returns to the email form', () => {
-    let state = signedInCreating();
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      state = reduceConnectFlow(state, { type: 'wallet_setup_failed', failure: 'timeout' });
-      if (attempt < 2) {
-        assert.equal(showsLogout(state), false);
-        state = reduceConnectFlow(state, { type: 'retry_wallet' });
-      }
-    }
-
-    assert.equal(state.setupAttempts, 3);
+  it('offers a way out on the first failure and resets the session after logout', () => {
+    const state = reduceConnectFlow(signedInCreating(), { type: 'wallet_setup_failed', failure: 'timeout' });
+    assert.equal(state.setupAttempts, 1);
     assert.equal(showsLogout(state), true);
-    assert.equal(CONNECT_COPY.logoutAndRestart, 'Log out and start over');
+    assert.equal(CONNECT_COPY.switchMethod, 'Use another sign-in method');
+    assert.equal(CONNECT_COPY.logout, 'Log out');
+    assert.equal(classifyWalletSetupError(new Error('Wallet recovery failed')), 'recovery');
 
     const loggedOut = reduceConnectFlow(state, { type: 'logout' });
     assert.equal(loggedOut.step.kind, 'entry');
     assert.equal(loggedOut.setupAttempts, 0);
     assert.equal(loggedOut.setupOutstanding, false);
     assert.equal(loggedOut.linked, null);
+  });
+
+  it('offers an exit after EVM setup fails for a wallet login', () => {
+    const failed = apply(INITIAL_CONNECT_FLOW, [
+      { type: 'choose_external' },
+      { type: 'wallet_setup_failed', failure: 'create' },
+    ]);
+    assert.equal(failed.step.kind, 'fail_setup');
+    assert.equal(showsLogout(failed), true);
+    assert.equal(reduceConnectFlow(failed, { type: 'retry_wallet' }).step.kind, 'creating');
   });
 
   it('reopening after the wallet exists shows the connected sheet', () => {
@@ -588,7 +592,7 @@ describe('ConnectionSheet wires the external path off Privy', () => {
     assert.ok(found, 'no scanned module contains the export handoff');
     assert.ok(somewhere(sources, "flow.linked !== 'privy'"));
     for (const { file, text } of sources) {
-      const exportRow = text.indexOf('CONNECT_COPY.export');
+      const exportRow = text.indexOf('label={CONNECT_COPY.export}');
       if (exportRow < 0) continue;
       const privyBranch = text.lastIndexOf("flow.linked === 'privy'", exportRow);
       assert.ok(privyBranch >= 0 && exportRow > privyBranch, `${file}: the export row lost its privy branch`);

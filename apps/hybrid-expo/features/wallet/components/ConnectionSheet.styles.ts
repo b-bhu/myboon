@@ -1,27 +1,23 @@
-/**
- * ConnectionSheet styles - the sheet's StyleSheet, moved verbatim from
- * ConnectionSheet.tsx (#734) so the giant file sheds its 400-line tail.
- *
- * Keys and values are unchanged. ConnectionSheet.tsx keeps the only
- * `ConnectionSheet` export in the app.
- */
-
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 
 import { semantic, tokens } from '@/theme';
 
+const android = Platform.OS === 'android';
+const coral = '#ff876e';
+
 export const styles = StyleSheet.create({
+  scrim: { ...StyleSheet.absoluteFillObject },
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(3, 31, 44, 0.72)',
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: semantic.background.screen,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    backgroundColor: android ? '#022733' : semantic.background.screen,
+    borderTopLeftRadius: android ? 25 : 20,
+    borderTopRightRadius: android ? 25 : 20,
     borderTopWidth: 1,
-    borderColor: semantic.border.muted,
+    borderColor: android ? '#478592' : semantic.border.muted,
     maxHeight: '92%',
   },
   sheetLifted: {
@@ -31,14 +27,15 @@ export const styles = StyleSheet.create({
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: semantic.border.muted,
+    backgroundColor: android ? '#81adbb' : semantic.border.muted,
     alignSelf: 'center',
-    marginTop: 10,
+    marginTop: android ? 14 : 10,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     paddingHorizontal: tokens.spacing.sm,
+    paddingLeft: android ? 20 : tokens.spacing.sm,
     paddingTop: tokens.spacing.sm,
     paddingBottom: tokens.spacing.xs,
   },
@@ -68,24 +65,24 @@ export const styles = StyleSheet.create({
   body: {
     paddingHorizontal: tokens.spacing.lg,
     paddingTop: tokens.spacing.sm,
-    paddingBottom: 36,
+    paddingBottom: android ? 16 : 36,
     gap: tokens.spacing.md,
   },
   bodyLifted: {
     paddingBottom: tokens.spacing.lg,
   },
   stack: {
-    gap: tokens.spacing.sm,
+    gap: android ? 14 : tokens.spacing.sm,
   },
   primaryBtn: {
     width: '100%',
-    minHeight: 56,
+    minHeight: android ? 51 : 56,
     borderRadius: 14,
-    backgroundColor: tokens.colors.bone,
+    backgroundColor: android ? tokens.colors.accent : tokens.colors.bone,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 18,
-    paddingVertical: 16,
+    paddingVertical: android ? 12 : 16,
   },
   primaryText: {
     fontSize: 16,
@@ -95,15 +92,15 @@ export const styles = StyleSheet.create({
   },
   secondaryBtn: {
     width: '100%',
-    minHeight: 56,
+    minHeight: android ? 51 : 56,
     borderRadius: 14,
-    backgroundColor: semantic.background.surface,
+    backgroundColor: android ? '#083b49' : semantic.background.surface,
     borderWidth: 1,
-    borderColor: semantic.border.muted,
+    borderColor: android ? '#357181' : semantic.border.muted,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 18,
-    paddingVertical: 16,
+    paddingVertical: android ? 12 : 16,
   },
   secondaryText: {
     fontSize: 16,
@@ -116,7 +113,8 @@ export const styles = StyleSheet.create({
     minHeight: 52,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#7a2a3c',
+    borderColor: android ? coral : '#7a2a3c',
+    backgroundColor: android ? coral : 'transparent',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 18,
@@ -125,7 +123,7 @@ export const styles = StyleSheet.create({
   dangerText: {
     fontSize: 16,
     fontWeight: '600',
-    color: tokens.colors.vermillion,
+    color: android ? tokens.colors.walletCore : tokens.colors.vermillion,
   },
   disabled: {
     opacity: 0.4,
@@ -145,9 +143,9 @@ export const styles = StyleSheet.create({
   emailField: {
     minHeight: 52,
     borderRadius: 14,
-    backgroundColor: semantic.background.surface,
+    backgroundColor: android ? '#001f2b' : semantic.background.surface,
     borderWidth: 1,
-    borderColor: semantic.border.muted,
+    borderColor: android ? '#357181' : semantic.border.muted,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
@@ -169,7 +167,7 @@ export const styles = StyleSheet.create({
   },
   emailError: {
     marginTop: 8,
-    color: semantic.text.primary,
+    color: android ? '#ffab95' : semantic.text.primary,
     fontSize: 13,
     lineHeight: 18,
   },
@@ -180,7 +178,11 @@ export const styles = StyleSheet.create({
     marginTop: 8,
     gap: tokens.spacing.sm,
   },
+  separator: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 },
+  line: { flex: 1, height: 1, backgroundColor: '#325967' },
+  separatorLabel: { color: semantic.text.dim, fontSize: 14 },
   externalEntry: {
+    backgroundColor: android ? '#083b49' : 'transparent',
     minHeight: 52,
     borderRadius: 14,
     borderWidth: 1,
@@ -193,6 +195,7 @@ export const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   externalEntryText: {
+    flexShrink: 1,
     fontSize: 15,
     fontWeight: '500',
     color: semantic.text.primary,
@@ -203,13 +206,17 @@ export const styles = StyleSheet.create({
     gap: tokens.spacing.sm,
   },
   otpBox: {
-    width: 44,
-    height: 52,
+    flex: android ? 1 : undefined,
+    width: android ? undefined : 44,
+    minHeight: android ? 56 : 52,
+    borderWidth: android ? 1 : 0,
+    borderColor: '#467987',
     borderRadius: 12,
-    backgroundColor: semantic.background.surface,
+    backgroundColor: android ? '#011f2b' : semantic.background.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  otpActive: { borderColor: '#9af7d7', borderWidth: 2 },
   otpDigit: {
     fontSize: 20,
     fontWeight: '600',
@@ -222,6 +229,7 @@ export const styles = StyleSheet.create({
     opacity: 0,
   },
   otpTools: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -283,7 +291,7 @@ export const styles = StyleSheet.create({
     marginBottom: 6,
   },
   errorText: {
-    color: tokens.colors.vermillion,
+    color: android ? '#ffab95' : tokens.colors.vermillion,
     fontSize: tokens.fontSize.sm,
     lineHeight: 18,
     textAlign: 'center',
@@ -294,7 +302,7 @@ export const styles = StyleSheet.create({
     paddingHorizontal: tokens.spacing.md,
   },
   logoutText: {
-    color: semantic.text.faint,
+    color: semantic.text.primary,
     fontSize: tokens.fontSize.md,
     fontWeight: '500',
     textAlign: 'center',
@@ -376,10 +384,14 @@ export const styles = StyleSheet.create({
     gap: 12,
   },
   exportStepText: {
+    flexShrink: 1,
     color: semantic.text.primary,
     fontSize: 16,
     lineHeight: 23,
   },
+  exportLine: { flexDirection: 'row', alignItems: 'flex-start', gap: 11 },
+  number: { borderRadius: 12, minWidth: 24, minHeight: 24, backgroundColor: '#124858', alignItems: 'center', justifyContent: 'center' },
+  numberLabel: { color: '#9af7d7', fontWeight: '700' },
   exportIndex: {
     color: semantic.text.dim,
     fontWeight: '500',

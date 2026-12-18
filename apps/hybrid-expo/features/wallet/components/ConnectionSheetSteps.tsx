@@ -11,7 +11,7 @@
 
 import { useRef } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import {
   CONNECT_COPY,
   EXPORT_INSTRUCTIONS,
@@ -36,6 +36,8 @@ import {
   WaitBlock,
   WalletMark,
 } from '@/features/wallet/components/ConnectionSheetParts';
+
+const android = Platform.OS === 'android';
 
 export function EntryStep({
   flow,
@@ -80,9 +82,10 @@ export function EntryStep({
               emailError && styles.emailFieldInvalid,
             ]}
           >
-            <EmailMark color={semantic.text.dim} />
+            {!android && <EmailMark color={semantic.text.dim} />}
             <TextInput
               ref={emailField}
+              editable={!busy}
               style={styles.emailInput}
               placeholder={CONNECT_COPY.emailPlaceholder}
               placeholderTextColor={semantic.text.dim}
@@ -123,6 +126,13 @@ export function EntryStep({
       ) : null}
       {externalAvailable ? (
         <View style={styles.externalWrap}>
+          {android && emailAvailable && (
+            <View style={styles.separator}>
+              <View style={styles.line} />
+              <Text style={styles.separatorLabel}>or</Text>
+              <View style={styles.line} />
+            </View>
+          )}
           {flow.externalError ? <Text style={styles.errorText}>{flow.externalError}</Text> : null}
           <Pressable
             style={({ pressed }) => [
@@ -181,7 +191,11 @@ export function OtpStep({
       <Pressable onPress={() => otpInput.current?.focus()} accessibilityRole="button" accessibilityLabel="One-time code">
         <View style={styles.otpRow}>
           {Array.from({ length: 6 }, (_, index) => (
-            <View key={index} style={styles.otpBox}>
+            <View key={index} style={[
+              styles.otpBox,
+              android && index === otpCode.length && styles.otpActive,
+              android && !!otpError && styles.emailFieldInvalid,
+            ]}>
               <Text style={styles.otpDigit}>{otpCode[index] ?? ''}</Text>
             </View>
           ))}
@@ -194,6 +208,8 @@ export function OtpStep({
           setOtpError(null);
           setOtpCode(value.replace(/\D/g, '').slice(0, 6));
         }}
+        editable={!busy}
+        autoComplete={android ? 'sms-otp' : 'one-time-code'}
         keyboardType="number-pad"
         autoFocus
         maxLength={6}
@@ -203,7 +219,8 @@ export function OtpStep({
       />
       <View style={styles.otpTools}>
         <Pressable
-          onPress={() => void pasteCode(setOtpCode)}
+          disabled={busy}
+          onPress={() => void pasteCode((code) => { setOtpError(null); setOtpCode(code); })}
           accessibilityRole="button"
           accessibilityLabel={CONNECT_COPY.paste}
           style={styles.otpTool}
@@ -221,10 +238,10 @@ export function OtpStep({
           <Text style={[styles.pasteText, resendDisabled && styles.otpToolDisabled]}>{resendLabel}</Text>
         </Pressable>
       </View>
-      {otpError ? <Text style={styles.errorText}>{otpError}</Text> : null}
+      {otpError ? <Text accessibilityLiveRegion="polite" style={styles.errorText}>{otpError}</Text> : null}
       <PrimaryButton
         label={CONNECT_COPY.verify}
-        disabled={!otpCode.trim() || otpSession.phase === 'sending'}
+        disabled={otpCode.length !== 6 || otpSession.phase === 'sending'}
         busy={busy && otpSession.phase !== 'sending'}
         onPress={() => void handleVerifyOTP()}
       />
@@ -232,27 +249,23 @@ export function OtpStep({
   );
 }
 
-export function ConnectedStep({
-  flow,
-  privyLabel,
+export function AccountDetails({
+  identity,
+  external,
   chainRows,
   copiedKey,
   handleCopy,
-  busy,
-  dispatch,
 }: {
-  flow: ConnectFlowState;
-  privyLabel: string;
-  chainRows: { key: string; label: string; address: string }[];
+  identity: string;
+  external: boolean;
+  chainRows: { key: string; label: string; address: string | null; status: string }[];
   copiedKey: string | null;
   handleCopy: (key: string, address: string) => Promise<void>;
-  busy: boolean;
-  dispatch: (event: ConnectFlowEvent) => void;
 }) {
   return (
     <View style={styles.stack}>
       <View style={styles.ident}>
-        {flow.linked === 'privy' ? (
+        {!external ? (
           <View style={[styles.identMark, styles.markEmail]}>
             <EmailMark color={tokens.colors.viridian} size={22} />
           </View>
@@ -263,45 +276,35 @@ export function ConnectedStep({
         )}
         <View style={styles.identText}>
           <Text style={styles.identName}>
-            {flow.linked === 'privy' ? privyLabel : CONNECT_COPY.externalWallet}
+            {identity}
           </Text>
           <Text style={styles.identDetail}>
-            {flow.linked === 'privy' ? CONNECT_COPY.emailDetail : CONNECT_COPY.externalDetail}
+            {external ? 'External wallet' : 'Signed in to MyBoon'}
           </Text>
         </View>
       </View>
-      {chainRows.map((row) => (
-        <View key={row.key} style={styles.chainCard}>
+      {chainRows.map(({ key, label, address, status }) => (
+        <View key={key} style={styles.chainCard}>
           <View style={styles.labRow}>
-            <Text style={styles.lab}>{row.label}</Text>
-            <Pressable
-              onPress={() => void handleCopy(row.key, row.address)}
-              accessibilityRole="button"
-              accessibilityLabel={`Copy ${row.label} address`}
-            >
-              <Text style={styles.copyText}>
-                {copiedKey === row.key ? CONNECT_COPY.copied : CONNECT_COPY.copy}
-              </Text>
-            </Pressable>
+            <Text style={styles.lab}>{label} · {status}</Text>
+            {address && (
+              <Pressable
+                hitSlop={8}
+                onPress={() => void handleCopy(key, address)}
+                accessibilityRole="button"
+                accessibilityLabel={`Copy ${label} address`}
+              >
+                <Text style={styles.copyText}>{copiedKey === key ? CONNECT_COPY.copied : CONNECT_COPY.copy}</Text>
+              </Pressable>
+            )}
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <Text selectable style={styles.addressValue}>{row.address}</Text>
-          </ScrollView>
+          {address && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <Text selectable style={styles.addressValue}>{address}</Text>
+            </ScrollView>
+          )}
         </View>
       ))}
-      <View style={styles.stack}>
-        {flow.linked === 'privy' ? (
-          <SecondaryButton
-            label={CONNECT_COPY.export}
-            onPress={() => dispatch({ type: 'open_export' })}
-          />
-        ) : null}
-        <DangerButton
-          label={CONNECT_COPY.disconnect}
-          disabled={busy}
-          onPress={() => dispatch({ type: 'request_disconnect' })}
-        />
-      </View>
     </View>
   );
 }
@@ -320,14 +323,17 @@ export function ExportSteps({
       <View style={styles.exportStack}>
         <View accessibilityRole="list" style={styles.exportSteps}>
           {EXPORT_INSTRUCTIONS.map((parts, index) => (
-            <Text key={index} style={styles.exportStepText}>
-              <Text style={styles.exportIndex}>{index + 1}. </Text>
-              {parts.map((part, partIndex) => (
-                <Text key={partIndex} style={part.emphasis ? styles.exportStrong : undefined}>
-                  {part.text}
-                </Text>
-              ))}
-            </Text>
+            <View key={index} style={styles.exportLine}>
+              {android && <View style={styles.number}><Text style={styles.numberLabel}>{index + 1}</Text></View>}
+              <Text style={styles.exportStepText}>
+                {!android && <Text style={styles.exportIndex}>{index + 1}. </Text>}
+                {parts.map((part, partIndex) => (
+                  <Text key={partIndex} style={part.emphasis ? styles.exportStrong : undefined}>
+                    {part.text}
+                  </Text>
+                ))}
+              </Text>
+            </View>
           ))}
         </View>
         <Text style={styles.exportWarning}>{CONNECT_COPY.exportWarning}</Text>
@@ -367,30 +373,33 @@ export function ConfirmDisconnectStep({
   actionError,
   busy,
   confirmDisconnect,
-  dispatch,
+  onCancel,
 }: {
   flow: ConnectFlowState;
   actionError: string | null;
   busy: boolean;
   confirmDisconnect: () => Promise<void>;
-  dispatch: (event: ConnectFlowEvent) => void;
+  onCancel: () => void;
 }) {
   return (
     <FailBlock
       icon={false}
       title={CONNECT_COPY.disconnectTitle}
-      body={flow.linked === 'privy' ? CONNECT_COPY.privyDisconnectBody : CONNECT_COPY.disconnectBody}
+      body={android
+        ? flow.linked === 'privy' ? 'You’ll need to sign in again to use your wallets on this device.'
+          : 'You’ll need to reconnect your wallet to use MyBoon again.'
+        : flow.linked === 'privy' ? CONNECT_COPY.privyDisconnectBody : CONNECT_COPY.disconnectBody}
     >
       {actionError ? <Text style={styles.errorText}>{actionError}</Text> : null}
       <DangerButton
-        label={busy ? 'Disconnecting...' : CONNECT_COPY.disconnect}
+        label={android ? busy ? 'Logging out…' : CONNECT_COPY.logout : busy ? 'Disconnecting...' : CONNECT_COPY.disconnect}
         disabled={busy}
         onPress={() => void confirmDisconnect()}
       />
       <SecondaryButton
         label={CONNECT_COPY.cancel}
         disabled={busy}
-        onPress={() => dispatch({ type: 'cancel_disconnect' })}
+        onPress={onCancel}
       />
     </FailBlock>
   );

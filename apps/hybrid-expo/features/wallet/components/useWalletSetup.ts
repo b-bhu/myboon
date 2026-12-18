@@ -10,10 +10,8 @@
  */
 
 import { useCallback, type Dispatch, type SetStateAction } from 'react';
-import { Alert } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { CONNECT_COPY, classifyWalletSetupError, isUserCancelled, type ConnectFlowEvent, type LinkedKind } from '@/features/wallet/components/connect.flow';
-import { POLYMARKET_PROVISION_ERROR } from '@/features/polymarket/polymarketConnect';
 import type { Chain } from '@/features/chain/chain.contract';
 import type { ChainActivation } from '@/features/chain/activation';
 import type { usePrivyEvmWallet } from '@/features/chain/usePrivyEvmWallet';
@@ -61,15 +59,16 @@ export function useWalletSetup({
    * setup failure, never an "Invalid code".
    */
   const runWalletSetup = useCallback(async () => {
-    // An email or Google sign-in ends with BOTH embedded wallets (#1073),
-    // whichever chain the sheet was opened for: the embedded Solana wallet is
-    // waited for (created if dormant) and the embedded EVM wallet provisioned.
-    // Both are idempotent, so a retry after a failure never duplicates. The
-    // SIWS / wallet-login path never comes through here — external users keep
-    // the handleExternalWallet flow below.
-    if (privy.authMethod === 'wallet') throw new Error('Reconnect your external wallet.');
-    await privy.waitForWallet();
-    if (!evm.isProvisioned) await evm.provision();
+    // Only the requested chain gates the action. For email accounts keep
+    // #1073's second wallet best-effort, after the first wallet is usable.
+    if (chain === 'solana') {
+      if (privy.authMethod === 'wallet') throw new Error('Reconnect your external wallet.');
+      await privy.waitForWallet();
+      if (!evm.isProvisioned) void evm.provision().catch(() => {});
+    } else {
+      if (!evm.isProvisioned) await evm.provision();
+      if (privy.authMethod !== 'wallet' && !privy.connected) void privy.waitForWallet().catch(() => {});
+    }
     await activate(chain);
     finishActivated('privy');
   }, [activate, chain, evm, finishActivated, privy]);
@@ -106,19 +105,13 @@ export function useWalletSetup({
         await siws.authenticate({ address });
         solana.acceptExternal?.();
         try {
-          // The signed-in part of the #1073/#1074 path on this same account:
-          // provision the embedded EVM wallet once and activate 'evm', then
-          // close the sheet. The requesting screen's resume effects
-          // (setupAfterConnect / pendingComposerSide / profile resume) finish
-          // the request. A failed provision is the one existing Alert — the
-          // user is signed in now, so tapping the same control again retries
-          // on the signed-in path without coming back to this sheet.
           if (!evm.isProvisioned) await evm.provision();
           await activate('evm');
           finishActivated('external');
-        } catch {
-          Alert.alert(POLYMARKET_PROVISION_ERROR.title, POLYMARKET_PROVISION_ERROR.body);
-          onClose();
+        } catch (error) {
+          // The external sign-in succeeded. Retry only EVM or let the user
+          // switch accounts without signing the Solana challenge again.
+          dispatch({ type: 'wallet_setup_failed', failure: classifyWalletSetupError(error) });
         }
         return;
       }
@@ -146,7 +139,7 @@ export function useWalletSetup({
     } finally {
       setBusy(false);
     }
-  }, [activate, busy, chain, dispatch, evm, finishActivated, onClose, privy, setActionError, setBusy, siws, solana]);
+  }, [activate, busy, chain, dispatch, evm, finishActivated, privy, setActionError, setBusy, siws, solana]);
 
   const handleRetryWallet = useCallback(async () => {
     if (busy) return;

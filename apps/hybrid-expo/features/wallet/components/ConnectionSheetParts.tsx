@@ -10,7 +10,7 @@
 
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { ReactNode } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { tokens } from '@/theme';
 import { styles } from '@/features/wallet/components/ConnectionSheet.styles';
@@ -19,7 +19,7 @@ export function WaitBlock({ title, body }: { title: string; body: string }) {
   return (
     <View style={styles.wait}>
       <ActivityIndicator size="small" color={tokens.colors.viridian} />
-      <Text style={styles.waitTitle}>{title}</Text>
+      {Platform.OS !== 'android' && <Text style={styles.waitTitle}>{title}</Text>}
       {body ? <Text style={styles.waitBody}>{body}</Text> : null}
     </View>
   );
@@ -38,12 +38,12 @@ export function FailBlock({
 }) {
   return (
     <View style={styles.fail}>
-      {icon ? (
+      {icon && Platform.OS !== 'android' ? (
         <View style={styles.failIcon}>
           <MaterialIcons name="error-outline" size={22} color={tokens.colors.vermillion} />
         </View>
       ) : null}
-      <Text style={styles.waitTitle}>{title}</Text>
+      {Platform.OS !== 'android' && <Text style={styles.waitTitle}>{title}</Text>}
       <Text style={styles.waitBody}>{body}</Text>
       {children}
     </View>
@@ -73,6 +73,8 @@ export function PrimaryButton({
         pressed && !off && styles.pressed,
       ]}
       disabled={off}
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: !!off, busy: !!busy }}
       onPress={onPress}
       accessibilityRole="button"
     >

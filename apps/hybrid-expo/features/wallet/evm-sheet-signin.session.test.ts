@@ -210,7 +210,7 @@ test('an already-provisioned EVM wallet is not provisioned a second time', async
   assert.equal(closedRef.closed, true);
 });
 
-test('a failed provision after sign-in shows the one Polymarket Alert and closes the sheet', async () => {
+test('failed EVM provisioning after sign-in keeps retry and account switching available', async () => {
   const { useWalletSetup, alerts, vmError } = loadWalletSetup();
   const { events, actionErrors, closedRef, deps } = sheetDeps();
   const failing = useWalletSetup({
@@ -223,14 +223,10 @@ test('a failed provision after sign-in shows the one Polymarket Alert and closes
 
   await failing.handleExternalWallet();
 
-  assert.deepEqual(alerts, [
-    { title: "Couldn't create your Polymarket wallet", body: 'Try again in a moment.' },
-  ]);
-  // No email sheet return, no failed-setup step: only the request that opened
-  // the sheet and nothing else.
-  assert.deepEqual(events, [{ type: 'choose_external' }]);
+  assert.deepEqual(alerts, []);
+  assert.deepEqual(events, [{ type: 'choose_external' }, { type: 'wallet_setup_failed', failure: 'create' }]);
   assert.deepEqual(actionErrors, [null]);
-  assert.equal(closedRef.closed, true);
+  assert.equal(closedRef.closed, false);
 });
 
 test('on web with no extension installed the sheet shows the install message and nothing throws', async () => {
