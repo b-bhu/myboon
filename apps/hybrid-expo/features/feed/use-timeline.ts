@@ -3,7 +3,7 @@ import type { TimelinePage, TimelineUpdate } from '@myboon/shared/latest-updates
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
 import { useWallet } from '@/hooks/useWallet';
-import { prefetchLatestPreviews } from './use-replay';
+import { windowMs } from './latest-groups';
 import { useReaderId } from './use-reader-id';
 import { type Anchor, type Reading, readPosition, refreshTimeline, sampleTimeline, timeline, uniquePosts } from './timeline';
 
@@ -55,16 +55,18 @@ export function useReading(key: string, active: boolean) {
   return { reading, remember, toggle, persist, failed };
 }
 
+type WindowPage = TimelinePage & { asOf: number };
+const refreshMs = 300_000;
+const empty: WindowPage = { updates: [], nextCursor: null, asOf: 0 };
+
 export function useTimeline(active: boolean) {
-  const [page, setPage] = useState<TimelinePage>({ updates: [], nextCursor: null });
+  const [page, setPage] = useState(empty);
   const [busy, setBusy] = useState<'head' | 'tail' | null>('head');
   const [error, setError] = useState<'head' | 'tail' | null>(null);
-  const [newest, setNewest] = useState<string | null>(null);
   const current = useRef(page);
   const request = useRef<AbortController | null>(null);
   const holding = useRef(false);
   const pending = useRef<(() => void) | null>(null);
-  const stopPreviews = useRef<(() => void) | null>(null);
   const load = useCallback(async (which: 'head' | 'tail' = 'head') => {
     const old = current.current;
     if (!active || request.current || (which === 'tail' && !old.nextCursor)) return;
@@ -72,44 +74,53 @@ export function useTimeline(active: boolean) {
     request.current = controller;
     setBusy(which);
     setError(null);
-    try {
-      const result = which === 'head' ? await refreshTimeline(old, controller.signal)
-        : await timeline(controller.signal, old.nextCursor);
-      if (controller.signal.aborted) return;
+    // Publish the initial pages progressively. Refresh an existing edition
+    // atomically so a failed continuation cannot replace it with a partial one.
+    const refreshing = which === 'head' && !!old.asOf;
+    let snapshot = which === 'head' ? { ...empty, asOf: Date.now() } : old;
+    const visited = new Set<string>();
+    const publish = (value: WindowPage, done: boolean, failure: typeof error = null) => {
       const commit = () => {
-        if (which === 'head' && old.updates.length && result.updates[0]?.id !== old.updates[0]?.id) {
-          if (result.updates.length && !old.updates.some(row => row.id === result.updates[0]?.id)) {
-            setNewest(previous => previous ?? old.updates[0]!.id);
-          }
-        }
-        current.current = which === 'head' ? result : {
-          updates: uniquePosts([...old.updates, ...result.updates]), nextCursor: result.nextCursor,
-        };
-        if (which === 'head') {
-          stopPreviews.current?.();
-          // Only the initial page is known to be at the top of the viewport.
-          stopPreviews.current = !old.updates.length && result.updates.length
-            ? prefetchLatestPreviews(result.updates) : null;
-        }
-        setPage(current.current);
-        setError(null);
-        request.current = null;
-        setBusy(null);
+        current.current = value;
+        setPage(value);
+        setError(failure);
+        setBusy(done ? null : 'tail');
+        if (done) request.current = null;
       };
       if (holding.current) pending.current = commit;
       else commit();
+    };
+    try {
+      do {
+        const cursor = snapshot.nextCursor;
+        if (cursor) visited.add(cursor);
+        const result: TimelinePage = !cursor
+          ? await refreshTimeline(old, controller.signal, timeline, snapshot.asOf - windowMs)
+          : await timeline(controller.signal, cursor);
+        if (controller.signal.aborted) return;
+        if (result.nextCursor && visited.has(result.nextCursor)) throw new Error('Invalid continuation');
+        const asOf = sampleTimeline && result.updates.length ? Date.parse(result.updates[0]!.publishedAt) : snapshot.asOf;
+        // Equal publication times may straddle pages, including the lower bound.
+        const past = result.updates.some(row => Date.parse(row.publishedAt) < asOf - windowMs);
+        snapshot = {
+          updates: uniquePosts([...snapshot.updates, ...result.updates]).filter(row => Date.parse(row.publishedAt) >= asOf - windowMs),
+          asOf, nextCursor: past ? null : result.nextCursor,
+        };
+        if (!refreshing || !snapshot.nextCursor) publish(snapshot, !snapshot.nextCursor);
+      } while (snapshot.nextCursor);
     } catch {
       if (controller.signal.aborted) return;
-      request.current = null;
-      setBusy(null);
-      setError(which);
+      if (refreshing || !snapshot.nextCursor) publish(old, true, 'head');
+      else publish(snapshot, true, 'tail');
     }
   }, [active]);
   useEffect(() => {
-    if (active && !current.current.updates.length) void load();
+    if (active) {
+      const { nextCursor, asOf } = current.current;
+      if (!asOf || Date.now() - asOf >= refreshMs) void load();
+      else if (nextCursor) void load('tail');
+    }
     return () => {
-      stopPreviews.current?.();
-      stopPreviews.current = null;
       request.current?.abort();
       request.current = null;
       pending.current = null;
@@ -117,35 +128,14 @@ export function useTimeline(active: boolean) {
       setBusy(null);
     };
   }, [active, load]);
-  useFocusedAppStateInterval(() => { if (error !== 'tail') void load(); }, 300_000, { enabled: active });
+  useFocusedAppStateInterval(() => { void load(); }, refreshMs, { enabled: active });
+  const hold = useCallback(() => { holding.current = true; }, []);
   const release = useCallback(() => {
     holding.current = false;
     pending.current?.();
     pending.current = null;
   }, []);
-  return {
-    page, load, busy, error, newest, clearNew: () => setNewest(null),
-    hold: () => { holding.current = true; }, release,
-  };
-}
-
-export function useAnchorIndex(active: boolean, anchor: Anchor | null, { page, busy, error, load }: ReturnType<typeof useTimeline>) {
-  const index = anchor ? page.updates.findIndex(post => post.id === anchor.id) : -1;
-  // Probe by ID first. A withdrawn anchor should never cause a crawl
-  // of every historical page.
-  const [available, setAvailable] = useState<string | null>(null);
-  useEffect(() => {
-    if (!active || !anchor || index >= 0 || !page.nextCursor || available === anchor.id) return;
-    const controller = new AbortController();
-    void timeline(controller.signal, null, [anchor.id]).then(result => {
-      if (!controller.signal.aborted && result.updates.some(row => row.id === anchor.id)) setAvailable(anchor.id);
-    }, () => {});
-    return () => controller.abort();
-  }, [active, anchor, index, page.nextCursor, available]);
-  useEffect(() => {
-    if (active && !busy && !error && anchor && available === anchor.id && index < 0 && page.nextCursor) void load('tail');
-  }, [active, busy, error, anchor, available, index, page.nextCursor, load]);
-  return index;
+  return { page, load, busy, error, hold, release };
 }
 
 export function useSavedPosts(ids: string[], active: boolean) {

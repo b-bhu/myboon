@@ -23,12 +23,14 @@ export function readPosition(raw: string | null): Reading {
 function parsePost(post: TimelineUpdate & { whatHappened?: string; howWeGotHere?: string; whatToWatch?: string }): TimelineUpdate {
   const body = valid(post?.body) ? post.body.trim()
     : [post?.whatHappened, post?.howWeGotHere, post?.whatToWatch].filter(valid).join('\n\n');
-  if (!body || ![post.id, post.entitySlug, post.entityName, post.entityType, post.headline, post.publishedAt].every(valid)
+  if (!body || ![post.id, post.headline, post.publishedAt].every(valid)
     || !Number.isFinite(Date.parse(post.publishedAt))) throw new Error('Invalid update');
   const assets = Array.isArray(post.assets) ? post.assets.filter(asset =>
     valid(asset?.assetKey) && valid(asset.symbol) && valid(asset.name) && Array.isArray(asset.actions)) : [];
   return {
-    id: post.id, entityName: post.entityName, entitySlug: post.entitySlug, entityType: post.entityType,
+    id: post.id, entityName: valid(post.entityName) ? post.entityName.trim() : 'Unclassified',
+    entitySlug: valid(post.entitySlug) ? post.entitySlug.trim() : '',
+    entityType: valid(post.entityType) ? post.entityType : 'unknown',
     body, publishedAt: post.publishedAt, headline: post.headline, imageUrl: readLatestUpdateImageUrl(post.imageUrl),
     asset: post.asset ?? null, actions: Array.isArray(post.actions) ? post.actions : [], chart: post.chart ?? null, assets,
   };
@@ -50,7 +52,7 @@ export async function timeline(signal: AbortSignal, cursor?: string | null, ids?
       .filter(post => !ids || ids.includes(post.id)).map(post => parsePost({ ...post, imageUrl: post.imageUrl ?? null, body: '', chart: null, asset: null, actions: [] }));
     return { updates, nextCursor: null };
   }
-  const query = ids ? 'ids=' + encodeURIComponent(ids.join(',')) : 'limit=15' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+  const query = ids ? 'ids=' + encodeURIComponent(ids.join(',')) : 'limit=30' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
   const result = await fetchWithTimeout(resolveApiBaseUrl() + '/latest-updates/timeline?' + query, { signal });
   // Older API installations only expose a bounded public list. A cursor
   // cannot be translated, and a server error must still surface for retry.
@@ -69,7 +71,7 @@ export async function timeline(signal: AbortSignal, cursor?: string | null, ids?
 
 // A refresh can span more than one page. Stitch only at a shared ID,
 // keeping the server's precise timestamp order and the old tail cursor.
-export async function refreshTimeline(previous: TimelinePage, signal: AbortSignal, read = timeline) {
+export async function refreshTimeline(previous: TimelinePage, signal: AbortSignal, read = timeline, cutoff?: number) {
   const rows: TimelineUpdate[] = [];
   let cursor: string | null = null;
   const visited = new Set<string>();
@@ -82,7 +84,8 @@ export async function refreshTimeline(previous: TimelinePage, signal: AbortSigna
       throw error;
     });
     rows.push(...page.updates);
-    cursor = page.nextCursor;
+    cursor = cutoff !== undefined && page.updates.some(row => Date.parse(row.publishedAt) < cutoff)
+      ? null : page.nextCursor;
     if (!previous.updates.length || cursor === null) break;
     const last = previous.updates.findIndex(post => post.id === rows.at(-1)?.id);
     if (last >= 0) return { updates: uniquePosts([...rows, ...previous.updates.slice(last + 1)]), nextCursor: previous.nextCursor };

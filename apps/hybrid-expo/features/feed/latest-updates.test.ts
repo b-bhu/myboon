@@ -8,6 +8,8 @@ import {
   isLatestUpdatesMockEnabled,
   sortLatestUpdatesNewestFirst,
 } from './latest-updates';
+import { parseTimeline } from './timeline';
+import { groupLatest } from './latest-groups';
 import type { LatestUpdate } from '@myboon/shared/latest-updates';
 
 function update(id: string, publishedAt: string, headline = id): LatestUpdate {
@@ -36,6 +38,20 @@ test('latest updates sort newest publishedAt first and keep a stable id tie-brea
   const sameTimeB = update('b', '2026-11-14T16:00:00.000Z', 'tie b');
   const sorted = sortLatestUpdatesNewestFirst([older, sameTimeB, newer]);
   assert.deepEqual(sorted.map((row) => row.id), ['newer', 'b', 'older']);
+});
+
+test('timeline and legacy responses keep unclassified reports separate and omit future posts', () => {
+  const now = '2026-12-18T13:27:00Z';
+  const posts = ['a', 'b'].map(id => ({ ...update(id, now), entitySlug: '', entityName: '', entityType: '' }));
+  const legacy = parseLatestUpdatesPayload({ updates: posts });
+  assert.equal(legacy.length, 2);
+  const updates = [...legacy, update('future', '2026-12-18T13:27:01Z')].map(post => ({
+    ...post, body: 'Body', chart: null, asset: null, actions: [], imageUrl: null,
+  }));
+  const parsed = parseTimeline({ updates, nextCursor: null });
+  const groups = groupLatest(parsed.updates, Date.parse(now));
+  assert.deepEqual(groups.map(group => group.items.map(item => item.id)), [['b'], ['a']]);
+  assert.equal(groups[0]?.items[0]?.entityName, 'Unclassified');
 });
 
 test('the mock flag accepts only 1, true and on', () => {

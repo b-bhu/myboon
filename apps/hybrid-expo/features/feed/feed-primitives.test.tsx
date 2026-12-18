@@ -993,300 +993,180 @@ test('Activity offers every mint when tiles are tiny and falls back to volume wh
   await act(async () => renderer.unmount());
 });
 
-test('Latest keeps one public load through startup, warms before viewability and resets reader state', async () => {
-  let identity = 'boot';
-  const rows = [{ id: 'new' }, { id: 'old' }];
-  const heads: AbortSignal[] = [];
-  const warmed: unknown[] = [];
-  let stopped = 0;
-  let finish!: () => void;
-  const interval = { useFocusedAppStateInterval() {} };
-  const hooks = loadFeedModule('./use-timeline.ts', { mocks: {
-    '@/hooks/useFocusedAppStateInterval': interval, '@/hooks/useWallet': {}, './use-reader-id': {},
-    './use-replay': { prefetchLatestPreviews: (posts: unknown) => {
-      warmed.push(posts);
-      return () => { stopped++; };
-    } },
-    '@react-native-async-storage/async-storage': { getItem: async (key: string) => key },
-    './timeline': {
-      readPosition: (key: string) => key === 'wallet'
-        ? { anchor: { id: 'old', offset: 7 }, saved: ['old'] } : { anchor: null, saved: [] },
-      refreshTimeline: (_: unknown, signal: AbortSignal) => new Promise(resolve => {
-        heads.push(signal);
-        finish = () => resolve({ updates: rows, nextCursor: 'tail' });
-      }),
-      timeline: async () => ({ updates: [{ id: 'older' }], nextCursor: null }),
-      uniquePosts: (posts: unknown) => posts,
-    },
-  } });
-  const LatestList = componentOf(loadFeedComponent('./components/latest-list.tsx', { mocks: {
-    'react-native': { ...makeReactNativeMocks(), FlatList: (props: PropsTable) =>
-      React.createElement('FlatList', props, props.ListHeaderComponent as React.ReactNode) },
-    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
-    '@/hooks/useFocusedAppStateInterval': interval, '../use-reduced-motion': { useReducedMotion: () => false },
-    '../use-timeline': hooks, '../timeline': {}, '@expo/vector-icons/MaterialIcons': 'Icon',
-    './update-header': { Bookmark: 'Bookmark' }, './feed-section-state': {}, './update-detail': {},
-    './ui/FeedSheet': { FeedSheet: 'Sheet' },
-  } }), 'LatestList');
-  const Tabs = componentOf(loadFeedComponent('./FeedScreen.tsx', { mocks: {
-    'react-native': { ...makeReactNativeMocks(), AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
-    'expo-router': { useLocalSearchParams: () => ({}) },
-    '@react-navigation/native': {}, 'react-native-safe-area-context': {},
-    './feed.constants': { FEED_COLORS: TOKEN_COLORS },
-    './use-timeline': { useReadingKey: () => identity },
-    './components/FeedHeader': {}, './components/ui/SegmentedTabs': { SegmentedTabs: host('Tabs') },
-    './components/latest-list': { LatestList },
-    './ActivityScreen': {}, './AllStoriesScreen': {}, './CalendarScreen': {},
-  } }), 'FeedTabs');
-  const props = { active: true, bottomPadding: 0 };
-  const renderer = await mount(Tabs, props);
-  const render = (key: string, active = true) => act(async () => {
-    identity = key;
-    renderer.update(React.createElement(Tabs, { ...props, active }));
-  });
-  const list = () => renderer.root.findByType('FlatList' as never).props;
-  await render('reader');
-  await render('wallet');
-  assert.equal(heads.length, 1);
-  assert.equal(heads[0]!.aborted, false);
-  await act(async () => list().onTouchStart());
-  await act(async () => finish());
-  assert.equal(warmed.length, 0);
-  await act(async () => list().onTouchEnd());
-  assert.deepEqual(warmed, [rows]);
-  assert.ok(renderer.root.findByProps({ accessibilityLabel: '1 new since your visit' }));
-  await act(async () => list().onEndReached());
-  assert.equal(list().data.length, 3);
-  assert.equal(warmed.length, 1);
-  await pressNode(renderer.root.findByProps({ accessibilityLabel: 'Saved updates' }), 'Saved updates');
-  assert.equal(renderer.root.findByType('Sheet' as never).props.visible, true);
-  await render('reader');
-  assert.equal(renderer.root.findByType('Sheet' as never).props.visible, false);
-  assert.equal(renderer.root.findAllByProps({ accessibilityLabel: '1 new since your visit' }).length, 0);
-  assert.equal(list().data.length, 3);
-  assert.equal(heads.length, 1);
-  assert.equal(stopped, 0);
-  await act(async () => list().onTouchStart());
-  await act(async () => list().onRefresh());
-  await act(async () => finish());
-  assert.equal(list().refreshing, true);
-  assert.equal(list().data.length, 3);
-  await act(async () => list().onTouchCancel());
-  assert.equal(list().refreshing, false);
-  assert.equal(list().data.length, 2);
-  await render('reader', false);
-  assert.equal(stopped, 1);
-  await act(async () => renderer.unmount());
-  assert.equal(stopped, 1);
-});
+const listNow = Date.parse('2026-12-18T13:27:00Z');
+function listReport(id: string, age: number, entitySlug = 'bitcoin') {
+  return { id, headline: 'Report ' + id, entityName: 'Bitcoin', entitySlug, publishedAt: new Date(listNow - age).toISOString() };
+}
 
-test('Latest keeps Saved updates independent of alerts and resolves bookmarks for readers and wallets', async () => {
-  const post = { id: 'sol', headline: 'Solana update' };
-  const storage = new Map<string, string>();
-  const requests: { ids: string[]; resolve: (result: { updates: unknown[] }) => void; reject: () => void }[] = [];
-  const hooks = loadFeedModule('./use-timeline.ts', { mocks: {
-    './use-replay': {},
-    '@/hooks/useFocusedAppStateInterval': {}, '@/hooks/useWallet': {}, './use-reader-id': {},
-    '@react-native-async-storage/async-storage': {
-      getItem: async (key: string) => storage.get(key),
-      setItem: async (key: string, value: string) => { storage.set(key, value); },
-    },
-    './timeline': {
-      readPosition: (raw?: string) => raw ? JSON.parse(raw) : { saved: [] },
-      timeline: (_signal: AbortSignal, _: unknown, ids: string[]) =>
-        new Promise<{ updates: unknown[] }>((resolve, reject) => requests.push({ ids, resolve, reject })),
-    },
-  } });
-  const LatestList = componentOf(loadFeedComponent('./components/latest-list.tsx', { mocks: {
-    'react-native': { ...makeReactNativeMocks(), FlatList: (props: PropsTable) => props.ListHeaderComponent },
-    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
-    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
-    '../use-reduced-motion': { useReducedMotion: () => false },
-    '../use-timeline': { ...hooks, useAnchorIndex: () => 1, useTimeline: () => ({ page: { updates: [{ id: 'new', headline: 'New headline' }, post] }, release() {} }) },
-    '../timeline': {}, '@expo/vector-icons/MaterialIcons': 'Icon', 'expo-image': {},
-    './feed-section-state': { FeedSectionState: 'State' }, './update-detail': { UpdateDetail: 'Detail' },
-  } }), 'LatestList');
-  for (const storageKey of ['feed.visit.v1:live::reader', 'feed.visit.v1:live:wallet:reader']) {
-    storage.set(storageKey, JSON.stringify({ saved: [post.id, 'missing'] }));
-    const renderer = await mount(LatestList, { active: true, storageKey, bottomPadding: 0 });
-    const root = renderer.root;
-    await pressNode(root.findByProps({ accessibilityLabel: '1 new since your visit' }), 'Missed updates');
-    assert.ok(root.findByProps({ children: 'Since your last visit' }));
-    assert.ok(root.findByProps({ children: 'New headline' }));
-    assert.equal(requests.length, 0);
-    await pressNode(root.findByProps({ accessibilityLabel: 'Close missed updates' }), 'Close missed updates');
-    const saved = root.findByProps({ accessibilityLabel: 'Saved updates' });
-    assert.equal(saved.findByType('Icon' as never).props.name, 'bookmark');
-    await pressNode(saved, 'Saved updates');
-    assert.equal(root.findByProps({ accessibilityLabel: 'Loading saved updates' }).props.accessibilityState.busy, true);
-    assert.deepEqual(requests[0]?.ids, [post.id, 'missing']);
-    await act(async () => requests.shift()!.reject());
-    await act(async () => root.findByProps({ title: 'Saved updates unavailable' }).props.onRetry());
-    await act(async () => requests.shift()!.resolve({ updates: [post] }));
-    assert.ok(root.findByProps({ children: 'Update unavailable' }));
-    await pressNode(root.findAllByType('Pressable' as never).find(node => node.props.children?.props?.children === post.headline), 'Saved post');
-    assert.equal(root.findByType('Detail' as never).props.post, post);
-    await act(async () => root.findByType('Detail' as never).props.onClose());
-    const remove = () => pressNode(root.findAllByType('Pressable' as never)
-      .filter(node => node.props.accessibilityLabel === 'Remove bookmark').at(-1), 'Remove bookmark');
-    await remove();
-    assert.deepEqual(requests[0]?.ids, [post.id]);
-    await act(async () => requests.shift()!.resolve({ updates: [post] }));
-    await remove();
-    assert.deepEqual(JSON.parse(storage.get(storageKey)!).saved, []);
-    assert.ok(root.findByProps({ children: 'Tap the bookmark on an update to save it here.' }));
-    assert.equal(root.findAllByType('State' as never).length, 0);
-    assert.equal(root.findAllByProps({ accessibilityLabel: 'Loading saved updates' }).length, 0);
-    assert.equal(root.findAllByProps({ children: post.headline }).length, 0);
-    const sheet = root.findAllByType('View' as never).find(view => 'maxHeight' in styleOfNode(view));
-    assert.ok(sheet);
-    assert.equal(styleOfNode(sheet).height, undefined);
-    await pressNode(root.findByProps({ accessibilityLabel: 'Close saved updates' }), 'Close');
-    assert.equal(root.findByType('Modal' as never).props.visible, false);
-    await pressNode(saved, 'Reopen empty Saved updates');
-    assert.ok(root.findByProps({ children: 'Tap the bookmark on an update to save it here.' }));
-    assert.equal(requests.length, 0);
-    await act(async () => renderer.unmount());
-  }
-});
-
-test('Latest scrolls the catch-up controls and saves offsets relative to the post across header changes', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const rows = [{ id: 'new', body: '' }, { id: 'old', body: '' }];
-  const reading = { anchor: { id: 'old', offset: 17 }, saved: [] };
-  const timeline = { page: { updates: rows }, index: 1, error: 'head', newest: null as string | null };
-  let saved: typeof reading.anchor | undefined;
-  const jumps: number[] = [];
-  const offsets: { offset: number; animated?: boolean }[] = [];
-  const FlatList = React.forwardRef(function List(props: PropsTable, ref) {
-    React.useImperativeHandle(ref, () => ({
-      scrollToIndex: ({ index, viewOffset }: { index: number; viewOffset: number }) => {
-        assert.equal(index, timeline.index);
-        jumps.push(viewOffset);
-      },
-      scrollToOffset: (request: { offset: number; animated?: boolean }) => offsets.push(request),
-    }));
-    return React.createElement('FlatList', props, props.ListHeaderComponent as React.ReactNode);
-  });
-  const LatestList = componentOf(loadFeedComponent('./components/latest-list.tsx', { mocks: {
-    'react-native': { ...makeReactNativeMocks(), FlatList },
-    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval: () => {} },
-    '../use-reduced-motion': { useReducedMotion: () => false },
-    '../use-timeline': {
-      useAnchorIndex: () => timeline.index, useSavedPosts: () => ({}),
-      useTimeline: () => ({ ...timeline, clearNew() { timeline.newest = null; }, release() {} }),
-      useReading: () => ({ reading, remember: (value: typeof reading.anchor) => { saved = value; }, persist: () => {} }),
-    },
-    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
-    '@expo/vector-icons/MaterialIcons': 'Icon', '../timeline': {}, './update-header': {}, './update-detail': {},
-    './ui/FeedSheet': { FeedSheet: () => null }, './feed-section-state': { FeedSectionState: 'SectionState' },
-  } }), 'LatestList');
-  const props = { active: true, storageKey: 'test', bottomPadding: 0 };
-  const renderer = await mount(LatestList, props);
-  const list = renderer.root.findByType('FlatList' as never);
-  const controls = list.findAllByType('Pressable' as never);
-  assert.deepEqual(controls.map(button => button.findByType('Text' as never).children.join('')),
-    ['1 new', 'Resume →', 'Saved updates']);
-  assert.equal(controls[0]?.props.accessibilityLabel, '1 new since your visit');
-  assert.equal(list.props.stickyHeaderIndices, undefined);
-  assert.equal(list.props.maintainVisibleContentPosition.autoscrollToTopThreshold, 0);
-  assert.equal(list.findByType('SectionState' as never).props.title, 'Updates unavailable');
-  const layout = (height: number) => ({ nativeEvent: { layout: { height } } });
-  list.props.renderItem({ item: rows[0], index: 0 }).props.onLayout(layout(150));
-  await act(async () => list.props.onViewableItemsChanged({ viewableItems: [{ item: rows[1] }] }));
-  for (const height of [120, 40]) {
-    list.props.ListHeaderComponent.props.onLayout(layout(height));
-    list.props.onScroll({ nativeEvent: { contentOffset: { y: height + 150 + 17 } } });
-    list.props.onScrollEndDrag();
-    assert.equal(saved?.id, 'old');
-    assert.equal(saved?.offset, 17);
-  }
-  await pressNode(controls[1], 'Resume');
-  list.props.onScrollToIndexFailed({ index: 1, averageItemLength: 150 });
-  assert.equal(offsets[0]?.offset, 190);
-  t.mock.timers.tick(100);
-  assert.deepEqual(jumps, [-17, -17]);
-  list.props.onScrollToIndexFailed({ index: 1, averageItemLength: 150 });
-  list.props.onScrollBeginDrag();
-  t.mock.timers.tick(100);
-  assert.deepEqual(jumps, [-17, -17]);
-  timeline.newest = 'old';
-  timeline.page.updates = [...Array.from({ length: 38 }, (_, i) => ({ id: String(i), body: '' })), ...rows];
-  timeline.index = 39;
-  await act(async () => { renderer.update(React.createElement(LatestList, props)); });
-  assert.equal(list.props.maintainVisibleContentPosition.autoscrollToTopThreshold, undefined);
-  assert.equal(list.props.maintainVisibleContentPosition.minIndexForVisible, 0);
-  assert.equal(list.findAllByType('Pressable' as never).length, 3);
-  assert.equal(renderer.root.findAllByType('Pressable' as never).length, 4);
-  await pressNode(controls[1], 'Resume');
-  list.props.onScrollToIndexFailed({ index: 39, averageItemLength: 150 });
-  const latest = renderer.root.findAllByType('Pressable' as never).find(button =>
-    button.findByType('Text' as never).children.join('') === '↑ 39 new updates');
-  await pressNode(latest, 'New updates');
-  t.mock.timers.tick(100);
-  assert.equal(offsets.at(-1)?.offset, 0);
-  assert.equal(offsets.at(-1)?.animated, false);
-  assert.equal(timeline.newest, null);
-  assert.deepEqual(jumps, [-17, -17, -17]);
-  await act(async () => renderer.unmount());
-});
-
-test('Latest cards and open detail share one clock across ticks, foreground and tab activation', async t => {
-  const start = Date.parse('2026-12-14T15:00:08+05:30');
-  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: start });
-  const rows = [
-    { id: 'pi', entityName: 'Pi Network', publishedAt: '2026-12-14T14:27:07+05:30', body: '' },
-    { id: 'tron', entityName: 'TRON', publishedAt: '2026-12-14T13:50:00+05:30', body: '' },
-  ];
-  let changeAppState!: (state: string) => void;
-  const AppState = {
-    currentState: 'active',
-    addEventListener: (_event: string, handler: typeof changeAppState) => {
-      changeAppState = handler;
-      return { remove() {} };
-    },
+function latestHarness(read: (signal: AbortSignal, cursor?: string | null, ids?: string[]) => Promise<unknown>) {
+  const source = {
+    ...loadFeedModule('./timeline.ts', { mocks: {
+      '@myboon/shared/latest-updates': {}, '@/lib/api': {}, './latest-updates.api': {}, './latest-updates': {},
+    } }),
+    timeline: read,
   };
-  function FlatList({ renderItem }: { renderItem: (row: unknown) => React.ReactNode }) {
-    return rows.map((item, index) => <React.Fragment key={item.id}>{renderItem({ item, index })}</React.Fragment>);
-  }
-  const LatestList = componentOf(loadFeedComponent('./components/latest-list.tsx', { mocks: {
-    'react-native': { ...makeReactNativeMocks(), FlatList, AppState },
-    'expo-router': { useFocusEffect: (effect: React.EffectCallback) => React.useEffect(effect, [effect]), useRouter: () => ({}) },
-    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
-    '@expo/vector-icons/MaterialIcons': 'Icon', 'expo-image': {},
-    '../use-reduced-motion': { useReducedMotion: () => false },
-    '../use-timeline': {
-      useAnchorIndex: () => -1, useTimeline: () => ({ page: { updates: rows }, release() {} }),
-      useSavedPosts: () => ({}), useReading: () => ({}),
-    },
-    './latest-destinations': { LatestDestinations: 'Destinations' },
-    '../use-replay': { useReplay: () => ({ assets: [], lines: [] }) },
-    '../inline-replay': { comparable: () => [] }, '../takeAction.routes': { resolveActions: () => [] },
-    '../timeline': { sampleTimeline: true }, '../feed-stories': {}, './inline-chart': {},
-    './feed-section-state': {}, './ui/FeedSheet': { FeedSheet: 'Sheet' },
+  const hooks = loadFeedModule('./use-timeline.ts', { mocks: {
+    '@/hooks/useFocusedAppStateInterval': { useFocusedAppStateInterval() {} },
+    '@/hooks/useWallet': {}, './use-reader-id': {}, '@react-native-async-storage/async-storage': {},
+    './timeline': source,
+  } });
+  return componentOf(loadFeedComponent('./components/latest-list.tsx', { mocks: {
+    'react-native': { ...makeReactNativeMocks(), RefreshControl: 'RefreshControl', FlatList: (props: {
+      data: {key: string}[]; renderItem: (args: unknown) => React.ReactNode;
+      ListHeaderComponent: React.ReactNode; ListFooterComponent: React.ReactNode; ListEmptyComponent: React.ReactNode;
+    }) => React.createElement('FlatList', props, props.ListHeaderComponent,
+      props.data.length ? props.data.map(item => React.createElement(React.Fragment, { key: item.key }, props.renderItem({ item })))
+        : props.ListEmptyComponent, props.ListFooterComponent) },
+    '../use-timeline': hooks, '../timeline': source, '@expo/vector-icons/MaterialIcons': 'Icon',
+    './update-header': { Identity: 'Identity' }, './feed-section-state': { FeedSectionState: 'State' },
+    './LatestReader': { LatestReader: 'Reader' }, './LatestMarket': { LatestMarket: 'Market' },
+    './LatestTicks': loadFeedComponent('./components/LatestTicks.tsx'),
   } }), 'LatestList');
-  const props = { active: true, storageKey: 'test', bottomPadding: 0 };
-  const renderer = await mount(LatestList, props);
-  const ages = () => renderer.root.findAllByType('Text' as never)
-    .map(node => node.children.join('')).filter(value => value.endsWith(' ago'));
-  assert.deepEqual(ages(), ['33m ago', '1h ago']);
-  // Cross the publication minute just before the clock tick. Opening the sheet
-  // must use the same snapshot as the still-mounted row.
-  t.mock.timers.tick(59_000);
-  await pressNode(renderer.root.findAllByType('Pressable' as never)[0], 'Pi Network');
-  assert.deepEqual(ages(), ['33m ago', '1h ago', '33m ago']);
-  await act(async () => { t.mock.timers.tick(1_000); });
-  assert.deepEqual(ages(), ['34m ago', '1h ago', '34m ago']);
-  changeAppState('background');
-  await act(async () => { t.mock.timers.tick(600_000); });
-  assert.deepEqual(ages(), ['34m ago', '1h ago', '34m ago']);
-  await act(async () => changeAppState('active'));
-  assert.deepEqual(ages(), ['44m ago', '1h ago', '44m ago']);
-  await act(async () => renderer.update(React.createElement(LatestList, { ...props, active: false })));
-  t.mock.timers.tick(600_000);
-  await act(async () => renderer.update(React.createElement(LatestList, props)));
-  assert.deepEqual(ages(), ['54m ago', '1h ago', '54m ago']);
-  await act(async () => renderer.unmount());
+}
+
+test('Latest progressively groups overlapping pages, includes cutoff ties and keeps unclassified reports distinct', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: listNow });
+  const boundary = 48 * 3_600_000;
+  const cursors: unknown[] = [];
+  let finish!: () => void;
+  const List = latestHarness(async (_, cursor) => {
+    cursors.push(cursor);
+    if (!cursor) return { updates: [listReport('a', 0), listReport('b', 0, ''), listReport('c', 2, '')], nextCursor: 'second' };
+    if (cursor === 'second') {
+      await new Promise<void>(resolve => { finish = resolve; });
+      return { updates: [listReport('c', 2, ''), listReport('y', boundary)], nextCursor: 'third' };
+    }
+    return { updates: [listReport('x', boundary), listReport('old', boundary + 1)], nextCursor: 'past' };
+  });
+  const view = await mount(List, { active: true, storageKey: 'a' });
+  const groups = () => view.root.findByType('FlatList' as never).props.data;
+  assert.equal(groups().length, 3);
+  await act(async () => finish());
+  assert.deepEqual(cursors, [null, 'second', 'third']);
+  assert.deepEqual(Array.from(groups(), (g: any) => Array.from(g.items, (post: any) => post.id)), [['b'], ['a', 'y', 'x'], ['c']]);
+  assert.equal(view.root.findAllByType('Market' as never).length, 3);
+  assert.equal(view.root.findAllByType('View' as never).filter(n => n.props.accessibilityRole === 'adjustable').length, 1);
+  assert.doesNotMatch(textNodes(view).join(' '), /Saved|Resume|visit|bookmark/i);
+  await act(() => view.unmount());
+});
+
+test('Ticks and chart share selection, open either exact headline once and preserve ID through held refresh', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: listNow });
+  let rows = [listReport('a', 1), listReport('b', 2), listReport('c', 3)];
+  const List = latestHarness(async () => ({ updates: rows, nextCursor: null }));
+  const props = { active: true, storageKey: 'reader' };
+  const view = await mount(List, props);
+  const list = () => view.root.findByType('FlatList' as never).props;
+  const dial = () => view.root.findByProps({ accessibilityRole: 'adjustable' }).props;
+  const market = () => view.root.findByType('Market' as never).props;
+  const reader = () => view.root.findByType('Reader' as never).props;
+  const headlines = () => view.root.findAllByType('Pressable' as never).map(node => node.props).filter(props => props.accessibilityState);
+  await act(() => dial().onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } }));
+  assert.equal(market().index, 1);
+  await act(() => dial().onResponderGrant({ nativeEvent: { locationY: -20 } }));
+  assert.equal(market().index, 0);
+  assert.equal(list().scrollEnabled, false);
+  assert.equal(list().refreshControl.props.enabled, false);
+  await act(() => dial().onResponderMove({ nativeEvent: { locationY: 170 } }));
+  await act(() => dial().onResponderTerminate());
+  assert.equal(list().scrollEnabled, true);
+  assert.equal(list().refreshControl.props.enabled, true);
+  assert.equal(market().index, 2);
+  await act(() => dial().onResponderGrant({ nativeEvent: { locationY: 140 } }));
+  await act(() => dial().onResponderRelease());
+  assert.equal(list().scrollEnabled, true);
+  assert.equal(list().refreshControl.props.enabled, true);
+  assert.deepEqual(headlines().map(p => p.accessibilityState.selected), [false, true]);
+  await act(() => { headlines()[0]!.onPress(); headlines()[1]!.onPress(); });
+  assert.equal(reader().initialId, 'b');
+  await act(() => reader().onClose());
+  await act(() => headlines()[1]!.onPress());
+  assert.equal(reader().initialId, 'c');
+  await act(() => reader().onClose());
+  await act(() => market().onSelect(1));
+  rows = [listReport('new', 0), ...rows];
+  await act(() => list().onTouchStart());
+  await act(async () => list().refreshControl.props.onRefresh());
+  assert.equal(market().items.length, 3);
+  await act(() => list().onTouchCancel());
+  assert.equal(market().index, 2);
+  assert.equal(market().items[2].id, 'b');
+  await act(() => view.update(React.createElement(List, { ...props, storageKey: 'wallet' })));
+  assert.equal(market().index, 0);
+  await act(() => view.unmount());
+});
+
+test('Latest retries an older link outside the window and keeps previous text and as-of on a failed refresh', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: listNow });
+  let fail = false;
+  let attempts = 0;
+  const List = latestHarness(async (_, cursor, ids) => {
+    if (ids) return { updates: attempts++ ? [listReport('archive', 99 * 3_600_000)] : [] };
+    if (cursor) throw Error('offline');
+    return { updates: [listReport(fail ? 'replaced' : 'first', 1)], nextCursor: fail ? 'missing' : null };
+  });
+  const view = await mount(List, { active: true, storageKey: 'a', updateId: 'archive' });
+  const state = () => view.root.findByType('State' as never).props;
+  assert.equal(state().title, 'This update is unavailable');
+  await act(async () => state().onRetry());
+  const reader = view.root.findByType('Reader' as never).props;
+  assert.equal(reader.initialId, 'archive');
+  await act(() => reader.onClose());
+  const before = textNodes(view);
+  fail = true;
+  t.mock.timers.tick(3_600_000);
+  await act(async () => view.root.findByType('FlatList' as never).props.refreshControl.props.onRefresh());
+  assert.equal(state().title, 'Updates unavailable');
+  assert.deepEqual(textNodes(view), before);
+  await act(() => view.unmount());
+});
+
+test('Latest replaces warm direct links and ignores a late response for the previous ID', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: listNow });
+  let finish!: () => void;
+  const links: string[] = [];
+  const List = latestHarness(async (_, _cursor, ids) => {
+    if (!ids) return { updates: [], nextCursor: null };
+    const id = ids[0]!;
+    links.push(id);
+    if (id === 'old') await new Promise<void>(resolve => { finish = resolve; });
+    return { updates: [listReport(id, 1)], nextCursor: null };
+  });
+  const props = { active: true, storageKey: 'reader' };
+  const view = await mount(List, { ...props, updateId: 'old' });
+  const link = (updateId: string) => act(async () => view.update(React.createElement(List, { ...props, updateId })));
+  await link('second');
+  await act(async () => finish());
+  assert.equal(view.root.findByType('Reader' as never).props.initialId, 'second');
+  await link('third');
+  assert.equal(view.root.findByType('Reader' as never).props.initialId, 'third');
+  assert.deepEqual(links, ['old', 'second', 'third']);
+  await act(() => view.unmount());
+});
+
+test('Latest resumes a failed continuation and skips a fresh read on tab return', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: listNow });
+  let fail = true;
+  const cursors: unknown[] = [];
+  const List = latestHarness(async (_, cursor) => {
+    cursors.push(cursor);
+    if (!cursor) return { updates: [listReport('a', 1)], nextCursor: 'tail' };
+    if (fail) throw Error('offline');
+    return { updates: [listReport('b', 2)], nextCursor: null };
+  });
+  const props = { active: true, storageKey: 'reader' };
+  const view = await mount(List, props);
+  const retry = view.root.findByType('State' as never).props;
+  assert.equal(retry.title, 'Older updates unavailable');
+  fail = false;
+  await act(async () => retry.onRetry());
+  await act(() => view.update(React.createElement(List, { ...props, active: false })));
+  await act(() => view.update(React.createElement(List, props)));
+  assert.deepEqual(cursors, [null, 'tail', 'tail']);
+  await act(async () => view.root.findByType('FlatList' as never).props.refreshControl.props.onRefresh());
+  assert.deepEqual(cursors, [null, 'tail', 'tail', null]);
+  assert.equal(view.root.findByType('Market' as never).props.items.length, 2);
+  await act(() => view.unmount());
 });
 
 test('SampleDataLabel and MockOnly gate the sample tag on the mocks flag', async () => {
