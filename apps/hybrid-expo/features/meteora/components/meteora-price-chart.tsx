@@ -4,6 +4,8 @@ import type {
   MeteoraTimeframe,
 } from '@myboon/shared/meteora';
 import { useEffect, useMemo, useState } from 'react';
+import { Pressable, Text } from 'react-native';
+import { METEORA_COLORS } from '../meteora.theme';
 
 import {
   MarketChartPanel,
@@ -51,14 +53,18 @@ export function MeteoraPriceChart({
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [staleAt, setStaleAt] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setStaleAt(null);
     setErrorMessage(null);
     void loadMeteoraChartData(client, poolAddress, timeframe).then((result) => {
       if (cancelled) return;
       setSeries(result.data);
+      const { state, servedAt, ageMs } = result.freshness;
+      if (state === 'stale') setStaleAt(new Date(Date.parse(servedAt) - ageMs).toLocaleString());
     }).catch((error: unknown) => {
       if (cancelled) return;
       setSeries(null);
@@ -89,6 +95,10 @@ export function MeteoraPriceChart({
   const displayPoolPrice = inverted ? 1 / poolPrice : poolPrice;
 
   return (
+    <>
+    {staleAt && <Pressable accessibilityRole="button" onPress={() => setRetryNonce(n => n + 1)}>
+      <Text style={{ color: METEORA_COLORS.warning }}>Stale · {staleAt} · Retry</Text>
+    </Pressable>}
     <MarketChartPanel
       price={formatPrice(displayPoolPrice)}
       timeframes={TIMEFRAMES}
@@ -111,6 +121,7 @@ export function MeteoraPriceChart({
       accessibilityLabel={`${quoteLabel} Meteora price chart`}
       onRetry={() => setRetryNonce((value) => value + 1)}
     />
+    </>
   );
 }
 
