@@ -5,6 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "exports": {
+    "./meteora/dlmm-codec": "./src/meteora/dlmm-codec.ts",
     "./notifications": {
       "import": "./src/notifications/index.ts",
       "default": "./src/notifications/index.ts",
