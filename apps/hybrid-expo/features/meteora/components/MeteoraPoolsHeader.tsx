@@ -33,7 +33,7 @@ import type { View as ViewRef } from 'react-native';
 import { AppProfileButton } from '@/components/AppProfileButton';
 import { DiscoverySearchField } from '@/features/discovery/DiscoverySearchField';
 import {
-  meteoraSegment,
+  type MeteoraSegmentId,
   METEORA_SEGMENTS,
 } from '@/features/meteora/meteora.segments';
 import {
@@ -54,7 +54,7 @@ export interface MeteoraPoolsHeaderProps {
   /** Opens the Wallet's Meteora view (the `openApp=meteora` flow, #866). */
   onOpenProfile: () => void;
   segment: string;
-  onSegmentPress: (id: 'earning' | 'topFees' | 'favorites') => void;
+  onSegmentPress: (id: MeteoraSegmentId) => void;
   /** The chosen reading window (#1091) — the control's label and the chosen popover row. */
   window: MeteoraWindow;
   /** Choosing a window in the popover; the screen re-sorts and remaps the rows. */
@@ -129,6 +129,7 @@ export function MeteoraPoolsHeader({
           <MaterialIcons name="arrow-back" size={19} color={METEORA_COLORS.text} />
         </Pressable>
 
+        <Text style={{ color: METEORA_COLORS.text, fontSize: 18, fontWeight: '700' }}>Meteora</Text>
         <View style={styles.headerProfile}>
           <AppProfileButton
             onPress={onOpenProfile}
@@ -169,7 +170,7 @@ export function MeteoraPoolsHeader({
                   numberOfLines={1}
                   style={[styles.segmentLabel, selected && styles.segmentLabelOn]}
                 >
-                  {meteoraSegment(option.id).label}
+                  {option.label}
                 </Text>
               </Pressable>
             );

@@ -11,12 +11,31 @@
  */
 
 import { formatFee, formatUsdAccessible, formatUsdCompact } from '@/lib/format';
+import { METEORA_LIQUIDITY_FLOOR_DEFAULT } from './meteora.filters';
 
 import type { MeteoraPoolSummary, MeteoraWindow } from '@myboon/shared/meteora';
 
 export interface MeteoraPoolNumberCell {
   label: string;
   value: string;
+}
+
+export function poolMetrics(pool: MeteoraPoolSummary) {
+  // Neither active TVL nor daily volatility is supplied in the pool contract.
+  return [
+    { label: 'Active liquidity', value: '—' },
+    { label: 'Volatility · 24h', value: '—' },
+    { label: 'Volume · 24h', value: formatUsdCompact(pool.volume24hUsd) },
+    { label: 'Fees / active TVL', value: '—' },
+  ];
+}
+
+export function thinPool(tvl: string | null) {
+  return !!tvl?.trim() && Number(tvl) >= 0 && Number(tvl) < METEORA_LIQUIDITY_FLOOR_DEFAULT;
+}
+
+export function matchesPosition(pool: string, wallet: string | null, target?: { pool: string; wallet: string }) {
+  return !!wallet && target?.pool === pool && target.wallet === wallet;
 }
 
 export interface MeteoraPoolNumbersModel {

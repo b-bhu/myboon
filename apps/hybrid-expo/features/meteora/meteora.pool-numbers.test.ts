@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 
 import {
   buildMeteoraPoolNumbers,
+  poolMetrics, thinPool, matchesPosition,
   meteoraPoolFarmLine,
   meteoraPoolNumberLabels,
 } from './meteora.pool-numbers';
@@ -49,6 +50,17 @@ function poolFixture(overrides: Partial<MeteoraPoolSummary> = {}): MeteoraPoolSu
     ...overrides,
   };
 }
+
+it('uses daily volume only, preserves missing denominators and isolates wallet and tier', () => {
+  const pool = poolFixture();
+  assert.deepEqual(poolMetrics(pool).map(cell => cell.value), ['—', '—', formatUsdCompact(pool.volume24hUsd), '—']);
+  assert.ok(thinPool('99999'));
+  assert.ok(!thinPool('100000') && !thinPool(null));
+  const target = { pool: 'tier1', wallet: 'one' };
+  assert.ok(matchesPosition('tier1', 'one', target));
+  assert.ok(!matchesPosition('tier2', 'one', target));
+  assert.ok(!matchesPosition('tier1', 'two', target));
+});
 
 describe('meteoraPoolNumberLabels', () => {
   it('carries the chosen window on the three windowed labels (mock: 2h)', () => {

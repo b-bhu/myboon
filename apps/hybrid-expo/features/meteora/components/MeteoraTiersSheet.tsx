@@ -1,514 +1,163 @@
-/**
- * MeteoraTiersSheet — one pair's fee tiers in one bottom sheet (#1124),
- * drawn from the mock's frames `Pools > same pair` (#pools-same-pair) and
- * `Pool detail > other tiers` (#pool-detail-other-tiers,
- * docs/design/meteora.mock.html, commit 6c55825c):
- *
- * - title "<PAIR>" with the dim side note "N tiers · window <w>";
- * - a column head row: Tier, Fees (window), Fee/TVL (window), Vol
- *   (window), TVL (now);
- * - one row per pool of the same pair: the tier's fee % and bin step,
- *   the four numbers, the orange dot where the wallet has money and —
- *   pool detail only — "this pool" on the open pool, with the mock's
- *   selection fill;
- * - rows arrive in fee/TVL order (highest first) and are capped at 20,
- *   both decided in meteora.pool-tiers (tested there);
- * - a tap on a row opens that pool's detail; the open pool's row does
- *   nothing;
- * - while the pair read runs the sheet shows skeleton rows; on failure
- *   "Could not load tiers" with a Retry.
- *
- * The read is the shared `listPoolsForPair` (packages/shared), run here —
- * the sheet owns its loading, failure and retry states, and both entry
- * points (the Pools ▾ and the pool detail row) get the same states for
- * free. The shell is DiscoveryBottomSheet and, like #1108's filter sheet,
- * passes BOTH rootStyle and backdropStyle: the shell's stacked default
- * backdrop would push this sheet below the screen as a blank dimmed page.
- *
- * The two frames diverge on two small elements; both are carried, each on
- * the entry point whose frame draws it (the entries are the same
- * component, split by `currentPoolAddress`):
- * - #pool-detail-other-tiers marks the sorted Fee/TVL column head with
- *   the selection underline (`currentPoolAddress` set = detail); the
- *   rows always sort by fee/TVL (meteora.pool-tiers), the same mark the
- *   Pools list puts on its sorted column head.
- * - #pools-same-pair carries the row notes — "best fee/TVL" on the top
- *   (fee/TVL winner) row and "new" where the Data API tagged the pool
- *   (`isNewPool`); #pool-detail-other-tiers draws notes only for the
- *   open pool, so the detail entry keeps just "this pool".
- */
-
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-} from 'react-native';
-
-import { DiscoveryBottomSheet } from '@/features/discovery/DiscoveryBottomSheet';
-import {
-  pairTiersRows,
-  type MeteoraPairTierRow,
-} from '@/features/meteora/meteora.pool-tiers';
-import { meteoraClient } from '@/features/meteora/meteora.client';
-import { METEORA_COLORS, METEORA_TINTS } from '@/features/meteora/meteora.theme';
-
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { MeteoraPoolSummary, MeteoraWindow } from '@myboon/shared/meteora';
+import { useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
-/** How many skeleton rows the loading sheet draws (the mock's ~six). */
-const SKELETON_ROWS = [1, 2, 3, 4, 5, 6];
-
-type TiersState =
-  | { status: 'loading' }
-  | { status: 'success'; pools: MeteoraPoolSummary[] }
-  | { status: 'failed' };
+import { TokenPairIcon } from '@/components/TokenIcon';
+import { DiscoveryBottomSheet } from '@/features/discovery/DiscoveryBottomSheet';
+import { meteoraClient } from '../meteora.client';
+import { METEORA_LIQUIDITY_CHOICES } from '../meteora.filters';
+import { compareTiers, finishComparison, poolTierKey, type ComparisonRead } from '../meteora.pool-tiers';
+import { METEORA_COLORS as colors, METEORA_TINTS } from '../meteora.theme';
+import { useMeteoraFavorites } from '../useMeteoraFavorites';
+import { useTokenIdentities } from '@/lib/token-identity';
+import { mintRef } from '@/lib/token-identity.core';
 
 export interface MeteoraTiersSheetProps {
   visible: boolean;
   onClose: () => void;
-  /**
-   * A pool of the pair whose tiers the sheet shows — the Pools row the ▾
-   * was tapped on, or the open pool on pool detail (either token order is
-   * the same pair; the label and the search follow this pool's tokens).
-   */
   pair: MeteoraPoolSummary | null;
-  /** The chosen reading window — the labels, the numbers and the read. */
   window: MeteoraWindow;
-  /**
-   * The open pool's address on pool detail: its row gets "this pool" with
-   * the selection fill, and its tap does nothing. Absent (Pools): nothing
-   * is marked and every row opens.
-   */
+  floor?: number | null;
+  onFloorChange?: (floor: number | null) => void;
   currentPoolAddress?: string | null;
-  /** The wallet's open-pool addresses — the orange dot. */
   positionPools?: ReadonlySet<string>;
-  /** A row tap opens that pool's detail. */
   onOpenPool: (poolAddress: string) => void;
 }
 
 export function MeteoraTiersSheet({
-  visible,
-  onClose,
-  pair,
-  window,
-  currentPoolAddress = null,
-  positionPools,
-  onOpenPool,
+  visible, onClose, pair, currentPoolAddress, positionPools, onOpenPool, floor, onFloorChange,
 }: MeteoraTiersSheetProps) {
   const { height } = useWindowDimensions();
-  // The read's lifecycle: one request id per open/retry so a superseded
-  // read never lands, skeleton rows while it runs, Retry on failure.
-  const requestId = useRef(0);
-  const [state, setState] = useState<TiersState>({ status: 'loading' });
-
-  const loadPairPools = useCallback((pair: MeteoraPoolSummary, window: MeteoraWindow) => {
-    const id = requestId.current + 1;
-    requestId.current = id;
-    setState({ status: 'loading' });
-    void (async () => {
-      try {
-        const result = await meteoraClient.listPoolsForPair({
-          tokenX: pair.tokenX,
-          tokenY: pair.tokenY,
-          window,
-        });
-        if (requestId.current !== id) return;
-        setState({ status: 'success', pools: result.data });
-      } catch {
-        if (requestId.current !== id) return;
-        setState({ status: 'failed' });
-      }
-    })();
-  }, []);
+  const { isFavorite, toggleFavorite } = useMeteoraFavorites();
+  const [localFloor, setLocalFloor] = useState<number | null>(null);
+  const minimum = floor === undefined ? localFloor : floor;
+  const choose = onFloorChange ?? setLocalFloor;
+  const [expanded, setExpanded] = useState(false);
+  const [read, setRead] = useState<ComparisonRead>();
+  const cached = useRef<ComparisonRead | undefined>(undefined);
+  const [retry, setRetry] = useState(0);
+  const key = pair ? poolTierKey(pair) : '';
+  const identities = useTokenIdentities(pair ? [mintRef(pair.tokenX.address), mintRef(pair.tokenY.address)] : []);
+  const icon = (token: MeteoraPoolSummary['tokenX'], tint: string) => ({
+    identity: identities.get(mintRef(token.address)) ?? null,
+    venueIconUrl: token.iconUrl, letter: token.symbol[0] || '?', tint,
+  });
 
   useEffect(() => {
     if (!visible || !pair) return;
-    loadPairPools(pair, window);
-    return () => {
-      requestId.current += 1;
-    };
-  }, [visible, pair, window, loadPairPools]);
+    const request: ComparisonRead = { key, pools: cached.current?.key === key ? cached.current.pools : undefined };
+    setRead(request);
+    let active = true;
+    void meteoraClient.listPoolsForPair({
+      tokenX: pair.tokenX, tokenY: pair.tokenY, window: '24h',
+    }).then(
+      result => {
+        if (!active) return;
+        cached.current = { key, pools: result.data };
+        setRead(current => finishComparison(current, request, result));
+      },
+      () => { if (active) setRead(current => finishComparison(current, request)); },
+    );
+    return () => { active = false; };
+  }, [visible, key, pair, retry]);
 
-  const positionSet = positionPools ?? EMPTY_SET;
-  const rows: MeteoraPairTierRow[] = useMemo(
-    () =>
-      state.status === 'success'
-        ? pairTiersRows(state.pools, window, currentPoolAddress, positionSet)
-        : [],
-    [state, window, currentPoolAddress, positionSet],
-  );
-
-  const pairLabel = pair ? `${pair.tokenX.symbol} / ${pair.tokenY.symbol}` : '';
-  const countNote =
-    state.status === 'success' ? `${rows.length} tiers · ` : '';
-  const pressRow = (row: MeteoraPairTierRow) => {
-    if (row.isCurrent) return;
-    onOpenPool(row.address);
-  };
-  // The two entry points draw their own frame's extras: pool detail marks
-  // the sorted Fee/TVL head (#pool-detail-other-tiers) and Pools carries
-  // the row notes (#pools-same-pair) — see the header.
-  const isDetailEntry = currentPoolAddress != null;
-  const noteFor = (row: MeteoraPairTierRow, index: number): string => {
-    if (row.isCurrent) return 'this pool';
-    if (isDetailEntry) return '';
-    if (index === 0) return 'best fee/TVL';
-    return row.isNew ? 'new' : '';
-  };
+  if (!pair || !visible) return null;
+  const state = read?.key === key ? read : undefined;
+  const data = state?.pools && compareTiers(pair, state.pools, minimum);
+  const saved = isFavorite(pair.address);
+  const label = pair.tokenX.symbol + '/' + pair.tokenY.symbol;
 
   return (
-    <DiscoveryBottomSheet
-      visible={visible}
-      onClose={onClose}
-      title=""
-      statusBarTranslucent
-      padBottomToSafeArea
-      rootStyle={styles.sheetRoot}
-      backdropStyle={styles.sheetBackdrop}
-      sheetStyle={styles.sheet}
-      grabberStyle={styles.grabber}
-    >
-      {pair ? (
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
-          style={{ maxHeight: Math.max(220, Math.min(312, height * 0.45)) }}
-        >
-          <View style={styles.head}>
-            <Text style={styles.title} numberOfLines={1}>
-              {pairLabel}
-            </Text>
-            <Text style={styles.titleNote} numberOfLines={1}>
-              {countNote}window {window}
-            </Text>
+    <DiscoveryBottomSheet visible={visible} onClose={onClose} title="Compare pools"
+      titleStyle={styles.title} titleRowStyle={styles.row}
+      closeButton={<Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={10}>
+        <MaterialIcons name="close" size={22} color={colors.text} />
+      </Pressable>}
+      statusBarTranslucent padBottomToSafeArea rootStyle={styles.root}
+      backdropStyle={styles.backdrop} sheetStyle={styles.sheet} grabberStyle={styles.grabber}>
+      <ScrollView style={{ maxHeight: height * 0.77 }} contentContainerStyle={styles.body}>
+        <View style={styles.row}>
+          <TokenPairIcon x={icon(pair.tokenX, colors.tokenX)} y={icon(pair.tokenY, colors.tokenY)} />
+          <Text style={[styles.title, styles.grow]} numberOfLines={1}>{label}</Text>
+          <Pressable accessibilityRole="button" accessibilityState={{ selected: saved }} hitSlop={10}
+            accessibilityLabel={`${saved ? 'Unsave' : 'Save'} ${label} pool ${pair.address}`}
+            onPress={() => toggleFavorite(pair.address)}>
+            <MaterialIcons name={saved ? 'star' : 'star-border'} size={23} color={saved ? colors.accent : colors.textDim} />
+          </Pressable>
+        </View>
+        <View style={styles.row}>
+          <Text style={styles.dim}>Minimum liquidity</Text>
+          {data && <Text style={styles.dim}>{data.rows.length} of {data.loaded} pools</Text>}
+        </View>
+        <View style={styles.row}>
+          {METEORA_LIQUIDITY_CHOICES.map(choice => (
+            <Pressable key={choice.label} accessibilityRole="button"
+              accessibilityState={{ selected: choice.floor === minimum }} onPress={() => choose(choice.floor)}
+              style={[styles.choice, minimum === choice.floor && styles.selected]}>
+              <Text style={styles.bold}>{choice.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={styles.dim}>Sorted by liquidity. Fees / TVL compares pool fees over the last 24h with current liquidity. Individual returns vary.</Text>
+        {data && <Text style={styles.dim}>{data.capped ? 'Pool limit reached. More pools may exist.' : 'Only loaded pools are shown. Search results may be incomplete.'}</Text>}
+        {state?.failed || state?.stale ? (
+          <View style={styles.row}>
+            <Text style={styles.dim}>{data ? 'Stale data' : 'Could not load pools'}</Text>
+            <Pressable accessibilityRole="button" onPress={() => { meteoraClient.clearCache(); setRetry(n => n + 1); }}>
+              <Text style={styles.action}>Retry</Text>
+            </Pressable>
           </View>
-
-          <View style={styles.columnHead}>
-            <Text style={styles.columnHeadLead}>Tier</Text>
-            <Text style={styles.columnHeadCell}>
-              Fees <Text style={styles.columnHeadSub}>{window}</Text>
-            </Text>
-            <Text
-              style={[
-                styles.columnHeadCell,
-                isDetailEntry && styles.columnHeadCellActive,
-              ]}
-            >
-              Fee/TVL <Text style={styles.columnHeadSub}>{window}</Text>
-            </Text>
-            <Text style={styles.columnHeadCell}>
-              Vol <Text style={styles.columnHeadSub}>{window}</Text>
-            </Text>
-            <Text style={styles.columnHeadCell}>
-              TVL <Text style={styles.columnHeadSub}>now</Text>
-            </Text>
-          </View>
-
-          {state.status === 'loading' ? (
-            SKELETON_ROWS.map((item) => (
-              <View key={item} style={[styles.row, styles.skeletonRow]}>
-                <View style={styles.lead}>
-                  <View style={styles.skeletonTier} />
-                  <View style={styles.skeletonNote} />
-                </View>
-                <View style={styles.skeletonValue} />
-                <View style={styles.skeletonValue} />
-                <View style={styles.skeletonValue} />
-                <View style={styles.skeletonValue} />
+        ) : !data ? [1, 2, 3].map(i => <View key={i} style={styles.skeleton} />) : null}
+        {data?.rows.map(row => {
+          const current = row.address === currentPoolAddress;
+          return (
+            <Pressable key={row.address} accessibilityRole="button" disabled={current}
+              onPress={() => onOpenPool(row.address)} style={({ pressed }) => [styles.card, (pressed || current) && styles.selected]}>
+              <View style={styles.row}>
+                <Text style={styles.bold}>{row.label}{positionPools?.has(row.address) ? ' •' : ''}</Text>
+                <Text style={styles.dim}>{row.address.slice(0, 4)}…{row.address.slice(-4)} ↗</Text>
               </View>
-            ))
-          ) : state.status === 'failed' ? (
-            <View style={styles.failedRow}>
-              <View style={styles.failedText}>
-                <Text style={styles.failedTitle}>Could not load tiers</Text>
-                <Text style={styles.failedMessage}>Check your connection and try again.</Text>
+              <View style={styles.row}>
+                {[['TVL', row.tvl], ['Fees / TVL', row.ratio], ['Volume · 24h', row.volume]].map(([name, value]) =>
+                  <View key={name}><Text style={styles.dim}>{name}</Text><Text style={styles.bold}>{value}</Text></View>)}
               </View>
-              <Pressable
-                onPress={() => {
-                  if (pair) loadPairPools(pair, window);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Retry loading the pair's tiers"
-                style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}
-              >
-                <Text style={styles.retryText}>Retry</Text>
-              </Pressable>
-            </View>
-          ) : (
-            rows.map((row, index) => (
-              <Pressable
-                key={row.address}
-                onPress={() => pressRow(row)}
-                disabled={row.isCurrent}
-                accessibilityRole="button"
-                accessibilityLabel={[
-                  `Open the ${row.tierLabel} ${pairLabel} tier.`,
-                  `Fees ${row.fees}, fee/TVL ${row.feeTvl}, volume ${row.volume} in the last ${window}, ${row.tvl} total liquidity.`,
-                  row.hasPosition ? 'You have an open position in this pool.' : null,
-                  row.isCurrent ? 'This is the pool you are viewing.' : null,
-                ]
-                  .filter((part): part is string => part !== null)
-                  .join(' ')}
-                style={({ pressed }) => [
-                  styles.row,
-                  row.isCurrent && styles.rowCurrent,
-                  pressed && styles.rowPressed,
-                ]}
-              >
-                <View style={[styles.lead, row.isCurrent ? styles.leadCurrent : null]}>
-                  <View style={styles.titleLine}>
-                    {row.hasPosition ? <View style={styles.positionDot} /> : null}
-                    <Text style={styles.tierLabel} numberOfLines={1}>
-                      {row.tierLabel}
-                    </Text>
-                  </View>
-                  <Text style={[styles.rowNote, row.isCurrent ? styles.rowNoteCurrent : null]} numberOfLines={1}>
-                    {noteFor(row, index)}
-                  </Text>
-                </View>
-                <Text style={styles.cell} numberOfLines={1}>
-                  {row.fees}
-                </Text>
-                <Text style={styles.cell} numberOfLines={1}>
-                  {row.feeTvl}
-                </Text>
-                <Text style={[styles.cell, styles.cellDim]} numberOfLines={1}>
-                  {row.volume}
-                </Text>
-                <Text style={[styles.cell, styles.cellDim]} numberOfLines={1}>
-                  {row.tvl}
-                </Text>
-              </Pressable>
-            ))
-          )}
-        </ScrollView>
-      ) : null}
+              <View style={styles.row}>
+                <Text style={styles.dim}>{row.fees} fees · 24h</Text>
+                <Text style={styles.action}>{current ? 'This pool' : 'View pool →'}</Text>
+              </View>
+              {row.thin && <Text style={styles.warning}>Thin liquidity. Even a few cents of fees can make this ratio look high.</Text>}
+            </Pressable>
+          );
+        })}
+        {data && !data.rows.length && (minimum !== null && data.loaded > 0 ?
+          <Pressable accessibilityRole="button" onPress={() => choose(null)}>
+            <Text style={styles.action}>No pools at this size. Show all sizes</Text>
+          </Pressable> : <Text style={styles.dim}>No matching pools loaded.</Text>)}
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(v => !v)}>
+          <Text style={styles.bold}>{expanded ? '▾' : '▸'} What does bin step mean?</Text>
+        </Pressable>
+        {expanded && <Text style={styles.dim}>It sets the price gap between neighboring bins. A step of 4 means 0.04% per bin. Smaller steps give finer control over a narrower range.</Text>}
+      </ScrollView>
     </DiscoveryBottomSheet>
   );
 }
 
-const EMPTY_SET: ReadonlySet<string> = new Set();
-
 const styles = StyleSheet.create({
-  // #1108: the backdrop is absolutely positioned behind the sheet and the
-  // root anchors the content to the bottom — the shell's stacked default
-  // backdrop would open this sheet as a blank dimmed page.
-  sheetRoot: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  sheetBackdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: METEORA_TINTS.backdrop,
-  },
-
-  // The mock's .sheet: 12px top corners over the screen, card surface.
-  sheet: {
-    backgroundColor: METEORA_COLORS.surface,
-    borderTopLeftRadius: 12,
-    borderTopRightRadius: 12,
-    borderTopWidth: 1,
-    borderTopColor: METEORA_COLORS.border,
-    paddingLeft: 12,
-    paddingRight: 12,
-    paddingTop: 8,
-  },
-  grabber: {
-    width: 36,
-    height: 4,
-    borderRadius: 4,
-    backgroundColor: METEORA_COLORS.border,
-    alignSelf: 'center',
-    marginBottom: 8,
-  },
-
-  scrollContent: {
-    paddingBottom: 8,
-  },
-  head: {
-    minHeight: 28,
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 6,
-  },
-  title: {
-    color: METEORA_COLORS.text,
-    fontSize: 17,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
-  titleNote: {
-    color: METEORA_COLORS.textDim,
-    fontSize: 14,
-    fontWeight: '400',
-  },
-
-  // The mock's .colh: the four column titles with their window sub-notes.
-  // The value columns are 56 dp so four fit beside the tier label.
-  columnHead: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    minHeight: 24,
-    marginTop: 2,
-    borderBottomWidth: 1,
-    borderBottomColor: METEORA_COLORS.border,
-  },
-  columnHeadLead: {
-    flex: 1,
-    color: METEORA_COLORS.textDim,
-    fontFamily: 'monospace',
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-  },
-  columnHeadCell: {
-    width: 56,
-    color: METEORA_COLORS.textDim,
-    fontFamily: 'monospace',
-    fontSize: 11,
-    fontWeight: '700',
-    textAlign: 'right',
-  },
-  // The .on selection underline on #pool-detail-other-tiers' Fee/TVL head —
-  // the sorted column, the list's own thActive mark.
-  columnHeadCellActive: {
-    color: METEORA_COLORS.accent,
-    textDecorationLine: 'underline',
-  },
-  columnHeadSub: {
-    color: METEORA_COLORS.textFaint,
-    fontWeight: '400',
-  },
-
-  // One tier row (#pools-same-pair prow): the lead (dot, tier, note) and
-  // four right-aligned mono numbers, 56 dp each. Vol and TVL dim, like the
-  // pool list's own Vol/TVL cells.
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 44,
-    borderBottomWidth: 1,
-    borderBottomColor: METEORA_COLORS.border,
-    gap: 4,
-  },
-  rowCurrent: {
-    backgroundColor: METEORA_TINTS.selected,
-    borderBottomColor: 'transparent',
-  },
-  rowPressed: {
-    backgroundColor: METEORA_COLORS.surfaceLift,
-  },
-  lead: {
-    flex: 1,
-    minWidth: 0,
-    paddingRight: 6,
-    gap: 1,
-  },
-  leadCurrent: {
-    paddingLeft: 8,
-  },
-  titleLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  positionDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: METEORA_COLORS.hint,
-  },
-  tierLabel: {
-    color: METEORA_COLORS.text,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  rowNote: {
-    color: METEORA_COLORS.textFaint,
-    fontSize: 11,
-  },
-  rowNoteCurrent: {
-    color: METEORA_COLORS.text,
-    fontWeight: '600',
-  },
-  cell: {
-    width: 56,
-    color: METEORA_COLORS.text,
-    fontFamily: 'monospace',
-    fontSize: 13,
-    fontWeight: '700',
-    textAlign: 'right',
-  },
-  cellDim: {
-    fontWeight: '600',
-    color: METEORA_COLORS.textDim,
-  },
-
-  // Skeleton rows while the pair read runs.
-  skeletonRow: {
-    gap: 4,
-  },
-  skeletonTier: {
-    width: '46%',
-    height: 13,
-    borderRadius: 4,
-    backgroundColor: METEORA_COLORS.surfaceLift,
-  },
-  skeletonNote: {
-    width: '28%',
-    height: 9,
-    borderRadius: 4,
-    backgroundColor: METEORA_COLORS.surfaceLift,
-  },
-  skeletonValue: {
-    width: 46,
-    height: 12,
-    borderRadius: 4,
-    backgroundColor: METEORA_COLORS.surfaceLift,
-  },
-
-  // "Could not load tiers" + Retry: one neutral row, the list's strip look.
-  failedRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    minHeight: 56,
-    borderBottomWidth: 1,
-    borderBottomColor: METEORA_COLORS.border,
-  },
-  failedText: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  failedTitle: {
-    color: METEORA_COLORS.text,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  failedMessage: {
-    color: METEORA_COLORS.textDim,
-    fontSize: 13,
-  },
-  retryButton: {
-    minHeight: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: METEORA_COLORS.accent,
-    paddingHorizontal: 16,
-  },
-  retryText: {
-    color: METEORA_COLORS.accent,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  pressed: {
-    opacity: 0.68,
-  },
+  root: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: METEORA_TINTS.backdrop },
+  sheet: { backgroundColor: colors.screen, padding: 16, borderTopLeftRadius: 18, borderTopRightRadius: 18 },
+  grabber: { width: 36, height: 4, borderRadius: 2, backgroundColor: colors.border, alignSelf: 'center', marginBottom: 12 },
+  body: { gap: 12, paddingVertical: 16 },
+  title: { fontSize: 18, fontWeight: '700', color: colors.text },
+  grow: { flex: 1 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  card: { gap: 14, padding: 14, backgroundColor: colors.surface, borderRadius: 14, borderWidth: 1, borderColor: colors.border },
+  choice: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 9, backgroundColor: colors.surface },
+  selected: { backgroundColor: METEORA_TINTS.selected },
+  dim: { color: colors.textDim, fontSize: 12, lineHeight: 18 },
+  bold: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  action: { color: colors.accent, fontSize: 13, fontWeight: '600', paddingVertical: 4 },
+  warning: { color: colors.warning, padding: 10, backgroundColor: METEORA_TINTS.warning, borderRadius: 8, fontSize: 12 },
+  skeleton: { height: 120, backgroundColor: colors.surfaceRaised, borderRadius: 14 },
 });
