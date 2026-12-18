@@ -1,5 +1,6 @@
 import { IDL, bs58, coder, programId } from '@myboon/shared/meteora/dlmm-codec'
 import type { MeteoraLiquidityEvent } from '@myboon/shared/meteora/discovery'
+import { classifyTransaction } from './liquidity-proof.js'
 
 export function decodePool(account: { owner: string; data: string[] } | null) {
   if (!account || account.owner !== programId) return null
@@ -133,7 +134,9 @@ function decode(pool: Pool, signature: string, tx: Transaction) {
     }
   }
   if (stack.length || next !== calls.length) partial = true
-  return { events: events.sort((a, b) => a.order - b.order).reverse().map(row => row.event), partial }
+  const ordered = events.sort((a, b) => a.order - b.order).map(row => row.event)
+  // Neither RPC nor position history proves all wallet positions. Never use the signer as owner.
+  return { events: classifyTransaction(pool.poolAddress, ordered, []).reverse(), partial }
 }
 
 export function decodeTransactions(pool: Pool, signatures: string[], rows: Transaction[]) {

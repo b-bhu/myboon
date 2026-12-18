@@ -25,6 +25,8 @@ export type MeteoraPoolTradesResponse =
 
 /** A bounded recent finalized scan. Even a complete scan is not pool history. */
 export interface MeteoraLiquidityEvent {
+  /** No live source currently proves an owner's complete transaction-boundary balances. */
+  classification?: 'entered' | 'exited' | 'added' | 'reduced' | null
   id: string
   signature: string
   slot: number
