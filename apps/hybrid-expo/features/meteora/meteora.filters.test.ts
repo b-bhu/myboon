@@ -59,7 +59,7 @@ describe('METEORA_LIQUIDITY_FLOOR_DEFAULT', () => {
       .filter((choice) => choice.floor !== null)
       .map((choice) => choice.floor);
     assert.ok(floorsWithChoices.includes(METEORA_LIQUIDITY_FLOOR_DEFAULT));
-    assert.ok(new Set(floorsWithChoices).size >= 3);
+    assert.equal(new Set(floorsWithChoices).size, 2);
   });
 });
 
@@ -67,11 +67,11 @@ describe('METEORA_LIQUIDITY_CHOICES', () => {
   it('offers the mock chips in mock order (#pools-filters), All sizes last', () => {
     assert.deepEqual(
       METEORA_LIQUIDITY_CHOICES.map((choice) => choice.label),
-      ['$10k', '$50k', '$100k', 'All sizes'],
+      ['$100K+', '$1M+', 'All sizes'],
     );
     assert.deepEqual(
       METEORA_LIQUIDITY_CHOICES.map((choice) => choice.floor),
-      [10_000, 50_000, METEORA_LIQUIDITY_FLOOR_DEFAULT, null],
+      [METEORA_LIQUIDITY_FLOOR_DEFAULT, 1_000_000, null],
     );
   });
 });

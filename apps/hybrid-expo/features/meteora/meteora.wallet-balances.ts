@@ -61,32 +61,16 @@ export async function readMeteoraWalletBalances(
     throw new Error('tokenX and tokenY use different decimals for the same mint');
   }
 
-  const result = await client.getWalletBalances(walletAddress);
-  if (!result || !result.data || !result.freshness) {
-    throw new Error('Invalid wallet balance response');
-  }
-  if (result.freshness.state === 'stale') {
-    throw new Error('Wallet balance response is stale');
-  }
-  if (result.freshness.state !== 'live' && result.freshness.state !== 'fresh') {
-    throw new Error('Invalid wallet balance freshness');
-  }
-  if (result.data.wallet !== walletAddress) {
-    throw new Error('Wallet balance response belongs to a different wallet');
-  }
-  if (!Array.isArray(result.data.tokens)) {
-    throw new Error('Invalid wallet token balances');
-  }
-
+  const rows = await readWalletTokens(client, walletAddress);
   const sums = new Map<string, bigint>();
-  for (const token of result.data.tokens) {
+  for (const token of rows) {
     validateTokenRow(token);
     sums.set(token.mint, (sums.get(token.mint) ?? 0n) + BigInt(token.amount));
   }
 
   return {
-    x: balanceForToken(sums, result.data.tokens, tokens.tokenX),
-    y: balanceForToken(sums, result.data.tokens, tokens.tokenY),
+    x: balanceForToken(sums, rows, tokens.tokenX),
+    y: balanceForToken(sums, rows, tokens.tokenY),
   };
 }
 
@@ -133,4 +117,35 @@ function assertDecimals(value: number, name: string): void {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new Error(`Invalid ${name}`);
   }
+}
+
+async function readWalletTokens(client: WalletBalanceClient, walletAddress: string) {
+  const result = await client.getWalletBalances(walletAddress);
+  if (!result || !result.data || !result.freshness) {
+    throw new Error('Invalid wallet balance response');
+  }
+  if (result.freshness.state === 'stale') {
+    throw new Error('Wallet balance response is stale');
+  }
+  if (result.freshness.state !== 'live' && result.freshness.state !== 'fresh') {
+    throw new Error('Invalid wallet balance freshness');
+  }
+  if (result.data.wallet !== walletAddress) {
+    throw new Error('Wallet balance response belongs to a different wallet');
+  }
+  if (!Array.isArray(result.data.tokens)) {
+    throw new Error('Invalid wallet token balances');
+  }
+
+  return result.data.tokens;
+}
+
+/** The spot API reports native SOL under the wrapped SOL mint. */
+export async function readPositiveMints(client: WalletBalanceClient, walletAddress: string) {
+  const mints = new Set<string>();
+  for (const token of await readWalletTokens(client, walletAddress)) {
+    validateTokenRow(token);
+    if (BigInt(token.amount) > 0n) mints.add(token.mint);
+  }
+  return mints;
 }

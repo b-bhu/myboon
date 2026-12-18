@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SpotDataApiClient, SpotTokenBalance } from '@myboon/shared/spot';
 import {
-  formatWalletAtomicAmount,
+  formatWalletAtomicAmount, readPositiveMints,
   readMeteoraWalletBalances,
 } from './meteora.wallet-balances';
 
@@ -113,3 +113,9 @@ test('large atomic balances and missing pool tokens retain exact values', testPr
 test('zero-decimal and fractional token amounts format correctly', testFormatsZeroDecimalsAndFractions);
 test('invalid amounts, wrong decimals, wrong wallets, and stale responses fail', testRejectsInvalidResponses);
 test('balance API failures propagate instead of becoming zero', testPropagatesClientRejections);
+
+test('discovery only trusts positive atomic totals from the selected wallet', async () => {
+  assert.deepEqual(await readPositiveMints(client([row(SOL, '1', 9), row(USDC, '0', 6)]), WALLET), new Set([SOL]));
+  await assert.rejects(readPositiveMints(client([]), 'other'));
+  await assert.rejects(readPositiveMints(client([], 'stale'), WALLET));
+});
