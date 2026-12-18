@@ -21,12 +21,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
-  capPairTiers,
+  compareTiers, finishComparison,
   hasOtherFeeTiers,
-  pairTiersRows,
   poolTierGroups,
   poolTierKey,
-  sortPairTiers,
 } from './meteora.pool-tiers';
 
 import type { MeteoraPoolSummary, MeteoraTokenSummary } from '@myboon/shared/meteora';
@@ -157,102 +155,36 @@ function tierPool(
   });
 }
 
-describe('sortPairTiers', () => {
-  it('orders by the window fee/TVL, highest first — the sheet row order', () => {
-    const low = tierPool('low', '0.10');
-    const tiny = tierPool('tiny', '0.05');
-    const high = tierPool('high', '0.20');
-    const unranked = tierPool('unranked', null);
-    const malformed = tierPool('malformed', 'not-a-number');
-    assert.deepEqual(
-      sortPairTiers([low, unranked, high, tiny, malformed], '24h').map((p) => p.address),
-      ['high', 'low', 'tiny', 'unranked', 'malformed'],
-    );
+describe('compareTiers', () => {
+  it('uses exact unordered mints, descending liquidity, address ties and inclusive floors', () => {
+    const first = tierPool('a', '1', { tvlUsd: '100000' });
+    const second = tierPool('b', '9', { tokenX: USDC, tokenY: SOL, tvlUsd: '100000' });
+    const tiny = tierPool('tiny', '999', { tvlUsd: '1' });
+    const unknown = tierPool('unknown', null, { tvlUsd: null });
+    const pools = [second, tiny, unknown, first, tierPool('other', '1', { tokenX: token('fake', 'SOL') })];
+    const all = compareTiers(first, pools, null);
+    assert.equal(all.loaded, 4);
+    assert.deepEqual(all.rows.map(r => r.address), ['a', 'b', 'tiny', 'unknown']);
+    assert.deepEqual(all.rows.map(r => r.thin), [false, false, true, false]);
+    assert.equal(all.rows[0].ratio, '13.24%');
+    assert.equal(all.rows[3].ratio, '—');
+    assert.equal(compareTiers(first, pools, 100000).rows.length, 2);
+    assert.equal(compareTiers(first, pools, 1000000).rows.length, 0);
   });
-
-  it('follows the chosen window, not another one', () => {
-    const a = tierPool('a', '0.10', {
-      windows: {
-        '1h': { fees: null, volume: null, feeTvl: null },
-        '2h': { fees: '5', volume: '50', feeTvl: '0.50' },
-        '4h': { fees: null, volume: null, feeTvl: null },
-        '24h': { fees: '13243.07', volume: '35103.4', feeTvl: '0.10' },
-      },
-    });
-    const b = tierPool('b', '0.20', {
-      windows: {
-        '1h': { fees: null, volume: null, feeTvl: null },
-        '2h': { fees: '1', volume: '10', feeTvl: '0.05' },
-        '4h': { fees: null, volume: null, feeTvl: null },
-        '24h': { fees: '13243.07', volume: '35103.4', feeTvl: '0.20' },
-      },
-    });
-    assert.deepEqual(sortPairTiers([a, b], '24h').map((p) => p.address), ['b', 'a']);
-    assert.deepEqual(sortPairTiers([a, b], '2h').map((p) => p.address), ['a', 'b']);
+  it('does not invent fees or divide by zero, and flags the provider cap', () => {
+    const pools = Array.from({ length: 20 }, (_, i) => tierPool(String(i), '9', { tvlUsd: '0' }));
+    pools[0].windows['24h'].fees = null;
+    const result = compareTiers(pools[0], pools, null);
+    assert.ok(result.capped);
+    assert.equal(result.rows[0].fees, '—');
+    assert.ok(result.rows.every(r => r.ratio === '—'));
   });
-
-  it('is stable and does not mutate the input', () => {
-    const first = tierPool('first', '0.10');
-    const second = tierPool('second', '0.10');
-    const input = [first, second];
-    assert.deepEqual(sortPairTiers(input, '24h').map((p) => p.address), ['first', 'second']);
-    assert.deepEqual(input.map((p) => p.address), ['first', 'second']);
-  });
-});
-
-describe('capPairTiers', () => {
-  it('cuts at 20 without reordering (the shared cap)', () => {
-    const many = Array.from({ length: 23 }, (_, index) => tierPool(`tier-${index}`, '0.10'));
-    const capped = capPairTiers(many);
-    assert.equal(capped.length, 20);
-    assert.deepEqual(
-      capped.map((p) => p.address),
-      many.slice(0, 20).map((p) => p.address),
-    );
-  });
-});
-
-describe('pairTiersRows', () => {
-  it('rows arrive in fee/TVL order, capped at 20, with the windowed numbers', () => {
-    const pools = Array.from({ length: 25 }, (_, index) =>
-      tierPool(`tier-${index}`, `0.${String(99 - index).padStart(2, '0')}`));
-    const rows = pairTiersRows(pools, '24h');
-    assert.equal(rows.length, 20);
-    assert.deepEqual(rows.map((row) => row.address), pools.slice(0, 20).map((p) => p.address));
-    assert.equal(rows[0]?.tierLabel, '0.1% · bin 10');
-    assert.equal(rows[0]?.fees, '$13.2K');
-    assert.equal(rows[0]?.feeTvl, '0.99%');
-    assert.equal(rows[0]?.volume, '$35.1K');
-    assert.equal(rows[0]?.tvl, '$648.0K');
-  });
-
-  it('marks only the open pool "this pool" (pool detail), nothing on Pools', () => {
-    const own = tierPool('own', '0.10');
-    const other = tierPool('other', '0.20');
-    const detailRows = pairTiersRows([own, other], '24h', 'own');
-    assert.deepEqual(detailRows.map((row) => row.isCurrent), [false, true]);
-    const listRows = pairTiersRows([own, other], '24h');
-    assert.equal(listRows.some((row) => row.isCurrent), false);
-  });
-
-  it('carries the orange-dot flag for pools the wallet has money in', () => {
-    const staked = tierPool('staked', '0.10');
-    const plain = tierPool('plain', '0.20');
-    const rows = pairTiersRows([staked, plain], '24h', null, new Set(['staked']));
-    assert.deepEqual(
-      new Map(rows.map((row) => [row.address, row.hasPosition])),
-      new Map([['staked', true], ['plain', false]]),
-    );
-  });
-
-  it('carries the Data API "new" tag — #pools-same-pair\'s "new" row note', () => {
-    const fresh = tierPool('fresh', '0.10', { tags: ['new'] });
-    const plain = tierPool('plain', '0.20');
-    const rows = pairTiersRows([fresh, plain], '24h');
-    assert.deepEqual(
-      new Map(rows.map((row) => [row.address, row.isNew])),
-      new Map([['fresh', true], ['plain', false]]),
-    );
+  it('ignores late responses and preserves cached rows on failure', () => {
+    const request = { key: 'a', pools: [tierPool('a', null)] };
+    const next = { key: 'b' };
+    assert.equal(finishComparison(next, request, { data: [], freshness: { state: 'live' } }), next);
+    assert.equal(finishComparison(request, request)?.stale, true);
+    assert.equal(finishComparison(request, request)?.pools, request.pools);
   });
 });
 

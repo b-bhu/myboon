@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  StyleSheet, Text,
+  Pressable, StyleSheet, Text,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -414,8 +414,10 @@ export function MeteoraPoolsScreen() {
   ]);
 
   // A page may have too few matches to scroll, particularly for My tokens.
-  const scanning = !favoriteMode && hasNext && rows.length < 12 && !errorMessage &&
-    (!ownedMode || (owned && owned.size >= 2));
+  const sparse = !favoriteMode && hasNext && rows.length < 12 && !errorMessage &&
+    (!ownedMode || (owned?.size ?? 0) >= 2);
+  const scanning = sparse && page < 3;
+  const manualPage = sparse && !scanning;
   useEffect(() => {
     if (scanning) void loadMore();
   }, [scanning, loadMore]);
@@ -636,7 +638,7 @@ export function MeteoraPoolsScreen() {
           refreshing={refreshing}
           onRefresh={onRefresh}
           error={errorMessage ? { message: errorMessage, onRetry: () => void onRefresh() } : undefined}
-          empty={!errorMessage ? {
+          empty={!errorMessage && !manualPage ? {
             searching: hasQuery,
             onReset: resetDiscovery,
             searchQuery,
@@ -649,8 +651,13 @@ export function MeteoraPoolsScreen() {
             <View style={styles.loadingMore}>
               <ActivityIndicator size="small" color={METEORA.primary} />
             </View>
+          ) : manualPage ? (
+            <Pressable accessibilityRole="button" onPress={() => void loadMore()} style={styles.loadingMore}>
+              {!rows.length && <Text style={{ color: METEORA.textDim }}>No matches in loaded pools</Text>}
+              <Text style={{ color: METEORA.primary, padding: 12 }}>Load more pools</Text>
+            </Pressable>
           ) : undefined}
-          onEndReached={() => void loadMore()}
+          onEndReached={sparse ? undefined : () => void loadMore()}
           onPressRow={onPressRow}
           // #1124: the ▾ tap opens the pair's tiers sheet for that row's
           // pair; a tap elsewhere on the row still opens the pool, a star
@@ -679,6 +686,8 @@ export function MeteoraPoolsScreen() {
         visible={tiersPool !== null}
         onClose={onCloseTiers}
         pair={tiersPool}
+        floor={filters.minTvlUsd}
+        onFloorChange={minTvlUsd => setFilters(current => ({ ...current, minTvlUsd }))}
         window={poolWindow}
         positionPools={positionPools}
         onOpenPool={onPressPoolAddress}
