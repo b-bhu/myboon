@@ -1,590 +1,542 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<title>MyBoon · Connect</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>MyBoon · Wallet connection</title>
 <link rel="stylesheet" href="../shared/tokens.css">
 <style>
-:root{
-  --bg:var(--walletCore);--card:var(--ground);--surf:var(--surface);--edge:var(--border);
-  --vir:var(--viridian);--verm:var(--vermillion);
-  --font:var(--sans);--display:var(--sans);
+*{box-sizing:border-box}
+:root{--ink:#042b38;--mint:#9af7d7;--coral:#ff876e;--paper:#e6eff2;--rule:#bfd2d9}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.4 var(--sans)}
+button,input,select{font:inherit;color:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:9px;font-weight:650;min-height:44px;touch-action:manipulation}
+button:disabled{cursor:default}
+button:enabled:hover{filter:brightness(.95)}
+button:enabled:active{transform:translateY(1px)}
+:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+svg{width:21px;height:21px;flex:none;display:block}
+[hidden]{display:none!important}
+h1,h2,h3,p{margin:0}
+main{min-height:100dvh;display:flex;justify-content:center;align-items:center;gap:clamp(38px,7vw,108px);padding:24px}
+aside{width:352px}
+.brand{display:flex;align-items:center;gap:12px;font-weight:650;font-size:13px}
+.brand img{width:58px;display:block;filter:brightness(0) saturate(100%) invert(14%) sepia(25%) saturate(1493%) hue-rotate(152deg)}
+.brand span{border-left:1px solid #a2bcc4;padding-left:12px}
+h1{font-size:38px;letter-spacing:-1.4px;line-height:1.1;margin:24px 0 8px}
+aside p{color:#3f626f;font-size:15px}
+.picker{margin:26px 0 14px;border-top:1px solid var(--rule);padding-top:18px}
+.kicker{display:flex;justify-content:space-between;color:#466975;font-size:12px;letter-spacing:1px;font-weight:700;text-transform:uppercase}
+.controls{display:flex;align-items:center;gap:6px;margin:10px 0}
+select,.controls button,.outline{background:#f8fcfd;border:1px solid var(--rule);border-radius:12px;height:46px}
+select{min-width:0;padding:0 9px;flex:1;font-weight:650}
+.controls button{width:44px}
+#hint{min-height:64px;font-size:14px}
+.actions{display:flex;gap:10px;margin:18px 0}
+.outline,.solid{flex:1;padding:0 15px;border-radius:12px}
+.solid{background:var(--ink);color:white}
+#demo{font-size:13px;line-height:1.55;border-top:1px solid var(--rule);padding-top:14px}
+.phone{height:min(844px,calc(100dvh - 48px));width:390px;position:relative;overflow:hidden;border-radius:28px;box-shadow:0 22px 52px -20px #06334362,0 0 0 1px #052e3933;background:var(--walletCore)}
+iframe,.shade{position:absolute;inset:0;border:none;width:100%;height:100%;pointer-events:none}
+#avatar{position:absolute;top:28px;right:11px;width:45px;color:var(--gold)}
+#connectArea{position:absolute;top:134px;bottom:84px;left:12px;right:12px;max-height:430px}
+#avatar span{border-radius:50%;width:36px;height:36px;display:grid;place-items:center;background:var(--walletCore);font-weight:750}
+.shade{background:rgba(0,18,26,.66);pointer-events:auto}
+#surface{position:absolute;inset:0;display:flex;align-items:end;pointer-events:none}
+.sheet{width:100%;pointer-events:auto;background:linear-gradient(155deg,#052d39 0%,#022733 48%,#021e2a);color:var(--bone);box-shadow:inset 0 1px 0 #478592,0 -8px 32px #00141a24;border-radius:25px 25px 0 0;padding:14px 16px 12px;position:relative;max-height:100%;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
+.sheet:before,.sheet:after{content:"";display:block;background:#81adbb;width:42px;height:5px;border-radius:9px;margin:0 auto 16px}
+.sheet:after{width:124px;background:var(--bone);margin:18px auto 0}
+.sheet :focus-visible{outline-color:var(--mint)}
+.head{display:flex;align-items:center;gap:12px;margin:0 34px 18px 5px;min-height:48px}
+.head .who{min-width:0}
+.head h2{font-size:21px;line-height:1.24;letter-spacing:-.55px;font-weight:750;overflow-wrap:anywhere}
+.head p{font-size:15px;margin-top:4px;color:#c3d8df;overflow-wrap:anywhere}
+.head .status{display:flex;align-items:center;gap:7px;color:var(--bone)}
+.status:before{content:"";border-radius:50%;background:#0be2ae;width:11px;height:11px;flex:none}
+.status.off:before{background:var(--gold)}
+.badge{background:var(--gold);color:var(--ink);width:49px;height:49px;border-radius:50%;display:grid;place-items:center;font-size:25px;font-weight:800;flex:none}
+.badge svg{width:25px;height:25px}
+.close,.back{width:44px;flex:none}
+.close{position:absolute;right:8px;top:16px}
+.close svg,.back svg{width:25px;height:25px}
+.back{margin:0 -6px 0 -14px}
+.tiles{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;margin-bottom:16px}
+.tile,.offline{color:#f7fbff;border-radius:16px;position:relative;overflow:hidden;width:100%;padding:13px 14px 14px;isolation:isolate;display:flex;flex-direction:column;align-items:stretch;gap:10px;text-align:left}
+.tile{background:linear-gradient(30deg,#07514e,#16364f 50%,#442d6c);box-shadow:inset 0 0 0 1px #ffffff35}
+.tile.evm{background:linear-gradient(125deg,#203760,#384780)}
+.tile .chain svg:first-child{fill:url(#spectrum)}
+.tile.evm .chain svg:first-child{fill:#b3c7ff}
+.tile .wave{position:absolute;inset:0;width:100%;height:100%;z-index:-1;opacity:.21}
+.chain{display:flex;align-items:center;gap:8px;font-size:18px;font-weight:750;letter-spacing:-.4px}
+.chain svg:first-child{width:24px;height:24px}
+.chain svg:last-child:not(:first-child){margin-left:auto}
+.address{font:500 18px/1.25 var(--mono);letter-spacing:-.65px}
+.copied{font-size:16px;line-height:1.4;font-weight:700}
+.offline{--tone:#61e6bd;border:1px solid var(--tone);background:#073745;color:var(--bone);padding:12px 13px 13px}
+.offline .chain svg,.offline .reason{color:var(--tone)}
+.offline.evm{--tone:#b2c5ff}
+.reason{font-size:14px;line-height:22.5px;font-weight:600}
+.single{flex-direction:row;align-items:center;justify-content:space-between;padding:15px}
+.note{font-size:16px;margin:0 4px 14px;color:#e2f0f3;line-height:1.45;overflow-wrap:anywhere}
+.footer{display:flex;align-items:center;border-top:1px solid #508090;margin:14px 5px 0;padding-top:4px}
+.footer button{gap:10px;font-size:16px;font-weight:700}
+.footer i{height:24px;background:#508090;width:1px;margin:0 auto}
+.danger{color:var(--coral)}
+.btn{font-size:17px;font-weight:700;border-radius:14px;min-height:51px;padding:9px 12px;width:100%;margin-top:10px}
+.primary,.destructive{color:var(--ink);background:var(--gold)}
+.destructive{background:var(--coral)}
+.secondary{background:#083b49;border:1px solid #357181}
+.btn:disabled{opacity:.76}
+.field{display:block;margin:0 3px 6px;font-size:14px;font-weight:600;color:#cae0e6}
+.email{width:100%;height:53px;padding:0 14px;font-size:17px;background:#001f2b;border:1px solid #497887;border-radius:13px;outline:none}
+.email::placeholder{color:#8eafb9}
+.error{color:#ffab95;margin:8px 3px;font-size:14px}
+.email[aria-invalid=true],.digits.invalid span{border-color:var(--coral)}
+.or{display:flex;align-items:center;gap:12px;margin:13px 3px;color:#a3c1cb;font-size:14px}
+.or:before,.or:after{content:"";height:1px;flex:1;background:#325967}
+.digits{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;position:relative}
+.digits input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:text}
+.digits span{height:56px;background:#011f2b;border:1px solid #467987;border-radius:12px;display:grid;place-items:center;font:600 24px var(--mono)}
+.digits:focus-within span.active{border:2px solid var(--mint)}
+.links{display:flex;align-items:center;justify-content:space-between;padding:0 3px;color:var(--mint)}
+.links button:disabled{font-weight:500;color:#adcad4}
+.steps{padding:0;list-style:none;counter-reset:step}
+.steps li{display:flex;align-items:flex-start;gap:11px;margin:13px 2px;font-size:15px}
+.steps li:before{counter-increment:step;content:counter(step);border-radius:50%;display:grid;place-items:center;width:24px;height:24px;background:#124858;color:var(--mint);flex:none;font-size:13px;font-weight:700}
+.warning{display:flex;align-items:center;gap:9px;margin:18px 2px;color:var(--gold);font-size:14px}
+.spin{width:19px;height:19px;display:inline-block;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:rotate .85s linear infinite}
+@keyframes rotate{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
+#gallery{max-width:1280px;margin:auto;padding:20px}
+#gallery header{display:flex;justify-content:space-between;align-items:center;gap:15px;padding:10px 0 18px;position:sticky;top:0;background:var(--paper);z-index:2;border-bottom:1px solid var(--rule)}
+#gallery header .solid{flex:none}
+#section{flex:0 1 214px;margin-left:auto}
+#gallery h2.group{margin:30px 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr));gap:22px}
+.frame{display:flex;justify-content:end;flex-direction:column;min-width:0;position:relative;border-radius:18px;background:#cbdfe5;overflow:hidden}
+.frame>button{position:static;justify-content:space-between;gap:6px;padding:13px 16px 22px;font-size:17px;text-align:left;margin-bottom:auto}
+.frame>button:after{content:"";position:absolute;inset:0;z-index:1}
+.frame:focus-within{outline:3px solid var(--primary)}
+.frame .sheet{max-height:none;overflow:hidden;box-shadow:none}
+.frame>button small{color:#446673;font:500 13px var(--mono)}
+.frame>button span{flex:1}
+.empty{position:relative;overflow:hidden;height:332px;border-radius:18px 18px 0 0;background:var(--gold)}
+.empty iframe{height:844px;top:-134px}
+@media(max-width:830px){
+main{flex-direction:column;gap:12px;padding:10px}
+aside{order:-1;width:min(100%,390px)}
+aside .brand,aside h1,aside>p,.kicker,#demo,#hint{display:none}
+#hint:has(#resume){display:block;position:absolute;z-index:2;top:120px;left:50%;transform:translateX(-50%);white-space:nowrap;min-height:0}
+.picker,.controls,.actions{margin:0;padding:0;border:none}
+.actions{margin-top:6px}
+.phone{width:min(100%,390px);height:min(844px,calc(100dvh - 130px));min-height:310px;border-radius:18px}
+#gallery{padding:10px}
+#gallery header{font-size:12px}
+#gallery header:has(#section:not([hidden])) h2{display:none}
+#section{flex:1}
 }
-*{box-sizing:border-box;margin:0}
-html,body{height:100%;background:#020f16;color:var(--bone);font:15px/1.4 var(--font)}
-button,input{font:inherit;color:inherit;background:none;border:0}
-button{cursor:pointer}
-.stage{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px 16px 72px;gap:18px}
-.phone{
-  width:min(390px,100%);height:min(844px,calc(100vh - 96px));
-  background:var(--bg);border-radius:36px;border:1px solid #124255;
-  overflow:hidden;display:flex;flex-direction:column;position:relative;
-  box-shadow:0 24px 64px #0006;
+@media(max-width:370px){
+.sheet{padding-left:12px;padding-right:12px}
+.footer button{font-size:14px;gap:6px}
+.head h2{font-size:19px}
+.tile,.offline{padding:12px 10px}
+.chain{gap:5px;font-size:16px}
+.address{font-size:16px}
+.reason{font-size:13px}
 }
-.view{flex:1;min-height:0;position:relative;overflow:hidden}
-.view iframe{width:100%;height:100%;border:0;pointer-events:none}
-.scrim{position:absolute;inset:0;background:#031F2Cb8;opacity:0;pointer-events:none;transition:opacity .2s}
-.scrim.on{opacity:1;pointer-events:auto}
-.sheet{
-  position:absolute;left:0;right:0;bottom:0;max-height:92%;
-  background:var(--surf);border-radius:20px 20px 0 0;border-top:1px solid var(--edge);
-  display:flex;flex-direction:column;transform:translateY(105%);transition:transform .25s ease;
-  padding-bottom:max(20px,env(safe-area-inset-bottom));
-}
-.sheet.on{transform:none}
-.handle{width:36px;height:4px;border-radius:2px;background:#1f5a6e;margin:10px auto 0;flex:none}
-.sheet-hd{display:flex;align-items:flex-start;gap:8px;padding:12px 16px 4px;flex:none}
-.sheet-hd .back{width:44px;height:44px;margin:-4px 0 0 -6px;border-radius:12px;color:var(--dim);font-size:22px;line-height:1;display:none}
-.sheet-hd .back.show{display:grid;place-items:center}
-.sheet-hd .t{flex:1;min-width:0;padding-top:6px}
-.sheet-hd h2{font:600 20px/1.25 var(--display)}
-.sheet-hd p{margin-top:4px;color:var(--dim);font-size:14px;max-width:34ch}
-.sheet-hd .x{width:44px;height:44px;margin:-6px -8px 0 0;border-radius:12px;color:var(--dim);font-size:22px;line-height:1}
-.sheet-bd{padding:10px 16px 8px;overflow:auto;-webkit-overflow-scrolling:touch;flex:1;min-height:0}
-
-.export-options{display:flex;flex-direction:column;gap:12px;padding-top:2px}
-.sheet[data-state="export"] .sheet-bd{padding-top:8px;padding-bottom:0}
-.sheet[data-state="export"] .homebar{height:8px}
-.export-actions{display:flex;flex-direction:column;gap:8px}
-.export-actions .btn-primary{min-height:52px;padding:14px}
-.export-actions .btn-secondary{min-height:44px;padding:10px}
-/* Content-sized at ordinary text sizes; existing overflow:auto remains an accessibility fallback. */
-.btn-primary{
-  min-height:56px;width:100%;padding:16px 18px;border-radius:14px;
-  background:var(--bone);color:var(--bg);font:600 16px var(--display);text-align:center;
-}
-.btn-primary:active{opacity:.9}
-.btn-secondary{
-  min-height:56px;width:100%;padding:16px 18px;border-radius:14px;
-  background:var(--card);color:var(--bone);font:600 16px var(--display);text-align:center;
-  border:1px solid var(--edge);
-}
-.btn-secondary:active{background:#0a3d4f}
-
-.connect-form{padding-top:4px}
-.connect-form label{display:block;margin-bottom:8px;color:var(--dim);font:500 13px var(--font)}
-.email-field{display:flex;align-items:center;gap:12px;padding:0 14px;border-radius:14px;background:var(--card);border:1px solid var(--edge)}
-.email-field svg,.external-entry svg{width:20px;height:20px;flex:none;color:var(--dim)}
-.email-field input{width:100%;min-width:0;min-height:52px;font-size:16px;caret-color:var(--vir)}
-.email-field input::placeholder{color:var(--dim)}
-.email-field:focus-within{border-color:var(--vir)}
-.email-field:has([aria-invalid="true"]){border-color:var(--verm)}
-.email-error{color:var(--bone);font-size:13px;margin-top:8px}
-.connect-form .cta{margin-top:12px}
-.external-entry{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:52px;margin-top:20px;padding:12px;border-radius:14px;border:1px solid var(--edge);color:var(--bone);font:500 15px var(--font)}
-.external-entry:hover,.external-entry:active{background:var(--card)}
-
-.cta{
-  min-height:52px;width:100%;border-radius:14px;background:var(--bone);color:var(--bg);
-  font:600 16px var(--display);margin-top:4px;
-}
-.cta:disabled{opacity:.35}
-.cta.ghost{background:var(--card);color:var(--bone);border:1px solid var(--edge)}
-.cta.danger{background:transparent;color:var(--verm);border:1px solid #7a2a3c}
-.otp{margin:8px 0 4px}
-.otp input{display:block;width:100%;height:56px;padding:0 12px;border-radius:12px;background:var(--card);text-align:center;font:600 24px var(--display);letter-spacing:.35em;caret-color:var(--vir)}
-.otp input::placeholder{color:var(--faint)}
-.otp input[aria-invalid="true"]{outline:1px solid var(--verm)}
-.otp-tools{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
-.otp-paste,.otp-resend{min-height:44px;padding:0 8px;color:var(--vir);font:500 14px var(--font)}
-.otp-resend:disabled{color:var(--dim);cursor:default}
-.otp-feedback{min-height:20px;color:var(--dim);font-size:13px;margin-bottom:4px}
-.otp-error{color:var(--bone);font-size:13px;margin-bottom:8px}
-.export-steps{padding-left:24px;margin:0;color:var(--bone);font-size:16px;line-height:1.45}
-.export-steps li{padding-left:2px;margin-bottom:12px}
-.export-steps li:last-child{margin-bottom:0}
-.export-steps li::marker{color:var(--dim);font-weight:500}
-.key-warning{padding:8px 10px;border-radius:12px;background:var(--card);color:var(--gold);font-size:14px;line-height:1.5}
-.sheet-hd p{overflow-wrap:anywhere}
-@supports(height:100dvh){.phone{height:min(844px,calc(100dvh - 96px))}}
-html.mb-embed,html.mb-embed body{height:auto;min-height:0;background:#020f16}
-html.mb-embed .stage{min-height:0;height:auto;justify-content:flex-start;padding:8px 0 16px}
-html.mb-embed .phone{height:844px !important;width:min(390px,100%)}
-.wait{padding:28px 8px 20px;text-align:center}
-.wait .spin{
-  width:36px;height:36px;margin:0 auto 16px;border-radius:50%;
-  border:3px solid var(--edge);border-top-color:var(--vir);animation:spin .8s linear infinite;
-}
-@keyframes spin{to{transform:rotate(360deg)}}
-.wait h3{font:600 18px var(--display);margin-bottom:6px}
-.wait p{color:var(--dim);font-size:14px}
-
-.fail{padding:12px 4px 8px;text-align:center}
-.fail .icon{
-  width:48px;height:48px;margin:4px auto 14px;border-radius:24px;background:#3a1a24;
-  color:var(--verm);display:grid;place-items:center;font-size:22px;
-}
-.fail h3{font:600 18px var(--display);margin-bottom:6px}
-.fail p{color:var(--dim);font-size:14px;margin-bottom:18px}
-.fail .logout{margin-top:14px;color:var(--faint);font:500 14px var(--font);min-height:44px;text-decoration:underline;text-underline-offset:3px}
-
-.ok{padding:8px 4px}
-.ok .ident{display:flex;align-items:center;gap:12px;margin-bottom:14px}
-.ok .ident .mark{width:44px;height:44px;border-radius:12px;background:var(--card);display:grid;place-items:center;flex:none;font:600 15px var(--font)}
-.ok .ident .mark svg{width:22px;height:22px;display:block}
-.ok .ident .mark.em{background:#0a4a5c;color:var(--vir)}
-.ok .ident .who b{display:block;font:600 17px/1.25 var(--display)}
-.ok .ident .who span{display:block;color:var(--faint);font-size:13px;margin-top:2px}
-.ok .addr{
-  padding:0 2px;
-  color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums;
-}
-.ok .addr .str{
-  display:block;width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;
-  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-  font-size:12.5px;line-height:1.4;white-space:nowrap;color:var(--dim);
-}
-.ok .addr .str{scrollbar-width:thin;scrollbar-color:var(--edge) var(--card)}
-.ok .addr .str::-webkit-scrollbar{height:4px}
-.ok .addr .str::-webkit-scrollbar-track{background:var(--card)}
-.ok .addr .str::-webkit-scrollbar-thumb{background:var(--edge);border-radius:2px}
-.ok .net{color:var(--faint);font-size:13px;margin:2px 0 18px;padding:0 2px}
-.ok .chain{
-  margin:0 0 14px;padding:12px 12px 10px;border-radius:14px;background:var(--card);
-}
-.ok .chain .labrow{
-  display:flex;align-items:center;justify-content:space-between;gap:8px;
-  margin-bottom:6px;padding:0 2px;min-height:28px;
-}
-.ok .chain .lab{color:var(--faint);font:500 12px var(--font);letter-spacing:.02em}
-.ok .chain .labrow button{color:var(--vir);font:500 13px var(--font);min-height:28px;padding:0 2px;flex:none}
-.ok .chain .addr{padding:0}
-.ok .actions{display:flex;flex-direction:column;gap:8px;margin-top:4px}
-
-.homebar{height:18px;flex:none}
-
-#dock{
-  display:flex;flex-wrap:wrap;gap:6px 10px;justify-content:center;max-width:390px;
-  opacity:.55;font-size:11px;line-height:1;
-}
-#dock button{
-  min-height:28px;padding:0 2px;color:#7a9aa6;font:500 11px var(--font);letter-spacing:.01em;
-}
-#dock button:hover,#dock button.on{color:#c5dce4}
-button:focus-visible,input:focus-visible{outline:2px solid var(--vir);outline-offset:3px}
-::selection{background:var(--vir);color:var(--bg)}
-@media(prefers-reduced-motion:reduce){.sheet,.scrim{transition:none}.wait .spin{animation:none}}
-body .stage,html.mb-embed .stage{padding:0;height:100dvh;min-height:0}
-body .stage .phone,html.mb-embed .stage .phone{width:min(412px,100%);height:100dvh!important;border-radius:0;border:none}
-body:not(.states) .demo-caption,body:not(.states) #dock{display:none}
-body.states .stage .phone { height:calc(100dvh - 108px)!important }
+/* The catalog and embedded screens show the phone alone. Review tools live under ?states. */
+body:not(.states){background:var(--walletCore)}
+body:not(.states) main{padding:0;gap:0}
+body:not(.states) aside{display:none}
+body:not(.states) .phone{width:min(412px,100%);height:100dvh;min-height:0;border-radius:0;box-shadow:none}
 </style>
 </head>
 <body>
-<div class="stage">
-  <div class="phone" id="phone">
-    <div class="view">
-      <iframe inert title="Wallet" src="../wallet.html?disconnected&amp;embed=1"></iframe>
-      <div class="scrim" id="scrim"></div>
-      <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="title">
-        <div class="handle"></div>
-        <div class="sheet-hd">
-          <button class="back" type="button" id="backBtn" aria-label="Back">‹</button>
-          <div class="t">
-            <h2 id="title">Connect</h2>
-            <p id="sub"></p>
-          </div>
-          <button class="x" type="button" id="closeBtn" aria-label="Close">×</button>
-        </div>
-        <div class="sheet-bd" id="body"></div>
-        <div class="homebar"></div>
-      </div>
-    </div>
+<svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs>
+  <linearGradient id="spectrum" x1="30%" y1="100%" x2="70%" y2="0%">
+    <stop stop-color="#9945ff"/><stop offset=".5" stop-color="#58c6ff"/><stop offset="1" stop-color="#14f195"/>
+  </linearGradient>
+</defs></svg>
+<main>
+  <div class="phone">
+    <iframe inert title="Wallet screen from the MyBoon design mock"></iframe>
+    <button id="connectArea" aria-label="Connect to MyBoon" hidden></button>
+    <button id="avatar" aria-label="Open account"><span></span></button>
+    <div class="shade"></div>
+    <div id="surface"></div>
   </div>
-  <div class="demo-caption" style="color:var(--dim);font-size:11px">Interactive demo · Sample wallets and balances</div>
-  <div id="dock" aria-label="Demo states"></div>
+  <aside>
+    <div class="brand"><img src="../ref/wordmark.png" alt="MyBoon"><span>Android · Wallet states</span></div>
+    <h1>Wallet connection</h1>
+    <p>Tap through the phone or jump to a state.</p>
+    <div class="picker">
+      <div class="kicker"><label for="jump" id="group"></label><span id="count"></span></div>
+      <div class="controls"><select id="jump"></select><button id="prev" aria-label="Previous state"></button><button id="next" aria-label="Next state"></button></div>
+      <p id="hint" aria-live="polite"></p>
+    </div>
+    <div class="actions"><button class="solid" id="all">All states</button><button class="outline" id="start">Start sign-in</button></div>
+    <p id="demo">Local demo only. Use any example email and code <b>482193</b>. Paste and Copy are simulated. No emails, wallet requests or keys leave this preview.</p>
+  </aside>
+</main>
+<div id="gallery" hidden>
+  <header><h2>Wallet connection</h2><select id="section" aria-label="Filter by flow"><option value="">All states</option></select><button class="solid" id="return">Back to preview</button></header>
+  <div id="boards"></div>
 </div>
 <script>
-if(location.search.indexOf('embed')!==-1)document.documentElement.classList.add('mb-embed');
-const STATES = [
-  ['home','Home'],
-  ['connect','Connect'],
-  ['otp','OTP'],
-  ['wait_setup','Setting up'],
-  ['wait_ext','Connecting'],
-  ['fail_login','Fail login'],
-  ['fail_setup','Fail setup'],
-  ['ok_privy','Connected · Privy'],
-  ['ok_ext','Connected · Ext'],
-  ['export','Export'],
-  ['export_wait','Privy…'],
-  ['export_done','Export demo'],
-  ['confirm','Disconnect'],
-];
-
-const copy = {
-  connect: { title:'Connect to MyBoon', sub:'' },
-  otp:     { title:'Enter code', sub:'Sent to you@example.com' },
-  wait_setup: { title:'Setting up wallet', sub:'' },
-  wait_ext:{ title:'Waiting for wallet', sub:'' },
-  fail_login: { title:'Sign-in failed', sub:'' },
-  fail_setup: { title:'Wallet setup failed', sub:'' },
-  ok_privy: { title:'Wallets', sub:'' },
-  ok_ext:   { title:'Wallet', sub:'' },
-  export:   { title:'Export / recovery', sub:'' },
-  export_wait: { title:'Privy demo', sub:'' },
-  export_done: { title:'Demo complete', sub:'' },
-  confirm:  { title:'Disconnect?', sub:'You can reconnect anytime.' },
+// All accounts, delays and provider outcomes are local examples.
+const $ = selector => document.querySelector(selector);
+const icons = {
+  x:'M5 5l14 14M19 5 5 19', back:'M15 5l-7 7 7 7', next:'M9 5l7 7-7 7',
+  wallet:'M20 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6M22 12h-5a2 2 0 0 0 0 4h5',
+  logout:'M10 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M9 12h12m-5-5 5 5-5 5',
+  key:'M14 13a5.6 5.6 0 1 0-3.2-3.2L2 18.6V22h4v-3h3v-2h1zM17 7h.1',
+  copy:'M9 8H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-4M13 3h4l4 4v6a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z',
+  check:'M4 12l5 5L20 6',mail:'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM2 6l10 7L22 6',
+  alert:'M12 7v6m0 4h.01M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
+  restore:'M3 4v6h6M3 10a9 9 0 1 1 1 7',out:'M14 3h7v7m0-7L10 14m0-9H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5',
+  sol:'M5 2H24L19 7H0ZM0 9.5H19L24 14.5H5ZM5 17H24L19 22H0Z',eth:'M12 0 3.8 12 12 16.5 20.2 12ZM12 18.3 3.8 14 12 24 20.2 14Z'
 };
-
-const body = document.getElementById('body');
-const title = document.getElementById('title');
-const sub = document.getElementById('sub');
-const sheet = document.getElementById('sheet');
-const scrim = document.getElementById('scrim');
-const backBtn = document.getElementById('backBtn');
-
-let state = 'home';
-let stack = [];
-/** null | 'privy' | 'ext' */
-let linked = null;
-let setupFails = 0;
-let confirmFrom = 'ok_privy';
-let emailIdentity = 'you@example.com';
-let emailDraft = '';
-// Illustrative timings only; production must use the auth service's retry deadline.
-const DEMO_RESEND_SECONDS = 30;
-const DEMO_SEND_MS = 700;
-let otpEmail = '';
-let otpCode = '';
-let otpResendAt = 0;
-let otpSendingUntil = 0;
-let otpMessage = '';
-let otpIsResend = false;
-let otpTimer = null;
-
-function stopOtpTimer(){
-  if (otpTimer !== null) clearInterval(otpTimer);
-  otpTimer = null;
+function icon(name){
+  const solid=name==='eth'||name==='sol';
+  return `<svg viewBox="0 0 24 24" aria-hidden="true" fill="${solid?'currentColor':'none'}" stroke="${solid?'none':'currentColor'}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${icons[name]}"/></svg>`;
 }
+const waves=`<svg class="wave" viewBox="0 0 180 90" preserveAspectRatio="none" aria-hidden="true" fill="none" stroke="currentColor" stroke-width=".55">${Array.from({length:18},(_,i)=>`<path transform="translate(${i*3} ${i*4})" d="M36 95 C128 91 104 -9 161 -4 Q189 -3 202 45"/>`).join('')}</svg>`;
 
-function beginDemoSend(resend){
-  otpIsResend = resend;
-  otpSendingUntil = Date.now() + DEMO_SEND_MS;
-  otpResendAt = Date.now() + DEMO_RESEND_SECONDS * 1000;
-  otpMessage = resend ? 'Resending code… (demo)' : 'Sending code… (demo)';
+const groups={
+  'Sign-in':{home:'Signed out',check:'Checking session',connect:'Sign in',invalid:'Invalid email',sending:'Sending code',delivery:'Email failed',login:'Sign-in failed'},
+  'Email verification':{otp:'Enter code',filled:'Code filled',wrong:'Incorrect code',expired:'Expired code',resend:'Resend available',resending:'Resending code',resent:'New code sent',limited:'Resend limit',verify:'Verifying code'},
+  'Email wallet':{setup:'Setting up wallets',ready:'Email account',copied:'Address copied',checking:'Checking Solana',pending:'Finish setup',timeout:'Setup timed out',failed:'Wallet setup failed',retry:'Retrying setup',evmWait:'Checking EVM',evmSetup:'Finish EVM setup'},
+  'External wallet':{approve:'Wallet approval',cancelled:'Approval cancelled',missing:'Wallet unavailable',external:'External wallet',both:'External with EVM',reconnect:'Reconnect',reconnectEvm:'Reconnect with EVM',reconnecting:'Reconnecting',mismatch:'Wrong wallet',rejected:'Reconnect cancelled'},
+  'Recovery':{recover:'Restore Solana',recoverEvm:'Restore EVM',restoring:'Restoring wallet',restoreFail:'Restore failed',export:'Export & recovery',opening:'Opening Privy',exportFail:'Privy unavailable',returned:'Return from Privy'},
+  'Logout':{confirm:'Confirm logout',confirmExt:'External logout',leaving:'Logging out',logoutFail:'Logout failed',out:'After logout'}
+};
+const labels=Object.assign({},...Object.values(groups)), ids=Object.keys(labels);
+const category=id=>Object.keys(groups).find(key=>Object.hasOwn(groups[key],id));
+const code='482193', sample='asha@example.com';
+const fresh=()=>({email:sample,recipient:sample,digits:'',deadline:0,source:'ready',chain:'sol',withEvm:false,copy:'',resume:'connect'});
+const auth=id=>!['Sign-in','Email verification'].includes(category(id))&&!['approve','cancelled','missing','out'].includes(id);
+const external=id=>category(id)==='External wallet'&&auth(id);
+const otp=id=>category(id)==='Email verification';
+const pad=n=>String(n).padStart(2,'0');
+function example(id){
+  const d=fresh();
+  if(['home','connect','out'].includes(id))d.email=d.recipient='';
+  if(id==='invalid')d.email='asha@';
+  if(['filled','verify'].includes(id))d.digits=code;
+  if(id==='wrong')d.digits='482190';
+  if(['otp','wrong','filled','resent','limited'].includes(id))d.deadline=Date.now()+(id==='limited'?60000:30000);
+  if(otp(id))d.resume=id;
+  if(id==='copied')d.copy='sol';
+  if(['both','reconnectEvm'].includes(id))d.withEvm=true;
+  if(id==='confirmExt')d.source='external';
+  if(id==='recoverEvm'||id==='evmSetup')d.chain='eth';
+  return d;
 }
-
-function prepareOtp(email){
-  if (otpEmail === email) return;
-  otpEmail = email;
-  otpCode = '';
-  beginDemoSend(false);
+const safe=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
+const busy='<i class="spin" aria-hidden="true"></i>';
+function btn(label,to,style='primary',disabled=false){
+  return `<button class="btn ${style}" ${to?'type="button" data-do="'+to+'"':'type="submit"'} ${disabled?'disabled':''}>${label}</button>`;
 }
-
-function syncOtp(){
-  if (state !== 'otp') return;
-  const now = Date.now();
-  if (otpSendingUntil && now >= otpSendingUntil){
-    otpSendingUntil = 0;
-    otpMessage = otpIsResend ? 'Code resent (demo).' : 'Code sent (demo).';
+function head(title,sub,mark,back='',status=''){
+  return `<div class="head">${back?`<button class="back" data-do="${back}" aria-label="Back">${icon('back')}</button>`:''}${mark?`<div class="badge">${mark}</div>`:''}<div class="who"><h2>${title}</h2>${sub?`<p class="${status}">${sub}</p>`:''}</div></div>`;
+}
+const note=text=>`<p class="note">${text}</p>`;
+const error=text=>text?`<p class="error" role="alert">${text}</p>`:'';
+function footer(canExport=false,logout='leave'){
+  return `<div class="footer">${canExport?`<button data-do="export">${icon('key')}Export &amp; recovery</button><i></i>`:''}<button class="danger" data-do="${logout}">${icon('logout')}Log out</button></div>`;
+}
+function tile(chain,d,ext=false,reason='',single=false){
+  const evm=chain==='eth',name=evm?'EVM':'Solana',addr=evm?'0x71…4B8e':ext?'B8m2…4pK9':'7Kp3…9xQ2';
+  const title=icon(chain)+name, copied=d.copy===chain;
+  if(reason)return `<div class="offline ${evm?'evm':''} ${single?'single':''}"><span class="chain">${title}</span><span class="${ext?'address':'reason'}">${reason}</span></div>`;
+  return `<button class="tile ${evm?'evm':''}" data-do="copy-${chain}" aria-label="${copied?'Copied':'Copy'} ${name} address">${waves}<span class="chain">${title}${icon(copied?'check':'copy')}</span><span class="${copied?'copied':'address'}" aria-live="polite">${copied?'Copied':addr}</span></button>`;
+}
+function account(id,d){
+  const ext=external(id),ok=['ready','copied','external','both'].includes(id),email=safe(d.recipient);
+  const title=head(ext?'External wallet':email,ext?(ok?'Connected':'Disconnected'):'Signed in with email',ext?icon('wallet'):safe(d.recipient[0]?.toUpperCase()||'A'),'',ext&&!ok?'status off':'status');
+  if(ok)return title+`<div class="tiles">${tile('sol',d,ext)}${!ext||id==='both'?tile('eth',d):''}</div>`+footer(!ext,ext?'confirmExt':'confirm');
+  if(ext){
+    const waiting=id==='reconnecting';
+    const msg=id==='mismatch'?'That’s a different wallet. Select B8m2…4pK9 in your wallet app and try again.':id==='rejected'?'Reconnect was cancelled. Your wallet is still disconnected.':waiting?'Approve the request in your wallet app.':'Reconnect the wallet you signed in with.';
+    return title+`<div class="tiles">${tile('sol',d,true,'B8m2…4pK9',!d.withEvm)}${d.withEvm?tile('eth',d):''}</div>`+note(msg)+btn(waiting?busy+' Reconnecting…':'Reconnect wallet','reconnecting','primary',waiting)+footer();
   }
-  const remaining = Math.max(0, Math.ceil((otpResendAt - now) / 1000));
-  const resend = document.getElementById('otpResend');
-  resend.disabled = Boolean(otpSendingUntil) || remaining > 0;
-  resend.textContent = remaining > 0 ? 'Resend code · ' + remaining + 's' : 'Resend code';
-  const status = document.getElementById('otpStatus');
-  if (status.textContent !== otpMessage) status.textContent = otpMessage;
-  if (!otpSendingUntil && remaining === 0) stopOtpTimer();
+  const evm=d.chain==='eth'||id==='evmWait',name=evm?'EVM':'Solana';
+  const details={
+    checking:['Checking…','Checking your Solana wallet.'],
+    evmWait:['Checking…','You can use Solana while we check your EVM wallet.'],
+    pending:['Setup needed','Finish setting up Solana to swap.','Finish Solana setup','retry'],
+    evmSetup:['Setup needed','Finish setting up your EVM wallet.','Finish EVM setup','retry'],
+    timeout:['Timed out','Solana setup timed out. You’re still signed in.','Try wallet again','retry'],
+    failed:['Setup failed','We couldn’t finish setting up Solana. You’re still signed in.','Try wallet again','retry'],
+    retry:['Setting up…',`Setting up your ${name} wallet.`],
+    recover:['Restore needed','Restore your existing Solana wallet to use it on this device.','Restore wallet','restoring'],
+    recoverEvm:['Restore needed','Restore your EVM wallet on this device. Solana is still available.','Restore wallet','restoring'],
+    restoring:['Restoring…',`Restoring your ${name} wallet on this device.`],
+    restoreFail:['Restore failed',`We couldn’t restore your ${name} wallet. Try again on this device.`,'Restore wallet','restoring']
+  };
+  const [reason,message,action,target]=details[id];
+  return title+`<div class="tiles">${tile('sol',d,false,evm?'':reason)}${tile('eth',d,false,evm?reason:'')}</div>`+note(message)+(action?btn(action,target):'')+footer();
 }
-
-function watchOtp(){
-  stopOtpTimer();
-  syncOtp();
-  if (otpSendingUntil || Date.now() < otpResendAt) otpTimer = setInterval(syncOtp, 250);
+function emailForm(id,d){
+  const sending=id==='sending',invalid=id==='invalid',failed=id==='delivery';
+  return head('Connect to MyBoon','',icon('wallet'))+`<form novalidate>
+    <label class="field" for="email">Email</label>
+    <input class="email" id="email" type="email" required inputmode="email" autocomplete="email" value="${safe(d.email)}" placeholder="you@example.com" aria-invalid="${invalid}" ${sending?'disabled':''}>
+    ${error(invalid?'Enter a valid email address.':failed?'We couldn’t send the code. Please try again.':'')}
+    ${btn(sending?busy+' Sending code…':failed?'Try again':'Continue','','primary',sending)}</form>
+    <div class="or">or</div>`+btn(icon('wallet')+'Connect external wallet','approve','secondary',sending);
 }
-
-
-const ADDR_PRIVY_SOL = '7nYxK9QmR2pLsT4vW8cJ1dF6hG3aB0eZpX9mQ2rL4kNw';
-const ADDR_PRIVY_EVM = '0x742d35Cc6634C0532925a3b844Bc9e7595f0bEbA';
-const ADDR_EXT       = 'DRpbFRkq9x2mHn4sT8vW1cJ6dF3hG0aBxY4nP7qK2mH';
-
-const ICON_EMAIL = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h12a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5v-9Z" stroke="currentColor" stroke-width="1.75"/><path d="m4.5 8 6.7 5.1a1.5 1.5 0 0 0 1.8 0L19.5 8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-
-const ICON_WALLET = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M19 7V5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3h13a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2H6a1 1 0 0 1 0-2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 12h-5v5h5" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><circle cx="17.5" cy="14.5" r=".75" fill="currentColor"/></svg>`;
-
-function escapeText(value){
-  return value.replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const cells=digits=>Array.from({length:6},(_,i)=>`<span aria-hidden="true" class="${i===Math.min(digits.length,5)?'active':''}">${digits[i]||''}</span>`).join('');
+const remaining=d=>Math.max(0,Math.ceil((d.deadline-Date.now())/1000));
+function otpForm(id,d){
+  const wait=id==='resending'||id==='verify',left=remaining(d);
+  const msg={wrong:'Incorrect code. Check the six digits and try again.',expired:'This code expired. Request a new one.',limited:'Too many requests. Wait before sending another code.'}[id];
+  return head('Enter code',`${id==='resent'?'New code sent':'Sent'} to ${safe(d.recipient)}`,'','connect')+`<form novalidate>
+    <div class="digits ${msg?'invalid':''}"><input type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" aria-label="Six-digit code" value="${d.digits}" ${wait||id==='expired'?'disabled':''}>${cells(d.digits)}</div>
+    ${error(msg)}
+    <div class="links"><button type="button" data-do="paste" ${wait||id==='expired'?'disabled':''}>${icon('copy')} Paste</button><button type="button" data-do="resending" ${wait||left?'disabled':''}>${id==='resending'?'Sending…':left?`Resend in ${left}s`:'Resend code'}</button></div>
+    ${btn(id==='verify'?busy+' Verifying…':'Verify','','primary',wait||id==='expired')}</form>`;
 }
-
-function render(s, push){
-  stopOtpTimer();
-  sheet.dataset.state = s;
-  if (s === 'home'){
-    state = 'home'; sheet.classList.remove('on'); scrim.classList.remove('on');
-    const wallet=new URL('../wallet.html',location.href);
-    if (!linked) wallet.searchParams.set('disconnected','1');
-    if (new URLSearchParams(location.search).has('embed')) wallet.searchParams.set('embed','1');
-    location.replace(wallet);
-    return;
+function contents(id,d){
+  if(['connect','sending','invalid','delivery'].includes(id))return emailForm(id,d);
+  if(otp(id))return otpForm(id,d);
+  if(['export','opening','exportFail'].includes(id)){
+    const wait=id==='opening';
+    return head('Export & recovery','',null,'ready')+`<ol class="steps">
+      <li><div>Sign in to Privy with the same email you use for MyBoon, <b>${safe(d.recipient)}</b>.</div></li>
+      <li><div>Open <b>My Apps</b>, then <b>MyBoon</b>.</div></li>
+      <li>Choose your wallet and follow the export instructions.</li>
+      </ol><div class="warning">${icon('alert')} Keep your private key to yourself.</div>`+
+      error(id==='exportFail'?'Couldn’t open Privy. Try again.':'')+btn(wait?busy+' Opening Privy…':'Continue with Privy '+icon('out'),'opening','primary',wait)+btn('Not now','ready','quiet');
   }
-  if (push && state !== 'home' && state !== s) stack.push(state);
-  if (state === 'home') stack = [];
-  state = s;
-  sheet.classList.add('on'); scrim.classList.add('on');
-
-  const c = copy[s] || { title:'Connect', sub:'' };
-  title.textContent = c.title;
-  sub.textContent = s === 'otp' ? 'Sent to ' + emailIdentity : c.sub;
-  sub.style.display = c.sub ? '' : 'none';
-  const canBack = ['otp','export'].includes(s);
-  backBtn.classList.toggle('show', canBack);
-  body.innerHTML = '';
-  const el = document.createElement('div');
-
-  if (s === 'connect'){
-    el.innerHTML = `
-      <form class="connect-form" id="emailForm" novalidate>
-        <label for="emailInput">Email</label>
-        <div class="email-field">
-          ${ICON_EMAIL}
-          <input id="emailInput" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" enterkeyhint="go" required placeholder="you@example.com" value="${escapeText(emailDraft)}" aria-describedby="emailError">
-        </div>
-        <p class="email-error" id="emailError" aria-live="polite" hidden></p>
-        <button class="cta" type="submit">Continue</button>
-      </form>
-      <button class="external-entry" type="button" data-go="wait_ext">
-        ${ICON_WALLET}<span>Connect external wallet</span>
-      </button>`;
-  } else if (s === 'otp'){
-    prepareOtp(emailIdentity);
-    el.innerHTML = `
-      <p class="otp-feedback" id="otpStatus" role="status" aria-live="polite" aria-atomic="true"></p>
-      <form id="otpForm" novalidate>
-        <div class="otp" id="otpBoxes"><input id="otpInput" aria-label="Six-digit code" aria-describedby="otpError" type="text" inputmode="numeric" autocomplete="one-time-code" enterkeyhint="go" required pattern="[0-9]{6}" maxlength="6" placeholder="000000" value="${escapeText(otpCode)}"></div>
-        <div class="otp-tools">
-          <button class="otp-paste" type="button" data-act="otp-paste">Paste</button>
-          <button class="otp-resend" id="otpResend" type="button" data-act="otp-resend">Resend code</button>
-        </div>
-        <p class="otp-error" id="otpError" aria-live="polite" hidden></p>
-        <button class="cta" type="submit">Verify</button>
-      </form>`;
-  } else if (s === 'wait_setup'){
-    el.className = 'wait';
-    el.innerHTML = `<div class="spin"></div><h3>Setting up your wallet</h3><p>This only takes a moment.</p>`;
-    setTimeout(()=>{ if(state==='wait_setup'){ linked='privy'; setupFails=0; go('ok_privy', true); } }, 900);
-  } else if (s === 'wait_ext'){
-    el.className = 'wait';
-    el.innerHTML = `<div class="spin"></div><h3>Approve in your wallet</h3><p>Demo connection in progress.</p>`;
-    setTimeout(()=>{ if(state==='wait_ext'){ linked='ext'; setupFails=0; go('ok_ext', true); } }, 900);
-  } else if (s === 'fail_login'){
-    el.className = 'fail';
-    el.innerHTML = `
-      <div class="icon">!</div>
-      <h3>Sign-in failed</h3>
-      <p>Couldn’t verify your email.</p>
-      <button class="cta" type="button" data-go="connect">Try again</button>`;
-  } else if (s === 'fail_setup'){
-    el.className = 'fail';
-    const showLogout = setupFails >= 3;
-    el.innerHTML = `
-      <div class="icon">!</div>
-      <h3>Wallet setup failed</h3>
-      <p>You’re signed in, but the wallet didn’t finish connecting.</p>
-      <button class="cta" type="button" data-act="retry-setup">Try wallet again</button>
-      ${showLogout ? '<button class="logout" type="button" data-act="logout">Log out and start over</button>' : ''}`;
-  } else if (s === 'ok_privy'){
-    linked = 'privy';
-    confirmFrom = 'ok_privy';
-
-    const mark = `<span class="mark em">${ICON_EMAIL}</span>`;
-    el.className = 'ok';
-    el.innerHTML = `
-      <div class="ident">
-        ${mark}
-        <div class="who"><b>${escapeText(emailIdentity)}</b><span>Email</span></div>
-      </div>
-      <div class="chain">
-        <div class="labrow"><span class="lab">Solana</span><button type="button" data-act="copy-privy-sol">Copy</button></div>
-        <div class="addr"><span class="str">${ADDR_PRIVY_SOL}</span></div>
-      </div>
-      <div class="chain">
-        <div class="labrow"><span class="lab">EVM</span><button type="button" data-act="copy-privy-evm">Copy</button></div>
-        <div class="addr"><span class="str">${ADDR_PRIVY_EVM}</span></div>
-      </div>
-      <div class="actions">
-        <button class="cta ghost" type="button" data-go="export">Export / recovery</button>
-        <button class="cta danger" type="button" data-go="confirm">Disconnect</button>
-      </div>`;
-  } else if (s === 'ok_ext'){
-    linked = 'ext';
-    confirmFrom = 'ok_ext';
-
-    const mark = `<span class="mark">${ICON_WALLET}</span>`;
-    el.className = 'ok';
-    el.innerHTML = `
-      <div class="ident">
-        ${mark}
-        <div class="who"><b>External wallet</b><span>Solana</span></div>
-      </div>
-      <div class="chain">
-        <div class="labrow"><span class="lab">Solana</span><button type="button" data-act="copy-ext">Copy</button></div>
-        <div class="addr"><span class="str">${ADDR_EXT}</span></div>
-      </div>
-      <div class="actions">
-        <button class="cta danger" type="button" data-go="confirm">Disconnect</button>
-      </div>`;
-  } else if (s === 'export'){
-    if (linked !== 'privy'){ go(linked === 'ext' ? 'ok_ext' : 'connect'); return; }
-    el.className = 'export-options';
-    el.innerHTML = `
-      <ol class="export-steps">
-        <li>Sign in to Privy with your <strong>MyBoon email</strong>.</li>
-        <li>Open <strong>My Apps</strong> → <strong>MyBoon</strong>.</li>
-        <li>Choose your wallet and follow the export instructions.</li>
-      </ol>
-      <p class="key-warning">Keep your private key to yourself.</p>
-      <div class="export-actions">
-      <button class="btn-primary" type="button" data-go="export_wait">Continue with Privy</button>
-      <button class="btn-secondary" type="button" data-go="ok_privy">Not now</button>
-      </div>`;
-  } else if (s === 'export_wait'){
-    if (linked !== 'privy'){ go(linked === 'ext' ? 'ok_ext' : 'connect'); return; }
-    el.className = 'wait';
-    el.innerHTML = `<div class="spin"></div><h3>Simulating Privy handoff</h3><p>No wallet service is opened.</p>`;
-    setTimeout(()=>{ if(state==='export_wait') go('export_done', true); }, 1000);
-  } else if (s === 'export_done'){
-    if (linked !== 'privy'){ go(linked === 'ext' ? 'ok_ext' : 'connect'); return; }
-    el.className = 'fail';
-    el.style.paddingTop = '20px';
-    el.innerHTML = `
-      <div class="icon" style="background:#0a3d34;color:var(--vir)">✓</div>
-      <h3>Demo complete</h3>
-      <p>No keys were exported.</p>
-      <button class="cta" type="button" data-go="ok_privy">Back to wallet</button>`;
-  } else if (s === 'confirm'){
-    el.className = 'fail';
-    el.innerHTML = `
-      <h3 style="margin-top:12px">Disconnect this wallet?</h3>
-      <p>You’ll need to connect again to trade.</p>
-      <button class="cta danger" type="button" data-act="do-disconnect">Disconnect</button>
-      <button class="cta ghost" type="button" style="margin-top:8px" data-act="cancel-disconnect">Cancel</button>`;
+  switch(id){
+    case 'check':return head('Connect','Checking your session.',busy);
+    case 'setup':return head('Setting up your wallets','You’re signed in. Preparing Solana and EVM.',busy)+footer();
+    case 'approve':return head('Approve in your wallet','Return to MyBoon after approval.',icon('wallet'))+btn(busy+' Waiting for approval','approve','secondary',true)+btn('Cancel','cancelled','quiet');
+    case 'cancelled':case 'missing':return head(id==='missing'?'No wallet found':'Approval cancelled',id==='missing'?'Open or install a compatible Solana wallet, then try again.':'You haven’t signed in yet.',icon('wallet'))+btn('Try again','approve')+btn('Back to sign-in','connect','quiet');
+    case 'login':return head('Sign-in failed','We couldn’t sign you in. Please try again.',icon('alert'))+btn('Try sign-in again','connect');
+    case 'returned':return head('Back to MyBoon','Demo only. No keys were exported.',icon('key'))+btn('Done','ready');
+    case 'confirm':case 'confirmExt':return head('Log out?',id==='confirmExt'?'External wallet · B8m2…4pK9':safe(d.recipient),icon('logout'))+note(id==='confirmExt'?'You’ll need to reconnect your wallet to use MyBoon again.':'You’ll need to sign in again to use your wallets on this device.')+btn('Log out','leave','destructive')+btn('Cancel','source','secondary');
+    case 'leaving':return head('Logging out…','Ending your session on this device.',busy);
+    case 'logoutFail':return head('Couldn’t log out','You’re still signed in on this device.',icon('alert'))+btn('Try again','leave','destructive')+btn('Back to account','source','secondary');
+    default:return account(id,d);
   }
-  body.appendChild(el);
-  if (s === 'otp') watchOtp();
-  syncDock();
+}
+function sheet(id,d){
+  if(id==='home'||id==='out')return '';
+  return `<section class="sheet" role="dialog" aria-label="${labels[id]}"><button class="close" data-do="close" aria-label="Close">${icon('x')}</button>${contents(id,d)}</section>`;
 }
 
-function go(s, fromAuto){
-  if (s === 'home'){ stack=[]; render('home'); return; }
-  if (fromAuto){ stack=[]; }
-  render(s, !fromAuto);
+let state, data, timer, clock, closed=false, paused=false, gallery=false;
+const jumps=$('#jump'),surface=$('#surface');
+for(const [name,items] of Object.entries(groups)){
+  $('#section').append(new Option(name,name));
+  const group=document.createElement('optgroup');
+  group.label=name;
+  for(const [id,label] of Object.entries(items))group.append(new Option(label,id));
+  jumps.append(group);
 }
-
-function syncDock(){
-  document.querySelectorAll('#dock button').forEach(b=>{
-    b.classList.toggle('on', b.dataset.go === state);
+$('#prev').innerHTML=icon('back');
+$('#next').innerHTML=icon('next');
+function stop(){clearTimeout(timer);clearInterval(clock)}
+// Hold transient examples for inspection. Interactive paths advance automatically.
+function jump(id){data=example(id);go(id,true)}
+function go(id,hold=false){
+  stop();state=id;paused=hold;closed=false;
+  if(id==='out'){
+    data=example('out');
+    if(!review)return returnToWallet(false);
+  }
+  if(id==='sending'&&data.email!==data.recipient){data.digits='';data.resume='connect';data.deadline=0}
+  if(['otp','filled','wrong','expired','resend','resent','limited'].includes(id))data.resume=id;
+  if(id==='verify'||id==='resending')data.resume='otp';
+  if(id==='ready'||id==='external'||id==='both')data.source=id;
+  if(id==='ready')data.chain='sol';
+  data.copy=hold&&id==='copied'?'sol':'';
+  render();
+}
+function advance(){
+  switch(state){
+    case 'check':case 'leaving':return go(state==='check'?'connect':'out');
+    case 'sending':case 'resending':
+      data.recipient=data.email;data.digits='';data.deadline=Date.now()+30000;
+      return go(state==='sending'?'otp':'resent');
+    case 'verify':return go(data.digits===code?'setup':'wrong');
+    case 'approve':case 'reconnecting':return go(data.withEvm?'both':'external');
+    case 'opening':return go('returned');
+    default:return go('ready');
+  }
+}
+function tick(){
+  const button=surface.querySelector('[data-do=resending]');
+  if(!button)return;
+  const left=remaining(data);
+  button.disabled=left>0;
+  button.textContent=left?'Resend in '+left+'s':'Resend code';
+  if(!left){
+    clearInterval(clock);
+    if(state==='limited')go('resend');
+  }
+}
+function render(){
+  stop();
+  const id=state,pos=ids.indexOf(id),signed=auth(id);
+  const path='../wallet.html?'+(signed?'':'disconnected&')+'embed=1';
+  const frame=$('.phone iframe');
+  if(frame.getAttribute('src')!==path)frame.src=path;
+  $('#avatar span').innerHTML=signed?(external(id)||external(data.source)?icon('wallet'):safe(data.recipient[0]?.toUpperCase()||'A')):icon('wallet');
+  surface.innerHTML=closed?'':sheet(id,data);
+  $('.shade').hidden=!surface.innerHTML;
+  $('#avatar').disabled=!!surface.innerHTML;
+  $('#connectArea').hidden=signed||!!surface.innerHTML;
+  jumps.value=id;
+  $('#group').textContent=category(id);
+  $('#count').textContent=pad(pos+1)+' / '+ids.length;
+  $('#hint').textContent=closed||!surface.innerHTML?'Tap the top-right wallet icon or avatar to open the sheet.':
+    otp(id)?'Type 482193 or tap Paste, then Verify. Try a different code to see the error.':
+    ['ready','external','both','copied'].includes(id)?'Tap an address to see copy feedback. Log out to return to a fresh sign-in.':
+    ['failed','timeout','pending','retry'].includes(id)?'Retry setup without a new code, or log out immediately from this sheet.':
+    category(id)==='Recovery'?'Restore returns access on this device. Export opens a simulated Privy handoff.':
+    external(id)?'Only the original Solana wallet can reconnect. Log out to start a new session.':
+    category(id)==='Logout'?'After logout, tap the wallet icon to see the empty sign-in form.':
+    'Try asha@example.com or choose the external wallet path.';
+  if(closed||gallery)return;
+  const wait=['check','sending','resending','verify','setup','retry','checking','evmWait','approve','reconnecting','restoring','opening','leaving'].includes(id);
+  if(wait&&paused){
+    $('#hint').innerHTML='<button class="outline" id="resume">Continue demo '+icon('next')+'</button>';
+    $('#resume').onclick=advance;
+  }else if(wait)timer=setTimeout(advance,id==='approve'?2400:1100);
+  if(otp(id)&&!wait){
+    if(remaining(data)>0)clock=setInterval(tick,250);
+    else if(id==='limited')go('resend');
+  }
+}
+function returnToWallet(signed){
+  const wallet=new URL('../wallet.html',location.href);
+  if(!signed)wallet.searchParams.set('disconnected','1');
+  if(query.has('embed'))wallet.searchParams.set('embed','1');
+  location.replace(wallet);
+}
+function dismiss(){
+  if(!review)return returnToWallet(state!=='leaving'&&auth(state));
+  if(['confirm','confirmExt','logoutFail'].includes(state))go(data.source);
+  if(['opening','returned','export','exportFail'].includes(state))go('ready');
+  if(state==='leaving')return advance();
+  if(['check','approve','sending','cancelled','missing','login'].includes(state))go('connect');
+  if(['setup','checking','retry'].includes(state))go(data.chain==='eth'?'evmSetup':'pending');
+  if(state==='restoring')go(data.chain==='eth'?'recoverEvm':'recover');
+  if(state==='reconnecting')go(data.withEvm?'reconnectEvm':'reconnect');
+  if(state==='resending'||state==='verify')go('otp');
+  if(data.copy){data.copy='';if(state==='copied')go('ready')}
+  closed=true;render();
+}
+$('.shade').onclick=dismiss;
+$('#avatar').onclick=()=>go(['home','out'].includes(state)?'connect':state);
+$('#connectArea').onclick=$('#avatar').onclick;
+function editCode(value){
+  data.digits=value.replace(/\D/g,'').slice(0,6);
+  const field=$('.digits input');
+  field.value=data.digits;
+  $('.digits').classList.remove('invalid');
+  $('.digits').querySelectorAll('span').forEach((span,i)=>{
+    span.textContent=data.digits[i]||'';span.classList.toggle('active',i===Math.min(5,data.digits.length));
   });
+  $('.error')?.remove();
 }
-
-document.getElementById('dock').innerHTML = STATES.map(([id,label])=>
-  `<button type="button" data-go="${id}">${label}</button>`
-).join('');
-
-document.body.addEventListener('input', (e)=>{
-  if (e.target.id === 'otpInput'){
-    otpCode = e.target.value.replace(/[^0-9]/g, '').slice(0, 6);
-    e.target.value = otpCode;
-    e.target.removeAttribute('aria-invalid');
-    document.getElementById('otpError').hidden = true;
-    return;
-  }
-  if (e.target.id !== 'emailInput') return;
-  emailDraft = e.target.value;
-  e.target.removeAttribute('aria-invalid');
-  const error = document.getElementById('emailError');
-  error.hidden = true; error.textContent = '';
-});
-
-document.body.addEventListener('submit', (e)=>{
-  if (e.target.id === 'otpForm'){
-    e.preventDefault();
-    const input = document.getElementById('otpInput');
-    if (!input.checkValidity()){
-      const error = document.getElementById('otpError');
-      error.textContent = 'Enter the six-digit code.'; error.hidden = false;
-      input.setAttribute('aria-invalid', 'true'); input.focus();
-      return;
-    }
-    otpCode = input.value; go('wait_setup'); return;
-  }
-  if (e.target.id !== 'emailForm') return;
+surface.oninput=e=>{
+  if(e.target.id==='email'){
+    data.email=e.target.value;
+    e.target.setAttribute('aria-invalid','false');$('.error')?.remove();
+  }else editCode(e.target.value);
+};
+surface.onsubmit=e=>{
   e.preventDefault();
-  const input = document.getElementById('emailInput');
-  input.value = input.value.trim();
-  emailDraft = input.value;
-  if (!input.checkValidity()){
-    const error = document.getElementById('emailError');
-    error.textContent = 'Enter a valid email address.';
-    error.hidden = false;
-    input.setAttribute('aria-invalid', 'true'); input.focus();
+  if(otp(state)){
+    if(['resending','verify','expired'].includes(state))return;
+    if(data.digits.length!==6){
+      $('.error')?.remove();$('.digits').insertAdjacentHTML('afterend',error('Enter all six digits.'));$('.digits input').focus();return;
+    }
+    return go('verify');
+  }
+  if(state==='sending')return;
+  data.email=$('#email').value.trim();
+  if(!$('#email').validity.valid||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)){go('invalid');$('#email').focus();return}
+  if(data.email===data.recipient&&data.recipient&&data.resume!=='connect')return go(data.resume);
+  go('sending');
+};
+surface.onclick=e=>{
+  const action=e.target.closest('[data-do]')?.dataset.do;
+  if(!action)return;
+  if(action==='close')return dismiss();
+  if(action==='paste'){editCode(code);$('.digits input').focus();return}
+  if(action==='source')return go(data.source);
+  if(action==='leave')return go('leaving');
+  if(action==='resending'&&remaining(data))return;
+  if(action.startsWith('copy-')){
+    if(state==='ready')state='copied';
+    data.copy=action.slice(5);
+    const id=state, current=data;
+    const target=data.copy;
+    render();
+    setTimeout(()=>{
+      if(data!==current||state!==id||data.copy!==target||gallery||closed)return;
+      data.copy='';
+      if(id==='copied')go('ready');else render();
+    },1300);
     return;
   }
-  emailIdentity = emailDraft; go('otp');
-});
-
-document.body.addEventListener('click', (e)=>{
-  const act = e.target.closest('[data-act]');
-  if (act){
-    const a = act.dataset.act;
-    if (a === 'otp-paste'){
-      const input = document.getElementById('otpInput');
-      if (input){ input.value = '482193'; input.dispatchEvent(new Event('input', { bubbles:true })); }
-      return;
-    }
-    if (a === 'otp-resend'){
-      if (state !== 'otp' || otpSendingUntil || Date.now() < otpResendAt) return;
-      beginDemoSend(true); watchOtp(); return;
-    }
-    if (a === 'retry-setup'){ setupFails = 0; go('wait_setup'); return; }
-    if (a === 'logout'){ linked=null; setupFails=0; stack=[]; go('connect'); return; }
-    if (a === 'do-disconnect'){ linked=null; setupFails=0; go('home'); return; }
-    if (a === 'cancel-disconnect'){ go(confirmFrom); return; }
-    if (a === 'copy-privy-sol' || a === 'copy-privy-evm' || a === 'copy-ext'){
-      act.textContent = 'Copied';
-      setTimeout(()=>{ if(act.isConnected) act.textContent = 'Copy'; }, 900);
-      return;
-    }
+  go(action);
+};
+const listOffset=offset=>jump(ids[(ids.indexOf(state)+offset+ids.length)%ids.length]);
+$('#prev').onclick=()=>listOffset(-1);
+$('#next').onclick=()=>listOffset(1);
+jumps.onchange=()=>jump(jumps.value);
+$('#start').onclick=()=>jump('connect');
+function toggleGallery(show,selection){
+  gallery=show;stop();$('main').hidden=show;$('#gallery').hidden=!show;
+  if(show){
+    $('#section').hidden=!!selection;
+    $('#section').value='';
+    const boards=selection?[['',selection]]:Object.entries(groups).map(([name,items])=>[name,Object.keys(items)]);
+    $('#boards').innerHTML=boards.map(([name,items])=>`${name?`<h2 class="group">${name}</h2>`:''}<div class="grid">${items.map(id=>{
+      const content=sheet(id,example(id));
+      return `<article class="frame"><button data-jump="${id}"><small>${pad(ids.indexOf(id)+1)}</small><span>${labels[id]}</span>${icon('next')}</button><div inert>${content||'<div class="empty"><iframe title="Signed out" src="../wallet.html?disconnected&amp;embed=1"></iframe></div>'}</div></article>`;
+    }).join('')}</div>`).join('');
+    $('#boards').querySelectorAll('input[id],label[for]').forEach(el=>{el.removeAttribute('id');el.removeAttribute('for')});
+  }else{
+    $('#boards').replaceChildren();render();
   }
-  const t = e.target.closest('[data-go]');
-  if (!t) return;
-  const s = t.dataset.go;
-  if (t.closest('#dock')){
-    stack = [];
-    if (s === 'ok_privy' || s === 'export' || s === 'export_wait' || s === 'export_done'){
-      linked = 'privy';
-      confirmFrom = 'ok_privy';
-    } else if (s === 'ok_ext'){
-      linked = 'ext';
-      confirmFrom = 'ok_ext';
-    } else if (s === 'confirm'){
-      if (!linked) linked = 'privy';
-      confirmFrom = linked === 'ext' ? 'ok_ext' : 'ok_privy';
-    } else if (['connect','otp','wait_setup','wait_ext','fail_login','fail_setup','home'].includes(s)){
-      linked = null;
-    }
-    if (s === 'fail_setup'){ setupFails = 3; }
-
-    go(s); return;
+  window.scrollTo(0,0);
+}
+$('#all').onclick=()=>toggleGallery(true);
+$('#section').onchange=event=>{
+  for(const heading of document.querySelectorAll('#boards .group')){
+    heading.hidden=heading.nextElementSibling.hidden=!!event.target.value&&heading.textContent!==event.target.value;
   }
-  go(s);
-});
-
-backBtn.addEventListener('click', ()=>{
-  if (state === 'otp'){ stack=[]; render('connect', false); return; }
-  const prev = stack.pop() || (linked === 'privy' ? 'ok_privy' : 'connect');
-  render(prev, false);
-});
-document.getElementById('closeBtn').addEventListener('click', ()=> go('home'));
-scrim.addEventListener('click', ()=> go('home'));
-
-window.addEventListener('pagehide', stopOtpTimer);
-window.addEventListener('pageshow', ()=>{ if (state === 'otp') watchOtp(); });
-
-if(new URLSearchParams(location.search).has('states')) document.body.classList.add('states');
-go('connect');
+  window.scrollTo(0,0);
+};
+$('#return').onclick=()=>toggleGallery(false);
+$('#boards').onclick=e=>{
+  const target=e.target.closest('[data-jump]');
+  if(target){toggleGallery(false);jump(target.dataset.jump)}
+};
+document.onkeydown=e=>{
+  if(e.key==='Escape'){if(gallery)toggleGallery(false);else if(surface.innerHTML)dismiss()}
+};
+window.onpagehide=stop;
+window.onpageshow=e=>{if(e.persisted&&!gallery)render()};
+const query=new URLSearchParams(location.search);
+const initial=ids.includes(query.get('state'))?query.get('state'):null;
+const review=!query.has('embed')&&(query.has('states')||query.has('board'));
+document.body.classList.toggle('states',review);
+if(review)jump(initial||'ready');
+else {
+  data=example(initial||'connect');
+  go(initial||'connect');
+}
+const selection=(query.get('board')||'').split(',').filter(id=>ids.includes(id));
+if(review&&query.has('board'))toggleGallery(true,selection.length?selection:null);
 </script>
-  <script src="../site.js" defer></script>
+<script src="../site.js" defer></script>
 </body>
 </html>

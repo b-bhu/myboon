@@ -1,4 +1,6 @@
-# Wallet connection design — November 7 direction
+# Wallet connection design — archived November 7 direction
+
+> Superseded by the Dark D + F [interactive mock](index.html) and [state gallery](index.html?states). Use the [Wallet Connection wiki](https://github.com/b-bhu/myboon/wiki/Wallet-Connection) for current decisions. The older layout, address display and logout threshold below are historical.
 
 Canonical entry is `../../index.html` (Design front door → Screens → Connect). The full component catalog is `../language.html` (Application layout → Connect). This folder is the implementation: `index.html` and `NOTES.md`. The flow below is unchanged. Open this `index.html` directly for a focused pass. Do not add another one-off file for UX work in `design/`.
 
