@@ -1020,7 +1020,7 @@ function latestHarness(read: (signal: AbortSignal, cursor?: string | null, ids?:
     '../use-timeline': hooks, '../timeline': source, '@expo/vector-icons/MaterialIcons': 'Icon',
     './update-header': { Identity: 'Identity' }, './feed-section-state': { FeedSectionState: 'State' },
     './LatestReader': { LatestReader: 'Reader' }, './LatestMarket': { LatestMarket: 'Market' },
-    './LatestTicks': loadFeedComponent('./components/LatestTicks.tsx'),
+    './LatestTicks': loadFeedComponent('./components/LatestTicks.tsx', { mocks: { 'react-native-gesture-handler': {} } }),
   } }), 'LatestList');
 }
 
@@ -1052,8 +1052,45 @@ test('Latest progressively groups overlapping pages, includes cutoff ties and ke
   await act(() => view.unmount());
 });
 
+test('Android list Ticks activate on touch-down, keep the last point and leave modal Ticks on native responders', async () => {
+  const native = makeReactNativeMocks();
+  const gesture = {
+    minDuration(ms: number) { assert.equal(ms, 0); return this; },
+    maxDistance() { return this; },
+    shouldCancelWhenOutside(cancel: boolean) { assert.equal(cancel, false); return this; },
+    runOnJS() { return this; },
+    onStart(fn: unknown) { Object.assign(this, { start: fn }); return this; },
+    onTouchesMove(fn: unknown) { Object.assign(this, { move: fn }); return this; },
+    onFinalize(fn: unknown) { Object.assign(this, { finish: fn }); return this; },
+  };
+  const Ticks = componentOf(loadFeedComponent('./components/LatestTicks.tsx', { mocks: {
+    'react-native': { ...native, Platform: { ...native.Platform, OS: 'android' } },
+    'react-native-gesture-handler': { Gesture: { LongPress: () => gesture }, GestureDetector: 'Detector' },
+  } }), 'LatestTicks');
+  const selections: number[] = [];
+  const interactions: boolean[] = [];
+  const props = { items: Array.from({ length: 5 }, (_, i) => listReport(String(i), i)),
+    index: 0, onSelect: (i: number) => selections.push(i) };
+  const view = await mount(Ticks, { ...props, onInteraction: (held: boolean) => interactions.push(held) });
+  const handlers = () => view.root.findByType('Detector' as never).props.gesture;
+  const dial = () => view.root.findByProps({ accessibilityRole: 'adjustable' }).props;
+  assert.equal(dial().onResponderGrant, undefined);
+  await act(() => handlers().start({ y: 18 }));
+  await act(() => handlers().move({ changedTouches: [{ y: 70 }], numberOfTouches: 1 }));
+  await act(() => handlers().finish({ y: 135 }, true));
+  await act(() => handlers().start({ y: 18 }));
+  await act(() => handlers().finish({ y: 135 }, false));
+  await act(() => dial().onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } }));
+  assert.deepEqual(selections, [2, 4, 1]);
+  assert.deepEqual(interactions, [true, false, true, false]);
+  await act(() => view.update(React.createElement(Ticks, props)));
+  assert.equal(view.root.findAllByType('Detector' as never).length, 0);
+  assert.equal(typeof dial().onResponderGrant, 'function');
+  await act(() => view.unmount());
+});
+
 test('Ticks use the final coordinate once, even when moves are coalesced, and discard cancelled releases', async () => {
-  const Ticks = componentOf(loadFeedComponent('./components/LatestTicks.tsx'), 'LatestTicks');
+  const Ticks = componentOf(loadFeedComponent('./components/LatestTicks.tsx', { mocks: { 'react-native-gesture-handler': {} } }), 'LatestTicks');
   const choices: number[] = [];
   const interactions: boolean[] = [];
   const view = await mount(Ticks, {

@@ -185,7 +185,11 @@ function ReaderList({ updateId, active, onScroll, bottomPadding, feed }: LatestL
                 </Pressable>;
               })}
             </View>
-            {multi ? <LatestTicks items={items} index={index} onSelect={select} height={height * 2} onInteraction={setTickHeld} /> : null}
+            {multi ? <LatestTicks items={items} index={index} onSelect={select} height={height * 2} onInteraction={held => {
+              setTickHeld(held);
+              if (held) hold();
+              else releaseTouch();
+            }} /> : null}
           </View>
         </View>;
       }}
