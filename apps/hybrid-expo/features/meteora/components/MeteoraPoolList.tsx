@@ -692,25 +692,22 @@ function PoolLeadCopy({
           {row.isNew ? <Text style={styles.wordTag}>New</Text> : null}
           {row.isSmall ? <Text style={styles.wordTag}>Small</Text> : null}
           <View style={styles.lineSpacer} />
-          {/* Cell A (mock: Pools > cell A): the tiers tag sits at the right
-              end of the NAME line, only on a pair with other fee tiers —
-              layers glyph and how many tiers; it opens the tiers sheet. */}
+          {/* Discovery pages may contain only some tiers. The sheet reports coverage. */}
           {row.hasOtherTiers ? (
             onOpenTiers ? (
               <Pressable
                 onPress={() => onOpenTiers(row)}
                 accessibilityRole="button"
-                accessibilityLabel={`Compare ${row.tierCount} ${row.title} pools`}
+                accessibilityLabel={`Compare ${row.title} pools`}
                 hitSlop={8}
                 style={({ pressed }) => [styles.tiersTag, pressed && styles.tiersMarkPressed]}
               >
                 <MaterialIcons name="layers" size={11} color={METEORA_COLORS.textDim} />
-                <Text style={styles.tiersTagCount}>{row.tierCount}</Text>
+                <MaterialIcons name="expand-more" size={12} color={METEORA_COLORS.textDim} />
               </Pressable>
             ) : (
-              <View style={styles.tiersTag} accessibilityLabel={`Compare ${row.tierCount} ${row.title} pools`}>
+              <View style={styles.tiersTag} accessibilityLabel={`Compare ${row.title} pools`}>
                 <MaterialIcons name="layers" size={11} color={METEORA_COLORS.textDim} />
-                <Text style={styles.tiersTagCount}>{row.tierCount}</Text>
               </View>
             )
           ) : null}
@@ -1111,7 +1108,7 @@ function makeStyles(theme: MarketListTheme) {
       flexShrink: 1,
     },
     // Cell A's tiers tag: a small outlined tag at the right end of the name
-    // line — layers glyph and the tier count.
+    // line opens the comparison sheet.
     tiersTag: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1121,12 +1118,6 @@ function makeStyles(theme: MarketListTheme) {
       borderRadius: tokens.radius.xs,
       paddingHorizontal: 4,
       height: 17,
-    },
-    tiersTagCount: {
-      fontFamily: 'monospace',
-      fontSize: tokens.fontSize.xs,
-      fontWeight: '600',
-      color: theme.textDim,
     },
     farmWord: {
       fontFamily: 'monospace',

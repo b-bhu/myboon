@@ -2,7 +2,18 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { MeteoraOhlcvCandle } from '@myboon/shared/meteora';
 
-import { adaptMeteoraCandles } from './meteora.chart-adapter';
+import { adaptMeteoraCandles, dailyBars, currentRead } from './meteora.chart-adapter';
+
+test('sparse completed hours leave gaps without a partial total, and old pools stay hidden', () => {
+  const hours = Array.from({ length: 24 }, (_, i) => ({
+    startSec: i * 3600, feesUsd: i === 5 ? null : '1', volumeUsd: i ? '10' : '0',
+  }));
+  assert.equal(dailyBars(hours, 'Fees').total, null);
+  assert.equal(dailyBars(hours, 'Fees').heights[5], null);
+  assert.equal(dailyBars(hours, 'Volume').total, 230);
+  assert.equal(dailyBars(hours, 'Volume').heights[0], 0);
+  assert.equal(currentRead('new', { pool: 'old', value: hours }), undefined);
+});
 
 function candle(timestamp: number, overrides: Partial<MeteoraOhlcvCandle> = {}): MeteoraOhlcvCandle {
   return {

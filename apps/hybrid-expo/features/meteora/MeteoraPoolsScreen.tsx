@@ -425,9 +425,9 @@ export function MeteoraPoolsScreen() {
   const onPressRow = useCallback((row: MeteoraPoolRow) => {
     router.push({
       pathname: '/markets/meteora/[poolAddress]',
-      params: { poolAddress: row.key },
+      params: { poolAddress: row.key, window: poolWindow },
     });
-  }, [router]);
+  }, [router, poolWindow]);
 
   const [tiersPool, setTiersPool] = useState<MeteoraPoolSummary | null>(null);
   const poolsByAddress = useMemo(
@@ -446,9 +446,9 @@ export function MeteoraPoolsScreen() {
     setTiersPool(null);
     router.push({
       pathname: '/markets/meteora/[poolAddress]',
-      params: { poolAddress },
+      params: { poolAddress, window: poolWindow },
     });
-  }, [router]);
+  }, [router, poolWindow]);
 
   // #1093: a star tap toggles only — the pool must never open. Inside the
   // Favorites segment an unstar removes the row at once (no reload); on the
