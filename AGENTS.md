@@ -10,6 +10,10 @@ Read [CLAUDE.md](CLAUDE.md) for project communication, server-permission and sco
 - Keep track of the remaining topics and decisions. **Discuss this** explores the current point without losing the user's place. **Back** revisits the previous point. **Show all** gives the full discussion in one response.
 - Keep implementation and verification moving autonomously. Pause only when a decision or permission is needed, or the user asks to pause.
 
+## GitHub
+
+Use `gh` for GitHub tasks.
+
 ## Writing GitHub issues
 
 For every new issue or substantial issue rewrite, follow the [issue-writing skill](.agents/skills/write-issue/SKILL.md) and use the [agent-ready issue template](.github/ISSUE_TEMPLATE/agent-ready.md). This is the default for features, bugs and redesigns unless the user explicitly requests another format.
