@@ -7,4 +7,5 @@ import { METEORA_DLMM_PROGRAM_IDS } from './config.js'
 export { IDL, bs58 }
 export const programId = METEORA_DLMM_PROGRAM_IDS['mainnet-beta']
 // Anchor requires a provider to construct the IDL coder. No requests use this connection.
-export const coder = createProgram(new Connection('https://unused.invalid')).coder
+export const coder: ReturnType<typeof createProgram>['coder'] =
+  createProgram(new Connection('https://unused.invalid')).coder
