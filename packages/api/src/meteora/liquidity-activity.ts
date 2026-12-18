@@ -53,7 +53,7 @@ export function createLiquidityActivity({ solanaRpcUrl, fetchImpl = fetch, now =
     const details = { ...pool, poolAddress, decimalsX: decimals(0), decimalsY: decimals(1) }
     const ids = [...unique]
     const transactions = await batch(ids.map(id => ['getTransaction', [id, {
-      commitment, encoding: 'json', maxSupportedTransactionVersion: 0,
+      commitment, encoding: 'json', maxSupportedTransactionVersion: 1,
     }]]))
     return { ...base, ...decodeTransactions(details, ids, transactions) }
   }
