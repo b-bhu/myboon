@@ -55,11 +55,11 @@ function poolFixture(overrides: Partial<MeteoraPoolSummary> = {}): MeteoraPoolSu
 
 describe('meteoraCarouselVisible', () => {
   it('shows on the Earning segment with a loaded list', () => {
-    assert.equal(meteoraCarouselVisible({ segment: 'earning', hasQuery: false, failed: false }), true);
+    assert.equal(meteoraCarouselVisible({ segment: 'all', hasQuery: false, failed: false }), true);
   });
 
   it('hides on the Top fees segment — the list is already sorted by fees', () => {
-    assert.equal(meteoraCarouselVisible({ segment: 'topFees', hasQuery: false, failed: false }), false);
+    assert.equal(meteoraCarouselVisible({ segment: 'owned', hasQuery: false, failed: false }), false);
   });
 
   it('hides on the Favorites segment', () => {
@@ -67,15 +67,15 @@ describe('meteoraCarouselVisible', () => {
   });
 
   it('hides while a search is active', () => {
-    assert.equal(meteoraCarouselVisible({ segment: 'earning', hasQuery: true, failed: false }), false);
+    assert.equal(meteoraCarouselVisible({ segment: 'all', hasQuery: true, failed: false }), false);
   });
 
   it('hides when the list could not load', () => {
-    assert.equal(meteoraCarouselVisible({ segment: 'earning', hasQuery: false, failed: true }), false);
+    assert.equal(meteoraCarouselVisible({ segment: 'all', hasQuery: false, failed: true }), false);
   });
 
   it('hides when every reason stacks (Top fees + search + failed load)', () => {
-    assert.equal(meteoraCarouselVisible({ segment: 'topFees', hasQuery: true, failed: true }), false);
+    assert.equal(meteoraCarouselVisible({ segment: 'owned', hasQuery: true, failed: true }), false);
   });
 });
 

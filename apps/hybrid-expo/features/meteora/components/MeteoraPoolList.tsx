@@ -1,5 +1,4 @@
 import { MarketCreditGroup } from '@/components/MarketCredit';
-import { SampledRange } from './MeteoraContext';
 /**
  * Meteora's own pool list — the sliding pool table (#1112): the pool column
  * pinned on the left (the star, the pair icons, the pair name and its marks,
@@ -103,6 +102,7 @@ export interface MeteoraPoolListProps {
   rows: MeteoraPoolRow[];
   /** Which column the list is sorted by — that header title is marked. */
   activeSort: MeteoraPoolSortKey;
+  ascending?: boolean;
   onSortChange: (key: MeteoraPoolSortKey) => void;
   /**
    * The chosen reading window (#1091): the windowed column headers
@@ -195,6 +195,7 @@ const SKELETON_VALUE_WIDTH = 46;
 export function MeteoraPoolList({
   rows,
   activeSort,
+  ascending = false,
   onSortChange,
   window,
   loading,
@@ -340,7 +341,7 @@ export function MeteoraPoolList({
         messageStyle={styles.stateText}
         retry={{
           onPress: error.onRetry,
-          label: 'Try again',
+          label: 'Retry',
           accessibilityLabel: `Try loading ${displayName} again`,
         }}
         retryButtonStyle={styles.stateButton}
@@ -373,13 +374,13 @@ export function MeteoraPoolList({
       <DiscoveryStateCard
         containerStyle={styles.stateCard}
         icon={{ name: 'search-off', size: 23, color: METEORA_LIST_THEME.accent, wrapStyle: styles.stateIcon }}
-        title={empty.searching ? 'No matching markets' : 'No markets available'}
+        title="No matching pools"
         titleStyle={styles.stateTitle}
-        message={empty.searching ? 'Try another search term.' : 'This venue has not returned any markets.'}
+        message="Try another search term or change the filters."
         messageStyle={styles.stateText}
         retry={
-          empty.searching && empty.onReset
-            ? { onPress: empty.onReset, label: 'Reset search', accessibilityLabel: 'Reset market search' }
+          empty.onReset
+            ? { onPress: empty.onReset, label: 'Clear filters', accessibilityLabel: 'Clear filters' }
             : undefined
         }
         retryButtonStyle={styles.stateButton}
@@ -444,7 +445,7 @@ export function MeteoraPoolList({
                         {column.label}
                       </Text>
                       <Text style={styles.thWindow} numberOfLines={1}>
-                        {column.windowed ? window : column.sub ?? 'now'}
+                        {column.key === activeSort ? ascending ? '↑ ' : '↓ ' : ''}{column.windowed ? window : column.sub ?? 'now'}
                       </Text>
                     </Pressable>
                   ) : (
@@ -472,7 +473,7 @@ export function MeteoraPoolList({
             <View style={styles.errorStrip}>
               <View style={styles.errorStripText}>
                 <Text style={styles.errorStripTitle} numberOfLines={1}>
-                  Could not load pools
+                  Stale pools · Refresh failed
                 </Text>
                 <Text style={styles.errorStripMessage} numberOfLines={1}>
                   {error.message}
@@ -528,8 +529,6 @@ export function MeteoraPoolList({
               <View
                 style={styles.pinColumn}
                 pointerEvents="box-none"
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
               >
                 {loading
                   ? SKELETON_ROWS.map((item) => <SkeletonPinRow key={item} styles={styles} />)
@@ -606,7 +605,7 @@ const PoolBodyRow = memo(function PoolBodyRow({
     >
       {/* The lead area is exactly the pinned column's 164 dp — the value
           cells start where the pinned cover ends, at every slid offset. */}
-      <View style={styles.leadArea}>
+      <View style={styles.leadArea} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         {onToggleFavorite ? (
           // #pools-list-sliding: the favourite star leads every row. It lives
           // under the pinned cover, so the cover's own star slot answers the
@@ -614,7 +613,7 @@ const PoolBodyRow = memo(function PoolBodyRow({
           <Pressable
             onPress={() => onToggleFavorite(row.key)}
             accessibilityRole="button"
-            accessibilityLabel={favorite ? `Remove ${row.title} from favourites` : `Add ${row.title} to favourites`}
+            accessibilityLabel={favorite ? `Remove ${row.title} ${row.subtitle} from saved pools` : `Save ${row.title} ${row.subtitle}`}
             accessibilityState={{ selected: !!favorite }}
             hitSlop={6}
             style={({ pressed }) => [styles.favSlot, pressed && styles.favPressed]}
@@ -630,12 +629,7 @@ const PoolBodyRow = memo(function PoolBodyRow({
         <PoolLeadCopy row={row} styles={styles} iconReloadKey={iconReloadKey} onOpenTiers={onOpenTiers} />
       </View>
 
-      {row.cells.map((cell, index) => index === 4 && row.pair ? (
-        <View key={index}>
-          <Text style={styles.cell} numberOfLines={1}>{cell.text}</Text>
-          <SampledRange key={row.key} pair={row.pair} compact />
-        </View>
-      ) : (
+      {row.cells.map((cell, index) => (
         <Text
           key={index}
           style={[styles.cell, cell.tone === 'dim' && styles.cellDim]}
@@ -706,7 +700,7 @@ function PoolLeadCopy({
               <Pressable
                 onPress={() => onOpenTiers(row)}
                 accessibilityRole="button"
-                accessibilityLabel={`${row.tierCount} fee tiers of this pair`}
+                accessibilityLabel={`Compare ${row.tierCount} ${row.title} pools`}
                 hitSlop={8}
                 style={({ pressed }) => [styles.tiersTag, pressed && styles.tiersMarkPressed]}
               >
@@ -714,7 +708,7 @@ function PoolLeadCopy({
                 <Text style={styles.tiersTagCount}>{row.tierCount}</Text>
               </Pressable>
             ) : (
-              <View style={styles.tiersTag} accessibilityLabel={`${row.tierCount} fee tiers of this pair`}>
+              <View style={styles.tiersTag} accessibilityLabel={`Compare ${row.tierCount} ${row.title} pools`}>
                 <MaterialIcons name="layers" size={11} color={METEORA_COLORS.textDim} />
                 <Text style={styles.tiersTagCount}>{row.tierCount}</Text>
               </View>
@@ -770,8 +764,10 @@ const PoolPinRow = memo(function PoolPinRow({
     <View style={styles.pinRow} pointerEvents="box-none">
       {onToggleFavorite ? (
         <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: favorite }}
           onPress={() => onToggleFavorite(row.key)}
-          accessibilityLabel={favorite ? `Remove ${row.title} from favourites` : `Add ${row.title} to favourites`}
+          accessibilityLabel={favorite ? `Remove ${row.title} ${row.subtitle} from saved pools` : `Save ${row.title} ${row.subtitle}`}
           hitSlop={6}
           style={styles.favSlot}
         >
@@ -786,6 +782,7 @@ const PoolPinRow = memo(function PoolPinRow({
       )}
       {tiersInteractive ? (
         <Pressable
+          accessible={false}
           onPress={() => onOpenPool(row)}
           style={({ pressed }) => [styles.pinRowCopy, pressed && styles.pinCopyPressed]}
         >
