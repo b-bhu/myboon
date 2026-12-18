@@ -8,7 +8,10 @@ import { meteoraPositionSync, positionRefreshDelays } from '@/features/meteora/m
 import { meteoraPoolPositionToWallet } from '@/features/meteora/meteora.pool-positions';
 import { useWallet } from '@/hooks/useWallet';
 import { semantic, tokens } from '@/theme';
+import { MeteoraPerformance, rememberPosition } from './MeteoraPerformance';
 import { MeteoraManageSheet } from './MeteoraManageSheet';
+import { MeteoraEdgeWarning } from './MeteoraEdgeWarning';
+import { edgeKey } from './meteora-edge-warning';
 import { positionFacts, rangeBarGeometry, rangeLabel, selectPosition, shortPosition, type PositionTarget } from './meteora-positions-view';
 import { usd } from './meteora-top';
 import { useMeteoraPool } from './useMeteoraPool';
@@ -106,8 +109,13 @@ export function MeteoraPositionDetail({ walletAddress, position, stale, onRefres
   onBack: () => void;
 }) {
   const router = useRouter();
+  const [performance, setPerformance] = useState(false);
+  useEffect(() => {
+    if (!stale) void rememberPosition({ wallet: walletAddress, pool: position.poolAddress, address: position.address, state: 'opened' });
+  }, [walletAddress, position.poolAddress, position.address, stale]);
   const [manage, setManage] = useState(false);
   const [scenario, setScenario] = useState(false);
+  const warningKey = edgeKey({ wallet: walletAddress, pool: position.poolAddress, address: position.address });
   const { pool, error, freshness, retry } = useMeteoraPool(position.poolAddress);
   const { status, bins, price, lower, upper } = positionFacts(position);
   const locked = stale || !!error || !pool || pool.address !== position.poolAddress
@@ -161,11 +169,19 @@ export function MeteoraPositionDetail({ walletAddress, position, stale, onRefres
           </View>;
         })}
       </View>
+      <MeteoraEdgeWarning key={warningKey} storageKey={warningKey} position={position}
+        stale={locked} simulation={scenario} covered={manage} refresh={() => { retry(); onRefresh(); }} />
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: scenario }} onPress={() => setScenario(value => !value)}>
         <Text style={styles.link}>{scenario ? 'Hide price scenario ↑' : 'What if the price drops below range? ↓'}</Text>
       </Pressable>
       {scenario && <Text style={styles.note}>Below the lower edge, your liquidity would be entirely in {pool?.tokenX.symbol ?? 'token X'}. Trading fees would pause until the price returns to range. This example leaves your position unchanged.</Text>}
+      <Pressable accessibilityRole="button" onPress={() => setPerformance(true)}>
+        <Text style={styles.link}>Performance and activity ›</Text>
+      </Pressable>
     </ScrollView>
+    {performance && <MeteoraPerformance key={walletAddress + position.address}
+      record={{ wallet: walletAddress, pool: position.poolAddress, address: position.address, state: 'opened' }}
+      position={position} stale={stale} onBack={() => setPerformance(false)} />}
     <View style={[styles.line, styles.footer, locked && styles.dim]}>
       <Pressable disabled={locked} accessibilityRole="button" onPress={add} style={styles.button}><Text style={styles.link}>Add funds</Text></Pressable>
       <Pressable disabled={locked} accessibilityRole="button" onPress={() => setManage(true)} style={[styles.button, styles.primary]}><Text style={styles.dark}>Manage position</Text></Pressable>
