@@ -142,6 +142,10 @@ describe('meteoraPoolPositionToWallet', () => {
     const wallet = meteoraPoolPositionToWallet(positionFixture(), 'pool-1', 'SOL / USDC');
     assert.deepEqual(wallet, {
       address: 'pos-1',
+      activeBinId: 4055,
+      activePrice: 59.88,
+      balances: undefined,
+      unclaimedFees: undefined,
       poolAddress: 'pool-1',
       poolName: 'SOL / USDC',
       minPrice: 59.66,
@@ -156,7 +160,7 @@ describe('meteoraPoolPositionToWallet', () => {
     });
   });
 
-  it('keeps unclaimed fees null — Meteora reports fees per pool, not per position', () => {
+  it('keeps the unavailable legacy pool aggregate null', () => {
     const wallet = meteoraPoolPositionToWallet(
       positionFixture({ pnlUsd: '', pnlPct: '', feeTvl24hPct: '' }),
       'pool-1',

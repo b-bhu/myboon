@@ -19,7 +19,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  groupPositionsByPool,
+  groupPositionsByPool, selectPosition, positionFacts,
   poolMetaLine,
   rangeBarGeometry,
   rangeCurrentPrice,
@@ -258,4 +258,23 @@ describe('rangeYieldText', () => {
     assert.equal(rangeYieldText({ outOfRange: false, feeTvl24hPct: null }), null);
     assert.equal(rangeYieldText({ outOfRange: null, feeTvl24hPct: null }), null);
   });
+});
+
+it('keeps an exact receipt pending across sibling positions and same-name tiers', () => {
+  const target = { walletAddress: 'w', poolAddress: 'a', poolName: 'SOL / USDC', address: 'new', confirmed: true };
+  const rows = [position({ poolAddress: 'a' }), position({ poolAddress: 'b', address: 'new' })];
+  assert.equal(selectPosition(target, 'w', rows).state, 'indexing');
+  rows.push(position({ poolAddress: 'a', address: 'new' }));
+  assert.deepEqual(selectPosition(target, 'w', rows), { state: 'selected', position: rows[2] });
+  assert.equal(selectPosition(target, 'other', rows).state, 'disconnected');
+  assert.deepEqual(selectPosition({ ...target, address: undefined }, 'w', rows), { state: 'picker', rows: [rows[0], rows[2]] });
+});
+
+it('includes both edge bins and requires price evidence', () => {
+  const row = position({ lowerBinId: -1, upperBinId: 1, activePrice: 100, minPrice: 75, maxPrice: 125 });
+  for (const activeBinId of [-1, 1]) {
+    assert.deepEqual(positionFacts({ ...row, activeBinId }), { price: 100, bins: 3, lower: -25, upper: 25, status: 'In range' });
+  }
+  assert.equal(positionFacts({ ...row, activeBinId: 2 }).status, 'Out of range');
+  assert.equal(positionFacts({ ...row, activeBinId: 1, activePrice: null }).status, 'Unknown');
 });

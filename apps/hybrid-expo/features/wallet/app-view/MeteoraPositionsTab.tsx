@@ -1,38 +1,4 @@
 import { SampledRange } from '@/features/meteora/components/MeteoraContext';
-/**
- * Wallet app view — Meteora Positions tab body (issue #1156, design
- * docs/design/meteora.mock.html frame `Your Meteora > with positions`,
- * commit 6f2fb95c: pool group headers `.grow`, position rows `.prw` with
- * the range bar `.rbar` and why line, Manage and ＋ actions, Browse pools).
- *
- * Positions come from `useMeteoraPositions` (#901) and are grouped by
- * `poolAddress` in list order (groupPositionsByPool, ./meteora-positions-view):
- * one header row per pool — name bold, dim "{fee tier} · {n} pos · now
- * {price}" line, the owning summary pool's valueUsd/fees on the right —
- * then its position rows: range prices, In/Out of range tag, 24h yield
- * (or "no fees"), the bar with the current-price marker inside the
- * min − ½(max−min)…max + ½(max−min) window, and the out-of-range why line.
- * Fee tier, price and token symbols arrive through useMeteoraPoolsMeta
- * (one getPool per distinct pool; while a pool's answer is loading or has
- * failed the line is only "{n} pos", with no marker and no why line — no
- * retry control). Manage opens the existing MeteoraManageSheet (#903,
- * props unchanged); "+" opens the position's pool in add mode
- * (`positionAddress` query); "Browse pools" is the gold-outline end.
- * Gone from #902: the legend, the "Add liquidity ↗" row, the "Not in
- * Wallet" tag, the bin tag, the per-card P&L and the "Unclaimed fees"
- * line.
- *
- * States: loading with no list yet → three skeleton cards (#859); failed
- * first load → the note and the hook's Retry (#865 adds the shared banner);
- * a failed refresh keeps the held list (#901's trust rule), a failed
- * reload-keep dims through AppView (#942), and the after-Manage reload is
- * `onChanged` (#1017). The empty list (#1157, design frame
- * `Your Meteora > empty`): the left-aligned "No positions yet" message
- * with the gold-outline Browse pools button, and the Earning now
- * nine-pool list (./MeteoraEarningNow) under it — the shared
- * AppEmptyState stays for the other app views.
- */
-
 import { memo, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -41,13 +7,13 @@ import { NO_DATA } from '@/lib/format';
 import { semantic, tokens } from '@/theme';
 import { AppSkeletonCards } from './AppSkeletonCards';
 import { MeteoraEarningNow } from './MeteoraEarningNow';
-import { MeteoraManageSheet } from './MeteoraManageSheet';
+import { MeteoraPositionRoute } from './MeteoraPositionDetail';
 import { usd } from './meteora-top';
 import {
   groupPositionsByPool,
   poolMetaLine,
   rangeBarGeometry,
-  rangeCurrentPrice,
+  positionFacts, shortPosition, type PositionTarget,
   rangeLabel,
   rangeWhyLine,
   rangeYieldText,
@@ -61,13 +27,16 @@ import type { WalletMeteoraPool, WalletMeteoraPosition } from '@myboon/shared/wa
 const METEORA_BROWSE_HREF = '/markets/meteora';
 
 export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
-  positions,
+  walletAddress, stale, hasMore, positions,
   loading,
   error,
   retry,
   onChanged,
   pools,
 }: {
+  walletAddress: string | null;
+  stale: boolean;
+  hasMore: boolean;
   /** Open positions from the last good load; null before it (#901). */
   positions: WalletMeteoraPosition[] | null;
   /** True while a load or retry runs. */
@@ -82,7 +51,7 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
   pools: WalletMeteoraPool[];
 }) {
   const router = useRouter();
-  const [managed, setManaged] = useState<WalletMeteoraPosition | null>(null);
+  const [target, setTarget] = useState<PositionTarget | null>(null);
 
   const groups = useMemo(
     () => (positions === null ? [] : groupPositionsByPool(positions)),
@@ -92,6 +61,7 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
 
   // Loading with none held: three skeleton cards (#859). Nothing to fetch
   // at all (no Solana address — the hook made no call): no card and no row.
+  if (!walletAddress) return <Text style={styles.errorText}>Connect a Solana wallet to view positions.</Text>;
   if (positions === null && loading) return <AppSkeletonCards />;
   if (positions === null && error === null) return null;
 
@@ -120,7 +90,7 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
   // list — which draws nothing while loading, when failed, or empty.
   // Keep Manage's result mounted until the user dismisses it, even when
   // confirmation removes the last open row immediately.
-  if (positions.length === 0 && managed === null) {
+  if (positions.length === 0 && target === null && !error && !stale) {
     return (
       <View>
         <View style={styles.emptyBlock}>
@@ -142,17 +112,23 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
 
   return (
     <View>
+      {(error || stale) && <Pressable accessibilityRole="button" onPress={onChanged}>
+        <Text style={styles.retryLabel}>Positions may be stale. Retry →</Text>
+      </Pressable>}
+      {hasMore && <Text style={styles.errorText}>Only the first page of positions is shown.</Text>}
       {groups.map((group) => {
         const meta = metas.get(group.poolAddress) ?? null;
         return (
           <View key={group.poolAddress}>
-            <MeteoraPoolGroupHeader group={group} meta={meta} pool={poolWithName(pools, group.poolName)} />
+            <MeteoraPoolGroupHeader group={group} meta={meta} pool={pools.find(pool => pool.poolAddress === group.poolAddress) ?? null} />
             {group.positions.map((position, index) => (
               <MeteoraPositionRow
                 key={`${index}:${position.address}`}
                 position={position}
                 meta={meta}
-                onManage={() => setManaged(position)}
+                locked={stale || !!error || loading}
+                onManage={() => setTarget({ walletAddress, poolAddress: group.poolAddress,
+                  poolName: group.poolName, address: position.address })}
                 onAdd={() =>
                   router.push({
                     pathname: '/markets/meteora/[poolAddress]',
@@ -177,25 +153,11 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
         </Pressable>
       </View>
 
-      {managed === null ? null : (
-        <MeteoraManageSheet
-          position={managed}
-          valueUsd={poolWithName(pools, managed.poolName)?.valueUsd ?? null}
-          onClose={() => setManaged(null)}
-          onChanged={onChanged}
-        />
-      )}
+      {target && <MeteoraPositionRoute target={target} onBack={() => setTarget(null)}
+        stale={stale || !!error || loading} onChanged={onChanged} />}
     </View>
   );
 });
-
-/** The summary pool behind a group's value and fees cell: matched by
- * `name` to the positions' `poolName` (Nov 25 decision: two positions in
- * one pool show the same numbers); null when the summary holds no such
- * pool and its figures read unknown (NO_DATA glyph). */
-function poolWithName(pools: WalletMeteoraPool[], poolName: string): WalletMeteoraPool | null {
-  return pools.find((pool) => pool.name === poolName) ?? null;
-}
 
 /** Design `.grow` (40 tall, hairline top): name bold, dim mono meta line
  * "{fee tier} · {n} pos · now {price}", the pool's value (mono bold, usd())
@@ -213,7 +175,7 @@ function MeteoraPoolGroupHeader({
   const fees = pool?.unclaimedFeesUsd ?? null;
   return (
     <View style={styles.header}>
-      <Text numberOfLines={1} style={styles.headerName}>{group.poolName}</Text>
+      <Text numberOfLines={1} style={styles.headerName}>{group.poolName} · {shortPosition(group.poolAddress)}</Text>
       <Text numberOfLines={1} style={styles.headerMeta}>
         {poolMetaLine(meta, group.positions.length)}
       </Text>
@@ -238,15 +200,16 @@ function MeteoraPoolGroupHeader({
 function MeteoraPositionRow({
   position,
   meta,
-  onManage,
+  onManage, locked,
   onAdd,
 }: {
   position: WalletMeteoraPosition;
   meta: MeteoraPoolMeta | null;
   onManage: () => void;
+  locked: boolean;
   onAdd: () => void;
 }) {
-  const price = meta === null ? null : rangeCurrentPrice(meta.currentPrice);
+  const { price, status } = positionFacts(position);
   const geometry = rangeBarGeometry(position.minPrice, position.maxPrice, price);
   const why = rangeWhyLine(position, price, meta?.tokenXSymbol ?? null, meta?.tokenYSymbol ?? null);
   const yieldLine = rangeYieldText(position);
@@ -254,15 +217,14 @@ function MeteoraPositionRow({
   return (
     <View style={styles.row}>
       <View style={styles.lead}>
+        <Text style={styles.why}>{shortPosition(position.address)} · {position.balances?.totalUsd == null ? '—' : usd(position.balances.totalUsd)}</Text>
         <View style={styles.line}>
           <Text numberOfLines={1} style={styles.rangeText}>
             {rangeLabel(position.minPrice, position.maxPrice)}
           </Text>
-          {position.outOfRange === null ? null : (
-            <Text style={[styles.tag, position.outOfRange ? styles.tagBad : styles.tagOk]}>
-              {position.outOfRange ? 'Out of range' : 'In range'}
-            </Text>
-          )}
+          <Text style={[styles.tag, status === 'Out of range' ? styles.tagBad : status === 'In range' && styles.tagOk]}>
+            {status}
+          </Text>
           <Text style={styles.yield}>{yieldLine ?? ''}</Text>
         </View>
         {/* Mock `.rbar` + `.mk`: the marker overhangs the 6px track, so the
@@ -294,12 +256,13 @@ function MeteoraPositionRow({
         <Pressable
           onPress={onManage}
           accessibilityRole="button"
-          accessibilityLabel="Manage position"
+          accessibilityLabel={`View position ${position.address}`}
           style={({ pressed }) => [styles.action, pressed && styles.pressed]}
         >
-          <Text style={styles.actionText}>{'Manage'}</Text>
+          <Text style={styles.actionText}>{'View'}</Text>
         </Pressable>
         <Pressable
+          disabled={locked}
           onPress={onAdd}
           accessibilityRole="button"
           accessibilityLabel="Add liquidity"
