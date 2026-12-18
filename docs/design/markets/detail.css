@@ -1,0 +1,25 @@
+/* MarketScreen and detail-sections.tsx */
+.md-top,.md-price,.md-range,.md-actions { display:flex; align-items:center; gap:8px; padding:8px 12px; flex:none }
+.md-top > button:first-child { width:28px; height:28px; border-radius:50%; font-size:24px; background:var(--lift) }
+.md-top > b { flex:1; font-size:24px; line-height:29px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.md-top > span { padding:2px 8px; border-radius:20px; background:#118ab233; color:var(--gold); font:700 10px/13px Arial,sans-serif; text-transform:uppercase; letter-spacing:.5px }
+.md-info { width:24px; height:24px; border:1px solid var(--line); border-radius:50%; color:var(--dim); font:bold 12px Arial,sans-serif }
+.md-scroll { flex:1; min-height:0; overflow:auto }
+.md-price { padding-block:0 4px; align-items:baseline; font-size:12px; color:var(--dim); line-height:1.2 }
+.md-price > b { color:var(--text); font-size:38px; letter-spacing:-.5px }
+.md-price > strong { font-size:14px; font-weight:600 }
+.md-price > i { width:6px; height:6px; background:var(--down); border-radius:50%; align-self:center }
+.md-price > div { text-align:right; margin-left:auto; font-weight:600 }
+.md-price > div small { display:block; font-size:10px; font-weight:400; color:var(--faint); text-transform:uppercase }
+.md-up { color:var(--up) }
+.md-down { color:var(--down) }
+.md-range { padding-block:4px; gap:4px; overflow:auto }
+.md-range button { font:700 10px/13px Arial,sans-serif; padding:3px 8px; border-radius:4px; background:var(--lift); color:var(--dim); flex:none }
+.md-range button:not(.md-news)[aria-pressed=true] { color:var(--text); background:var(--primary) }
+.md-news { margin-left:auto }
+.md-news[aria-pressed=false] { opacity:.45 }
+.md-actions { background:#041f2af2; border-top:1px solid #ffd16640; padding-bottom:16px }
+.md-actions > button { flex:1; background:var(--primary); color:var(--surface); font-weight:800; font-size:14px; border-radius:6px; padding:12px 4px }
+.md-actions > button + button { color:var(--text); border:1px solid var(--line); background:var(--lift) }
+.md-actions > button:only-child { color:var(--gold); background:var(--lift); border:1px solid #ffd16640; font-weight:700 }
+@container (max-width:370px) { .md-price > b { font-size:30px } }

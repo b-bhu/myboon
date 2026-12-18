@@ -4,13 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>MyBoon · Connect</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../shared/tokens.css">
 <style>
 :root{
-  --bg:#031F2C;--card:#063343;--surf:#073B4C;--edge:#185A70;--bone:#F5FAFC;--dim:#9CB8C2;--faint:#6B95A1;
-  --vir:#06D6A0;--gold:#FFD166;--verm:#EF476F;
-  --font:"Inter",system-ui,sans-serif;--display:"Space Grotesk",system-ui,sans-serif;
+  --bg:var(--walletCore);--card:var(--ground);--surf:var(--surface);--edge:var(--border);
+  --vir:var(--viridian);--verm:var(--vermillion);
+  --font:var(--sans);--display:var(--sans);
 }
 *{box-sizing:border-box;margin:0}
 html,body{height:100%;background:#020f16;color:var(--bone);font:15px/1.4 var(--font)}
@@ -23,25 +22,8 @@ button{cursor:pointer}
   overflow:hidden;display:flex;flex-direction:column;position:relative;
   box-shadow:0 24px 64px #0006;
 }
-.status{height:48px;flex:none;display:flex;align-items:flex-end;justify-content:center;padding-bottom:8px;font:500 12px var(--font);color:var(--dim)}
 .view{flex:1;min-height:0;position:relative;overflow:hidden}
-.wallet{position:absolute;inset:0;padding:8px 20px 24px;overflow:auto}
-.wallet .hd{display:flex;align-items:center;justify-content:space-between;margin-bottom:28px}
-.wallet .hd h1{font:600 22px/1.2 var(--display)}
-.wallet .link{color:var(--dim);font:500 14px var(--font);min-height:44px;padding:0 4px}
-.wallet .bal{font:600 40px/1.05 var(--display);letter-spacing:-.6px;font-variant-numeric:tabular-nums}
-.wallet .hint{margin-top:8px;color:var(--dim);font-size:13px;max-width:100%;word-break:break-all;overflow-wrap:anywhere;line-height:1.4}
-.wallet .tabs{display:flex;gap:18px;margin:28px 0 12px;border-bottom:1px solid var(--edge)}
-.wallet .tabs span{padding:10px 0 12px;color:var(--faint);font:500 14px var(--font)}
-.wallet .tabs .on{color:var(--bone);box-shadow:inset 0 -2px 0 var(--bone)}
-.asset{display:flex;align-items:center;gap:12px;min-height:64px}
-.asset .ic{width:40px;height:40px;border-radius:20px;background:var(--card);display:grid;place-items:center;font:600 12px var(--font);color:var(--dim)}
-.asset .nm{flex:1}.asset .nm b{display:block;font:500 15px var(--font)}.asset .nm span{color:var(--faint);font-size:13px}
-.asset .amt{font:500 15px var(--font);font-variant-numeric:tabular-nums;color:var(--faint)}
-.fab{
-  position:absolute;left:20px;right:20px;bottom:28px;height:52px;border-radius:14px;
-  background:var(--bone);color:var(--bg);font:600 16px var(--display);
-}
+.view iframe{width:100%;height:100%;border:0;pointer-events:none}
 .scrim{position:absolute;inset:0;background:#031F2Cb8;opacity:0;pointer-events:none;transition:opacity .2s}
 .scrim.on{opacity:1;pointer-events:auto}
 .sheet{
@@ -183,25 +165,17 @@ html.mb-embed .phone{height:844px !important;width:min(390px,100%)}
 button:focus-visible,input:focus-visible{outline:2px solid var(--vir);outline-offset:3px}
 ::selection{background:var(--vir);color:var(--bg)}
 @media(prefers-reduced-motion:reduce){.sheet,.scrim{transition:none}.wait .spin{animation:none}}
+body .stage,html.mb-embed .stage{padding:0;height:100dvh;min-height:0}
+body .stage .phone,html.mb-embed .stage .phone{width:min(412px,100%);height:100dvh!important;border-radius:0;border:none}
+body:not(.states) .demo-caption,body:not(.states) #dock{display:none}
+body.states .stage .phone { height:calc(100dvh - 108px)!important }
 </style>
 </head>
 <body>
 <div class="stage">
   <div class="phone" id="phone">
-    <div class="status">9:41</div>
     <div class="view">
-      <div class="wallet">
-        <div class="hd">
-          <h1>Wallet</h1>
-          <button class="link" type="button" id="manageBtn">Manage</button>
-        </div>
-        <div class="bal" id="bal">$0.00</div>
-        <p class="hint" id="hint">Connect a wallet to trade and hold positions.</p>
-        <div class="tabs"><span class="on">Assets</span><span>Activity</span></div>
-        <div class="asset"><div class="ic">SOL</div><div class="nm"><b>Solana</b><span>SOL</span></div><div class="amt" id="amtSol">—</div></div>
-        <div class="asset"><div class="ic">USDC</div><div class="nm"><b>USD Coin</b><span>USDC</span></div><div class="amt" id="amtUsdc">—</div></div>
-      </div>
-      <button class="fab" type="button" id="openBtn">Connect wallet</button>
+      <iframe inert title="Wallet" src="../wallet.html?disconnected&amp;embed=1"></iframe>
       <div class="scrim" id="scrim"></div>
       <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="title">
         <div class="handle"></div>
@@ -218,7 +192,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--vir);outline-of
       </div>
     </div>
   </div>
-  <div style="color:var(--dim);font-size:11px">Interactive demo · Sample wallets and balances</div>
+  <div class="demo-caption" style="color:var(--dim);font-size:11px">Interactive demo · Sample wallets and balances</div>
   <div id="dock" aria-label="Demo states"></div>
 </div>
 <script>
@@ -260,10 +234,6 @@ const sub = document.getElementById('sub');
 const sheet = document.getElementById('sheet');
 const scrim = document.getElementById('scrim');
 const backBtn = document.getElementById('backBtn');
-const openBtn = document.getElementById('openBtn');
-const manageBtn = document.getElementById('manageBtn');
-const bal = document.getElementById('bal');
-const hint = document.getElementById('hint');
 
 let state = 'home';
 let stack = [];
@@ -338,46 +308,22 @@ function escapeText(value){
   return value.replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 }
 
-function syncHome(){
-  if (linked === 'privy'){
-    bal.textContent = '$12.40';
-    hint.textContent = ADDR_PRIVY_SOL + ' · Solana + EVM';
-    openBtn.style.display = 'none';
-    document.getElementById('amtSol').textContent = '0.08';
-    document.getElementById('amtUsdc').textContent = '4.00';
-  } else if (linked === 'ext'){
-    bal.textContent = '$128.50';
-    hint.textContent = 'External wallet · ' + ADDR_EXT;
-    openBtn.style.display = 'none';
-    document.getElementById('amtSol').textContent = '0.92';
-    document.getElementById('amtUsdc').textContent = '18.00';
-  } else {
-    bal.textContent = '$0.00';
-    hint.textContent = 'Connect a wallet to trade and hold positions.';
-    openBtn.style.display = state === 'home' ? '' : 'none';
-    document.getElementById('amtSol').textContent = '—';
-    document.getElementById('amtUsdc').textContent = '—';
-  }
-}
-
-function manageTarget(){
-  if (linked === 'privy') return 'ok_privy';
-  if (linked === 'ext') return 'ok_ext';
-  return 'connect';
-}
-
 function render(s, push){
   stopOtpTimer();
   sheet.dataset.state = s;
   if (s === 'home'){
     state = 'home'; sheet.classList.remove('on'); scrim.classList.remove('on');
-    syncHome(); syncDock(); return;
+    const wallet=new URL('../wallet.html',location.href);
+    if (!linked) wallet.searchParams.set('disconnected','1');
+    if (new URLSearchParams(location.search).has('embed')) wallet.searchParams.set('embed','1');
+    location.replace(wallet);
+    return;
   }
   if (push && state !== 'home' && state !== s) stack.push(state);
   if (state === 'home') stack = [];
   state = s;
   sheet.classList.add('on'); scrim.classList.add('on');
-  openBtn.style.display = 'none';
+
   const c = copy[s] || { title:'Connect', sub:'' };
   title.textContent = c.title;
   sub.textContent = s === 'otp' ? 'Sent to ' + emailIdentity : c.sub;
@@ -441,7 +387,7 @@ function render(s, push){
   } else if (s === 'ok_privy'){
     linked = 'privy';
     confirmFrom = 'ok_privy';
-    syncHome();
+
     const mark = `<span class="mark em">${ICON_EMAIL}</span>`;
     el.className = 'ok';
     el.innerHTML = `
@@ -464,7 +410,7 @@ function render(s, push){
   } else if (s === 'ok_ext'){
     linked = 'ext';
     confirmFrom = 'ok_ext';
-    syncHome();
+
     const mark = `<span class="mark">${ICON_WALLET}</span>`;
     el.className = 'ok';
     el.innerHTML = `
@@ -619,14 +565,12 @@ document.body.addEventListener('click', (e)=>{
       linked = null;
     }
     if (s === 'fail_setup'){ setupFails = 3; }
-    syncHome();
+
     go(s); return;
   }
   go(s);
 });
 
-manageBtn.addEventListener('click', ()=> go(manageTarget()));
-openBtn.addEventListener('click', ()=> go('connect'));
 backBtn.addEventListener('click', ()=>{
   if (state === 'otp'){ stack=[]; render('connect', false); return; }
   const prev = stack.pop() || (linked === 'privy' ? 'ok_privy' : 'connect');
@@ -638,12 +582,8 @@ scrim.addEventListener('click', ()=> go('home'));
 window.addEventListener('pagehide', stopOtpTimer);
 window.addEventListener('pageshow', ()=>{ if (state === 'otp') watchOtp(); });
 
+if(new URLSearchParams(location.search).has('states')) document.body.classList.add('states');
 go('connect');
-if(document.documentElement.classList.contains('mb-embed')&&window.parent!==window){
- const embedNotes=document.createElement('script');
- embedNotes.src='../proto-notes.js';
- document.body.appendChild(embedNotes);
-}
 </script>
   <script src="../site.js" defer></script>
 </body>

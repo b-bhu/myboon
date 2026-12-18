@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#031f2c">
+  <title>gm. What’d I miss? · MyBoon for Solana Seeker</title>
+  <link rel="stylesheet" href="../website-directions/base.css">
+  <link rel="stylesheet" href="seeker.css">
+  <script defer src="../shared/boon.js"></script>
+  <script defer src="character.js"></script>
+  <script defer src="scroll.js"></script>
+</head>
+<body>
+  <main id="morning">
+    <div class="stage">
+      <div class="scene" aria-hidden="true">
+        <div class="room"><img src="../boon-morning/room.webp" alt="" fetchpriority="high"><div class="sun"></div></div>
+        <div class="city"></div>
+        <canvas id="body"></canvas>
+        <div class="signals">
+          <div class="signal price"><img src="../../../apps/web/public/wallet-mock/solana.svg" alt=""> SOL
+            <svg viewBox="0 0 75 28"><polyline points="0,23 8,20 11,24 22,16 27,18 32,10 39,15 53,8 59,12 74,2"/></svg>
+            <b>+6.2%</b>
+          </div>
+          <div class="signal event"><span>THU<b>10</b></span>Rate decision</div>
+          <div class="signal update"><img src="../../../packages/api/assets/token-icons/btc.png" alt="">BTC halving <b>5 updates</b></div>
+          <div class="signal news"><img src="../../../apps/web/public/landing/logo-jupiter.svg" alt="">Jupiter <b>New market</b></div>
+        </div>
+        <div class="rig">
+          <div class="device">
+            <div class="rim"></div>
+            <div class="back">
+              <div class="camera"><i></i><i></i></div>
+              <div class="badge"><img src="../../../apps/web/public/wallet-mock/solana.svg" alt=""></div>
+            </div>
+            <div class="glass">
+              <div class="screen">
+                <div class="display">
+                  <div class="page feed">
+                    <img src="../assets/screens/feed.png" alt="">
+                    <div class="detail stories"><img src="../assets/screens/feed.png" alt=""></div>
+                    <div class="detail calendar"><img src="../assets/screens/feed.png" alt=""></div>
+                  </div>
+                  <div class="page apps"><img src="../assets/screens/apps.png" alt=""></div>
+                  <div class="page wallet"><iframe inert tabindex="-1" src="../wallet.html?embed=1" title="Wallet"></iframe></div>
+                </div>
+                <div class="lock">
+                  <span class="time">07:08</span>
+                  <div class="lock-brand"><img src="../../../apps/web/public/wallet-mock/solana.svg" alt="">Seeker</div>
+                  <div class="notification">
+                    <img src="../../../apps/web/public/branding/myboon-wordmark-header.png" alt="">
+                    <b>5 new updates</b>
+                  </div>
+                  <i></i>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <canvas id="grip"></canvas>
+        <div class="duvet"><img src="../boon-morning/room.webp" alt=""></div>
+        <canvas id="shoulder"></canvas>
+      </div>
+      <nav class="wrap" aria-label="MyBoon">
+        <a class="mark" href="#morning" aria-label="MyBoon home"><img src="../../../apps/web/public/branding/myboon-wordmark-header.png" alt="MyBoon"></a>
+        <a class="action install" href="https://myboon.tech/downloads"><img src="../../../apps/web/public/wallet-mock/solana.svg" alt="">Get MyBoon <span aria-hidden="true">↗</span></a>
+      </nav>
+      <div class="intro words">
+        <h1><em>gm.</em><br>What’d I miss?</h1>
+        <p>Understand why crypto markets move.<br>Act in the same app.</p>
+        <button class="action" id="start">Catch me up <span aria-hidden="true">↓</span></button>
+      </div>
+      <div class="together words"><h2>All your context.<br><em>One Feed.</em></h2></div>
+      <div class="captions words">
+        <h2>Follow the <em>story.</em></h2>
+        <h2>See what’s <em>next.</em></h2>
+        <h2>Explore <em>apps.</em></h2>
+        <h2>Check your <em>wallet.</em></h2>
+      </div>
+      <div class="end words" inert>
+        <h2>You’re<br><em>caught up.</em></h2>
+        <p>The market never sleeps. You should.</p>
+        <a class="action" href="https://myboon.tech/downloads">Solana dApp Store <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="sr">Boon wakes up, reaches for his Seeker and opens MyBoon. Updates group into developing stories alongside market activity and calendar events. He explores the apps, checks his wallet, sets his phone down and enjoys his coffee.</div>
+    </div>
+  </main>
+  <footer class="wrap">
+    <button class="about" aria-haspopup="dialog">Why a turtle?</button>
+    <span>© 2026 MyBoon · Product preview with sample data</span>
+    <a href="https://x.com/myboonapp">@myboonapp</a>
+    <a href="https://myboon.tech/privacy">Privacy</a>
+    <a href="https://myboon.tech/terms">Terms</a>
+    <a href="https://myboon.tech/support">Support</a>
+    <a href="https://myboon.tech/delete-account">Delete data</a>
+    <button id="replay">Replay ↑</button>
+  </footer>
+  <dialog aria-labelledby="origin">
+    <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+    <h2 id="origin">Meet <em>Boon.</em></h2>
+    <p>When our founder named the app, he wanted something personal. He borrowed the name of his pet turtle, Boon.</p>
+    <p>The turtle is real. The coffee habit is artistic licence.</p>
+  </dialog>
+</body>
+</html>

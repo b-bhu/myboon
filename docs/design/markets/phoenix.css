@@ -1,0 +1,25 @@
+.ph-header,.ph-search,.ph-mode,.ph-table span:first-child {display:flex;align-items:center}
+.ph-header {padding:0 16px;min-height:54px;justify-content:space-between}
+.ph-header img {display:block}
+.ph-header [data-profile] {display:grid;place-items:center;border-radius:50%;width:30px;height:30px;color:var(--dim);background:var(--lift)}
+.ph-table {display:grid;align-items:center;width:100%;text-align:right;grid-template-columns:1fr 24% 16% 16%;min-height:57px;border-bottom:1px solid var(--line);font:12px var(--mono);padding:0 16px}
+.ph-table i {display:grid;place-items:center;font:11px Arial;border-radius:50%;overflow:hidden;width:28px;height:28px;background:var(--ground);margin-right:8px}
+.ph-table b {font:600 14px Arial}
+.ph-table small {margin-left:5px;font-size:10px;color:var(--faint)}
+.ph-label {min-height:30px;text-transform:uppercase;font-size:11px;letter-spacing:1px;color:var(--dim)}
+.ph-label span:nth-child(3){color:var(--gold)}
+.ph-rows {flex:1;overflow:auto}
+.ph-rows p,.ph-search {padding:16px;color:var(--dim)}
+.ph-search {min-height:58px;gap:12px;border-top:1px solid var(--line);background:var(--ground)}
+.ph-search input {font:14px Arial;background:none;color:var(--text);border:none;flex:1}
+.ph-mode {width:max-content;margin:22px 12px 12px auto;border-radius:8px;background:var(--ground);overflow:hidden}
+.ph-mode button {display:grid;place-items:center;width:46px;height:32px;color:var(--dim)}
+.ph-mode [aria-pressed=true] {background:var(--lift);color:var(--text)}
+.ph-plot {touch-action:none}
+.ph-plot .mc,.ph-plot .mc>svg {width:100%}
+.phoenix .md-range {min-height:44px}
+.phoenix details,.ph-note {border-top:1px solid var(--line);padding:10px 12px;font:11px var(--mono);color:var(--dim);letter-spacing:1.2px}
+.phoenix summary {list-style:none;cursor:pointer}
+.phoenix summary:after {content:'⌄';float:right}
+.phoenix details[open] summary:after {content:'⌃'}
+@container(max-width:360px){.ph-table{padding-inline:10px;font-size:11px}.ph-table b{font-size:12px}.ph-table small{font-size:9px}.ph-table i{margin-right:4px}}

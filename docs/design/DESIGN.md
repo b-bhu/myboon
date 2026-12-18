@@ -4,9 +4,9 @@ Rules every screen follows. Change a rule here first, never ad hoc in code. Colo
 
 ## Where to review
 
-Open `language.html` in this folder. That file is the review entry for the design system and the application layouts. `index.html` is the reference hub: current screens, the demo, and the explorations.
+Open [the index](index.html) directly in a browser. The mobile examples use local sample data. Use the current Expo screens in `apps/hybrid-expo/features/` as the visual reference. Edit each screen in place and share a direct link to the HTML with any query parameters. Git keeps the history. See [the component examples](language.html) for the shared design language.
 
-**Application layout** on that page shows Feed, Apps, Wallet, and Wallet Connect. Those are the existing files (`feed.html`, `apps.html`, `wallet.html`, `wallet-connect/index.html`), embedded so Connect can be used without leaving the page. Opening a screen file directly still works. Do not add a new screen, variant, or HTML file for UX work here — edit the existing file. `web-landing-page/` is the landing direction and stays as it is.
+[Apps](apps.html) opens each venue directly. The previews use `market.html` with scripts in `markets/`, the [Wallet](wallet.html) composer and the [Meteora gallery](meteora.mock.html). Prices and balances are illustrative.
 
 ## Progress
 - [x] 1. Colour roles

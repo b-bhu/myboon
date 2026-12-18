@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boon · Character study 01</title>
+<style>
+@font-face{font-family:Bricolage;src:url(../website-directions/bricolage-800.woff2);font-weight:800}
+@font-face{font-family:Body;src:url(../../../apps/newsroom/locked/fonts/inter-latin-400-normal.woff2)}
+@font-face{font-family:Mono;src:url(../../../apps/newsroom/locked/fonts/geist-mono-latin-500-normal.woff2)}
+*{box-sizing:border-box}
+:root{--ink:#031f2c;--paper:#fff4d9;--sun:#ffd166;--mint:#a8da92;--sub:#adccd0}
+body{background:var(--ink);color:var(--paper);margin:0;font:16px/1.55 Body,sans-serif}
+h1,h2,h3,p,figure{margin:0}
+h1,h2,h3{font:800 clamp(36px,5vw,72px)/1 Bricolage,sans-serif;letter-spacing:-.045em}
+em{font-style:normal;color:var(--sun)}
+section{width:min(100%,1500px);margin:auto;padding:36px 5vw 58px}
+header,.heading,.note,.tabs{display:flex;align-items:center;justify-content:space-between;gap:18px}
+header,figcaption,.small{font:500 12px/1.5 Mono,monospace;letter-spacing:.08em;text-transform:uppercase}
+header{border-bottom:1px solid #74929966;padding-bottom:14px;color:var(--sub)}
+header span:first-child{color:var(--sun)}
+.heading{margin:28px 0 22px}
+.tabs{gap:2px;background:#10394a;padding:4px;border-radius:40px}
+button{border:none;color:var(--paper);background:none;font:15px Body,sans-serif;padding:13px 23px;border-radius:36px;cursor:pointer}
+button[aria-pressed=true]{background:var(--sun);color:var(--ink)}
+button:focus-visible{outline:3px solid #06d6a0;outline-offset:2px}
+.sheet{display:grid;grid-template-columns:repeat(4,1fr);border-radius:16px;overflow:hidden;background:var(--paper);color:var(--ink);padding-bottom:15px}
+.view{overflow:hidden;aspect-ratio:5/8}
+.view img{width:400%;display:block;transform:translateX(calc(var(--index)*-25%))}
+.sheet figcaption{text-align:center;padding-top:6px}
+.note{align-items:flex-start;margin-top:25px}
+.note p{max-width:57ch;color:var(--sub);font-size:clamp(15px,1.24vw,19px)}
+.note strong{font-weight:400;color:var(--paper)}
+.faces{display:grid;grid-template-columns:repeat(4,1fr);gap:26px 2vw}
+.art{background-size:200% 200%;aspect-ratio:1;background-position:var(--x) var(--y);background-repeat:no-repeat}
+.wake{background-image:url(../boon-morning/wake.webp)}
+.coffee{background-image:url(../boon-morning/coffee.webp)}
+h3{font-size:clamp(24px,2.3vw,32px);margin:10px 0 6px;color:var(--sun)}
+.faces p{color:var(--sub);font-size:15px;max-width:32ch}
+.small{color:var(--mint)}
+.print{display:none}
+@media screen and (max-width:850px){
+  section{padding:22px 4vw 30px}
+  .note,.heading{align-items:start;flex-direction:column;gap:12px}
+  .sheet,.faces{grid-template-columns:repeat(2,1fr)}
+  .sheet figure{background:var(--paper)}
+  .sheet figcaption{padding:4px 0 10px}
+  .sheet{padding-bottom:0}
+  header,figcaption,.small{font-size:10px}
+  .faces p{font-size:14px}
+  .tabs{width:100%}
+  button{flex:1;padding-inline:6px;font-size:14px}
+}
+@page{size:1440px 1000px;margin:0}
+@media print{
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  section{height:1000px;break-after:page;padding:40px 72px}
+  section:last-child{break-after:auto}
+  .print{display:block}
+  .tabs{display:none}
+  .faces{gap:15px 42px}
+  .art{width:217px;margin:auto}
+  .faces p{font-size:16px}
+  .faces h3{font-size:28px}
+  .sheet{margin-top:50px}
+  .note{margin-top:42px}
+}
+</style>
+</head>
+<body>
+<main>
+<section id="turn">
+<header><span>MyBoon &nbsp; / &nbsp; 01</span><span>Character study &nbsp; · &nbsp; Boon</span></header>
+<div class="heading"><h1>Boon<em>.</em></h1>
+<div class="tabs" role="group" aria-label="Compare expressions">
+<button aria-pressed="true" data-face="relaxed">Just awake</button><button aria-pressed="false" data-face="awake">Curious</button>
+</div><span class="small print">Just awake</span></div>
+<div class="sheet" aria-label="Boon in an oversized teal hoodie with short bare feet and a yellow-edged green shell">
+<figure><div class="view" style="--index:0"><img src="relaxed.png" alt="Boon facing forward"></div><figcaption>Front</figcaption></figure>
+<figure><div class="view" style="--index:1"><img src="relaxed.png" alt="Boon turned slightly to his left"></div><figcaption>Three-quarter</figcaption></figure>
+<figure><div class="view" style="--index:2"><img src="relaxed.png" alt="Profile and shell depth"></div><figcaption>Side</figcaption></figure>
+<figure><div class="view" style="--index:3"><img src="relaxed.png" alt="The hood rests above the exposed shell"></div><figcaption>Back</figcaption></figure>
+</div>
+<div class="note"><p aria-live="polite" id="caption"><strong>His default look.</strong> The lids sit low, one brow lifts and a small smile gives him away. He’s already curious.</p>
+<p><strong>Proposed details.</strong> Short legs and bare feet keep the hoodie oversized. The folded hood leaves the gold rim of his shell visible from behind.</p></div>
+</section>
+<section id="poses">
+<header><span>MyBoon &nbsp; / &nbsp; 01</span><span>Original art &nbsp; · &nbsp; Expressions</span></header>
+<div class="heading"><h2>A morning with <em>Boon.</em></h2><span class="small">Expression guide</span></div>
+<div class="faces">
+<figure><div class="art wake" style="--x:0%;--y:0%" role="img" aria-label="Chin tucked into the hood. His hands rest together."></div><h3>Asleep</h3><p>Chin tucked into the hood. His hands rest together.</p></figure>
+<figure><div class="art wake" style="--x:100%;--y:0%" role="img" aria-label="The lids lift unevenly. His head stays heavy."></div><h3>Waking up</h3><p>The lids lift unevenly. His head stays heavy.</p></figure>
+<figure><div class="art wake" style="--x:0%;--y:100%" role="img" aria-label="One corner of his mouth lifts before his head does."></div><h3>Intrigued</h3><p>One corner of his mouth lifts before his head does.</p></figure>
+<figure><div class="art wake" style="--x:100%;--y:100%" role="img" aria-label="The eyes open wide. A small open smile follows."></div><h3>Oh!</h3><p>The eyes open wide. A small open smile follows.</p></figure>
+<figure><div class="art coffee" style="--x:0%;--y:0%" role="img" aria-label="His eyes lead the movement down the screen."></div><h3>Reading</h3><p>His eyes lead the movement down the screen.</p></figure>
+<figure><div class="art coffee" style="--x:100%;--y:0%" role="img" aria-label="The mug goes up. His gaze stays on the phone."></div><h3>Still reading</h3><p>The mug goes up. His gaze stays on the phone.</p></figure>
+<figure><div class="art coffee" style="--x:0%;--y:100%" role="img" aria-label="His eyes close and his shoulders settle."></div><h3>First sip</h3><p>His eyes close and his shoulders settle.</p></figure>
+<figure><div class="art coffee" style="--x:100%;--y:100%" role="img" aria-label="He looks up. Both hands wrap around the mug."></div><h3>Caught up</h3><p>He looks up. Both hands wrap around the mug.</p></figure>
+</div>
+</section>
+</main>
+<script>
+const turn = document.querySelector('#turn')
+const curious = turn.cloneNode(true)
+curious.classList.add('print')
+curious.removeAttribute('id')
+curious.querySelector('.small').textContent = 'Curious'
+curious.querySelector('.tabs').remove()
+const first = turn.querySelector('#caption')
+const second = curious.querySelector('#caption')
+second.removeAttribute('id')
+second.innerHTML = '<strong>Something caught his eye.</strong> The eyebrows rise and the eyes open. The little smile stays almost the same.'
+curious.querySelector('.note p:last-child').innerHTML = '<strong>For modelling.</strong> Keep the green spots clustered at the temples. The tiny freckles sit lower, where the cheeks turn yellow.'
+const text = {relaxed:first.innerHTML,awake:second.innerHTML}
+curious.querySelectorAll('img').forEach(img=>img.src='awake.png')
+turn.after(curious)
+const buttons=turn.querySelectorAll('button')
+buttons.forEach(btn=>btn.addEventListener('click',()=>{
+  const face=btn.dataset.face
+  buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===btn)))
+  turn.querySelectorAll('img').forEach((img,i)=>img.src=face==='awake'?curious.querySelectorAll('img')[i].src:base)
+  first.innerHTML=text[face]
+}))
+const base=turn.querySelector('img').src
+</script>
+</body>
+</html>

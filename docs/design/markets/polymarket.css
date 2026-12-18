@@ -1,0 +1,103 @@
+.pm-home,.pm-detail { display:flex; flex:1; min-height:0; flex-direction:column }
+.pm-scroll { overflow:auto; flex:1; min-height:0; padding-bottom:30px }
+.pm-line,.pm-options,.pm-rail,.pm-dots,.pm-search,.pm-choices { display:flex; align-items:center; gap:10px }
+.pm-fill { flex:1; text-align:left }
+.pm-line small { display:block; font-size:10px; color:var(--dim) }
+.pm-bar { min-height:54px; padding:0 16px; border-bottom:1px solid var(--line) }
+.pm-bar img { width:76px; display:block }
+.pm-bar .pm-fill { border-left:1px solid var(--line); padding:8px 14px; font:9px var(--mono); letter-spacing:2px; color:var(--dim) }
+.pm-profile,.pm-coin,.pm-icon,.pm-back>button { display:grid; place-items:center; width:30px; height:30px; border-radius:50%; background:var(--lift); color:var(--text) }
+#market .pm-profile { background:var(--gold); color:var(--screen) }
+.pm-tabs { position:sticky; top:0; z-index:1; background:var(--card); padding:9px 12px; border-bottom:1px solid var(--line) }
+.pm-options { gap:2px; overflow-x:auto; font-weight:600; font-size:12px; color:var(--dim) }
+.pm-options button { min-height:34px; border-radius:12px; padding:0 12px; white-space:nowrap }
+.pm-options [aria-pressed=true] { color:var(--text); background:var(--primary) }
+.pm-heading { justify-content:space-between; margin:26px 16px 8px; font:10px/18px var(--mono); color:var(--dim) }
+.pm-heading span { text-transform:uppercase; letter-spacing:1.5px }
+.pm-heading b,.pm-heading button,.pm-time { color:var(--gold) }
+.pm-heading i,.pm-clock i { display:inline-block; width:6px; height:6px; margin-right:6px; border-radius:50%; background:var(--down) }
+.pm-rail { overflow-x:auto; scroll-snap-type:x mandatory; scroll-padding:16px; padding-inline:16px; gap:10px; align-items:stretch }
+.pm-card { position:relative; text-align:left; background:var(--ground); border-radius:20px; border:1px solid var(--line); min-height:166px; padding:14px; flex:0 0 69%; display:flex; flex-direction:column; justify-content:space-between; scroll-snap-align:start; gap:10px }
+.pm-featured .pm-card { flex-basis:90%; min-height:214px; border-color:#ffd16688 }
+.pm-card .pm-line { justify-content:space-between; width:100% }
+.pm-coin { background:var(--gold); color:var(--screen); font-size:22px; border-radius:12px; width:34px; height:34px }
+.pm-time { font-size:10px; padding:4px 9px; border:1px solid var(--line); border-radius:20px }
+.pm-fast { gap:5px }
+.pm-fast small { font:8px var(--mono) }
+.pm-fast small b,.pm-prices span+span strong,.pm-binary b { color:var(--gold) }
+.pm-prices span,.pm-meta,.pm-clock { font:9px/16px var(--mono); color:var(--dim); letter-spacing:.6px; text-transform:uppercase }
+.pm-prices strong { display:block; font-size:19px; color:var(--text); margin-top:4px }
+.pm-prices span+span { text-align:right }
+.pm-prices span+span strong { font-size:13px }
+.pm-plot { display:block; width:100%; height:66px; overflow:visible }
+.pm-clock { gap:5px; padding-top:4px; border-top:1px dashed var(--line) }
+.pm-clock strong { font-size:14px; color:var(--text) }
+.pm-clock span:not(.pm-fill) { background:var(--card); border-radius:6px; padding:2px 5px }
+.pm-green { color:var(--up) }
+.pm-live,.pm-red { color:var(--down) }
+.pm-hint { position:absolute; bottom:0; right:16px; color:var(--screen)!important; background:var(--gold); border-radius:6px; padding:3px 7px }
+.pm-dots { justify-content:center; gap:5px; margin-top:8px }
+.pm-dots button { background:var(--line); height:5px; width:5px; border-radius:5px }
+.pm-dots button[aria-pressed=true] { background:var(--gold); width:18px }
+.pm-teams { font-size:12px; font-weight:650; line-height:14px }
+.pm-teams>span { display:grid; gap:10px }
+.pm-teams>span:last-child { text-align:right; justify-items:end }
+.pm-teams>span:nth-child(2) { text-align:center; gap:2px }
+.pm-teams small { font:7px var(--mono) }
+.pm-odds { gap:4px; font-size:10px }
+.pm-odds span { display:flex; gap:3px; flex:1; padding:6px; background:var(--card); border-radius:8px }
+.pm-odds em { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-style:normal; color:var(--dim) }
+.pm-league { flex:none; scroll-snap-align:start; font-size:13px }
+.pm-mover,.pm-results button { width:100%; padding:14px 16px; border-bottom:1px solid var(--line); font-size:12px; color:var(--dim) }
+.pm-mover strong,.pm-results strong { color:var(--text); display:block; font-size:15px }
+.pm-track { display:block; height:5px; overflow:hidden; background:var(--line); border-radius:4px }
+.pm-track i { display:block; height:100%; background:var(--gold) }
+.pm-search { margin:0 12px 24px; border:1px solid var(--line); border-radius:16px; padding:6px 12px }
+.pm-search button { width:100%; font-size:12px; line-height:14px }
+.pm-search .pm-icon { color:var(--gold) }
+.pm-picker label { display:flex; padding:10px; gap:8px; align-items:center }
+.pm-picker input { background:var(--ground); color:inherit; border:none; padding:12px; font:inherit }
+.pm-back span { font:10px var(--mono); color:var(--dim); text-align:center }
+.pm-back b { display:block }
+.pm-round { border-radius:26px; margin:0 16px; border:1px solid var(--line); background:var(--ground); overflow:hidden }
+.pm-assets .pm-options { border-bottom:1px solid var(--line); background:var(--card); padding:0 20px }
+.pm-assets button { flex:1; min-height:60px; border-radius:0 }
+.pm-assets [aria-pressed=true] { background:none; border-bottom:5px solid var(--gold) }
+.pm-question { position:relative; padding:24px 126px 24px 20px; min-height:194px; line-height:1.1 }
+.pm-question>small { font:10px var(--mono); color:var(--dim); letter-spacing:1px }
+.pm-question>strong { display:block; font-size:29px; letter-spacing:-1px; line-height:1.03; text-transform:uppercase; margin:8px 0 12px }
+.pm-question p { font-size:13px; line-height:18px; color:var(--dim) }
+.pm-question p b { color:var(--gold) }
+.pm-question button { position:absolute; right:15px; top:43px; width:90px; height:90px; border-radius:50%; border:6px solid var(--gold); border-left-color:var(--line); font:10px var(--mono) }
+.pm-question button b { font-size:17px; display:block }
+.pm-question button small { color:var(--dim); font-size:8px }
+.pm-spot { padding:10px 12px; justify-content:space-between; font-size:26px; font-weight:700; line-height:30px }
+.pm-spot small { line-height:16px; letter-spacing:1px }
+.pm-spot .pm-options,.pm-details>.pm-options:first-child { background:var(--lift); padding:5px; border-radius:14px }
+.pm-spot button,.pm-details>.pm-options:first-child button { min-width:68px }
+.pm-spot [aria-pressed=true],.pm-details>.pm-options:first-child [aria-pressed=true] { background:var(--gold); color:var(--screen) }
+.pm-cycle,.pm-probability { position:relative; height:228px; padding:8px 12px; background:#052f3b }
+.pm-cycle .pm-line { font:8px var(--mono); color:var(--dim); justify-content:space-between }
+.pm-cycle .pm-plot,.pm-probability .pm-plot { height:84% }
+.pm-target,.pm-verdict { position:absolute; right:15px; top:58%; padding:4px; font:11px var(--mono); color:var(--gold); background:var(--screen) }
+.pm-verdict { top:auto; bottom:9px; font:bold 25px Arial; text-align:right; color:var(--up) }
+.pm-verdict small { display:block; font-size:11px; color:var(--dim) }
+.pm-choices { margin:12px; gap:8px }
+.pm-choices button,.pm-submit { display:flex; justify-content:space-between; align-items:center; flex:1; text-align:left; padding:16px 12px; min-height:84px; font-size:14px; font-weight:700; border-radius:14px; background:var(--card); color:var(--up) }
+.pm-choices b { font:700 21px var(--mono) }
+.pm-choices button+button { color:var(--down) }
+.pm-choices button[aria-pressed=true] { background:var(--up); color:var(--screen) }
+.pm-choices button+button[aria-pressed=true] { background:var(--down) }
+.pm-choices small { display:block; font-size:10px; line-height:14px; font-weight:400 }
+.pm-submit { margin:26px 12px 14px; min-height:60px; width:calc(100% - 24px); color:var(--screen) }
+.pm-submit small { color:inherit }
+.pm-details>.pm-options:first-child { width:max-content; margin:8px 0 8px auto }
+.pm-probability { height:210px; display:flex; flex-direction:column; justify-content:space-between; color:var(--dim); font:10px var(--mono); padding:12px 30px }
+.pm-probability span { border-top:1px solid var(--line) }
+.pm-probability svg { position:absolute; inset:8% 0 }
+.pm-stats,.pm-book { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:8px 0 }
+.pm-stats div,.pm-rules { padding:12px; background:var(--ground); border-radius:12px; border:1px solid var(--line); font-weight:600 }
+.pm-stats small { display:block; color:var(--dim); font:10px/18px var(--mono); text-transform:uppercase }
+.pm-rules { display:block; text-align:center; width:100%; color:var(--dim) }
+.pm-book { grid-template-columns:repeat(3,1fr); padding:20px 14px; font:13px/19px var(--mono); text-align:right }
+@container(max-width:360px){ .pm-options button { padding:0 8px } .pm-question { padding-right:108px } .pm-question>strong {font-size:24px} .pm-spot {font-size:20px} .pm-time {font-size:9px} }

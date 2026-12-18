@@ -1,0 +1,90 @@
+body {
+  background: radial-gradient(ellipse at 77% 35%, var(--teal), transparent 60%);
+  min-height: 100dvh;
+}
+nav { border-bottom: 1px solid #185a7066 }
+main { min-height: calc(100svh - 80px); display: grid; grid-template-rows: 1fr auto }
+.stage {
+  display: grid; grid-template-columns: 45% 55%; align-items: center;
+  padding-block: clamp(48px,8vh,94px); min-height: 500px;
+}
+.copy h1 {
+  font-size: clamp(50px,6.05vw,97px); letter-spacing: -.06em; line-height: 1;
+}
+.copy h1 span { color: var(--sun) }
+.copy p { margin: 24px 0 34px; max-width: min(36ch,90%); font-size: clamp(17px,1.37vw,21px); color: #c4dbe0 }
+.controls span { font: 24px/1 Body,sans-serif }
+#moment { position: relative; scroll-margin-top: 52px }
+#reset { color: var(--quiet); font-size: 14px; position: absolute; top: -46px; min-height: 40px }
+#reset:hover { color: var(--sun) }
+figure { min-width: 0; padding-left: 3% }
+figcaption { gap: 10px; margin-bottom: 32px }
+figcaption img { border-radius: 50% }
+figcaption strong { font: 700 21px var(--display); letter-spacing: -.04em }
+figcaption strong span { color: var(--quiet) }
+figcaption > span { margin-left: auto; color: var(--quiet); font: 13px var(--mono) }
+.plot { position: relative; height: clamp(290px,27vw,432px) }
+.plot svg { width: 100%; height: 100%; overflow: visible }
+#bars g { transition: opacity .3s }
+.plot > span {
+  color: var(--quiet); font: clamp(10px,.9vw,14px) var(--mono);
+  position: absolute; transform: translateY(-50%); pointer-events: none;
+}
+.plot > span:nth-last-of-type(-n+4) { transform: translate(-50%,-50%) }
+.pin {
+  position: absolute; transform: translate(-50%,-50%); border-radius: 50%;
+  width: 32px; height: 32px; font: 15px var(--mono); border: 1px solid var(--sun);
+  background: var(--ink); color: var(--sun); box-shadow: 0 0 0 5px #ffd16614;
+}
+.pin::after { content: ''; position: absolute; inset: -7px; border-radius: 50% }
+.pin:hover,.pin[aria-pressed=true] { color: var(--ink); background: var(--sun); box-shadow: 0 0 0 7px #ffd16629 }
+.chapters { display: grid; grid-template-columns: repeat(3,1fr); counter-reset: marker; gap: 28px }
+.chapters button {
+  counter-increment: marker; position: relative; text-align: left; padding: 24px 0 12px 56px;
+  border-top: 2px solid var(--line); display: flex; flex-direction: column; align-items: start;
+}
+.chapters button::before {
+  content: counter(marker); color: var(--sun); font: 16px/34px var(--mono);
+  position: absolute; left: 0; top: 22px; width: 34px; border-radius: 50%;
+  border: 1px solid var(--line); text-align: center;
+}
+.chapters button:hover,.chapters button[aria-pressed=true] { border-color: var(--sun); color: var(--sun) }
+.chapters button[aria-pressed=true]::before { background: var(--sun); color: var(--ink) }
+.chapters span:first-child { color: var(--quiet); font: 13px var(--mono) }
+.chapters strong { font-size: clamp(21px,2vw,30px); letter-spacing: -.04em; margin-block: 6px }
+.chapters span:last-child { font: 15px/1.5 Body,sans-serif; color: #c4dbe0; max-width: 34ch }
+.notes { justify-content: space-between; gap: 18px; padding-block: 30px 40px; color: var(--quiet); font-size: 12px }
+.notes button { color: var(--sun); font-size: 16px; min-height: 44px }
+.notes a { display: inline-block; padding: 5px 3px }
+footer { border-top: 1px solid var(--line) }
+@media(max-width: 1030px) {
+  .stage { grid-template-columns: 46% 54% }
+  .chapters { gap: 16px }
+  .chapters button { padding-left: 45px }
+  .notes { flex-wrap: wrap }
+  .pin { width: 26px; height: 26px; font-size: 13px }
+  .plot { height: 27vw }
+}
+@media(max-width: 850px) {
+  .stage { display: block; padding-block: 44px 30px }
+  .copy h1 { font-size: clamp(39px,12vw,76px) }
+  .copy p { margin: 18px 0 24px; max-width: 40ch; font-size: 16px }
+  figure { margin: 44px auto 0; padding: 0 }
+  figcaption { margin-bottom: 24px }
+  figcaption strong { font-size: 18px }
+  figcaption > span { font-size: 11px }
+  .plot { height: clamp(204px,52vw,340px); margin-right: 6px }
+  .chapters { display: block }
+  .chapters button { width: 100%; padding: 18px 0 18px 50px }
+  .chapters button::before { top: 16px }
+  .chapters span:last-child { max-width: 48ch }
+  .notes { padding-block: 0 24px; flex-direction: column-reverse; align-items: start; gap: 8px }
+}
+@media(max-width: 490px) {
+  .plot { margin-right: 10px }
+  .plot > span { font-size: 9px }
+  .pin { width: 24px; height: 24px }
+  .pin::after { inset: -5px }
+  .pin:first-of-type { margin-left: -8px }
+  .pin:nth-of-type(2) { margin-left: 5px }
+}

@@ -1,0 +1,85 @@
+@import url("shared/tokens.css");
+:root {
+  --screen:var(--walletCore); --card:var(--surface); --line:var(--border);
+  --text:var(--bone); --up:var(--viridian); --down:var(--vermillion);
+  font:15px/22px Roboto,Arial,sans-serif;
+  color:var(--text); background:#07141c; color-scheme:dark;
+}
+* { box-sizing:border-box; margin:0; min-width:0; scrollbar-width:none }
+button { color:inherit; font:inherit; padding:0; background:none; border:0; cursor:pointer }
+button:active, .open:active { background:var(--lift) }
+:focus-visible { outline:2px solid var(--gold); outline-offset:-2px }
+[hidden] { display:none!important }
+#phone { position:relative; height:100dvh; max-width:412px; margin:auto; background:var(--screen); display:flex; flex-direction:column; overflow:hidden }
+header, .status, .toolbar, .toolbar button, .identity, .row, .menu-item, .steps {
+  display:flex; align-items:center; gap:8px
+}
+.status { padding:0 26px 0 5px; height:24px; justify-content:space-between; font-size:14px }
+header { margin:0 16px; height:55px; gap:0 }
+header img { width:76px; margin-right:auto }
+header button,.bookmark { width:44px; height:44px; display:grid; place-items:center }
+header button { margin-left:0 }
+header .avatar { position:relative; margin-left:0; height:30px; width:30px; border-radius:50%; background:var(--lift); color:var(--dim); font-size:11px; border:1px solid #118ab2 }
+.avatar:after { content:""; position:absolute; width:4px; height:4px; border-radius:50%; background:var(--up); right:0; top:0; border:1px solid var(--screen) }
+.segments { display:flex; border:1px solid var(--line); border-radius:6px; padding:2px; flex:none }
+nav.segments { margin:4px 16px 12px }
+.segments button { flex:1; font-size:14px; font-weight:600; line-height:20px; padding:8px 0; color:var(--dim) }
+.segments [aria-current], .segments [aria-pressed=true] { color:var(--text); border-radius:4px; background:var(--lift) }
+#list { flex:1; overflow:auto; padding:0 16px 32px; overscroll-behavior:contain }
+.toolbar { gap:12px }
+.toolbar button, #fresh, .retry, .replay, .steps button { min-height:40px; color:var(--gold); font-size:13px; font-weight:600 }
+.toolbar .missed, .credit, .identity small, .visit, .dim { color:var(--dim); font-size:12px; line-height:16px; font-weight:400 }
+.toolbar .saved { margin-left:auto; gap:4px; padding:0 4px }
+.visit { padding:12px; text-align:center }
+article, .state, .chart { background:var(--card); border:1px solid var(--line); border-radius:8px }
+article { position:relative; margin-bottom:12px }
+.open { width:100%; padding:12px 12px 14px; display:grid; gap:6px; text-align:left; border-radius:inherit }
+.identity { padding-right:36px; margin-bottom:4px; font-size:14px; line-height:18px }
+.portrait { width:28px; height:28px; border-radius:50%; background:var(--lift); display:grid; place-items:center; font-weight:700 }
+.portrait.ethereum { background:#f0f0f0; color:#343940 }
+.portrait.bitcoin { background:linear-gradient(135deg,#0c685f,#d59749 60%,#23363f) }
+.portrait img { width:100%; height:100%; object-fit:contain }
+.bookmark { color:var(--dim); position:absolute; top:4px; right:0; width:46px }
+.bookmark[aria-pressed=true] { color:var(--gold) }
+.title, #heading { font-size:18px; letter-spacing:-.28px; line-height:23px; font-weight:700 }
+.preview { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
+.chart { display:grid; margin-top:8px; padding:12px; gap:4px; background:var(--ground); font-size:14px; line-height:20px }
+.row, .steps { justify-content:space-between; flex-wrap:wrap }
+.number { font:600 14px/20px var(--mono) }
+.negative { color:var(--down) }
+.positive { color:var(--up) }
+.axis { color:var(--dim); font:11px/14px var(--mono) }
+.plot { display:block; width:100%; height:92px }
+
+#gesture { height:4px; background:#eee; width:108px; margin:5px auto 10px; border-radius:5px }
+.detail #heading { font-size:15px }
+#sheet .identity { position:relative; height:44px; margin:0 }
+#sheet h1 { font-size:24px; line-height:28px; letter-spacing:-.6px }
+#sheet p { white-space:pre-line }
+#sheet .plot { touch-action:none; cursor:crosshair; height:144px }
+#sheet input { width:100%; accent-color:var(--gold); cursor:pointer }
+#sheet .number { font-size:20px }
+#sheet .steps button, .replay { font-size:14px; min-height:44px; min-width:44px }
+.steps button:disabled { color:#6b95a1 }
+.menu-item { position:relative; min-height:44px; gap:12px }
+.menu-item>button:first-child { text-align:left; min-height:44px; flex:1 }
+.menu-item .bookmark { position:static; flex:none }
+.menu-item svg { flex:none }
+.state { padding:14px; display:grid; justify-items:start; gap:8px }
+.state i { height:14px; border-radius:4px; background:var(--lift); width:62% }
+.state i:first-child { width:30% }
+.state i:last-child { width:90% }
+#toast { position:absolute; bottom:88px; left:50%; transform:translateX(-50%); background:var(--lift); padding:8px 14px; border-radius:6px; width:max-content; max-width:94%; font-size:13px }
+#sheet h2 { font-size:17px; margin:8px 0 6px }
+.venues { display:flex; overflow-x:auto; gap:6px; padding:4px 0 }
+.venues button { display:grid; justify-items:center; flex:none; min-width:58px; gap:3px; padding:6px; font-size:11px; line-height:14px; color:var(--dim); background:var(--card); border:1px solid var(--line); border-radius:8px }
+.venues b { color:var(--gold); font:22px/24px Arial }
+
+#phone { container-type:inline-size }
+#list, #sheet { overflow-wrap:anywhere }
+@media (min-width:640px) {
+  body:not([data-page="Wallet"]) #phone { border-inline:1px solid var(--line) }
+}
+
+.launcher-mark { display:inline-grid; flex:none; place-items:center; border-radius:26%; overflow:hidden }
+.launcher-mark img { object-fit:contain }

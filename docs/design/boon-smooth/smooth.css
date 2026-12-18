@@ -1,0 +1,12 @@
+/* Reuse the original composition. The rig is drawn at the resolution of the scene. */
+canvas.boon { width: auto; pointer-events: none }
+.phone { transform-style: preserve-3d }
+.screens {
+  position: absolute; inset: 0; border-radius: inherit; overflow: hidden;
+}
+.phone button { border-radius: 0 }
+.phone button:focus-visible { outline-offset: -5px }
+
+@media (max-aspect-ratio: 6/5), (max-width: 760px) and (orientation: portrait) {
+  .screens { height: calc(var(--art) - 10px); border-radius: 11% 11% 0 0 / 9% 9% 0 0 }
+}
