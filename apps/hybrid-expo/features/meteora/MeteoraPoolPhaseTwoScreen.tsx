@@ -1,4 +1,5 @@
 import { PoolActivity } from './components/MeteoraContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 /**
  * Meteora pool detail — composed onto the shared MarketScreen (#651).
  *
@@ -27,7 +28,7 @@ import { PoolCharts, PoolMetrics } from './components/pool-charts';
 import { matchesPosition } from './meteora.pool-numbers';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, AppState,
+  ActivityIndicator, AppState, useWindowDimensions,
   Keyboard,
   Modal,
   Pressable,
@@ -2152,8 +2153,17 @@ export function MeteoraPoolPhaseTwoScreen({
     })
     : null;
 
+  // Keep a dismissible area above the sheet, even with the keyboard or expanded costs.
+  const { height: screenHeight } = useWindowDimensions();
+  const safeArea = useSafeAreaInsets();
   const actionSheet = (
-    <View style={styles.orderSheet}>
+    <ScrollView
+      style={{ maxHeight: Math.max(1, screenHeight - safeArea.top - safeArea.bottom - 64) }}
+      contentContainerStyle={styles.orderSheet}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      nestedScrollEnabled
+    >
       {/* #1163: the execution's result stays in the sheet; the review and the
           form return through Retry and the strip's exits. */}
       {result && resultView ? (
@@ -2515,7 +2525,7 @@ export function MeteoraPoolPhaseTwoScreen({
         )
       )}
       {review || result || (inlineCreate && walletReady) ? null : reviewCtaButton}
-    </View>
+    </ScrollView>
   );
 
   // #1095 header: back (in the frame), the pair name, the favourite star
