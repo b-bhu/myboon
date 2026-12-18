@@ -201,6 +201,26 @@ const stringValue = (record: Record<string, unknown>, key: string, fallback = ''
   return typeof value === 'string' ? value : fallback
 }
 
+function decimalString(value: unknown): string | null {
+  if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? String(value) : null
+  if (typeof value !== 'string' || !/^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)) return null
+  const n = Number(value)
+  if (!Number.isFinite(n) || (n === 0 && /[1-9]/.test(value.split(/[eE]/)[0]!))) return null
+  return value
+}
+
+function positionAmounts(pnl: unknown, prefix: 'balanceToken' | 'unclaimedFeeToken') {
+  function leg(side: 'X' | 'Y') {
+    const raw = (pnl as Record<string, unknown> | null)?.[prefix + side] as Record<string, unknown> | null
+    const usd = decimalString(raw?.usd)
+    return { amount: decimalString(raw?.amount), usd: usd === null ? null : Number(usd) }
+  }
+  const x = leg('X')
+  const y = leg('Y')
+  const sum = x.usd === null || y.usd === null ? null : x.usd + y.usd
+  return { x, y, totalUsd: Number.isFinite(sum) ? sum : null }
+}
+
 const nullableString = (record: Record<string, unknown>, key: string): string | null => {
   const value = record[key]
   return typeof value === 'string' && value.length > 0 ? value : null
@@ -649,8 +669,11 @@ export class MeteoraDataApiClient {
       maxPrice: stringValue(record, 'maxPrice', '0'),
       lowerBinId: numberValue(record, 'lowerBinId'),
       upperBinId: numberValue(record, 'upperBinId'),
-      activeBinId: typeof record.poolActiveBinId === 'number' ? record.poolActiveBinId : null,
-      activePrice: nullableString(record, 'poolActivePrice'),
+      activeBinId: typeof record.poolActiveBinId === 'number' && Number.isSafeInteger(record.poolActiveBinId)
+        ? record.poolActiveBinId : null,
+      activePrice: decimalString(record.poolActivePrice),
+      balances: positionAmounts(record.unrealizedPnl, 'balanceToken'),
+      unclaimedFees: positionAmounts(record.unrealizedPnl, 'unclaimedFeeToken'),
       isClosed: record.isClosed === true,
       isOutOfRange: booleanValue(record, 'isOutOfRange'),
       pnlUsd: stringValue(record, 'pnlUsd', '0'),
