@@ -38,7 +38,9 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
   pool,
   walletAddress,
   refreshNonce = 0,
+  onShortcut,
 }: {
+  onShortcut?: (target: { pool: string; wallet: string; open: () => void } | undefined) => void;
   pool: MeteoraPoolDetail;
   refreshNonce?: number;
   /** The wallet's Solana address; null (not connected) hides the block. */
@@ -111,11 +113,22 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
   // claimed-and-closed position drops out of the rows when it lands.
   const reloadAfterAction = useCallback(() => setRefreshKey((key) => key + 1), []);
 
+  useEffect(() => {
+    const first = rows[0];
+    if (!first || !walletAddress || !onShortcut) return;
+    onShortcut({ pool: pool.address, wallet: walletAddress, open: () => handleManage(first) });
+    return () => onShortcut(undefined);
+  }, [rows, walletAddress, pool.address, handleManage, onShortcut]);
+
   if (rows.length === 0 && managed === null) return null;
 
   return (
     <>
-      {rows.length === 0 ? null : (
+      {rows.length === 1 && onShortcut ? (
+        <Pressable accessibilityRole="button" onPress={() => handleManage(rows[0])} style={styles.header}>
+          <Text style={styles.manageText}>View your open position →</Text>
+        </Pressable>
+      ) : rows.length === 0 ? null : (
         <View>
           {/* Mock ".sech": the 32px label with the open-position count. */}
           <View style={styles.header}>

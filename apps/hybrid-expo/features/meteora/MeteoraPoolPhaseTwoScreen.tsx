@@ -22,7 +22,9 @@ import type {
   MeteoraWindow,
 } from '@myboon/shared/meteora';
 import { resolveManualRangeForDisplay, snapRangeToPoolState } from '@myboon/shared/meteora';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { PoolCharts, PoolMetrics } from './components/pool-charts';
+import { matchesPosition } from './meteora.pool-numbers';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -152,7 +154,7 @@ import { barLine, updatedCaption } from '@/features/meteora/meteora.bar-line';
 import { MeteoraTiersSheet } from '@/features/meteora/components/MeteoraTiersSheet';
 import { METEORA_SCREEN_MARGIN } from '@/features/meteora/meteora.layout';
 import { useMeteoraPositionCount } from '@/features/meteora/useMeteoraPositionCount';
-import { METEORA_DEFAULT_WINDOW } from '@/features/meteora/meteora.window';
+import { METEORA_DEFAULT_WINDOW, METEORA_WINDOWS } from '@/features/meteora/meteora.window';
 import { formatFee } from '@/lib/format';
 import type { MarketDetailViewModel } from '@/features/markets/detail-view-model';
 
@@ -223,7 +225,9 @@ export function MeteoraPoolPhaseTwoScreen({
   const [iconReloadKey, setIconReloadKey] = useState(0);
   // #1095: the pool detail reading window behind the three windowed
   // numbers — the same control and default as Pools (#1091).
-  const [poolWindow] = useState<MeteoraWindow>(METEORA_DEFAULT_WINDOW);
+  const params = useLocalSearchParams<{ window?: MeteoraWindow }>();
+  const poolWindow = METEORA_WINDOWS.find(value => value === params.window) ?? METEORA_DEFAULT_WINDOW;
+  const [shortcut, setShortcut] = useState<{ pool: string; wallet: string; open: () => void }>();
   // #1123: the More section under the fee line — collapsed when the screen
   // opens, kept (open or closed) while the screen stays mounted.
   // #1095 header: the favourite star renders here; #1093 stores the
@@ -438,9 +442,9 @@ export function MeteoraPoolPhaseTwoScreen({
     setTiersSheetOpen(false);
     router.push({
       pathname: '/markets/meteora/[poolAddress]',
-      params: { poolAddress: tierAddress },
+      params: { poolAddress: tierAddress, window: poolWindow },
     });
-  }, [pool, router]);
+  }, [pool, router, poolWindow]);
 
   useEffect(() => {
     if (!pool) return undefined;
@@ -1881,18 +1885,25 @@ export function MeteoraPoolPhaseTwoScreen({
     <View style={[styles.fullWidthChart, dimmedUnderStrip ? styles.dimmedBlock : null]}>
       {poolDetailState === 'loading-first-time' ? (
         <MeteoraPoolSkeleton />
-      ) : pool ? (
+      ) : pool && pool.address === poolAddress ? (
         <>
           <MeteoraPoolNumbers pool={pool} window={poolWindow} loading={!pool} />
-          <MeteoraPriceChart
-            poolAddress={pool.address}
-            currentPrice={chartCurrentPrice}
-            quoteLabel={quoteLabel}
-            inverted={priceInverted}
-            defaultMode="line"
-            height={208}
-          />
-          {pool.address === poolAddress && <PoolActivity pool={pool.address} x={pool.tokenX} y={pool.tokenY} />}
+          <PoolCharts key={pool.address} pool={pool} adapter={adapter} inverted={priceInverted}>
+            <MeteoraPriceChart
+              poolAddress={pool.address}
+              currentPrice={chartCurrentPrice}
+              quoteLabel={quoteLabel}
+              inverted={priceInverted}
+              height={208}
+            />
+          </PoolCharts>
+          {walletAddressOrNull && <MeteoraPoolPositions
+            key={pool.address + ':' + walletAddressOrNull}
+            pool={pool} walletAddress={walletAddressOrNull}
+            refreshNonce={walletBalanceNonce} onShortcut={setShortcut}
+          />}
+          <PoolMetrics pool={pool} />
+          <PoolActivity key={pool.address} pool={pool.address} x={pool.tokenX} y={pool.tokenY} />
         </>
       ) : null}
     </View>
@@ -2457,30 +2468,7 @@ export function MeteoraPoolPhaseTwoScreen({
     },
     notice,
     chartBody,
-    // #1098: the block sits under the chart (the shared slot; RangeNewsStrip
-    // and NewsRail render nothing here) and hides itself when the
-    // wallet holds no positions in this pool or the read fails.
-    // #1110: it stays inside the screen's side margin.
-    // #1124: the other-tiers row follows the positions block (the mock's
-    // pool detail row, #pool-detail-other-tiers) — hidden while the pair's
-    // count is unknown and when the pair has no other tier; a tap opens
-    // the tiers sheet over the screen.
-    positionsBody: pool ? (
-      <View style={styles.screenSideMargin}>
-        {/* #1126: a failed refresh keeps the earlier data on screen, dimmed
-            under the could-not-load strip. */}
-        <View style={dimmedUnderStrip ? styles.dimmedBlock : undefined}>
-          {walletReady && wallet.address ? (
-            <MeteoraPoolPositions
-              key={`${pool.address}:${wallet.address}`}
-              pool={pool}
-              walletAddress={wallet.address}
-              refreshNonce={walletBalanceNonce}
-            />
-          ) : null}
-        </View>
-      </View>
-    ) : null,
+    positionsBody: null,
     newsStories: [] as readonly never[],
     positionsTitle: 'Your position',
     positionRows: [] as readonly never[],
@@ -2513,10 +2501,14 @@ export function MeteoraPoolPhaseTwoScreen({
           }
         : {
             connected: true as const,
-            buttons: [
+            buttons: !positionAddress && matchesPosition(poolAddress, walletAddressOrNull, shortcut) ? [
+              { label: 'Create position', variant: 'outline', disabled: executionBusy || poolDetailState !== 'loaded' },
+              { label: 'Manage your position', variant: 'primary', opensSheet: false, onPress: shortcut?.open,
+                disabled: executionBusy || poolDetailState !== 'loaded' },
+            ] : [
               {
                 label: addModePosition ? 'Add liquidity' : 'Create position',
-                variant: 'outline' as const,
+                variant: 'primary' as const,
                 // #1126: the bar stays disabled until the pool is loaded —
                 // also during the could-not-load and not-available states.
                 disabled: executionBusy || poolDetailState !== 'loaded',
