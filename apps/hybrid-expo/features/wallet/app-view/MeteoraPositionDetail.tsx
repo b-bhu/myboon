@@ -9,6 +9,8 @@ import { meteoraPoolPositionToWallet } from '@/features/meteora/meteora.pool-pos
 import { useWallet } from '@/hooks/useWallet';
 import { semantic, tokens } from '@/theme';
 import { MeteoraManageSheet } from './MeteoraManageSheet';
+import { MeteoraEdgeWarning } from './MeteoraEdgeWarning';
+import { edgeKey } from './meteora-edge-warning';
 import { positionFacts, rangeBarGeometry, rangeLabel, selectPosition, shortPosition, type PositionTarget } from './meteora-positions-view';
 import { usd } from './meteora-top';
 import { useMeteoraPool } from './useMeteoraPool';
@@ -108,6 +110,7 @@ export function MeteoraPositionDetail({ walletAddress, position, stale, onRefres
   const router = useRouter();
   const [manage, setManage] = useState(false);
   const [scenario, setScenario] = useState(false);
+  const warningKey = edgeKey({ wallet: walletAddress, pool: position.poolAddress, address: position.address });
   const { pool, error, freshness, retry } = useMeteoraPool(position.poolAddress);
   const { status, bins, price, lower, upper } = positionFacts(position);
   const locked = stale || !!error || !pool || pool.address !== position.poolAddress
@@ -161,6 +164,8 @@ export function MeteoraPositionDetail({ walletAddress, position, stale, onRefres
           </View>;
         })}
       </View>
+      <MeteoraEdgeWarning key={warningKey} storageKey={warningKey} position={position}
+        stale={locked} simulation={scenario} covered={manage} refresh={() => { retry(); onRefresh(); }} />
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: scenario }} onPress={() => setScenario(value => !value)}>
         <Text style={styles.link}>{scenario ? 'Hide price scenario ↑' : 'What if the price drops below range? ↓'}</Text>
       </Pressable>
