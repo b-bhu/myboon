@@ -1,9 +1,10 @@
+import { presetBounds } from './meteora.position-range';
 import {
   MeteoraClientError,
   MeteoraDataApiClient,
   MeteoraSdkClient,
   assertPreviewUsable,
-  rangeForPoolBins,
+  priceForPoolBin,
   resolveMeteoraPreset,
   type MeteoraCreatePositionPreview,
   type MeteoraLimitOrderPreview,
@@ -70,17 +71,17 @@ const pendingStore = createMeteoraPendingStore(createWebMeteoraPendingStorage())
 export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
   async getDefaultRange(pool) {
     const state = await sdk.getExecutionPoolState(pool.address);
-    const range = rangeForPoolBins(state, state.activeBinId - 34, state.activeBinId + 35);
-    const xOnly = rangeForPoolBins(state, state.activeBinId, state.activeBinId + 69);
-    const yOnly = rangeForPoolBins(state, state.activeBinId - 69, state.activeBinId);
+    const range = presetBounds(state, 'Balanced');
+    if (!range) throw new Error('Pool bounds cannot fit a Balanced range.');
     return {
-      requestedMinPrice: range.executableMinPrice,
-      requestedMaxPrice: range.executableMaxPrice,
-      binCount: range.binCount,
+      ...range,
+      binCount: range.maxBinId - range.minBinId + 1,
       currentPrice: state.activePrice,
-      xOnlyMaxPrice: xOnly.executableMaxPrice,
-      yOnlyMinPrice: yOnly.executableMinPrice,
+      xOnlyMaxPrice: priceForPoolBin(state, Math.min(state.activeBinId + 69, state.protocolMaxBinId ?? Infinity)),
+      yOnlyMinPrice: priceForPoolBin(state, Math.max(state.activeBinId - 69, state.protocolMinBinId ?? -Infinity)),
       activeBinId: state.activeBinId,
+      protocolMinBinId: state.protocolMinBinId,
+      protocolMaxBinId: state.protocolMaxBinId,
     };
   },
 

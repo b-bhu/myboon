@@ -1,3 +1,4 @@
+import { priceForPoolBin, type MeteoraExecutionPoolState } from '@myboon/shared/meteora';
 import type { MeteoraPositionDraft } from './meteora.form';
 import {
   compareDecimalStrings,
@@ -245,5 +246,22 @@ export function getRangeBarAllocation({
   return {
     token: inverted ? 'y' : 'x',
     normalizedPosition: rightSpan === 0 ? 0 : normalized((barPercent - (current < min ? min : current)) / rightSpan),
+  };
+}
+
+export const RANGE_PRESETS = { Narrow: 34, Balanced: 70, Wide: 140 } as const;
+export type RangePreset = keyof typeof RANGE_PRESETS;
+
+export function presetBounds(state: MeteoraExecutionPoolState, preset: RangePreset) {
+  const count = RANGE_PRESETS[preset];
+  const lower = state.protocolMinBinId ?? Number.MIN_SAFE_INTEGER;
+  const upper = state.protocolMaxBinId ?? Number.MAX_SAFE_INTEGER;
+  if (upper - lower + 1 < count || state.activeBinId < lower || state.activeBinId > upper) return null;
+  const minBinId = Math.max(lower, Math.min(state.activeBinId - count / 2, upper - count + 1));
+  const maxBinId = minBinId + count - 1;
+  return {
+    minBinId, maxBinId,
+    requestedMinPrice: priceForPoolBin(state, minBinId),
+    requestedMaxPrice: priceForPoolBin(state, maxBinId),
   };
 }

@@ -1,4 +1,4 @@
-import { PoolActivity, SampledRange } from './components/MeteoraContext';
+import { PoolActivity } from './components/MeteoraContext';
 /**
  * Meteora pool detail — composed onto the shared MarketScreen (#651).
  *
@@ -21,7 +21,7 @@ import type {
   MeteoraPoolBinLiquidity,
   MeteoraWindow,
 } from '@myboon/shared/meteora';
-import { resolveManualRangeForDisplay, snapRangeToPoolState } from '@myboon/shared/meteora';
+import { METEORA_BETA_MAX_POSITION_BINS, resolveManualRangeForDisplay, snapRangeToPoolState } from '@myboon/shared/meteora';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -74,7 +74,8 @@ import { createMeteoraRecoveryCoordinator } from '@/features/meteora/meteora.rec
 import { meteoraContextWallet, walletCanSend } from '@/features/meteora/meteora.wallet-send';
 import { getMeteoraPreviewBlocker, getMeteoraPreviewCta } from '@/features/meteora/meteora.preview-cta';
 import { isEmptyTokenAmount, validateMeteoraPositionDraft } from '@/features/meteora/meteora.position-validation';
-import { applyDefaultTokenRange, getPositionTokenMode, getRangeSide, getRangeTitleLabel } from '@/features/meteora/meteora.position-range';
+import { rangeScenario } from './meteora.range-scenario';
+import { presetBounds, RANGE_PRESETS, type RangePreset, applyDefaultTokenRange, getPositionTokenMode, getRangeSide, getRangeTitleLabel } from '@/features/meteora/meteora.position-range';
 import { createMeteoraPositionCostKey, getMeteoraPositionCostShape } from '@/features/meteora/meteora.position-cost';
 import {
   getMeteoraLiquidityDistribution,
@@ -259,6 +260,8 @@ export function MeteoraPoolPhaseTwoScreen({
   const [poolDataAt, setPoolDataAt] = useState<{ address: string; fetchedAtMs: number } | null>(null);
   const activeTab: MeteoraExecutionTab = 'position';
   const [positionDraft, setPositionDraft] = useState<MeteoraPositionDraft>(EMPTY_POSITION_DRAFT);
+  const [rangeChoice, setRangeChoice] = useState<RangePreset | 'Custom'>('Balanced');
+  const [rangeReadFailed, setRangeReadFailed] = useState(false);
   const [rangePoolState, setRangePoolState] = useState<MeteoraExecutionPoolState | null>(null);
   const [poolLiquidity, setPoolLiquidity] = useState<{
     key: string;
@@ -451,6 +454,8 @@ export function MeteoraPoolPhaseTwoScreen({
     defaultRangePoolRef.current = pool.address;
     if (initialPool) {
       defaultRangeBoundsRef.current = null;
+      setRangeChoice('Balanced');
+      setRangeReadFailed(false);
       setRangePoolState(null);
     }
     defaultRangePriceRef.current = pool.currentPrice;
@@ -495,12 +500,15 @@ export function MeteoraPoolPhaseTwoScreen({
         xOnlyMaxPrice: range.xOnlyMaxPrice,
         yOnlyMinPrice: range.yOnlyMinPrice,
       };
+      setRangeReadFailed(false);
       const currentPrice = range.currentPrice ?? pool.currentPrice;
       defaultRangePriceRef.current = currentPrice;
       if (Number.isInteger(range.activeBinId) && range.currentPrice) {
         setRangePoolState({
           poolAddress: pool.address,
           activeBinId: range.activeBinId!,
+          protocolMinBinId: range.protocolMinBinId,
+          protocolMaxBinId: range.protocolMaxBinId,
           activePrice: range.currentPrice,
           binStep: pool.binStep,
           tokenX: pool.tokenX,
@@ -525,6 +533,7 @@ export function MeteoraPoolPhaseTwoScreen({
       setOperationExplorerUrl(null);
       setOperationState('editing');
     }).catch(() => {
+      if (!cancelled) setRangeReadFailed(true);
       // Retain the existing bounds until the next refresh.
     });
     return () => {
@@ -1115,7 +1124,8 @@ export function MeteoraPoolPhaseTwoScreen({
   }, [previewInputKey, sdkPoolStateKey, locallyValid, locallyKnownInsufficient, walletReady, adapter, positionAddress, addModePosition]);
 
   const previewExpired = !!preview && previewSecondsRemaining(preview) <= 0;
-  const stalePool = freshness?.state === 'stale';
+  const stalePool = freshness?.state === 'stale' || !!loadFailureKind ||
+    (isCreatingPosition && rangeReadFailed);
 
   const pair = pool ? `${pool.tokenX.symbol} / ${pool.tokenY.symbol}` : 'Pool';
   // #1124: the other-tiers row's N — every pool of the pair the read
@@ -1134,6 +1144,7 @@ export function MeteoraPoolPhaseTwoScreen({
   ) => {
     const manualRangeEdit = options?.rangeEdited || (typeof patch !== 'function'
       && (patch.requestedMinPrice !== undefined || patch.requestedMaxPrice !== undefined));
+    if (manualRangeEdit) setRangeChoice('Custom');
     const rangeEdited = options?.resetRange ? false : manualRangeEdit || rangeUserEditedRef.current;
     const bounds = defaultRangeBoundsRef.current;
     const currentPrice = defaultRangePriceRef.current ?? pool?.currentPrice ?? null;
@@ -1169,7 +1180,7 @@ export function MeteoraPoolPhaseTwoScreen({
     setPositionDraft(next);
     invalidatePreview();
     return true;
-  }, [pool, positionAddress]);
+  }, [pool, positionAddress, rangePoolState]);
 
   const updateLimit = useCallback((patch: Partial<MeteoraLimitDraft>) => {
     setLimitDraft((current) => ({ ...current, ...patch }));
@@ -1519,17 +1530,17 @@ export function MeteoraPoolPhaseTwoScreen({
     return changed ? deltaBins : 0;
   }
 
-  function resetRange() {
-    if (!pool || positionAddress || executionBusy) return;
-    const centered = createCenteredRange(pool.currentPrice, pool.binStep);
-    const bounds = defaultRangeBoundsRef.current ?? (centered
-      ? { minPrice: centered.requestedMinPrice, maxPrice: centered.requestedMaxPrice } : null);
+  function chooseRange(name: RangePreset) {
+    if (!pool || positionAddress || executionBusy || !rangePoolState ||
+      rangePoolState.poolAddress !== pool.address || RANGE_PRESETS[name] > METEORA_BETA_MAX_POSITION_BINS) return;
+    const bounds = presetBounds(rangePoolState, name);
     if (!bounds) return;
-    defaultRangeBoundsRef.current = bounds;
-    if (!defaultRangePriceRef.current) defaultRangePriceRef.current = pool.currentPrice;
     setPriceInputText({});
-    setTouched((current) => ({ ...current, range: false }));
-    updatePosition({}, { resetRange: true });
+    setTouched(current => ({ ...current, range: false }));
+    updatePosition({ preset: 'manual', requestedMinPrice: bounds.requestedMinPrice,
+      requestedMaxPrice: bounds.requestedMaxPrice });
+    rangeUserEditedRef.current = true;
+    setRangeChoice(name);
   }
 
   const handleExecute = useCallback(async () => {
@@ -2084,45 +2095,12 @@ export function MeteoraPoolPhaseTwoScreen({
       ) : activeTab === 'position' ? (
         <>
           <View style={styles.amountSection}>
-            {!positionAddress ? (
-              <>
-                {/* #1149 the mock sheet's own heading: title plus the pool's fee tier. */}
-                <View style={styles.sheetHeading}>
-                  <Text style={styles.sheetHeadingTitle}>Create position</Text>
-                  {pool ? (
-                    <Text style={styles.sheetHeadingTag}>{formatFee(pool.baseFeePct)} · bin {pool.binStep}</Text>
-                  ) : null}
-                </View>
-                <MeteoraCostBanner
-                  state={costBannerState}
-                  nativeSymbol={METEORA_NATIVE_SYMBOL}
-                  quoteSymbol={walletQuoteSymbol}
-                  nativeReserve={nativeReserve}
-                  costs={bannerCosts}
-                  walletNative={currentNativeBalance}
-                  walletQuote={nativeSolY ? balanceX : balanceY}
-                  shortfall={nativeShortfall
-                    ? {
-                      amount: nativeShortfall,
-                      typedAmount: isPositiveDecimal(nativeAmountOnSheet) ? nativeAmountOnSheet : null,
-                      reserve: nativeReserve ?? '0',
-                      balance: currentNativeBalance ?? '',
-                    }
-                    : undefined}
-                  onRetry={retryNativeCost}
-                />
-              </>
+            {!positionAddress && pool ? (
+              <View style={styles.sheetHeading}>
+                <Text style={styles.sheetHeadingTitle}>{pool.tokenX.symbol}/{pool.tokenY.symbol}</Text>
+                <Text style={styles.sheetHeadingTag}>{formatFee(pool.baseFeePct)} · bin {pool.binStep}</Text>
+              </View>
             ) : null}
-            {pool && pool.address === poolAddress && (
-              <SampledRange pair={{
-                pool: pool.address,
-                base: priceInverted ? pool.tokenY.address : pool.tokenX.address,
-                quote: priceInverted ? pool.tokenX.address : pool.tokenY.address,
-              }}
-                min={selectedLiquidityWindow || addModePosition ? Number(chartMinPrice) : undefined}
-                max={selectedLiquidityWindow || addModePosition ? Number(chartMaxPrice) : undefined}
-              />
-            )}
             <View style={styles.amountHeading}>
               <Text style={styles.amountTitle}>Amount</Text>
               {!positionAddress ? (
@@ -2253,7 +2231,7 @@ export function MeteoraPoolPhaseTwoScreen({
             <View style={styles.rangeSection}>
               {!addModePosition ? (
                 <>
-                  <FormLabelLine left="Shape" />
+                  <FormLabelLine left="Distribution" />
                   <StrategyShapeTiles
                     value={positionDraft.strategy}
                     onChange={(strategy) => updatePosition({ strategy })}
@@ -2273,7 +2251,7 @@ export function MeteoraPoolPhaseTwoScreen({
                     ) : null}
                     {!positionAddress ? (
                       <Pressable
-                        onPress={resetRange}
+                        onPress={() => chooseRange('Balanced')}
                         disabled={executionBusy}
                         accessibilityRole="button"
                         accessibilityLabel="Reset price range"
@@ -2286,6 +2264,28 @@ export function MeteoraPoolPhaseTwoScreen({
                   </>
                 )}
               />
+              {!positionAddress && (
+                <>
+                  <View style={styles.presetRow}>
+                    {([...Object.keys(RANGE_PRESETS), 'Custom'] as (RangePreset | 'Custom')[]).map(name => {
+                      const disabled = executionBusy || !rangePoolState ||
+                        (name !== 'Custom' && (RANGE_PRESETS[name] > METEORA_BETA_MAX_POSITION_BINS ||
+                          !presetBounds(rangePoolState, name)));
+                      return (
+                        <Pressable key={name} disabled={disabled} accessibilityRole="button"
+                          accessibilityState={{ disabled, selected: rangeChoice === name }}
+                          onPress={() => name === 'Custom' ? setRangeChoice(name) : chooseRange(name)}
+                          style={[styles.preset, rangeChoice === name && styles.presetOn, disabled && { opacity: 0.45 }]}>
+                          <Text style={styles.presetText}>{name}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  {RANGE_PRESETS.Wide > METEORA_BETA_MAX_POSITION_BINS && (
+                    <Text style={styles.selectionExplanation}>Wide needs {RANGE_PRESETS.Wide} bins. The beta limit is {METEORA_BETA_MAX_POSITION_BINS} bins.</Text>
+                  )}
+                </>
+              )}
               <RangeVisualization
                 bins={ownLiquidityPreview.bins}
                 priceSlot={ownLiquidityPreview.priceSlot}
@@ -2334,6 +2334,13 @@ export function MeteoraPoolPhaseTwoScreen({
                   onStep={(direction) => adjustRangePrice('max', direction === 'increment' ? 1 : -1)}
                 />
               </View>
+              {!positionAddress && (
+                <RangeSimulation key={JSON.stringify([pool.address, chartMinPrice, chartMaxPrice, priceInverted])}
+                  min={Number(chartMinPrice)} max={Number(chartMaxPrice)} current={Number(displayCurrentPrice)}
+                  unavailable={stalePool || !selectedLiquidityWindow || !!localRangeError}
+                  base={priceInverted ? pool.tokenY.symbol : pool.tokenX.symbol}
+                  quote={priceInverted ? pool.tokenX.symbol : pool.tokenY.symbol} />
+              )}
               {touched.range && localRangeError ? (
                 <Text style={styles.fieldErrorText} accessibilityRole="alert">{localRangeError}</Text>
               ) : null}
@@ -2354,6 +2361,32 @@ export function MeteoraPoolPhaseTwoScreen({
       )}
       {/* #1163: the result view owns the sheet's buttons — the form's footer
           only returns with the review and the result gone. */}
+      {!review && !result && isCreatingPosition && (
+        stalePool ? (
+          <Pressable accessibilityRole="button" disabled={refreshing} onPress={() => void onRefresh()}>
+            <Text style={styles.fieldErrorText}>Pool data unavailable or stale. Retry</Text>
+          </Pressable>
+        ) : (
+                <MeteoraCostBanner
+                  state={costBannerState}
+                  nativeSymbol={METEORA_NATIVE_SYMBOL}
+                  quoteSymbol={walletQuoteSymbol}
+                  nativeReserve={nativeReserve}
+                  costs={bannerCosts}
+                  walletNative={currentNativeBalance}
+                  walletQuote={nativeSolY ? balanceX : balanceY}
+                  shortfall={nativeShortfall
+                    ? {
+                      amount: nativeShortfall,
+                      typedAmount: isPositiveDecimal(nativeAmountOnSheet) ? nativeAmountOnSheet : null,
+                      reserve: nativeReserve ?? '0',
+                      balance: currentNativeBalance ?? '',
+                    }
+                    : undefined}
+                  onRetry={retryNativeCost}
+                />
+        )
+      )}
       {review || result ? null : reviewCtaButton}
     </View>
   );
@@ -2931,6 +2964,10 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   // Position draft sheet
+  presetRow: { flexDirection: 'row', gap: 5 },
+  preset: { flex: 1, paddingVertical: 10, borderRadius: 8, alignItems: 'center', backgroundColor: METEORA_COLORS.surfaceRaised },
+  presetOn: { backgroundColor: METEORA_COLORS.primary },
+  presetText: { color: METEORA_COLORS.text, fontWeight: '600', fontSize: 13 },
   orderSheet: {
     gap: 8,
     paddingBottom: 8,
@@ -3116,3 +3153,60 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
 });
+
+
+// Local state is intentionally isolated from the draft, quote and wallet.
+function RangeSimulation({ min, max, current, base, quote, unavailable }: {
+  min: number; max: number; current: number; base: string; quote: string; unavailable: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [move, setMove] = useState(0);
+  const [width, setWidth] = useState(0);
+  const scenario = unavailable ? null : rangeScenario(min, max, current, move);
+  const moveTo = (x: number) => {
+    if (width > 0) setMove(Math.max(-1, Math.min(1, 2 * x / width - 1)));
+  };
+  return (
+    <View style={{ gap: 10, paddingVertical: 12 }}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(v => !v)}>
+        <Text style={styles.formLabelLink}>{expanded ? '▾' : '▸'} What if the price moves?</Text>
+      </Pressable>
+      {expanded && (scenario ? (
+        <>
+          <Text accessibilityLiveRegion="polite" style={styles.presetText}>
+            {formatMeteoraRangePrice(String(scenario.price))} {quote}/{base} · {scenario.inRange ? 'In range' : 'Out of range'}
+          </Text>
+          <View style={{ backgroundColor: METEORA_COLORS.surfaceRaised, height: 22 }}>
+            <View style={{ position: 'absolute', height: 22, backgroundColor: METEORA_COLORS.primary,
+              left: `${scenario.lower * 100}%`, right: `${(1 - scenario.upper) * 100}%` }} />
+            <View style={{ position: 'absolute', height: 22, width: 3, backgroundColor: METEORA_COLORS.accent,
+              left: `${scenario.marker * 100}%` }} />
+          </View>
+          <Text style={styles.selectionExplanation}>
+            {scenario.baseShare === 0.5 ? 'Both tokens' : `${scenario.inRange ? 'More' : 'Mostly'} ${scenario.baseShare > 0.5 ? base : quote}`}.
+            {scenario.inRange ? ' Swaps through your active bins can earn fees.' : ' Trading fees pause until price returns to your range.'}
+          </Text>
+          <View accessibilityRole="adjustable" accessible accessibilityLabel="Simulated market price"
+            accessibilityValue={{ min: -100, max: 100, now: Math.round(move * 100) }}
+            accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+            onAccessibilityAction={e => setMove(Math.max(-1, Math.min(1, move + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1))))}
+            onLayout={e => setWidth(e.nativeEvent.layout.width)}
+            onStartShouldSetResponder={() => true}
+            onResponderGrant={e => moveTo(e.nativeEvent.locationX)}
+            onResponderMove={e => moveTo(e.nativeEvent.locationX)}
+            style={{ height: 36, justifyContent: 'center', marginHorizontal: 9 }}>
+            <View pointerEvents="none" style={{ backgroundColor: METEORA_COLORS.border, height: 4 }} />
+            <View pointerEvents="none" style={{ position: 'absolute', left: `${50 + move * 50}%`, marginLeft: -9,
+              height: 18, width: 18, borderRadius: 9, backgroundColor: METEORA_COLORS.accent }} />
+          </View>
+          <View style={styles.sheetHeading}>
+            <Text style={styles.selectionExplanation}>Simulation only · Deposit unchanged</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Reset simulated price" onPress={() => setMove(0)}>
+              <Text style={styles.formLabelLink}>Reset</Text>
+            </Pressable>
+          </View>
+        </>
+      ) : <Text style={styles.selectionExplanation}>Simulation needs a current price and valid range.</Text>)}
+    </View>
+  );
+}

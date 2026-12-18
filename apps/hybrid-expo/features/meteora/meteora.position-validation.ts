@@ -96,6 +96,8 @@ function rangeErrorForDraft(
     const range = snapRangeToPoolState(poolState, {
       kind: 'manual', minPrice: draft.requestedMinPrice, maxPrice: draft.requestedMaxPrice,
     });
+    if (range.minBinId < (poolState.protocolMinBinId ?? -Infinity)
+      || range.maxBinId > (poolState.protocolMaxBinId ?? Infinity)) return 'Range exceeds pool bin limits';
     const active = poolState.activeBinId;
     if ((mode === 'x_only' && range.maxBinId < active)
       || (mode === 'y_only' && range.minBinId > active)

@@ -969,6 +969,8 @@ export class MeteoraSdkClient {
       poolAddress: pool.pubkey.toBase58(),
       activeBinId: activeBin.binId,
       activePrice: new Decimal(activeBin.pricePerToken).toString(),
+      protocolMinBinId: pool.lbPair.parameters?.minBinId,
+      protocolMaxBinId: pool.lbPair.parameters?.maxBinId,
       binStep: pool.lbPair.binStep,
       tokenX: {
         address: pool.tokenX.publicKey.toBase58(),

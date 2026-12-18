@@ -255,3 +255,22 @@ test('a hand-edited range keeps its prices when one token is typed and names its
     currentPrice: '100', binStep: 10,
   }), 'x_only');
 });
+
+import { presetBounds, RANGE_PRESETS, type RangePreset } from './meteora.position-range';
+import { resolveManualRangeForDisplay } from '@myboon/shared/meteora';
+test('inclusive presets round-trip on the SDK grid including both protocol edges', () => {
+  for (const activeBinId of [-100, 0, 100]) {
+    const state = {
+      poolAddress: 'p', activeBinId, activePrice: '10', binStep: 10, refreshedAt: 'now',
+      protocolMinBinId: -100, protocolMaxBinId: 100,
+      tokenX: { address: 'x', symbol: 'X', decimals: 9 }, tokenY: { address: 'y', symbol: 'Y', decimals: 6 },
+    };
+    for (const name of Object.keys(RANGE_PRESETS) as RangePreset[]) {
+      const bounds = presetBounds(state, name)!;
+      const resolved = resolveManualRangeForDisplay(state, bounds.requestedMinPrice, bounds.requestedMaxPrice);
+      assert.equal(resolved.binCount, RANGE_PRESETS[name]);
+      assert.ok(resolved.minBinId >= -100 && resolved.maxBinId <= 100);
+      if (!activeBinId) assert.equal(resolved.minBinId, -RANGE_PRESETS[name] / 2);
+    }
+  }
+});
