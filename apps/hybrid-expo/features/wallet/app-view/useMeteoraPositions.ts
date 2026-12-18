@@ -16,6 +16,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { apiClientSessionHeaders } from '@/lib/api-client-session';
+import { subscribeWalletDataChanged } from '@/features/wallet/wallet.refresh';
+import { meteoraPositionSync, positionRefreshDelays } from '@/features/meteora/meteora.position-sync';
 import type {
   MeteoraPositionsResponse,
   WalletMeteoraPosition,
@@ -48,6 +50,7 @@ export function useMeteoraPositions(solana: string | null): UseMeteoraPositionsR
   const [nonce, setNonce] = useState(0);
 
   const retry = useCallback(() => setNonce((n) => n + 1), []);
+  useEffect(() => solana ? subscribeWalletDataChanged(retry) : undefined, [solana, retry]);
 
   // An address is only ever true for itself. Changing it resets the held
   // list before the next fetch replaces it, so one address's positions are
@@ -68,6 +71,11 @@ export function useMeteoraPositions(solana: string | null): UseMeteoraPositionsR
     const controller = new AbortController();
     let cancelled = false;
     if (identityChanged) setState(INITIAL_STATE);
+    else setState(prev => {
+      if (!prev.positions) return prev;
+      const { visible } = meteoraPositionSync.reconcile(solana, null, prev.positions);
+      return visible === prev.positions ? prev : { ...prev, positions: visible };
+    });
     setLoading(true);
 
     const url = meteoraPositionsUrl(resolveApiBaseUrl(), solana);
@@ -77,7 +85,8 @@ export function useMeteoraPositions(solana: string | null): UseMeteoraPositionsR
       return;
     }
 
-    fetchWithTimeout(url, {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = (attempt: number) => fetchWithTimeout(url, {
       headers: { Accept: 'application/json', ...apiClientSessionHeaders() },
       signal: controller.signal,
     })
@@ -87,8 +96,20 @@ export function useMeteoraPositions(solana: string | null): UseMeteoraPositionsR
         // as the failed refresh it is.
         const payload: unknown = await response.json().catch(() => null);
         if (cancelled) return;
+        if (response.status === 502 && attempt === 0) {
+          timer = setTimeout(() => void load(1), positionRefreshDelays[0]);
+          return;
+        }
         const shaped = payload && typeof payload === 'object' ? (payload as MeteoraPositionsResponse) : null;
-        setState((prev) => applyMeteoraPositionsResponse(prev, shaped));
+        if (!response.ok && shaped?.status === 'ok') throw new Error('Position refresh failed');
+        if (shaped?.status === 'ok') {
+          const { visible, pending } = meteoraPositionSync.reconcile(solana, null, shaped.positions);
+          setState(prev => applyMeteoraPositionsResponse(prev, { ...shaped, positions: visible }));
+          const delay = positionRefreshDelays[attempt];
+          if (pending && delay !== undefined) timer = setTimeout(() => void load(attempt + 1), delay);
+        } else {
+          setState((prev) => applyMeteoraPositionsResponse(prev, shaped));
+        }
       })
       .catch(() => {
         // Network failure, timeout or abort: no body at all.
@@ -99,11 +120,14 @@ export function useMeteoraPositions(solana: string | null): UseMeteoraPositionsR
         if (!cancelled) setLoading(false);
       });
 
+    void load(0);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
       controller.abort();
     };
   }, [identityKey, nonce, solana]);
 
+  if (identityRef.current !== identityKey) return { ...INITIAL_STATE, loading: !!solana, retry };
   return { positions: state.positions, totalPools: state.totalPools, hasMore: state.hasMore, loading, error: state.error, retry };
 }

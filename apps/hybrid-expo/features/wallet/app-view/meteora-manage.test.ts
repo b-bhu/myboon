@@ -71,6 +71,7 @@ interface WalletFixture {
   source: string;
   isPreparing: boolean;
   signAndSendTransaction: ((transaction: unknown) => Promise<unknown>) | null;
+  signTransaction?: (transaction: unknown) => Promise<unknown>;
   connection: unknown;
 }
 
@@ -142,6 +143,20 @@ describe('buildMeteoraPrepareContext', () => {
     assert.equal(typeof context.wallet.signAndSendTransaction, 'function');
     await context.wallet.signAndSendTransaction?.('tx-1');
     assert.deepEqual(sent, ['tx-1']);
+  });
+
+  it('passes through a sign-only wallet and rechecks the current account before sending', async () => {
+    const fixture = {
+      connected: true, address: SOL, source: 'privy', isPreparing: false, connection: null,
+      signAndSendTransaction: null, signTransaction: async (tx: unknown) => ({ signed: tx }),
+    };
+    let current = walletAt(fixture);
+    const context = buildMeteoraPrepareContext(POOL, FRESHNESS, current, () => current);
+    assert.equal(context.wallet.signAndSendTransaction, null);
+    assert.deepEqual(await context.wallet.signTransaction?.('tx'), { signed: 'tx' });
+    current = walletAt({ ...fixture, connected: false, address: null });
+    assert.equal(context.walletAddress, SOL);
+    assert.equal(context.getWalletSnapshot?.().connected, false);
   });
 
   it('maps a wallet that cannot sign-and-send to null, keeping its state', () => {

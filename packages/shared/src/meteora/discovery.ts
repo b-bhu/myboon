@@ -7,6 +7,8 @@
 // `packages/api/src/meteora/trades.ts`.
 
 export interface MeteoraPoolTrade {
+  paid?: { mint: string; amount: string } | null
+  received?: { mint: string; amount: string } | null
   txHash: string
   at: string
   side: 'buy' | 'sell'          // relative to the pool's base token

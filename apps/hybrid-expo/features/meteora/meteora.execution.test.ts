@@ -34,16 +34,18 @@ function transaction(requiredSigner?: Keypair): Transaction {
   }));
 }
 
+function status(confirmationStatus: SignatureStatus['confirmationStatus'] = 'confirmed'): SignatureStatus {
+  return { slot: 1, confirmations: 1, confirmationStatus, err: null };
+}
+
 class FakeConnection implements MeteoraExecutionConnection {
   latestCalls = 0;
   simulateCalls = 0;
-  confirmCalls = 0;
   statusCalls = 0;
+  polled: string[] = [];
   blockHeight = 1;
   simulationErrors: unknown[] = [];
-  confirmationErrors: unknown[] = [];
-  confirmationThrows: unknown[] = [];
-  statuses: (SignatureStatus | null)[] = [];
+  statuses: (SignatureStatus | Error | null)[] = [];
   events: string[] = [];
   simulatedTransactions: Transaction[] = [];
 
@@ -68,21 +70,13 @@ class FakeConnection implements MeteoraExecutionConnection {
     };
   }
 
-  async confirmTransaction() {
-    this.confirmCalls += 1;
-    this.events.push(`confirm:${this.confirmCalls}`);
-    const thrown = this.confirmationThrows[this.confirmCalls - 1];
-    if (thrown) throw thrown;
-    return {
-      value: {
-        err: this.confirmationErrors[this.confirmCalls - 1] ?? null,
-      },
-    };
-  }
-
-  async getSignatureStatuses() {
+  async getSignatureStatuses(signatures: string[], config?: { searchTransactionHistory?: boolean }) {
     this.statusCalls += 1;
-    return { value: [this.statuses[this.statusCalls - 1] ?? null] };
+    assert.equal(config?.searchTransactionHistory, true);
+    this.polled.push(...signatures);
+    const next = this.statuses.length ? this.statuses.shift()! : status();
+    if (next instanceof Error) throw next;
+    return { value: [next] };
   }
 
   async getBlockHeight() {
@@ -181,7 +175,7 @@ async function testSequentialHappyPathAndRequiredSigner(): Promise<void> {
   assert.equal(walletCalls, 2);
   assert.equal(connection.latestCalls, 2);
   assert.equal(connection.simulateCalls, 2);
-  assert.equal(connection.confirmCalls, 2);
+  assert.deepEqual(connection.polled, ['signature-1', 'signature-2']);
   assert.notEqual(
     connection.simulatedTransactions[0]?.recentBlockhash,
     connection.simulatedTransactions[1]?.recentBlockhash,
@@ -226,7 +220,7 @@ async function testSimulationFailureBlocksWallet(): Promise<void> {
   assert.equal(response.status, 'simulation_failed');
   assert.equal(response.error?.code, 'SIMULATION_FAILED');
   assert.equal(walletCalls, 0);
-  assert.equal(connection.confirmCalls, 0);
+  assert.equal(connection.statusCalls, 0);
 }
 
 async function testExpiryBeforeBuildAndBlockhashExpiry(): Promise<void> {
@@ -333,9 +327,45 @@ async function testPartialCompletion(): Promise<void> {
   assert.equal(response.pending?.status, 'partially_complete');
 }
 
+async function testHttpPolling(): Promise<void> {
+  const connection = new FakeConnection();
+  connection.statuses = [new Error('temporary RPC outage'), null, status('processed'), status(), status('finalized')];
+  const execution = createMeteoraExecutionController({
+    connection, commitment: 'finalized', confirmationPollIntervalMs: 1, confirmationTimeoutMs: 1000,
+    pendingStorage: createMemoryMeteoraPendingStorage(),
+  });
+  const response = await execution.execute(request());
+  assert.equal(response.status, 'complete');
+  assert.deepEqual(connection.polled, Array(5).fill('signature-default'));
+  assert.equal(connection.latestCalls, 1);
+  assert.deepEqual(response.signatures, ['signature-default']);
+}
+
+async function testExpiryAfterSubmissionRechecksHistory(): Promise<void> {
+  for (const lands of [true, false]) {
+    const connection = new FakeConnection();
+    connection.statuses = [null, lands ? status() : null];
+    const response = await controller(connection).execute(request({
+      onProgress: update => {
+        if (update.stage === 'submitted') connection.blockHeight = 102;
+      },
+    }));
+    assert.equal(response.status, lands ? 'complete' : 'confirmation_unknown');
+    assert.deepEqual(connection.polled, ['signature-default', 'signature-default']);
+    if (!lands) assert.equal(response.pending?.steps[0]?.status, 'confirmation_unknown');
+  }
+}
+
+async function testHungStatusReadIsBounded(): Promise<void> {
+  const connection = new FakeConnection();
+  connection.getSignatureStatuses = () => new Promise(() => {});
+  const response = await controller(connection).execute(request());
+  assert.equal(response.status, 'confirmation_unknown');
+  assert.equal(response.pending?.steps[0]?.signature, 'signature-default');
+}
+
 async function testUnknownConfirmationNeverResendsAndCanRecover(): Promise<void> {
   const connection = new FakeConnection();
-  connection.confirmationThrows = [new Error('RPC timeout')];
   connection.statuses = [null, null];
   const store = createMeteoraPendingStore(createMemoryMeteoraPendingStorage());
   let walletCalls = 0;
@@ -369,6 +399,11 @@ async function testUnknownConfirmationNeverResendsAndCanRecover(): Promise<void>
     network: 'devnet',
   });
   assert.equal(recovered.status, 'confirmation_unknown');
+  const confirmed = await execution.recover(saved, {
+    walletAddress: walletKeypair.publicKey.toBase58(),
+    network: 'devnet',
+  });
+  assert.equal(confirmed.status, 'complete');
   assert.equal(walletCalls, 1);
   assert.equal(connection.latestCalls, 1);
 }
@@ -598,7 +633,7 @@ async function testStartedMultiStepPlanContinuesPastPreviewExpiry(): Promise<voi
 
 async function testOnchainFailureAndSyncPending(): Promise<void> {
   const failedConnection = new FakeConnection();
-  failedConnection.confirmationErrors = [{ InstructionError: [0, 'Custom'] }];
+  failedConnection.statuses = [{ ...status(), err: { InstructionError: [0, 'Custom'] } }];
   const failed = await controller(failedConnection).execute(request());
   assert.equal(failed.status, 'onchain_failed');
   assert.equal(failed.error?.code, 'ONCHAIN_FAILED');
@@ -698,6 +733,21 @@ async function main(): Promise<void> {
   await testExpiryBeforeBuildAndBlockhashExpiry();
   await testWalletRejectionAndMissingSigner();
   await testPartialCompletion();
+  await testHttpPolling();
+  const abort = new AbortController();
+  const cancelled = new FakeConnection();
+  cancelled.getSignatureStatuses = async () => {
+    abort.abort();
+    return new Promise<never>(() => {});
+  };
+  const interrupted = await createMeteoraExecutionController({
+    connection: cancelled, confirmationSignal: abort.signal,
+    pendingStorage: createMemoryMeteoraPendingStorage(),
+  }).execute(request());
+  assert.equal(interrupted.status, 'confirmation_unknown');
+  assert.deepEqual(interrupted.signatures, ['signature-default']);
+  await testExpiryAfterSubmissionRechecksHistory();
+  await testHungStatusReadIsBounded();
   await testUnknownConfirmationNeverResendsAndCanRecover();
   await testDuplicateAndWalletScopeGuards();
   await testCrossControllerMutexAndPreparedPersistence();

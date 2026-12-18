@@ -23,6 +23,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { meteoraClient } from '@/features/meteora/meteora.client';
+import { meteoraPositionSync, positionRefreshDelays } from '@/features/meteora/meteora.position-sync';
 import { MeteoraManageSheet } from '@/features/wallet/app-view/MeteoraManageSheet';
 import { semantic, tokens } from '@/theme';
 import type { MeteoraPoolDetail, MeteoraPosition } from '@myboon/shared/meteora';
@@ -36,8 +37,10 @@ import {
 export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
   pool,
   walletAddress,
+  refreshNonce = 0,
 }: {
   pool: MeteoraPoolDetail;
+  refreshNonce?: number;
   /** The wallet's Solana address; null (not connected) hides the block. */
   walletAddress: string | null;
 }) {
@@ -58,23 +61,37 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
     const identityKey = `${pool.address}:${walletAddress ?? ''}`;
     const identityChanged = identityRef.current !== identityKey;
     identityRef.current = identityKey;
-    setPositions(null);
-    if (identityChanged) setManaged(null);
+    if (identityChanged) {
+      setManaged(null);
+      setPositions(null);
+    }
     if (!pool.address || !walletAddress) return undefined;
-    meteoraClient
-      .getPositions(pool.address, walletAddress, { status: 'open', page: 1, pageSize: 20 })
-      .then((result) => {
+    const wallet = walletAddress;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Apply a confirmed close before waiting for the indexer, even when
+    // the subsequent read fails. Keep the result sheet mounted.
+    setPositions(current => current && meteoraPositionSync.reconcile(wallet, pool.address, current).visible);
+    async function load(attempt: number) {
+      try {
+        const result = await meteoraClient.getPositions(pool.address, wallet, {
+          status: 'open', page: 1, pageSize: 20, refresh: true,
+        });
         if (cancelled) return;
-        setPositions(result.data.items);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setPositions(null);
-      });
+        const { visible, pending } = meteoraPositionSync.reconcile(wallet, pool.address, result.data.items);
+        setPositions(visible);
+        const delay = positionRefreshDelays[attempt];
+        if (pending && delay !== undefined) timer = setTimeout(() => void load(attempt + 1), delay);
+      } catch {
+        // Keep the last good rows when a provider is unavailable.
+        if (!cancelled && attempt === 0) timer = setTimeout(() => void load(1), positionRefreshDelays[0]);
+      }
+    }
+    void load(0);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [pool.address, walletAddress, refreshKey]);
+  }, [pool.address, walletAddress, refreshKey, refreshNonce]);
 
   const rows = useMemo(
     () => (positions === null ? [] : meteoraPoolPositionRows(positions)),
