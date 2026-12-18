@@ -87,6 +87,10 @@ export function meteoraPoolPositionToWallet(
 ): WalletMeteoraPosition {
   return {
     address: position.address,
+    activeBinId: position.activeBinId,
+    activePrice: position.activePrice === null ? null : parseNumber(position.activePrice),
+    balances: position.balances,
+    unclaimedFees: position.unclaimedFees,
     poolAddress,
     poolName,
     minPrice: parseNumber(position.minPrice),

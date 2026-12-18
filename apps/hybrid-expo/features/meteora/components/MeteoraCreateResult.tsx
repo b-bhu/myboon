@@ -68,7 +68,7 @@ export function MeteoraCreateResult({
       {/* Mock `.note-row` (full bleed against the sheet's 12px padding):
           bold title, dim message, hairline under. */}
       <View style={styles.strip}>
-        <Text style={styles.stripTitle} selectable>{view.title}</Text>
+        <Text style={styles.stripTitle} selectable>{kind === 'syncing' ? 'Confirmed · Updating position' : view.title}</Text>
         <Text style={styles.stripMessage} selectable>{view.message}</Text>
       </View>
 

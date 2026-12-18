@@ -1,30 +1,11 @@
-/**
- * Pool detail — the "Your positions here" block (issue #1098; frame
- * `Pool detail > top` in docs/design/meteora.mock.html, commit acc49182,
- * the `.sech` header and the two `.lrow` rows).
- *
- * Under the chart (the MarketScreen `positionsBody` slot), one 60 px row per
- * open position the wallet holds in this pool: the range in prices, the
- * "In range" / "Out of range" word, the position's P&L only when it is
- * available, and a Manage action. Data comes from the existing
- * `meteoraClient.getPositions` read for a pool and wallet; Manage opens the
- * existing `MeteoraManageSheet` (#903) unchanged. Manage's after-action
- * reload re-runs this read, so a confirmed close removes its row.
- *
- * Hidden, with no empty box and no effect on the rest of the screen, when
- * the wallet is not connected, the read fails, or the pool holds none of
- * the wallet's positions. The P&L cell sits where the mock drew the
- * position value: Meteora reports value per pool, not per position (the
- * 8 Dec 2026 decision), so no value is shown and no per-position number
- * is invented.
- */
-
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { meteoraClient } from '@/features/meteora/meteora.client';
 import { meteoraPositionSync, positionRefreshDelays } from '@/features/meteora/meteora.position-sync';
-import { MeteoraManageSheet } from '@/features/wallet/app-view/MeteoraManageSheet';
+import { MeteoraPositionRoute } from '@/features/wallet/app-view/MeteoraPositionDetail';
+import { shortPosition } from '@/features/wallet/app-view/meteora-positions-view';
+import { usd } from '@/features/wallet/app-view/meteora-top';
 import { semantic, tokens } from '@/theme';
 import type { MeteoraPoolDetail, MeteoraPosition } from '@myboon/shared/meteora';
 import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
@@ -46,6 +27,8 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
 }) {
   const [positions, setPositions] = useState<MeteoraPosition[] | null>(null);
   const [managed, setManaged] = useState<WalletMeteoraPosition | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [more, setMore] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   // The pool+wallet the held sheet belongs to: an identity change drops the
   // sheet (a stale position must not manage under a different wallet), while
@@ -78,10 +61,13 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
         });
         if (cancelled) return;
         const { visible, pending } = meteoraPositionSync.reconcile(wallet, pool.address, result.data.items);
-        setPositions(visible);
+        setFailed(result.freshness.state === 'stale');
+        setMore(result.data.hasNext);
+        setPositions(visible.filter(item => !item.isClosed));
         const delay = positionRefreshDelays[attempt];
         if (pending && delay !== undefined) timer = setTimeout(() => void load(attempt + 1), delay);
       } catch {
+        if (!cancelled) setFailed(true);
         // Keep the last good rows when a provider is unavailable.
         if (!cancelled && attempt === 0) timer = setTimeout(() => void load(1), positionRefreshDelays[0]);
       }
@@ -111,10 +97,12 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
   // claimed-and-closed position drops out of the rows when it lands.
   const reloadAfterAction = useCallback(() => setRefreshKey((key) => key + 1), []);
 
-  if (rows.length === 0 && managed === null) return null;
+  if (!failed && rows.length === 0 && managed === null) return null;
 
   return (
     <>
+      {failed && <Pressable onPress={reloadAfterAction} accessibilityRole="button"><Text style={styles.manageText}>Positions unavailable · Retry</Text></Pressable>}
+      {more && <Text style={styles.range}>Only the first page is shown.</Text>}
       {rows.length === 0 ? null : (
         <View>
           {/* Mock ".sech": the 32px label with the open-position count. */}
@@ -128,7 +116,7 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
               style={[styles.row, index === 0 && styles.rowFirst]}
             >
               <Text numberOfLines={1} style={styles.range}>
-                {row.rangePrice}
+                {shortPosition(row.address)} · {row.rangePrice}
               </Text>
               {row.rangeWord === null ? null : (
                 <Text
@@ -138,36 +126,25 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
                   {row.rangeWord}
                 </Text>
               )}
-              {/* Mock ".b" cell: the mock drew the position value here; the
-                  8 Dec decision puts the P&L in its place, only when known. */}
-              <Text
-                style={[styles.pnl, row.pnlTone === 'up' && styles.pnlUp, row.pnlTone === 'down' && styles.pnlDown]}
-              >
-                {row.pnl ?? ''}
+              <Text style={styles.pnl}>
+                {positions?.[index]?.balances?.totalUsd == null ? '—' : usd(positions[index].balances.totalUsd)}
               </Text>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Manage position at ${row.rangePrice}`}
+                accessibilityLabel={`View position at ${row.rangePrice}`}
                 hitSlop={8}
                 onPress={() => handleManage(row)}
                 style={({ pressed }) => [styles.manage, pressed && styles.pressed]}
               >
-                <Text style={styles.manageText}>{'Manage'}</Text>
+                <Text style={styles.manageText}>{'View'}</Text>
               </Pressable>
             </View>
           ))}
         </View>
       )}
-      {managed === null ? null : (
-        <MeteoraManageSheet
-          position={managed}
-          // Per-position value is not in Meteora's data: the sheet's
-          // value-dependent lines show the no-data glyph instead.
-          valueUsd={null}
-          onClose={() => setManaged(null)}
-          onChanged={reloadAfterAction}
-        />
-      )}
+      {managed && walletAddress && <MeteoraPositionRoute target={{
+        walletAddress, poolAddress: managed.poolAddress, poolName: managed.poolName, address: managed.address,
+      }} onBack={() => setManaged(null)} stale={failed} onChanged={reloadAfterAction} />}
     </>
   );
 });

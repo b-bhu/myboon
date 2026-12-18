@@ -33,6 +33,42 @@ import { meteoraPoolRangePriceLabel } from '@/features/meteora/meteora.pool-posi
 
 import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
 
+export type PositionTarget = {
+  walletAddress: string;
+  poolAddress: string;
+  poolName: string;
+  address?: string;
+  confirmed?: boolean;
+};
+
+export function selectPosition(target: PositionTarget, wallet: string | null, rows: WalletMeteoraPosition[]) {
+  if (!wallet || wallet !== target.walletAddress) return { state: 'disconnected' } as const;
+  const matching = rows.filter(row => row.poolAddress === target.poolAddress && row.address);
+  if (!target.address) return { state: 'picker', rows: matching } as const;
+  const position = matching.find(row => row.address === target.address);
+  if (position) return { state: 'selected', position } as const;
+  return { state: target.confirmed ? 'indexing' : 'missing' } as const;
+}
+
+export function positionFacts(row: WalletMeteoraPosition) {
+  const { lowerBinId, upperBinId, activeBinId, activePrice } = row;
+  const bins = Number.isInteger(lowerBinId) && Number.isInteger(upperBinId) && upperBinId >= lowerBinId
+    ? upperBinId - lowerBinId + 1 : null;
+  const price = activePrice && Number.isFinite(activePrice) && activePrice > 0 ? activePrice : null;
+  const status = !bins || price === null || activeBinId == null || !Number.isInteger(activeBinId)
+    ? 'Unknown' : activeBinId >= lowerBinId && activeBinId <= upperBinId ? 'In range' : 'Out of range';
+  function distance(edge: number | null) {
+    if (!edge || edge <= 0 || !price) return null;
+    const pct = (edge / price - 1) * 100;
+    return Number.isFinite(pct) ? pct : null;
+  }
+  return { bins, price, status, lower: distance(row.minPrice), upper: distance(row.maxPrice) };
+}
+
+export function shortPosition(address: string) {
+  return address.length > 12 ? address.slice(0, 5) + '…' + address.slice(-5) : address;
+}
+
 /** One pool's positions, in list order; `poolName` is the first position's. */
 export interface MeteoraPositionsGroup {
   /** Positions grouped by this address, first-seen order across the list. */

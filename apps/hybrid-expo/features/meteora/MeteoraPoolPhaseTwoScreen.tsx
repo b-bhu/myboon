@@ -54,6 +54,8 @@ import {
 } from '@/features/meteora/components/MeteoraCostBanner';
 import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
 import { MeteoraPoolPositions } from '@/features/meteora/components/MeteoraPoolPositions';
+import { MeteoraPositionRoute } from '@/features/wallet/app-view/MeteoraPositionDetail';
+import type { PositionTarget } from '@/features/wallet/app-view/meteora-positions-view';
 import { meteoraPositionSync } from '@/features/meteora/meteora.position-sync';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
 import { MeteoraPositionReviewStep } from '@/features/meteora/components/MeteoraPositionReviewStep';
@@ -169,7 +171,7 @@ export type MeteoraScreenWalletOverride = ReturnType<typeof useWallet>;
  * Set once from the execution's final state (confirmed reads success, a
  * thrown error reads error); the running action carries no result.
  */
-type MeteoraPoolResult = { kind: MeteoraCreateResultKind; message: string };
+type MeteoraPoolResult = { target?: PositionTarget; kind: MeteoraCreateResultKind; message: string };
 
 export function MeteoraPoolPhaseTwoScreen({
   poolAddress,
@@ -300,6 +302,10 @@ export function MeteoraPoolPhaseTwoScreen({
   const [operationExplorerUrl, setOperationExplorerUrl] = useState<string | null>(null);
   // #1163: the sheet's result view — the review close effect keeps the
   // review, the result view takes the sheet's content while this stands.
+  const [receipt, setReceipt] = useState<PositionTarget | null>(null);
+  useEffect(() => {
+    if (receipt && receipt.walletAddress !== wallet.address) setReceipt(null);
+  }, [receipt, wallet.address]);
   const [result, setResult] = useState<MeteoraPoolResult | null>(null);
   // #1163: the result's exits ("View position", "Back to pool", "Close",
   // "Close and check the position") close MarketScreen's sheet, which closes
@@ -1600,13 +1606,17 @@ export function MeteoraPoolPhaseTwoScreen({
       if ((result.state === 'confirmed' || result.state === 'syncing') && result.resourceAddress && !addModePosition
         && preview.kind === 'position' && context.walletAddress) {
         meteoraPositionSync.confirmed({
-          wallet: context.walletAddress, pool: pool.address, address: result.resourceAddress, state: 'opened',
+          wallet: context.walletAddress, pool: pool.address, address: result.resourceAddress, state: 'opened', signature: result.signature,
         });
       }
       if (result.state === 'confirmed' || result.state === 'syncing') notifyWalletDataChanged();
       // #1163: the result stays in the sheet — confirmed reads success, the
       // other adapter states carry their own words as kind.
       setResult({
+        target: context.walletAddress && preview.kind === 'position' ? {
+          walletAddress: context.walletAddress, poolAddress: pool.address, poolName: pool.pair,
+          address: result.resourceAddress ?? positionAddress ?? undefined, confirmed: true,
+        } : undefined,
         kind: result.state === 'confirmed' ? 'success' : result.state,
         message: result.message,
       });
@@ -1826,7 +1836,8 @@ export function MeteoraPoolPhaseTwoScreen({
   /** "View position": close the sheet and open the Wallet's Meteora view. */
   function handleResultViewPosition() {
     dismissSuccessResult();
-    router.navigate({ pathname: '/', params: { openApp: 'meteora' } });
+    if (result?.target && result.target.walletAddress === wallet.address) setReceipt(result.target);
+    else router.navigate({ pathname: '/', params: { openApp: 'meteora' } });
   }
 
   /** "Back to pool": close the sheet; the pool screen's "Your positions
@@ -1853,6 +1864,10 @@ export function MeteoraPoolPhaseTwoScreen({
   /** "Close and check the position" (partial, syncing, submitted): close the
    * sheet and open the Wallet's Meteora view; no second submit is possible. */
   function handleResultCloseAndCheck() {
+    if (result?.kind === 'syncing' && result.target) {
+      handleResultViewPosition();
+      return;
+    }
     setResult(null);
     setReview(null);
     setResultDismiss(true);
@@ -2471,12 +2486,16 @@ export function MeteoraPoolPhaseTwoScreen({
             under the could-not-load strip. */}
         <View style={dimmedUnderStrip ? styles.dimmedBlock : undefined}>
           {walletReady && wallet.address ? (
+            <>
+            {receipt && <MeteoraPositionRoute target={receipt} onBack={() => setReceipt(null)}
+              onChanged={notifyWalletDataChanged} />}
             <MeteoraPoolPositions
               key={`${pool.address}:${wallet.address}`}
               pool={pool}
               walletAddress={wallet.address}
               refreshNonce={walletBalanceNonce}
             />
+            </>
           ) : null}
         </View>
       </View>
