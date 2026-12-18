@@ -1,9 +1,10 @@
-import { MarketCredit, MarketCreditGroup, useMarketCredit } from '@/components/MarketCredit';
+import { MarketCredit, useMarketCredit } from '@/components/MarketCredit';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { MarketHistory } from '@myboon/shared/market-data';
-import type { MeteoraPoolTradesResponse } from '@myboon/shared/meteora/discovery';
-import type { TokenSafetyResponse } from '@myboon/shared/tokens';
+import type { MeteoraLiquidityActivity, MeteoraPoolTradesResponse } from '@myboon/shared/meteora/discovery';
+import { activityFeed, activityPath, activityTabs, type ActivityPair, type ActivityTab } from '../meteora.activity';
+import { PoolTabs } from './pool-charts';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { change24h, EXPECTED, historyWindow, HOUR, poolCloses, sampledRange, type PoolPair } from '../meteora.sampled-range';
 import { METEORA_COLORS as color } from '../meteora.theme';
@@ -86,40 +87,68 @@ export function SampledRange({ pair, min, max, compact = false }: {
   </View>;
 }
 
-function Safety({ token }: { token: Token }) {
-  const { data, state, retry } = useRead<TokenSafetyResponse>('/tokens/' + encodeURIComponent(token.address) + '/safety');
-  const safe = data?.status === 'ok' && data.safety?.token?.address === token.address && Array.isArray(data.safety.flags)
-    ? data.safety : null;
-  useMarketCredit(!!safe);
-  return <Line text={token.symbol + ' · ' + (safe && data?.status === 'ok'
-    ? [safe.risk === 'unknown' ? 'Risk unknown' : safe.risk + ' risk', ...safe.flags.map(flag => flag.label),
-      data.stale ? 'Stale' : new Date(data.fetchedAt).toLocaleTimeString()].join(' · ') : state)}
-    retry={(!safe || (data?.status === 'ok' && data.stale)) && state !== 'Loading…' ? retry : undefined} />;
+export function PoolActivity(pair: ActivityPair) {
+  const [tab, setTab] = useState<ActivityTab>('Recent trades');
+  const [opened, setOpened] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
+  // Mount the second feed on demand. Retry and response state remain local to each tab.
+  return <View>
+    <PoolTabs options={activityTabs} value={tab} select={next => {
+      if (next === 'Liquidity activity') setOpened(true);
+      setNow(Date.now());
+      setTab(next);
+    }} />
+    {activityTabs.map(name => name === 'Recent trades' || opened ?
+      <View key={pair.pool + name} style={name === tab ? undefined : { display: 'none' }}>
+        <ActivityPanel pair={pair} tab={name} now={now} />
+      </View> : null)}
+  </View>;
 }
 
-type Token = { address: string; symbol: string };
-export function PoolActivity({ pool, x, y }: { pool: string; x: Token; y: Token }) {
-  const { data, state, retry } = useRead<MeteoraPoolTradesResponse>('/meteora/pools/' + encodeURIComponent(pool) + '/trades?limit=5');
-  const trades = data?.status === 'ok' && Array.isArray(data.trades) ? data.trades : null;
-  return <View style={styles.context}>
-    <MarketCreditGroup style={styles.note}>
-    <Text style={styles.title}>Token safety</Text>
-    <Safety token={x} />
-    <Safety token={y} />
-    <Text style={styles.title}>Recent trades</Text>
-    {!trades ? <Line text={state} retry={state === 'Loading…' ? undefined : retry} /> : <>
-      {data?.status === 'ok' && data.stale && <Line text="Stale" retry={retry} />}
-      {trades.length === 0 && <Line text="No recent trades" retry={retry} />}
-      {trades.map((trade, index) => <Line key={trade.txHash + index}
-        text={[trade.side, Number.isFinite(trade.valueUsd) ? '$' + trade.valueUsd!.toFixed(2) : '—',
-          new Date(trade.at).toLocaleTimeString()].join('   ·   ')} />)}
+function ActivityPanel({ pair, tab, now }: { pair: ActivityPair; tab: ActivityTab; now: number }) {
+  const { data, state, retry } = useRead<MeteoraPoolTradesResponse | MeteoraLiquidityActivity>(activityPath(pair.pool, tab));
+  const feed = activityFeed(pair, tab, data, now);
+  return <View accessibilityLiveRegion="polite">
+    {tab === 'Liquidity activity' && <Text style={styles.note}>
+      Recent finalized transactions only{feed?.partial ? ' · Partial scan' : ''}
+    </Text>}
+    {!feed ? <Line text={state} retry={state === 'Loading…' ? undefined : retry} /> : <>
+      {feed.stale && <Line text={'Stale · ' + feed.stale} retry={retry} />}
+      {feed.empty && <Line text={feed.empty} retry={retry} />}
+      {feed.rows.map(row => {
+        const liquidity = 'deposit' in row;
+        return <Pressable key={row.key} accessibilityRole="link" accessibilityHint="Open transaction in Solana Explorer"
+          style={styles.transaction}
+          onPress={() => void Linking.openURL('https://explorer.solana.com/tx/' + encodeURIComponent(row.signature)).catch(() => {
+            Alert.alert('Could not open the transaction');
+          })}>
+          <View style={styles.line}>
+            <Text style={styles.heading}>
+              <Text style={liquidity ? { color: row.deposit ? color.positive : color.negative } : undefined}>{row.title}</Text>
+              {liquidity && <Text style={styles.identity}>  {row.identity}</Text>}
+            </Text>
+            <Text style={liquidity ? styles.title : styles.note}>{liquidity ? row.value : row.age}</Text>
+          </View>
+          <View style={styles.line}>
+            <Text style={[styles.note, styles.detail]}>{row.detail}</Text>
+            <Text style={styles.note}>{liquidity ? row.age : row.value}</Text>
+          </View>
+        </Pressable>;
+      })}
+      {tab === 'Recent trades' && <MarketCredit style={styles.note} sources="coingecko" standalone />}
     </>}
-    {trades && <MarketCredit style={styles.note} sources="coingecko" />}
-    </MarketCreditGroup>
   </View>;
 }
 
 const styles = StyleSheet.create({
+  transaction: { borderBottomWidth: StyleSheet.hairlineWidth, borderColor: color.border, paddingVertical: 10, gap: 4 },
+  heading: { flex: 1, color: color.text, fontSize: 13, fontWeight: '700' },
+  identity: { fontFamily: 'monospace', fontWeight: '400', fontSize: 12, color: color.textDim },
+  detail: { flex: 1 },
   context: { gap: 5, paddingVertical: 10 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   title: { color: color.text, fontWeight: '700', fontSize: 13 },
