@@ -1,15 +1,8 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MyBoon Design Language · v1</title>
+<link rel="stylesheet" href="shared/tokens.css">
 <style>
-:root{
---walletCore:#031F2C;--ground:#063343;--surface:#073B4C;--surface2:#083D50;--lift:#0A4A60;--border:#185A70;
---bone:#F5FAFC;--dim:#9CB8C2;--faint:#6B95A1;--primary:#118AB2;--viridian:#06D6A0;--gold:#FFD166;--vermillion:#EF476F;
---app-brand:#F2994A;
---s4:4px;--s8:8px;--s12:12px;--s16:16px;--s24:24px;--s32:32px;
---r-card:8px;--r-btn:6px;--r-sheet:12px;--r-chip:4px;
---t34:34px;--t28:28px;--t20:20px;--t18:18px;--t15:15px;--t14:14px;--t12:12px;--t11:11px;
---sans:Roboto,system-ui,-apple-system,"Segoe UI",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,"DejaVu Sans Mono",monospace;
-}
+
 *{box-sizing:border-box}
 body{margin:0;background:var(--walletCore);color:var(--bone);font-family:var(--sans);font-size:var(--t15)}
 .m{font-family:var(--mono)}
@@ -123,12 +116,12 @@ section h3{font-size:var(--t20);margin:0 0 var(--s12);font-weight:600}
 <button type="button" role="tab" id="app-tab-wallet" aria-selected="false" aria-controls="app-preview" tabindex="-1" data-i="2">Wallet</button>
 <button type="button" role="tab" id="app-tab-connect" aria-selected="false" aria-controls="app-preview" tabindex="-1" data-i="3">Connect</button>
 </div>
-<iframe id="app-preview" title="Feed layout" role="tabpanel" aria-labelledby="app-tab-feed" scrolling="no" src="feed.html?proto&amp;embed=1"></iframe>
+<iframe name="language" id="app-preview" title="Feed layout" role="tabpanel" aria-labelledby="app-tab-feed" scrolling="no" src="feed.html?embed=1"></iframe>
 </div>
 <div class="spec"><h3>Application layout</h3><ul>
 <li>Feed, Apps, Wallet, and Connect are the existing screens, shown here so this page is the place to review them.</li>
 <li>The control above switches screens. On Feed, Apps, and Wallet the tab bar inside the phone does the same. Connect runs in the frame: email, code, resend, and export stay on this page.</li>
-<li>The screen files remain the source. New one-off files are not added for UX work in this folder.</li>
+<li><a href="index.html">Browse all screens and examples</a></li>
 </ul><div class="tok">feed.html · apps.html · wallet.html · wallet-connect/index.html</div></div>
 </section>
 
@@ -346,9 +339,9 @@ knob.addEventListener('pointerup',e=>{const d=e.clientX-x0;x0=null;if(d>=max-4){
 <script>
 (function(){
 const tabs=[
- {id:'feed',src:'feed.html?proto&embed=1',title:'Feed layout',tab:'app-tab-feed'},
- {id:'apps',src:'apps.html?proto&embed=1',title:'Apps layout',tab:'app-tab-apps'},
- {id:'wallet',src:'wallet.html?proto&embed=1',title:'Wallet layout',tab:'app-tab-wallet'},
+ {id:'feed',src:'feed.html?embed=1',title:'Feed layout',tab:'app-tab-feed'},
+ {id:'apps',src:'apps.html?embed=1',title:'Apps layout',tab:'app-tab-apps'},
+ {id:'wallet',src:'wallet.html?embed=1',title:'Wallet layout',tab:'app-tab-wallet'},
  {id:'connect',src:'wallet-connect/index.html?embed=1',title:'Wallet connect',tab:'app-tab-connect'}
 ];
 const list=document.getElementById('app-tabs'),frame=document.getElementById('app-preview');
@@ -383,16 +376,9 @@ list.addEventListener('keydown',function(e){
  select(n,true);
 });
 addEventListener('message',function(e){
- if(e.source!==frame.contentWindow||!e.data||typeof e.data!=='object')return;
- if(e.data.t==='mb-scroll')scrollBy(0,e.data.y);
- if(e.data.t==='mb-nav'){
-  const i=tabs.findIndex(function(t){return t.id===e.data.tab});
-  if(i>=0)select(i,false);
- }
- if(e.data.t==='mb-size'){
-  const h=Math.min(1400,Math.max(720,Number(e.data.h)||0));
-  if(Math.abs((parseInt(frame.style.height,10)||0)-h)>1)frame.style.height=h+'px';
- }
+ if(e.source!==frame.contentWindow || e.data?.t!=='mb-nav')return;
+ const i=tabs.findIndex(t=>t.id===e.data.tab);
+ if(i>=0)select(i,false);
 });
 })();
 </script>
@@ -401,17 +387,16 @@ addEventListener('message',function(e){
     <div style="display:flex;align-items:center;flex-wrap:wrap;gap:24px">
       <div style="display:flex;align-items:center;gap:12px">
         <img src="ref/wordmark.png" alt="" width="420" height="218" style="height:28px;width:auto">
-        <div style="font-size:13px"><b>MyBoon Design</b><br>Current design reference · 17 Nov 2026</div>
+        <div style="font-size:13px"><b>MyBoon Design</b><br>Foundations and components</div>
       </div>
       <nav style="display:flex;gap:20px;margin-left:auto;flex-wrap:wrap" aria-label="Design reference">
-        <a href="index.html" style="color:var(--dim);text-decoration:none">Index</a>
-        <a href="app.html" style="color:var(--dim);text-decoration:none">App prototype</a>
-        <a href="demos.html" style="color:var(--dim);text-decoration:none">Demos</a>
+        <a href="index.html" style="color:var(--dim);text-decoration:none">Screens</a>
+        <a href="index.html#demos" style="color:var(--dim);text-decoration:none">Demos</a>
         <a href="DESIGN.md" target="_blank" rel="noopener" style="color:var(--dim);text-decoration:none">DESIGN.md</a>
       </nav>
     </div>
-    <p style="margin:24px 0 0;color:var(--dim);font-size:12px">Current design reference · 17 Nov 2026</p>
+    <p style="margin:24px 0 0;color:var(--dim);font-size:12px">Foundations and components</p>
   </div>
 </footer>
-  <script src="site.js" defer></script>
+
 </body></html>

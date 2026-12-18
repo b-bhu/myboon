@@ -1,0 +1,74 @@
+@font-face {
+  font-family: Bricolage;
+  src: url(bricolage-800.woff2);
+  font-weight: 800;
+  font-display: swap;
+}
+main {
+  position: relative; isolation: isolate; overflow: hidden;
+  min-height: max(680px,100svh); display: grid; grid-template-rows: auto 1fr;
+}
+.dawn {
+  position: absolute; z-index: -2; width: 100%; height: 100%;
+  object-fit: cover; object-position: 50% center;
+}
+main::before {
+  content: ''; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(to right,#031f2c50 0%,#031f2cb8 32%,transparent 49%);
+}
+nav { justify-content: flex-start }
+.mark { margin-right: 0 }
+.action { border-radius: 40px; padding: 0 28px }
+.action.install { margin-left: auto; background: var(--ink); color: var(--bone) }
+.install img { filter: none }
+.cover { display: grid; align-content: center; padding-block: 50px 120px }
+.pages { max-width: 45% }
+.pages section { animation: arrive .36s ease-out; scroll-margin-top: 16px }
+@keyframes arrive {
+  from { opacity: 0; transform: translateY(10px) }
+  to { opacity: 1; transform: translateY(0) }
+}
+h1,h2 { font: 800 min(5.13vw,82px)/1 Bricolage,sans-serif; letter-spacing: -.045em }
+h1:focus,h2:focus { outline: none }
+h1 span { font-size: 2.25em; line-height: .97; letter-spacing: -.055em; display: inline-block; padding-bottom: .11em }
+h2 { font-size: min(4.95vw,79px) }
+h1 span,h2 span { color: var(--sun) }
+.up { color: var(--up) }
+.pages p {
+  font-size: clamp(16px,1.35vw,20px); margin: 24px 0 32px; max-width: min(33ch,81%);
+  text-wrap: pretty;
+}
+.pages .action span { font: 24px/1 Body,sans-serif }
+small { font: 14px var(--mono); color: var(--sun); display: block; margin: 20px 0 14px }
+.back,.restart { font-size: 15px; min-height: 44px }
+.options { max-width: min(100%,320px) }
+.options button {
+  display: flex; justify-content: space-between; width: 100%; font-size: 19px;
+  padding-block: 14px; border-top: 1px solid var(--line);
+}
+.options span { color: var(--sun) }
+.restart { margin-top: 12px; color: var(--quiet) }
+@media(max-aspect-ratio: 3/2), (max-width: 1100px) {
+  .dawn { object-position: 41% center }
+  main::before { background: linear-gradient(to right,#031f2cbb 0%,#031f2cda 35%,transparent 54%) }
+}
+@media(max-width: 850px), (max-aspect-ratio: 11/10) {
+  main { grid-template-rows: auto 1fr auto; min-height: 100svh }
+  main::before { display: none }
+  .dawn {
+    position: relative; grid-row: 3; object-position: 88% center; height: min(89vw,52svh);
+    mask-image: linear-gradient(transparent,black 13%);
+  }
+  .cover { padding-block: 24px 0; align-content: center; grid-row: 2 }
+  nav { grid-row: 1 }
+  .action.install { background: var(--sun); color: var(--ink) }
+  .install img { filter: brightness(.2) }
+  .mark { margin-right: auto }
+  .action.install { margin-left: 0 }
+  .pages { max-width: 100% }
+  h1,h2 { font-size: clamp(38px,12.4vw,84px) }
+  h1 span { font-size: 1.8em }
+  .pages p { max-width: 38ch; font-size: 16px; margin: 16px 0 22px }
+  .pages section { padding-bottom: 10px }
+  small { margin-top: 10px; font-size: 12px }
+}

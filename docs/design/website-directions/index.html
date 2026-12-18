@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Two ways into MyBoon · Creative review</title>
+  <link rel="stylesheet" href="base.css">
+  <style>
+    body { margin: auto; width: min(92%,1280px); padding-bottom: 48px }
+    header,.tools,.choice { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+    header { padding-block: 20px; color: var(--quiet); font: 13px var(--mono) }
+    h1 { font-size: clamp(36px,5vw,72px); letter-spacing: -.065em; line-height: 1.04; margin: 32px 0 18px }
+    h1 span { color: var(--sun) }
+    p { color: #c4dbe0; max-width: 66ch; text-wrap: pretty }
+    header + p { margin-top: 26px }
+    main { display: grid; grid-template-columns: 1fr 1fr; gap: 4%; margin: 42px 0 54px }
+    article { min-width: 0 }
+    .preview {
+      width: 100%; overflow: hidden; aspect-ratio: 1366/768; border-radius: 12px;
+      outline: 1px solid var(--line); margin-bottom: 20px; position: relative;
+    }
+    iframe { display: block; border: none; background: var(--ink) }
+    .preview iframe { pointer-events: none; transform-origin: top left; width: 1366px; height: 768px }
+    .preview button { position: absolute; inset: 0; border-radius: 12px }
+    .preview:focus-within { outline: 3px solid var(--up) }
+    article:has(button:hover) .preview { outline-color: var(--sun) }
+    h2 { letter-spacing: -.05em; font-size: clamp(24px,2.5vw,38px); line-height: 1.1 }
+    .choice button { font: 700 16px var(--display); color: var(--sun); min-height: 44px; white-space: nowrap }
+    article p { margin-top: 12px; font-size: clamp(15px,1.2vw,18px) }
+    aside { border-top: 1px solid var(--line); padding-top: 30px }
+    aside h2 { margin-bottom: 14px }
+    aside p { max-width: 78ch }
+    aside p + p { margin-top: 14px }
+    aside small { display: block; margin-top: 20px; color: var(--quiet) }
+    dialog { width: 100%; height: 100dvh; max-width: 100%; max-height: none; border: none; border-radius: 0; background: #001119 }
+    .tools { padding: 0 3vw; background: var(--teal); height: 52px; font-size: 14px }
+    .tools .row { gap: 24px }
+    .tools button { min-height: 44px }
+    .tools [aria-pressed=true] { color: var(--sun) }
+    #view { margin: auto; width: 100%; height: calc(100% - 52px) }
+    #view.phone { width: min(100%,390px); max-height: 844px }
+    @media(max-width: 800px) {
+      body { width: 90% }
+      main { grid-template-columns: 1fr; gap: 36px; margin: 30px 0 40px }
+      .preview { margin-bottom: 10px }
+      .tools .row { display: none }
+      .tools { padding-inline: 16px }
+      #view.phone { width: 100%; max-height: none }
+      h1 { margin-top: 15px }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="mark"><img src="../../../apps/web/public/branding/myboon-wordmark-header.png" alt="MyBoon"></div>
+    Website concepts
+  </header>
+  <h1>Keep the story <span>in the trade.</span></h1>
+  <p>You saw the post on X. You found the candle on TradingView. Now you’re in a trading app trying to remember which came first. MyBoon keeps the story, the market and your wallet together.</p>
+  <main>
+    <article>
+      <div class="preview">
+        <iframe title="Market Replay preview" src="replay.html" inert tabindex="-1"></iframe>
+        <button aria-label="Try Market Replay"></button>
+      </div>
+      <div class="choice"><h2>Market Replay</h2><button>Try replay ↗</button></div>
+      <p>Start with a real Bitcoin spike. Tap through the candles to see why the order of events changes the story. Skeptical traders can check every timestamp.</p>
+      <p>The risk is looking like another charting app. The last step needs to show how a story opens the relevant market in MyBoon.</p>
+    </article>
+    <article>
+      <div class="preview">
+        <iframe title="Morning story preview" src="morning.html" inert tabindex="-1"></iframe>
+        <button aria-label="Try the morning story"></button>
+      </div>
+      <div class="choice"><h2>gm. What’d I miss?</h2><button>Try story ↗</button></div>
+      <p>Start with a familiar reflex. A sleepy tabby checks SOL before getting out of bed. A short sample story gives the reader a reason to question a headline.</p>
+      <p>The character could make MyBoon recognizable in a crowded timeline. The risk is that people remember the cat and miss the wallet.</p>
+    </article>
+  </main>
+  <aside>
+    <h2>I’d lead with Market Replay.</h2>
+    <p>The reversal came before the correction. That surprise earns attention and gives people a reason to check MyBoon before acting. I’d test the morning story as a social campaign.</p>
+    <p>After each prototype, ask people what they would open MyBoon for tomorrow. Listen for whether they can name the next step after reading a story.</p>
+    <small>Both are website concepts. The replay uses historical data. The SOL story is fictional. App previews show sample data. Only the download and external links leave the prototype.</small>
+  </aside>
+  <dialog aria-label="Interactive concept">
+    <div class="tools">
+      <button id="back">← Compare</button>
+      <div class="row">
+        <button id="full" aria-pressed="true">Full width</button>
+        <button id="mobile" aria-pressed="false">Phone</button>
+      </div>
+      <button id="swap">Switch concept ⇄</button>
+    </div>
+    <iframe id="view" title="Interactive prototype"></iframe>
+  </dialog>
+  <script>
+    const previewFrames = [...document.querySelectorAll('.preview iframe')]
+    const dialog = document.querySelector('dialog')
+    const view = document.querySelector('#view')
+    let current = 0
+    function loadConcept(index) {
+      current = index
+      const source = previewFrames[index]
+      view.title = source.title
+      if (source.srcdoc) view.srcdoc = source.srcdoc
+      else view.src = source.src
+    }
+    previewFrames.forEach((frame, index) => {
+      const resize = new ResizeObserver(([entry]) => {
+        frame.style.transform = 'scale(' + entry.contentRect.width / 1366 + ')'
+      })
+      resize.observe(frame.parentElement)
+      frame.closest('article').querySelectorAll('button').forEach(button => {
+        button.setAttribute('aria-haspopup','dialog')
+        button.onclick = () => {
+          loadConcept(index)
+          dialog.showModal()
+        }
+      })
+    })
+    document.querySelector('#back').onclick = () => dialog.close()
+    document.querySelector('#swap').onclick = () => loadConcept(1 - current)
+    for (const id of ['mobile','full']) {
+      document.getElementById(id).onclick = () => {
+        view.classList.toggle('phone',id === 'mobile')
+        document.querySelector('#mobile').setAttribute('aria-pressed',id === 'mobile')
+        document.querySelector('#full').setAttribute('aria-pressed',id === 'full')
+      }
+    }
+  </script>
+</body>
+</html>

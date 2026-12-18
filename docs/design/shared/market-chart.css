@@ -1,0 +1,35 @@
+.pnl, .mc {
+  --canvas:#052F3B; --toolbar:#073743; --control:#093F4C; --controlSel:#0D5060; --menu:#083A46;
+  --border:rgba(156,184,194,.22); --divider:rgba(156,184,194,.16);
+  --grid:#6B95A1; --axis:#86A2AA; --ink:#E8F2F4; --dim:#9CB8C2; --accent:#118AB2; --selection:#C5D8DD;
+  --up:#06D6A0; --down:#EF476F; --surface:#083D50;
+}
+.intro{max-width:1100px;margin:24px 32px 0;color:var(--dim)}
+.frames{display:flex;flex-wrap:wrap;gap:28px;padding:0 32px;align-items:flex-start}
+.frame{width:390px}
+
+/* the chart component itself: 390 wide, 260 tall by default (the Meteora call), canvas colour */
+.mc{position:relative;width:390px;background:var(--canvas);overflow:hidden}
+.mc svg{display:block}
+.rd{position:absolute;top:8px;left:12px;min-height:36px;display:flex;flex-direction:column;justify-content:center;gap:1px;padding:4px 8px;border:.5px solid var(--border);border-radius:6px;background:rgba(5,47,59,.92)}
+.rd .a{font:600 9px var(--mono);color:#9CB8C2}.rd .b{font:600 10px var(--mono);color:var(--ink)}
+
+.pnl {
+.pt{height:56px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;background:var(--toolbar);border-bottom:.5px solid var(--divider)}
+.pt .px{flex:1;font:700 24px var(--sans);font-variant-numeric:tabular-nums;color:var(--ink)}
+.pt .cs{display:flex;align-items:center;gap:8px}
+.tfb{width:72px;height:32px;display:flex;align-items:center;justify-content:space-between;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--control);font:700 13px var(--sans);color:var(--ink)}
+.mt{width:92px;height:32px;display:flex;align-items:center;overflow:hidden;border:1px solid var(--border);border-radius:8px;background:var(--control)}
+.mt span{flex:1;height:100%;display:grid;place-items:center;color:#9CB8C2}.mt span.on{background:var(--controlSel);color:var(--ink)}.mt i{width:.5px;height:60%;background:var(--border)}
+.menu{position:absolute;right:12px;top:62px;width:136px;border:1px solid var(--border);border-radius:8px;background:var(--menu);box-shadow:0 8px 12px rgba(0,0,0,.32);overflow:hidden;z-index:3}
+.menu div{height:40px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font:600 13px var(--sans);color:#9CB8C2}.menu .on{background:rgba(17,138,178,.18);color:var(--ink)}
+
+}
+.pnl{position:relative;width:390px;background:var(--canvas)}
+
+@media(max-width:454px){
+  .intro { margin:18px 12px }
+  .frames { padding:0; gap:24px }
+  .frame { max-width:100%; overflow-x:auto }
+  .frame .cap, .frame .notes { padding-inline:10px }
+}

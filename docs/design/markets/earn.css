@@ -1,0 +1,51 @@
+#market.earn {
+  padding: 0 18px;
+  background: var(--walletCore);
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 20px;
+}
+.earn-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  flex-wrap: wrap;
+}
+.earn h1, .earn strong {
+  flex: 1;
+  color: var(--text);
+  font: 700 21px/1.2 Roboto, Arial, sans-serif;
+}
+.earn strong { font-size: 17px; font-weight: 600 }
+.earn-back { color: var(--text); padding: 10px; margin: 0 -10px }
+.earn svg { display: block }
+.earn-action, .earn [aria-pressed=true] {
+  padding: 10px 0;
+  color: var(--gold);
+  font-weight: 600;
+}
+.earn-scroll {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding-bottom: 40px;
+  overscroll-behavior: contain;
+}
+.earn-scroll > * { flex: none }
+.earn p, .earn-summary { display: block; margin: 5px 0 }
+.earn-row { padding: 10px 0; border-bottom: 1px solid color-mix(in srgb, var(--dim) 42%, transparent) }
+.earn-toggle { display: block; width: 100%; text-align: left }
+.earn-toggle[aria-expanded=true] svg { transform: rotate(180deg) }
+.earn-detail, .earn-ticks { display: flex; flex-direction: column; overflow-wrap: anywhere }
+.earn-sample {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 0;
+  font-size: 13px;
+  line-height: 19px;
+}
+.earn-sample b { color: var(--text) }
+.earn-sample small { font-size: 11px; line-height: 15px }

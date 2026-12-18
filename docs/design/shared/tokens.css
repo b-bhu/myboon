@@ -1,0 +1,10 @@
+/* Mobile design values from apps/hybrid-expo/theme/tokens.ts. */
+:root{
+--walletCore:#031F2C;--ground:#063343;--surface:#073B4C;--surface2:#083D50;--lift:#0A4A60;--border:#185A70;
+--bone:#F5FAFC;--dim:#9CB8C2;--faint:#6B95A1;--primary:#118AB2;--viridian:#06D6A0;--gold:#FFD166;--vermillion:#EF476F;
+--app-brand:#F2994A;
+--s4:4px;--s8:8px;--s12:12px;--s16:16px;--s24:24px;--s32:32px;
+--r-card:8px;--r-btn:6px;--r-sheet:12px;--r-chip:4px;
+--t34:34px;--t28:28px;--t20:20px;--t18:18px;--t15:15px;--t14:14px;--t12:12px;--t11:11px;
+--sans:Roboto,system-ui,-apple-system,"Segoe UI",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,"DejaVu Sans Mono",monospace;
+}

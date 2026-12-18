@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#031f2c">
+  <title>gm. What’d I miss? · Boon’s morning</title>
+
+  <link rel="stylesheet" href="../website-directions/base.css">
+  <link rel="stylesheet" href="story.css">
+  <script src="../shared/boon.js" defer></script>
+  <script src="../boon-smooth/boon.js" defer></script>
+  <script src="../boon-smooth/story.js" defer></script>
+  <script src="../website-directions/tour.js" defer></script>
+  <script src="story.js" defer></script>
+</head>
+<body>
+  <main id="story">
+    <div class="stage">
+      <div class="art" aria-hidden="true">
+        <div class="set">
+          <img class="room" src="room.webp" alt="" fetchpriority="high">
+          <div class="sunlight"></div>
+          <div class="boon">
+            <div class="cel waking"></div>
+            <div class="cel coffee" hidden></div>
+            <div class="light"></div>
+            <div class="steam"><i></i><i></i><i></i></div>
+          </div>
+          <img class="quilt" src="room.webp" alt="">
+        </div>
+        <div class="shade"></div>
+        <div class="chatter">
+          <span>Rate cuts soon?</span>
+          <span>BTC ↑</span>
+          <span>Whales buying?</span>
+        </div>
+      </div>
+      <nav class="wrap" aria-label="Main">
+        <button class="mark" data-jump="0" aria-label="Start over"><img src="../../../apps/web/public/branding/myboon-wordmark-header.png" alt="MyBoon"></button>
+        <button data-tour="feed">Inside MyBoon</button>
+        <a class="action install" href="https://myboon.tech/downloads"><img src="../../../apps/web/public/wallet-mock/solana.svg" alt="">Get MyBoon <span aria-hidden="true">↗</span></a>
+      </nav>
+      <div class="wrap script">
+        <div class="copy" aria-live="polite" aria-atomic="true">
+          <section>
+            <h1><em>gm.</em><br>What’d I miss?</h1>
+            <p>See why crypto moved overnight. Follow the story, check your wallet or trade, all in MyBoon.</p>
+            <span class="sr">Boon the turtle is asleep under the covers, phone in hand.</span>
+          </section>
+          <section hidden>
+            <small>Sample story · Bitcoin</small>
+            <h2>A lot,<br><em>apparently.</em></h2>
+            <p>Bitcoin’s up. One post says rate cuts. Another says whales. Boon hasn’t even had coffee.</p>
+            <span class="sr">Boon wakes up and lifts his phone, wide-eyed.</span>
+          </section>
+          <section hidden>
+            <small>Feed · Sample story</small>
+            <h2>Here’s what<br><em>happened.</em></h2>
+            <p>Inflation came in lower than expected. Traders started betting on rate cuts. Bond yields fell and Bitcoin rose.</p>
+          </section>
+          <section hidden>
+            <small>Apps · Preview</small>
+            <h2>And <em>now?</em></h2>
+            <p>From the Bitcoin story, Boon can open the BTC market on Phoenix. No searching for the same ticker again.</p>
+          </section>
+          <section hidden>
+            <small>Wallet · Preview</small>
+            <h2>Check <em>first.</em></h2>
+            <p>Before deciding, Boon checks what he holds across apps. He could swap right here. Today, he’s going for coffee.</p>
+          </section>
+          <section hidden>
+            <h2>You’re<br><em>caught up.</em></h2>
+            <p>The market never sleeps. You should.</p>
+            <span class="sr">Boon puts the phone down, takes a sip and watches the sunrise.</span>
+          </section>
+        </div>
+        <div class="controls">
+          <button class="action next"><span>Catch me up</span><b aria-hidden="true">↓</b></button>
+          <div class="end" hidden>
+            <a class="action" href="https://myboon.tech/downloads">Solana dApp Store <b aria-hidden="true">↗</b></a>
+            <button data-jump="0" class="replay">Replay</button>
+          </div>
+        </div>
+      </div>
+      <div class="device" inert>
+        <div class="phone">
+          <button data-tour="feed" aria-label="See the Feed preview"><iframe inert tabindex="-1" title="feed" src="../feed.html?embed=1"></iframe></button>
+          <button data-tour="apps" aria-label="See the Apps preview" hidden><iframe inert tabindex="-1" title="apps" src="../apps.html?embed=1"></iframe></button>
+          <button data-tour="wallet" aria-label="See the Wallet preview" hidden><iframe inert tabindex="-1" title="wallet" src="../wallet.html?embed=1"></iframe></button>
+        </div>
+      </div>
+      <div class="track" role="group" aria-label="Story chapters">
+        <button data-jump="0" aria-label="Good morning" aria-current="step"></button>
+        <button data-jump="1" aria-label="The posts"></button>
+        <button data-jump="2" aria-label="Feed"></button>
+        <button data-jump="3" aria-label="Apps"></button>
+        <button data-jump="4" aria-label="Wallet"></button>
+        <button data-jump="5" aria-label="Sunrise"></button>
+      </div>
+    </div>
+  </main>
+  <footer class="wrap">
+    <button class="about" aria-haspopup="dialog">Why a turtle?</button>
+    <span>© 2026 MyBoon · Sample data · Not financial advice</span>
+    <a href="https://x.com/myboonapp">@myboonapp</a>
+    <a href="https://myboon.tech/privacy">Privacy</a>
+    <a href="https://myboon.tech/terms">Terms</a>
+    <a href="https://myboon.tech/support">Support</a>
+    <a href="https://myboon.tech/delete-account">Delete data</a>
+  </footer>
+  <dialog id="about" aria-labelledby="origin">
+    <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+    <h2 id="origin">Meet <em>Boon.</em></h2>
+    <p>When our founder was naming the app, he wanted something personal. He borrowed the name of his pet turtle, Boon.</p>
+    <p>The turtle is real. The coffee habit is artistic licence.</p>
+  </dialog>
+</body>
+</html>

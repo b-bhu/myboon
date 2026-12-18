@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Market Replay · MyBoon</title>
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="replay.css">
+  <script defer src="tour.js"></script>
+  <script defer src="replay.js"></script>
+</head>
+<body>
+  <nav class="wrap" aria-label="Main">
+    <a class="mark" href="replay.html" aria-label="MyBoon home"><img src="../../../apps/web/public/branding/myboon-wordmark-header.png" alt="MyBoon"></a>
+    <button data-tour="feed">Inside MyBoon</button>
+    <a class="action install" href="https://myboon.tech/downloads"><img src="../../../apps/web/public/wallet-mock/solana.svg" alt="">Get MyBoon <span aria-hidden="true">↗</span></a>
+  </nav>
+  <main class="wrap">
+    <div class="stage">
+      <div class="copy">
+        <div id="intro">
+          <h1>See the move.<br><span>Get the story.</span></h1>
+          <p>Follow a crypto story straight to its market. Trade or check your Solana wallet without leaving MyBoon.</p>
+        </div>
+        <div id="moment" aria-live="polite" aria-atomic="true" hidden>
+          <button id="reset">← Back to overview</button>
+          <h1></h1>
+          <p></p>
+        </div>
+        <div class="row controls">
+          <button class="action" id="next">Replay the spike <span aria-hidden="true">→</span></button>
+          <button class="action" data-tour="apps" hidden>See inside MyBoon <span aria-hidden="true">→</span></button>
+        </div>
+      </div>
+      <figure aria-label="Historical Bitcoin market replay">
+        <figcaption class="row">
+          <img src="../../../packages/api/assets/token-icons/btc.png" width="30" height="30" alt="">
+          <strong>BTC<span>/USDT</span></strong>
+          <span>09 JAN 2024 · 1m</span>
+        </figcaption>
+        <div class="plot">
+          <svg viewBox="0 0 820 420" preserveAspectRatio="none" role="img" aria-label="One-minute Binance candles. Bitcoin climbed from about 46,720 USDT to nearly 48,000, then fell below 45,000."></svg>
+        </div>
+      </figure>
+    </div>
+    <section aria-label="Replay chapters">
+      <div class="chapters">
+        <button data-index="0">
+          <span>21:11 UTC</span>
+          <strong>The post</strong>
+          <span>A claim about Bitcoin ETFs appears on the SEC’s X account.</span>
+        </button>
+        <button data-index="1">
+          <span>21:15 UTC</span>
+          <strong>The reversal</strong>
+          <span>Bitcoin erases the rally in a single minute.</span>
+        </button>
+        <button data-index="2">
+          <span>21:26 UTC</span>
+          <strong>The correction</strong>
+          <span>The SEC chair says the account was compromised.</span>
+        </button>
+      </div>
+      <div class="notes row">
+        <span>Historical replay · Sources
+          <a href="https://data.binance.vision/data/spot/daily/klines/BTCUSDT/1m/BTCUSDT-1m-2024-01-09.zip">Binance (ZIP)</a> /
+          <a href="https://business.cch.com/srd/Letter-to-SEC-Vance-Tillis.pdf">Senate letter (PDF)</a> /
+          <a href="https://www.justice.gov/usao-dc/pr/fbi-arrests-alabama-man-january-2024-sec-x-hack-spiked-value-bitcoin">DOJ</a>
+        </span>
+        <button data-tour="apps">From story to market →</button>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <span>© 2026 MyBoon · For illustration only · Not financial advice</span>
+    <a href="https://x.com/myboonapp">@myboonapp</a>
+    <a href="https://myboon.tech/privacy">Privacy</a>
+    <a href="https://myboon.tech/terms">Terms</a>
+    <a href="https://myboon.tech/support">Support</a>
+    <a href="https://myboon.tech/delete-account">Delete data</a>
+  </footer>
+</body>
+</html>

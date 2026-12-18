@@ -1,0 +1,142 @@
+@font-face {
+  font-family: Bricolage;
+  src: url(../website-directions/bricolage-800.woff2);
+  font-weight: 800;
+  font-display: swap;
+}
+:root {
+  --shot: 100dvh;
+  --gutter: max(var(--pad), calc(50vw - 700px));
+  --art: min(116vw, 54svh);
+}
+#morning { height: calc(var(--shot) + 630svh); overflow-anchor: none }
+.stage { position: sticky; top: 0; height: var(--shot); overflow: clip; isolation: isolate }
+.scene,.scene canvas,.city,.signals { position: absolute; inset: 0; pointer-events: none }
+.scene { z-index: -1 }
+.room,.duvet { position:absolute; inset:0; transform-origin: 69% 80% }
+.room img,.duvet img { width:100%; height:100%; display:block }
+.room::after,.sun { content:''; position:absolute; inset:0 }
+.room::after { background: linear-gradient(90deg, #031f2c38,#031f2cda 30%,transparent 48%) }
+.sun { background:radial-gradient(circle at 83% 34%,#ffeb81aa,transparent 30%); mix-blend-mode:screen }
+.duvet { clip-path: polygon(0 86%,5% 83.7%,10% 84.5%,14.5% 86.6%,20% 83.5%,27% 80%,31% 80.4%,39% 85.5%,45% 84.5%,49% 85.2%,54% 88%,58% 85%,63% 83.6%,67% 84.4%,72% 86%,76% 88.7%,82% 85.1%,86% 85.1%,94% 80.4%,100% 80.6%,100% 100%,0 100%) }
+.city { opacity:0; background:linear-gradient(90deg,#031f2cff 3%,#031f2c99 65%,#073b4c6b),linear-gradient(180deg,#031f2c 0%,transparent 50%,#031f2c 100%),url(../boon-morning/room.webp) right center / 190% 135% no-repeat; filter:blur(6px); transform:scale(1.06) }
+nav { padding-top: env(safe-area-inset-top,0px) }
+.action { border-radius: 50px; padding-inline: 26px }
+.action.install { background:var(--ink); color:var(--bone); box-shadow:0 0 0 1px #7ac4c657 }
+.action.install:hover { color:var(--sun) }
+.install img { filter:none }
+.words { position:absolute; left:var(--gutter); top:50%; transform:translateY(-50%); width:38%; opacity:0; pointer-events:none }
+.intro { opacity:1; pointer-events:auto }
+.words:not([inert]) .action { pointer-events:auto }
+h1,h2 { font:800 min(4.95vw,9svh,84px)/.99 Bricolage,var(--display); letter-spacing:-.05em }
+em { font-style:normal; color:var(--sun) }
+h1 em { font-size:2.18em; line-height:.94; letter-spacing:-.06em; display:inline-block; padding-bottom:.12em }
+p { font-size:clamp(16px,1.36vw,21px); line-height:1.52; margin:24px 0 32px; text-wrap:pretty }
+.words .action span { font: 23px/1 Body,sans-serif }
+.together { text-align:center; width:100%; left:0; top:17% }
+.together h2 { font-size:min(4.5vw,6.6svh); line-height:1 }
+.captions { width:41%; display:grid }
+.captions h2 { grid-area:1 / 1; font-size:min(6.1vw,10.6svh,110px); line-height:1.02 }
+.captions em { display:block }
+.sr { clip-path:inset(50%); width:1px; height:1px; overflow:hidden; position:absolute }
+dialog { padding:clamp(30px,6vw,62px); width:min(94vw,560px) }
+dialog h2 { font-size:clamp(32px,5vw,54px) }
+dialog p { margin-bottom:0 }
+footer button { min-height:44px; font-size:16px; color:var(--sun) }
+
+/* The phone is one perspective object. The front, rails, lens rings and rear
+   stay in local coordinates while it travels between the two views. */
+.rig { position:absolute; top:0; left:0; width:310px; height:650px; perspective:1460px; transform-origin:0 0 }
+.device,.rim,.glass,.back,.screen,.page,.display,.lock { position:absolute; inset:0 }
+.device { transform-style:preserve-3d; border-radius:42px; background:#434b51 }
+.glass,.back { border-radius:42px; backface-visibility:hidden; background:#070e15; border:3px solid #a8bbbb; box-shadow:inset 0 0 0 2px #475761,0 10px 30px #0018234d }
+.glass { transform:translateZ(14px) }
+.rim { transform-style:preserve-3d }
+.rim i { position:absolute; inset:0; background:linear-gradient(165deg,#c0d3cf,#435058 15%,#8c989e 65%,#21343b 90%,#d2ddd7); border-radius:42px }
+.back { transform:rotateY(180deg) translateZ(14px); background:linear-gradient(117deg,#30414b,#18242d 48%,#0e1b24) }
+.camera { position:absolute; left:18px; top:18px; width:84px; padding:6px; border-radius:60px; box-shadow:0 2px 8px #0008; background:#121923 }
+.camera i { display:block; aspect-ratio:1; border:4px solid #55616b; border-radius:50%; margin:4px 0; background:radial-gradient(circle at 40% 35%,#86a9bd,transparent 6%),radial-gradient(circle,#232840,#0a1720 31%,#334155 34%,#020b11 45%) }
+.badge { position:absolute; width:68px; top:45%; left:40%; opacity:.82 }
+.badge img { width:100% }
+.screen { inset:8px; background:var(--ink); overflow:hidden; border-radius:32px }
+.glass::after { content:''; position:absolute; height:12px; width:12px; border-radius:100%; top:16px; left:calc(50% - 6px); background:#000; box-shadow:0 0 0 1px #607588 }
+.lock {
+  text-align:center; background:linear-gradient(170deg, #062133,#03495b 66%,#06bba1);
+  padding-top:64px; overflow:hidden;
+}
+.lock::before { content:''; position:absolute; top:145px; left:-130px; width:580px; height:450px; border-radius:50%; background:repeating-radial-gradient(ellipse at center,transparent 0 7px,#74f3cf70 8px 9px,transparent 10px 13px); transform:rotate(-48deg) scaleY(.4) }
+.time { font:700 84px/.98 var(--display); letter-spacing:-.075em }
+.lock-brand { position:relative; display:flex; justify-content:center; gap:9px; align-items:center; font:700 24px var(--display); margin-top:12px }
+.lock-brand img { width:25px }
+.notification { position:absolute; left:12px; right:12px; bottom:92px; display:flex; align-items:center; padding:12px 8px; text-align:left; background:#031f2cf5; border-radius:20px; box-shadow:0 8px 24px #0003; font:14px Body,sans-serif; color:var(--quiet) }
+.notification img { width:72px; margin-right:6px }
+.notification b { display:block; color:white; font:700 21px/1.1 var(--display) }
+.lock i { position:absolute; bottom:12px; height:4px; width:94px; left:calc(50% - 47px); background:white; border-radius:4px }
+.page { background:var(--ink); overflow:hidden }
+.page > img { display:block; width:100%; height:100% }
+.reading { perspective:none }
+.reading .device { transform-style:flat; transform:none !important }
+.reading .glass { transform:scale(1.00968) }
+.reading .rim,.reading .back { display:none }
+.detail { position:absolute; left:0; width:100%; overflow:hidden; opacity:0; box-shadow:0 0 0 1000px #0015209c; background:var(--ink) }
+.detail img { position:absolute; left:0; width:100%; height:628px }
+.stories { top:31%; height:44% }
+.calendar { top:75%; height:16% }
+.stories img { top:-194.68px }
+.calendar img { top:-471px }
+.signals { z-index:1 }
+.signal {
+  display:flex; gap:.6em; align-items:center; width:max-content; padding:.77em 1em;
+  position:absolute; background:#063343; border:1px solid #59919f; border-radius:1em;
+  font:700 clamp(15px,1.55vw,28px) var(--display); letter-spacing:-.03em;
+  box-shadow:0 16px 30px #00151c55; opacity:0; translate:-50% -50%;
+}
+.signal img { width:1.5em; border-radius:50% }
+.signal svg { width:3.6em; stroke:var(--up); fill:none; stroke-width:2.5 }
+.signal b { color:var(--sun); font-size:.85em }
+.price b { color:var(--up) }
+.event span { font: .56em var(--mono); color:var(--sun); text-align:center }
+.event b { display:block; font: 700 1.75em var(--display) }
+@media (max-width: 1000px) {
+  .words .action { height:48px; font-size:15px; padding-inline:19px }
+  p { font-size:15px; margin:16px 0 22px }
+}
+@media (max-aspect-ratio: 6/5) {
+  .room,.duvet { top:auto; height:var(--art); width:calc(2 * var(--art)); left:50%; translate:-66% 0; mask-image:linear-gradient(transparent,black 13%) }
+  .room::after { display:none }
+  .action.install { background:var(--sun); color:var(--ink) }
+  .action.install:hover { color:var(--ink) }
+  .install img { display:inline; filter:brightness(.2) }
+  .words { width:100%; text-align:left; padding-inline:var(--pad); left:0; top:calc((var(--shot) - var(--art) + 64px) / 2) }
+  h1,h2 { font-size:min(12vw,6svh,72px) }
+  h1 em { font-size:1.68em }
+  .together,.captions { text-align:center; top:19% }
+  .together h2,.captions h2 { font-size:min(11.6vw,5.75svh,64px) }
+  p { font-size:clamp(15px,1.96svh,21px) }
+  .signal { font-size:min(3.52vw,20px) }
+  .city { background-position:right bottom; background-size:auto 88% }
+}
+@media(max-height:730px) and (orientation:portrait) {
+  :root { --art:49svh }
+  p { margin:14px 0 18px }
+  h1 em { font-size:1.5em }
+}
+@media(max-width:400px) {
+  .words { padding-inline:16px }
+}
+@media(max-height:510px) and (orientation:landscape) {
+  p { font-size:14px; line-height:1.35; margin:12px 0 }
+  .words .action { height:42px }
+  nav { min-height:52px }
+  .intro,.end { top:55% }
+  h1 em { font-size:1.55em }
+  .together { top:16% }
+  .signal { font-size:1.65vw }
+}
+@media(max-height:670px) and (orientation:portrait) {
+  .together,.captions { top:20.7% }
+  .together h2,.captions h2 { font-size:5svh }
+}
+
+.page.wallet { container-type:inline-size; overflow:hidden }
+.page.wallet iframe { pointer-events:none; width:390px; height:844px; border:0; zoom:calc(100cqw / 390px) }

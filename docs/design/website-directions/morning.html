@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>gm. What’d I miss? · MyBoon</title>
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="morning.css">
+  <script defer src="tour.js"></script>
+</head>
+<body>
+  <main>
+    <img class="dawn" src="dawn.webp" alt="A sleepy tabby checks a phone as the sun rises over a city.">
+    <nav class="wrap" aria-label="Main">
+    <a class="mark" href="morning.html" aria-label="MyBoon home"><img src="../../../apps/web/public/branding/myboon-wordmark-header.png" alt="MyBoon"></a>
+    <button data-tour="feed">Inside MyBoon</button>
+    <a class="action install" href="https://myboon.tech/downloads"><img src="../../../apps/web/public/wallet-mock/solana.svg" alt="">Get MyBoon <span aria-hidden="true">↗</span></a>
+  </nav>
+    <div class="wrap cover">
+      <div class="pages">
+        <section>
+          <h1><span>gm.</span><br>What’d I miss?</h1>
+          <p>See why crypto moved overnight. Follow the story, check your wallet or trade, all in MyBoon.</p>
+          <button class="action" data-go="1">Catch me up <span aria-hidden="true">→</span></button>
+        </section>
+        <section hidden>
+          <button class="back" data-go="0">← Start over</button>
+          <small>Sample story · Solana</small>
+          <h2>SOL jumped <span class="up">6%</span><br>overnight.</h2>
+          <p>Trading volume on Solana doubled, too. Is everyone coming back, or is the same crowd trading more?</p>
+          <button class="action" data-go="2">Who’s trading? <span aria-hidden="true">→</span></button>
+        </section>
+        <section hidden>
+          <button class="back" data-go="1">← The headline</button>
+          <small>Sample story · Market activity</small>
+          <h2>More volume.<br><span>Same crowd?</span></h2>
+          <p>Active wallets rose just 2%. Bigger trades could explain the jump in volume. Wallet counts alone can’t tell us who’s new.</p>
+          <button class="action" data-go="3">What now? <span aria-hidden="true">→</span></button>
+        </section>
+        <section hidden>
+          <button class="back" data-go="2">← The story</button>
+          <small>Inside MyBoon · App previews</small>
+          <h2>Your move.</h2>
+          <p>Check how much SOL you hold, look at the markets or keep reading. You can do all three in MyBoon.</p>
+          <div class="options">
+            <button data-tour="wallet">Check my wallet <span>↗</span></button>
+            <button data-tour="apps">Explore apps <span>↗</span></button>
+            <button data-tour="feed">Back to the Feed <span>↗</span></button>
+          </div>
+          <button class="restart" data-go="0">Start over</button>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer class="wrap">
+    <span>© 2026 MyBoon · For illustration only · Not financial advice</span>
+    <a href="https://x.com/myboonapp">@myboonapp</a>
+    <a href="https://myboon.tech/privacy">Privacy</a>
+    <a href="https://myboon.tech/terms">Terms</a>
+    <a href="https://myboon.tech/support">Support</a>
+    <a href="https://myboon.tech/delete-account">Delete data</a>
+  </footer>
+  <script>
+    const pages = document.querySelectorAll('.pages section')
+    for (const button of document.querySelectorAll('[data-go]')) {
+      button.onclick = () => {
+        const index = Number(button.dataset.go)
+        pages.forEach((page, i) => page.hidden = i !== index)
+        const heading = pages[index].querySelector('h1,h2')
+        heading.tabIndex = -1
+        heading.focus({ preventScroll: true })
+        if (pages[index].getBoundingClientRect().top < 0) {
+          pages[index].scrollIntoView({ block: 'start' })
+        }
+      }
+    }
+  </script>
+</body>
+</html>

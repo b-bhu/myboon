@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Boon’s morning · Continuous</title>
+<a href="../boon-morning/index.html?smooth">Boon’s morning</a>
+<script>
+  const url=new URL('../boon-morning/index.html',location.href)
+  url.search=location.search
+  url.searchParams.set('smooth','1')
+  url.hash=location.hash
+  location.replace(url)
+</script>

@@ -1,0 +1,7 @@
+#market { display:flex; flex-direction:column; flex:1; min-height:0 }
+#phone:has(.pm, .phoenix, .spot-view) { background:var(--card) }
+#market a { color:inherit; text-decoration:none }
+
+#market .avatar { width:30px; height:30px; border-radius:50%; background:var(--lift); color:var(--dim); display:grid; place-items:center }
+#market .avatar:after { display:none }
+#market ~ #gesture { position:absolute; bottom:0; left:50%; transform:translateX(-50%); pointer-events:none }
