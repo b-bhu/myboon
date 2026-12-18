@@ -129,6 +129,7 @@ test('temporary wrapped SOL rent cancels on a SOL/USDC close', async () => {
   tx.add(createCloseAccountInstruction(ata, wallet, wallet));
   const { estimate } = await f.quote();
   assert.equal(estimate.rentRequiredLamports, '0');
+  assert.equal(estimate.temporaryRentLamports, '123');
   assert.equal(estimate.rentReturnedLamports, '1234');
   assert.equal(estimate.principal[NATIVE_MINT.toBase58()], '300000000');
 });
