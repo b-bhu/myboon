@@ -32,20 +32,22 @@ const assetIcons = new Map([
   ['xrp', 'xrp'],
 ]);
 
-export function Identity({ post, now }: { post: TimelineUpdate; now: Date }) {
+export function Identity({ post, now }: { post: TimelineUpdate; now?: Date }) {
   const iconId = assetIcons.get(post.entitySlug);
-  return <View style={styles.identity}>
+  return <View style={[styles.identity, !now && styles.compact]}>
     {post.entityType === 'asset'
       ? <TokenIcon identity={iconId ? { iconUrl: '/tokens/icon/' + iconId } : null} letter={post.entityName} size={28} />
       : post.imageUrl ? <Image source={post.imageUrl} style={styles.avatar} cachePolicy="memory" />
       : <View style={styles.avatar}><Text style={styles.name}>{post.entityName[0]}</Text></View>}
-    <Text style={styles.name} numberOfLines={1}>{post.entityName}</Text>
-    <Text style={styles.small}>{updateTimeAgo(post.publishedAt, now)}</Text>
+    <Text style={[styles.name, !now && styles.heading]} numberOfLines={now ? 1 : undefined}>{post.entityName}</Text>
+    {now ? <Text style={styles.small}>{updateTimeAgo(post.publishedAt, now)}</Text> : null}
   </View>;
 }
 
 const styles = StyleSheet.create({
   identity: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 36, marginBottom: 4 },
+  compact: { minHeight: 40, paddingRight: 0, marginBottom: 0, flexGrow: 1, flexShrink: 1 },
+  heading: { fontSize: 16, letterSpacing: -0.25 },
   avatar: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.lift },
   bookmark: { position: 'absolute', right: 0, top: 4, width: 46, height: 44, alignItems: 'center', justifyContent: 'center' },
   name: { color: colors.text, fontSize: 14, fontWeight: '700', flexShrink: 1 },

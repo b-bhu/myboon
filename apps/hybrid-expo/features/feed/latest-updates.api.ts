@@ -62,9 +62,6 @@ function parseLatestUpdate(value: unknown): LatestUpdate | null {
   if (!isRecord(value)) return null;
   if (
     !nonEmptyString(value.id)
-    || !nonEmptyString(value.entitySlug)
-    || !nonEmptyString(value.entityName)
-    || !nonEmptyString(value.entityType)
     || !nonEmptyString(value.headline)
     || !nonEmptyString(value.whatHappened)
     || !nonEmptyString(value.howWeGotHere)
@@ -77,9 +74,9 @@ function parseLatestUpdate(value: unknown): LatestUpdate | null {
   }
   return {
     id: value.id.trim(),
-    entitySlug: value.entitySlug.trim(),
-    entityName: value.entityName.trim(),
-    entityType: value.entityType.trim(),
+    entitySlug: nonEmptyString(value.entitySlug) ? value.entitySlug.trim() : '',
+    entityName: nonEmptyString(value.entityName) ? value.entityName.trim() : 'Unclassified',
+    entityType: nonEmptyString(value.entityType) ? value.entityType.trim() : 'unknown',
     headline: value.headline.trim(),
     whatHappened: value.whatHappened.trim(),
     howWeGotHere: value.howWeGotHere.trim(),

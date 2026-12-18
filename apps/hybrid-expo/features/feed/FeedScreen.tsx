@@ -56,12 +56,10 @@ export function FeedTabs({ active, bottomPadding, onScroll }: {
     return () => listener.remove();
   }, []);
   return <View style={styles.screen}>
-    <View style={{ paddingHorizontal: 16, paddingTop: 4, paddingBottom: 12 }}>
-      <SegmentedTabs options={tabs} value={tab} onChange={next => {
-        if (!visited.includes(next)) setVisited([...visited, next]);
-        setTab(next);
-      }} />
-    </View>
+    <SegmentedTabs connected options={tabs} value={tab} onChange={next => {
+      if (!visited.includes(next)) setVisited([...visited, next]);
+      setTab(next);
+    }} />
     {visited.map(name => {
       const visible = active && foreground && tab === name;
       return <View key={name} style={{ flex: 1, display: tab === name ? 'flex' : 'none' }}>

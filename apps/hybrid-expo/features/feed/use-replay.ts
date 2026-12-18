@@ -66,6 +66,7 @@ function marketCache<T>() {
 const histories = marketCache<MarketHistory>();
 const activities = marketCache<ReplayActivity>();
 export const subscribeHistory = histories.subscribe;
+export const peekHistory = histories.peek;
 
 type Status = 'loading' | 'ready' | 'absent' | 'error';
 type Result = { history?: MarketHistory | null; activity?: ReplayActivity | null; error?: boolean; activityError?: boolean };

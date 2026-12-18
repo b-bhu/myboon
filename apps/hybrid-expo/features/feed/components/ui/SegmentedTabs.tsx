@@ -8,12 +8,14 @@ export type SegmentedTabOption = {
 };
 
 interface SegmentedTabsProps {
+  connected?: boolean;
   options: SegmentedTabOption[];
   value: string;
   onChange: (key: string) => void;
 }
 
 interface SegmentProps {
+  connected?: boolean;
   option: SegmentedTabOption;
   active: boolean;
   onPress: () => void;
@@ -28,6 +30,9 @@ interface SegmentProps {
 }
 
 const styles = StyleSheet.create({
+  connected: { flexDirection: 'row', paddingHorizontal: 8, borderBottomWidth: 1, borderColor: '#185162' },
+  underline: { position: 'absolute', left: '14%', right: '14%', bottom: -1, height: 3, backgroundColor: FEED_TOKENS.colors.accent },
+  selected: { color: FEED_TOKENS.colors.accent },
   track: {
     flexDirection: 'row',
     borderWidth: 1,
@@ -55,10 +60,11 @@ const styles = StyleSheet.create({
   },
 });
 
-function Segment({ option, active, onPress, style, accessibilityState }: SegmentProps) {
+function Segment({ connected, option, active, onPress, style, accessibilityState }: SegmentProps) {
   return (
-    <Pressable accessibilityState={accessibilityState} onPress={onPress} style={style}>
-      <Text style={[styles.label, active && styles.labelActive]}>{option.label}</Text>
+    <Pressable accessibilityRole={connected ? 'tab' : undefined} accessibilityState={accessibilityState} onPress={onPress} style={style}>
+      <Text style={[styles.label, active && (connected ? styles.selected : styles.labelActive)]}>{option.label}</Text>
+      {active && connected ? <View style={styles.underline} /> : null}
     </Pressable>
   );
 }
@@ -67,20 +73,21 @@ function Segment({ option, active, onPress, style, accessibilityState }: Segment
  * In-screen segmented control (DESIGN.md §9): one bordered box with 6 corners
  * and 2 inner padding; the active segment is filled with lift.
  */
-export function SegmentedTabs({ options, value, onChange }: SegmentedTabsProps) {
+export function SegmentedTabs({ connected, options, value, onChange }: SegmentedTabsProps) {
   return (
-    <View accessibilityRole="tablist" style={styles.track}>
+    <View accessibilityRole="tablist" style={connected ? styles.connected : styles.track}>
       {options.map((option) => {
         const isActive = option.key === value;
         return (
           <Segment
             key={option.key}
+            connected={connected}
             option={option}
             active={isActive}
             accessibilityRole="tab"
             accessibilityState={{ selected: isActive }}
             onPress={() => onChange(option.key)}
-            style={[styles.segment, isActive && styles.segmentActive]}
+            style={[styles.segment, connected ? { minHeight: 40 } : isActive && styles.segmentActive]}
           />
         );
       })}
