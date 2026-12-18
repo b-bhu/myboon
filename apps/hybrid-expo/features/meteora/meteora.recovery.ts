@@ -19,6 +19,9 @@ export function createMeteoraRecoveryCoordinator(
       generation += 1;
       attemptedScope = null;
     },
+    requestRecheck() {
+      if (!executing) attemptedScope = null;
+    },
     beginAttempt() {
       if (!scope || executing || attemptedScope === scope) return null;
       const attemptScope = scope;

@@ -65,3 +65,32 @@ test('blocking warnings and malformed expiry cannot be confirmed', () => {
     assert.equal(isMeteoraReviewCurrent({ ...review, preview: blocked }, blocked, context), false);
   }
 });
+
+import { depositConsentKey, missingDepositCost } from './meteora.review';
+
+test('an expired swipe cannot approve the replacement quote, even with the same inputs', async () => {
+  const old = depositConsentKey(review);
+  const time = nowMs + 30_000;
+  assert.equal(isMeteoraReviewCurrent(review, preview, { ...context, nowMs: time }), false);
+  const next = await Promise.resolve({ ...preview, expiresAt: new Date(time + 30_000).toISOString() });
+  const replacement = { ...review, preview: next };
+  assert.notEqual(depositConsentKey(replacement), old);
+  assert.equal(isMeteoraReviewCurrent(replacement, next, { ...context, nowMs: time }), true);
+  for (const change of [{ amountX: '2' }, { strategy: 'curve' as const }, { walletAddress: 'other' },
+    { preview: { ...preview, liquiditySlippageBps: 25 } },
+    { preview: { ...preview, transactionCount: 2 } }, { preview: { ...preview, minBinId: 1 } }]) {
+    assert.notEqual(depositConsentKey({ ...review, ...change }), old);
+  }
+});
+
+test('missing cost evidence is distinguished from explicit zero charges', () => {
+  const reviewedCosts = {
+    positionRentLamports: '0', positionReallocRentLamports: '0', binArrayRentLamports: '0',
+    bitmapExtensionRentLamports: '0', tokenAccountRentLamports: '0', maximumNetworkFeeLamports: '0',
+    transactionCount: 1, complete: true,
+  };
+  const exact = { ...preview, reviewedCosts, liquiditySlippageBps: 100, nativeReserve: '0' };
+  assert.equal(missingDepositCost(exact), null);
+  assert.match(missingDepositCost({ ...exact, reviewedCosts: { ...reviewedCosts, maximumNetworkFeeLamports: null } })!, /Network/);
+  assert.match(missingDepositCost({ ...exact, reviewedCosts: { ...reviewedCosts, tokenAccountRentLamports: null } })!, /rent/);
+});

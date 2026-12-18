@@ -25,7 +25,7 @@ import { METEORA_BETA_MAX_POSITION_BINS, resolveManualRangeForDisplay, snapRange
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
+  ActivityIndicator, AppState,
   Keyboard,
   Modal,
   Pressable,
@@ -58,7 +58,7 @@ import { meteoraPositionSync } from '@/features/meteora/meteora.position-sync';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
 import { MeteoraPositionReviewStep } from '@/features/meteora/components/MeteoraPositionReviewStep';
 import { MeteoraCreateResult } from '@/features/meteora/components/MeteoraCreateResult';
-import { isMeteoraReviewCurrent, type MeteoraPositionReview } from '@/features/meteora/meteora.review';
+import { depositConsentKey, missingDepositCost, isMeteoraReviewCurrent, type MeteoraPositionReview } from '@/features/meteora/meteora.review';
 import {
   createResultView,
   type MeteoraCreateResultKind,
@@ -170,7 +170,7 @@ export type MeteoraScreenWalletOverride = ReturnType<typeof useWallet>;
  * Set once from the execution's final state (confirmed reads success, a
  * thrown error reads error); the running action carries no result.
  */
-type MeteoraPoolResult = { kind: MeteoraCreateResultKind; message: string };
+type MeteoraPoolResult = { kind: MeteoraCreateResultKind; message: string; address?: string };
 
 export function MeteoraPoolPhaseTwoScreen({
   poolAddress,
@@ -308,6 +308,9 @@ export function MeteoraPoolPhaseTwoScreen({
   // "Close and check the position") close MarketScreen's sheet, which closes
   // itself exactly when the supplied actionSheet content is null.
   const [resultDismiss, setResultDismiss] = useState(false);
+  const [checkedScope, setCheckedScope] = useState<string | null>(null);
+  const [recoveryFailed, setRecoveryFailed] = useState(false);
+  const [inlineNotice, setInlineNotice] = useState<string | null>(null);
   const [recoveryNonce, setRecoveryNonce] = useState(0);
   const [priceInverted] = useState(false);
   const [priceInputText, setPriceInputText] = useState<Partial<Record<'min' | 'max', string>>>({});
@@ -861,6 +864,8 @@ export function MeteoraPoolPhaseTwoScreen({
     }
     const attempt = recoveryCoordinator.beginAttempt();
     if (!attempt) return undefined;
+    setRecoveryFailed(false);
+    setCheckedScope(null);
     const currentWallet = walletRef.current;
     void adapter.recoverPending({
       pool,
@@ -876,6 +881,7 @@ export function MeteoraPoolPhaseTwoScreen({
       if (update.explorerUrl) setOperationExplorerUrl(update.explorerUrl);
     }).then((result) => {
       if (!attempt.isCurrent()) return;
+      setCheckedScope(walletPoolKey);
       if (!result) return;
       if (result.state === 'confirmed') setOperationState('success');
       else if (result.state === 'syncing') setOperationState('syncing');
@@ -884,7 +890,12 @@ export function MeteoraPoolPhaseTwoScreen({
       else setOperationState('submitted');
       setOperationMessage(result.message);
       if (result.explorerUrl) setOperationExplorerUrl(result.explorerUrl);
-      if (result.state === 'confirmed') notifyWalletDataChanged();
+      if (result.state === 'confirmed') {
+        notifyWalletDataChanged();
+        if (result.resourceAddress && !positionAddress) {
+          setResult({ kind: 'success', message: result.message, address: result.resourceAddress });
+        }
+      }
       if (result.state === 'syncing' || result.state === 'submitted') {
         attempt.retry(() => {
           setRecoveryNonce((value) => value + 1);
@@ -893,6 +904,7 @@ export function MeteoraPoolPhaseTwoScreen({
     }).catch((error) => {
       if (!attempt.isCurrent()) return;
       setOperationState('error');
+      setRecoveryFailed(true);
       setOperationMessage(error instanceof Error ? error.message : 'Pending transaction recovery failed');
     });
     return () => attempt.cancel();
@@ -1419,6 +1431,23 @@ export function MeteoraPoolPhaseTwoScreen({
     pool?.tokenX.decimals, pool?.tokenY.decimals, priceInverted, liquidityDistribution.bars.length]);
   const liveBinCount = selectedLiquidityWindow?.binCount ?? null;
   const executionBusy = isBusyOperation(operationState);
+  const inlineCreate = isCreatingPosition && activeTab === 'position';
+  const awaitingRecovery = inlineCreate && !!adapter.recoverPending && !!walletPoolKey && checkedScope !== walletPoolKey;
+  useEffect(() => {
+    if (!inlineCreate || !preview || executionBusy || result || stalePool || !locallyValid ||
+        operationState === 'success' || executionRunningRef.current) return;
+    const refreshExpired = () => {
+      if (executionRunningRef.current || Date.parse(preview.expiresAt) > Date.now()) return;
+      setPreview(null);
+      setPreviewRetryNonce(n => n + 1);
+    };
+    if (previewExpired) {
+      refreshExpired();
+      return;
+    }
+    const sub = AppState.addEventListener('change', state => { if (state === 'active') refreshExpired(); });
+    return () => sub.remove();
+  }, [inlineCreate, preview, previewExpired, executionBusy, result, stalePool, locallyValid, operationState]);
 
   function changeAmount(side: 'x' | 'y', value: string) {
     if (!pool || executionBusy) return;
@@ -1595,6 +1624,14 @@ export function MeteoraPoolPhaseTwoScreen({
         );
       executionResultState = result.state;
       if (!execution.isCurrent()) return;
+      if (result.state === 'cancelled' && inlineCreate) {
+        setReview(null);
+        setInlineNotice(result.message);
+        setOperationState('editing');
+        setPreview(null);
+        setPreviewRetryNonce(n => n + 1);
+        return;
+      }
       if (result.state === 'submitted') {
         setOperationState('submitted');
       } else if (result.state === 'syncing') {
@@ -1619,6 +1656,7 @@ export function MeteoraPoolPhaseTwoScreen({
       // other adapter states carry their own words as kind.
       setResult({
         kind: result.state === 'confirmed' ? 'success' : result.state,
+        address: result.state === 'confirmed' ? result.resourceAddress : undefined,
         message: result.message,
       });
     } catch (error) {
@@ -1643,6 +1681,7 @@ export function MeteoraPoolPhaseTwoScreen({
     }
   }, [
     adapter,
+    inlineCreate,
     freshness,
     pool,
     preview,
@@ -1703,6 +1742,37 @@ export function MeteoraPoolPhaseTwoScreen({
   });
   const canReview = walletReady && !cta.disabled && !executionBusy && !stalePool
     && !previewError && !previewExpired && !!preview?.canExecute && previewPoolStateCurrent;
+  const missingCost = inlineCreate && preview ? missingDepositCost(preview) : null;
+  const inlineReview: MeteoraPositionReview | null = inlineCreate && preview && pool && wallet.address &&
+    preparedInputKey.current === previewInputKey && !missingCost && !stalePool && locallyValid && !previewExpired
+    ? {
+      pool, preview, inputKey: previewInputKey, walletAddress: wallet.address,
+      amountX: preview.requiredAmountX ?? displayedAmountX, amountY: preview.requiredAmountY ?? displayedAmountY,
+      strategy: positionDraft.strategy, inverted: priceInverted, addMode: false,
+      costs: preview.costs, transactionCount: preview.transactionCount,
+    } : null;
+  const consent = inlineReview ? depositConsentKey(inlineReview) : null;
+  const readyToSwipe = canReview && nativeCostReady && !awaitingRecovery && !recoveryFailed && !result &&
+    !refreshing && !retrying && !!inlineReview && !walletBalanceError;
+  const currentSwipe = useRef<{ key: string; preview: MeteoraPhaseTwoPreview } | null>(null);
+  currentSwipe.current = readyToSwipe && consent && preview ? { key: consent, preview } : null;
+
+  function confirmInline() {
+    const current = currentSwipe.current;
+    if (!current || !inlineReview || executionRunningRef.current ||
+        current.preview !== inlineReview.preview || current.key !== depositConsentKey(inlineReview) ||
+        walletRef.current.address !== inlineReview.walletAddress || positionDraftRef.current !== positionDraft ||
+        !isMeteoraReviewCurrent(inlineReview, preview, {
+          inputKey: previewInputKey, poolAddress: pool?.address ?? null,
+          walletAddress: walletRef.current.address, ready: readyToSwipe,
+        })) return;
+    currentSwipe.current = null;
+    Keyboard.dismiss();
+    setInlineNotice(null);
+    setReview(inlineReview);
+    void handleExecute();
+  }
+
   const reviewCurrent = isMeteoraReviewCurrent(review, preview, {
     inputKey: previewInputKey,
     poolAddress: pool?.address ?? null,
@@ -1758,16 +1828,16 @@ export function MeteoraPoolPhaseTwoScreen({
   // #1163: a pool change ends the shown result — the sheet falls back to the
   // review or the form (the review's own currentness check covers staleness).
   useEffect(() => {
-    if (!pool) return;
     setResult(null);
-  }, [pool]);
+    setInlineNotice(null);
+  }, [walletPoolKey]);
 
   function handlePrimaryAction() {
     if (!walletReady) {
       connectSheet.open('solana');
       return;
     }
-    if (cta.disabled) return;
+    if (cta.disabled || inlineCreate) return;
     if (!stalePool && previewExpired && isCreatingPosition) {
       setReview(null);
       setPreviewRetryNonce((value) => value + 1);
@@ -1851,13 +1921,24 @@ export function MeteoraPoolPhaseTwoScreen({
    * while it is still current, else to the form. */
   function handleResultRetry() {
     setResult(null);
-    if (!reviewCurrent) setReview(null);
+    if (inlineCreate) {
+      recoveryCoordinator.requestRecheck();
+      setCheckedScope(null);
+      setReview(null);
+      setPreview(null);
+      setPreviewRetryNonce(n => n + 1);
+      setRecoveryNonce(n => n + 1);
+    } else if (!reviewCurrent) setReview(null);
   }
 
   /** Close (cancelled, error): clear the result and close the sheet. */
   function handleResultClose() {
-    setResult(null);
-    setReview(null);
+    if (inlineCreate) {
+      handleResultRetry();
+    } else {
+      setResult(null);
+      setReview(null);
+    }
     setResultDismiss(true);
   }
 
@@ -2063,6 +2144,8 @@ export function MeteoraPoolPhaseTwoScreen({
       {/* #1163: the execution's result stays in the sheet; the review and the
           form return through Retry and the strip's exits. */}
       {result && resultView ? (
+        <>
+        {result.address && <Text selectable style={styles.selectionExplanation}>Position · {result.address}</Text>}
         <MeteoraCreateResult
           kind={result.kind}
           view={resultView}
@@ -2075,7 +2158,8 @@ export function MeteoraPoolPhaseTwoScreen({
           onClose={handleResultClose}
           onCloseAndCheck={handleResultCloseAndCheck}
         />
-      ) : review ? (
+        </>
+      ) : review && !inlineCreate ? (
         <MeteoraPositionReviewStep
           pool={review.pool}
           preview={review.preview}
@@ -2361,12 +2445,42 @@ export function MeteoraPoolPhaseTwoScreen({
       )}
       {/* #1163: the result view owns the sheet's buttons — the form's footer
           only returns with the review and the result gone. */}
-      {!review && !result && isCreatingPosition && (
+      {!result && inlineCreate && walletReady && (
+        executionBusy ? <Text style={styles.selectionExplanation}>{cta.label}</Text> :
+        recoveryFailed ? (
+          <Pressable accessibilityRole="button" onPress={() => setRecoveryNonce(n => n + 1)}>
+            <Text style={styles.fieldErrorText}>Could not check pending transactions. Retry</Text>
+          </Pressable>
+        ) : awaitingRecovery ? <Text style={styles.selectionExplanation}>Checking pending transactions…</Text> :
+
         stalePool ? (
           <Pressable accessibilityRole="button" disabled={refreshing} onPress={() => void onRefresh()}>
             <Text style={styles.fieldErrorText}>Pool data unavailable or stale. Retry</Text>
           </Pressable>
-        ) : (
+        ) : !locallyValid ? <Text style={styles.selectionExplanation}>{cta.label}</Text>
+          : missingCost || previewError || walletBalanceError ? (
+            <Pressable accessibilityRole="button" onPress={() => {
+              if (walletBalanceError) void onRefresh();
+              else retryNativeCost();
+            }}>
+              <Text style={styles.fieldErrorText}>{missingCost ?? walletBalanceError ?? previewError} · Retry</Text>
+            </Pressable>
+          ) : inlineReview && !nativeShortfall ? (
+            <>
+              {inlineNotice && <Text style={styles.selectionExplanation}>{inlineNotice}</Text>}
+              {!readyToSwipe && <Text style={styles.selectionExplanation}>{cta.label}</Text>}
+              <MeteoraPositionReviewStep
+                key={consent}
+                inline pool={inlineReview.pool} preview={inlineReview.preview}
+                amountX={inlineReview.amountX} amountY={inlineReview.amountY}
+                strategy={inlineReview.strategy} addMode={false}
+                confirmDisabled={!readyToSwipe}
+                setAside={nativeReserve ? `${nativeReserve} SOL` : null}
+                comesBack={meteoraRefundableNativeSum(inlineReview.preview.costs, METEORA_NATIVE_SYMBOL)}
+                onBack={() => {}} onConfirm={confirmInline}
+              />
+            </>
+          ) : (
                 <MeteoraCostBanner
                   state={costBannerState}
                   nativeSymbol={METEORA_NATIVE_SYMBOL}
@@ -2387,7 +2501,7 @@ export function MeteoraPoolPhaseTwoScreen({
                 />
         )
       )}
-      {review || result ? null : reviewCtaButton}
+      {review || result || (inlineCreate && walletReady) ? null : reviewCtaButton}
     </View>
   );
 

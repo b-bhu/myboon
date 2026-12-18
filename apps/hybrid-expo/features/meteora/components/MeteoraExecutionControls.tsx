@@ -266,8 +266,6 @@ export function TokenAmountField({
    *  replaces the balance, the shortcuts and the dollar value. */
   dimmedNote?: string;
 }) {
-  // #1149: "MAX · 50% · %" under each token; "%" opens 25% and "×" folds back.
-  const [percentOpen, setPercentOpen] = useState(false);
   const dimmed = !!dimmedNote;
   const hasBalance = balance !== undefined && balance !== null;
   return (
@@ -331,28 +329,12 @@ export function TokenAmountField({
               disabled={disabled}
               accessibilityLabel={`Use half of available ${symbol}`}
             />
-            {percentOpen ? (
-              <>
-                <TokenShortcut
-                  label="25%"
-                  onPress={onQuarter}
-                  disabled={disabled}
-                  accessibilityLabel={`Use quarter of available ${symbol}`}
-                />
-                <TokenShortcut
-                  label="×"
-                  onPress={percentOpen ? () => setPercentOpen(false) : undefined}
-                  accessibilityLabel={`Close extra percentages for ${symbol}`}
-                />
-              </>
-            ) : (
-              <TokenShortcut
-                label="%"
-                onPress={onQuarter ? () => setPercentOpen(true) : undefined}
-                disabled={disabled}
-                accessibilityLabel={`More percentages for ${symbol}`}
-              />
-            )}
+            <TokenShortcut
+              label="25%"
+              onPress={onQuarter}
+              disabled={disabled}
+              accessibilityLabel={`Use quarter of available ${symbol}`}
+            />
             <View style={styles.amountDetailSpacer} />
             {secondaryValue ? (
               <Text style={styles.amountDetailValue} numberOfLines={1}>{secondaryValue}</Text>
@@ -1028,7 +1010,7 @@ const styles = StyleSheet.create({
   },
   // #1149 amount row: two lines inside the bordered Amount card. Line one is
   // the token (with the "auto" tag) and the amount; line two is the balance,
-  // the MAX · 50% · % shortcuts and the value of the amount.
+  // the MAX · 50% · 25% shortcuts and the value of the amount.
   tokenIdentity: {
     flexShrink: 1,
     minWidth: 0,
@@ -1090,7 +1072,7 @@ const styles = StyleSheet.create({
     minHeight: 30,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 9,
     paddingHorizontal: 12,
   },
   balanceBadge: {
