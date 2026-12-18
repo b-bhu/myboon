@@ -242,7 +242,20 @@ export interface MeteoraPortfolioQuery {
   sortDirection?: MeteoraSortDirection
 }
 
+export interface MeteoraPositionLeg {
+  amount: string | null
+  usd: number | null
+}
+
+export interface MeteoraPositionAmounts {
+  x: MeteoraPositionLeg
+  y: MeteoraPositionLeg
+  totalUsd: number | null
+}
+
 export interface MeteoraPosition {
+  balances?: MeteoraPositionAmounts
+  unclaimedFees?: MeteoraPositionAmounts
   address: string
   minPrice: string
   maxPrice: string
