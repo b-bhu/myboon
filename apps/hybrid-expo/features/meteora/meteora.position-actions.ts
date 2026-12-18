@@ -1,3 +1,4 @@
+import type { ManageEstimate } from './meteora.manage-estimate';
 import type { MeteoraStrategy } from '@myboon/shared/meteora';
 import type { MeteoraExecutionUpdate, MeteoraExecuteResult, MeteoraPrepareContext } from './meteora.form';
 
@@ -21,6 +22,7 @@ export interface MeteoraPositionSummary {
 }
 
 export interface MeteoraClaimPreview {
+  estimate?: ManageEstimate;
   positionAddress: string;
   poolAddress: string;
   transactionCount: number;
@@ -28,6 +30,7 @@ export interface MeteoraClaimPreview {
 }
 
 export interface MeteoraRemovePreview {
+  estimate?: ManageEstimate;
   positionAddress: string;
   poolAddress: string;
   removeBps: number;

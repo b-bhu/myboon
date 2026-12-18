@@ -1,4 +1,5 @@
 import DLMM, {
+  wrapPosition,
   MAX_BINS_PER_POSITION,
   TOKEN_ACCOUNT_FEE_BN,
   getPositionRentExemption,
@@ -914,6 +915,37 @@ export class MeteoraSdkClient {
       rentReceiver: wallet,
     })
     return this.bundle('close_limit_order', input.poolAddress, input.limitOrderAddress, [transaction])
+  }
+
+  /** Bind a fresh position read to its actual pair and rent-bearing account. */
+  async readManagePosition(poolAddress: string, positionAddress: string) {
+    const pool = await this.getFreshPool(poolAddress)
+    const key = assertPublicKey(positionAddress, 'positionAddress')
+    const account = await this.connection.getAccountInfo(key, 'confirmed')
+    if (!account || !account.owner.equals(pool.program.programId)
+      || !wrapPosition(pool.program, key, account).lbPair().equals(pool.pubkey)) {
+      throw new MeteoraClientError('INVALID_ARGUMENT', 'The position does not belong to this pool.')
+    }
+    const position = await pool.getPosition(key)
+    const tokens = [pool.tokenX, pool.tokenY, ...pool.rewards.filter(Boolean)]
+    if (tokens.some(token => token?.owner.toBase58() !== 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')) {
+      throw new MeteoraClientError('INVALID_ARGUMENT', 'Cannot verify transfer fees for this token program.')
+    }
+    return {
+      data: position.positionData,
+      lamports: account.lamports,
+      mintDecimals: Object.fromEntries(tokens.flatMap(token =>
+        token ? [[token.publicKey.toBase58(), token.mint.decimals] as const] : [])),
+      mintX: pool.tokenX.publicKey.toBase58(),
+      mintY: pool.tokenY.publicKey.toBase58(),
+      rewardMints: pool.lbPair.rewardInfos.map(info => info.mint.equals(PublicKey.default) ? null : info.mint.toBase58()),
+      // Resolve the installed program's instruction layout instead of
+      // hard-coding discriminators and account indexes in the application.
+      instructionLayout: pool.program.idl.instructions.map(ix => ({
+        name: String(ix.name), discriminator: Array.from<number>(ix.discriminator),
+        accounts: ix.accounts.map(a => String(a.name)),
+      })),
+    }
   }
 
   async getPosition(poolAddress: string, positionAddress: string): Promise<LbPosition> {
