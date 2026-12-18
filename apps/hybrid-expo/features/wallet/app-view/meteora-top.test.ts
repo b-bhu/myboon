@@ -12,7 +12,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { meteoraTopFigures } from './meteora-top';
+import { meteoraTopFigures, usd, signedUsd } from './meteora-top';
 import { NO_DATA } from '@/lib/format';
 import type {
   AppSummary,
@@ -123,4 +123,11 @@ describe('meteoraTopFigures', () => {
       totalPnl: NO_DATA,
     });
   });
+});
+
+it('preserves the difference between a small amount and an actual zero', () => {
+  assert.equal(usd(0.0015732), '<$0.01');
+  assert.equal(usd(0), '$0.00');
+  assert.equal(usd(0.01), '$0.01');
+  assert.equal(signedUsd(-0.001), '−<$0.01');
 });

@@ -33,6 +33,7 @@ export interface MeteoraTopFigures {
 /** Design `usd`: '$' + en-US money, 2 decimals, grouped ("$1,918.00"). Shared
  * with the Positions tab's value and fees cells (issue #902). */
 export function usd(value: number): string {
+  if (Math.abs(value) > 0 && Math.abs(value) < 0.01) return '<$0.01';
   return (
     '$' +
     Math.abs(value).toLocaleString('en-US', {
