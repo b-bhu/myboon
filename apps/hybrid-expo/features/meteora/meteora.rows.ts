@@ -30,7 +30,7 @@ import { mintRef, type TokenIdentity } from '@/lib/token-identity.core';
 export type MeteoraPoolSortKey = 'fees' | 'feeTvl' | 'volume' | 'tvl';
 
 /** Display-only column keys of the sliding table (#1112): shown, never sorted on. */
-export type MeteoraPoolDisplayKey = 'price' | 'baseFee' | 'dynamicFee' | 'apy';
+export type MeteoraPoolDisplayKey = 'price' | 'baseFee' | 'dynamicFee' | 'volatility';
 
 /**
  * Type guard for the header taps: the spec's `key` covers both column
@@ -59,7 +59,7 @@ export interface MeteoraColumnSpec {
   /**
    * Static sub-label for the display-only columns (#1112, the mock's
    * sliding-table header: Price 'now', Base fee 'fixed', Dyn. fee 'now',
-   * APY '24h'). The sortable columns never read it: the three windowed
+   * Volatility '24h'). The sortable columns never read it: the three windowed
    * ones name the chosen window and TVL names 'now'.
    */
   sub?: string;
@@ -83,7 +83,7 @@ export const METEORA_TABLE_ROW_HEIGHT = 52;
  * The eight number columns in sliding order. The first four are the ones
  * the API sorts on and the generic registry draws (their `width` is the
  * registry's metric); the four after them — Price, Base fee, Dyn. fee,
- * APY — are display-only and ride at the sliding table's column width.
+ * Volatility — are display-only and ride at the sliding table's column width.
  * The header names the chosen window ("Fees 1h" and so on, #1091); TVL
  * says "now" because it is not windowed. `apr` is deliberately NOT a
  * column — Fee/TVL is the percent of the pool's liquidity earned in fees
@@ -97,7 +97,7 @@ export const METEORA_COLUMNS: readonly MeteoraColumnSpec[] = [
   { key: 'price', label: 'Price', windowed: false, width: METEORA_TABLE_COLUMN_WIDTH, sortable: false, sub: 'now' },
   { key: 'baseFee', label: 'Base fee', windowed: false, width: METEORA_TABLE_COLUMN_WIDTH, sortable: false, sub: 'fixed' },
   { key: 'dynamicFee', label: 'Dyn. fee', windowed: false, width: METEORA_TABLE_COLUMN_WIDTH, sortable: false, sub: 'now' },
-  { key: 'apy', label: 'APY', windowed: false, width: METEORA_TABLE_COLUMN_WIDTH, sortable: false, sub: '24h' },
+  { key: 'volatility', label: 'Volatility', windowed: false, width: METEORA_TABLE_COLUMN_WIDTH, sortable: false, sub: '24h' },
 ];
 
 export const METEORA_THEME: MarketListTheme = DEFAULT_MARKET_LIST_THEME;
@@ -230,12 +230,12 @@ export function meteoraToRow(
       { text: formatUsdCompact(pool.tvlUsd), tone: 'dim', width: METEORA_COLUMNS[3].width },
       // #1112: the display-only columns — Price as pool detail shows it
       // (the app-wide market-price formatter, $-prefixed like the USD
-      // columns), the fee percents, and the APY cap. Same dim tone as the
+      // columns), the fee percents, and unavailable volatility. Same dim tone as the
       // mock's non-lead value columns.
       { text: formatPrice(pool.currentPrice), tone: 'dim', width: METEORA_TABLE_COLUMN_WIDTH },
       { text: formatFee(pool.baseFeePct), tone: 'dim', width: METEORA_TABLE_COLUMN_WIDTH },
       { text: formatFee(pool.dynamicFeePct), tone: 'dim', width: METEORA_TABLE_COLUMN_WIDTH },
-      { text: formatApyPct(pool.apy24hPct), tone: 'dim', width: METEORA_TABLE_COLUMN_WIDTH },
+      { text: NO_DATA, tone: 'dim', width: METEORA_TABLE_COLUMN_WIDTH },
     ],
     href: `/markets/meteora/${pool.address}`,
     a11yLabel: [
@@ -252,4 +252,20 @@ export function meteoraToRow(
       marks.isSmallPool ? 'A small pool, under the default liquidity floor.' : null,
     ].filter((part): part is string => part !== null).join(' '),
   };
+}
+
+export function sortDiscoveryPools(pools: readonly MeteoraPoolSummary[], key: MeteoraPoolSortKey,
+  window: MeteoraWindow, ascending: boolean) {
+  function value(pool: MeteoraPoolSummary) {
+    const raw = key === 'tvl' ? pool.tvlUsd : pool.windows[window]?.[key];
+    return raw != null && String(raw).trim() && Number.isFinite(Number(raw)) ? Number(raw) : null;
+  }
+  return [...pools].sort((a, b) => {
+    const x = value(a);
+    const y = value(b);
+    if (x === y) return a.address < b.address ? -1 : a.address > b.address ? 1 : 0;
+    if (x === null) return 1;
+    if (y === null) return -1;
+    return ascending ? x - y : y - x;
+  });
 }

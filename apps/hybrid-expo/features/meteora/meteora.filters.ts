@@ -25,7 +25,7 @@ export const METEORA_LIQUIDITY_FLOOR_DEFAULT = 100_000;
 /** One liquidity choice: the floor it sets, or null for "All sizes" (no floor). */
 export interface MeteoraLiquidityChoice {
   floor: number | null;
-  /** The chip's copy, as drawn in the mock frame ($10k, $50k, $100k, All sizes). */
+  /** The chip's copy, as drawn in the mock frame ($100K+, $1M+, All sizes). */
   label: string;
 }
 
@@ -35,9 +35,8 @@ export interface MeteoraLiquidityChoice {
  * active filter.
  */
 export const METEORA_LIQUIDITY_CHOICES: readonly MeteoraLiquidityChoice[] = [
-  { floor: 10_000, label: '$10k' },
-  { floor: 50_000, label: '$50k' },
-  { floor: METEORA_LIQUIDITY_FLOOR_DEFAULT, label: '$100k' },
+  { floor: METEORA_LIQUIDITY_FLOOR_DEFAULT, label: '$100K+' },
+  { floor: 1_000_000, label: '$1M+' },
   { floor: null, label: 'All sizes' },
 ];
 

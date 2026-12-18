@@ -51,7 +51,7 @@ export interface MeteoraCarouselVisibility {
  * (#pools-loading), so the space never jumps.
  */
 export function meteoraCarouselVisible(state: MeteoraCarouselVisibility): boolean {
-  return state.segment === 'earning' && !state.hasQuery && !state.failed;
+  return state.segment === 'all' && !state.hasQuery && !state.failed;
 }
 
 /** The number a pool sorts on: its 24h fees; unparsable/missing sinks. */
