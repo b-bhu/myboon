@@ -17,8 +17,9 @@ const dollars = (value: number | null | undefined) => value == null ? '—' : us
 const distance = (value: number | null) => value === null ? '—' :
   (value > 0 ? '+' : '') + value.toFixed(2) + '%';
 
-export function MeteoraPositionRoute({ target, onBack, stale = false, onChanged }: {
+export function MeteoraPositionRoute({ target, onBack, stale = false, onChanged, onAddLiquidity }: {
   target: PositionTarget;
+  onAddLiquidity?: (address: string) => void;
   onBack: () => void;
   stale?: boolean;
   onChanged: () => void;
@@ -76,7 +77,7 @@ export function MeteoraPositionRoute({ target, onBack, stale = false, onChanged 
   return <Modal visible animationType="slide" onRequestClose={onBack}>
     <SafeAreaView style={styles.screen}>
       {selection.state === 'selected' ?
-        <MeteoraPositionDetail walletAddress={walletAddress} position={selection.position}
+        <MeteoraPositionDetail onAddLiquidity={onAddLiquidity} walletAddress={walletAddress} position={selection.position}
           stale={stale || failed || loading} onRefresh={refresh} onBack={onBack} /> :
         <ScrollView contentContainerStyle={styles.body}>
           <Pressable onPress={onBack} accessibilityRole="button"><Text style={styles.link}>‹ Back</Text></Pressable>
@@ -96,7 +97,8 @@ export function MeteoraPositionRoute({ target, onBack, stale = false, onChanged 
   </Modal>;
 }
 
-export function MeteoraPositionDetail({ walletAddress, position, stale, onRefresh, onBack }: {
+export function MeteoraPositionDetail({ walletAddress, position, stale, onRefresh, onBack, onAddLiquidity }: {
+  onAddLiquidity?: (address: string) => void;
   walletAddress: string;
   position: WalletMeteoraPosition;
   stale: boolean;
@@ -114,6 +116,7 @@ export function MeteoraPositionDetail({ walletAddress, position, stale, onRefres
   const add = () => {
     if (locked) return;
     onBack();
+    if (onAddLiquidity) { onAddLiquidity(position.address); return; }
     router.push({ pathname: '/markets/meteora/[poolAddress]', params: {
       poolAddress: position.poolAddress, positionAddress: position.address,
     } });
@@ -167,7 +170,7 @@ export function MeteoraPositionDetail({ walletAddress, position, stale, onRefres
       <Pressable disabled={locked} accessibilityRole="button" onPress={add} style={styles.button}><Text style={styles.link}>Add funds</Text></Pressable>
       <Pressable disabled={locked} accessibilityRole="button" onPress={() => setManage(true)} style={[styles.button, styles.primary]}><Text style={styles.dark}>Manage position</Text></Pressable>
     </View>
-    {manage && <MeteoraManageSheet position={position} valueUsd={position.balances?.totalUsd ?? null}
+    {manage && <MeteoraManageSheet position={position} walletAddress={walletAddress} stale={stale} onAdd={add}
       onClose={() => setManage(false)} onChanged={onRefresh} />}
   </>;
 }

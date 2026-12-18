@@ -20,7 +20,7 @@ import type { useWallet } from '@/hooks/useWallet';
 import type { MeteoraExecuteResult } from '@/features/meteora/meteora.form';
 import {
   buildMeteoraPrepareContext,
-  manageDollarLine,
+  manageDollarLine, reviewManage, manageSelectionKey, formatManageAmounts, netWalletAmounts, wrappedSol,
   manageOutcome,
   manageStrip,
   manageSwipeLabel,
@@ -277,9 +277,9 @@ describe('manageStrip', () => {
     });
   });
 
-  it('syncing: Sent, not confirmed yet with the adapter message and the locked layout', () => {
+  it('syncing: Confirmed with the adapter message and the locked layout', () => {
     assert.deepEqual(stripAt('syncing', 'claim', 50, adapter.syncing), {
-      title: 'Sent, not confirmed yet',
+      title: 'Confirmed · Updating position',
       message: adapter.syncing,
       buttons: 'close-and-check',
       locked: true,
@@ -289,7 +289,7 @@ describe('manageStrip', () => {
   it('submitted: the same strip as syncing, the adapter message carried untouched', () => {
     const syncing = stripAt('syncing', 'remove', 75, adapter.syncing);
     const submitted = stripAt('submitted', 'close', 50, adapter.submitted);
-    assert.equal(submitted.title, syncing.title);
+    assert.equal(submitted.title, 'Confirmation unknown');
     assert.equal(submitted.buttons, syncing.buttons);
     assert.equal(submitted.locked, syncing.locked);
     assert.equal(submitted.message, adapter.submitted);
@@ -387,5 +387,68 @@ describe('manageSwipeLabel', () => {
 
   it('claim and close: swipe to claim and close', () => {
     assert.equal(manageSwipeLabel('close', 50), 'Swipe to claim and close');
+  });
+});
+
+describe('address-bound manage estimate', () => {
+  const position = positionAt('1', false);
+  const context = buildMeteoraPrepareContext(POOL, FRESHNESS, walletAt({
+    connected: true, address: SOL, source: 'mwa', isPreparing: false,
+    signAndSendTransaction: async () => { throw new Error('Unexpected prompt'); }, connection: null,
+  }));
+  const estimate = {
+    wallet: SOL, positionAddress: position.address, poolAddress: position.poolAddress,
+    asOf: new Date().toISOString(), transactionCount: 1, action: 'claim' as const, claimAndClose: false, removeBps: 0,
+    lowerBinId: 1, upperBinId: 2, principal: {}, rewards: {}, remaining: {}, totalUsd: null,
+    tokenDeltas: { [wrappedSol]: '4000', usdc: '1000012' }, mintDecimals: { usdc: 6 },
+    fees: { [wrappedSol]: '4000', usdc: '1000012' },
+    networkLamports: '5000', rentRequiredLamports: '0', temporaryRentLamports: '100', rentReturnedLamports: '0',
+  };
+  const preview = { estimate, positionAddress: position.address, poolAddress: position.poolAddress, transactionCount: 1, note: '' };
+  const adapter = {
+    prepareClaim: async () => preview,
+    prepareRemove: async (_context: unknown, _position: unknown, removeBps: number, claimAndClose: boolean) => ({
+      ...preview, removeBps, claimAndClose, estimate: {
+        ...estimate, removeBps, claimAndClose, action: claimAndClose ? 'close_position' as const : 'remove_liquidity' as const,
+      },
+    }),
+  };
+  const funds = async () => '0.000005100';
+  it('prices the exact preview before a prompt and offsets network costs in SOL only', async () => {
+    const review = await reviewManage(adapter, context, position, 'claim', 50, funds);
+    assert.equal(review.preview, preview);
+    assert.equal(formatManageAmounts(netWalletAmounts(review.estimate), review.estimate, { usdc: 'USDC' }),
+      '−0.000001 SOL\n+1.000012 USDC');
+    assert.equal(netWalletAmounts({ ...estimate, rentReturnedLamports: '1001' })[wrappedSol], '1');
+  });
+  it('keeps each removal distinct and reserves full withdrawal for closure', async () => {
+    for (const preset of [25, 50, 75]) {
+      const result = await reviewManage(adapter, context, position, 'remove', preset, funds);
+      assert.equal(result.estimate.removeBps, preset * 100);
+      assert.equal(result.estimate.claimAndClose, false);
+    }
+    await assert.rejects(reviewManage(adapter, context, position, 'remove', 100, funds), /partial/);
+    assert.equal((await reviewManage(adapter, context, position, 'close', 25, funds)).estimate.removeBps, 10000);
+  });
+  it('keeps a late quote separate after changing wallet, action, tier, position or amount', async () => {
+    const key = manageSelectionKey(SOL, position, 'remove', 50);
+    const late = reviewManage(adapter, context, position, 'remove', 50, funds);
+    const other = [
+      manageSelectionKey('other', position, 'remove', 50), manageSelectionKey(SOL, position, 'claim', 50),
+      manageSelectionKey(SOL, { ...position, poolAddress: 'tier' }, 'remove', 50),
+      manageSelectionKey(SOL, { ...position, address: 'sibling' }, 'remove', 50), manageSelectionKey(SOL, position, 'remove', 25),
+    ];
+    await late;
+    assert.ok(!other.includes(key));
+  });
+  it('requires funds up front and rejects empty fees, failed quotes and mismatches before retry', async () => {
+    await assert.rejects(reviewManage(adapter, context, position, 'claim', 50, async () => '0.000005099'), /Insufficient/);
+    await assert.rejects(reviewManage({ ...adapter, prepareClaim: async () => ({
+      ...preview, estimate: { ...estimate, tokenDeltas: { usdc: '0' } },
+    }) }, context, position, 'claim', 50, funds), /Nothing to claim/);
+    await assert.rejects(reviewManage({ ...adapter, prepareClaim: async () => { throw new Error('RPC'); } },
+      context, position, 'claim', 50, funds), /RPC/);
+    await assert.rejects(reviewManage(adapter, context, { ...position, address: 'other' }, 'claim', 50, funds), /selection/);
+    assert.equal((await reviewManage(adapter, context, position, 'claim', 50, funds)).estimate, estimate);
   });
 });
