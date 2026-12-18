@@ -129,6 +129,9 @@ test('trades answers 200 ok with the contract body keys, the exact path and poli
   assert.equal(body.fetchedAt, 1_765_400_000_000)
   assert.equal(body.stale, false)
   const first = body.trades[0]!
+  const attrs = TRADES_ITEMS[0]!.attributes
+  assert.deepEqual(first.paid, { mint: attrs.from_token_address, amount: attrs.from_token_amount })
+  assert.deepEqual(first.received, { mint: attrs.to_token_address, amount: attrs.to_token_amount })
   assert.equal(first.txHash, KEPT_HASHES[0])
   assert.equal(first.side, TRADES_ITEMS[0]!.attributes.kind as string)
   assert.equal(first.at, TRADES_ITEMS[0]!.attributes.block_timestamp as string)

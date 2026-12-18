@@ -4,6 +4,7 @@
 // for 15 seconds and answers as a stale fallback for 2 minutes.
 
 import type { MeteoraPoolTrade } from '@myboon/shared/meteora/discovery'
+import { assertSolanaAddress } from '@myboon/shared/meteora/data-validation'
 import type { CoingeckoClient } from '../coingecko/client.js'
 
 const TRADES_PATH = '/onchain/networks/solana/pools/'
@@ -72,7 +73,12 @@ export function mapPoolTrades(body: unknown): MeteoraPoolTrade[] {
     if (side === null) continue
     // For a buy, the base token is what was received; for a sell it is what
     // was sent. The USD price follows the base token's side of the trade.
+    const paid = leg(attributes.from_token_address, attributes.from_token_amount)
+    const received = leg(attributes.to_token_address, attributes.to_token_amount)
+    const paired = paid && received && paid.mint !== received.mint
     trades.push({
+      paid: paired ? paid : null,
+      received: paired ? received : null,
       txHash,
       at,
       trader,
@@ -84,6 +90,17 @@ export function mapPoolTrades(body: unknown): MeteoraPoolTrade[] {
     })
   }
   return trades
+}
+
+function leg(mint: unknown, amount: unknown) {
+  if (typeof mint !== 'string' || mint.length > 44 || typeof amount !== 'string'
+    || !/^\d+(?:\.\d+)?$/.test(amount) || !Number.isFinite(Number(amount)) || Number(amount) <= 0) return null
+  try {
+    assertSolanaAddress(mint, 'mint')
+    return { mint, amount }
+  } catch {
+    return null
+  }
 }
 
 /** CoinGecko sends numbers as strings; missing or non-finite stays `null`. */
