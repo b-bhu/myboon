@@ -22,7 +22,7 @@ function event(deposit = true, pair = 1) {
   return data
 }
 
-function tx(id: string, nested = false) {
+function tx(id: string, nested = false, version: 'legacy' | number = nested ? 0 : 'legacy') {
   const call = {
     programIdIndex: 3, accounts: [1, 2], stackHeight: nested ? 2 : 1,
     data: bs58.encode(IDL.instructions.find(ix => ix.name === (nested ? 'remove_liquidity' : 'add_liquidity'))!.discriminator),
@@ -30,8 +30,9 @@ function tx(id: string, nested = false) {
   const router = { programIdIndex: 0, accounts: [], data: '' }
   const cpi = { ...call, stackHeight: 3, data: bs58.encode(Buffer.concat([Buffer.from('e445a52e51cb9a1d', 'hex'), event(false)])) }
   return {
-    slot: 5, blockTime: 1700000000,
+    version, slot: 5, blockTime: 1700000000,
     transaction: { signatures: [id], message: {
+      transactionConfig: version === 1 ? {} : undefined,
       accountKeys: nested ? [key(6), key(5)] : [key(6), key(5), pool, programId],
       instructions: [nested ? router : call],
     } },
@@ -69,8 +70,15 @@ function fixture(ids: string[]) {
         assert.deepEqual(params[1], { commitment: 'finalized', limit: 20 })
         return { id, result: ids.map(signature => ({ signature, err: null })) }
       }
-      assert.equal(params[1].maxSupportedTransactionVersion, 0)
-      return { id, result: data.transaction(params[0]) }
+      assert.equal(method, 'getTransaction')
+      assert.equal(params[1].encoding, 'json')
+      assert.equal(params[1].commitment, 'finalized')
+      const result = data.transaction(params[0])
+      const maxVersion = params[1].maxSupportedTransactionVersion
+      if (result && typeof result.version === 'number' && (typeof maxVersion !== 'number' || result.version > maxVersion)) {
+        return { id, error: { code: -32015, message: 'Unsupported transaction version' } }
+      }
+      return { id, result }
     }).reverse())
   }
   return { data, calls, options: { fetchImpl, solanaRpcUrl: 'https://endpoint-secret.invalid' } }
@@ -87,6 +95,31 @@ test('legacy and nested v0 events are scoped, exact, distinct and newest first',
     actor: key(4), owner: null, classification: null, positionAddress: key(5), mintX: key(2), mintY: key(3),
     amountX: '12345678901.23456789', amountY: '0', valueUsd: null,
   })
+})
+
+test('a v1-only scan returns exact amounts instead of a total RPC failure', async () => {
+  const { options, data } = fixture(['v1'])
+  data.transaction = id => {
+    const row = tx(id, false, 1)
+    const deposit = event()
+    deposit.writeBigUInt64LE(1234567n, 112)
+    row.meta.logMessages.splice(1, 3, 'Program data: ' + deposit.toString('base64'))
+    return row
+  }
+  const result = await createLiquidityActivity(options)(pool)
+  assert.ok(typeof result !== 'string')
+  assert.equal(result.partial, false)
+  assert.deepEqual(result.events.map(({ id, amountX, amountY }) => ({ id, amountX, amountY })), [
+    { id: 'v1:0:0', amountX: '12345678901.23456789', amountY: '1.234567' },
+  ])
+})
+
+test('unsupported future versions leave v1 and v0 rows intact in a partial scan', async () => {
+  const { options, data } = fixture(['v1', 'future', 'nested'])
+  data.transaction = id => tx(id, id === 'nested', id === 'future' ? 2 : id === 'v1' ? 1 : 0)
+  const result = await createLiquidityActivity(options)(pool)
+  assert.ok(typeof result !== 'string' && result.partial)
+  assert.deepEqual(result.events.map(e => e.id), ['v1:0:2', 'v1:0:0', 'nested:0.0:0'])
 })
 
 test('failed, missing and truncated transactions keep proven events and mark incomplete coverage', async () => {
