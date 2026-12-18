@@ -9,6 +9,7 @@ import type {
   MeteoraLimitOrderSummary,
   MeteoraOhlcvQuery,
   MeteoraOhlcvSeries,
+  MeteoraVolumeBucket,
   MeteoraPage,
   MeteoraPairPoolsQuery,
   MeteoraPoolDetail,
@@ -97,6 +98,37 @@ interface RawPool {
   fee_tvl_ratio?: Record<string, number>
   is_blacklisted: boolean
   tags?: string[]
+}
+
+const HOUR_SEC = 3600
+
+function usd(value: unknown): string | null {
+  if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? String(value) : null
+  if (typeof value !== 'string' || !/^\d+(?:\.\d+)?$/.test(value) || !Number.isFinite(Number(value))) return null
+  return value
+}
+
+function volumeBuckets(rows: unknown[], first: number): MeteoraVolumeBucket[] {
+  const buckets: MeteoraVolumeBucket[] = Array.from({ length: 24 }, (_, i) => ({
+    startSec: first + i * HOUR_SEC, feesUsd: null, volumeUsd: null,
+  }))
+  const seen = new Set<number>()
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || !('timestamp' in row) || typeof row.timestamp !== 'number') continue
+    const index = (row.timestamp - first) / HOUR_SEC
+    const bucket = buckets[index]
+    if (!bucket) continue
+    const fees = usd('fees' in row ? row.fees : null)
+    const volume = usd('volume' in row ? row.volume : null)
+    if (seen.has(index) && (fees !== bucket.feesUsd || volume !== bucket.volumeUsd)) {
+      bucket.feesUsd = bucket.volumeUsd = null
+    } else {
+      bucket.feesUsd = fees
+      bucket.volumeUsd = volume
+    }
+    seen.add(index)
+  }
+  return buckets
 }
 
 interface RawOhlcv {
@@ -475,6 +507,23 @@ export class MeteoraDataApiClient {
     return { data: pool, freshness: result.freshness }
   }
 
+  async getPoolVolumeHistory(poolAddress: string): Promise<MeteoraResult<MeteoraVolumeBucket[]>> {
+    assertSolanaAddress(poolAddress, 'poolAddress')
+    const current = Math.floor(Date.now() / (1000 * HOUR_SEC)) * HOUR_SEC
+    const first = current - 24 * HOUR_SEC
+    const result = await this.request<{ data: unknown[] }>(
+      `/pools/${encodeURIComponent(poolAddress)}/volume/history`,
+      { timeframe: '1h', start_time: first, end_time: current - 1 },
+      METEORA_CACHE_POLICY.ohlcv,
+      body => {
+        if (!Array.isArray(body?.data)) {
+          throw new MeteoraClientError('UPSTREAM_RESPONSE_INVALID', 'Invalid volume history envelope')
+        }
+      },
+    )
+    return { data: volumeBuckets(result.data.data, first), freshness: result.freshness }
+  }
+
   async getOhlcv(
     poolAddress: string,
     query: MeteoraOhlcvQuery = {},
@@ -740,6 +789,7 @@ export class MeteoraDataApiClient {
     path: string,
     query: Record<string, string | number | boolean | undefined>,
     policy: CachePolicy,
+    validate?: (value: T) => void,
   ): Promise<MeteoraResult<T>> {
     const url = this.buildUrl(path, query)
     const now = Date.now()
@@ -752,17 +802,9 @@ export class MeteoraDataApiClient {
     }
 
     const pending = this.inFlight.get(url)
-    if (pending) {
-      const value = await pending
-      const entry = this.cache.get(url)
-      return {
-        data: value as T,
-        freshness: this.freshness('fresh', entry?.fetchedAt ?? Date.now()),
-      }
-    }
-
-    const request = this.fetchWithRetry<T>(url)
+    const request = pending ?? this.fetchWithRetry<T>(url)
       .then((value) => {
+        validate?.(value)
         const fetchedAt = Date.now()
         this.cache.set(url, {
           value,
@@ -774,13 +816,14 @@ export class MeteoraDataApiClient {
       })
       .finally(() => this.inFlight.delete(url))
 
-    this.inFlight.set(url, request)
+    if (!pending) this.inFlight.set(url, request)
 
     try {
       const value = await request
-      return { data: value, freshness: this.freshness('live', Date.now()) }
+      const fetchedAt = this.cache.get(url)?.fetchedAt ?? Date.now()
+      return { data: value as T, freshness: this.freshness(pending ? 'fresh' : 'live', fetchedAt) }
     } catch (error) {
-      if (cached && now < cached.staleUntil) {
+      if (cached && Date.now() < cached.staleUntil) {
         return {
           data: cached.value as T,
           freshness: this.freshness('stale', cached.fetchedAt),

@@ -65,6 +65,7 @@ export type {
   MeteoraOhlcvCandle,
   MeteoraOhlcvQuery,
   MeteoraOhlcvSeries,
+  MeteoraVolumeBucket,
   MeteoraPage,
   MeteoraPairPoolsQuery,
   MeteoraPoolDetail,
