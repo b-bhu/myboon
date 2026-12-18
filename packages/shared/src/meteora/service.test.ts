@@ -622,6 +622,76 @@ async function testPositionValues() {
 }
 
 await testPositionValues()
+async function testVolumeHistory() {
+  const realNow = Date.now
+  const hour = Date.UTC(2026, 11, 18, 3) / 1000
+  const first = hour - 86400
+  let now = hour * 1000 + 1234
+  Date.now = () => now
+  try {
+    const urls: string[] = []
+    let fail = false
+    const point = { timestamp: first, fees: 0, volume: 20, protocol_fees: 10 }
+    const client = new MeteoraDataApiClient({
+      maxRetries: 0,
+      fetch: async input => {
+        urls.push(String(input))
+        if (fail) return new Response('offline', { status: 503 })
+        return Response.json({ data: [
+          { timestamp: hour - 3600, fees: 1.25, volume: 0 }, point, point,
+          { ...point, timestamp: first + 3600 }, { ...point, timestamp: first + 3600, fees: 2 },
+          { ...point, timestamp: first + 3600 }, { timestamp: first + 7200, fees: -1, volume: 'bad' },
+          { ...point, timestamp: first - 3600 }, { ...point, timestamp: first + 10801 },
+          { ...point, timestamp: hour },
+        ] })
+      },
+    })
+    const read = () => client.getPoolVolumeHistory(pool.address)
+    await assert.rejects(client.getPoolVolumeHistory('bad'), { code: 'INVALID_ADDRESS' })
+    assert.equal(urls.length, 0)
+    const [a, b] = await Promise.all([read(), read()])
+    assert.deepEqual(urls, [
+      `https://dlmm.datapi.meteora.ag/pools/${pool.address}/volume/history?timeframe=1h&start_time=${first}&end_time=${hour - 1}`,
+    ])
+    assert.deepEqual(a.data, b.data)
+    assert.equal(a.data.length, 24)
+    assert.deepEqual(a.data[0], { startSec: first, feesUsd: '0', volumeUsd: '20' })
+    assert.deepEqual(a.data[23], { startSec: hour - 3600, feesUsd: '1.25', volumeUsd: '0' })
+    for (let i = 1; i < 23; i++) {
+      assert.deepEqual(a.data[i], { startSec: first + i * 3600, feesUsd: null, volumeUsd: null })
+    }
+    await client.getPoolVolumeHistory(pool.token_x.address)
+    assert.equal(urls.length, 2)
+    fail = true
+    now += 31_000
+    const stale = await Promise.all([read(), read()])
+    assert.ok(stale.every(result => result.freshness.state === 'stale'))
+    assert.equal(urls.length, 3)
+    now += 300_000
+    await assert.rejects(read(), { code: 'UPSTREAM_UNAVAILABLE' })
+    fail = false
+    now = (hour + 3600) * 1000
+    assert.equal((await read()).data[0].startSec, first + 3600)
+    assert.ok(urls.at(-1)?.endsWith(`end_time=${hour + 3599}`))
+
+    let malformed = true
+    const empty = new MeteoraDataApiClient({ fetch: async () => Response.json({ data: malformed ? {} : [] }) })
+    await assert.rejects(empty.getPoolVolumeHistory(pool.address), { code: 'UPSTREAM_RESPONSE_INVALID' })
+    malformed = false
+    const result = await empty.getPoolVolumeHistory(pool.address)
+    assert.equal(result.data.length, 24)
+    assert.ok(result.data.every(row => row.feesUsd === null && row.volumeUsd === null))
+    const timeout = new MeteoraDataApiClient({
+      requestTimeoutMs: 1, maxRetries: 0,
+      fetch: (_, init) => new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('timeout')))),
+    })
+    await assert.rejects(timeout.getPoolVolumeHistory(pool.address), { code: 'UPSTREAM_UNAVAILABLE' })
+  } finally {
+    Date.now = realNow
+  }
+}
+
+await testVolumeHistory()
 await testDefaultFetchKeepsGlobalReceiver()
 await testPoolNormalizationAndCache()
 await testFarmAprApyRideOnPoolDetail()

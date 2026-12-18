@@ -117,11 +117,11 @@ describe('meteoraToRow', () => {
     }
   });
 
-  it('always produces exactly 8 cells in sliding order (Fees, Fee/TVL, Vol, TVL, Price, Base fee, Dyn. fee, APY)', () => {
+  it('always produces exactly 8 cells in sliding order (Fees, Fee/TVL, Vol, TVL, Price, Base fee, Dyn. fee, Volatility)', () => {
     const row = meteoraToRow(pool(), new Map());
     assert.deepEqual(
       row.cells.map((cell) => cell.text),
-      ['$1.2K', '0.26%', '$88.0K', '$450.0K', '$150.250', '0.25%', '0.01%', '13.3%'],
+      ['$1.2K', '0.26%', '$88.0K', '$450.0K', '$150.250', '0.25%', '0.01%', '—'],
     );
     assert.deepEqual(
       row.cells.map((cell) => cell.width),
@@ -204,10 +204,10 @@ describe('meteoraToRow', () => {
       row.cells.slice(0, 4).map((cell) => cell.text),
       ['$12.00', '0.12%', '$12.0K', '$450.0K'],
     );
-    // Price, Base fee, Dyn. fee and APY are now-value columns: unaffected.
+    // Price, Base fee, Dyn. fee and Volatility are now-value columns: unaffected.
     assert.deepEqual(
       row.cells.slice(4).map((cell) => cell.text),
-      ['$150.250', '0.25%', '0.01%', '13.3%'],
+      ['$150.250', '0.25%', '0.01%', '—'],
     );
     assert.match(row.a11yLabel, /\$12\.00 US dollars fees in the last 1h\./);
     assert.match(row.a11yLabel, /0\.12% of liquidity earned in fees in the last 1h\./);
@@ -238,11 +238,11 @@ describe('METEORA_COLUMNS', () => {
     assert.equal(meteoraToRow(pool(), new Map()).cells.length, 8);
     assert.deepEqual(
       METEORA_COLUMNS.map((column) => column.key),
-      ['fees', 'feeTvl', 'volume', 'tvl', 'price', 'baseFee', 'dynamicFee', 'apy'],
+      ['fees', 'feeTvl', 'volume', 'tvl', 'price', 'baseFee', 'dynamicFee', 'volatility'],
     );
     assert.deepEqual(
       METEORA_COLUMNS.map((column) => column.label),
-      ['Fees', 'Fee/TVL', 'Vol', 'TVL', 'Price', 'Base fee', 'Dyn. fee', 'APY'],
+      ['Fees', 'Fee/TVL', 'Vol', 'TVL', 'Price', 'Base fee', 'Dyn. fee', 'Volatility'],
     );
     assert.deepEqual(
       METEORA_COLUMNS.map((column) => column.windowed),
@@ -266,14 +266,14 @@ describe('METEORA_COLUMNS', () => {
     );
   });
 
-  it('only the first four are sortable keys; Price, Base fee, Dyn. fee and APY do nothing', () => {
+  it('only the first four are sortable keys; Price, Base fee, Dyn. fee and Volatility do nothing', () => {
     assert.deepEqual(
       METEORA_COLUMNS.filter((column) => column.sortable).map((column) => column.key),
       ['fees', 'feeTvl', 'volume', 'tvl'],
     );
     assert.deepEqual(
       METEORA_COLUMNS.filter((column) => !column.sortable).map((column) => column.key),
-      ['price', 'baseFee', 'dynamicFee', 'apy'],
+      ['price', 'baseFee', 'dynamicFee', 'volatility'],
     );
   });
 });
@@ -298,8 +298,8 @@ describe('formatApyPct (#1112)', () => {
     assert.equal(formatApyPct('not-a-number'), '—');
   });
 
-  it('the APY cap shows in the row: the column reads ">9,999%" and missing values read "—"', () => {
-    assert.equal(meteoraToRow(pool({ apy24hPct: '45000' }), new Map()).cells[7].text, '>9,999%');
+  it('volatility stays unavailable even when APY exists', () => {
+    assert.equal(meteoraToRow(pool({ apy24hPct: '45000' }), new Map()).cells[7].text, '—');
     assert.equal(meteoraToRow(pool({ apy24hPct: null }), new Map()).cells[7].text, '—');
   });
 
@@ -341,4 +341,13 @@ describe('identity reaches the lead (regression)', () => {
     assert.equal(row.lead.x.identityIconUrl, null);
     assert.equal(row.lead.y.identityIconUrl, null);
   });
+});
+
+import { sortDiscoveryPools } from './meteora.rows';
+it('orders values numerically with stable address ties and missing last', () => {
+  const items = ['2', null, '10', '2'].map((tvlUsd, i) => pool({ address: 'dbca'[i], tvlUsd }));
+  for (const ascending of [true, false]) {
+    assert.equal(sortDiscoveryPools(items, 'tvl', '24h', ascending).map(x => x.address).join(''),
+      ascending ? 'adcb' : 'cadb');
+  }
 });

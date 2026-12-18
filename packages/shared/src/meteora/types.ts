@@ -177,6 +177,12 @@ export interface MeteoraProtocolMetrics {
   totalPools: number
 }
 
+export interface MeteoraVolumeBucket {
+  startSec: number
+  feesUsd: string | null
+  volumeUsd: string | null
+}
+
 export interface MeteoraOhlcvQuery {
   timeframe?: MeteoraTimeframe
   startTime?: number

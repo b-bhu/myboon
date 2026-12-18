@@ -1,57 +1,33 @@
-/**
- * Unit tests for the Pools toolbar's segments (labels + the sort each one
- * runs) behind #1090, same style as meteora.pool-tiers.test.ts.
- *
- * Run: pnpm --filter hybrid-expo test:markets
- *
- * Pure — imports only meteora.segments.ts. No React Native, no fetching.
- */
-
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { MeteoraPoolSummary } from '@myboon/shared/meteora';
+import { matchesDiscovery, METEORA_SEGMENTS, normalizePoolSearch } from './meteora.segments';
+import { meteoraDefaultFilters } from './meteora.filters';
 
-import {
-  METEORA_DEFAULT_SEGMENT,
-  METEORA_FAVORITES_EMPTY_MESSAGE,
-  METEORA_FAVORITES_EMPTY_TITLE,
-  METEORA_SEGMENTS,
-  meteoraSegment,
-  meteoraSegmentSort,
-} from './meteora.segments';
+const sol = 'So11111111111111111111111111111111111111112';
+const pool = {
+  tokenX: { address: sol, symbol: 'SOL' }, tokenY: { address: 'usd', symbol: 'USDC' },
+  address: 'selected', tvlUsd: '100000', baseFeePct: '0.25', hasFarm: false,
+} as MeteoraPoolSummary;
+const saved = new Set(['selected']);
+const owned = new Set([sol, 'usd']);
+const filters = meteoraDefaultFilters();
 
-describe('meteora.segments', () => {
-  it('carries the three segments with the mock labels, in mock order', () => {
-    assert.deepEqual(
-      METEORA_SEGMENTS.map((segment) => segment.label),
-      ['Earning', 'Top fees', 'Favorites'],
-    );
-  });
+test('tabs compose the same normalized search and liquidity floor', () => {
+  assert.deepEqual(METEORA_SEGMENTS.map(x => x.label), ['All pairs', 'My tokens', 'Saved']);
+  for (const { id } of METEORA_SEGMENTS) {
+    for (const q of [' sol - usdc ', 'Sol/USDC', 'SOL USDC', sol]) {
+      assert.ok(matchesDiscovery(pool, id, saved, owned, filters, normalizePoolSearch(q)));
+    }
+    assert.ok(!matchesDiscovery(pool, id, saved, owned, filters, 'OTHER'));
+    assert.ok(!matchesDiscovery(pool, id, saved, owned, { ...filters, farmOnly: true }, ''));
+    assert.ok(!matchesDiscovery(pool, id, saved, owned, { ...filters, minTvlUsd: 1e6 }, ''));
+  }
+});
 
-  it('Earning sorts by fee/TVL, highest first', () => {
-    const earning = meteoraSegment('earning');
-    assert.equal(earning.sort, 'feeTvl');
-    assert.equal(meteoraSegmentSort('earning'), 'feeTvl');
-  });
-
-  it('Top fees sorts by fees, highest first', () => {
-    const topFees = meteoraSegment('topFees');
-    assert.equal(topFees.sort, 'fees');
-    assert.equal(meteoraSegmentSort('topFees'), 'fees');
-  });
-
-  it('Favorites seeds the fees sort, highest first (#1093)', () => {
-    assert.equal(meteoraSegment('favorites').sort, 'fees');
-    assert.equal(meteoraSegmentSort('favorites'), 'fees');
-  });
-
-  it('defaults to Earning and never fails an id lookup', () => {
-    assert.equal(METEORA_DEFAULT_SEGMENT, 'earning');
-    assert.equal(meteoraSegment('topFees').id, 'topFees');
-    assert.equal(meteoraSegment(METEORA_DEFAULT_SEGMENT).id, 'earning');
-  });
-
-  it('the Favorites empty state is the one copy #1093 fixes', () => {
-    assert.equal(METEORA_FAVORITES_EMPTY_TITLE, 'No favourites yet');
-    assert.equal(METEORA_FAVORITES_EMPTY_MESSAGE, 'Tap the star on a pool to keep it here.');
-  });
+test('saved siblings, unknown balances and same-symbol impostors stay out', () => {
+  assert.ok(!matchesDiscovery({ ...pool, address: 'sibling' }, 'favorites', saved, owned, filters, ''));
+  for (const mints of [undefined, new Set([sol]), new Set(['usd', 'other-sol'])]) {
+    assert.ok(!matchesDiscovery(pool, 'owned', saved, mints, filters, ''));
+  }
 });
