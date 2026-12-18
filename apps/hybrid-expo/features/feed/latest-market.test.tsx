@@ -148,5 +148,20 @@ test('horizontal inspection separates publication and quote, releases cleanly, a
   await act(async () => slider().onTouchEnd(event(160)));
   assert.match(text(), /\$25.*predates/);
   assert.doesNotMatch(text(), /%/);
+  // Android ScrollView may deliver only raw touches, with no responder grant.
+  slider().onTouchStart(event(160));
+  await act(async () => slider().onTouchMove(event(236)));
+  assert.match(text(), /\$37.*First hourly close/);
+  await act(async () => slider().onTouchEnd(event(312)));
+  assert.match(text(), /\$49.*\+32.43%/);
+  slider().onTouchStart(event(312));
+  await act(async () => slider().onTouchMove(event(310, 30)));
+  await act(async () => slider().onTouchEnd(event(160, 50)));
+  assert.match(text(), /\$49.*\+32.43%/);
+  slider().onTouchStart(event(312));
+  await act(async () => slider().onResponderGrant(event(236)));
+  await act(async () => slider().onResponderRelease(event(160)));
+  await act(async () => slider().onTouchEnd(event(160)));
+  assert.match(text(), /\$25.*predates/);
   await act(async () => view.unmount());
 });

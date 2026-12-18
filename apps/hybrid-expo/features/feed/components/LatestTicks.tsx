@@ -1,6 +1,6 @@
 import type { TimelineUpdate } from '@myboon/shared/latest-updates';
-import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { StyleSheet, View, type GestureResponderEvent } from 'react-native';
 import { FEED_TOKENS } from '../feed-design';
 import { latestStamp } from '../latest-time';
 
@@ -9,15 +9,27 @@ export function LatestTicks({ items, index, onSelect, onInteraction, height = 14
   onInteraction?: (held: boolean) => void;
 }) {
   const [held, setHeld] = useState(false);
+  const drag = useRef<{ id: string; index: number } | null>(null);
   const last = items.length - 1;
   if (last < 1) return null;
   const selected = items[index]!;
   const length = height - 36;
   function choose(position: number) {
     const next = Math.max(0, Math.min(last, Math.round(position)));
-    if (next !== index) onSelect(next);
+    if (next === (drag.current?.index ?? index)) return;
+    if (drag.current) drag.current.index = next;
+    onSelect(next);
   }
-  function finish() {
+  function move({ nativeEvent }: GestureResponderEvent) {
+    if (!drag.current || nativeEvent.identifier !== drag.current.id) return;
+    if (Number.isFinite(nativeEvent.locationY)) choose((nativeEvent.locationY - 18) * last / length);
+  }
+  // Android can coalesce the last moves. Both end callbacks may fire for
+  // one touch, so consume its final position only once.
+  function finish(event?: GestureResponderEvent) {
+    if (!drag.current || (event && event.nativeEvent.identifier !== drag.current.id)) return;
+    if (event) move(event);
+    drag.current = null;
     setHeld(false);
     onInteraction?.(false);
   }
@@ -33,15 +45,18 @@ export function LatestTicks({ items, index, onSelect, onInteraction, height = 14
     }}
     onStartShouldSetResponder={() => true}
     onResponderGrant={event => {
+      drag.current = { id: event.nativeEvent.identifier, index };
       onInteraction?.(true);
       setHeld(true);
-      choose((event.nativeEvent.locationY - 18) * last / length);
+      move(event);
       return true;
     }}
-    onResponderMove={event => choose((event.nativeEvent.locationY - 18) * last / length)}
+    onResponderMove={move}
     onResponderTerminationRequest={() => false}
     onResponderRelease={finish}
-    onResponderTerminate={finish}>
+    onTouchEnd={finish}
+    onTouchCancel={() => finish()}
+    onResponderTerminate={() => finish()}>
     <View pointerEvents="none" style={[styles.track, { height: length }]}>
       {items.map((item, i) => <View key={item.id}
         style={[styles.tick, { top: i * length / last - 1 }, held && styles.held, i === index && styles.current]} />)}

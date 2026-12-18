@@ -1052,6 +1052,38 @@ test('Latest progressively groups overlapping pages, includes cutoff ties and ke
   await act(() => view.unmount());
 });
 
+test('Ticks use the final coordinate once, even when moves are coalesced, and discard cancelled releases', async () => {
+  const Ticks = componentOf(loadFeedComponent('./components/LatestTicks.tsx'), 'LatestTicks');
+  const choices: number[] = [];
+  const interactions: boolean[] = [];
+  const view = await mount(Ticks, {
+    items: Array.from({ length: 20 }, (_, i) => listReport(String(i), i)),
+    index: 0, onSelect: (i: number) => choices.push(i), onInteraction: (held: boolean) => interactions.push(held),
+  });
+  const dial = () => view.root.findByProps({ accessibilityRole: 'adjustable' }).props;
+  const touch = (locationY: number, identifier = 'first') => ({ nativeEvent: { locationY, identifier } });
+  await act(() => {
+    dial().onResponderGrant(touch(18));
+    dial().onResponderMove(touch(70));
+    dial().onTouchEnd(touch(32, 'other'));
+    dial().onResponderRelease(touch(125));
+    dial().onTouchEnd(touch(50));
+  });
+  assert.deepEqual(choices, [10, 19]);
+  await act(() => {
+    dial().onResponderGrant(touch(18));
+    dial().onTouchEnd(touch(125));
+    dial().onResponderRelease(touch(50));
+    dial().onResponderGrant(touch(18));
+    dial().onTouchCancel(touch(125));
+    dial().onResponderTerminate(touch(125));
+    dial().onTouchEnd(touch(125));
+  });
+  assert.deepEqual(choices, [10, 19, 19]);
+  assert.deepEqual(interactions, [true, false, true, false, true, false]);
+  await act(() => view.unmount());
+});
+
 test('Ticks and chart share selection, open either exact headline once and preserve ID through held refresh', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: listNow });
   let rows = [listReport('a', 1), listReport('b', 2), listReport('c', 3)];

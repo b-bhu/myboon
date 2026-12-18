@@ -71,7 +71,8 @@ function Chart({ items, index, endMs, header, detail, history, ticker, onSelect,
   const path = points.map((p, i) => (i ? 'L' : 'M') + x(i) + ' ' + y(p.close)).join('');
   const pin = x((publication - start) / HOUR);
 
-  // Wait for a horizontal gesture before taking the responder from the scroll view.
+  // A native Modal's ScrollView can keep the responder while still delivering
+  // raw touches. Use the same direction lock and final coordinate in either case.
   const touch = useRef<{ x: number; y: number; dragging: boolean } | null>(null);
   const finish = () => {
     if (touch.current?.dragging) onInteraction?.(false);
@@ -90,6 +91,30 @@ function Chart({ items, index, endMs, header, detail, history, ticker, onSelect,
     const nearest = nearestReport(items, start + hour * HOUR);
     if (!detail && nearest !== index) onSelect?.(nearest);
   };
+  const horizontal = ({ nativeEvent: e }: GestureResponderEvent) => {
+    const begun = touch.current;
+    if (!begun || !active) return false;
+    if (begun.dragging) return true;
+    const dx = Math.abs(e.pageX - begun.x), dy = Math.abs(e.pageY - begun.y);
+    if (dy > 5 && dy >= dx) touch.current = null;
+    return dx > 5 && dx > dy;
+  };
+  const drag = (event: GestureResponderEvent) => {
+    if (!horizontal(event) || !touch.current) return;
+    if (!touch.current.dragging) {
+      touch.current.dragging = true;
+      onInteraction?.(true);
+    }
+    move(event);
+  };
+  const release = (event: GestureResponderEvent) => {
+    const begun = touch.current;
+    if (!begun) return;
+    const e = event.nativeEvent;
+    const tap = Math.abs(e.pageY - begun.y) <= 5 && Math.abs(e.pageX - begun.x) <= 5;
+    if (active && (tap || horizontal(event))) move(event);
+    finish();
+  };
   const plot = <View accessible accessibilityRole="adjustable"
     accessibilityLabel={detail ? 'Inspect hourly USD closes' : 'Select report'}
     accessibilityValue={detail ? { min: 0, max: HOURS, now: cursor ?? HOURS, text: quote + ', ' + stamp }
@@ -102,28 +127,9 @@ function Chart({ items, index, endMs, header, detail, history, ticker, onSelect,
     }}
     onLayout={e => setWidth(Math.max(17, e.nativeEvent.layout.width))}
     onTouchStart={({ nativeEvent: e }) => { touch.current = { x: e.pageX, y: e.pageY, dragging: false }; }}
-    onMoveShouldSetResponder={({ nativeEvent: e }) => {
-      const begun = touch.current;
-      if (!begun || !active) return false;
-      const dx = Math.abs(e.pageX - begun.x), dy = Math.abs(e.pageY - begun.y);
-      if (dy > 5 && dy > dx) touch.current = null;
-      return dx > 5 && dx > dy;
-    }}
-    onResponderGrant={event => {
-      if (!touch.current) return;
-      touch.current.dragging = true;
-      onInteraction?.(true);
-      move(event);
-    }}
-    onResponderMove={move} onResponderRelease={finish} onResponderTerminate={finish}
-    onTouchCancel={finish}
-    onTouchEnd={event => {
-      const begun = touch.current;
-      if (!begun || begun.dragging) return;
-      const e = event.nativeEvent;
-      if (active && Math.abs(e.pageY - begun.y) < 6 && Math.abs(e.pageX - begun.x) < 6) move(event);
-      finish();
-    }}>
+    onMoveShouldSetResponder={horizontal}
+    onResponderGrant={drag} onResponderRelease={release} onResponderTerminate={finish}
+    onTouchMove={drag} onTouchCancel={finish} onTouchEnd={release}>
     <View pointerEvents="none">
       <Svg width="100%" height={detail ? 82 : 56} viewBox={'0 0 ' + width + (detail ? ' 82' : ' 64')} preserveAspectRatio="none">
         {detail ? <>
