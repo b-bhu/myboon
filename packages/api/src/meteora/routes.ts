@@ -1,11 +1,12 @@
 // The #1186 pool trades route (`/pools/:address/trades`) and the #1186
 // trades limit contract. #1191 removed the #1184 discovery list routes;
 // #1192 removed the #1185 pool safety route (now /tokens/:mint/safety); the
-// factory takes `{ coingecko }` only.
+// liquidity activity uses the server's Solana RPC.
 
 import { Hono, type Context } from 'hono'
 import { assertSolanaAddress } from '@myboon/shared/meteora/data-validation'
 import { createMeteoraTrades } from './trades.js'
+import { createLiquidityActivity } from './liquidity-activity.js'
 import type { MeteoraTradesService } from './trades.js'
 import type { CoingeckoClient } from '../coingecko/client.js'
 import type {
@@ -23,6 +24,8 @@ function limitDetail(max: number): string {
 
 export interface CreateMeteoraRoutesOptions {
   coingecko: CoingeckoClient
+  solanaRpcUrl?: string
+  fetchImpl?: typeof fetch
 }
 
 export function createMeteoraRoutes(options: CreateMeteoraRoutesOptions): Hono {
@@ -30,6 +33,21 @@ export function createMeteoraRoutes(options: CreateMeteoraRoutesOptions): Hono {
   const trades = createMeteoraTrades({ coingecko: options.coingecko })
 
   routes.get('/pools/:address/trades', tradesHandler(trades))
+  const activity = createLiquidityActivity(options)
+  routes.get('/pools/:address/liquidity-activity', async c => {
+    const address = c.req.param('address')
+    try {
+      assertSolanaAddress(address, 'address')
+    } catch {
+      return c.json({ error: 'Bad request', detail: ADDRESS_DETAIL }, 400)
+    }
+    const limit = parseLimit(c.req.query('limit'), 6, 6)
+    if (limit === null) return c.json({ error: 'Bad request', detail: limitDetail(6) }, 400)
+    const result = await activity(address)
+    if (result === 'not_found') return c.json({ status: result }, 404)
+    if (result === 'unavailable') return c.json({ status: result }, 503)
+    return c.json({ ...result, events: result.events.slice(0, limit) })
+  })
 
   return routes
 }
