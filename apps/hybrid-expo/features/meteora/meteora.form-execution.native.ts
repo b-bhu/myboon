@@ -12,6 +12,8 @@ import {
   type MeteoraZapInPreview,
 } from '@myboon/shared/meteora';
 import { PublicKey, type Connection, type Transaction } from '@solana/web3.js';
+import { meteoraPositionSync } from './meteora.position-sync';
+import { notifyWalletDataChanged } from '@/features/wallet/wallet.refresh';
 import { walletBalanceClient } from '@/features/wallet/wallet.balance-client';
 import { PACIFIC_ENV } from '@/features/perps/pacific.config';
 import { assertMeteoraWalletNetwork } from './meteora.network';
@@ -137,6 +139,13 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
       }),
       onProgress: (progress) => onProgress?.(executionUpdate(progress)),
     });
+    if (result.status === 'complete' && pending.action === 'close_position' && pending.resourceAddress) {
+      meteoraPositionSync.confirmed({
+        wallet: pending.walletAddress, pool: pending.poolAddress, address: pending.resourceAddress,
+        state: 'closed', signature: result.signatures.at(-1),
+      });
+      notifyWalletDataChanged();
+    }
     return normalizeExecutionResult(result);
   },
 

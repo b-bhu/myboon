@@ -142,7 +142,7 @@ export function MeteoraManageSheet({
       const outcome = manageOutcome(result);
       setRunning(false);
       setProgress(null);
-      if ((result.state === 'confirmed' || result.state === 'syncing') && option === 'close' && context.walletAddress) {
+      if (result.state === 'confirmed' && option === 'close' && context.walletAddress) {
         meteoraPositionSync.confirmed({
           wallet: context.walletAddress, pool: position.poolAddress, address: position.address, state: 'closed', signature: result.signature,
         });
