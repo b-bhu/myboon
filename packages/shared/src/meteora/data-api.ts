@@ -21,6 +21,7 @@ import type {
   MeteoraPortfolioQuery,
   MeteoraPosition,
   MeteoraPositionEvent,
+  PositionLedger, LedgerEventKind,
   MeteoraPositionQuery,
   MeteoraResult,
   MeteoraTokenRef,
@@ -175,6 +176,8 @@ interface RawPositions {
 }
 
 interface RawPositionHistory {
+  complete?: boolean
+  hasNext?: boolean
   events: Array<Record<string, unknown>>
 }
 
@@ -692,6 +695,65 @@ export class MeteoraDataApiClient {
         totalPages: Math.ceil(result.data.totalCount / Math.max(1, result.data.pageSize)),
         hasNext: result.data.hasNext,
       },
+      freshness: result.freshness,
+    }
+  }
+
+  async getPositionLedger(positionAddress: string): Promise<MeteoraResult<PositionLedger>> {
+    assertSolanaAddress(positionAddress, 'positionAddress')
+    const result = await this.request<RawPositionHistory>(
+      `/positions/${encodeURIComponent(positionAddress)}/historical`, {}, METEORA_CACHE_POLICY.positions,
+    )
+    const history = result.data
+    if (!Array.isArray(history?.events)) {
+      throw new MeteoraClientError('UPSTREAM_UNAVAILABLE', 'Missing position history events')
+    }
+    const integer = (value: unknown) => {
+      const text = decimalString(value)
+      return text !== null && Number.isSafeInteger(Number(text)) ? Number(text) : null
+    }
+    const kinds: Record<string, LedgerEventKind> = {
+      initializeposition: 'open', openposition: 'open', open: 'open', createposition: 'open',
+      addliquidity: 'add', deposit: 'add', add: 'add',
+      removeliquidity: 'remove', withdraw: 'remove', remove: 'remove',
+      claimfee: 'claim', claimfees: 'claim', claim: 'claim',
+      claimreward: 'reward', claimrewards: 'reward', reward: 'reward',
+      closeposition: 'close', close: 'close',
+    }
+    let partial = history.hasNext === true || history.complete === false
+    const events: PositionLedger['events'] = []
+    for (const item of history.events) {
+      if (!item || item.confirmed === false || item.status === 'failed' || item.status === 'pending') {
+        partial = true
+        continue
+      }
+      const position = stringValue(item, 'positionAddress')
+      if (position && position !== positionAddress) {
+        throw new MeteoraClientError('INVALID_ARGUMENT', 'History belongs to another position')
+      }
+      const type = stringValue(item, 'eventType').toLowerCase().replace(/[^a-z]/g, '')
+      const eventType = kinds[type] ?? 'unknown'
+      const eventId = item.eventId ?? item.eventIndex ?? item.logIndex
+      const event = {
+        positionAddress: position || positionAddress,
+        walletAddress: stringValue(item, 'userAddress') || stringValue(item, 'walletAddress'),
+        poolAddress: stringValue(item, 'poolAddress'),
+        signature: stringValue(item, 'signature'),
+        instructionIndex: integer(item.ixIndex ?? item.instructionIndex),
+        eventId: typeof eventId === 'number' || typeof eventId === 'string' ? String(eventId) : null,
+        eventType, blockTime: integer(item.blockTime), slot: integer(item.slot),
+        mintX: stringValue(item, 'mintX') || stringValue(item, 'tokenXMint') || stringValue(item, 'rewardMint') || null,
+        mintY: stringValue(item, 'mintY') || stringValue(item, 'tokenYMint') || null,
+        amountX: decimalString(item.amountX ?? item.rewardAmount), amountY: decimalString(item.amountY),
+        amountXUsd: decimalString(item.amountXUsd ?? item.rewardUsd), amountYUsd: decimalString(item.amountYUsd),
+        totalUsd: decimalString(item.totalUsd), removalFraction: decimalString(item.removalFraction),
+      }
+      if (!event.walletAddress || !event.poolAddress || !event.signature || event.instructionIndex === null ||
+        eventType === 'unknown') partial = true
+      events.push(event)
+    }
+    return {
+      data: { events, coverage: partial ? 'partial' : history.complete === true ? 'complete' : 'unknown' },
       freshness: result.freshness,
     }
   }

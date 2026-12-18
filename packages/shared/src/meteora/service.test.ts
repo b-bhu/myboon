@@ -692,6 +692,29 @@ async function testVolumeHistory() {
 }
 
 await testVolumeHistory()
+async function testPositionLedgerRead() {
+  let calls = 0
+  const client = new MeteoraDataApiClient({ fetch: async url => {
+    calls++
+    assert.match(String(url), new RegExp('/positions/' + pool.address + '/historical$'))
+    return Response.json({ events: [{
+      eventType: 'AddLiquidity', ixIndex: 0, signature: 'sig', userAddress: 'wallet',
+      positionAddress: pool.address, poolAddress: 'pair', amountX: '0.000000000000000000001', amountYUsd: '0',
+    }, { confirmed: false, eventType: 'ClosePosition' }] })
+  } })
+  const read = await client.getPositionLedger(pool.address)
+  assert.equal(read.data.coverage, 'partial')
+  assert.equal(read.data.events.length, 1)
+  assert.equal(read.data.events[0]?.eventType, 'add')
+  assert.equal(read.data.events[0]?.instructionIndex, 0)
+  assert.equal(read.data.events[0]?.amountX, '0.000000000000000000001')
+  assert.equal(read.data.events[0]?.amountY, null)
+  assert.equal(read.data.events[0]?.amountYUsd, '0')
+  assert.equal(read.data.events[0]?.blockTime, null)
+  assert.equal((await client.getPositionHistory(pool.address)).data[0]?.amountY, '0')
+  assert.equal(calls, 1)
+}
+await testPositionLedgerRead()
 await testDefaultFetchKeepsGlobalReceiver()
 await testPoolNormalizationAndCache()
 await testFarmAprApyRideOnPoolDetail()
