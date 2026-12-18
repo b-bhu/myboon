@@ -235,6 +235,7 @@ export interface MeteoraPortfolio {
 }
 
 export interface MeteoraPortfolioQuery {
+  refresh?: boolean
   page?: number
   pageSize?: number
   sortBy?: 'current_balances' | 'unclaimed_fee' | 'fee_per_tvl24h'
@@ -259,6 +260,8 @@ export interface MeteoraPosition {
 }
 
 export interface MeteoraPositionQuery {
+  /** Ignore results and in-flight reads from before a wallet change or manual refresh. */
+  refresh?: boolean
   status?: MeteoraPositionStatus
   page?: number
   pageSize?: number

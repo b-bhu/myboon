@@ -37,10 +37,12 @@
  */
 
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useCallback, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { meteoraPositionActionsAdapter } from '@/features/meteora/meteora.position-actions';
+import { meteoraPositionSync } from '@/features/meteora/meteora.position-sync';
+import { notifyWalletDataChanged } from '@/features/wallet/wallet.refresh';
 import { meteoraPoolRangePriceLabel } from '@/features/meteora/meteora.pool-positions';
 import { SwipeToConfirm } from '@/features/markets/action/SwipeToConfirm';
 import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
@@ -90,6 +92,8 @@ export function MeteoraManageSheet({
   onChanged: () => void;
 }) {
   const wallet = useWallet();
+  const walletRef = useRef(wallet);
+  useLayoutEffect(() => { walletRef.current = wallet; }, [wallet]);
   const { pool, freshness, error: poolError, retry: retryPool } = useMeteoraPool(position.poolAddress);
   const [option, setOption] = useState<ManageOption>('claim');
   const [preset, setPreset] = useState<number>(50);
@@ -119,7 +123,7 @@ export function MeteoraManageSheet({
     setProgress(null);
     const onProgress = (update: { message: string }) => setProgress(update.message);
     try {
-      const context = buildMeteoraPrepareContext(pool, freshness, wallet);
+      const context = buildMeteoraPrepareContext(pool, freshness, wallet, () => walletRef.current);
       const summary = toMeteoraPositionSummary(position);
       let result: MeteoraExecuteResult;
       if (option === 'claim') {
@@ -138,7 +142,15 @@ export function MeteoraManageSheet({
       const outcome = manageOutcome(result);
       setRunning(false);
       setProgress(null);
-      if (outcome.reload) onChanged();
+      if ((result.state === 'confirmed' || result.state === 'syncing') && option === 'close' && context.walletAddress) {
+        meteoraPositionSync.confirmed({
+          wallet: context.walletAddress, pool: position.poolAddress, address: position.address, state: 'closed',
+        });
+      }
+      if (outcome.reload) {
+        onChanged();
+        if (result.state === 'confirmed' || result.state === 'syncing') notifyWalletDataChanged();
+      }
       setStrip(manageStrip(result.state, { option, preset, message: result.message }));
     } catch (error) {
       setRunning(false);

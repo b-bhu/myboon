@@ -195,12 +195,16 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
     if (preview.network !== 'mainnet-beta' || preview.walletAddress !== context.walletAddress) {
       throw new Error('The wallet or network changed. Refresh the executable preview.');
     }
-    approvalClient.clearCache();
-    const approvedPool = await approvalClient.getPool(context.pool.address);
-    if (!approvedPool.data.approvedByMeteora || approvedPool.freshness.state === 'stale') {
-      throw new Error('This pool is no longer approved with fresh Meteora data. Refresh before execution.');
-    }
     assertPreviewUsable(sourcePreview);
+    if (sourcePreview.poolState.poolAddress !== context.pool.address) throw new Error('The selected pool changed. Refresh the preview.');
+    const checkApproval = async () => {
+      approvalClient.clearCache();
+      const approvedPool = await approvalClient.getPool(context.pool.address);
+      if (!approvedPool.data.approvedByMeteora || approvedPool.freshness.state === 'stale') {
+        throw new Error('This pool is no longer approved with fresh Meteora data. Refresh before execution.');
+      }
+    };
+    if (sourcePreview.kind !== 'create_position') await checkApproval();
 
     const connection = isExecutionConnection(context.connection)
       ? context.connection
@@ -241,10 +245,15 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
       action,
       expiresAt: sourcePreview.expiresAt,
       wallet,
-      build: async () => executionBundle(await buildFromPreview(
-        sourcePreview,
-        context.walletAddress,
-      )),
+      build: async () => {
+        // The approval API and the on-chain active-bin check are independent.
+        // Both must succeed before simulation or any wallet interaction.
+        const [bundle] = await Promise.all([
+          buildFromPreview(sourcePreview, context.walletAddress),
+          sourcePreview.kind === 'create_position' ? checkApproval() : null,
+        ]);
+        return executionBundle(bundle);
+      },
       validate: () => assertPreviewUsable(sourcePreview),
       reconcile: (reconcileContext) => sdk.isExecutionResourceVisible({
         action: reconcileContext.action,
@@ -278,20 +287,23 @@ function rangeRequest(draft: MeteoraPositionDraft): MeteoraRangeRequest {
 
 async function normalizePreview(
   context: MeteoraPrepareContext,
-  source: SharedPreview,
+  draft: SharedPreview,
 ): Promise<MeteoraPhaseTwoPreview> {
-  const balances = context.walletAddress
-    ? await readBalances(context.walletAddress, source)
-    : { x: null, y: null };
+  // These reads use the same immutable preview. Starting the two SDK reads
+  // together also lets the pool loader share its in-flight refresh.
+  const [balances, prepared, allocation] = await Promise.all([
+    context.walletAddress ? readBalances(context.walletAddress, draft) : { x: null, y: null },
+    draft.kind === 'create_position' && context.walletAddress
+      ? sdk.prepareCreatePositionForReview({ walletAddress: context.walletAddress, preview: draft })
+      : null,
+    draft.kind === 'create_position' ? sdk.getStrategyAllocation(draft).catch(() => null) : null,
+  ]);
+  const source = prepared?.preview ?? draft;
+  const costEstimate = prepared?.estimate;
+  const strategyAllocation = source.poolState.activeBinId === draft.poolState.activeBinId ? allocation : null;
   const warnings: MeteoraPhaseTwoPreview['warnings'] = [];
   const required = requiredAtomic(source);
   const displayed = displayedAtomic(source, required);
-  const costEstimate = source.kind === 'create_position' && context.walletAddress
-    ? await sdk.estimateCreatePositionCosts({ walletAddress: context.walletAddress, preview: source }).catch(() => null)
-    : null;
-  const strategyAllocation = source.kind === 'create_position'
-    ? await sdk.getStrategyAllocation(source).catch(() => null)
-    : null;
   const nativeReserveLamports = costEstimate && costEstimate.complete && costEstimate.maximumNetworkFeeLamports !== null
     ? BigInt(costEstimate.positionRentLamports) + BigInt(costEstimate.positionReallocRentLamports)
       + BigInt(costEstimate.binArrayRentLamports) + BigInt(costEstimate.bitmapExtensionRentLamports)
@@ -600,5 +612,5 @@ function isExecutionConnection(value: unknown): value is Connection {
     && typeof value === 'object'
     && 'getLatestBlockhash' in value
     && 'simulateTransaction' in value
-    && 'confirmTransaction' in value;
+    && 'getSignatureStatuses' in value;
 }

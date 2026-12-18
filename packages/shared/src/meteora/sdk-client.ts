@@ -16,7 +16,7 @@ import {
   Zap,
   estimateDlmmDirectSwap,
 } from '@meteora-ag/zap-sdk'
-import { Connection, Keypair, PublicKey, type Transaction } from '@solana/web3.js'
+import { Connection, Keypair, PublicKey, type AccountInfo, type Transaction } from '@solana/web3.js'
 import BN from 'bn.js'
 import Decimal from 'decimal.js'
 import { METEORA_DLMM_PROGRAM_IDS } from './config.js'
@@ -69,21 +69,62 @@ import type {
 
 type DlmmPool = Awaited<ReturnType<typeof DLMM.create>>
 
+// web3.js retries throttling, but the RPC gateway can also return 502 when
+// its provider sends an empty or non-JSON response. Inspect the method only
+// on failure. Never replay a submission, unknown payload or mixed batch.
+function canRetryRpcRead(body: unknown): boolean {
+  if (typeof body !== 'string') return false
+  try {
+    const payload = JSON.parse(body)
+    const calls = Array.isArray(payload) ? payload : [payload]
+    return calls.length > 0 && calls.every(call =>
+      call?.jsonrpc === '2.0' && typeof call.method === 'string'
+      && (/^get[A-Z]/.test(call.method) || call.method === 'simulateTransaction'))
+  } catch {
+    return false
+  }
+}
+
+function meteoraRpcFetch(fetcher: typeof fetch): typeof fetch {
+  return async (url, init) => {
+    const response = await fetcher(url, init)
+    if (response.status !== 502 || !canRetryRpcRead(init?.body) || init?.signal?.aborted) return response
+    await response.body?.cancel().catch(() => undefined)
+    await new Promise(resolve => setTimeout(resolve, 250 + Math.random() * 250))
+    if (init?.signal?.aborted) throw init.signal.reason ?? new Error('RPC request cancelled')
+    const retry = await fetcher(url, init)
+    if (retry.status === 502) {
+      await retry.body?.cancel().catch(() => undefined)
+      throw new MeteoraClientError('UPSTREAM_UNAVAILABLE', 'Solana data is temporarily unavailable. Refresh and try again.', 502)
+    }
+    return retry
+  }
+}
+
 // Anchor removes the discriminator with subarray(). On Hermes the web3.js
 // Buffer shim can drop readUIntLE on that view. The app's native Buffer
-// preserves it. Only adapt affected DLMM reads, leaving other RPC data alone.
+// preserves it. DLMM.create reads a batch, but getActiveBin fetches the
+// pair again through Anchor's single-account path.
+function adaptDlmmAccount(account: AccountInfo<Buffer> | null) {
+  if (!account || typeof account.data.subarray(0, 0).readUIntLE === 'function'
+    || !Object.values(METEORA_DLMM_PROGRAM_IDS).some(id => id === account.owner.toBase58())
+    || !globalThis.Buffer) return account
+  return { ...account, data: globalThis.Buffer.from(account.data) }
+}
+
 class MeteoraPoolConnection extends Connection {
+  override async getAccountInfoAndContext(
+    ...args: Parameters<Connection['getAccountInfoAndContext']>
+  ) {
+    const result = await super.getAccountInfoAndContext(...args)
+    return { ...result, value: adaptDlmmAccount(result.value) }
+  }
+
   override async getMultipleAccountsInfoAndContext(
     ...args: Parameters<Connection['getMultipleAccountsInfoAndContext']>
   ) {
     const result = await super.getMultipleAccountsInfoAndContext(...args)
-    const value = result.value.map(account => {
-      if (!account || typeof account.data.subarray(0, 0).readUIntLE === 'function'
-        || !Object.values(METEORA_DLMM_PROGRAM_IDS).some(id => id === account.owner.toBase58())
-        || !globalThis.Buffer) return account
-      return { ...account, data: globalThis.Buffer.from(account.data) }
-    })
-    return { ...result, value }
+    return { ...result, value: result.value.map(adaptDlmmAccount) }
   }
 }
 
@@ -129,6 +170,14 @@ export class MeteoraSdkClient {
   private readonly network: 'mainnet-beta' | 'devnet'
   private readonly executionDefaults: MeteoraExecutionDefaults
   private readonly zap: Zap
+  // Only a reviewed object can recover its unsigned build. Keep the ephemeral
+  // position signer out of serializable previews, logs and persistent storage.
+  private preparedPositions = new WeakMap<MeteoraCreatePositionPreview, {
+    walletAddress: string
+    bundle: MeteoraTransactionBundle
+    pool: DlmmPool
+    builtBin: number
+  }>()
   private readonly positionCostEstimates = new Map<string, Promise<MeteoraCreatePositionCostEstimate>>()
   private readonly pools = createMeteoraPoolLoader<DlmmPool>((poolAddress) => (
     DLMM.create(this.connection, assertPublicKey(poolAddress, 'poolAddress'), { cluster: this.network })
@@ -142,13 +191,18 @@ export class MeteoraSdkClient {
     this.programId = METEORA_DLMM_PROGRAM_IDS[this.network]
     this.connection = new MeteoraPoolConnection(
       config.rpcUrl,
-      config.rpcWsUrl ? { commitment: 'confirmed', wsEndpoint: config.rpcWsUrl } : 'confirmed',
+      {
+        commitment: 'confirmed',
+        wsEndpoint: config.rpcWsUrl,
+        fetch: meteoraRpcFetch(config.fetch ?? ((url, init) => globalThis.fetch(url, init))),
+      },
     )
     this.executionDefaults = resolveExecutionDefaults(config.execution)
     this.zap = new Zap(this.connection)
   }
 
   clearPoolCache(): void {
+    this.preparedPositions = new WeakMap()
     this.pools.clear()
     this.positionCostEstimates.clear()
   }
@@ -233,6 +287,9 @@ export class MeteoraSdkClient {
 
   async buildRemoveLiquidity(input: MeteoraBuildRemoveLiquidityInput): Promise<MeteoraTransactionBundle> {
     assertBinRange(input.fromBinId, input.toBinId)
+    if (input.claimAndClose && input.removeBps !== 10_000) {
+      throw new MeteoraClientError('INVALID_ARGUMENT', 'Claim and close requires removing all liquidity')
+    }
     const pool = await this.getPool(input.poolAddress)
     const wallet = assertPublicKey(input.walletAddress, 'walletAddress')
     const positionAddress = assertPublicKey(input.positionAddress, 'positionAddress')
@@ -244,7 +301,8 @@ export class MeteoraSdkClient {
       bps: new BN(assertBps(input.removeBps, 'removeBps', 1, 10_000)),
       shouldClaimAndClose: input.claimAndClose ?? false,
     })
-    return this.bundle('remove_liquidity', input.poolAddress, input.positionAddress, transactions)
+    return this.bundle(input.claimAndClose ? 'close_position' : 'remove_liquidity',
+      input.poolAddress, input.positionAddress, transactions)
   }
 
   async buildClosePosition(input: MeteoraBuildPositionActionInput): Promise<MeteoraTransactionBundle> {
@@ -385,7 +443,7 @@ export class MeteoraSdkClient {
 
   async previewCreatePosition(
     request: MeteoraCreatePositionRequest,
-    now = new Date(),
+    now?: Date,
   ): Promise<MeteoraCreatePositionPreview> {
     const pool = await this.getFreshPool(request.poolAddress)
     return createPositionPreview(await this.poolState(pool), request, {
@@ -396,7 +454,8 @@ export class MeteoraSdkClient {
 
   async quoteAutoFill(input: MeteoraAutoFillRequest): Promise<MeteoraAutoFillQuote> {
     const pool = await this.getFreshPool(input.poolAddress)
-    const state = await this.poolState(pool)
+    const activeBin = await pool.getActiveBin()
+    const state = this.stateFromActiveBin(pool, activeBin)
     const range = createZapInPreview(state, {
       poolAddress: input.poolAddress,
       strategy: input.strategy,
@@ -411,7 +470,6 @@ export class MeteoraSdkClient {
       )
     }
 
-    const activeBin = await pool.getActiveBin()
     const inputAtomic = new BN(
       input.inputToken === 'x'
         ? decimalToAtomicAmount(input.amount, state.tokenX.decimals, 'amount')
@@ -466,6 +524,20 @@ export class MeteoraSdkClient {
     now?: Date
   }): Promise<MeteoraTransactionBundle> {
     assertPreviewUsable(input.preview, input.now)
+    const prepared = this.preparedPositions.get(input.preview)
+    if (prepared) {
+      this.preparedPositions.delete(input.preview)
+      if (prepared.walletAddress !== input.walletAddress) {
+        throw new MeteoraClientError('PREVIEW_INPUT_CHANGED', 'Wallet changed after estimating the position')
+      }
+      // Only the live bin ID is needed here. Read the pair directly, avoiding
+      // a second RPC to fetch the bin's allocation amounts before simulation.
+      const pair = await prepared.pool.program.account.lbPair.fetch(prepared.pool.pubkey, 'confirmed')
+      assertPreviewUsable(input.preview, input.now)
+      this.assertBuildBinCompatible(input.preview, input.preview.poolState.activeBinId, pair.activeId)
+      this.assertBuildBinCompatible(input.preview, prepared.builtBin, pair.activeId)
+      return prepared.bundle
+    }
     const pool = await this.getFreshPool(input.preview.poolState.poolAddress)
     assertPoolStateCompatible(input.preview, await this.poolState(pool))
     const wallet = assertPublicKey(input.walletAddress, 'walletAddress')
@@ -506,11 +578,57 @@ export class MeteoraSdkClient {
     walletAddress: string
     preview: MeteoraCreatePositionPreview
   }): Promise<MeteoraCreatePositionCostEstimate> {
+    return (await this.priceCreatePosition(input)).estimate
+  }
+
+  private assertBuildBinCompatible(
+    preview: MeteoraCreatePositionPreview, builtBin: number, activeBin: number,
+  ): void {
+    if (!Number.isInteger(activeBin) || !Number.isInteger(builtBin)
+      || Math.abs(builtBin - activeBin) > preview.defaults.maxActiveBinSlippage) {
+      throw new MeteoraClientError('POOL_STATE_CHANGED', 'Pool moved since transaction preparation. Refresh the preview.')
+    }
+  }
+
+  /** Price the actual deposit before starting the user's review window. */
+  async prepareCreatePositionForReview(input: {
+    walletAddress: string
+    preview: MeteoraCreatePositionPreview
+  }) {
+    const { estimate, bundle, pool, builtBin } = await this.priceCreatePosition(input)
+    const state = await this.poolState(pool)
+    const draft = input.preview
+    assertPoolStateCompatible(draft, state)
+    this.assertBuildBinCompatible(draft, builtBin, state.activeBinId)
+    const preview = createPositionPreview(state, draft.request, { defaults: draft.defaults })
+    if (preview.range.minBinId !== draft.range.minBinId || preview.range.maxBinId !== draft.range.maxBinId
+      || preview.amounts.tokenXAtomic !== draft.amounts.tokenXAtomic || preview.amounts.tokenYAtomic !== draft.amounts.tokenYAtomic
+      || preview.strategy !== draft.strategy || preview.depositMode !== draft.depositMode) {
+      throw new MeteoraClientError('POOL_STATE_CHANGED', 'Deposit changed during preparation. Refresh the preview.')
+    }
+    if (estimate.complete && estimate.maximumNetworkFeeLamports !== null) {
+      this.preparedPositions.set(preview, {
+        walletAddress: input.walletAddress, pool, builtBin,
+        bundle: this.bundle('create_position', bundle.poolAddress, bundle.resourceAddress,
+          bundle.transactions, bundle.additionalSigners, preview),
+      })
+      // React Native timers are numeric. Node timers should not keep a CLI alive.
+      const timer = setTimeout(() => this.preparedPositions.delete(preview), preview.defaults.previewTtlMs) as number | { unref(): void }
+      if (typeof timer === 'object') timer.unref()
+    }
+    return { preview, estimate }
+  }
+
+  private async priceCreatePosition(input: {
+    walletAddress: string
+    preview: MeteoraCreatePositionPreview
+  }) {
     const [positionRentLamports, bundle, pool] = await Promise.all([
       getPositionRentExemption(this.connection, new BN(input.preview.range.binCount)),
       this.buildCreatePositionFromPreview(input),
       this.getFreshPool(input.preview.poolState.poolAddress),
     ])
+    const builtBin = pool.lbPair.activeId
     const quote = await pool.quoteCreatePosition({
       strategy: {
         minBinId: input.preview.range.minBinId,
@@ -541,7 +659,7 @@ export class MeteoraSdkClient {
     const token2022 = mintAccounts.some((account) => account?.owner.toBase58() === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
     const tokenAccountRentLamports = ataCreations === 0 ? '0'
       : token2022 ? null : (BigInt(TOKEN_ACCOUNT_FEE_BN.toString()) * BigInt(ataCreations)).toString()
-    return {
+    const estimate: MeteoraCreatePositionCostEstimate = {
       positionRentLamports: String(positionRentLamports),
       positionReallocRentLamports: decimalSolToLamports(quote.positionReallocCost),
       binArrayRentLamports: decimalSolToLamports(quote.binArrayCost),
@@ -553,6 +671,7 @@ export class MeteoraSdkClient {
       transactionCount: bundle.transactions.length,
       complete: tokenAccountRentLamports !== null,
     }
+    return { estimate, bundle, pool, builtBin }
   }
 
   /**
@@ -817,7 +936,9 @@ export class MeteoraSdkClient {
         assertPublicKey(input.resourceAddress, 'resourceAddress'),
         'confirmed',
       )
-      return account !== null
+      // A confirmed close returns rent and removes the position account.
+      // An RPC failure is still unknown and falls through to the catch.
+      return input.action === 'close_position' ? account === null : account !== null
     } catch {
       return false
     }
@@ -838,7 +959,12 @@ export class MeteoraSdkClient {
   }
 
   private async poolState(pool: DlmmPool): Promise<MeteoraExecutionPoolState> {
-    const activeBin = await pool.getActiveBin()
+    return this.stateFromActiveBin(pool, await pool.getActiveBin())
+  }
+
+  private stateFromActiveBin(
+    pool: DlmmPool, activeBin: Awaited<ReturnType<DlmmPool['getActiveBin']>>,
+  ): MeteoraExecutionPoolState {
     return {
       poolAddress: pool.pubkey.toBase58(),
       activeBinId: activeBin.binId,

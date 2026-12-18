@@ -9,8 +9,8 @@
  *
  * `buildMeteoraPrepareContext` pairs a real `meteoraClient.getPool` result
  * (pool plus the freshness the load reported, from useMeteoraPool) with the
- * wallet mapping MeteoraPositionActionSheet.tsx uses — same
- * signAndSendTransaction wrapper, and the pool is passed through as given
+ * wallet mapping MeteoraPositionActionSheet.tsx uses for both signing
+ * methods, and the pool is passed through as given
  * with no fabricated fields (unlike the market sheet's portfolio-pool
  * stand-in).
  *
@@ -45,6 +45,7 @@ import type {
   MeteoraPrepareContext,
 } from '@/features/meteora/meteora.form';
 import { NO_DATA } from '@/lib/format';
+import { meteoraContextWallet } from '@/features/meteora/meteora.wallet-send';
 import { usd } from './meteora-top';
 import type { MeteoraPositionSummary } from '@/features/meteora/meteora.position-actions';
 import type { useWallet } from '@/hooks/useWallet';
@@ -64,23 +65,15 @@ export function buildMeteoraPrepareContext(
   pool: MeteoraPoolDetail,
   freshness: MeteoraFreshness,
   wallet: ReturnType<typeof useWallet>,
+  getWallet?: () => ReturnType<typeof useWallet>,
 ): MeteoraPrepareContext {
   return {
     pool,
     poolFreshness: freshness,
     walletAddress: wallet.address,
     connection: wallet.connection,
-    wallet: {
-      connected: wallet.connected,
-      address: wallet.address,
-      source: wallet.source,
-      isPreparing: 'isPreparing' in wallet ? wallet.isPreparing : false,
-      signAndSendTransaction: typeof wallet.signAndSendTransaction === 'function'
-        ? (transaction: unknown) => (
-          wallet.signAndSendTransaction as (value: unknown) => Promise<unknown>
-        )(transaction)
-        : null,
-    },
+    wallet: meteoraContextWallet(wallet),
+    getWalletSnapshot: () => meteoraContextWallet(getWallet?.() ?? wallet),
   };
 }
 

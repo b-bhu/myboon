@@ -54,6 +54,7 @@ import {
 } from '@/features/meteora/components/MeteoraCostBanner';
 import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
 import { MeteoraPoolPositions } from '@/features/meteora/components/MeteoraPoolPositions';
+import { meteoraPositionSync } from '@/features/meteora/meteora.position-sync';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
 import { MeteoraPositionReviewStep } from '@/features/meteora/components/MeteoraPositionReviewStep';
 import { MeteoraCreateResult } from '@/features/meteora/components/MeteoraCreateResult';
@@ -208,7 +209,6 @@ export function MeteoraPoolPhaseTwoScreen({
   if (!recoveryCoordinatorRef.current) recoveryCoordinatorRef.current = createMeteoraRecoveryCoordinator();
   const recoveryCoordinator = recoveryCoordinatorRef.current;
   const defaultRangePoolRef = useRef<string | null>(null);
-  const defaultRangePoolPriceRef = useRef<string | null>(null);
   const defaultRangeBoundsRef = useRef<{
     minPrice: string;
     maxPrice: string;
@@ -448,9 +448,7 @@ export function MeteoraPoolPhaseTwoScreen({
     // fresh-position default-range calculation entirely.
     if (positionAddress) return undefined;
     const initialPool = defaultRangePoolRef.current !== pool.address;
-    if (!initialPool && defaultRangePoolPriceRef.current === pool.currentPrice) return undefined;
     defaultRangePoolRef.current = pool.address;
-    defaultRangePoolPriceRef.current = pool.currentPrice;
     if (initialPool) {
       defaultRangeBoundsRef.current = null;
       setRangePoolState(null);
@@ -458,7 +456,11 @@ export function MeteoraPoolPhaseTwoScreen({
     defaultRangePriceRef.current = pool.currentPrice;
     if (initialPool) rangeUserEditedRef.current = false;
 
-    const fallbackRange = createCenteredRange(pool.currentPrice, pool.binStep);
+    // A rounded display price can snap to 71 bins. Keep the last exact
+    // bounds during refresh until the SDK supplies the new active bin.
+    const fallbackRange = initialPool || !adapter.getDefaultRange
+      ? createCenteredRange(pool.currentPrice, pool.binStep)
+      : null;
     if (fallbackRange) {
       defaultRangeBoundsRef.current = {
         minPrice: fallbackRange.requestedMinPrice,
@@ -483,7 +485,7 @@ export function MeteoraPoolPhaseTwoScreen({
       }
     }
 
-    if (!initialPool || !adapter.getDefaultRange) return undefined;
+    if (!adapter.getDefaultRange) return undefined;
     let cancelled = false;
     void adapter.getDefaultRange(pool).then((range) => {
       if (cancelled) return;
@@ -508,9 +510,9 @@ export function MeteoraPoolPhaseTwoScreen({
       }
       if (rangeUserEditedRef.current || executionRunningRef.current
         || isBusyOperation(operationStateRef.current) || operationStateRef.current === 'success') return;
-        setPositionDraft((current) => applyDefaultTokenRange({
-          draft: current,
-          bounds: defaultRangeBoundsRef.current,
+      setPositionDraft((current) => applyDefaultTokenRange({
+        draft: current,
+        bounds: defaultRangeBoundsRef.current,
         currentPrice,
         rangeEdited: rangeUserEditedRef.current,
         fixedRange: false,
@@ -523,8 +525,7 @@ export function MeteoraPoolPhaseTwoScreen({
       setOperationExplorerUrl(null);
       setOperationState('editing');
     }).catch(() => {
-      // The centered local range is already usable while the exact pool state
-      // remains unavailable.
+      // Retain the existing bounds until the next refresh.
     });
     return () => {
       cancelled = true;
@@ -898,10 +899,26 @@ export function MeteoraPoolPhaseTwoScreen({
     recoveryCoordinator,
   ]);
 
+  // Only visible age labels need a ticking clock. The review only changes
+  // once, at expiry. Rendering the entire chart every second stalls swipes.
+  const needsClock = refreshing || retrying || !!loadFailureKind;
   useEffect(() => {
+    if (!needsClock) return;
+    setClock(Date.now());
     const interval = setInterval(() => setClock(Date.now()), 1_000);
     return () => clearInterval(interval);
-  }, []);
+  }, [needsClock]);
+
+  useEffect(() => {
+    if (!preview) return;
+    const delay = Date.parse(preview.expiresAt) - Date.now();
+    if (!Number.isFinite(delay) || delay <= 0) {
+      setClock(Date.now());
+      return;
+    }
+    const expiry = setTimeout(() => setClock(Date.now()), delay + 1);
+    return () => clearTimeout(expiry);
+  }, [preview]);
 
   const onRefresh = useCallback(async () => {
     if (isBusyOperation(operationState) || executionRunningRef.current) return;
@@ -990,7 +1007,6 @@ export function MeteoraPoolPhaseTwoScreen({
       addModePosition: addModePosition?.address,
       walletBalanceNonce,
       previewRetryNonce,
-      sdkPoolState: getMeteoraPoolStateSnapshotKey(rangePoolState),
     }),
     [
       activeTab,
@@ -1003,12 +1019,10 @@ export function MeteoraPoolPhaseTwoScreen({
       addModePosition,
       walletBalanceNonce,
       previewRetryNonce,
-      rangePoolState?.poolAddress,
-      rangePoolState?.activeBinId,
-      rangePoolState?.activePrice,
     ],
   );
   const sdkPoolStateKey = getMeteoraPoolStateSnapshotKey(rangePoolState);
+  const preparedInputKey = useRef<string | null>(null);
   const previewPoolStateCurrent = !preview?.poolState || !sdkPoolStateKey
     || getMeteoraPoolStateSnapshotKey(preview.poolState) === sdkPoolStateKey;
 
@@ -1050,6 +1064,9 @@ export function MeteoraPoolPhaseTwoScreen({
       setPreviewLoading(false);
       return undefined;
     }
+    // Mirroring the new quote's own active bin into the chart must not
+    // discard it. A different chart snapshot or edited input still requotes.
+    if (preview && preparedInputKey.current === previewInputKey && previewPoolStateCurrent) return undefined;
     let cancelled = false;
     setPreview(null);
     setPreviewError(null);
@@ -1077,6 +1094,7 @@ export function MeteoraPoolPhaseTwoScreen({
             : await adapter.prepareLimitOrder(context, limitDraft);
         }
         if (cancelled) return;
+        preparedInputKey.current = previewInputKey;
         setPreview(nextPreview);
         setOperationState(nextPreview.canExecute ? 'ready' : 'editing');
       } catch (error) {
@@ -1094,13 +1112,9 @@ export function MeteoraPoolPhaseTwoScreen({
     };
   // previewInputKey is a stable serialized representation of every preview input.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewInputKey, locallyValid, locallyKnownInsufficient, walletReady, adapter, positionAddress, addModePosition]);
+  }, [previewInputKey, sdkPoolStateKey, locallyValid, locallyKnownInsufficient, walletReady, adapter, positionAddress, addModePosition]);
 
-  const previewRemaining = useMemo(() => {
-    void clock;
-    return previewSecondsRemaining(preview);
-  }, [clock, preview]);
-  const previewExpired = !!preview && previewRemaining <= 0;
+  const previewExpired = !!preview && previewSecondsRemaining(preview) <= 0;
   const stalePool = freshness?.state === 'stale';
 
   const pair = pool ? `${pool.tokenX.symbol} / ${pool.tokenY.symbol}` : 'Pool';
@@ -1583,6 +1597,12 @@ export function MeteoraPoolPhaseTwoScreen({
       }
       setOperationMessage(result.message);
       if (result.explorerUrl) setOperationExplorerUrl(result.explorerUrl);
+      if ((result.state === 'confirmed' || result.state === 'syncing') && result.resourceAddress && !addModePosition
+        && preview.kind === 'position' && context.walletAddress) {
+        meteoraPositionSync.confirmed({
+          wallet: context.walletAddress, pool: pool.address, address: result.resourceAddress, state: 'opened',
+        });
+      }
       if (result.state === 'confirmed' || result.state === 'syncing') notifyWalletDataChanged();
       // #1163: the result stays in the sheet — confirmed reads success, the
       // other adapter states carry their own words as kind.
@@ -1677,7 +1697,6 @@ export function MeteoraPoolPhaseTwoScreen({
     poolAddress: pool?.address ?? null,
     walletAddress: walletReady ? wallet.address : null,
     ready: canReview,
-    nowMs: clock,
   });
   const reviewBlocker = !review || reviewCurrent ? null : previewExpired
     ? 'This quote expired. Go back to refresh and review the updated position.'
@@ -1738,6 +1757,11 @@ export function MeteoraPoolPhaseTwoScreen({
       return;
     }
     if (cta.disabled) return;
+    if (!stalePool && previewExpired && isCreatingPosition) {
+      setReview(null);
+      setPreviewRetryNonce((value) => value + 1);
+      return;
+    }
     if (stalePool || previewExpired || previewError || !preview) {
       void onRefresh();
       return;
@@ -1784,6 +1808,13 @@ export function MeteoraPoolPhaseTwoScreen({
    * fresh form when the sheet reopens.
    */
   function dismissSuccessResult() {
+    // A later pool refresh must not simulate the deposit we just submitted.
+    if (review?.preview.kind === 'position') {
+      setPositionDraft(current => ({ ...current, amountX: '', amountY: '' }));
+      setAutoFillQuote(null);
+      setTouched(current => ({ ...current, amountX: false, amountY: false }));
+      setPreview(null);
+    }
     setResult(null);
     setReview(null);
     setOperationState('editing');
@@ -2440,7 +2471,12 @@ export function MeteoraPoolPhaseTwoScreen({
             under the could-not-load strip. */}
         <View style={dimmedUnderStrip ? styles.dimmedBlock : undefined}>
           {walletReady && wallet.address ? (
-            <MeteoraPoolPositions pool={pool} walletAddress={wallet.address} />
+            <MeteoraPoolPositions
+              key={`${pool.address}:${wallet.address}`}
+              pool={pool}
+              walletAddress={wallet.address}
+              refreshNonce={walletBalanceNonce}
+            />
           ) : null}
         </View>
       </View>

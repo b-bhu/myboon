@@ -4,7 +4,6 @@ import {
   Transaction,
   type BlockhashWithExpiryBlockHeight,
   type Commitment,
-  type SignatureResult,
   type SignatureStatus,
 } from '@solana/web3.js';
 import {
@@ -36,20 +35,11 @@ type SimulationResponse = {
   };
 };
 
-type ConfirmationResponse = { value: SignatureResult };
 type SignatureStatusesResponse = { value: (SignatureStatus | null)[] };
 
 export interface MeteoraExecutionConnection {
   getLatestBlockhash(commitment?: Commitment): Promise<BlockhashWithExpiryBlockHeight>;
   simulateTransaction(transaction: Transaction): Promise<SimulationResponse>;
-  confirmTransaction(
-    strategy: {
-      signature: string;
-      blockhash: string;
-      lastValidBlockHeight: number;
-    },
-    commitment?: Commitment,
-  ): Promise<ConfirmationResponse>;
   getSignatureStatuses(
     signatures: string[],
     config?: { searchTransactionHistory?: boolean },
@@ -64,6 +54,8 @@ export interface MeteoraExecutionDependencies {
   getWalletSnapshot?: () => MeteoraExecutionWallet<Transaction>;
   commitment?: Commitment;
   confirmationTimeoutMs?: number;
+  confirmationPollIntervalMs?: number;
+  confirmationSignal?: AbortSignal;
   maxTransactions?: number;
   explorerBaseUrl?: string;
   now?: () => number;
@@ -74,6 +66,7 @@ export type NativeMeteoraExecutionController = MeteoraExecutionController<Transa
 
 const activeWalletScopes = new Map<string, string>();
 const DEFAULT_CONFIRMATION_TIMEOUT_MS = 45_000;
+const DEFAULT_CONFIRMATION_POLL_INTERVAL_MS = 2_000;
 const DEFAULT_MAX_TRANSACTIONS = 10;
 
 class MeteoraExecutionFailure extends Error {
@@ -358,13 +351,19 @@ function checkWalletScope(
   }
 }
 
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+  let cancel: (() => void) | undefined;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return promise;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       promise,
       new Promise<T>((_, reject) => {
+        cancel = () => reject(new MeteoraExecutionFailure(
+          'CONFIRMATION_UNKNOWN', 'Confirmation stopped. Check the saved signature before retrying.', true,
+        ));
+        if (signal?.aborted) return cancel();
+        signal?.addEventListener('abort', cancel, { once: true });
         timer = setTimeout(() => {
           reject(new MeteoraExecutionFailure(
             'CONFIRMATION_UNKNOWN',
@@ -375,30 +374,90 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
       }),
     ]);
   } finally {
+    if (cancel) signal?.removeEventListener('abort', cancel);
     if (timer) clearTimeout(timer);
   }
 }
 
-function confirmedStatus(status: SignatureStatus | null): boolean {
-  return status?.confirmationStatus === 'confirmed' || status?.confirmationStatus === 'finalized';
+function confirmedStatus(status: SignatureStatus, commitment: Commitment): boolean {
+  if (status.confirmationStatus === 'finalized') return true;
+  if (commitment === 'finalized' || commitment === 'max' || commitment === 'root') return false;
+  return status.confirmationStatus === 'confirmed'
+    || (status.confirmationStatus === 'processed' && (commitment === 'processed' || commitment === 'recent'));
 }
 
 async function inspectSignature(
   connection: MeteoraExecutionConnection,
   signature: string,
-): Promise<'confirmed' | 'failed' | 'unknown'> {
+  commitment: Commitment,
+): Promise<'confirmed' | 'failed' | 'missing' | 'unknown'> {
   try {
     const statuses = await connection.getSignatureStatuses(
       [signature],
       { searchTransactionHistory: true },
     );
-    const status = statuses.value[0] ?? null;
-    if (status?.err) return 'failed';
-    if (confirmedStatus(status)) return 'confirmed';
+    const status = statuses.value[0];
+    if (status === null) return 'missing';
+    if (status?.err != null) return 'failed';
+    if (status && status.err === null && confirmedStatus(status, commitment)) return 'confirmed';
     return 'unknown';
   } catch {
     return 'unknown';
   }
+}
+
+// Poll only the signature already saved by execute. Never rebuild or resend
+// when the RPC is slow, a blockhash expires, or the app resumes late.
+async function pollConfirmation(
+  connection: MeteoraExecutionConnection,
+  step: MeteoraPendingStep,
+  commitment: Commitment,
+  timeoutMs: number,
+  intervalMs: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let pastLastBlock = false;
+  while (!signal?.aborted && Date.now() < deadline) {
+    const state = await withTimeout(
+      inspectSignature(connection, step.signature, commitment),
+      Math.max(1, deadline - Date.now()), signal,
+    );
+    if (state === 'confirmed') return;
+    if (state === 'failed') {
+      throw new MeteoraExecutionFailure('ONCHAIN_FAILED', 'The submitted transaction failed on-chain.');
+    }
+    if (state === 'missing' && connection.getBlockHeight) {
+      // Check history once more after crossing the height boundary. A
+      // transaction can land between the first status and height reads.
+      if (pastLastBlock) break;
+      const height = await withTimeout(
+        connection.getBlockHeight(commitment).catch(() => null),
+        Math.max(1, deadline - Date.now()), signal,
+      );
+      if (height !== null && height > step.lastValidBlockHeight) {
+        pastLastBlock = true;
+        continue;
+      }
+    }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(done, Math.min(intervalMs, remaining));
+      function done() {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', done);
+        resolve();
+      }
+      signal?.addEventListener('abort', done, { once: true });
+      if (signal?.aborted) done();
+    });
+  }
+  throw new MeteoraExecutionFailure(
+    'CONFIRMATION_UNKNOWN',
+    'Confirmation is unknown. Check the saved signature before taking another action.',
+    true,
+  );
 }
 
 function terminalStatusFor(
@@ -736,51 +795,11 @@ export function createMeteoraExecutionController(
           pending,
         );
 
-        try {
-          const confirmation = await withTimeout(
-            dependencies.connection.confirmTransaction({
-              signature,
-              blockhash: latest.blockhash,
-              lastValidBlockHeight: latest.lastValidBlockHeight,
-            }, commitment),
-            confirmationTimeoutMs,
-          );
-          if (confirmation.value.err) {
-            pendingStep.status = 'onchain_failed';
-            pendingStep.errorCode = 'ONCHAIN_FAILED';
-            throw new MeteoraExecutionFailure(
-              'ONCHAIN_FAILED',
-              `Transaction failed on-chain: ${errorMessage(confirmation.value.err)}`,
-              false,
-              confirmation.value.err,
-            );
-          }
-        } catch (cause) {
-          if (cause instanceof MeteoraExecutionFailure && cause.code === 'ONCHAIN_FAILED') {
-            throw cause;
-          }
-          const inspected = await inspectSignature(dependencies.connection, signature);
-          if (inspected === 'failed') {
-            pendingStep.status = 'onchain_failed';
-            pendingStep.errorCode = 'ONCHAIN_FAILED';
-            throw new MeteoraExecutionFailure(
-              'ONCHAIN_FAILED',
-              'The submitted transaction failed on-chain.',
-              false,
-              cause,
-            );
-          }
-          if (inspected !== 'confirmed') {
-            pendingStep.status = 'confirmation_unknown';
-            pendingStep.errorCode = 'CONFIRMATION_UNKNOWN';
-            throw new MeteoraExecutionFailure(
-              'CONFIRMATION_UNKNOWN',
-              'Confirmation is unknown. Check the saved signature before taking another action.',
-              true,
-              cause,
-            );
-          }
-        }
+        await pollConfirmation(
+          dependencies.connection, pendingStep, commitment, confirmationTimeoutMs,
+          dependencies.confirmationPollIntervalMs ?? DEFAULT_CONFIRMATION_POLL_INTERVAL_MS,
+          dependencies.confirmationSignal,
+        );
 
         pendingStep.status = 'confirmed';
         pendingStep.confirmedAt = now();
@@ -1084,7 +1103,7 @@ export function createMeteoraExecutionController(
 
     let confirmed = 0;
     for (const step of pending.steps) {
-      const inspected = await inspectSignature(dependencies.connection, step.signature);
+      const inspected = await inspectSignature(dependencies.connection, step.signature, commitment);
       if (inspected === 'failed') {
         step.status = 'onchain_failed';
         step.errorCode = 'ONCHAIN_FAILED';
@@ -1118,7 +1137,7 @@ export function createMeteoraExecutionController(
           executionError,
         );
       }
-      if (inspected === 'unknown') {
+      if (inspected !== 'confirmed') {
         step.status = 'confirmation_unknown';
         step.errorCode = 'CONFIRMATION_UNKNOWN';
         pending.status = confirmed > 0 ? 'partially_complete' : 'confirmation_unknown';
