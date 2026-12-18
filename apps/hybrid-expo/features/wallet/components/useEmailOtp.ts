@@ -126,6 +126,7 @@ export function useEmailOtp({
     setActionError(null);
     try {
       await privy.sendEmailOTP(email);
+      if (resend) setOtpCode('');
       setOtpSession((session) => finishOtpSend(session, Date.now(), { ok: true }));
       setOtpClock(Date.now());
       setSentEmail(email);
@@ -167,7 +168,8 @@ export function useEmailOtp({
   }, [busy, requestEmailCode, sentEmail]);
 
   const handleVerifyOTP = useCallback(async () => {
-    if (!otpCode.trim() || busy) return;
+    if (otpCode.length !== 6 || busy || otpSendLock.current) return;
+    otpSendLock.current = true;
     setBusy(true);
     setOtpError(null);
     try {
@@ -179,6 +181,7 @@ export function useEmailOtp({
       if (!(alreadyIn && sameEmail(privy.identityEmail, sentEmail))) {
         setOtpError(alreadyIn ? alreadySignedInMessage(privy.identityEmail) : otpFailureMessage(error));
         dispatch({ type: 'otp_rejected' });
+        otpSendLock.current = false;
         setBusy(false);
         return;
       }
@@ -189,6 +192,7 @@ export function useEmailOtp({
     } catch (error: unknown) {
       dispatch({ type: 'wallet_setup_failed', failure: classifyWalletSetupError(error) });
     } finally {
+      otpSendLock.current = false;
       setBusy(false);
     }
   }, [busy, dispatch, otpCode, privy, runWalletSetup, sentEmail, setBusy]);

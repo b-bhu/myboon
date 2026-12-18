@@ -70,6 +70,7 @@ export type ConnectFlowEvent =
   | { type: 'logout' }
   | { type: 'choose_external' }
   | { type: 'external_cancelled' }
+  | { type: 'dismiss_external_error' }
   | { type: 'external_failed'; message: string }
   | { type: 'open_export' }
   | { type: 'export_not_now' }
@@ -97,6 +98,7 @@ export const CONNECT_COPY = {
   emailDetail: 'Email',
   continue: 'Continue',
   connectExternal: 'Connect external wallet',
+  approvalCancelled: 'Approval was cancelled. Try again when you’re ready.',
   externalInstall: 'Install Phantom or Solflare to sign in with a wallet.',
   externalWallet: 'External wallet',
   externalDetail: 'Solana',
@@ -458,7 +460,9 @@ export function reduceConnectFlow(state: ConnectFlowState, event: ConnectFlowEve
       };
     case 'external_cancelled':
       if (state.step.kind !== 'connecting_external') return state;
-      return { ...state, step: { kind: 'entry' }, externalError: null };
+      return { ...state, step: { kind: 'entry' }, externalError: CONNECT_COPY.approvalCancelled };
+    case 'dismiss_external_error':
+      return { ...state, externalError: null };
     case 'external_failed':
       if (state.step.kind !== 'connecting_external') return state;
       return { ...state, step: { kind: 'entry' }, externalError: event.message };
