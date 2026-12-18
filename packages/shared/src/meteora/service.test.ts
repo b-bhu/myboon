@@ -594,6 +594,34 @@ async function testListPoolsForPair(): Promise<void> {
   )
 }
 
+async function testPositionValues() {
+  const client = new MeteoraDataApiClient({ fetch: async () => Response.json({
+    positions: [{ positionAddress: 'first', unrealizedPnl: {
+      balanceTokenX: { amount: '0.000000001', usd: '2' },
+      balanceTokenY: { amount: '1.000001', usd: 0 },
+      unclaimedFeeTokenX: { amount: '-1', usd: '0.25' },
+      unclaimedFeeTokenY: { amount: 0, usd: '1usd' },
+    } }, { positionAddress: 'second', unrealizedPnl: {
+      balanceTokenX: { amount: '1e999', usd: -1 },
+      balanceTokenY: { amount: '', usd: 'NaN' },
+    } }, { positionAddress: 'third' }],
+  }) })
+  const { data } = await client.getPositions(pool.address, pool.token_x.address)
+  const [first, second, third] = data.items
+  assert.deepEqual(first?.balances, {
+    x: { amount: '0.000000001', usd: 2 }, y: { amount: '1.000001', usd: 0 }, totalUsd: 2,
+  })
+  assert.deepEqual(first?.unclaimedFees, {
+    x: { amount: null, usd: 0.25 }, y: { amount: '0', usd: null }, totalUsd: null,
+  })
+  const missing = { amount: null, usd: null }
+  for (const row of [second, third]) {
+    assert.deepEqual(row?.balances, { x: missing, y: missing, totalUsd: null })
+    assert.deepEqual(row?.unclaimedFees, row?.balances)
+  }
+}
+
+await testPositionValues()
 await testDefaultFetchKeepsGlobalReceiver()
 await testPoolNormalizationAndCache()
 await testFarmAprApyRideOnPoolDetail()

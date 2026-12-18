@@ -76,6 +76,7 @@ export interface PacificaSummary {
 
 /** One Meteora LP position; `outOfRange` is null when unknown. */
 export interface WalletMeteoraPool {
+  poolAddress?: string
   name: string
   valueUsd: number | null
   unclaimedFeesUsd: number | null
@@ -93,13 +94,14 @@ export interface MeteoraSummary {
 }
 
 /**
- * One open Meteora position (#867) for GET /wallet/meteora/positions. The
- * upstream position answer has no fee field, so `poolUnclaimedFeesUsd` is
- * the owning pool's unclaimed fees (the same number the summary's pool row
- * carries), repeated on each of that pool's positions. Prices and
- * percentages are numbers; `null` means unknown.
+ * Open position. poolUnclaimedFeesUsd is the repeated pool aggregate.
+ * Use unclaimedFees for this position's share, when available.
  */
 export interface WalletMeteoraPosition {
+  balances?: import('../meteora/types.js').MeteoraPositionAmounts
+  unclaimedFees?: import('../meteora/types.js').MeteoraPositionAmounts
+  activePrice?: number | null
+  activeBinId?: number | null
   address: string
   poolAddress: string
   poolName: string

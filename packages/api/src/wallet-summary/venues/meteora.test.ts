@@ -84,8 +84,8 @@ test('maps value, pools and totals, asking the upstream for 50 pools', async () 
         unclaimedFeesUsd: 4.25,
         totalPnlUsd: 18.2,
         pools: [
-          { name: 'SOL / USDC', valueUsd: 100, unclaimedFeesUsd: 4, outOfRange: false },
-          { name: 'JUP / USDC', valueUsd: 23.75, unclaimedFeesUsd: 0.25, outOfRange: true },
+          { poolAddress: 'POOL111111111111111111111111111111111111111', name: 'SOL / USDC', valueUsd: 100, unclaimedFeesUsd: 4, outOfRange: false },
+          { poolAddress: 'POOL222222222222222222222222222222222222222', name: 'JUP / USDC', valueUsd: 23.75, unclaimedFeesUsd: 0.25, outOfRange: true },
         ],
       },
     })
@@ -131,7 +131,7 @@ test('a nullable P&L stays null while the other totals stay numbers', async () =
         hasMore: false,
         unclaimedFeesUsd: 1.5,
         totalPnlUsd: null,
-        pools: [{ name: 'SOL / USDC', valueUsd: 50, unclaimedFeesUsd: 1.5, outOfRange: false }],
+        pools: [{ poolAddress: 'POOL333333333333333333333333333333333333333', name: 'SOL / USDC', valueUsd: 50, unclaimedFeesUsd: 1.5, outOfRange: false }],
       },
     })
   } finally {
@@ -218,8 +218,8 @@ test('upstream hasNext becomes hasMore with the true totalPools', async () => {
         unclaimedFeesUsd: 0,
         totalPnlUsd: 5,
         pools: [
-          { name: 'SOL / USDC', valueUsd: 7, unclaimedFeesUsd: 0, outOfRange: false },
-          { name: 'WIF / USDC', valueUsd: 3, unclaimedFeesUsd: 0, outOfRange: null },
+          { poolAddress: 'POOL444444444444444444444444444444444444444', name: 'SOL / USDC', valueUsd: 7, unclaimedFeesUsd: 0, outOfRange: false },
+          { poolAddress: 'POOL555555555555555555555555555555555555555', name: 'WIF / USDC', valueUsd: 3, unclaimedFeesUsd: 0, outOfRange: null },
         ],
       },
     })
@@ -274,6 +274,11 @@ const POOL_B = '5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6'
 const portfolioPool = (poolAddress: string, tokenX: string, unclaimedFees: string) =>
   ({ poolAddress, tokenX, tokenY: 'USDC', balances: '10', unclaimedFees, pnl: '1', binStep: 10, outOfRange: false })
 const upstreamPosition = (positionAddress: string, isOutOfRange: boolean) => ({
+  poolActiveBinId: -2, poolActivePrice: '94.25',
+  unrealizedPnl: {
+    balanceTokenX: { amount: '0.03', usd: '3' }, balanceTokenY: { amount: '2', usd: '2' },
+    unclaimedFeeTokenX: { amount: '0', usd: 0 }, unclaimedFeeTokenY: { amount: positionAddress === 'pos-1' ? '1' : '0', usd: positionAddress === 'pos-1' ? 1 : 0 },
+  },
   positionAddress, minPrice: '90.5', maxPrice: '110', lowerBinId: -10, upperBinId: 10,
   isOutOfRange, isClosed: false, pnlUsd: '2.5', pnlPctChange: '-1.2', feePerTvl24h: '0.8',
 })
@@ -294,7 +299,7 @@ test('positions: each row carries range, in-range flag, P&L, its pool and that p
   const originalFetch = globalThis.fetch
   globalThis.fetch = positionsFetch(calls, {
     page: 1, pageSize: 50, hasNext: false, totalCount: 2, totalPositions: 3,
-    pools: [portfolioPool(POOL_A, 'SOL', '4'), portfolioPool(POOL_B, 'JUP', '0.25')],
+    pools: [portfolioPool(POOL_A, 'SOL', '4'), portfolioPool(POOL_B, 'SOL', '0.25')],
   }, {
     [POOL_A]: { page: 1, pageSize: 100, hasNext: false, totalCount: 2, positions: [upstreamPosition('pos-1', false), upstreamPosition('pos-2', true)] },
     [POOL_B]: { page: 1, pageSize: 100, hasNext: false, totalCount: 1, positions: [upstreamPosition('pos-3', false)] },
@@ -306,6 +311,13 @@ test('positions: each row carries range, in-range flag, P&L, its pool and that p
     assert.equal(calls.length, 3)
     assert.equal(calls.find((url) => url.pathname.endsWith('/pnl'))?.searchParams.get('status'), 'open')
     const row = (address: string, poolAddress: string, poolName: string, outOfRange: boolean, fees: number) => ({
+      activeBinId: -2, activePrice: 94.25,
+      balances: { x: { amount: '0.03', usd: 3 }, y: { amount: '2', usd: 2 }, totalUsd: 5 },
+      unclaimedFees: {
+        x: { amount: '0', usd: 0 },
+        y: { amount: address === 'pos-1' ? '1' : '0', usd: address === 'pos-1' ? 1 : 0 },
+        totalUsd: address === 'pos-1' ? 1 : 0,
+      },
       address, poolAddress, poolName, minPrice: 90.5, maxPrice: 110, lowerBinId: -10, upperBinId: 10,
       outOfRange, pnlUsd: 2.5, pnlPct: -1.2, feeTvl24hPct: 0.8, poolUnclaimedFeesUsd: fees,
     })
@@ -316,7 +328,7 @@ test('positions: each row carries range, in-range flag, P&L, its pool and that p
       positions: [
         row('pos-1', POOL_A, 'SOL / USDC', false, 4),
         row('pos-2', POOL_A, 'SOL / USDC', true, 4),
-        row('pos-3', POOL_B, 'JUP / USDC', false, 0.25),
+        row('pos-3', POOL_B, 'SOL / USDC', false, 0.25),
       ],
     })
   } finally {
