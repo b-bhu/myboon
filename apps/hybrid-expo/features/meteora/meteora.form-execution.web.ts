@@ -1,9 +1,10 @@
+import { presetBounds } from './meteora.position-range';
 import {
   MeteoraClientError,
   MeteoraDataApiClient,
   MeteoraSdkClient,
   assertPreviewUsable,
-  rangeForPoolBins,
+  priceForPoolBin,
   resolveMeteoraPreset,
   type MeteoraCreatePositionPreview,
   type MeteoraLimitOrderPreview,
@@ -70,17 +71,17 @@ const pendingStore = createMeteoraPendingStore(createWebMeteoraPendingStorage())
 export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
   async getDefaultRange(pool) {
     const state = await sdk.getExecutionPoolState(pool.address);
-    const range = rangeForPoolBins(state, state.activeBinId - 34, state.activeBinId + 35);
-    const xOnly = rangeForPoolBins(state, state.activeBinId, state.activeBinId + 69);
-    const yOnly = rangeForPoolBins(state, state.activeBinId - 69, state.activeBinId);
+    const range = presetBounds(state, 'Balanced');
+    if (!range) throw new Error('Pool bounds cannot fit a Balanced range.');
     return {
-      requestedMinPrice: range.executableMinPrice,
-      requestedMaxPrice: range.executableMaxPrice,
-      binCount: range.binCount,
+      ...range,
+      binCount: range.maxBinId - range.minBinId + 1,
       currentPrice: state.activePrice,
-      xOnlyMaxPrice: xOnly.executableMaxPrice,
-      yOnlyMinPrice: yOnly.executableMinPrice,
+      xOnlyMaxPrice: priceForPoolBin(state, Math.min(state.activeBinId + 69, state.protocolMaxBinId ?? Infinity)),
+      yOnlyMinPrice: priceForPoolBin(state, Math.max(state.activeBinId - 69, state.protocolMinBinId ?? -Infinity)),
       activeBinId: state.activeBinId,
+      protocolMinBinId: state.protocolMinBinId,
+      protocolMaxBinId: state.protocolMaxBinId,
     };
   },
 
@@ -251,6 +252,7 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
       build: async () => executionBundle(await buildFromPreview(
         sourcePreview,
         context.walletAddress,
+        preview.reviewedCosts,
       )),
       validate: () => assertPreviewUsable(sourcePreview),
       reconcile: (reconcileContext) => sdk.isExecutionResourceVisible({
@@ -404,7 +406,9 @@ async function normalizePreview(
       : {}),
     spendableBalanceX: balances.x?.display,
     spendableBalanceY: balances.y?.display,
-    transactionCount: source.transactionPlan.expectedSteps.length,
+    reviewedCosts: costEstimate ?? undefined,
+    liquiditySlippageBps: source.defaults.liquiditySlippageBps,
+    transactionCount: costEstimate?.transactionCount ?? source.transactionPlan.expectedSteps.length,
     costs: costEstimate ? [
       { label: 'Position rent', value: `${formatLamports(costEstimate.positionRentLamports)} SOL`, refundable: true },
       { label: 'Position extension rent', value: `${formatLamports(costEstimate.positionReallocRentLamports)} SOL`, refundable: true },
@@ -490,10 +494,12 @@ function percentDistance(value: string, current: string): string {
   return `${percent >= 0 ? '+' : ''}${percent.toFixed(2)}%`;
 }
 
-async function buildFromPreview(source: SharedPreview, walletAddress: string | null) {
+async function buildFromPreview(source: SharedPreview, walletAddress: string | null,
+  reviewed?: MeteoraPhaseTwoPreview['reviewedCosts']) {
   if (!walletAddress) throw new Error('Connect a Solana wallet before building.');
   if (source.kind === 'create_position') {
-    return sdk.buildCreatePositionFromPreview({ walletAddress, preview: source });
+    if (!reviewed) throw new Error('Position costs unavailable. Refresh the preview.');
+    return sdk.buildReviewedPosition({ walletAddress, preview: source, reviewed });
   }
   if (source.kind === 'limit_order') {
     return sdk.buildLimitOrderFromPreview({ walletAddress, preview: source });

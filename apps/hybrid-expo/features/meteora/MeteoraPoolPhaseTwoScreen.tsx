@@ -1,4 +1,5 @@
-import { PoolActivity, SampledRange } from './components/MeteoraContext';
+import { PoolActivity } from './components/MeteoraContext';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 /**
  * Meteora pool detail — composed onto the shared MarketScreen (#651).
  *
@@ -21,13 +22,13 @@ import type {
   MeteoraPoolBinLiquidity,
   MeteoraWindow,
 } from '@myboon/shared/meteora';
-import { resolveManualRangeForDisplay, snapRangeToPoolState } from '@myboon/shared/meteora';
+import { METEORA_BETA_MAX_POSITION_BINS, resolveManualRangeForDisplay, snapRangeToPoolState } from '@myboon/shared/meteora';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { PoolCharts, PoolMetrics } from './components/pool-charts';
 import { matchesPosition } from './meteora.pool-numbers';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
+  ActivityIndicator, AppState, useWindowDimensions,
   Keyboard,
   Modal,
   Pressable,
@@ -60,7 +61,7 @@ import { meteoraPositionSync } from '@/features/meteora/meteora.position-sync';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
 import { MeteoraPositionReviewStep } from '@/features/meteora/components/MeteoraPositionReviewStep';
 import { MeteoraCreateResult } from '@/features/meteora/components/MeteoraCreateResult';
-import { isMeteoraReviewCurrent, type MeteoraPositionReview } from '@/features/meteora/meteora.review';
+import { depositConsentKey, missingDepositCost, isMeteoraReviewCurrent, type MeteoraPositionReview } from '@/features/meteora/meteora.review';
 import {
   createResultView,
   type MeteoraCreateResultKind,
@@ -76,7 +77,8 @@ import { createMeteoraRecoveryCoordinator } from '@/features/meteora/meteora.rec
 import { meteoraContextWallet, walletCanSend } from '@/features/meteora/meteora.wallet-send';
 import { getMeteoraPreviewBlocker, getMeteoraPreviewCta } from '@/features/meteora/meteora.preview-cta';
 import { isEmptyTokenAmount, validateMeteoraPositionDraft } from '@/features/meteora/meteora.position-validation';
-import { applyDefaultTokenRange, getPositionTokenMode, getRangeSide, getRangeTitleLabel } from '@/features/meteora/meteora.position-range';
+import { rangeScenario } from './meteora.range-scenario';
+import { presetBounds, RANGE_PRESETS, type RangePreset, applyDefaultTokenRange, getPositionTokenMode, getRangeSide, getRangeTitleLabel } from '@/features/meteora/meteora.position-range';
 import { createMeteoraPositionCostKey, getMeteoraPositionCostShape } from '@/features/meteora/meteora.position-cost';
 import {
   getMeteoraLiquidityDistribution,
@@ -171,7 +173,7 @@ export type MeteoraScreenWalletOverride = ReturnType<typeof useWallet>;
  * Set once from the execution's final state (confirmed reads success, a
  * thrown error reads error); the running action carries no result.
  */
-type MeteoraPoolResult = { kind: MeteoraCreateResultKind; message: string };
+type MeteoraPoolResult = { kind: MeteoraCreateResultKind; message: string; address?: string };
 
 export function MeteoraPoolPhaseTwoScreen({
   poolAddress,
@@ -263,6 +265,8 @@ export function MeteoraPoolPhaseTwoScreen({
   const [poolDataAt, setPoolDataAt] = useState<{ address: string; fetchedAtMs: number } | null>(null);
   const activeTab: MeteoraExecutionTab = 'position';
   const [positionDraft, setPositionDraft] = useState<MeteoraPositionDraft>(EMPTY_POSITION_DRAFT);
+  const [rangeChoice, setRangeChoice] = useState<RangePreset | 'Custom'>('Balanced');
+  const [rangeReadFailed, setRangeReadFailed] = useState(false);
   const [rangePoolState, setRangePoolState] = useState<MeteoraExecutionPoolState | null>(null);
   const [poolLiquidity, setPoolLiquidity] = useState<{
     key: string;
@@ -309,6 +313,9 @@ export function MeteoraPoolPhaseTwoScreen({
   // "Close and check the position") close MarketScreen's sheet, which closes
   // itself exactly when the supplied actionSheet content is null.
   const [resultDismiss, setResultDismiss] = useState(false);
+  const [checkedScope, setCheckedScope] = useState<string | null>(null);
+  const [recoveryFailed, setRecoveryFailed] = useState(false);
+  const [inlineNotice, setInlineNotice] = useState<string | null>(null);
   const [recoveryNonce, setRecoveryNonce] = useState(0);
   const [priceInverted] = useState(false);
   const [priceInputText, setPriceInputText] = useState<Partial<Record<'min' | 'max', string>>>({});
@@ -455,6 +462,8 @@ export function MeteoraPoolPhaseTwoScreen({
     defaultRangePoolRef.current = pool.address;
     if (initialPool) {
       defaultRangeBoundsRef.current = null;
+      setRangeChoice('Balanced');
+      setRangeReadFailed(false);
       setRangePoolState(null);
     }
     defaultRangePriceRef.current = pool.currentPrice;
@@ -499,12 +508,15 @@ export function MeteoraPoolPhaseTwoScreen({
         xOnlyMaxPrice: range.xOnlyMaxPrice,
         yOnlyMinPrice: range.yOnlyMinPrice,
       };
+      setRangeReadFailed(false);
       const currentPrice = range.currentPrice ?? pool.currentPrice;
       defaultRangePriceRef.current = currentPrice;
       if (Number.isInteger(range.activeBinId) && range.currentPrice) {
         setRangePoolState({
           poolAddress: pool.address,
           activeBinId: range.activeBinId!,
+          protocolMinBinId: range.protocolMinBinId,
+          protocolMaxBinId: range.protocolMaxBinId,
           activePrice: range.currentPrice,
           binStep: pool.binStep,
           tokenX: pool.tokenX,
@@ -529,6 +541,7 @@ export function MeteoraPoolPhaseTwoScreen({
       setOperationExplorerUrl(null);
       setOperationState('editing');
     }).catch(() => {
+      if (!cancelled) setRangeReadFailed(true);
       // Retain the existing bounds until the next refresh.
     });
     return () => {
@@ -856,6 +869,8 @@ export function MeteoraPoolPhaseTwoScreen({
     }
     const attempt = recoveryCoordinator.beginAttempt();
     if (!attempt) return undefined;
+    setRecoveryFailed(false);
+    setCheckedScope(null);
     const currentWallet = walletRef.current;
     void adapter.recoverPending({
       pool,
@@ -871,6 +886,7 @@ export function MeteoraPoolPhaseTwoScreen({
       if (update.explorerUrl) setOperationExplorerUrl(update.explorerUrl);
     }).then((result) => {
       if (!attempt.isCurrent()) return;
+      setCheckedScope(walletPoolKey);
       if (!result) return;
       if (result.state === 'confirmed') setOperationState('success');
       else if (result.state === 'syncing') setOperationState('syncing');
@@ -879,7 +895,12 @@ export function MeteoraPoolPhaseTwoScreen({
       else setOperationState('submitted');
       setOperationMessage(result.message);
       if (result.explorerUrl) setOperationExplorerUrl(result.explorerUrl);
-      if (result.state === 'confirmed') notifyWalletDataChanged();
+      if (result.state === 'confirmed') {
+        notifyWalletDataChanged();
+        if (result.resourceAddress && !positionAddress) {
+          setResult({ kind: 'success', message: result.message, address: result.resourceAddress });
+        }
+      }
       if (result.state === 'syncing' || result.state === 'submitted') {
         attempt.retry(() => {
           setRecoveryNonce((value) => value + 1);
@@ -888,6 +909,7 @@ export function MeteoraPoolPhaseTwoScreen({
     }).catch((error) => {
       if (!attempt.isCurrent()) return;
       setOperationState('error');
+      setRecoveryFailed(true);
       setOperationMessage(error instanceof Error ? error.message : 'Pending transaction recovery failed');
     });
     return () => attempt.cancel();
@@ -1119,7 +1141,8 @@ export function MeteoraPoolPhaseTwoScreen({
   }, [previewInputKey, sdkPoolStateKey, locallyValid, locallyKnownInsufficient, walletReady, adapter, positionAddress, addModePosition]);
 
   const previewExpired = !!preview && previewSecondsRemaining(preview) <= 0;
-  const stalePool = freshness?.state === 'stale';
+  const stalePool = freshness?.state === 'stale' || !!loadFailureKind ||
+    (isCreatingPosition && rangeReadFailed);
 
   const pair = pool ? `${pool.tokenX.symbol} / ${pool.tokenY.symbol}` : 'Pool';
   // #1124: the other-tiers row's N — every pool of the pair the read
@@ -1138,6 +1161,7 @@ export function MeteoraPoolPhaseTwoScreen({
   ) => {
     const manualRangeEdit = options?.rangeEdited || (typeof patch !== 'function'
       && (patch.requestedMinPrice !== undefined || patch.requestedMaxPrice !== undefined));
+    if (manualRangeEdit) setRangeChoice('Custom');
     const rangeEdited = options?.resetRange ? false : manualRangeEdit || rangeUserEditedRef.current;
     const bounds = defaultRangeBoundsRef.current;
     const currentPrice = defaultRangePriceRef.current ?? pool?.currentPrice ?? null;
@@ -1173,7 +1197,7 @@ export function MeteoraPoolPhaseTwoScreen({
     setPositionDraft(next);
     invalidatePreview();
     return true;
-  }, [pool, positionAddress]);
+  }, [pool, positionAddress, rangePoolState]);
 
   const updateLimit = useCallback((patch: Partial<MeteoraLimitDraft>) => {
     setLimitDraft((current) => ({ ...current, ...patch }));
@@ -1412,6 +1436,23 @@ export function MeteoraPoolPhaseTwoScreen({
     pool?.tokenX.decimals, pool?.tokenY.decimals, priceInverted, liquidityDistribution.bars.length]);
   const liveBinCount = selectedLiquidityWindow?.binCount ?? null;
   const executionBusy = isBusyOperation(operationState);
+  const inlineCreate = isCreatingPosition && activeTab === 'position';
+  const awaitingRecovery = inlineCreate && !!adapter.recoverPending && !!walletPoolKey && checkedScope !== walletPoolKey;
+  useEffect(() => {
+    if (!inlineCreate || !preview || executionBusy || result || stalePool || !locallyValid ||
+        operationState === 'success' || executionRunningRef.current) return;
+    const refreshExpired = () => {
+      if (executionRunningRef.current || Date.parse(preview.expiresAt) > Date.now()) return;
+      setPreview(null);
+      setPreviewRetryNonce(n => n + 1);
+    };
+    if (previewExpired) {
+      refreshExpired();
+      return;
+    }
+    const sub = AppState.addEventListener('change', state => { if (state === 'active') refreshExpired(); });
+    return () => sub.remove();
+  }, [inlineCreate, preview, previewExpired, executionBusy, result, stalePool, locallyValid, operationState]);
 
   function changeAmount(side: 'x' | 'y', value: string) {
     if (!pool || executionBusy) return;
@@ -1523,17 +1564,17 @@ export function MeteoraPoolPhaseTwoScreen({
     return changed ? deltaBins : 0;
   }
 
-  function resetRange() {
-    if (!pool || positionAddress || executionBusy) return;
-    const centered = createCenteredRange(pool.currentPrice, pool.binStep);
-    const bounds = defaultRangeBoundsRef.current ?? (centered
-      ? { minPrice: centered.requestedMinPrice, maxPrice: centered.requestedMaxPrice } : null);
+  function chooseRange(name: RangePreset) {
+    if (!pool || positionAddress || executionBusy || !rangePoolState ||
+      rangePoolState.poolAddress !== pool.address || RANGE_PRESETS[name] > METEORA_BETA_MAX_POSITION_BINS) return;
+    const bounds = presetBounds(rangePoolState, name);
     if (!bounds) return;
-    defaultRangeBoundsRef.current = bounds;
-    if (!defaultRangePriceRef.current) defaultRangePriceRef.current = pool.currentPrice;
     setPriceInputText({});
-    setTouched((current) => ({ ...current, range: false }));
-    updatePosition({}, { resetRange: true });
+    setTouched(current => ({ ...current, range: false }));
+    updatePosition({ preset: 'manual', requestedMinPrice: bounds.requestedMinPrice,
+      requestedMaxPrice: bounds.requestedMaxPrice });
+    rangeUserEditedRef.current = true;
+    setRangeChoice(name);
   }
 
   const handleExecute = useCallback(async () => {
@@ -1588,6 +1629,14 @@ export function MeteoraPoolPhaseTwoScreen({
         );
       executionResultState = result.state;
       if (!execution.isCurrent()) return;
+      if (result.state === 'cancelled' && inlineCreate) {
+        setReview(null);
+        setInlineNotice(result.message);
+        setOperationState('editing');
+        setPreview(null);
+        setPreviewRetryNonce(n => n + 1);
+        return;
+      }
       if (result.state === 'submitted') {
         setOperationState('submitted');
       } else if (result.state === 'syncing') {
@@ -1612,6 +1661,7 @@ export function MeteoraPoolPhaseTwoScreen({
       // other adapter states carry their own words as kind.
       setResult({
         kind: result.state === 'confirmed' ? 'success' : result.state,
+        address: result.state === 'confirmed' ? result.resourceAddress : undefined,
         message: result.message,
       });
     } catch (error) {
@@ -1636,6 +1686,7 @@ export function MeteoraPoolPhaseTwoScreen({
     }
   }, [
     adapter,
+    inlineCreate,
     freshness,
     pool,
     preview,
@@ -1696,6 +1747,37 @@ export function MeteoraPoolPhaseTwoScreen({
   });
   const canReview = walletReady && !cta.disabled && !executionBusy && !stalePool
     && !previewError && !previewExpired && !!preview?.canExecute && previewPoolStateCurrent;
+  const missingCost = inlineCreate && preview ? missingDepositCost(preview) : null;
+  const inlineReview: MeteoraPositionReview | null = inlineCreate && preview && pool && wallet.address &&
+    preparedInputKey.current === previewInputKey && !missingCost && !stalePool && locallyValid && !previewExpired
+    ? {
+      pool, preview, inputKey: previewInputKey, walletAddress: wallet.address,
+      amountX: preview.requiredAmountX ?? displayedAmountX, amountY: preview.requiredAmountY ?? displayedAmountY,
+      strategy: positionDraft.strategy, inverted: priceInverted, addMode: false,
+      costs: preview.costs, transactionCount: preview.transactionCount,
+    } : null;
+  const consent = inlineReview ? depositConsentKey(inlineReview) : null;
+  const readyToSwipe = canReview && nativeCostReady && !awaitingRecovery && !recoveryFailed && !result &&
+    !refreshing && !retrying && !!inlineReview && !walletBalanceError;
+  const currentSwipe = useRef<{ key: string; preview: MeteoraPhaseTwoPreview } | null>(null);
+  currentSwipe.current = readyToSwipe && consent && preview ? { key: consent, preview } : null;
+
+  function confirmInline() {
+    const current = currentSwipe.current;
+    if (!current || !inlineReview || executionRunningRef.current ||
+        current.preview !== inlineReview.preview || current.key !== depositConsentKey(inlineReview) ||
+        walletRef.current.address !== inlineReview.walletAddress || positionDraftRef.current !== positionDraft ||
+        !isMeteoraReviewCurrent(inlineReview, preview, {
+          inputKey: previewInputKey, poolAddress: pool?.address ?? null,
+          walletAddress: walletRef.current.address, ready: readyToSwipe,
+        })) return;
+    currentSwipe.current = null;
+    Keyboard.dismiss();
+    setInlineNotice(null);
+    setReview(inlineReview);
+    void handleExecute();
+  }
+
   const reviewCurrent = isMeteoraReviewCurrent(review, preview, {
     inputKey: previewInputKey,
     poolAddress: pool?.address ?? null,
@@ -1751,16 +1833,16 @@ export function MeteoraPoolPhaseTwoScreen({
   // #1163: a pool change ends the shown result — the sheet falls back to the
   // review or the form (the review's own currentness check covers staleness).
   useEffect(() => {
-    if (!pool) return;
     setResult(null);
-  }, [pool]);
+    setInlineNotice(null);
+  }, [walletPoolKey]);
 
   function handlePrimaryAction() {
     if (!walletReady) {
       connectSheet.open('solana');
       return;
     }
-    if (cta.disabled) return;
+    if (cta.disabled || inlineCreate) return;
     if (!stalePool && previewExpired && isCreatingPosition) {
       setReview(null);
       setPreviewRetryNonce((value) => value + 1);
@@ -1844,13 +1926,24 @@ export function MeteoraPoolPhaseTwoScreen({
    * while it is still current, else to the form. */
   function handleResultRetry() {
     setResult(null);
-    if (!reviewCurrent) setReview(null);
+    if (inlineCreate) {
+      recoveryCoordinator.requestRecheck();
+      setCheckedScope(null);
+      setReview(null);
+      setPreview(null);
+      setPreviewRetryNonce(n => n + 1);
+      setRecoveryNonce(n => n + 1);
+    } else if (!reviewCurrent) setReview(null);
   }
 
   /** Close (cancelled, error): clear the result and close the sheet. */
   function handleResultClose() {
-    setResult(null);
-    setReview(null);
+    if (inlineCreate) {
+      handleResultRetry();
+    } else {
+      setResult(null);
+      setReview(null);
+    }
     setResultDismiss(true);
   }
 
@@ -2060,11 +2153,22 @@ export function MeteoraPoolPhaseTwoScreen({
     })
     : null;
 
+  // Keep a dismissible area above the sheet, even with the keyboard or expanded costs.
+  const { height: screenHeight } = useWindowDimensions();
+  const safeArea = useSafeAreaInsets();
   const actionSheet = (
-    <View style={styles.orderSheet}>
+    <ScrollView
+      style={{ maxHeight: Math.max(1, screenHeight - safeArea.top - safeArea.bottom - 64) }}
+      contentContainerStyle={styles.orderSheet}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      nestedScrollEnabled
+    >
       {/* #1163: the execution's result stays in the sheet; the review and the
           form return through Retry and the strip's exits. */}
       {result && resultView ? (
+        <>
+        {result.address && <Text selectable style={styles.selectionExplanation}>Position · {result.address}</Text>}
         <MeteoraCreateResult
           kind={result.kind}
           view={resultView}
@@ -2077,7 +2181,8 @@ export function MeteoraPoolPhaseTwoScreen({
           onClose={handleResultClose}
           onCloseAndCheck={handleResultCloseAndCheck}
         />
-      ) : review ? (
+        </>
+      ) : review && !inlineCreate ? (
         <MeteoraPositionReviewStep
           pool={review.pool}
           preview={review.preview}
@@ -2097,45 +2202,12 @@ export function MeteoraPoolPhaseTwoScreen({
       ) : activeTab === 'position' ? (
         <>
           <View style={styles.amountSection}>
-            {!positionAddress ? (
-              <>
-                {/* #1149 the mock sheet's own heading: title plus the pool's fee tier. */}
-                <View style={styles.sheetHeading}>
-                  <Text style={styles.sheetHeadingTitle}>Create position</Text>
-                  {pool ? (
-                    <Text style={styles.sheetHeadingTag}>{formatFee(pool.baseFeePct)} · bin {pool.binStep}</Text>
-                  ) : null}
-                </View>
-                <MeteoraCostBanner
-                  state={costBannerState}
-                  nativeSymbol={METEORA_NATIVE_SYMBOL}
-                  quoteSymbol={walletQuoteSymbol}
-                  nativeReserve={nativeReserve}
-                  costs={bannerCosts}
-                  walletNative={currentNativeBalance}
-                  walletQuote={nativeSolY ? balanceX : balanceY}
-                  shortfall={nativeShortfall
-                    ? {
-                      amount: nativeShortfall,
-                      typedAmount: isPositiveDecimal(nativeAmountOnSheet) ? nativeAmountOnSheet : null,
-                      reserve: nativeReserve ?? '0',
-                      balance: currentNativeBalance ?? '',
-                    }
-                    : undefined}
-                  onRetry={retryNativeCost}
-                />
-              </>
+            {!positionAddress && pool ? (
+              <View style={styles.sheetHeading}>
+                <Text style={styles.sheetHeadingTitle}>{pool.tokenX.symbol}/{pool.tokenY.symbol}</Text>
+                <Text style={styles.sheetHeadingTag}>{formatFee(pool.baseFeePct)} · bin {pool.binStep}</Text>
+              </View>
             ) : null}
-            {pool && pool.address === poolAddress && (
-              <SampledRange pair={{
-                pool: pool.address,
-                base: priceInverted ? pool.tokenY.address : pool.tokenX.address,
-                quote: priceInverted ? pool.tokenX.address : pool.tokenY.address,
-              }}
-                min={selectedLiquidityWindow || addModePosition ? Number(chartMinPrice) : undefined}
-                max={selectedLiquidityWindow || addModePosition ? Number(chartMaxPrice) : undefined}
-              />
-            )}
             <View style={styles.amountHeading}>
               <Text style={styles.amountTitle}>Amount</Text>
               {!positionAddress ? (
@@ -2266,7 +2338,7 @@ export function MeteoraPoolPhaseTwoScreen({
             <View style={styles.rangeSection}>
               {!addModePosition ? (
                 <>
-                  <FormLabelLine left="Shape" />
+                  <FormLabelLine left="Distribution" />
                   <StrategyShapeTiles
                     value={positionDraft.strategy}
                     onChange={(strategy) => updatePosition({ strategy })}
@@ -2286,7 +2358,7 @@ export function MeteoraPoolPhaseTwoScreen({
                     ) : null}
                     {!positionAddress ? (
                       <Pressable
-                        onPress={resetRange}
+                        onPress={() => chooseRange('Balanced')}
                         disabled={executionBusy}
                         accessibilityRole="button"
                         accessibilityLabel="Reset price range"
@@ -2299,6 +2371,28 @@ export function MeteoraPoolPhaseTwoScreen({
                   </>
                 )}
               />
+              {!positionAddress && (
+                <>
+                  <View style={styles.presetRow}>
+                    {([...Object.keys(RANGE_PRESETS), 'Custom'] as (RangePreset | 'Custom')[]).map(name => {
+                      const disabled = executionBusy || !rangePoolState ||
+                        (name !== 'Custom' && (RANGE_PRESETS[name] > METEORA_BETA_MAX_POSITION_BINS ||
+                          !presetBounds(rangePoolState, name)));
+                      return (
+                        <Pressable key={name} disabled={disabled} accessibilityRole="button"
+                          accessibilityState={{ disabled, selected: rangeChoice === name }}
+                          onPress={() => name === 'Custom' ? setRangeChoice(name) : chooseRange(name)}
+                          style={[styles.preset, rangeChoice === name && styles.presetOn, disabled && { opacity: 0.45 }]}>
+                          <Text style={styles.presetText}>{name}</Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  {RANGE_PRESETS.Wide > METEORA_BETA_MAX_POSITION_BINS && (
+                    <Text style={styles.selectionExplanation}>Wide needs {RANGE_PRESETS.Wide} bins. The beta limit is {METEORA_BETA_MAX_POSITION_BINS} bins.</Text>
+                  )}
+                </>
+              )}
               <RangeVisualization
                 bins={ownLiquidityPreview.bins}
                 priceSlot={ownLiquidityPreview.priceSlot}
@@ -2347,6 +2441,13 @@ export function MeteoraPoolPhaseTwoScreen({
                   onStep={(direction) => adjustRangePrice('max', direction === 'increment' ? 1 : -1)}
                 />
               </View>
+              {!positionAddress && (
+                <RangeSimulation key={JSON.stringify([pool.address, chartMinPrice, chartMaxPrice, priceInverted])}
+                  min={Number(chartMinPrice)} max={Number(chartMaxPrice)} current={Number(displayCurrentPrice)}
+                  unavailable={stalePool || !selectedLiquidityWindow || !!localRangeError}
+                  base={priceInverted ? pool.tokenY.symbol : pool.tokenX.symbol}
+                  quote={priceInverted ? pool.tokenX.symbol : pool.tokenY.symbol} />
+              )}
               {touched.range && localRangeError ? (
                 <Text style={styles.fieldErrorText} accessibilityRole="alert">{localRangeError}</Text>
               ) : null}
@@ -2367,8 +2468,64 @@ export function MeteoraPoolPhaseTwoScreen({
       )}
       {/* #1163: the result view owns the sheet's buttons — the form's footer
           only returns with the review and the result gone. */}
-      {review || result ? null : reviewCtaButton}
-    </View>
+      {!result && inlineCreate && walletReady && (
+        executionBusy ? <Text style={styles.selectionExplanation}>{cta.label}</Text> :
+        recoveryFailed ? (
+          <Pressable accessibilityRole="button" onPress={() => setRecoveryNonce(n => n + 1)}>
+            <Text style={styles.fieldErrorText}>Could not check pending transactions. Retry</Text>
+          </Pressable>
+        ) : awaitingRecovery ? <Text style={styles.selectionExplanation}>Checking pending transactions…</Text> :
+
+        stalePool ? (
+          <Pressable accessibilityRole="button" disabled={refreshing} onPress={() => void onRefresh()}>
+            <Text style={styles.fieldErrorText}>Pool data unavailable or stale. Retry</Text>
+          </Pressable>
+        ) : !locallyValid ? <Text style={styles.selectionExplanation}>{cta.label}</Text>
+          : missingCost || previewError || walletBalanceError ? (
+            <Pressable accessibilityRole="button" onPress={() => {
+              if (walletBalanceError) void onRefresh();
+              else retryNativeCost();
+            }}>
+              <Text style={styles.fieldErrorText}>{missingCost ?? walletBalanceError ?? previewError} · Retry</Text>
+            </Pressable>
+          ) : inlineReview && !nativeShortfall ? (
+            <>
+              {inlineNotice && <Text style={styles.selectionExplanation}>{inlineNotice}</Text>}
+              {!readyToSwipe && <Text style={styles.selectionExplanation}>{cta.label}</Text>}
+              <MeteoraPositionReviewStep
+                key={consent}
+                inline pool={inlineReview.pool} preview={inlineReview.preview}
+                amountX={inlineReview.amountX} amountY={inlineReview.amountY}
+                strategy={inlineReview.strategy} addMode={false}
+                confirmDisabled={!readyToSwipe}
+                setAside={nativeReserve ? `${nativeReserve} SOL` : null}
+                comesBack={meteoraRefundableNativeSum(inlineReview.preview.costs, METEORA_NATIVE_SYMBOL)}
+                onBack={() => {}} onConfirm={confirmInline}
+              />
+            </>
+          ) : (
+                <MeteoraCostBanner
+                  state={costBannerState}
+                  nativeSymbol={METEORA_NATIVE_SYMBOL}
+                  quoteSymbol={walletQuoteSymbol}
+                  nativeReserve={nativeReserve}
+                  costs={bannerCosts}
+                  walletNative={currentNativeBalance}
+                  walletQuote={nativeSolY ? balanceX : balanceY}
+                  shortfall={nativeShortfall
+                    ? {
+                      amount: nativeShortfall,
+                      typedAmount: isPositiveDecimal(nativeAmountOnSheet) ? nativeAmountOnSheet : null,
+                      reserve: nativeReserve ?? '0',
+                      balance: currentNativeBalance ?? '',
+                    }
+                    : undefined}
+                  onRetry={retryNativeCost}
+                />
+        )
+      )}
+      {review || result || (inlineCreate && walletReady) ? null : reviewCtaButton}
+    </ScrollView>
   );
 
   // #1095 header: back (in the frame), the pair name, the favourite star
@@ -2925,6 +3082,10 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   // Position draft sheet
+  presetRow: { flexDirection: 'row', gap: 5 },
+  preset: { flex: 1, paddingVertical: 10, borderRadius: 8, alignItems: 'center', backgroundColor: METEORA_COLORS.surfaceRaised },
+  presetOn: { backgroundColor: METEORA_COLORS.primary },
+  presetText: { color: METEORA_COLORS.text, fontWeight: '600', fontSize: 13 },
   orderSheet: {
     gap: 8,
     paddingBottom: 8,
@@ -3110,3 +3271,60 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
 });
+
+
+// Local state is intentionally isolated from the draft, quote and wallet.
+function RangeSimulation({ min, max, current, base, quote, unavailable }: {
+  min: number; max: number; current: number; base: string; quote: string; unavailable: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [move, setMove] = useState(0);
+  const [width, setWidth] = useState(0);
+  const scenario = unavailable ? null : rangeScenario(min, max, current, move);
+  const moveTo = (x: number) => {
+    if (width > 0) setMove(Math.max(-1, Math.min(1, 2 * x / width - 1)));
+  };
+  return (
+    <View style={{ gap: 10, paddingVertical: 12 }}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(v => !v)}>
+        <Text style={styles.formLabelLink}>{expanded ? '▾' : '▸'} What if the price moves?</Text>
+      </Pressable>
+      {expanded && (scenario ? (
+        <>
+          <Text accessibilityLiveRegion="polite" style={styles.presetText}>
+            {formatMeteoraRangePrice(String(scenario.price))} {quote}/{base} · {scenario.inRange ? 'In range' : 'Out of range'}
+          </Text>
+          <View style={{ backgroundColor: METEORA_COLORS.surfaceRaised, height: 22 }}>
+            <View style={{ position: 'absolute', height: 22, backgroundColor: METEORA_COLORS.primary,
+              left: `${scenario.lower * 100}%`, right: `${(1 - scenario.upper) * 100}%` }} />
+            <View style={{ position: 'absolute', height: 22, width: 3, backgroundColor: METEORA_COLORS.accent,
+              left: `${scenario.marker * 100}%` }} />
+          </View>
+          <Text style={styles.selectionExplanation}>
+            {scenario.baseShare === 0.5 ? 'Both tokens' : `${scenario.inRange ? 'More' : 'Mostly'} ${scenario.baseShare > 0.5 ? base : quote}`}.
+            {scenario.inRange ? ' Swaps through your active bins can earn fees.' : ' Trading fees pause until price returns to your range.'}
+          </Text>
+          <View accessibilityRole="adjustable" accessible accessibilityLabel="Simulated market price"
+            accessibilityValue={{ min: -100, max: 100, now: Math.round(move * 100) }}
+            accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+            onAccessibilityAction={e => setMove(Math.max(-1, Math.min(1, move + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1))))}
+            onLayout={e => setWidth(e.nativeEvent.layout.width)}
+            onStartShouldSetResponder={() => true}
+            onResponderGrant={e => moveTo(e.nativeEvent.locationX)}
+            onResponderMove={e => moveTo(e.nativeEvent.locationX)}
+            style={{ height: 36, justifyContent: 'center', marginHorizontal: 9 }}>
+            <View pointerEvents="none" style={{ backgroundColor: METEORA_COLORS.border, height: 4 }} />
+            <View pointerEvents="none" style={{ position: 'absolute', left: `${50 + move * 50}%`, marginLeft: -9,
+              height: 18, width: 18, borderRadius: 9, backgroundColor: METEORA_COLORS.accent }} />
+          </View>
+          <View style={styles.sheetHeading}>
+            <Text style={styles.selectionExplanation}>Simulation only · Deposit unchanged</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Reset simulated price" onPress={() => setMove(0)}>
+              <Text style={styles.formLabelLink}>Reset</Text>
+            </Pressable>
+          </View>
+        </>
+      ) : <Text style={styles.selectionExplanation}>Simulation needs a current price and valid range.</Text>)}
+    </View>
+  );
+}

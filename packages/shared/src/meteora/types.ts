@@ -423,6 +423,8 @@ export interface MeteoraStrategyBinAllocation {
 }
 
 export interface MeteoraExecutionPoolState {
+  protocolMinBinId?: number
+  protocolMaxBinId?: number
   poolAddress: string
   activeBinId: number
   activePrice: string

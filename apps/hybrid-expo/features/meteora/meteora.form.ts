@@ -67,6 +67,8 @@ export interface MeteoraExecutionWarning {
 }
 
 export interface MeteoraPhaseTwoPreview {
+  reviewedCosts?: import('@myboon/shared/meteora').MeteoraCreatePositionCostEstimate;
+  liquiditySlippageBps?: number;
   id: string;
   kind: MeteoraExecutionTab;
   createdAt: string;
@@ -154,6 +156,8 @@ export interface MeteoraPhaseTwoAdapter {
     /** Exact SDK-aligned 70-bin defaults for a single deposited token. */
     xOnlyMaxPrice?: string;
     yOnlyMinPrice?: string;
+    protocolMinBinId?: number;
+    protocolMaxBinId?: number;
     activeBinId?: number;
   }>;
   getCapabilities?(poolAddress: string): Promise<{
