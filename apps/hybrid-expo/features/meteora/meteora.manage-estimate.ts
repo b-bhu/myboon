@@ -91,7 +91,7 @@ function lamports(value: number | null): bigint {
 }
 
 async function costsFor(
-  connection: Connection, programId: string, intent: ManageIntent, snapshot: Snapshot, bundle: MeteoraTransactionBundle,
+  connection: Connection, programId: string, intent: ManageIntent, snapshot: Snapshot, bundle: MeteoraTransactionBundle, emptyClose: boolean,
 ) {
   const { wallet, action, positionAddress, poolAddress } = intent;
   const unsupported = new Error('Cannot verify the position transaction plan.');
@@ -128,10 +128,10 @@ async function costsFor(
       if (!layout) throw unsupported;
       const account = (name: string) => ix.keys[layout.accounts.indexOf(name)]?.pubkey.toBase58();
       if (account('position') !== positionAddress || account('sender') !== wallet) throw unsupported;
-      if (layout.name === 'closePositionIfEmpty') {
+      if (layout.name === (emptyClose ? 'closePosition2' : 'closePositionIfEmpty')) {
         if (!intent.claimAndClose || account('rentReceiver') !== wallet) throw unsupported;
       } else {
-        if (account('lbPair') !== poolAddress) throw unsupported;
+        if (emptyClose || account('lbPair') !== poolAddress) throw unsupported;
         if (layout.name === 'removeLiquidityByRange2') {
           if (action === 'claim' || ix.data.readUInt16LE(16) !== intent.removeBps) throw unsupported;
           const first = ix.data.readInt32LE(8);
@@ -153,9 +153,9 @@ async function costsFor(
   if (action !== 'claim' && snapshot.data.positionBinData.some(bin =>
     raw(bin.positionLiquidity) > 0n && !removed.has(bin.binId))) throw unsupported;
   if (action === 'remove_liquidity' && !removed.size) throw unsupported;
-  if (action !== 'remove_liquidity' && (!seen.has('claimFee2')
+  if (!emptyClose && action !== 'remove_liquidity' && (!seen.has('claimFee2')
     || snapshot.rewardMints.some(mint => mint && !seen.has('reward:' + mint)))) throw unsupported;
-  if (intent.claimAndClose && !seen.has('closePositionIfEmpty')) throw unsupported;
+  if (intent.claimAndClose && !seen.has(emptyClose ? 'closePosition2' : 'closePositionIfEmpty')) throw unsupported;
   let returned = intent.claimAndClose ? lamports(snapshot.lamports) : 0n;
   let required = 0n;
   let temporary = 0n;
@@ -184,7 +184,7 @@ async function costsFor(
 }
 
 export async function quoteManage(
-  sdk: Pick<MeteoraSdkClient, 'programId' | 'readManagePosition' | 'buildClaim' | 'buildRemoveLiquidity'>,
+  sdk: Pick<MeteoraSdkClient, 'programId' | 'readManagePosition' | 'buildClaim' | 'buildRemoveLiquidity' | 'buildClosePosition'>,
   connection: Connection, intent: ManageIntent, previous?: ManageEstimate,
 ) {
   const { wallet, poolAddress, positionAddress, action, removeBps, claimAndClose } = intent;
@@ -198,10 +198,15 @@ export async function quoteManage(
   if (owner.toBase58() !== wallet) throw new Error('The connected wallet does not own this position.');
   const amounts = amountsFor(intent, snapshot);
   const input = { walletAddress: wallet, poolAddress, positionAddress };
-  const bundle = action === 'claim' ? await sdk.buildClaim(input) : await sdk.buildRemoveLiquidity({
+  // removeLiquidity needs an active bin. An empty account can return its
+  // rent directly, but zero token amounts alone do not prove zero shares.
+  const emptyClose = claimAndClose && snapshot.data.positionBinData.every(bin => raw(bin.positionLiquidity) === 0n)
+    && Object.values(amounts.tokenDeltas).every(amount => BigInt(amount) === 0n);
+  const bundle = action === 'claim' ? await sdk.buildClaim(input)
+    : emptyClose ? await sdk.buildClosePosition(input) : await sdk.buildRemoveLiquidity({
     ...input, removeBps, claimAndClose, fromBinId: lowerBinId, toBinId: upperBinId,
   });
-  const costs = await costsFor(connection, sdk.programId, intent, snapshot, bundle);
+  const costs = await costsFor(connection, sdk.programId, intent, snapshot, bundle, emptyClose);
   const estimate: ManageEstimate = {
     ...intent, asOf, lowerBinId, upperBinId, mintDecimals: snapshot.mintDecimals,
     transactionCount: bundle.transactions.length, ...amounts, ...costs, totalUsd: null,

@@ -16,7 +16,7 @@ const programId = key(7);
 const mintX = x.toBase58();
 const mintY = y.toBase58();
 const rewardMint = reward.toBase58();
-const names = ['claimFee2', 'claimReward2', 'removeLiquidityByRange2', 'closePositionIfEmpty'];
+const names = ['claimFee2', 'claimReward2', 'removeLiquidityByRange2', 'closePositionIfEmpty', 'closePosition2'];
 const intent: ManageIntent = {
   wallet: wallet.toBase58(), poolAddress: pool.toBase58(), positionAddress: position.toBase58(),
   action: 'claim', removeBps: 0, claimAndClose: false,
@@ -69,6 +69,7 @@ function fixture(action: ManageIntent['action'] = 'claim') {
     programId: programId.toBase58(),
     readManagePosition: async () => snapshot,
     buildClaim: build, buildRemoveLiquidity: build,
+    buildClosePosition: async () => ({ ...await build(), transactions: [tx(op(4))] }),
   } as unknown as Parameters<typeof quoteManage>[0];
   const connection = {
     getFeeForMessage: async (message: { instructions: unknown[] }) => {
@@ -117,6 +118,17 @@ test('close counts position rent once outside token credits', async () => {
   assert.equal(estimate.tokenDeltas[mintX], '9007199554740993');
   assert.equal(estimate.fees[mintY], '5');
   assert.equal(estimate.rewards[rewardMint], '7');
+  assert.equal(estimate.rentReturnedLamports, '1234');
+});
+
+test('an already empty position returns rent using closePosition2 without a withdrawal', async () => {
+  const f = fixture('close_position');
+  f.data.positionBinData.forEach(bin => { bin.positionLiquidity = '0'; });
+  f.data.feeX = f.data.feeY = f.data.rewardOne = '0';
+  const { estimate, bundle } = await f.quote();
+  assert.equal(bundle.transactions[0]!.instructions.length, 1);
+  assert.equal(bundle.transactions[0]!.instructions[0]!.data[0], 5);
+  assert.deepEqual(estimate.tokenDeltas, { [mintX]: '0', [mintY]: '0', [rewardMint]: '0' });
   assert.equal(estimate.rentReturnedLamports, '1234');
 });
 
