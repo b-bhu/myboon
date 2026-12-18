@@ -551,6 +551,21 @@ async function testPreparedRecoveryUsesResourceReconciliation(): Promise<void> {
   assert.equal(found.status, 'complete');
   assert.equal(await store.get(prepared.intentId), null);
 
+  const lateConnection = new FakeConnection();
+  lateConnection.blockHeight = 101;
+  const uncertain = createMeteoraExecutionController({ connection: lateConnection, pendingStore: store });
+  for (const action of ['claim', 'remove_liquidity', 'add_liquidity', 'close_position']) {
+    const record = { ...prepared, intentId: 'handoff-' + action, action };
+    await store.save(record);
+    const outcome = await uncertain.recover(record, {
+      walletAddress: record.walletAddress, network: record.network,
+      reconcile: async () => action !== 'close_position',
+    });
+    assert.equal(outcome.status, 'confirmation_unknown');
+    assert.equal((await store.get(record.intentId))?.status, 'confirmation_unknown');
+    await store.remove(record.intentId);
+  }
+
   const expiredPrepared = {
     ...prepared,
     intentId: 'prepared-expired',

@@ -1,5 +1,6 @@
 import { MeteoraDataApiClient, MeteoraSdkClient, type MeteoraTransactionBundle } from '@myboon/shared/meteora';
 import type { Connection, Transaction } from '@solana/web3.js';
+import { quoteManage, type ManageEstimate } from './meteora.manage-estimate';
 import { METEORA_RPC_URL, METEORA_RPC_WS_URL } from './meteora.config';
 import { PACIFIC_ENV } from '@/features/perps/pacific.config';
 import { assertMeteoraWalletNetwork } from './meteora.network';
@@ -28,78 +29,80 @@ const sdk = new MeteoraSdkClient({
 const approvalClient = new MeteoraDataApiClient();
 const pendingStore = createMeteoraPendingStore(createNativeMeteoraPendingStorage());
 
+async function prepareManage(
+  context: MeteoraPrepareContext,
+  position: Pick<MeteoraPositionSummary, 'poolAddress' | 'positionAddress'>,
+  removeBps: number, claimAndClose: boolean, previous?: ManageEstimate,
+) {
+  const { poolAddress, positionAddress } = position;
+  const wallet = context.walletAddress;
+  const current = () => context.getWalletSnapshot?.() ?? context.wallet;
+  assertMeteoraWalletNetwork(PACIFIC_ENV === 'testnet' ? 'devnet' : 'mainnet-beta');
+  if (!wallet || !current().connected || current().address !== wallet || context.pool.address !== poolAddress) {
+    throw new Error('The selected wallet or pool changed. Refresh the position.');
+  }
+  approvalClient.clearCache();
+  const approvedPool = await approvalClient.getPool(poolAddress);
+  if (approvedPool.data.address !== poolAddress || !approvedPool.data.approvedByMeteora
+    || approvedPool.freshness.state === 'stale') {
+    throw new Error('The pool needs fresh approval before continuing.');
+  }
+  const connection = isExecutionConnection(context.connection) ? context.connection : sdk.connection;
+  const quote = await quoteManage(sdk, connection, {
+    wallet, poolAddress, positionAddress, removeBps, claimAndClose,
+    action: claimAndClose ? 'close_position' : removeBps ? 'remove_liquidity' : 'claim',
+  }, previous);
+  if (!current().connected || current().address !== wallet) throw new Error('The connected wallet changed.');
+  return quote;
+}
+
 export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
   async prepareClaim(context, position) {
-    if (position.poolAddress !== context.pool.address) {
-      throw new Error('The position pool does not match the open pool.');
-    }
+    const { estimate } = await prepareManage(context, position, 0, false);
     return {
       positionAddress: position.positionAddress,
       poolAddress: position.poolAddress,
-      transactionCount: 1,
-      note: 'Claims all unclaimed fees and rewards on this position. This does not remove liquidity or close the position.',
+      estimate, transactionCount: estimate.transactionCount,
+      note: 'Claims fees and rewards without removing liquidity.',
     };
   },
 
   async executeClaim(context, preview, onProgress) {
+    const reviewed = preview.estimate;
+    if (!reviewed) throw new Error('Review position amounts before claiming.');
     return runExecution(context, {
       intentId: `claim_${preview.positionAddress}_${Date.now()}`,
       action: 'claim',
       poolAddress: preview.poolAddress,
       resourceAddress: preview.positionAddress,
-      build: () => sdk.buildClaim({
-        walletAddress: context.walletAddress!,
-        poolAddress: preview.poolAddress,
-        positionAddress: preview.positionAddress,
-      }),
+      build: async () => (await prepareManage(context, preview, 0, false, reviewed)).bundle,
       onProgress,
       completeMessage: 'Fees and rewards claimed.',
     });
   },
 
   async prepareRemove(context, position, removeBps, claimAndClose) {
-    if (position.poolAddress !== context.pool.address) {
-      throw new Error('The position pool does not match the open pool.');
-    }
     if (!Number.isInteger(removeBps) || removeBps < 1 || removeBps > 10_000) {
       throw new Error('Removal percentage must be between 1 and 10000 basis points.');
     }
+    const { estimate } = await prepareManage(context, position, removeBps, claimAndClose);
     return {
       positionAddress: position.positionAddress,
       poolAddress: position.poolAddress,
-      removeBps,
-      claimAndClose,
-      transactionCount: 1,
+      removeBps, claimAndClose,
+      estimate, transactionCount: estimate.transactionCount,
     };
   },
 
   async executeRemove(context, preview, onProgress) {
-    if (preview.poolAddress !== context.pool.address) throw new Error('The selected pool changed. Refresh the position.');
-    approvalClient.clearCache();
-    const approvedPool = await approvalClient.getPool(preview.poolAddress);
-    if (!approvedPool.data.approvedByMeteora || approvedPool.freshness.state === 'stale') {
-      throw new Error('This pool is no longer approved with fresh Meteora data. Refresh before execution.');
-    }
-    const position = await sdk.getPosition(preview.poolAddress, preview.positionAddress);
-    if (position.positionData.owner.toBase58() !== context.walletAddress) {
-      throw new Error('The connected wallet does not own this position.');
-    }
-    const lowerBinId = position.positionData.lowerBinId;
-    const upperBinId = position.positionData.upperBinId;
+    const reviewed = preview.estimate;
+    if (!reviewed) throw new Error('Review position amounts before removing liquidity.');
     return runExecution(context, {
       intentId: `remove_${preview.positionAddress}_${Date.now()}`,
       action: preview.claimAndClose ? 'close_position' : 'remove_liquidity',
       poolAddress: preview.poolAddress,
       resourceAddress: preview.positionAddress,
-      build: () => sdk.buildRemoveLiquidity({
-        walletAddress: context.walletAddress!,
-        poolAddress: preview.poolAddress,
-        positionAddress: preview.positionAddress,
-        fromBinId: lowerBinId,
-        toBinId: upperBinId,
-        removeBps: preview.removeBps,
-        claimAndClose: preview.claimAndClose,
-      }),
+      build: async () => (await prepareManage(context, preview, preview.removeBps, preview.claimAndClose, reviewed)).bundle,
       onProgress,
       completeMessage: preview.claimAndClose
         ? 'Position closed and remaining assets returned.'
@@ -114,6 +117,9 @@ export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
     return {
       positionAddress: position.positionAddress,
       poolAddress: position.poolAddress,
+      walletAddress: context.walletAddress ?? undefined,
+      lowerBinId: position.lowerBinId,
+      upperBinId: position.upperBinId,
       // Meteora's position read API does not return the position's original
       // distribution strategy; beta defaults added liquidity to Spot.
       strategy: 'spot',
@@ -124,11 +130,20 @@ export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
   },
 
   async executeAdd(context, preview, onProgress) {
+    if (!context.walletAddress || context.walletAddress !== preview.walletAddress
+      || context.pool.address !== preview.poolAddress) throw new Error('The wallet or pool changed. Review the deposit again.');
+    approvalClient.clearCache();
     const approvedPool = await approvalClient.getPool(preview.poolAddress);
-    if (!approvedPool.data.approvedByMeteora) {
+    if (!approvedPool.data.approvedByMeteora || approvedPool.data.address !== preview.poolAddress
+      || approvedPool.freshness.state === 'stale') {
       throw new Error('This pool is no longer approved with fresh Meteora data. Refresh before execution.');
     }
-    const position = await sdk.getPosition(preview.poolAddress, preview.positionAddress);
+    const position = await sdk.getVerifiedPosition(preview.poolAddress, preview.positionAddress);
+    if (position.positionData.owner.toBase58() !== context.walletAddress
+      || position.positionData.lowerBinId !== preview.lowerBinId
+      || position.positionData.upperBinId !== preview.upperBinId) {
+      throw new Error('The position owner or fixed range changed. Review the deposit again.');
+    }
     return runExecution(context, {
       intentId: `add_${preview.positionAddress}_${Date.now()}`,
       action: 'add_liquidity',
@@ -293,7 +308,7 @@ function normalizeExecutionResult(
       resourceAddress: result.resourceAddress ?? undefined,
     };
   }
-  if (result.status === 'confirmation_unknown') {
+  if (result.status === 'confirmation_unknown' || result.pending?.status === 'confirmation_unknown') {
     return {
       state: 'submitted',
       message: result.error?.message
