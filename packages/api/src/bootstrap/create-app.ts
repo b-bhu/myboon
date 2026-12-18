@@ -276,7 +276,7 @@ export function createApp(config: ApiConfig, options: {
     observe: (event) => console.info('[swap:event]', JSON.stringify(event)),
   }))
 
-  app.route('/meteora', createMeteoraRoutes({ coingecko }))
+  app.route('/meteora', createMeteoraRoutes({ coingecko, solanaRpcUrl: config.solanaRpcUrl }))
   app.route('/', createEarnRoutes())
   app.route('/tokens', createTokenSafetyRoutes({ coingecko }))
   app.route('/tokens', createContextRoutes(coingecko))
