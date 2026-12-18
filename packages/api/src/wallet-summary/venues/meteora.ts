@@ -74,6 +74,7 @@ export const meteoraVenue = {
     if (valueUsd === null) throw new Error('Meteora value unavailable')
 
     const pools: WalletMeteoraPool[] = portfolio.pools.map((pool) => ({
+      poolAddress: pool.poolAddress,
       name: pool.pair,
       valueUsd: parseUsd(pool.balanceUsd),
       unclaimedFeesUsd: parseUsd(pool.unclaimedFeesUsd),
@@ -99,8 +100,7 @@ export const meteoraVenue = {
  * Every open position behind GET /wallet/meteora/positions (#867): the
  * summary's pool read (first 50 pools), then one `getPositions` call per
  * pool, all at once (each is cached 5 seconds by the shared client). Each
- * position carries its pool's unclaimed fees, because the position answer
- * has no fee field of its own. Never throws: a failed upstream call
+ * row keeps its position fees separate from the legacy pool aggregate. Never throws: a failed upstream call
  * answers `unavailable` for the whole response, as the summary slot does.
  */
 export async function fetchMeteoraPositions(solana: string | null): Promise<MeteoraPositionsResponse> {
@@ -111,6 +111,10 @@ export async function fetchMeteoraPositions(solana: string | null): Promise<Mete
       const page = (await client.getPositions(pool.poolAddress, solana, { status: 'open', pageSize: 100 })).data
       const positions: WalletMeteoraPosition[] = page.items.map((position) => ({
         address: position.address,
+        balances: position.balances,
+        unclaimedFees: position.unclaimedFees,
+        activePrice: parseUsd(position.activePrice),
+        activeBinId: position.activeBinId,
         poolAddress: pool.poolAddress,
         poolName: pool.pair,
         minPrice: parseUsd(position.minPrice),
