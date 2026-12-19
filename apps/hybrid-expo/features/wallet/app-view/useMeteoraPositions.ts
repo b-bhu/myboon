@@ -36,6 +36,7 @@ export interface UseMeteoraPositionsResult {
   totalPools: number;
   /** True when pools sit beyond what the held response returned. */
   hasMore: boolean;
+  updating: boolean;
   loading: boolean;
   error: string | null;
   /** One new request for the same solana; the held list stays while it runs. */
@@ -46,7 +47,7 @@ export interface UseMeteoraPositionsResult {
 const INITIAL_STATE: MeteoraPositionsState = { positions: null, totalPools: 0, hasMore: false, error: null };
 
 export function useMeteoraPositions(solana: string | null, includeDetails = false): UseMeteoraPositionsResult {
-  const [state, setState] = useState<MeteoraPositionsState>(INITIAL_STATE);
+  const [state, setState] = useState<MeteoraPositionsState & { updating?: boolean }>(INITIAL_STATE);
   const [loading, setLoading] = useState<boolean>(solana !== null);
   const [nonce, setNonce] = useState(0);
 
@@ -71,11 +72,10 @@ export function useMeteoraPositions(solana: string | null, includeDetails = fals
 
     const controller = new AbortController();
     let cancelled = false;
-    if (identityChanged) setState(INITIAL_STATE);
-    else setState(prev => {
-      if (!prev.positions) return prev;
-      const { visible } = meteoraPositionSync.reconcile(solana, null, prev.positions);
-      return visible === prev.positions ? prev : { ...prev, positions: visible };
+    setState(previous => {
+      const held = identityChanged ? INITIAL_STATE : previous;
+      const { visible, updating } = meteoraPositionSync.reconcile(solana, null, held.positions ?? []);
+      return { ...held, positions: held.positions ? visible : null, updating };
     });
     setLoading(true);
 
@@ -87,6 +87,10 @@ export function useMeteoraPositions(solana: string | null, includeDetails = fals
     }
 
     let timer: ReturnType<typeof setTimeout> | undefined;
+    function schedule(attempt: number) {
+      const delay = positionRefreshDelays[attempt];
+      if (delay !== undefined) timer = setTimeout(() => void load(attempt + 1), delay);
+    }
     const load = (attempt: number) => fetchWithTimeout(url, {
       headers: { Accept: 'application/json', ...apiClientSessionHeaders() },
       signal: controller.signal,
@@ -106,18 +110,22 @@ export function useMeteoraPositions(solana: string | null, includeDetails = fals
         if (shaped?.status === 'ok') {
           const rows = includeDetails ? await fillPositionDetails(shaped.positions, solana, controller.signal) : shaped.positions;
           if (cancelled) return;
-          const { visible, pending } = meteoraPositionSync.reconcile(solana, null, rows);
-          setState(prev => applyMeteoraPositionsResponse(prev, { ...shaped, positions: visible }));
-          const delay = positionRefreshDelays[attempt];
-          if (pending && delay !== undefined) timer = setTimeout(() => void load(attempt + 1), delay);
+          const { visible, pending, updating } = meteoraPositionSync.reconcile(solana, null, rows);
+          setState(prev => ({
+            ...applyMeteoraPositionsResponse(prev, { ...shaped, positions: visible }),
+            updating,
+          }));
+          if (pending) schedule(attempt);
         } else {
           setState((prev) => applyMeteoraPositionsResponse(prev, shaped));
+          if (meteoraPositionSync.hasRecentChange(solana)) schedule(attempt);
         }
       })
       .catch(() => {
         // Network failure, timeout or abort: no body at all.
         if (cancelled) return;
         setState((prev) => applyMeteoraPositionsResponse(prev, null));
+        if (meteoraPositionSync.hasRecentChange(solana)) schedule(attempt);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -131,6 +139,6 @@ export function useMeteoraPositions(solana: string | null, includeDetails = fals
     };
   }, [identityKey, nonce, solana, includeDetails]);
 
-  if (identityRef.current !== identityKey) return { ...INITIAL_STATE, loading: !!solana, retry };
-  return { positions: state.positions, totalPools: state.totalPools, hasMore: state.hasMore, loading, error: state.error, retry };
+  if (identityRef.current !== identityKey) return { ...INITIAL_STATE, updating: false, loading: !!solana, retry };
+  return { updating: !!state.updating, positions: state.positions, totalPools: state.totalPools, hasMore: state.hasMore, loading, error: state.error, retry };
 }

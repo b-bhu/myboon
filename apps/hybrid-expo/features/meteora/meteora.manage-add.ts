@@ -16,22 +16,21 @@ function lamports(value: number | null) {
 // Price the exact fixed-range transaction again during execution. The existing
 // execution controller still simulates and checks the wallet before approval.
 export async function quoteAdd(
-  sdk: Pick<MeteoraSdkClient, 'readManagePosition' | 'buildAddLiquidity' | 'programId'>,
+  sdk: Pick<MeteoraSdkClient, 'readManagePosition' | 'programId'>,
   connection: Connection, pool: MeteoraPoolDetail, preview: MeteoraAddLiquidityPreview,
 ) {
   const { positionAddress, walletAddress, poolAddress, lowerBinId, upperBinId, tokenXAtomic, tokenYAtomic } = preview;
   if (!walletAddress || pool.address !== poolAddress || lowerBinId == null || upperBinId == null
     || preview.strategy !== 'spot' || !pool.approvedByMeteora) throw new Error('Refresh the selected position.');
-  const asOf = new Date().toISOString();
+  const started = Date.now();
   const owner = new PublicKey(walletAddress);
-  const { data, mintX, mintY, mintDecimals } = await sdk.readManagePosition(poolAddress, positionAddress);
+  const { buildAddLiquidity, data, mintX, mintY, mintDecimals } = await sdk.readManagePosition(poolAddress, positionAddress);
   if (!data.owner.equals(owner) || data.lowerBinId !== lowerBinId || data.upperBinId !== upperBinId
     || pool.tokenX.address !== mintX || pool.tokenY.address !== mintY
     || pool.tokenX.decimals !== mintDecimals[mintX] || pool.tokenY.decimals !== mintDecimals[mintY]) {
     throw new Error('The owner, range or pool tokens changed. Refresh your position.');
   }
-  const bundle = await sdk.buildAddLiquidity({
-    walletAddress, poolAddress, positionAddress, minBinId: lowerBinId, maxBinId: upperBinId,
+  const bundle = await buildAddLiquidity({
     strategy: preview.strategy, tokenXAtomic, tokenYAtomic,
   });
   const unsupported = new Error('Cannot verify the deposit transaction costs.');
@@ -77,6 +76,7 @@ export async function quoteAdd(
   if (lamports(walletAccount.lamports) < network + nativeDeposit + required + temporary) {
     throw new Error('Insufficient SOL for this deposit, network fees and account rent.');
   }
+  const asOf = new Date().toISOString();
   const estimate: AddEstimate = {
     asOf, mintDecimals: { [mintX]: mintDecimals[mintX], [mintY]: mintDecimals[mintY] },
     tokenDeltas: { [mintX]: String(-BigInt(tokenXAtomic)), [mintY]: String(-BigInt(tokenYAtomic)) },
@@ -84,7 +84,7 @@ export async function quoteAdd(
     temporaryRentLamports: String(temporary), rentReturnedLamports: String(returned),
   };
   const previous = preview.estimate;
-  const age = Date.now() - Date.parse(previous?.asOf ?? asOf);
+  const age = Date.now() - (previous ? Date.parse(previous.asOf) : started);
   if (!(age >= 0 && age < 30_000) || (previous && JSON.stringify({ ...previous, asOf }) !== JSON.stringify(estimate))) {
     throw new Error('Deposit estimate changed or expired. Review the amounts again.');
   }

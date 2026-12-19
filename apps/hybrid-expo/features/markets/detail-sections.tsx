@@ -222,9 +222,10 @@ function actionButtonSpinnerColor(variant: MarketDetailActionButtonVM['variant']
 }
 
 export function PinnedActionBarSection({ vm }: { vm: MarketDetailActionBarVM }) {
+  const bar = vm.transparent ? [styles.actionBar, styles.transparentBar] : styles.actionBar;
   if (!vm.connected) {
     return (
-      <View style={styles.actionBar}>
+      <View style={bar}>
         <Pressable onPress={vm.onConnect} style={styles.connectButton}>
           <Text style={styles.connectButtonText}>{vm.connectLabel ?? vm.connectReason ?? 'Connect wallet to trade'}</Text>
         </Pressable>
@@ -252,10 +253,10 @@ export function PinnedActionBarSection({ vm }: { vm: MarketDetailActionBarVM }) 
   // #1164: without a line, skeleton or caption the bar stays the single
   // button row it has always been (every venue but Meteora's pool bar).
   if (vm.line == null && !vm.lineLoading && vm.footnote == null) {
-    return <View style={styles.actionBar}>{buttons}</View>;
+    return <View style={bar}>{buttons}</View>;
   }
   return (
-    <View style={styles.actionBar}>
+    <View style={bar}>
       <View style={styles.actionBarStack}>
         {vm.lineLoading ? (
           <View style={styles.actionBarLineSkeleton} />
@@ -578,6 +579,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: semantic.border.nav,
   },
+  transparentBar: { backgroundColor: 'transparent', borderTopWidth: 0 },
   actionBarButton: {
     flex: 1,
     alignItems: 'center',

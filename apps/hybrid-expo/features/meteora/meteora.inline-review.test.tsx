@@ -8,6 +8,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import * as reviewRows from './meteora.review-rows';
 import * as balances from './meteora.wallet-balances';
+import * as progress from './meteora.create-progress';
 import type { MeteoraPositionReviewStepProps } from './components/MeteoraPositionReviewStep';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -46,28 +47,35 @@ function fixture(setup = '0') {
   } as unknown as MeteoraPositionReviewStepProps;
 }
 
-test('confirmed creation offers only the portfolio and pool exits', async () => {
-  const result = {} as typeof import('./components/MeteoraCreateResult');
-  const resultSource = readFileSync(new URL('./components/MeteoraCreateResult.tsx', import.meta.url), 'utf8');
+test('every action keeps one disabled status control until the completion signal, then dismisses in place', async () => {
+  const result = {} as typeof import('./components/MeteoraTransactionProgress');
+  const resultSource = readFileSync(new URL('./components/MeteoraTransactionProgress.tsx', import.meta.url), 'utf8');
   const compiled = ts.transpileModule(resultSource, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,
   } });
-  runInNewContext(compiled.outputText, { React, exports: result, require: (id: string) => mocks[id] });
-  const { MeteoraCreateResult } = result;
-  let view!: ReactTestRenderer;
-  let opened = 0;
-  const unexpected = () => assert.fail('Unexpected exit');
-  await act(() => {
-    view = create(<MeteoraCreateResult kind="success" range={null} price={null}
-      view={{ title: 'Position opened', message: '', buttons: 'view-position', rangeTag: null }}
-      onViewPosition={() => { opened++; }} onBackToPool={unexpected} onCloseAndCheck={unexpected}
-      onClose={unexpected} onRetry={unexpected} />);
-  });
-  const exits = view.root.findAllByType('Pressable' as never);
-  assert.deepEqual(exits.map(exit => exit.props.accessibilityLabel), ['View position', 'Back to pool']);
-  exits[0].props.onPress();
-  assert.equal(opened, 1);
-  await act(() => view.unmount());
+  runInNewContext(compiled.outputText, { React, exports: result, require: (id: string) => id === '../meteora.create-progress'
+    ? progress : id === '../meteora.theme' ? { METEORA_COLORS: {} } : id === 'react-native'
+      ? { ...mocks[id] as object, ActivityIndicator: 'Spinner' } : mocks[id] });
+  const { MeteoraTransactionProgress } = result;
+  let dismissed = 0;
+  const actions = { create: 'Position created', add: 'Funds added', claim: 'Fees claimed', remove: 'Liquidity removed', close: 'Position closed' };
+  for (const action of Object.keys(actions) as (keyof typeof actions)[]) {
+    let view!: ReactTestRenderer;
+    const props = { pair: 'SOL / USDC', summary: '0.01 SOL', costs: null, action, onDismiss: () => { dismissed++; } };
+    await act(() => { view = create(<MeteoraTransactionProgress {...props} completed={false} state="confirming" />); });
+    const status = view.root.findByProps({ testID: 'meteora-transaction-outcome' });
+    assert.equal(status.props.disabled, true);
+    assert.equal(typeof status.props.onPress, 'undefined');
+    assert.match(content(view), /Confirming on Solana/);
+    await act(() => view.update(<MeteoraTransactionProgress {...props} completed state="success" />));
+    assert.equal(view.root.findByProps({ testID: 'meteora-transaction-outcome' }), status);
+    assert.equal(status.props.accessibilityLabel, actions[action]);
+    assert.doesNotMatch(content(view), /View position|View transaction|Back to pool/);
+    assert.equal(status.props.disabled, false);
+    status.props.onPress();
+    await act(() => view.unmount());
+  }
+  assert.equal(dismissed, 5);
 });
 
 test('one mounted swipe carries the deposit through calculation and approval without a Details toggle', async () => {

@@ -44,16 +44,18 @@ async function prepareManage(
     throw new Error('The selected wallet or pool changed. Refresh the position.');
   }
   approvalClient.clearCache();
-  const approvedPool = await approvalClient.getPool(poolAddress);
+  const connection = isExecutionConnection(context.connection) ? context.connection : sdk.connection;
+  const [approvedPool, quote] = await Promise.all([
+    approvalClient.getPool(poolAddress),
+    quoteManage(sdk, connection, {
+      wallet, poolAddress, positionAddress, removeBps, claimAndClose,
+      action: claimAndClose ? 'close_position' : removeBps ? 'remove_liquidity' : 'claim',
+    }, previous),
+  ]);
   if (approvedPool.data.address !== poolAddress || !approvedPool.data.approvedByMeteora
     || approvedPool.freshness.state === 'stale') {
     throw new Error('The pool needs fresh approval before continuing.');
   }
-  const connection = isExecutionConnection(context.connection) ? context.connection : sdk.connection;
-  const quote = await quoteManage(sdk, connection, {
-    wallet, poolAddress, positionAddress, removeBps, claimAndClose,
-    action: claimAndClose ? 'close_position' : removeBps ? 'remove_liquidity' : 'claim',
-  }, previous);
   if (!current().connected || current().address !== wallet) throw new Error('The connected wallet changed.');
   return quote;
 }
@@ -77,6 +79,7 @@ export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
       action: 'claim',
       poolAddress: preview.poolAddress,
       resourceAddress: preview.positionAddress,
+      reviewedAt: reviewed.asOf,
       build: async () => (await prepareManage(context, preview, 0, false, reviewed)).bundle,
       onProgress,
       completeMessage: 'Fees and rewards claimed.',
@@ -104,6 +107,7 @@ export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
       action: preview.claimAndClose ? 'close_position' : 'remove_liquidity',
       poolAddress: preview.poolAddress,
       resourceAddress: preview.positionAddress,
+      reviewedAt: reviewed.asOf,
       build: async () => (await prepareManage(context, preview, preview.removeBps, preview.claimAndClose, reviewed)).bundle,
       onProgress,
       completeMessage: preview.claimAndClose

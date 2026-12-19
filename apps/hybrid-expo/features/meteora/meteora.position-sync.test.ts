@@ -37,3 +37,50 @@ test('confirmed close notifies detail once and preserves the signature', () => {
   sync.confirmed(close);
   assert.deepEqual(signatures, ['confirmed']);
 });
+
+const amounts = (x: string, y = '0', totalUsd = 5) => ({
+  x: { amount: x, usd: totalUsd }, y: { amount: y, usd: 0 }, totalUsd,
+});
+const before = {
+  address: 'a', poolAddress: 'p', poolName: 'pool', lowerBinId: 1, upperBinId: 2,
+  minPrice: null, maxPrice: null, outOfRange: false, pnlUsd: null, pnlPct: null,
+  feeTvl24hPct: null, poolUnclaimedFeesUsd: null,
+  balances: amounts('1'), unclaimedFees: amounts('0.001'),
+};
+
+test('cached amounts and price-only updates stay pending until the intended token movement', () => {
+  const other = { ...before, address: 'b' };
+  for (const option of ['add', 'remove', 'claim'] as const) {
+    const sync = createPositionSync();
+    sync.managed('w', before, option);
+    const old = { ...before, balances: amounts('1.000', '0', 7) };
+    const fresh = { ...before, ...(
+      option === 'claim' ? { unclaimedFees: amounts('0') } :
+        { balances: amounts(option === 'add' ? '1.00000000000000001' : '0') }
+    ) };
+    for (const row of [old, { ...fresh, lowerBinId: 2 }, { ...old, balances: undefined }]) {
+      assert.deepEqual(sync.reconcile('w', null, [row, other]), { visible: [other], pending: true, updating: true });
+    }
+    assert.equal(sync.reconcile('w', null, []).pending, true);
+    assert.equal(sync.reconcile('w', null, [{ ...fresh, poolAddress: 'other' }]).pending, true);
+    assert.equal(sync.reconcile('another', null, [old]).pending, false);
+    assert.equal(sync.reconcile('w', 'p', [fresh]).pending, false);
+    assert.equal(sync.reconcile('w', null, [fresh]).pending, false);
+    assert.equal(sync.reconcile('w', null, [old]).pending, true);
+  }
+});
+
+test('close supersedes pending add and suppresses only the matching receipt warning', () => {
+  const sync = createPositionSync();
+  sync.managed('w', before, 'add');
+  sync.managed('w', before, 'close', 'sig');
+  assert.ok(sync.wasClosed('w', 'p', 'a'));
+  assert.ok(sync.wasClosed('w', 'p'));
+  assert.ok(!sync.wasClosed('w'));
+  assert.ok(!sync.wasClosed('w', 'p', ''));
+  assert.ok(!sync.wasClosed('w', 'other', 'a'));
+  assert.ok(!sync.wasClosed('other', 'p', 'a'));
+  assert.ok(!sync.wasClosed('w', 'p', 'other'));
+  assert.deepEqual(sync.reconcile('w', null, [before]), { visible: [], pending: true });
+  assert.deepEqual(sync.reconcile('w', null, []), { visible: [], pending: false });
+});

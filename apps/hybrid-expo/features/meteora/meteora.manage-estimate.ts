@@ -1,5 +1,5 @@
 import type { MeteoraSdkClient, MeteoraTransactionBundle } from '@myboon/shared/meteora';
-import { ComputeBudgetProgram, PublicKey, type Connection } from '@solana/web3.js';
+import { ComputeBudgetProgram, PublicKey, type Connection, type Transaction } from '@solana/web3.js';
 import {
   ACCOUNT_SIZE, ASSOCIATED_TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync,
   NATIVE_MINT, TOKEN_PROGRAM_ID, unpackAccount,
@@ -103,7 +103,7 @@ async function costsFor(
   const removed = new Set<number>();
   const created = new Map<string, PublicKey>();
   let unwrap = false;
-  let network = 0n;
+  const messages: ReturnType<Transaction['compileMessage']>[] = [];
   for (const tx of bundle.transactions) {
     const message = tx.compileMessage();
     if (message.header.numRequiredSignatures !== 1 || !message.accountKeys[0]?.equals(owner)) throw unsupported;
@@ -148,7 +148,7 @@ async function costsFor(
       }
       seen.add(layout.name);
     }
-    network += lamports((await connection.getFeeForMessage(message, 'confirmed')).value);
+    messages.push(message);
   }
   if (action !== 'claim' && snapshot.data.positionBinData.some(bin =>
     raw(bin.positionLiquidity) > 0n && !removed.has(bin.binId))) throw unsupported;
@@ -160,31 +160,54 @@ async function costsFor(
   let required = 0n;
   let temporary = 0n;
   if (unwrap && !created.has(wrapped.toBase58())) throw unsupported;
-  if (created.size) {
-    const addresses = [...created.values()];
-    const accounts = await connection.getMultipleAccountsInfo(addresses, 'confirmed');
-    if (accounts.length !== addresses.length) throw unsupported;
-    let missing = 0;
-    for (const [i, address] of addresses.entries()) {
-      const account = accounts[i];
-      if (unwrap && address.equals(wrapped)) {
-        // Temporary wrapping rent cancels out. Existing wrapped funds would
-        // also be unwrapped, so require a separate review of that balance.
-        if (account) {
-          if (unpackAccount(address, account).amount !== 0n) throw unsupported;
-          returned += lamports(account.lamports);
-        } else {
-          temporary = lamports(await connection.getMinimumBalanceForRentExemption(ACCOUNT_SIZE));
-        }
-      } else if (!account) missing++;
-    }
-    if (missing) required = BigInt(missing) * lamports(await connection.getMinimumBalanceForRentExemption(ACCOUNT_SIZE));
+  const addresses = [...created.values()];
+  const [fees, accounts] = await Promise.all([
+    Promise.all(messages.map(message => connection.getFeeForMessage(message, 'confirmed'))),
+    addresses.length ? connection.getMultipleAccountsInfo(addresses, 'confirmed') : [],
+  ]);
+  const network = fees.reduce((total, fee) => total + lamports(fee.value), 0n);
+  if (accounts.length !== addresses.length) throw unsupported;
+  const rent = accounts.some(account => account === null) ? lamports(await connection.getMinimumBalanceForRentExemption(ACCOUNT_SIZE)) : 0n;
+  for (const [i, address] of addresses.entries()) {
+    const account = accounts[i];
+    if (unwrap && address.equals(wrapped)) {
+      // Existing wrapped funds would also be unwrapped.
+      if (account) {
+        if (unpackAccount(address, account).amount !== 0n) throw unsupported;
+        returned += lamports(account.lamports);
+      } else temporary = rent;
+    } else if (!account) required += rent;
   }
   return { temporaryRentLamports: String(temporary), networkLamports: String(network), rentReturnedLamports: String(returned), rentRequiredLamports: String(required) };
 }
 
+function matchesReview(review: ManageEstimate, current: ManageEstimate) {
+  const fixed = [
+    'wallet', 'poolAddress', 'positionAddress', 'action', 'removeBps', 'claimAndClose',
+    'transactionCount', 'lowerBinId', 'upperBinId', 'networkLamports', 'rentReturnedLamports',
+    'rentRequiredLamports', 'temporaryRentLamports',
+  ] as const;
+  if (fixed.some(key => review[key] !== current[key])) return false;
+  // Fees and rewards may accrue between review and signing. Check each
+  // component separately so extra rewards cannot mask lost fees or principal.
+  for (const key of ['mintDecimals', 'principal', 'remaining', 'fees', 'rewards', 'tokenDeltas'] as const) {
+    // Claim never burns shares. Trades can change the unwithdrawn token mix.
+    if (key === 'remaining' && current.action === 'claim') continue;
+    const before = review[key];
+    const after = current[key];
+    if (Object.keys(before).length !== Object.keys(after).length) return false;
+    for (const mint of Object.keys(before)) {
+      if (after[mint] === undefined) return false;
+      if (key === 'fees' || key === 'rewards' || key === 'tokenDeltas') {
+        if (BigInt(after[mint]) < BigInt(before[mint])) return false;
+      } else if (after[mint] !== before[mint]) return false;
+    }
+  }
+  return true;
+}
+
 export async function quoteManage(
-  sdk: Pick<MeteoraSdkClient, 'programId' | 'readManagePosition' | 'buildClaim' | 'buildRemoveLiquidity' | 'buildClosePosition'>,
+  sdk: Pick<MeteoraSdkClient, 'programId' | 'readManagePosition' | 'buildRemoveLiquidity'>,
   connection: Connection, intent: ManageIntent, previous?: ManageEstimate,
 ) {
   const { wallet, poolAddress, positionAddress, action, removeBps, claimAndClose } = intent;
@@ -192,7 +215,7 @@ export async function quoteManage(
     || (action === 'close_position') !== claimAndClose || (claimAndClose && removeBps !== 10000)) {
     throw new Error('Invalid position action.');
   }
-  const asOf = new Date().toISOString();
+  const started = Date.now();
   const snapshot = await sdk.readManagePosition(poolAddress, positionAddress);
   const { owner, lowerBinId, upperBinId } = snapshot.data;
   if (owner.toBase58() !== wallet) throw new Error('The connected wallet does not own this position.');
@@ -202,18 +225,18 @@ export async function quoteManage(
   // rent directly, but zero token amounts alone do not prove zero shares.
   const emptyClose = claimAndClose && snapshot.data.positionBinData.every(bin => raw(bin.positionLiquidity) === 0n)
     && Object.values(amounts.tokenDeltas).every(amount => BigInt(amount) === 0n);
-  const bundle = action === 'claim' ? await sdk.buildClaim(input)
-    : emptyClose ? await sdk.buildClosePosition(input) : await sdk.buildRemoveLiquidity({
+  const bundle = action === 'claim' ? await snapshot.buildClaim()
+    : emptyClose ? await snapshot.buildClosePosition() : await sdk.buildRemoveLiquidity({
     ...input, removeBps, claimAndClose, fromBinId: lowerBinId, toBinId: upperBinId,
   });
   const costs = await costsFor(connection, sdk.programId, intent, snapshot, bundle, emptyClose);
   const estimate: ManageEstimate = {
-    ...intent, asOf, lowerBinId, upperBinId, mintDecimals: snapshot.mintDecimals,
+    ...intent, asOf: new Date().toISOString(), lowerBinId, upperBinId, mintDecimals: snapshot.mintDecimals,
     transactionCount: bundle.transactions.length, ...amounts, ...costs, totalUsd: null,
   };
-  if (Date.now() - Date.parse(asOf) >= 30_000 || (previous && (
+  if (Date.now() - started >= 30_000 || (previous && (
     !(Date.parse(previous.asOf) <= Date.now() && Date.now() - Date.parse(previous.asOf) < 30_000)
-    || JSON.stringify({ ...previous, asOf }) !== JSON.stringify(estimate)
+    || !matchesReview(previous, estimate)
   ))) throw new Error('Position estimate changed or expired. Review the updated amounts.');
   return { estimate, bundle };
 }

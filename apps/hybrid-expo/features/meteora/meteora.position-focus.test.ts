@@ -38,3 +38,8 @@ test('verified bins value both sides using token decimals and track the same act
   assert.equal(positionChart([bins[0], bins[0]], -1, 0, 1, 9, 6, 50), null);
   assert.equal(positionChart(bins, -1, 1, 1, 9, 6, 50), null);
 });
+
+test('empty explicit targets do not fall back to another position', () => {
+  assert.equal(positionFocus(rows, 'b', '').missing, true);
+  assert.equal(positionFocus(rows, '', '1').target, undefined);
+});

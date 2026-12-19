@@ -30,10 +30,11 @@ function setup() {
   const data = { owner: wallet, lowerBinId: -2, upperBinId: 2 };
   const sdk = {
     programId: programId.toBase58(),
-    readManagePosition: async () => ({ data, mintX, mintY, mintDecimals: { [mintX]: 9, [mintY]: 6 } }),
-    buildAddLiquidity: async () => ({
-      action: 'add_liquidity', poolAddress: pool.address, resourceAddress: 'position',
-      transactions: [tx], additionalSigners: [],
+    readManagePosition: async () => ({ data, mintX, mintY, mintDecimals: { [mintX]: 9, [mintY]: 6 },
+      buildAddLiquidity: async () => ({
+        action: 'add_liquidity', poolAddress: pool.address, resourceAddress: 'position',
+        transactions: [tx], additionalSigners: [],
+      }),
     }),
   } as unknown as Parameters<typeof quoteAdd>[0];
   const costs = { fee: 5000, available: 10_000 };

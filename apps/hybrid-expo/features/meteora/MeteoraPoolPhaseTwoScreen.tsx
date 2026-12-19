@@ -25,7 +25,6 @@ import { meteoraPreparationErrorMessage } from '@myboon/shared/meteora';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { PoolCharts } from './components/pool-charts';
 import { PoolComposition } from './components/pool-composition';
-import { matchesPosition } from './meteora.pool-numbers';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, useWindowDimensions,
@@ -56,10 +55,9 @@ import { MeteoraPoolPositions } from '@/features/meteora/components/MeteoraPoolP
 import type { PositionTarget } from '@/features/wallet/app-view/meteora-positions-view';
 import { meteoraPositionSync } from '@/features/meteora/meteora.position-sync';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
-import { MeteoraPositionReviewStep } from '@/features/meteora/components/MeteoraPositionReviewStep';
+import { MeteoraPositionReviewStep, MeteoraDepositCosts } from '@/features/meteora/components/MeteoraPositionReviewStep';
 import { MeteoraCreateResult } from '@/features/meteora/components/MeteoraCreateResult';
-import { MeteoraCreateProgress } from './components/MeteoraCreateProgress';
-import { openingStep } from './meteora.create-progress';
+import { MeteoraTransactionProgress } from './components/MeteoraTransactionProgress';
 import { depositConsentKey, missingDepositCost, isMeteoraReviewCurrent, type MeteoraPositionReview } from '@/features/meteora/meteora.review';
 import {
   createResultView,
@@ -231,7 +229,6 @@ export function MeteoraPoolPhaseTwoScreen({
   // numbers — the same control and default as Pools (#1091).
   const params = useLocalSearchParams<{ window?: MeteoraWindow }>();
   const poolWindow = METEORA_WINDOWS.find(value => value === params.window) ?? METEORA_DEFAULT_WINDOW;
-  const [shortcut, setShortcut] = useState<{ pool: string; wallet: string; open: () => void }>();
   // #1123: the More section under the fee line — collapsed when the screen
   // opens, kept (open or closed) while the screen stays mounted.
   // #1095 header: the favourite star renders here; #1093 stores the
@@ -297,6 +294,7 @@ export function MeteoraPoolPhaseTwoScreen({
   const preview = walletReady && preparedPreview?.walletAddress === wallet.address ? preparedPreview : null;
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewRetryNonce, setPreviewRetryNonce] = useState(0);
+  const [quoteRenewal, setQuoteRenewal] = useState(0);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewBlocker, setPreviewBlocker] = useState<string | null>(null);
   const [review, setReview] = useState<MeteoraPositionReview | null>(null);
@@ -305,6 +303,7 @@ export function MeteoraPoolPhaseTwoScreen({
   // getMeteoraPreviewCta busy label, then the review closes.
   const [reviewClosing, setReviewClosing] = useState(false);
   const [operationState, setOperationState] = useState<MeteoraOperationState>('editing');
+  const [transactionStep, setTransactionStep] = useState<Pick<MeteoraExecutionUpdate, 'currentStep' | 'totalSteps'>>({});
   const operationStateRef = useRef(operationState);
   operationStateRef.current = operationState;
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
@@ -1081,7 +1080,8 @@ export function MeteoraPoolPhaseTwoScreen({
     }
     // Mirroring the new quote's own active bin into the chart must not
     // discard it. A different chart snapshot or edited input still requotes.
-    if (preview && preparedInputKey.current === previewInputKey && previewPoolStateCurrent) return undefined;
+    if (preview && preparedInputKey.current === previewInputKey && previewPoolStateCurrent
+      && previewSecondsRemaining(preview) > 0) return undefined;
     let cancelled = false;
     const controller = new AbortController();
     setPreview(null);
@@ -1111,6 +1111,9 @@ export function MeteoraPoolPhaseTwoScreen({
             : await adapter.prepareLimitOrder(context, limitDraft);
         }
         if (cancelled) return;
+        if (inlineCreate && !(previewSecondsRemaining(nextPreview) > 0)) {
+          throw new Error('The quote was already out of date. Refresh to check the amounts.');
+        }
         preparedInputKey.current = previewInputKey;
         setPreview(nextPreview);
         setOperationState(nextPreview.canExecute ? 'ready' : 'editing');
@@ -1130,7 +1133,7 @@ export function MeteoraPoolPhaseTwoScreen({
     };
   // previewInputKey is a stable serialized representation of every preview input.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing, draggingRange, previewInputKey, sdkPoolStateKey, locallyValid, locallyKnownInsufficient, walletReady, adapter, positionAddress, addModePosition]);
+  }, [editing, draggingRange, previewInputKey, sdkPoolStateKey, locallyValid, locallyKnownInsufficient, walletReady, adapter, positionAddress, addModePosition, quoteRenewal]);
 
   const previewExpired = !!preview && previewSecondsRemaining(preview) <= 0;
   const stalePool = freshness?.state === 'stale' || !!loadFailureKind ||
@@ -1425,6 +1428,14 @@ export function MeteoraPoolPhaseTwoScreen({
   const executionBusy = isBusyOperation(operationState);
   const inlineCreate = isCreatingPosition && activeTab === 'position';
   const awaitingRecovery = inlineCreate && !!adapter.recoverPending && !!walletPoolKey && checkedScope !== walletPoolKey;
+  // Renew only a visible, otherwise valid draft. An expired response stops
+  // at the explicit error above, never a background retry loop.
+  useEffect(() => {
+    if (editing && inlineCreate && previewExpired && !executionBusy && !review && !result
+      && !stalePool && !draggingRange && !previewLoading && !previewError && !executionRunningRef.current) {
+      setQuoteRenewal(n => n + 1);
+    }
+  }, [editing, inlineCreate, previewExpired, executionBusy, review, result, stalePool, draggingRange, previewLoading, previewError]);
 
   function changeAmount(side: 'x' | 'y', value: string) {
     if (!pool || executionBusy) return;
@@ -1573,6 +1584,7 @@ export function MeteoraPoolPhaseTwoScreen({
     // Invalidate an earlier recovery callback before the wallet flow starts.
     const execution = recoveryCoordinator.beginExecution();
     let executionResultState: string | null = null;
+    setTransactionStep({});
     let receiptShown = false;
     setOperationState('building');
     setOperationMessage('Preparing transaction…');
@@ -1601,6 +1613,7 @@ export function MeteoraPoolPhaseTwoScreen({
           (update) => {
             if (!execution.isCurrent() || receiptShown) return;
             setOperationState(update.state);
+            setTransactionStep({ currentStep: update.currentStep, totalSteps: update.totalSteps });
             setOperationMessage(update.message);
             const opened = update.confirmedPosition;
             if (!opened || !inlineCreate || preview.kind !== 'position' || opened.pool !== pool.address
@@ -1894,13 +1907,7 @@ export function MeteoraPoolPhaseTwoScreen({
 
   // ── Result view exits (#1163) ────────────────────────────────────────────────
 
-  /**
-   * The success result's exits clear the standing result, drop the review and
-   * close the sheet. They also reset the operation session exactly like the
-   * pool change does — the sheet footer no longer carries the success
-   * ("Position created") label, so a dismissed success must land back on a
-   * fresh form when the sheet reopens.
-   */
+  /** Reopen an empty editor after a completed deposit. */
   function dismissSuccessResult() {
     // A later pool refresh must not simulate the deposit we just submitted.
     if (review?.preview.kind === 'position') {
@@ -2013,7 +2020,7 @@ export function MeteoraPoolPhaseTwoScreen({
             {walletAddressOrNull && <MeteoraPoolPositions
               key={pool.address + ':' + walletAddressOrNull}
               pool={pool} walletAddress={walletAddressOrNull}
-              refreshNonce={walletBalanceNonce} onShortcut={setShortcut}
+              refreshNonce={walletBalanceNonce}
             />}
             <PoolComposition pool={pool} iconX={tokenXIconUrl} iconY={tokenYIconUrl} reloadKey={walletBalanceNonce} />
           </View>
@@ -2194,7 +2201,13 @@ export function MeteoraPoolPhaseTwoScreen({
 
   const { height: screenHeight } = useWindowDimensions();
   const safeArea = useSafeAreaInsets();
-  const progressStep = inlineCreate && review ? openingStep(operationState) : null;
+  // Only a fully confirmed intent (including the controller's early
+  // confirmedPosition event) gets a completion check. Unresolved signatures
+  // must stay locked and keep their explicit status-check action.
+  const created = inlineCreate && (result?.kind === 'success'
+    || (result?.kind === 'syncing' && !!result.target?.confirmed && !!result.address));
+  const showTransaction = created || (inlineCreate && !!review && !result
+    && (executionRunningRef.current || executionBusy || operationState === 'success'));
   const actionSheet = (
     <View style={{ flexShrink: 1, maxHeight: Math.max(1, screenHeight - safeArea.top - safeArea.bottom - 64) }}>
     <ScrollView
@@ -2204,11 +2217,15 @@ export function MeteoraPoolPhaseTwoScreen({
       keyboardDismissMode="on-drag"
       nestedScrollEnabled
     >
-      {/* #1163: the execution's result stays in the sheet; the review and the
-          form return through Retry and the strip's exits. */}
-      {result && resultView ? (
-        <>
-        {result.address && <Text selectable style={styles.selectionExplanation}>Position · {result.address}</Text>}
+      {showTransaction ? (
+        <MeteoraTransactionProgress
+          action="create" pair={pair} summary={resultAmounts.join(' + ')}
+          state={operationState} completed={created} onDismiss={dismissSuccessResult}
+          {...transactionStep}
+          costs={review ? <MeteoraDepositCosts preview={review.preview}
+            comesBack={meteoraRefundableNativeSum(review.preview.costs, METEORA_NATIVE_SYMBOL)} /> : null}
+        />
+      ) : result && resultView ? (
         <MeteoraCreateResult
           kind={result.kind}
           view={resultView}
@@ -2220,9 +2237,6 @@ export function MeteoraPoolPhaseTwoScreen({
           onClose={handleResultClose}
           onCloseAndCheck={handleResultCloseAndCheck}
         />
-        </>
-      ) : progressStep !== null ? (
-        <MeteoraCreateProgress step={progressStep} amounts={resultAmounts} pair={pair} />
       ) : review && !inlineCreate ? (
         <MeteoraPositionReviewStep
           pool={review.pool}
@@ -2502,7 +2516,7 @@ export function MeteoraPoolPhaseTwoScreen({
       )}
       {review || result || (inlineCreate && walletReady) ? null : reviewCtaButton}
     </ScrollView>
-    {!result && inlineCreate && walletReady && (
+    {!showTransaction && !result && inlineCreate && walletReady && (
       <MeteoraDepositFooter
         pool={pool} preview={inlineReview?.preview ?? null}
         amountX={inlineReview?.amountX ?? displayedAmountX}
@@ -2510,9 +2524,9 @@ export function MeteoraPoolPhaseTwoScreen({
         strategy={positionDraft.strategy} fallbackPrice={chartCurrentPrice}
         confirmDisabled={!readyToSwipe} consentKey={consent ?? undefined}
         comesBack={inlineReview ? meteoraRefundableNativeSum(inlineReview.preview.costs, METEORA_NATIVE_SYMBOL) : null}
-        pendingLabel={progressStep === null ? swipeLabel : 'Opening position…'}
-        notice={progressStep === null ? footerNotice : null}
-        retry={progressStep === null ? footerRetry : null}
+        pendingLabel={swipeLabel}
+        notice={footerNotice}
+        retry={footerRetry}
         onConfirm={confirmInline}
       />
     )}
@@ -2602,6 +2616,7 @@ export function MeteoraPoolPhaseTwoScreen({
     actionBar:
     poolDetailState === 'loading-first-time'
       ? {
+          transparent: true,
           connected: true as const,
           buttons: [
             {
@@ -2613,6 +2628,7 @@ export function MeteoraPoolPhaseTwoScreen({
         }
       : !walletReady
         ? {
+            transparent: true,
             connected: false as const,
             connectReason: 'Connect your Solana wallet to create Meteora positions',
             onConnect: () => connectSheet.open('solana'),
@@ -2622,12 +2638,9 @@ export function MeteoraPoolPhaseTwoScreen({
             ],
           }
         : {
+            transparent: true,
             connected: true as const,
-            buttons: !positionAddress && matchesPosition(poolAddress, walletAddressOrNull, shortcut) ? [
-              { label: 'Create position', variant: 'outline', disabled: (executionBusy && !pendingCheck) || poolDetailState !== 'loaded' },
-              { label: 'Your positions', variant: 'outline', opensSheet: false, onPress: shortcut?.open,
-                disabled: (executionBusy && !pendingCheck) || poolDetailState !== 'loaded' },
-            ] : [
+            buttons: [
               {
                 label: addModePosition ? 'Add liquidity' : 'Create position',
                 variant: 'outline' as const,
@@ -2649,6 +2662,7 @@ export function MeteoraPoolPhaseTwoScreen({
       <MarketScreen
         vm={vm}
         onSheetVisibilityChange={setOpen}
+        onSheetDismiss={created ? dismissSuccessResult : showTransaction ? false : undefined}
         refreshing={refreshing}
         onRefresh={() => void onRefresh()}
         refreshEnabled={!executionBusy}

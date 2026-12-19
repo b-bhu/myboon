@@ -250,8 +250,11 @@ export async function reviewManage(
   if (option === 'remove' && ![25, 50, 75].includes(preset)) throw new Error('Choose a partial removal.');
   const summary = toMeteoraPositionSummary(position);
   const bps = option === 'claim' ? 0 : option === 'close' ? 10000 : preset * 100;
-  const preview = option === 'claim' ? await adapter.prepareClaim(context, summary)
-    : await adapter.prepareRemove(context, summary, bps, option === 'close');
+  const [preview, sol] = await Promise.all([
+    option === 'claim' ? adapter.prepareClaim(context, summary)
+      : adapter.prepareRemove(context, summary, bps, option === 'close'),
+    getBalance(wallet),
+  ]);
   const { estimate } = preview;
   if (!estimate) throw new Error('A wallet estimate is unavailable on this platform.');
   if (estimate.wallet !== wallet || estimate.positionAddress !== position.address || estimate.poolAddress !== position.poolAddress
@@ -263,7 +266,6 @@ export async function reviewManage(
   if (option === 'claim' && !Object.values(estimate.tokenDeltas).some(raw => BigInt(raw) > 0n)) {
     throw new Error('Nothing to claim yet.');
   }
-  const sol = await getBalance(wallet);
   if (!/^\d+(\.\d{1,9})?$/.test(sol)) throw new Error('SOL balance unavailable.');
   const [whole, fraction = ''] = sol.split('.');
   const available = BigInt(whole + fraction.padEnd(9, '0'));

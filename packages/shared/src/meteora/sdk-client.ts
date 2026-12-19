@@ -301,7 +301,10 @@ export class MeteoraSdkClient {
   }
 
   async buildAddLiquidity(input: MeteoraBuildAddLiquidityInput): Promise<MeteoraTransactionBundle> {
-    const pool = await this.getFreshPool(input.poolAddress)
+    return this.addToPool(await this.getFreshPool(input.poolAddress), input)
+  }
+
+  private async addToPool(pool: DlmmPool, input: MeteoraBuildAddLiquidityInput) {
     const wallet = assertPublicKey(input.walletAddress, 'walletAddress')
     const position = assertPublicKey(input.positionAddress, 'positionAddress')
     const transaction = await pool.addLiquidityByStrategy({
@@ -1068,9 +1071,11 @@ export class MeteoraSdkClient {
 
   /** Bind a fresh position read to its actual pair and rent-bearing account. */
   private async verifiedPosition(poolAddress: string, positionAddress: string) {
-    const pool = await this.getFreshPool(poolAddress)
     const key = assertPublicKey(positionAddress, 'positionAddress')
-    const account = await this.connection.getAccountInfo(key, 'confirmed')
+    const [pool, account] = await Promise.all([
+      this.getFreshPool(poolAddress),
+      this.connection.getAccountInfo(key, 'confirmed'),
+    ])
     if (!account || !account.owner.equals(pool.program.programId)
       || !wrapPosition(pool.program, key, account).lbPair().equals(pool.pubkey)) {
       throw new MeteoraClientError('INVALID_ARGUMENT', 'The position does not belong to this pool.')
@@ -1090,6 +1095,17 @@ export class MeteoraSdkClient {
       throw new MeteoraClientError('INVALID_ARGUMENT', 'Cannot verify transfer fees for this token program.')
     }
     return {
+      // Bind unsigned builders to this verified read only. Execution obtains
+      // another fresh read, even when the pool loader has a cached entry.
+      buildClaim: async () => this.bundle('claim', poolAddress, positionAddress,
+        await pool.claimAllRewardsByPosition({ owner: position.positionData.owner, position })),
+      buildClosePosition: async () => this.bundle('close_position', poolAddress, positionAddress,
+        [await pool.closePosition({ owner: position.positionData.owner, position })]),
+      buildAddLiquidity: (amounts: Pick<MeteoraBuildAddLiquidityInput, 'tokenXAtomic' | 'tokenYAtomic' | 'strategy'>) =>
+        this.addToPool(pool, {
+          ...amounts, walletAddress: position.positionData.owner.toBase58(), poolAddress, positionAddress,
+          minBinId: position.positionData.lowerBinId, maxBinId: position.positionData.upperBinId,
+        }),
       data: position.positionData,
       lamports: account.lamports,
       mintDecimals: Object.fromEntries(tokens.flatMap(token =>

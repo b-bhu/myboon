@@ -1,6 +1,7 @@
 import { MeteoraBack } from '@/features/meteora/components/MeteoraBack';
 import { useEffect, useRef, useState } from 'react';
 import { MeteoraManageSheet } from '@/features/wallet/app-view/MeteoraManageSheet';
+import { meteoraPositionSync } from '@/features/meteora/meteora.position-sync';
 import { positionFocus } from '@/features/meteora/meteora.position-focus';
 import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -23,17 +24,29 @@ function Positions({ walletAddress }: { walletAddress: string | null }) {
   const { positionAddress, poolAddress, action, confirmed } = useLocalSearchParams<{
     positionAddress?: string; poolAddress?: string; action?: string; confirmed?: string;
   }>();
-  const { positions, loading, retry, error, hasMore } = useMeteoraPositions(walletAddress, true);
+  const { positions, loading, retry, error, hasMore, updating } = useMeteoraPositions(walletAddress, true);
   const [selected, setSelected] = useState<string | null>();
-  const [manage, setManage] = useState<{ position: WalletMeteoraPosition; option: 'claim' | 'add' }>();
+  const [manage, setManage] = useState<{ position: WalletMeteoraPosition; option: 'close' | 'add' }>();
   const { rows, target, missing } = positionFocus(positions ?? [], poolAddress, positionAddress);
+  const [closedTarget, setClosedTarget] = useState(() =>
+    !!walletAddress && meteoraPositionSync.wasClosed(walletAddress, poolAddress, positionAddress));
+  useEffect(() => {
+    const refreshTarget = () => setClosedTarget(
+      !!walletAddress && meteoraPositionSync.wasClosed(walletAddress, poolAddress, positionAddress));
+    refreshTarget();
+    return meteoraPositionSync.subscribe(change => {
+      if (change.wallet === walletAddress && (positionAddress === undefined || positionAddress === change.address)
+        && (poolAddress === undefined || poolAddress === change.pool)) refreshTarget();
+    });
+  }, [walletAddress, poolAddress, positionAddress]);
+  const showMissing = missing && !closedTarget && selected === undefined && !updating;
   const expanded = selected === undefined ? target?.address : selected;
   const opened = useRef(false);
   useEffect(() => {
     if (opened.current || !target || !positionAddress || !walletAddress || loading || error || hasMore) return;
     if (action !== 'manage' && action !== 'add') return;
     opened.current = true;
-    setManage({ position: target, option: action === 'add' ? 'add' : 'claim' });
+    setManage({ position: target, option: action === 'add' ? 'add' : 'close' });
   }, [target, positionAddress, walletAddress, action, loading, error, hasMore]);
   const back = () => router.canGoBack() ? router.back() : router.replace('/markets/meteora');
   const liquidity = portfolioTotal(rows, 'balances');
@@ -43,28 +56,31 @@ function Positions({ walletAddress }: { walletAddress: string | null }) {
     <View style={styles.header}>
       <MeteoraBack onPress={back} />
       <Text style={[styles.title, { flex: 1 }]}>Your positions</Text>
-      {!!positions && !hasMore && <Text style={styles.note}>{rows.length} open</Text>}
+      {!!positions && !hasMore && !updating && <Text style={styles.note}>{rows.length} open</Text>}
     </View>
     {incomplete && <Pressable accessibilityRole="button" onPress={retry}>
       <Text style={styles.retry}>Positions may be incomplete. Retry</Text>
     </Pressable>}
-    {!incomplete && positions && missing && selected === undefined && <Pressable accessibilityRole="button" onPress={retry}>
+    {!incomplete && updating && <Pressable accessibilityRole="button" onPress={retry}>
+      <Text style={styles.retry}>Updating position. Refresh</Text>
+    </Pressable>}
+    {!incomplete && positions && showMissing && <Pressable accessibilityRole="button" onPress={retry}>
       <Text style={styles.retry}>{confirmed === '1' ? 'New position is syncing. Refresh' : 'Position unavailable. Refresh'}</Text>
     </Pressable>}
     <FlatList data={rows} keyExtractor={item => item.address} onRefresh={walletAddress ? retry : undefined}
       refreshing={loading} extraData={expanded}
-      ListHeaderComponent={rows.length && !hasMore && (liquidity != null || fees != null) ? <View style={styles.totals}>
+      ListHeaderComponent={rows.length && !hasMore && !updating && (liquidity != null || fees != null) ? <View style={styles.totals}>
         {liquidity != null && <View><Text style={styles.note}>Total liquidity</Text><Text style={styles.title}>{dollars(liquidity)}</Text></View>}
         {fees != null && <View><Text style={styles.note}>Unclaimed fees</Text><Text style={styles.title}>{dollars(fees)}</Text></View>}
       </View> : null}
-      ListEmptyComponent={positions && missing ? null : <Text style={styles.retry}>{!walletAddress ? 'Connect a Solana wallet to view positions.' :
+      ListEmptyComponent={((positions && showMissing) || updating) ? null : <Text style={styles.retry}>{!walletAddress ? 'Connect a Solana wallet to view positions.' :
         loading ? 'Loading positions…' : incomplete ? 'Positions unavailable' : 'No open positions'}</Text>}
       renderItem={({ item }) => <PositionCard position={item} walletAddress={walletAddress!} onRefresh={retry}
         stale={loading || incomplete} expanded={item.address === expanded}
         onManage={option => setManage({ position: item, option })}
         toggle={() => setSelected(item.address === expanded ? null : item.address)} />}
     />
-    {!rows.length && !loading && !incomplete && <Pressable accessibilityRole="button" style={styles.button}
+    {!rows.length && !updating && !loading && !incomplete && <Pressable accessibilityRole="button" style={styles.button}
       onPress={() => router.navigate('/markets/meteora')}>
       <Text style={{ fontWeight: '700', color: tokens.colors.ground }}>Browse pools</Text>
     </Pressable>}

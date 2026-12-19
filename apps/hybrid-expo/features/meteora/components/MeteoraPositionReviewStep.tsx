@@ -91,6 +91,32 @@ function FactRow({ row, bordered }: { row: MeteoraReviewRow; bordered: boolean }
   );
 }
 
+export function MeteoraDepositCosts({ preview, comesBack }: Pick<MeteoraPositionReviewStepProps, 'preview' | 'comesBack'>) {
+  const estimate = preview?.reviewedCosts;
+  const setup = estimate && BigInt(estimate.binArrayRentLamports) + BigInt(estimate.bitmapExtensionRentLamports);
+  const network = estimate?.maximumNetworkFeeLamports;
+  return (
+    <View style={styles.summary}>
+      <View style={styles.summaryLine}>
+        <View>
+          <Text style={styles.summaryText}>Max network fee</Text>
+          <Text style={styles.summaryValue}>{network != null ? `${formatWalletAtomicAmount(network, 9)} SOL` : NO_DATA}</Text>
+        </View>
+        <View style={styles.rentColumn}>
+          <Text style={styles.summaryText}>Refundable rent</Text>
+          <Text style={styles.summaryValue}>{comesBack != null ? `${comesBack} SOL` : NO_DATA}</Text>
+        </View>
+      </View>
+      {setup !== undefined && setup > 0n && (
+        <Text style={styles.summaryText}>Nonrefundable setup · {formatWalletAtomicAmount(setup.toString(), 9)} SOL</Text>
+      )}
+      {preview && preview.transactionCount > 1 && (
+        <Text style={styles.summaryText}>{preview.transactionCount} transactions to approve</Text>
+      )}
+    </View>
+  );
+}
+
 export function MeteoraPositionReviewStep({
   pool,
   preview,
@@ -132,8 +158,6 @@ export function MeteoraPositionReviewStep({
     ? usd ? total < 0.01 ? '<$0.01' : '$' + total.toFixed(2)
       : `≈ ${total.toLocaleString('en-US', { maximumSignificantDigits: 5 })} ${pool.tokenY.symbol}`
     : undefined;
-  const setup = estimate && BigInt(estimate.binArrayRentLamports) + BigInt(estimate.bitmapExtensionRentLamports);
-  const network = estimate?.maximumNetworkFeeLamports;
   const body: { key: string; bordered: boolean; node: ReactNode }[] = [];
   if (preview && !inline) {
     for (const row of headerRows) body.push({ key: row.key, bordered: true, node: <FactRow row={row} bordered /> });
@@ -189,24 +213,7 @@ export function MeteoraPositionReviewStep({
       ) : null}
 
       {inline ? (
-        <View style={styles.summary}>
-          <View style={styles.summaryLine}>
-            <View>
-              <Text style={styles.summaryText}>Max network fee</Text>
-              <Text style={styles.summaryValue}>{network != null ? `${formatWalletAtomicAmount(network, 9)} SOL` : NO_DATA}</Text>
-            </View>
-            <View style={styles.rentColumn}>
-              <Text style={styles.summaryText}>Refundable rent</Text>
-              <Text style={styles.summaryValue}>{comesBack != null ? `${comesBack} SOL` : NO_DATA}</Text>
-            </View>
-          </View>
-          {setup !== undefined && setup > 0n && (
-            <Text style={styles.summaryText}>Nonrefundable setup · {formatWalletAtomicAmount(setup.toString(), 9)} SOL</Text>
-          )}
-          {preview && preview.transactionCount > 1 && (
-            <Text style={styles.summaryText}>{preview.transactionCount} transactions to approve</Text>
-          )}
-        </View>
+        <MeteoraDepositCosts preview={preview} comesBack={comesBack} />
       ) : <View style={styles.facts}>
         {body.map((item) => (
           <View key={item.key}>{item.node}</View>

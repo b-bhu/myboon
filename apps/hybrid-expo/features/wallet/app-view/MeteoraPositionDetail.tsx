@@ -26,11 +26,11 @@ type CardProps = {
   expanded: boolean;
   onRefresh: () => void;
   toggle: () => void;
-  onManage: (action: 'add' | 'claim') => void;
+  onManage: (action: 'add' | 'close') => void;
 };
 
 function PositionChart({ position, walletAddress, pool }: Pick<CardProps, 'walletAddress' | 'position'> & { pool: MeteoraPoolDetail }) {
-  const { address, poolAddress, lowerBinId, upperBinId, activeBinId, activePrice, balances } = position;
+  const { address, poolAddress, lowerBinId, upperBinId, activeBinId, activePrice, balances, unclaimedFees } = position;
   const [bins, setBins] = useState<PositionBin[] | null>(null);
   const [attempt, setAttempt] = useState(0);
   const read = meteoraPhaseTwoAdapter.getPositionBins;
@@ -42,7 +42,8 @@ function PositionChart({ position, walletAddress, pool }: Pick<CardProps, 'walle
       if (live) setBins(data);
     }).catch(() => { if (live) setBins([]); });
     return () => { live = false; };
-  }, [read, address, walletAddress, poolAddress, lowerBinId, upperBinId, attempt, balances?.x.amount, balances?.y.amount]);
+  }, [read, address, walletAddress, poolAddress, lowerBinId, upperBinId, attempt,
+    balances?.x.amount, balances?.y.amount, unclaimedFees?.x.amount, unclaimedFees?.y.amount]);
   const chart = useMemo(() => bins && activePrice && activeBinId != null
     ? positionChart(bins, lowerBinId, upperBinId, activeBinId, pool.tokenX.decimals, pool.tokenY.decimals, activePrice)
     : null, [bins, activePrice, activeBinId, lowerBinId, upperBinId, pool]);
@@ -122,7 +123,7 @@ export function PositionCard({ walletAddress, position, stale, onRefresh, onMana
       </View>}
       <View style={[styles.line, locked && { opacity: 0.5 }]}>
         <Pressable disabled={locked} accessibilityRole="button" onPress={() => onManage('add')} style={styles.button}><Text style={styles.link}>Add funds</Text></Pressable>
-        <Pressable disabled={locked} accessibilityRole="button" onPress={() => onManage('claim')} style={[styles.button, styles.primary]}><Text style={styles.dark}>Manage position</Text></Pressable>
+        <Pressable disabled={locked} accessibilityRole="button" onPress={() => onManage('close')} style={[styles.button, styles.primary]}><Text style={styles.dark}>Manage position</Text></Pressable>
       </View>
     </>}
   </View>;

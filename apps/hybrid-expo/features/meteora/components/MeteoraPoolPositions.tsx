@@ -18,9 +18,7 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
   pool,
   walletAddress,
   refreshNonce = 0,
-  onShortcut,
 }: {
-  onShortcut?: (target: { pool: string; wallet: string; open: () => void } | undefined) => void;
   pool: MeteoraPoolDetail;
   refreshNonce?: number;
   /** The wallet's Solana address; null (not connected) hides the block. */
@@ -91,12 +89,6 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
     } });
   }, [pool.address, router]);
   const reloadAfterAction = () => setRefreshKey(key => key + 1);
-  const onlyPosition = rows.length === 1 ? rows[0].address : undefined;
-  useEffect(() => {
-    if (!rows.length || !walletAddress || !onShortcut) return;
-    onShortcut({ pool: pool.address, wallet: walletAddress, open: () => openPositions(onlyPosition) });
-    return () => onShortcut(undefined);
-  }, [rows.length, walletAddress, pool.address, onlyPosition, openPositions, onShortcut]);
 
   if (!failed && !rows.length) return null;
   return (

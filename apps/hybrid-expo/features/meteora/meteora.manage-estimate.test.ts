@@ -67,9 +67,11 @@ function fixture(action: ManageIntent['action'] = 'claim') {
   });
   const sdk = {
     programId: programId.toBase58(),
-    readManagePosition: async () => snapshot,
-    buildClaim: build, buildRemoveLiquidity: build,
-    buildClosePosition: async () => ({ ...await build(), transactions: [tx(op(4))] }),
+    readManagePosition: async () => ({
+      ...snapshot, buildClaim: build,
+      buildClosePosition: async () => ({ ...await build(), transactions: [tx(op(4))] }),
+    }),
+    buildRemoveLiquidity: build,
   } as unknown as Parameters<typeof quoteManage>[0];
   const connection = {
     getFeeForMessage: async (message: { instructions: unknown[] }) => {
@@ -82,7 +84,7 @@ function fixture(action: ManageIntent['action'] = 'claim') {
     sendTransaction: () => { throw new Error('Unexpected send'); },
   } as unknown as Connection;
   return {
-    calls, data, transactions, snapshot,
+    calls, data, transactions, snapshot, connection,
     quote: (review?: Parameters<typeof quoteManage>[3]) => quoteManage(sdk, connection, request, review),
   };
 }
@@ -102,6 +104,7 @@ test('claim preserves principal, prices both messages and separates reward, fee 
   assert.equal(f.calls.signatures, 0);
   assert.equal(f.calls.fees, 2);
   await f.quote(estimate);
+  await f.quote({ ...estimate, remaining: { ...estimate.remaining, [mintX]: '1' } });
 });
 
 test('partial withdrawal floors shares inside each bin and leaves accrued fees alone', async () => {
@@ -153,7 +156,7 @@ test('changes, expiry, unavailable amounts, ownership, cost and unknown instruct
   const partial = fixture('remove_liquidity');
   partial.transactions[0]!.instructions[0]!.data.writeInt32LE(1, 12);
   await assert.rejects(partial.quote(), /verify/);
-  f.data.feeY = '7';
+  f.data.feeY = '4';
   await assert.rejects(f.quote(estimate), /changed/);
   f.data.owner = key(9);
   await assert.rejects(f.quote(), /own/);
@@ -168,4 +171,35 @@ test('changes, expiry, unavailable amounts, ownership, cost and unknown instruct
   await assert.rejects(f.quote(), /verify/);
   assert.equal(f.calls.signatures, 0);
   await assert.rejects(web.executeClaim({} as never, {} as never), /mobile app/);
+});
+
+test('close accepts accrued fees and rewards but rejects lower proceeds, changed principal or higher costs', async () => {
+  const f = fixture('close_position');
+  const { estimate } = await f.quote();
+  f.data.feeX = '9007199254740994';
+  f.data.rewardOne = '8';
+  await f.quote(estimate);
+  f.data.rewardOne = '6';
+  await assert.rejects(f.quote(estimate), /changed/);
+  f.data.rewardOne = '8';
+  f.data.positionBinData[0]!.binXAmount = '999999999';
+  await assert.rejects(f.quote(estimate), /changed/);
+  f.data.positionBinData[0]!.binXAmount = '1000000000';
+  f.calls.cost = 5001;
+  await assert.rejects(f.quote(estimate), /changed/);
+});
+
+test('quote starts its review window after concurrent message and account reads', async t => {
+  const f = fixture();
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
+  t.mock.method(f.connection, 'getMultipleAccountsInfo', async () => {
+    assert.equal(f.calls.fees, 2);
+    t.mock.timers.tick(10_000);
+    return [null];
+  });
+  const { estimate } = await f.quote();
+  assert.equal(Date.parse(estimate.asOf), 11_000);
+  f.calls.fees = 0;
+  t.mock.timers.tick(20_000);
+  await assert.rejects(f.quote(estimate), /expired/);
 });
