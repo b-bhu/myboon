@@ -1,5 +1,5 @@
 
-#dlmm-study .dl-btn.dl-pool-action{border:1px solid var(--gold);background:transparent;color:var(--gold)}
+:is(#dlmm-study,.dl-still) .dl-btn.dl-pool-action{border:1px solid var(--gold);background:transparent;color:var(--gold)}
 /* Scoped to the interactive proposal. Existing frame links open the gallery. */
 body.dl-live{padding:0}
 body.dl-live>:is(.intro,.legend,#out,#audit){display:none}
@@ -167,6 +167,7 @@ body.dl-gallery .frame:target .cap{color:var(--gold)}
 }
 @media(max-width:370px){
  #dlmm-study .dl-scroll{padding-inline:11px}
+ #dlmm-study .dl-create .dl-form{margin-inline:-11px}
  #dlmm-study .dl-bar{padding-inline:9px;gap:5px}
  #dlmm-study .dl-tabs button{font-size:12px}
  #dlmm-study .dl-small{font-size:11px}
@@ -179,86 +180,86 @@ body.dl-gallery .frame:target .cap{color:var(--gold)}
  #dlmm-study .dl-nav button{height:36px}
 }
 /* Reuse the reference table, pool header, chart and amount controls. */
-#dlmm-study .dl-device{--inset:16px}
-#dlmm-study .dl-window{background:var(--ground);border:1px solid var(--edge);border-radius:8px;color:var(--ink);height:42px;font:600 13px var(--sans);padding:0 6px}
-#dlmm-study .dl-discover .dl-ico{width:28px}
-#dlmm-study .dl-table,#dlmm-study .dl-pool .four,#dlmm-study .dl-price{margin-inline:calc(-1 * var(--inset))}
-#dlmm-study .dl-table{--pw:194px;margin-top:6px}
-#dlmm-study .dl-table .pin{padding:0 3px;gap:2px}
-#dlmm-study .dl-table .shead .pin{padding-left:14px}
-#dlmm-study .dl-table .dl-row{gap:4px}
-#dlmm-study .dl-table .dl-ico svg{width:15px;height:15px}
-#dlmm-study .dl-table .dl-tokens svg{width:22px;height:22px}
-#dlmm-study .dl-table .dl-tokens svg+svg{margin-left:-9px}
-#dlmm-study .dl-table .nm b{font-size:13px}
-#dlmm-study .dl-table .nm small{display:block;color:var(--dim)}
-#dlmm-study .dl-count{height:44px;align-self:flex-start;padding-bottom:10px}
-#dlmm-study .dl-table .srow .v{font-size:11px}
-#dlmm-study .dl-table .srow .v:nth-child(6){font-size:10px;width:78px;flex-basis:78px}
-#dlmm-study .dl-table .shead .h:nth-child(6){flex-basis:78px}
-#dlmm-study .dl-table .shead .h:last-child,#dlmm-study .dl-table .srow .v:last-child{flex-basis:88px}
-#dlmm-study .dl-table .shead .h b{font-size:10px}
-#dlmm-study .dl-filter{padding-bottom:8px}
-#dlmm-study .dl-price{margin-top:10px}
-#dlmm-study .dl-price .pnl{width:100%;position:relative}
-#dlmm-study .dl-price [role=button],#dlmm-study .hdr .tch{cursor:pointer}
-#dlmm-study .mc,#dlmm-study .mc svg{width:100%;height:auto!important}
+:is(#dlmm-study,.dl-still) .dl-device{--inset:16px}
+:is(#dlmm-study,.dl-still) .dl-window{background:var(--ground);border:1px solid var(--edge);border-radius:8px;color:var(--ink);height:42px;font:600 13px var(--sans);padding:0 6px}
+:is(#dlmm-study,.dl-still) .dl-discover .dl-ico{width:28px}
+:is(#dlmm-study,.dl-still) .dl-table,:is(#dlmm-study,.dl-still) .dl-pool .four,:is(#dlmm-study,.dl-still) .dl-price{margin-inline:calc(-1 * var(--inset))}
+:is(#dlmm-study,.dl-still) .dl-table{--pw:194px;margin-top:6px}
+:is(#dlmm-study,.dl-still) .dl-table .pin{padding:0 3px;gap:2px}
+:is(#dlmm-study,.dl-still) .dl-table .shead .pin{padding-left:14px}
+:is(#dlmm-study,.dl-still) .dl-table .dl-row{gap:4px}
+:is(#dlmm-study,.dl-still) .dl-table .dl-ico svg{width:15px;height:15px}
+:is(#dlmm-study,.dl-still) .dl-table .dl-tokens svg{width:22px;height:22px}
+:is(#dlmm-study,.dl-still) .dl-table .dl-tokens svg+svg{margin-left:-9px}
+:is(#dlmm-study,.dl-still) .dl-table .nm b{font-size:13px}
+:is(#dlmm-study,.dl-still) .dl-table .nm small{display:block;color:var(--dim)}
+:is(#dlmm-study,.dl-still) .dl-count{height:44px;align-self:flex-start;padding-bottom:10px}
+:is(#dlmm-study,.dl-still) .dl-table .srow .v{font-size:11px}
+:is(#dlmm-study,.dl-still) .dl-table .srow .v:nth-child(6){font-size:10px;width:78px;flex-basis:78px}
+:is(#dlmm-study,.dl-still) .dl-table .shead .h:nth-child(6){flex-basis:78px}
+:is(#dlmm-study,.dl-still) .dl-table .shead .h:last-child,:is(#dlmm-study,.dl-still) .dl-table .srow .v:last-child{flex-basis:88px}
+:is(#dlmm-study,.dl-still) .dl-table .shead .h b{font-size:10px}
+:is(#dlmm-study,.dl-still) .dl-filter{padding-bottom:8px}
+:is(#dlmm-study,.dl-still) .dl-price{margin-top:10px}
+:is(#dlmm-study,.dl-still) .dl-price .pnl{width:100%;position:relative}
+:is(#dlmm-study,.dl-still) .dl-price [role=button],:is(#dlmm-study,.dl-still) .hdr .tch{cursor:pointer}
+:is(#dlmm-study,.dl-still) .mc,:is(#dlmm-study,.dl-still) .mc svg{width:100%;height:auto!important}
 /* The four tabs share a baseline so the reserve split stays in place. */
-#dlmm-study .dl-pool{--base:#38d4b1;--quote:#57adf6}
-#dlmm-study .dl-pool .four small{color:var(--dim)}
-#dlmm-study .dl-price .px{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;letter-spacing:-.65px;min-width:0}
-#dlmm-study .dl-price .px small{font:600 12px var(--sans);letter-spacing:0;white-space:nowrap}
-#dlmm-study .dl-price .px small.up{color:var(--up)}
-#dlmm-study .dl-price .px small.down{color:var(--down)}
-#dlmm-study .dl-day{padding:10px 0 4px;font-size:11px;color:var(--dim)}
-#dlmm-study .dl-day b{font:600 13px var(--mono);color:var(--ink)}
-#dlmm-study .dl-day .dl-row+.dl-row{margin-top:3px}
-#dlmm-study .dl-scale{flex:1;position:relative;background:var(--edge);height:4px;border-radius:5px;margin-inline:4px}
-#dlmm-study .dl-scale:before{content:'';display:block;background:var(--dim);height:100%;width:var(--at);border-radius:inherit}
-#dlmm-study .dl-scale:after{content:'';position:absolute;left:var(--at);top:50%;width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 2px var(--screen);transform:translate(-50%,-50%)}
-#dlmm-study .dl-composition{margin-top:12px;padding-top:15px;border-top:1px solid var(--edge)}
-#dlmm-study .dl-composition h2{font-size:16px}
-#dlmm-study .dl-mix{display:flex;margin:13px 0 8px;height:8px;border-radius:3px;overflow:hidden;background:var(--quote)}
-#dlmm-study .dl-mix i{background:var(--base);border-right:3px solid var(--screen)}
-#dlmm-study .dl-reserve{display:grid;align-items:center;grid-template-columns:24px auto 1fr auto;gap:9px;min-height:40px;font-size:14px}
-#dlmm-study .dl-reserve svg{width:24px}
-#dlmm-study .dl-reserve strong{font:600 14px var(--mono)}
-#dlmm-study .dl-reserve span{font:bold 12px var(--mono);color:var(--base)}
-#dlmm-study .dl-reserve:last-child span{color:var(--quote)}
-#dlmm-study .dl-plot{padding-top:10px}
-#dlmm-study .dl-readout{min-height:65px}
-#dlmm-study .dl-readout b{display:block;margin-top:3px;font-size:22px;letter-spacing:-.4px}
-#dlmm-study .dl-plot-side{text-align:right;display:flex;flex-direction:column;align-items:end}
-#dlmm-study .dl-plot-side span{font:600 15px var(--mono)}
-#dlmm-study .dl-plot-side button{font-size:12px;padding:3px 0;color:var(--gold)}
-#dlmm-study .dl-plot-side button:disabled{opacity:1;color:var(--dim);cursor:default}
-#dlmm-study .dl-bars{position:relative;display:flex;align-items:end;gap:3px;height:218px;border-bottom:1px solid var(--edge);background:repeating-linear-gradient(to top,transparent 0 calc(25% - 1px),var(--line) calc(25% - 1px) 25%)}
-#dlmm-study .dl-bars i{flex:1;min-width:0;background:#22a0c4;border-radius:2px 2px 0 0}
-#dlmm-study .dl-bars.dl-depth{gap:1px}
-#dlmm-study .dl-depth i{background:var(--quote);border-radius:1px 1px 0 0}
-#dlmm-study .dl-depth .dl-right{background:var(--base)}
-#dlmm-study .dl-bars .dl-marker{position:relative;background:var(--ink)}
-#dlmm-study .dl-marker:before{content:'';position:absolute;bottom:0;left:50%;height:214px;border-left:1px dashed var(--ink)}
-#dlmm-study .dl-bars .dl-picked{background:var(--gold);position:relative}
-#dlmm-study .dl-bars .dl-picked:after{content:'';position:absolute;top:-4px;left:50%;width:8px;height:8px;transform:translateX(-50%);background:var(--gold);box-shadow:0 0 0 2px var(--screen);border-radius:50%}
-#dlmm-study .dl-bars input{position:absolute;inset:0;width:100%;height:100%;margin:0;cursor:crosshair;opacity:0;touch-action:pan-y;appearance:none}
-#dlmm-study .dl-bars input::-webkit-slider-thumb{appearance:none;width:5px;height:100%}
-#dlmm-study .dl-bars:focus-within{outline:1px solid var(--dim);outline-offset:3px}
-#dlmm-study .dl-axis{display:flex;justify-content:space-between;color:var(--dim);font:11px var(--mono);margin-top:9px}
-#dlmm-study .dl-depth+.dl-axis span:nth-child(2){color:var(--ink)}
-#dlmm-study .dl-legend{min-height:42px;font-size:12px;color:var(--dim)}
-#dlmm-study .dl-legend:has(.dl-key-x){justify-content:center;gap:22px}
-#dlmm-study .dl-key-x:before,#dlmm-study .dl-key-y:before{content:'';display:inline-block;width:9px;height:9px;background:var(--base);border-radius:2px;margin-right:6px}
-#dlmm-study .dl-key-y:before{background:var(--quote)}
+:is(#dlmm-study,.dl-still) .dl-pool{--base:#38d4b1;--quote:#57adf6}
+:is(#dlmm-study,.dl-still) .dl-pool .four small{color:var(--dim)}
+:is(#dlmm-study,.dl-still) .dl-price .px{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;letter-spacing:-.65px;min-width:0}
+:is(#dlmm-study,.dl-still) .dl-price .px small{font:600 12px var(--sans);letter-spacing:0;white-space:nowrap}
+:is(#dlmm-study,.dl-still) .dl-price .px small.up{color:var(--up)}
+:is(#dlmm-study,.dl-still) .dl-price .px small.down{color:var(--down)}
+:is(#dlmm-study,.dl-still) .dl-day{padding:10px 0 4px;font-size:11px;color:var(--dim)}
+:is(#dlmm-study,.dl-still) .dl-day b{font:600 13px var(--mono);color:var(--ink)}
+:is(#dlmm-study,.dl-still) .dl-day .dl-row+.dl-row{margin-top:3px}
+:is(#dlmm-study,.dl-still) .dl-scale{flex:1;position:relative;background:var(--edge);height:4px;border-radius:5px;margin-inline:4px}
+:is(#dlmm-study,.dl-still) .dl-scale:before{content:'';display:block;background:var(--dim);height:100%;width:var(--at);border-radius:inherit}
+:is(#dlmm-study,.dl-still) .dl-scale:after{content:'';position:absolute;left:var(--at);top:50%;width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 2px var(--screen);transform:translate(-50%,-50%)}
+:is(#dlmm-study,.dl-still) .dl-composition{margin-top:12px;padding-top:15px;border-top:1px solid var(--edge)}
+:is(#dlmm-study,.dl-still) .dl-composition h2{font-size:16px}
+:is(#dlmm-study,.dl-still) .dl-mix{display:flex;margin:13px 0 8px;height:8px;border-radius:3px;overflow:hidden;background:var(--quote)}
+:is(#dlmm-study,.dl-still) .dl-mix i{background:var(--base);border-right:3px solid var(--screen)}
+:is(#dlmm-study,.dl-still) .dl-reserve{display:grid;align-items:center;grid-template-columns:24px auto 1fr auto;gap:9px;min-height:40px;font-size:14px}
+:is(#dlmm-study,.dl-still) .dl-reserve svg{width:24px}
+:is(#dlmm-study,.dl-still) .dl-reserve strong{font:600 14px var(--mono)}
+:is(#dlmm-study,.dl-still) .dl-reserve span{font:bold 12px var(--mono);color:var(--base)}
+:is(#dlmm-study,.dl-still) .dl-reserve:last-child span{color:var(--quote)}
+:is(#dlmm-study,.dl-still) .dl-plot{padding-top:10px}
+:is(#dlmm-study,.dl-still) .dl-readout{min-height:65px}
+:is(#dlmm-study,.dl-still) .dl-readout b{display:block;margin-top:3px;font-size:22px;letter-spacing:-.4px}
+:is(#dlmm-study,.dl-still) .dl-plot-side{text-align:right;display:flex;flex-direction:column;align-items:end}
+:is(#dlmm-study,.dl-still) .dl-plot-side span{font:600 15px var(--mono)}
+:is(#dlmm-study,.dl-still) .dl-plot-side button{font-size:12px;padding:3px 0;color:var(--gold)}
+:is(#dlmm-study,.dl-still) .dl-plot-side button:disabled{opacity:1;color:var(--dim);cursor:default}
+:is(#dlmm-study,.dl-still) .dl-bars{position:relative;display:flex;align-items:end;gap:3px;height:218px;border-bottom:1px solid var(--edge);background:repeating-linear-gradient(to top,transparent 0 calc(25% - 1px),var(--line) calc(25% - 1px) 25%)}
+:is(#dlmm-study,.dl-still) .dl-bars i{flex:1;min-width:0;background:#22a0c4;border-radius:2px 2px 0 0}
+:is(#dlmm-study,.dl-still) .dl-bars.dl-depth{gap:1px}
+:is(#dlmm-study,.dl-still) .dl-depth i{background:var(--quote);border-radius:1px 1px 0 0}
+:is(#dlmm-study,.dl-still) .dl-depth .dl-right{background:var(--base)}
+:is(#dlmm-study,.dl-still) .dl-bars .dl-marker{position:relative;background:var(--ink)}
+:is(#dlmm-study,.dl-still) .dl-marker:before{content:'';position:absolute;bottom:0;left:50%;height:214px;border-left:1px dashed var(--ink)}
+:is(#dlmm-study,.dl-still) .dl-bars .dl-picked{background:var(--gold);position:relative}
+:is(#dlmm-study,.dl-still) .dl-bars .dl-picked:after{content:'';position:absolute;top:-4px;left:50%;width:8px;height:8px;transform:translateX(-50%);background:var(--gold);box-shadow:0 0 0 2px var(--screen);border-radius:50%}
+:is(#dlmm-study,.dl-still) .dl-bars input{position:absolute;inset:0;width:100%;height:100%;margin:0;cursor:crosshair;opacity:0;touch-action:pan-y;appearance:none}
+:is(#dlmm-study,.dl-still) .dl-bars input::-webkit-slider-thumb{appearance:none;width:5px;height:100%}
+:is(#dlmm-study,.dl-still) .dl-bars:focus-within{outline:1px solid var(--dim);outline-offset:3px}
+:is(#dlmm-study,.dl-still) .dl-axis{display:flex;justify-content:space-between;color:var(--dim);font:11px var(--mono);margin-top:9px}
+:is(#dlmm-study,.dl-still) .dl-depth+.dl-axis span:nth-child(2){color:var(--ink)}
+:is(#dlmm-study,.dl-still) .dl-legend{min-height:42px;font-size:12px;color:var(--dim)}
+:is(#dlmm-study,.dl-still) .dl-legend:has(.dl-key-x){justify-content:center;gap:22px}
+:is(#dlmm-study,.dl-still) .dl-key-x:before,:is(#dlmm-study,.dl-still) .dl-key-y:before{content:'';display:inline-block;width:9px;height:9px;background:var(--base);border-radius:2px;margin-right:6px}
+:is(#dlmm-study,.dl-still) .dl-key-y:before{background:var(--quote)}
 @media(max-width:388px){
- #dlmm-study .dl-price .px{font-size:21px;gap:4px}
- #dlmm-study .dl-price .px small{font-size:11px}
- #dlmm-study .dl-price .pt .cs{gap:4px}
- #dlmm-study .dl-price .tfb{width:56px}
- #dlmm-study .dl-price .mt{width:76px}
- #dlmm-study .dl-bars{height:198px}
- #dlmm-study .dl-marker:before{height:194px}
- #dlmm-study .dl-pool .four{padding:0 6px}
+ :is(#dlmm-study,.dl-still) .dl-price .px{font-size:21px;gap:4px}
+ :is(#dlmm-study,.dl-still) .dl-price .px small{font-size:11px}
+ :is(#dlmm-study,.dl-still) .dl-price .pt .cs{gap:4px}
+ :is(#dlmm-study,.dl-still) .dl-price .tfb{width:56px}
+ :is(#dlmm-study,.dl-still) .dl-price .mt{width:76px}
+ :is(#dlmm-study,.dl-still) .dl-bars{height:198px}
+ :is(#dlmm-study,.dl-still) .dl-marker:before{height:194px}
+ :is(#dlmm-study,.dl-still) .dl-pool .four{padding:0 6px}
  #dlmm-study .dl-pool .four small{font-size:10px}
  #dlmm-study .dl-pool .four b{font-size:13px}
  #dlmm-study .dl-readout b{font-size:19px}
@@ -316,8 +317,9 @@ body.dl-gallery .frame:target .cap{color:var(--gold)}
 :is(#dlmm-study,.dl-still) .dl-swipe:disabled svg{stroke:var(--dim)}
 :is(#dlmm-study,.dl-still) .dl-swipe:disabled b{color:var(--dim)}
 :is(#dlmm-study,.dl-still) .dl-swipe:disabled::before{display:none}
-:is(#dlmm-study,.dl-still) .dl-holding{display:block;width:100%;border-bottom:1px solid var(--edge);padding:16px 0}
-:is(#dlmm-study,.dl-still) .dl-holding .dl-small{margin-top:8px;flex-wrap:wrap}
+:is(#dlmm-study,.dl-still) .dl-holding{display:block;width:100%;min-height:46px}
+:is(#dlmm-study,.dl-still) .dl-holding .dl-small{flex-wrap:wrap}
+:is(#dlmm-study,.dl-still) .dl-holding :is(b,span span){color:var(--ink)}
 :is(#dlmm-study,.dl-still) .dl-holding .dl-small span{font:12px var(--mono)}
 
 /* One expandable portfolio inside the Meteora app. */
@@ -377,3 +379,32 @@ body.dl-gallery .frame:target .cap{color:var(--gold)}
  :is(#dlmm-study,.dl-still) .dl-window{padding:0;font-size:12px}
  :is(#dlmm-study,.dl-still) .dl-discover .dl-row{gap:4px}
 }
+/* The pool action rests on the same surface as pool composition. */
+:is(#dlmm-study,.dl-still) .dl-pool + .dl-bottom,.sticky.dl-pool-cta{background:transparent;border:0;box-shadow:none}
+:is(#dlmm-study,.dl-still) .dl-note .dl-link{display:block}
+:is(#dlmm-study,.dl-still) .dl-refund{font-size:12px;color:var(--dim);margin-bottom:8px;line-height:1.5}
+:is(#dlmm-study,.dl-still) .dl-refund span{margin-inline:4px}
+:is(#dlmm-study,.dl-still) .dl-net{font-weight:600;color:var(--ink);flex-wrap:wrap;gap:5px}
+:is(#dlmm-study,.dl-still) .dl-net small{color:var(--dim);font-size:11px;font-weight:400}
+:is(#dlmm-study,.dl-still) .dl-update{color:var(--gold);font-size:13px;margin-bottom:10px}
+.dl-transaction:empty{display:none}
+.dl-transaction,.dl-veil{position:absolute;inset:0;z-index:10}
+.dl-veil{background:rgba(3,31,44,.66);z-index:0}
+.dl-progress{position:absolute;bottom:0;inset-inline:0;max-height:100%;overflow:auto;background:var(--screen);border-radius:18px 18px 0 0;border-top:1px solid var(--edge);padding:9px 18px max(18px,env(safe-area-inset-bottom))}
+.dl-progress .dl-grip{width:42px;height:4px;background:var(--edge);border-radius:6px;margin:0 auto 14px}
+.dl-progress>.dl-row{min-height:40px;padding-right:44px;position:relative}
+:is(#dlmm-study,.dl-still) .dl-progress:focus{outline:none}
+:is(#dlmm-study,.dl-still) .dl-progress .dl-dismiss{position:absolute;right:0;display:grid;place-items:center;font-size:24px;font-weight:400;width:40px;height:40px;color:var(--dim);border-radius:50%;background:var(--ground)}
+.dl-progress .dl-caption{margin:3px 0 12px}
+.dl-progress ol{border-block:1px solid var(--edge);list-style:none;padding:10px 0;margin:14px 0}
+.dl-progress li{position:relative;display:flex;align-items:center;gap:12px;min-height:40px;color:var(--dim);font-size:14px}
+.dl-progress li>span{border:1.5px solid var(--edge);border-radius:50%;height:18px;width:18px;display:grid;place-items:center}
+.dl-progress li.complete>span{border:0;color:var(--walletCore);background:var(--up)}
+.dl-progress li.current{font-weight:600;color:var(--ink)}
+.dl-progress li.current>span{border:2px solid var(--edge);border-top-color:var(--gold);border-right-color:var(--gold)}
+:is(#dlmm-study,.dl-still) .dl-progress .dl-outcome{display:flex;align-items:center;justify-content:center;gap:9px;min-height:56px;border:1px solid var(--gold);border-radius:8px;width:100%;margin-top:14px;color:var(--gold);font-size:15px;font-weight:600}
+:is(#dlmm-study,.dl-still) .dl-progress .dl-outcome:disabled{background:var(--ground);border-color:var(--edge);color:var(--dim);cursor:default}
+:is(#dlmm-study,.dl-still) .dl-progress .dl-outcome.done{color:var(--ink);border-color:var(--up);background:color-mix(in srgb,var(--up) 9%,transparent)}
+.dl-outcome.done svg{color:var(--up)}
+@keyframes dl-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:no-preference){#dlmm-study .dl-progress li.current>span{animation:dl-spin .8s linear infinite}}

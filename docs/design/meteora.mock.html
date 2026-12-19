@@ -435,7 +435,7 @@ frame('Pools','same pair',()=>phone(poolsTop()+POOLS.slice(2,10).map(prow).join(
  ${[['0.03% · bin 2','$1.05K','0.16%','$2.64M','$648K','best fee/TVL'],['0.5% · bin 50','$470','0.10%','$102K','$480K','new']].map(r=>`<div class="prow" style="padding:0;grid-template-columns:1fr 50px 50px 50px 50px"><div class="nm" style="padding:0"><b style="font-size:14px">${r[0]}</b><small>${r[5]}</small></div><span class="n k">${r[1]}</span><span class="n k">${r[2]}</span><span class="n">${r[3]}</span><span class="n">${r[4]}</span></div>`).join('')}`)),{
  s:'The sheet is two rows because the pair has two tiers; it reuses the list columns, window labels included, so there is nothing new to learn. The list stays visible behind it.',p:'Same-pair sheet.'});
 
-/* Pool detail (redesigned 12 Dec 2026): no More section; the app's own candle chart; recent trades under it */
+/* Pool detail */
 function poolChart(mode='candles') {
   return marketChart.panel(marketChart.chart({h:252,mode}),{mode});
 }
@@ -450,22 +450,12 @@ function shortcutPool(){
   const chart=marketChart.panel(marketChart.chart({h:252,mode:'candles',formatPrice}),{price:formatPrice(59.88)});
   const header=tallHdr(hdr(pTitle(name,fee,Math.round(parseFloat(fee)*100),1),dStar+profile(3)));
   const stats=`<div class="four"><div><small>Fees 24h</small><b>${selected==='sol'?'$3.3K':'—'}</b></div><div><small>Fee/TVL 24h</small><b>${selected==='sol'?'0.16%':'—'}</b></div><div><small>Volume 24h</small><b>${volume}</b></div><div><small>TVL now</small><b>${tvl}</b></div></div>`;
-  const trades=TRD.slice(0,5).map(([side,amount,,total,age,id],i)=>{
-    const rate=price*(1+.0001*i);
-    return trRow([side,amount.replace('KAI',token),rate.toFixed(4),'$'+(rate*parseFloat(amount)).toFixed(3),age,id]);
-  }).join('');
-  return phone(header+stats+chart+`<div class="sech">Token safety</div><small>${token} · ${quote} · Sample pool</small><div class="sech">Recent trades</div>`+trades,
-    '<div class="sticky"><button class="btn dis">Connect your Solana wallet to create Meteora positions</button></div>');
+  return phone(header+stats+chart,dCta(false));
 }
-frame('Pool detail','top',shortcutPool,{
- s:'The pool screen reworked on 12 Dec 2026. The header has two lines: the pair name with a tier-count tag beside it (the same tag the list uses; tap opens the Other tiers sheet) and the fee and bin step under it; star and profile stay on the right. The price block under the header and its window dropdown are gone: the price now sits on the left of the chart toolbar, so the four numbers (fees, fee/TVL, volume, TVL; they read the default window (24h)) start right under the header. Then the chart panel: price on the left, the candle interval as a dropdown at the far right with the candles/line switch next to it, then the candles with volume and the current-price label. Then your positions here and Recent trades. Create position stays pinned.',
- b:'The four numbers on the pool screen.',p:'No More section (Bibhu, 12 Dec 2026); the app\'s current chart in place of the liquidity-beside-price chart; Recent trades under the chart; your positions rows; other-tiers link; sticky Create position with cost line.',
- n:'Chart data: Meteora OHLCV (5m, 1h, 4h; the last 72 candles) and the pool price. Trades: #1186 (pool address). What moved out with More: dynamic, max and protocol fee, farm, the two token rows, pool address, created date, meteora.ag link.'});
-frame('Pool detail','no positions',()=>phone(dHdr()+dFour()+dBody({nopos:true}),dCta(false)),{
- s:'Same screen when you have no position in this pool: the "Your positions here" section is not drawn, so Recent trades rise under the chart and fill the space the empty section would leave. This is the screen most visitors see.',
- p:'That the section disappears instead of showing an empty message.'});
-frame('Pool detail','line chart',()=>phone(dHdr()+dFour()+`${poolChart('line')}`+tradesSec('SOL'),dCta(false)),{
- s:'Line mode, same block: the toolbar highlights the line icon and the chart draws the close of each candle as one line with the volume bars beneath.',p:'Nothing new; the existing line mode.'});
+if(new URLSearchParams(location.search).has('pool'))frame('Pool detail','top',shortcutPool,{s:'Sample pool selected from Markets.'});
+else example('Pool detail','top','pool','pool','Create a position from the footer. Use the avatar for all positions or select a pool row to focus one.');
+example('Pool detail','no positions','poolEmpty','pool','When the pool has no positions, composition follows the chart.');
+example('Pool detail','line chart','poolLine','pool','Line view uses the same pool actions.');
 /* ---- pool detail: More open, other tiers, loading, could not load ---- */
 const dStar=`<button class="ib" style="margin:0" aria-label="Favourite" data-p><svg viewBox="0 0 24 24" style="stroke:var(--gold);fill:var(--gold)"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></svg></button>`;
 const pTitle=(pair,fee,bin,n,names,risk)=>`<div style="display:flex;flex-direction:column;min-width:0;gap:2px"><h1>${pair}<span class="tch" data-p aria-label="${n} fee tiers. Open the other tiers">${LAYERS}${n}</span></h1><small style="font:11px var(--mono);color:var(--dim);display:flex;align-items:center;gap:6px">${fee} · bin ${bin}${risk?`<button class="chip sm" data-p style="${risk==='high'?'border-color:var(--ink);color:var(--ink)':''}" aria-label="Token risk: ${risk}. Open the safety details">${risk==='high'?'High risk':'Medium risk'}</button>`:''}</small></div>`;
@@ -474,12 +464,11 @@ const dHdr=()=>tallHdr(hdr(pTitle('SOL / USDC','0.04%',4,15,'Wrapped SOL · USD 
 
 const dFour=()=>`<div class="four" data-b><div><small>Fees 2h</small><b>$1.1K</b></div><div><small>Fee/TVL 2h</small><b>0.03%</b></div><div><small>Volume 2h</small><b>$2.9M</b></div><div><small>TVL now</small><b>$3.68M</b></div></div>`;
 
-const tradesSec=tok=>`<div class="sech" data-p><span>Recent trades</span></div>`+TRD.slice(0,8).map(trRow).join('').replace(/KAI/g,tok);
 const dBody=(o={})=>`${poolChart()}`
  +(o.nopos?'':`<div class="sech" data-p><span>Your positions here</span><span>2</span></div>`
  +`<div class="lrow" data-p style="border-top:0"><span class="a">59.66 – 61.31</span>${tag('In range','ok')}<span class="b">$8.11</span><span class="b">›</span></div>`
- +`<div class="lrow" data-p><span class="a">55.00 – 58.00</span>${tag('Out of range','bad')}<span class="b">$4.29</span><span class="b">›</span></div>`)
- +tradesSec('SOL');const dCta=(dis,line)=>`<div class="sticky"><p data-p>${line||'Needs about 0.044 SOL, 0.042 comes back when you close.'}</p><button class="btn ${dis?'dis':''}">Create position</button></div>`;
+ +`<div class="lrow" data-p><span class="a">55.00 – 58.00</span>${tag('Out of range','bad')}<span class="b">$4.29</span><span class="b">›</span></div>`);
+const dCta=(dis,line)=>`<div class="sticky dl-pool-cta">${line?'<p>'+line+'</p>':''}<button class="btn ${dis?'dis':''}">Create position</button></div>`;
 const tierRows=[['0.01% · bin 1','$123','0.09%','$907K','$139K',''],['0.05% · bin 50','$61','0.06%','$210K','$110K',''],['0.1% · bin 10','$1.07K','0.05%','$2.1M','$2.15M',''],['0.2% · bin 20','$520','0.04%','$262K','$1.31M',''],['0.04% · bin 4','$1.1K','0.03%','$2.9M','$3.68M','this pool'],['0.3% · bin 30','$14','0.02%','$31K','$70K','']];
 frame('Pool detail','other tiers',()=>phone(dHdr()+dFour()+dBody(),sheet(`<h3>SOL / USDC <span class="dim" style="font-size:14px;font-weight:400">15 tiers · window 2h</span></h3>
  <div class="colh" style="padding:0;margin-top:4px;grid-template-columns:1fr 50px 50px 50px 50px"><span><b>Tier</b></span><span><b>Fees</b><i>2h</i></span><span class="on"><b>Fee/TVL</b><i>2h</i></span><span><b>Vol</b><i>2h</i></span><span><b>TVL</b><i>now</i></span></div>
@@ -492,7 +481,7 @@ frame('Pool detail','loading',()=>phone(dHdr()
   +`<div class="four">${[1,2,3,4].map(()=>`<div><div class="sk" style="height:10px;width:60%;margin-bottom:6px"></div><div class="sk" style="height:16px;width:80%"></div></div>`).join('')}</div>`
  +`<div style="padding:0 12px;flex:0 0 auto"><div class="sk" style="height:296px;border-radius:8px"></div></div>`
  +`<div class="sech"><span>Your positions here</span></div>${skRow()}${skRow()}`,
- `<div class="sticky"><p><span class="sk" style="display:inline-block;height:12px;width:60%"></span></p><button class="btn dis">Create position</button></div>`),{
+ dCta(true)),{
  s:'The header is real because the pair and tier come from the route (and the star and profile do not need the pool). Everything else is skeleton rows in the exact places and sizes of the loaded screen, so nothing jumps: price, window, the four numbers, a 296px chart block and two position rows. No spinner. Create position is shown but disabled.',
  p:'Skeleton on the same layout as the loaded screen. Create stays disabled until the pool loads.'});
 frame('Pool detail','could not load',()=>phone(dHdr()+`<div class="note-row"><div class="tx"><b>Could not load this pool</b><small>Showing the last data from 2 min ago</small></div><button class="btn s">Retry</button></div><div style="opacity:.55;display:flex;flex-direction:column;flex:1;overflow:hidden">${dFour()+dBody()}</div>`,dCta(true,'Refresh the pool to continue.')),{
@@ -503,45 +492,6 @@ frame('Pool detail','could not load, no data yet',()=>phone(dHdr()+`<div class="
  s:'With no earlier data there is nothing to dim: the real header (pair and tier from the route) and one short message with Retry, centred in the space that is left. No Create bar, because there is nothing to create against. Pull to refresh works here too.',
  b:'A could-not-load state for the pool screen. [Bibhu decided: 2026-12-09]',
  p:'The exact wording and the centred layout.'});
-/* ---- pool detail, long-tail pool: token safety (#1185) and recent trades (#1186), proposed 11 Dec 2026 ---- */
-const kHdr=risk=>tallHdr(hdr(pTitle('KAI / USDC','0.2%',20,3,'Kai · USD Coin',risk),dStar+profile(3)));
-const kFour=()=>`<div class="four" data-b><div><small>Fees 2h</small><b>$214</b></div><div><small>Fee/TVL 2h</small><b>0.21%</b></div><div><small>Volume 2h</small><b>$102K</b></div><div><small>TVL now</small><b>$104K</b></div></div>`;
-const kBody=()=>dBody().replace('Other SOL / USDC tiers (14)','Other KAI / USDC tiers (2)').replace(/(\d) SOL/g,'$1 KAI');
-const safeFlag=t=>`<div class="mrow" data-p><span class="k">${t}</span>${tag('Watch')}</div>`;
-const safeFact=(k,v)=>`<div class="mrow" data-p><span class="k">${k}</span><span class="v">${v}</span></div>`;
-const safeGroup=state=>{
- const head=`<div class="mg" data-p>Token safety · KAI<span style="margin-left:auto">via CoinGecko</span></div>`;
- if(state==='loading')return head+[1,2,3,4,5].map(()=>`<div class="mrow"><div class="sk" style="height:12px;width:42%"></div><span class="k"></span><div class="sk" style="height:12px;width:18%"></div></div>`).join('');
- if(state==='off')return head+`<div class="mrow t" data-p><span class="k">Could not check this token</span><button class="link">Retry</button></div>`;
- return head+`<div class="mrow t" data-p><span class="sym">Medium risk</span><span class="k"></span><span class="v">2 things to watch</span></div>`
-  +safeFlag('Fewer than 200 holders')+safeFlag('Low GeckoTerminal score')
-  +safeFact('Holders','180')+safeFact('Top 10 wallets hold','31.4%')+safeFact('Mint authority','Renounced')+safeFact('Freeze authority','Renounced')+safeFact('Trust score','22 / 100')+safeFact('Official links','Website');};
-const safeSheet=state=>phone(kHdr(state==='ok'?'medium':null)+kFour()+kBody(),sheet(`<div style="margin:0 -12px">${safeGroup(state)}</div>`));
-frame('Pool detail','risk tag next to the price',()=>phone(kHdr('high')+kFour()+kBody(),dCta(false)),{
- s:'On a pool whose token reads medium or high risk, a small tag sits on the second header line, after the fee and bin step: "Medium risk" (dim outline) or "High risk" (bone outline). A low or unknown read shows nothing, so a normal pool looks exactly as it does today. Tapping the tag opens the Token safety sheet. Create position is not blocked and carries no extra step: the tag is information, not a gate.',
- p:'The tag, where it sits, its two looks, and that low or unknown shows nothing. The colour rule keeps red for in or out of range and rising or falling, so risk uses the outline weight only.',
- n:'Pool KAI / USDC is a made-up long-tail pool. Safety is about the token, not the pool: the token address goes to the token safety route.'});
-frame('Pool detail','token safety',()=>safeSheet('ok'),{
- s:'A bottom sheet opened from the risk tag, the same sheet component as Other tiers. Title line "Token safety · KAI" with "via CoinGecko" on the right, a 40px summary row (the level and how many things to watch), one 28px row per flag with a "Watch" tag, then six fact rows (holders, share held by the top 10 wallets, mint authority, freeze authority, trust score, official links). The pool screen stays visible behind it.',
- p:'The sheet, its order (summary, flags, facts) and the six facts. It replaces the old More section as the home of this information.',
- n:'API: token safety, by token address (global route, not under Meteora).'});
-frame('Pool detail','token safety loading',()=>safeSheet('loading'),{
- s:'The sheet title is real; five skeleton rows hold the space of the facts so nothing jumps. The price-row tag is absent until the read returns.',p:'Skeleton for the sheet.'});
-frame('Pool detail','token safety unavailable',()=>safeSheet('off'),{
- s:'One 40px row says "Could not check this token" with a Retry link. Nothing else changes and Create position stays enabled: not being able to read safety never blocks the pool.',p:'The wording and that Create stays enabled.'});const TRD=[['Buy','2.40 KAI','59.9','$143.7','12s','Fr5g…u1'],['Sell','0.31 KAI','59.9','$18.6','41s','7Hk2…Qp'],['Buy','0.05 KAI','59.9','$3.0','1m','Fr5g…u1'],['Buy','11.2 KAI','59.8','$670.7','2m','9aXc…m4'],['Sell','4.00 KAI','59.9','$239.5','3m','Bq1v…Zr'],['Buy','0.82 KAI','59.9','$49.1','5m','3dLw…8e'],['Sell','1.50 KAI','60.0','$89.8','6m','7Hk2…Qp'],['Buy','0.19 KAI','59.9','$11.4','8m','Tn6y…c2'],['Sell','0.60 KAI','59.9','$35.9','9m','Fr5g…u1'],['Buy','2.20 KAI','59.8','$131.7','11m','Xe4p…Wk']];
-const trRow=t=>`<div class="lrow" style="height:52px"><span class="tag" style="${t[0]==='Buy'?'border-color:var(--ink);color:var(--ink)':''}">${t[0]}</span><div style="flex:1;min-width:0"><b style="display:block;font:600 13px var(--mono)">${t[1]}</b><small style="font:11px var(--mono);color:var(--faint)">at ${t[2]} · ${t[5]}</small></div><div style="text-align:right"><b style="display:block;font:600 13px var(--mono)">${t[3]}</b><small style="font:11px var(--mono);color:var(--faint)">${t[4]} ago</small></div></div>`;
-const trFrame=state=>phone(kHdr()+`<div class="sech" data-p><span>Recent trades</span></div>`
- +(state==='loading'?Array.from({length:7},()=>`<div class="lrow" style="height:52px"><div class="sk" style="height:18px;width:32px"></div><div style="flex:1"><div class="sk" style="height:12px;width:40%;margin-bottom:6px"></div><div class="sk" style="height:10px;width:55%"></div></div><div class="sk" style="height:14px;width:16%"></div></div>`).join('')
-  :state==='empty'?`<div class="note-row" data-p><div class="tx"><b>No trades in the last 24 hours</b></div></div>`
-  :state==='off'?`<div class="note-row" data-p><div class="tx"><b>Could not load trades</b></div><button class="btn s">Retry</button></div>`
-  :TRD.map(trRow).join('')),dCta(false));
-frame('Pool detail','recent trades',()=>trFrame('ok'),{
- s:'A new section at the bottom of the pool screen, under Your positions and the other-tiers row (this frame is scrolled to the bottom; the header and Create position stay pinned). A 32px section line says "Recent trades". Each row is 52px: a Buy or Sell tag (Buy in bone, Sell dim), the amount of the pool\'s token and the price it traded at plus the trader\'s short address, and on the right the dollar value and how long ago. Newest first, up to 20 rows, refreshed about every 15 seconds while the screen is open.',
- p:'The section, the row and its fields. Showing the trader address is my addition.',
- n:'API: #1186 (GET /meteora/pools/:address/trades). Trades CoinGecko marks as odd are left out.'});
-frame('Pool detail','recent trades loading',()=>trFrame('loading'),{s:'Seven skeleton rows on the row grid; the section line stays.',p:'Skeleton for the section.'});
-frame('Pool detail','recent trades empty',()=>trFrame('empty'),{s:'One neutral 48px row. A quiet pool is normal, not an error.',p:'The wording.'});
-frame('Pool detail','recent trades could not load',()=>trFrame('off'),{s:'One 48px row with Retry in the place of the list. The rest of the pool screen is untouched and Create position stays enabled.',p:'The wording and Retry.'});
 /* The walkthrough paints these states with the same components as the live demo. */
 const WAL='<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/></svg>';
 function example(group,name,example,step,caption){
@@ -565,51 +515,26 @@ createExample('typing a price: snaps to a bin','narrow','The price fields and ha
 createExample('blocked','blocked','An unavailable quote leaves a retry action and preserves the form.');
 createExample('review before signing','setup','Any nonrefundable setup fee appears before the swipe.');
 createExample('processing','processing','A completed swipe locks the action while confirmation is pending.');
-frame('Create position','done',()=>phone(dHdr()+dFour()+dBody(),sheet(`<div class="note-row" style="margin:0 -12px"><div class="tx"><b>Position created</b><small>2.00 USDC in SOL / USDC, live now</small></div></div>
- <div style="padding:12px 0 0"><div class="lrow" style="border:0;padding:0"><span class="a">55.89 – 59.88</span>${tag('In range','ok')}</div>${rbar(55.89,59.88,59.88)}<div style="height:12px"></div><button class="btn" data-p>View position</button><div style="height:8px"></div><button class="btn ghost">Back to pool</button></div>`)),{
- b:'Success stays in the same sheet. [Bibhu: 10 Dec 2026]',
- s:'Success stays in the same sheet (Bibhu, 10 Dec 2026): the form collapses to a 48px neutral strip, the range with its In range tag and bar, and the two things the LP wants next. No big icon, no green fill, no pool list. "Your positions here" on the pool screen behind updates.',p:'"View position" opens Your positions in Meteora. "Back to pool" closes the sheet.'});
+createExample('done','created','The confirmation stays in place. Tap Position created to dismiss it and see the updated pool.');
 
 /* Your Meteora */
-const shell=(inner,extra)=>`<div class="phone">${stat()}<div class="wh"><div class="wm">my<small>BOON</small></div><div class="ph">wallet action panel: unchanged</div></div><div class="panel">${inner}</div>${extra||''}</div>`;
-const mHdr=hdr(`<h1 data-p>${MK}Meteora</h1>`);
-const totals=(a,b,c,z)=>`<div class="tot"><div><small>Value</small><b>${a}</b></div><div><small>Fees</small><b>${b}</b></div><div data-p><small>P&amp;L</small><b class="${z?'':'up'}">${c}</b></div><button class="i" aria-label="What these count">ⓘ</button></div>`;
-const posRow=(min,max,price,inR,yld,why)=>`<div class="prw" data-p><div class="l"><div class="l1"><span>${min.toFixed(2)}–${max.toFixed(2)}</span>${tag(inR?'In range':'Out of range',inR?'ok':'bad')}<span class="y">${yld}</span></div>${rbar(min,max,price)}${why?`<div class="why">${why}</div>`:''}</div><div class="a"><button class="btn s ghost" style="padding:0 8px">Manage</button><button class="btn s ghost" style="padding:0;width:40px" aria-label="Add liquidity">＋</button></div></div>`;
-const grp=(n,meta,val,fee)=>`<div class="grow" data-p><b>${n}</b><small>${meta}</small><span class="sp"></span><div class="val">${val}<small>fees ${fee}</small></div></div>`;
-const posList=()=>grp('SOL / USDC','0.04% · 2 pos · now 59.88','$12.40','$0.09')+posRow(59.66,61.31,59.88,true,'0.2% / 24h')+posRow(55,58,59.88,false,'no fees','Price 59.88 is above your range: you hold only USDC and earn no fees.')
- +grp('ANT / USDC','0.5% · 2 pos · now 115.90','$7.75','$0.12')+posRow(112,118,115.9,true,'0.5% / 24h')+posRow(105,111,115.9,false,'no fees','Price 115.90 is above your range: you hold only USDC and earn no fees.')
- +grp('STRK / SOL','0.2% · 1 pos · now 0.00088','$4.10','$0.02');
 example('Your Meteora','with positions','book','positions','Select the avatar to see all open positions in Meteora. Expand a row to manage that position.');
 example('Your Meteora','empty','noPositions','positions','Browse pools when the wallet has no open positions.');
 example('Your Meteora','position details','position','positions','One open position uses the same layout as a larger portfolio.');
 
 /* Manage */
-function mgSheet(kind,o={}){
-  const on={claim:0,remove:1,close:2}[kind];
-  const head=`<div style="display:flex;align-items:center;gap:8px;height:32px"><h3 style="flex:1">Manage</h3><span style="font:13px var(--mono)">59.66–61.31</span>${tag('In range','ok')}</div>`;
-  const opts=`<div class="opts">${['Claim fees','Remove','Claim and close'].map((t,i)=>`<button class="${i===on?'on':''}">${t}</button>`).join('')}</div>`;
-  const strip=(t,m)=>`<div class="note-row" style="margin:8px -12px 0"><div class="tx"><b>${t}</b><small>${m}</small></div></div>`;
-  let st='';
-  if(o.state==='done') st=strip('Done',o.msg);
-  if(o.state==='failed') st=strip('Nothing changed',o.msg);
-  if(o.state==='partly') st=strip('Partly done',o.msg);
-  let tail='';
-  if(o.state==='done') tail=`<div style="height:12px"></div><button class="btn ghost">Close</button>`;
-  if(o.state==='failed') tail=`<div style="height:12px"></div><div style="display:flex;gap:8px"><button class="btn">Retry</button><button class="btn ghost">Close</button></div>`;
-  if(o.state==='partly') tail=`<div style="height:8px"></div><button class="btn ghost" style="height:40px">Close and check the position</button>${swipe('Locked until you close',true)}`;
-  return head+opts+st+tail;
-}
-function mgFrame(name,kind,o,meta){frame('Manage',name,()=>{
-  const bg=shell(mHdr+totals('$20.15','$0.21','+$0.44')+posList());
-  return bg.replace(/<\/div>$/,`${sheet(mgSheet(kind,o))}</div>`);},meta);}
-example('Manage','add','add','manage','Check the deposit and resulting liquidity.');
-example('Manage','claim','claim','manage','Check the estimated net value before collecting fees.');
+example('Manage','add','add','manage','Deposit one or both tokens into the current range.');
+example('Manage','claim','claim','manage','Review the amount that reaches the wallet.');
 example('Manage','small claim','small','manage','Flag a claim that costs more than it earns.');
 example('Manage','remove','remove','manage','Check the remaining liquidity and the value returned.');
-example('Manage','claim and close','close','manage','The estimate separates fees, liquidity and returned rent.');
-mgFrame('remove > done','remove',{state:'done',msg:'Removed 50%: 0.0350 SOL and 1.96 USDC are in your wallet.'},{s:'A neutral 56px strip at the top of the sheet; the body collapses, so the sheet gets shorter.',p:'Confirmed only.'});
-mgFrame('remove > failed','remove',{state:'failed',msg:'You cancelled in your wallet. Your money is safe.'},{s:'Same strip. Retry is the one gold outline; Close is hairline. No red: nothing went wrong with price, and the words carry it.',p:'Money safe, retry.'});
-mgFrame('remove > partly done','remove',{state:'partly',msg:'Fees claimed (0.0008 SOL, 0.04 USDC). Liquidity not removed yet.'},{s:'The strip says what finished; the swipe stays but locked (hairline, faint), so the sheet keeps the same shape.',p:'Locked until the sheet is closed.'});
+example('Manage','claim and close','close','manage','Close opens by default. Rent is returned separately from earnings.');
+example('Manage','updating estimate','refresh','manage','Keep amounts visible and lock the swipe until the new estimate arrives.');
+example('Manage','amounts updated','changed','manage','Review the updated amounts and swipe again. No automatic submission.');
+example('Manage','closing','closing','manage','All actions use the same progress sheet.');
+example('Manage','closed','closed','manage','Dismiss the completed action to see only the remaining positions.');
+example('Manage','remove > done','removed','manage','Return to the updated balance on the same position.');
+example('Manage','remove > failed','cancelled','manage','Cancellation preserves the selected percentage.');
+example('Manage','remove > partly done','pending','manage','An unconfirmed submission stays locked while the status is checked.');
 
 /* ---- render ---- */
 const groups=[...new Set(F.map(f=>f.g))];
