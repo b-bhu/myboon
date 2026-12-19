@@ -6,7 +6,10 @@ import {
   TransactionInstruction,
   type SignatureStatus,
 } from '@solana/web3.js';
+import { mock } from 'node:test';
+import { confirmedPosition, openingStep } from './meteora.create-progress';
 import {
+  confirmationPollDelay,
   createMemoryMeteoraPendingStorage,
   createMeteoraPendingStore,
   createMeteoraExecutionController,
@@ -172,6 +175,11 @@ async function testSequentialHappyPathAndRequiredSigner(): Promise<void> {
 
   assert.equal(response.status, 'complete');
   assert.deepEqual(response.signatures, ['signature-1', 'signature-2']);
+  assert.equal(progress.filter(p => confirmedPosition(p)).length, 1);
+  const final = progress.find(p => p.stage === 'confirmed_syncing')!;
+  assert.equal(confirmedPosition(final)?.address, requiredSigner.publicKey.toBase58());
+  assert.equal(confirmedPosition({ ...final, signatures: ['signature-1'] }), undefined);
+  assert.equal(confirmedPosition({ ...final, pending: { ...final.pending!, action: 'close_position' } }), undefined);
   assert.equal(walletCalls, 2);
   assert.equal(connection.latestCalls, 2);
   assert.equal(connection.simulateCalls, 2);
@@ -325,6 +333,55 @@ async function testPartialCompletion(): Promise<void> {
   assert.deepEqual(response.signatures, ['partial-signature-1']);
   assert.equal(walletCalls, 1);
   assert.equal(response.pending?.status, 'partially_complete');
+}
+
+async function testAdaptivePollingAndEarlyReceipt(): Promise<void> {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 50].map(confirmationPollDelay),
+    [350, 600, 1000, 1500, 2000, 2000, 3000, 3000]);
+  assert.deepEqual((['building', 'simulating', 'awaiting_wallet', 'submitted', 'confirming', 'error'] as const)
+    .map(openingStep), [0, 1, 2, 3, 3, null]);
+  const connection = new FakeConnection();
+  connection.statuses = [status('processed'), new Error('temporary outage'), status()];
+  const store = createMeteoraPendingStore(createMemoryMeteoraPendingStorage());
+  const execution = createMeteoraExecutionController({ connection, pendingStore: store });
+  let release!: (ok: boolean) => void;
+  const gate = new Promise<boolean>(resolve => { release = resolve; });
+  const receipts: string[] = [];
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  try {
+    const task = execution.execute(request({
+      reconcile: () => gate,
+      onProgress: update => {
+        const opened = confirmedPosition(update);
+        if (opened) receipts.push(opened.signature);
+      },
+    }));
+    await flush();
+    assert.equal(connection.statusCalls, 1);
+    mock.timers.tick(349);
+    await flush();
+    assert.equal(connection.statusCalls, 1);
+    mock.timers.tick(1);
+    await flush();
+    assert.equal(connection.statusCalls, 2);
+    mock.timers.tick(599);
+    await flush();
+    assert.deepEqual(receipts, []);
+    mock.timers.tick(1);
+    await flush();
+    assert.deepEqual(receipts, ['signature-default']);
+    assert.equal((await store.list())[0].status, 'confirmed_syncing');
+    assert.ok(execution.activeIntentId());
+    release(true);
+    assert.equal((await task).status, 'complete');
+    assert.deepEqual(await store.list(), []);
+    assert.deepEqual(connection.polled, Array(3).fill('signature-default'));
+    assert.equal(connection.simulateCalls, 1);
+  } finally {
+    release(true);
+    mock.timers.reset();
+  }
 }
 
 async function testHttpPolling(): Promise<void> {
@@ -748,6 +805,7 @@ async function main(): Promise<void> {
   await testExpiryBeforeBuildAndBlockhashExpiry();
   await testWalletRejectionAndMissingSigner();
   await testPartialCompletion();
+  await testAdaptivePollingAndEarlyReceipt();
   await testHttpPolling();
   const abort = new AbortController();
   const cancelled = new FakeConnection();

@@ -1,3 +1,4 @@
+import { confirmedPosition } from './meteora.create-progress';
 import { presetBounds } from './meteora.position-range';
 import { readPoolDepth } from './meteora.pool-depth';
 import {
@@ -539,6 +540,7 @@ function normalizeWalletResult(value: unknown): string | { signature?: string | 
 
 function executionUpdate(progress: MeteoraExecutionProgress): MeteoraExecutionUpdate {
   return {
+    confirmedPosition: confirmedPosition(progress),
     state: operationState(progress.stage),
     message: progress.message,
     currentStep: progress.currentStep,

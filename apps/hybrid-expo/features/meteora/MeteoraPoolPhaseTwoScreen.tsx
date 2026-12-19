@@ -63,6 +63,8 @@ import { meteoraPositionSync } from '@/features/meteora/meteora.position-sync';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
 import { MeteoraPositionReviewStep } from '@/features/meteora/components/MeteoraPositionReviewStep';
 import { MeteoraCreateResult } from '@/features/meteora/components/MeteoraCreateResult';
+import { MeteoraCreateProgress } from './components/MeteoraCreateProgress';
+import { openingStep } from './meteora.create-progress';
 import { depositConsentKey, missingDepositCost, isMeteoraReviewCurrent, type MeteoraPositionReview } from '@/features/meteora/meteora.review';
 import {
   createResultView,
@@ -1608,8 +1610,9 @@ export function MeteoraPoolPhaseTwoScreen({
     // Invalidate an earlier recovery callback before the wallet flow starts.
     const execution = recoveryCoordinator.beginExecution();
     let executionResultState: string | null = null;
-    setOperationState('awaiting_wallet');
-    setOperationMessage('Approve the transaction in your wallet.');
+    let receiptShown = false;
+    setOperationState('building');
+    setOperationMessage('Preparing transaction…');
     try {
       const context = {
         pool,
@@ -1634,14 +1637,39 @@ export function MeteoraPoolPhaseTwoScreen({
           context,
           preview,
           (update) => {
-            if (!execution.isCurrent()) return;
+            if (!execution.isCurrent() || receiptShown) return;
             setOperationState(update.state);
             setOperationMessage(update.message);
             if (update.explorerUrl) setOperationExplorerUrl(update.explorerUrl);
+            const opened = update.confirmedPosition;
+            if (!opened || !inlineCreate || preview.kind !== 'position' || opened.pool !== pool.address
+              || opened.wallet !== context.walletAddress || opened.wallet !== walletRef.current.address) return;
+            // The controller keeps its execution lock and pending record until
+            // reconciliation finishes. Let the user inspect the real address now.
+            receiptShown = true;
+            setResult({
+              kind: 'syncing', address: opened.address, message: 'Refreshing position data…',
+              target: { walletAddress: opened.wallet, poolAddress: opened.pool, poolName: pool.pair,
+                address: opened.address, confirmed: true },
+            });
+            meteoraPositionSync.confirmed({ ...opened, state: 'opened' });
+            notifyWalletDataChanged();
           },
         );
       executionResultState = result.state;
       if (!execution.isCurrent()) return;
+      if (receiptShown) {
+        // Never reopen a dismissed receipt or turn a confirmed signature
+        // into a retryable deposit if the background lookup fails.
+        if (result.state === 'confirmed') {
+          setOperationState(previous => previous === 'syncing' ? 'success' : previous);
+          setResult(previous => previous?.kind === 'syncing' && previous.address === result.resourceAddress
+            ? { ...previous, kind: 'success', message: result.message } : previous);
+        } else {
+          executionResultState = 'syncing';
+        }
+        return;
+      }
       if (result.state === 'cancelled' && inlineCreate) {
         setReview(null);
         setInlineNotice(result.message);
@@ -1683,6 +1711,10 @@ export function MeteoraPoolPhaseTwoScreen({
       });
     } catch (error) {
       if (!execution.isCurrent()) return;
+      if (receiptShown) {
+        executionResultState = 'syncing';
+        return;
+      }
       setOperationState('error');
       setOperationMessage(error instanceof Error ? error.message : 'The transaction could not be completed');
       setResult({
@@ -2168,6 +2200,7 @@ export function MeteoraPoolPhaseTwoScreen({
   const resultView = result
     ? createResultView({
       kind: result.kind,
+      canViewConfirmedPosition: !!result.target?.confirmed && !!result.address,
       message: result.message,
       amounts: resultAmounts,
       pair: pool ? `${pool.tokenX.symbol} / ${pool.tokenY.symbol}` : '—',
@@ -2180,6 +2213,7 @@ export function MeteoraPoolPhaseTwoScreen({
   // Keep a dismissible area above the sheet, even with the keyboard or expanded costs.
   const { height: screenHeight } = useWindowDimensions();
   const safeArea = useSafeAreaInsets();
+  const progressStep = inlineCreate && review ? openingStep(operationState) : null;
   const actionSheet = (
     <ScrollView
       style={{ maxHeight: Math.max(1, screenHeight - safeArea.top - safeArea.bottom - 64) }}
@@ -2206,6 +2240,8 @@ export function MeteoraPoolPhaseTwoScreen({
           onCloseAndCheck={handleResultCloseAndCheck}
         />
         </>
+      ) : progressStep !== null ? (
+        <MeteoraCreateProgress step={progressStep} amounts={resultAmounts} pair={pair} />
       ) : review && !inlineCreate ? (
         <MeteoraPositionReviewStep
           pool={review.pool}
@@ -2492,7 +2528,7 @@ export function MeteoraPoolPhaseTwoScreen({
       )}
       {/* #1163: the result view owns the sheet's buttons — the form's footer
           only returns with the review and the result gone. */}
-      {!result && inlineCreate && walletReady && (
+      {!result && progressStep === null && inlineCreate && walletReady && (
         executionBusy ? <Text style={styles.selectionExplanation}>{cta.label}</Text> :
         recoveryFailed ? (
           <Pressable accessibilityRole="button" onPress={() => setRecoveryNonce(n => n + 1)}>

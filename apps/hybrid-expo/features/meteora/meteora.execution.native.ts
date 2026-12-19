@@ -66,7 +66,12 @@ export type NativeMeteoraExecutionController = MeteoraExecutionController<Transa
 
 const activeWalletScopes = new Map<string, string>();
 const DEFAULT_CONFIRMATION_TIMEOUT_MS = 45_000;
-const DEFAULT_CONFIRMATION_POLL_INTERVAL_MS = 2_000;
+// First read is immediate. Check recent submissions more often, then back
+// off on long waits. The existing timeout and block-height bounds still apply.
+const POLL_DELAYS_MS = [350, 600, 1_000, 1_500, 2_000, 2_000, 3_000] as const;
+export function confirmationPollDelay(retry: number): number {
+  return POLL_DELAYS_MS[Math.min(retry, POLL_DELAYS_MS.length - 1)];
+}
 const DEFAULT_MAX_TRANSACTIONS = 10;
 
 class MeteoraExecutionFailure extends Error {
@@ -413,11 +418,12 @@ async function pollConfirmation(
   step: MeteoraPendingStep,
   commitment: Commitment,
   timeoutMs: number,
-  intervalMs: number,
+  intervalMs: number | undefined,
   signal?: AbortSignal,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let pastLastBlock = false;
+  let retry = 0;
   while (!signal?.aborted && Date.now() < deadline) {
     const state = await withTimeout(
       inspectSignature(connection, step.signature, commitment),
@@ -442,8 +448,9 @@ async function pollConfirmation(
     }
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
+    const delay = intervalMs ?? confirmationPollDelay(retry++);
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(done, Math.min(intervalMs, remaining));
+      const timer = setTimeout(done, Math.min(delay, remaining));
       function done() {
         clearTimeout(timer);
         signal?.removeEventListener('abort', done);
@@ -797,7 +804,7 @@ export function createMeteoraExecutionController(
 
         await pollConfirmation(
           dependencies.connection, pendingStep, commitment, confirmationTimeoutMs,
-          dependencies.confirmationPollIntervalMs ?? DEFAULT_CONFIRMATION_POLL_INTERVAL_MS,
+          dependencies.confirmationPollIntervalMs,
           dependencies.confirmationSignal,
         );
 

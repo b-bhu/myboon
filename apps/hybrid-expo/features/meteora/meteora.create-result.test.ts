@@ -93,12 +93,16 @@ test('partial: Partly done with the adapter message and only close-and-check', (
   assert.equal(result.rangeTag, null);
 });
 
-test('syncing and submitted: Sent, not confirmed yet with the same single button', () => {
-  for (const kind of ['syncing', 'submitted'] as const) {
-    const result = view({ kind, message: 'Waiting for the network' });
-    assert.equal(result.title, 'Sent, not confirmed yet');
-    assert.equal(result.message, 'Waiting for the network');
-    assert.equal(result.buttons, 'close-and-check');
-    assert.equal(result.rangeTag, null);
-  }
+test('only a confirmed, addressable position can open during reconciliation', () => {
+  const submitted = view({ kind: 'submitted', message: 'Waiting for the network', canViewConfirmedPosition: true });
+  assert.equal(submitted.title, 'Sent, not confirmed yet');
+  assert.equal(submitted.message, 'Waiting for the network');
+  assert.equal(submitted.buttons, 'close-and-check');
+  const syncing = view({ kind: 'syncing', message: 'Waiting for data' });
+  assert.equal(syncing.title, 'Confirmed on Solana');
+  assert.equal(syncing.buttons, 'close-and-check');
+  const opened = view({ kind: 'syncing', amounts: ['0.001 SOL'], canViewConfirmedPosition: true });
+  assert.equal(opened.buttons, 'view-position');
+  assert.match(opened.message, /0.001 SOL in SOL \/ USDC/);
+  assert.equal(opened.rangeTag, null);
 });
