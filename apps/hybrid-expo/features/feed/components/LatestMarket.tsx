@@ -3,7 +3,6 @@ import { Pressable, StyleSheet, Text, View, type GestureResponderEvent } from 'r
 import Svg, { Circle, ClipPath, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import type { TimelineUpdate } from '@myboon/shared/latest-updates';
 import type { MarketHistory } from '@myboon/shared/market-data';
-import { MarketCredit } from '@/components/MarketCredit';
 import { formatFeedUsd } from '../feed-format';
 import { timeMs } from '../inline-replay';
 import { latestDay, latestStamp } from '../latest-time';
@@ -178,13 +177,12 @@ function Chart({ items, index, endMs, header, detail, history, ticker, onSelect,
       <Text style={s.axis}>Hourly · USD</Text>
       <Text style={s.axis}>{latestDay(start + extent * HOUR)}</Text>
     </View>
-    <MarketCredit style={s.axis} sources="CoinGecko" />
   </>;
 
   return <View style={s.panel}>
     <View style={s.row}>
       <Text style={s.title}>{ticker ? ticker + ' / USD' : 'USD'}</Text>
-      <MarketCredit standalone style={s.small} detail="48h" sources="CoinGecko" />
+      <Text style={s.small}>48h</Text>
     </View>
     <View style={s.row}><Text style={[s.quote, { fontSize: 25 }]}>{quote}</Text><Text style={s.small}>{stamp}</Text></View>
     {plot}

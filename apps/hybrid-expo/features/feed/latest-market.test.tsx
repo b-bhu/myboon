@@ -108,7 +108,6 @@ test('horizontal inspection separates publication and quote, releases cleanly, a
     'react-native': { View: 'View', Pressable: 'Pressable', Text: 'Text', StyleSheet: { create: (s: unknown) => s } },
     'react-native-svg': { default: 'Svg', Circle: 'Circle', Path: 'Path', Rect: 'Rect', Stop: 'Stop',
       Defs: 'Defs', ClipPath: 'ClipPath', LinearGradient: 'LinearGradient' },
-    '@/components/MarketCredit': { MarketCredit: 'Credit' },
     '../latest-time': time,
     '../feed-format': { formatFeedUsd: (v: number) => '$' + v },
     '../inline-replay': { timeMs },
@@ -130,6 +129,8 @@ test('horizontal inspection separates publication and quote, releases cleanly, a
     .flatMap(node => node.children.filter(c => typeof c === 'string')).join('');
   await act(async () => { view = create(<loaded.LatestMarket {...props} />); });
   assert.match(text(), /\$49.*4800.00%/);
+  assert.match(text(), /48h/);
+  assert.doesNotMatch(text(), /Powered by/i);
   slider().onTouchStart(event(290));
   assert.equal(slider().onMoveShouldSetResponder(event(290, 40)), false);
   slider().onTouchStart(event(290));
@@ -142,6 +143,8 @@ test('horizontal inspection separates publication and quote, releases cleanly, a
   assert.match(text(), /\$49.*4800.00%/);
   await act(async () => view.update(<loaded.LatestMarket {...props} detail />));
   assert.match(text(), /\+32.43%/);
+  assert.match(text(), /48h/);
+  assert.doesNotMatch(text(), /Powered by/i);
   await act(async () => slider().onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } }));
   assert.match(text(), /\+29.73%/);
   slider().onTouchStart(event(160));

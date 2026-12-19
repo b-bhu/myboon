@@ -1,10 +1,9 @@
-import { MarketCreditScope, MarketCreditSummary } from '@/components/MarketCredit';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { TimelineUpdate } from '@myboon/shared/latest-updates';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type ScrollViewProps, type ViewToken } from 'react-native';
+import { FlatList, Pressable, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type ScrollViewProps, type ViewToken } from 'react-native';
 import { FEED_TOKENS, monoFontFamily } from '../feed-design';
-import { groupLatest, reportPair, windowMs, type LatestGroup } from '../latest-groups';
+import { groupLatest, reportPair, type LatestGroup } from '../latest-groups';
 import { latestClock, latestDay, latestStamp } from '../latest-time';
 import { sampleTimeline, timeline } from '../timeline';
 import { useTimeline } from '../use-timeline';
@@ -20,7 +19,7 @@ const maintainPosition = { minIndexForVisible: 0 };
 
 export function UpdatesListSkeleton() {
   return <View accessible accessibilityLabel="Loading updates" accessibilityState={{ busy: true }}>
-    {[0, 1, 2].map(i => <View key={i} style={[styles.row, { gap: 12, paddingVertical: 16 }]}>
+    {[0, 1, 2].map(i => <View key={i} style={[styles.card, { gap: 12, paddingVertical: 16 }]}>
       {[90, 210, 180, 120].map(width => <View key={width} style={{ width, height: 14, borderRadius: 4, backgroundColor: colors.lift }} />)}
     </View>)}
   </View>;
@@ -104,33 +103,18 @@ function ReaderList({ updateId, active, onScroll, bottomPadding, feed }: LatestL
     scrolling.current = false;
     releaseTouch();
   }
-  function explain() {
-    const range = page.asOf ? latestDay(page.asOf - windowMs) + ' – ' + latestStamp(page.asOf) + '\n\n' : '';
-    Alert.alert('Latest · 48 hours', range +
-      'Topics appear in order of their newest report. Tap a headline to read it. Tap or drag the ticks on the right to switch reports, newest at the top.\n\n' +
-      'Slide along a chart to inspect hourly USD closes from CoinGecko. The percentage shows the change over 48 hours. Dots mark publications. Reported prices may differ from the nearest hourly close.');
-  }
-  const header = <>
-    <View style={styles.edition}>
-      <Pressable accessibilityRole="button" accessibilityHint="About this window and how to select reports"
-        style={styles.about} onPress={explain}>
-        <Text style={styles.window}>48h</Text>
-        {page.asOf ? <Text style={styles.small}>{latestStamp(page.asOf)}</Text> : null}
-        <MaterialIcons name="info-outline" size={17} color="#a4c4d1" />
-      </Pressable>
-      {sampleTimeline ? <Text style={styles.small}>Sample data</Text> : null}
-      <MarketCreditSummary style={[styles.small, styles.credit, width / fontScale >= 345 && { maxWidth: 88 * fontScale }]} />
-    </View>
+  const header = sampleTimeline || error === 'head' ? <>
+    {sampleTimeline ? <Text style={styles.sample}>Sample data</Text> : null}
     {error === 'head' ? <FeedSectionState title="Updates unavailable"
       text={groups.length ? 'Showing the last loaded updates.' : undefined} onRetry={() => void load()} /> : null}
-  </>;
+  </> : null;
 
   return <>
     {updateId && !handled.current ? unavailable
       ? <FeedSectionState title="This update is unavailable" onRetry={() => retry(n => n + 1)} />
       : <FeedSectionState loading title="Loading update" /> : null}
-    <MarketCreditScope><FlatList data={groups} keyExtractor={group => group.key}
-      contentContainerStyle={{ paddingBottom: bottomPadding }}
+    <FlatList data={groups} keyExtractor={group => group.key}
+      contentContainerStyle={{ paddingHorizontal: narrow ? 12 : 16, paddingBottom: bottomPadding }}
       maintainVisibleContentPosition={maintainPosition}
       viewabilityConfig={viewabilityConfig} onViewableItemsChanged={viewChanged}
       onTouchStart={hold} onTouchCancel={releaseTouch} onTouchEnd={releaseTouch}
@@ -154,7 +138,7 @@ function ReaderList({ updateId, active, onScroll, bottomPadding, feed }: LatestL
           const post = items[i];
           if (post) setSelections(previous => new Map(previous).set(key, post.id));
         }
-        return <View style={[styles.row, { paddingHorizontal: Math.min(22, Math.max(14, width * 0.045)) }]}>
+        return <View style={styles.card}>
           <LatestMarket items={items} index={index} endMs={endMs} onSelect={select}
             onInteraction={dragging => {
               inspecting.current = dragging;
@@ -193,23 +177,20 @@ function ReaderList({ updateId, active, onScroll, bottomPadding, feed }: LatestL
           </View>
         </View>;
       }}
-    /></MarketCreditScope>
+    />
     {article ? <LatestReader key={article.initialId} {...article} active={active} onClose={close} /> : null}
   </>;
 }
 
 const styles = StyleSheet.create({
-  about: { flexDirection: 'row', gap: 6, alignItems: 'center', minHeight: 40, flexWrap: 'wrap', flexShrink: 1 },
-  edition: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', paddingHorizontal: 16, columnGap: 8 },
-  credit: { marginLeft: 'auto', textAlign: 'right', fontSize: 11, lineHeight: 14, paddingVertical: 4 },
-  window: { color: colors.text, fontSize: 12, fontWeight: '700', borderRightColor: '#185162', borderRightWidth: 1, paddingRight: 6 },
-  small: { color: '#a4c4d1', fontSize: 12 },
-  row: { paddingVertical: 6, paddingHorizontal: 16, backgroundColor: '#042735', borderBottomWidth: 1, borderBottomColor: '#185162' },
+  sample: { color: '#a4c4d1', fontSize: 12, marginTop: 12 },
+  card: { marginTop: 12, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: colors.card,
+    borderRadius: 8, borderWidth: 1, borderColor: colors.border },
   reports: { flexDirection: 'row', alignItems: 'center' },
   story: { flexDirection: 'row', gap: 8, alignItems: 'center', minHeight: 44, paddingVertical: 4 },
   stacked: { flexDirection: 'column', alignItems: 'stretch', justifyContent: 'center', gap: 4 },
   stampRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
-  rule: { borderTopWidth: 1, borderTopColor: '#123c4a' },
+  rule: { borderTopWidth: 1, borderTopColor: colors.border },
   pressed: { backgroundColor: colors.lift },
   clock: { fontFamily: monoFontFamily(), color: '#a4c4d1', fontSize: 14, fontWeight: '600', letterSpacing: -0.3 },
   gold: { color: colors.accent },

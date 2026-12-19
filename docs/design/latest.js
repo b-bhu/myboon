@@ -2,15 +2,10 @@
 // Feed > Latest. Keep the shared phone navigation and the other tabs intact.
 if (active === 'Latest') {
   phone.classList.add('latest');
-  $('header img').insertAdjacentHTML(
-    'afterend',
-    '<button id="edition" aria-label="About the last 48 hours"></button>',
-  );
   phone.insertAdjacentHTML('beforeend', '<dialog id="updateReader" aria-label="Latest update"></dialog>');
   const sheet = $('#updateReader');
   const scenario = query.get('scenario');
   const icons = {
-    info: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 11v5m0-9v.5',
     right: 'M9 5l7 7-7 7',
     back: 'M20 12H4m7 7-7-7 7-7',
     up: 'M12 20V4m-7 7 7-7 7 7',
@@ -79,8 +74,6 @@ if (active === 'Latest') {
       groups.set(p.entitySlug, { name: p.entityName, items: [], focus: 0, all: false });
     groups.get(p.entitySlug).items.push(p);
   }
-  document.querySelector('#edition').innerHTML =
-    `<strong>48h</strong><span>${stamp(end)} IST</span>${icon('info', 17)}`;
   function story(p, role = 'focus') {
     return `<button class="story ${role}" data-post="${escapeHTML(p.id)}">
     <time>${clock(p.publishedAt)}<small>${day(p.publishedAt)}</small></time>
@@ -95,7 +88,7 @@ if (active === 'Latest') {
   const x = (t) => 8 + (304 * (t - start)) / (end - start);
   function quote(g) {
     if (!g.asset) return '';
-    if (!g.market) return '<span class="noquote">No price</span>';
+    if (!g.market) return '<button class="noquote">Price unavailable · Retry</button>';
     const latest = g.market.at(-1),
       first = g.market[0],
       change = (latest.close / first.close - 1) * 100;
@@ -153,24 +146,26 @@ if (active === 'Latest') {
       asset.chart.kind === 'market'
     );
   }
+  function reportMarket(post) {
+    const matches = (post.assets || []).filter((a) => matchingMarket(a, post.entitySlug));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
   function renderGroup(g) {
     const p = g.items[0],
       multi = g.items.length > 1;
 
-    const attached = g.items.flatMap((p) => p.assets || []).filter((a) => a.chart);
-    g.asset = attached[0];
+    g.asset = g.items.map(reportMarket).find(Boolean);
     const data = g.asset && Array.isArray(markets[g.asset.assetKey]) ? markets[g.asset.assetKey] : [];
     const full = data.filter(
       (q) => Date.parse(q.time) >= start && Date.parse(q.time) <= end && Number.isFinite(q.close),
     );
-    const sameSeries = attached.every((a) => matchingMarket(a, p.entitySlug));
     if (
-      scenario !== 'missing' &&
-      sameSeries &&
+      (scenario !== 'missing' || g.retried) &&
       full.length === 49 &&
       full.every((q, i) => q.close > 0 && Date.parse(q.time) === start + i * hour)
     )
       g.market = full;
+    const previous = g.el;
     g.el = document.createElement('article');
     g.el.dataset.entity = p.entitySlug;
     g.el.ariaLabel = g.name + ' updates';
@@ -179,11 +174,19 @@ if (active === 'Latest') {
     </div>
     ${g.market ? rail(g) : ''}
     <div class="reports" aria-live="polite"></div>`;
-    list.append(g.el);
+    if (previous?.isConnected) previous.replaceWith(g.el);
+    else list.append(g.el);
     if (multi) g.dial = mountTicks(g);
     update(g);
     const railNode = g.el.querySelector('.rail');
     if (railNode) bindRail(g, railNode);
+    const retry = g.el.querySelector('.noquote');
+    if (retry) retry.onclick = () => retryMarket(g);
+  }
+  function retryMarket(g) {
+    // The missing-price scenario simulates a successful retry with the captured series.
+    g.retried = true;
+    renderGroup(g);
   }
   function bindRail(g, node) {
     const n = g.items.length;
@@ -329,13 +332,6 @@ if (active === 'Latest') {
     if (!sheet.open) sheet.showModal();
   }
   const dismiss = () => btn('dismiss', 'Back to Latest', icon('back', 22));
-  document.querySelector('#edition').onclick = () => {
-    launch(`<div class="sheetHead">${dismiss()}<b>Latest · 48 hours</b></div>
-  <div class="reader"><h1>${day(start)} – ${day(end)}</h1>
-  <p>Selected MyBoon reports through ${stamp(end)} IST. Topics appear in order of their newest report.</p>
-  <p>Touch or drag the ticks on the right for other reports, newest at the top. You can also use the wheel or arrow keys. Hold and slide across the price line to inspect hourly closes. Tap a headline to read the full update.</p>
-  <p>CoinGecko prices are hourly USD closes, with the change over 48 hours. The dots mark publication times. Reported prices may differ from the closest hourly figure.</p></div>`);
-  };
   // Render the same report IDs as Latest. A separate public destination response,
   // never a ticker in article text, determines the shortcuts available for that ID.
 
@@ -366,16 +362,17 @@ if (active === 'Latest') {
     const delta = 100 * (point.close / first.close - 1);
     const summary =
       point === first
-        ? 'First hourly close after publication'
+        ? 'First hourly close at or after publication'
         : Date.parse(point.time) < Date.parse(first.time)
           ? 'This close predates the report'
-          : `<span class="${delta < 0 ? 'down' : 'up'}">${percent(delta)}</span> since the first close after publication`;
+          : `<span class="${delta < 0 ? 'down' : 'up'}">${percent(delta)}</span> since the first close at or after publication`;
     return summary + `<br><small>First close · ${usd(first.close)} · ${stamp(first.time)} IST</small>`;
   }
 
   function prices(group, p) {
     const data = group.market;
-    if (!data || !p.assets.some((a) => a.instrumentId === group.asset.instrumentId)) return '';
+    if (!reportMarket(p)) return '';
+    if (!data) return '<section class="context"><button class="noquote">Price unavailable · Retry</button></section>';
     const index = data.findIndex((q) => Date.parse(q.time) >= eventTime(p));
     if (index < 0) return '';
     const first = data[index],
@@ -388,7 +385,7 @@ if (active === 'Latest') {
     const line = values.map((_, i) => xy(i)).join(' L');
     const pub = x(eventTime(p));
     return `<section class="context" aria-label="Price history">
-      <div class="priceHead"><b>${escapeHTML(ticker(group.asset))} / USD</b><small>48h · CoinGecko</small></div>
+      <div class="priceHead"><b>${escapeHTML(ticker(group.asset))} / USD</b><small>48h</small></div>
       <div class="priceRow"><strong data-price>${usd(last.close)}</strong><time data-clock>${stamp(last.time)} IST</time></div>
       <div class="history">
         <svg viewBox="0 0 330 82" preserveAspectRatio="none" aria-hidden="true">
@@ -525,6 +522,11 @@ if (active === 'Latest') {
       content.innerHTML = `<p class="intro">${escapeHTML(intro)}</p>
         ${prices(group, p)}
         ${rest.map((t) => '<p>' + escapeHTML(t) + '</p>').join('')}`;
+      const retry = content.querySelector('.noquote');
+      if (retry) retry.onclick = () => {
+        retryMarket(group);
+        render();
+      };
       shortcuts.hidden = !routes.length;
       shortcuts.innerHTML = routes
         .map(
@@ -545,18 +547,6 @@ if (active === 'Latest') {
   function renderList() {
     list.replaceChildren();
     for (const g of groups.values()) renderGroup(g);
-    list.insertAdjacentHTML(
-      'beforeend',
-      '<p class="note">Selected MyBoon reports · ' +
-        day(start) +
-        ' – ' +
-        day(end) +
-        ' · IST' +
-        ([...groups.values()].some((g) => g.market)
-          ? '<br>Hourly closes by CoinGecko. Dots mark publication times.'
-          : '') +
-        '</p>',
-    );
   }
   function openPost(id) {
     const p = posts.find((v) => v.id === id);
