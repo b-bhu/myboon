@@ -1,10 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { meteoraClient } from '@/features/meteora/meteora.client';
+import { getAllPoolPositions } from '@/features/meteora/meteora.all-positions';
 import { meteoraPositionSync, positionRefreshDelays } from '@/features/meteora/meteora.position-sync';
 import { MeteoraPositionRoute } from '@/features/wallet/app-view/MeteoraPositionDetail';
-import { shortPosition } from '@/features/wallet/app-view/meteora-positions-view';
+import { positionFacts, rangeLabel, shortPosition } from '@/features/wallet/app-view/meteora-positions-view';
 import { usd } from '@/features/wallet/app-view/meteora-top';
 import { semantic, tokens } from '@/theme';
 import type { MeteoraPoolDetail, MeteoraPosition } from '@myboon/shared/meteora';
@@ -30,7 +30,6 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
   const [positions, setPositions] = useState<MeteoraPosition[] | null>(null);
   const [managed, setManaged] = useState<WalletMeteoraPosition | null>(null);
   const [failed, setFailed] = useState(false);
-  const [more, setMore] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   // The pool+wallet the held sheet belongs to: an identity change drops the
   // sheet (a stale position must not manage under a different wallet), while
@@ -58,13 +57,10 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
     setPositions(current => current && meteoraPositionSync.reconcile(wallet, pool.address, current).visible);
     async function load(attempt: number) {
       try {
-        const result = await meteoraClient.getPositions(pool.address, wallet, {
-          status: 'open', page: 1, pageSize: 20, refresh: true,
-        });
+        const result = await getAllPoolPositions(pool.address, wallet);
         if (cancelled) return;
         const { visible, pending } = meteoraPositionSync.reconcile(wallet, pool.address, result.data.items);
         setFailed(result.freshness.state === 'stale');
-        setMore(result.data.hasNext);
         setPositions(visible.filter(item => !item.isClosed));
         const delay = positionRefreshDelays[attempt];
         if (pending && delay !== undefined) timer = setTimeout(() => void load(attempt + 1), delay);
@@ -82,8 +78,16 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
   }, [pool.address, walletAddress, refreshKey, refreshNonce]);
 
   const rows = useMemo(
-    () => (positions === null ? [] : meteoraPoolPositionRows(positions)),
-    [positions],
+    () => (positions === null ? [] : meteoraPoolPositionRows(positions).map((row, index): MeteoraPoolPositionRow => {
+      const position = meteoraPoolPositionToWallet(positions[index], pool.address, pool.pair);
+      const { status } = positionFacts(position);
+      return {
+        ...row,
+        rangeWord: status === 'In range' || status === 'Out of range' ? status : null,
+        rangePrice: rangeLabel(position.minPrice, position.maxPrice),
+      };
+    })),
+    [positions, pool.address, pool.pair],
   );
 
   const handleManage = useCallback(
@@ -103,10 +107,10 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
   useEffect(() => {
     const first = rows[0];
     if (!first || !walletAddress || !onShortcut) return;
-    const open = rows.length === 1 && !more ? () => handleManage(first) : () => setPicker(true);
+    const open = rows.length === 1 ? () => handleManage(first) : () => setPicker(true);
     onShortcut({ pool: pool.address, wallet: walletAddress, open });
     return () => onShortcut(undefined);
-  }, [rows, walletAddress, pool.address, handleManage, more, onShortcut]);
+  }, [rows, walletAddress, pool.address, handleManage, onShortcut]);
 
   if (!failed && rows.length === 0 && managed === null && !picker) return null;
 
@@ -116,8 +120,7 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
         walletAddress, poolAddress: pool.address, poolName: pool.pair,
       }} onBack={() => setPicker(false)} stale={failed} onChanged={reloadAfterAction} />}
       {failed && <Pressable onPress={reloadAfterAction} accessibilityRole="button"><Text style={styles.manageText}>Positions unavailable · Retry</Text></Pressable>}
-      {more && <Text style={styles.range}>Only the first page is shown.</Text>}
-      {rows.length === 1 && onShortcut && !more ? (
+      {rows.length === 1 && onShortcut ? (
         <Pressable accessibilityRole="button" onPress={() => handleManage(rows[0])} style={styles.header}>
           <Text style={styles.manageText}>View your open position →</Text>
         </Pressable>
@@ -133,7 +136,7 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
               key={row.address.length > 0 ? row.address : `row-${index}`}
               style={[styles.row, index === 0 && styles.rowFirst]}
             >
-              <Text numberOfLines={1} style={styles.range}>
+              <Text style={styles.range}>
                 {shortPosition(row.address)} · {row.rangePrice}
               </Text>
               {row.rangeWord === null ? null : (
@@ -173,7 +176,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    height: 32,
+    minHeight: 44,
   },
   headerLabel: {
     color: semantic.text.faint,
@@ -188,7 +191,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    height: 60,
+    minHeight: 60,
     borderTopWidth: 1,
     borderTopColor: tokens.colors.borderMuted,
   },

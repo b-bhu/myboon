@@ -14,12 +14,11 @@
 
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import * as Haptics from 'expo-haptics';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   AccessibilityActionEvent,
   Animated,
   PanResponder,
-  Pressable,
   StyleSheet,
   Text,
   View,
@@ -44,12 +43,17 @@ export function SwipeToConfirm({
   label,
   accent,
   disabled = false,
+  consentKey,
+  value,
   onComplete,
   testID,
 }: {
   label: string;
   accent: ActionAccent;
   disabled?: boolean;
+  /** Invalidate an in-progress gesture when the reviewed quote changes. */
+  consentKey?: string;
+  value?: string;
   onComplete: () => void;
   testID?: string;
 }) {
@@ -57,9 +61,14 @@ export function SwipeToConfirm({
   const translateX = useRef(new Animated.Value(0)).current;
   const maxTravelRef = useRef(0);
   const completedRef = useRef(false);
+  const generation = useRef(0);
   const mountedRef = useRef(true);
+  const onCompleteRef = useRef(onComplete);
+  const dragging = useRef(false);
+  useLayoutEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
 
   const reset = useCallback(() => {
+    dragging.current = false;
     completedRef.current = false;
     Animated.spring(translateX, {
       toValue: 0,
@@ -73,33 +82,37 @@ export function SwipeToConfirm({
     if (disabled) return;
     if (completedRef.current || maxTravelRef.current <= 0) return;
     completedRef.current = true;
+    const attempt = ++generation.current;
     Animated.timing(translateX, {
       toValue: maxTravelRef.current,
       duration: 150,
       useNativeDriver: false,
     }).start(({ finished }) => {
-      if (finished && mountedRef.current) {
+      if (finished && attempt === generation.current && mountedRef.current) {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => null);
-        onComplete();
+        onCompleteRef.current();
       }
     });
-  }, [disabled, onComplete, translateX]);
+  }, [disabled, translateX]);
 
   const responder = useMemo(
     () =>
       PanResponder.create({
-        onStartShouldSetPanResponder: () => false,
+        onStartShouldSetPanResponder: () => !disabled && !completedRef.current,
         onMoveShouldSetPanResponder: (_, gesture) =>
           !disabled &&
           maxTravelRef.current > 0 &&
           gesture.dx > 5 &&
           Math.abs(gesture.dx) > Math.abs(gesture.dy),
-        onPanResponderTerminationRequest: () => true,
+        onPanResponderGrant: () => { dragging.current = !disabled && !completedRef.current; },
+        onPanResponderTerminationRequest: () => false,
         onPanResponderMove: (_, gesture) => {
-          if (!completedRef.current)
+          if (dragging.current && !completedRef.current)
             translateX.setValue(Math.max(0, Math.min(maxTravelRef.current, gesture.dx)));
         },
         onPanResponderRelease: (_, gesture) => {
+          if (!dragging.current || completedRef.current) return;
+          dragging.current = false;
           if (gesture.dx >= maxTravelRef.current * COMPLETE_FRACTION) complete();
           else reset();
         },
@@ -108,22 +121,25 @@ export function SwipeToConfirm({
     [complete, disabled, reset, translateX],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    dragging.current = false;
     mountedRef.current = true;
     completedRef.current = false;
     translateX.setValue(0);
     return () => {
+      generation.current += 1;
       mountedRef.current = false;
       translateX.stopAnimation();
     };
-  }, [label, disabled, translateX]);
+  }, [label, value, consentKey, disabled, translateX]);
 
   const onLayout = useCallback(
     (event: LayoutChangeEvent) => {
-      maxTravelRef.current = Math.max(
-        0,
-        event.nativeEvent.layout.width - THUMB_SIZE - THUMB_INSET * 2,
-      );
+      const travel = Math.max(0, event.nativeEvent.layout.width - THUMB_SIZE - THUMB_INSET * 2);
+      if (travel === maxTravelRef.current) return;
+      generation.current += 1;
+      maxTravelRef.current = travel;
+      dragging.current = false;
       completedRef.current = false;
       translateX.setValue(0);
     },
@@ -138,14 +154,15 @@ export function SwipeToConfirm({
   );
 
   return (
-    <Pressable
+    // Pressable installs its own responder callbacks over PanResponder's move and release.
+    <View
       accessible
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={value ? `${label} ${value}` : label}
       accessibilityHint="Review the details above, then swipe right to confirm"
       accessibilityActions={[{ name: 'activate', label: 'Confirm' }]}
       accessibilityState={{ disabled }}
-      disabled={disabled}
+      onAccessibilityTap={complete}
       onAccessibilityAction={onAccessibilityAction}
       onLayout={onLayout}
       style={[styles.track, { borderColor: accentColor }, disabled && styles.trackDisabled]}
@@ -159,13 +176,13 @@ export function SwipeToConfirm({
       }]} />
       <View pointerEvents="none" style={styles.copy}>
         <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={styles.label}>
-          {label}
+          {label}{value ? <Text style={{ color: accentColor }}>{'  '}{value}</Text> : null}
         </Text>
       </View>
       <Animated.View style={[styles.thumb, { backgroundColor: accentColor }, { transform: [{ translateX }] }]}>
         <MaterialIcons name="chevron-right" size={22} color={tokens.colors.walletCore} />
       </Animated.View>
-    </Pressable>
+    </View>
   );
 }
 

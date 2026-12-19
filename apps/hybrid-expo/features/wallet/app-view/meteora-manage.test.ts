@@ -20,7 +20,7 @@ import type { useWallet } from '@/hooks/useWallet';
 import type { MeteoraExecuteResult } from '@/features/meteora/meteora.form';
 import {
   buildMeteoraPrepareContext,
-  manageDollarLine, reviewManage, manageSelectionKey, formatManageAmounts, netWalletAmounts, wrappedSol,
+  manageDollarLine, manageNetUsd, reviewManage, manageSelectionKey, formatManageAmounts, netWalletAmounts, wrappedSol,
   manageOutcome,
   manageStrip,
   manageSwipeLabel,
@@ -404,6 +404,12 @@ describe('address-bound manage estimate', () => {
     fees: { [wrappedSol]: '4000', usdc: '1000012' },
     networkLamports: '5000', rentRequiredLamports: '0', temporaryRentLamports: '100', rentReturnedLamports: '0',
   };
+  it('prices net SOL, excludes temporary rent, and never treats missing rewards as worthless', () => {
+    const prices = [{ mint: wrappedSol, usdPrice: 100 }, { mint: 'usdc', usdPrice: 1 }];
+    assert.ok(Math.abs(manageNetUsd(estimate, prices)! - 0.999912) < 1e-10);
+    assert.equal(manageNetUsd({ ...estimate, tokenDeltas: { reward: '1' } }, prices), null);
+    assert.ok(manageNetUsd({ ...estimate, tokenDeltas: { usdc: '1' } }, prices)! < 0);
+  });
   const preview = { estimate, positionAddress: position.address, poolAddress: position.poolAddress, transactionCount: 1, note: '' };
   const adapter = {
     prepareClaim: async () => preview,

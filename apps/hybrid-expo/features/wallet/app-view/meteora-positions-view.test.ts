@@ -19,7 +19,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  groupPositionsByPool, selectPosition, positionFacts,
+  groupPositionsByPool, selectPosition, positionFacts, portfolioTotal,
   poolMetaLine,
   rangeBarGeometry,
   rangeCurrentPrice,
@@ -277,4 +277,12 @@ it('includes both edge bins and requires price evidence', () => {
   }
   assert.equal(positionFacts({ ...row, activeBinId: 2 }).status, 'Out of range');
   assert.equal(positionFacts({ ...row, activeBinId: 1, activePrice: null }).status, 'Unknown');
+});
+
+it('sums individual fees once per position and withholds incomplete totals', () => {
+  const leg = { amount: '1', usd: 1 };
+  const rows = ['a', 'b'].map(address => position({ address, poolAddress: 'pool', poolUnclaimedFeesUsd: 4,
+    unclaimedFees: { x: leg, y: leg, totalUsd: 2 } }));
+  assert.equal(portfolioTotal(rows, 'unclaimedFees'), 4);
+  assert.equal(portfolioTotal(rows, 'balances'), null);
 });

@@ -287,3 +287,23 @@ export function formatManageAmounts(
     return sign + value + ' ' + symbol;
   }).join('\n') || '—';
 }
+
+/** Display-only conversion. Never mutate the signed review's raw amounts. */
+export function manageNetUsd(estimate: ManageEstimate, prices: { mint: string; usdPrice: number | null }[]) {
+  return manageAmountsUsd(estimate, prices, netWalletAmounts(estimate));
+}
+
+export function manageAmountsUsd(
+  estimate: ManageEstimate, prices: { mint: string; usdPrice: number | null }[], amounts: Record<string, string>,
+) {
+  let net = 0;
+  for (const [mint, raw] of Object.entries(amounts)) {
+    if (BigInt(raw) === 0n) continue;
+    const price = prices.find(row => row.mint === mint)?.usdPrice;
+    if (!price || !Number.isFinite(price) || price < 0) return null;
+    const decimals = mint === wrappedSol ? 9 : estimate.mintDecimals[mint];
+    if (!Number.isInteger(decimals) || decimals < 0 || decimals > 255) return null;
+    net += Number(raw) / 10 ** decimals * price;
+  }
+  return Number.isFinite(net) ? net : null;
+}
