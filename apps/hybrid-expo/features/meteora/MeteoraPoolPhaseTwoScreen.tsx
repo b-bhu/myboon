@@ -29,7 +29,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, useWindowDimensions,
   Keyboard,
-  Modal,
   Pressable,
   ScrollView,
   Text,
@@ -1145,9 +1144,6 @@ export function MeteoraPoolPhaseTwoScreen({
     (isCreatingPosition && rangeReadFailed);
 
   const pair = pool ? `${pool.tokenX.symbol} / ${pool.tokenY.symbol}` : 'Pool';
-  const conversion = pool
-    ? `1 ${pool.tokenX.symbol} = ${formatPoolPrice(rangePoolState?.activePrice ?? pool.currentPrice, 3)} ${pool.tokenY.symbol}`
-    : 'Loading current price…';
 
   const updatePosition = useCallback((
     patch: Partial<MeteoraPositionDraft> | ((current: MeteoraPositionDraft) => Partial<MeteoraPositionDraft>),
@@ -1389,8 +1385,8 @@ export function MeteoraPoolPhaseTwoScreen({
     }), [
     sdkAllocationReady, preview?.strategyAllocation, rangePoolState, chartGeometry, chartBarCount,
     addModePosition, positionDraft.strategy, depositTokenMode, displayedAmountX, displayedAmountY,
-    pool?.tokenX.decimals, pool?.tokenY.decimals, rangePoolState?.binStep, pool?.binStep, chartCurrentPrice,
-    canonicalChartMinPrice, canonicalChartMaxPrice, priceInverted, rangePoolState?.activeBinId,
+    pool?.tokenX.decimals, pool?.tokenY.decimals, pool?.binStep, chartCurrentPrice,
+    canonicalChartMinPrice, canonicalChartMaxPrice, priceInverted,
     selectedLiquidityWindow,
   ]);
   // The top preview layer: the person's own liquidity inside the selected

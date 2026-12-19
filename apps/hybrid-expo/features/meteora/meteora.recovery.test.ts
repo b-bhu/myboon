@@ -16,7 +16,7 @@ function fixture() {
 test('an empty initial lookup does not block recovery after submitted or syncing execution', () => {
   for (const result of ['submitted', 'syncing', 'partial']) {
     const { coordinator } = fixture();
-    const initial = coordinator.beginAttempt()!;
+    assert.ok(coordinator.beginAttempt());
     // The initial adapter lookup resolved null while the screen stayed mounted.
     assert.equal(coordinator.beginAttempt(), null);
     const execution = coordinator.beginExecution();
