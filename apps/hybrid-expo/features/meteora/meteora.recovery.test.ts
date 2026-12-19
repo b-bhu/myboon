@@ -15,11 +15,19 @@ test('Positions recovers on entry and after Manage without sending or clearing a
   });
   let checks = 0, releases = 0, updates = 0;
   let confirm!: () => Promise<void>;
-  const transaction = { action: 'claim', resourceAddress: 'position', totalSteps: 1, steps: [] };
+  let keepChecking!: () => void;
+  let message = '';
+  const timers = new Map<number, () => void>();
+  const transaction = { intentId: 'id', action: 'claim', resourceAddress: 'position', totalSteps: 1, steps: [] };
+  const syncing = { ...transaction, status: 'confirmed_syncing', steps: [{ status: 'confirmed' }] };
   const mocks: Record<string, unknown> = {
     react: React, '@/theme': { semantic: { text: {} } },
     'react-native': { Text: 'Text', Pressable: 'Button', View: 'View',
-      Alert: { alert(_title: string, _body: string, choices: { onPress: typeof confirm }[]) { confirm = choices[1].onPress; } } },
+      Alert: { alert(_title: string, body: string, choices: { onPress: typeof confirm }[]) {
+        message = body;
+        keepChecking = choices[0].onPress;
+        confirm = choices[1].onPress;
+      } } },
     '@/features/perps/pacific.config': { PACIFIC_ENV: 'mainnet' },
     '@/features/wallet/wallet.refresh': { notifyWalletDataChanged() { updates++; } },
     './meteora.position-sdk.native': { positionSdk: { clearPoolCache() {} } },
@@ -30,14 +38,18 @@ test('Positions recovers on entry and after Manage without sending or clearing a
       createNativeMeteoraPendingStorage: () => ({}),
       createMeteoraPendingStore: () => ({ findActive: async () => releases ? null : transaction }),
       createMeteoraExecutionController: () => ({
-        recover: async () => ++checks === 1 ? { status: 'complete' } : { status: 'confirmation_unknown', pending: transaction },
+        recover: async () => ++checks === 1 ? { status: 'complete' } :
+          checks === 2 ? { status: 'confirmation_unknown', pending: transaction } : { status: 'confirmed_syncing', pending: syncing },
         canReviewHandoff: async () => true,
         releaseReviewedHandoff: async () => { releases++; return true; },
       }),
     },
   };
   const loaded = {} as { usePositionsRecovery: (wallet: string, manage: boolean) => { blocked: boolean; notice: React.ReactNode } };
-  runInNewContext(outputText, { React, exports: loaded, require: (name: string) => mocks[name], clearTimeout, setTimeout });
+  runInNewContext(outputText, { React, exports: loaded, require: (name: string) => mocks[name],
+    setTimeout(run: () => void, delay: number) { timers.set(delay, run); return delay; },
+    clearTimeout(delay: number) { timers.delete(delay); },
+  });
   let blocked = true;
   function Screen({ manage }: { manage: boolean }) {
     const state = loaded.usePositionsRecovery('wallet', manage);
@@ -55,6 +67,19 @@ test('Positions recovers on entry and after Manage without sending or clearing a
   assert.equal(blocked, true);
   await act(() => tree.root.findByType('Button' as never).props.onPress());
   assert.equal(releases, 0);
+  assert.match(message, /expired/);
+  await act(() => keepChecking());
+  assert.equal(checks, 3);
+  assert.equal(blocked, true);
+  assert.ok(timers.has(2000));
+  await act(() => { timers.get(2000)!(); timers.delete(2000); });
+  assert.equal(checks, 4);
+  assert.equal(releases, 0);
+  assert.ok(timers.has(5000));
+  await act(() => tree.root.findByType('Button' as never).props.onPress());
+  assert.equal(timers.size, 0);
+  assert.match(message, /Every transaction finalized/);
+  assert.doesNotMatch(message, /expired/);
   await act(async () => confirm());
   assert.equal(releases, 1);
   assert.equal(blocked, false);

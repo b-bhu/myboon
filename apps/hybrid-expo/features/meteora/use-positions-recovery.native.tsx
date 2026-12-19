@@ -31,13 +31,22 @@ export function usePositionsRecovery(wallet: string | null, managing: boolean) {
   const active = visible && !managing && !!wallet;
   const [notice, setNotice] = useState<Notice | null>();
   const [nonce, setNonce] = useState(0);
-  const current = useRef<(() => boolean) | null>(null);
+  const current = useRef<{ isCurrent: () => boolean; pause: () => void; resume: (intent: string) => void } | null>(null);
   const recheck = () => { setNotice(undefined); setNonce(n => n + 1); };
   useEffect(() => {
     if (!active || !wallet) { setNotice(undefined); return; }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    current.current = () => !cancelled;
+    let watching: string | undefined;
+    current.current = {
+      isCurrent: () => !cancelled,
+      pause: () => clearTimeout(timer),
+      resume: intent => {
+        if (cancelled) return;
+        watching = intent;
+        void check(wallet, 0);
+      },
+    };
     async function check(address: string, attempt: number) {
       try {
         const pending = await store.findActive(address, 'mainnet-beta');
@@ -65,10 +74,12 @@ export function usePositionsRecovery(wallet: string | null, managing: boolean) {
         if (cancelled) return;
         const retained = outcome.pending;
         if (retained && outcome.error?.code !== 'DUPLICATE_ACTIVE_INTENT' && await controller.canReviewHandoff(retained)) {
-          if (!cancelled) setNotice({ message: 'Check your wallet activity before continuing.', review: retained });
-          return;
-        }
-        if (!cancelled) setNotice({ message: outcome.status === 'confirmed_syncing'
+          if (cancelled) return;
+          setNotice({ message: retained.status === 'confirmed_syncing'
+            ? 'Finalized on Solana. Position details are still unavailable.'
+            : 'Check your wallet activity before continuing.', review: retained });
+          if (watching !== retained.intentId) return;
+        } else if (!cancelled) setNotice({ message: outcome.status === 'confirmed_syncing'
           ? 'Confirmed on Solana. Checking position…' : 'Waiting for the last wallet transaction. Nothing was resent.' });
       } catch {
         if (!cancelled) setNotice({ message: 'Could not verify your last transaction.' });
@@ -82,24 +93,29 @@ export function usePositionsRecovery(wallet: string | null, managing: boolean) {
 
   const review = notice?.review;
   function acknowledge(record: MeteoraPendingExecution) {
-    const isCurrent = current.current;
-    if (!isCurrent?.()) return;
+    const poll = current.current;
+    if (!poll?.isCurrent()) return;
+    // Keep the reviewed snapshot stable while the confirmation dialog is open.
+    poll.pause();
+    const finalized = record.status === 'confirmed_syncing';
     const count = record.steps.filter(step => step.status === 'confirmed').length;
     const target = record.resourceAddress ?? record.poolAddress;
     Alert.alert('Review ' + record.action.replace(/_/g, ' '),
       target + '\n\n' + count + ' of ' + record.totalSteps + ' transactions confirmed here. ' +
-      'The signing window expired. Other steps may have completed. Check wallet history and balances. ' +
+      (finalized ? 'Every transaction finalized. Position details could not be verified. ' :
+        'The signing window expired. Other steps may have completed. ') +
+      'Check wallet history and balances. ' +
       'Clearing this hold does not undo or resend anything. Repeating the action could move funds twice.',
-      [{ text: 'Keep checking', style: 'cancel' }, {
+      [{ text: 'Keep checking', style: 'cancel', onPress: () => poll.resume(record.intentId) }, {
         text: 'I checked. Clear hold', onPress: async () => {
-          if (!isCurrent()) return;
-          setNotice({ message: 'Verifying expiry…' });
+          if (!poll.isCurrent()) return;
+          setNotice({ message: finalized ? 'Verifying signatures…' : 'Verifying expiry…' });
           try {
-            if (await controller.releaseReviewedHandoff(record, isCurrent)) refreshWallet();
+            if (await controller.releaseReviewedHandoff(record, poll.isCurrent)) refreshWallet();
           } catch {
             // An unsuccessful verification retains the lock. Re-read it below.
           }
-          if (isCurrent()) recheck();
+          if (poll.isCurrent()) recheck();
         },
       }]);
   }

@@ -1313,17 +1313,23 @@ export function createMeteoraExecutionController(
     );
   }
 
-  // Expiry proves that this handoff cannot land later. It does not tell us
-  // whether an unknown wallet operation already landed. The wallet owner must
-  // also inspect their activity and explicitly acknowledge that uncertainty.
+  // A position can change again after every step finalized (e.g. closed
+  // elsewhere). That makes current account visibility an unreliable receipt.
+  // Unknown handoffs still require expiry as well as explicit wallet review.
   async function canReviewHandoff(pending: MeteoraPendingExecution): Promise<boolean> {
-    if (pending.status !== 'confirmation_unknown' && pending.status !== 'partially_complete') return false;
     const { connection } = dependencies;
-    const height = pending.preparedLastValidBlockHeight;
-    if (!connection.getBlockHeight || height == null || !Number.isSafeInteger(height) || height <= 0) return false;
-    const lastValid = Math.max(height, ...pending.steps.map(step => step.lastValidBlockHeight));
-    const finalized = await withTimeout(connection.getBlockHeight('finalized'), reconcileTimeoutMs);
-    if (!Number.isSafeInteger(finalized) || finalized <= lastValid) return false;
+    if (pending.status === 'confirmed_syncing') {
+      if (!pending.totalSteps || pending.steps.length !== pending.totalSteps ||
+          new Set(pending.steps.map(step => step.signature)).size !== pending.totalSteps ||
+          pending.steps.some(step => !step.signature || step.status !== 'confirmed')) return false;
+    } else {
+      if (pending.status !== 'confirmation_unknown' && pending.status !== 'partially_complete') return false;
+      const height = pending.preparedLastValidBlockHeight;
+      if (!connection.getBlockHeight || height == null || !Number.isSafeInteger(height) || height <= 0) return false;
+      const lastValid = Math.max(height, ...pending.steps.map(step => step.lastValidBlockHeight));
+      const finalized = await withTimeout(connection.getBlockHeight('finalized'), reconcileTimeoutMs);
+      if (!Number.isSafeInteger(finalized) || finalized <= lastValid) return false;
+    }
     // Never release a still-pending signature or infer failure from an RPC error.
     const results = await withTimeout(Promise.all(pending.steps.map(step =>
       inspectSignature(connection, step.signature, 'finalized'))), reconcileTimeoutMs);

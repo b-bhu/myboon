@@ -104,6 +104,59 @@ test('fees can be earned and claimed between two zero-fee portfolio reads', () =
   assert.equal(lagging.pending, true);
 });
 
+test('claim hides ambiguous fees but leaves matching liquidity available to manage during catch-up', () => {
+  for (const previous of [amounts('0'), amounts('0.001'), undefined]) {
+    let time = 0;
+    const sync = createPositionSync(() => time);
+    const existing = { ...before, activeBinId: 1, activePrice: 1.5, unclaimedFees: previous };
+    const accrued = { ...existing, unclaimedFees: amounts('0.002'), poolUnclaimedFeesUsd: 1 };
+    sync.managed('w', existing, 'claim');
+    for (const pool of [null, 'p']) {
+      const waiting = sync.portfolio('w', pool, [accrued], true);
+      assert.equal(waiting.pending, true);
+      const row = waiting.visible[0]!;
+      assert.equal(row.syncing, undefined);
+      assert.equal(row.activeBinId, existing.activeBinId);
+      assert.equal(row.activePrice, existing.activePrice);
+      assert.equal(row.balances, existing.balances);
+      assert.equal(row.unclaimedFees, undefined);
+      assert.equal(row.poolUnclaimedFeesUsd, null);
+      assert.equal(sync.portfolio('w', pool, waiting.visible).visible[0]?.syncing, undefined);
+    }
+    time = 120_001;
+    assert.equal(sync.portfolio('w', null, [accrued]).visible[0]?.unclaimedFees, undefined);
+    assert.equal(sync.portfolio('w', null, [{ ...accrued, lowerBinId: -1 }], true).visible[0]?.syncing?.action, 'claim');
+    const fresh = sync.portfolio('w', null, [{ ...accrued }], true);
+    assert.equal(fresh.pending, false);
+    assert.equal(fresh.visible[0]?.unclaimedFees, accrued.unclaimedFees);
+    assert.equal(sync.portfolio('w', null, fresh.visible).pending, false);
+  }
+});
+
+test('missing token baselines require a new complete read after the window, never the held row', () => {
+  for (const action of ['add', 'remove'] as const) {
+    let time = 0;
+    const sync = createPositionSync(() => time);
+    sync.managed('w', { ...before, balances: undefined }, action);
+    const latest = { ...before, balances: amounts('2') };
+    assert.equal(sync.portfolio('w', null, [latest], true).visible[0]?.syncing?.action, action);
+    time = 120_001;
+    assert.equal(sync.portfolio('w', null, [latest]).visible[0]?.balances, undefined);
+    for (const row of [{ ...latest, balances: undefined }, { ...latest, upperBinId: 40 }]) {
+      assert.equal(sync.portfolio('w', null, [row], true).visible[0]?.syncing?.action, action);
+    }
+    const fresh = sync.portfolio('w', null, [{ ...latest }], true);
+    assert.equal(fresh.pending, false);
+    assert.equal(fresh.visible[0]?.balances, latest.balances);
+    assert.equal(sync.portfolio('w', null, fresh.visible).pending, false);
+
+    // With a usable baseline time alone must not approve a stale read.
+    sync.managed('w', before, action);
+    time += 120_001;
+    assert.equal(sync.portfolio('w', null, [{ ...before }], true).visible[0]?.syncing?.action, action);
+  }
+});
+
 test('close supersedes pending add and suppresses only the matching receipt warning', () => {
   const sync = createPositionSync();
   sync.managed('w', before, 'add');
@@ -167,7 +220,7 @@ test('managed rows stay visible and distinct from their stale balances across po
       const result = sync.portfolio('w', null, rows, true);
       assert.equal(result.visible.length, 2);
       const row = result.visible[0]!;
-      assert.equal(row.syncing?.action, action);
+      assert.equal(row.syncing?.action, action === 'claim' && rows.includes(before) ? undefined : action);
       assert.equal(row.address, 'a');
       assert.equal(row.balances, action === 'claim' ? before.balances : undefined);
       assert.equal(row.unclaimedFees, undefined);

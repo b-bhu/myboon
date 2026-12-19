@@ -53,14 +53,34 @@ function reflectsUpdate(row: Row, update: Update) {
   return expected > 0 && Math.abs(movement - expected) < Math.abs(movement);
 }
 
+const catchUpMs = 120_000;
+type Receipt = {
+  until: number;
+  provisional?: PortfolioPosition;
+  verified?: WalletMeteoraPosition;
+  indexed?: boolean;
+};
+
+function hasAmounts(value: Row['balances']) {
+  return (['x', 'y'] as const).every(side => difference(value?.[side].amount, '0') !== null);
+}
+
 export function createPositionSync(now = Date.now) {
   const listeners = new Set<(change: Change) => void>();
-  const recent = new Map<string, (Change | Update) & {
-    until: number;
-    provisional?: PortfolioPosition;
-    verified?: WalletMeteoraPosition;
-    indexed?: boolean;
-  }>();
+  const recent = new Map<string, (Change | Update) & Receipt>();
+
+  function accepts(row: Row, change: Update & Receipt, fromServer = false) {
+    if (row === change.verified || reflectsUpdate(row, change)) return true;
+    // Fee accrual can obscure a claim. If a pre-mutation balance was
+    // unavailable, a token delta can never prove a deposit or withdrawal.
+    // Only a new complete server observation after the catch-up window may
+    // resolve those cases. Rendering held data cannot release a receipt.
+    if (!fromServer || now() < change.until || row.poolAddress !== change.pool ||
+        row.lowerBinId !== change.before.lowerBinId || row.upperBinId !== change.before.upperBinId ||
+        !hasAmounts(row.balances)) return false;
+    return change.state === 'claim' ? hasAmounts(row.unclaimedFees) : !hasAmounts(change.before.balances);
+  }
+
   function prune() {
     const time = now();
     for (const [key, change] of recent) {
@@ -80,7 +100,7 @@ export function createPositionSync(now = Date.now) {
     // Recovery can replay a create receipt without its preview after the user
     // has already managed or closed that same account.
     if (change.state === 'opened' && prior && (prior.state !== 'opened' || prior.provisional)) return;
-    recent.set(key, { ...change, provisional, until: now() + 120_000 });
+    recent.set(key, { ...change, provisional, until: now() + catchUpMs });
     if (!('before' in change)) for (const listener of listeners) listener(change);
   }
 
@@ -136,7 +156,7 @@ export function createPositionSync(now = Date.now) {
     needsUpdate(wallet: string, row: WalletMeteoraPosition) {
       prune();
       const change = recent.get(`${wallet}:${row.poolAddress}:${row.address}`);
-      return !!change && 'before' in change && !reflectsUpdate(row, change);
+      return !!change && 'before' in change && !accepts(row, change);
     },
     hasRecentChange(wallet: string) {
       prune();
@@ -146,17 +166,17 @@ export function createPositionSync(now = Date.now) {
     // lookups continue to use reconcile() with real upstream records.
     portfolio(wallet: string, pool: string | null, items: PortfolioPosition[], fromServer = false, walletRows = items) {
       const clean = items.some(row => row.syncing) ? items.filter(row => !row.syncing) : items;
-      const result = this.reconcile(wallet, pool, clean);
+      const result = this.reconcile(wallet, pool, clean, fromServer);
       let visible = result.visible;
       let updating = false;
       for (const change of recent.values()) {
         const draft = change.provisional;
         if (!draft || change.wallet !== wallet || (pool !== null && pool !== change.pool)) continue;
         const row = clean.find(item => item.address === change.address);
-        const matched = row && row.poolAddress === change.pool &&
-          row.lowerBinId === draft.lowerBinId && row.upperBinId === draft.upperBinId &&
-          row.balances?.x.amount != null && row.balances?.y.amount != null &&
-          (!('before' in change) || reflectsUpdate(row, change));
+        const samePosition = row && row.poolAddress === change.pool &&
+          row.lowerBinId === draft.lowerBinId && row.upperBinId === draft.upperBinId;
+        const matched = samePosition && hasAmounts(row.balances) &&
+          (!('before' in change) || accepts(row, change, fromServer));
         if (matched) {
           if (fromServer) {
             change.verified = row;
@@ -164,9 +184,16 @@ export function createPositionSync(now = Date.now) {
             // cannot prove a delayed wallet feed will include it on navigation.
             if (!change.indexed) {
               if (pool === null && walletRows.includes(row)) change.indexed = true;
-              change.until = now() + 120_000;
+              change.until = now() + catchUpMs;
             }
           }
+          continue;
+        }
+        // A claim does not burn liquidity. Keep the matching real row that
+        // reconcile() stripped of unverified fees, including its active bin,
+        // so the user can still manage the position while fees catch up.
+        if (samePosition && change.state === 'claim' && !change.verified) {
+          updating = true;
           continue;
         }
         // A lagging feed must never replace already verified data with an
@@ -177,7 +204,7 @@ export function createPositionSync(now = Date.now) {
       }
       return { visible, pending: result.pending || updating, updating };
     },
-    reconcile<T extends Row>(wallet: string, pool: string | null, items: T[]) {
+    reconcile<T extends Row>(wallet: string, pool: string | null, items: T[], fromServer = false) {
       prune();
       let pending = false;
       let updating = false;
@@ -187,14 +214,14 @@ export function createPositionSync(now = Date.now) {
         const row = items.find(item => item.address === change.address &&
           (item.poolAddress === undefined || item.poolAddress === change.pool));
         if ('before' in change) {
-          if (row && reflectsUpdate(row, change)) continue;
+          if (row && accepts(row, change, fromServer)) continue;
           updating = true;
         } else if (!!row === (change.state === 'opened')) continue;
         pending = true;
         // Claim does not change liquidity. Keep the position usable even when
         // freshly earned fees obscure the drop in the indexer's fee balance.
         if (row && change.state === 'claim') {
-          visible = visible.map(item => item === row ? { ...row, unclaimedFees: undefined } : item);
+          visible = visible.map(item => item === row ? { ...row, unclaimedFees: undefined, poolUnclaimedFeesUsd: null } : item);
         } else if (row) visible = visible.filter(item => item !== row);
       }
       return { visible, pending, ...(updating && { updating }) };
