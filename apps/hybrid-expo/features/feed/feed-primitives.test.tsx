@@ -1049,6 +1049,7 @@ test('Latest progressively groups overlapping pages, includes cutoff ties and ke
   assert.equal(view.root.findAllByType('Market' as never).length, 3);
   assert.equal(view.root.findAllByType('View' as never).filter(n => n.props.accessibilityRole === 'adjustable').length, 1);
   assert.doesNotMatch(textNodes(view).join(' '), /Saved|Resume|visit|bookmark/i);
+  assert.equal(view.root.findByType('FlatList' as never).props.ListHeaderComponent, null);
   await act(() => view.unmount());
 });
 
@@ -1167,7 +1168,7 @@ test('Ticks and chart share selection, open either exact headline once and prese
   await act(() => view.unmount());
 });
 
-test('Latest retries an older link outside the window and keeps previous text and as-of on a failed refresh', async t => {
+test('Latest retries an older link outside the window and keeps previous reports on a failed refresh', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: listNow });
   let fail = false;
   let attempts = 0;
