@@ -15,6 +15,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import type { MeteoraPoolDetail } from '@myboon/shared/meteora';
+import { meteoraPositionActionsAdapter } from '@/features/meteora/meteora.position-actions';
+import { createSwipePreparation } from '@/features/meteora/meteora.swipe-preparation';
+import { reviewForSwipe, MANAGE_FEE_LIMIT_SOL } from './meteora-manage';
 import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
 import type { useWallet } from '@/hooks/useWallet';
 import type { MeteoraExecuteResult } from '@/features/meteora/meteora.form';
@@ -457,6 +460,50 @@ describe('address-bound manage estimate', () => {
     }),
   };
   const funds = async () => '0.000005100';
+  it('keeps the fresh build scoped to one wallet, preview, action and swipe', async () => {
+    const review = await reviewManage(adapter, context, position, 'claim', 50, funds);
+    const bundle = { action: 'claim' as const, resourceAddress: position.address, poolAddress: position.poolAddress,
+      transactions: [{} as import('@solana/web3.js').Transaction], additionalSigners: [] };
+    const prepare = () => {
+      const swipe = createSwipePreparation();
+      swipe.save(context, review.preview, bundle);
+      return swipe;
+    };
+    const valid = prepare();
+    assert.equal(valid.take(context, review.preview, 'claim'), bundle);
+    assert.throws(() => valid.take(context, review.preview, 'claim'));
+    assert.throws(() => prepare().take(context, review.preview, 'close_position'));
+    assert.throws(() => prepare().take({ ...context }, review.preview, 'claim'));
+    assert.throws(() => prepare().take(context, { ...review.preview }, 'claim'));
+    assert.throws(() => createSwipePreparation().save(context, {
+      ...review.preview, estimate: { ...review.estimate, displayOnly: true },
+    }, bundle));
+  });
+  it('requires another swipe for reduced proceeds or undisclosed costs and cancels a stale selection', async () => {
+    const original = await reviewManage(adapter, context, position, 'claim', 50, funds);
+    const displayed = { ...original, estimate: { ...estimate, displayOnly: true as const,
+      networkLamports: '10000', transactionCount: 0, temporaryRentLamports: '0' } };
+    const args = {
+      context: { ...context, pool: { ...context.pool, approvedByMeteora: true } },
+      position, option: 'claim' as const, preset: 50, amountX: '', amountY: '',
+      displayed, costsKnown: false, getBalance: async () => '1', isCurrent: () => true,
+    };
+    const prepare = (overrides: Partial<typeof estimate>) => {
+      const scoped = { ...meteoraPositionActionsAdapter,
+        prepareClaim: async () => ({ ...preview, estimate: { ...estimate, ...overrides } }) };
+      return { ...meteoraPositionActionsAdapter, forSwipe: () => scoped };
+    };
+    assert.equal(MANAGE_FEE_LIMIT_SOL, '0.00001');
+    assert.equal((await reviewForSwipe({ ...args, actions: prepare({}) })).changed, false);
+    for (const change of [{ networkLamports: '10001' }, { rentRequiredLamports: '1' },
+      { fees: { ...estimate.fees, usdc: '1' } }, { tokenDeltas: { ...estimate.tokenDeltas, usdc: '99999' } }]) {
+      assert.equal((await reviewForSwipe({ ...args, actions: prepare(change) })).changed, true);
+    }
+    let current = true;
+    await assert.rejects(reviewForSwipe({ ...args, actions: prepare({}), isCurrent: () => current,
+      getBalance: async () => { current = false; return '1'; } }), /selection changed/);
+    await assert.rejects(reviewForSwipe({ ...args, actions: prepare({ asOf: new Date(0).toISOString() }) }), /expired/);
+  });
   it('prices the exact preview before a prompt and offsets network costs in SOL only', async () => {
     const review = await reviewManage(adapter, context, position, 'claim', 50, funds);
     assert.equal(review.preview, preview);

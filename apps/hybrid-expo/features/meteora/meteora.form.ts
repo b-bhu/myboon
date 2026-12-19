@@ -144,6 +144,7 @@ export interface MeteoraExecuteResult {
 }
 
 export interface MeteoraExecutionUpdate {
+  confirmedMutation?: { signature: string };
   confirmedPosition?: { address: string; signature: string; wallet: string; pool: string };
   state: MeteoraOperationState;
   message: string;

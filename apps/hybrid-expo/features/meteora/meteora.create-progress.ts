@@ -1,10 +1,10 @@
 import type { MeteoraExecutionUpdate, MeteoraOperationState } from './meteora.form';
 import type { MeteoraExecutionProgress } from './meteora.pending';
 
-/** Only report a creation after every signature in this intent has landed. */
-export function confirmedPosition(progress: MeteoraExecutionProgress): MeteoraExecutionUpdate['confirmedPosition'] {
+/** Only report a resource after every signature in this intent has landed. */
+function confirmedResource(progress: MeteoraExecutionProgress) {
   const { pending, stage, totalSteps, signatures } = progress;
-  if (stage !== 'confirmed_syncing' || pending?.action !== 'create_position'
+  if (stage !== 'confirmed_syncing' || !pending
     || pending.status !== 'confirmed_syncing' || !pending.resourceAddress
     || pending.intentId !== progress.intentId || totalSteps < 1 || progress.currentStep !== totalSteps
     || pending.totalSteps !== totalSteps || pending.steps.length !== totalSteps || signatures.length !== totalSteps
@@ -14,6 +14,21 @@ export function confirmedPosition(progress: MeteoraExecutionProgress): MeteoraEx
     address: pending.resourceAddress, signature: signatures[totalSteps - 1],
     wallet: pending.walletAddress, pool: pending.poolAddress,
   };
+}
+
+export function confirmedPosition(progress: MeteoraExecutionProgress): MeteoraExecutionUpdate['confirmedPosition'] {
+  if (progress.pending?.action === 'create_position') return confirmedResource(progress);
+}
+
+export function confirmedMutation(progress: MeteoraExecutionProgress, expected: {
+  action: string; poolAddress: string; resourceAddress: string;
+}, wallet: string | null): MeteoraExecutionUpdate['confirmedMutation'] {
+  const target = confirmedResource(progress);
+  if (target && progress.pending?.action === expected.action && target.wallet === wallet &&
+    target.pool === expected.poolAddress && target.address === expected.resourceAddress &&
+    ['add_liquidity', 'remove_liquidity', 'claim', 'close_position'].includes(expected.action)) {
+    return { signature: target.signature };
+  }
 }
 
 export const openingSteps = [

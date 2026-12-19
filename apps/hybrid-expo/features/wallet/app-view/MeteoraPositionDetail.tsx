@@ -1,7 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
+import type { PortfolioPosition } from '@/features/meteora/meteora.position-sync';
 import type { MeteoraPoolDetail } from '@myboon/shared/meteora';
 import { needsPositionDetails } from '@/features/meteora/meteora.all-positions';
 import { PairIcons, PositionTokenIcon } from '@/features/meteora/components/position-icons';
@@ -21,7 +21,7 @@ export function dollars(value?: number | null) {
 
 type CardProps = {
   walletAddress: string;
-  position: WalletMeteoraPosition;
+  position: PortfolioPosition;
   stale: boolean;
   expanded: boolean;
   onRefresh: () => void;
@@ -79,7 +79,8 @@ export function PositionCard({ walletAddress, position, stale, onRefresh, onMana
   const { pool, error, freshness, retry, loading } = useMeteoraPool(position.poolAddress);
   const { status, bins, price } = positionFacts(position);
   const incomplete = needsPositionDetails(position);
-  const locked = status === 'Unknown' || stale || !!error || !pool || pool.address !== position.poolAddress
+  const syncing = position.syncing;
+  const locked = !!syncing || status === 'Unknown' || stale || !!error || !pool || pool.address !== position.poolAddress
     || !pool.approvedByMeteora || freshness?.state === 'stale';
   return <View style={styles.card}>
     <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={toggle} style={{ gap: 14 }}>
@@ -89,6 +90,7 @@ export function PositionCard({ walletAddress, position, stale, onRefresh, onMana
           <Text numberOfLines={1} adjustsFontSizeToFit style={styles.title}>{pool?.pair ?? position.poolName}</Text>
           <Text numberOfLines={1} adjustsFontSizeToFit style={styles.note}>{pool ? pool.baseFeePct + '% · Bin ' + pool.binStep + ' · ' : ''}{shortPosition(position.address)}</Text>
         </View>
+        {syncing && <Text style={styles.link}>Syncing</Text>}
         {status !== 'Unknown' && <Text style={[styles.status, status === 'In range' ? styles.good : styles.bad]}>{status}</Text>}
         <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={19} color={semantic.text.dim} />
       </View>
@@ -100,7 +102,16 @@ export function PositionCard({ walletAddress, position, stale, onRefresh, onMana
       </View>
     </Pressable>
     {expanded && <>
-      {(incomplete || locked) && !loading && <Pressable accessibilityRole="button" onPress={() => { retry(); onRefresh(); }}>
+      {syncing && <View style={{ gap: 4 }}>
+        <Text style={styles.amount}>{{
+          opened: 'Position opened', add: 'Funds added', remove: 'Liquidity removed', claim: 'Claim confirmed',
+        }[syncing.action]} · Confirmed on Solana</Text>
+        {pool && syncing.reviewed && <Text style={styles.note}>
+          Reviewed {syncing.action === 'remove' ? 'withdrawal' : 'deposit'} · {syncing.reviewed.x} {pool.tokenX.symbol} + {syncing.reviewed.y} {pool.tokenY.symbol}
+        </Text>}
+        <Text style={styles.note}>Waiting for updated balances.</Text>
+      </View>}
+      {!syncing && (incomplete || locked) && !loading && <Pressable accessibilityRole="button" onPress={() => { retry(); onRefresh(); }}>
         <Text style={styles.link}>{incomplete ? 'Refresh position details' : stale || error ? 'Refresh position' : 'Check pool availability'}</Text>
       </Pressable>}
       {pool && bins && price != null ? <>

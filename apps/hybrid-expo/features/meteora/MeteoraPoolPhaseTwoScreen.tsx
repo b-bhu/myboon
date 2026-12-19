@@ -77,6 +77,7 @@ import { isEmptyTokenAmount, validateMeteoraPositionDraft } from '@/features/met
 import { useMeteoraSheet } from './use-meteora-sheet';
 import { styles } from './meteora.pool-screen.styles';
 import { MeteoraDepositFooter } from './components/MeteoraDepositFooter';
+import { meteoraPoolPositionToWallet } from './meteora.pool-positions';
 import { getAllPoolPositions } from './meteora.all-positions';
 import { presetBounds, RANGE_PRESETS, type RangePreset, applyDefaultTokenRange, getPositionTokenMode, getRangeSide, getRangeTitleLabel } from '@/features/meteora/meteora.position-range';
 import { createMeteoraPositionCostKey, getMeteoraPositionCostShape } from '@/features/meteora/meteora.position-cost';
@@ -1586,6 +1587,15 @@ export function MeteoraPoolPhaseTwoScreen({
     let executionResultState: string | null = null;
     setTransactionStep({});
     let receiptShown = false;
+    let added = false;
+    const confirmAdd = (signature?: string) => {
+      if (added || !addModePosition || !wallet.address) return;
+      added = true;
+      const { requiredAmountX: x, requiredAmountY: y } = preview;
+      meteoraPositionSync.managed(wallet.address,
+        meteoraPoolPositionToWallet(addModePosition, pool.address, pool.pair),
+        'add', signature, x && y ? { x, y } : undefined);
+    };
     setOperationState('building');
     setOperationMessage('Preparing transaction…');
     try {
@@ -1603,6 +1613,10 @@ export function MeteoraPoolPhaseTwoScreen({
           preview.sourcePreview as Awaited<ReturnType<typeof meteoraPositionActionsAdapter.prepareAdd>>,
           (update: MeteoraExecutionUpdate) => {
             if (!execution.isCurrent()) return;
+            if (update.confirmedMutation && !added) {
+              confirmAdd(update.confirmedMutation.signature);
+              notifyWalletDataChanged();
+            }
             setOperationState(update.state);
             setOperationMessage(update.message);
           },
@@ -1616,8 +1630,11 @@ export function MeteoraPoolPhaseTwoScreen({
             setTransactionStep({ currentStep: update.currentStep, totalSteps: update.totalSteps });
             setOperationMessage(update.message);
             const opened = update.confirmedPosition;
-            if (!opened || !inlineCreate || preview.kind !== 'position' || opened.pool !== pool.address
+            if (!opened || preview.kind !== 'position' || opened.pool !== pool.address
               || opened.wallet !== context.walletAddress || opened.wallet !== walletRef.current.address) return;
+            meteoraPositionSync.created(opened, pool.pair, preview);
+            notifyWalletDataChanged();
+            if (!inlineCreate) return;
             // The controller keeps its execution lock and pending record until
             // reconciliation finishes. Let the user inspect the real address now.
             receiptShown = true;
@@ -1626,8 +1643,6 @@ export function MeteoraPoolPhaseTwoScreen({
               target: { walletAddress: opened.wallet, poolAddress: opened.pool, poolName: pool.pair,
                 address: opened.address, confirmed: true },
             });
-            meteoraPositionSync.confirmed({ ...opened, state: 'opened' });
-            notifyWalletDataChanged();
           },
         );
       executionResultState = result.state;
@@ -1666,20 +1681,22 @@ export function MeteoraPoolPhaseTwoScreen({
       setOperationMessage(result.message);
       if ((result.state === 'confirmed' || result.state === 'syncing') && result.resourceAddress && !addModePosition
         && preview.kind === 'position' && context.walletAddress) {
-        meteoraPositionSync.confirmed({
-          wallet: context.walletAddress, pool: pool.address, address: result.resourceAddress, state: 'opened', signature: result.signature,
-        });
+        meteoraPositionSync.created({
+          wallet: context.walletAddress, pool: pool.address, address: result.resourceAddress, signature: result.signature,
+        }, pool.pair, preview);
+      } else if (result.state === 'confirmed' || result.state === 'syncing') {
+        confirmAdd(result.signature);
       }
       if (result.state === 'confirmed' || result.state === 'syncing') notifyWalletDataChanged();
       // #1163: the result stays in the sheet — confirmed reads success, the
       // other adapter states carry their own words as kind.
       setResult({
-        target: result.state === 'confirmed' && context.walletAddress && preview.kind === 'position' ? {
+        target: (result.state === 'confirmed' || result.state === 'syncing') && context.walletAddress && preview.kind === 'position' ? {
           walletAddress: context.walletAddress, poolAddress: pool.address, poolName: pool.pair,
           address: result.resourceAddress ?? positionAddress ?? undefined, confirmed: true,
         } : undefined,
         kind: result.state === 'confirmed' ? 'success' : result.state,
-        address: result.state === 'confirmed' ? result.resourceAddress : undefined,
+        address: result.state === 'confirmed' || result.state === 'syncing' ? result.resourceAddress : undefined,
         message: result.message,
       });
     } catch (error) {

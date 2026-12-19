@@ -5,7 +5,7 @@ import { PublicKey, type Connection } from '@solana/web3.js';
 import type { MeteoraAddLiquidityPreview } from './meteora.position-actions';
 import type { ManageEstimate } from './meteora.manage-estimate';
 
-export type AddEstimate = Pick<ManageEstimate, 'asOf' | 'tokenDeltas' | 'mintDecimals' | 'networkLamports'
+export type AddEstimate = Pick<ManageEstimate, 'displayOnly' | 'asOf' | 'tokenDeltas' | 'mintDecimals' | 'networkLamports'
   | 'rentRequiredLamports' | 'rentReturnedLamports' | 'temporaryRentLamports'>;
 
 function lamports(value: number | null) {

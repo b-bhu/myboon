@@ -43,7 +43,7 @@ function Positions({ walletAddress }: { walletAddress: string | null }) {
   const expanded = selected === undefined ? target?.address : selected;
   const opened = useRef(false);
   useEffect(() => {
-    if (opened.current || !target || !positionAddress || !walletAddress || loading || error || hasMore) return;
+    if (opened.current || !target || target.syncing || !positionAddress || !walletAddress || loading || error || hasMore) return;
     if (action !== 'manage' && action !== 'add') return;
     opened.current = true;
     setManage({ position: target, option: action === 'add' ? 'add' : 'close' });
@@ -56,7 +56,7 @@ function Positions({ walletAddress }: { walletAddress: string | null }) {
     <View style={styles.header}>
       <MeteoraBack onPress={back} />
       <Text style={[styles.title, { flex: 1 }]}>Your positions</Text>
-      {!!positions && !hasMore && !updating && <Text style={styles.note}>{rows.length} open</Text>}
+      {!!positions && !hasMore && !loading && !error && <Text style={styles.note}>{rows.length} open</Text>}
     </View>
     {incomplete && <Pressable accessibilityRole="button" onPress={retry}>
       <Text style={styles.retry}>{updating ? 'Position update delayed. Refresh' : 'Positions may be incomplete. Retry'}</Text>
@@ -84,7 +84,7 @@ function Positions({ walletAddress }: { walletAddress: string | null }) {
     </Pressable>}
     {manage && walletAddress && <MeteoraManageSheet position={manage.position} walletAddress={walletAddress}
       initialOption={manage.option} onClose={() => setManage(undefined)} onChanged={retry}
-      stale={loading || incomplete || !rows.some(row => row.address === manage.position.address &&
+      stale={loading || incomplete || !rows.some(row => !row.syncing && row.address === manage.position.address &&
         row.poolAddress === manage.position.poolAddress && row.lowerBinId === manage.position.lowerBinId &&
         row.upperBinId === manage.position.upperBinId)} />}
   </SafeAreaView>;

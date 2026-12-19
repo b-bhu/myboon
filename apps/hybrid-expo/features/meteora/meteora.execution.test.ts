@@ -7,7 +7,7 @@ import {
   type SignatureStatus,
 } from '@solana/web3.js';
 import { mock } from 'node:test';
-import { confirmedPosition, openingStep } from './meteora.create-progress';
+import { confirmedMutation, confirmedPosition, openingStep } from './meteora.create-progress';
 import {
   confirmationPollDelay,
   createMemoryMeteoraPendingStorage,
@@ -178,6 +178,16 @@ async function testSequentialHappyPathAndRequiredSigner(): Promise<void> {
   assert.equal(progress.filter(p => confirmedPosition(p)).length, 1);
   const final = progress.find(p => p.stage === 'confirmed_syncing')!;
   assert.equal(confirmedPosition(final)?.address, requiredSigner.publicKey.toBase58());
+  for (const action of ['add_liquidity', 'remove_liquidity', 'claim', 'close_position']) {
+    const update = { ...final, pending: { ...final.pending!, action } };
+    const expected = { action, poolAddress, resourceAddress: requiredSigner.publicKey.toBase58() };
+    const wallet = walletKeypair.publicKey.toBase58();
+    assert.deepEqual(confirmedMutation(update, expected, wallet), { signature: 'signature-2' });
+    assert.equal(confirmedMutation({ ...update, signatures: ['signature-1'] }, expected, wallet), undefined);
+    assert.equal(confirmedMutation(update, { ...expected, resourceAddress: 'other' }, wallet), undefined);
+    assert.equal(confirmedMutation(update, expected, 'other'), undefined);
+    assert.equal(confirmedMutation(final, expected, wallet), undefined);
+  }
   assert.equal(confirmedPosition({ ...final, signatures: ['signature-1'] }), undefined);
   assert.equal(confirmedPosition({ ...final, pending: { ...final.pending!, action: 'close_position' } }), undefined);
   assert.equal(walletCalls, 2);

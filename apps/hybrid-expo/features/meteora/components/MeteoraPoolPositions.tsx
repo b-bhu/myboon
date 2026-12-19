@@ -1,17 +1,15 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { getAllPoolPositions } from '@/features/meteora/meteora.all-positions';
-import { meteoraPositionSync, positionRefreshDelays } from '@/features/meteora/meteora.position-sync';
+import { meteoraPositionSync, positionRefreshDelays, type PortfolioPosition } from '@/features/meteora/meteora.position-sync';
 import { useRouter } from 'expo-router';
 import { positionFacts, rangeLabel, shortPosition } from '@/features/wallet/app-view/meteora-positions-view';
 import { usd } from '@/features/wallet/app-view/meteora-top';
 import { semantic, tokens } from '@/theme';
-import type { MeteoraPoolDetail, MeteoraPosition } from '@myboon/shared/meteora';
+import type { MeteoraPoolDetail } from '@myboon/shared/meteora';
 import {
-  meteoraPoolPositionRows,
   meteoraPoolPositionToWallet,
-  type MeteoraPoolPositionRow,
 } from '@/features/meteora/meteora.pool-positions';
 
 export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
@@ -24,43 +22,46 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
   /** The wallet's Solana address; null (not connected) hides the block. */
   walletAddress: string | null;
 }) {
-  const [positions, setPositions] = useState<MeteoraPosition[] | null>(null);
+  const [positions, setPositions] = useState<PortfolioPosition[] | null>(null);
   const router = useRouter();
   const [failed, setFailed] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const identityRef = useRef<string | null>(null);
 
+  const identityKey = `${pool.address}:${walletAddress ?? ''}`;
   // One positions read for this pool and wallet (#1098), through the
   // existing data-client call. A failed read keeps the list null: the block
   // hides and nothing else on the screen changes. A pool/wallet change
   // resets before the next read replaces it.
   useEffect(() => {
     let cancelled = false;
-    const identityKey = `${pool.address}:${walletAddress ?? ''}`;
     const identityChanged = identityRef.current !== identityKey;
     identityRef.current = identityKey;
     if (identityChanged) {
       setPositions(null);
+      setFailed(false);
     }
     if (!pool.address || !walletAddress) return undefined;
     const wallet = walletAddress;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // Apply a confirmed close before waiting for the indexer, even when
-    // the subsequent read fails. Keep the result sheet mounted.
-    setPositions(current => current && meteoraPositionSync.reconcile(wallet, pool.address, current).visible);
     async function load(attempt: number) {
       try {
         const result = await getAllPoolPositions(pool.address, wallet);
         if (cancelled) return;
-        const { visible, pending } = meteoraPositionSync.reconcile(wallet, pool.address, result.data.items);
-        setFailed(result.freshness.state === 'stale');
-        setPositions(visible.filter(item => !item.isClosed));
+        const items = result.data.items.filter(item => !item.isClosed)
+          .map(item => meteoraPoolPositionToWallet(item, pool.address, pool.pair));
+        const { visible, pending } = meteoraPositionSync.portfolio(wallet, pool.address, items, true);
+        setFailed(result.freshness.state === 'stale' || (pending && attempt >= positionRefreshDelays.length));
+        setPositions(visible);
         const delay = positionRefreshDelays[attempt];
         if (pending && delay !== undefined) timer = setTimeout(() => void load(attempt + 1), delay);
       } catch {
         if (!cancelled) setFailed(true);
         // Keep the last good rows when a provider is unavailable.
-        if (!cancelled && attempt === 0) timer = setTimeout(() => void load(1), positionRefreshDelays[0]);
+        const delay = positionRefreshDelays[attempt];
+        if (!cancelled && delay !== undefined && (attempt === 0 || meteoraPositionSync.hasRecentChange(wallet))) {
+          timer = setTimeout(() => void load(attempt + 1), delay);
+        }
       }
     }
     void load(0);
@@ -68,20 +69,18 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [pool.address, walletAddress, refreshKey, refreshNonce]);
+  }, [identityKey, pool.address, pool.pair, walletAddress, refreshKey, refreshNonce]);
 
-  const rows = useMemo(
-    () => (positions === null ? [] : meteoraPoolPositionRows(positions).map((row, index): MeteoraPoolPositionRow => {
-      const position = meteoraPoolPositionToWallet(positions[index], pool.address, pool.pair);
+  const held = identityRef.current === identityKey ? positions : null;
+  const rows = walletAddress
+    ? meteoraPositionSync.portfolio(walletAddress, pool.address, held ?? []).visible.map(position => {
       const { status } = positionFacts(position);
       return {
-        ...row,
-        rangeWord: status === 'In range' || status === 'Out of range' ? status : null,
+        ...position,
+        rangeWord: status === 'Unknown' ? null : status,
         rangePrice: rangeLabel(position.minPrice, position.maxPrice),
       };
-    })),
-    [positions, pool.address, pool.pair],
-  );
+    }) : [];
 
   const openPositions = useCallback((positionAddress?: string) => {
     router.push({ pathname: '/markets/meteora/positions', params: {
@@ -118,7 +117,7 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
                 </Text>
               )}
               <Text style={styles.pnl}>
-                {positions?.[index]?.balances?.totalUsd == null ? '—' : usd(positions[index].balances.totalUsd)}
+                {row.syncing ? 'Syncing' : row.balances?.totalUsd == null ? '—' : usd(row.balances.totalUsd)}
               </Text>
               <Pressable
                 accessibilityRole="button"

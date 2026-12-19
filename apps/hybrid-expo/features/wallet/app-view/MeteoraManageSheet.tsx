@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, TextInput, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
+import { useMeteoraSheet } from '@/features/meteora/use-meteora-sheet';
+import { invalidateManageSnapshot, loadManageSnapshot } from '@/features/meteora/meteora.manage-snapshot';
+import { localDepositReview, localManageReview, MANAGE_SNAPSHOT_TTL_MS, type ManageSnapshot } from '@/features/meteora/meteora.manage-local';
 import type { MeteoraExecutionUpdate } from '@/features/meteora/meteora.form';
 import { MeteoraTransactionProgress } from '@/features/meteora/components/MeteoraTransactionProgress';
 import { SwipeToConfirm } from '@/features/markets/action/SwipeToConfirm';
@@ -20,22 +23,20 @@ import { dollars } from './MeteoraPositionDetail';
 import { useMeteoraPool } from './useMeteoraPool';
 import {
   buildMeteoraPrepareContext, formatManageAmounts, manageOutcome, manageSelectionKey, manageStrip,
-  manageSwipeLabel, manageAmountsUsd, manageNetUsd, netWalletAmounts, reviewManage,
-  reviewDeposit, reviewedMovement, wrappedSol, type AddReview, type ManageTab, type ManageReview, type ManageStrip,
+  manageSwipeLabel, manageAmountsUsd, manageNetUsd, netWalletAmounts, reviewForSwipe,
+  MANAGE_FEE_LIMIT_SOL, reviewedMovement, wrappedSol, type AddReview, type ManageTab, type ManageReview, type ManageStrip,
 } from './meteora-manage';
 
-type Quote = {
-  key: string;
-  request: object;
-  review?: ManageReview | AddReview;
+type Display = {
+  scope: string;
+  snapshot?: ManageSnapshot;
   prices?: { mint: string; usdPrice: number | null }[];
   error?: string;
-  updated?: boolean;
 };
 
 function remainingMs(asOf: string) {
   const age = Date.now() - Date.parse(asOf);
-  return age >= 0 && age < 30_000 ? 30_000 - age : 0;
+  return age >= 0 && age < MANAGE_SNAPSHOT_TTL_MS ? MANAGE_SNAPSHOT_TTL_MS - age : 0;
 }
 
 export function MeteoraManageSheet({ walletAddress, position, stale, onClose, onChanged, initialOption = 'close' }: {
@@ -58,7 +59,9 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
   const empty = adding && !amountX && !amountY;
   const [preset, setPreset] = useState(50);
   const [nonce, setNonce] = useState(0);
-  const [quote, setQuote] = useState<Quote>();
+  const { visible } = useMeteoraSheet();
+  const [display, setDisplay] = useState<Display>();
+  const [checked, setChecked] = useState<{ selection: object; review: ManageReview | AddReview }>();
   const [strip, setStrip] = useState<ManageStrip & { signature?: string; explorer?: string }>();
   const [progress, setProgress] = useState<MeteoraExecutionUpdate>();
   const submitting = useRef(false);
@@ -67,112 +70,155 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
   const blocked = stale || loading || !!error || freshness?.state === 'stale' || !pool || !freshness
     || pool.address !== position.poolAddress || !wallet.connected || wallet.address !== walletAddress || !pool.approvedByMeteora;
   const running = progress !== undefined;
-  const balanceRequest = useMemo(() => ({}), [pool, walletAddress, adding, blocked, nonce]);
-  const paused = running || !!strip || blocked || empty || (adding && !!form.getWalletBalances && balances?.request !== balanceRequest);
-  // Invalidate consent immediately, even if a selection is changed and then restored.
-  const request = useMemo(() => ({}), [key, nonce, paused, pool, freshness, position, balances]);
-  const selected = quote?.key === key ? quote : undefined;
-  const ready = !paused && selected?.request === request && !!selected.review && !selected.error;
-  const activeRequest = useRef<object | null>(null);
-  useLayoutEffect(() => {
-    activeRequest.current = ready ? request : null;
-    return () => { activeRequest.current = null; };
-  }, [ready, request]);
-  const failure = selected?.request === request ? selected.error : undefined;
-  const review = selected?.review;
-  const estimate = review?.estimate;
-  const prices = selected?.prices;
-  const net = estimate && prices ? manageNetUsd(estimate, prices) : undefined;
-  // Reuse the chart's verified read or start it alongside the balances.
-  // This needs no deposit amount. Quoting handles failures and execution reads again.
+  const locked = !!strip || running;
+  const active = visible && !blocked && !locked;
+  const scope = JSON.stringify([walletAddress, position.poolAddress, position.address, position.lowerBinId, position.upperBinId]);
+  const held = display?.scope === scope ? display : undefined;
+  const snapshot = held?.snapshot;
+  const prices = held?.prices;
+
+  // No action, percentage or input dependencies. Only the visible position polls.
+  const lastScope = useRef<string | null>(null);
   useEffect(() => {
-    if (!adding || blocked) return;
-    void form.getPositionBins?.({
-      address: position.address, poolAddress: position.poolAddress, walletAddress,
-      lowerBinId: position.lowerBinId, upperBinId: position.upperBinId,
-    }).catch(() => undefined);
-  }, [adding, blocked, position.address, position.poolAddress, position.lowerBinId, position.upperBinId, walletAddress]);
+    if (!active) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function refresh(force: boolean) {
+      let delay = 30_000;
+      try {
+        const next = await loadManageSnapshot(walletAddress, position, force);
+        if (cancelled || submitting.current) return;
+        if (next.wallet !== walletAddress || next.poolAddress !== position.poolAddress || next.positionAddress !== position.address) {
+          throw new Error('Refresh the selected position.');
+        }
+        if (!force) delay = Math.max(0, remainingMs(next.asOf) - 30_000);
+        if (!remainingMs(next.asOf)) throw new Error('Estimate expired. Retry to update the amounts.');
+        setDisplay(previous => ({ scope, snapshot: next, prices: previous?.scope === scope ? previous.prices : undefined }));
+        const mints = [...new Set([...Object.keys(next.mintDecimals), wrappedSol])];
+        void fetchTokenPrices(mints).catch(() => ({ prices: [] })).then(({ prices }) => {
+          if (!cancelled && !submitting.current) setDisplay(current =>
+            current?.snapshot === next ? { ...current, prices } : current);
+        });
+      } catch (reason) {
+        if (!cancelled && !submitting.current) setDisplay(previous => ({
+          ...(previous?.scope === scope ? previous : undefined), scope, error: meteoraPreparationErrorMessage(reason),
+        }));
+      }
+      if (!cancelled && !submitting.current) timer = setTimeout(() => void refresh(true), delay);
+    }
+    void refresh(lastScope.current === scope);
+    lastScope.current = scope;
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [active, scope, position, walletAddress, nonce]);
+
+  const balanceRequest = useMemo(() => ({ pool, walletAddress, active, nonce }), [pool, walletAddress, active, nonce]);
   useEffect(() => {
-    if (!adding || !pool || blocked || !form.getWalletBalances) return;
+    if (!active || !pool || !form.getWalletBalances) return;
     let cancelled = false;
     const native = pool.tokenX.address === wrappedSol || pool.tokenY.address === wrappedSol;
     void Promise.all([
       form.getWalletBalances(pool, walletAddress).catch(() => null),
       native && form.getNativeBalance ? form.getNativeBalance(walletAddress).catch(() => null) : null,
     ]).then(([tokens, sol]) => {
-      if (!cancelled) setBalances({
+      if (!cancelled && !submitting.current) setBalances({
         request: balanceRequest,
         x: pool.tokenX.address === wrappedSol ? sol : tokens?.x ?? null,
         y: pool.tokenY.address === wrappedSol ? sol : tokens?.y ?? null,
       });
     });
     return () => { cancelled = true; };
-  }, [pool, walletAddress, adding, blocked, balanceRequest]);
+  }, [pool, walletAddress, active, balanceRequest]);
 
+  const selection = useMemo(() => ({ key, pool, position, freshness, nonce }), [key, pool, position, freshness, nonce]);
+  const known = checked?.selection === selection ? checked.review : undefined;
+  const local = useMemo(() => {
+    if (empty || !snapshot || !pool) return {};
+    try {
+      return { review: option === 'add' ? localDepositReview(snapshot, pool, amountX, amountY, balances)
+        : localManageReview(snapshot, pool, option, preset) };
+    } catch (reason) {
+      const message = meteoraPreparationErrorMessage(reason);
+      return { error: option === 'claim' && /no fee|no reward/i.test(message) ? 'Nothing to claim yet.' : message };
+    }
+  }, [empty, snapshot, pool, option, preset, amountX, amountY, balances]);
+  const review = known ?? local.review;
+  const asOf = review?.estimate.asOf ?? snapshot?.asOf;
+  const [expired, setExpired] = useState<string>();
   useEffect(() => {
-    if (paused || !pool || !freshness) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const context = buildMeteoraPrepareContext(pool, freshness, walletRef.current, () => walletRef.current);
-    const load = () => option === 'add'
-      ? reviewDeposit(actions, context, position, amountX, amountY, balances)
-      : reviewManage(actions, context, position, option, preset, async address => {
-          if (!form.getNativeBalance) throw new Error('SOL balance unavailable.');
-          return form.getNativeBalance(address);
-        });
-    const start = setTimeout(() => {
-      // Price the known mints while the SDK verifies ownership and builds the quote.
-      const mints = [pool.tokenX.address, pool.tokenY.address, wrappedSol];
-      const priceRead = fetchTokenPrices(mints).catch(() => ({ prices: [] }));
-      void load().then(async next => {
-        if (cancelled) return;
-        const extra = Object.keys(netWalletAmounts(next.estimate)).filter(mint => !mints.includes(mint));
-        const [base, rewards] = await Promise.all([priceRead,
-          extra.length ? fetchTokenPrices(extra).catch(() => ({ prices: [] })) : { prices: [] }]);
-        const prices = [...base.prices, ...rewards.prices];
-        if (cancelled) return;
-        const expires = remainingMs(next.estimate.asOf);
-        // A stale response must stop here instead of immediately requesting another.
-        if (!expires) throw new Error('Estimate expired. Retry to update the amounts.');
-        setQuote(previous => ({ key, request, review: next, prices,
-          updated: previous?.key === key && !!previous.review }));
-        timer = setTimeout(() => {
-          if (!cancelled && !submitting.current) setNonce(n => n + 1);
-        }, expires);
-      }).catch(reason => {
-        if (cancelled) return;
-        const message = meteoraPreparationErrorMessage(reason);
-        setQuote(previous => ({
-          ...(previous?.key === key ? previous : undefined), key, request,
-          error: option === 'claim' && /no fee|no reward/i.test(message) ? 'Nothing to claim yet.' : message,
-        }));
-      });
-    }, adding ? 450 : 0);
-    return () => { cancelled = true; clearTimeout(start); clearTimeout(timer); };
-  }, [request, paused, key, position, option, preset, pool, freshness, amountX, amountY, adding, balances]);
+    if (!active || !asOf) return;
+    const timer = setTimeout(() => {
+      if (known) setChecked(undefined);
+      else setExpired(asOf);
+    }, remainingMs(asOf));
+    return () => clearTimeout(timer);
+  }, [active, asOf, known]);
+  const staleEstimate = asOf && (expired === asOf || !remainingMs(asOf));
+  const failure = staleEstimate ? held?.error ?? 'Estimate expired. Retry to update the amounts.'
+    : !snapshot ? held?.error : !known ? local.error : undefined;
+  const ready = active && !!review && !failure && (!adding || !form.getWalletBalances || balances?.request === balanceRequest);
+  // A new read timestamp alone must not interrupt a gesture. Bind consent to
+  // the chosen action, token amounts, withdrawal remainder and actual costs.
+  const estimate = review?.estimate;
+  const detail = review && 'remaining' in review.estimate ? review.estimate : undefined;
+  const net = estimate && prices ? manageNetUsd(estimate, prices) : undefined;
+  const consentKey = JSON.stringify([key, estimate?.tokenDeltas, estimate?.mintDecimals,
+    estimate?.networkLamports, estimate?.rentRequiredLamports, estimate?.rentReturnedLamports,
+    estimate?.temporaryRentLamports, option === 'remove' && detail?.remaining, !!known, net != null && net < 0]);
+  const request = useMemo(() => ({ selection, consentKey, ready }), [selection, consentKey, ready]);
+  // A background/foreground round trip cannot restore an interrupted approval.
+  const session = useMemo(() => ({ selection, visible, blocked }), [selection, visible, blocked]);
+  const activeRequest = useRef<object | null>(null);
+  const liveSelection = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    activeRequest.current = ready ? request : null;
+    liveSelection.current = visible && !blocked ? session : null;
+    return () => { activeRequest.current = null; liveSelection.current = null; };
+  }, [ready, request, visible, blocked, session]);
 
   async function confirm() {
     if (submitting.current || activeRequest.current !== request || !ready || !review || !pool || !freshness) return;
-    if (!remainingMs(review.estimate.asOf)) { setNonce(n => n + 1); return; }
+    if (!remainingMs(review.estimate.asOf)) { retryQuote(); return; }
     activeRequest.current = null;
     submitting.current = true;
     setProgress({ state: 'preparing', message: 'Checking position…' });
     let result;
+    let published = false;
+    const publish = (fresh: ManageReview | AddReview, signature?: string) => {
+      if (published) return;
+      published = true;
+      invalidateManageSnapshot();
+      meteoraPositionSync.managed(walletAddress, position, option, signature,
+        option === 'add' || option === 'remove' ? reviewedMovement(fresh.estimate, pool) : undefined);
+      notifyWalletDataChanged();
+    };
+    let fresh: ManageReview | AddReview;
     try {
       const context = buildMeteoraPrepareContext(pool, freshness, walletRef.current, () => walletRef.current);
-      const update = (step: MeteoraExecutionUpdate) => setProgress(step);
-      result = 'tokenXAtomic' in review.preview
-        ? await actions.executeAdd(context, review.preview, update)
-        : 'removeBps' in review.preview
-          ? await actions.executeRemove(context, review.preview, update)
-          : await actions.executeClaim(context, review.preview, update);
+      const isCurrent = () => liveSelection.current === session && walletRef.current.connected && walletRef.current.address === walletAddress;
+      const next = await reviewForSwipe({
+        actions, context, position, option, preset, amountX, amountY, balances,
+        displayed: review, costsKnown: !!known, isCurrent,
+        getBalance: async address => {
+          if (!form.getNativeBalance) throw new Error('SOL balance unavailable.');
+          return form.getNativeBalance(address);
+        },
+      });
+      if (!isCurrent()) return;
+      fresh = next.review;
+      setChecked({ selection, review: fresh });
+      if (next.changed) return;
+      const update = (step: MeteoraExecutionUpdate) => {
+        setProgress(step);
+        if (step.confirmedMutation) publish(fresh, step.confirmedMutation.signature);
+      };
+      result = 'tokenXAtomic' in fresh.preview
+        ? await next.actions.executeAdd(context, fresh.preview, update)
+        : 'removeBps' in fresh.preview
+          ? await next.actions.executeRemove(context, fresh.preview, update)
+          : await next.actions.executeClaim(context, fresh.preview, update);
     } catch (reason) {
-      const message = meteoraPreparationErrorMessage(reason);
-      if (/^(?:(?:Position|Deposit) estimate changed or expired|The Meteora preview expired before submission|The transaction blockhash expired before the wallet prompt)\./.test(message)) {
-        setNonce(n => n + 1);
-      } else {
-        setStrip(manageStrip('thrown', { option, preset, message }));
-      }
+      setStrip(manageStrip(published ? 'syncing' : 'thrown', { option, preset, message: meteoraPreparationErrorMessage(reason) }));
+      if (published) onChanged();
       return;
     } finally {
       setProgress(undefined);
@@ -181,10 +227,9 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
     setStrip({ ...manageStrip(result.state, { option, preset, message: result.message }),
       signature: result.signature, explorer: result.explorerUrl });
     const confirmed = result.state === 'confirmed' || result.state === 'syncing';
-    if (confirmed) meteoraPositionSync.managed(walletAddress, position, option, result.signature,
-      option === 'add' || option === 'remove' ? reviewedMovement(review.estimate, pool) : undefined);
+    if (confirmed) publish(fresh, result.signature);
+    else if (manageOutcome(result).reload && !published) invalidateManageSnapshot();
     if (manageOutcome(result).reload) onChanged();
-    if (confirmed) notifyWalletDataChanged();
   }
 
   const symbols = pool ? { [pool.tokenX.address]: pool.tokenX.symbol, [pool.tokenY.address]: pool.tokenY.symbol } : {};
@@ -194,25 +239,27 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
     if (blocked) { retry(); onChanged(); }
   }
   const completed = strip?.buttons === 'close';
-  const locked = !!strip || running;
   const panel = running || completed || strip?.locked;
-  const detail = review && 'remaining' in review.estimate ? review.estimate : undefined;
   const positionUsd = estimate && prices ? manageAmountsUsd(estimate, prices, estimate.tokenDeltas) : null;
   const rent = estimate ? { [wrappedSol]: estimate.rentReturnedLamports } : undefined;
-  const rentUsd = estimate && prices && rent ? manageAmountsUsd(estimate, prices, rent) : null;
+  const fee = estimate && known
+    ? 'Fee ' + formatManageAmounts({ [wrappedSol]: estimate.networkLamports }, estimate, symbols, false)
+    : 'Fee up to ' + MANAGE_FEE_LIMIT_SOL + ' SOL';
   const stays = detail && prices ? manageAmountsUsd(detail, prices, detail.remaining) : null;
   const costs = <View style={{ gap: 8 }}>
     {option === 'close' && estimate && rent && <Text style={styles.caption}>
-      Position + fees {positionUsd == null ? '—' : dollars(positionUsd)}   +   Rent back {rentUsd == null
-        ? formatManageAmounts(rent, estimate, symbols, false) : dollars(rentUsd)}
+      Position + fees {positionUsd == null ? '—' : dollars(positionUsd)}   +   Rent back {formatManageAmounts(rent, estimate, symbols, false)}
     </Text>}
     {option === 'remove' && stays != null && <Text style={styles.caption}>{dollars(stays)} stays in this position</Text>}
     <View style={[styles.row, { flexWrap: 'wrap' }]}>
       <Text style={styles.netLabel}>{adding ? 'You pay' : net != null && net < 0 ? 'Net cost' : 'To your wallet'}
-        <Text style={styles.fee}>  {adding || (net != null && net < 0) ? 'including' : 'after'} network fee{estimate && estimate.rentRequiredLamports !== '0' ? ' and rent' : ''}</Text>
+        {estimate && <Text style={styles.fee}>  ·  {fee}</Text>}
       </Text>
       <Text style={styles.net}>{!estimate ? '—' : net == null ? 'USD unavailable' : '≈ ' + dollars(Math.abs(net))}</Text>
     </View>
+    {known && estimate && estimate.rentRequiredLamports !== '0' && <Text style={styles.caption}>
+      Includes account rent of {formatManageAmounts({ [wrappedSol]: estimate.rentRequiredLamports }, estimate, symbols, false)}
+    </Text>}
     {estimate && net == null && <Text style={styles.caption}>{formatManageAmounts(netWalletAmounts(estimate), estimate, symbols)}</Text>}
   </View>;
   const swipeLabel = empty ? 'Enter an amount'
@@ -298,7 +345,7 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
                   </View>
                   {option === 'remove' && <Text style={styles.caption}>Unclaimed fees stay in your position.</Text>}
                   {option === 'claim' && net != null && net < 0 && <Text style={styles.warning} accessibilityLiveRegion="polite">
-                    Claiming costs {dollars(-net)} more than you receive. You can wait for more fees.
+                    {known ? 'Claiming costs ' : 'Claiming may cost up to '}{dollars(-net)} more than you receive. You can wait for more fees.
                   </Text>}
               </>}
           </ScrollView>
@@ -307,9 +354,9 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
             {strip?.buttons === 'retry' ? <View accessibilityLiveRegion="polite">
               <Text style={styles.caption}>{strip.message}</Text>
               <Pressable accessibilityRole="button" onPress={retryQuote}><Text style={styles.link}>Retry</Text></Pressable>
-            </View> : ready && selected?.updated && <Text accessibilityLiveRegion="polite" style={styles.caption}>Amounts updated. Review before swiping.</Text>}
+            </View> : ready && !!known && <Text accessibilityLiveRegion="polite" style={styles.caption}>Amounts updated. Review before swiping.</Text>}
             {costs}
-            <SwipeToConfirm consentKey={key + estimate?.asOf}
+            <SwipeToConfirm consentKey={consentKey}
               label={swipeLabel} accent="accent" disabled={!ready} onComplete={() => void confirm()} />
           </View>
         </KeyboardAvoidingView>

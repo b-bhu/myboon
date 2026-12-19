@@ -110,3 +110,64 @@ test('close supersedes pending add and suppresses only the matching receipt warn
   assert.deepEqual(sync.reconcile('w', null, [before]), { visible: [], pending: true });
   assert.deepEqual(sync.reconcile('w', null, []), { visible: [], pending: false });
 });
+
+const reviewed: import('./meteora.form').MeteoraPhaseTwoPreview = {
+  id: 'preview', walletAddress: 'w', kind: 'position', network: 'mainnet-beta',
+  createdAt: '', expiresAt: '', currentPrice: '1', canExecute: true, costs: [], warnings: [],
+  minBinId: 1, maxBinId: 2, executableMinPrice: '1.25', executableMaxPrice: '1.5',
+  requiredAmountX: '1', requiredAmountY: '0', transactionCount: 1,
+};
+
+test('a verified create appears before either feed, with reviewed inputs separate from actual balances', () => {
+  const sync = createPositionSync();
+  const target = { wallet: 'w', pool: 'p', address: 'a', signature: 'sig' };
+  sync.created(target, 'X/Y', { ...reviewed, walletAddress: 'other' });
+  assert.deepEqual(sync.portfolio('w', null, []).visible, []);
+  sync.created(target, 'X/Y', reviewed);
+  for (const pool of [null, 'p']) {
+    const result = sync.portfolio('w', pool, []);
+    assert.equal(result.pending, true);
+    assert.equal(result.visible.length, 1);
+    const row = result.visible[0]!;
+    assert.deepEqual(row.syncing, { action: 'opened', reviewed: { x: '1', y: '0' } });
+    assert.equal(row.address, 'a');
+    assert.equal(row.poolName, 'X/Y');
+    assert.equal(row.minPrice, 1.25);
+    assert.equal(row.balances, undefined);
+    assert.equal(row.unclaimedFees, undefined);
+    assert.equal(sync.portfolio('w', pool, result.visible).updating, true);
+  }
+  assert.equal(sync.portfolio('w', 'other', []).visible.length, 0);
+  assert.equal(sync.portfolio('other', null, []).visible.length, 0);
+  assert.equal(sync.portfolio('w', null, [{ ...before, upperBinId: 3 }], true).updating, true);
+  const partial = { ...before, balances: undefined };
+  assert.equal(sync.portfolio('w', null, [partial], true).updating, true);
+  assert.deepEqual(sync.portfolio('w', 'p', [before], true).visible, [before]);
+  assert.deepEqual(sync.portfolio('w', null, [partial], true).visible, [before]);
+  assert.deepEqual(sync.portfolio('w', null, [], true).visible, [before]);
+  sync.managed('w', before, 'close');
+  sync.confirmed({ ...target, state: 'opened' });
+  assert.deepEqual(sync.portfolio('w', null, [before]).visible, []);
+});
+
+test('managed rows stay visible and distinct from their stale balances across pool and wallet refreshes', () => {
+  for (const action of ['add', 'remove', 'claim'] as const) {
+    const sync = createPositionSync();
+    sync.managed('w', before, action, 'sig', action === 'claim' ? undefined : { x: '1', y: '0' });
+    const other = { ...before, address: 'b' };
+    for (const rows of [[before, other], [other]]) {
+      const result = sync.portfolio('w', null, rows, true);
+      assert.equal(result.visible.length, 2);
+      const row = result.visible[0]!;
+      assert.equal(row.syncing?.action, action);
+      assert.equal(row.address, 'a');
+      assert.equal(row.balances, action === 'claim' ? before.balances : undefined);
+      assert.equal(row.unclaimedFees, undefined);
+      assert.equal(result.visible[1], other);
+    }
+    const fresh = action === 'claim' ? { ...before, unclaimedFees: amounts('0') }
+      : { ...before, balances: amounts(action === 'add' ? '2' : '0') };
+    assert.equal(sync.portfolio('w', 'p', [fresh], true).updating, false);
+    assert.deepEqual(sync.portfolio('w', null, [before], true).visible, [fresh]);
+  }
+});

@@ -1,3 +1,4 @@
+import type { MeteoraPhaseTwoPreview } from './meteora.form';
 import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
 
 // The P&L and wallet feeds may lag a confirmed on-chain mutation. Keep the
@@ -5,6 +6,9 @@ import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
 type Target = { wallet: string; pool: string; address: string };
 type Change = Target & { state: 'opened' | 'closed'; signature?: string };
 type Movement = { x: string; y: string };
+export type PortfolioPosition = WalletMeteoraPosition & {
+  syncing?: { action: 'opened' | 'add' | 'remove' | 'claim'; reviewed?: Movement };
+};
 type Update = Target & { state: 'add' | 'remove' | 'claim'; before: WalletMeteoraPosition; expected?: Movement };
 type Row = Pick<WalletMeteoraPosition, 'address'> & Partial<Pick<WalletMeteoraPosition,
   'poolAddress' | 'balances' | 'unclaimedFees' | 'lowerBinId' | 'upperBinId'>>;
@@ -50,7 +54,11 @@ function reflectsUpdate(row: Row, update: Update) {
 
 export function createPositionSync(now = Date.now) {
   const listeners = new Set<(change: Change) => void>();
-  const recent = new Map<string, (Change | Update) & { until: number }>();
+  const recent = new Map<string, (Change | Update) & {
+    until: number;
+    provisional?: PortfolioPosition;
+    verified?: WalletMeteoraPosition;
+  }>();
   function prune() {
     const time = now();
     for (const [key, change] of recent) {
@@ -58,9 +66,15 @@ export function createPositionSync(now = Date.now) {
     }
   }
 
-  function record(change: Change | Update) {
+  function record(change: Change | Update, provisional?: PortfolioPosition) {
+    if (!change.address || !change.wallet || !change.pool) return;
     prune();
-    recent.set(`${change.wallet}:${change.pool}:${change.address}`, { ...change, until: now() + 120_000 });
+    const key = `${change.wallet}:${change.pool}:${change.address}`;
+    const prior = recent.get(key);
+    // Recovery can replay a create receipt without its preview after the user
+    // has already managed or closed that same account.
+    if (change.state === 'opened' && prior && (prior.state !== 'opened' || prior.provisional)) return;
+    recent.set(key, { ...change, provisional, until: now() + 120_000 });
     if (!('before' in change)) for (const listener of listeners) listener(change);
   }
 
@@ -70,10 +84,31 @@ export function createPositionSync(now = Date.now) {
       return () => { listeners.delete(listener); };
     },
     confirmed(change: Change) { record(change); },
+    created(target: Target & { signature?: string }, poolName: string, preview: MeteoraPhaseTwoPreview) {
+      if (preview.kind !== 'position' || preview.walletAddress !== target.wallet ||
+        (preview.poolState && preview.poolState.poolAddress !== target.pool)) return;
+      const { minBinId, maxBinId, requiredAmountX: x, requiredAmountY: y } = preview;
+      const change = { ...target, state: 'opened' as const };
+      if (minBinId == null || maxBinId == null || !Number.isInteger(minBinId) ||
+        !Number.isInteger(maxBinId) || maxBinId < minBinId) return record(change);
+      const price = (value?: string) => value && Number.isFinite(+value) && +value > 0 ? +value : null;
+      record(change, {
+        address: target.address, poolAddress: target.pool, poolName,
+        lowerBinId: minBinId, upperBinId: maxBinId,
+        minPrice: price(preview.executableMinPrice), maxPrice: price(preview.executableMaxPrice),
+        outOfRange: null, pnlUsd: null, pnlPct: null, feeTvl24hPct: null, poolUnclaimedFeesUsd: null,
+        syncing: { action: 'opened', reviewed: x && y ? { x, y } : undefined },
+      });
+    },
     managed(wallet: string, position: WalletMeteoraPosition, option: Update['state'] | 'close', signature?: string, expected?: Movement) {
       const target = { wallet, pool: position.poolAddress, address: position.address };
       if (option === 'close') record({ ...target, state: 'closed', signature });
-      else record({ ...target, state: option, before: position, expected });
+      else record({ ...target, state: option, before: position, expected }, {
+        ...position, balances: option === 'claim' ? position.balances : undefined,
+        unclaimedFees: undefined, pnlUsd: null, pnlPct: null, poolUnclaimedFeesUsd: null,
+        activePrice: null, activeBinId: null, outOfRange: null,
+        syncing: { action: option, reviewed: expected },
+      });
     },
     wasClosed(wallet: string, pool?: string, address?: string) {
       prune();
@@ -89,6 +124,33 @@ export function createPositionSync(now = Date.now) {
     hasRecentChange(wallet: string) {
       prune();
       return Array.from(recent.values()).some(change => change.wallet === wallet);
+    },
+    // Only presentation surfaces may synthesize rows. Signing and add-mode
+    // lookups continue to use reconcile() with real upstream records.
+    portfolio(wallet: string, pool: string | null, items: PortfolioPosition[], fromServer = false) {
+      const clean = items.some(row => row.syncing) ? items.filter(row => !row.syncing) : items;
+      const result = this.reconcile(wallet, pool, clean);
+      let visible = result.visible;
+      let updating = false;
+      for (const change of recent.values()) {
+        const draft = change.provisional;
+        if (!draft || change.wallet !== wallet || (pool !== null && pool !== change.pool)) continue;
+        const row = clean.find(item => item.address === change.address);
+        const matched = row && row.poolAddress === change.pool &&
+          row.lowerBinId === draft.lowerBinId && row.upperBinId === draft.upperBinId &&
+          row.balances?.x.amount != null && row.balances?.y.amount != null &&
+          (!('before' in change) || reflectsUpdate(row, change));
+        if (matched) {
+          if (fromServer) change.verified = row;
+          continue;
+        }
+        // A lagging feed must never replace already verified data with an
+        // older amount, even when opening another surface during catch-up.
+        const replacement = change.verified ?? draft;
+        if (!change.verified) updating = true;
+        visible = [replacement, ...visible.filter(item => item.address !== change.address)];
+      }
+      return { visible, pending: result.pending || updating, updating };
     },
     reconcile<T extends Row>(wallet: string, pool: string | null, items: T[]) {
       prune();

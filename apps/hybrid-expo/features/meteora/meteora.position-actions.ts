@@ -52,6 +52,8 @@ export interface MeteoraAddLiquidityPreview {
 }
 
 export interface MeteoraPositionActionsAdapter {
+  /** One preparation and one execution, private to the current gesture. */
+  forSwipe?(): MeteoraPositionActionsAdapter;
   prepareClaim(
     context: MeteoraPrepareContext,
     position: MeteoraPositionSummary,

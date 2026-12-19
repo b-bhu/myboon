@@ -212,6 +212,7 @@ export class MeteoraSdkClient {
     signal?: AbortSignal
   }>()
   private draftReads = new WeakMap<MeteoraExecutionPoolState, PositionRead>()
+  private previewGeneration = 0
   private positionPreview?: {
     poolAddress: string
     positionAddress: string
@@ -248,6 +249,7 @@ export class MeteoraSdkClient {
     this.preparedPositions = new WeakMap()
     this.draftReads = new WeakMap()
     this.latestDraft = undefined
+    this.previewGeneration++
     this.positionPreview = undefined
     this.rentEstimate = undefined
     this.pools.clear()
@@ -1094,13 +1096,17 @@ export class MeteoraSdkClient {
 
   // Share one chart/preview read, including work still in flight. Measure
   // from request start so slow responses never renew their own lifetime.
-  private previewPosition(poolAddress: string, positionAddress: string, wallet: string) {
+  private previewPosition(poolAddress: string, positionAddress: string, wallet: string, maxAge = 8_000) {
     const cached = this.positionPreview
     const started = Date.now()
     if (cached && cached.poolAddress === poolAddress && cached.positionAddress === positionAddress
-      && cached.wallet === wallet && started >= cached.started && started - cached.started < 8_000) return cached.value
+      && cached.wallet === wallet && started >= cached.started && started - cached.started < maxAge) return cached
 
+    const generation = this.previewGeneration
     const value = this.verifiedPosition(poolAddress, positionAddress).then(result => {
+      if (generation !== this.previewGeneration) {
+        throw new MeteoraClientError('INVALID_ARGUMENT', 'Position changed. Refresh your position.')
+      }
       if (result.position.positionData.owner.toBase58() !== wallet) {
         throw new MeteoraClientError('INVALID_ARGUMENT', 'The connected wallet does not own this position.')
       }
@@ -1110,25 +1116,47 @@ export class MeteoraSdkClient {
     void value.catch(() => {
       if (this.positionPreview?.value === value) this.positionPreview = undefined
     })
-    return value
+    return this.positionPreview
   }
 
   async getPositionForChart(poolAddress: string, positionAddress: string, wallet: string): Promise<LbPosition> {
-    return (await this.previewPosition(poolAddress, positionAddress, wallet)).position
+    return (await this.previewPosition(poolAddress, positionAddress, wallet).value).position
   }
 
   async getVerifiedPosition(poolAddress: string, positionAddress: string): Promise<LbPosition> {
     return (await this.verifiedPosition(poolAddress, positionAddress)).position
   }
 
-  async readManagePosition(poolAddress: string, positionAddress: string, preview?: { wallet: string }) {
-    const { pool, account, position } = preview
-      ? await this.previewPosition(poolAddress, positionAddress, preview.wallet)
-      : await this.verifiedPosition(poolAddress, positionAddress)
+  private manageAmounts(pool: DlmmPool, position: LbPosition, lamports: number) {
     const tokens = [pool.tokenX, pool.tokenY, ...pool.rewards.filter(Boolean)]
     if (tokens.some(token => token?.owner.toBase58() !== 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')) {
       throw new MeteoraClientError('INVALID_ARGUMENT', 'Cannot verify transfer fees for this token program.')
     }
+    return {
+      data: position.positionData,
+      lamports,
+      mintDecimals: Object.fromEntries(tokens.flatMap(token =>
+        token ? [[token.publicKey.toBase58(), token.mint.decimals] as const] : [])),
+      mintX: pool.tokenX.publicKey.toBase58(),
+      mintY: pool.tokenY.publicKey.toBase58(),
+      rewardMints: pool.lbPair.rewardInfos.map(info => info.mint.equals(PublicKey.default) ? null : info.mint.toBase58()),
+    }
+  }
+
+  // Display only. Keep the original read time even if a chart loaded it.
+  async readManageSnapshot(poolAddress: string, positionAddress: string, wallet: string, refresh = false) {
+    const read = this.previewPosition(poolAddress, positionAddress, wallet, refresh ? 0 : 60_000)
+    const { pool, account, position } = await read.value
+    return {
+      wallet, poolAddress, positionAddress, asOf: new Date(read.started).toISOString(),
+      ...this.manageAmounts(pool, position, account.lamports),
+    }
+  }
+
+  async readManagePosition(poolAddress: string, positionAddress: string, preview?: { wallet: string }) {
+    const { pool, account, position } = preview
+      ? await this.previewPosition(poolAddress, positionAddress, preview.wallet).value
+      : await this.verifiedPosition(poolAddress, positionAddress)
     return {
       // Bind unsigned builders to this verified read only. Execution obtains
       // another fresh read, even when the pool loader has a cached entry.
@@ -1141,13 +1169,7 @@ export class MeteoraSdkClient {
           ...amounts, walletAddress: position.positionData.owner.toBase58(), poolAddress, positionAddress,
           minBinId: position.positionData.lowerBinId, maxBinId: position.positionData.upperBinId,
         }),
-      data: position.positionData,
-      lamports: account.lamports,
-      mintDecimals: Object.fromEntries(tokens.flatMap(token =>
-        token ? [[token.publicKey.toBase58(), token.mint.decimals] as const] : [])),
-      mintX: pool.tokenX.publicKey.toBase58(),
-      mintY: pool.tokenY.publicKey.toBase58(),
-      rewardMints: pool.lbPair.rewardInfos.map(info => info.mint.equals(PublicKey.default) ? null : info.mint.toBase58()),
+      ...this.manageAmounts(pool, position, account.lamports),
       // Resolve the installed program's instruction layout instead of
       // hard-coding discriminators and account indexes in the application.
       instructionLayout: pool.program.idl.instructions.map(ix => ({

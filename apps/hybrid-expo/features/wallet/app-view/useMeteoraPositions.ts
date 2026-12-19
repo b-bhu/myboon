@@ -18,10 +18,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { apiClientSessionHeaders } from '@/lib/api-client-session';
 import { subscribeWalletDataChanged } from '@/features/wallet/wallet.refresh';
-import { meteoraPositionSync, positionRefreshDelays } from '@/features/meteora/meteora.position-sync';
+import { meteoraPositionSync, positionRefreshDelays, type PortfolioPosition } from '@/features/meteora/meteora.position-sync';
 import type {
   MeteoraPositionsResponse,
-  WalletMeteoraPosition,
 } from '@myboon/shared/wallet-summary';
 import {
   applyMeteoraPositionsResponse,
@@ -31,7 +30,7 @@ import {
 
 export interface UseMeteoraPositionsResult {
   /** Open positions from the last good load; null before the first one. A failed refresh keeps the previous list. */
-  positions: WalletMeteoraPosition[] | null;
+  positions: PortfolioPosition[] | null;
   /** Pools behind the held list; 0 before the first good load. */
   totalPools: number;
   /** True when pools sit beyond what the held response returned. */
@@ -47,7 +46,7 @@ export interface UseMeteoraPositionsResult {
 const INITIAL_STATE: MeteoraPositionsState = { positions: null, totalPools: 0, hasMore: false, error: null };
 
 export function useMeteoraPositions(solana: string | null, includeDetails = false): UseMeteoraPositionsResult {
-  const [state, setState] = useState<MeteoraPositionsState & { updating?: boolean }>(INITIAL_STATE);
+  const [state, setState] = useState<MeteoraPositionsState>(INITIAL_STATE);
   const [loading, setLoading] = useState<boolean>(solana !== null);
   const [nonce, setNonce] = useState(0);
 
@@ -72,11 +71,7 @@ export function useMeteoraPositions(solana: string | null, includeDetails = fals
 
     const controller = new AbortController();
     let cancelled = false;
-    setState(previous => {
-      const held = identityChanged ? INITIAL_STATE : previous;
-      const { visible, updating } = meteoraPositionSync.reconcile(solana, null, held.positions ?? []);
-      return { ...held, positions: held.positions ? visible : null, updating };
-    });
+    if (identityChanged) setState(INITIAL_STATE);
     setLoading(true);
 
     const url = meteoraPositionsUrl(resolveApiBaseUrl(), solana);
@@ -112,10 +107,9 @@ export function useMeteoraPositions(solana: string | null, includeDetails = fals
           const rows = includeDetails ? await fillPositionDetails(shaped.positions, solana, controller.signal,
             row => meteoraPositionSync.needsUpdate(solana, row)) : shaped.positions;
           if (cancelled) return;
-          const { visible, pending, updating } = meteoraPositionSync.reconcile(solana, null, rows);
+          const { visible, pending, updating } = meteoraPositionSync.portfolio(solana, null, rows, true);
           setState(prev => ({
             ...applyMeteoraPositionsResponse(prev, { ...shaped, positions: visible }),
-            updating,
             ...(updating && attempt >= positionRefreshDelays.length && { error: 'Position update delayed.' }),
           }));
           if (pending) schedule(attempt);
@@ -143,5 +137,9 @@ export function useMeteoraPositions(solana: string | null, includeDetails = fals
   }, [identityKey, nonce, solana, includeDetails]);
 
   if (identityRef.current !== identityKey) return { ...INITIAL_STATE, updating: false, loading: !!solana, retry };
-  return { updating: !!state.updating, positions: state.positions, totalPools: state.totalPools, hasMore: state.hasMore, loading, error: state.error, retry };
+  // Overlay during rendering so a navigation or wallet notification never
+  // paints a pre-confirmation balance while waiting for the next request.
+  const overlay = solana ? meteoraPositionSync.portfolio(solana, null, state.positions ?? []) : null;
+  const positions = overlay && (state.positions || overlay.visible.length) ? overlay.visible : null;
+  return { updating: !!overlay?.updating, positions, totalPools: state.totalPools, hasMore: state.hasMore, loading, error: state.error, retry };
 }

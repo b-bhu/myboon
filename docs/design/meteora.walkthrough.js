@@ -454,9 +454,9 @@
     const k=s.action,q=quote(),value=netWallet();
     const label=k==='Add'?'You pay':value<0?'Net cost':'To your wallet';
     const amount=q.ok?'≈ '+feeText(Math.abs(value)):'—';
-    const detail=k==='Close'?`<div class="dl-refund">Position + fees ${feeText(q.net)} <span>+</span> Rent back ${feeText(rent*sol)}</div>`
+    const detail=k==='Close'?`<div class="dl-refund">Position + fees ${feeText(q.net)} <span>+</span> Rent back ${fmt(rent)} SOL</div>`
       :k==='Remove'?`<div class="dl-refund">${feeText(q.next)} stays in this position</div>`:'';
-    return `${detail}<div class="dl-row dl-net"><span>${label} <small>${value<0?'including':'after'} network fee</small></span><b>${amount}</b></div>`;
+    return `${detail}<div class="dl-row dl-net"><span>${label} <small>· Fee up to ${fmt(openFee)} SOL</small></span><b>${amount}</b></div>`;
   }
   function manageFooter(){
     const label={Add:'add funds',Claim:'claim',Remove:'remove '+s.percent+'%',Close:'claim and close'}[s.action];
@@ -794,9 +794,9 @@
   }
   function refreshEstimate(){
     clearTimeout(timer);
-    s.phase='calculating';refreshFooter();
+    s.phase='ready';refreshFooter();
     timer=setTimeout(()=>{
-      s.phase='changed';
+      if(s.tx||s.stage!==5)return;
       if(s.action==='Close'||s.action==='Claim')s.position.fees+=.001;
       root.querySelector('#dl-preview').innerHTML=preview();
       refreshFooter();
