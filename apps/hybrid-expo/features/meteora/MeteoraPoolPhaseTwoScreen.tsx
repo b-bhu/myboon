@@ -23,7 +23,8 @@ import type {
 } from '@myboon/shared/meteora';
 import { METEORA_BETA_MAX_POSITION_BINS, resolveManualRangeForDisplay, snapRangeToPoolState } from '@myboon/shared/meteora';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { PoolCharts, PoolMetrics } from './components/pool-charts';
+import { PoolCharts } from './components/pool-charts';
+import { PoolComposition } from './components/pool-composition';
 import { matchesPosition } from './meteora.pool-numbers';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -2002,13 +2003,16 @@ export function MeteoraPoolPhaseTwoScreen({
       ) : pool && pool.address === poolAddress ? (
         <>
           <MeteoraPoolNumbers pool={pool} window={poolWindow} loading={!pool} />
-          <PoolCharts key={`charts:${pool.address}`} pool={pool} adapter={adapter} inverted={priceInverted}>
+          <PoolCharts key={`charts:${pool.address}`} pool={pool} adapter={adapter} inverted={priceInverted}
+            refreshKey={walletBalanceNonce}>
             <MeteoraPriceChart
               poolAddress={pool.address}
               currentPrice={chartCurrentPrice}
               quoteLabel={quoteLabel}
               inverted={priceInverted}
-              height={208}
+              stale={!!stalePool}
+              refreshKey={walletBalanceNonce}
+              height={246}
             />
           </PoolCharts>
           <View style={styles.screenSideMargin}>
@@ -2017,7 +2021,7 @@ export function MeteoraPoolPhaseTwoScreen({
               pool={pool} walletAddress={walletAddressOrNull}
               refreshNonce={walletBalanceNonce} onShortcut={setShortcut}
             />}
-            <PoolMetrics pool={pool} />
+            <PoolComposition pool={pool} iconX={tokenXIconUrl} iconY={tokenYIconUrl} reloadKey={walletBalanceNonce} />
           </View>
         </>
       ) : null}

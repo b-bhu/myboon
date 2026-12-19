@@ -1,0 +1,280 @@
+
+#dlmm-study .dl-btn.dl-pool-action{border:1px solid var(--gold);background:transparent;color:var(--gold)}
+/* Scoped to the interactive proposal. Existing frame links open the gallery. */
+body.dl-live{padding:0}
+body.dl-live>:is(.intro,.legend,#out,#audit){display:none}
+.dl-return{color:var(--gold);display:inline-block;padding:14px 0}
+body.dl-gallery .intro{margin:12px 32px;max-width:70ch}
+body.dl-gallery .frames{display:flex;align-items:flex-start;gap:32px;overflow-x:auto;padding:12px 32px 24px;scroll-snap-type:x proximity}
+body.dl-gallery .frame{flex:none;width:390px;scroll-snap-align:center}
+body.dl-gallery .frame:target .cap{color:var(--gold)}
+#dlmm-study{
+ --line:color-mix(in srgb,var(--dim) 20%,transparent);
+ --mobile:min(844px, calc(100dvh - 52px));
+ max-width:1180px;margin:auto;padding:26px 32px;min-height:100dvh;
+ font-variant-numeric:tabular-nums;
+}
+#dlmm-study:not([hidden]){display:grid;grid-template-columns:minmax(186px,1fr) 390px minmax(225px,1fr);gap:clamp(28px,5vw,84px);align-items:center}
+#dlmm-study :focus-visible,.dl-return:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+#dlmm-study :is(a,button){-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+#dlmm-study a{text-decoration:none;color:var(--gold)}
+#dlmm-study .dl-rail{align-self:center;max-width:240px;width:100%;justify-self:end}
+#dlmm-study .dl-brand{display:flex;align-items:center;font-size:23px;font-weight:670;letter-spacing:-.8px;gap:7px}
+#dlmm-study .dl-brand svg{width:22px;height:22px}
+#dlmm-study .dl-kicker{font:600 11px/1.4 var(--mono);text-transform:uppercase;letter-spacing:1.2px;color:var(--dim)}
+#dlmm-study .dl-rail>p{margin:8px 0 24px}
+#dlmm-study .dl-nav button{width:100%;display:flex;align-items:center;gap:16px;color:var(--dim);height:44px;border-left:2px solid var(--line);padding:0 12px}
+#dlmm-study .dl-nav span{font:11px var(--mono);color:var(--faint)}
+#dlmm-study .dl-nav button[aria-current]{color:var(--ink);border-color:var(--gold);background:linear-gradient(90deg,#ffd1660f,transparent);font-weight:600}
+#dlmm-study .dl-nav button[aria-current] span{color:var(--gold)}
+#dlmm-study .dl-links{display:flex;gap:4px 16px;align-items:center;flex-wrap:wrap;margin-top:20px;padding-top:12px;border-top:1px solid var(--line);font-size:13px}
+#dlmm-study .dl-links .dl-pair-compare{width:100%}
+#dlmm-study .dl-token-row{display:flex;align-items:center;gap:9px;margin:10px 0;font-size:13px}
+#dlmm-study .dl-token-row .dl-tokens svg{width:23px;height:23px}
+#dlmm-study .dl-total{border-top:1px solid var(--edge);margin-top:12px;padding-top:10px}
+#dlmm-study .dl-wide{display:block}
+#dlmm-study .dl-mini{display:none}
+#dlmm-study .dl-note{max-width:280px}
+#dlmm-study .dl-note h2{font-size:25px;font-weight:600;letter-spacing:-.65px;line-height:1.18;margin:12px 0}
+#dlmm-study .dl-note p{font-size:15px;line-height:1.6;margin-bottom:20px;color:var(--dim)}
+#dlmm-study .dl-note .dl-try{border-top:1px solid var(--line);padding-top:16px;font-size:14px;color:var(--ink)}
+#dlmm-study .dl-link{color:var(--gold);font-size:13px;font-weight:600;min-height:36px}
+#dlmm-study .dl-compare{max-width:100%;min-width:0}
+#dlmm-study.dl-split{grid-template-columns:minmax(170px,1fr) 390px 390px;gap:28px}
+#dlmm-study .dl-original{height:clamp(630px,var(--mobile),844px);overflow-y:auto;scrollbar-width:none;border-radius:24px;outline:1px solid var(--edge)}
+#dlmm-study .dl-label{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+#dlmm-study .dl-pane{min-width:0}
+#dlmm-study.dl-split{--mobile:min(844px,calc(100dvh - 80px))}
+#dlmm-study .dl-device{
+ width:100%;height:clamp(630px,var(--mobile),844px);display:flex;flex-direction:column;
+ position:relative;background:var(--screen);overflow:hidden;border-radius:26px;outline:1px solid var(--edge);box-shadow:0 16px 54px #0005
+}
+#dlmm-study .dl-device :is(h1,h2,h3){margin:0;font-weight:650;letter-spacing:-.45px;line-height:1.2}
+#dlmm-study .dl-device h1{font-size:21px}
+#dlmm-study .dl-device h2{font-size:17px}
+#dlmm-study .dl-device h3{font-size:15px}
+#dlmm-study .dl-status{font:600 11px var(--mono);padding:11px 17px 5px;color:var(--dim);display:flex;align-items:center;justify-content:space-between}
+#dlmm-study .dl-status span{letter-spacing:1.3px;font-size:10px}
+#dlmm-study .dl-bar,#dlmm-study .dl-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#dlmm-study .dl-bar{padding:4px 14px 10px;min-height:58px}
+#dlmm-study .dl-grow{flex:1;min-width:0}
+#dlmm-study .dl-scroll{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--edge) transparent;flex:1;padding:0 16px 16px;min-height:0}
+#dlmm-study .dl-ico{width:38px;height:42px;display:grid;place-items:center;flex:none}
+#dlmm-study .dl-ico svg,#dlmm-study .dl-search svg,#dlmm-study .dl-btn svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+#dlmm-study .dl-ico[aria-pressed=true] svg{fill:var(--gold);stroke:var(--gold)}
+#dlmm-study .dl-small{font-size:12px;color:var(--dim);line-height:1.5}
+#dlmm-study .dl-num{font-family:var(--mono);letter-spacing:-.4px}
+#dlmm-study .dl-big{font-size:30px;letter-spacing:-1px;font-weight:650;line-height:1.26}
+#dlmm-study .dl-sec{padding:16px 0;border-top:1px solid var(--edge);margin-top:14px}
+#dlmm-study .dl-sec+.dl-sec{margin-top:0}
+#dlmm-study .dl-gap{margin-top:12px}
+#dlmm-study .dl-sub{margin-top:5px}
+#dlmm-study .dl-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px}
+#dlmm-study .dl-grid.dl-three{grid-template-columns:repeat(3,minmax(0,1fr))}
+#dlmm-study .dl-grid b{display:block;margin-top:3px;font-size:15px;font-weight:600}
+#dlmm-study .dl-slab{background:var(--ground);border:1px solid var(--edge);padding:13px;border-radius:10px}
+#dlmm-study .dl-caption{font-size:13px;line-height:1.55;color:var(--dim)}
+#dlmm-study .dl-bill{display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:7px 0;color:var(--dim);font-size:13px}
+#dlmm-study .dl-bill b{color:var(--ink);font-weight:550;font-variant-numeric:tabular-nums;text-align:right}
+#dlmm-study .dl-bottom{border-top:1px solid var(--edge);background:var(--ground);padding:12px 16px 16px;flex:none}
+#dlmm-study .dl-bottom p{margin-bottom:8px}
+#dlmm-study .dl-btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;border-radius:8px;min-height:48px;font-weight:650;background:var(--gold);color:var(--walletCore);text-align:center}
+#dlmm-study .dl-btn:disabled{background:var(--lift);color:var(--dim);cursor:default}
+#dlmm-study .dl-outline{border:1px solid var(--edge);background:transparent;color:var(--gold)}
+#dlmm-study .dl-actions{display:grid;grid-template-columns:1fr 1.5fr;gap:10px}
+#dlmm-study .dl-tabs{display:flex;gap:4px;padding:3px;background:var(--ground);border:1px solid var(--edge);border-radius:9px}
+#dlmm-study .dl-tabs button{flex:1;min-height:35px;font-size:13px;text-align:center;border-radius:6px;font-weight:600;color:var(--dim)}
+#dlmm-study .dl-tabs [aria-pressed=true],#dlmm-study .dl-option[aria-pressed=true]{background:var(--selBg);box-shadow:inset 0 0 0 1px var(--sel);color:var(--ink)}
+#dlmm-study .dl-tokens{display:inline-flex;align-items:center;flex:none}
+#dlmm-study .dl-tokens svg{width:32px;height:32px;border-radius:50%;box-shadow:0 0 0 2px var(--screen)}
+#dlmm-study .dl-tokens svg+svg{margin-left:-10px}
+#dlmm-study .dl-search{display:flex;gap:9px;align-items:center;padding:0 11px;background:var(--ground);border:1px solid var(--edge);border-radius:9px;color:var(--dim);height:43px;margin-bottom:11px}
+#dlmm-study input:not([type=range],[type=checkbox]){min-width:0;width:100%;color:var(--ink);background:none;border:0;font:inherit}
+#dlmm-study input::placeholder{color:var(--dim)}
+#dlmm-study .dl-search:focus-within{border-color:var(--sel)}
+#dlmm-study .dl-search input:focus-visible{outline:0}
+#dlmm-study .dl-option{padding:12px;border-radius:9px;display:block;width:100%;border:1px solid var(--edge);background:var(--ground);margin-top:9px}
+#dlmm-study .dl-option .dl-grid{margin-top:9px}
+#dlmm-study .dl-option .dl-grid b{font:600 13px var(--mono)}
+#dlmm-study .dl-input{display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--edge);border-radius:8px;background:var(--ground);font-size:20px;font-weight:600}
+#dlmm-study .dl-input input{text-align:right;height:30px}
+#dlmm-study .dl-range{width:100%;accent-color:var(--sel);margin:3px 0;height:28px;cursor:pointer}
+#dlmm-study .dl-chart{display:block;width:100%;margin:10px auto 6px;overflow:visible}
+#dlmm-study .dl-chart text{font:11px var(--mono);fill:var(--dim)}
+#dlmm-study .dl-toggle{display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:13px;min-height:42px;cursor:pointer}
+#dlmm-study .dl-toggle input{width:18px;height:18px;accent-color:var(--sel)}
+#dlmm-study details{border-top:1px solid var(--edge);margin-top:10px;padding-top:10px}
+#dlmm-study summary{cursor:pointer;font-size:13px;color:var(--dim);line-height:2}
+#dlmm-study .dl-notice{border-left:2px solid var(--appHint);padding:5px 0 5px 10px;margin:12px 0;font-size:13px;line-height:1.5;color:var(--ink)}
+#dlmm-study .dl-event{display:flex;gap:11px;align-items:flex-start;position:relative;padding:12px 0}
+#dlmm-study .dl-event+.dl-event{border-top:1px solid var(--edge)}
+#dlmm-study .dl-event i{border-radius:50%;width:7px;height:7px;background:var(--dim);margin-top:6px;flex:none}
+#dlmm-study .dl-event:first-of-type i{background:var(--appHint)}
+@media (hover:hover){#dlmm-study :is(button,a):not(:disabled):hover{filter:brightness(1.18)}#dlmm-study .dl-nav button:hover{color:var(--ink)}}
+@media(max-width:1099px){
+ #dlmm-study.dl-split{display:block}
+ #dlmm-study.dl-split .dl-pane{width:min(390px,100%);margin:auto}
+ #dlmm-study.dl-split .dl-rail{display:none}
+ #dlmm-study .dl-pair-compare{display:none}
+}
+@media(max-width:930px){
+ #dlmm-study:not([hidden]){grid-template-columns:minmax(180px,245px) 390px;gap:30px;justify-content:center;padding:18px}
+ #dlmm-study .dl-note{display:none}
+ #dlmm-study .dl-rail>p{margin-bottom:12px}
+}
+@media(max-width:680px){
+ body.dl-gallery .frames{padding-inline:12px}
+ body.dl-gallery .intro{margin-inline:12px}
+ body.dl-gallery .frame{width:calc(100vw - 24px)}
+ body.dl-gallery .phone{zoom:min(1,calc((100vw - 24px) / 390px))}
+ body.dl-live{background:var(--screen)}
+ #dlmm-study:not([hidden]){padding:0;display:block;max-width:460px;min-height:0}
+ #dlmm-study .dl-wide,#dlmm-study .dl-rail{display:none}
+ #dlmm-study .dl-mini{display:flex;background:var(--walletCore);align-items:center;gap:10px;padding:0 14px;height:48px;justify-content:space-between}
+ #dlmm-study .dl-mini select{color:var(--ink);background:var(--walletCore);border:0;font:600 14px var(--sans);min-width:0}
+ #dlmm-study .dl-device{border-radius:0;height:calc(100dvh - 48px);min-height:440px;outline:0;box-shadow:none}
+ #dlmm-study .dl-status{padding-top:8px}
+ #dlmm-study .dl-scroll{scrollbar-width:none}
+}
+@media(max-width:370px){
+ #dlmm-study .dl-scroll{padding-inline:11px}
+ #dlmm-study .dl-bar{padding-inline:9px;gap:5px}
+ #dlmm-study .dl-tabs button{font-size:12px}
+ #dlmm-study .dl-small{font-size:11px}
+ #dlmm-study .dl-device h1{font-size:19px}
+ #dlmm-study .dl-tokens svg{width:27px;height:27px}
+ #dlmm-study .dl-option{padding:9px}
+}
+@media(max-height:760px) and (min-width:681px){
+ #dlmm-study:not([hidden]){padding-block:10px;--mobile:calc(100dvh - 20px)}
+ #dlmm-study .dl-nav button{height:36px}
+}
+/* Reuse the reference table, pool header, chart and amount controls. */
+#dlmm-study .dl-device{--inset:16px}
+#dlmm-study .dl-window{background:var(--ground);border:1px solid var(--edge);border-radius:8px;color:var(--ink);height:42px;font:600 13px var(--sans);padding:0 6px}
+#dlmm-study .dl-discover .dl-ico{width:28px}
+#dlmm-study .dl-table,#dlmm-study .dl-pool .four,#dlmm-study .dl-price{margin-inline:calc(-1 * var(--inset))}
+#dlmm-study .dl-table{--pw:194px;margin-top:6px}
+#dlmm-study .dl-table .pin{padding:0 3px;gap:2px}
+#dlmm-study .dl-table .shead .pin{padding-left:14px}
+#dlmm-study .dl-table .dl-row{gap:4px}
+#dlmm-study .dl-table .dl-ico svg{width:15px;height:15px}
+#dlmm-study .dl-table .dl-tokens svg{width:22px;height:22px}
+#dlmm-study .dl-table .dl-tokens svg+svg{margin-left:-9px}
+#dlmm-study .dl-table .nm b{font-size:13px}
+#dlmm-study .dl-table .nm small{display:block;color:var(--dim)}
+#dlmm-study .dl-count{height:44px;align-self:flex-start;padding-bottom:10px}
+#dlmm-study .dl-table .srow .v{font-size:11px}
+#dlmm-study .dl-table .srow .v:nth-child(6){font-size:10px;width:78px;flex-basis:78px}
+#dlmm-study .dl-table .shead .h:nth-child(6){flex-basis:78px}
+#dlmm-study .dl-table .shead .h:last-child,#dlmm-study .dl-table .srow .v:last-child{flex-basis:88px}
+#dlmm-study .dl-table .shead .h b{font-size:10px}
+#dlmm-study .dl-filter{padding-bottom:8px}
+#dlmm-study .dl-price{margin-top:10px}
+#dlmm-study .dl-price .pnl{width:100%;position:relative}
+#dlmm-study .dl-price [role=button],#dlmm-study .hdr .tch{cursor:pointer}
+#dlmm-study .mc,#dlmm-study .mc svg{width:100%;height:auto!important}
+/* The four tabs share a baseline so the reserve split stays in place. */
+#dlmm-study .dl-pool{--base:#38d4b1;--quote:#57adf6}
+#dlmm-study .dl-pool .four small{color:var(--dim)}
+#dlmm-study .dl-price .px{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;letter-spacing:-.65px;min-width:0}
+#dlmm-study .dl-price .px small{font:600 12px var(--sans);letter-spacing:0;white-space:nowrap}
+#dlmm-study .dl-price .px small.up{color:var(--up)}
+#dlmm-study .dl-price .px small.down{color:var(--down)}
+#dlmm-study .dl-day{padding:10px 0 4px;font-size:11px;color:var(--dim)}
+#dlmm-study .dl-day b{font:600 13px var(--mono);color:var(--ink)}
+#dlmm-study .dl-day .dl-row+.dl-row{margin-top:3px}
+#dlmm-study .dl-scale{flex:1;position:relative;background:var(--edge);height:4px;border-radius:5px;margin-inline:4px}
+#dlmm-study .dl-scale:before{content:'';display:block;background:var(--dim);height:100%;width:var(--at);border-radius:inherit}
+#dlmm-study .dl-scale:after{content:'';position:absolute;left:var(--at);top:50%;width:9px;height:9px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 2px var(--screen);transform:translate(-50%,-50%)}
+#dlmm-study .dl-composition{margin-top:12px;padding-top:15px;border-top:1px solid var(--edge)}
+#dlmm-study .dl-composition h2{font-size:16px}
+#dlmm-study .dl-mix{display:flex;margin:13px 0 8px;height:8px;border-radius:3px;overflow:hidden;background:var(--quote)}
+#dlmm-study .dl-mix i{background:var(--base);border-right:3px solid var(--screen)}
+#dlmm-study .dl-reserve{display:grid;align-items:center;grid-template-columns:24px auto 1fr auto;gap:9px;min-height:40px;font-size:14px}
+#dlmm-study .dl-reserve svg{width:24px}
+#dlmm-study .dl-reserve strong{font:600 14px var(--mono)}
+#dlmm-study .dl-reserve span{font:bold 12px var(--mono);color:var(--base)}
+#dlmm-study .dl-reserve:last-child span{color:var(--quote)}
+#dlmm-study .dl-plot{padding-top:10px}
+#dlmm-study .dl-readout{min-height:65px}
+#dlmm-study .dl-readout b{display:block;margin-top:3px;font-size:22px;letter-spacing:-.4px}
+#dlmm-study .dl-plot-side{text-align:right;display:flex;flex-direction:column;align-items:end}
+#dlmm-study .dl-plot-side span{font:600 15px var(--mono)}
+#dlmm-study .dl-plot-side button{font-size:12px;padding:3px 0;color:var(--gold)}
+#dlmm-study .dl-plot-side button:disabled{opacity:1;color:var(--dim);cursor:default}
+#dlmm-study .dl-bars{position:relative;display:flex;align-items:end;gap:3px;height:218px;border-bottom:1px solid var(--edge);background:repeating-linear-gradient(to top,transparent 0 calc(25% - 1px),var(--line) calc(25% - 1px) 25%)}
+#dlmm-study .dl-bars i{flex:1;min-width:0;background:#22a0c4;border-radius:2px 2px 0 0}
+#dlmm-study .dl-bars.dl-depth{gap:1px}
+#dlmm-study .dl-depth i{background:var(--quote);border-radius:1px 1px 0 0}
+#dlmm-study .dl-depth .dl-right{background:var(--base)}
+#dlmm-study .dl-bars .dl-marker{position:relative;background:var(--ink)}
+#dlmm-study .dl-marker:before{content:'';position:absolute;bottom:0;left:50%;height:214px;border-left:1px dashed var(--ink)}
+#dlmm-study .dl-bars .dl-picked{background:var(--gold);position:relative}
+#dlmm-study .dl-bars .dl-picked:after{content:'';position:absolute;top:-4px;left:50%;width:8px;height:8px;transform:translateX(-50%);background:var(--gold);box-shadow:0 0 0 2px var(--screen);border-radius:50%}
+#dlmm-study .dl-bars input{position:absolute;inset:0;width:100%;height:100%;margin:0;cursor:crosshair;opacity:0;touch-action:pan-y;appearance:none}
+#dlmm-study .dl-bars input::-webkit-slider-thumb{appearance:none;width:5px;height:100%}
+#dlmm-study .dl-bars:focus-within{outline:1px solid var(--dim);outline-offset:3px}
+#dlmm-study .dl-axis{display:flex;justify-content:space-between;color:var(--dim);font:11px var(--mono);margin-top:9px}
+#dlmm-study .dl-depth+.dl-axis span:nth-child(2){color:var(--ink)}
+#dlmm-study .dl-legend{min-height:42px;font-size:12px;color:var(--dim)}
+#dlmm-study .dl-legend:has(.dl-key-x){justify-content:center;gap:22px}
+#dlmm-study .dl-key-x:before,#dlmm-study .dl-key-y:before{content:'';display:inline-block;width:9px;height:9px;background:var(--base);border-radius:2px;margin-right:6px}
+#dlmm-study .dl-key-y:before{background:var(--quote)}
+@media(max-width:388px){
+ #dlmm-study .dl-price .px{font-size:21px;gap:4px}
+ #dlmm-study .dl-price .px small{font-size:11px}
+ #dlmm-study .dl-price .pt .cs{gap:4px}
+ #dlmm-study .dl-price .tfb{width:56px}
+ #dlmm-study .dl-price .mt{width:76px}
+ #dlmm-study .dl-bars{height:198px}
+ #dlmm-study .dl-marker:before{height:194px}
+ #dlmm-study .dl-pool .four{padding:0 6px}
+ #dlmm-study .dl-pool .four small{font-size:10px}
+ #dlmm-study .dl-pool .four b{font-size:13px}
+ #dlmm-study .dl-readout b{font-size:19px}
+}
+#dlmm-study .dl-form{margin-inline:-12px}
+#dlmm-study .dl-form .lbl2{color:var(--dim);height:34px;margin-top:6px}
+#dlmm-study .dl-form .lbl2:first-child{margin:0}
+#dlmm-study .dl-form .dl-tabs,#dlmm-study .dl-form details{margin-inline:12px}
+#dlmm-study .dl-form .lbl2 button{min-height:32px}
+#dlmm-study .dl-form .dl-tokens svg{width:22px;height:22px}
+#dlmm-study .dl-form .row2 .tk{flex:none}
+#dlmm-study .dl-form .row2 input.val{text-align:right;font:600 19px var(--mono);padding:0;appearance:textfield}
+#dlmm-study .dl-form input::-webkit-inner-spin-button,#dlmm-study .dl-form input::-webkit-outer-spin-button{appearance:none}
+#dlmm-study .dl-form .row2 [hidden]{display:none}
+#dlmm-study .dl-form input.val.dim{color:var(--dim)}
+#dlmm-study .dl-form .row2 .r2{gap:10px}
+#dlmm-study .dl-form .row2 .pc{color:var(--dim);height:30px}
+#dlmm-study .dl-range-art{margin:10px 14px 6px}
+#dlmm-study .dl-range-art circle{cursor:ew-resize;touch-action:none;stroke:transparent;stroke-width:14px}
+#dlmm-study .dl-form .fld2{min-width:0;grid-template-columns:minmax(0,1fr) auto;padding:6px 6px 6px 9px}
+#dlmm-study .dl-form .fld2 input{appearance:textfield;font:600 14px var(--mono);padding:0}
+#dlmm-study .dl-form .stp button{width:31px;height:32px;border:1px solid var(--edge);border-radius:6px;font-size:17px;text-align:center;color:var(--dim)}
+#dlmm-study .dl-bottom b{color:var(--ink)}
+#dlmm-study .dl-swipe{position:relative;display:block;width:100%;border:1px solid var(--gold);height:52px;background:var(--screen);border-radius:8px;text-align:center;font-weight:600;touch-action:none;margin-top:8px;user-select:none;padding-left:28px}
+#dlmm-study .dl-swipe span{position:absolute;top:3px;left:4px;width:44px;height:44px;display:grid;place-items:center;background:var(--gold);border-radius:5px}
+#dlmm-study .dl-swipe svg{width:21px;height:21px;stroke:var(--walletCore);fill:none;stroke-width:2}
+#dlmm-study .dl-swipe:disabled{opacity:.65;border-color:var(--edge);padding:0}
+#dlmm-study .dl-swipe:disabled span{display:none}
+@media(max-width:370px){
+ #dlmm-study .dl-device{--inset:11px}
+ #dlmm-study .dl-table{--pw:178px}
+ #dlmm-study .dl-table .nm b{font-size:12px}
+ #dlmm-study .dl-table .nm small{font-size:10px}
+ #dlmm-study .dl-table .dl-ico{width:24px}
+ #dlmm-study .dl-table .dl-count .tch{padding-inline:2px}
+ #dlmm-study .dl-table .srow .v{font-size:10px}
+ #dlmm-study .dl-table .shead .h b{font-size:9px}
+ #dlmm-study .dl-table .dl-tokens svg{width:17px;height:17px}
+ #dlmm-study .dl-table .dl-tokens svg+svg{margin-left:-6px}
+ #dlmm-study .dl-form .row2 .r2{font-size:11px;gap:7px}
+ #dlmm-study .dl-form .stp button{width:24px}
+ #dlmm-study .dl-form .fld2 input{font-size:12px}
+ #dlmm-study .dl-pool .four small{font-size:9px}
+ #dlmm-study .dl-pool .four b{font-size:13px}
+ #dlmm-study .dl-pool .four{padding-inline:5px}
+ #dlmm-study .dl-window{padding:0;font-size:12px}
+ #dlmm-study .dl-discover .dl-row{gap:4px}
+}

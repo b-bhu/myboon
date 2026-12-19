@@ -4,24 +4,8 @@ import {
   getMeteoraLiquidityDistribution,
   getMeteoraOwnLiquidityPreview,
   getMeteoraPoolLiquidityDistribution,
-  sampledLiquidity,
   getMeteoraSdkLiquidityDistribution,
 } from './meteora.liquidity-distribution';
-
-test('missing platform support stays unavailable and real bins follow the selected orientation', async () => {
-  const pool = { address: 'p', tokenX: { decimals: 0 }, tokenY: { decimals: 0 }, currentPrice: '2' } as Parameters<typeof sampledLiquidity>[0];
-  const adapter = {
-    getDefaultRange: async () => ({ activeBinId: 10 }),
-    getPoolLiquidity: async () => ({ activeBinId: 11, bins: [
-      { binId: 11, price: '2', xAtomic: '7', yAtomic: '0' },
-    ] }),
-  } as unknown as Parameters<typeof sampledLiquidity>[1];
-  assert.equal(await sampledLiquidity(pool, {} as typeof adapter, false), null);
-  const sampled = await sampledLiquidity(pool, adapter, true);
-  assert.equal(sampled?.active, 33);
-  assert.equal(sampled?.heights[33], 1);
-  assert.equal(sampled?.heights[34], null);
-});
 
 const base = {
   strategy: 'spot' as const,

@@ -26,7 +26,7 @@ export interface MarketChartTimeframeOption {
 
 export interface MarketChartToolbarProps {
   /** Left side: the price, big. Leave out where the screen already shows one. */
-  readonly price?: string;
+  readonly price?: string | React.ReactElement;
   /** Candle interval dropdown; leave out when the screen drives the interval itself. */
   readonly timeframes?: readonly MarketChartTimeframeOption[];
   readonly timeframeKey?: string;
@@ -82,7 +82,7 @@ export function MarketChartToolbar({
 
   return (
     <View style={styles.toolbar}>
-      {price !== undefined ? (
+      {typeof price === 'string' ? (
         <Text
           style={styles.price}
           numberOfLines={1}
@@ -93,7 +93,7 @@ export function MarketChartToolbar({
         >
           {price}
         </Text>
-      ) : (
+      ) : price ?? (
         <View style={styles.priceSpacer} />
       )}
 

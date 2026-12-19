@@ -6,6 +6,7 @@ import type {
   MeteoraStrategy,
   MeteoraStrategyBinAllocation,
 } from '@myboon/shared/meteora';
+import type { PoolDepth } from './meteora.pool-depth';
 
 export type MeteoraExecutionTab = 'position' | 'limit';
 export type MeteoraFundingMode = 'both' | 'single';
@@ -177,6 +178,8 @@ export interface MeteoraPhaseTwoAdapter {
     pool: MeteoraPoolDetail,
     walletAddress: string,
   ): Promise<{ x: string | null; y: string | null }>;
+  /** Public chart snapshot, independent of transaction preparation and the draft range. */
+  getPoolDepth?(poolAddress: string): Promise<PoolDepth>;
   /** Real SDK bins for the selected canonical display window. */
   getPoolLiquidity?(
     poolAddress: string,

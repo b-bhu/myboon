@@ -124,7 +124,7 @@ describe('meteora layout gutters (#1110)', () => {
     );
     assert.match(
       screen.text,
-      /<\/PoolCharts>\s*<View style=\{styles\.screenSideMargin\}>[\s\S]*?<MeteoraPoolPositions\b[\s\S]*?<PoolMetrics\b/,
+      /<\/PoolCharts>\s*<View style=\{styles\.screenSideMargin\}>[\s\S]*?<MeteoraPoolPositions\b[\s\S]*?<PoolComposition\b/,
       `${screen.file}: the block below the chart must sit inside the gutter`,
     );
     assert.match(
@@ -144,7 +144,8 @@ describe('meteora layout gutters (#1110)', () => {
     // screen gutter. The old readout line and the collapsible row are gone.
     const chart = readSource(CHART_FILE);
     assert.match(chart.text, /<MarketChartPanel/);
-    assert.match(chart.text, /price=\{formatPrice\(displayPoolPrice\)\}/);
+    assert.match(chart.text, /quotePrice\(displayPoolPrice, quoteLabel\)/);
+    assert.match(chart.text, /price=\{\([\s\S]*?\{quote\}[\s\S]*?\{changeLabel\}/);
     assert.equal(chart.text.includes('Pool price'), false, `${chart.file}: the readout line is back`);
     assert.equal(chart.text.includes('Price Chart'), false, `${chart.file}: the collapsible row is back`);
   });

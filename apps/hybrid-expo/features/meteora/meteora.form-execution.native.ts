@@ -1,4 +1,5 @@
 import { presetBounds } from './meteora.position-range';
+import { readPoolDepth } from './meteora.pool-depth';
 import {
   MeteoraClientError,
   MeteoraDataApiClient,
@@ -86,6 +87,10 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
   async getWalletBalances(pool, walletAddress) {
     const balances = await readMeteoraWalletBalances(walletBalanceClient, walletAddress, pool);
     return { x: balances.x.display, y: balances.y.display };
+  },
+
+  getPoolDepth(poolAddress) {
+    return readPoolDepth(sdk, poolAddress);
   },
 
   getPoolLiquidity(poolAddress, minBinId, maxBinId) {
