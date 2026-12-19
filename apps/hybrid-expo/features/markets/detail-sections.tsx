@@ -30,10 +30,10 @@ function toneStyle(tone: ValueTone) {
 
 export function TopBarSection({ vm }: { vm: MarketDetailTopBarVM }) {
   return (
-    <View style={styles.topBar}>
-      <Pressable hitSlop={12} onPress={vm.onBack} style={styles.backButton}>
+    <View style={[styles.topBar, vm.backButton != null && { paddingVertical: 4, paddingHorizontal: 16 }]}>
+      {vm.backButton ?? <Pressable hitSlop={12} onPress={vm.onBack} style={styles.backButton}>
         <Text style={styles.backGlyph}>&#8249;</Text>
-      </Pressable>
+      </Pressable>}
       <View style={styles.titleBlock}>
         <View style={styles.titleRow}>
           <Text

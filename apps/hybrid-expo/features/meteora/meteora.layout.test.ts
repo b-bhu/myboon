@@ -32,7 +32,9 @@ interface Source {
 
 function readSource(relative: string): Source {
   const dir = dirname(fileURLToPath(import.meta.url));
-  return { file: relative, text: readFileSync(join(dir, relative), 'utf8') };
+  const text = readFileSync(join(dir, relative), 'utf8');
+  return { file: relative, text: relative === SCREEN_FILE
+    ? text + '\n' + readFileSync(join(dir, 'meteora.pool-screen.styles.ts'), 'utf8') : text };
 }
 
 /** Every meteora module beside this test and the other tests (the scan style). */

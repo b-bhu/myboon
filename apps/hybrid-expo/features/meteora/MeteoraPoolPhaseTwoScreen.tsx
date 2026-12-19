@@ -14,7 +14,6 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type {
   MeteoraFreshness,
   MeteoraPoolDetail,
-  MeteoraPoolSummary,
   MeteoraPosition,
   MeteoraResult,
   MeteoraExecutionPoolState,
@@ -28,12 +27,11 @@ import { PoolComposition } from './components/pool-composition';
 import { matchesPosition } from './meteora.pool-numbers';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, AppState, useWindowDimensions,
+  ActivityIndicator, useWindowDimensions,
   Keyboard,
   Modal,
   Pressable,
   ScrollView,
-  StyleSheet,
   Text,
   TextInput,
   View,
@@ -51,9 +49,7 @@ import {
 } from '@/features/meteora/components/MeteoraExecutionControls';
 import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
 import {
-  MeteoraCostBanner,
   meteoraRefundableNativeSum,
-  type MeteoraCostBannerState,
 } from '@/features/meteora/components/MeteoraCostBanner';
 import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
 import { MeteoraPoolPositions } from '@/features/meteora/components/MeteoraPoolPositions';
@@ -81,7 +77,10 @@ import { createMeteoraRecoveryCoordinator } from '@/features/meteora/meteora.rec
 import { meteoraContextWallet, walletCanSend } from '@/features/meteora/meteora.wallet-send';
 import { getMeteoraPreviewBlocker, getMeteoraPreviewCta } from '@/features/meteora/meteora.preview-cta';
 import { isEmptyTokenAmount, validateMeteoraPositionDraft } from '@/features/meteora/meteora.position-validation';
-import { rangeScenario } from './meteora.range-scenario';
+import { useMeteoraSheet } from './use-meteora-sheet';
+import { styles } from './meteora.pool-screen.styles';
+import { MeteoraDepositFooter } from './components/MeteoraDepositFooter';
+import { getAllPoolPositions } from './meteora.all-positions';
 import { presetBounds, RANGE_PRESETS, type RangePreset, applyDefaultTokenRange, getPositionTokenMode, getRangeSide, getRangeTitleLabel } from '@/features/meteora/meteora.position-range';
 import { createMeteoraPositionCostKey, getMeteoraPositionCostShape } from '@/features/meteora/meteora.position-cost';
 import {
@@ -97,13 +96,14 @@ import {
   canUseMeteoraBalanceShortcut,
   exceedsBalance,
   getMeteoraPoolLiquidityViewport,
+  centeredBinViewport,
   getMeteoraPoolStateSnapshotKey,
   mergePositionDraftPatch,
   meteoraFloorPriceToBin,
   meteoraNativeShortfall,
   priceDeltaLabel,
   rangeBinDeltaPatch,
-  rangePoolBinDeltaPatch,
+  rangePoolBinAdjustment,
   rangePoolBinShiftPatch,
   nextMeteoraChartBinViewport,
   rangeChartBinGeometry,
@@ -111,7 +111,7 @@ import {
   tokenAmountPatch,
   tokenQuoteLabel,
 } from '@/features/meteora/meteora.position-form';
-import { tokens } from '@/theme/tokens';
+import { MeteoraBack } from './components/MeteoraBack';
 import { meteoraClient } from '@/features/meteora/meteora.client';
 import { meteoraPhaseTwoAdapter } from '@/features/meteora/meteora.form-execution';
 import {
@@ -156,15 +156,13 @@ import {
   getMeteoraPoolFailureKind,
   type MeteoraPoolFailureKind,
 } from '@/features/meteora/meteora.pool-state';
-import { barLine, updatedCaption } from '@/features/meteora/meteora.bar-line';
+import { updatedCaption } from '@/features/meteora/meteora.bar-line';
 import { MeteoraTiersSheet } from '@/features/meteora/components/MeteoraTiersSheet';
-import { METEORA_SCREEN_MARGIN } from '@/features/meteora/meteora.layout';
-import { useMeteoraPositionCount } from '@/features/meteora/useMeteoraPositionCount';
 import { METEORA_DEFAULT_WINDOW, METEORA_WINDOWS } from '@/features/meteora/meteora.window';
 import { formatFee } from '@/lib/format';
 import type { MarketDetailViewModel } from '@/features/markets/detail-view-model';
 
-const PREVIEW_DEBOUNCE_MS = 450;
+const PREVIEW_DEBOUNCE_MS = 240;
 /** The cost reserve (rents and network fee) is always priced in native SOL. */
 const METEORA_NATIVE_SYMBOL = 'SOL';
 
@@ -206,6 +204,7 @@ export function MeteoraPoolPhaseTwoScreen({
   liquidityRefreshSignal?: number;
 }) {
   const router = useRouter();
+  const { visible, editing, setOpen } = useMeteoraSheet();
   const connectedWallet = useWallet();
   const wallet = walletOverride ?? connectedWallet;
   const walletReady = wallet.connected && !!wallet.address;
@@ -305,10 +304,7 @@ export function MeteoraPoolPhaseTwoScreen({
   const [operationState, setOperationState] = useState<MeteoraOperationState>('editing');
   const operationStateRef = useRef(operationState);
   operationStateRef.current = operationState;
-  // #1163: the message value stopped rendering on screen (the notices moved
-  // into the sheet's result view); the state and every setter stay — the
-  // adapter and recovery paths keep setting it.
-  const [, setOperationMessage] = useState<string | null>(null);
+  const [operationMessage, setOperationMessage] = useState<string | null>(null);
   const [operationExplorerUrl, setOperationExplorerUrl] = useState<string | null>(null);
   // #1163: the sheet's result view — the review close effect keeps the
   // review, the result view takes the sheet's content while this stands.
@@ -370,7 +366,6 @@ export function MeteoraPoolPhaseTwoScreen({
   // cached URL matches what the sheet will ask for. A failed read hides
   // the row — the pool screen's own failure surfaces stay.
   const [tiersSheetOpen, setTiersSheetOpen] = useState(false);
-  const [pairTiers, setPairTiers] = useState<MeteoraPoolSummary[] | null>(null);
 
   const loadPool = useCallback(async ({ clearCache = false }: { clearCache?: boolean } = {}) => {
     const id = requestId.current + 1;
@@ -407,32 +402,6 @@ export function MeteoraPoolPhaseTwoScreen({
     void loadPool();
     return () => { requestId.current += 1; };
   }, [loadPool]));
-
-  // #1124: the pair's tiers read for the row's count — refreshed when the
-  // pool or the reading window changes (the window keeps the request on
-  // the sheet's cache key); null hides the row until a good read lands.
-  useEffect(() => {
-    if (!pool) {
-      setPairTiers(null);
-      return undefined;
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const result = await meteoraClient.listPoolsForPair({
-          tokenX: pool.tokenX,
-          tokenY: pool.tokenY,
-          window: poolWindow,
-        });
-        if (!cancelled) setPairTiers(result.data);
-      } catch {
-        if (!cancelled) setPairTiers(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [pool, poolWindow]);
 
   // #1124: the wallet's open pools for the sheet's orange dot — the
   // positions summary the Pools header badge and wallet app view already
@@ -589,10 +558,14 @@ export function MeteoraPoolPhaseTwoScreen({
     });
   }, [pool?.address, selectedLiquidityWindow?.minBinId, selectedLiquidityWindow?.maxBinId]);
 
-  const effectiveChartViewport = useMemo(() => chartViewport && chartViewport.poolAddress === pool?.address
-    ? { minBinId: chartViewport.minBinId, maxBinId: chartViewport.maxBinId }
-    : selectedLiquidityWindow ? nextMeteoraChartBinViewport(selectedLiquidityWindow) : null,
-  [chartViewport, pool?.address, selectedLiquidityWindow]);
+  const effectiveChartViewport = useMemo(() => {
+    if (!selectedLiquidityWindow || !rangePoolState) return null;
+    const centered = centeredBinViewport(selectedLiquidityWindow, rangePoolState.activeBinId);
+    if (centered) return centered;
+    return chartViewport && chartViewport.poolAddress === pool?.address
+      ? { minBinId: chartViewport.minBinId, maxBinId: chartViewport.maxBinId }
+      : nextMeteoraChartBinViewport(selectedLiquidityWindow);
+  }, [chartViewport, pool?.address, selectedLiquidityWindow, rangePoolState]);
   const poolLiquidityViewport = useMemo(
     () => getMeteoraPoolLiquidityViewport(selectedLiquidityWindow, effectiveChartViewport),
     [selectedLiquidityWindow, effectiveChartViewport],
@@ -605,6 +578,7 @@ export function MeteoraPoolPhaseTwoScreen({
   // bin currently visible in the retained viewport. A far-translated range
   // therefore cannot show old or invented-zero lower bars in its margin.
   useEffect(() => {
+    if (!editing) return;
     if (!pool || !adapter.getPoolLiquidity || !selectedLiquidityWindow) {
       setPoolLiquidity(null);
       return undefined;
@@ -622,7 +596,7 @@ export function MeteoraPoolPhaseTwoScreen({
     const key = poolLiquidityRequestKey;
     let cancelled = false;
     setPoolLiquidity({ key, poolAddress: pool.address, bins: [], error: null, loading: true });
-    void adapter.getPoolLiquidity(pool.address, poolLiquidityViewport.minBinId, poolLiquidityViewport.maxBinId).then((result) => {
+    const timer = setTimeout(() => void adapter.getPoolLiquidity!(pool.address, poolLiquidityViewport.minBinId, poolLiquidityViewport.maxBinId).then((result) => {
       if (cancelled) return;
       setPoolLiquidity({ key, poolAddress: pool.address, bins: result.bins, error: null, loading: false });
       const activePrice = result.activePrice;
@@ -638,9 +612,12 @@ export function MeteoraPoolPhaseTwoScreen({
         key, poolAddress: pool.address, bins: [],
         error: error instanceof Error ? error.message : 'Pool liquidity is unavailable.', loading: false,
       });
-    });
-    return () => { cancelled = true; };
-  }, [adapter, pool?.address, selectedLiquidityWindow, poolLiquidityViewport, poolLiquidityRequestKey, poolLiquidityNonce, liquidityRefreshSignal]);
+    }), 100);
+    return () => { cancelled = true; clearTimeout(timer); };
+    // The key includes both viewport bounds. Editing amounts or changing a
+    // preset within that viewport must not trigger another liquidity read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, adapter, pool?.address, !!selectedLiquidityWindow, poolLiquidityRequestKey, poolLiquidityNonce, liquidityRefreshSignal]);
 
   // A successful SDK preview is the authoritative active-bin/price snapshot.
   // Updating it changes local snapping and chart markers without replacing a
@@ -666,12 +643,7 @@ export function MeteoraPoolPhaseTwoScreen({
     setAddModeLookup(null);
     (async () => {
       try {
-        const result = await meteoraClient.getPositions(pool.address, wallet.address!, {
-          status: 'open',
-          page: 1,
-          pageSize: 100,
-          refresh: true,
-        });
+        const result = await getAllPoolPositions(pool.address, wallet.address!);
         if (cancelled) return;
         if (result.freshness.state === 'stale') throw new Error('Refresh this position before adding funds.');
         const { visible } = meteoraPositionSync.reconcile(wallet.address!, pool.address, result.data.items);
@@ -685,6 +657,11 @@ export function MeteoraPoolPhaseTwoScreen({
           return;
         }
         setAddModeLookup({ key: addModeKey, position: match, error: null });
+        setRangePoolState(match.activeBinId != null && match.activePrice ? {
+          poolAddress: pool.address, activeBinId: match.activeBinId, activePrice: match.activePrice,
+          binStep: pool.binStep, tokenX: pool.tokenX, tokenY: pool.tokenY,
+          refreshedAt: new Date().toISOString(),
+        } : null);
         setPositionDraft((current) => ({
           ...current,
           preset: 'manual',
@@ -795,15 +772,17 @@ export function MeteoraPoolPhaseTwoScreen({
   // Costs are not a preview: they stay available for MAX and native-fee
   // validation while the amount draft is empty, invalid, or balance-blocked.
   useEffect(() => {
+    if (!editing) return;
     if (!pool || !freshness || !walletReady || positionAddress || !adapter.getPositionCostEstimate || !costRangeValid) {
       setPositionCost(null);
       return undefined;
     }
     let cancelled = false;
+    const controller = new AbortController();
     setPositionCost({ key: costInputKey, estimate: null, error: null, loading: true });
     const timeout = setTimeout(() => {
       void adapter.getPositionCostEstimate!({
-        pool, poolFreshness: freshness, walletAddress: wallet.address,
+        signal: controller.signal, pool, poolFreshness: freshness, walletAddress: wallet.address,
         wallet: executionWallet(wallet), connection: wallet.connection,
         getWalletSnapshot: () => executionWallet(walletRef.current),
       }, {
@@ -818,8 +797,8 @@ export function MeteoraPoolPhaseTwoScreen({
         });
       });
     }, 150);
-    return () => { cancelled = true; clearTimeout(timeout); };
-  }, [adapter, pool, freshness, walletReady, wallet.address, wallet.connection, positionAddress, costInputKey, costRangeValid,
+    return () => { cancelled = true; controller.abort(); clearTimeout(timeout); };
+  }, [editing, adapter, pool, freshness, walletReady, wallet.address, wallet.connection, positionAddress, costInputKey, costRangeValid,
     positionDraft.requestedMinPrice, positionDraft.requestedMaxPrice, positionDraft.strategy, costInputToken, costDepositMode]);
 
   useEffect(() => {
@@ -870,7 +849,7 @@ export function MeteoraPoolPhaseTwoScreen({
 
   useEffect(() => {
     if (
-      !pool
+      !visible || !pool
       || !freshness
       || !walletReady
       || !adapter.recoverPending
@@ -898,8 +877,11 @@ export function MeteoraPoolPhaseTwoScreen({
     }).then((result) => {
       if (!attempt.isCurrent()) return;
       setCheckedScope(walletPoolKey);
-      if (!result) return;
-      if (result.state === 'confirmed') setOperationState('success');
+      if (!result) {
+        setOperationState(state => ['submitted', 'syncing', 'partial'].includes(state) ? 'editing' : state);
+        return;
+      }
+      if (result.state === 'confirmed') setOperationState(result.resourceAddress && !positionAddress ? 'success' : 'editing');
       else if (result.state === 'syncing') setOperationState('syncing');
       else if (result.state === 'partial') setOperationState('partial');
       else if (result.state === 'cancelled') setOperationState('editing');
@@ -929,7 +911,7 @@ export function MeteoraPoolPhaseTwoScreen({
     });
     return () => attempt.cancel();
   }, [
-    adapter,
+    visible, adapter,
     freshness,
     pool,
     wallet.address,
@@ -1088,7 +1070,7 @@ export function MeteoraPoolPhaseTwoScreen({
   }, [pool, walletReady, positionDraft, walletBalanceX, walletBalanceY, isCreatingPosition, nativeSolX, nativeSolY, nativeReserve, nativeCostInsufficient]);
 
   useEffect(() => {
-    if (operationState === 'success' || isBusyOperation(operationState) || executionRunningRef.current) return undefined;
+    if (!editing || operationState === 'success' || isBusyOperation(operationState) || executionRunningRef.current) return undefined;
     if (!pool || !freshness || !walletReady || !locallyValid || locallyKnownInsufficient) {
       setPreview(null);
       setPreviewLoading(false);
@@ -1109,6 +1091,7 @@ export function MeteoraPoolPhaseTwoScreen({
     // discard it. A different chart snapshot or edited input still requotes.
     if (preview && preparedInputKey.current === previewInputKey && previewPoolStateCurrent) return undefined;
     let cancelled = false;
+    const controller = new AbortController();
     setPreview(null);
     setPreviewError(null);
     setPreviewLoading(true);
@@ -1118,6 +1101,7 @@ export function MeteoraPoolPhaseTwoScreen({
       try {
         const context = {
           pool,
+          signal: controller.signal,
           poolFreshness: freshness,
           walletAddress: wallet.address,
           wallet: executionWallet(wallet),
@@ -1149,23 +1133,18 @@ export function MeteoraPoolPhaseTwoScreen({
     }, PREVIEW_DEBOUNCE_MS);
     return () => {
       cancelled = true;
+      controller.abort();
       clearTimeout(timeout);
     };
   // previewInputKey is a stable serialized representation of every preview input.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewInputKey, sdkPoolStateKey, locallyValid, locallyKnownInsufficient, walletReady, adapter, positionAddress, addModePosition]);
+  }, [editing, previewInputKey, sdkPoolStateKey, locallyValid, locallyKnownInsufficient, walletReady, adapter, positionAddress, addModePosition]);
 
   const previewExpired = !!preview && previewSecondsRemaining(preview) <= 0;
   const stalePool = freshness?.state === 'stale' || !!loadFailureKind ||
     (isCreatingPosition && rangeReadFailed);
 
   const pair = pool ? `${pool.tokenX.symbol} / ${pool.tokenY.symbol}` : 'Pool';
-  // #1124: the other-tiers row's N — every pool of the pair the read
-  // brought back except the open one. Unknown (null) while the read has
-  // not landed: the row hides rather than guessing a count.
-  const otherTierCount = pool && pairTiers
-    ? pairTiers.filter((tier) => tier.address !== pool.address).length
-    : null;
   const conversion = pool
     ? `1 ${pool.tokenX.symbol} = ${formatPoolPrice(rangePoolState?.activePrice ?? pool.currentPrice, 3)} ${pool.tokenY.symbol}`
     : 'Loading current price…';
@@ -1318,17 +1297,6 @@ export function MeteoraPoolPhaseTwoScreen({
   // A current SDK preview that could not price its own transaction.
   const actualPreviewCostUnavailable = isCreatingPosition && !!preview
     && (preview.nativeReserve === null || preview.nativeReserve === undefined);
-  // Banner state: a current preview whose reserve is missing, or a failed cost
-  // read, is "Cost unavailable. Tap to retry."; nothing priced yet is loading.
-  const costBannerState: MeteoraCostBannerState = actualPreviewCostUnavailable
-    || (!preview && !!currentPositionCost?.error)
-    || (!!effectivePositionCost && nativeReserve === null) ? 'error'
-    : !effectivePositionCost ? 'loading'
-      : nativeShortfall ? 'shortfall' : 'ready';
-  const bannerCosts = effectivePositionCost?.costs ?? [];
-  const walletQuoteSymbol = pool
-    ? nativeSolX ? pool.tokenY.symbol : nativeSolY ? pool.tokenX.symbol : pool.tokenY.symbol
-    : '';
   // The dollar value of the amount at the row's right; a token priced in a
   // USD stable converts directly, otherwise the pooled quote label stands in.
   const secondaryValueX = pool
@@ -1427,11 +1395,27 @@ export function MeteoraPoolPhaseTwoScreen({
   ]);
   // The top preview layer: the person's own liquidity inside the selected
   // range, one bar per bin, shaped and side-scaled by the allocation.
-  const ownLiquidityPreview = useMemo(() => getMeteoraOwnLiquidityPreview({
-    bars: liquidityDistribution.bars,
-    strategy: addModePosition ? 'spot' : positionDraft.strategy,
-    selectedColumns: liquidityDistribution.selectedColumns,
-  }), [liquidityDistribution, addModePosition, positionDraft.strategy]);
+  const ownLiquidityPreview = useMemo(() => {
+    // Empty amounts have no allocation. Show the selected shape on the
+    // actual grid until a quote supplies the funded weights.
+    const shape = !anyPositionAmount && chartGeometry && selectedLiquidityWindow && rangePoolState
+      && selectedLiquidityWindow.binCount <= METEORA_BETA_MAX_POSITION_BINS
+      ? priceInverted ? {
+        first: chartGeometry.domainMaxBin - selectedLiquidityWindow.maxBinId,
+        last: chartGeometry.domainMaxBin - selectedLiquidityWindow.minBinId,
+        price: chartGeometry.domainMaxBin - rangePoolState.activeBinId,
+      } : {
+        first: selectedLiquidityWindow.minBinId - chartGeometry.domainMinBin,
+        last: selectedLiquidityWindow.maxBinId - chartGeometry.domainMinBin,
+        price: rangePoolState.activeBinId - chartGeometry.domainMinBin,
+      } : null;
+    return getMeteoraOwnLiquidityPreview({
+      bars: liquidityDistribution.bars,
+      strategy: addModePosition ? 'spot' : positionDraft.strategy,
+      selectedColumns: liquidityDistribution.selectedColumns ?? shape,
+    });
+  }, [liquidityDistribution, addModePosition, positionDraft.strategy, anyPositionAmount,
+    rangePoolState, selectedLiquidityWindow, chartGeometry, priceInverted]);
   const currentPoolLiquidity = poolLiquidityRequestKey && poolLiquidity?.key === poolLiquidityRequestKey
     ? poolLiquidity : null;
   const poolLiquidityState = poolLiquidityViewport
@@ -1453,21 +1437,6 @@ export function MeteoraPoolPhaseTwoScreen({
   const executionBusy = isBusyOperation(operationState);
   const inlineCreate = isCreatingPosition && activeTab === 'position';
   const awaitingRecovery = inlineCreate && !!adapter.recoverPending && !!walletPoolKey && checkedScope !== walletPoolKey;
-  useEffect(() => {
-    if (!inlineCreate || !preview || executionBusy || result || stalePool || !locallyValid ||
-        operationState === 'success' || executionRunningRef.current) return;
-    const refreshExpired = () => {
-      if (executionRunningRef.current || Date.parse(preview.expiresAt) > Date.now()) return;
-      setPreview(null);
-      setPreviewRetryNonce(n => n + 1);
-    };
-    if (previewExpired) {
-      refreshExpired();
-      return;
-    }
-    const sub = AppState.addEventListener('change', state => { if (state === 'active') refreshExpired(); });
-    return () => sub.remove();
-  }, [inlineCreate, preview, previewExpired, executionBusy, result, stalePool, locallyValid, operationState]);
 
   function changeAmount(side: 'x' | 'y', value: string) {
     if (!pool || executionBusy) return;
@@ -1561,9 +1530,14 @@ export function MeteoraPoolPhaseTwoScreen({
     markTouched('range');
     const canonicalEdge = priceInverted ? edge === 'min' ? 'max' : 'min' : edge;
     const canonicalDelta = priceInverted ? -deltaBins : deltaBins;
-    const changed = updatePosition((current) => rangePoolState
-      ? rangePoolBinDeltaPatch(current, { poolState: rangePoolState, edge: canonicalEdge, deltaBins: canonicalDelta })
-      : rangeBinDeltaPatch(current, {
+    if (rangePoolState) {
+      const adjustment = rangePoolBinAdjustment(positionDraftRef.current, {
+        poolState: rangePoolState, edge: canonicalEdge, deltaBins: canonicalDelta,
+      });
+      if (!adjustment || !updatePosition(adjustment.patch, { rangeEdited: true })) return 0;
+      return priceInverted ? -adjustment.delta : adjustment.delta;
+    }
+    const changed = updatePosition((current) => rangeBinDeltaPatch(current, {
         currentPrice: pool.currentPrice, binStep: pool.binStep, edge: canonicalEdge, deltaBins: canonicalDelta,
       }), { rangeEdited: true });
     return changed ? deltaBins : 0;
@@ -1584,6 +1558,7 @@ export function MeteoraPoolPhaseTwoScreen({
       rangePoolState.poolAddress !== pool.address || RANGE_PRESETS[name] > METEORA_BETA_MAX_POSITION_BINS) return;
     const bounds = presetBounds(rangePoolState, name);
     if (!bounds) return;
+    setChartViewport(null);
     setPriceInputText({});
     setTouched(current => ({ ...current, range: false }));
     updatePosition({ preset: 'manual', requestedMinPrice: bounds.requestedMinPrice,
@@ -1806,7 +1781,7 @@ export function MeteoraPoolPhaseTwoScreen({
       costs: preview.costs, transactionCount: preview.transactionCount,
     } : null;
   const consent = inlineReview ? depositConsentKey(inlineReview) : null;
-  const readyToSwipe = canReview && nativeCostReady && !awaitingRecovery && !recoveryFailed && !result &&
+  const readyToSwipe = editing && canReview && nativeCostReady && !awaitingRecovery && !recoveryFailed && !result &&
     !refreshing && !retrying && !!inlineReview && !walletBalanceError;
   const currentSwipe = useRef<{ key: string; preview: MeteoraPhaseTwoPreview } | null>(null);
   currentSwipe.current = readyToSwipe && consent && preview ? { key: consent, preview } : null;
@@ -1958,11 +1933,11 @@ export function MeteoraPoolPhaseTwoScreen({
     setResultDismiss(true);
   }
 
-  /** "View position": close the sheet and open the Wallet's Meteora view. */
+  /** "View position": close the sheet and open Your positions. */
   function handleResultViewPosition() {
     dismissSuccessResult();
     if (result?.target && result.target.walletAddress === wallet.address) setReceipt(result.target);
-    else router.navigate({ pathname: '/', params: { openApp: 'meteora' } });
+    else router.push('/markets/meteora/positions');
   }
 
   /** "Back to pool": close the sheet; the pool screen's "Your positions
@@ -1998,7 +1973,7 @@ export function MeteoraPoolPhaseTwoScreen({
   }
 
   /** "Close and check the position" (partial, syncing, submitted): close the
-   * sheet and open the Wallet's Meteora view; no second submit is possible. */
+   * sheet and open Your positions; no second submit is possible. */
   function handleResultCloseAndCheck() {
     if (result?.kind === 'syncing' && result.target) {
       handleResultViewPosition();
@@ -2007,7 +1982,7 @@ export function MeteoraPoolPhaseTwoScreen({
     setResult(null);
     setReview(null);
     setResultDismiss(true);
-    router.navigate({ pathname: '/', params: { openApp: 'meteora' } });
+    router.push('/markets/meteora/positions');
   }
 
   // The result view's dismissal closes MarketScreen's sheet: it renders the
@@ -2210,13 +2185,33 @@ export function MeteoraPoolPhaseTwoScreen({
     })
     : null;
 
-  // Keep a dismissible area above the sheet, even with the keyboard or expanded costs.
+  const pendingCheck = !executionRunningRef.current && ['submitted', 'syncing', 'partial'].includes(operationState);
+  const checkAgain = () => {
+    recoveryCoordinator.requestRecheck();
+    setRecoveryNonce(n => n + 1);
+  };
+  const quoteProblem = missingCost ?? previewError ?? (!preview && !previewLoading ? currentPositionCost?.error : null);
+  const footerRetry = recoveryFailed || (pendingCheck && !awaitingRecovery)
+    ? { label: 'Check transaction again', run: checkAgain }
+    : executionBusy || awaitingRecovery || refreshing || retrying ? null
+      : stalePool || walletBalanceError ? { label: 'Refresh pool and balances', run: () => void onRefresh() }
+        : previewExpired || quoteProblem ? { label: 'Refresh quote', run: retryNativeCost } : null;
+  const footerNotice = recoveryFailed || pendingCheck ? operationMessage
+    : stalePool ? 'Pool data needs a refresh.' : walletBalanceError ?? (locallyValid ? quoteProblem : null) ?? inlineNotice;
+  const swipeLabel = readyToSwipe ? undefined
+    : recoveryFailed || pendingCheck ? 'Pending transaction'
+      : awaitingRecovery ? 'Checking transactions…'
+        : previewExpired ? 'Quote expired'
+          : previewLoading && locallyValid ? 'Calculating…'
+            : shortfallCta ?? cta.label;
+
   const { height: screenHeight } = useWindowDimensions();
   const safeArea = useSafeAreaInsets();
   const progressStep = inlineCreate && review ? openingStep(operationState) : null;
   const actionSheet = (
+    <View style={{ flexShrink: 1, maxHeight: Math.max(1, screenHeight - safeArea.top - safeArea.bottom - 64) }}>
     <ScrollView
-      style={{ maxHeight: Math.max(1, screenHeight - safeArea.top - safeArea.bottom - 64) }}
+      style={{ flexShrink: 1 }}
       contentContainerStyle={styles.orderSheet}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
@@ -2342,9 +2337,7 @@ export function MeteoraPoolPhaseTwoScreen({
               </Pressable>
             ) : null}
 
-            {/* #1149 add mode keeps the original cost rows and notices; the create
-                sheet carries cost, loading, failure and shortfall in the banner
-                above instead, and the per-row list lives on the review sheet. */}
+            {/* Add mode keeps its cost rows. Create uses the pinned footer. */}
             {positionAddress ? (
               <>
                 {pool && walletReady && !preview && currentPositionCost?.loading ? (
@@ -2448,14 +2441,10 @@ export function MeteoraPoolPhaseTwoScreen({
                       );
                     })}
                   </View>
-                  {RANGE_PRESETS.Wide > METEORA_BETA_MAX_POSITION_BINS && (
-                    <Text style={styles.selectionExplanation}>Wide needs {RANGE_PRESETS.Wide} bins. The beta limit is {METEORA_BETA_MAX_POSITION_BINS} bins.</Text>
-                  )}
                 </>
               )}
               <RangeVisualization
                 bins={ownLiquidityPreview.bins}
-                priceSlot={ownLiquidityPreview.priceSlot}
                 priceLabel={formatMeteoraRangePrice(displayCurrentPrice || null, false, 2)}
                 poolLiquidityBars={poolLiquidityBars}
                 poolLiquidityState={poolLiquidityState}
@@ -2501,13 +2490,6 @@ export function MeteoraPoolPhaseTwoScreen({
                   onStep={(direction) => adjustRangePrice('max', direction === 'increment' ? 1 : -1)}
                 />
               </View>
-              {!positionAddress && (
-                <RangeSimulation key={JSON.stringify([pool.address, chartMinPrice, chartMaxPrice, priceInverted])}
-                  min={Number(chartMinPrice)} max={Number(chartMaxPrice)} current={Number(displayCurrentPrice)}
-                  unavailable={stalePool || !selectedLiquidityWindow || !!localRangeError}
-                  base={priceInverted ? pool.tokenY.symbol : pool.tokenX.symbol}
-                  quote={priceInverted ? pool.tokenX.symbol : pool.tokenY.symbol} />
-              )}
               {touched.range && localRangeError ? (
                 <Text style={styles.fieldErrorText} accessibilityRole="alert">{localRangeError}</Text>
               ) : null}
@@ -2526,78 +2508,29 @@ export function MeteoraPoolPhaseTwoScreen({
           onTouch={markTouched}
         />
       )}
-      {/* #1163: the result view owns the sheet's buttons — the form's footer
-          only returns with the review and the result gone. */}
-      {!result && progressStep === null && inlineCreate && walletReady && (
-        executionBusy ? <Text style={styles.selectionExplanation}>{cta.label}</Text> :
-        recoveryFailed ? (
-          <Pressable accessibilityRole="button" onPress={() => setRecoveryNonce(n => n + 1)}>
-            <Text style={styles.fieldErrorText}>Could not check pending transactions. Retry</Text>
-          </Pressable>
-        ) : awaitingRecovery ? <Text style={styles.selectionExplanation}>Checking pending transactions…</Text> :
-
-        stalePool ? (
-          <Pressable accessibilityRole="button" disabled={refreshing} onPress={() => void onRefresh()}>
-            <Text style={styles.fieldErrorText}>Pool data unavailable or stale. Retry</Text>
-          </Pressable>
-        ) : !locallyValid ? <Text style={styles.selectionExplanation}>{cta.label}</Text>
-          : missingCost || previewError || walletBalanceError ? (
-            <Pressable accessibilityRole="button" onPress={() => {
-              if (walletBalanceError) void onRefresh();
-              else retryNativeCost();
-            }}>
-              <Text style={styles.fieldErrorText}>{missingCost ?? walletBalanceError ?? previewError} · Retry</Text>
-            </Pressable>
-          ) : inlineReview && !nativeShortfall ? (
-            <>
-              {inlineNotice && <Text style={styles.selectionExplanation}>{inlineNotice}</Text>}
-              {!readyToSwipe && <Text style={styles.selectionExplanation}>{cta.label}</Text>}
-              <MeteoraPositionReviewStep
-                key={consent}
-                inline pool={inlineReview.pool} preview={inlineReview.preview}
-                amountX={inlineReview.amountX} amountY={inlineReview.amountY}
-                strategy={inlineReview.strategy} addMode={false}
-                confirmDisabled={!readyToSwipe}
-                setAside={nativeReserve ? `${nativeReserve} SOL` : null}
-                comesBack={meteoraRefundableNativeSum(inlineReview.preview.costs, METEORA_NATIVE_SYMBOL)}
-                onBack={() => {}} onConfirm={confirmInline}
-              />
-            </>
-          ) : (
-                <MeteoraCostBanner
-                  state={costBannerState}
-                  nativeSymbol={METEORA_NATIVE_SYMBOL}
-                  quoteSymbol={walletQuoteSymbol}
-                  nativeReserve={nativeReserve}
-                  costs={bannerCosts}
-                  walletNative={currentNativeBalance}
-                  walletQuote={nativeSolY ? balanceX : balanceY}
-                  shortfall={nativeShortfall
-                    ? {
-                      amount: nativeShortfall,
-                      typedAmount: isPositiveDecimal(nativeAmountOnSheet) ? nativeAmountOnSheet : null,
-                      reserve: nativeReserve ?? '0',
-                      balance: currentNativeBalance ?? '',
-                    }
-                    : undefined}
-                  onRetry={retryNativeCost}
-                />
-        )
-      )}
       {review || result || (inlineCreate && walletReady) ? null : reviewCtaButton}
     </ScrollView>
+    {!result && inlineCreate && walletReady && (
+      <MeteoraDepositFooter
+        pool={pool} preview={inlineReview?.preview ?? null}
+        amountX={inlineReview?.amountX ?? displayedAmountX}
+        amountY={inlineReview?.amountY ?? displayedAmountY}
+        strategy={positionDraft.strategy} fallbackPrice={chartCurrentPrice}
+        confirmDisabled={!readyToSwipe} consentKey={consent ?? undefined}
+        comesBack={inlineReview ? meteoraRefundableNativeSum(inlineReview.preview.costs, METEORA_NATIVE_SYMBOL) : null}
+        pendingLabel={progressStep === null ? swipeLabel : 'Opening position…'}
+        notice={progressStep === null ? footerNotice : null}
+        retry={progressStep === null ? footerRetry : null}
+        onConfirm={confirmInline}
+      />
+    )}
+    </View>
   );
 
-  // #1095 header: back (in the frame), the pair name, the favourite star
-  // and the Wallet's Meteora entry (`openApp=meteora`, #866) — the same
-  // profile icon + position-count badge as Pools (#1090). The old "i"
-  // button (the retired Phase-2 Profile screen) is gone.
-  const positionCount = useMeteoraPositionCount(walletReady ? wallet.address : null);
-  const profileLabel = positionCount != null && positionCount > 0
-    ? `Meteora profile, ${positionCount} open positions`
-    : 'Meteora profile';
-  const openWalletMeteora = useCallback(() => {
-    router.navigate({ pathname: '/', params: { openApp: 'meteora' } });
+  const positionCount = walletMeteoraPositions?.length;
+  const profileLabel = positionCount ? `Your positions, ${positionCount} open` : 'Your positions';
+  const openPositions = useCallback(() => {
+    router.push('/markets/meteora/positions');
   }, [router]);
 
   const poolHeaderActions = (
@@ -2619,10 +2552,10 @@ export function MeteoraPoolPhaseTwoScreen({
       </Pressable>
       <View style={styles.headerProfile}>
         <AppProfileButton
-          onPress={openWalletMeteora}
+          onPress={openPositions}
           connected={walletReady}
           label={profileLabel}
-          hint="Opens your Meteora positions in the Wallet"
+          hint="Opens your Meteora positions"
         />
         {positionCount != null && positionCount > 0 ? (
           <View pointerEvents="none" style={styles.headerProfileBadge}>
@@ -2635,21 +2568,6 @@ export function MeteoraPoolPhaseTwoScreen({
     </View>
   );
 
-  // #1164: the bar's cost line rides on the screen's existing estimate —
-  // the #1149 cost banner's own inputs (A = the banner's "Total native
-  // required", B = its refundable sum) — so no request of the bar's own.
-  // The caption shows only while a refresh runs, never during the
-  // first-time load or the could-not-load frame with no data at all.
-  const actionBarLine = barLine({
-    poolDetailState,
-    connected: walletReady,
-    createMode: isCreatingPosition,
-    nativeReserve,
-    refundableSum: meteoraRefundableNativeSum(bannerCosts, METEORA_NATIVE_SYMBOL),
-    estimateLoading: costBannerState === 'loading',
-    estimateFailed: costBannerState === 'error',
-    nativeSymbol: METEORA_NATIVE_SYMBOL,
-  });
   const actionBarFootnote = (refreshing || retrying)
     && poolDetailState !== 'loading-first-time'
     && poolDetailState !== 'could-not-load-no-data'
@@ -2660,20 +2578,18 @@ export function MeteoraPoolPhaseTwoScreen({
     topBar: {
       marketName: pair,
       venueBadge: 'Meteora',
+      backButton: <MeteoraBack onPress={() => router.back()} />,
       onBack: () => router.back(),
-      // Two header lines (mock: Pool detail > top): the pair with the tier-count
-      // tag after it, and the fee and bin step under it.
       subtitle: pool ? `${formatFee(pool.baseFeePct)} · bin ${pool.binStep}` : undefined,
-      titleAccessory: otherTierCount !== null && otherTierCount > 0 ? (
+      titleAccessory: pool ? (
         <Pressable
           onPress={() => setTiersSheetOpen(true)}
           accessibilityRole="button"
-          accessibilityLabel={`${otherTierCount + 1} fee tiers of this pair`}
+          accessibilityLabel="Compare fee tiers"
           hitSlop={8}
           style={({ pressed }) => [styles.tiersTag, pressed && styles.headerPressed]}
         >
-          <MaterialIcons name="layers" size={11} color={METEORA_COLORS.textDim} />
-          <Text style={styles.tiersTagCount}>{otherTierCount + 1}</Text>
+          <MaterialIcons name="layers" size={16} color={METEORA_COLORS.textDim} />
         </Pressable>
       ) : undefined,
       actions: poolHeaderActions,
@@ -2691,17 +2607,12 @@ export function MeteoraPoolPhaseTwoScreen({
       ? <MeteoraPositionRoute target={receipt} onBack={() => setReceipt(null)} onChanged={notifyWalletDataChanged} />
       : null,
     newsStories: [] as readonly never[],
-    positionsTitle: 'Your position',
+    positionsTitle: 'Your positions',
     positionRows: [] as readonly never[],
     actionBar:
-    // #1164: the Create position bar renders disabled while the pool is
-    // loading — there is nothing to create against until it lands, no
-    // matter the wallet state; the line is the line's skeleton. Connect
-    // and the loaded flows return after.
     poolDetailState === 'loading-first-time'
       ? {
           connected: true as const,
-          ...actionBarLine,
           buttons: [
             {
               label: positionAddress ? 'Add liquidity' : 'Create position',
@@ -2723,21 +2634,18 @@ export function MeteoraPoolPhaseTwoScreen({
         : {
             connected: true as const,
             buttons: !positionAddress && matchesPosition(poolAddress, walletAddressOrNull, shortcut) ? [
-              { label: 'Create position', variant: 'outline', disabled: executionBusy || poolDetailState !== 'loaded' },
+              { label: 'Create position', variant: 'outline', disabled: (executionBusy && !pendingCheck) || poolDetailState !== 'loaded' },
               { label: 'Manage your position', variant: 'outline', opensSheet: false, onPress: shortcut?.open,
-                disabled: executionBusy || poolDetailState !== 'loaded' },
+                disabled: (executionBusy && !pendingCheck) || poolDetailState !== 'loaded' },
             ] : [
               {
                 label: addModePosition ? 'Add liquidity' : 'Create position',
                 variant: 'outline' as const,
                 // #1126: the bar stays disabled until the pool is loaded —
                 // also during the could-not-load and not-available states.
-                disabled: executionBusy || poolDetailState !== 'loaded',
+                disabled: (executionBusy && !pendingCheck) || poolDetailState !== 'loaded',
               },
             ],
-            // #1164: the cost line / skeleton and the while-refreshing
-            // caption ride on the vm's optional bar fields ({} in add mode).
-            ...actionBarLine,
             footnote: actionBarFootnote,
           },
     // #1163: the result's exits close MarketScreen's sheet by rendering the
@@ -2750,6 +2658,7 @@ export function MeteoraPoolPhaseTwoScreen({
     <View style={styles.screen}>
       <MarketScreen
         vm={vm}
+        onSheetVisibilityChange={setOpen}
         refreshing={refreshing}
         onRefresh={() => void onRefresh()}
         refreshEnabled={!executionBusy}
@@ -2996,397 +2905,4 @@ async function prepareAddModePreview(
 
 function executionWallet(wallet: ReturnType<typeof useWallet>) {
   return meteoraContextWallet(wallet);
-}
-
-const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: METEORA_COLORS.screen,
-  },
-  // #1110: the chart block escapes the screen gutter only so the price
-  // chart's canvas runs edge to edge; the block's own padding puts the
-  // numbers block, the "Price Chart" title, the timeframe row and the legend
-  // back inside the METEORA_SCREEN_MARGIN gutter. Margin and padding must
-  // stay exactly balanced against the constant.
-  fullWidthChart: {
-    marginHorizontal: -METEORA_SCREEN_MARGIN,
-    paddingHorizontal: METEORA_SCREEN_MARGIN,
-  },
-  // #1110: blocks outside the chart block (the on-screen notices and the
-  // positions block below the chart) sit inside the same gutter.
-  screenSideMargin: {
-    marginHorizontal: METEORA_SCREEN_MARGIN,
-  },
-  // The tier-count tag after the pair name in the header (mock: Pool detail >
-  // top; the same small outlined tag the Pools list uses): layers glyph and
-  // the number of tiers.
-  tiersTag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    borderWidth: 1,
-    borderColor: METEORA_COLORS.border,
-    borderRadius: tokens.radius.xs,
-    paddingHorizontal: 4,
-    height: 17,
-  },
-  tiersTagCount: {
-    fontFamily: 'monospace',
-    fontSize: tokens.fontSize.xs,
-    fontWeight: '600',
-    color: METEORA_COLORS.textDim,
-  },  // Chart skeleton (#1095): the pool body's loading bars were folded into
-  // MeteoraPoolSkeleton (#1126); the style stays pinned at the gutter for
-  // the layout contract (#1110).
-  chartSkeleton: {
-    minHeight: 232,
-    paddingVertical: 8,
-    paddingHorizontal: METEORA_SCREEN_MARGIN,
-    gap: 10,
-    justifyContent: 'flex-start',
-  },
-  // Header controls (#1095): the favourite star and the profile icon with
-  // its open-position badge — the Pools header's overlay (#1090).
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  favoriteButton: {
-    width: 30,
-    height: 30,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerProfile: {
-    width: 44,
-    height: 44,
-  },
-  headerProfileBadge: {
-    position: 'absolute',
-    top: -2,
-    right: -2,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: METEORA_COLORS.text,
-    paddingHorizontal: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerProfileBadgeText: {
-    color: METEORA_COLORS.onAccent,
-    fontFamily: 'monospace',
-    fontSize: 11,
-    fontWeight: '700',
-    lineHeight: 16,
-    textAlign: 'center',
-  },
-  headerPressed: {
-    opacity: 0.68,
-  },
-  // Inline notice (pool fetch failed)
-  noticeCard: {
-    padding: 14,
-    marginHorizontal: METEORA_SCREEN_MARGIN,
-    gap: 6,
-    alignItems: 'center',
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: METEORA_COLORS.border,
-    backgroundColor: METEORA_COLORS.surfaceRaised,
-  },
-  noticeTitle: {
-    color: METEORA_COLORS.text,
-    fontSize: 14,
-    lineHeight: 19,
-    fontWeight: '800',
-  },
-  // #1126: the could-not-load states. `dimmedBlock` sits over the earlier
-  // data the strip keeps on screen; the centered block is the no-data state
-  // (mock frame `Pool detail > could not load, no data yet`).
-  dimmedBlock: {
-    opacity: 0.55,
-  },
-  loadErrorCenter: {
-    minHeight: 480,
-    gap: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-  },
-  loadErrorCenterTitle: {
-    color: METEORA_COLORS.text,
-    fontSize: 18,
-    lineHeight: 24,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  loadErrorCenterText: {
-    color: METEORA_COLORS.textDim,
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: 'center',
-  },
-  loadErrorRetryButton: {
-    minHeight: 44,
-    marginTop: 4,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: METEORA_COLORS.accent,
-  },
-  loadErrorRetryText: {
-    color: METEORA_COLORS.accent,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  // Position draft sheet
-  presetRow: { flexDirection: 'row', gap: 5 },
-  preset: { flex: 1, paddingVertical: 10, borderRadius: 8, alignItems: 'center', backgroundColor: METEORA_COLORS.surfaceRaised },
-  presetOn: { backgroundColor: METEORA_COLORS.primary },
-  presetText: { color: METEORA_COLORS.text, fontWeight: '600', fontSize: 13 },
-  orderSheet: {
-    gap: 8,
-    paddingBottom: 8,
-  },
-  // #1149: the mock sheet's h3 heading with the fee tier in dim text.
-  sheetHeading: {
-    minHeight: 32,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingTop: 4,
-  },
-  sheetHeadingTitle: {
-    color: METEORA_COLORS.text,
-    fontSize: 17,
-    lineHeight: 22,
-    fontWeight: '700',
-  },
-  sheetHeadingTag: {
-    color: METEORA_COLORS.textDim,
-    fontSize: 14,
-    lineHeight: 19,
-    fontWeight: '400',
-  },
-  amountSection: {
-    gap: 8,
-    paddingTop: 8,
-    paddingBottom: 12,
-  },
-  amountHeading: {
-    minHeight: 32,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  // #1149: mono label row, like the mock's lbl2 line.
-  amountTitle: {
-    color: METEORA_COLORS.textFaint,
-    fontSize: 11,
-    lineHeight: 16,
-    fontWeight: '600',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-  },
-  // #1149: the two amount rows live in one bordered card.
-  amountCard: {
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: METEORA_COLORS.border,
-    backgroundColor: METEORA_COLORS.surfaceLift,
-    overflow: 'hidden',
-  },
-  ctaGap: {
-    marginTop: 8,
-  },
-  priceFields: { flexDirection: 'row', gap: 10 },
-  selectionExplanation: {
-    color: METEORA_COLORS.textDim,
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  costSummary: {
-    gap: 5,
-    padding: 10,
-    borderRadius: 10,
-    backgroundColor: METEORA_COLORS.surfaceRaised,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: METEORA_COLORS.border,
-  },
-  costSummaryRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 10 },
-  costSummaryLabel: { flex: 1, color: METEORA_COLORS.textDim, fontSize: 11, lineHeight: 16 },
-  costSummaryValue: { color: METEORA_COLORS.text, fontFamily: 'monospace', fontSize: 11, lineHeight: 16 },
-  rangeSection: {
-    gap: 8,
-    paddingTop: 0,
-    paddingBottom: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: METEORA_COLORS.border,
-  },
-  fieldErrorText: {
-    color: METEORA_COLORS.negative,
-    fontSize: 11,
-    lineHeight: 15,
-  },
-  formLabelHint: {
-    color: METEORA_COLORS.textDim,
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '600',
-  },
-  formLabelLink: {
-    color: METEORA_COLORS.accent,
-    fontSize: 12,
-    lineHeight: 16,
-    fontWeight: '700',
-  },
-  snapRows: {
-    gap: 8,
-    padding: 12,
-    borderRadius: tokens.radius.md,
-    backgroundColor: METEORA_COLORS.surface,
-  },
-  previewRow: {
-    minHeight: 22,
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  previewRowLabel: {
-    flex: 1,
-    color: METEORA_COLORS.textDim,
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  previewRowValue: {
-    maxWidth: '58%',
-    color: METEORA_COLORS.text,
-    fontFamily: 'monospace',
-    fontSize: 11,
-    lineHeight: 16,
-    textAlign: 'right',
-  },
-  previewRowAccent: {
-    color: METEORA_COLORS.accent,
-  },
-  cta: {
-    minHeight: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 9,
-    borderRadius: tokens.radius.md,
-    backgroundColor: METEORA_COLORS.accent,
-  },
-  ctaDisabled: {
-    backgroundColor: METEORA_COLORS.surfaceLift,
-    opacity: 0.72,
-  },
-  ctaSuccess: {
-    backgroundColor: METEORA_COLORS.positive,
-    opacity: 1,
-  },
-  ctaError: {
-    backgroundColor: METEORA_COLORS.negative,
-    opacity: 1,
-  },
-  ctaPressed: {
-    transform: [{ scale: 0.992 }],
-    opacity: 0.9,
-  },
-  ctaText: {
-    color: METEORA_COLORS.onAccent,
-    fontSize: 14,
-    lineHeight: 18,
-    fontWeight: '900',
-  },
-  limitPriceField: {
-    minHeight: 70,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    borderColor: METEORA_COLORS.border,
-    borderRadius: tokens.radius.md,
-    backgroundColor: METEORA_COLORS.surfaceLift,
-  },
-  limitPriceInput: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 58,
-    color: METEORA_COLORS.text,
-    fontFamily: 'monospace',
-    fontSize: 21,
-    lineHeight: 27,
-  },
-  limitPriceSuffix: {
-    maxWidth: 82,
-    color: METEORA_COLORS.textDim,
-    fontSize: 9,
-    lineHeight: 13,
-    textAlign: 'right',
-  },
-});
-
-
-// Local state is intentionally isolated from the draft, quote and wallet.
-function RangeSimulation({ min, max, current, base, quote, unavailable }: {
-  min: number; max: number; current: number; base: string; quote: string; unavailable: boolean;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const [move, setMove] = useState(0);
-  const [width, setWidth] = useState(0);
-  const scenario = unavailable ? null : rangeScenario(min, max, current, move);
-  const moveTo = (x: number) => {
-    if (width > 0) setMove(Math.max(-1, Math.min(1, 2 * x / width - 1)));
-  };
-  return (
-    <View style={{ gap: 10, paddingVertical: 12 }}>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(v => !v)}>
-        <Text style={styles.formLabelLink}>{expanded ? '▾' : '▸'} What if the price moves?</Text>
-      </Pressable>
-      {expanded && (scenario ? (
-        <>
-          <Text accessibilityLiveRegion="polite" style={styles.presetText}>
-            {formatMeteoraRangePrice(String(scenario.price))} {quote}/{base} · {scenario.inRange ? 'In range' : 'Out of range'}
-          </Text>
-          <View style={{ backgroundColor: METEORA_COLORS.surfaceRaised, height: 22 }}>
-            <View style={{ position: 'absolute', height: 22, backgroundColor: METEORA_COLORS.primary,
-              left: `${scenario.lower * 100}%`, right: `${(1 - scenario.upper) * 100}%` }} />
-            <View style={{ position: 'absolute', height: 22, width: 3, backgroundColor: METEORA_COLORS.accent,
-              left: `${scenario.marker * 100}%` }} />
-          </View>
-          <Text style={styles.selectionExplanation}>
-            {scenario.baseShare === 0.5 ? 'Both tokens' : `${scenario.inRange ? 'More' : 'Mostly'} ${scenario.baseShare > 0.5 ? base : quote}`}.
-            {scenario.inRange ? ' Swaps through your active bins can earn fees.' : ' Trading fees pause until price returns to your range.'}
-          </Text>
-          <View accessibilityRole="adjustable" accessible accessibilityLabel="Simulated market price"
-            accessibilityValue={{ min: -100, max: 100, now: Math.round(move * 100) }}
-            accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-            onAccessibilityAction={e => setMove(Math.max(-1, Math.min(1, move + (e.nativeEvent.actionName === 'increment' ? 0.1 : -0.1))))}
-            onLayout={e => setWidth(e.nativeEvent.layout.width)}
-            onStartShouldSetResponder={() => true}
-            onResponderGrant={e => moveTo(e.nativeEvent.locationX)}
-            onResponderMove={e => moveTo(e.nativeEvent.locationX)}
-            style={{ height: 36, justifyContent: 'center', marginHorizontal: 9 }}>
-            <View pointerEvents="none" style={{ backgroundColor: METEORA_COLORS.border, height: 4 }} />
-            <View pointerEvents="none" style={{ position: 'absolute', left: `${50 + move * 50}%`, marginLeft: -9,
-              height: 18, width: 18, borderRadius: 9, backgroundColor: METEORA_COLORS.accent }} />
-          </View>
-          <View style={styles.sheetHeading}>
-            <Text style={styles.selectionExplanation}>Simulation only · Deposit unchanged</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Reset simulated price" onPress={() => setMove(0)}>
-              <Text style={styles.formLabelLink}>Reset</Text>
-            </Pressable>
-          </View>
-        </>
-      ) : <Text style={styles.selectionExplanation}>Simulation needs a current price and valid range.</Text>)}
-    </View>
-  );
 }

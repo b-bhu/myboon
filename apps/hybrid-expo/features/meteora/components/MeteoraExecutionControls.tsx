@@ -398,7 +398,6 @@ export function AutoFillControl({
 
 export function RangeVisualization({
   bins,
-  priceSlot = 0,
   priceLabel,
   poolLiquidityBars = [],
   poolLiquidityState,
@@ -421,7 +420,6 @@ export function RangeVisualization({
   /** One bar per selected-range bin, from getMeteoraOwnLiquidityPreview. */
   bins: readonly MeteoraOwnLiquidityBin[];
   /** Price line slot between the bins, clamped to [0, bins.length]. */
-  priceSlot?: number;
   priceLabel: string;
   poolLiquidityBars?: readonly number[];
   /** Never present a pending/failed SDK read as a zero-liquidity strip. */
@@ -452,9 +450,11 @@ export function RangeVisualization({
   const interactiveCenter = interactive && !!onShiftRange;
   const hasInteractiveHandle = interactiveMin || interactiveMax;
   const [trackWidth, setTrackWidth] = useState(0);
-  const pricePercent = bins.length > 0
-    ? Math.max(0, Math.min(100, priceSlot / bins.length * 100))
-    : 0;
+  // Both histograms share the viewport. Handles identify bin centers, so
+  // extend the bars half a bin beyond each outer center.
+  const halfBin = Math.min(3, 47 / Math.max(1, dragBinSpan));
+  const inset = 3 - halfBin;
+  const pricePercent = safeCurrent;
   // Keep the price value on the canvas: anchored at the edges like the mock.
   const priceLabelAlignment = pricePercent < 8 || pricePercent > 92 ? styles.ownPriceLabelEdge : styles.ownPriceLabelMiddle;
   const modeDescription = tokenMode === 'x_only'
@@ -473,23 +473,24 @@ export function RangeVisualization({
       }
     >
       <View style={styles.ownLiquidityLayer} importantForAccessibility="no-hide-descendants">
-        <View style={styles.ownLiquidityBars}>
-          {bins.map((bin, index) => bin.height > 0 ? (
+        <View style={[styles.ownLiquidityBars, { left: `${safeMin - halfBin}%`, right: `${100 - safeMax - halfBin}%` }]}>
+          {bins.map((bin, index) => (
             <View
               key={index}
               testID={`meteora-liquidity-bar-${index}`}
               style={[
                 styles.ownLiquidityBar,
                 {
-                  height: Math.max(3, bin.height * OWN_LIQUIDITY_BAR_BAND),
-                  backgroundColor: bin.belowPrice ? METEORA_COLORS.text : METEORA_COLORS.textDim,
+                  height: bin.height > 0 ? Math.max(3, bin.height * OWN_LIQUIDITY_BAR_BAND) : 0,
+                  backgroundColor: currentInViewport && Math.round((safeCurrent - safeMin) * dragBinSpan / 94) === index
+                    ? METEORA_COLORS.accent : bin.belowPrice ? METEORA_COLORS.text : METEORA_COLORS.primary,
                   opacity: bin.belowPrice ? 0.8 : 0.65,
                 },
               ]}
             />
-          ) : null)}
+          ))}
         </View>
-        {bins.length > 0 ? (
+        {currentInViewport && bins.length > 0 ? (
           <>
             <View style={[styles.ownPriceLine, { left: `${pricePercent}%` }]} />
             <Text
@@ -516,13 +517,15 @@ export function RangeVisualization({
         <View style={[styles.poolLiquidityStrip, styles.poolLiquiditySkeleton]} testID="meteora-pool-liquidity-status" />
       ) : (
         <View style={styles.poolLiquidityChart} importantForAccessibility="no-hide-descendants">
-          {poolLiquidityBars.map((height, index) => (
-            <View
-              key={`pool-${index}`}
-              testID={`meteora-pool-liquidity-bar-${index}`}
-              style={[styles.poolLiquidityBar, { height: height > 0 ? Math.max(1, height * 22) : 1 }]}
-            />
-          ))}
+          <View style={[styles.poolBinRow, { left: `${inset}%`, right: `${inset}%` }]}>
+            {poolLiquidityBars.map((height, index) => (
+              <View
+                key={`pool-${index}`}
+                testID={`meteora-pool-liquidity-bar-${index}`}
+                style={[styles.poolLiquidityBar, { height: height > 0 ? Math.max(1, height * 22) : 1 }]}
+              />
+            ))}
+          </View>
           {currentInViewport ? <View style={[styles.poolLiquidityMarker, { left: `${safeCurrent}%` }]} /> : null}
         </View>
       )}
@@ -533,19 +536,21 @@ export function RangeVisualization({
           setTrackWidth(nativeEvent.layout.width);
         }}
       >
-        {interactiveCenter ? (
+        <View pointerEvents="none" style={styles.trackBase} />
+        {interactiveCenter && (safeMax - safeMin) * trackWidth > 5200 ? (
           <AdjustableHandle
             label="Move liquidity range"
             testID="meteora-center-handle"
             value={`${minLabel} to ${maxLabel}`}
             percent={(safeMin + safeMax) / 2}
+            touchWidth={Math.max(44, (safeMax - safeMin) * trackWidth / 100 - 44)}
             trackWidth={trackWidth}
             onAdjust={onShiftRange!}
             dragBinSpan={dragBinSpan}
             center
           />
         ) : null}
-        <View
+        <View pointerEvents="none"
           style={[
             styles.rangeSelected,
             { left: `${safeMin}%`, right: `${100 - safeMax}%` },
@@ -668,6 +673,7 @@ function AdjustableHandle({
   onAdjust,
   dragBinSpan,
   center = false,
+  touchWidth,
 }: {
   label: string;
   testID: string;
@@ -677,6 +683,7 @@ function AdjustableHandle({
   onAdjust: (deltaBins: number) => number | void;
   dragBinSpan?: number;
   center?: boolean;
+  touchWidth?: number;
 }) {
   const previousStep = useRef(0);
   const pointerStartX = useRef<number | null>(null);
@@ -758,10 +765,12 @@ function AdjustableHandle({
           onAdjustRef.current(nativeEvent.actionName === 'increment' ? 1 : -1);
         }
       }}
-      style={[styles.handleTouch, center && styles.centerHandleTouch, { left: `${percent}%` }]}
+      style={[styles.handleTouch, center && styles.centerHandleTouch, touchWidth != null &&
+        { width: touchWidth, marginLeft: -touchWidth / 2 }, { left: `${percent}%` }]}
     >
       <View style={[styles.handleKnob, center && styles.centerHandleKnob]}>
-        <View style={[styles.handleGrip, center && styles.centerHandleGrip]} />
+        <View style={styles.handleGrip} />
+        {center && <><View style={styles.handleGrip} /><View style={styles.handleGrip} /></>}
       </View>
     </View>
   );
@@ -1243,11 +1252,12 @@ const styles = StyleSheet.create({
     top: 14,
     bottom: 0,
     flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 1,
   },
   ownLiquidityBar: {
     flex: 1,
-    minWidth: 1,
-    marginRight: 1,
+    minWidth: 0,
     borderTopLeftRadius: 1,
     borderTopRightRadius: 1,
   },
@@ -1258,14 +1268,14 @@ const styles = StyleSheet.create({
     width: 1,
     marginLeft: -0.5,
     borderLeftWidth: 1,
-    borderLeftColor: METEORA_COLORS.text,
+    borderLeftColor: METEORA_COLORS.accent,
     borderStyle: 'dashed',
     opacity: 0.85,
   },
   ownPriceLabel: {
     position: 'absolute',
     top: 0,
-    color: METEORA_COLORS.text,
+    color: METEORA_COLORS.accent,
     fontFamily: 'monospace',
     fontSize: 11,
     lineHeight: 12,
@@ -1288,9 +1298,12 @@ const styles = StyleSheet.create({
     paddingTop: 4,
     position: 'relative',
   },
+  poolBinRow: {
+    position: 'absolute', bottom: 0, flexDirection: 'row', alignItems: 'flex-end', gap: 1,
+  },
   poolLiquidityBar: {
     flex: 1,
-    minWidth: 1,
+    minWidth: 0,
     borderTopLeftRadius: 1,
     borderTopRightRadius: 1,
     backgroundColor: METEORA_COLORS.textDim,
@@ -1301,7 +1314,7 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     width: 1,
-    backgroundColor: METEORA_COLORS.text,
+    backgroundColor: METEORA_COLORS.accent,
   },
   // The SDK read's own states live inside the strip: loading shows a plain
   // skeleton bar, failure turns the strip into the tap-to-retry control.
@@ -1326,6 +1339,7 @@ const styles = StyleSheet.create({
     marginTop: -6,
     justifyContent: 'center',
   },
+  trackBase: { height: 4, borderRadius: 2, backgroundColor: METEORA_COLORS.border },
   // The band that marks the selected range on the pool's liquidity strip is
   // the mock's orange hint strip; the round end handles sit on it.
   rangeSelected: {
@@ -1360,23 +1374,17 @@ const styles = StyleSheet.create({
     backgroundColor: METEORA_COLORS.surfaceQuiet,
     opacity: 0.75,
   },
-  // The center (shift) drag keeps working as an invisible adjustable over the
-  // band: the mock shows only the two round end handles.
   centerHandleKnob: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: 28,
+    height: 14,
+    flexDirection: 'row',
+    gap: 3,
+    borderRadius: 7,
     borderWidth: 0,
-    borderColor: 'transparent',
-    backgroundColor: 'transparent',
+    backgroundColor: METEORA_COLORS.text,
   },
   centerHandleTouch: {
     zIndex: 3,
-  },
-  centerHandleGrip: {
-    width: 8,
-    height: 6,
-    backgroundColor: 'transparent',
   },
   handleTouchStatic: {
     width: 16,

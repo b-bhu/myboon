@@ -12,6 +12,7 @@ import {
   meteoraNativeShortfall,
   priceDeltaLabel,
   nextMeteoraChartBinViewport,
+  centeredBinViewport,
   getMeteoraPoolLiquidityViewport,
   getMeteoraPoolStateSnapshotKey,
   rangeChartBinGeometry,
@@ -23,6 +24,16 @@ import {
   rangeHandleGeometry,
   tokenAmountPatch,
 } from './meteora.position-form';
+
+test('both presets share a centered active bin and far ranges stay bounded', () => {
+  for (const count of [34, 70]) {
+    const selected = { minBinId: -10 - count / 2, maxBinId: -11 + count / 2 };
+    const viewport = centeredBinViewport(selected, -10)!;
+    assert.deepEqual(viewport, { minBinId: -54, maxBinId: 34 });
+    assert.equal(rangeChartBinGeometry({ ...selected, activeBinId: -10, viewport })?.currentPercent, 50);
+  }
+  assert.equal(centeredBinViewport({ minBinId: 80, maxBinId: 149 }, -10), null);
+});
 
 test('balance shortcuts round down without losing atomic precision', () => {
   assert.equal(amountFromBalance('18446744073.709551615', 9, 1), '18446744073.709551615');
@@ -238,7 +249,7 @@ test('active SDK snapshot identity changes when price or active bin changes', ()
   assert.equal(getMeteoraPoolStateSnapshotKey(null), null);
 });
 
-test('canonical bin gestures recover 70 bins after an over-wide edge and preserve width on shifts', () => {
+test('canonical bin gestures cap both edges at 70 inclusive and preserve width on shifts', () => {
   const poolState = {
     poolAddress: 'fixture', activeBinId: 0, activePrice: '76.33028516759326', binStep: 4,
     tokenX: { address: 'x', symbol: 'X', decimals: 9 }, tokenY: { address: 'y', symbol: 'Y', decimals: 6 }, refreshedAt: 'now',
@@ -251,9 +262,13 @@ test('canonical bin gestures recover 70 bins after an over-wide edge and preserv
   const widened = mergePositionDraftPatch(initial, rangePoolBinDeltaPatch(initial, {
     poolState, edge: 'max', deltaBins: 1,
   }));
-  assert.equal(resolveManualRangeForDisplay(poolState, widened.requestedMinPrice, widened.requestedMaxPrice).binCount, 71);
-  const recovered = mergePositionDraftPatch(widened, rangePoolBinDeltaPatch(widened, {
-    poolState, edge: 'max', deltaBins: -1,
+  assert.equal(widened, initial);
+  assert.deepEqual(rangePoolBinDeltaPatch(initial, { poolState, edge: 'min', deltaBins: -12 }), {});
+  const narrower = mergePositionDraftPatch(initial, rangePoolBinDeltaPatch(initial, {
+    poolState, edge: 'max', deltaBins: -10,
+  }));
+  const recovered = mergePositionDraftPatch(narrower, rangePoolBinDeltaPatch(narrower, {
+    poolState, edge: 'max', deltaBins: 100,
   }));
   const recoveredRange = resolveManualRangeForDisplay(poolState, recovered.requestedMinPrice, recovered.requestedMaxPrice);
   assert.equal(recoveredRange.binCount, 70);
@@ -279,8 +294,8 @@ const STEP_TEN_POOL = {
 
 const STEP_TEN_DRAFT = {
   ...EMPTY_POSITION_DRAFT,
-  requestedMinPrice: '57.87',
-  requestedMaxPrice: '61.94',
+  requestedMinPrice: '58.87',
+  requestedMaxPrice: '60.94',
 };
 
 test('one-bin steppers move one canonical edge exactly one bin and step back', () => {

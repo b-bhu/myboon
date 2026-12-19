@@ -17,7 +17,7 @@
 
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { MeteoraPoolDetail, MeteoraStrategy } from '@myboon/shared/meteora';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { formatWalletAtomicAmount } from '../meteora.wallet-balances';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -55,6 +55,9 @@ export interface MeteoraPositionReviewStepProps {
   /** getMeteoraPreviewCta's busy label while the action runs, else null. */
   busyLabel?: string | null;
   inline?: boolean;
+  consentKey?: string;
+  pendingLabel?: string;
+  fallbackPrice?: string | null;
   onBack: () => void;
   onConfirm: () => void;
 }
@@ -101,11 +104,10 @@ export function MeteoraPositionReviewStep({
   setAside,
   comesBack,
   busyLabel,
-  inline = false,
+  inline = false, consentKey, pendingLabel, fallbackPrice,
   onBack,
   onConfirm,
 }: MeteoraPositionReviewStepProps) {
-  const [expanded, setExpanded] = useState(false);
   const warnings = preview?.warnings ?? [];
   const blockingWarning = warnings.some((warning) => warning.blocking);
   const estimate = inline ? preview?.reviewedCosts : undefined;
@@ -113,9 +115,9 @@ export function MeteoraPositionReviewStep({
   const complete = estimate?.complete && estimate.maximumNetworkFeeLamports != null &&
     estimate.tokenAccountRentLamports != null && comesBack != null;
   const swipeDisabled = confirmDisabled || !preview || !!blockerMessage || blockingWarning || (inline && (!compact || !complete));
-  const swipeLabel = busyLabel ?? (inline ? 'Swipe to open position' : SWIPE_LABEL);
+  const swipeLabel = busyLabel ?? (inline ? pendingLabel ?? 'Swipe to open' : SWIPE_LABEL);
 
-  const rows = preview
+  const rows = preview && !inline
     ? reviewRows({ pool, preview, strategy, amountX, amountY, addMode, costs, setAside, comesBack })
     : [];
   const headerRows = rows.filter((row) => HEADER_ROW_KEYS.has(row.key));
@@ -123,59 +125,29 @@ export function MeteoraPositionReviewStep({
   const setAsideRow = rows.find((row) => row.key === SET_ASIDE_ROW_KEY) ?? null;
   const costsUnavailable = preview !== null && meteoraReviewCostList(costs, preview).length === 0;
 
-  // The frame's `.kv` rows: a hairline between rows; the dim cost line and
-  // the final Set aside row carry none.
-  let summary: ReactNode = null;
+  const price = Number(preview?.currentPrice ?? fallbackPrice);
+  const total = Number(amountX || '0') * price + Number(amountY || '0');
+  const usd = pool?.tokenY.address === 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const value = inline && pool && Number.isFinite(total) && total > 0 && price > 0
+    ? usd ? total < 0.01 ? '<$0.01' : '$' + total.toFixed(2)
+      : `≈ ${total.toLocaleString('en-US', { maximumSignificantDigits: 5 })} ${pool.tokenY.symbol}`
+    : undefined;
+  const setup = estimate && BigInt(estimate.binArrayRentLamports) + BigInt(estimate.bitmapExtensionRentLamports);
+  const network = estimate?.maximumNetworkFeeLamports;
   const body: { key: string; bordered: boolean; node: ReactNode }[] = [];
-  if (preview) {
-    if (inline && pool) {
-      const total = Number(amountX || '0') * Number(preview.currentPrice) + Number(amountY || '0');
-      const value = Number.isFinite(total) && total > 0 && Number(preview.currentPrice) > 0
-        ? `≈ ${total.toLocaleString('en-US', { maximumSignificantDigits: 7 })} ${pool.tokenY.symbol}` : NO_DATA;
-      const setup = estimate && BigInt(estimate.binArrayRentLamports) + BigInt(estimate.bitmapExtensionRentLamports);
-      const network = estimate?.maximumNetworkFeeLamports;
-      summary = (
-        <View style={styles.summary}>
-          <View style={styles.summaryLine}>
-            <Text style={styles.summaryText}>Deposit <Text style={styles.summaryValue}>{value}</Text></Text>
-            {network != null && BigInt(network) > 0n && (
-              <Text style={styles.summaryText}>Max network fee <Text style={styles.summaryValue}>{formatWalletAtomicAmount(network, 9)} SOL</Text></Text>
-            )}
-          </View>
-          {comesBack && Number(comesBack) > 0 ? (
-            <Text style={styles.summaryText}>Refundable rent · {comesBack} SOL back when you close</Text>
-          ) : null}
-          {setup !== undefined && setup > 0n && (
-            <Text style={styles.summaryText}>Nonrefundable setup · {formatWalletAtomicAmount(setup.toString(), 9)} SOL</Text>
-          )}
-          {!complete && <Text style={styles.unavailable}>{COST_UNAVAILABLE}</Text>}
-          <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
-            accessibilityLabel="Deposit details" onPress={() => setExpanded(open => !open)}
-            style={styles.summaryLine} hitSlop={5}>
-            <Text style={[styles.summaryText, styles.amounts]}>{rows.find(row => row.key === 'you-put-in')?.value}</Text>
-            <Text style={styles.details}>{expanded ? 'Hide details ▴' : 'Details ▾'}</Text>
-          </Pressable>
-        </View>
-      );
-      headerRows.push({
-        key: 'execution', label: 'Slippage · transactions',
-        value: `${Number(preview.liquiditySlippageBps) / 100}% · ${preview.transactionCount}`,
-      });
-    }
+  if (preview && !inline) {
     for (const row of headerRows) body.push({ key: row.key, bordered: true, node: <FactRow row={row} bordered /> });
     if (costsUnavailable) {
       body.push({ key: 'costs-unavailable', bordered: false, node: <Text style={styles.unavailable}>{COST_UNAVAILABLE}</Text> });
     } else {
       for (const row of costRows) {
-        const fact = inline && row.label.startsWith('Bin-array') ? { ...row, sub: 'Nonrefundable setup' }
-          : inline && row.sub ? { ...row, sub: 'Refundable rent' } : row;
-        body.push({ key: row.key, bordered: true, node: <FactRow row={fact} bordered /> });
+        body.push({ key: row.key, bordered: true, node: <FactRow row={row} bordered /> });
       }
     }
     if (setAsideRow) {
       body.push({ key: setAsideRow.key, bordered: false, node: <FactRow row={setAsideRow} bordered={false} /> });
     }
-  } else {
+  } else if (!inline) {
     // No preview: the rows read as the app's one no-data glyph and the
     // review must not be signed.
     for (const label of ['You put in', 'Range', 'Shape']) {
@@ -216,8 +188,26 @@ export function MeteoraPositionReviewStep({
         </View>
       ) : null}
 
-      {summary}
-      {(!compact || expanded) && <View style={styles.facts}>
+      {inline ? (
+        <View style={styles.summary}>
+          <View style={styles.summaryLine}>
+            <View>
+              <Text style={styles.summaryText}>Max network fee</Text>
+              <Text style={styles.summaryValue}>{network != null ? `${formatWalletAtomicAmount(network, 9)} SOL` : NO_DATA}</Text>
+            </View>
+            <View style={styles.rentColumn}>
+              <Text style={styles.summaryText}>Refundable rent</Text>
+              <Text style={styles.summaryValue}>{comesBack != null ? `${comesBack} SOL` : NO_DATA}</Text>
+            </View>
+          </View>
+          {setup !== undefined && setup > 0n && (
+            <Text style={styles.summaryText}>Nonrefundable setup · {formatWalletAtomicAmount(setup.toString(), 9)} SOL</Text>
+          )}
+          {preview && preview.transactionCount > 1 && (
+            <Text style={styles.summaryText}>{preview.transactionCount} transactions to approve</Text>
+          )}
+        </View>
+      ) : <View style={styles.facts}>
         {body.map((item) => (
           <View key={item.key}>{item.node}</View>
         ))}
@@ -225,6 +215,8 @@ export function MeteoraPositionReviewStep({
 
       <SwipeToConfirm
         label={swipeLabel}
+        consentKey={consentKey}
+        value={value}
         accent="accent"
         disabled={swipeDisabled}
         onComplete={onConfirm}
@@ -283,9 +275,8 @@ const styles = StyleSheet.create({
   summary: { gap: 4, paddingVertical: 8 },
   summaryLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', columnGap: 8 },
   summaryText: { color: METEORA_COLORS.textDim, fontSize: 12, lineHeight: 17 },
-  summaryValue: { color: METEORA_COLORS.text, fontWeight: '600' },
-  amounts: { flexShrink: 1 },
-  details: { color: METEORA_COLORS.accent, fontSize: 13, fontWeight: '600', paddingVertical: 4 },
+  summaryValue: { color: METEORA_COLORS.text, fontWeight: '600', fontSize: 13, fontVariant: ['tabular-nums'] },
+  rentColumn: { alignItems: 'flex-end' },
   facts: { marginTop: 4 },
   factRow: {
     minHeight: 36,
