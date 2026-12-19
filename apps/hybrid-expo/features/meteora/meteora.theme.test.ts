@@ -6,10 +6,8 @@
  * React-free, react-native-free — imports only meteora.theme.ts, which
  * pulls in the shared pure theme modules (no React surface).
  *
- * The literal maps below are METEORA_COLORS and METEORA_TINTS as they
- * stood when the `hint` token was added (#1088): any edit to an existing
- * key or value fails here. The hint token itself is asserted to exist
- * as a 6-digit hex so later screen issues can rely on it.
+ * Keep the hint (#1088) and the X/Y colors used in the liquidity depth
+ * and reserve composition charts in sync with the approved theme.
  */
 
 import { describe, it } from 'node:test';
@@ -35,6 +33,8 @@ const EXPECTED_COLORS = {
   warning: '#FFD166',
   tokenX: '#9CB8C2',
   tokenY: '#FFD166',
+  reserveX: '#38D4B1',
+  reserveY: '#57ADF6',
   hint: '#F54B00',
 } as const;
 
@@ -59,7 +59,7 @@ describe('meteora theme hint token', () => {
     assert.match(METEORA_COLORS.hint, /^#[0-9a-fA-F]{6}$/);
   });
 
-  it('keeps every METEORA_COLORS key and value unchanged with only hint added', () => {
+  it('keeps the Meteora palette including both reserve colors', () => {
     assert.deepEqual(METEORA_COLORS, EXPECTED_COLORS);
   });
 

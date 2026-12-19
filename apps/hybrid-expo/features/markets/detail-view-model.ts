@@ -17,6 +17,7 @@ export interface MarketDetailTopBarVM {
   marketName: string;
   /** Venue badge word inside the bar. */
   venueBadge: string;
+  backButton?: React.ReactNode;
   onBack: () => void;
   onInfoPress?: () => void;
   /**

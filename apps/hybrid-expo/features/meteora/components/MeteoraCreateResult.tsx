@@ -11,12 +11,10 @@
  *
  * The words come from createResultView(...); this component only renders
  * them. No red anywhere: a cancelled or failed run draws the same neutral
- * strip as success. The "View transaction" link is kept from today
- * (`operationExplorerUrl`) as a small dim link under the buttons.
+ * strip as success. All exits stay inside Meteora.
  */
 
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { rangeBarGeometry } from '@/features/wallet/app-view/meteora-positions-view';
 import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
@@ -36,8 +34,7 @@ export interface MeteoraCreateResultProps {
   /** The pool's current price as the bar's marker; null leaves both the tag
    * and the marker out. */
   price: number | null;
-  /** The execution's explorer link, kept from today; null renders nothing. */
-  explorerUrl: string | null;
+  /** Open the confirmed position in Your positions. */
   onViewPosition: () => void;
   onBackToPool: () => void;
   onRetry: () => void;
@@ -50,7 +47,6 @@ export function MeteoraCreateResult({
   view,
   range,
   price,
-  explorerUrl,
   onViewPosition,
   onBackToPool,
   onRetry,
@@ -68,7 +64,7 @@ export function MeteoraCreateResult({
       {/* Mock `.note-row` (full bleed against the sheet's 12px padding):
           bold title, dim message, hairline under. */}
       <View style={styles.strip}>
-        <Text style={styles.stripTitle} selectable>{kind === 'syncing' ? 'Confirmed · Updating position' : view.title}</Text>
+        <Text accessibilityLiveRegion="polite" style={styles.stripTitle} selectable>{view.title}</Text>
         <Text style={styles.stripMessage} selectable>{view.message}</Text>
       </View>
 
@@ -145,19 +141,6 @@ export function MeteoraCreateResult({
             style={({ pressed }) => [styles.buttonCheck, pressed && styles.buttonPressed]}
           >
             <Text style={styles.buttonGhostText}>Close and check the position</Text>
-          </Pressable>
-        )}
-        {explorerUrl === null ? null : (
-          <Pressable
-            accessibilityRole="link"
-            accessibilityLabel="Open transaction in Solana Explorer"
-            onPress={() => {
-              void Linking.openURL(explorerUrl);
-            }}
-            style={styles.explorerLink}
-          >
-            <MaterialIcons name="open-in-new" size={14} color={METEORA_COLORS.textDim} />
-            <Text style={styles.explorerLinkText}>View transaction</Text>
           </Pressable>
         )}
       </View>
@@ -274,20 +257,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   buttonPressed: { opacity: 0.9 },
-  // The "View transaction" link, kept from today as a small dim link under
-  // the buttons (the frame draws none).
-  explorerLink: {
-    minHeight: 32,
-    alignSelf: 'flex-start',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 4,
-  },
-  explorerLinkText: {
-    color: METEORA_COLORS.textDim,
-    fontSize: 11,
-    lineHeight: 16,
-    fontWeight: '700',
-  },
 });

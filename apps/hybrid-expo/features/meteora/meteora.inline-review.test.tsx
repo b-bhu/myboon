@@ -46,14 +46,43 @@ function fixture(setup = '0') {
   } as unknown as MeteoraPositionReviewStepProps;
 }
 
-test('compact footer keeps the swipe available and moves zero costs and execution terms to Details', async () => {
+test('confirmed creation offers only the portfolio and pool exits', async () => {
+  const result = {} as typeof import('./components/MeteoraCreateResult');
+  const resultSource = readFileSync(new URL('./components/MeteoraCreateResult.tsx', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(resultSource, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,
+  } });
+  runInNewContext(compiled.outputText, { React, exports: result, require: (id: string) => mocks[id] });
+  const { MeteoraCreateResult } = result;
   let view!: ReactTestRenderer;
-  await act(() => { view = create(<MeteoraPositionReviewStep {...fixture()} />); });
-  assert.match(content(view), /Deposit .*10 USDC.*0.000005 SOL.*Refundable rent.*0.04 SOL.*0.1 SOL \+ 5 USDC/);
-  assert.doesNotMatch(content(view), /Nonrefundable|extension rent|Slippage/);
-  assert.equal(view.root.findByType('Swipe' as never).props.disabled, false);
-  await act(() => view.root.findByProps({ accessibilityLabel: 'Deposit details' }).props.onPress());
-  assert.match(content(view), /Range.*Spot.*70 bins.*Slippage · transactions.*1% · 1.*Position extension rent/);
+  let opened = 0;
+  const unexpected = () => assert.fail('Unexpected exit');
+  await act(() => {
+    view = create(<MeteoraCreateResult kind="success" range={null} price={null}
+      view={{ title: 'Position opened', message: '', buttons: 'view-position', rangeTag: null }}
+      onViewPosition={() => { opened++; }} onBackToPool={unexpected} onCloseAndCheck={unexpected}
+      onClose={unexpected} onRetry={unexpected} />);
+  });
+  const exits = view.root.findAllByType('Pressable' as never);
+  assert.deepEqual(exits.map(exit => exit.props.accessibilityLabel), ['View position', 'Back to pool']);
+  exits[0].props.onPress();
+  assert.equal(opened, 1);
+  await act(() => view.unmount());
+});
+
+test('one mounted swipe carries the deposit through calculation and approval without a Details toggle', async () => {
+  let view!: ReactTestRenderer;
+  await act(() => { view = create(<MeteoraPositionReviewStep {...fixture()} preview={null} pendingLabel="Calculating…" />); });
+  const swipe = view.root.findByType('Swipe' as never);
+  assert.equal(swipe.props.disabled, true);
+  assert.equal(swipe.props.label, 'Calculating…');
+  await act(() => view.update(<MeteoraPositionReviewStep {...fixture()} />));
+  assert.match(content(view), /Max network fee.*0.000005 SOL.*Refundable rent.*0.04 SOL/);
+  assert.doesNotMatch(content(view), /Details|Nonrefundable|extension rent|Slippage/);
+  assert.equal(view.root.findByType('Swipe' as never), swipe);
+  assert.equal(swipe.props.disabled, false);
+  assert.equal(swipe.props.label, 'Swipe to open');
+  assert.equal(swipe.props.value, '≈ 10 USDC');
   await act(() => view.unmount());
 });
 

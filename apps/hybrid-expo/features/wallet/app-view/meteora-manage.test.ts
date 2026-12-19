@@ -20,7 +20,7 @@ import type { useWallet } from '@/hooks/useWallet';
 import type { MeteoraExecuteResult } from '@/features/meteora/meteora.form';
 import {
   buildMeteoraPrepareContext,
-  manageDollarLine, reviewManage, manageSelectionKey, formatManageAmounts, netWalletAmounts, wrappedSol,
+  manageDollarLine, manageNetUsd, reviewManage, reviewDeposit, manageSelectionKey, formatManageAmounts, netWalletAmounts, wrappedSol,
   manageOutcome,
   manageStrip,
   manageSwipeLabel,
@@ -404,6 +404,48 @@ describe('address-bound manage estimate', () => {
     fees: { [wrappedSol]: '4000', usdc: '1000012' },
     networkLamports: '5000', rentRequiredLamports: '0', temporaryRentLamports: '100', rentReturnedLamports: '0',
   };
+  it('reviews both deposit sides at exact precision and binds Spot to the original range', async () => {
+    const depositContext = { ...context, pool: {
+      ...POOL, approvedByMeteora: true,
+      tokenX: { ...POOL.tokenX, address: wrappedSol, decimals: 9 },
+      tokenY: { ...POOL.tokenY, address: 'usdc', decimals: 6 },
+    } };
+    const prepared = {
+      positionAddress: position.address, walletAddress: SOL, poolAddress: position.poolAddress,
+      lowerBinId: position.lowerBinId, upperBinId: position.upperBinId, strategy: 'spot' as const,
+      transactionCount: 1, tokenXAtomic: '1', tokenYAtomic: '1230000',
+      estimate: { ...estimate, mintDecimals: { [wrappedSol]: 9, usdc: 6 },
+        tokenDeltas: { [wrappedSol]: '-1', usdc: '-1230000' } },
+    };
+    let calls = 0;
+    const adapter = { prepareAdd: async (_context: unknown, _position: unknown, amounts: unknown) => {
+      calls++;
+      assert.deepEqual(amounts, { tokenXAtomic: '1', tokenYAtomic: '1230000', quoteCosts: true });
+      return prepared;
+    } };
+    for (const invalid of ['0.0000000001', '-1', '1e3']) {
+      await assert.rejects(reviewDeposit(adapter, depositContext, position, invalid, '1.23'));
+    }
+    await assert.rejects(reviewDeposit(adapter, depositContext, position, '', ''), /Enter an amount/);
+    const balances = { x: '0.000000001', y: '1.23' };
+    await assert.rejects(reviewDeposit(adapter, depositContext, position, '8', '0.06', balances), /Insufficient SOL/);
+    await assert.rejects(reviewDeposit(adapter, depositContext, position, '', '1.230001', balances), /Insufficient/);
+    assert.equal(calls, 0);
+    const read = () => reviewDeposit(adapter, depositContext, position, '.000000001', '1.23', balances);
+    const result = await read();
+    assert.equal(netWalletAmounts(result.estimate)[wrappedSol], '-5001');
+    assert.equal(netWalletAmounts(result.estimate).usdc, '-1230000');
+    prepared.lowerBinId++;
+    await assert.rejects(read(), /changed/);
+    assert.equal(manageSwipeLabel('add', 50), 'Swipe to add funds');
+    assert.match(manageStrip('confirmed', { option: 'add', preset: 50, message: '' }).message, /Added funds/);
+  });
+  it('prices net SOL, excludes temporary rent, and never treats missing rewards as worthless', () => {
+    const prices = [{ mint: wrappedSol, usdPrice: 100 }, { mint: 'usdc', usdPrice: 1 }];
+    assert.ok(Math.abs(manageNetUsd(estimate, prices)! - 0.999912) < 1e-10);
+    assert.equal(manageNetUsd({ ...estimate, tokenDeltas: { reward: '1' } }, prices), null);
+    assert.ok(manageNetUsd({ ...estimate, tokenDeltas: { usdc: '1' } }, prices)! < 0);
+  });
   const preview = { estimate, positionAddress: position.address, poolAddress: position.poolAddress, transactionCount: 1, note: '' };
   const adapter = {
     prepareClaim: async () => preview,

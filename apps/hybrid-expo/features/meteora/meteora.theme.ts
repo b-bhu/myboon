@@ -20,6 +20,8 @@ export const METEORA_COLORS = {
   warning: tokens.colors.accent,
   tokenX: tokens.colors.textDim,
   tokenY: tokens.colors.accent,
+  reserveX: '#38D4B1',
+  reserveY: '#57ADF6',
   hint: '#F54B00',
 } as const;
 

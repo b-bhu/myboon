@@ -32,7 +32,9 @@ interface Source {
 
 function readSource(relative: string): Source {
   const dir = dirname(fileURLToPath(import.meta.url));
-  return { file: relative, text: readFileSync(join(dir, relative), 'utf8') };
+  const text = readFileSync(join(dir, relative), 'utf8');
+  return { file: relative, text: relative === SCREEN_FILE
+    ? text + '\n' + readFileSync(join(dir, 'meteora.pool-screen.styles.ts'), 'utf8') : text };
 }
 
 /** Every meteora module beside this test and the other tests (the scan style). */
@@ -124,7 +126,7 @@ describe('meteora layout gutters (#1110)', () => {
     );
     assert.match(
       screen.text,
-      /<\/PoolCharts>\s*<View style=\{styles\.screenSideMargin\}>[\s\S]*?<MeteoraPoolPositions\b[\s\S]*?<PoolMetrics\b[\s\S]*?<PoolActivity\b/,
+      /<\/PoolCharts>\s*<View style=\{styles\.screenSideMargin\}>[\s\S]*?<MeteoraPoolPositions\b[\s\S]*?<PoolComposition\b/,
       `${screen.file}: the block below the chart must sit inside the gutter`,
     );
     assert.match(
@@ -134,13 +136,18 @@ describe('meteora layout gutters (#1110)', () => {
     );
   });
 
+  it('does not mount either paused pool activity feed', () => {
+    assert.doesNotMatch(readSource(SCREEN_FILE).text, /<PoolActivity\b|<ActivityPanel\b|activityPath\(/);
+  });
+
   it('the chart is the shared panel, whose toolbar carries the price and the interval', () => {
     // The pool chart is full-bleed: the toolbar and the chart sit on the
     // chart's own canvas and inset themselves (chart theme), not with the
     // screen gutter. The old readout line and the collapsible row are gone.
     const chart = readSource(CHART_FILE);
     assert.match(chart.text, /<MarketChartPanel/);
-    assert.match(chart.text, /price=\{formatPrice\(displayPoolPrice\)\}/);
+    assert.match(chart.text, /quotePrice\(displayPoolPrice, quoteLabel\)/);
+    assert.match(chart.text, /price=\{\([\s\S]*?\{quote\}[\s\S]*?\{changeLabel\}/);
     assert.equal(chart.text.includes('Pool price'), false, `${chart.file}: the readout line is back`);
     assert.equal(chart.text.includes('Price Chart'), false, `${chart.file}: the collapsible row is back`);
   });

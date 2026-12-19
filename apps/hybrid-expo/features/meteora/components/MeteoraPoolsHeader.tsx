@@ -25,6 +25,7 @@
  * useMeteoraPositionCount (null = unreadable → no badge).
  */
 
+import { MeteoraBack } from './MeteoraBack';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useCallback, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
@@ -86,9 +87,9 @@ export function MeteoraPoolsHeader({
   onFilterPress,
 }: MeteoraPoolsHeaderProps) {
   const count = positionCount != null && positionCount > 0 ? positionCount : null;
-  // The same wording the mock's profile button carries ("Meteora profile, N
+  // The same wording the mock's profile button carries ("Your positions, N
   // open positions"); with no readable count the label stays plain.
-  const profileLabel = count != null ? `Meteora profile, ${count} open positions` : 'Meteora profile';
+  const profileLabel = count != null ? `Your positions, ${count} open positions` : 'Your positions';
 
   const { width: windowWidth } = useWindowDimensions();
   const windowControlRef = useRef<ViewRef>(null);
@@ -119,15 +120,7 @@ export function MeteoraPoolsHeader({
   return (
     <View>
       <View style={styles.headerBar}>
-        <Pressable
-          onPress={onBack}
-          accessibilityRole="button"
-          accessibilityLabel="Go back"
-          hitSlop={8}
-          style={({ pressed }) => [styles.headerBack, pressed && styles.pressed]}
-        >
-          <MaterialIcons name="arrow-back" size={19} color={METEORA_COLORS.text} />
-        </Pressable>
+        <MeteoraBack onPress={onBack} />
 
         <Text style={{ color: METEORA_COLORS.text, fontSize: 18, fontWeight: '700' }}>Meteora</Text>
         <View style={styles.headerProfile}>
@@ -135,7 +128,7 @@ export function MeteoraPoolsHeader({
             onPress={onOpenProfile}
             connected={connected}
             label={profileLabel}
-            hint="Opens your Meteora positions in the Wallet"
+            hint="Opens your Meteora positions"
           />
           {count != null ? (
             // Overlay badge, the mock's `bdg`: ink pill over the icon's
@@ -290,14 +283,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 4,
-  },
-  headerBack: {
-    width: 30,
-    height: 30,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 15,
-    backgroundColor: METEORA_COLORS.surfaceRaised,
   },
   headerProfile: {
     width: 44,

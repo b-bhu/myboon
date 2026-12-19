@@ -125,18 +125,14 @@ describe('#1164 updatedCaption: the while-refreshing caption', () => {
   });
 });
 
-describe('#1164 wiring: the bar rides on the screen\'s existing estimate', () => {
+describe('Pool CTA and deposit footer', () => {
   const screen = readFileSync(join(dir, 'MeteoraPoolPhaseTwoScreen.tsx'), 'utf8');
   const vmSource = readFileSync(join(dir, '../markets/detail-view-model.ts'), 'utf8');
   const sections = readFileSync(join(dir, '../markets/detail-sections.tsx'), 'utf8');
 
-  it('the screen feeds the bar the #1149 banner\'s A and B inputs, not a new request', () => {
-    // A = the banner's nativeReserve, B = its refundable sum, at the same
-    // symbol the banner renders.
-    assert.match(screen, /refundableSum: meteoraRefundableNativeSum\(bannerCosts, METEORA_NATIVE_SYMBOL\)/);
-    assert.match(screen, /nativeReserve,\n\s+refundableSum:/);
-    // No second getPositionCostEstimate call exists for the bar (one effect
-    // feeds both the sheet and the bar).
+  it('keeps cost estimates in the open editor and leaves the pool CTA clear', () => {
+    assert.doesNotMatch(screen, /actionBarLine|<MeteoraCostBanner/);
+    assert.match(screen, /<MeteoraDepositFooter[\s\S]*comesBack=\{inlineReview \? meteoraRefundableNativeSum/);
     assert.equal((screen.match(/adapter\.getPositionCostEstimate!/g) ?? []).length, 1);
   });
 

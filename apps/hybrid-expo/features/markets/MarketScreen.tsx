@@ -40,11 +40,13 @@ export interface MarketScreenProps {
   refreshing?: boolean;
   onRefresh?: () => void;
   refreshEnabled?: boolean;
+  onSheetVisibilityChange?: (open: boolean) => void;
 }
 
-export function MarketScreen({ vm, onConnect, refreshing, onRefresh, refreshEnabled = true }: MarketScreenProps) {
+export function MarketScreen({ vm, onConnect, refreshing, onRefresh, refreshEnabled = true, onSheetVisibilityChange }: MarketScreenProps) {
   const insets = useSafeAreaInsets();
   const [sheetOpen, setSheetOpen] = useState(false);
+  useEffect(() => { onSheetVisibilityChange?.(sheetOpen); }, [onSheetVisibilityChange, sheetOpen]);
   // RSI pane open/closed choice is remembered across markets and sessions (#656).
   const { open: rsiOpen, setOpen: setRsiPaneOpen } = useRsiPaneOpen();
 

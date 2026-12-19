@@ -13,6 +13,7 @@
  * changes, as useWalletSummary does.
  */
 
+import { fillPositionDetails } from '@/features/meteora/meteora.all-positions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { apiClientSessionHeaders } from '@/lib/api-client-session';
@@ -44,7 +45,7 @@ export interface UseMeteoraPositionsResult {
 /** No load yet — also the reset shape for a changed address. */
 const INITIAL_STATE: MeteoraPositionsState = { positions: null, totalPools: 0, hasMore: false, error: null };
 
-export function useMeteoraPositions(solana: string | null): UseMeteoraPositionsResult {
+export function useMeteoraPositions(solana: string | null, includeDetails = false): UseMeteoraPositionsResult {
   const [state, setState] = useState<MeteoraPositionsState>(INITIAL_STATE);
   const [loading, setLoading] = useState<boolean>(solana !== null);
   const [nonce, setNonce] = useState(0);
@@ -103,7 +104,9 @@ export function useMeteoraPositions(solana: string | null): UseMeteoraPositionsR
         const shaped = payload && typeof payload === 'object' ? (payload as MeteoraPositionsResponse) : null;
         if (!response.ok && shaped?.status === 'ok') throw new Error('Position refresh failed');
         if (shaped?.status === 'ok') {
-          const { visible, pending } = meteoraPositionSync.reconcile(solana, null, shaped.positions);
+          const rows = includeDetails ? await fillPositionDetails(shaped.positions, solana, controller.signal) : shaped.positions;
+          if (cancelled) return;
+          const { visible, pending } = meteoraPositionSync.reconcile(solana, null, rows);
           setState(prev => applyMeteoraPositionsResponse(prev, { ...shaped, positions: visible }));
           const delay = positionRefreshDelays[attempt];
           if (pending && delay !== undefined) timer = setTimeout(() => void load(attempt + 1), delay);
@@ -126,7 +129,7 @@ export function useMeteoraPositions(solana: string | null): UseMeteoraPositionsR
       clearTimeout(timer);
       controller.abort();
     };
-  }, [identityKey, nonce, solana]);
+  }, [identityKey, nonce, solana, includeDetails]);
 
   if (identityRef.current !== identityKey) return { ...INITIAL_STATE, loading: !!solana, retry };
   return { positions: state.positions, totalPools: state.totalPools, hasMore: state.hasMore, loading, error: state.error, retry };

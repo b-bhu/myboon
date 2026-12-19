@@ -1,3 +1,4 @@
+import { retryAfterMs } from './retry-after.js'
 import Decimal from 'decimal.js'
 import { METEORA_CACHE_POLICY, METEORA_DATA_API_URL, METEORA_MAX_PAGE_SIZE } from './config.js'
 import { assertSolanaAddress } from './data-validation.js'
@@ -364,6 +365,7 @@ export class MeteoraDataApiClient {
 
   clearCache(): void {
     this.cache.clear()
+    this.inFlight.clear()
   }
 
   async listPools(query: MeteoraPoolQuery = {}): Promise<MeteoraResult<MeteoraPage<MeteoraPoolSummary>>> {
@@ -901,6 +903,9 @@ export class MeteoraDataApiClient {
         // An older response must not overwrite a newer post-mutation read.
         if (this.inFlight.get(url) !== request) return value
         const fetchedAt = Date.now()
+        this.cache.delete(url)
+        // Retain a bounded number of pages even across long search sessions.
+        if (this.cache.size >= 128) this.cache.delete(this.cache.keys().next().value!)
         this.cache.set(url, {
           value,
           fetchedAt,
@@ -933,6 +938,7 @@ export class MeteoraDataApiClient {
   private async fetchWithRetry<T>(url: string): Promise<T> {
     let lastError: unknown
     for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      let retryAfter = 0
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), this.timeoutMs)
       try {
@@ -940,7 +946,9 @@ export class MeteoraDataApiClient {
           headers: { Accept: 'application/json' },
           signal: controller.signal,
         })
+        if (!response.ok) retryAfter = retryAfterMs(response.headers?.get('retry-after') ?? null)
         if (response.status === 429) {
+          await response.body?.cancel().catch(() => undefined)
           throw new MeteoraClientError(
             'UPSTREAM_RATE_LIMITED',
             'Meteora Data API rate limit reached',
@@ -962,11 +970,12 @@ export class MeteoraDataApiClient {
           error instanceof MeteoraClientError
             ? error.code === 'UPSTREAM_RATE_LIMITED' || error.code === 'UPSTREAM_UNAVAILABLE'
             : true
-        if (!retryable || attempt === this.maxRetries) break
-        await new Promise((resolve) => setTimeout(resolve, Math.min(250 * 2 ** attempt, 1_000)))
+        if (!retryable || attempt === this.maxRetries || retryAfter > Math.min(this.timeoutMs, 5_000)) break
       } finally {
         clearTimeout(timeout)
       }
+      const backoff = Math.min(250 * 2 ** attempt, 1_000)
+      await new Promise(resolve => setTimeout(resolve, Math.max(backoff, retryAfter) + Math.random() * backoff))
     }
 
     if (lastError instanceof MeteoraClientError) throw lastError

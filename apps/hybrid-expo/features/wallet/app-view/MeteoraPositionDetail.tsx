@@ -1,216 +1,153 @@
-import { useEffect, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { useEffect, useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
-import { meteoraClient } from '@/features/meteora/meteora.client';
-import { meteoraPositionSync, positionRefreshDelays } from '@/features/meteora/meteora.position-sync';
-import { meteoraPoolPositionToWallet } from '@/features/meteora/meteora.pool-positions';
-import { useWallet } from '@/hooks/useWallet';
+import type { MeteoraPoolDetail } from '@myboon/shared/meteora';
+import { needsPositionDetails } from '@/features/meteora/meteora.all-positions';
+import { PairIcons, PositionTokenIcon } from '@/features/meteora/components/position-icons';
+import { meteoraPhaseTwoAdapter } from '@/features/meteora/meteora.form-execution';
+import { positionChart, type PositionBin } from '@/features/meteora/meteora.position-chart';
+import { meteoraPoolRangePriceLabel } from '@/features/meteora/meteora.pool-positions';
 import { semantic, tokens } from '@/theme';
-import { MeteoraPerformance, rememberPosition } from './MeteoraPerformance';
-import { MeteoraManageSheet } from './MeteoraManageSheet';
-import { MeteoraEdgeWarning } from './MeteoraEdgeWarning';
-import { edgeKey } from './meteora-edge-warning';
-import { positionFacts, rangeBarGeometry, rangeLabel, selectPosition, shortPosition, type PositionTarget } from './meteora-positions-view';
+import { positionFacts, rangeLabel, shortPosition } from './meteora-positions-view';
 import { usd } from './meteora-top';
 import { useMeteoraPool } from './useMeteoraPool';
 
-const dollars = (value: number | null | undefined) => value == null ? '—' : usd(value);
-const distance = (value: number | null) => value === null ? '—' :
-  (value > 0 ? '+' : '') + value.toFixed(2) + '%';
-
-export function MeteoraPositionRoute({ target, onBack, stale = false, onChanged, onAddLiquidity }: {
-  target: PositionTarget;
-  onAddLiquidity?: (address: string) => void;
-  onBack: () => void;
-  stale?: boolean;
-  onChanged: () => void;
-}) {
-  const wallet = useWallet();
-  const [address, setAddress] = useState(target.address);
-  const [rows, setRows] = useState<WalletMeteoraPosition[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const [more, setMore] = useState(false);
-  const [nonce, setNonce] = useState(0);
-  const { walletAddress, poolAddress, poolName } = target;
-  const connected = wallet.connected && wallet.address === walletAddress;
-  const refresh = () => { setNonce(value => value + 1); onChanged(); };
-  useEffect(() => {
-    if (!connected) { onBack(); return; }
-    return meteoraPositionSync.subscribe(change => {
-      if (change.wallet === walletAddress && change.pool === poolAddress && change.state === 'closed') {
-        setRows(previous => previous.filter(item => item.address !== change.address));
-        if (address === change.address) onBack();
-      }
-    });
-  }, [connected, walletAddress, poolAddress, address, onBack]);
-  useEffect(() => {
-    if (!connected) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    setLoading(true);
-    async function load(attempt: number) {
-      try {
-        const result = await meteoraClient.getPositions(poolAddress, walletAddress, {
-          status: 'open', pageSize: 100, refresh: true,
-        });
-        if (cancelled) return;
-        const { visible } = meteoraPositionSync.reconcile(walletAddress, poolAddress, result.data.items);
-        setRows(visible.filter(item => !item.isClosed).map(item => meteoraPoolPositionToWallet(item, poolAddress, poolName)));
-        setFailed(result.freshness.state === 'stale');
-        setMore(result.data.hasNext);
-        const delay = positionRefreshDelays[attempt];
-        if (target.confirmed && !visible.some(item => item.address === address) && delay !== undefined) {
-          timer = setTimeout(() => void load(attempt + 1), delay);
-        }
-      } catch {
-        if (!cancelled) setFailed(true);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-    void load(0);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [connected, poolAddress, walletAddress, poolName, nonce, target.confirmed, address]);
-
-  if (!connected) return null;
-  const selection = selectPosition({ ...target, address }, wallet.address, rows);
-  return <Modal visible animationType="slide" onRequestClose={onBack}>
-    <SafeAreaView style={styles.screen}>
-      {selection.state === 'selected' ?
-        <MeteoraPositionDetail onAddLiquidity={onAddLiquidity} walletAddress={walletAddress} position={selection.position}
-          stale={stale || failed || loading} onRefresh={refresh} onBack={onBack} /> :
-        <ScrollView contentContainerStyle={styles.body}>
-          <Pressable onPress={onBack} accessibilityRole="button"><Text style={styles.link}>‹ Back</Text></Pressable>
-          <Text style={styles.title}>{poolName}</Text>
-          <Text style={styles.note}>{loading ? 'Loading positions…' : failed ? 'Positions could not refresh.'
-            : selection.state === 'indexing' ? 'Confirmed on-chain. Waiting for this position to be indexed.'
-            : selection.state === 'picker' && selection.rows.length ? 'Select a position' : 'No matching open position.'}</Text>
-          {address && <Text selectable style={styles.note}>{address}</Text>}
-          {selection.state === 'picker' && selection.rows.map(row =>
-            <Pressable key={row.address} onPress={() => setAddress(row.address)} accessibilityRole="button">
-              <Text style={styles.link}>{shortPosition(row.address)} · {rangeLabel(row.minPrice, row.maxPrice)} ›</Text>
-            </Pressable>)}
-          {more && <Text style={styles.note}>Only the first page of positions is shown.</Text>}
-          <Pressable onPress={refresh} accessibilityRole="button"><Text style={styles.link}>{failed ? 'Retry' : 'Refresh'}</Text></Pressable>
-        </ScrollView>}
-    </SafeAreaView>
-  </Modal>;
+export function dollars(value?: number | null) {
+  if (value == null || !Number.isFinite(value)) return '—';
+  if (value > 0 && value < 0.01) return value < 0.000001 ? '<$0.000001' : '$' + Number(value.toFixed(6));
+  return usd(value);
 }
 
-export function MeteoraPositionDetail({ walletAddress, position, stale, onRefresh, onBack, onAddLiquidity }: {
-  onAddLiquidity?: (address: string) => void;
+type CardProps = {
   walletAddress: string;
   position: WalletMeteoraPosition;
   stale: boolean;
+  expanded: boolean;
   onRefresh: () => void;
-  onBack: () => void;
-}) {
-  const router = useRouter();
-  const [performance, setPerformance] = useState(false);
+  toggle: () => void;
+  onManage: (action: 'add' | 'claim') => void;
+};
+
+function PositionChart({ position, walletAddress, pool }: Pick<CardProps, 'walletAddress' | 'position'> & { pool: MeteoraPoolDetail }) {
+  const { address, poolAddress, lowerBinId, upperBinId, activeBinId, activePrice, balances } = position;
+  const [bins, setBins] = useState<PositionBin[] | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const read = meteoraPhaseTwoAdapter.getPositionBins;
   useEffect(() => {
-    if (!stale) void rememberPosition({ wallet: walletAddress, pool: position.poolAddress, address: position.address, state: 'opened' });
-  }, [walletAddress, position.poolAddress, position.address, stale]);
-  const [manage, setManage] = useState(false);
-  const [scenario, setScenario] = useState(false);
-  const warningKey = edgeKey({ wallet: walletAddress, pool: position.poolAddress, address: position.address });
-  const { pool, error, freshness, retry } = useMeteoraPool(position.poolAddress);
-  const { status, bins, price, lower, upper } = positionFacts(position);
-  const locked = stale || !!error || !pool || pool.address !== position.poolAddress
+    if (!read) return;
+    let live = true;
+    setBins(null);
+    void read({ address, walletAddress, poolAddress, lowerBinId, upperBinId }).then(data => {
+      if (live) setBins(data);
+    }).catch(() => { if (live) setBins([]); });
+    return () => { live = false; };
+  }, [read, address, walletAddress, poolAddress, lowerBinId, upperBinId, attempt, balances?.x.amount, balances?.y.amount]);
+  const chart = useMemo(() => bins && activePrice && activeBinId != null
+    ? positionChart(bins, lowerBinId, upperBinId, activeBinId, pool.tokenX.decimals, pool.tokenY.decimals, activePrice)
+    : null, [bins, activePrice, activeBinId, lowerBinId, upperBinId, pool]);
+  if (!read || !activePrice) return null;
+  if (!chart) return bins === null ? <View style={styles.loading} accessibilityLabel="Loading position distribution" /> :
+    <Pressable accessibilityRole="button" onPress={() => setAttempt(n => n + 1)}>
+      <Text style={styles.link}>Retry liquidity chart</Text>
+    </Pressable>;
+  const marker = chart.marker;
+  const label = meteoraPoolRangePriceLabel(String(activePrice));
+  return <View accessible accessibilityLabel={`Position liquidity above, pool liquidity below. Current price ${label}`}>
+    <View style={styles.plot}>
+      <View style={[styles.price, { left: `${Math.max(8, Math.min(marker ?? (chart.current < 0 ? 0 : 100), 92))}%` }]}>
+        <Text numberOfLines={1} adjustsFontSizeToFit style={styles.gold}>
+          {marker == null && chart.current < 0 ? '← ' : ''}{label}{marker == null && chart.current > 0 ? ' →' : ''}
+        </Text>
+      </View>
+      <View style={styles.columns}>
+        {chart.bars.map(({ own, pool: depth }, i) => <View key={i} style={styles.bin}>
+          <View style={{ height: 48, justifyContent: 'flex-end' }}>
+            <View style={{ height: own ? Math.max(1, 48 * own) : 0,
+              backgroundColor: i === chart.current ? tokens.colors.accent : i < chart.current ? '#AEDFEA' : '#269DBC' }} />
+          </View>
+          <View style={{ height: depth ? Math.max(1, 22 * depth) : 0, backgroundColor: '#568496' }} />
+        </View>)}
+      </View>
+      {marker != null && <View style={[styles.marker, { left: `${marker}%` }]} />}
+    </View>
+  </View>;
+}
+
+export function PositionCard({ walletAddress, position, stale, onRefresh, onManage, expanded, toggle }: CardProps) {
+  const { pool, error, freshness, retry, loading } = useMeteoraPool(position.poolAddress);
+  const { status, bins, price } = positionFacts(position);
+  const incomplete = needsPositionDetails(position);
+  const locked = status === 'Unknown' || stale || !!error || !pool || pool.address !== position.poolAddress
     || !pool.approvedByMeteora || freshness?.state === 'stale';
-  const geometry = rangeBarGeometry(position.minPrice, position.maxPrice, price);
-  const add = () => {
-    if (locked) return;
-    onBack();
-    if (onAddLiquidity) { onAddLiquidity(position.address); return; }
-    router.push({ pathname: '/markets/meteora/[poolAddress]', params: {
-      poolAddress: position.poolAddress, positionAddress: position.address,
-    } });
-  };
-  return <>
-    <ScrollView contentContainerStyle={styles.body}>
+  return <View style={styles.card}>
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={toggle} style={{ gap: 14 }}>
       <View style={styles.line}>
-        <Pressable accessibilityRole="button" onPress={onBack}><Text style={styles.link}>‹ Your positions</Text></Pressable>
-        <Pressable accessibilityRole="button" onPress={() => { retry(); onRefresh(); }}><Text style={styles.link}>Refresh</Text></Pressable>
+        {pool && <PairIcons pool={pool} size={30} />}
+        <View style={styles.flex}>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={styles.title}>{pool?.pair ?? position.poolName}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={styles.note}>{pool ? pool.baseFeePct + '% · Bin ' + pool.binStep + ' · ' : ''}{shortPosition(position.address)}</Text>
+        </View>
+        {status !== 'Unknown' && <Text style={[styles.status, status === 'In range' ? styles.good : styles.bad]}>{status}</Text>}
+        <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={19} color={semantic.text.dim} />
       </View>
       <View style={styles.line}>
-        <Text style={[styles.title, styles.flex]}>{pool?.pair ?? position.poolName}</Text>
-        <Text style={[styles.status, status === 'In range' ? styles.good : status === 'Out of range' && styles.bad]}>{status}</Text>
+        <View style={{ flex: 1.6 }}><Text style={styles.note}>Range</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={styles.amount}>{rangeLabel(position.minPrice, position.maxPrice)}</Text></View>
+        {position.balances?.totalUsd != null && <View style={styles.flex}><Text style={styles.note}>Liquidity</Text><Text style={styles.amount}>{dollars(position.balances.totalUsd)}</Text></View>}
+        {position.unclaimedFees?.totalUsd != null && <View style={styles.right}><Text style={styles.note}>Fees</Text><Text style={styles.amount}>{dollars(position.unclaimedFees.totalUsd)}</Text></View>}
       </View>
-      <Text style={styles.note}>{pool?.baseFeePct ? pool.baseFeePct + '% · ' : ''}Pool {shortPosition(position.poolAddress)} · Position {shortPosition(position.address)}</Text>
-      {locked && <Text style={styles.note}>{stale || error ? 'Data may be stale. Refresh to enable actions.' :
-        pool ? 'This pool is unavailable for changes.' : 'Checking pool…'}</Text>}
-      <View style={styles.line}>
-        <View style={styles.flex}><Text style={styles.note}>Liquidity</Text><Text adjustsFontSizeToFit numberOfLines={1} style={styles.big}>{dollars(position.balances?.totalUsd)}</Text></View>
-        <View><Text style={styles.note}>Unclaimed fees</Text><Text style={styles.title}>{dollars(position.unclaimedFees?.totalUsd)}</Text></View>
-      </View>
-      <View style={styles.line}>
-        <Text style={styles.note}>{bins ?? '—'} bins</Text>
-        <Text style={styles.amount}>{price ?? '—'} {pool?.tokenY.symbol} now</Text>
-      </View>
-      <View style={styles.track}>
-        {geometry && <View style={[styles.fill, { left: `${geometry.fillLeft}%`, width: `${geometry.fillWidth}%` }]} />}
-        {geometry?.markerLeft != null && <View style={[styles.marker, { left: `${geometry.markerLeft}%` }]} />}
-      </View>
-      <View style={styles.line}>
-        <Text style={styles.note}>{position.minPrice ?? '—'} · {distance(lower)} to lower</Text>
-        <Text style={styles.note}>{position.maxPrice ?? '—'} · {distance(upper)} to upper</Text>
-      </View>
-      <View style={styles.slab}>
-        <Text style={styles.note}>YOUR TOKENS</Text>
+    </Pressable>
+    {expanded && <>
+      {(incomplete || locked) && !loading && <Pressable accessibilityRole="button" onPress={() => { retry(); onRefresh(); }}>
+        <Text style={styles.link}>{incomplete ? 'Refresh position details' : stale || error ? 'Refresh position' : 'Check pool availability'}</Text>
+      </Pressable>}
+      {pool && bins && price != null ? <>
+        <View style={styles.line}>
+          <Text style={styles.note}>{bins} bins</Text>
+          <Text style={styles.note}>{!meteoraPhaseTwoAdapter.getPositionBins ? meteoraPoolRangePriceLabel(String(price)) + ' ' : ''}{pool.tokenY.symbol} per {pool.tokenX.symbol}</Text>
+        </View>
+        <PositionChart walletAddress={walletAddress} position={position} pool={pool} />
+      </> : null}
+      {pool && position.balances?.x.amount != null && position.balances.y.amount != null && <View style={{ gap: 10 }}>
         {(['x', 'y'] as const).map(side => {
-          const leg = position.balances?.[side];
-          const token = side === 'x' ? pool?.tokenX : pool?.tokenY;
+          const leg = position.balances![side];
+          const token = side === 'x' ? pool.tokenX : pool.tokenY;
           return <View key={side} style={styles.line}>
-            <Text style={[styles.amount, styles.flex]}>{leg?.amount ?? '—'} {token?.symbol ?? side.toUpperCase()}</Text>
-            <Text style={styles.note}>{dollars(leg?.usd)}</Text>
+            <PositionTokenIcon token={token} size={24} />
+            <Text selectable style={[styles.amount, styles.flex]}>{leg.amount} {token.symbol}</Text>
+            {leg.usd != null && <Text style={styles.note}>{dollars(leg.usd)}</Text>}
           </View>;
         })}
+      </View>}
+      <View style={[styles.line, locked && { opacity: 0.5 }]}>
+        <Pressable disabled={locked} accessibilityRole="button" onPress={() => onManage('add')} style={styles.button}><Text style={styles.link}>Add funds</Text></Pressable>
+        <Pressable disabled={locked} accessibilityRole="button" onPress={() => onManage('claim')} style={[styles.button, styles.primary]}><Text style={styles.dark}>Manage position</Text></Pressable>
       </View>
-      <MeteoraEdgeWarning key={warningKey} storageKey={warningKey} position={position}
-        stale={locked} simulation={scenario} covered={manage} refresh={() => { retry(); onRefresh(); }} />
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded: scenario }} onPress={() => setScenario(value => !value)}>
-        <Text style={styles.link}>{scenario ? 'Hide price scenario ↑' : 'What if the price drops below range? ↓'}</Text>
-      </Pressable>
-      {scenario && <Text style={styles.note}>Below the lower edge, your liquidity would be entirely in {pool?.tokenX.symbol ?? 'token X'}. Trading fees would pause until the price returns to range. This example leaves your position unchanged.</Text>}
-      <Pressable accessibilityRole="button" onPress={() => setPerformance(true)}>
-        <Text style={styles.link}>Performance and activity ›</Text>
-      </Pressable>
-    </ScrollView>
-    {performance && <MeteoraPerformance key={walletAddress + position.address}
-      record={{ wallet: walletAddress, pool: position.poolAddress, address: position.address, state: 'opened' }}
-      position={position} stale={stale} onBack={() => setPerformance(false)} />}
-    <View style={[styles.line, styles.footer, locked && styles.dim]}>
-      <Pressable disabled={locked} accessibilityRole="button" onPress={add} style={styles.button}><Text style={styles.link}>Add funds</Text></Pressable>
-      <Pressable disabled={locked} accessibilityRole="button" onPress={() => setManage(true)} style={[styles.button, styles.primary]}><Text style={styles.dark}>Manage position</Text></Pressable>
-    </View>
-    {manage && <MeteoraManageSheet position={position} walletAddress={walletAddress} stale={stale} onAdd={add}
-      onClose={() => setManage(false)} onChanged={onRefresh} />}
-  </>;
+    </>}
+  </View>;
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: tokens.colors.ground },
-  body: { padding: 20, gap: 16 },
   flex: { flex: 1 },
-  line: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
-  title: { fontSize: 21, fontWeight: '700', color: semantic.text.primary },
-  big: { fontSize: 32, fontWeight: '700', color: semantic.text.primary, fontVariant: ['tabular-nums'] },
+  right: { flex: 1, alignItems: 'flex-end' },
+  line: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  title: { fontSize: 18, fontWeight: '700', color: semantic.text.primary },
   note: { color: semantic.text.dim, fontSize: 13, lineHeight: 19 },
-  amount: { color: semantic.text.primary, fontWeight: '600', fontSize: 15, fontVariant: ['tabular-nums'] },
+  amount: { color: semantic.text.primary, fontWeight: '600', fontSize: 14, fontVariant: ['tabular-nums'] },
   link: { color: tokens.colors.accent, fontWeight: '600', paddingVertical: 10, fontSize: 14 },
-  status: { color: semantic.text.dim, borderWidth: 1, borderColor: tokens.colors.borderMuted, padding: 6, borderRadius: 8 },
+  status: { fontSize: 13, fontWeight: '600' },
   good: { color: semantic.sentiment.positive },
   bad: { color: semantic.sentiment.negative },
-  track: { backgroundColor: tokens.colors.lift, height: 9, borderRadius: 5 },
-  fill: { position: 'absolute', height: 9, backgroundColor: tokens.colors.accent, borderRadius: 5 },
-  marker: { position: 'absolute', height: 21, width: 3, top: -6, backgroundColor: tokens.colors.bone },
-  slab: { backgroundColor: tokens.colors.lift, borderRadius: 16, padding: 16, gap: 14 },
-  footer: { padding: 16 },
-  button: { flex: 1, borderRadius: 14, alignItems: 'center', justifyContent: 'center', minHeight: 50, borderWidth: 1, borderColor: tokens.colors.accent },
-  primary: { backgroundColor: tokens.colors.accent },
-  dark: { color: tokens.colors.ground, fontWeight: '700', fontSize: 15 },
-  dim: { opacity: 0.5 },
+  loading: { height: 94, borderRadius: 6, backgroundColor: tokens.colors.lift },
+  plot: { position: 'relative', height: 94, marginHorizontal: 6 },
+  price: { position: 'absolute', top: -3, width: 94, marginLeft: -47, alignItems: 'center' },
+  gold: { color: tokens.colors.accent, fontSize: 12, fontVariant: ['tabular-nums'] },
+  columns: { height: 94, flexDirection: 'row', gap: 1, alignItems: 'flex-end' },
+  bin: { flex: 1, height: 78, justifyContent: 'space-between' },
+  marker: { position: 'absolute', top: 13, bottom: 0, width: 1, backgroundColor: tokens.colors.accent },
+  card: { gap: 14, paddingVertical: 18, borderTopWidth: StyleSheet.hairlineWidth, borderColor: tokens.colors.borderMuted },
+  button: { flex: 1, borderRadius: 9, alignItems: 'center', justifyContent: 'center', minHeight: 50, borderWidth: 1, borderColor: tokens.colors.accent },
+  primary: { backgroundColor: tokens.colors.accent, flex: 1.25 },
+  dark: { color: tokens.colors.ground, fontWeight: '700', fontSize: 14 },
 });

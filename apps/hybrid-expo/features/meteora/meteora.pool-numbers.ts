@@ -20,14 +20,16 @@ export interface MeteoraPoolNumberCell {
   value: string;
 }
 
-export function poolMetrics(pool: MeteoraPoolSummary) {
-  // Neither active TVL nor daily volatility is supplied in the pool contract.
-  return [
-    { label: 'Active liquidity', value: '—' },
-    { label: 'Volatility · 24h', value: '—' },
-    { label: 'Volume · 24h', value: formatUsdCompact(pool.volume24hUsd) },
-    { label: 'Fees / active TVL', value: '—' },
-  ];
+/** Both reserves are human token amounts. Price is token Y per token X. */
+export function reserveSplit(x: string | null, y: string | null, price: string | null) {
+  if (!x?.trim() || !y?.trim() || !price?.trim()) return null;
+  const amountX = Number(x);
+  const amountY = Number(y);
+  const valueX = amountX * Number(price);
+  const total = valueX + amountY;
+  if (!(Number(price) > 0) || amountX < 0 || amountY < 0 || !Number.isFinite(total) || total <= 0) return null;
+  const shareX = valueX / total;
+  return { amountX, amountY, shareX, shareY: amountY / total };
 }
 
 export function thinPool(tvl: string | null) {

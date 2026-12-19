@@ -68,6 +68,7 @@ export interface MeteoraCreateResultRange {
 
 export interface MeteoraCreateResultViewInput {
   kind: MeteoraCreateResultKind;
+  canViewConfirmedPosition?: boolean;
   /** The adapter's (or the thrown error's) message, shown for every
    * non-success state. */
   message: string;
@@ -96,6 +97,7 @@ const CANCELLED_COPY = 'You cancelled in your wallet. Your money is safe.';
  */
 export function createResultView({
   kind,
+  canViewConfirmedPosition,
   message,
   amounts,
   pair,
@@ -126,6 +128,12 @@ export function createResultView({
     case 'partial':
       return { title: 'Partly done', message, buttons: 'close-and-check', rangeTag: null };
     case 'syncing':
+      return {
+        title: 'Confirmed on Solana',
+        message: canViewConfirmedPosition ? `${amountsText} in ${pair} · Updating position…` : message,
+        buttons: canViewConfirmedPosition ? 'view-position' : 'close-and-check',
+        rangeTag: null,
+      };
     case 'submitted':
       return { title: 'Sent, not confirmed yet', message, buttons: 'close-and-check', rangeTag: null };
   }

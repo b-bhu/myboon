@@ -142,6 +142,25 @@ async function loadCreateApp() {
   return createApp
 }
 
+test('paused Meteora feeds are unregistered while wallet positions remain available', async () => {
+  const createApp = await loadCreateApp()
+  const { loadApiConfig } = await import('../bootstrap/config.js')
+  const app = createApp(loadApiConfig({
+    SUPABASE_URL: 'https://project.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'service-role-key',
+    JUP_API_KEY: 'test',
+    COINGECKO_API_KEY: 'test',
+  }))
+  const pool = '5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6'
+  for (const feed of ['trades', 'liquidity-activity']) {
+    // Invalid limit keeps a mistakenly restored handler offline (400 instead of 404).
+    assert.equal((await app.request(`/meteora/pools/${pool}/${feed}?limit=0`)).status, 404)
+  }
+  const wallet = await app.request('/wallet/meteora/positions')
+  assert.equal(wallet.status, 200)
+  assert.equal((await wallet.json()).status, 'not_connected')
+})
+
 function x402AppConfig(x402: Partial<ApiConfig>): ApiConfig {
   return {
     supabaseUrl: 'https://project.supabase.co',

@@ -67,7 +67,7 @@ export type ApiConfig = {
   swapTradingEnabled?: boolean
   calendarBackpackEnabled?: boolean
   birdeyeApiKey?: string
-  /** COINGECKO_API_KEY (#1183): server-held CoinGecko key; unset means Meteora CoinGecko routes return 503. */
+  /** COINGECKO_API_KEY (#1183): server-held key for CoinGecko reads. */
   coingeckoApiKey?: string
   /** COINGECKO_API_BASE (#1183): CoinGecko base with the trailing slash removed. */
   coingeckoApiBase: string
@@ -118,7 +118,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const coingeckoApiKey = env.COINGECKO_API_KEY?.trim() || undefined
   if (!coingeckoApiKey) {
     console.warn(
-      '[api] COINGECKO_API_KEY is not set; Meteora CoinGecko routes will return 503 until it is configured',
+      '[api] COINGECKO_API_KEY is not set; CoinGecko data may be unavailable',
     )
   }
 

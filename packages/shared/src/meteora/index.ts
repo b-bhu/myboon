@@ -2,7 +2,7 @@ export { MeteoraClient } from './service.js'
 export { MeteoraDataApiClient } from './data-api.js'
 export { METEORA_PAIR_TIERS_LIMIT } from './data-api.js'
 export { MeteoraSdkClient, getMeteoraLegacyMintStrategyAllocation } from './sdk-client.js'
-export { MeteoraClientError } from './errors.js'
+export { MeteoraClientError, meteoraPreparationErrorMessage } from './errors.js'
 export {
   METEORA_BETA_MAX_POSITION_BINS,
   METEORA_EXECUTION_DEFAULTS,

@@ -1,34 +1,10 @@
-import type { MeteoraStrategy } from '@myboon/shared/meteora';
-import type { MeteoraPoolBinLiquidity } from '@myboon/shared/meteora';
+import type { MeteoraPoolBinLiquidity, MeteoraStrategy } from '@myboon/shared/meteora';
 import {
   METEORA_RANGE_VISUAL_MAX_PERCENT,
   METEORA_RANGE_VISUAL_MIN_PERCENT,
   validateAmount,
 } from './meteora.form';
 import type { MeteoraPositionTokenMode } from './meteora.position-range';
-import type { MeteoraPhaseTwoAdapter } from './meteora.form';
-import type { MeteoraPoolDetail } from '@myboon/shared/meteora';
-
-export async function sampledLiquidity(pool: MeteoraPoolDetail, adapter: MeteoraPhaseTwoAdapter, inverted: boolean) {
-  if (!adapter.getPoolLiquidity || !adapter.getDefaultRange
-    || pool.tokenX.decimals == null || pool.tokenY.decimals == null) return null;
-  const center = (await adapter.getDefaultRange(pool)).activeBinId;
-  if (center == null || !Number.isInteger(center)) return null;
-  const minBinId = center - 34;
-  const maxBinId = center + 34;
-  const { bins, activeBinId, activePrice } = await adapter.getPoolLiquidity(pool.address, minBinId, maxBinId);
-  if (!Number.isInteger(activeBinId) || activeBinId < minBinId || activeBinId > maxBinId) throw Error('Bin moved');
-  const heights = getMeteoraPoolLiquidityDistribution({
-    bins, minBinId, maxBinId, currentPrice: activePrice ?? pool.currentPrice ?? '',
-    tokenXDecimals: pool.tokenX.decimals, tokenYDecimals: pool.tokenY.decimals, inverted, barCount: 69,
-  });
-  const observed = new Set(bins.map(bin => bin.binId));
-  const start = inverted ? maxBinId : minBinId;
-  return {
-    heights: heights.map((value, i) => observed.has(start + (inverted ? -i : i)) ? value : null),
-    active: Math.abs(activeBinId - start), activeBinId, start, end: inverted ? minBinId : maxBinId,
-  };
-}
 
 export interface MeteoraLiquidityDistributionInput {
   strategy: MeteoraStrategy;
