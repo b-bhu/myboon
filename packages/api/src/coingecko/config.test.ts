@@ -12,7 +12,7 @@ const REQUIRED_ENV: NodeJS.ProcessEnv = {
 }
 
 const COINGECKO_WARNING =
-  '[api] COINGECKO_API_KEY is not set; Meteora CoinGecko routes will return 503 until it is configured'
+  '[api] COINGECKO_API_KEY is not set; CoinGecko data may be unavailable'
 
 function warningsOf(warn: { mock: { calls: Array<{ arguments: unknown[] }> } }): string[] {
   return warn.mock.calls.map((call) => String(call.arguments[0]))

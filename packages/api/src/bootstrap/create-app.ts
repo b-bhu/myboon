@@ -18,7 +18,6 @@ import { createNotificationRoutes } from '../notifications/routes.js'
 import { createMarketHeatmapRoutes } from '../market-heatmap/routes.js'
 import { createCoinHeatmap } from '../market-heatmap/coingecko.js'
 import { coinWalletActivity } from '../wallet-activity/coingecko.js'
-import { createMeteoraRoutes } from '../meteora/routes.js'
 import { createTokenSafetyRoutes } from '../token-safety/routes.js'
 import { createWalletActivityRoutes } from '../wallet-activity/index.js'
 import { createClobRoutes } from '../clob.js'
@@ -276,7 +275,8 @@ export function createApp(config: ApiConfig, options: {
     observe: (event) => console.info('[swap:event]', JSON.stringify(event)),
   }))
 
-  app.route('/meteora', createMeteoraRoutes({ coingecko, solanaRpcUrl: config.solanaRpcUrl }))
+  // Pool trades and liquidity activity are paused. Remount createMeteoraRoutes
+  // together with PoolActivity when the feeds are ready. Wallet reads stay separate.
   app.route('/', createEarnRoutes())
   app.route('/tokens', createTokenSafetyRoutes({ coingecko }))
   app.route('/tokens', createContextRoutes(coingecko))

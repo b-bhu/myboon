@@ -124,7 +124,7 @@ describe('meteora layout gutters (#1110)', () => {
     );
     assert.match(
       screen.text,
-      /<\/PoolCharts>\s*<View style=\{styles\.screenSideMargin\}>[\s\S]*?<MeteoraPoolPositions\b[\s\S]*?<PoolMetrics\b[\s\S]*?<PoolActivity\b/,
+      /<\/PoolCharts>\s*<View style=\{styles\.screenSideMargin\}>[\s\S]*?<MeteoraPoolPositions\b[\s\S]*?<PoolMetrics\b/,
       `${screen.file}: the block below the chart must sit inside the gutter`,
     );
     assert.match(
@@ -132,6 +132,10 @@ describe('meteora layout gutters (#1110)', () => {
       /noticeCard: \{[\s\S]*?marginHorizontal: METEORA_SCREEN_MARGIN/,
       `${screen.file}: the error card must sit inside the gutter`,
     );
+  });
+
+  it('does not mount either paused pool activity feed', () => {
+    assert.doesNotMatch(readSource(SCREEN_FILE).text, /<PoolActivity\b|<ActivityPanel\b|activityPath\(/);
   });
 
   it('the chart is the shared panel, whose toolbar carries the price and the interval', () => {

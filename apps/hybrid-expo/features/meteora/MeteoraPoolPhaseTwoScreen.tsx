@@ -1,4 +1,3 @@
-import { PoolActivity } from './components/MeteoraContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 /**
  * Meteora pool detail — composed onto the shared MarketScreen (#651).
@@ -2019,7 +2018,6 @@ export function MeteoraPoolPhaseTwoScreen({
               refreshNonce={walletBalanceNonce} onShortcut={setShortcut}
             />}
             <PoolMetrics pool={pool} />
-            <PoolActivity key={pool.address} pool={pool.address} x={pool.tokenX} y={pool.tokenY} />
           </View>
         </>
       ) : null}
