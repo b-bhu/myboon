@@ -30,7 +30,7 @@ export interface MeteoraPendingStep {
 /**
  * Persistable execution metadata. This deliberately contains no serialized
  * transaction, wallet signature material, generated signer secret, or token
- * amount. It is safe to retain only after the wallet returns a signature.
+ * amount. Save before each handoff, even if the wallet never returns a signature.
  */
 export interface MeteoraPendingExecution {
   version: 1;
@@ -207,6 +207,7 @@ export interface MeteoraExecutionController<TTransaction = unknown, TSigner = un
   recover(
     pending: MeteoraPendingExecution,
     options?: {
+      inspectCreate?: (pending: MeteoraPendingExecution) => Promise<'visible' | 'expired_absent' | 'unknown'>;
       walletAddress?: string;
       network?: MeteoraExecutionNetwork;
       reconcile?: (context: MeteoraReconcileContext) => boolean | void | Promise<boolean | void>;
@@ -323,6 +324,8 @@ export function parseMeteoraPendingExecution(value: unknown): MeteoraPendingExec
     || !isPendingStatus(value.status)
     || !finiteInteger(value.totalSteps)
     || value.totalSteps < 1
+    || steps.length > value.totalSteps
+    || steps.some((step, index) => step?.index !== index)
     || !finiteInteger(value.createdAt)
     || !finiteInteger(value.updatedAt)
     || !nullableNumber(value.expiresAt)
@@ -359,14 +362,14 @@ export function parseMeteoraPendingExecution(value: unknown): MeteoraPendingExec
 }
 
 function parseIndex(raw: string | null): string[] {
-  if (!raw) return [];
+  if (raw === null) return [];
   try {
     const value: unknown = JSON.parse(raw);
-    if (!Array.isArray(value)) return [];
-    return [...new Set(value.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0))];
-  } catch {
-    return [];
-  }
+    if (Array.isArray(value) && value.every(entry => typeof entry === 'string' && entry.length > 0)) {
+      return [...new Set(value)];
+    }
+  } catch { /* Corrupt metadata must never look like an idle wallet. */ }
+  throw new Error('Cannot read the Meteora pending transaction index. Check wallet activity.');
 }
 
 export function createMemoryMeteoraPendingStorage(): MeteoraPendingStorage {
@@ -384,6 +387,14 @@ export function createMemoryMeteoraPendingStorage(): MeteoraPendingStorage {
   };
 }
 
+// Native create and management controllers share this index across stores.
+let writes = Promise.resolve();
+function serializeWrite(operation: () => Promise<void>) {
+  const next = writes.then(operation);
+  writes = next.catch(() => {});
+  return next;
+}
+
 export function createMeteoraPendingStore(
   storage: MeteoraPendingStorage = createMemoryMeteoraPendingStorage(),
 ): MeteoraPendingStore {
@@ -398,25 +409,18 @@ export function createMeteoraPendingStore(
   return {
     async get(intentId) {
       const raw = await storage.getItem(itemKey(intentId));
-      if (!raw) return null;
+      // Earlier versions removed completed items before updating the index.
+      if (raw === null) return null;
       try {
-        return parseMeteoraPendingExecution(JSON.parse(raw));
-      } catch {
-        return null;
-      }
+        const entry = parseMeteoraPendingExecution(JSON.parse(raw));
+        if (entry?.intentId === intentId) return entry;
+      } catch { /* Fail closed below. */ }
+      throw new Error('Cannot read a pending Meteora transaction. Check wallet activity.');
     },
 
     async list() {
       const intentIds = await readIndex();
-      const entries = await Promise.all(intentIds.map(async (intentId) => {
-        const raw = await storage.getItem(itemKey(intentId));
-        if (!raw) return null;
-        try {
-          return parseMeteoraPendingExecution(JSON.parse(raw));
-        } catch {
-          return null;
-        }
-      }));
+      const entries = await Promise.all(intentIds.map(intentId => this.get(intentId)));
       return entries
         .filter((entry): entry is MeteoraPendingExecution => entry !== null)
         .sort((left, right) => right.updatedAt - left.updatedAt);
@@ -425,27 +429,31 @@ export function createMeteoraPendingStore(
     async save(pending) {
       const safe = parseMeteoraPendingExecution(pending);
       if (!safe) throw new Error('Refused to persist invalid Meteora pending metadata');
-      await storage.setItem(itemKey(safe.intentId), JSON.stringify(safe));
-      const intentIds = await readIndex();
-      if (!intentIds.includes(safe.intentId)) {
-        await writeIndex([...intentIds, safe.intentId]);
-      }
+      return serializeWrite(async () => {
+        await storage.setItem(itemKey(safe.intentId), JSON.stringify(safe));
+        const intentIds = await readIndex();
+        if (!intentIds.includes(safe.intentId)) {
+          await writeIndex([...intentIds, safe.intentId]);
+        }
+      });
     },
 
     async remove(intentId) {
-      await storage.removeItem(itemKey(intentId));
-      const intentIds = await readIndex();
-      if (intentIds.includes(intentId)) {
-        await writeIndex(intentIds.filter((entry) => entry !== intentId));
-      }
+      return serializeWrite(async () => {
+        await storage.removeItem(itemKey(intentId));
+        const intentIds = await readIndex();
+        if (intentIds.includes(intentId)) {
+          await writeIndex(intentIds.filter((entry) => entry !== intentId));
+        }
+      });
     },
 
     async findActive(walletAddress, network) {
-      const normalizedWallet = walletAddress.trim().toLowerCase();
+      const normalizedWallet = walletAddress.trim();
       const entries = await this.list();
       return entries.find((entry) => (
         entry.network === network
-        && entry.walletAddress.toLowerCase() === normalizedWallet
+        && entry.walletAddress === normalizedWallet
         && ACTIVE_PENDING_STATUSES.has(entry.status)
       )) ?? null;
     },

@@ -88,7 +88,7 @@ test('range estimate, fresh auto-fill, parallel pricing and execution have disti
     tokenX: { publicKey: new PublicKey(walletAddress), mint: { decimals: 6 }, owner },
     tokenY: { publicKey: PublicKey.default, mint: { decimals: 6 }, owner },
     getActiveBin: async () => {
-      bins++
+      if (++bins === 1) t.mock.timers.tick(3_000) // Even a slow first read warms the range.
       return { binId: 0, pricePerToken: '1', xAmount: new BN(100), yAmount: new BN(100) }
     },
     initializePositionAndAddLiquidityByStrategy: async () => {
@@ -117,7 +117,14 @@ test('range estimate, fresh auto-fill, parallel pricing and execution have disti
   const request = { poolAddress, range, strategy: 'spot' as const, depositMode: 'two_token' as const,
     tokenXAmount: quote.tokenXAmount, tokenYAmount: quote.tokenYAmount }
   const draft = await sdk.previewCreatePosition(request, undefined, quote)
-  assert.deepEqual([loads, bins], [2, 2])
+  const edited = await sdk.quoteAutoFill({ poolAddress, strategy: 'spot', inputToken: 'x', amount: '2', range })
+  assert.notEqual(edited.tokenXAtomic, quote.tokenXAtomic)
+  assert.deepEqual([loads, bins], [1, 1], 'default range and edits share only the fresh pool/bin')
+  const cancel = new AbortController()
+  const superseded = sdk.prepareCreatePositionForReview({ walletAddress, preview: draft, signal: cancel.signal })
+  cancel.abort()
+  await assert.rejects(superseded, { name: 'AbortError' })
+  assert.equal(fees, 1, 'obsolete assembly stops before fee RPC')
   let release!: () => void
   gate = new Promise(resolve => { release = resolve })
   quoting = gettingHash = false
@@ -126,13 +133,13 @@ test('range estimate, fresh auto-fill, parallel pricing and execution have disti
   assert.ok(quoting && gettingHash, 'both requests start before assembly finishes')
   release()
   const { preview, estimate } = await reviewing
-  assert.deepEqual([loads, bins, rents, fees], [2, 3, 1, 2])
+  assert.deepEqual([loads, bins, rents, fees], [1, 2, 1, 2])
   await sdk.buildReviewedPosition({ walletAddress, preview, reviewed: estimate })
-  assert.deepEqual([loads, liveChecks, rents, fees], [3, 1, 2, 3])
+  assert.deepEqual([loads, liveChecks, rents, fees], [2, 1, 2, 3])
 
   t.mock.timers.tick(2100)
   await sdk.previewCreatePosition(request, undefined, quote)
-  assert.equal(loads, 4)
+  assert.equal(loads, 3)
   sdk.clearPoolCache()
   pool.tokenY.owner = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
   const unsupported = await sdk.estimatePositionCostsForRange({ poolAddress, walletAddress, strategy: 'spot', ...range })
@@ -208,4 +215,49 @@ test('slow create pricing gets a fresh review window and reuses only the wallet-
   const moved = await prepare()
   binId += 4
   await assert.rejects(sdk.buildCreatePositionFromPreview({ walletAddress, preview: moved }), { code: 'POOL_STATE_CHANGED' })
+})
+
+test('signatureless create requires finalized absence past expiry and empty history', async t => {
+  const sdk = new MeteoraSdkClient({ rpcUrl: 'http://localhost:8899' })
+  const input = {
+    resourceAddress: '5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6',
+    walletAddress: PublicKey.default.toBase58(), poolAddress: PublicKey.default.toBase58(),
+    preparedLastValidBlockHeight: 100,
+  }
+  let height = 100, readFailed = false, history: unknown[] = []
+  const epoch = t.mock.method(sdk.connection, 'getEpochInfo', async () => ({ absoluteSlot: 150, blockHeight: height }))
+  const lookup = t.mock.method(sdk.connection, 'getAccountInfoAndContext', async () => {
+    if (readFailed) throw new Error('RPC unavailable')
+    return { context: { slot: 151 }, value: null }
+  })
+  const signatures = t.mock.method(sdk.connection, 'getSignaturesForAddress', async () => history)
+  assert.equal(await sdk.inspectPreparedCreate(input), 'unknown')
+  height++
+  readFailed = true
+  assert.equal(await sdk.inspectPreparedCreate(input), 'unknown')
+  assert.equal(signatures.mock.callCount(), 0)
+  readFailed = false
+  history = [{}]
+  assert.equal(await sdk.inspectPreparedCreate(input), 'unknown')
+  history = []
+  assert.equal(await sdk.inspectPreparedCreate(input), 'expired_absent')
+  assert.equal(epoch.mock.calls[0]?.arguments[0], 'finalized')
+  assert.deepEqual(lookup.mock.calls[0]?.arguments[1], { commitment: 'finalized', minContextSlot: 150 })
+  assert.deepEqual(signatures.mock.calls[0]?.arguments.slice(1), [{ limit: 1, minContextSlot: 151 }, 'finalized'])
+})
+
+test('read-only retries respect provider budget, including token account reads, with no replay on send', async () => {
+  const calls: string[] = []
+  const sdk = new MeteoraSdkClient({ rpcUrl: 'http://localhost:8899', fetch: async (_, init) => {
+    const { method } = JSON.parse(String(init?.body))
+    calls.push(method)
+    return new Response('busy', {
+      status: method === 'getAccountInfo' ? 502 : 429,
+      headers: { 'Retry-After': method === 'getBalance' ? '60' : '0' },
+    })
+  } })
+  await assert.rejects(sdk.connection.getAccountInfo(PublicKey.default), /getAccountInfo, 502/)
+  await assert.rejects(sdk.connection.getBalance(PublicKey.default), /getBalance, 429/)
+  await assert.rejects(sdk.connection.sendRawTransaction(new Uint8Array([1])), /429/)
+  assert.deepEqual(calls, ['getAccountInfo', 'getAccountInfo', 'getBalance', 'sendTransaction'])
 })

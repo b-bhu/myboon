@@ -12,60 +12,36 @@ export interface MeteoraPoolLoader<T> {
 export function createMeteoraPoolLoader<T>(
   load: (poolAddress: string) => Promise<T>,
 ): MeteoraPoolLoader<T> {
-  const cached = new Map<string, Promise<T>>()
-  const refreshing = new Map<string, Promise<T>>()
+  const cached = new Map<string, { value: Promise<T>; expires: number }>()
+  const pending = new Map<string, { request: Promise<T>; fresh: boolean }>()
 
-  const loadCached = (poolAddress: string): Promise<T> => {
-    const existing = cached.get(poolAddress)
-    if (existing) return existing
-
-    let promise: Promise<T>
-    promise = Promise.resolve().then(() => load(poolAddress)).catch((cause) => {
-      if (cached.get(poolAddress) === promise) cached.delete(poolAddress)
-      throw cause
-    })
-    cached.set(poolAddress, promise)
-    return promise
-  }
-
-  const get = (poolAddress: string): Promise<T> => {
-    return refreshing.get(poolAddress) ?? loadCached(poolAddress)
-  }
-
-  const getFresh = (poolAddress: string): Promise<T> => {
-    const existing = refreshing.get(poolAddress)
-    if (existing) return existing
-
-    // Do not expose the previous value as the result of this request. Other
-    // callers can still join this in-flight refresh through get().
+  function start(poolAddress: string, fresh: boolean): Promise<T> {
+    const existing = pending.get(poolAddress)
+    if (existing && (!fresh || existing.fresh)) return existing.request
     cached.delete(poolAddress)
-    let promise: Promise<T>
-    promise = Promise.resolve().then(() => load(poolAddress)).then(
-      (value) => {
-        if (refreshing.get(poolAddress) === promise) {
-          cached.set(poolAddress, Promise.resolve(value))
-          refreshing.delete(poolAddress)
-        }
-        return value
-      },
-      (cause) => {
-        if (refreshing.get(poolAddress) === promise) {
-          cached.delete(poolAddress)
-          refreshing.delete(poolAddress)
-        }
-        throw cause
-      },
-    )
-    refreshing.set(poolAddress, promise)
-    return promise
+    const request = Promise.resolve().then(() => load(poolAddress)).then(value => {
+      if (pending.get(poolAddress)?.request === request) {
+        // SDK objects retain account data and a connection.
+        if (cached.size >= 32) cached.delete(cached.keys().next().value!)
+        cached.set(poolAddress, { value: Promise.resolve(value), expires: Date.now() + 20_000 })
+      }
+      return value
+    }).finally(() => {
+      if (pending.get(poolAddress)?.request === request) pending.delete(poolAddress)
+    })
+    pending.set(poolAddress, { request, fresh })
+    return request
   }
 
   return {
-    get,
-    getFresh,
+    get(poolAddress) {
+      const entry = cached.get(poolAddress)
+      return entry && entry.expires > Date.now() ? entry.value : start(poolAddress, false)
+    },
+    getFresh: poolAddress => start(poolAddress, true),
     clear() {
       cached.clear()
-      refreshing.clear()
+      pending.clear()
     },
   }
 }

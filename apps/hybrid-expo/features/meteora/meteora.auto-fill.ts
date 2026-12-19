@@ -132,8 +132,10 @@ export async function prepareAutoFillPosition(
   sdk: MeteoraAutoFillSdk,
   request: Parameters<MeteoraSdkClient['quoteAutoFill']>[0],
   onQuote?: (amounts: MeteoraAutoFillAmounts) => void,
+  signal?: AbortSignal,
 ): Promise<Awaited<ReturnType<MeteoraSdkClient['previewCreatePosition']>>> {
   const quote = await sdk.quoteAutoFill(request);
+  if (signal?.aborted) throw signal.reason ?? new Error('Auto-Fill cancelled');
   onQuote?.({
     amountX: quote.tokenXAmount,
     amountY: quote.tokenYAmount,

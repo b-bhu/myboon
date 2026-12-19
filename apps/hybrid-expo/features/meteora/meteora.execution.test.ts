@@ -623,6 +623,23 @@ async function testPreparedRecoveryUsesResourceReconciliation(): Promise<void> {
     await store.remove(record.intentId);
   }
 
+  for (const inspectCreate of [
+    undefined,
+    async () => { throw new Error('RPC unavailable'); },
+    async () => 'unknown' as const,
+  ]) {
+    await store.save(prepared);
+    const outcome = await uncertain.recover(prepared, { inspectCreate, reconcile: async () => false });
+    assert.equal(outcome.status, 'confirmation_unknown');
+    assert.equal((await store.get(prepared.intentId))?.status, 'confirmation_unknown');
+    assert.equal((await uncertain.execute(request())).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+    await store.remove(prepared.intentId);
+  }
+  const multi = { ...prepared, totalSteps: 2 };
+  await store.save(multi);
+  assert.equal((await uncertain.recover(multi, { reconcile: async () => true })).status, 'confirmation_unknown');
+  await store.remove(prepared.intentId);
+
   const expiredPrepared = {
     ...prepared,
     intentId: 'prepared-expired',
@@ -638,11 +655,50 @@ async function testPreparedRecoveryUsesResourceReconciliation(): Promise<void> {
   }).recover(expiredPrepared, {
     walletAddress: expiredPrepared.walletAddress,
     network: expiredPrepared.network,
-    reconcile: async () => false,
+    inspectCreate: async () => 'expired_absent',
   });
   assert.equal(expired.status, 'expired_before_submit');
   assert.equal(expired.error?.code, 'BLOCKHASH_EXPIRED');
   assert.equal(await store.get(expiredPrepared.intentId), null);
+}
+
+async function testLostHandoff() {
+  for (const totalSteps of [1, 2]) {
+    const connection = new FakeConnection();
+    const store = createMeteoraPendingStore();
+    const execution = createMeteoraExecutionController({ connection, pendingStore: store });
+    const walletAddress = walletKeypair.publicKey.toBase58();
+    let sends = 0;
+    let checked = false;
+    const response = await execution.execute(request({
+      intentId: 'same',
+      build: async () => ({
+        action: 'create_position', poolAddress, resourceAddress: 'resource',
+        transactions: Array.from({ length: totalSteps }, () => transaction()), additionalSigners: [],
+      }),
+      wallet: {
+        connected: true, address: walletAddress,
+        signAndSendTransaction: async () => {
+          if (++sends < totalSteps) return 'step-one';
+          const handoff = await store.findActive(walletAddress, 'mainnet-beta');
+          assert.equal(handoff?.preparedLastValidBlockHeight, 100 + sends);
+          assert.equal(handoff?.status, 'prepared');
+          assert.equal((await execution.execute(request({ intentId: 'same' }))).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+          assert.equal((await execution.recover(handoff!, { reconcile: async () => true })).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+          checked = true;
+          throw new Error('Gateway rejected the response');
+        },
+      },
+    }));
+    assert.ok(checked);
+    assert.equal(response.error?.code, 'CONFIRMATION_UNKNOWN');
+    const saved = await store.findActive(walletAddress, 'mainnet-beta');
+    assert.ok(saved);
+    const recovered = await execution.recover(saved);
+    assert.equal(recovered.status, totalSteps === 1 ? 'confirmation_unknown' : 'partially_complete');
+    assert.equal(sends, totalSteps);
+    assert.ok(await store.findActive(walletAddress, 'mainnet-beta'));
+  }
 }
 
 async function testPersistenceFailureBlocksWalletPrompt(): Promise<void> {
@@ -825,6 +881,7 @@ async function main(): Promise<void> {
   await testDuplicateAndWalletScopeGuards();
   await testCrossControllerMutexAndPreparedPersistence();
   await testPreparedRecoveryUsesResourceReconciliation();
+  await testLostHandoff();
   await testPersistenceFailureBlocksWalletPrompt();
   await testStartedMultiStepPlanContinuesPastPreviewExpiry();
   await testOnchainFailureAndSyncPending();

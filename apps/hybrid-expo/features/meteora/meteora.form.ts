@@ -114,6 +114,7 @@ export interface MeteoraPhaseTwoPreview {
 }
 
 export interface MeteoraPrepareContext {
+  signal?: AbortSignal;
   pool: MeteoraPoolDetail;
   poolFreshness: MeteoraFreshness;
   walletAddress: string | null;
@@ -131,6 +132,8 @@ export interface MeteoraPrepareContext {
 }
 
 export interface MeteoraExecuteResult {
+  recoveryAction?: string;
+  recoveryPoolAddress?: string;
   state: 'submitted' | 'confirmed' | 'syncing' | 'partial' | 'cancelled';
   message: string;
   signature?: string;

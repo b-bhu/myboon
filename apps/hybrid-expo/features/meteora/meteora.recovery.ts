@@ -1,3 +1,23 @@
+import type { MeteoraExecuteResult } from './meteora.form';
+import type { MeteoraPendingExecution } from './meteora.pending';
+
+export function describeRecoveredExecution(
+  pending: MeteoraPendingExecution,
+  viewedPool: string,
+  result: MeteoraExecuteResult,
+): MeteoraExecuteResult {
+  const samePool = pending.poolAddress === viewedPool;
+  const created = pending.action === 'create_position' || pending.action === 'zap_in';
+  return {
+    ...result,
+    recoveryAction: pending.action,
+    recoveryPoolAddress: pending.poolAddress,
+    resourceAddress: samePool && created ? result.resourceAddress : undefined,
+    message: samePool && created ? result.message
+      : `${pending.action.replace(/_/g, ' ')} in pool ${pending.poolAddress}. ${result.message}`,
+  };
+}
+
 /** Coordinates read-only pending recovery with the screen's active execution. */
 export function createMeteoraRecoveryCoordinator(
   schedule: (callback: () => void) => () => void = (callback) => {
@@ -64,7 +84,7 @@ export function createMeteoraRecoveryCoordinator(
         isCurrent,
         finish(state: string | null) {
           executing = false;
-          if (!scope || (isCurrent() && state !== 'submitted' && state !== 'syncing')) return false;
+          if (!scope || (isCurrent() && state !== 'submitted' && state !== 'syncing' && state !== 'partial')) return false;
           // A changed wallet needs its own initial lookup after the old
           // execution releases the screen's global execution lock.
           attemptedScope = null;

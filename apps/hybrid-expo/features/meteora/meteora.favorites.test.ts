@@ -17,6 +17,7 @@ import {
   addFavorite,
   isFavorite,
   keepFavoritePools,
+  readFavoritePools,
   parseFavorites,
   removeFavorite,
   toggleFavorite,
@@ -138,4 +139,23 @@ describe('meteora.favorites', () => {
       );
     });
   });
+});
+
+it('bounds simultaneous favorites requests, preserving order and individual failures', async () => {
+  let active = 0;
+  let peak = 0;
+  const rows = Array.from({ length: 20 }, (_, i) => String(i));
+  const results = await readFavoritePools(rows, async address => {
+    peak = Math.max(peak, ++active);
+    await Promise.resolve();
+    active--;
+    if (address === '2') throw new Error('failed');
+    return address;
+  }, () => true);
+  assert.equal(peak, 4);
+  assert.equal(results[2].status, 'rejected');
+  assert.deepEqual(results[19], { status: 'fulfilled', value: '19' });
+  let dispatched = 0;
+  await readFavoritePools(rows, async () => ++dispatched, () => dispatched < 4);
+  assert.equal(dispatched, 4);
 });

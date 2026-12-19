@@ -144,7 +144,7 @@ function result(
 }
 
 function walletScope(network: string, address: string): string {
-  return `${network}:${address.trim().toLowerCase()}`;
+  return `${network}:${address.trim()}`;
 }
 
 function parseExpiry(value: string | number | Date | null | undefined): number | null {
@@ -197,7 +197,7 @@ function isWalletRejection(error: unknown): boolean {
     if (code === 4001 || code === '4001' || code === 'WALLET_REJECTED') return true;
   }
   const message = error instanceof Error ? error.message : String(error);
-  return /reject|declin|denied|cancel(?:led|ed)? by (?:the )?user/i.test(message);
+  return /\buser (?:rejected|declined|denied|cancelled|canceled)\b|\b(?:rejected|declined|denied|cancelled|canceled) by (?:the )?user\b/i.test(message);
 }
 
 function explorerUrl(baseUrl: string, signature: string, network: string): string {
@@ -403,7 +403,7 @@ async function inspectSignature(
     );
     const status = statuses.value[0];
     if (status === null) return 'missing';
-    if (status?.err != null) return 'failed';
+    if (status?.err != null && confirmedStatus(status, commitment)) return 'failed';
     if (status && status.err === null && confirmedStatus(status, commitment)) return 'confirmed';
     return 'unknown';
   } catch {
@@ -580,9 +580,9 @@ export function createMeteoraExecutionController(
       walletPublicKey = validateRequest(request);
       expiresAt = parseExpiry(request.expiresAt);
       assertNotExpired(expiresAt, now());
-      scope = walletScope(request.network, walletPublicKey.toBase58());
+      const requestedScope = walletScope(request.network, walletPublicKey.toBase58());
 
-      if (activeIntent !== null || activeWalletScopes.has(scope)) {
+      if (activeIntent !== null || activeWalletScopes.has(requestedScope)) {
         throw new MeteoraExecutionFailure(
           'DUPLICATE_ACTIVE_INTENT',
           'Another Meteora execution is already active for this wallet.',
@@ -591,6 +591,7 @@ export function createMeteoraExecutionController(
       }
       // Reserve synchronously before the first await so two controllers cannot
       // both pass the duplicate check for the same wallet.
+      scope = requestedScope;
       activeIntent = request.intentId;
       activeWalletScopes.set(scope, request.intentId);
 
@@ -707,18 +708,26 @@ export function createMeteoraExecutionController(
             preparedBlockhash: latest.blockhash,
             preparedLastValidBlockHeight: latest.lastValidBlockHeight,
           };
-          try {
-            await pendingStore.save(pending);
-          } catch (cause) {
-            pending = null;
-            throw new MeteoraExecutionFailure(
-              'PENDING_PERSIST_FAILED',
-              'Transaction recovery metadata could not be saved. No wallet request was opened.',
-              true,
-              cause,
-            );
-          }
+        } else {
+          pending.status = 'prepared';
+          pending.updatedAt = now();
+          pending.preparedBlockhash = latest.blockhash;
+          pending.preparedLastValidBlockHeight = latest.lastValidBlockHeight;
         }
+        try {
+          await pendingStore.save(pending);
+        } catch (cause) {
+          if (!pending.steps.length) pending = null;
+          throw new MeteoraExecutionFailure(
+            'PENDING_PERSIST_FAILED',
+            'Recovery metadata could not be saved. The next wallet request was not opened.',
+            true,
+            cause,
+          );
+        }
+        // Saving can cross an expiry or a wallet switch.
+        if (index === 0) assertNotExpired(expiresAt, now());
+        checkWalletScope(walletPublicKey.toBase58(), dependencies.getWalletSnapshot);
 
         emitProgress(
           request,
@@ -749,8 +758,8 @@ export function createMeteoraExecutionController(
             );
           }
           throw new MeteoraExecutionFailure(
-            'TX_SEND_FAILED',
-            cause instanceof Error ? cause.message : 'The wallet could not send the transaction.',
+            'CONFIRMATION_UNKNOWN',
+            'Wallet handoff ended without a signature. Check wallet activity before taking another action.',
             false,
             cause,
           );
@@ -912,7 +921,7 @@ export function createMeteoraExecutionController(
 
       const status = terminalStatusFor(failureStage, confirmedSteps);
       if (pending) {
-        if (pending.steps.length === 0 && executionError.code === 'WALLET_REJECTED') {
+        if (!pending.steps.length && ['WALLET_REJECTED', 'WALLET_CHANGED', 'PREVIEW_EXPIRED'].includes(executionError.code)) {
           await pendingStore.remove(pending.intentId);
           pending = null;
         } else {
@@ -953,7 +962,7 @@ export function createMeteoraExecutionController(
       if (scope && activeWalletScopes.get(scope) === request.intentId) {
         activeWalletScopes.delete(scope);
       }
-      if (activeIntent === request.intentId) activeIntent = null;
+      if (scope && activeIntent === request.intentId) activeIntent = null;
       // Ephemeral signers remain reachable only through the local bundle and
       // are released here. They are never serialized or persisted.
       bundle = null;
@@ -961,6 +970,29 @@ export function createMeteoraExecutionController(
   }
 
   async function recover(
+    pending: MeteoraPendingExecution,
+    options: Parameters<NativeMeteoraExecutionController['recover']>[1] = {},
+  ): Promise<MeteoraExecutionResult> {
+    const scope = walletScope(pending.network, pending.walletAddress);
+    // A second screen must never overwrite a newer handoff or submitted signature.
+    if (activeWalletScopes.has(scope)) {
+      return result(pending.intentId, 'confirmation_unknown', [], [], pending.resourceAddress, pending, {
+        code: 'DUPLICATE_ACTIVE_INTENT', message: 'Another screen is checking this wallet.', retryable: true,
+      });
+    }
+    activeWalletScopes.set(scope, pending.intentId);
+    try {
+      const current = await pendingStore.get(pending.intentId);
+      if (!current || current.network !== pending.network || current.walletAddress !== pending.walletAddress) {
+        throw new Error('Pending transaction changed. Recheck wallet activity.');
+      }
+      return await recoverSaved(current, options);
+    } finally {
+      activeWalletScopes.delete(scope);
+    }
+  }
+
+  async function recoverSaved(
     pending: MeteoraPendingExecution,
     options: Parameters<NativeMeteoraExecutionController['recover']>[1] = {},
   ): Promise<MeteoraExecutionResult> {
@@ -1015,15 +1047,22 @@ export function createMeteoraExecutionController(
     );
 
     if (pending.steps.length === 0) {
-      // An existing account predates a claim, withdrawal or deposit. Its
-      // presence cannot prove that a signature-less wallet handoff landed.
-      const existingPosition = ['claim', 'remove_liquidity', 'add_liquidity'].includes(pending.action);
+      // Only a single-step create can be proven absent by looking up its
+      // generated address. A generic visibility check cannot prove absence.
       let visible = false;
-      if (!existingPosition && options?.reconcile) {
+      let expiredAbsent = false;
+      const creates = ['create_position', 'zap_in', 'place_limit_order'].includes(pending.action);
+      if (pending.totalSteps === 1 && pending.resourceAddress) {
         try {
-          visible = (await options.reconcile(reconcileContext(pending))) === true;
+          if (pending.action === 'create_position' && options.inspectCreate) {
+            const outcome = await withTimeout(options.inspectCreate(pending), confirmationTimeoutMs);
+            visible = outcome === 'visible';
+            expiredAbsent = outcome === 'expired_absent' && pending.preparedLastValidBlockHeight !== null;
+          } else if ((creates || pending.action === 'close_position') && options.reconcile) {
+            visible = (await withTimeout(Promise.resolve(options.reconcile(reconcileContext(pending))), confirmationTimeoutMs)) === true;
+          }
         } catch {
-          visible = false;
+          // An unavailable RPC never authorizes another attempt.
         }
       }
       if (visible) {
@@ -1047,40 +1086,15 @@ export function createMeteoraExecutionController(
           null,
         );
       }
-      if (
-        !existingPosition && pending.action !== 'close_position'
-        && pending.preparedLastValidBlockHeight !== null
-        && dependencies.connection.getBlockHeight
-      ) {
-        const currentBlockHeight = await dependencies.connection.getBlockHeight(commitment);
-        if (currentBlockHeight > pending.preparedLastValidBlockHeight) {
-          await pendingStore.remove(pending.intentId);
-          const executionError: MeteoraExecutionError = {
-            code: 'BLOCKHASH_EXPIRED',
-            message: 'No submitted resource was found and the prepared blockhash expired. It is safe to build again.',
-            retryable: true,
-          };
-          emitProgress(
-            request,
-            'expired_before_submit',
-            0,
-            pending.totalSteps,
-            signatures,
-            urls,
-            executionError.message,
-            executionError,
-            null,
-          );
-          return result(
-            pending.intentId,
-            'expired_before_submit',
-            signatures,
-            urls,
-            pending.resourceAddress,
-            null,
-            executionError,
-          );
-        }
+      if (expiredAbsent) {
+        await pendingStore.remove(pending.intentId);
+        const error: MeteoraExecutionError = {
+          code: 'BLOCKHASH_EXPIRED',
+          message: 'The handoff expired. No position or transaction history was found for the generated address.',
+          retryable: true,
+        };
+        emitProgress(request, 'expired_before_submit', 0, pending.totalSteps, signatures, urls, error.message, error, null);
+        return result(pending.intentId, 'expired_before_submit', signatures, urls, pending.resourceAddress, null, error);
       }
       pending.status = 'confirmation_unknown';
       pending.updatedAt = now();
@@ -1114,7 +1128,9 @@ export function createMeteoraExecutionController(
 
     let confirmed = 0;
     for (const step of pending.steps) {
-      const inspected = await inspectSignature(dependencies.connection, step.signature, commitment);
+      const inspected = await withTimeout(
+        inspectSignature(dependencies.connection, step.signature, commitment), confirmationTimeoutMs,
+      ).catch(() => 'unknown');
       if (inspected === 'failed') {
         step.status = 'onchain_failed';
         step.errorCode = 'ONCHAIN_FAILED';
@@ -1193,7 +1209,7 @@ export function createMeteoraExecutionController(
       await persistBestEffort(pendingStore, pending);
       const executionError: MeteoraExecutionError = {
         code: 'CONFIRMATION_UNKNOWN',
-        message: 'Submitted steps are confirmed, but unsigned remaining steps cannot be resent automatically.',
+        message: 'Only some steps have saved signatures. Check wallet activity for the remaining steps. Nothing was resent.',
         retryable: true,
       };
       emitProgress(
@@ -1235,7 +1251,7 @@ export function createMeteoraExecutionController(
 
     if (options?.reconcile) {
       try {
-        const reconciled = await options.reconcile(reconcileContext(pending));
+        const reconciled = await withTimeout(Promise.resolve(options.reconcile(reconcileContext(pending))), confirmationTimeoutMs);
         if (reconciled === false) {
           const syncError: MeteoraExecutionError = {
             code: 'SYNC_PENDING',

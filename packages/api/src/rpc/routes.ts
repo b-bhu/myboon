@@ -23,6 +23,7 @@ export type RpcRateLimiter = {
 export type RpcFetch = (input: string | URL, init?: RequestInit) => Promise<Response>
 
 export type RpcRoutesOptions = RpcProxyEndpoints & {
+  observe?: (event: RpcObservation) => void
   fetchImpl?: RpcFetch
   rateLimiter?: RpcRateLimiter
   trustForwardedHeaders?: boolean
@@ -35,24 +36,34 @@ const DEFAULT_BODY_BYTES = 2 * 1024 * 1024
 const DEFAULT_TIMEOUT_MS = 12_000
 const DEFAULT_RESPONSE_BYTES = 8 * 1024 * 1024
 
-export function createRpcRateLimiter(limit = 240, windowMs = 60_000): RpcRateLimiter {
-  const buckets = new Map<string, { startedAt: number; used: number }>()
+// One burst budget per source, shared by HTTP and WS. Refill continuously
+// so a busy NAT can make progress without waiting for a minute boundary.
+export function createRpcRateLimiter(limit = 240, windowMs = 60_000, nowMs = Date.now): RpcRateLimiter {
+  const buckets = new Map<string, { updated: number; tokens: number }>()
+  let sweep = buckets.entries()
   return {
     consume(identity, cost) {
-      const now = Date.now()
+      const now = nowMs()
+      // Amortize expiry. Do not evict active quotas to admit new identities.
+      for (let n = 0; n < 4; n++) {
+        const entry = sweep.next()
+        if (entry.done) {
+          sweep = buckets.entries()
+          break
+        }
+        const [key, bucket] = entry.value
+        if (now - bucket.updated >= windowMs) buckets.delete(key)
+      }
       const current = buckets.get(identity)
-      const bucket = !current || now - current.startedAt >= windowMs
-        ? { startedAt: now, used: 0 }
-        : current
-      if (bucket.used + cost > limit) {
-        buckets.set(identity, bucket)
-        return { ok: false, retryAfterSeconds: Math.max(1, Math.ceil((windowMs - (now - bucket.startedAt)) / 1000)) }
+      if (!current && buckets.size >= 50_000) return { ok: false, retryAfterSeconds: 1 }
+      const available = current
+        ? Math.min(limit, current.tokens + Math.max(0, now - current.updated) * limit / windowMs)
+        : limit
+      if (available < cost) {
+        const waitMs = (cost - available) * windowMs / limit
+        return { ok: false, retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)) }
       }
-      bucket.used += cost
-      buckets.set(identity, bucket)
-      if (buckets.size > 10_000) {
-        for (const [key, item] of buckets) if (now - item.startedAt >= windowMs) buckets.delete(key)
-      }
+      buckets.set(identity, { updated: now, tokens: available - cost })
       return { ok: true, retryAfterSeconds: 0 }
     },
   }
@@ -124,7 +135,10 @@ async function readBody(request: Request, maxBodyBytes: number): Promise<unknown
 
 async function readResponseText(response: Response, maxResponseBytes: number): Promise<string> {
   const declared = response.headers.get('content-length')
-  if (declared && Number(declared) > maxResponseBytes) throw new Error('RPC upstream response is too large')
+  if (declared && Number(declared) > maxResponseBytes) {
+    await response.body?.cancel().catch(() => undefined)
+    throw new OversizedResponse()
+  }
   const reader = response.body?.getReader()
   if (!reader) return ''
   const chunks: Uint8Array[] = []
@@ -136,7 +150,7 @@ async function readResponseText(response: Response, maxResponseBytes: number): P
       total += next.value.byteLength
       if (total > maxResponseBytes) {
         await reader.cancel()
-        throw new Error('RPC upstream response is too large')
+        throw new OversizedResponse()
       }
       chunks.push(next.value)
     }
@@ -152,11 +166,42 @@ async function readResponseText(response: Response, maxResponseBytes: number): P
   return new TextDecoder().decode(bytes)
 }
 
+class OversizedResponse extends Error {}
+
+type RpcObservation = {
+  network: RpcNetwork
+  method: string
+  count: number
+  elapsedMs: number
+  upstreamStatus?: number
+  outcome: 'success' | 'quota' | 'provider' | 'rpc_error' | 'invalid_json' | 'oversized' | 'timeout' | 'transport'
+}
+
+function observeRpc(event: RpcObservation) {
+  if (event.outcome !== 'success' || event.elapsedMs >= 2000 || Math.random() < 0.01) {
+    console.info('[rpc:event]', JSON.stringify(event))
+  }
+}
+
+// Only small public metadata. Account, signature, simulation, submission
+// and batch requests always go straight through, including after mutations.
+const publicReads = new Set(['getSlot', 'getBlockHeight', 'getLatestBlockhash', 'getMinimumBalanceForRentExemption'])
+type ProxyResult = { body: unknown; status: number; headers?: Record<string, string> }
+type PublicReads = Map<string, Promise<ProxyResult>>
+
+function retryHeaders(response: Response): Record<string, string> {
+  const value = response.headers.get('retry-after')?.trim()
+  if (!value) return {}
+  const seconds = /^\d+$/.test(value) ? Number(value) : Math.ceil((Date.parse(value) - Date.now()) / 1000)
+  return Number.isSafeInteger(seconds) && seconds >= 0 ? { 'Retry-After': String(seconds) } : {}
+}
+
 async function proxyRequest(
   request: Request,
   network: RpcNetwork,
   identity: string,
   options: RpcRoutesOptions,
+  reads: PublicReads,
 ): Promise<Response> {
   const id = null
   let payload: unknown
@@ -167,39 +212,75 @@ async function proxyRequest(
   }
   const parsed = parseRpcPayload(payload, network)
   if (!Array.isArray(parsed)) return Response.json(parsed, { status: 400 })
+  const started = Date.now()
+  const method = Array.isArray(payload) ? 'batch' : parsed[0].method
+  const report = (outcome: RpcObservation['outcome'], upstreamStatus?: number) => {
+    const observe = options.observe ?? observeRpc
+    try {
+      observe({ network, method, count: parsed.length, elapsedMs: Date.now() - started, outcome, upstreamStatus })
+    } catch { /* Telemetry must never change a broadcast outcome. */ }
+  }
   const limiter = options.rateLimiter ?? createRpcRateLimiter()
   const quota = limiter.consume(identity, parsed.length)
   if (!quota.ok) {
+    report('quota')
     return Response.json(rpcError(null, -32005, 'RPC rate limit exceeded'), {
       status: 429,
       headers: { 'Retry-After': String(quota.retryAfterSeconds) },
     })
   }
+  const encoded = JSON.stringify(payload)
+  const joinable = publicReads.has(method) && encoded.length <= 2048
+    && Object.keys(parsed[0]).every(key => ['jsonrpc', 'method', 'params', 'id'].includes(key))
+  const key = joinable ? JSON.stringify([network, method, parsed[0].params ?? null, 'params' in parsed[0]]) : ''
+  const pending = key && reads.get(key)
+  const flight = pending || forwardRpc(encoded, network, options, report)
+  if (key && !pending && reads.size < 1024) reads.set(key, flight)
+  try {
+    const result = await flight
+    const body = result.body
+    const response = pending && body && typeof body === 'object' && 'id' in body
+      ? { ...body, id: parsed[0].id } : body
+    return Response.json(response, { status: result.status, headers: result.headers })
+  } finally {
+    if (key && !pending) reads.delete(key)
+  }
+}
+
+async function forwardRpc(
+  encoded: string, network: RpcNetwork, options: RpcRoutesOptions,
+  report: (outcome: RpcObservation['outcome'], upstreamStatus?: number) => void,
+): Promise<ProxyResult> {
   const endpoint = endpointFor(network, options)
+  let status: number | undefined
   const timeout = abortAfter(options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
   try {
     const upstream = await (options.fetchImpl ?? fetch)(endpoint, {
       method: 'POST',
       headers: { accept: 'application/json', 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: encoded,
       signal: timeout.signal,
     })
+    status = upstream.status
     const text = await readResponseText(upstream, options.maxResponseBytes ?? DEFAULT_RESPONSE_BYTES)
     let body: unknown
     try { body = JSON.parse(text) as unknown } catch { body = null }
     if (body === null) {
-      return Response.json(rpcError(null, -32002, 'RPC upstream returned invalid JSON'), { status: 502 })
+      report('invalid_json', status)
+      return { body: rpcError(null, -32002, 'RPC upstream returned invalid JSON'), status: 502, headers: retryHeaders(upstream) }
     }
     const sanitized = sanitizeRpcSecrets(body, rpcEndpointSecrets(endpoint))
     const isJsonRpcEnvelope = Array.isArray(body)
       ? body.length > 0 && body.every((entry) => !!entry && typeof entry === 'object' && (entry as Record<string, unknown>).jsonrpc === '2.0')
       : !!body && typeof body === 'object' && (body as Record<string, unknown>).jsonrpc === '2.0'
-    return Response.json(sanitized, { status: upstream.ok || isJsonRpcEnvelope ? 200 : 502 })
+    const rpcFailure = (Array.isArray(body) ? body : [body]).some(entry => entry?.error)
+    report(!upstream.ok ? 'provider' : rpcFailure ? 'rpc_error' : 'success', status)
+    return { body: sanitized, status: upstream.ok || isJsonRpcEnvelope ? 200 : 502, headers: retryHeaders(upstream) }
   } catch (error) {
-    const message = error instanceof Error && error.name === 'AbortError'
-      ? 'RPC upstream timed out'
-      : 'RPC upstream is unavailable'
-    return Response.json(rpcError(null, -32001, message), { status: 502 })
+    const timedOut = timeout.signal.aborted || (error instanceof Error && error.name === 'AbortError')
+    report(timedOut ? 'timeout' : error instanceof OversizedResponse ? 'oversized' : 'transport', status)
+    const message = timedOut ? 'RPC upstream timed out' : 'RPC upstream is unavailable'
+    return { body: rpcError(null, -32001, message), status: 502 }
   } finally {
     timeout.cancel()
   }
@@ -207,11 +288,12 @@ async function proxyRequest(
 
 export function createRpcRoutes(options: RpcRoutesOptions): Hono {
   const routes = new Hono()
+  const reads: PublicReads = new Map()
   const routeOptions = { ...options, rateLimiter: options.rateLimiter ?? createRpcRateLimiter() }
   const identityFor = (c: Context) => identityFromContext(c, options.trustForwardedHeaders === true)
-  routes.post('/solana', (c) => proxyRequest(c.req.raw, 'solana', identityFor(c), routeOptions))
-  routes.post('/solana-devnet', (c) => proxyRequest(c.req.raw, 'solana-devnet', identityFor(c), routeOptions))
-  routes.post('/polygon', (c) => proxyRequest(c.req.raw, 'polygon', identityFor(c), routeOptions))
+  routes.post('/solana', (c) => proxyRequest(c.req.raw, 'solana', identityFor(c), routeOptions, reads))
+  routes.post('/solana-devnet', (c) => proxyRequest(c.req.raw, 'solana-devnet', identityFor(c), routeOptions, reads))
+  routes.post('/polygon', (c) => proxyRequest(c.req.raw, 'polygon', identityFor(c), routeOptions, reads))
   routes.all('*', (c) => c.json(rpcError(null, -32601, 'RPC route is not available'), 404))
   return routes
 }

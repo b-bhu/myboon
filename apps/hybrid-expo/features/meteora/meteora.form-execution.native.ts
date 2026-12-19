@@ -1,3 +1,4 @@
+import { describeRecoveredExecution } from './meteora.recovery';
 import { confirmedPosition } from './meteora.create-progress';
 import { presetBounds } from './meteora.position-range';
 import { readPoolDepth } from './meteora.pool-depth';
@@ -101,7 +102,7 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
   async getPositionCostEstimate(context, input) {
     if (!context.walletAddress) throw new Error('Connect a Solana wallet to estimate native costs.');
     return positionCostEstimate(await sdk.estimatePositionCostsForRange({
-      poolAddress: context.pool.address, walletAddress: context.walletAddress, cacheKey: context.poolFreshness.servedAt, ...input,
+      poolAddress: context.pool.address, walletAddress: context.walletAddress, cacheKey: context.poolFreshness.servedAt, signal: context.signal, ...input,
     }));
   },
 
@@ -111,12 +112,7 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
 
   async recoverPending(context, onProgress) {
     if (!context.walletAddress) return null;
-    const pending = (await pendingStore.list()).find((candidate) => (
-      candidate.walletAddress === context.walletAddress
-      && candidate.network === 'mainnet-beta'
-      && candidate.poolAddress === context.pool.address
-      && candidate.status !== 'onchain_failed'
-    ));
+    const pending = await pendingStore.findActive(context.walletAddress, 'mainnet-beta');
     if (!pending) return null;
     assertMeteoraWalletNetwork(PACIFIC_ENV === 'testnet' ? 'devnet' : 'mainnet-beta');
     const connection = isExecutionConnection(context.connection)
@@ -139,6 +135,7 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
     const result = await controller.recover(pending, {
       walletAddress: context.walletAddress,
       network: 'mainnet-beta',
+      inspectCreate: (record) => sdk.inspectPreparedCreate(record),
       reconcile: (reconcileContext) => sdk.isExecutionResourceVisible({
         action: reconcileContext.action,
         poolAddress: reconcileContext.poolAddress,
@@ -146,17 +143,21 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
       }),
       onProgress: (progress) => onProgress?.(executionUpdate(progress)),
     });
-    if (result.status === 'complete' && pending.action === 'close_position' && pending.resourceAddress) {
+    if (result.status === 'complete' && ['close_position', 'create_position', 'zap_in'].includes(pending.action) && pending.resourceAddress) {
       meteoraPositionSync.confirmed({
         wallet: pending.walletAddress, pool: pending.poolAddress, address: pending.resourceAddress,
-        state: 'closed', signature: result.signatures.at(-1),
+        state: pending.action === 'close_position' ? 'closed' : 'opened', signature: result.signatures.at(-1),
       });
       notifyWalletDataChanged();
     }
-    return normalizeExecutionResult(result);
+    const outcome = result.status === 'expired_before_submit'
+      ? { state: 'cancelled' as const, message: result.error!.message }
+      : normalizeExecutionResult(result);
+    return describeRecoveredExecution(pending, context.pool.address, outcome);
   },
 
   async preparePosition(context, draft, onAutoFillQuote) {
+    if (context.signal?.aborted) throw context.signal.reason ?? new Error('Preview cancelled');
     const validation = validateMeteoraPositionDraft({ draft, tokenX: context.pool.tokenX, tokenY: context.pool.tokenY });
     if (!validation.valid) {
       throw new MeteoraClientError('INVALID_ARGUMENT', validation.amountXError ?? validation.amountYError ?? validation.rangeError ?? validation.blockerLabel ?? 'Fix position inputs');
@@ -180,7 +181,7 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
         range,
         inputToken: hasX ? 'x' : 'y',
         amount: hasX ? draft.amountX : draft.amountY,
-      }, onAutoFillQuote);
+      }, onAutoFillQuote, context.signal);
     } else {
       sourcePreview = await sdk.previewCreatePosition(createManualPositionRequest({
         poolAddress: context.pool.address,
@@ -305,12 +306,13 @@ async function normalizePreview(
   context: MeteoraPrepareContext,
   draft: SharedPreview,
 ): Promise<MeteoraPhaseTwoPreview> {
+  if (context.signal?.aborted) throw context.signal.reason ?? new Error('Preview cancelled');
   // These reads use the same immutable preview. Starting the two SDK reads
   // together also lets the pool loader share its in-flight refresh.
   const [balances, prepared, allocation] = await Promise.all([
     context.walletAddress ? readBalances(context.walletAddress, draft) : { x: null, y: null },
     draft.kind === 'create_position' && context.walletAddress
-      ? sdk.prepareCreatePositionForReview({ walletAddress: context.walletAddress, preview: draft })
+      ? sdk.prepareCreatePositionForReview({ walletAddress: context.walletAddress, preview: draft, signal: context.signal })
       : null,
     draft.kind === 'create_position' ? sdk.getStrategyAllocation(draft).catch(() => null) : null,
   ]);
@@ -566,7 +568,7 @@ function operationState(stage: MeteoraExecutionStage): MeteoraExecutionUpdate['s
   if (stage === 'building' || stage === 'validation') return 'building';
   if (stage === 'simulating') return 'simulating';
   if (stage === 'awaiting_wallet') return 'awaiting_wallet';
-  if (stage === 'submitted') return 'submitted';
+  if (stage === 'submitted' || stage === 'confirmation_unknown') return 'submitted';
   if (stage === 'confirming') return 'confirming';
   if (stage === 'confirmed_syncing') return 'syncing';
   if (stage === 'complete') return 'success';

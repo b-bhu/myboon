@@ -21,6 +21,7 @@ import { Connection, Keypair, PublicKey, type AccountInfo, type Transaction } fr
 import BN from 'bn.js'
 import Decimal from 'decimal.js'
 import { METEORA_DLMM_PROGRAM_IDS } from './config.js'
+import { retryAfterMs } from './retry-after.js'
 import { MeteoraClientError } from './errors.js'
 import { createMeteoraPoolLoader } from './pool-loader.js'
 import {
@@ -74,39 +75,57 @@ type PositionRead = {
   activeBin: Awaited<ReturnType<DlmmPool['getActiveBin']>>
   readAt: number
 }
-// Only join the steps of a freshly created draft. Review completion and
-// signing always check the live pair independently of these reads.
+// Reuse only for editing. Review and signing each recheck the live pair.
 const DRAFT_READ_MS = 2_000
 
-// web3.js retries throttling, but the RPC gateway can also return 502 when
-// its provider sends an empty or non-JSON response. Inspect the method only
-// on failure. Never replay a submission, unknown payload or mixed batch.
-function canRetryRpcRead(body: unknown): boolean {
-  if (typeof body !== 'string') return false
+function checkPreparation(signal?: AbortSignal) {
+  if (signal?.aborted) throw signal.reason ?? new Error('Position preparation cancelled')
+}
+
+// Never replay submissions, unknown payloads, or mixed batches.
+function retryableMethod(body: unknown): string | null {
+  if (typeof body !== 'string') return null
   try {
     const payload = JSON.parse(body)
     const calls = Array.isArray(payload) ? payload : [payload]
-    return calls.length > 0 && calls.every(call =>
+    if (calls.length && calls.every(call =>
       call?.jsonrpc === '2.0' && typeof call.method === 'string'
-      && (/^get[A-Z]/.test(call.method) || call.method === 'simulateTransaction'))
-  } catch {
-    return false
-  }
+      && (/^get[A-Z][a-zA-Z0-9]*$/.test(call.method) || call.method === 'simulateTransaction'))) {
+      return calls.length > 1 ? 'batch' : calls[0].method
+    }
+  } catch { /* Unknown payload */ }
+  return null
 }
 
 function meteoraRpcFetch(fetcher: typeof fetch): typeof fetch {
   return async (url, init) => {
-    const response = await fetcher(url, init)
-    if (response.status !== 502 || !canRetryRpcRead(init?.body) || init?.signal?.aborted) return response
-    await response.body?.cancel().catch(() => undefined)
-    await new Promise(resolve => setTimeout(resolve, 250 + Math.random() * 250))
-    if (init?.signal?.aborted) throw init.signal.reason ?? new Error('RPC request cancelled')
-    const retry = await fetcher(url, init)
-    if (retry.status === 502) {
-      await retry.body?.cancel().catch(() => undefined)
-      throw new MeteoraClientError('UPSTREAM_UNAVAILABLE', 'Solana data is temporarily unavailable. Refresh and try again.', 502)
+    for (let attempt = 0; ; attempt++) {
+      let response: Response | undefined
+      let cause: unknown
+      try {
+        response = await fetcher(url, init)
+        if (![429, 502, 503, 504].includes(response.status)) return response
+      } catch (error) {
+        cause = error
+      }
+      const method = retryableMethod(init?.body)
+      if (!method || init?.signal?.aborted) {
+        if (response) return response
+        throw cause
+      }
+      await response?.body?.cancel?.().catch(() => undefined)
+      const hint = retryAfterMs(response?.headers.get('Retry-After') ?? null)
+      if (attempt || hint > 2_000) {
+        const status = response?.status ?? null
+        throw new MeteoraClientError(
+          status === 429 ? 'UPSTREAM_RATE_LIMITED' : 'UPSTREAM_UNAVAILABLE',
+          `Solana data is temporarily unavailable (${method}, ${status ?? 'network'}). Refresh and try again.`,
+          status, cause,
+        )
+      }
+      await new Promise(resolve => setTimeout(resolve, Math.max(hint, 250) + Math.random() * 250))
+      if (init?.signal?.aborted) throw init.signal.reason ?? new Error('RPC request cancelled')
     }
-    return retry
   }
 }
 
@@ -187,9 +206,13 @@ export class MeteoraSdkClient {
     pool: DlmmPool
     builtBin: number
   }>()
-  private readonly positionCostEstimates = new Map<string, Promise<MeteoraCreatePositionCostEstimate>>()
+  private readonly positionCostEstimates = new Map<string, {
+    value: Promise<MeteoraCreatePositionCostEstimate>
+    at: number
+    signal?: AbortSignal
+  }>()
   private draftReads = new WeakMap<MeteoraExecutionPoolState, PositionRead>()
-  private rangeState?: MeteoraExecutionPoolState
+  private latestDraft?: { address: string; at: number; value: Promise<PositionRead> }
   private rentEstimate?: { bins: number; at: number; value: Promise<number> }
   private readonly pools = createMeteoraPoolLoader<DlmmPool>((poolAddress) => (
     DLMM.create(this.connection, assertPublicKey(poolAddress, 'poolAddress'), { cluster: this.network })
@@ -206,6 +229,7 @@ export class MeteoraSdkClient {
       {
         commitment: 'confirmed',
         wsEndpoint: config.rpcWsUrl,
+        disableRetryOnRateLimit: true, // Only the read-aware wrapper may retry.
         fetch: meteoraRpcFetch(config.fetch ?? ((url, init) => globalThis.fetch(url, init))),
       },
     )
@@ -216,7 +240,7 @@ export class MeteoraSdkClient {
   clearPoolCache(): void {
     this.preparedPositions = new WeakMap()
     this.draftReads = new WeakMap()
-    this.rangeState = undefined
+    this.latestDraft = undefined
     this.rentEstimate = undefined
     this.pools.clear()
     this.positionCostEstimates.clear()
@@ -355,19 +379,38 @@ export class MeteoraSdkClient {
   }
 
   async getExecutionPoolState(poolAddress: string): Promise<MeteoraExecutionPoolState> {
-    const state = await this.readPositionState(poolAddress)
-    // The default range and its display-only reserve estimate are requested
-    // in successive renders. A later deposit still starts with a fresh read.
-    this.rangeState = state
+    return this.readPositionState(poolAddress, true)
+  }
+
+  private positionRead(address: string, refresh = false): Promise<PositionRead> {
+    const prior = this.latestDraft
+    const at = Date.now()
+    if (!refresh && prior?.address === address && at >= prior.at && at - prior.at < DRAFT_READ_MS) {
+      return prior.value
+    }
+    const value = this.getFreshPool(address).then(async pool => {
+      const activeBin = await pool.getActiveBin()
+      // Start the reuse window when the bin arrives. Otherwise a slow first
+      // load forces another identical read just to turn the quote into a draft.
+      const readAt = Date.now()
+      if (this.latestDraft?.value === value) this.latestDraft.at = readAt
+      return { pool, activeBin, readAt }
+    })
+    this.latestDraft = { address, at, value }
+    void value.catch(() => {
+      if (this.latestDraft?.value === value) this.latestDraft = undefined
+    })
+    return value
+  }
+
+  private draftState(read: PositionRead) {
+    const state = this.stateFromActiveBin(read.pool, read.activeBin)
+    this.draftReads.set(state, read)
     return state
   }
 
-  private async readPositionState(poolAddress: string) {
-    const pool = await this.getFreshPool(poolAddress)
-    const activeBin = await pool.getActiveBin()
-    const state = this.stateFromActiveBin(pool, activeBin)
-    this.draftReads.set(state, { pool, activeBin, readAt: Date.now() })
-    return state
+  private async readPositionState(poolAddress: string, refresh = false) {
+    return this.draftState(await this.positionRead(poolAddress, refresh))
   }
 
   private recentRead(state: MeteoraExecutionPoolState, address: string) {
@@ -484,9 +527,7 @@ export class MeteoraSdkClient {
     // Never trust a caller-supplied pool snapshot. Only reuse a matching
     // live SDK read from this instance, rebuilding state from the SDK data.
     const read = autoFill && this.recentRead(autoFill.poolState, request.poolAddress)
-    const state = read ? this.stateFromActiveBin(read.pool, read.activeBin)
-      : await this.readPositionState(request.poolAddress)
-    if (read) this.draftReads.set(state, read)
+    const state = read ? this.draftState(read) : await this.readPositionState(request.poolAddress)
     return createPositionPreview(state, request, {
       defaults: this.executionDefaults,
       now,
@@ -494,10 +535,9 @@ export class MeteoraSdkClient {
   }
 
   async quoteAutoFill(input: MeteoraAutoFillRequest): Promise<MeteoraAutoFillQuote> {
-    const pool = await this.getFreshPool(input.poolAddress)
-    const activeBin = await pool.getActiveBin()
-    const state = this.stateFromActiveBin(pool, activeBin)
-    this.draftReads.set(state, { pool, activeBin, readAt: Date.now() })
+    const read = await this.positionRead(input.poolAddress)
+    const { activeBin } = read
+    const state = this.draftState(read)
     const range = createZapInPreview(state, {
       poolAddress: input.poolAddress,
       strategy: input.strategy,
@@ -624,6 +664,7 @@ export class MeteoraSdkClient {
    * position rent and maximum base network fee only.
    */
   async estimateCreatePositionCosts(input: {
+    signal?: AbortSignal
     walletAddress: string
     preview: MeteoraCreatePositionPreview
   }): Promise<MeteoraCreatePositionCostEstimate> {
@@ -641,11 +682,14 @@ export class MeteoraSdkClient {
 
   /** Price the actual deposit before starting the user's review window. */
   async prepareCreatePositionForReview(input: {
+    signal?: AbortSignal
     walletAddress: string
     preview: MeteoraCreatePositionPreview
   }) {
     const { estimate, bundle, pool, builtBin } = await this.priceCreatePosition(input, 'review')
+    checkPreparation(input.signal)
     const state = await this.poolState(pool)
+    checkPreparation(input.signal)
     const draft = input.preview
     assertPoolStateCompatible(draft, state)
     this.assertBuildBinCompatible(draft, builtBin, state.activeBinId)
@@ -700,10 +744,12 @@ export class MeteoraSdkClient {
   }
 
   private async priceCreatePosition(input: {
+    signal?: AbortSignal
     walletAddress: string
     preview: MeteoraCreatePositionPreview
   }, phase: 'estimate' | 'review' | 'execute') {
     assertPreviewUsable(input.preview)
+    checkPreparation(input.signal)
     const state = input.preview.poolState
     const read = phase === 'execute' ? undefined : this.recentRead(state, state.poolAddress)
     const poolReady = read ? Promise.resolve(read.pool) : this.getFreshPool(state.poolAddress)
@@ -723,6 +769,7 @@ export class MeteoraSdkClient {
     // quote and the pricing blockhash are independent of transaction assembly.
     const feesReady = Promise.all([bundleReady, this.connection.getLatestBlockhash('confirmed')])
       .then(([bundle, blockhash]) => {
+        checkPreparation(input.signal)
         const payer = assertPublicKey(input.walletAddress, 'walletAddress')
         return Promise.all(bundle.transactions.map(async (transaction) => {
           transaction.recentBlockhash = blockhash.blockhash
@@ -735,6 +782,7 @@ export class MeteoraSdkClient {
       this.positionRent(input.preview.range.binCount, phase === 'execute'),
       bundleReady, poolReady, quoteReady, feesReady,
     ])
+    checkPreparation(input.signal)
     const builtBin = pool.lbPair.activeId
     const ataProgram = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'
     const ataCreations = bundle.transactions.flatMap((transaction) => transaction.instructions)
@@ -776,16 +824,20 @@ export class MeteoraSdkClient {
     depositMode?: 'two_token' | 'single_sided'
     inputToken?: 'x' | 'y'
     cacheKey?: string
+    signal?: AbortSignal
   }): Promise<MeteoraCreatePositionCostEstimate> {
-    const key = JSON.stringify(input)
+    const { signal, ...params } = input
+    checkPreparation(signal)
+    const key = JSON.stringify(params)
     const existing = this.positionCostEstimates.get(key)
-    if (existing) return existing
-    let estimate: Promise<MeteoraCreatePositionCostEstimate>
-    const warm = this.rangeState && this.recentRead(this.rangeState, input.poolAddress)
-    const source = warm ? Promise.resolve(this.stateFromActiveBin(warm.pool, warm.activeBin))
+    const at = Date.now()
+    if (existing && !existing.signal?.aborted && (!existing.signal || existing.signal === signal)
+      && at >= existing.at && at - existing.at < 30_000) return existing.value
+    const source = this.latestDraft?.address === input.poolAddress
+      ? this.readPositionState(input.poolAddress)
       : this.getExecutionPoolState(input.poolAddress)
-    estimate = source.then((state) => {
-      if (warm) this.draftReads.set(state, warm)
+    const estimate = source.then((state) => {
+      checkPreparation(signal)
       const preview = createPositionPreview(state, input.depositMode === 'single_sided'
         ? {
           poolAddress: input.poolAddress,
@@ -803,18 +855,24 @@ export class MeteoraSdkClient {
           tokenXAmount: atomicToDecimal('1', state.tokenX.decimals),
           tokenYAmount: atomicToDecimal('1', state.tokenY.decimals),
         })
-      return this.estimateCreatePositionCosts({ walletAddress: input.walletAddress, preview })
+      return this.estimateCreatePositionCosts({ walletAddress: input.walletAddress, preview, signal })
     }).then((result) => {
       // An unavailable fee or rent is retryable; keep concurrent reads joined
       // but do not make a later Retry reuse the same incomplete result.
-      if ((!result.complete || result.maximumNetworkFeeLamports === null)
-        && this.positionCostEstimates.get(key) === estimate) this.positionCostEstimates.delete(key)
+      const entry = this.positionCostEstimates.get(key)
+      if (entry?.value === estimate) {
+        if (!result.complete || result.maximumNetworkFeeLamports === null) this.positionCostEstimates.delete(key)
+        else entry.signal = undefined
+      }
       return result
     }).catch((cause) => {
-      if (this.positionCostEstimates.get(key) === estimate) this.positionCostEstimates.delete(key)
+      if (this.positionCostEstimates.get(key)?.value === estimate) this.positionCostEstimates.delete(key)
       throw cause
     })
-    this.positionCostEstimates.set(key, estimate)
+    if (this.positionCostEstimates.size >= 32) {
+      this.positionCostEstimates.delete(this.positionCostEstimates.keys().next().value!)
+    }
+    this.positionCostEstimates.set(key, { value: estimate, at, signal })
     return estimate
   }
 
@@ -1051,6 +1109,37 @@ export class MeteoraSdkClient {
   async getPosition(poolAddress: string, positionAddress: string): Promise<LbPosition> {
     const pool = await this.getPool(poolAddress)
     return pool.getPosition(assertPublicKey(positionAddress, 'positionAddress'))
+  }
+
+  /** A missing signature needs stronger evidence than the post-confirmation UI check. */
+  async inspectPreparedCreate(input: {
+    resourceAddress: string | null
+    walletAddress: string
+    poolAddress: string
+    preparedLastValidBlockHeight: number | null
+  }): Promise<'visible' | 'expired_absent' | 'unknown'> {
+    if (!input.resourceAddress) return 'unknown'
+    try {
+      const address = assertPublicKey(input.resourceAddress, 'resourceAddress')
+      // Pin both reads past expiry even when the gateway load-balances RPC nodes.
+      const { absoluteSlot, blockHeight } = await this.connection.getEpochInfo('finalized')
+      const config = { commitment: 'finalized' as const, minContextSlot: absoluteSlot }
+      const account = await this.connection.getAccountInfoAndContext(address, config)
+      if (!Number.isSafeInteger(absoluteSlot) || !(account.context.slot >= absoluteSlot)) return 'unknown'
+      if (account.value !== null) {
+        const position = await this.getVerifiedPosition(input.poolAddress, input.resourceAddress)
+        return position.positionData.owner.toBase58() === input.walletAddress ? 'visible' : 'unknown'
+      }
+      const expiry = input.preparedLastValidBlockHeight
+      if (expiry === null || expiry <= 0 || blockHeight === undefined || !Number.isSafeInteger(blockHeight) || !(blockHeight > expiry)) return 'unknown'
+      // An already closed position must not be called an unsubmitted create.
+      const history = await this.connection.getSignaturesForAddress(
+        address, { limit: 1, minContextSlot: account.context.slot }, 'finalized',
+      )
+      return history.length === 0 ? 'expired_absent' : 'unknown'
+    } catch {
+      return 'unknown'
+    }
   }
 
   async isExecutionResourceVisible(input: {

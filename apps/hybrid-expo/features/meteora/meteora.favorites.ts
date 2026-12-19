@@ -86,3 +86,25 @@ export function parseFavorites(raw: string | null | undefined): string[] {
     return [];
   }
 }
+
+/** Preserve star order and per-pool failures. Stop dispatching superseded loads. */
+export async function readFavoritePools<T>(
+  addresses: readonly string[],
+  read: (address: string) => Promise<T>,
+  isCurrent: () => boolean,
+): Promise<PromiseSettledResult<T>[]> {
+  const results: PromiseSettledResult<T>[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < addresses.length && isCurrent()) {
+      const index = next++;
+      try {
+        results[index] = { status: 'fulfilled', value: await read(addresses[index]) };
+      } catch (reason) {
+        results[index] = { status: 'rejected', reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, addresses.length) }, worker));
+  return results;
+}
