@@ -221,7 +221,8 @@ test('returns the exact SDK preview and forwards quote precision', async () => {
   let received: unknown;
   const sdk = sdkWith(
     async () => quote,
-    async (previewRequest) => {
+    async (previewRequest, _now, preparedQuote) => {
+      assert.equal(preparedQuote, quote)
       received = previewRequest;
       return preview;
     },

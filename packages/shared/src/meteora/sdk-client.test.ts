@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import DLMM from '@meteora-ag/dlmm'
+import BN from 'bn.js'
 import { Connection, PublicKey, SystemProgram, Transaction } from '@solana/web3.js'
 import { assertPreviewUsable } from './execution.js'
 import { METEORA_DLMM_PROGRAM_IDS } from './config.js'
@@ -71,6 +72,74 @@ test('claim and close uses a full removal and only reconciles a confirmed absent
   assert.equal(await sdk.isExecutionResourceVisible(remove), false)
 })
 
+test('range estimate, fresh auto-fill, parallel pricing and execution have distinct freshness boundaries', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 18) })
+  const sdk = new MeteoraSdkClient({ rpcUrl: 'http://localhost:8899' })
+  const pubkey = new PublicKey('5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6')
+  const poolAddress = pubkey.toBase58()
+  const walletAddress = 'So11111111111111111111111111111111111111112'
+  const owner = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+  let loads = 0, bins = 0, rents = 0, fees = 0, liveChecks = 0
+  let gate: Promise<void> | undefined
+  let quoting = false, gettingHash = false
+  const pool = {
+    pubkey, lbPair: { activeId: 0, binStep: 100 },
+    program: { account: { lbPair: { fetch: async () => { liveChecks++; return { activeId: 0 } } } } },
+    tokenX: { publicKey: new PublicKey(walletAddress), mint: { decimals: 6 }, owner },
+    tokenY: { publicKey: PublicKey.default, mint: { decimals: 6 }, owner },
+    getActiveBin: async () => {
+      bins++
+      return { binId: 0, pricePerToken: '1', xAmount: new BN(100), yAmount: new BN(100) }
+    },
+    initializePositionAndAddLiquidityByStrategy: async () => {
+      await gate
+      return new Transaction().add({
+        programId: new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),
+        keys: [], data: Buffer.alloc(0),
+      })
+    },
+    quoteCreatePosition: async () => {
+      quoting = true
+      return { positionReallocCost: 0, binArrayCost: 0, bitmapExtensionCost: 0 }
+    },
+  }
+  t.mock.method(DLMM, 'create', async () => { loads++; return pool })
+  t.mock.method(sdk.connection, 'getMinimumBalanceForRentExemption', async () => { rents++; return 1000 })
+  t.mock.method(sdk.connection, 'getLatestBlockhash', async () => { gettingHash = true; return { blockhash: poolAddress } })
+  t.mock.method(sdk.connection, 'getFeeForMessage', async () => { fees++; return { value: 10000 } })
+  const range = { kind: 'manual' as const, minPrice: '0.98', maxPrice: '1.02' }
+  await sdk.getExecutionPoolState(poolAddress)
+  const initial = await sdk.estimatePositionCostsForRange({ poolAddress, walletAddress, strategy: 'spot', ...range })
+  assert.equal(initial.complete, true)
+  assert.deepEqual([loads, bins, rents], [1, 1, 1])
+
+  const quote = await sdk.quoteAutoFill({ poolAddress, strategy: 'spot', inputToken: 'x', amount: '1', range })
+  const request = { poolAddress, range, strategy: 'spot' as const, depositMode: 'two_token' as const,
+    tokenXAmount: quote.tokenXAmount, tokenYAmount: quote.tokenYAmount }
+  const draft = await sdk.previewCreatePosition(request, undefined, quote)
+  assert.deepEqual([loads, bins], [2, 2])
+  let release!: () => void
+  gate = new Promise(resolve => { release = resolve })
+  quoting = gettingHash = false
+  const reviewing = sdk.prepareCreatePositionForReview({ walletAddress, preview: draft })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(quoting && gettingHash, 'both requests start before assembly finishes')
+  release()
+  const { preview, estimate } = await reviewing
+  assert.deepEqual([loads, bins, rents, fees], [2, 3, 1, 2])
+  await sdk.buildReviewedPosition({ walletAddress, preview, reviewed: estimate })
+  assert.deepEqual([loads, liveChecks, rents, fees], [3, 1, 2, 3])
+
+  t.mock.timers.tick(2100)
+  await sdk.previewCreatePosition(request, undefined, quote)
+  assert.equal(loads, 4)
+  sdk.clearPoolCache()
+  pool.tokenY.owner = new PublicKey('TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
+  const unsupported = await sdk.estimatePositionCostsForRange({ poolAddress, walletAddress, strategy: 'spot', ...range })
+  assert.equal(unsupported.complete, false)
+  assert.equal(unsupported.tokenAccountRentLamports, null)
+})
+
 test('slow create pricing gets a fresh review window and reuses only the wallet-bound unsigned build', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 18) })
   const sdk = new MeteoraSdkClient({ rpcUrl: 'http://localhost:8899' })
@@ -116,9 +185,9 @@ test('slow create pricing gets a fresh review window and reuses only the wallet-
     return result.preview
   }
   const preview = await prepare()
-  assert.equal(reads, 3)
+  assert.equal(reads, 2) // One draft read, then one authoritative post-build refresh.
   const bundle = await sdk.buildCreatePositionFromPreview({ walletAddress, preview })
-  assert.equal(reads, 4)
+  assert.equal(reads, 3) // A live pair check still gates execution.
   assert.equal(builds, 1)
   assert.equal(bundle.plan?.previewId, preview.previewId)
   assert.equal(bundle.plan?.expiresAt, preview.expiresAt)

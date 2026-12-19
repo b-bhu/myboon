@@ -146,5 +146,5 @@ export async function prepareAutoFillPosition(
     depositMode: 'two_token',
     tokenXAmount: quote.tokenXAmount,
     tokenYAmount: quote.tokenYAmount,
-  });
+  }, undefined, quote);
 }

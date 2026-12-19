@@ -69,6 +69,14 @@ import type {
 } from './types.js'
 
 type DlmmPool = Awaited<ReturnType<typeof DLMM.create>>
+type PositionRead = {
+  pool: DlmmPool
+  activeBin: Awaited<ReturnType<DlmmPool['getActiveBin']>>
+  readAt: number
+}
+// Only join the steps of a freshly created draft. Review completion and
+// signing always check the live pair independently of these reads.
+const DRAFT_READ_MS = 2_000
 
 // web3.js retries throttling, but the RPC gateway can also return 502 when
 // its provider sends an empty or non-JSON response. Inspect the method only
@@ -180,6 +188,9 @@ export class MeteoraSdkClient {
     builtBin: number
   }>()
   private readonly positionCostEstimates = new Map<string, Promise<MeteoraCreatePositionCostEstimate>>()
+  private draftReads = new WeakMap<MeteoraExecutionPoolState, PositionRead>()
+  private rangeState?: MeteoraExecutionPoolState
+  private rentEstimate?: { bins: number; at: number; value: Promise<number> }
   private readonly pools = createMeteoraPoolLoader<DlmmPool>((poolAddress) => (
     DLMM.create(this.connection, assertPublicKey(poolAddress, 'poolAddress'), { cluster: this.network })
   ))
@@ -204,6 +215,9 @@ export class MeteoraSdkClient {
 
   clearPoolCache(): void {
     this.preparedPositions = new WeakMap()
+    this.draftReads = new WeakMap()
+    this.rangeState = undefined
+    this.rentEstimate = undefined
     this.pools.clear()
     this.positionCostEstimates.clear()
   }
@@ -341,8 +355,27 @@ export class MeteoraSdkClient {
   }
 
   async getExecutionPoolState(poolAddress: string): Promise<MeteoraExecutionPoolState> {
+    const state = await this.readPositionState(poolAddress)
+    // The default range and its display-only reserve estimate are requested
+    // in successive renders. A later deposit still starts with a fresh read.
+    this.rangeState = state
+    return state
+  }
+
+  private async readPositionState(poolAddress: string) {
     const pool = await this.getFreshPool(poolAddress)
-    return this.poolState(pool)
+    const activeBin = await pool.getActiveBin()
+    const state = this.stateFromActiveBin(pool, activeBin)
+    this.draftReads.set(state, { pool, activeBin, readAt: Date.now() })
+    return state
+  }
+
+  private recentRead(state: MeteoraExecutionPoolState, address: string) {
+    const read = this.draftReads.get(state)
+    if (!read || read.pool.pubkey.toBase58() !== address || state.poolAddress !== address
+      || state.activeBinId !== read.activeBin.binId) return
+    const age = Date.now() - read.readAt
+    return age >= 0 && age < DRAFT_READ_MS ? read : undefined
   }
 
   /**
@@ -381,8 +414,9 @@ export class MeteoraSdkClient {
   async getStrategyAllocation(
     preview: MeteoraCreatePositionPreview,
   ): Promise<MeteoraStrategyBinAllocation[] | null> {
-    const pool = await this.getFreshPool(preview.poolState.poolAddress)
-    const activeBin = await pool.getActiveBin()
+    const read = this.recentRead(preview.poolState, preview.poolState.poolAddress)
+    const pool = read?.pool ?? await this.getFreshPool(preview.poolState.poolAddress)
+    const activeBin = read?.activeBin ?? await pool.getActiveBin()
     if (activeBin.binId !== preview.poolState.activeBinId) return null
     const amounts = toAmountsBothSideByStrategy(
       preview.poolState.activeBinId,
@@ -445,9 +479,15 @@ export class MeteoraSdkClient {
   async previewCreatePosition(
     request: MeteoraCreatePositionRequest,
     now?: Date,
+    autoFill?: MeteoraAutoFillQuote,
   ): Promise<MeteoraCreatePositionPreview> {
-    const pool = await this.getFreshPool(request.poolAddress)
-    return createPositionPreview(await this.poolState(pool), request, {
+    // Never trust a caller-supplied pool snapshot. Only reuse a matching
+    // live SDK read from this instance, rebuilding state from the SDK data.
+    const read = autoFill && this.recentRead(autoFill.poolState, request.poolAddress)
+    const state = read ? this.stateFromActiveBin(read.pool, read.activeBin)
+      : await this.readPositionState(request.poolAddress)
+    if (read) this.draftReads.set(state, read)
+    return createPositionPreview(state, request, {
       defaults: this.executionDefaults,
       now,
     })
@@ -457,6 +497,7 @@ export class MeteoraSdkClient {
     const pool = await this.getFreshPool(input.poolAddress)
     const activeBin = await pool.getActiveBin()
     const state = this.stateFromActiveBin(pool, activeBin)
+    this.draftReads.set(state, { pool, activeBin, readAt: Date.now() })
     const range = createZapInPreview(state, {
       poolAddress: input.poolAddress,
       strategy: input.strategy,
@@ -541,6 +582,13 @@ export class MeteoraSdkClient {
     }
     const pool = await this.getFreshPool(input.preview.poolState.poolAddress)
     assertPoolStateCompatible(input.preview, await this.poolState(pool))
+    return this.buildPositionDraft(pool, input)
+  }
+
+  private async buildPositionDraft(pool: DlmmPool, input: {
+    walletAddress: string
+    preview: MeteoraCreatePositionPreview
+  }): Promise<MeteoraTransactionBundle> {
     const wallet = assertPublicKey(input.walletAddress, 'walletAddress')
     const position = Keypair.generate()
     const transaction = await pool.initializePositionAndAddLiquidityByStrategy({
@@ -579,7 +627,7 @@ export class MeteoraSdkClient {
     walletAddress: string
     preview: MeteoraCreatePositionPreview
   }): Promise<MeteoraCreatePositionCostEstimate> {
-    return (await this.priceCreatePosition(input)).estimate
+    return (await this.priceCreatePosition(input, 'estimate')).estimate
   }
 
   private assertBuildBinCompatible(
@@ -596,7 +644,7 @@ export class MeteoraSdkClient {
     walletAddress: string
     preview: MeteoraCreatePositionPreview
   }) {
-    const { estimate, bundle, pool, builtBin } = await this.priceCreatePosition(input)
+    const { estimate, bundle, pool, builtBin } = await this.priceCreatePosition(input, 'review')
     const state = await this.poolState(pool)
     const draft = input.preview
     assertPoolStateCompatible(draft, state)
@@ -626,7 +674,7 @@ export class MeteoraSdkClient {
     preview: MeteoraCreatePositionPreview
     reviewed: MeteoraCreatePositionCostEstimate
   }): Promise<MeteoraTransactionBundle> {
-    const { bundle, estimate } = await this.priceCreatePosition(input)
+    const { bundle, estimate } = await this.priceCreatePosition(input, 'execute')
     assertPreviewUsable(input.preview)
     if (!estimate.complete || estimate.maximumNetworkFeeLamports === null
       || (Object.keys(estimate) as (keyof MeteoraCreatePositionCostEstimate)[])
@@ -636,17 +684,32 @@ export class MeteoraSdkClient {
     return bundle
   }
 
+  private positionRent(bins: number, executing: boolean) {
+    // Rent depends only on account size on this connection. Reuse the
+    // estimate while editing, never for the final reviewed-cost comparison.
+    const load = () => getPositionRentExemption(this.connection, new BN(bins))
+    if (executing) return load()
+    const prior = this.rentEstimate
+    if (prior?.bins === bins && Date.now() - prior.at < 30_000) return prior.value
+    const value = load()
+    this.rentEstimate = { bins, at: Date.now(), value }
+    void value.catch(() => {
+      if (this.rentEstimate?.value === value) this.rentEstimate = undefined
+    })
+    return value
+  }
+
   private async priceCreatePosition(input: {
     walletAddress: string
     preview: MeteoraCreatePositionPreview
-  }) {
-    const [positionRentLamports, bundle, pool] = await Promise.all([
-      getPositionRentExemption(this.connection, new BN(input.preview.range.binCount)),
-      this.buildCreatePositionFromPreview(input),
-      this.getFreshPool(input.preview.poolState.poolAddress),
-    ])
-    const builtBin = pool.lbPair.activeId
-    const quote = await pool.quoteCreatePosition({
+  }, phase: 'estimate' | 'review' | 'execute') {
+    assertPreviewUsable(input.preview)
+    const state = input.preview.poolState
+    const read = phase === 'execute' ? undefined : this.recentRead(state, state.poolAddress)
+    const poolReady = read ? Promise.resolve(read.pool) : this.getFreshPool(state.poolAddress)
+    const bundleReady = read ? this.buildPositionDraft(read.pool, input)
+      : this.buildCreatePositionFromPreview(input)
+    const quoteReady = poolReady.then(pool => pool.quoteCreatePosition({
       strategy: {
         minBinId: input.preview.range.minBinId,
         maxBinId: input.preview.range.maxBinId,
@@ -655,27 +718,35 @@ export class MeteoraSdkClient {
           ? { singleSidedX: input.preview.amounts.tokenXAtomic !== '0' }
           : {}),
       },
-    })
-    const blockhash = await this.connection.getLatestBlockhash('confirmed')
-    const payer = assertPublicKey(input.walletAddress, 'walletAddress')
-    const fees = await Promise.all(bundle.transactions.map(async (transaction) => {
-      transaction.recentBlockhash = blockhash.blockhash
-      transaction.feePayer = payer
-      const value = await this.connection.getFeeForMessage(transaction.compileMessage(), 'confirmed')
-      return value.value
     }))
+    // Only fee calculation needs the assembled messages. Rent, the account
+    // quote and the pricing blockhash are independent of transaction assembly.
+    const feesReady = Promise.all([bundleReady, this.connection.getLatestBlockhash('confirmed')])
+      .then(([bundle, blockhash]) => {
+        const payer = assertPublicKey(input.walletAddress, 'walletAddress')
+        return Promise.all(bundle.transactions.map(async (transaction) => {
+          transaction.recentBlockhash = blockhash.blockhash
+          transaction.feePayer = payer
+          const value = await this.connection.getFeeForMessage(transaction.compileMessage(), 'confirmed')
+          return value.value
+        }))
+      })
+    const [positionRentLamports, bundle, pool, quote, fees] = await Promise.all([
+      this.positionRent(input.preview.range.binCount, phase === 'execute'),
+      bundleReady, poolReady, quoteReady, feesReady,
+    ])
+    const builtBin = pool.lbPair.activeId
     const ataProgram = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'
     const ataCreations = bundle.transactions.flatMap((transaction) => transaction.instructions)
       .filter((instruction) => instruction.programId.toBase58() === ataProgram).length
     // The SDK's token-account constant is exact for legacy SPL accounts. A
     // Token-2022 account may have extensions, so preserve an unavailable
     // result instead of understating its rent.
-    const mintAccounts = ataCreations > 0
-      ? await this.connection.getMultipleAccountsInfo([pool.tokenX.publicKey, pool.tokenY.publicKey], 'confirmed')
-      : []
-    const token2022 = mintAccounts.some((account) => account?.owner.toBase58() === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb')
+    // DLMM.create already loaded both mint accounts, including their owners.
+    const legacyMints = [pool.tokenX, pool.tokenY].every(token =>
+      token.owner?.toBase58() === 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
     const tokenAccountRentLamports = ataCreations === 0 ? '0'
-      : token2022 ? null : (BigInt(TOKEN_ACCOUNT_FEE_BN.toString()) * BigInt(ataCreations)).toString()
+      : legacyMints ? (BigInt(TOKEN_ACCOUNT_FEE_BN.toString()) * BigInt(ataCreations)).toString() : null
     const estimate: MeteoraCreatePositionCostEstimate = {
       positionRentLamports: String(positionRentLamports),
       positionReallocRentLamports: decimalSolToLamports(quote.positionReallocCost),
@@ -710,7 +781,11 @@ export class MeteoraSdkClient {
     const existing = this.positionCostEstimates.get(key)
     if (existing) return existing
     let estimate: Promise<MeteoraCreatePositionCostEstimate>
-    estimate = this.getExecutionPoolState(input.poolAddress).then((state) => {
+    const warm = this.rangeState && this.recentRead(this.rangeState, input.poolAddress)
+    const source = warm ? Promise.resolve(this.stateFromActiveBin(warm.pool, warm.activeBin))
+      : this.getExecutionPoolState(input.poolAddress)
+    estimate = source.then((state) => {
+      if (warm) this.draftReads.set(state, warm)
       const preview = createPositionPreview(state, input.depositMode === 'single_sided'
         ? {
           poolAddress: input.poolAddress,
