@@ -10,7 +10,7 @@ import {
   type MeteoraAutoFillAmounts,
   type MeteoraPositionDraft,
 } from './meteora.form';
-import { priceForPoolBin, resolveManualRangeForDisplay, type MeteoraExecutionPoolState } from '@myboon/shared/meteora';
+import { METEORA_BETA_MAX_POSITION_BINS, priceForPoolBin, resolveManualRangeForDisplay, type MeteoraExecutionPoolState } from '@myboon/shared/meteora';
 import { isEmptyTokenAmount } from './meteora.position-validation';
 
 export function mergePositionDraftPatch(
@@ -43,26 +43,41 @@ export function rangeBinDeltaPatch(
  * Gesture steps use canonical SDK bin ids once pool state is available. This
  * prevents a rounded display price from snapping outward on the next step.
  */
-export function rangePoolBinDeltaPatch(
+export function rangePoolBinAdjustment(
   draft: MeteoraPositionDraft,
   input: { poolState: MeteoraExecutionPoolState; edge: 'min' | 'max'; deltaBins: number },
-): Partial<MeteoraPositionDraft> {
-  if (!Number.isSafeInteger(input.deltaBins) || input.deltaBins === 0) return {};
+) {
+  if (!Number.isSafeInteger(input.deltaBins) || input.deltaBins === 0) return null;
   try {
     const range = resolveManualRangeForDisplay(
       input.poolState, draft.requestedMinPrice, draft.requestedMaxPrice,
     );
-    const minBinId = input.edge === 'min' ? range.minBinId + input.deltaBins : range.minBinId;
-    const maxBinId = input.edge === 'max' ? range.maxBinId + input.deltaBins : range.maxBinId;
-    if (minBinId >= maxBinId) return {};
+    const movingMin = input.edge === 'min';
+    const widthChange = movingMin ? -input.deltaBins : input.deltaBins;
+    const width = Math.max(2, Math.min(METEORA_BETA_MAX_POSITION_BINS, range.binCount + widthChange));
+    const delta = (width - range.binCount) * (movingMin ? -1 : 1);
+    if (!delta || Math.sign(delta) !== Math.sign(input.deltaBins)) return null;
+    const minBinId = movingMin ? range.minBinId + delta : range.minBinId;
+    const maxBinId = movingMin ? range.maxBinId : range.maxBinId + delta;
+    if (minBinId < (input.poolState.protocolMinBinId ?? -Infinity)
+      || maxBinId > (input.poolState.protocolMaxBinId ?? Infinity)) return null;
     return {
-      preset: 'manual',
-      requestedMinPrice: priceForPoolBin(input.poolState, minBinId),
-      requestedMaxPrice: priceForPoolBin(input.poolState, maxBinId),
+      delta,
+      patch: {
+        preset: 'manual' as const,
+        requestedMinPrice: priceForPoolBin(input.poolState, minBinId),
+        requestedMaxPrice: priceForPoolBin(input.poolState, maxBinId),
+      },
     };
   } catch {
-    return {};
+    return null;
   }
+}
+
+export function rangePoolBinDeltaPatch(
+  draft: MeteoraPositionDraft, input: Parameters<typeof rangePoolBinAdjustment>[1],
+): Partial<MeteoraPositionDraft> {
+  return rangePoolBinAdjustment(draft, input)?.patch ?? {};
 }
 
 /** Translate both canonical edges together, preserving the executable width. */
@@ -74,6 +89,8 @@ export function rangePoolBinShiftPatch(
   if (!Number.isSafeInteger(deltaBins) || deltaBins === 0) return {};
   try {
     const range = resolveManualRangeForDisplay(poolState, draft.requestedMinPrice, draft.requestedMaxPrice);
+    if (range.minBinId + deltaBins < (poolState.protocolMinBinId ?? -Infinity)
+      || range.maxBinId + deltaBins > (poolState.protocolMaxBinId ?? Infinity)) return {};
     return {
       preset: 'manual',
       requestedMinPrice: priceForPoolBin(poolState, range.minBinId + deltaBins),
@@ -338,6 +355,15 @@ export interface MeteoraChartBinViewport {
 
 /** The SDK deliberately bounds read-only bin windows to avoid RPC storms. */
 export const METEORA_POOL_LIQUIDITY_MAX_BINS = 128;
+
+/** Keep the active bin centered and both presets on the same scale. A
+ * distant one-sided selection still gets a bounded, translated viewport. */
+export function centeredBinViewport(selected: MeteoraChartBinViewport, activeBinId: number) {
+  const radius = Math.max(44, activeBinId - selected.minBinId + 5, selected.maxBinId - activeBinId + 5);
+  return Number.isSafeInteger(radius) && radius * 2 + 1 <= METEORA_POOL_LIQUIDITY_MAX_BINS
+    ? { minBinId: activeBinId - radius, maxBinId: activeBinId + radius }
+    : null;
+}
 
 /**
  * Read the full retained viewport, not only the selected range. Otherwise

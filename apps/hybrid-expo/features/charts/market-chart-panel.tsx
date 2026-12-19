@@ -12,7 +12,7 @@ export interface MarketChartPanelProps
   extends Omit<MarketChartProps, 'mode'>,
     Omit<MarketChartToolbarProps, 'price'> {
   /** The price at the left of the toolbar. Defaults to the latest close, formatted. */
-  readonly price?: string;
+  readonly price?: MarketChartToolbarProps['price'];
 }
 
 /**

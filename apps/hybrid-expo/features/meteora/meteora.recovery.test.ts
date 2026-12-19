@@ -1,6 +1,91 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { URL } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import React from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import ts from 'typescript';
 import { createMeteoraRecoveryCoordinator } from './meteora.recovery';
+
+test('Positions recovers on entry and after Manage without sending or clearing a hold automatically', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const { outputText } = ts.transpileModule(readFileSync(new URL('./use-positions-recovery.native.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+  });
+  let checks = 0, releases = 0, updates = 0;
+  let confirm!: () => Promise<void>;
+  let keepChecking!: () => void;
+  let message = '';
+  const timers = new Map<number, () => void>();
+  const transaction = { intentId: 'id', action: 'claim', resourceAddress: 'position', totalSteps: 1, steps: [] };
+  const syncing = { ...transaction, status: 'confirmed_syncing', steps: [{ status: 'confirmed' }] };
+  const mocks: Record<string, unknown> = {
+    react: React, '@/theme': { semantic: { text: {} } },
+    'react-native': { Text: 'Text', Pressable: 'Button', View: 'View',
+      Alert: { alert(_title: string, body: string, choices: { onPress: typeof confirm }[]) {
+        message = body;
+        keepChecking = choices[0].onPress;
+        confirm = choices[1].onPress;
+      } } },
+    '@/features/perps/pacific.config': { PACIFIC_ENV: 'mainnet' },
+    '@/features/wallet/wallet.refresh': { notifyWalletDataChanged() { updates++; } },
+    './meteora.position-sdk.native': { positionSdk: { clearPoolCache() {} } },
+    './meteora.position-sync': {},
+    './meteora.network': { assertMeteoraWalletNetwork() {} },
+    './use-meteora-sheet': { useMeteoraSheet: () => ({ visible: true }) },
+    './meteora.execution': {
+      createNativeMeteoraPendingStorage: () => ({}),
+      createMeteoraPendingStore: () => ({ findActive: async () => releases ? null : transaction }),
+      createMeteoraExecutionController: () => ({
+        recover: async () => ++checks === 1 ? { status: 'complete' } :
+          checks === 2 ? { status: 'confirmation_unknown', pending: transaction } : { status: 'confirmed_syncing', pending: syncing },
+        canReviewHandoff: async () => true,
+        releaseReviewedHandoff: async () => { releases++; return true; },
+      }),
+    },
+  };
+  const loaded = {} as { usePositionsRecovery: (wallet: string, manage: boolean) => { blocked: boolean; notice: React.ReactNode } };
+  runInNewContext(outputText, { React, exports: loaded, require: (name: string) => mocks[name],
+    setTimeout(run: () => void, delay: number) { timers.set(delay, run); return delay; },
+    clearTimeout(delay: number) { timers.delete(delay); },
+  });
+  let blocked = true;
+  function Screen({ manage }: { manage: boolean }) {
+    const state = loaded.usePositionsRecovery('wallet', manage);
+    blocked = state.blocked;
+    return state.notice;
+  }
+  let tree!: ReactTestRenderer;
+  await act(() => { tree = create(React.createElement(Screen, { manage: false })); });
+  assert.equal(blocked, false);
+  assert.equal(updates, 1);
+  await act(() => tree.update(React.createElement(Screen, { manage: true })));
+  assert.equal(checks, 1);
+  await act(() => tree.update(React.createElement(Screen, { manage: false })));
+  assert.equal(checks, 2);
+  assert.equal(blocked, true);
+  await act(() => tree.root.findByType('Button' as never).props.onPress());
+  assert.equal(releases, 0);
+  assert.match(message, /expired/);
+  await act(() => keepChecking());
+  assert.equal(checks, 3);
+  assert.equal(blocked, true);
+  assert.ok(timers.has(2000));
+  await act(() => { timers.get(2000)!(); timers.delete(2000); });
+  assert.equal(checks, 4);
+  assert.equal(releases, 0);
+  assert.ok(timers.has(5000));
+  await act(() => tree.root.findByType('Button' as never).props.onPress());
+  assert.equal(timers.size, 0);
+  assert.match(message, /Every transaction finalized/);
+  assert.doesNotMatch(message, /expired/);
+  await act(async () => confirm());
+  assert.equal(releases, 1);
+  assert.equal(blocked, false);
+  assert.equal(updates, 2);
+  await act(() => tree.unmount());
+});
 
 function fixture() {
   const timers: { run: () => void; cancelled: boolean }[] = [];
@@ -14,9 +99,9 @@ function fixture() {
 }
 
 test('an empty initial lookup does not block recovery after submitted or syncing execution', () => {
-  for (const result of ['submitted', 'syncing']) {
+  for (const result of ['submitted', 'syncing', 'partial']) {
     const { coordinator } = fixture();
-    const initial = coordinator.beginAttempt()!;
+    assert.ok(coordinator.beginAttempt());
     // The initial adapter lookup resolved null while the screen stayed mounted.
     assert.equal(coordinator.beginAttempt(), null);
     const execution = coordinator.beginExecution();
@@ -83,7 +168,7 @@ test('cancelled in-flight lookups can restart, while terminal execution needs no
   const { coordinator } = fixture();
   coordinator.beginAttempt()!.cancel();
   assert.ok(coordinator.beginAttempt(), 'dependency cleanup cannot strand an unfinished lookup');
-  for (const result of ['confirmed', 'cancelled', 'partial', null]) {
+  for (const result of ['confirmed', 'cancelled', null]) {
     assert.equal(coordinator.beginExecution().finish(result), false);
   }
   const execution = coordinator.beginExecution();

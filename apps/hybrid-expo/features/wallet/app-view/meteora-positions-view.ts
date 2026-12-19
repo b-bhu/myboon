@@ -216,3 +216,13 @@ export function rangeYieldText(
   if (pct === null || !Number.isFinite(pct)) return null;
   return `${pct.toFixed(1)}% / 24h`;
 }
+
+export function portfolioTotal(rows: WalletMeteoraPosition[], field: 'balances' | 'unclaimedFees') {
+  let total = 0;
+  for (const row of rows) {
+    const value = row[field]?.totalUsd;
+    if (value == null || !Number.isFinite(value)) return null;
+    total += value;
+  }
+  return total;
+}

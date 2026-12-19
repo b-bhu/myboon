@@ -92,7 +92,7 @@ export function createWalletSummaryRoutes(options: {
   holdings?: typeof readHoldings
   ledger?: typeof readLedger
   /** Reads every Meteora position (#867); production uses the venue's reader. */
-  meteoraPositions?: (solana: string | null) => Promise<MeteoraPositionsResponse>
+  meteoraPositions?: (solana: string | null, signal?: AbortSignal) => Promise<MeteoraPositionsResponse>
   /** Reads every open Phoenix position (#899); production passes the reader on the shared Phoenix upstream. */
   phoenixPositions?: (solana: string | null) => Promise<PerpPositionsResponse>
   /** Lists every active Phoenix take-profit and stop-loss order (#900); production passes the reader on the shared Phoenix upstream. */
@@ -188,7 +188,7 @@ export function createWalletSummaryRoutes(options: {
         { 'Retry-After': String(quota.retryAfterSeconds) },
       )
     }
-    return c.json(await meteoraPositions(solana))
+    return c.json(await meteoraPositions(solana, c.req.raw.signal))
   })
 
   // GET /wallet/phoenix/positions?solana= (#899): read-only, same address

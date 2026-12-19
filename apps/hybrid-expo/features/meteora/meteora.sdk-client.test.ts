@@ -88,10 +88,10 @@ test('zero-decimal Auto-Fill quotes preserve positive whole token amounts', asyn
   const sdk = client()
   const mock = sdk as unknown as {
     getFreshPool: () => Promise<unknown>
-    poolState: () => Promise<MeteoraExecutionPoolState>
+    stateFromActiveBin: () => MeteoraExecutionPoolState
   }
   mock.getFreshPool = async () => ({ getActiveBin: async () => ({ xAmount: new BN(100), yAmount: new BN(100) }) })
-  mock.poolState = async () => ({ ...state, tokenX: { ...state.tokenX, decimals: 0 }, tokenY: { ...state.tokenY, decimals: 0 } })
+  mock.stateFromActiveBin = () => ({ ...state, tokenX: { ...state.tokenX, decimals: 0 }, tokenY: { ...state.tokenY, decimals: 0 } })
   for (const inputToken of ['x', 'y'] as const) {
     const quote = await sdk.quoteAutoFill({
       poolAddress: state.poolAddress, strategy: 'spot', inputToken, amount: '10',

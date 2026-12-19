@@ -17,6 +17,7 @@ import { readPositiveMints } from './meteora.wallet-balances';
 import { METEORA_COLORS } from '@/features/meteora/meteora.theme';
 import {
   keepFavoritePools,
+  readFavoritePools,
   METEORA_FAVORITES_LIMIT,
 } from '@/features/meteora/meteora.favorites';
 import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
@@ -204,8 +205,10 @@ export function MeteoraPoolsScreen() {
       if (clearCache) meteoraClient.clearCache();
       const addresses = favorites.slice(0, METEORA_FAVORITES_LIMIT);
       try {
-        const results = await Promise.allSettled(
-          addresses.map((address) => meteoraClient.getPool(address)),
+        const results = await readFavoritePools(
+          addresses,
+          address => meteoraClient.getPool(address),
+          () => favoritesLoadIdRef.current === id && segmentRef.current === 'favorites',
         );
         if (favoritesLoadIdRef.current !== id || segmentRef.current !== 'favorites') return;
         const loaded: MeteoraPoolSummary[] = [];
@@ -250,6 +253,7 @@ export function MeteoraPoolsScreen() {
   useEffect(() => {
     if (!favoriteMode || !hydrated) return;
     void favoriteLoaderRef.current();
+    return () => { favoritesLoadIdRef.current += 1; };
   }, [favoriteMode, hydrated]);
 
   // #1093, send-back: the store notifies every subscriber, so while the
@@ -480,12 +484,8 @@ export function MeteoraPoolsScreen() {
     setPoolWindow(next);
   }, []);
 
-  // The profile icon opens the Wallet's Meteora view the same way the app's
-  // `openApp=meteora` flow does (#866): Home picks the param up and the
-  // Wallet selects the app view. The old /markets/meteora/profile route is
-  // not part of this flow any more (retired with the Wallet view rebuild).
-  const openWalletMeteora = useCallback(() => {
-    router.navigate({ pathname: '/', params: { openApp: 'meteora' } });
+  const openPositions = useCallback(() => {
+    router.push('/markets/meteora/positions');
   }, [router]);
 
   // #1092: the filter sheet — the badge count from the applied state, the
@@ -583,7 +583,7 @@ export function MeteoraPoolsScreen() {
         onBack={() => router.back()}
         connected={wallet.connected}
         positionCount={positionCount}
-        onOpenProfile={openWalletMeteora}
+        onOpenProfile={openPositions}
         segment={segment}
         onSegmentPress={onPressSegment}
         window={poolWindow}
@@ -610,7 +610,7 @@ export function MeteoraPoolsScreen() {
           message={walletAddress ? 'Retry to check your tokens.' : 'See pools where you hold both tokens.'}
           retryTextStyle={{ color: METEORA.primary, padding: 16 }}
           retry={walletAddress ? { label: 'Retry', onPress: () => setBalanceAttempt(n => n + 1) }
-            : { label: 'Open wallet', onPress: openWalletMeteora }}
+            : { label: 'Open wallet', onPress: () => router.navigate({ pathname: '/', params: { openApp: 'meteora' } }) }}
         />
       ) : favoriteMode && hydrated && favorites.length === 0 ? (
         <View style={styles.favoritesState}>

@@ -1,5 +1,6 @@
+import { raw, amountsFor, matchesReview } from './meteora.manage-amounts';
 import type { MeteoraSdkClient, MeteoraTransactionBundle } from '@myboon/shared/meteora';
-import { ComputeBudgetProgram, PublicKey, type Connection } from '@solana/web3.js';
+import { ComputeBudgetProgram, PublicKey, type Connection, type Transaction } from '@solana/web3.js';
 import {
   ACCOUNT_SIZE, ASSOCIATED_TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync,
   NATIVE_MINT, TOKEN_PROGRAM_ID, unpackAccount,
@@ -16,6 +17,7 @@ export type ManageIntent = {
   claimAndClose: boolean;
 };
 export type ManageEstimate = ManageIntent & {
+  displayOnly?: true;
   asOf: string;
   transactionCount: number;
   mintDecimals: Record<string, number>;
@@ -26,64 +28,13 @@ export type ManageEstimate = ManageIntent & {
   rewards: Amounts;
   tokenDeltas: Amounts;
   remaining: Amounts;
+  positionShares?: string;
   networkLamports: string;
   rentReturnedLamports: string;
   rentRequiredLamports: string;
   temporaryRentLamports: string;
   totalUsd: number | null;
 };
-
-function raw(value: { toString(): string } | undefined): bigint {
-  const digits = value?.toString();
-  if (!digits || !/^\d+$/.test(digits)) throw new Error('Position amounts are unavailable.');
-  return BigInt(digits);
-}
-
-function credit(amounts: Amounts, mint: string, value: bigint) {
-  amounts[mint] = (BigInt(amounts[mint] ?? '0') + value).toString();
-}
-
-function amountsFor(intent: ManageIntent, snapshot: Snapshot) {
-  const { mintX, mintY, rewardMints, data } = snapshot;
-  const principal: Amounts = {};
-  const remaining: Amounts = {};
-  const fees: Amounts = {};
-  const rewards: Amounts = {};
-  if (!data.positionBinData.length || data.positionBinData.length !== data.upperBinId - data.lowerBinId + 1) {
-    throw new Error('Incomplete position range.');
-  }
-  for (const [i, bin] of data.positionBinData.entries()) {
-    const supply = raw(bin.binLiquidity);
-    const shares = raw(bin.positionLiquidity);
-    if (shares > supply || bin.binId !== data.lowerBinId + i) throw new Error('Inconsistent bin balances.');
-    // Burn whole shares first. Each reserve pays out independently per bin.
-    const burn = shares * BigInt(intent.removeBps) / 10_000n;
-    for (const [mint, reserve] of [[mintX, raw(bin.binXAmount)], [mintY, raw(bin.binYAmount)]] as const) {
-      const received = supply ? reserve * burn / supply : 0n;
-      credit(principal, mint, received);
-      const left = supply === burn ? 0n : (reserve - received) * (shares - burn) / (supply - burn);
-      credit(remaining, mint, left);
-    }
-  }
-  if (intent.action !== 'remove_liquidity') {
-    if (![PublicKey.default.toBase58(), intent.wallet].includes(data.feeOwner.toBase58())) {
-      throw new Error('The position pays fees to a different wallet.');
-    }
-    credit(fees, mintX, raw(data.feeX));
-    credit(fees, mintY, raw(data.feeY));
-    for (const [index, reward] of [data.rewardOne, data.rewardTwo].entries()) {
-      const value = raw(reward);
-      const mint = rewardMints[index];
-      if (mint) credit(rewards, mint, value);
-      else if (value) throw new Error('Reward mint is unavailable.');
-    }
-  }
-  const tokenDeltas: Amounts = {};
-  for (const group of [principal, fees, rewards]) {
-    for (const [mint, value] of Object.entries(group)) credit(tokenDeltas, mint, BigInt(value));
-  }
-  return { principal, fees, rewards, tokenDeltas, remaining };
-}
 
 function lamports(value: number | null): bigint {
   if (value === null || !Number.isSafeInteger(value) || value < 0) throw new Error('Network cost is unavailable.');
@@ -103,7 +54,7 @@ async function costsFor(
   const removed = new Set<number>();
   const created = new Map<string, PublicKey>();
   let unwrap = false;
-  let network = 0n;
+  const messages: ReturnType<Transaction['compileMessage']>[] = [];
   for (const tx of bundle.transactions) {
     const message = tx.compileMessage();
     if (message.header.numRequiredSignatures !== 1 || !message.accountKeys[0]?.equals(owner)) throw unsupported;
@@ -148,7 +99,7 @@ async function costsFor(
       }
       seen.add(layout.name);
     }
-    network += lamports((await connection.getFeeForMessage(message, 'confirmed')).value);
+    messages.push(message);
   }
   if (action !== 'claim' && snapshot.data.positionBinData.some(bin =>
     raw(bin.positionLiquidity) > 0n && !removed.has(bin.binId))) throw unsupported;
@@ -160,60 +111,71 @@ async function costsFor(
   let required = 0n;
   let temporary = 0n;
   if (unwrap && !created.has(wrapped.toBase58())) throw unsupported;
-  if (created.size) {
-    const addresses = [...created.values()];
-    const accounts = await connection.getMultipleAccountsInfo(addresses, 'confirmed');
-    if (accounts.length !== addresses.length) throw unsupported;
-    let missing = 0;
-    for (const [i, address] of addresses.entries()) {
-      const account = accounts[i];
-      if (unwrap && address.equals(wrapped)) {
-        // Temporary wrapping rent cancels out. Existing wrapped funds would
-        // also be unwrapped, so require a separate review of that balance.
-        if (account) {
-          if (unpackAccount(address, account).amount !== 0n) throw unsupported;
-          returned += lamports(account.lamports);
-        } else {
-          temporary = lamports(await connection.getMinimumBalanceForRentExemption(ACCOUNT_SIZE));
-        }
-      } else if (!account) missing++;
-    }
-    if (missing) required = BigInt(missing) * lamports(await connection.getMinimumBalanceForRentExemption(ACCOUNT_SIZE));
+  const addresses = [...created.values()];
+  const [fees, accounts] = await Promise.all([
+    Promise.all(messages.map(message => connection.getFeeForMessage(message, 'confirmed'))),
+    addresses.length ? connection.getMultipleAccountsInfo(addresses, 'confirmed') : [],
+  ]);
+  const network = fees.reduce((total, fee) => total + lamports(fee.value), 0n);
+  if (accounts.length !== addresses.length) throw unsupported;
+  const rent = accounts.some(account => account === null) ? lamports(await connection.getMinimumBalanceForRentExemption(ACCOUNT_SIZE)) : 0n;
+  for (const [i, address] of addresses.entries()) {
+    const account = accounts[i];
+    if (unwrap && address.equals(wrapped)) {
+      // Existing wrapped funds would also be unwrapped.
+      if (account) {
+        if (unpackAccount(address, account).amount !== 0n) throw unsupported;
+        returned += lamports(account.lamports);
+      } else temporary = rent;
+    } else if (!account) required += rent;
   }
   return { temporaryRentLamports: String(temporary), networkLamports: String(network), rentReturnedLamports: String(returned), rentRequiredLamports: String(required) };
 }
 
 export async function quoteManage(
-  sdk: Pick<MeteoraSdkClient, 'programId' | 'readManagePosition' | 'buildClaim' | 'buildRemoveLiquidity' | 'buildClosePosition'>,
+  sdk: Pick<MeteoraSdkClient, 'programId' | 'readManagePosition' | 'buildRemoveLiquidity'>,
   connection: Connection, intent: ManageIntent, previous?: ManageEstimate,
+  range?: Pick<ManageEstimate, 'lowerBinId' | 'upperBinId'>,
 ) {
   const { wallet, poolAddress, positionAddress, action, removeBps, claimAndClose } = intent;
   if (!Number.isInteger(removeBps) || removeBps < 0 || removeBps > 10000 || (action === 'claim') !== (removeBps === 0)
     || (action === 'close_position') !== claimAndClose || (claimAndClose && removeBps !== 10000)) {
     throw new Error('Invalid position action.');
   }
-  const asOf = new Date().toISOString();
-  const snapshot = await sdk.readManagePosition(poolAddress, positionAddress);
+  const started = Date.now();
+  const input = { walletAddress: wallet, poolAddress, positionAddress };
+  const remove = (fromBinId: number, toBinId: number) =>
+    sdk.buildRemoveLiquidity({ ...input, removeBps, claimAndClose, fromBinId, toBinId });
+  // Only the unsigned review may use the list's range to start the SDK build
+  // alongside the position read. It is discarded on mismatch or empty close.
+  // The signing path always verifies first and constructs a new transaction.
+  const reading = sdk.readManagePosition(poolAddress, positionAddress, previous ? undefined : { wallet });
+  const preview = !previous && range && action !== 'claim'
+    ? remove(range.lowerBinId, range.upperBinId).then(bundle => ({ bundle }), error => ({ error }))
+    : undefined;
+  const snapshot = await reading;
   const { owner, lowerBinId, upperBinId } = snapshot.data;
   if (owner.toBase58() !== wallet) throw new Error('The connected wallet does not own this position.');
+  if (range && (lowerBinId !== range.lowerBinId || upperBinId !== range.upperBinId)) {
+    throw new Error('Position range changed. Refresh the position.');
+  }
   const amounts = amountsFor(intent, snapshot);
-  const input = { walletAddress: wallet, poolAddress, positionAddress };
   // removeLiquidity needs an active bin. An empty account can return its
   // rent directly, but zero token amounts alone do not prove zero shares.
   const emptyClose = claimAndClose && snapshot.data.positionBinData.every(bin => raw(bin.positionLiquidity) === 0n)
     && Object.values(amounts.tokenDeltas).every(amount => BigInt(amount) === 0n);
-  const bundle = action === 'claim' ? await sdk.buildClaim(input)
-    : emptyClose ? await sdk.buildClosePosition(input) : await sdk.buildRemoveLiquidity({
-    ...input, removeBps, claimAndClose, fromBinId: lowerBinId, toBinId: upperBinId,
-  });
+  const prepared = emptyClose ? undefined : await preview;
+  if (prepared && 'error' in prepared) throw prepared.error;
+  const bundle = action === 'claim' ? await snapshot.buildClaim()
+    : emptyClose ? await snapshot.buildClosePosition() : prepared?.bundle ?? await remove(lowerBinId, upperBinId);
   const costs = await costsFor(connection, sdk.programId, intent, snapshot, bundle, emptyClose);
   const estimate: ManageEstimate = {
-    ...intent, asOf, lowerBinId, upperBinId, mintDecimals: snapshot.mintDecimals,
+    ...intent, asOf: new Date().toISOString(), lowerBinId, upperBinId, mintDecimals: snapshot.mintDecimals,
     transactionCount: bundle.transactions.length, ...amounts, ...costs, totalUsd: null,
   };
-  if (Date.now() - Date.parse(asOf) >= 30_000 || (previous && (
+  if (Date.now() - started >= 30_000 || (previous && (
     !(Date.parse(previous.asOf) <= Date.now() && Date.now() - Date.parse(previous.asOf) < 30_000)
-    || JSON.stringify({ ...previous, asOf }) !== JSON.stringify(estimate)
+    || !matchesReview(previous, estimate)
   ))) throw new Error('Position estimate changed or expired. Review the updated amounts.');
   return { estimate, bundle };
 }

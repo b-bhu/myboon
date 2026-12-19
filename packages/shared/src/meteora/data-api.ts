@@ -1,3 +1,4 @@
+import { retryAfterMs } from './retry-after.js'
 import Decimal from 'decimal.js'
 import { METEORA_CACHE_POLICY, METEORA_DATA_API_URL, METEORA_MAX_PAGE_SIZE } from './config.js'
 import { assertSolanaAddress } from './data-validation.js'
@@ -40,6 +41,25 @@ export const METEORA_PAIR_TIERS_LIMIT = 20
 interface CachePolicy {
   freshMs: number
   staleMs: number
+}
+
+interface PendingRead {
+  controller: AbortController
+  readers: number
+  promise: Promise<unknown>
+}
+
+// A disconnected wallet must leave a shared read without cancelling callers
+// still waiting on the same URL. Also interrupt backoff between retries.
+function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new Error('Meteora read cancelled'))
+    const done = () => signal.removeEventListener('abort', abort)
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+    work.then(value => { done(); resolve(value) }, error => { done(); reject(error) })
+  })
 }
 
 interface CacheEntry {
@@ -351,7 +371,7 @@ export class MeteoraDataApiClient {
   private readonly timeoutMs: number
   private readonly maxRetries: number
   private readonly cache = new Map<string, CacheEntry>()
-  private readonly inFlight = new Map<string, Promise<unknown>>()
+  private readonly inFlight = new Map<string, PendingRead>()
 
   constructor(config: MeteoraClientConfig = {}) {
     this.baseUrl = (config.dataApiUrl ?? METEORA_DATA_API_URL).replace(/\/+$/, '')
@@ -364,6 +384,7 @@ export class MeteoraDataApiClient {
 
   clearCache(): void {
     this.cache.clear()
+    this.inFlight.clear()
   }
 
   async listPools(query: MeteoraPoolQuery = {}): Promise<MeteoraResult<MeteoraPage<MeteoraPoolSummary>>> {
@@ -598,6 +619,7 @@ export class MeteoraDataApiClient {
       },
       METEORA_CACHE_POLICY.portfolio,
       query.refresh,
+      undefined, query.signal,
     )
 
     const total = result.data.total ?? {}
@@ -664,6 +686,7 @@ export class MeteoraDataApiClient {
       },
       METEORA_CACHE_POLICY.positions,
       query.refresh,
+      undefined, query.signal,
     )
 
     const items = result.data.positions.map((record) => ({
@@ -879,7 +902,9 @@ export class MeteoraDataApiClient {
     policy: CachePolicy,
     refresh = false,
     validate?: (value: T) => void,
+    signal?: AbortSignal,
   ): Promise<MeteoraResult<T>> {
+    if (signal?.aborted) throw new Error('Meteora read cancelled')
     const url = this.buildUrl(path, query)
     if (refresh) {
       this.cache.delete(url)
@@ -895,12 +920,16 @@ export class MeteoraDataApiClient {
     }
 
     const pending = this.inFlight.get(url)
-    const request = pending ?? this.fetchWithRetry<T>(url)
+    const controller = pending?.controller ?? new AbortController()
+    const request = pending?.promise ?? this.fetchWithRetry<T>(url, controller.signal)
       .then((value) => {
         validate?.(value)
         // An older response must not overwrite a newer post-mutation read.
-        if (this.inFlight.get(url) !== request) return value
+        if (this.inFlight.get(url)?.promise !== request) return value
         const fetchedAt = Date.now()
+        this.cache.delete(url)
+        // Retain a bounded number of pages even across long search sessions.
+        if (this.cache.size >= 128) this.cache.delete(this.cache.keys().next().value!)
         this.cache.set(url, {
           value,
           fetchedAt,
@@ -910,37 +939,50 @@ export class MeteoraDataApiClient {
         return value
       })
       .finally(() => {
-        if (this.inFlight.get(url) === request) this.inFlight.delete(url)
+        if (this.inFlight.get(url)?.promise === request) this.inFlight.delete(url)
       })
 
-    if (!pending) this.inFlight.set(url, request)
+    const read = pending ?? { promise: request, controller, readers: 0 }
+    if (!pending) this.inFlight.set(url, read)
+    read.readers++
 
     try {
-      const value = await request
+      const value = await untilAborted(request, signal)
       const fetchedAt = this.cache.get(url)?.fetchedAt ?? Date.now()
       return { data: value as T, freshness: this.freshness(pending ? 'fresh' : 'live', fetchedAt) }
     } catch (error) {
-      if (cached && Date.now() < cached.staleUntil) {
+      if (!signal?.aborted && cached && Date.now() < cached.staleUntil) {
         return {
           data: cached.value as T,
           freshness: this.freshness('stale', cached.fetchedAt),
         }
       }
       throw error
+    } finally {
+      if (--read.readers === 0 && signal?.aborted) {
+        if (this.inFlight.get(url) === read) this.inFlight.delete(url)
+        controller.abort()
+      }
     }
   }
 
-  private async fetchWithRetry<T>(url: string): Promise<T> {
+  private async fetchWithRetry<T>(url: string, signal: AbortSignal): Promise<T> {
     let lastError: unknown
     for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      if (signal.aborted) throw new Error('Meteora read cancelled')
+      let retryAfter = 0
       const controller = new AbortController()
+      const abort = () => controller.abort()
+      signal.addEventListener('abort', abort, { once: true })
       const timeout = setTimeout(() => controller.abort(), this.timeoutMs)
       try {
         const response = await this.fetcher(url, {
           headers: { Accept: 'application/json' },
           signal: controller.signal,
         })
+        if (!response.ok) retryAfter = retryAfterMs(response.headers?.get('retry-after') ?? null)
         if (response.status === 429) {
+          await response.body?.cancel().catch(() => undefined)
           throw new MeteoraClientError(
             'UPSTREAM_RATE_LIMITED',
             'Meteora Data API rate limit reached',
@@ -957,15 +999,25 @@ export class MeteoraDataApiClient {
         }
         return (await response.json()) as T
       } catch (error) {
+        if (signal.aborted) throw error
         lastError = error
         const retryable =
           error instanceof MeteoraClientError
             ? error.code === 'UPSTREAM_RATE_LIMITED' || error.code === 'UPSTREAM_UNAVAILABLE'
             : true
-        if (!retryable || attempt === this.maxRetries) break
-        await new Promise((resolve) => setTimeout(resolve, Math.min(250 * 2 ** attempt, 1_000)))
+        if (!retryable || attempt === this.maxRetries || retryAfter > Math.min(this.timeoutMs, 5_000)) break
       } finally {
         clearTimeout(timeout)
+        signal.removeEventListener('abort', abort)
+      }
+      const backoff = Math.min(250 * 2 ** attempt, 1_000)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await untilAborted(new Promise<void>(resolve => {
+          timer = setTimeout(resolve, Math.max(backoff, retryAfter) + Math.random() * backoff)
+        }), signal)
+      } finally {
+        clearTimeout(timer)
       }
     }
 

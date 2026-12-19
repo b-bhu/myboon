@@ -40,11 +40,15 @@ export interface MarketScreenProps {
   refreshing?: boolean;
   onRefresh?: () => void;
   refreshEnabled?: boolean;
+  onSheetVisibilityChange?: (open: boolean) => void;
+  /** A venue can lock dismissal while signing or clear a finished review. */
+  onSheetDismiss?: (() => void) | false;
 }
 
-export function MarketScreen({ vm, onConnect, refreshing, onRefresh, refreshEnabled = true }: MarketScreenProps) {
+export function MarketScreen({ vm, onConnect, refreshing, onRefresh, refreshEnabled = true, onSheetVisibilityChange, onSheetDismiss }: MarketScreenProps) {
   const insets = useSafeAreaInsets();
   const [sheetOpen, setSheetOpen] = useState(false);
+  useEffect(() => { onSheetVisibilityChange?.(sheetOpen); }, [onSheetVisibilityChange, sheetOpen]);
   // RSI pane open/closed choice is remembered across markets and sessions (#656).
   const { open: rsiOpen, setOpen: setRsiPaneOpen } = useRsiPaneOpen();
 
@@ -53,6 +57,11 @@ export function MarketScreen({ vm, onConnect, refreshing, onRefresh, refreshEnab
   }, [sheetOpen, vm.actionSheet]);
 
   const openTradeSheet = () => setSheetOpen(true);
+  const dismiss = () => {
+    if (onSheetDismiss === false) return;
+    onSheetDismiss?.();
+    setSheetOpen(false);
+  };
   const connectHandler = vm.actionBar.onConnect ?? onConnect;
   /** Bar buttons open the sheet; a venue-supplied handler runs first unless the button opts out. */
   const composeOpenSheet = (first?: () => void, opensSheet = true) => {
@@ -106,10 +115,10 @@ export function MarketScreen({ vm, onConnect, refreshing, onRefresh, refreshEnab
         animationType="slide"
         presentationStyle="overFullScreen"
         statusBarTranslucent
-        onRequestClose={() => setSheetOpen(false)}
+        onRequestClose={dismiss}
       >
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetBackdrop}>
-          <Pressable style={styles.sheetSpacer} onPress={() => setSheetOpen(false)} />
+          <Pressable style={styles.sheetSpacer} onPress={dismiss} />
           <View style={[styles.sheetPanel, { paddingBottom: insets.bottom + tokens.spacing.lg }]}>
             <View style={styles.sheetHandle} />
             {vm.actionSheet}

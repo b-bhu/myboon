@@ -8,6 +8,7 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import * as reviewRows from './meteora.review-rows';
 import * as balances from './meteora.wallet-balances';
+import * as progress from './meteora.create-progress';
 import type { MeteoraPositionReviewStepProps } from './components/MeteoraPositionReviewStep';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -46,14 +47,61 @@ function fixture(setup = '0') {
   } as unknown as MeteoraPositionReviewStepProps;
 }
 
-test('compact footer keeps the swipe available and moves zero costs and execution terms to Details', async () => {
+test('every action keeps one disabled status control until the completion signal, then dismisses in place', async () => {
+  const result = {} as typeof import('./components/MeteoraTransactionProgress');
+  const resultSource = readFileSync(new URL('./components/MeteoraTransactionProgress.tsx', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(resultSource, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,
+  } });
+  runInNewContext(compiled.outputText, { React, exports: result, require: (id: string) => id === '../meteora.create-progress'
+    ? progress : id === '../meteora.theme' ? { METEORA_COLORS: {} } : id === 'react-native'
+      ? { ...mocks[id] as object, ActivityIndicator: 'Spinner' } : mocks[id] });
+  const { MeteoraTransactionProgress } = result;
+  let dismissed = 0;
+  const actions = { create: 'Position created', add: 'Funds added', claim: 'Fees claimed', remove: 'Liquidity removed', close: 'Position closed' };
+  for (const action of Object.keys(actions) as (keyof typeof actions)[]) {
+    let view!: ReactTestRenderer;
+    const props = { pair: 'SOL / USDC', summary: '0.01 SOL', costs: null, action, onDismiss: () => { dismissed++; } };
+    await act(() => { view = create(<MeteoraTransactionProgress {...props} completed={false} state="confirming" />); });
+    const status = view.root.findByProps({ testID: 'meteora-transaction-outcome' });
+    assert.equal(status.props.disabled, true);
+    assert.equal(typeof status.props.onPress, 'undefined');
+    assert.match(content(view), /Confirming on Solana/);
+    await act(() => view.update(<MeteoraTransactionProgress {...props} completed state="success" />));
+    assert.equal(view.root.findByProps({ testID: 'meteora-transaction-outcome' }), status);
+    assert.equal(status.props.accessibilityLabel, actions[action]);
+    assert.doesNotMatch(content(view), /View position|View transaction|Back to pool/);
+    assert.equal(status.props.disabled, false);
+    status.props.onPress();
+    await act(() => view.unmount());
+  }
+  assert.equal(dismissed, 5);
+});
+
+test('one mounted swipe carries the deposit through calculation and approval without a Details toggle', async () => {
   let view!: ReactTestRenderer;
-  await act(() => { view = create(<MeteoraPositionReviewStep {...fixture()} />); });
-  assert.match(content(view), /Deposit .*10 USDC.*0.000005 SOL.*Refundable rent.*0.04 SOL.*0.1 SOL \+ 5 USDC/);
-  assert.doesNotMatch(content(view), /Nonrefundable|extension rent|Slippage/);
-  assert.equal(view.root.findByType('Swipe' as never).props.disabled, false);
-  await act(() => view.root.findByProps({ accessibilityLabel: 'Deposit details' }).props.onPress());
-  assert.match(content(view), /Range.*Spot.*70 bins.*Slippage · transactions.*1% · 1.*Position extension rent/);
+  await act(() => { view = create(<MeteoraPositionReviewStep {...fixture()} preview={null} pendingLabel="Calculating…" />); });
+  const swipe = view.root.findByType('Swipe' as never);
+  assert.equal(swipe.props.disabled, true);
+  assert.equal(swipe.props.label, 'Calculating…');
+  await act(() => view.update(<MeteoraPositionReviewStep {...fixture()} />));
+  assert.match(content(view), /Max network fee.*0.000005 SOL.*Est. rent back at close.*0.04 SOL/);
+  assert.doesNotMatch(content(view), /Details|Nonrefundable|extension rent|Slippage/);
+  assert.equal(view.root.findByType('Swipe' as never), swipe);
+  assert.equal(swipe.props.disabled, false);
+  assert.equal(swipe.props.label, 'Swipe to open');
+  assert.equal(swipe.props.value, '≈ 10 USDC');
+  await act(() => view.unmount());
+});
+
+test('token account rent is independent of the close refund', async () => {
+  const props = fixture();
+  const preview = props.preview!;
+  let view!: ReactTestRenderer;
+  await act(() => { view = create(<MeteoraPositionReviewStep {...props} preview={{ ...preview,
+    reviewedCosts: { ...preview.reviewedCosts!, tokenAccountRentLamports: '2039280' },
+  }} />); });
+  assert.match(content(view), /Est. rent back at close.*0.04 SOL.*Token account rent.*0.00203928 SOL/);
   await act(() => view.unmount());
 });
 

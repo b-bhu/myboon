@@ -1,4 +1,7 @@
+import { describeRecoveredExecution } from './meteora.recovery';
+import { confirmedPosition } from './meteora.create-progress';
 import { presetBounds } from './meteora.position-range';
+import { readPoolDepth } from './meteora.pool-depth';
 import {
   MeteoraClientError,
   MeteoraDataApiClient,
@@ -94,6 +97,10 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
     return { x: balances.x.display, y: balances.y.display };
   },
 
+  getPoolDepth(poolAddress) {
+    return readPoolDepth(sdk, poolAddress);
+  },
+
   getPoolLiquidity(poolAddress, minBinId, maxBinId) {
     return sdk.getBinsBetweenBounds(poolAddress, minBinId, maxBinId);
   },
@@ -101,7 +108,7 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
   async getPositionCostEstimate(context, input) {
     if (!context.walletAddress) throw new Error('Connect a Solana wallet to estimate native costs.');
     return positionCostEstimate(await sdk.estimatePositionCostsForRange({
-      poolAddress: context.pool.address, walletAddress: context.walletAddress, cacheKey: context.poolFreshness.servedAt, ...input,
+      poolAddress: context.pool.address, walletAddress: context.walletAddress, cacheKey: context.poolFreshness.servedAt, signal: context.signal, ...input,
     }));
   },
 
@@ -111,12 +118,7 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
 
   async recoverPending(context, onProgress) {
     if (!context.walletAddress) return null;
-    const pending = (await pendingStore.list()).find((candidate) => (
-      candidate.walletAddress === context.walletAddress
-      && candidate.network === 'mainnet-beta'
-      && candidate.poolAddress === context.pool.address
-      && candidate.status !== 'onchain_failed'
-    ));
+    const pending = await pendingStore.findActive(context.walletAddress, 'mainnet-beta');
     if (!pending) return null;
     const connection = isExecutionConnection(context.connection)
       ? context.connection
@@ -138,6 +140,7 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
     const result = await controller.recover(pending, {
       walletAddress: context.walletAddress,
       network: 'mainnet-beta',
+      inspectCreate: (record) => sdk.inspectPreparedCreate(record),
       reconcile: (reconcileContext) => sdk.isExecutionResourceVisible({
         action: reconcileContext.action,
         poolAddress: reconcileContext.poolAddress,
@@ -145,10 +148,14 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
       }),
       onProgress: (progress) => onProgress?.(executionUpdate(progress)),
     });
-    return normalizeExecutionResult(result);
+    const outcome = result.status === 'expired_before_submit'
+      ? { state: 'cancelled' as const, message: result.error!.message }
+      : normalizeExecutionResult(result);
+    return describeRecoveredExecution(pending, context.pool.address, outcome);
   },
 
   async preparePosition(context, draft, onAutoFillQuote) {
+    if (context.signal?.aborted) throw context.signal.reason ?? new Error('Preview cancelled');
     const validation = validateMeteoraPositionDraft({ draft, tokenX: context.pool.tokenX, tokenY: context.pool.tokenY });
     if (!validation.valid) {
       throw new MeteoraClientError('INVALID_ARGUMENT', validation.amountXError ?? validation.amountYError ?? validation.rangeError ?? validation.blockerLabel ?? 'Fix position inputs');
@@ -172,7 +179,7 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
         range,
         inputToken: hasX ? 'x' : 'y',
         amount: hasX ? draft.amountX : draft.amountY,
-      }, onAutoFillQuote);
+      }, onAutoFillQuote, context.signal);
     } else {
       sourcePreview = await sdk.previewCreatePosition(createManualPositionRequest({
         poolAddress: context.pool.address,
@@ -202,6 +209,7 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
     if (preview.network !== 'mainnet-beta' || preview.walletAddress !== context.walletAddress) {
       throw new Error('The wallet or network changed. Refresh the executable preview.');
     }
+    if (sourcePreview.poolState.poolAddress !== context.pool.address) throw new Error('The selected pool changed. Refresh the preview.');
     approvalClient.clearCache();
     const approvedPool = await approvalClient.getPool(context.pool.address);
     if (!approvedPool.data.approvedByMeteora || approvedPool.freshness.state === 'stale') {
@@ -287,20 +295,24 @@ function rangeRequest(draft: MeteoraPositionDraft): MeteoraRangeRequest {
 
 async function normalizePreview(
   context: MeteoraPrepareContext,
-  source: SharedPreview,
+  draft: SharedPreview,
 ): Promise<MeteoraPhaseTwoPreview> {
-  const balances = context.walletAddress
-    ? await readBalances(context.walletAddress, source)
-    : { x: null, y: null };
+  if (context.signal?.aborted) throw context.signal.reason ?? new Error('Preview cancelled');
+  // These reads use the same immutable preview. Starting the two SDK reads
+  // together also lets the pool loader share its in-flight refresh.
+  const [balances, prepared, allocation] = await Promise.all([
+    context.walletAddress ? readBalances(context.walletAddress, draft) : { x: null, y: null },
+    draft.kind === 'create_position' && context.walletAddress
+      ? sdk.prepareCreatePositionForReview({ walletAddress: context.walletAddress, preview: draft, signal: context.signal })
+      : null,
+    draft.kind === 'create_position' ? sdk.getStrategyAllocation(draft).catch(() => null) : null,
+  ]);
+  const source = prepared?.preview ?? draft;
+  const costEstimate = prepared?.estimate;
+  const strategyAllocation = source.poolState.activeBinId === draft.poolState.activeBinId ? allocation : null;
   const warnings: MeteoraPhaseTwoPreview['warnings'] = [];
   const required = requiredAtomic(source);
   const displayed = displayedAtomic(source, required);
-  const costEstimate = source.kind === 'create_position' && context.walletAddress
-    ? await sdk.estimateCreatePositionCosts({ walletAddress: context.walletAddress, preview: source }).catch(() => null)
-    : null;
-  const strategyAllocation = source.kind === 'create_position'
-    ? await sdk.getStrategyAllocation(source).catch(() => null)
-    : null;
   const nativeReserveLamports = costEstimate && costEstimate.complete && costEstimate.maximumNetworkFeeLamports !== null
     ? BigInt(costEstimate.positionRentLamports) + BigInt(costEstimate.positionReallocRentLamports)
       + BigInt(costEstimate.binArrayRentLamports) + BigInt(costEstimate.bitmapExtensionRentLamports)
@@ -417,7 +429,7 @@ async function normalizePreview(
       { label: 'Maximum network fee', value: costEstimate.maximumNetworkFeeLamports === null
         ? 'Unavailable' : `${formatLamports(costEstimate.maximumNetworkFeeLamports)} SOL` },
       { label: 'Token account rent', value: costEstimate.tokenAccountRentLamports === null
-        ? 'Unavailable for Token-2022 extensions' : `${formatLamports(costEstimate.tokenAccountRentLamports)} SOL`, refundable: true },
+        ? 'Unavailable for Token-2022 extensions' : `${formatLamports(costEstimate.tokenAccountRentLamports)} SOL` },
       { label: 'Total native required', value: nativeReserveLamports === null ? 'Unavailable' : `${formatLamports(nativeReserveLamports.toString())} SOL` },
     ] : [{ label: 'Transaction estimate', value: 'Unavailable. Retry preview.' }],
     nativeReserve: nativeReserveLamports === null ? null : formatLamports(nativeReserveLamports.toString()),
@@ -445,7 +457,7 @@ function positionCostEstimate(estimate: import('@myboon/shared/meteora').Meteora
       { label: 'Position extension rent', value: `${formatLamports(estimate.positionReallocRentLamports)} SOL`, refundable: true },
       { label: 'Bin-array rent', value: `${formatLamports(estimate.binArrayRentLamports)} SOL` },
       { label: 'Bin-array extension rent', value: `${formatLamports(estimate.bitmapExtensionRentLamports)} SOL` },
-      { label: 'Token account rent', value: estimate.tokenAccountRentLamports === null ? 'Unavailable for Token-2022 extensions' : `${formatLamports(estimate.tokenAccountRentLamports)} SOL`, refundable: true },
+      { label: 'Token account rent', value: estimate.tokenAccountRentLamports === null ? 'Unavailable for Token-2022 extensions' : `${formatLamports(estimate.tokenAccountRentLamports)} SOL` },
       { label: 'Maximum network fee', value: estimate.maximumNetworkFeeLamports === null ? 'Unavailable' : `${formatLamports(estimate.maximumNetworkFeeLamports)} SOL` },
       { label: 'Total native required', value: reserve === null ? 'Unavailable' : `${formatLamports(reserve.toString())} SOL` },
     ], nativeReserve: reserve === null ? null : formatLamports(reserve.toString()), transactionCount: estimate.transactionCount,
@@ -534,6 +546,7 @@ function normalizeWalletResult(value: unknown): string | { signature?: string | 
 
 function executionUpdate(progress: MeteoraExecutionProgress): MeteoraExecutionUpdate {
   return {
+    confirmedPosition: confirmedPosition(progress),
     state: operationState(progress.stage),
     message: progress.message,
     currentStep: progress.currentStep,
@@ -546,7 +559,7 @@ function operationState(stage: MeteoraExecutionStage): MeteoraExecutionUpdate['s
   if (stage === 'building' || stage === 'validation') return 'building';
   if (stage === 'simulating') return 'simulating';
   if (stage === 'awaiting_wallet') return 'awaiting_wallet';
-  if (stage === 'submitted') return 'submitted';
+  if (stage === 'submitted' || stage === 'confirmation_unknown') return 'submitted';
   if (stage === 'confirming') return 'confirming';
   if (stage === 'confirmed_syncing') return 'syncing';
   if (stage === 'complete') return 'success';

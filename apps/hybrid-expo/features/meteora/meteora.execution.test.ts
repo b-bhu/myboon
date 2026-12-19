@@ -6,7 +6,10 @@ import {
   TransactionInstruction,
   type SignatureStatus,
 } from '@solana/web3.js';
+import { mock } from 'node:test';
+import { confirmedMutation, confirmedPosition, openingStep } from './meteora.create-progress';
 import {
+  confirmationPollDelay,
   createMemoryMeteoraPendingStorage,
   createMeteoraPendingStore,
   createMeteoraExecutionController,
@@ -172,6 +175,21 @@ async function testSequentialHappyPathAndRequiredSigner(): Promise<void> {
 
   assert.equal(response.status, 'complete');
   assert.deepEqual(response.signatures, ['signature-1', 'signature-2']);
+  assert.equal(progress.filter(p => confirmedPosition(p)).length, 1);
+  const final = progress.find(p => p.stage === 'confirmed_syncing')!;
+  assert.equal(confirmedPosition(final)?.address, requiredSigner.publicKey.toBase58());
+  for (const action of ['add_liquidity', 'remove_liquidity', 'claim', 'close_position']) {
+    const update = { ...final, pending: { ...final.pending!, action } };
+    const expected = { action, poolAddress, resourceAddress: requiredSigner.publicKey.toBase58() };
+    const wallet = walletKeypair.publicKey.toBase58();
+    assert.deepEqual(confirmedMutation(update, expected, wallet), { signature: 'signature-2' });
+    assert.equal(confirmedMutation({ ...update, signatures: ['signature-1'] }, expected, wallet), undefined);
+    assert.equal(confirmedMutation(update, { ...expected, resourceAddress: 'other' }, wallet), undefined);
+    assert.equal(confirmedMutation(update, expected, 'other'), undefined);
+    assert.equal(confirmedMutation(final, expected, wallet), undefined);
+  }
+  assert.equal(confirmedPosition({ ...final, signatures: ['signature-1'] }), undefined);
+  assert.equal(confirmedPosition({ ...final, pending: { ...final.pending!, action: 'close_position' } }), undefined);
   assert.equal(walletCalls, 2);
   assert.equal(connection.latestCalls, 2);
   assert.equal(connection.simulateCalls, 2);
@@ -325,6 +343,55 @@ async function testPartialCompletion(): Promise<void> {
   assert.deepEqual(response.signatures, ['partial-signature-1']);
   assert.equal(walletCalls, 1);
   assert.equal(response.pending?.status, 'partially_complete');
+}
+
+async function testAdaptivePollingAndEarlyReceipt(): Promise<void> {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 50].map(confirmationPollDelay),
+    [350, 600, 1000, 1500, 2000, 2000, 3000, 3000]);
+  assert.deepEqual((['building', 'simulating', 'awaiting_wallet', 'submitted', 'confirming', 'error'] as const)
+    .map(openingStep), [0, 1, 2, 3, 3, null]);
+  const connection = new FakeConnection();
+  connection.statuses = [status('processed'), new Error('temporary outage'), status()];
+  const store = createMeteoraPendingStore(createMemoryMeteoraPendingStorage());
+  const execution = createMeteoraExecutionController({ connection, pendingStore: store });
+  let release!: (ok: boolean) => void;
+  const gate = new Promise<boolean>(resolve => { release = resolve; });
+  const receipts: string[] = [];
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  try {
+    const task = execution.execute(request({
+      reconcile: () => gate,
+      onProgress: update => {
+        const opened = confirmedPosition(update);
+        if (opened) receipts.push(opened.signature);
+      },
+    }));
+    await flush();
+    assert.equal(connection.statusCalls, 1);
+    mock.timers.tick(349);
+    await flush();
+    assert.equal(connection.statusCalls, 1);
+    mock.timers.tick(1);
+    await flush();
+    assert.equal(connection.statusCalls, 2);
+    mock.timers.tick(599);
+    await flush();
+    assert.deepEqual(receipts, []);
+    mock.timers.tick(1);
+    await flush();
+    assert.deepEqual(receipts, ['signature-default']);
+    assert.equal((await store.list())[0].status, 'confirmed_syncing');
+    assert.ok(execution.activeIntentId());
+    release(true);
+    assert.equal((await task).status, 'complete');
+    assert.deepEqual(await store.list(), []);
+    assert.deepEqual(connection.polled, Array(3).fill('signature-default'));
+    assert.equal(connection.simulateCalls, 1);
+  } finally {
+    release(true);
+    mock.timers.reset();
+  }
 }
 
 async function testHttpPolling(): Promise<void> {
@@ -566,6 +633,23 @@ async function testPreparedRecoveryUsesResourceReconciliation(): Promise<void> {
     await store.remove(record.intentId);
   }
 
+  for (const inspectCreate of [
+    undefined,
+    async () => { throw new Error('RPC unavailable'); },
+    async () => 'unknown' as const,
+  ]) {
+    await store.save(prepared);
+    const outcome = await uncertain.recover(prepared, { inspectCreate, reconcile: async () => false });
+    assert.equal(outcome.status, 'confirmation_unknown');
+    assert.equal((await store.get(prepared.intentId))?.status, 'confirmation_unknown');
+    assert.equal((await uncertain.execute(request())).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+    await store.remove(prepared.intentId);
+  }
+  const multi = { ...prepared, totalSteps: 2 };
+  await store.save(multi);
+  assert.equal((await uncertain.recover(multi, { reconcile: async () => true })).status, 'confirmation_unknown');
+  await store.remove(prepared.intentId);
+
   const expiredPrepared = {
     ...prepared,
     intentId: 'prepared-expired',
@@ -581,11 +665,142 @@ async function testPreparedRecoveryUsesResourceReconciliation(): Promise<void> {
   }).recover(expiredPrepared, {
     walletAddress: expiredPrepared.walletAddress,
     network: expiredPrepared.network,
-    reconcile: async () => false,
+    inspectCreate: async () => 'expired_absent',
   });
   assert.equal(expired.status, 'expired_before_submit');
   assert.equal(expired.error?.code, 'BLOCKHASH_EXPIRED');
   assert.equal(await store.get(expiredPrepared.intentId), null);
+}
+
+async function testLostHandoff() {
+  for (const totalSteps of [1, 2]) {
+    const connection = new FakeConnection();
+    const store = createMeteoraPendingStore();
+    const execution = createMeteoraExecutionController({ connection, pendingStore: store });
+    const walletAddress = walletKeypair.publicKey.toBase58();
+    let sends = 0;
+    let checked = false;
+    const response = await execution.execute(request({
+      intentId: 'same',
+      build: async () => ({
+        action: 'create_position', poolAddress, resourceAddress: 'resource',
+        transactions: Array.from({ length: totalSteps }, () => transaction()), additionalSigners: [],
+      }),
+      wallet: {
+        connected: true, address: walletAddress,
+        signAndSendTransaction: async () => {
+          if (++sends < totalSteps) return 'step-one';
+          const handoff = await store.findActive(walletAddress, 'mainnet-beta');
+          assert.equal(handoff?.preparedLastValidBlockHeight, 100 + sends);
+          assert.equal(handoff?.status, 'prepared');
+          assert.equal((await execution.execute(request({ intentId: 'same' }))).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+          assert.equal((await execution.recover(handoff!, { reconcile: async () => true })).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+          checked = true;
+          throw new Error('Gateway rejected the response');
+        },
+      },
+    }));
+    assert.ok(checked);
+    assert.equal(response.error?.code, 'CONFIRMATION_UNKNOWN');
+    const saved = await store.findActive(walletAddress, 'mainnet-beta');
+    assert.ok(saved);
+    const recovered = await execution.recover(saved);
+    assert.equal(recovered.status, totalSteps === 1 ? 'confirmation_unknown' : 'partially_complete');
+    assert.equal(sends, totalSteps);
+    assert.ok(await store.findActive(walletAddress, 'mainnet-beta'));
+  }
+}
+
+async function testReviewedHandoffRelease() {
+  const address = walletKeypair.publicKey.toBase58();
+  for (const action of ['claim', 'remove_liquidity', 'add_liquidity', 'close_position']) {
+    const connection = new FakeConnection();
+    const store = createMeteoraPendingStore();
+    const engine = createMeteoraExecutionController({ connection, pendingStore: store });
+    let calls = 0;
+    const split = action === 'claim';
+    const result = await engine.execute(request({
+      action, build: async () => ({
+        action, poolAddress, resourceAddress: Keypair.generate().publicKey.toBase58(),
+        transactions: split ? [transaction(), transaction()] : [transaction()], additionalSigners: [],
+      }),
+      wallet: { connected: true, address, signAndSendTransaction: async () => {
+        if (++calls === 1 && split) return 'first-signature';
+        throw new Error(split ? 'User rejected' : 'Wallet transport lost');
+      } },
+    }));
+    assert.equal(result.status, split ? 'partially_complete' : 'confirmation_unknown');
+    const saved = await store.findActive(address, 'mainnet-beta');
+    assert.ok(saved);
+    const { pending } = await engine.recover(saved, { walletAddress: address, network: 'mainnet-beta' });
+    assert.ok(pending);
+    connection.blockHeight = pending.preparedLastValidBlockHeight!;
+    assert.equal(await engine.releaseReviewedHandoff(pending, () => true), false);
+    connection.blockHeight++;
+    if (split) {
+      connection.statuses = [new Error('RPC down'), status(), status('finalized'), status('finalized')];
+      assert.equal(await engine.canReviewHandoff(pending), false);
+      assert.equal(await engine.canReviewHandoff(pending), false);
+    }
+    assert.equal(await engine.canReviewHandoff(pending), true);
+    assert.equal(await engine.releaseReviewedHandoff(pending, () => false), false);
+    assert.equal(await engine.releaseReviewedHandoff({ ...pending, updatedAt: 0 }, () => true), false);
+    assert.equal((await engine.execute(request())).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+    assert.equal(await engine.releaseReviewedHandoff(pending, () => true), true);
+    assert.equal(await store.findActive(address, 'mainnet-beta'), null);
+    assert.equal(calls, split ? 2 : 1);
+  }
+}
+
+async function testStalledReconciliation() {
+  const store = createMeteoraPendingStore();
+  const engine = createMeteoraExecutionController({
+    connection: new FakeConnection(), pendingStore: store, confirmationTimeoutMs: 20,
+  });
+  const response = await engine.execute(request({ reconcile: () => new Promise<boolean>(() => {}) }));
+  assert.equal(response.status, 'confirmed_syncing');
+  assert.equal(response.pending?.steps[0].status, 'confirmed');
+  assert.equal(engine.activeIntentId(), null);
+  const saved = await store.findActive(walletKeypair.publicKey.toBase58(), 'mainnet-beta');
+  assert.ok(saved);
+  assert.equal((await engine.recover(saved, { reconcile: async () => true })).status, 'complete');
+  assert.equal(await store.get(saved.intentId), null);
+}
+
+async function testReviewFinalizedWithoutPosition() {
+  const connection = new FakeConnection();
+  const store = createMeteoraPendingStore();
+  const engine = createMeteoraExecutionController({ connection, pendingStore: store });
+  let sends = 0;
+  const address = walletKeypair.publicKey.toBase58();
+  const missing = async () => false;
+  const response = await engine.execute(request({
+    action: 'claim',
+    build: async () => ({ action: 'claim', poolAddress, resourceAddress: Keypair.generate().publicKey.toBase58(),
+      transactions: [transaction(), transaction()], additionalSigners: [] }),
+    wallet: { connected: true, address, signAndSendTransaction: async () => 'claim-' + ++sends },
+    reconcile: missing,
+  }));
+  assert.ok(response.pending);
+  const { pending } = await engine.recover(response.pending, { reconcile: missing });
+  assert.ok(pending);
+  assert.equal(pending.status, 'confirmed_syncing');
+  assert.equal(await engine.canReviewHandoff({ ...pending, steps: pending.steps.slice(0, 1) }), false);
+  assert.equal(await engine.canReviewHandoff({ ...pending, steps: [pending.steps[0], pending.steps[0]] }), false);
+  for (const inconclusive of [status(), null, new Error('Offline'), { ...status('finalized'), err: 'failure' }]) {
+    connection.statuses = [status('finalized'), inconclusive];
+    assert.equal(await engine.canReviewHandoff(pending), false);
+  }
+  connection.statuses = [status('finalized'), status('finalized')];
+  assert.equal(await engine.canReviewHandoff(pending), true);
+  assert.equal((await engine.execute(request())).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+  // Finality is verified again at release, even after a successful precheck.
+  assert.equal(await engine.releaseReviewedHandoff(pending, () => true), false);
+  assert.ok(await store.findActive(address, 'mainnet-beta'));
+  connection.statuses = [status('finalized'), status('finalized')];
+  assert.equal(await engine.releaseReviewedHandoff(pending, () => true), true);
+  assert.equal(await store.findActive(address, 'mainnet-beta'), null);
+  assert.equal(sends, 2);
 }
 
 async function testPersistenceFailureBlocksWalletPrompt(): Promise<void> {
@@ -742,12 +957,16 @@ async function testWebStorageWriteFailureBlocksWalletPrompt(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  await testReviewFinalizedWithoutPosition();
+  await testReviewedHandoffRelease();
+  await testStalledReconciliation();
   testReadinessBoundaries();
   await testSequentialHappyPathAndRequiredSigner();
   await testSimulationFailureBlocksWallet();
   await testExpiryBeforeBuildAndBlockhashExpiry();
   await testWalletRejectionAndMissingSigner();
   await testPartialCompletion();
+  await testAdaptivePollingAndEarlyReceipt();
   await testHttpPolling();
   const abort = new AbortController();
   const cancelled = new FakeConnection();
@@ -767,6 +986,7 @@ async function main(): Promise<void> {
   await testDuplicateAndWalletScopeGuards();
   await testCrossControllerMutexAndPreparedPersistence();
   await testPreparedRecoveryUsesResourceReconciliation();
+  await testLostHandoff();
   await testPersistenceFailureBlocksWalletPrompt();
   await testStartedMultiStepPlanContinuesPastPreviewExpiry();
   await testOnchainFailureAndSyncPending();

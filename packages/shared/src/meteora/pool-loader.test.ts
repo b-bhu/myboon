@@ -83,3 +83,15 @@ test('a rejected older refresh cannot remove a newer successful refresh', async 
   await assert.rejects(first, /old failure/)
   assert.equal(await loader.get('pool'), 'recovered')
 })
+
+test('evicts old SDK instances and bypasses a pending ordinary read on fresh lookup', async () => {
+  let calls = 0
+  const loader = createMeteoraPoolLoader(async () => ++calls)
+  const first = loader.get('pool')
+  const next = loader.getFresh('pool')
+  assert.equal(await first, 1)
+  assert.equal(await next, 2)
+  assert.equal(await loader.get('pool'), 2)
+  for (let i = 0; i < 32; i++) await loader.get(String(i))
+  assert.equal(await loader.get('pool'), 35)
+})

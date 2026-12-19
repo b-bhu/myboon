@@ -88,7 +88,7 @@ export const MeteoraEarningNow = memo(function MeteoraEarningNow() {
       {rows.map((row) => (
         <Pressable
           key={row.address}
-          onPress={() => router.push(row.href)}
+          onPress={() => router.push({ pathname: '/markets/meteora/[poolAddress]', params: { poolAddress: row.address } })}
           accessibilityRole="button"
           accessibilityLabel={row.a11yLabel}
           style={({ pressed }) => [styles.row, pressed && styles.pressed]}

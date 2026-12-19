@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 
 import {
   buildMeteoraPoolNumbers,
-  poolMetrics, thinPool, matchesPosition,
+  reserveSplit, thinPool, matchesPosition,
   meteoraPoolFarmLine,
   meteoraPoolNumberLabels,
 } from './meteora.pool-numbers';
@@ -51,9 +51,21 @@ function poolFixture(overrides: Partial<MeteoraPoolSummary> = {}): MeteoraPoolSu
   };
 }
 
-it('uses daily volume only, preserves missing denominators and isolates wallet and tier', () => {
-  const pool = poolFixture();
-  assert.deepEqual(poolMetrics(pool).map(cell => cell.value), ['—', '—', formatUsdCompact(pool.volume24hUsd), '—']);
+it('prices pool reserves in a common unit and keeps real zero separate from missing data', () => {
+  const split = reserveSplit('21921.385', '456101.81', '59.3331')!;
+  assert.equal(Math.round(100 * split.shareX), 74);
+  assert.equal(Math.round(100 * split.shareY), 26);
+  assert.equal(reserveSplit('0', '10', '4')?.shareY, 1);
+  for (const bad of [null, '', 'NaN', '-1', 'Infinity']) {
+    assert.equal(reserveSplit(bad, '1', '4'), null);
+    assert.equal(reserveSplit('1', bad, '4'), null);
+    assert.equal(reserveSplit('1', '1', bad), null);
+  }
+  assert.equal(reserveSplit('1', '1', '0'), null);
+  assert.equal(reserveSplit('0', '0', '4'), null);
+});
+
+it('preserves the thin pool warning and isolates wallet and tier', () => {
   assert.ok(thinPool('99999'));
   assert.ok(!thinPool('100000') && !thinPool(null));
   const target = { pool: 'tier1', wallet: 'one' };

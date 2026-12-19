@@ -1,10 +1,10 @@
 import type {
   MeteoraDataApiClient,
-  MeteoraOhlcvSeries,
+  MeteoraOhlcvSeries, MeteoraResult,
   MeteoraTimeframe,
 } from '@myboon/shared/meteora';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, Text } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { METEORA_COLORS } from '../meteora.theme';
 
 import {
@@ -16,7 +16,10 @@ import { adaptMeteoraCandles } from '@/features/meteora/meteora.chart-adapter';
 import { loadMeteoraChartData } from '@/features/meteora/meteora.chart-data';
 import { meteoraClient } from '@/features/meteora/meteora.client';
 
-const CHART_HEIGHT = 260;
+import { HOUR_MS, poolPriceDay, quotePrice } from '../meteora.price-day';
+import { METEORA_SCREEN_MARGIN } from '../meteora.layout';
+
+const CHART_HEIGHT = 246;
 const TIMEFRAMES: { key: MeteoraTimeframe; label: string; interval: MeteoraTimeframe; intervalSeconds: number }[] = [
   { key: '5m', label: '5m', interval: '5m', intervalSeconds: 300 },
   { key: '1h', label: '1h', interval: '1h', intervalSeconds: 3600 },
@@ -31,6 +34,8 @@ export interface MeteoraPriceChartProps {
   client?: Pick<MeteoraDataApiClient, 'getOhlcv'>;
   defaultMode?: MarketChartMode;
   height?: number;
+  stale?: boolean;
+  refreshKey?: number;
 }
 
 /**
@@ -46,39 +51,36 @@ export function MeteoraPriceChart({
   client = meteoraClient,
   defaultMode = 'candles',
   height = CHART_HEIGHT,
+  stale = false,
+  refreshKey = 0,
 }: MeteoraPriceChartProps) {
   const [timeframe, setTimeframe] = useState(TIMEFRAMES[1]);
   const [mode, setMode] = useState<MarketChartMode>(defaultMode);
-  const [series, setSeries] = useState<MeteoraOhlcvSeries | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
-  const [staleAt, setStaleAt] = useState<string | null>(null);
-
+  const [hour, setHour] = useState(currentHour);
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setStaleAt(null);
-    setErrorMessage(null);
-    void loadMeteoraChartData(client, poolAddress, timeframe).then((result) => {
-      if (cancelled) return;
-      setSeries(result.data);
-      const { state, servedAt, ageMs } = result.freshness;
-      if (state === 'stale') setStaleAt(new Date(Date.parse(servedAt) - ageMs).toLocaleString());
-    }).catch((error: unknown) => {
-      if (cancelled) return;
-      setSeries(null);
-      setErrorMessage(error instanceof Error ? error.message : 'Price chart unavailable.');
-      console.warn('[MeteoraPriceChart] OHLCV request failed', {
-        poolAddress,
-        timeframe: timeframe.interval,
-        message: error instanceof Error ? error.message : String(error),
-      });
-    }).finally(() => {
-      if (!cancelled) setLoading(false);
+    const timer = setTimeout(() => setHour(currentHour()), Math.max(1, hour + HOUR_MS - Date.now() + 1));
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') setHour(currentHour());
     });
-    return () => { cancelled = true; };
-  }, [client, poolAddress, timeframe, retryNonce]);
+    return () => { clearTimeout(timer); subscription.remove(); };
+  }, [hour]);
+
+  // Keep the hourly result across interval switches. It also feeds the default chart.
+  const revision = `${hour}:${refreshKey}:${retryNonce}`;
+  const hourly = useSeries(client, poolAddress, TIMEFRAMES[1], revision);
+  const other = useSeries(client, poolAddress, timeframe.interval === '1h' ? undefined : timeframe, revision);
+  const read = timeframe.interval === '1h' ? hourly : other;
+  const series = read?.result?.data;
+  const loading = !read;
+  const errorMessage = read?.error;
+  const staleInfo = [read, hourly].find(item => item?.result?.freshness.state === 'stale')?.result?.freshness;
+  const staleAt = staleInfo ? new Date(Date.parse(staleInfo.servedAt) - staleInfo.ageMs).toLocaleString() : null;
+  const retry = () => setRetryNonce(n => n + 1);
+  const daily = useMemo(() => poolPriceDay(
+    hourly?.result?.data, stale || hourly?.result?.freshness.state === 'stale' ? null : Number(currentPrice),
+    inverted, hour,
+  ), [hourly, currentPrice, stale, inverted, hour]);
 
   const candles = useMemo(
     () => adaptMeteoraCandles(series?.candles ?? [], inverted).candles,
@@ -93,14 +95,28 @@ export function MeteoraPriceChart({
         : { kind: 'ready' };
   const poolPrice = Number(currentPrice);
   const displayPoolPrice = inverted ? 1 / poolPrice : poolPrice;
+  const change = daily?.change;
+  const changeLabel = change == null ? null : change.toLocaleString('en-US', {
+    signDisplay: 'always', maximumFractionDigits: 2, minimumFractionDigits: 2,
+  }) + '%';
+  const marker = daily?.marker;
+  const quote = quotePrice(displayPoolPrice, quoteLabel);
 
   return (
     <>
-    {staleAt && <Pressable accessibilityRole="button" onPress={() => setRetryNonce(n => n + 1)}>
+    {staleAt && <Pressable accessibilityRole="button" onPress={retry}>
       <Text style={{ color: METEORA_COLORS.warning }}>Stale · {staleAt} · Retry</Text>
     </Pressable>}
     <MarketChartPanel
-      price={formatPrice(displayPoolPrice)}
+      price={(
+        <View style={styles.priceLine}>
+          <Text style={styles.price} selectable numberOfLines={1} adjustsFontSizeToFit
+            accessibilityLabel={`Price ${quote} ${quoteLabel}`}>{quote}</Text>
+          {change != null && <Text style={[styles.change, {
+            color: change < 0 ? METEORA_COLORS.negative : METEORA_COLORS.positive,
+          }]}>{changeLabel} · ≈24h</Text>}
+        </View>
+      )}
       timeframes={TIMEFRAMES}
       timeframeKey={timeframe.key}
       onTimeframeChange={(key) => setTimeframe(TIMEFRAMES.find((option) => option.key === key) ?? TIMEFRAMES[1])}
@@ -119,8 +135,24 @@ export function MeteoraPriceChart({
       })}
       formatVolume={(value) => value.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 1 })}
       accessibilityLabel={`${quoteLabel} Meteora price chart`}
-      onRetry={() => setRetryNonce((value) => value + 1)}
+      onRetry={retry}
     />
+    {daily && <View style={styles.range}>
+      <View style={styles.row}>
+        <Text style={styles.label}>≈24h low</Text>
+        <Text style={styles.label}>≈24h high</Text>
+      </View>
+      <View style={styles.row}>
+        <Text style={styles.limit}>{quotePrice(daily.low, quoteLabel)}</Text>
+        <View style={styles.track}>
+          {marker != null && <>
+            <View style={[styles.fill, { width: `${100 * marker}%` }]} />
+            <View style={[styles.marker, { left: `${100 * marker}%` }]} />
+          </>}
+        </View>
+        <Text style={styles.limit}>{quotePrice(daily.high, quoteLabel)}</Text>
+      </View>
+    </View>}
     </>
   );
 }
@@ -139,3 +171,40 @@ function formatAxisPrice(value: number): string {
   if (value >= 1) return value.toFixed(2);
   return value.toPrecision(3);
 }
+
+function currentHour() {
+  return Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
+}
+
+function useSeries(client: Pick<MeteoraDataApiClient, 'getOhlcv'>, pool: string,
+  timeframe: typeof TIMEFRAMES[number] | undefined, revision: string) {
+  const key = `${pool}:${timeframe?.key}:${revision}`;
+  const [read, setRead] = useState<{
+    key: string; result?: MeteoraResult<MeteoraOhlcvSeries>; error?: string;
+  }>();
+  useEffect(() => {
+    if (!timeframe) return;
+    let cancelled = false;
+    void loadMeteoraChartData(client, pool, timeframe).then(result => {
+      if (!cancelled) setRead({ key, result });
+    }, error => {
+      if (!cancelled) setRead({ key, error: error instanceof Error ? error.message : 'Price chart unavailable.' });
+    });
+    return () => { cancelled = true; };
+  }, [key, client, pool, timeframe]);
+  return read?.key === key ? read : undefined;
+}
+
+const styles = StyleSheet.create({
+  priceLine: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 8 },
+  price: { color: METEORA_COLORS.text, fontWeight: '700', fontSize: 24, letterSpacing: -0.65, fontVariant: ['tabular-nums'] },
+  change: { fontSize: 12, fontWeight: '600', color: METEORA_COLORS.textDim },
+  range: { marginHorizontal: METEORA_SCREEN_MARGIN, paddingTop: 10, paddingBottom: 4, gap: 3 },
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
+  label: { color: METEORA_COLORS.textDim, fontSize: 11 },
+  limit: { fontSize: 13, fontFamily: 'monospace', fontWeight: '600', color: METEORA_COLORS.text },
+  track: { flex: 1, height: 4, borderRadius: 5, backgroundColor: METEORA_COLORS.border },
+  fill: { height: 4, borderRadius: 5, backgroundColor: METEORA_COLORS.textDim },
+  marker: { position: 'absolute', top: -4.5, marginLeft: -6.5, width: 13, height: 13,
+    borderRadius: 7, backgroundColor: METEORA_COLORS.accent, borderWidth: 2, borderColor: METEORA_COLORS.screen },
+});

@@ -249,7 +249,7 @@ export function getRangeBarAllocation({
   };
 }
 
-export const RANGE_PRESETS = { Narrow: 34, Balanced: 70, Wide: 140 } as const;
+export const RANGE_PRESETS = { Narrow: 34, Balanced: 70 } as const;
 export type RangePreset = keyof typeof RANGE_PRESETS;
 
 export function presetBounds(state: MeteoraExecutionPoolState, preset: RangePreset) {

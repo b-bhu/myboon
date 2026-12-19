@@ -17,6 +17,7 @@ export interface MarketDetailTopBarVM {
   marketName: string;
   /** Venue badge word inside the bar. */
   venueBadge: string;
+  backButton?: React.ReactNode;
   onBack: () => void;
   onInfoPress?: () => void;
   /**
@@ -99,6 +100,8 @@ export interface MarketDetailActionButtonVM {
 }
 
 export interface MarketDetailActionBarVM {
+  /** Use the surrounding screen surface instead of the navigation background. */
+  transparent?: boolean;
   connected: boolean;
   /** Shown as the single connect action + reason when no wallet is linked. */
   connectReason?: string;

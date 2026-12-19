@@ -13,14 +13,14 @@
  * changes, as useWalletSummary does.
  */
 
+import { fillPositionDetails } from '@/features/meteora/meteora.all-positions';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { apiClientSessionHeaders } from '@/lib/api-client-session';
 import { subscribeWalletDataChanged } from '@/features/wallet/wallet.refresh';
-import { meteoraPositionSync, positionRefreshDelays } from '@/features/meteora/meteora.position-sync';
+import { meteoraPositionSync, positionRefreshDelays, type PortfolioPosition } from '@/features/meteora/meteora.position-sync';
 import type {
   MeteoraPositionsResponse,
-  WalletMeteoraPosition,
 } from '@myboon/shared/wallet-summary';
 import {
   applyMeteoraPositionsResponse,
@@ -30,11 +30,13 @@ import {
 
 export interface UseMeteoraPositionsResult {
   /** Open positions from the last good load; null before the first one. A failed refresh keeps the previous list. */
-  positions: WalletMeteoraPosition[] | null;
+  positions: PortfolioPosition[] | null;
   /** Pools behind the held list; 0 before the first good load. */
   totalPools: number;
   /** True when pools sit beyond what the held response returned. */
   hasMore: boolean;
+  updating: boolean;
+  delayed: boolean;
   loading: boolean;
   error: string | null;
   /** One new request for the same solana; the held list stays while it runs. */
@@ -44,9 +46,10 @@ export interface UseMeteoraPositionsResult {
 /** No load yet — also the reset shape for a changed address. */
 const INITIAL_STATE: MeteoraPositionsState = { positions: null, totalPools: 0, hasMore: false, error: null };
 
-export function useMeteoraPositions(solana: string | null): UseMeteoraPositionsResult {
+export function useMeteoraPositions(solana: string | null, includeDetails = false): UseMeteoraPositionsResult {
   const [state, setState] = useState<MeteoraPositionsState>(INITIAL_STATE);
   const [loading, setLoading] = useState<boolean>(solana !== null);
+  const [delayed, setDelayed] = useState(false);
   const [nonce, setNonce] = useState(0);
 
   const retry = useCallback(() => setNonce((n) => n + 1), []);
@@ -71,11 +74,7 @@ export function useMeteoraPositions(solana: string | null): UseMeteoraPositionsR
     const controller = new AbortController();
     let cancelled = false;
     if (identityChanged) setState(INITIAL_STATE);
-    else setState(prev => {
-      if (!prev.positions) return prev;
-      const { visible } = meteoraPositionSync.reconcile(solana, null, prev.positions);
-      return visible === prev.positions ? prev : { ...prev, positions: visible };
-    });
+    setDelayed(false);
     setLoading(true);
 
     const url = meteoraPositionsUrl(resolveApiBaseUrl(), solana);
@@ -86,6 +85,10 @@ export function useMeteoraPositions(solana: string | null): UseMeteoraPositionsR
     }
 
     let timer: ReturnType<typeof setTimeout> | undefined;
+    function schedule(attempt: number) {
+      const delay = positionRefreshDelays[attempt];
+      if (delay !== undefined) timer = setTimeout(() => void load(attempt + 1), delay);
+    }
     const load = (attempt: number) => fetchWithTimeout(url, {
       headers: { Accept: 'application/json', ...apiClientSessionHeaders() },
       signal: controller.signal,
@@ -103,18 +106,34 @@ export function useMeteoraPositions(solana: string | null): UseMeteoraPositionsR
         const shaped = payload && typeof payload === 'object' ? (payload as MeteoraPositionsResponse) : null;
         if (!response.ok && shaped?.status === 'ok') throw new Error('Position refresh failed');
         if (shaped?.status === 'ok') {
-          const { visible, pending } = meteoraPositionSync.reconcile(solana, null, shaped.positions);
+          // The wallet summary can be complete but still predate the signature.
+          const missing = meteoraPositionSync.missingRows(solana, shaped.positions);
+          if (includeDetails && (missing.length || shaped.positions.some(row => meteoraPositionSync.needsUpdate(solana, row)))) {
+            // A slow supplemental pool read must not hold the whole wallet.
+            // The render overlay still masks each unverified balance.
+            setState(prev => applyMeteoraPositionsResponse(prev, shaped));
+            setLoading(false);
+          }
+          const rows = includeDetails ? await fillPositionDetails(shaped.positions, solana, controller.signal,
+            row => meteoraPositionSync.needsUpdate(solana, row),
+            missing) : shaped.positions;
+          if (cancelled) return;
+          const { visible, pending, updating } = meteoraPositionSync.portfolio(solana, null, rows, true, shaped.positions);
+          // Delayed indexing affects this row only. A wallet-level error
+          // disables unrelated positions and can interrupt another approval.
+          setDelayed(updating && attempt >= positionRefreshDelays.length);
           setState(prev => applyMeteoraPositionsResponse(prev, { ...shaped, positions: visible }));
-          const delay = positionRefreshDelays[attempt];
-          if (pending && delay !== undefined) timer = setTimeout(() => void load(attempt + 1), delay);
+          if (pending) schedule(attempt);
         } else {
           setState((prev) => applyMeteoraPositionsResponse(prev, shaped));
+          if (meteoraPositionSync.hasRecentChange(solana)) schedule(attempt);
         }
       })
       .catch(() => {
         // Network failure, timeout or abort: no body at all.
         if (cancelled) return;
         setState((prev) => applyMeteoraPositionsResponse(prev, null));
+        if (meteoraPositionSync.hasRecentChange(solana)) schedule(attempt);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -126,8 +145,12 @@ export function useMeteoraPositions(solana: string | null): UseMeteoraPositionsR
       clearTimeout(timer);
       controller.abort();
     };
-  }, [identityKey, nonce, solana]);
+  }, [identityKey, nonce, solana, includeDetails]);
 
-  if (identityRef.current !== identityKey) return { ...INITIAL_STATE, loading: !!solana, retry };
-  return { positions: state.positions, totalPools: state.totalPools, hasMore: state.hasMore, loading, error: state.error, retry };
+  if (identityRef.current !== identityKey) return { ...INITIAL_STATE, updating: false, delayed: false, loading: !!solana, retry };
+  // Overlay during rendering so a navigation or wallet notification never
+  // paints a pre-confirmation balance while waiting for the next request.
+  const overlay = solana ? meteoraPositionSync.portfolio(solana, null, state.positions ?? []) : null;
+  const positions = overlay && (state.positions || overlay.visible.length) ? overlay.visible : null;
+  return { updating: !!overlay?.updating, delayed: delayed && !!overlay?.updating, positions, totalPools: state.totalPools, hasMore: state.hasMore, loading, error: state.error, retry };
 }

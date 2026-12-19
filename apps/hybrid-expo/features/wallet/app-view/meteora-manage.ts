@@ -45,12 +45,13 @@ import type {
   MeteoraPrepareContext,
 } from '@/features/meteora/meteora.form';
 import type { ManageEstimate } from '@/features/meteora/meteora.manage-estimate';
+import { MANAGE_FEE_LIMIT_LAMPORTS, matchesReview } from '@/features/meteora/meteora.manage-amounts';
 import { formatWalletAtomicAmount } from '@/features/meteora/meteora.wallet-balances';
-import type { MeteoraClaimPreview, MeteoraRemovePreview, MeteoraPositionActionsAdapter } from '@/features/meteora/meteora.position-actions';
+import { decimalToAtomic } from '@/features/meteora/meteora.form';
+import type { MeteoraAddLiquidityPreview, MeteoraClaimPreview, MeteoraRemovePreview, MeteoraPositionActionsAdapter, MeteoraPositionSummary } from '@/features/meteora/meteora.position-actions';
 import { NO_DATA } from '@/lib/format';
 import { meteoraContextWallet } from '@/features/meteora/meteora.wallet-send';
 import { usd } from './meteora-top';
-import type { MeteoraPositionSummary } from '@/features/meteora/meteora.position-actions';
 import type { useWallet } from '@/hooks/useWallet';
 
 export function toMeteoraPositionSummary(position: WalletMeteoraPosition): MeteoraPositionSummary {
@@ -155,10 +156,11 @@ export type ManageStripKind = MeteoraExecuteResult['state'] | 'thrown';
  */
 export function manageStrip(
   kind: ManageStripKind,
-  { option, preset, message }: { option: ManageOption; preset: number; message: string },
+  { option, preset, message }: { option: ManageTab; preset: number; message: string },
 ): ManageStrip {
   switch (kind) {
     case 'confirmed': {
+      if (option === 'add') return { title: 'Done', message: 'Added funds to this position.', buttons: 'close', locked: false };
       const did =
         option === 'claim'
           ? 'Claimed the fees'
@@ -186,6 +188,7 @@ export function manageStrip(
 }
 
 /** The Manage sheet's three options, in display order (#1158). */
+export type ManageTab = ManageOption | 'add';
 export type ManageOption = 'claim' | 'remove' | 'close';
 
 /** The dollar line's inputs: position fees, the position value, the preset in percent. */
@@ -219,19 +222,21 @@ export function manageDollarLine(option: ManageOption, { feesUsd, valueUsd, pres
  * The swipe's what-it-will-do label (#1158): "Swipe to claim", "Swipe to
  * remove {preset}%" (Max is 100) or "Swipe to claim and close".
  */
-export function manageSwipeLabel(option: ManageOption, preset: number): string {
+export function manageSwipeLabel(option: ManageTab, preset: number): string {
+  if (option === 'add') return 'Swipe to add funds';
   if (option === 'claim') return 'Swipe to claim';
   if (option === 'remove') return `Swipe to remove ${preset}%`;
   return 'Swipe to claim and close';
 }
 
 export const wrappedSol = 'So11111111111111111111111111111111111111112';
+export const MANAGE_FEE_LIMIT_SOL = formatWalletAtomicAmount(MANAGE_FEE_LIMIT_LAMPORTS, 9);
 export type ManageReview = {
   preview: MeteoraClaimPreview | MeteoraRemovePreview;
   estimate: ManageEstimate;
 };
 
-export function manageSelectionKey(wallet: string, position: WalletMeteoraPosition, option: ManageOption, preset: number) {
+export function manageSelectionKey(wallet: string, position: WalletMeteoraPosition, option: ManageTab, preset: number) {
   return [wallet, position.poolAddress, position.address, option, option === 'remove' ? preset : 0].join(':');
 }
 
@@ -246,8 +251,11 @@ export async function reviewManage(
   if (option === 'remove' && ![25, 50, 75].includes(preset)) throw new Error('Choose a partial removal.');
   const summary = toMeteoraPositionSummary(position);
   const bps = option === 'claim' ? 0 : option === 'close' ? 10000 : preset * 100;
-  const preview = option === 'claim' ? await adapter.prepareClaim(context, summary)
-    : await adapter.prepareRemove(context, summary, bps, option === 'close');
+  const [preview, sol] = await Promise.all([
+    option === 'claim' ? adapter.prepareClaim(context, summary)
+      : adapter.prepareRemove(context, summary, bps, option === 'close'),
+    getBalance(wallet),
+  ]);
   const { estimate } = preview;
   if (!estimate) throw new Error('A wallet estimate is unavailable on this platform.');
   if (estimate.wallet !== wallet || estimate.positionAddress !== position.address || estimate.poolAddress !== position.poolAddress
@@ -259,7 +267,6 @@ export async function reviewManage(
   if (option === 'claim' && !Object.values(estimate.tokenDeltas).some(raw => BigInt(raw) > 0n)) {
     throw new Error('Nothing to claim yet.');
   }
-  const sol = await getBalance(wallet);
   if (!/^\d+(\.\d{1,9})?$/.test(sol)) throw new Error('SOL balance unavailable.');
   const [whole, fraction = ''] = sol.split('.');
   const available = BigInt(whole + fraction.padEnd(9, '0'));
@@ -268,7 +275,17 @@ export async function reviewManage(
   return { preview, estimate };
 }
 
-export function netWalletAmounts(estimate: ManageEstimate) {
+type DisplayEstimate = NonNullable<MeteoraAddLiquidityPreview['estimate']>;
+// Position reconciliation is in pool tokens. Exclude network charges and rent.
+export function reviewedMovement(estimate: DisplayEstimate, pool: MeteoraPoolDetail) {
+  const amount = (mint: string) => {
+    const raw = BigInt(estimate.tokenDeltas[mint] ?? '0');
+    return formatWalletAtomicAmount(String(raw < 0n ? -raw : raw), estimate.mintDecimals[mint]);
+  };
+  return { x: amount(pool.tokenX.address), y: amount(pool.tokenY.address) };
+}
+
+export function netWalletAmounts(estimate: DisplayEstimate) {
   const amounts = { ...estimate.tokenDeltas };
   amounts[wrappedSol] = String(BigInt(amounts[wrappedSol] ?? '0') + BigInt(estimate.rentReturnedLamports)
     - BigInt(estimate.networkLamports) - BigInt(estimate.rentRequiredLamports));
@@ -276,7 +293,7 @@ export function netWalletAmounts(estimate: ManageEstimate) {
 }
 
 export function formatManageAmounts(
-  amounts: Record<string, string>, estimate: ManageEstimate, symbols: Record<string, string>, signed = true,
+  amounts: Record<string, string>, estimate: DisplayEstimate, symbols: Record<string, string>, signed = true,
 ) {
   return Object.entries(amounts).map(([mint, raw]) => {
     const decimals = mint === wrappedSol ? 9 : estimate.mintDecimals[mint];
@@ -286,4 +303,140 @@ export function formatManageAmounts(
     const symbol = mint === wrappedSol ? 'SOL' : symbols[mint] ?? mint.slice(0, 5) + '…' + mint.slice(-5);
     return sign + value + ' ' + symbol;
   }).join('\n') || '—';
+}
+
+/** Display-only conversion. Never mutate the signed review's raw amounts. */
+export function manageNetUsd(estimate: DisplayEstimate, prices: { mint: string; usdPrice: number | null }[]) {
+  return manageAmountsUsd(estimate, prices, netWalletAmounts(estimate));
+}
+
+export function manageAmountsUsd(
+  estimate: DisplayEstimate, prices: { mint: string; usdPrice: number | null }[], amounts: Record<string, string>,
+) {
+  let net = 0;
+  for (const [mint, raw] of Object.entries(amounts)) {
+    if (BigInt(raw) === 0n) continue;
+    const price = prices.find(row => row.mint === mint)?.usdPrice;
+    if (!price || !Number.isFinite(price) || price < 0) return null;
+    const decimals = mint === wrappedSol ? 9 : estimate.mintDecimals[mint];
+    if (!Number.isInteger(decimals) || decimals < 0 || decimals > 255) return null;
+    net += Number(raw) / 10 ** decimals * price;
+  }
+  return Number.isFinite(net) ? net : null;
+}
+
+export type AddReview = {
+  preview: MeteoraAddLiquidityPreview;
+  estimate: DisplayEstimate;
+};
+
+type SwipeInputs = {
+  actions: MeteoraPositionActionsAdapter;
+  context: MeteoraPrepareContext;
+  position: WalletMeteoraPosition;
+  option: ManageTab;
+  preset: number;
+  amountX: string;
+  amountY: string;
+  balances?: { x: string | null; y: string | null };
+  getBalance: (wallet: string) => Promise<string>;
+  displayed: ManageReview | AddReview;
+  costsKnown: boolean;
+  isCurrent: () => boolean;
+};
+
+function withinReview(displayed: ManageReview | AddReview, fresh: ManageReview | AddReview, costsKnown: boolean) {
+  const prior = displayed.estimate;
+  const next = fresh.estimate;
+  const maxFee = costsKnown ? prior.networkLamports : MANAGE_FEE_LIMIT_LAMPORTS;
+  if (next.displayOnly || BigInt(next.networkLamports) > BigInt(maxFee)
+    || prior.rentReturnedLamports !== next.rentReturnedLamports
+    || prior.rentRequiredLamports !== next.rentRequiredLamports
+    || (costsKnown && prior.temporaryRentLamports !== next.temporaryRentLamports)) return false;
+  const a = displayed.preview;
+  const b = fresh.preview;
+  if (a.poolAddress !== b.poolAddress || a.positionAddress !== b.positionAddress) return false;
+  if ('tokenXAtomic' in a || 'tokenXAtomic' in b) {
+    return 'tokenXAtomic' in a && 'tokenXAtomic' in b && a.walletAddress === b.walletAddress
+      && a.lowerBinId === b.lowerBinId && a.upperBinId === b.upperBinId && a.strategy === b.strategy
+      && a.tokenXAtomic === b.tokenXAtomic && a.tokenYAtomic === b.tokenYAtomic;
+  }
+  // Before the first swipe the fee is bounded, temporary account rent is
+  // checked against available SOL and returned within the transaction.
+  if (!('principal' in prior) || !('principal' in next)) return false;
+  return matchesReview({
+    ...prior, networkLamports: next.networkLamports,
+    temporaryRentLamports: next.temporaryRentLamports,
+    // A local estimate authorizes one transaction. A split plan needs
+    // explicit review before the first wallet handoff.
+    transactionCount: costsKnown ? prior.transactionCount : 1,
+  }, next);
+}
+
+export async function reviewForSwipe(input: SwipeInputs) {
+  const { context, position, option, preset, amountX, amountY, balances, displayed, costsKnown, isCurrent } = input;
+  const check = () => {
+    const wallet = context.getWalletSnapshot?.() ?? context.wallet;
+    if (!isCurrent() || !wallet.connected || wallet.address !== context.walletAddress ||
+        context.pool.address !== position.poolAddress || !context.pool.approvedByMeteora) {
+      throw new Error('The selection changed. Review the position again.');
+    }
+  };
+  check();
+  const actions = input.actions.forSwipe?.() ?? input.actions;
+  const review = option === 'add'
+    ? await reviewDeposit(actions, context, position, amountX, amountY, balances)
+    : await reviewManage(actions, context, position, option, preset, input.getBalance);
+  check();
+  const age = Date.now() - Date.parse(review.estimate.asOf);
+  if (review.estimate.displayOnly || !(age >= 0 && age < 30_000)) {
+    throw new Error('Position estimate changed or expired. Review the updated amounts.');
+  }
+  const changed = !withinReview(displayed, review, costsKnown);
+  return { review, changed, actions };
+}
+
+export async function reviewDeposit(
+  adapter: Pick<MeteoraPositionActionsAdapter, 'prepareAdd'>, context: MeteoraPrepareContext,
+  position: WalletMeteoraPosition, x: string, y: string,
+  balances?: { x: string | null; y: string | null },
+): Promise<AddReview> {
+  const { walletAddress, pool } = context;
+  if (!walletAddress || !context.wallet.connected || context.wallet.address !== walletAddress
+    || pool.address !== position.poolAddress || !pool.approvedByMeteora || context.poolFreshness.state === 'stale') {
+    throw new Error('Refresh your wallet and pool.');
+  }
+  const atomic = (value: string, decimals: number) => {
+    if (!value || /^0(?:\.0+)?$/.test(value)) return '0';
+    return decimalToAtomic(value.startsWith('.') ? '0' + value : value, decimals);
+  };
+  const tokenXAtomic = atomic(x, pool.tokenX.decimals);
+  const tokenYAtomic = atomic(y, pool.tokenY.decimals);
+  if (tokenXAtomic === '0' && tokenYAtomic === '0') throw new Error('Enter an amount.');
+  // Skip the SDK's simulation when the wallet already shows a shortfall.
+  // The transaction quote still checks live accounts, rent and fees.
+  for (const [token, amount, available] of [
+    [pool.tokenX, tokenXAtomic, balances?.x],
+    [pool.tokenY, tokenYAtomic, balances?.y],
+  ] as const) {
+    if (available != null && BigInt(amount) > BigInt(atomic(available, token.decimals))) {
+      throw new Error(`Insufficient ${token.address === wrappedSol ? 'SOL' : token.symbol} balance.`);
+    }
+  }
+  const preview = await adapter.prepareAdd(context, toMeteoraPositionSummary(position), {
+    tokenXAtomic, tokenYAtomic, quoteCosts: true,
+  });
+  const { estimate } = preview;
+  if (!estimate) throw new Error('A deposit estimate is unavailable on this platform.');
+  if (preview.walletAddress !== walletAddress || preview.positionAddress !== position.address
+    || preview.poolAddress !== position.poolAddress || preview.lowerBinId !== position.lowerBinId
+    || preview.upperBinId !== position.upperBinId || preview.strategy !== 'spot'
+    || preview.tokenXAtomic !== tokenXAtomic || preview.tokenYAtomic !== tokenYAtomic
+    || estimate.mintDecimals[pool.tokenX.address] !== pool.tokenX.decimals
+    || estimate.mintDecimals[pool.tokenY.address] !== pool.tokenY.decimals
+    || estimate.tokenDeltas[pool.tokenX.address] !== String(-BigInt(tokenXAtomic))
+    || estimate.tokenDeltas[pool.tokenY.address] !== String(-BigInt(tokenYAtomic))) {
+    throw new Error('The deposit changed. Review this position again.');
+  }
+  return { preview, estimate };
 }

@@ -17,11 +17,7 @@ export * from './meteora.execution.native';
 export function createWebMeteoraPendingStorage(): MeteoraPendingStorage {
   return {
     async getItem(key) {
-      try {
-        return window.localStorage.getItem(key);
-      } catch {
-        return null;
-      }
+      return window.localStorage.getItem(key);
     },
     async setItem(key, value) {
       // The controller requires this save before opening the wallet. It

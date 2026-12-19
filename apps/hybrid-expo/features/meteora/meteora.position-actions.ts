@@ -39,6 +39,7 @@ export interface MeteoraRemovePreview {
 }
 
 export interface MeteoraAddLiquidityPreview {
+  estimate?: import('./meteora.manage-add').AddEstimate;
   walletAddress?: string;
   lowerBinId?: number;
   upperBinId?: number;
@@ -51,6 +52,8 @@ export interface MeteoraAddLiquidityPreview {
 }
 
 export interface MeteoraPositionActionsAdapter {
+  /** One preparation and one execution, private to the current gesture. */
+  forSwipe?(): MeteoraPositionActionsAdapter;
   prepareClaim(
     context: MeteoraPrepareContext,
     position: MeteoraPositionSummary,
@@ -82,7 +85,7 @@ export interface MeteoraPositionActionsAdapter {
   prepareAdd(
     context: MeteoraPrepareContext,
     position: MeteoraPositionSummary,
-    amounts: { tokenXAtomic: string; tokenYAtomic: string },
+    amounts: { tokenXAtomic: string; tokenYAtomic: string; quoteCosts?: boolean },
   ): Promise<MeteoraAddLiquidityPreview>;
   executeAdd(
     context: MeteoraPrepareContext,

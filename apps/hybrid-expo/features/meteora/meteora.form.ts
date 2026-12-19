@@ -6,6 +6,7 @@ import type {
   MeteoraStrategy,
   MeteoraStrategyBinAllocation,
 } from '@myboon/shared/meteora';
+import type { PoolDepth } from './meteora.pool-depth';
 
 export type MeteoraExecutionTab = 'position' | 'limit';
 export type MeteoraFundingMode = 'both' | 'single';
@@ -113,6 +114,7 @@ export interface MeteoraPhaseTwoPreview {
 }
 
 export interface MeteoraPrepareContext {
+  signal?: AbortSignal;
   pool: MeteoraPoolDetail;
   poolFreshness: MeteoraFreshness;
   walletAddress: string | null;
@@ -130,6 +132,8 @@ export interface MeteoraPrepareContext {
 }
 
 export interface MeteoraExecuteResult {
+  recoveryAction?: string;
+  recoveryPoolAddress?: string;
   state: 'submitted' | 'confirmed' | 'syncing' | 'partial' | 'cancelled';
   message: string;
   signature?: string;
@@ -140,6 +144,8 @@ export interface MeteoraExecuteResult {
 }
 
 export interface MeteoraExecutionUpdate {
+  confirmedMutation?: { signature: string };
+  confirmedPosition?: { address: string; signature: string; wallet: string; pool: string };
   state: MeteoraOperationState;
   message: string;
   currentStep?: number;
@@ -177,6 +183,12 @@ export interface MeteoraPhaseTwoAdapter {
     pool: MeteoraPoolDetail,
     walletAddress: string,
   ): Promise<{ x: string | null; y: string | null }>;
+  /** Public chart snapshot, independent of transaction preparation and the draft range. */
+  getPoolDepth?(poolAddress: string): Promise<PoolDepth>;
+  /** Read-only position chart. These bins never authorize a transaction. */
+  getPositionBins?(input: {
+    poolAddress: string; address: string; walletAddress: string; lowerBinId: number; upperBinId: number;
+  }): Promise<import('./meteora.position-chart').PositionBin[]>;
   /** Real SDK bins for the selected canonical display window. */
   getPoolLiquidity?(
     poolAddress: string,

@@ -7,7 +7,9 @@ export async function loadMeteoraChartData(
   timeframe: { interval: MeteoraTimeframe; intervalSeconds: number },
   nowMs = Date.now(),
 ) {
-  const endTime = Math.floor(nowMs / 1000 / timeframe.intervalSeconds) * timeframe.intervalSeconds;
+  // The hourly chart also supplies today's range, including the unfinished candle.
+  const resolution = timeframe.interval === '1h' ? 60 : timeframe.intervalSeconds;
+  const endTime = Math.floor(nowMs / 1000 / resolution) * resolution;
   try {
     return await client.getOhlcv(poolAddress, {
       timeframe: timeframe.interval,
