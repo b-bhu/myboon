@@ -15,7 +15,7 @@ const { outputText } = ts.transpileModule(readFileSync(new URL('./MeteoraManageS
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
 });
 
-async function mount() {
+async function mount(waitForPrices?: Promise<void>) {
   const timers = new Map<number, () => void>();
   const pool = { address: 'pool', pair: 'A/B', approvedByMeteora: true,
     tokenX: { address: 'A', symbol: 'A', decimals: 1 }, tokenY: { address: 'B', symbol: 'B', decimals: 1 } };
@@ -80,9 +80,12 @@ async function mount() {
     '@/features/meteora/meteora.manage-snapshot': { loadManageSnapshot, invalidateManageSnapshot: () => invalidated++ },
     '@/features/meteora/meteora.position-sync': { meteoraPositionSync: { managed: () => changed++ } },
     '@/features/wallet/wallet.refresh': { notifyWalletDataChanged() {} },
-    '@/features/swap/swap.api': { fetchTokenPrices: async () => ({ prices: [
+    '@/features/swap/swap.api': { fetchTokenPrices: async () => {
+      await waitForPrices;
+      return { prices: [
       { mint: 'A', usdPrice: 5 }, { mint: manage.wrappedSol, usdPrice: 100 },
-    ] }) },
+      ] };
+    } },
     '@myboon/shared/meteora': { meteoraPreparationErrorMessage: (e: Error) => e.message },
     './meteora-positions-view': { rangeLabel: () => '', shortPosition: () => '' },
     './MeteoraPositionDetail': { dollars: (n: number) => '$' + n.toFixed(2) },
@@ -121,6 +124,17 @@ async function mount() {
     text: () => tree.root.findAllByType('Text' as never).map(node => node.children.join('')).join(' '),
   };
 }
+
+test('a pending fiat price does not block the token preview or flash an error', async () => {
+  let resolve!: () => void;
+  const ui = await mount(new Promise<void>(done => { resolve = done; }));
+  assert.doesNotMatch(ui.text(), /USD unavailable/);
+  assert.match(ui.text(), /Rent back 0.020000001 SOL/);
+  assert.equal(ui.swipe().props.disabled, false);
+  await act(async () => resolve());
+  assert.match(ui.text(), /≈ \$27.00/);
+  await act(() => ui.tree.unmount());
+});
 
 test('Close displays exact SOL rent, every tab and input uses the same snapshot until swipe', async () => {
   const ui = await mount();

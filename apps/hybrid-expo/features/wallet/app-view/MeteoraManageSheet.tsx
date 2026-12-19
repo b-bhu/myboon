@@ -80,12 +80,16 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
   // No action, percentage or input dependencies. Only the visible position polls.
   const lastScope = useRef<string | null>(null);
   useEffect(() => {
-    if (!active) return;
+    if (!active || !pool) return;
     let cancelled = false;
+    const baseMints = [...new Set([pool.tokenX.address, pool.tokenY.address, wrappedSol])];
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function refresh(force: boolean) {
       let delay = 30_000;
       try {
+        // Start display pricing alongside the position read. Neither a slow
+        // price feed nor an unavailable reward price should hold up the tabs.
+        const basePrices = fetchTokenPrices(baseMints).catch(() => ({ prices: [] }));
         const next = await loadManageSnapshot(walletAddress, position, force);
         if (cancelled || submitting.current) return;
         if (next.wallet !== walletAddress || next.poolAddress !== position.poolAddress || next.positionAddress !== position.address) {
@@ -94,11 +98,12 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
         if (!force) delay = Math.max(0, remainingMs(next.asOf) - 30_000);
         if (!remainingMs(next.asOf)) throw new Error('Estimate expired. Retry to update the amounts.');
         setDisplay(previous => ({ scope, snapshot: next, prices: previous?.scope === scope ? previous.prices : undefined }));
-        const mints = [...new Set([...Object.keys(next.mintDecimals), wrappedSol])];
-        void fetchTokenPrices(mints).catch(() => ({ prices: [] })).then(({ prices }) => {
-          if (!cancelled && !submitting.current) setDisplay(current =>
-            current?.snapshot === next ? { ...current, prices } : current);
-        });
+        const extra = Object.keys(next.mintDecimals).filter(mint => !baseMints.includes(mint));
+        void Promise.all([basePrices, extra.length ? fetchTokenPrices(extra).catch(() => ({ prices: [] })) : { prices: [] }])
+          .then(([base, rewards]) => {
+            if (!cancelled && !submitting.current) setDisplay(current =>
+              current?.snapshot === next ? { ...current, prices: [...base.prices, ...rewards.prices] } : current);
+          });
       } catch (reason) {
         if (!cancelled && !submitting.current) setDisplay(previous => ({
           ...(previous?.scope === scope ? previous : undefined), scope, error: meteoraPreparationErrorMessage(reason),
@@ -109,7 +114,7 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
     void refresh(lastScope.current === scope);
     lastScope.current = scope;
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [active, scope, position, walletAddress, nonce]);
+  }, [active, scope, position, pool, walletAddress, nonce]);
 
   const balanceRequest = useMemo(() => ({ pool, walletAddress, active, nonce }), [pool, walletAddress, active, nonce]);
   useEffect(() => {
@@ -255,12 +260,12 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
       <Text style={styles.netLabel}>{adding ? 'You pay' : net != null && net < 0 ? 'Net cost' : 'To your wallet'}
         {estimate && <Text style={styles.fee}>  ·  {fee}</Text>}
       </Text>
-      <Text style={styles.net}>{!estimate ? '—' : net == null ? 'USD unavailable' : '≈ ' + dollars(Math.abs(net))}</Text>
+      <Text style={styles.net}>{!estimate || !prices ? '—' : net == null ? 'USD unavailable' : '≈ ' + dollars(Math.abs(net))}</Text>
     </View>
     {known && estimate && estimate.rentRequiredLamports !== '0' && <Text style={styles.caption}>
       Includes account rent of {formatManageAmounts({ [wrappedSol]: estimate.rentRequiredLamports }, estimate, symbols, false)}
     </Text>}
-    {estimate && net == null && <Text style={styles.caption}>{formatManageAmounts(netWalletAmounts(estimate), estimate, symbols)}</Text>}
+    {estimate && prices && net == null && <Text style={styles.caption}>{formatManageAmounts(netWalletAmounts(estimate), estimate, symbols)}</Text>}
   </View>;
   const swipeLabel = empty ? 'Enter an amount'
     : failure === 'Nothing to claim yet.' ? 'No fees to claim'
