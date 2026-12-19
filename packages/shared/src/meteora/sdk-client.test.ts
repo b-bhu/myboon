@@ -302,3 +302,47 @@ test('an unavailable token account read stops the SDK and offers a safe preview 
   const invalid = new MeteoraClientError('INVALID_ARGUMENT', 'Choose a valid range.')
   assert.equal(meteoraPreparationErrorMessage(invalid), invalid.message)
 })
+
+test('chart and unsigned review share only a recent verified position for the same wallet, pool and address', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 })
+  const sdk = new MeteoraSdkClient({ rpcUrl: 'http://localhost:8899' })
+  const owner = PublicKey.default
+  const wallet = owner.toBase58()
+  const token = {
+    owner: new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'),
+    publicKey: owner, mint: { decimals: 6 },
+  }
+  const pool = {
+    tokenX: token, tokenY: token, rewards: [], lbPair: { rewardInfos: [] },
+    program: { idl: { instructions: [] } },
+  }
+  let reads = 0
+  const source = sdk as unknown as { verifiedPosition: () => Promise<unknown> }
+  t.mock.method(source, 'verifiedPosition', async () => ({
+    position: { positionData: { owner } }, account: { lamports: ++reads }, pool,
+  }))
+  const review = () => sdk.readManagePosition('pool', 'position', { wallet })
+  const chart = sdk.getPositionForChart('pool', 'position', wallet)
+  const first = review()
+  assert.equal((await chart).positionData, (await first).data)
+  t.mock.timers.tick(7_999)
+  assert.equal((await review()).lamports, 1)
+  t.mock.timers.tick(1)
+  assert.equal((await review()).lamports, 2)
+  assert.equal((await sdk.readManagePosition('pool', 'position')).lamports, 3)
+  await sdk.getVerifiedPosition('pool', 'position')
+  assert.equal(reads, 4)
+  sdk.clearPoolCache()
+  assert.equal((await review()).lamports, 5)
+  await sdk.getPositionForChart('other', 'position', wallet)
+  await sdk.getPositionForChart('other', 'different', wallet)
+  assert.equal(reads, 7)
+  await assert.rejects(sdk.getPositionForChart('other', 'different', 'another wallet'), /does not own/)
+  await assert.rejects(sdk.getPositionForChart('other', 'different', 'another wallet'), /does not own/)
+  assert.equal(reads, 9)
+  // Unsupported token programs remain chartable but cannot be priced.
+  token.owner = owner
+  await sdk.getPositionForChart('pool', 'position', wallet)
+  await assert.rejects(review(), /token program/)
+  assert.equal(reads, 10)
+})

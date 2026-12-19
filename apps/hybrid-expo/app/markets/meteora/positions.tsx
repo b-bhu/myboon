@@ -59,11 +59,9 @@ function Positions({ walletAddress }: { walletAddress: string | null }) {
       {!!positions && !hasMore && !updating && <Text style={styles.note}>{rows.length} open</Text>}
     </View>
     {incomplete && <Pressable accessibilityRole="button" onPress={retry}>
-      <Text style={styles.retry}>Positions may be incomplete. Retry</Text>
+      <Text style={styles.retry}>{updating ? 'Position update delayed. Refresh' : 'Positions may be incomplete. Retry'}</Text>
     </Pressable>}
-    {!incomplete && updating && <Pressable accessibilityRole="button" onPress={retry}>
-      <Text style={styles.retry}>Updating position. Refresh</Text>
-    </Pressable>}
+    {!incomplete && updating && <Text accessibilityLiveRegion="polite" style={styles.note}>Updating position…</Text>}
     {!incomplete && positions && showMissing && <Pressable accessibilityRole="button" onPress={retry}>
       <Text style={styles.retry}>{confirmed === '1' ? 'New position is syncing. Refresh' : 'Position unavailable. Refresh'}</Text>
     </Pressable>}

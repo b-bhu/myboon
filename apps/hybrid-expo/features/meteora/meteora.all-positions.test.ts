@@ -59,6 +59,11 @@ test('hydrates legacy summary rows by position and bin range once per pool, neve
   assert.equal(portfolioTotal(result, 'unclaimedFees'), 0);
   await fillPositionDetails(result, 'wallet', signal);
   assert.equal(reads, 1);
+  items[0].balances = { x: zero, y: { amount: '0.84', usd: 0.84 }, totalUsd: 0.84 };
+  const updated = await fillPositionDetails(result, 'wallet', signal, row => row.address === 'c');
+  assert.equal(reads, 2);
+  assert.equal(updated[2].balances?.totalUsd, 0.84);
+  assert.equal(updated[0], result[0]);
   items[0].upperBinId++;
   items[1].address = 'other';
   const partial = await fillPositionDetails(rows, 'wallet', signal);

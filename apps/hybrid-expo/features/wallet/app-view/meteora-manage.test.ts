@@ -20,7 +20,7 @@ import type { useWallet } from '@/hooks/useWallet';
 import type { MeteoraExecuteResult } from '@/features/meteora/meteora.form';
 import {
   buildMeteoraPrepareContext,
-  manageDollarLine, manageNetUsd, reviewManage, reviewDeposit, manageSelectionKey, formatManageAmounts, netWalletAmounts, wrappedSol,
+  manageDollarLine, manageNetUsd, reviewManage, reviewDeposit, reviewedMovement, manageSelectionKey, formatManageAmounts, netWalletAmounts, wrappedSol,
   manageOutcome,
   manageStrip,
   manageSwipeLabel,
@@ -433,6 +433,7 @@ describe('address-bound manage estimate', () => {
     assert.equal(calls, 0);
     const read = () => reviewDeposit(adapter, depositContext, position, '.000000001', '1.23', balances);
     const result = await read();
+    assert.deepEqual(reviewedMovement(result.estimate, depositContext.pool), { x: '0.000000001', y: '1.23' });
     assert.equal(netWalletAmounts(result.estimate)[wrappedSol], '-5001');
     assert.equal(netWalletAmounts(result.estimate).usdc, '-1230000');
     prepared.lowerBinId++;

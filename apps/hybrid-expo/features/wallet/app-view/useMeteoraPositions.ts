@@ -108,12 +108,15 @@ export function useMeteoraPositions(solana: string | null, includeDetails = fals
         const shaped = payload && typeof payload === 'object' ? (payload as MeteoraPositionsResponse) : null;
         if (!response.ok && shaped?.status === 'ok') throw new Error('Position refresh failed');
         if (shaped?.status === 'ok') {
-          const rows = includeDetails ? await fillPositionDetails(shaped.positions, solana, controller.signal) : shaped.positions;
+          // The wallet summary can be complete but still predate the signature.
+          const rows = includeDetails ? await fillPositionDetails(shaped.positions, solana, controller.signal,
+            row => meteoraPositionSync.needsUpdate(solana, row)) : shaped.positions;
           if (cancelled) return;
           const { visible, pending, updating } = meteoraPositionSync.reconcile(solana, null, rows);
           setState(prev => ({
             ...applyMeteoraPositionsResponse(prev, { ...shaped, positions: visible }),
             updating,
+            ...(updating && attempt >= positionRefreshDelays.length && { error: 'Position update delayed.' }),
           }));
           if (pending) schedule(attempt);
         } else {

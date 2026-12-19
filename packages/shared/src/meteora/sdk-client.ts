@@ -212,6 +212,13 @@ export class MeteoraSdkClient {
     signal?: AbortSignal
   }>()
   private draftReads = new WeakMap<MeteoraExecutionPoolState, PositionRead>()
+  private positionPreview?: {
+    poolAddress: string
+    positionAddress: string
+    wallet: string
+    started: number
+    value: ReturnType<MeteoraSdkClient['verifiedPosition']>
+  }
   private latestDraft?: { address: string; at: number; value: Promise<PositionRead> }
   private rentEstimate?: { bins: number; at: number; value: Promise<number> }
   private readonly pools = createMeteoraPoolLoader<DlmmPool>((poolAddress) => (
@@ -241,6 +248,7 @@ export class MeteoraSdkClient {
     this.preparedPositions = new WeakMap()
     this.draftReads = new WeakMap()
     this.latestDraft = undefined
+    this.positionPreview = undefined
     this.rentEstimate = undefined
     this.pools.clear()
     this.positionCostEstimates.clear()
@@ -1084,12 +1092,39 @@ export class MeteoraSdkClient {
     return { pool, account, position }
   }
 
+  // Share one chart/preview read, including work still in flight. Measure
+  // from request start so slow responses never renew their own lifetime.
+  private previewPosition(poolAddress: string, positionAddress: string, wallet: string) {
+    const cached = this.positionPreview
+    const started = Date.now()
+    if (cached && cached.poolAddress === poolAddress && cached.positionAddress === positionAddress
+      && cached.wallet === wallet && started >= cached.started && started - cached.started < 8_000) return cached.value
+
+    const value = this.verifiedPosition(poolAddress, positionAddress).then(result => {
+      if (result.position.positionData.owner.toBase58() !== wallet) {
+        throw new MeteoraClientError('INVALID_ARGUMENT', 'The connected wallet does not own this position.')
+      }
+      return result
+    })
+    this.positionPreview = { poolAddress, positionAddress, wallet, started, value }
+    void value.catch(() => {
+      if (this.positionPreview?.value === value) this.positionPreview = undefined
+    })
+    return value
+  }
+
+  async getPositionForChart(poolAddress: string, positionAddress: string, wallet: string): Promise<LbPosition> {
+    return (await this.previewPosition(poolAddress, positionAddress, wallet)).position
+  }
+
   async getVerifiedPosition(poolAddress: string, positionAddress: string): Promise<LbPosition> {
     return (await this.verifiedPosition(poolAddress, positionAddress)).position
   }
 
-  async readManagePosition(poolAddress: string, positionAddress: string) {
-    const { pool, account, position } = await this.verifiedPosition(poolAddress, positionAddress)
+  async readManagePosition(poolAddress: string, positionAddress: string, preview?: { wallet: string }) {
+    const { pool, account, position } = preview
+      ? await this.previewPosition(poolAddress, positionAddress, preview.wallet)
+      : await this.verifiedPosition(poolAddress, positionAddress)
     const tokens = [pool.tokenX, pool.tokenY, ...pool.rewards.filter(Boolean)]
     if (tokens.some(token => token?.owner.toBase58() !== 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')) {
       throw new MeteoraClientError('INVALID_ARGUMENT', 'Cannot verify transfer fees for this token program.')

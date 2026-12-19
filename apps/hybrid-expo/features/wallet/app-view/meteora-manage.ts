@@ -275,6 +275,15 @@ export async function reviewManage(
 }
 
 type DisplayEstimate = NonNullable<MeteoraAddLiquidityPreview['estimate']>;
+// Position reconciliation is in pool tokens. Exclude network charges and rent.
+export function reviewedMovement(estimate: DisplayEstimate, pool: MeteoraPoolDetail) {
+  const amount = (mint: string) => {
+    const raw = BigInt(estimate.tokenDeltas[mint] ?? '0');
+    return formatWalletAtomicAmount(String(raw < 0n ? -raw : raw), estimate.mintDecimals[mint]);
+  };
+  return { x: amount(pool.tokenX.address), y: amount(pool.tokenY.address) };
+}
+
 export function netWalletAmounts(estimate: DisplayEstimate) {
   const amounts = { ...estimate.tokenDeltas };
   amounts[wrappedSol] = String(BigInt(amounts[wrappedSol] ?? '0') + BigInt(estimate.rentReturnedLamports)

@@ -1,8 +1,8 @@
 import { quoteAdd } from './meteora.manage-add';
-import { MeteoraDataApiClient, MeteoraSdkClient, type MeteoraTransactionBundle } from '@myboon/shared/meteora';
+import { MeteoraDataApiClient, type MeteoraTransactionBundle } from '@myboon/shared/meteora';
 import type { Connection, Transaction } from '@solana/web3.js';
 import { quoteManage, type ManageEstimate } from './meteora.manage-estimate';
-import { METEORA_RPC_URL, METEORA_RPC_WS_URL } from './meteora.config';
+import { positionSdk as sdk } from './meteora.position-sdk.native';
 import { PACIFIC_ENV } from '@/features/perps/pacific.config';
 import { assertMeteoraWalletNetwork } from './meteora.network';
 import { sendFor } from './meteora.wallet-send';
@@ -23,11 +23,6 @@ import type {
   MeteoraRemovePreview,
 } from './meteora.position-actions';
 
-const sdk = new MeteoraSdkClient({
-  rpcUrl: METEORA_RPC_URL,
-  rpcWsUrl: METEORA_RPC_WS_URL,
-  network: 'mainnet-beta',
-});
 const approvalClient = new MeteoraDataApiClient();
 const pendingStore = createMeteoraPendingStore(createNativeMeteoraPendingStorage());
 
@@ -159,6 +154,7 @@ export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
         onProgress, completeMessage: 'Liquidity added.',
       });
     }
+    sdk.clearPoolCache();
     const position = await sdk.getVerifiedPosition(preview.poolAddress, preview.positionAddress);
     if (position.positionData.owner.toBase58() !== context.walletAddress
       || position.positionData.lowerBinId !== preview.lowerBinId
@@ -240,6 +236,8 @@ async function runExecution(
     expiresAt,
     wallet,
     build: async () => {
+      // Drop even pending chart reads before rebuilding for the wallet.
+      sdk.clearPoolCache();
       const bundle = await options.build();
       return {
         ...bundle,
@@ -256,7 +254,7 @@ async function runExecution(
       resourceAddress: reconcileContext.resourceAddress,
     }),
     onProgress: (progress) => options.onProgress?.(executionUpdate(progress)),
-  });
+  }).finally(() => sdk.clearPoolCache());
 
   return normalizeExecutionResult(result, options.completeMessage);
 }

@@ -21,7 +21,7 @@ import { useMeteoraPool } from './useMeteoraPool';
 import {
   buildMeteoraPrepareContext, formatManageAmounts, manageOutcome, manageSelectionKey, manageStrip,
   manageSwipeLabel, manageAmountsUsd, manageNetUsd, netWalletAmounts, reviewManage,
-  reviewDeposit, wrappedSol, type AddReview, type ManageTab, type ManageReview, type ManageStrip,
+  reviewDeposit, reviewedMovement, wrappedSol, type AddReview, type ManageTab, type ManageReview, type ManageStrip,
 } from './meteora-manage';
 
 type Quote = {
@@ -111,26 +111,34 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
           if (!form.getNativeBalance) throw new Error('SOL balance unavailable.');
           return form.getNativeBalance(address);
         });
-    const start = setTimeout(() => void load().then(async next => {
-      if (cancelled) return;
-      const { prices } = await fetchTokenPrices(Object.keys(netWalletAmounts(next.estimate))).catch(() => ({ prices: [] }));
-      if (cancelled) return;
-      const expires = remainingMs(next.estimate.asOf);
-      // A stale response must stop here instead of immediately requesting another.
-      if (!expires) throw new Error('Estimate expired. Retry to update the amounts.');
-      setQuote(previous => ({ key, request, review: next, prices,
-        updated: previous?.key === key && !!previous.review }));
-      timer = setTimeout(() => {
-        if (!cancelled && !submitting.current) setNonce(n => n + 1);
-      }, expires);
-    }).catch(reason => {
-      if (cancelled) return;
-      const message = meteoraPreparationErrorMessage(reason);
-      setQuote(previous => ({
-        ...(previous?.key === key ? previous : undefined), key, request,
-        error: option === 'claim' && /no fee|no reward/i.test(message) ? 'Nothing to claim yet.' : message,
-      }));
-    }), adding ? 450 : 0);
+    const start = setTimeout(() => {
+      // Price the known mints while the SDK verifies ownership and builds the quote.
+      const mints = [pool.tokenX.address, pool.tokenY.address, wrappedSol];
+      const priceRead = fetchTokenPrices(mints).catch(() => ({ prices: [] }));
+      void load().then(async next => {
+        if (cancelled) return;
+        const extra = Object.keys(netWalletAmounts(next.estimate)).filter(mint => !mints.includes(mint));
+        const [base, rewards] = await Promise.all([priceRead,
+          extra.length ? fetchTokenPrices(extra).catch(() => ({ prices: [] })) : { prices: [] }]);
+        const prices = [...base.prices, ...rewards.prices];
+        if (cancelled) return;
+        const expires = remainingMs(next.estimate.asOf);
+        // A stale response must stop here instead of immediately requesting another.
+        if (!expires) throw new Error('Estimate expired. Retry to update the amounts.');
+        setQuote(previous => ({ key, request, review: next, prices,
+          updated: previous?.key === key && !!previous.review }));
+        timer = setTimeout(() => {
+          if (!cancelled && !submitting.current) setNonce(n => n + 1);
+        }, expires);
+      }).catch(reason => {
+        if (cancelled) return;
+        const message = meteoraPreparationErrorMessage(reason);
+        setQuote(previous => ({
+          ...(previous?.key === key ? previous : undefined), key, request,
+          error: option === 'claim' && /no fee|no reward/i.test(message) ? 'Nothing to claim yet.' : message,
+        }));
+      });
+    }, adding ? 450 : 0);
     return () => { cancelled = true; clearTimeout(start); clearTimeout(timer); };
   }, [request, paused, key, position, option, preset, pool, freshness, amountX, amountY, adding, balances]);
 
@@ -164,7 +172,8 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
     setStrip({ ...manageStrip(result.state, { option, preset, message: result.message }),
       signature: result.signature, explorer: result.explorerUrl });
     const confirmed = result.state === 'confirmed' || result.state === 'syncing';
-    if (confirmed) meteoraPositionSync.managed(walletAddress, position, option, result.signature);
+    if (confirmed) meteoraPositionSync.managed(walletAddress, position, option, result.signature,
+      option === 'add' || option === 'remove' ? reviewedMovement(review.estimate, pool) : undefined);
     if (manageOutcome(result).reload) onChanged();
     if (confirmed) notifyWalletDataChanged();
   }
@@ -259,7 +268,7 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
               </>}
               {!locked && ((blocked && !loading) || failure) ? <View>
                 <Text accessibilityLiveRegion="polite" style={styles.caption}>{failure ?? 'Wallet or pool data unavailable. Refresh to continue.'}</Text>
-                <Pressable accessibilityRole="button" onPress={retryQuote}><Text style={styles.link}>Retry</Text></Pressable>
+                <Pressable accessibilityRole="button" onPress={retryQuote}><Text style={styles.link}>{failure === 'Nothing to claim yet.' ? 'Check for fees' : 'Retry'}</Text></Pressable>
               </View> : !empty && !estimate && !locked ? <View style={styles.row}>
                 <ActivityIndicator color={tokens.colors.accent} /><Text style={styles.caption}>Estimating…</Text>
               </View> : null}

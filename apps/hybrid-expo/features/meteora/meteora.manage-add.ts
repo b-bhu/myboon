@@ -24,7 +24,9 @@ export async function quoteAdd(
     || preview.strategy !== 'spot' || !pool.approvedByMeteora) throw new Error('Refresh the selected position.');
   const started = Date.now();
   const owner = new PublicKey(walletAddress);
-  const { buildAddLiquidity, data, mintX, mintY, mintDecimals } = await sdk.readManagePosition(poolAddress, positionAddress);
+  const { buildAddLiquidity, data, mintX, mintY, mintDecimals } = await sdk.readManagePosition(
+    poolAddress, positionAddress, preview.estimate ? undefined : { wallet: walletAddress },
+  );
   if (!data.owner.equals(owner) || data.lowerBinId !== lowerBinId || data.upperBinId !== upperBinId
     || pool.tokenX.address !== mintX || pool.tokenY.address !== mintY
     || pool.tokenX.decimals !== mintDecimals[mintX] || pool.tokenY.decimals !== mintDecimals[mintY]) {

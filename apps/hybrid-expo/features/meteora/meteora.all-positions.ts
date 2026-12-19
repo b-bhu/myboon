@@ -27,8 +27,10 @@ export function needsPositionDetails(row: WalletMeteoraPosition) {
 
 // Older wallet summaries identify positions but omit individual amounts and active bins.
 // Keep the wallet's order and membership. Read once per incomplete pool, never per row.
-export async function fillPositionDetails(rows: WalletMeteoraPosition[], wallet: string, signal: AbortSignal) {
-  const pools = [...new Set(rows.filter(needsPositionDetails).map(row => row.poolAddress))];
+export async function fillPositionDetails(rows: WalletMeteoraPosition[], wallet: string, signal: AbortSignal,
+  refresh?: (row: WalletMeteoraPosition) => boolean) {
+  const needsRead = (row: WalletMeteoraPosition) => needsPositionDetails(row) || refresh?.(row);
+  const pools = [...new Set(rows.filter(needsRead).map(row => row.poolAddress))];
   if (!pools.length) return rows;
   const result = [...rows];
   async function run() {
@@ -38,7 +40,7 @@ export async function fillPositionDetails(rows: WalletMeteoraPosition[], wallet:
         const { data } = await getAllPoolPositions(pool, wallet);
         const byAddress = new Map(data.items.map(item => [item.address, item]));
         rows.forEach((row, index) => {
-          if (row.poolAddress !== pool || !needsPositionDetails(row)) return;
+          if (row.poolAddress !== pool || !needsRead(row)) return;
           const item = byAddress.get(row.address);
           if (!item || item.lowerBinId !== row.lowerBinId || item.upperBinId !== row.upperBinId) return;
           const fresh = meteoraPoolPositionToWallet(item, pool, row.poolName);

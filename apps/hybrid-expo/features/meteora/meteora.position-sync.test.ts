@@ -59,7 +59,8 @@ test('cached amounts and price-only updates stay pending until the intended toke
         { balances: amounts(option === 'add' ? '1.00000000000000001' : '0') }
     ) };
     for (const row of [old, { ...fresh, lowerBinId: 2 }, { ...old, balances: undefined }]) {
-      assert.deepEqual(sync.reconcile('w', null, [row, other]), { visible: [other], pending: true, updating: true });
+      const visible = option === 'claim' ? [{ ...row, unclaimedFees: undefined }, other] : [other];
+      assert.deepEqual(sync.reconcile('w', null, [row, other]), { visible, pending: true, updating: true });
     }
     assert.equal(sync.reconcile('w', null, []).pending, true);
     assert.equal(sync.reconcile('w', null, [{ ...fresh, poolAddress: 'other' }]).pending, true);
@@ -68,6 +69,31 @@ test('cached amounts and price-only updates stay pending until the intended toke
     assert.equal(sync.reconcile('w', null, [fresh]).pending, false);
     assert.equal(sync.reconcile('w', null, [old]).pending, true);
   }
+});
+
+test('a swap in the active bin must not acknowledge a deposit or 25% withdrawal', () => {
+  const sync = createPositionSync();
+  const initial = { ...before, activePrice: 59.99, balances: amounts('0.00572061', '0.777787', 1.12) };
+  const swap = { ...initial, balances: amounts('0.00572066', '0.777786', 1.12) };
+  sync.managed('w', initial, 'remove', 'sig', { x: '0.001440499', y: '0.194438' });
+  assert.equal(sync.reconcile('w', null, [swap]).pending, true);
+  const withdrawn = { ...initial, balances: amounts('0.004321536', '0.583315', 0.84) };
+  assert.equal(sync.reconcile('w', null, [withdrawn]).pending, false);
+  sync.managed('w', initial, 'add', 'sig2', { x: '0', y: '0.5' });
+  assert.equal(sync.reconcile('w', null, [swap]).pending, true);
+  const deposited = { ...initial, balances: amounts('0.00570', '1.279', 1.62) };
+  assert.equal(sync.reconcile('w', null, [deposited]).pending, false);
+});
+
+test('fees can be earned and claimed between two zero-fee portfolio reads', () => {
+  const sync = createPositionSync();
+  const zero = { ...before, unclaimedFees: amounts('0.000000000', '0', 0) };
+  sync.managed('w', zero, 'claim');
+  assert.deepEqual(sync.reconcile('w', null, [zero]), { visible: [zero], pending: false });
+  const lagging = sync.reconcile('w', null, [before]);
+  assert.equal(lagging.visible[0]?.balances, before.balances);
+  assert.equal(lagging.visible[0]?.unclaimedFees, undefined);
+  assert.equal(lagging.pending, true);
 });
 
 test('close supersedes pending add and suppresses only the matching receipt warning', () => {

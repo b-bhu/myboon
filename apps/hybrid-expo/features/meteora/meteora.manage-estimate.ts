@@ -216,7 +216,7 @@ export async function quoteManage(
     throw new Error('Invalid position action.');
   }
   const started = Date.now();
-  const snapshot = await sdk.readManagePosition(poolAddress, positionAddress);
+  const snapshot = await sdk.readManagePosition(poolAddress, positionAddress, previous ? undefined : { wallet });
   const { owner, lowerBinId, upperBinId } = snapshot.data;
   if (owner.toBase58() !== wallet) throw new Error('The connected wallet does not own this position.');
   const amounts = amountsFor(intent, snapshot);

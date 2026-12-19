@@ -1,3 +1,4 @@
+import { positionSdk } from './meteora.position-sdk.native';
 import { describeRecoveredExecution } from './meteora.recovery';
 import { confirmedPosition } from './meteora.create-progress';
 import { presetBounds } from './meteora.position-range';
@@ -96,7 +97,7 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
   },
 
   async getPositionBins({ poolAddress, address, walletAddress, lowerBinId, upperBinId }) {
-    const { positionData } = await sdk.getVerifiedPosition(poolAddress, address);
+    const { positionData } = await positionSdk.getPositionForChart(poolAddress, address, walletAddress);
     if (positionData.owner.toBase58() !== walletAddress || positionData.lowerBinId !== lowerBinId
       || positionData.upperBinId !== upperBinId) throw new Error('Position changed. Refresh your positions.');
     return positionData.positionBinData.map(bin => ({
