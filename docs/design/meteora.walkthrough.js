@@ -6,10 +6,9 @@
     ['discover','Discover','pools-cell-a-tier-count-on-the-name-line','Compare at a glance','Each row is one pool. The pair stays pinned as you scroll through fees, volume, liquidity and price.','Tap a row for details or the stacked number for other tiers.'],
     ['compare','Compare pools','pools-same-pair','Make the tradeoff visible','Keep the discovery filter when comparing fees. Show liquidity, activity and bin spacing together before someone picks a pool.','Choose All sizes to see why a high fee ratio can be misleading.'],
     ['pool','Pool details','pool-detail-top','Where is liquidity concentrated?','Compare liquidity at the current price with nearby prices. The split shows the value of both reserves across the whole pool. Liquidity loads in the background when you open the pool.','Choose Liquidity and drag across the bars. Try Fees or Volume to find the busiest hour.'],
-    ['create','Create position','create-position-auto-fill-on','From amounts to confirmation','Enter either token, choose a distribution and adjust the range. Rent and network costs stay beside the final swipe.','Drag a range handle or try a preset. Open the simulation below to see both edges.'],
-    ['position','Your position','your-meteora-with-positions','Give the position the screen','The current price, distance to each edge and tokens held come first. Swap no longer pushes Manage below the fold.','Explore an out-of-range example or turn on range alerts.'],
-    ['manage','Manage','manage-claim-and-close','Show exactly what changes','Preview token amounts for this position. Separate fee income, returned rent and transaction cost before confirming.','Compare removing half with closing the position.'],
-    ['history','Performance','your-meteora-empty','Keep the story after closing','Track the position against holding the original tokens. Exclude rent from earnings and keep the action history after exit.','Close a sample position and check the realized result.'],
+    ['create','Create position','create-position-auto-fill-on','Set the range, then swipe','The top bars show your allocation. The smaller bars show pool liquidity at the same prices. Drag either edge or move the whole range.','Try Curve or Bid Ask. Change the amount and watch the slider update in place.'],
+    ['positions','Your positions','your-meteora-with-positions','All your Meteora positions','Compare ranges and unclaimed fees across pools. Expand any position to see its tokens and allocation.','Select another range, then choose Manage position. Back returns to your selection.'],
+    ['manage','Manage','manage-claim-and-close','Check what reaches your wallet','Review the estimated token amounts and network cost. Closing also returns the refundable rent.','Try Claim with a small fee balance, or remove half and check the remainder.'],
   ];
   const pairs = [
     {name:'SOL',quote:'USDC',price:59.33,volatility:'2.4%',owned:true,change:7.21,
@@ -25,23 +24,21 @@
   const sol = pairs[0].price, rent = .0212386, openFee = .00001, txFee = .000005;
   const fresh = () => ({
     stage:0,pair:0,tier:0,filter:'All pairs',floor:100000,favorites:new Set([pairs[0].tiers[0][0]]),search:'',chart:'Price',
-    window:'24h',sort:3,order:1,mode:'candles',tf:'1h',menu:false,low:35,high:35,
-    amounts:[.1,sol/10],anchor:0,auto:true,budget:sol/5,shape:'Spot',width:'Balanced',bins:70,move:0,action:'Close',percent:50,add:25,
-    alert:false,position:null,exit:null,message:'',compare:false,out:false
+    window:'24h',sort:3,order:1,mode:'candles',tf:'1h',menu:false,low:35,high:34,
+    amounts:[.1,sol/10],anchor:0,auto:true,budget:sol/5,shape:'Spot',width:'Balanced',bins:70,phase:'ready',setup:0,action:'Close',percent:50,add:25,
+    position:null,book:[],nextId:1,collapsed:false,message:'',compare:false
   });
   let s = fresh();
-  if(location.hash==='#dlmm-pool')s.tier=1;
   const pair = () => pairs[s.pair], tier = () => pair().tiers[s.tier];
   const title = p => p.name+' / '+p.quote;
   const money = n => n.toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2});
-  const change = n => n===0?'$0.00':(n<0?'−':'+')+(Math.abs(n)<.005?'$'+Math.abs(n).toFixed(4):money(Math.abs(n)));
+  const change = n => n===0?'$0.00':(n<0?'−':'+')+feeText(Math.abs(n));
   const short = n => n>=1e6?'$'+Number((n/1e6).toFixed(2))+'M':n>=1e3?'$'+Number((n/1e3).toFixed(2))+'K':money(n);
   const fmt = n => Number(n.toFixed(8)).toLocaleString('en-US',{maximumFractionDigits:8});
-  const px = n => n.toFixed(n>10?2:n>.01?4:8);
+  const px = n => n.toFixed(n>10?2:n>.01?4:9);
   const pct = n => (100*n).toFixed(2)+'%';
   const ratio = t => pct(t[4]/t[3]);
   const ticker = (p=pair(),t=tier()) => t[1]+'% · Bin '+t[2]+' · '+t[0];
-  const sum = (value,share=s.position?.share??.5) => `${fmt(value*share/pair().price)} ${pair().name} + ${fmt(value*(1-share))} USDC`;
   const esc = v => String(v).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;');
   const icon = (key,label,svg,extra='') => `<button class="dl-ico" data-do="${key}" aria-label="${label}" ${extra}>${svg}</button>`;
   const btn = (key,text,style='dl-link',extra='') => `<button class="${style}" data-do="${key}" ${extra}>${text}</button>`;
@@ -51,7 +48,6 @@
   const note = text => `<p class="dl-notice">${text}</p>`;
   const status = (ok,text) => `<b class="${ok?'up':'down'}">${text}</b>`;
   const amount = (k,label,val) => `<label class="dl-input"><span class="dl-caption">${label}</span><input type="number" min="1" max="10000" step="0.01" inputmode="decimal" data-field="${k}" value="${val}"><span>USD</span></label>`;
-  const toggle = (label,key,on) => `<label class="dl-toggle">${label}<input type="checkbox" data-field="${key}" ${on?'checked':''}></label>`;
   const star = (i,j=0) => icon('star='+i+':'+j,'Save '+pairs[i].name+' pool',ICO.star,`aria-pressed="${s.favorites.has(tokenKey(i,j))}"`);
   const logo = name => {
     const mark={
@@ -87,7 +83,7 @@
       <div class="shead"><div class="pin"><b>Pool</b></div>${head}</div>
       ${rows.map(({p,t,i,j,vals,fav})=>{
         const values=[short(vals[0]),pct(vals[1]),short(vals[2]),short(vals[3]),px(p.price),t[1]+'%','0.01%',p.volatility];
-        const mine=s.position?.pair===i&&s.position.tier===j;
+        const mine=s.book.some(a=>a.pair===i&&a.tier===j);
         const n=visible(p).length;
         return `<div class="srow o">
           <div class="pin">
@@ -109,7 +105,7 @@
       <label class="dl-search dl-gap">${ICO.search}<input type="search" data-field="search" aria-label="Search pairs" placeholder="Search pools or tokens" value="${esc(s.search)}"></label>
       ${s.filters?`<div class="dl-filter"><p class="dl-small">Minimum liquidity</p>${floorTabs()}</div>`:''}
       <div class="dl-row dl-small"><span>${s.floor?short(s.floor)+'+ liquidity':'All sizes'}</span><span>More columns →</span></div>
-      <div id="dl-results">${results()}</div>`,'',btn('account',s.position?'My position · 1':'My activity')];
+      <div id="dl-results">${results()}</div>`,'',profile(s.book.length)];
   }
   function compare() {
     const p=pair();
@@ -121,7 +117,7 @@
         ${grid([['TVL',short(t[3])],['Fees / TVL',ratio(t)],['Volume · 24h',short(t[5])]],true)}
         <div class="dl-row dl-gap"><span class="dl-small">${short(t[4])} fees · 24h</span><span class="gold">View pool →</span></div>
         ${t[3]<100000?note('Thin liquidity. Even a few cents of fees can make this ratio look high.'):''}`,'dl-option')).join('')||note('No pools at this size. Lower the minimum to compare.')}
-      <details><summary>What does bin step mean?</summary><p class="dl-caption">It sets the price gap between neighboring bins. A step of 4 means 0.04% per bin. Smaller steps give finer control over a narrower range.</p></details>`];
+      <details><summary>What does bin step mean?</summary><p class="dl-caption">It sets the price gap between neighboring bins. A step of 4 means 0.04% per bin. Smaller steps give finer control over a narrower range.</p></details>`,'',profile(s.book.length)];
   }
   // Fixed examples for the offline walkthrough. The reference tier is SOL / USDC, step 10.
   const isReference = () => s.pair===0 && s.tier===1;
@@ -234,319 +230,402 @@
   }
   function pool(){
     const p=pair(),t=tier();
-    const same=s.position?.pair===s.pair&&s.position.tier===s.tier;
+    const here=s.book.filter(a=>a.pair===s.pair&&a.tier===s.tier);
     const h=hours(),w=s.window;
     const summary=[['Fees '+w,short(t[4]*h)],['Fee/TVL '+w,pct(t[4]*h/t[3])],['Volume '+w,short(t[5]*h)],['TVL now',short(t[3])]];
-    const head=tallHdr(hdr(pTitle(title(p),t[1]+'%',t[2],visible(p).length),star(s.pair,s.tier)+profile(s.position?1:0)));
+    const head=tallHdr(hdr(pTitle(title(p),t[1]+'%',t[2],visible(p).length),star(s.pair,s.tier)+profile(s.book.length)));
     return [title(p),`<div class="four">${summary.map(([label,v])=>`<div><small>${label}</small><b>${v}</b></div>`).join('')}</div>
       <div class="dl-gap">${tabs('chart',['Price','Liquidity','Fees','Volume'],s.chart)}</div>
       ${s.chart==='Price'?priceChart(p):poolPlot(p,t)}
-      ${same?btn('account','View your open position →','dl-option gold'):''}
+      ${here.map(a=>positionRow(a)).join('')}
       ${t[3]<100000?note('Very little liquidity. Review the pool size before depositing.'):''}
       ${composition(p,t)}`,
-      (s.position?'':`<p class="dl-small">Needs about ${fmt(rent+openFee)} SOL. ${fmt(rent)} comes back when you close.</p>`)+
-      btn(s.position?'account':'go=3',same?'Manage your position':s.position?'View existing demo position':'Create position','dl-btn dl-pool-action'),'',head];
+      btn('go=3','Create position','dl-btn dl-pool-action'),'',head];
   }
   function bounds(a=s) {
     const step=Math.log1p(tier()[2]/10000);
     return [pair().price*Math.exp(-step*a.low),pair().price*Math.exp(step*a.high)];
   }
   const ranges = () => bounds().map(px).join(' – ');
-  function distribution(pointer,height=90) {
-    const [lo,hi]=bounds(), mid=pair().price, marker=175+pointer*108;
-    const bars=Array.from({length:54},(_,i)=>{
-      const r=Math.abs((i-26.5)/17.5), x=i*6.4+3, inside=r<1;
-      const y=(height-22)*(inside?(s.shape==='Curve'?1-.84*r:s.shape==='Bid Ask'?.2+.8*r:.75):.08+.12*Math.abs(Math.sin(i*3.6)));
-      return `<rect x="${x}" y="${height-y}" width="4.9" height="${y}" rx="1" fill="var(--${inside?(x<marker?'ink':'dim'):'edge'})"/>`;
-    }).join('');
-    return `<svg class="dl-chart" role="img" aria-label="${s.shape} distribution from ${px(lo)} to ${px(hi)}. ${Math.abs(pointer)>1?'Outside':'Inside'} the range." viewBox="0 0 350 ${height+22}">
-      ${bars}<path d="M66 ${height+3}h218" stroke="var(--appHint)" stroke-width="3"/>
-      <path d="M${marker} 9V${height+5}" stroke="var(--${Math.abs(pointer)>1?'down':'up'})" stroke-width="2"/>
-      <circle cx="${marker}" cy="9" r="4" fill="var(--${Math.abs(pointer)>1?'down':'up'})"/>
-      <text x="66" y="${height+19}" text-anchor="middle">${px(lo)}</text><text x="175" y="${height+19}" text-anchor="middle">${px(mid)}</text><text x="284" y="${height+19}" text-anchor="middle">${px(hi)}</text>
-    </svg>`;
+  const centerPrice=(id)=>pair().price*Math.pow(1+tier()[2]/10000,id);
+  const inRange=a=>a.low>=0&&a.high>=0;
+  // One integer per bin. The current bin belongs to the range exactly once.
+  const maxBins=70;
+  const presets={Narrow:34,Balanced:70};
+  function setWidth(w){
+    s.width=w;
+    if(presets[w]){
+      s.bins=presets[w];s.low=s.bins/2;s.high=s.low-1;
+    }
   }
-  function scenario() {
-    const v=s.move/100, p=pair(), [lo,hi]=bounds();
-    const price=v<0?p.price+v*(p.price-lo):p.price+v*(hi-p.price);
-    return `<div class="dl-row"><b>What if ${p.name} hits $${px(price)}?</b>${status(Math.abs(v)<=1,Math.abs(v)<=1?'In range':'Out of range')}</div>
-      ${distribution(v)}<div class="dl-caption">${Math.abs(v)>1?`Mostly ${v<0?p.name:'USDC'}. Trading fees pause until price returns to your range.`:
-      `${v===0?'Both tokens':v<0?'More '+p.name:'More USDC'} in the position. Swaps through your active bins can earn fees.`}</div>`;
+  const span=()=>Math.max(44,Math.abs(s.low)+5,Math.abs(s.high)+5);
+  function setRange(first,last){
+    s.low=-first;s.high=last;s.bins=last-first+1;s.width='Custom';
+  }
+  function changeEdge(key,value){
+    const n=Math.round(value),other=key==='low'?s.high:s.low;
+    s[key]=Math.min(maxBins-1-other,Math.max(1-other,n));
+    s.bins=s.low+s.high+1;s.width='Custom';
+  }
+  // The demo uses illustrative weights and a half-filled active bin.
+  function weight(i,a=s){
+    const d=Math.min(1,Math.abs(i)/Math.max(1,i<0?a.low:a.high));
+    return a.shape==='Curve'?1-.87*d:a.shape==='Bid Ask'?.13+.87*d:1;
+  }
+  function distribution(radius=span(),interactive=true){
+    const dx=340/(2*radius+1), x=i=>183+i*dx;
+    const left=x(-s.low-.5),right=x(s.high+.5),mid=(left+right)/2;
+    let bars='',poolBars='';
+    for(let i=-radius;i<=radius;i++){
+      const selected=i>=-s.low&&i<=s.high;
+      const rect=(base,h,fill)=>`<rect x="${x(i-.5)+.4}" y="${base-h}" width="${dx-.8}" height="${h}" fill="${fill}" rx=".6"/>`;
+      if(selected)bars+=rect(67,weight(i)*46,i===0?'var(--gold)':i<0?'#aedfea':'#269dbc');
+      const h=2+21*Math.exp(-Math.abs(i)/18)*(.78+.16*Math.sin(i*.48)+.06*Math.cos(i*2.3));
+      poolBars+=rect(96,h,selected?'#658f9f':'var(--edge)');
+    }
+    const handle=(key,cx)=>`<g data-grip="${key}"><circle cx="${cx}" cy="110" r="9" fill="var(--ink)" stroke="var(--ground)" stroke-width="2"/><path d="M${cx-1.5} 107v6m3-6v6" stroke="var(--screen)" stroke-width="1.2"/><circle cx="${cx}" cy="110" r="15" fill="transparent"/></g>`;
+    return `<svg class="ch dl-bins" viewBox="0 0 366 ${interactive?126:101}" role="img" aria-label="${s.shape}, ${s.bins} bins, ${ranges()}, current price ${px(pair().price)}">
+      ${bars}${poolBars}
+      <path d="M183 15V99" stroke="var(--gold)" stroke-width="1" stroke-dasharray="3 2"/>
+      <text x="183" y="11" text-anchor="middle" font-family="var(--mono)" font-size="12" fill="var(--gold)">${px(pair().price)}</text>
+      ${interactive?`<rect x="12" y="108" width="342" height="4" rx="2" fill="var(--edge)"/>
+      <g data-grip="shift"><rect x="${left}" y="107" width="${right-left}" height="6" rx="3" fill="var(--appHint)"/>
+      <rect x="${left}" y="98" width="${right-left}" height="24" fill="transparent"/>
+      ${right-left>52?`<rect x="${mid-13}" y="104" width="26" height="12" rx="6" fill="var(--ink)"/><path d="M${mid-4} 107v6m4-6v6m4-6v6" stroke="var(--screen)"/>`:''}</g>
+      ${handle('low',left)}${handle('high',right)}`:''}</svg>`;
   }
   const valid = n => Number.isFinite(n)&&n>=1&&n<=10000;
   const shapes={'Spot':'spot','Curve':'curve','Bid Ask':'bid'};
   const balances=()=>[pair().name==='SOL'?2:Number((100/pair().price).toFixed(6)),100];
   const tokens=()=>[pair().name,'USDC'];
-  const units=n=>Number(n.toFixed(8));
+  const units=(n,i)=>Number(n.toFixed(i===1?6:pair().name==='SOL'?9:8));
+  const oneSide=()=>s.high<0?1:s.low<0?0:null;
   function editAmount(i,n){
-    s.anchor=i;
-    s.amounts[i]=Math.max(0,n);
-    if(s.auto)s.amounts[1-i]=units(s.amounts[i]*(i===0?pair().price:1/pair().price));
+    s.anchor=i;s.amounts[i]=Number.isFinite(n)?Math.max(0,n):0;
+    if(oneSide()!==null)s.amounts[1-oneSide()]=0;
+    else if(s.auto){
+      let x=0,y=0;
+      for(let id=-s.low;id<=s.high;id++){
+        if(id>=0)x+=weight(id)*(id===0?.5:1)/centerPrice(id);
+        if(id<=0)y+=weight(id)*(id===0?.5:1);
+      }
+      s.amounts[1-i]=units(s.amounts[i]*(i===0?y/x:x/y),1-i);
+    }
     s.budget=s.amounts[0]*pair().price+s.amounts[1];
+  }
+  function syncRange(){
+    const i=oneSide()??s.anchor;
+    editAmount(i,s.amounts[i]);
   }
   function entryError(){
     if(!s.budget)return 'Enter an amount';
-    if(s.budget<1)return 'Minimum demo deposit is $1';
+    if(pair().name==='SOL'&&s.amounts[0]+rent+openFee+s.setup>balances()[0])return 'Not enough SOL including fees';
     const i=s.amounts.findIndex((n,j)=>n>balances()[j]+1e-8);
     if(i>=0)return 'Not enough '+tokens()[i];
-    if(!s.amounts.every(n=>n>0))return 'Both tokens are needed for this range';
+    if(oneSide()===null&&!s.amounts.every(n=>n>0))return 'Enter both amounts';
     return '';
   }
   function tokenRow(i){
-    const name=tokens()[i],n=s.amounts[i],auto=s.auto&&s.anchor!==i;
-    return `<div class="row2">
+    const name=tokens()[i],n=s.amounts[i],off=oneSide()===1-i,auto=oneSide()===null&&s.auto&&s.anchor!==i;
+    return `<div class="row2 ${off?'off':''}">
       <div class="r1"><div class="tk"><span class="dl-tokens">${logo(name)}</span>${name}<span class="tg2" data-auto="${i}" ${auto?'':'hidden'}>auto</span></div>
-      <input class="val ${auto?'dim':''}" type="number" min="0" step="any" aria-label="${name} amount" inputmode="decimal" placeholder="0.00" data-field="token${i}" value="${n||''}"></div>
+      <input class="val ${auto?'dim':''}" type="number" min="0" step="any" aria-label="${name} amount" inputmode="decimal" placeholder="0.00" ${off?'disabled':''} data-field="token${i}" value="${n||''}"></div>
       <div class="r2"><span class="bal">${WAL}${fmt(balances()[i])}</span>
-      ${[100,50,25].map(v=>btn('amount='+i+':'+v,v===100?'MAX':v+'%','pc')).join('')}
-      <span class="sp"></span><small data-usd="${i}">${money(n*(i?1:pair().price))}</small></div></div>`;
+      ${[100,50,25].map(v=>btn('amount='+i+':'+v,v===100?'MAX':v+'%','pc',off?'disabled':'')).join('')}
+      <span class="sp"></span><small data-usd="${i}">${off?'Not needed':money(n*(i?1:pair().price))}</small></div></div>`;
   }
-  function rangeControls(){
-    const [lo,hi]=bounds(),price=pair().price;
-    const spread=viewport(),left=24-24*s.low/spread,right=24+24*s.high/spread;
-    const preview=rangeChart(Math.round(left),Math.round(right)-1,24,shapes[s.shape],s.auto?1:Math.min(2,s.amounts[1]/(s.amounts[0]*price||1))).replace('59.88',px(price));
-    return `<div class="dl-range-art">${preview}</div><div class="fields2">${[lo,hi].map((v,i)=>{
+  function rangeControls(radius){
+    const price=pair().price;
+    return `<div class="dl-range-art">${distribution(radius)}</div><div class="fields2">${bounds().map((v,i)=>{
       const key=i?'high':'low',label=i?'Max':'Min';
-      return `<div class="fld2"><small>${label} · ${i?'+':'−'}${pct(Math.abs(v/price-1))}</small>
+      return `<div class="fld2"><small>${label} · ${v>price?'+':v<price?'−':''}${pct(Math.abs(v/price-1))}</small>
         <input aria-label="${label} price" type="number" min="0" step="any" inputmode="decimal" data-edge="${key}" value="${px(v)}">
-        <span class="stp">${[-1,1].map(dir=>btn('step='+key+':'+dir,dir===1?'+':'−','',`aria-label="${dir===1?'Increase':'Decrease'} ${label} price"`)).join('')}</span></div>`;
+        <span class="stp">${[-1,1].map(dir=>btn('step='+key+':'+dir,dir===1?'+':'−','',`aria-label="${dir===1?'Increase':'Decrease'} ${label} price" ${(s.bins>=70&&dir===(i?1:-1))||(s.bins<=2&&dir===(i?-1:1))?'disabled':''}`)).join('')}</span></div>`;
     }).join('')}</div>`;
   }
-  function viewport(){
-    return Math.max(48,Math.ceil(Math.max(s.low,s.high)*1.16));
-  }
-  function changeEdge(key,value){
-    const other=key==='low'?'high':'low';
-    s[key]=Math.max(1,Math.min(1400-s[other],Math.round(value)));
-    s.width='Custom';s.bins=s.low+s.high;s.move=0;
+  const feeText=v=>v>0&&v<.000001?'<$0.000001':v>0&&v<.01?'$'+Number(v.toFixed(6)):money(v);
+  function slider(cmd,label,total,disabled=false){
+    return `<button type="button" class="dl-swipe" data-do="${cmd}" ${disabled?'disabled':''}>
+      <span>${ICO.arrow}</span><strong>${label}</strong><b>${total}</b></button>`;
   }
   function bottomLine(){
     const problem=entryError();
-    return `<div class="dl-row dl-small"><span>Deposit <b>${money(s.budget)}</b></span><span>Network fee <b>${fmt(openFee)} SOL</b></span></div>
-      <div class="dl-small">Refundable rent · ${fmt(rent)} SOL back when you close</div>
-      <button class="dl-swipe" data-do="open" ${problem?'disabled':''}><span>${ICO.arrow}</span>${problem||'Swipe to open sample position'}</button>`;
+    const blocked=s.phase==='blocked';
+    const pending={calculating:'Calculating…',processing:'Opening position…',blocked:'Quote unavailable'}[s.phase];
+    return `<div class="dl-costs"><div><small>Network fee</small><b>${fmt(openFee)} SOL</b></div>
+      <div><small>Refundable rent</small><b>${fmt(rent)} SOL</b></div></div>
+      ${s.setup?bill('Nonrefundable setup',fmt(s.setup)+' SOL'):''}
+      ${blocked?btn('retry','Refresh quote','dl-link dl-retry'):''}
+      ${slider('open',problem||pending||'Swipe to open',s.budget?feeText(s.budget):'',!!(problem||pending))}`;
   }
   function create(){
-    const p=pair();
+    const auto=s.auto&&oneSide()===null;
     return ['Create position',`<div class="dl-form">
-      <div class="lbl2"><span>Amount</span>${btn('auto',`Auto-Fill<span class="toggle ${s.auto?'on':''}"></span>`,'lk',`role="switch" aria-checked="${s.auto}"`)}</div>
+      <div class="lbl2"><span>Amount</span>${btn('auto',`Auto-Fill<span class="toggle ${auto?'on':''}"></span>`,'lk',`role="switch" aria-checked="${auto}" ${oneSide()!==null?'disabled':''}`)}</div>
       <div class="amt">${tokenRow(0)}${tokenRow(1)}</div>
       <div class="lbl2">Distribution</div>
       <div class="shapes">${Object.entries(shapes).map(([name,key])=>btn('shape='+name,glyph(key)+'<b>'+name+'</b>','shape'+(s.shape===name?' on':''),`aria-pressed="${s.shape===name}"`)).join('')}</div>
       <div class="lbl2"><span>Your range</span><span class="lk"><span id="dl-bin-count">${s.bins} bins</span>${btn('width=Balanced','Reset')}</span></div>
-      ${tabs('width',['Narrow','Balanced','Wide','Custom'],s.width)}
+      ${tabs('width',['Narrow','Balanced','Custom'],s.width)}
       <div id="dl-controls">${rangeControls()}</div>
-      <details ${s.testing?'open':''} id="dl-test"><summary>What if the price moves?</summary>
-        <div id="dl-scenario" aria-live="polite">${scenario()}</div>
-        <input type="range" aria-label="Simulated market price" class="dl-range" data-field="move" min="-145" max="145" step="1" value="${s.move}">
-        <div class="dl-row"><span class="dl-small">Simulation only · Deposit unchanged</span>${btn('reset-price','Reset')}</div>
-      </details></div>`,
-      bottomLine(),`<span class="dl-small">${tier()[1]}% · bin ${tier()[2]}</span>`];
+      </div>`,bottomLine(),`<span class="dl-small">${pair().name}/USDC · Bin ${tier()[2]}</span>`];
   }
-  // Sample ledger at a fixed spot price. Market scenarios never write to the ledger.
-  function openPosition(aged=false) {
-    s.position={pair:s.pair,tier:s.tier,shape:s.shape,bins:s.bins,width:s.width,low:s.low,high:s.high,share:s.amounts[0]*pair().price/s.budget,capital:s.budget,liquidity:s.budget,fees:0,
-      paid:0,cost:openFee,events:[['Opened position',sum(s.budget,s.amounts[0]*pair().price/s.budget)]],aged:false};
-    s.exit=null;s.alert=false;s.out=false;s.action='Close';s.percent=50;
-    if(aged) advance();
-  }
-  function advance() {
-    const a=s.position;
-    if(a.aged)return;
-    a.aged=true;
-    a.fees=a.liquidity*.0042;
-    a.events.unshift(['7 days of sample fees',money(a.fees)+' unclaimed']);
+  // In-memory sample positions only.
+  function openPosition(aged=false){
+    s.position={id:s.nextId++,pair:s.pair,tier:s.tier,shape:s.shape,bins:s.bins,width:s.width,low:s.low,high:s.high,
+      share:s.amounts[0]*pair().price/s.budget,liquidity:s.budget,fees:aged?s.budget*.0042:.00008};
+    s.book.unshift(s.position);s.action='Close';s.percent=50;
   }
   function restore(a) {
     for(const k of ['pair','tier','shape','bins','width','low','high'])s[k]=a[k];
   }
-  const result = a => a.paid+a.liquidity+a.fees-a.capital-a.cost*sol;
-  function position() {
-    const a=s.position;
-    if(!a) return ['Your positions',`<h2 class="dl-gap">No open positions</h2><p class="dl-caption dl-gap">Your closed position is in Performance.</p>`,
-      btn('go=6','View performance','dl-btn')];
-    const p=pair(), [lo,hi]=bounds();
-    return ['Your position',`${s.message?note(s.message):''}
-      <div class="dl-row">${coins(p)}<div class="dl-grow"><h2>${title(p)}</h2><div class="dl-small">${ticker()}</div></div>${status(true,'In range')}</div>
-      <div class="dl-row dl-gap"><div><p class="dl-small">Liquidity</p><div class="dl-big">${money(a.liquidity)}</div></div>
-      <div style="text-align:right"><div class="dl-small">Unclaimed fees</div><h2>${money(a.fees)}</h2></div></div>
-      <div class="dl-row dl-gap"><span class="dl-caption">${a.shape} · ${a.bins} bins</span><b>$${px(p.price)} now</b></div>
-      ${distribution(0,98)}
-      <div class="dl-row dl-small"><span>${pct(1-lo/p.price)} to lower edge</span><span>${pct(hi/p.price-1)} to upper edge</span></div>
-      <div class="dl-slab dl-gap"><div class="dl-kicker">Your tokens</div>
-        ${[p.name,'USDC'].map((symbol,i)=>`<div class="dl-token-row">
-          <span class="dl-tokens">${logo(symbol)}</span>
-          <b class="dl-grow">${fmt(a.liquidity*(i?1-a.share:a.share)/ (i?1:p.price))} ${symbol}</b>
-          <span class="dl-caption">${money(a.liquidity*(i?1-a.share:a.share))}</span></div>`).join('')}
-        <div class="dl-row dl-total"><span class="dl-small">Net vs holding</span>
-          <b>${change(result(a))}</b></div>
-        ${btn('go=6','Performance & activity →')}</div>
-      ${!a.aged?btn('week','Simulate 7 days of fees →','dl-option gold'):''}
-      <div class="dl-gap">${toggle('Alert me near a range edge','alert',s.alert)}
-      ${s.alert?'<p class="dl-small">Demo alert saved for the outer 10% of your range. No notifications will be sent.</p>':''}</div>
-      ${btn('scenario',s.out?'Hide price scenario ↑':'What if the price drops below range? ↓')}
-      ${s.out?`<div class="dl-slab"><div class="dl-row"><b>$${px(lo*.997)} simulated</b>${status(false,'Out of range')}</div>
-        ${distribution(-1.3,58)}<p class="dl-caption">Mostly ${p.name}. Fees pause. Wait for the price to return, preview a new range or close.</p>
-        ${btn('manage=Rebalance','Preview rebalance at current price →')}</div>`:''}
-      `,`<div class="dl-actions">${btn('manage=Add','Add funds','dl-btn dl-outline')}${btn('manage=Close','Manage position','dl-btn')}</div>`,
-      btn('go=6','Activity')];
+  function positionRow(a){
+    const p=pairs[a.pair],t=p.tiers[a.tier],step=1+t[2]/10000;
+    return btn('view='+s.book.indexOf(a),`<div class="dl-row">${coins(p)}<b class="dl-grow">${title(p)}</b><b>${money(a.liquidity)}</b></div>
+      <div class="dl-row dl-small"><span>${px(p.price*step**-a.low)} – ${px(p.price*step**a.high)} · Bin ${t[2]}</span>${status(inRange(a),inRange(a)?'In range':'Out of range')}</div>`,'dl-holding');
+  }
+  function holding(a,index){
+    const p=pairs[a.pair],t=p.tiers[a.tier],step=1+t[2]/10000;
+    const expanded=a===s.position&&!s.collapsed;
+    const lo=p.price*step**-a.low,hi=p.price*step**a.high;
+    const summary=`<span class="dl-row">${coins(p)}<span class="dl-grow"><b>${title(p)}</b>
+        <small>${t[1]}% · Bin ${t[2]} · #${a.id}</small></span>
+        ${status(inRange(a),inRange(a)?'In range':'Out of range')}<i class="dl-fold" aria-hidden="true"></i></span>
+      <span class="dl-row dl-holding-values"><span><small>Range</small><b>${px(lo)} – ${px(hi)}</b></span>
+        <span><small>Liquidity</small><b>${feeText(a.liquidity)}</b></span>
+        <span><small>Fees</small><b>${feeText(a.fees)}</b></span></span>`;
+    return `<section class="dl-entry" data-entry="${index}">
+      ${btn('expand='+index,summary,'dl-entry-head',`aria-expanded="${expanded}"`)}
+      ${expanded?holdingDetails(a):''}</section>`;
+  }
+  function holdingDetails(a){
+    const p=pairs[a.pair];
+    return `<div class="dl-entry-details">
+      <div class="dl-row dl-small"><span>${a.shape} · ${a.bins} bins</span><span>USDC per ${p.name}</span></div>
+      ${distribution(span(),false)}
+      <div class="dl-balances">${tokens().map((symbol,i)=>{
+        const value=a.liquidity*(i?1-a.share:a.share);
+        return `<div class="dl-row"><span class="dl-tokens">${logo(symbol)}</span>
+          <b class="dl-grow">${fmt(value/(i?1:p.price))} ${symbol}</b>
+          <span class="dl-small">${feeText(value)}</span></div>`;
+      }).join('')}</div>
+      <div class="dl-actions">${btn('manage=Add','Add funds','dl-btn dl-outline')}${btn('manage=Close','Manage position','dl-btn')}</div>
+    </div>`;
+  }
+  function positions(){
+    const count=s.book.length;
+    const label=`<span class="dl-small">${count} open</span>`;
+    if(!count)return ['Your positions',`${s.message?note(s.message):''}<div class="dl-empty-positions"><h2>No open positions</h2>
+      <p class="dl-caption">Explore Meteora pools to add liquidity.</p></div>`,btn('go=0','Browse pools','dl-btn'),label];
+    const total=field=>feeText(s.book.reduce((v,a)=>v+a[field],0));
+    return ['Your positions',`${s.message?note(s.message):''}
+      <div class="dl-row dl-book-totals"><div><small>Total liquidity</small><h2>${total('liquidity')}</h2></div>
+      <div><small>Unclaimed fees</small><h2>${total('fees')}</h2></div></div>
+      ${s.book.map(holding).join('')}`,'',label];
   }
 
   function quote() {
     const a=s.position, k=s.action;
     const principal=k==='Close'?a.liquidity:k==='Remove'?a.liquidity*s.percent/100:k==='Add'?-s.add:0;
-    const fees=['Close','Claim','Reinvest'].includes(k)?a.fees:0;
-    const net=principal+(k==='Reinvest'?0:fees);
-    const next=a.liquidity-principal+(k==='Reinvest'?fees:0);
-    const ok=k==='Add'?valid(s.add):!['Claim','Reinvest'].includes(k)||fees>0;
+    const fees=['Close','Claim'].includes(k)?a.fees:0;
+    const net=principal+fees;
+    const next=a.liquidity-principal;
+    const ok=k==='Add'?valid(s.add):k!=='Claim'||fees>0;
     return {principal,fees,net,next,ok};
   }
-  function preview() {
-    const k=s.action, q=quote(), p=pair();
-    const help={
-      Close:'Withdraw all liquidity, collect fees and return account rent. The position closes.',
-      Remove:'The remaining liquidity stays in your range. Your fees stay unclaimed.',
-      Claim:'Transfer both fee tokens to your wallet. Your liquidity stays in place.',
-      Reinvest:'Add both fee tokens back to this position. Your range stays the same.',
-      Add:'Add tokens to this position at its existing range and distribution.',
-      Rebalance:'Recenter at the current price and change the range width. This example assumes no swap or extra rent.'
-    };
-    const wallet=(q.net<0?'−':'+')+sum(Math.abs(q.net)).replace(' + ',q.net<0?' − ':' + ');
-    return `<p class="dl-caption dl-gap">${help[k]}</p>
-      ${!q.ok?note(k==='Add'?'Enter $1 to $10,000.':'No fees yet. Simulate a week from Your position to try this action.'):''}
-      <div class="dl-slab dl-gap">
-        ${q.principal?bill(k==='Add'?'Added liquidity':'Withdrawal',money(Math.abs(q.principal))):''}
-        ${q.fees?bill(k==='Reinvest'?'Fees reinvested':'Fees claimed',money(q.fees)):''}
-        ${k==='Rebalance'?bill('New range',ranges()):''}
-        ${q.net?bill('Token change',wallet):''}
-        ${k==='Close'?bill('Rent returned','+'+fmt(rent)+' SOL'):''}
-        ${bill('Network fee','−'+fmt(txFee)+' SOL')}
-        <div class="dl-sec" style="padding-bottom:0"><div class="dl-small">Estimated net wallet change</div>
-        <h2 class="dl-sub">${change(q.net+((k==='Close'?rent:0)-txFee)*sol)}</h2>
-        ${k==='Close'?'<span class="dl-small">Includes returned rent, which is not income.</span>':''}</div>
-      </div>
-      <div class="dl-gap">${bill('Remaining liquidity',money(q.next))}${bill('Position after',k==='Close'?'Closed':'Open · '+p.name+'/USDC')}</div>`;
+  function netWallet(){
+    return quote().net+((s.action==='Close'?rent:0)-txFee)*sol;
   }
-  function manage() {
-    if(!s.position)return position();
+  function preview(){
+    const q=quote(),k=s.action,a=s.position;
+    const warn=k==='Claim'&&q.fees>0&&netWallet()<0;
+    return `<div class="dl-slab dl-gap">
+      <div class="dl-kicker">${k==='Add'?'You deposit':'You receive'}</div>
+      ${tokens().map((name,i)=>{
+        const value=Math.abs(q.net)*(i?1-a.share:a.share);
+        return `<div class="dl-token-row"><span class="dl-tokens">${logo(name)}</span><b class="dl-grow">${fmt(value/(i?1:pair().price))} ${name}</b><span class="dl-small">${feeText(value)}</span></div>`;
+      }).join('')}</div>
+      <div class="dl-gap">
+      ${q.principal?bill(k==='Add'?'Added liquidity':'Liquidity withdrawn',money(Math.abs(q.principal))):''}
+      ${q.fees?bill('Fees collected',feeText(q.fees)):''}
+      ${k==='Close'?bill('Refundable rent returned','+'+fmt(rent)+' SOL'):''}
+      ${bill('Network fee',fmt(txFee)+' SOL · '+feeText(txFee*sol))}
+      ${bill('Remaining liquidity',money(q.next))}</div>
+      ${!q.ok?note(k==='Add'?'Enter $1 to $10,000.':'No fees to claim.'):''}
+      ${warn?`<p class="dl-warning" role="status">The network fee exceeds your claim by ${feeText(-netWallet())}. You can wait for more fees.</p>`:''}`;
+  }
+  function manageFooter(){
+    const label={Add:'add funds',Claim:'claim',Remove:'remove '+s.percent+'%',Close:'claim and close'}[s.action];
+    return `<div class="dl-row dl-net"><span>Net wallet change</span><b>${quote().ok?change(netWallet()):'—'}</b></div>
+      ${slider('apply',s.phase==='processing'?'Confirming…':'Swipe to '+label,'',!quote().ok||s.phase==='processing')}`;
+  }
+  function manage(){
+    if(!s.position)return positions();
     const a=s.position,k=s.action;
-    return ['Manage position',`<div class="dl-row">${coins(pair())}<div class="dl-grow"><h2>${title(pair())}</h2><span class="dl-small">${ticker()}</span></div><h2>${money(a.liquidity)}</h2></div>
-      <div class="dl-sec">${tabs('action',['Claim','Remove','Close'],k)}<div class="dl-sub">${tabs('action',['Add','Reinvest','Rebalance'],k)}</div></div>
+    return ['Manage position',`<div class="dl-row">${coins(pair())}<div class="dl-grow"><h2>${title(pair())}</h2><span class="dl-small">#${a.id} · Bin ${tier()[2]} · ${ranges()}</span></div><h2>${money(a.liquidity)}</h2></div>
+      <div class="dl-sec">${tabs('action',['Add','Claim','Remove','Close'],k)}</div>
       ${k==='Remove'?tabs('percent',['25%','50%','75%'],s.percent+'%'):''}
       ${k==='Add'?amount('add','Add',s.add):''}
-      ${k==='Rebalance'?`${bill('Current range',boundsFor(a))}${tabs('rewidth',['Narrow','Balanced','Wide'],s.width)}`:''}
-      <div id="dl-preview" aria-live="polite">${preview()}</div>`,
-      btn('apply',k==='Close'?'Claim and close sample position':'Confirm '+(k==='Remove'?s.percent+'% removal':k.toLowerCase())+' · Demo','dl-btn',quote().ok?'':'disabled')];
+      <div id="dl-preview" aria-live="polite">${preview()}</div>`,manageFooter()];
   }
-  function boundsFor(a){
-    return bounds(a).map(px).join(' – ');
-  }
-  function apply() {
-    const a=s.position,k=s.action,q=quote();
+  function apply(){
+    const k=s.action,q=quote(),a=s.position;
     if(!q.ok)return;
-    a.liquidity=q.next;a.fees-=q.fees;a.cost+=txFee;
-    if(k==='Add')a.capital+=s.add;
-    else a.paid+=q.net;
-    if(k==='Rebalance'){a.bins=s.bins;a.width=s.width;a.low=s.low;a.high=s.high}
-    const label={Close:'Claimed and closed',Remove:'Removed '+s.percent+'%',Claim:'Claimed fees',Add:'Added liquidity',Reinvest:'Reinvested fees',Rebalance:'Updated range'}[k];
-    a.events.unshift([label,k==='Rebalance'?ranges():k==='Reinvest'?money(q.fees):
-      sum(Math.abs(q.net))+(k==='Close'?' · '+fmt(rent)+' SOL rent returned':'')]);
-    if(k==='Close'){s.exit=a;s.position=null;s.alert=false}
-    go(k==='Close'?6:4,label+'.');
+    a.liquidity=q.next;a.fees-=q.fees;
+    if(k==='Close'){
+      s.book=s.book.filter(v=>v!==a);s.position=s.book[0]||null;
+      return go(4,'Position closed. Rent returned.');
+    }
+    go(4,{Claim:'Fees claimed.',Add:'Funds added.',Remove:'Removed '+s.percent+'%.'}[k]);
   }
-  function performance() {
-    const a=s.position||s.exit;
-    const net=result(a);
-    return ['Performance',`${s.message?note(s.message):''}
-      <div class="dl-row">${coins(pair())}<div class="dl-grow"><h2>${title(pair())}</h2><div class="dl-small">${ticker()}</div></div>
-      <span class="dl-small">${s.exit?'Closed':'Open'}</span></div>
-      <div class="dl-sec"><div class="dl-small">${s.exit?'Realized result':'Net result'} · ${a.aged?'7 sample days':'Today'}</div>
-        <div class="dl-big ${net>=0?'up':'down'}">${change(net)}</div>
-        <div class="dl-caption">After network fees · Refundable rent excluded</div>
-      </div>
-      <div class="dl-slab"><h3>Liquidity vs holding</h3>
-        ${bill('LP result',change(net))}${bill('Holding the same tokens','$0.00')}
-        <p class="dl-small">This sample keeps prices flat to isolate fees. In a moving market, a changing token mix also affects returns.</p>
-      </div>
-      <div class="dl-gap">${bill('Total deposits',money(a.capital))}${bill('Returned tokens incl. claims',money(a.paid))}
-      ${bill('Remaining liquidity + fees',money(a.liquidity+a.fees))}${bill('Network cost',fmt(a.cost)+' SOL')}</div>
-      <div class="dl-sec"><h2>Position history</h2>
-      ${a.events.map(([label,detail])=>`<div class="dl-event"><i></i><div><b>${label}</b><div class="dl-small">${detail}</div></div></div>`).join('')}</div>`,
-      s.exit?btn('restart','Explore another example','dl-btn'):btn('go=4','Back to position','dl-btn')];
-  }
-
-  const views=[discover,compare,pool,create,position,manage,performance];
-  const presets={Narrow:34,Balanced:70,Wide:140};
-  function setWidth(w){s.width=w;s.move=0;if(presets[w]){s.bins=presets[w];s.low=s.high=s.bins/2}}
-  function go(i,message='') {
+  const views=[discover,compare,pool,create,positions,manage];
+  const order=views.map((_,i)=>i);
+  let timer,drag=null;
+  let previousPool=0;
+  function go(i,message=''){
+    clearTimeout(timer);drag=null;s.phase='ready';
+    if(i===2&&(s.stage===1||s.stage===0))previousPool=s.stage;
+    // Browsing a different holding must not change the pool we came from.
+    if(i===4&&s.stage<4){
+      s.origin={stage:s.stage===3?2:s.stage,pair:s.pair,tier:s.tier};
+      s.collapsed=false;
+    }
+    if(i<4&&s.stage>=4&&s.origin){
+      s.pair=s.origin.pair;s.tier=s.origin.tier;
+      s.origin=null;
+    }
     if(i===3&&s.stage!==3){
-      if(s.draftPair!==s.pair){s.amounts=[0,0];s.auto=true;editAmount(1,5);s.draftPair=s.pair}
-      s.testing=false;
+      if(s.draftPair!==tokenKey(s.pair,s.tier)){
+        setWidth('Balanced');s.auto=true;s.shape='Spot';editAmount(1,5);s.draftPair=tokenKey(s.pair,s.tier);
+      }else syncRange();
     }
-    if(i>=4){
-      if(!s.position&&!s.exit){
-        s.amounts=[0,0];s.auto=true;editAmount(1,50);
-        openPosition(true);
-      }
-      restore(s.position||s.exit);
+    if(i===5&&!s.position)i=4;
+    if((i===4||i===5)&&s.position){
+      restore(s.position);
+      if(i===4)s.collapsed=false;
     }
-    s.stage=i;s.message=message;s.out=false;
+    s.stage=i;s.message=message;
+    if(i!==3)s.setup=0;
     const hash='#dlmm-'+marks[i];
     if(location.hash!==hash)history.pushState(null,'',hash);
     render();
   }
+  const backTo=[0,0,0,2,0,4];
+  function screen(idx){
+    const [label,content,bottom='',right='',head='']=views[idx]();
+    const previous=idx===2?previousPool:idx===4?(s.origin?.stage??0):backTo[idx];
+    const back=idx===0?MK:icon('go='+previous,'Back',ICO.back);
+    const sheet=idx===3||idx===5;
+    return `<div class="dl-status">9:41 <span>SAMPLE DATA</span> DLMM</div>
+      ${sheet?'<div class="dl-sheet-grip" aria-hidden="true"></div>':''}
+      ${head||`<div class="dl-bar">${back}<h1 class="dl-grow">${label}</h1>${right}</div>`}
+      <div class="dl-scroll dl-${marks[idx]}">${content}</div>
+      ${bottom?`<div class="dl-bottom" aria-live="polite">${bottom}</div>`:''}`;
+  }
+  function loadExample(id){
+    if(id==='book'){seed();return 4}
+    s=fresh();s.tier=1;
+    if(id==='noPositions')return 4;
+    if(id==='curve'||id==='usdc')s.shape='Curve';
+    if(id==='bid')s.shape='Bid Ask';
+    if(id==='narrow')setWidth('Narrow');
+    if(id==='custom')setRange(-13,28);
+    if(id==='sol')setRange(1,70);
+    if(id==='usdc')setRange(-70,-1);
+    if(id==='above')setRange(7,31);
+    if(id==='setup')s.setup=.005;
+    if(['processing','calculating','blocked'].includes(id))s.phase=id;
+    s.auto=id!=='manual'&&oneSide()===null;
+    editAmount(0,id==='empty'?0:id==='short'?1.99:.1);
+    if(id==='usdc'||id==='manual')editAmount(1,3);
+    const action={add:'Add',claim:'Claim',small:'Claim',remove:'Remove',close:'Close'}[id];
+    const idx=action?5:id==='position'?4:3;
+    if(idx!==3){openPosition(id!=='small');s.action=action||'Close'}
+    s.draftPair=tokenKey(s.pair,s.tier);
+    return idx;
+  }
+  function populateGallery(){
+    const live=s;
+    for(const el of document.querySelectorAll('[data-example]')){
+      const id=el.dataset.example;
+      const idx=loadExample(id);
+      const frame=el.closest('.frame');
+      const link=frame.querySelector('.notes a');
+      link.textContent='Try it →';
+      link.setAttribute('aria-label','Try '+frame.querySelector('.cap b').textContent);
+      frame.querySelector('.cap').append(link);
+      el.innerHTML=`<div class="phone dl-device" inert>${screen(idx)}</div>`;
+      el.querySelectorAll('[id]').forEach(node=>node.removeAttribute('id'));
+    }
+    s=live;
+  }
   function route() {
-    const hash=location.hash.slice(1), i=hash==='dlmm-review'?3:marks.findIndex(key=>hash==='dlmm-'+key);
+    const [hash,example]=location.hash.slice(1).split('/');
+    const i=hash==='dlmm-review'?3:['dlmm-history','dlmm-position'].includes(hash)?4:marks.findIndex(key=>hash==='dlmm-'+key);
     const gallery=hash&&i===-1;
     document.body.classList.toggle('dl-live',!gallery);
     document.body.classList.toggle('dl-gallery',!!gallery);
     root.hidden=!!gallery;
     if(gallery) {
+      clearTimeout(timer);drag=null;
       const target=document.getElementById(hash);
       if(target)target.scrollIntoView({block:'start',inline:'center'});
       else window.scrollTo(0,0);
       return;
     }
     window.scrollTo(0,0);
+    if(example&&[...document.querySelectorAll('[data-example]')].some(el=>el.dataset.example===example)){
+      clearTimeout(timer);drag=null;
+      const stage=loadExample(example);
+      s.stage=stage;
+      if(s.phase==='processing')s.phase='ready';
+      render();
+      if(example==='processing')confirm();
+      return;
+    }
     go(i<0?0:i);
   }
   function render(preserve=false){
     const scroll=preserve?root.querySelector('.dl-scroll')?.scrollTop:0;
     const idx=s.stage, [key,name,ref,heading,why,tip]=steps[idx];
-    const [titleText,content,bottom='',right='',head='']=views[idx]();
-    const backTo=[0,0,0,2,2,4,4][idx];
+    const current=order.indexOf(idx);
     const split=s.compare&&window.matchMedia('(min-width:1100px)').matches;
-    const reference=idx===5?({Remove:'manage-remove',Claim:'manage-claim'}[s.action]||ref):ref;
-    const original=btn('split',split?'Show design notes':'Compare original ⇄','dl-link dl-pair-compare');
-    const bar=idx===0?MK:icon('go='+backTo,'Back',ICO.back);
+    const reference=idx===5?({Remove:'manage-remove',Claim:'manage-claim',Add:'manage-add'}[s.action]||ref):idx===3?({Curve:'create-position-curve','Bid Ask':'create-position-bid-ask'}[s.shape]||ref):ref;
+    const original=btn('split',split?'Show design notes':'Compare frames ⇄','dl-link dl-pair-compare');
     root.classList.toggle('dl-split',split);
     root.innerHTML=`<nav class="dl-rail" aria-label="Walkthrough">
         <div class="dl-brand">${MK} Meteora</div><p class="dl-kicker">MyBoon / DLMM walkthrough</p>
-        <div class="dl-nav">${steps.map((v,i)=>btn('go='+i,`<span>0${i+1}</span>${v[1]}`,'',idx===i?'aria-current="step"':'')).join('')}</div>
-        <div class="dl-links">${original}<a href="#${reference}">Original frames ↗</a>${btn('restart','Reset demo')}</div>
+        <div class="dl-nav">${order.map((i,j)=>btn('go='+i,`<span>0${j+1}</span>${steps[i][1]}`,'',idx===i?'aria-current="step"':'')).join('')}</div>
+        <div class="dl-links">${original}<a href="#${reference}">Design frames ↗</a>${btn('restart','Reset demo')}</div>
       </nav>
-      <div class="dl-mini"><select aria-label="Walkthrough step" data-field="step">${steps.map((v,i)=>`<option value="${i}" ${idx===i?'selected':''}>0${i+1} · ${v[1]}</option>`).join('')}</select>
-        ${btn('restart','Reset')}<a href="#${reference}">Original</a></div>
+      <div class="dl-mini"><select aria-label="Walkthrough step" data-field="step">${order.map((i,j)=>`<option value="${i}" ${idx===i?'selected':''}>0${j+1} · ${steps[i][1]}</option>`).join('')}</select>
+        ${btn('restart','Reset')}<a href="#${reference}">Frames</a></div>
       <div class="dl-pane">
-      ${split?'<div class="dl-label dl-kicker">Updated · Interactive</div>':''}
+      ${split?'<div class="dl-label dl-kicker">Interactive</div>':''}
       <section class="dl-device" aria-label="Interactive Meteora design">
-        <div class="dl-status">9:41 <span>SAMPLE DATA</span> DLMM</div>
-        ${head||`<div class="dl-bar">${bar}<h1 class="dl-grow">${titleText}</h1>${right}</div>`}
-        <div class="dl-scroll dl-${key}">${content}</div>${bottom?`<div class="dl-bottom">${bottom}</div>`:''}
+        ${screen(idx)}
       </section></div>
-      ${split?`<aside class="dl-compare"><div class="dl-label dl-kicker">Original · Reference</div><div class="dl-original"></div></aside>`:
-      `<aside class="dl-note"><div class="dl-kicker">0${idx+1} / 07 &nbsp;·&nbsp; ${name}</div>
+      ${split?`<aside class="dl-compare"><div class="dl-label dl-kicker">Design frame</div><div class="dl-original"></div></aside>`:
+      `<aside class="dl-note"><div class="dl-kicker">0${current+1} / 0${steps.length} &nbsp;·&nbsp; ${name}</div>
         <h2>${heading}</h2><p>${why}</p><p class="dl-try">${tip}</p>
-        ${idx<6?btn('go='+(idx+1),'Next · '+steps[idx+1][1]+' →'):btn('restart','Start again ↺')}</aside>`}
+        ${idx===5?btn('tiny','Try a small claim'):idx===3?btn('retry','Refresh sample quote'):idx===4&&!s.position?btn('go=0','Browse pools'):current<steps.length-1?btn('go='+order[current+1],'Next · '+steps[order[current+1]][1]+' →'):btn('restart','Start again ↺')}</aside>`}
     `;
     if(idx===2)wirePool();
+    if(s.phase==='processing')root.querySelector('.dl-scroll').inert=true;
+    if(idx===3&&s.phase==='calculating')refreshQuote();
     if(split){
       const clone=document.getElementById(reference).querySelector('.phone').cloneNode(true);
       clone.querySelectorAll('[id]').forEach(node=>node.removeAttribute('id'));
       clone.inert=true;
       root.querySelector('.dl-original').append(clone);
     }
-    root.querySelector('.dl-scroll').scrollTop=scroll||0;
+    const panel=root.querySelector('.dl-scroll');
+    panel.scrollTop=scroll||0;
+    if(idx===4&&!s.collapsed&&s.position){
+      const selected=panel.querySelector('[aria-expanded=true]').closest('.dl-entry');
+      const gap=selected.getBoundingClientRect().top-panel.getBoundingClientRect().top;
+      if(gap<0||gap+selected.offsetHeight>panel.clientHeight)panel.scrollTop+=gap;
+    }
     document.querySelector('.dl-return').href='#dlmm-'+key;
   }
   // Use the same header and chart markup as the reference frames.
@@ -565,10 +644,9 @@
         });
       }
     };
-    bind('.hdr .ib','go=0','Back to pools');
+    bind('.hdr .ib','go='+previousPool,previousPool?'Back to comparison':'Back to pools');
     bind('.hdr .tch','pair='+s.pair,'Compare pools');
-    bind('.hdr .pfb','account','Position activity');
-    if(!s.position)device.querySelector('.pfb .bdg')?.remove();
+
     bind('.tfb','menu','Chart interval');
     bind('.mt span:first-child','mode=candles','Candlestick chart');
     bind('.mt span:last-child','mode=line','Line chart');
@@ -577,76 +655,135 @@
       bind('.menu div:nth-child('+(i+1)+')','tf='+t,t);
     });
   }
-  function refreshAmounts(){
+  // Keep the slider mounted during every edit, drag and quote refresh.
+  function refreshFooter(){
+    const footer=root.querySelector('.dl-bottom');
+    const next=document.createElement('template');
+    next.innerHTML=s.stage===3?bottomLine():manageFooter();
+    const old=footer.querySelector('.dl-swipe'),updated=next.content.querySelector('.dl-swipe');
+    old.disabled=updated.disabled;
+    old.querySelector('strong').textContent=updated.querySelector('strong').textContent;
+    old.querySelector('b').textContent=updated.querySelector('b').textContent;
+    for(const node of [...footer.children])if(node!==old)node.remove();
+    updated.remove();footer.insertBefore(next.content,old);
+  }
+  function refreshQuote(){
+    clearTimeout(timer);
+    s.phase=entryError()?'ready':'calculating';
+    refreshFooter();
+    if(s.phase==='calculating'&&!drag)timer=setTimeout(()=>{
+      s.phase='ready';refreshFooter();
+    },780);
+  }
+  function refreshAmounts(radius){
     for(const [i,n] of s.amounts.entries()){
       const field=root.querySelector('[data-field="token'+i+'"]');
+      const off=oneSide()===1-i,auto=oneSide()===null&&s.auto&&s.anchor!==i;
       if(field!==document.activeElement)field.value=n||'';
-      field.classList.toggle('dim',s.auto&&s.anchor!==i);
-      root.querySelector('[data-auto="'+i+'"]').hidden=!s.auto||s.anchor===i;
-      root.querySelector('[data-usd="'+i+'"]').textContent=money(n*(i?1:pair().price));
+      field.classList.toggle('dim',auto);
+      field.disabled=off;
+      field.closest('.row2').classList.toggle('off',off);
+      field.closest('.row2').querySelectorAll('button').forEach(el=>el.disabled=off);
+      root.querySelector('[data-auto="'+i+'"]').hidden=!auto;
+      root.querySelector('[data-usd="'+i+'"]').textContent=off?'Not needed':money(n*(i?1:pair().price));
     }
-    root.querySelector('.dl-bottom').innerHTML=bottomLine();
-    root.querySelector('#dl-controls').innerHTML=rangeControls();
+    const toggle=root.querySelector('[data-do="auto"]');
+    toggle.disabled=oneSide()!==null;
+    toggle.setAttribute('aria-checked',s.auto&&!toggle.disabled);
+    toggle.querySelector('.toggle').classList.toggle('on',s.auto&&!toggle.disabled);
+    root.querySelector('#dl-bin-count').textContent=s.bins+' bins';
+    for(const el of root.querySelectorAll('.dl-tabs button,.shape')){
+      el.setAttribute('aria-pressed',el.dataset.do==='width='+s.width||el.dataset.do==='shape='+s.shape);
+      if(el.classList.contains('shape'))el.classList.toggle('on',el.dataset.do==='shape='+s.shape);
+    }
+    root.querySelector('#dl-controls').innerHTML=rangeControls(radius);
+    refreshQuote();
   }
-  let drag=null;
+  function confirm(){
+    if(s.phase!=='ready'||(s.stage===3?entryError():!quote().ok))return;
+    s.phase='processing';refreshFooter();
+    root.querySelector('.dl-scroll').inert=true;
+    timer=setTimeout(()=>{
+      if(s.stage===3){openPosition();go(4,'Position opened.')}
+      else apply();
+    },900);
+  }
   root.addEventListener('pointerdown',e=>{
+    if(drag||e.button!==0||s.phase==='processing')return;
     const swipe=e.target.closest('.dl-swipe:not(:disabled)');
-    const handle=e.target.closest('.dl-range-art circle');
+    const handle=e.target.closest('[data-grip]');
     if(!handle&&!swipe)return;
-    const el=swipe||handle.closest('svg');
+    if(handle)clearTimeout(timer);
+    const el=swipe||root.querySelector('#dl-controls');
     el.setPointerCapture(e.pointerId);
-    drag={el,start:e.clientX,rect:el.getBoundingClientRect(),progress:0,span:viewport(),
-      edge:handle?(+handle.getAttribute('cx')<183?'low':'high'):null};
+    drag={el,id:e.pointerId,start:e.clientX,rect:(swipe||handle.closest('svg')).getBoundingClientRect(),
+      progress:0,radius:span(),first:-s.low,last:s.high,edge:handle?.dataset.grip};
+    el.classList.add('dragging');
   });
   root.addEventListener('pointermove',e=>{
-    if(!drag||!drag.el.hasPointerCapture(e.pointerId))return;
-    const {edge,el,rect,span}=drag;
+    if(!drag||drag.id!==e.pointerId)return;
+    const {edge,el,rect,radius,first,last}=drag;
+    const delta=e.clientX-drag.start;
     if(edge){
-      const pct=(e.clientX-rect.left)/rect.width;
-      const offset=Math.max(.04,Math.min(.94,(pct-.5)*(edge==='low'?-2:2)));
-      changeEdge(edge,offset*span);
-      const x=366*(.5+(edge==='low'?-.5:.5)*offset);
-      const circles=el.querySelectorAll('circle');
-      circles[edge==='low'?0:1].setAttribute('cx',x);
-      const bar=el.querySelector(':scope > rect[height="6"]');
-      bar.setAttribute('x',circles[0].getAttribute('cx'));
-      bar.setAttribute('width',circles[1].getAttribute('cx')-circles[0].getAttribute('cx'));
-      root.querySelector('#dl-bin-count').textContent=s.bins+' bins';
-      root.querySelectorAll('[data-edge]').forEach((field,j)=>field.value=px(bounds()[j]));
+      const bins=Math.round(delta/rect.width*366/340*(2*radius+1));
+      if(drag.bins===bins||(!bins&&drag.bins===undefined))return;
+      drag.bins=bins;
+      if(edge==='shift'){
+        const shift=Math.max(-radius-first,Math.min(radius-last,bins));
+        setRange(first+shift,last+shift);
+      }else changeEdge(edge,Math.min(radius,edge==='low'?-first-bins:last+bins));
+      syncRange();refreshAmounts(radius);
     }else{
       const travel=rect.width-54;
-      drag.progress=Math.max(0,Math.min(1,(e.clientX-drag.start)/travel));
-      el.firstElementChild.style.transform='translateX('+drag.progress*travel+'px)';
+      drag.progress=Math.max(0,Math.min(1,delta/travel));
+      el.style.setProperty('--drag',drag.progress*travel+'px');
     }
   });
   function endDrag(e){
-    if(!drag)return;
-    const {edge,el,progress}=drag;
-    drag=null;
-    if(edge){render(true);return}
-    el.firstElementChild.style.transform='';
-    if(e.type==='pointerup'&&progress>.87)el.click();
+    if(!drag||drag.id!==e.pointerId)return;
+    const {edge,el,progress,first,last}=drag;
+    drag=null;el.classList.remove('dragging');
+    if(edge){
+      if(e.type==='pointercancel')setRange(first,last);
+      syncRange();refreshAmounts();return;
+    }
+    el.style.removeProperty('--drag');
+    if(e.type==='pointerup'&&progress>=.82&&!el.disabled)confirm();
   }
   root.addEventListener('pointerup',endDrag);
   root.addEventListener('pointercancel',endDrag);
+  root.addEventListener('lostpointercapture',endDrag);
   root.addEventListener('change',({target})=>{
     const key=target.dataset.edge;
     if(!key)return;
     const price=Number(target.value);
     if(price>0)changeEdge(key,(key==='low'?-1:1)*Math.log(price/pair().price)/Math.log1p(tier()[2]/10000));
-    render(true);
+    syncRange();refreshAmounts();
   });
-  root.addEventListener('toggle',({target})=>{
-    if(target.id==='dl-test')s.testing=target.open;
-  },true);
   root.addEventListener('click',event=>{
     const target=event.target.closest('[data-do]');
-    if(!target||target.disabled)return;
+    if(!target||target.disabled||s.phase==='processing')return;
     const [cmd,v]=target.dataset.do.split('=');
     switch(cmd){
       case 'go':return go(+v);
-      case 'restart':s=fresh();return go(0);
-      case 'account':return go(s.position?4:6);
+      case 'restart':seed();return go(0);
+      case 'account':return go(4);
+      case 'expand':{
+        const selected=s.book[+v];
+        s.collapsed=s.position===selected&&!s.collapsed;
+        s.position=selected;s.message='';restore(selected);
+        render(true);
+        root.querySelector('[data-do="expand='+v+'"]').focus({preventScroll:true});
+        return;
+      }
+      case 'view':s.position=s.book[+v];return go(4);
+      case 'retry':return refreshQuote();
+      case 'tiny':{
+        const a=s.book.find(a=>a.fees>0&&a.fees<txFee*sol);
+        if(a)s.position=a;
+        else {setWidth('Balanced');s.auto=true;editAmount(1,1);openPosition()}
+        s.action='Claim';return go(5);
+      }
       case 'split':s.compare=!s.compare;break;
       case 'star':{
         const id=tokenKey(...v.split(':').map(Number));
@@ -673,15 +810,16 @@
       case 'tier':s.tier=+v;s.chart='Price';return go(2);
       case 'chart':s.chart=v;s.menu=false;break;
       case 'shape':s.shape=v;break;
-      case 'width':case 'rewidth':setWidth(v);break;
-      case 'reset-price':s.move=0;break;
-      case 'open':if(event.detail||entryError())return;openPosition();return go(4,'Position opened in the demo.');
-      case 'week':advance();return go(4,'Seven sample days have passed.');
-      case 'scenario':s.out=!s.out;render(true);if(s.out)root.querySelector('.dl-scroll').scrollTop=9999;return;
+      case 'width':setWidth(v);break;
+      case 'open':case 'apply':if(event.detail===0)confirm();return;
       case 'manage':s.action=v;return go(5);
       case 'action':restore(s.position);s.action=v;break;
       case 'percent':s.percent=parseInt(v,10);break;
-      case 'apply':return apply();
+    }
+    if(['auto','step','shape','amount','width'].includes(cmd)){
+      syncRange();refreshAmounts();
+      if(cmd==='step')root.querySelector('[data-do="'+target.dataset.do+'"]')?.focus({preventScroll:true});
+      return;
     }
     const offset=root.querySelector('.dl-table .slide')?.scrollLeft;
     render(cmd!=='filter');
@@ -695,19 +833,35 @@
     if(key==='search'){
       s.search=target.value;root.querySelector('#dl-results').innerHTML=results();return;
     }
-    if(key==='alert'){s.alert=target.checked;render(true);root.querySelector('[data-field=alert]').focus({preventScroll:true});return}
     if(key==='window'){s.window=target.value;render(true);return}
     if(key.startsWith('token')){
       editAmount(+key.at(-1),Number(target.value));refreshAmounts();return;
     }
     s[key]=+target.value;
-    if(key==='move')root.querySelector('#dl-scenario').innerHTML=scenario();
+
     if(key==='add'){
       root.querySelector('#dl-preview').innerHTML=preview();
-      root.querySelector('.dl-bottom button').disabled=!valid(s.add);
+      refreshFooter();
     }
   });
   window.addEventListener('hashchange',route);
   window.matchMedia('(min-width:1100px)').addEventListener('change',()=>{if(!root.hidden)render(true)});
+  // The design gallery also contains tappable avatar examples.
+  document.getElementById('out').addEventListener('click',event=>{
+    if(!event.target.closest('.pfb'))return;
+    seed();s.stage=0;
+    location.hash='dlmm-positions';
+  });
+  populateGallery();
+  function seed(){
+    s=fresh();
+    for(const [i,j,low,high,budget] of [[0,1,35,34,50],[0,0,54,-5,14],[2,0,17,16,24]]){
+      s.pair=i;s.tier=j;setRange(-low,high);s.auto=true;
+      editAmount(oneSide()??1,budget);
+      openPosition(true);
+    }
+    s.book.reverse();s.position=s.book[0];s.position.width='Balanced';restore(s.position);
+  }
+  seed();
   route();
 })();
