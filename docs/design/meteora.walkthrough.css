@@ -125,7 +125,9 @@ body.dl-gallery .frame:target .cap{color:var(--gold)}
 :is(#dlmm-study,.dl-still) .dl-option .dl-grid{margin-top:9px}
 :is(#dlmm-study,.dl-still) .dl-option .dl-grid b{font:600 13px var(--mono)}
 :is(#dlmm-study,.dl-still) .dl-input{display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--edge);border-radius:8px;background:var(--ground);font-size:20px;font-weight:600}
-:is(#dlmm-study,.dl-still) .dl-input input{text-align:right;height:30px}
+:is(#dlmm-study,.dl-still) .dl-input input{text-align:right;height:30px;width:42%;min-width:0}
+:is(#dlmm-study,.dl-still) .dl-input small{font-size:12px;color:var(--dim)}
+:is(#dlmm-study,.dl-still) .dl-input+.dl-input{margin-top:10px}
 :is(#dlmm-study,.dl-still) .dl-range{width:100%;accent-color:var(--sel);margin:3px 0;height:28px;cursor:pointer}
 :is(#dlmm-study,.dl-still) .dl-chart{display:block;width:100%;margin:10px auto 6px;overflow:visible}
 :is(#dlmm-study,.dl-still) .dl-chart text{font:11px var(--mono);fill:var(--dim)}

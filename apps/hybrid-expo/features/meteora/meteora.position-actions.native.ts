@@ -1,3 +1,4 @@
+import { quoteAdd } from './meteora.manage-add';
 import { MeteoraDataApiClient, MeteoraSdkClient, type MeteoraTransactionBundle } from '@myboon/shared/meteora';
 import type { Connection, Transaction } from '@solana/web3.js';
 import { quoteManage, type ManageEstimate } from './meteora.manage-estimate';
@@ -15,6 +16,7 @@ import {
 } from './meteora.execution';
 import type { MeteoraExecutionUpdate, MeteoraExecuteResult, MeteoraPrepareContext } from './meteora.form';
 import type {
+  MeteoraAddLiquidityPreview,
   MeteoraClaimPreview,
   MeteoraPositionActionsAdapter,
   MeteoraPositionSummary,
@@ -114,7 +116,7 @@ export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
     if (position.poolAddress !== context.pool.address) {
       throw new Error('The position pool does not match the open pool.');
     }
-    return {
+    const preview: MeteoraAddLiquidityPreview = {
       positionAddress: position.positionAddress,
       poolAddress: position.poolAddress,
       walletAddress: context.walletAddress ?? undefined,
@@ -127,6 +129,11 @@ export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
       tokenYAtomic: amounts.tokenYAtomic,
       transactionCount: 1,
     };
+    if (amounts.quoteCosts) {
+      const connection = isExecutionConnection(context.connection) ? context.connection : sdk.connection;
+      preview.estimate = (await quoteAdd(sdk, connection, context.pool, preview)).estimate;
+    }
+    return preview;
   },
 
   async executeAdd(context, preview, onProgress) {
@@ -137,6 +144,16 @@ export const meteoraPositionActionsAdapter: MeteoraPositionActionsAdapter = {
     if (!approvedPool.data.approvedByMeteora || approvedPool.data.address !== preview.poolAddress
       || approvedPool.freshness.state === 'stale') {
       throw new Error('This pool is no longer approved with fresh Meteora data. Refresh before execution.');
+    }
+    if (preview.estimate) {
+      const connection = isExecutionConnection(context.connection) ? context.connection : sdk.connection;
+      return runExecution(context, {
+        intentId: `add_${preview.positionAddress}_${Date.now()}`,
+        action: 'add_liquidity', poolAddress: preview.poolAddress, resourceAddress: preview.positionAddress,
+        reviewedAt: preview.estimate.asOf,
+        build: async () => (await quoteAdd(sdk, connection, approvedPool.data, preview)).bundle,
+        onProgress, completeMessage: 'Liquidity added.',
+      });
     }
     const position = await sdk.getVerifiedPosition(preview.poolAddress, preview.positionAddress);
     if (position.positionData.owner.toBase58() !== context.walletAddress
@@ -175,6 +192,7 @@ async function runExecution(
     build: () => Promise<MeteoraTransactionBundle>;
     onProgress?: (update: MeteoraExecutionUpdate) => void;
     completeMessage: string;
+    reviewedAt?: string;
   },
 ): Promise<MeteoraExecuteResult> {
   assertMeteoraWalletNetwork(PACIFIC_ENV === 'testnet' ? 'devnet' : 'mainnet-beta');
@@ -209,7 +227,7 @@ async function runExecution(
     },
   });
 
-  const expiresAt = new Date(Date.now() + 30_000).toISOString();
+  const expiresAt = new Date((options.reviewedAt ? Date.parse(options.reviewedAt) : Date.now()) + 30_000).toISOString();
   const result = await controller.execute({
     intentId: options.intentId,
     network: 'mainnet-beta',

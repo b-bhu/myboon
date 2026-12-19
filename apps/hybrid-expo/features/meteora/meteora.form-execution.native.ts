@@ -95,6 +95,16 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
     return readPoolDepth(sdk, poolAddress);
   },
 
+  async getPositionBins({ poolAddress, address, walletAddress, lowerBinId, upperBinId }) {
+    const { positionData } = await sdk.getVerifiedPosition(poolAddress, address);
+    if (positionData.owner.toBase58() !== walletAddress || positionData.lowerBinId !== lowerBinId
+      || positionData.upperBinId !== upperBinId) throw new Error('Position changed. Refresh your positions.');
+    return positionData.positionBinData.map(bin => ({
+      binId: bin.binId, x: bin.positionXAmount, y: bin.positionYAmount,
+      poolX: bin.binXAmount, poolY: bin.binYAmount,
+    }));
+  },
+
   getPoolLiquidity(poolAddress, minBinId, maxBinId) {
     return sdk.getBinsBetweenBounds(poolAddress, minBinId, maxBinId);
   },

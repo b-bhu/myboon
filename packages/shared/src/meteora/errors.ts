@@ -54,3 +54,21 @@ export class MeteoraClientError extends Error {
     this.name = 'MeteoraClientError'
   }
 }
+
+/** Keep validation feedback, but do not render RPC payloads or account addresses.
+ * web3.js wraps getAccountInfo errors in a plain Error and drops their cause.
+ */
+export function meteoraPreparationErrorMessage(
+  error: unknown,
+  fallback = 'Unable to prepare preview. Try again.',
+): string {
+  let current = error
+  for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
+    if ((current instanceof MeteoraClientError && current.code.startsWith('UPSTREAM_'))
+      || /failed to get info (?:about|for) account|Solana data is temporarily unavailable|\b(?:429|502|503|504)\b.*(?:gateway|unavailable|requests)|network request failed|failed to fetch/i.test(current.message)) {
+      return 'Solana account data is temporarily unavailable. Retry the preview.'
+    }
+    current = current.cause
+  }
+  return error instanceof Error && error.message ? error.message : fallback
+}

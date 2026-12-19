@@ -46,6 +46,30 @@ function fixture(setup = '0') {
   } as unknown as MeteoraPositionReviewStepProps;
 }
 
+test('confirmed creation offers only the portfolio and pool exits', async () => {
+  const result = {} as typeof import('./components/MeteoraCreateResult');
+  const resultSource = readFileSync(new URL('./components/MeteoraCreateResult.tsx', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(resultSource, { compilerOptions: {
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React,
+  } });
+  runInNewContext(compiled.outputText, { React, exports: result, require: (id: string) => mocks[id] });
+  const { MeteoraCreateResult } = result;
+  let view!: ReactTestRenderer;
+  let opened = 0;
+  const unexpected = () => assert.fail('Unexpected exit');
+  await act(() => {
+    view = create(<MeteoraCreateResult kind="success" range={null} price={null}
+      view={{ title: 'Position opened', message: '', buttons: 'view-position', rangeTag: null }}
+      onViewPosition={() => { opened++; }} onBackToPool={unexpected} onCloseAndCheck={unexpected}
+      onClose={unexpected} onRetry={unexpected} />);
+  });
+  const exits = view.root.findAllByType('Pressable' as never);
+  assert.deepEqual(exits.map(exit => exit.props.accessibilityLabel), ['View position', 'Back to pool']);
+  exits[0].props.onPress();
+  assert.equal(opened, 1);
+  await act(() => view.unmount());
+});
+
 test('one mounted swipe carries the deposit through calculation and approval without a Details toggle', async () => {
   let view!: ReactTestRenderer;
   await act(() => { view = create(<MeteoraPositionReviewStep {...fixture()} preview={null} pendingLabel="Calculating…" />); });

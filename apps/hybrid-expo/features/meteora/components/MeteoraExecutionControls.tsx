@@ -1,6 +1,6 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { MeteoraStrategy } from '@myboon/shared/meteora';
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   PanResponder,
   Platform,
@@ -22,7 +22,7 @@ import {
   type MeteoraOwnLiquidityBin,
 } from '@/features/meteora/meteora.liquidity-distribution';
 import { rangeHandleGeometry } from '@/features/meteora/meteora.position-form';
-import { rangeDragDelta } from '@/features/meteora/meteora.range-drag';
+import { projectRangeDrag, rangeHitAreas, type RangeDragStart, type RangeDragTarget } from '@/features/meteora/meteora.range-drag';
 import { METEORA_COLORS, METEORA_TINTS } from '@/features/meteora/meteora.theme';
 import { tokens } from '@/theme/tokens';
 
@@ -411,6 +411,8 @@ export function RangeVisualization({
   maxPercent = 78,
   currentPercent = 50,
   dragBinSpan = 68,
+  dragLimits,
+  onDraggingChange,
   tokenMode = 'both',
   onAdjustMin,
   onAdjustMax,
@@ -434,25 +436,63 @@ export function RangeVisualization({
   maxPercent?: number;
   currentPercent?: number;
   dragBinSpan?: number;
+  dragLimits?: RangeDragStart['limits'];
+  onDraggingChange?: (dragging: boolean) => void;
   tokenMode?: MeteoraPositionTokenMode;
   onAdjustMin?: (deltaBins: number) => number | void;
   onAdjustMax?: (deltaBins: number) => number | void;
   onShiftRange?: (deltaBins: number) => number | void;
   interactive?: boolean;
 }) {
-  const { minPercent: safeMin, maxPercent: safeMax, currentPercent: safeCurrent }
-    = rangeHandleGeometry(minPercent, maxPercent, currentPercent);
-  // Do not clamp the real pool marker to an endpoint. A one-sided/far range
-  // should show that the active price lies outside its retained viewport.
-  const currentInViewport = Number.isFinite(currentPercent) && currentPercent >= 3 && currentPercent <= 97;
+  const session = useRef<RangeDragStart | null>(null);
+  const [preview, setPreview] = useState<ReturnType<typeof projectRangeDrag> | null>(null);
+  const [trackWidth, setTrackWidth] = useState(0);
+  const geometry = preview ?? rangeHandleGeometry(minPercent, maxPercent, currentPercent);
+  const { minPercent: safeMin, maxPercent: safeMax, currentPercent: safeCurrent } = geometry;
+  const visibleSpan = preview?.binSpan ?? dragBinSpan;
+  const current = preview?.currentPercent ?? currentPercent;
+  const currentInViewport = Number.isFinite(current) && current >= 3 && current <= 97;
+  const distance = (safeMax - safeMin) * trackWidth / 100;
+  const { centerWidth, edgeOffset } = rangeHitAreas(distance);
+
+  // Keep the form, expensive price math and quote requests out of the move
+  // path. The screen remains authoritative when a gesture is committed.
+  const drag: DragHandler = (target, phase, dx) => {
+    if (phase === 'start') {
+      if (!interactive || session.current) return;
+      session.current = { target, trackWidth, binSpan: dragBinSpan, minPercent, maxPercent, currentPercent, limits: dragLimits };
+      onDraggingChange?.(true);
+      return;
+    }
+    const start = session.current;
+    if (!start || start.target !== target) return;
+    const next = projectRangeDrag(start, dx);
+    if (phase === 'move') {
+      setPreview(previous => previous?.delta === next.delta ? previous : next);
+      return;
+    }
+    session.current = null;
+    setPreview(null);
+    if (phase === 'release' && interactive && next.delta) {
+      const adjust = target === 'center' ? onShiftRange : target === 'min' ? onAdjustMin : onAdjustMax;
+      adjust?.(next.delta);
+    }
+    onDraggingChange?.(false);
+  };
+  useEffect(() => {
+    if (!interactive && session.current) {
+      session.current = null;
+      setPreview(null);
+      onDraggingChange?.(false);
+    }
+  }, [interactive, onDraggingChange]);
   const interactiveMin = interactive && !!onAdjustMin;
   const interactiveMax = interactive && !!onAdjustMax;
   const interactiveCenter = interactive && !!onShiftRange;
   const hasInteractiveHandle = interactiveMin || interactiveMax;
-  const [trackWidth, setTrackWidth] = useState(0);
   // Both histograms share the viewport. Handles identify bin centers, so
   // extend the bars half a bin beyond each outer center.
-  const halfBin = Math.min(3, 47 / Math.max(1, dragBinSpan));
+  const halfBin = Math.min(3, 47 / Math.max(1, visibleSpan));
   const inset = 3 - halfBin;
   const pricePercent = safeCurrent;
   // Keep the price value on the canvas: anchored at the edges like the mock.
@@ -462,6 +502,32 @@ export function RangeVisualization({
     : tokenMode === 'y_only'
       ? `${tokenYSymbol ?? 'Token Y'}-only deposit. `
       : '';
+
+  // Keep the existing histogram nodes while their wrappers move. Bin
+  // allocations are recalculated from the canonical selection on release.
+  const activeIndex = !preview && currentInViewport ? Math.round((safeCurrent - safeMin) * visibleSpan / 94) : -1;
+  const ownBars = useMemo(() => bins.map((bin, index) => (
+    <View
+      key={index}
+      testID={`meteora-liquidity-bar-${index}`}
+      style={[
+        styles.ownLiquidityBar,
+        {
+          height: bin.height > 0 ? Math.max(3, bin.height * OWN_LIQUIDITY_BAR_BAND) : 0,
+          backgroundColor: activeIndex === index
+            ? METEORA_COLORS.accent : bin.belowPrice ? METEORA_COLORS.text : METEORA_COLORS.primary,
+          opacity: bin.belowPrice ? 0.8 : 0.65,
+        },
+      ]}
+    />
+  )), [bins, activeIndex]);
+  const poolBars = useMemo(() => poolLiquidityBars.map((height, index) => (
+    <View
+      key={`pool-${index}`}
+      testID={`meteora-pool-liquidity-bar-${index}`}
+      style={[styles.poolLiquidityBar, { height: height > 0 ? Math.max(1, height * 22) : 1 }]}
+    />
+  )), [poolLiquidityBars]);
 
   return (
     <View
@@ -474,23 +540,11 @@ export function RangeVisualization({
     >
       <View style={styles.ownLiquidityLayer} importantForAccessibility="no-hide-descendants">
         <View style={[styles.ownLiquidityBars, { left: `${safeMin - halfBin}%`, right: `${100 - safeMax - halfBin}%` }]}>
-          {bins.map((bin, index) => (
-            <View
-              key={index}
-              testID={`meteora-liquidity-bar-${index}`}
-              style={[
-                styles.ownLiquidityBar,
-                {
-                  height: bin.height > 0 ? Math.max(3, bin.height * OWN_LIQUIDITY_BAR_BAND) : 0,
-                  backgroundColor: currentInViewport && Math.round((safeCurrent - safeMin) * dragBinSpan / 94) === index
-                    ? METEORA_COLORS.accent : bin.belowPrice ? METEORA_COLORS.text : METEORA_COLORS.primary,
-                  opacity: bin.belowPrice ? 0.8 : 0.65,
-                },
-              ]}
-            />
-          ))}
+          {ownBars}
         </View>
-        {currentInViewport && bins.length > 0 ? (
+        {preview ? (
+          <Text style={[styles.ownPriceLabel, styles.ownPriceLabelMiddle, { left: '50%' }]}>{preview.binCount} bins</Text>
+        ) : currentInViewport && bins.length > 0 ? (
           <>
             <View style={[styles.ownPriceLine, { left: `${pricePercent}%` }]} />
             <Text
@@ -517,15 +571,12 @@ export function RangeVisualization({
         <View style={[styles.poolLiquidityStrip, styles.poolLiquiditySkeleton]} testID="meteora-pool-liquidity-status" />
       ) : (
         <View style={styles.poolLiquidityChart} importantForAccessibility="no-hide-descendants">
-          <View style={[styles.poolBinRow, { left: `${inset}%`, right: `${inset}%` }]}>
-            {poolLiquidityBars.map((height, index) => (
-              <View
-                key={`pool-${index}`}
-                testID={`meteora-pool-liquidity-bar-${index}`}
-                style={[styles.poolLiquidityBar, { height: height > 0 ? Math.max(1, height * 22) : 1 }]}
-              />
-            ))}
+          <View style={[styles.poolBinRow, { left: `${preview?.poolLeft ?? inset}%`, right: `${preview?.poolRight ?? inset}%` }]}>
+            {poolBars}
           </View>
+          {preview ? <View pointerEvents="none" style={[styles.dragSelection, {
+            left: `${safeMin - halfBin}%`, right: `${100 - safeMax - halfBin}%`,
+          }]} /> : null}
           {currentInViewport ? <View style={[styles.poolLiquidityMarker, { left: `${safeCurrent}%` }]} /> : null}
         </View>
       )}
@@ -537,16 +588,16 @@ export function RangeVisualization({
         }}
       >
         <View pointerEvents="none" style={styles.trackBase} />
-        {interactiveCenter && (safeMax - safeMin) * trackWidth > 5200 ? (
+        {interactiveCenter && centerWidth > 0 ? (
           <AdjustableHandle
             label="Move liquidity range"
             testID="meteora-center-handle"
             value={`${minLabel} to ${maxLabel}`}
             percent={(safeMin + safeMax) / 2}
-            touchWidth={Math.max(44, (safeMax - safeMin) * trackWidth / 100 - 44)}
-            trackWidth={trackWidth}
+            touchWidth={centerWidth}
+            target="center"
+            onDrag={drag}
             onAdjust={onShiftRange!}
-            dragBinSpan={dragBinSpan}
             center
           />
         ) : null}
@@ -565,9 +616,11 @@ export function RangeVisualization({
                 testID="meteora-min-handle"
                 value={minLabel}
                 percent={safeMin}
-                trackWidth={trackWidth}
+                target="min"
+                touchOffset={-edgeOffset}
+                gripOffset={distance < 18 ? -9 : 0}
+                onDrag={drag}
                 onAdjust={onAdjustMin!}
-                dragBinSpan={dragBinSpan}
               />
             ) : null}
             {interactiveMax ? (
@@ -576,9 +629,11 @@ export function RangeVisualization({
                 testID="meteora-max-handle"
                 value={maxLabel}
                 percent={safeMax}
-                trackWidth={trackWidth}
+                target="max"
+                touchOffset={edgeOffset}
+                gripOffset={distance < 18 ? 9 : 0}
+                onDrag={drag}
                 onAdjust={onAdjustMax!}
-                dragBinSpan={dragBinSpan}
               />
             ) : null}
           </>
@@ -664,92 +719,62 @@ export function StrategyShapeTiles({
 
 const OWN_LIQUIDITY_BAR_BAND = 52;
 
+type DragHandler = (target: RangeDragTarget, phase: 'start' | 'move' | 'release' | 'cancel', dx: number) => void;
+
 function AdjustableHandle({
-  label,
-  testID,
-  value,
-  percent,
-  trackWidth,
-  onAdjust,
-  dragBinSpan,
-  center = false,
-  touchWidth,
+  label, testID, value, percent, target, onDrag, onAdjust, center = false, touchWidth, touchOffset = 0, gripOffset = 0,
 }: {
   label: string;
   testID: string;
   value: string;
   percent: number;
-  trackWidth: number;
+  target: RangeDragTarget;
+  onDrag: DragHandler;
   onAdjust: (deltaBins: number) => number | void;
-  dragBinSpan?: number;
   center?: boolean;
   touchWidth?: number;
+  touchOffset?: number;
+  gripOffset?: number;
 }) {
-  const previousStep = useRef(0);
-  const pointerStartX = useRef<number | null>(null);
-  const onAdjustRef = useRef(onAdjust);
-  onAdjustRef.current = onAdjust;
-  const currentMetricsRef = useRef({ trackWidth, binSpan: dragBinSpan ?? 68 });
-  currentMetricsRef.current = { trackWidth, binSpan: dragBinSpan ?? 68 };
-  const dragMetricsRef = useRef(currentMetricsRef.current);
-  const beginDrag = useCallback(() => {
-    previousStep.current = 0;
-    dragMetricsRef.current = currentMetricsRef.current;
-  }, []);
-  const applyHorizontalDrag = useCallback((horizontalPixels: number) => {
-    const metrics = dragMetricsRef.current;
-    const delta = rangeDragDelta(horizontalPixels, metrics.trackWidth, metrics.binSpan, previousStep.current);
-    if (delta !== 0) {
-      const accepted = onAdjustRef.current(delta);
-      previousStep.current += accepted ?? delta;
-    }
-  }, []);
+  const pointer = useRef<{ x: number; id: number } | null>(null);
+  const dragRef = useRef(onDrag);
+  dragRef.current = onDrag;
   const panResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
-    onMoveShouldSetPanResponder: (_, gesture) => (
-      Math.abs(gesture.dx) > 4 && Math.abs(gesture.dx) > Math.abs(gesture.dy)
-    ),
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: () => {
-      beginDrag();
-    },
-    onPanResponderMove: (_, gesture) => {
-      applyHorizontalDrag(gesture.dx);
-    },
-    onPanResponderRelease: () => {
-      previousStep.current = 0;
-    },
-    onPanResponderTerminate: () => {
-      previousStep.current = 0;
-    },
-  }), [applyHorizontalDrag, beginDrag]);
+    onPanResponderGrant: () => dragRef.current(target, 'start', 0),
+    onPanResponderMove: (_, gesture) => dragRef.current(target, 'move', gesture.dx),
+    onPanResponderRelease: (_, gesture) => dragRef.current(target, 'release', gesture.dx),
+    onPanResponderTerminate: () => dragRef.current(target, 'cancel', 0),
+  }), [target]);
 
   return (
     <View
       {...(Platform.OS === 'web' ? {} : panResponder.panHandlers)}
       onPointerDown={Platform.OS === 'web' ? (event) => {
-        pointerStartX.current = event.nativeEvent.pageX;
-        beginDrag();
-        const target = event.currentTarget as unknown as {
+        if (pointer.current) return;
+        pointer.current = { x: event.nativeEvent.pageX, id: event.nativeEvent.pointerId };
+        onDrag(target, 'start', 0);
+        const element = event.currentTarget as unknown as {
           setPointerCapture?: (pointerId: number) => void;
         };
-        target.setPointerCapture?.(event.nativeEvent.pointerId);
+        element.setPointerCapture?.(event.nativeEvent.pointerId);
       } : undefined}
       onPointerMove={Platform.OS === 'web' ? (event) => {
-        if (pointerStartX.current === null) return;
-        applyHorizontalDrag(event.nativeEvent.pageX - pointerStartX.current);
+        if (!pointer.current || pointer.current.id !== event.nativeEvent.pointerId) return;
+        onDrag(target, 'move', event.nativeEvent.pageX - pointer.current.x);
       } : undefined}
       onPointerUp={Platform.OS === 'web' ? (event) => {
-        pointerStartX.current = null;
-        previousStep.current = 0;
-        const target = event.currentTarget as unknown as {
-          releasePointerCapture?: (pointerId: number) => void;
-        };
-        target.releasePointerCapture?.(event.nativeEvent.pointerId);
+        if (!pointer.current || pointer.current.id !== event.nativeEvent.pointerId) return;
+        const dx = event.nativeEvent.pageX - pointer.current.x;
+        pointer.current = null;
+        onDrag(target, 'release', dx);
+        // The browser releases pointer capture automatically on pointerup.
       } : undefined}
-      onPointerCancel={Platform.OS === 'web' ? () => {
-        pointerStartX.current = null;
-        previousStep.current = 0;
+      onPointerCancel={Platform.OS === 'web' ? (event) => {
+        if (!pointer.current || pointer.current.id !== event.nativeEvent.pointerId) return;
+        pointer.current = null;
+        onDrag(target, 'cancel', 0);
       } : undefined}
       testID={testID}
       accessible
@@ -762,13 +787,13 @@ function AdjustableHandle({
       ]}
       onAccessibilityAction={({ nativeEvent }) => {
         if (nativeEvent.actionName === 'decrement' || nativeEvent.actionName === 'increment') {
-          onAdjustRef.current(nativeEvent.actionName === 'increment' ? 1 : -1);
+          onAdjust(nativeEvent.actionName === 'increment' ? 1 : -1);
         }
       }}
-      style={[styles.handleTouch, center && styles.centerHandleTouch, touchWidth != null &&
+      style={[styles.handleTouch, { marginLeft: -22 + touchOffset }, center && styles.centerHandleTouch, touchWidth != null &&
         { width: touchWidth, marginLeft: -touchWidth / 2 }, { left: `${percent}%` }]}
     >
-      <View style={[styles.handleKnob, center && styles.centerHandleKnob]}>
+      <View style={[styles.handleKnob, { left: -touchOffset, top: gripOffset }, center && styles.centerHandleKnob]}>
         <View style={styles.handleGrip} />
         {center && <><View style={styles.handleGrip} /><View style={styles.handleGrip} /></>}
       </View>
@@ -1287,7 +1312,12 @@ const styles = StyleSheet.create({
     transform: [{ translateX: '-100%' }],
     marginLeft: -2,
   },
+  dragSelection: {
+    position: 'absolute', top: 0, bottom: 0,
+    backgroundColor: METEORA_COLORS.accent, opacity: 0.15,
+  },
   poolLiquidityChart: {
+    overflow: 'hidden',
     height: 30,
     marginTop: 8,
     flexDirection: 'row',
@@ -1349,6 +1379,7 @@ const styles = StyleSheet.create({
     backgroundColor: METEORA_COLORS.hint,
   },
   handleTouch: {
+    ...(Platform.OS === 'web' ? { touchAction: 'none' as const } : {}),
     position: 'absolute',
     top: -10,
     width: 44,

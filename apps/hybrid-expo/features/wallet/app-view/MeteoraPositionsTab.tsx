@@ -1,5 +1,5 @@
 import { SampledRange } from '@/features/meteora/components/MeteoraContext';
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 
@@ -7,13 +7,12 @@ import { NO_DATA } from '@/lib/format';
 import { semantic, tokens } from '@/theme';
 import { AppSkeletonCards } from './AppSkeletonCards';
 import { MeteoraEarningNow } from './MeteoraEarningNow';
-import { MeteoraPositionRoute } from './MeteoraPositionDetail';
 import { usd } from './meteora-top';
 import {
   groupPositionsByPool,
   poolMetaLine,
   rangeBarGeometry,
-  positionFacts, shortPosition, type PositionTarget,
+  positionFacts, shortPosition,
   rangeLabel,
   rangeWhyLine,
   rangeYieldText,
@@ -51,7 +50,6 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
   pools: WalletMeteoraPool[];
 }) {
   const router = useRouter();
-  const [target, setTarget] = useState<PositionTarget | null>(null);
 
   const groups = useMemo(
     () => (positions === null ? [] : groupPositionsByPool(positions)),
@@ -90,7 +88,7 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
   // list — which draws nothing while loading, when failed, or empty.
   // Keep Manage's result mounted until the user dismisses it, even when
   // confirmation removes the last open row immediately.
-  if (positions.length === 0 && target === null && !error && !stale) {
+  if (positions.length === 0 && !error && !stale) {
     return (
       <View>
         <View style={styles.emptyBlock}>
@@ -127,14 +125,12 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
                 position={position}
                 meta={meta}
                 locked={stale || !!error || loading}
-                onManage={() => setTarget({ walletAddress, poolAddress: group.poolAddress,
-                  poolName: group.poolName, address: position.address })}
-                onAdd={() =>
-                  router.push({
-                    pathname: '/markets/meteora/[poolAddress]',
-                    params: { poolAddress: group.poolAddress, positionAddress: position.address },
-                  })
-                }
+                onManage={() => router.push({ pathname: '/markets/meteora/positions', params: {
+                  poolAddress: group.poolAddress, positionAddress: position.address, action: 'manage',
+                } })}
+                onAdd={() => router.push({ pathname: '/markets/meteora/positions', params: {
+                  poolAddress: group.poolAddress, positionAddress: position.address, action: 'add',
+                } })}
               />
             ))}
           </View>
@@ -153,8 +149,6 @@ export const MeteoraPositionsTab = memo(function MeteoraPositionsTab({
         </Pressable>
       </View>
 
-      {target && <MeteoraPositionRoute target={target} onBack={() => setTarget(null)}
-        stale={stale || !!error || loading} onChanged={onChanged} />}
     </View>
   );
 });

@@ -1,3 +1,5 @@
 packages:
   - apps/*
   - packages/*
+patchedDependencies:
+  '@meteora-ag/dlmm@1.9.13': patches/meteora-ag-dlmm-1.9.13.patch

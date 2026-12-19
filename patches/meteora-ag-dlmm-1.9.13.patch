@@ -1,0 +1,22 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -15073,7 +15073,6 @@
+       );
+       return { ataPubKey: toAccount, ix };
+     } else {
+-      console.error("Error::getOrCreateATAInstruction", e);
+       throw e;
+     }
+   }
+diff --git a/dist/index.mjs b/dist/index.mjs
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -15073,7 +15073,6 @@
+       );
+       return { ataPubKey: toAccount, ix };
+     } else {
+-      console.error("Error::getOrCreateATAInstruction", e);
+       throw e;
+     }
+   }

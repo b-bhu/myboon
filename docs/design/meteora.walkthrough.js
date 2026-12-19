@@ -8,7 +8,7 @@
     ['pool','Pool details','pool-detail-top','Where is liquidity concentrated?','Compare liquidity at the current price with nearby prices. The split shows the value of both reserves across the whole pool. Liquidity loads in the background when you open the pool.','Choose Liquidity and drag across the bars. Try Fees or Volume to find the busiest hour.'],
     ['create','Create position','create-position-auto-fill-on','Set the range, then swipe','The top bars show your allocation. The smaller bars show pool liquidity at the same prices. Drag either edge or move the whole range.','Try Curve or Bid Ask. Change the amount and watch the slider update in place.'],
     ['positions','Your positions','your-meteora-with-positions','All your Meteora positions','Compare ranges and unclaimed fees across pools. Expand any position to see its tokens and allocation.','Select another range, then choose Manage position. Back returns to your selection.'],
-    ['manage','Manage','manage-claim-and-close','Check what reaches your wallet','Review the estimated token amounts and network cost. Closing also returns the refundable rent.','Try Claim with a small fee balance, or remove half and check the remainder.'],
+    ['manage','Manage','manage-claim-and-close','Check what reaches your wallet','Review the token amounts and net wallet change. Closing also returns the refundable rent.','Try Claim with a small fee balance, or remove half and check the remainder.'],
   ];
   const pairs = [
     {name:'SOL',quote:'USDC',price:59.33,volatility:'2.4%',owned:true,change:7.21,
@@ -25,7 +25,7 @@
   const fresh = () => ({
     stage:0,pair:0,tier:0,filter:'All pairs',floor:100000,favorites:new Set([pairs[0].tiers[0][0]]),search:'',chart:'Price',
     window:'24h',sort:3,order:1,mode:'candles',tf:'1h',menu:false,low:35,high:34,
-    amounts:[.1,sol/10],anchor:0,auto:true,budget:sol/5,shape:'Spot',width:'Balanced',bins:70,phase:'ready',setup:0,action:'Close',percent:50,add:25,
+    amounts:[.1,sol/10],anchor:0,auto:true,budget:sol/5,shape:'Spot',width:'Balanced',bins:70,phase:'ready',setup:0,action:'Close',percent:50,addX:0,addY:0,
     position:null,book:[],nextId:1,collapsed:false,message:'',compare:false
   });
   let s = fresh();
@@ -47,7 +47,6 @@
   const bill = (k,v) => `<div class="dl-bill"><span>${k}</span><b>${v}</b></div>`;
   const note = text => `<p class="dl-notice">${text}</p>`;
   const status = (ok,text) => `<b class="${ok?'up':'down'}">${text}</b>`;
-  const amount = (k,label,val) => `<label class="dl-input"><span class="dl-caption">${label}</span><input type="number" min="1" max="10000" step="0.01" inputmode="decimal" data-field="${k}" value="${val}"><span>USD</span></label>`;
   const star = (i,j=0) => icon('star='+i+':'+j,'Save '+pairs[i].name+' pool',ICO.star,`aria-pressed="${s.favorites.has(tokenKey(i,j))}"`);
   const logo = name => {
     const mark={
@@ -294,7 +293,6 @@
       ${right-left>52?`<rect x="${mid-13}" y="104" width="26" height="12" rx="6" fill="var(--ink)"/><path d="M${mid-4} 107v6m4-6v6m4-6v6" stroke="var(--screen)"/>`:''}</g>
       ${handle('low',left)}${handle('high',right)}`:''}</svg>`;
   }
-  const valid = n => Number.isFinite(n)&&n>=1&&n<=10000;
   const shapes={'Spot':'spot','Curve':'curve','Bid Ask':'bid'};
   const balances=()=>[pair().name==='SOL'?2:Number((100/pair().price).toFixed(6)),100];
   const tokens=()=>[pair().name,'USDC'];
@@ -426,11 +424,11 @@
 
   function quote() {
     const a=s.position, k=s.action;
-    const principal=k==='Close'?a.liquidity:k==='Remove'?a.liquidity*s.percent/100:k==='Add'?-s.add:0;
+    const principal=k==='Close'?a.liquidity:k==='Remove'?a.liquidity*s.percent/100:k==='Add'?-(s.addX*pair().price+s.addY):0;
     const fees=['Close','Claim'].includes(k)?a.fees:0;
     const net=principal+fees;
     const next=a.liquidity-principal;
-    const ok=k==='Add'?valid(s.add):k!=='Claim'||fees>0;
+    const ok=k==='Add'?principal<0&&[s.addX,s.addY].every((n,i)=>Number.isFinite(n)&&n>=0&&n<=balances()[i]):k!=='Claim'||fees>0;
     return {principal,fees,net,next,ok};
   }
   function netWallet(){
@@ -439,19 +437,16 @@
   function preview(){
     const q=quote(),k=s.action,a=s.position;
     const warn=k==='Claim'&&q.fees>0&&netWallet()<0;
+    if(k==='Add')return q.ok?'':note(s.addX||s.addY?'Check amounts and available balances.':'Enter an amount.');
     return `<div class="dl-slab dl-gap">
-      <div class="dl-kicker">${k==='Add'?'You deposit':'You receive'}</div>
+      <div class="dl-kicker">You receive</div>
       ${tokens().map((name,i)=>{
         const value=Math.abs(q.net)*(i?1-a.share:a.share);
         return `<div class="dl-token-row"><span class="dl-tokens">${logo(name)}</span><b class="dl-grow">${fmt(value/(i?1:pair().price))} ${name}</b><span class="dl-small">${feeText(value)}</span></div>`;
       }).join('')}</div>
-      <div class="dl-gap">
-      ${q.principal?bill(k==='Add'?'Added liquidity':'Liquidity withdrawn',money(Math.abs(q.principal))):''}
-      ${q.fees?bill('Fees collected',feeText(q.fees)):''}
-      ${k==='Close'?bill('Refundable rent returned','+'+fmt(rent)+' SOL'):''}
-      ${bill('Network fee',fmt(txFee)+' SOL · '+feeText(txFee*sol))}
-      ${bill('Remaining liquidity',money(q.next))}</div>
-      ${!q.ok?note(k==='Add'?'Enter $1 to $10,000.':'No fees to claim.'):''}
+      ${k==='Close'?'<p class="dl-caption">Closes this position and collects fees. Returned rent is included in the net change.</p>':''}
+      ${k==='Remove'?'<p class="dl-caption">Unclaimed fees stay in your position.</p>':''}
+      ${!q.ok?note('No fees to claim.'):''}
       ${warn?`<p class="dl-warning" role="status">The network fee exceeds your claim by ${feeText(-netWallet())}. You can wait for more fees.</p>`:''}`;
   }
   function manageFooter(){
@@ -465,12 +460,15 @@
     return ['Manage position',`<div class="dl-row">${coins(pair())}<div class="dl-grow"><h2>${title(pair())}</h2><span class="dl-small">#${a.id} · Bin ${tier()[2]} · ${ranges()}</span></div><h2>${money(a.liquidity)}</h2></div>
       <div class="dl-sec">${tabs('action',['Add','Claim','Remove','Close'],k)}</div>
       ${k==='Remove'?tabs('percent',['25%','50%','75%'],s.percent+'%'):''}
-      ${k==='Add'?amount('add','Add',s.add):''}
+      ${k==='Add'?tokens().map((name,i)=>`<label class="dl-input"><span class="dl-tokens">${logo(name)}</span>
+        <span class="dl-grow">${name}<br><small>Balance ${fmt(balances()[i])}</small></span>
+        <input type="number" min="0" step="any" aria-label="Add ${name}" inputmode="decimal" data-field="${i?'addY':'addX'}" placeholder="0.00" value="${(i?s.addY:s.addX)||''}"></label>`).join('')+'<p class="dl-caption">Spot · Current range</p>':''}
       <div id="dl-preview" aria-live="polite">${preview()}</div>`,manageFooter()];
   }
   function apply(){
     const k=s.action,q=quote(),a=s.position;
     if(!q.ok)return;
+    if(k==='Add')a.share=(a.liquidity*a.share+s.addX*pair().price)/q.next;
     a.liquidity=q.next;a.fees-=q.fees;
     if(k==='Close'){
       s.book=s.book.filter(v=>v!==a);s.position=s.book[0]||null;
@@ -812,7 +810,7 @@
       case 'shape':s.shape=v;break;
       case 'width':setWidth(v);break;
       case 'open':case 'apply':if(event.detail===0)confirm();return;
-      case 'manage':s.action=v;return go(5);
+      case 'manage':s.addX=s.addY=0;s.action=v;return go(5);
       case 'action':restore(s.position);s.action=v;break;
       case 'percent':s.percent=parseInt(v,10);break;
     }
@@ -839,7 +837,7 @@
     }
     s[key]=+target.value;
 
-    if(key==='add'){
+    if(key==='addX'||key==='addY'){
       root.querySelector('#dl-preview').innerHTML=preview();
       refreshFooter();
     }

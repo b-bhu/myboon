@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import DLMM from '@meteora-ag/dlmm'
+import DLMM, { getOrCreateATAInstruction } from '@meteora-ag/dlmm'
+import { MeteoraClientError, meteoraPreparationErrorMessage } from './errors.js'
 import BN from 'bn.js'
 import { Connection, PublicKey, SystemProgram, Transaction } from '@solana/web3.js'
 import { assertPreviewUsable } from './execution.js'
@@ -260,4 +261,32 @@ test('read-only retries respect provider budget, including token account reads, 
   await assert.rejects(sdk.connection.getBalance(PublicKey.default), /getBalance, 429/)
   await assert.rejects(sdk.connection.sendRawTransaction(new Uint8Array([1])), /429/)
   assert.deepEqual(calls, ['getAccountInfo', 'getAccountInfo', 'getBalance', 'sendTransaction'])
+})
+
+test('an unavailable token account read stops the SDK and offers a safe preview retry', async () => {
+  const methods: string[] = []
+  let unavailable = true
+  const sdk = new MeteoraSdkClient({ rpcUrl: 'http://localhost:8899', fetch: async (_, init) => {
+    const { method, id } = JSON.parse(String(init?.body))
+    methods.push(method)
+    return unavailable
+      ? new Response('gateway unavailable', { status: 502 })
+      : Response.json({ jsonrpc: '2.0', id, result: { context: { slot: 42 }, value: null } })
+  } })
+  const read = () => getOrCreateATAInstruction(
+    sdk.connection, new PublicKey('So11111111111111111111111111111111111111112'), PublicKey.default,
+  )
+  await assert.rejects(read(), (error: Error) => {
+    assert.match(error.message, /failed to get info about account .*502/)
+    assert.equal(meteoraPreparationErrorMessage(error), 'Solana account data is temporarily unavailable. Retry the preview.')
+    assert.equal(meteoraPreparationErrorMessage(new MeteoraClientError('SDK_ERROR', 'SDK failure', null, error)),
+      meteoraPreparationErrorMessage(error))
+    return true
+  })
+  assert.deepEqual(methods, ['getAccountInfo', 'getAccountInfo'])
+  unavailable = false
+  assert.ok((await read()).ix, 'a successful null response can request account creation')
+  assert.deepEqual(methods, ['getAccountInfo', 'getAccountInfo', 'getAccountInfo'])
+  const invalid = new MeteoraClientError('INVALID_ARGUMENT', 'Choose a valid range.')
+  assert.equal(meteoraPreparationErrorMessage(invalid), invalid.message)
 })

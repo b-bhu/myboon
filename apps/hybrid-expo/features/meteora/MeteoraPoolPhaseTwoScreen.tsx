@@ -21,6 +21,7 @@ import type {
   MeteoraWindow,
 } from '@myboon/shared/meteora';
 import { METEORA_BETA_MAX_POSITION_BINS, resolveManualRangeForDisplay, snapRangeToPoolState } from '@myboon/shared/meteora';
+import { meteoraPreparationErrorMessage } from '@myboon/shared/meteora';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { PoolCharts } from './components/pool-charts';
 import { PoolComposition } from './components/pool-composition';
@@ -52,7 +53,6 @@ import {
 } from '@/features/meteora/components/MeteoraCostBanner';
 import { useMeteoraFavorites } from '@/features/meteora/useMeteoraFavorites';
 import { MeteoraPoolPositions } from '@/features/meteora/components/MeteoraPoolPositions';
-import { MeteoraPositionRoute } from '@/features/wallet/app-view/MeteoraPositionDetail';
 import type { PositionTarget } from '@/features/wallet/app-view/meteora-positions-view';
 import { meteoraPositionSync } from '@/features/meteora/meteora.position-sync';
 import { MeteoraPriceChart } from '@/features/meteora/components/meteora-price-chart';
@@ -268,6 +268,10 @@ export function MeteoraPoolPhaseTwoScreen({
   const activeTab: MeteoraExecutionTab = 'position';
   const [positionDraft, setPositionDraft] = useState<MeteoraPositionDraft>(EMPTY_POSITION_DRAFT);
   const [rangeChoice, setRangeChoice] = useState<RangePreset | 'Custom'>('Balanced');
+  const [draggingRange, setDraggingRange] = useState(false);
+  useEffect(() => {
+    if (!editing) setDraggingRange(false);
+  }, [editing]);
   const [rangeReadFailed, setRangeReadFailed] = useState(false);
   const [rangePoolState, setRangePoolState] = useState<MeteoraExecutionPoolState | null>(null);
   const [poolLiquidity, setPoolLiquidity] = useState<{
@@ -304,13 +308,6 @@ export function MeteoraPoolPhaseTwoScreen({
   const operationStateRef = useRef(operationState);
   operationStateRef.current = operationState;
   const [operationMessage, setOperationMessage] = useState<string | null>(null);
-  const [operationExplorerUrl, setOperationExplorerUrl] = useState<string | null>(null);
-  // #1163: the sheet's result view — the review close effect keeps the
-  // review, the result view takes the sheet's content while this stands.
-  const [receipt, setReceipt] = useState<PositionTarget | null>(null);
-  useEffect(() => {
-    if (receipt && receipt.walletAddress !== wallet.address) setReceipt(null);
-  }, [receipt, wallet.address]);
   const [result, setResult] = useState<MeteoraPoolResult | null>(null);
   // #1163: the result's exits ("View position", "Back to pool", "Close",
   // "Close and check the position") close MarketScreen's sheet, which closes
@@ -469,7 +466,6 @@ export function MeteoraPoolPhaseTwoScreen({
         setPreview(null);
         setPreviewError(null);
         setOperationMessage(null);
-        setOperationExplorerUrl(null);
         setOperationState('editing');
       }
     }
@@ -514,7 +510,6 @@ export function MeteoraPoolPhaseTwoScreen({
       setPreview(null);
       setPreviewError(null);
       setOperationMessage(null);
-      setOperationExplorerUrl(null);
       setOperationState('editing');
     }).catch(() => {
       if (!cancelled) setRangeReadFailed(true);
@@ -792,7 +787,7 @@ export function MeteoraPoolPhaseTwoScreen({
       }).catch((error) => {
         if (!cancelled) setPositionCost({
           key: costInputKey, estimate: null,
-          error: error instanceof Error ? error.message : 'Native cost estimate is unavailable.', loading: false,
+          error: meteoraPreparationErrorMessage(error, 'Native cost estimate is unavailable.'), loading: false,
         });
       });
     }, 150);
@@ -872,7 +867,6 @@ export function MeteoraPoolPhaseTwoScreen({
       if (!attempt.isCurrent()) return;
       setOperationState(update.state);
       setOperationMessage(update.message);
-      if (update.explorerUrl) setOperationExplorerUrl(update.explorerUrl);
     }).then((result) => {
       if (!attempt.isCurrent()) return;
       setCheckedScope(walletPoolKey);
@@ -886,7 +880,6 @@ export function MeteoraPoolPhaseTwoScreen({
       else if (result.state === 'cancelled') setOperationState('editing');
       else setOperationState('submitted');
       setOperationMessage(result.message);
-      if (result.explorerUrl) setOperationExplorerUrl(result.explorerUrl);
       if (result.state === 'confirmed') {
         notifyWalletDataChanged();
         if (result.resourceAddress && !positionAddress) {
@@ -1069,7 +1062,7 @@ export function MeteoraPoolPhaseTwoScreen({
   }, [pool, walletReady, positionDraft, walletBalanceX, walletBalanceY, isCreatingPosition, nativeSolX, nativeSolY, nativeReserve, nativeCostInsufficient]);
 
   useEffect(() => {
-    if (!editing || operationState === 'success' || isBusyOperation(operationState) || executionRunningRef.current) return undefined;
+    if (!editing || draggingRange || operationState === 'success' || isBusyOperation(operationState) || executionRunningRef.current) return undefined;
     if (!pool || !freshness || !walletReady || !locallyValid || locallyKnownInsufficient) {
       setPreview(null);
       setPreviewLoading(false);
@@ -1123,7 +1116,7 @@ export function MeteoraPoolPhaseTwoScreen({
         setOperationState(nextPreview.canExecute ? 'ready' : 'editing');
       } catch (error) {
         if (cancelled) return;
-        setPreviewError(error instanceof Error ? error.message : 'Unable to prepare preview');
+        setPreviewError(meteoraPreparationErrorMessage(error));
         setPreviewBlocker(getMeteoraPreviewBlocker(error));
         setOperationState('error');
       } finally {
@@ -1137,7 +1130,7 @@ export function MeteoraPoolPhaseTwoScreen({
     };
   // previewInputKey is a stable serialized representation of every preview input.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing, previewInputKey, sdkPoolStateKey, locallyValid, locallyKnownInsufficient, walletReady, adapter, positionAddress, addModePosition]);
+  }, [editing, draggingRange, previewInputKey, sdkPoolStateKey, locallyValid, locallyKnownInsufficient, walletReady, adapter, positionAddress, addModePosition]);
 
   const previewExpired = !!preview && previewSecondsRemaining(preview) <= 0;
   const stalePool = freshness?.state === 'stale' || !!loadFailureKind ||
@@ -1198,7 +1191,6 @@ export function MeteoraPoolPhaseTwoScreen({
     setPreview(null);
     setPreviewError(null);
     setOperationMessage(null);
-    setOperationExplorerUrl(null);
     setOperationState('editing');
   }
 
@@ -1601,7 +1593,6 @@ export function MeteoraPoolPhaseTwoScreen({
             if (!execution.isCurrent()) return;
             setOperationState(update.state);
             setOperationMessage(update.message);
-            if (update.explorerUrl) setOperationExplorerUrl(update.explorerUrl);
           },
         )
         : await adapter.execute(
@@ -1611,7 +1602,6 @@ export function MeteoraPoolPhaseTwoScreen({
             if (!execution.isCurrent() || receiptShown) return;
             setOperationState(update.state);
             setOperationMessage(update.message);
-            if (update.explorerUrl) setOperationExplorerUrl(update.explorerUrl);
             const opened = update.confirmedPosition;
             if (!opened || !inlineCreate || preview.kind !== 'position' || opened.pool !== pool.address
               || opened.wallet !== context.walletAddress || opened.wallet !== walletRef.current.address) return;
@@ -1661,7 +1651,6 @@ export function MeteoraPoolPhaseTwoScreen({
         setOperationState('success');
       }
       setOperationMessage(result.message);
-      if (result.explorerUrl) setOperationExplorerUrl(result.explorerUrl);
       if ((result.state === 'confirmed' || result.state === 'syncing') && result.resourceAddress && !addModePosition
         && preview.kind === 'position' && context.walletAddress) {
         meteoraPositionSync.confirmed({
@@ -1697,7 +1686,6 @@ export function MeteoraPoolPhaseTwoScreen({
       if (!execution.isCurrent()) {
         setOperationState('editing');
         setOperationMessage(null);
-        setOperationExplorerUrl(null);
         setResult(null);
       }
       if (execution.finish(executionResultState)) {
@@ -1777,7 +1765,7 @@ export function MeteoraPoolPhaseTwoScreen({
       costs: preview.costs, transactionCount: preview.transactionCount,
     } : null;
   const consent = inlineReview ? depositConsentKey(inlineReview) : null;
-  const readyToSwipe = editing && canReview && nativeCostReady && !awaitingRecovery && !recoveryFailed && !result &&
+  const readyToSwipe = editing && !draggingRange && canReview && nativeCostReady && !awaitingRecovery && !recoveryFailed && !result &&
     !refreshing && !retrying && !!inlineReview && !walletBalanceError;
   const currentSwipe = useRef<{ key: string; preview: MeteoraPhaseTwoPreview } | null>(null);
   currentSwipe.current = readyToSwipe && consent && preview ? { key: consent, preview } : null;
@@ -1925,15 +1913,18 @@ export function MeteoraPoolPhaseTwoScreen({
     setReview(null);
     setOperationState('editing');
     setOperationMessage(null);
-    setOperationExplorerUrl(null);
     setResultDismiss(true);
   }
 
   /** "View position": close the sheet and open Your positions. */
   function handleResultViewPosition() {
     dismissSuccessResult();
-    if (result?.target && result.target.walletAddress === wallet.address) setReceipt(result.target);
-    else router.push('/markets/meteora/positions');
+    const target = result?.target;
+    if (target?.address && target.walletAddress === wallet.address) {
+      router.push({ pathname: '/markets/meteora/positions', params: {
+        poolAddress: target.poolAddress, positionAddress: target.address, confirmed: '1',
+      } });
+    } else router.push('/markets/meteora/positions');
   }
 
   /** "Back to pool": close the sheet; the pool screen's "Your positions
@@ -2198,7 +2189,7 @@ export function MeteoraPoolPhaseTwoScreen({
     : recoveryFailed || pendingCheck ? 'Pending transaction'
       : awaitingRecovery ? 'Checking transactions…'
         : previewExpired ? 'Quote expired'
-          : previewLoading && locallyValid ? 'Calculating…'
+          : draggingRange || (previewLoading && locallyValid) ? 'Calculating…'
             : shortfallCta ?? cta.label;
 
   const { height: screenHeight } = useWindowDimensions();
@@ -2223,7 +2214,6 @@ export function MeteoraPoolPhaseTwoScreen({
           view={resultView}
           range={resultRange}
           price={pool ? rangeCurrentPrice(pool.currentPrice) : null}
-          explorerUrl={operationExplorerUrl}
           onViewPosition={handleResultViewPosition}
           onBackToPool={handleResultBackToPool}
           onRetry={handleResultRetry}
@@ -2402,7 +2392,7 @@ export function MeteoraPoolPhaseTwoScreen({
                 left={getRangeTitleLabel(rangeSide, pool.tokenX.symbol, pool.tokenY.symbol)}
                 right={(
                   <>
-                    {liveBinCount !== null ? (
+                    {liveBinCount !== null && !draggingRange ? (
                       <Text style={styles.formLabelHint}>{liveBinCount} bins</Text>
                     ) : null}
                     {!positionAddress ? (
@@ -2456,6 +2446,12 @@ export function MeteoraPoolPhaseTwoScreen({
                 maxPercent={chartGeometry?.maxPercent}
                 currentPercent={chartGeometry?.currentPercent}
                 dragBinSpan={chartGeometry?.binSpan}
+                onDraggingChange={setDraggingRange}
+                dragLimits={selectedLiquidityWindow && rangePoolState ? {
+                  minBinId: selectedLiquidityWindow.minBinId, maxBinId: selectedLiquidityWindow.maxBinId,
+                  protocolMinBinId: rangePoolState.protocolMinBinId, protocolMaxBinId: rangePoolState.protocolMaxBinId,
+                  inverted: priceInverted,
+                } : undefined}
                 onAdjustMin={(delta) => adjustRangePrice('min', delta)}
                 onAdjustMax={(delta) => adjustRangePrice('max', delta)}
                 onShiftRange={shiftRange}
@@ -2599,9 +2595,7 @@ export function MeteoraPoolPhaseTwoScreen({
     },
     notice,
     chartBody,
-    positionsBody: receipt && receipt.poolAddress === poolAddress && receipt.walletAddress === wallet.address
-      ? <MeteoraPositionRoute target={receipt} onBack={() => setReceipt(null)} onChanged={notifyWalletDataChanged} />
-      : null,
+    positionsBody: null,
     newsStories: [] as readonly never[],
     positionsTitle: 'Your positions',
     positionRows: [] as readonly never[],
@@ -2631,7 +2625,7 @@ export function MeteoraPoolPhaseTwoScreen({
             connected: true as const,
             buttons: !positionAddress && matchesPosition(poolAddress, walletAddressOrNull, shortcut) ? [
               { label: 'Create position', variant: 'outline', disabled: (executionBusy && !pendingCheck) || poolDetailState !== 'loaded' },
-              { label: 'Manage your position', variant: 'outline', opensSheet: false, onPress: shortcut?.open,
+              { label: 'Your positions', variant: 'outline', opensSheet: false, onPress: shortcut?.open,
                 disabled: (executionBusy && !pendingCheck) || poolDetailState !== 'loaded' },
             ] : [
               {
