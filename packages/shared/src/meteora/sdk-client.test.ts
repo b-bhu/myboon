@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import DLMM, { getOrCreateATAInstruction } from '@meteora-ag/dlmm'
+import DLMM, { getEstimatedComputeUnitIxWithBuffer, getOrCreateATAInstruction } from '@meteora-ag/dlmm'
 import { MeteoraClientError, meteoraPreparationErrorMessage } from './errors.js'
 import BN from 'bn.js'
 import { Connection, PublicKey, SystemProgram, Transaction } from '@solana/web3.js'
@@ -263,7 +263,18 @@ test('read-only retries respect provider budget, including token account reads, 
   assert.deepEqual(calls, ['getAccountInfo', 'getAccountInfo', 'getBalance', 'sendTransaction'])
 })
 
-test('an unavailable token account read stops the SDK and offers a safe preview retry', async () => {
+test('a failed compute estimate keeps the SDK fallback without logging the raw simulation', async t => {
+  const log = t.mock.method(console, 'error', () => {})
+  const sdk = new MeteoraSdkClient({ rpcUrl: 'http://localhost:8899', fetch: async () => {
+    throw new Error('Simulation unavailable')
+  } })
+  const ix = await getEstimatedComputeUnitIxWithBuffer(sdk.connection, [], PublicKey.default)
+  assert.equal(ix.data.readUInt32LE(1), 1_400_000)
+  assert.equal(log.mock.callCount(), 0)
+})
+
+test('an unavailable token account read stops the SDK and offers a safe preview retry', async t => {
+  const log = t.mock.method(console, 'error', () => {})
   const methods: string[] = []
   let unavailable = true
   const sdk = new MeteoraSdkClient({ rpcUrl: 'http://localhost:8899', fetch: async (_, init) => {
@@ -284,6 +295,7 @@ test('an unavailable token account read stops the SDK and offers a safe preview 
     return true
   })
   assert.deepEqual(methods, ['getAccountInfo', 'getAccountInfo'])
+  assert.equal(log.mock.callCount(), 0)
   unavailable = false
   assert.ok((await read()).ix, 'a successful null response can request account creation')
   assert.deepEqual(methods, ['getAccountInfo', 'getAccountInfo', 'getAccountInfo'])

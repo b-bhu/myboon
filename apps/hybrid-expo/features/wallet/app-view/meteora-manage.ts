@@ -321,6 +321,7 @@ export type AddReview = {
 export async function reviewDeposit(
   adapter: Pick<MeteoraPositionActionsAdapter, 'prepareAdd'>, context: MeteoraPrepareContext,
   position: WalletMeteoraPosition, x: string, y: string,
+  balances?: { x: string | null; y: string | null },
 ): Promise<AddReview> {
   const { walletAddress, pool } = context;
   if (!walletAddress || !context.wallet.connected || context.wallet.address !== walletAddress
@@ -334,6 +335,16 @@ export async function reviewDeposit(
   const tokenXAtomic = atomic(x, pool.tokenX.decimals);
   const tokenYAtomic = atomic(y, pool.tokenY.decimals);
   if (tokenXAtomic === '0' && tokenYAtomic === '0') throw new Error('Enter an amount.');
+  // Skip the SDK's simulation when the wallet already shows a shortfall.
+  // The transaction quote still checks live accounts, rent and fees.
+  for (const [token, amount, available] of [
+    [pool.tokenX, tokenXAtomic, balances?.x],
+    [pool.tokenY, tokenYAtomic, balances?.y],
+  ] as const) {
+    if (available != null && BigInt(amount) > BigInt(atomic(available, token.decimals))) {
+      throw new Error(`Insufficient ${token.address === wrappedSol ? 'SOL' : token.symbol} balance.`);
+    }
+  }
   const preview = await adapter.prepareAdd(context, toMeteoraPositionSummary(position), {
     tokenXAtomic, tokenYAtomic, quoteCosts: true,
   });

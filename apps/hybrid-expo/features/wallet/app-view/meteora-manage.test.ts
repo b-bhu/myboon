@@ -427,8 +427,11 @@ describe('address-bound manage estimate', () => {
       await assert.rejects(reviewDeposit(adapter, depositContext, position, invalid, '1.23'));
     }
     await assert.rejects(reviewDeposit(adapter, depositContext, position, '', ''), /Enter an amount/);
+    const balances = { x: '0.000000001', y: '1.23' };
+    await assert.rejects(reviewDeposit(adapter, depositContext, position, '8', '0.06', balances), /Insufficient SOL/);
+    await assert.rejects(reviewDeposit(adapter, depositContext, position, '', '1.230001', balances), /Insufficient/);
     assert.equal(calls, 0);
-    const read = () => reviewDeposit(adapter, depositContext, position, '.000000001', '1.23');
+    const read = () => reviewDeposit(adapter, depositContext, position, '.000000001', '1.23', balances);
     const result = await read();
     assert.equal(netWalletAmounts(result.estimate)[wrappedSol], '-5001');
     assert.equal(netWalletAmounts(result.estimate).usdc, '-1230000');

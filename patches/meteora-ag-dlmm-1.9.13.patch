@@ -9,6 +9,14 @@ diff --git a/dist/index.js b/dist/index.js
        throw e;
      }
    }
+@@ -15233,6 +15232,5 @@
+     buffer,
+     altAddress
+-  ).catch((error) => {
+-    console.error("Error::getEstimatedComputeUnitUsageWithBuffer", error);
++  ).catch(() => {
+     return 14e5;
+   });
 diff --git a/dist/index.mjs b/dist/index.mjs
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
@@ -20,3 +28,11 @@ diff --git a/dist/index.mjs b/dist/index.mjs
        throw e;
      }
    }
+@@ -15233,6 +15232,5 @@
+     buffer,
+     altAddress
+-  ).catch((error) => {
+-    console.error("Error::getEstimatedComputeUnitUsageWithBuffer", error);
++  ).catch(() => {
+     return 14e5;
+   });

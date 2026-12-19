@@ -87,12 +87,13 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
 
   useEffect(() => {
     if (strip || running || empty || blocked || !pool || !freshness) return;
+    if (adding && form.getWalletBalances && !balances) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     setQuote(undefined);
     const context = buildMeteoraPrepareContext(pool, freshness, walletRef.current, () => walletRef.current);
     const load = () => option === 'add'
-      ? reviewDeposit(actions, context, position, amountX, amountY)
+      ? reviewDeposit(actions, context, position, amountX, amountY, balances)
       : reviewManage(actions, context, position, option, preset, async address => {
           if (!form.getNativeBalance) throw new Error('SOL balance unavailable.');
           return form.getNativeBalance(address);
@@ -110,7 +111,7 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
       setQuote({ key, error: option === 'claim' && /no fee|no reward/i.test(message) ? 'Nothing to claim yet.' : message });
     }), adding ? 450 : 0);
     return () => { cancelled = true; clearTimeout(start); clearTimeout(timer); };
-  }, [key, position, option, preset, blocked, pool, freshness, strip, running, amountX, amountY, adding, empty]);
+  }, [key, position, option, preset, blocked, pool, freshness, strip, running, amountX, amountY, adding, empty, balances]);
 
   async function confirm() {
     if (submitting.current || strip || blocked || !review || !pool || !freshness) return;
