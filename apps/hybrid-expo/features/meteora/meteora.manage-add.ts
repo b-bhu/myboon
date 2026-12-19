@@ -32,10 +32,21 @@ export async function quoteAdd(
     || pool.tokenX.decimals !== mintDecimals[mintX] || pool.tokenY.decimals !== mintDecimals[mintY]) {
     throw new Error('The owner, range or pool tokens changed. Refresh your position.');
   }
-  const bundle = await buildAddLiquidity({
-    strategy: preview.strategy, tokenXAtomic, tokenYAtomic,
-  });
   const unsupported = new Error('Cannot verify the deposit transaction costs.');
+  const mints = [mintX, mintY].map(key => new PublicKey(key));
+  const atas = mints.map(mint => getAssociatedTokenAddressSync(mint, owner));
+  // The verified mints determine both token accounts. Their funding and rent
+  // checks can run during the SDK's transaction build.
+  async function readFunding() {
+    const [walletAccount, ...tokens] = await connection.getMultipleAccountsInfo([owner, ...atas], 'confirmed');
+    if (!walletAccount || tokens.length !== 2) throw unsupported;
+    const rent = tokens.includes(null) ? lamports(await connection.getMinimumBalanceForRentExemption(ACCOUNT_SIZE)) : 0n;
+    return { walletAccount, tokens, rent };
+  }
+  const [bundle, { walletAccount, tokens, rent }] = await Promise.all([
+    buildAddLiquidity({ strategy: preview.strategy, tokenXAtomic, tokenYAtomic }),
+    readFunding(),
+  ]);
   if (bundle.action !== 'add_liquidity' || bundle.resourceAddress !== positionAddress || bundle.poolAddress !== poolAddress
     || bundle.transactions.length !== 1 || bundle.additionalSigners.length) throw unsupported;
   const [tx] = bundle.transactions;
@@ -43,16 +54,8 @@ export async function quoteAdd(
   // A second program instruction could create bin arrays and charge extra rent.
   if (!message.accountKeys[0]?.equals(owner) || message.header.numRequiredSignatures !== 1
     || tx.instructions.filter(ix => ix.programId.toBase58() === sdk.programId).length !== 1) throw unsupported;
-  const mints = [mintX, mintY].map(key => new PublicKey(key));
-  const atas = mints.map(mint => getAssociatedTokenAddressSync(mint, owner));
-  const [fee, accounts] = await Promise.all([
-    connection.getFeeForMessage(message, 'confirmed'),
-    connection.getMultipleAccountsInfo([owner, ...atas], 'confirmed'),
-  ]);
+  const fee = await connection.getFeeForMessage(message, 'confirmed');
   const network = lamports(fee.value);
-  const [walletAccount, ...tokens] = accounts;
-  if (!walletAccount || tokens.length !== 2) throw unsupported;
-  const rent = tokens.includes(null) ? lamports(await connection.getMinimumBalanceForRentExemption(ACCOUNT_SIZE)) : 0n;
   let required = 0n;
   let temporary = 0n;
   let returned = 0n;

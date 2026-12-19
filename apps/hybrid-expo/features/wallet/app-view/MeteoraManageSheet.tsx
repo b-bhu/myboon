@@ -83,6 +83,15 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
   const estimate = review?.estimate;
   const prices = selected?.prices;
   const net = estimate && prices ? manageNetUsd(estimate, prices) : undefined;
+  // Reuse the chart's verified read or start it alongside the balances.
+  // This needs no deposit amount. Quoting handles failures and execution reads again.
+  useEffect(() => {
+    if (!adding || blocked) return;
+    void form.getPositionBins?.({
+      address: position.address, poolAddress: position.poolAddress, walletAddress,
+      lowerBinId: position.lowerBinId, upperBinId: position.upperBinId,
+    }).catch(() => undefined);
+  }, [adding, blocked, position.address, position.poolAddress, position.lowerBinId, position.upperBinId, walletAddress]);
   useEffect(() => {
     if (!adding || !pool || blocked || !form.getWalletBalances) return;
     let cancelled = false;

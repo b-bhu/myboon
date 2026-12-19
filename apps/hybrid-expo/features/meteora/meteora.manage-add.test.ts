@@ -43,8 +43,30 @@ function setup() {
     getMinimumBalanceForRentExemption: async () => 100,
     getMultipleAccountsInfo: async () => [{ lamports: costs.available }, null, null],
   } as unknown as Connection;
-  return { quote: () => quoteAdd(sdk, connection, pool, preview), preview, costs, data };
+  return { quote: () => quoteAdd(sdk, connection, pool, preview), preview, costs, data, sdk, connection };
 }
+
+test('funding reads start while the verified SDK deposit is still building', async () => {
+  const { sdk, connection, quote } = setup();
+  const read = sdk.readManagePosition;
+  let fundingStarted = false;
+  const accounts = connection.getMultipleAccountsInfo;
+  connection.getMultipleAccountsInfo = (...args) => {
+    fundingStarted = true;
+    return accounts(...args);
+  };
+  sdk.readManagePosition = async (...args) => {
+    const snapshot = await read(...args);
+    const build = snapshot.buildAddLiquidity;
+    snapshot.buildAddLiquidity = async input => {
+      await Promise.resolve();
+      assert.equal(fundingStarted, true);
+      return build(input);
+    };
+    return snapshot;
+  };
+  await quote();
+});
 
 test('single-sided add prices the actual message and separates persistent and temporary rent', async () => {
   const { quote, preview, costs } = setup();
