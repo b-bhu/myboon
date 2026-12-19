@@ -84,10 +84,30 @@ function fixture(action: ManageIntent['action'] = 'claim') {
     sendTransaction: () => { throw new Error('Unexpected send'); },
   } as unknown as Connection;
   return {
-    calls, data, transactions, snapshot, connection,
+    calls, data, transactions, snapshot, connection, sdk, request,
     quote: (review?: Parameters<typeof quoteManage>[3]) => quoteManage(sdk, connection, request, review),
   };
 }
+
+test('Close can overlap the unsigned build with the position read but revalidates the range and rebuilds for signing', async () => {
+  const { sdk, request, data, connection } = fixture('close_position');
+  const read = sdk.readManagePosition;
+  const build = sdk.buildRemoveLiquidity;
+  const events: string[] = [];
+  sdk.readManagePosition = async (...args) => {
+    const value = await read(...args);
+    events.push('verified');
+    return value;
+  };
+  sdk.buildRemoveLiquidity = input => {
+    events.push('build');
+    return build(input);
+  };
+  const { estimate } = await quoteManage(sdk, connection, request, undefined, data);
+  await quoteManage(sdk, connection, request, estimate);
+  assert.deepEqual(events, ['build', 'verified', 'verified', 'build']);
+  await assert.rejects(quoteManage(sdk, connection, request, undefined, { ...data, lowerBinId: 0 }), /range changed/);
+});
 
 test('claim preserves principal, prices both messages and separates reward, fee and account rent', async () => {
   const f = fixture();

@@ -28,7 +28,7 @@ const pendingStore = createMeteoraPendingStore(createNativeMeteoraPendingStorage
 
 async function prepareManage(
   context: MeteoraPrepareContext,
-  position: Pick<MeteoraPositionSummary, 'poolAddress' | 'positionAddress'>,
+  position: Pick<MeteoraPositionSummary, 'poolAddress' | 'positionAddress'> | MeteoraPositionSummary,
   removeBps: number, claimAndClose: boolean, previous?: ManageEstimate,
 ) {
   const { poolAddress, positionAddress } = position;
@@ -45,7 +45,7 @@ async function prepareManage(
     quoteManage(sdk, connection, {
       wallet, poolAddress, positionAddress, removeBps, claimAndClose,
       action: claimAndClose ? 'close_position' : removeBps ? 'remove_liquidity' : 'claim',
-    }, previous),
+    }, previous, 'lowerBinId' in position ? position : undefined),
   ]);
   if (approvedPool.data.address !== poolAddress || !approvedPool.data.approvedByMeteora
     || approvedPool.freshness.state === 'stale') {

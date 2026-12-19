@@ -209,6 +209,7 @@ function matchesReview(review: ManageEstimate, current: ManageEstimate) {
 export async function quoteManage(
   sdk: Pick<MeteoraSdkClient, 'programId' | 'readManagePosition' | 'buildRemoveLiquidity'>,
   connection: Connection, intent: ManageIntent, previous?: ManageEstimate,
+  range?: Pick<ManageEstimate, 'lowerBinId' | 'upperBinId'>,
 ) {
   const { wallet, poolAddress, positionAddress, action, removeBps, claimAndClose } = intent;
   if (!Number.isInteger(removeBps) || removeBps < 0 || removeBps > 10000 || (action === 'claim') !== (removeBps === 0)
@@ -216,19 +217,31 @@ export async function quoteManage(
     throw new Error('Invalid position action.');
   }
   const started = Date.now();
-  const snapshot = await sdk.readManagePosition(poolAddress, positionAddress, previous ? undefined : { wallet });
+  const input = { walletAddress: wallet, poolAddress, positionAddress };
+  const remove = (fromBinId: number, toBinId: number) =>
+    sdk.buildRemoveLiquidity({ ...input, removeBps, claimAndClose, fromBinId, toBinId });
+  // Only the unsigned review may use the list's range to start the SDK build
+  // alongside the position read. It is discarded on mismatch or empty close.
+  // The signing path always verifies first and constructs a new transaction.
+  const reading = sdk.readManagePosition(poolAddress, positionAddress, previous ? undefined : { wallet });
+  const preview = !previous && range && action !== 'claim'
+    ? remove(range.lowerBinId, range.upperBinId).then(bundle => ({ bundle }), error => ({ error }))
+    : undefined;
+  const snapshot = await reading;
   const { owner, lowerBinId, upperBinId } = snapshot.data;
   if (owner.toBase58() !== wallet) throw new Error('The connected wallet does not own this position.');
+  if (range && (lowerBinId !== range.lowerBinId || upperBinId !== range.upperBinId)) {
+    throw new Error('Position range changed. Refresh the position.');
+  }
   const amounts = amountsFor(intent, snapshot);
-  const input = { walletAddress: wallet, poolAddress, positionAddress };
   // removeLiquidity needs an active bin. An empty account can return its
   // rent directly, but zero token amounts alone do not prove zero shares.
   const emptyClose = claimAndClose && snapshot.data.positionBinData.every(bin => raw(bin.positionLiquidity) === 0n)
     && Object.values(amounts.tokenDeltas).every(amount => BigInt(amount) === 0n);
+  const prepared = emptyClose ? undefined : await preview;
+  if (prepared && 'error' in prepared) throw prepared.error;
   const bundle = action === 'claim' ? await snapshot.buildClaim()
-    : emptyClose ? await snapshot.buildClosePosition() : await sdk.buildRemoveLiquidity({
-    ...input, removeBps, claimAndClose, fromBinId: lowerBinId, toBinId: upperBinId,
-  });
+    : emptyClose ? await snapshot.buildClosePosition() : prepared?.bundle ?? await remove(lowerBinId, upperBinId);
   const costs = await costsFor(connection, sdk.programId, intent, snapshot, bundle, emptyClose);
   const estimate: ManageEstimate = {
     ...intent, asOf: new Date().toISOString(), lowerBinId, upperBinId, mintDecimals: snapshot.mintDecimals,
