@@ -134,7 +134,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "tsx src/guards.test.ts && tsx src/pacific/pacific.test.ts && pnpm test:meteora && tsx src/spot/data-api.test.ts && tsx src/tokens/types.test.ts && tsx src/supabase-client.test.ts && tsx src/supabase-rest.test.ts && tsx src/v4-runtime/health.test.ts && tsx src/v4-runtime/atlas-health-source.test.ts && tsx src/v4-runtime/scout-gate.test.ts && tsx src/v4-runtime/stage-gate.test.ts && tsx src/latest-updates/types.test.ts && tsx src/stories/types.test.ts && tsx src/calendar/types.test.ts && tsx src/wallet-move/types.test.ts && tsx src/wallet-summary/portfolio-totals.test.ts && tsx src/wallet-summary/wallet-value.test.ts && tsx src/wallet-summary/pacifica.test.ts && tsx src/wallet-summary/polymarket-value.test.ts && tsx src/wallet-summary/portfolio-v2-parity.test.ts",
-    "test:meteora": "tsx src/meteora/service.test.ts && tsx src/meteora/execution.test.ts && tsx --test src/meteora/data-api-load.test.ts src/meteora/pool-loader.test.ts src/meteora/sdk-client.test.ts",
+    "test:meteora": "tsx src/meteora/service.test.ts && tsx src/meteora/execution.test.ts && tsx --test src/meteora/data-api-load.test.ts src/meteora/pool-loader.test.ts && node --require tsx/cjs -e \"require('./src/meteora/sdk-client.test.ts')\"",
     "test:spot": "tsx src/spot/data-api.test.ts",
     "test:mobile-signing": "tsx src/pacific/mobile-signing.test.ts"
   },
