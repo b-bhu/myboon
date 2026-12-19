@@ -43,10 +43,11 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
     }
     if (!pool.address || !walletAddress) return undefined;
     const wallet = walletAddress;
+    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function load(attempt: number) {
       try {
-        const result = await getAllPoolPositions(pool.address, wallet);
+        const result = await getAllPoolPositions(pool.address, wallet, controller.signal);
         if (cancelled) return;
         const items = result.data.items.filter(item => !item.isClosed)
           .map(item => meteoraPoolPositionToWallet(item, pool.address, pool.pair));
@@ -68,6 +69,7 @@ export const MeteoraPoolPositions = memo(function MeteoraPoolPositions({
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [identityKey, pool.address, pool.pair, walletAddress, refreshKey, refreshNonce]);
 

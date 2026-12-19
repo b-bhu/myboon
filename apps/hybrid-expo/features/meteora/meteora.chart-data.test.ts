@@ -20,7 +20,7 @@ test('range rejection falls back once to API-selected bounds and returns the act
   };
   const result = await loadMeteoraChartData(client, 'pool', { interval: '1h', intervalSeconds: 3600 }, 1_700_000_000_000);
   assert.equal(result, response);
-  assert.equal(calls[0].endTime! % 3600, 0);
+  assert.equal(calls[0].endTime, Math.floor(1_700_000_000 / 60) * 60);
   assert.deepEqual(calls[1], { timeframe: '1h' });
   assert.equal(calls.length, 2);
 });

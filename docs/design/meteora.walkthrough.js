@@ -151,7 +151,7 @@
     const price=`${quotePrice(p.price)} <small class="${p.change>=0?'up':'down'}">${p.change>=0?'+':''}${p.change}% · 24h</small>`;
     const panel=marketChart.panel(marketChart.chart({h:246,mode:s.mode,formatPrice,formatTime,candles}),{mode:s.mode,price,tf:s.tf,menu:s.menu});
     return `<div class="dl-price">${panel}</div>
-      <div class="dl-day"><div class="dl-row"><span>24h low</span><span>24h high</span></div>
+      <div class="dl-day"><div class="dl-row"><span>≈24h low</span><span>≈24h high</span></div>
         <div class="dl-row"><b>${quotePrice(low)}</b><span class="dl-scale" style="--at:${100*at}%"></span><b>${quotePrice(high)}</b></div></div>`;
   }
   function plotData(p,t){
@@ -347,7 +347,7 @@
   }
   function openCosts(){
     return `<div class="dl-costs"><div><small>Network fee</small><b>${fmt(openFee)} SOL</b></div>
-      <div><small>Refundable rent</small><b>${fmt(rent)} SOL</b></div></div>`;
+      <div><small>Est. rent back at close</small><b>${fmt(rent)} SOL</b></div></div>`;
   }
   function bottomLine(){
     const problem=entryError();

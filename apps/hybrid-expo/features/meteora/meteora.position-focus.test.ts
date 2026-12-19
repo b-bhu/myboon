@@ -35,6 +35,7 @@ test('verified bins value both sides using token decimals and track the same act
     current: 1, marker: 75, bars: [{ own: 0.2, pool: 1 }, { own: 1, pool: 0.5 }],
   });
   assert.equal(positionChart(bins, -1, 0, 1, 9, 6, 50)?.marker, null);
+  assert.equal(positionChart(bins.map(bin => ({ ...bin, x: '0', y: '0' })), -1, 0, 1, 9, 6, 50)?.empty, true);
   assert.equal(positionChart([bins[0], bins[0]], -1, 0, 1, 9, 6, 50), null);
   assert.equal(positionChart(bins, -1, 1, 1, 9, 6, 50), null);
 });

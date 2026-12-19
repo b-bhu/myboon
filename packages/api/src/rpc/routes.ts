@@ -234,7 +234,8 @@ async function proxyRequest(
     && Object.keys(parsed[0]).every(key => ['jsonrpc', 'method', 'params', 'id'].includes(key))
   const key = joinable ? JSON.stringify([network, method, parsed[0].params ?? null, 'params' in parsed[0]]) : ''
   const pending = key && reads.get(key)
-  const flight = pending || forwardRpc(encoded, network, options, report)
+  const flight = pending || forwardRpc(encoded, network, options, report,
+    network !== 'polygon' && parsed.every(call => /^get[A-Z]/.test(call.method) || call.method === 'simulateTransaction'))
   if (key && !pending && reads.size < 1024) reads.set(key, flight)
   try {
     const result = await flight
@@ -250,6 +251,7 @@ async function proxyRequest(
 async function forwardRpc(
   encoded: string, network: RpcNetwork, options: RpcRoutesOptions,
   report: (outcome: RpcObservation['outcome'], upstreamStatus?: number) => void,
+  retryableRead: boolean,
 ): Promise<ProxyResult> {
   const endpoint = endpointFor(network, options)
   let status: number | undefined
@@ -275,7 +277,11 @@ async function forwardRpc(
       : !!body && typeof body === 'object' && (body as Record<string, unknown>).jsonrpc === '2.0'
     const rpcFailure = (Array.isArray(body) ? body : [body]).some(entry => entry?.error)
     report(!upstream.ok ? 'provider' : rpcFailure ? 'rpc_error' : 'success', status)
-    return { body: sanitized, status: upstream.ok || isJsonRpcEnvelope ? 200 : 502, headers: retryHeaders(upstream) }
+    // Preserve provider backoff for transient reads even with a JSON-RPC envelope.
+    // Broadcasts and mixed batches keep the existing response contract.
+    const transient = retryableRead && rpcFailure && [429, 502, 503, 504].includes(upstream.status)
+    const responseStatus = transient ? upstream.status : (upstream.ok || isJsonRpcEnvelope ? 200 : 502)
+    return { body: sanitized, status: responseStatus, headers: retryHeaders(upstream) }
   } catch (error) {
     const timedOut = timeout.signal.aborted || (error instanceof Error && error.name === 'AbortError')
     report(timedOut ? 'timeout' : error instanceof OversizedResponse ? 'oversized' : 'transport', status)

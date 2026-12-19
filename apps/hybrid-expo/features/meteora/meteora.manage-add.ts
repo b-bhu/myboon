@@ -3,6 +3,7 @@ import { ACCOUNT_SIZE, ASSOCIATED_TOKEN_PROGRAM_ID, getAssociatedTokenAddressSyn
   TOKEN_PROGRAM_ID, unpackAccount } from '@solana/spl-token';
 import { PublicKey, type Connection } from '@solana/web3.js';
 import type { MeteoraAddLiquidityPreview } from './meteora.position-actions';
+import { validateDepositSide } from './meteora.manage-local';
 import type { ManageEstimate } from './meteora.manage-estimate';
 
 export type AddEstimate = Pick<ManageEstimate, 'displayOnly' | 'asOf' | 'tokenDeltas' | 'mintDecimals' | 'networkLamports'
@@ -24,7 +25,7 @@ export async function quoteAdd(
     || preview.strategy !== 'spot' || !pool.approvedByMeteora) throw new Error('Refresh the selected position.');
   const started = Date.now();
   const owner = new PublicKey(walletAddress);
-  const { buildAddLiquidity, data, mintX, mintY, mintDecimals } = await sdk.readManagePosition(
+  const { buildAddLiquidity, activeBinId, data, mintX, mintY, mintDecimals } = await sdk.readManagePosition(
     poolAddress, positionAddress, preview.estimate ? undefined : { wallet: walletAddress },
   );
   if (!data.owner.equals(owner) || data.lowerBinId !== lowerBinId || data.upperBinId !== upperBinId
@@ -32,6 +33,7 @@ export async function quoteAdd(
     || pool.tokenX.decimals !== mintDecimals[mintX] || pool.tokenY.decimals !== mintDecimals[mintY]) {
     throw new Error('The owner, range or pool tokens changed. Refresh your position.');
   }
+  validateDepositSide(pool, activeBinId, lowerBinId, upperBinId, tokenXAtomic, tokenYAtomic);
   const unsupported = new Error('Cannot verify the deposit transaction costs.');
   const mints = [mintX, mintY].map(key => new PublicKey(key));
   const atas = mints.map(mint => getAssociatedTokenAddressSync(mint, owner));

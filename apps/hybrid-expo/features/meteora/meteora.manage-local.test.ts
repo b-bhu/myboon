@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { MeteoraPoolDetail } from '@myboon/shared/meteora';
+import { matchesReview } from './meteora.manage-amounts';
 import { localDepositReview, localManageReview, type ManageSnapshot } from './meteora.manage-local';
 
 const pool = {
@@ -11,7 +12,7 @@ const pool = {
 
 function fixture() {
   return {
-    wallet: 'wallet', poolAddress: 'pool', positionAddress: 'position', asOf: new Date().toISOString(),
+    activeBinId: 0, wallet: 'wallet', poolAddress: 'pool', positionAddress: 'position', asOf: new Date().toISOString(),
     mintX: 'x', mintY: 'y', mintDecimals: { x: 9, y: 6, reward: 6 }, rewardMints: ['reward', null], lamports: 789,
     data: {
       owner: { toBase58: () => 'wallet' }, feeOwner: { toBase58: () => 'wallet' },
@@ -61,4 +62,40 @@ test('local display rejects mismatched identity, wrong range data, unsupported p
   assert.throws(() => localDepositReview(snapshot, pool, '', '2', { x: null, y: '1' }), /Insufficient Y/);
   snapshot.data.positionBinData.pop();
   assert.throws(() => localManageReview(snapshot, pool, 'close', 0), /range/);
+});
+
+test('out-of-range deposits only accept the side supported by the active bin', () => {
+  const snapshot = fixture();
+  const add = (activeBinId: number, x: string, y: string) =>
+    localDepositReview({ ...snapshot, activeBinId }, pool, x, y);
+  assert.throws(() => add(-2, '1', '1'), /only X/);
+  assert.throws(() => add(1, '1', ''), /only Y/);
+  assert.throws(() => add(NaN, '1', ''), /active bin/);
+  assert.equal(add(-2, '1', '').preview.tokenYAtomic, '0');
+  assert.equal(add(1, '', '1').preview.tokenXAtomic, '0');
+});
+
+test('empty and sub-unit amounts cannot be withdrawn, but an empty account can close', () => {
+  const snapshot = fixture();
+  snapshot.data.positionBinData = snapshot.data.positionBinData.map(bin => ({ ...bin, positionLiquidity: '1' }));
+  assert.throws(() => localManageReview(snapshot, pool, 'remove', 25), /returns no tokens/);
+  snapshot.data.positionBinData = snapshot.data.positionBinData.map(bin => ({ ...bin, positionLiquidity: '0' }));
+  assert.throws(() => localManageReview(snapshot, pool, 'remove', 25), /No liquidity/);
+  assert.equal(localManageReview(snapshot, pool, 'close', 25).estimate.rentReturnedLamports, '789');
+});
+
+test('remove accepts reserve rounding only when shares and payout match in full', () => {
+  const review = (reserve: string, shares = '4') => {
+    const snapshot = fixture();
+    Object.assign(snapshot.data.positionBinData[0], { binLiquidity: '8', positionLiquidity: shares, binYAmount: reserve });
+    return localManageReview(snapshot, pool, 'remove', 25).estimate;
+  };
+  const original = review('10');
+  const repriced = review('11');
+  assert.notDeepEqual(original.remaining, repriced.remaining);
+  assert.deepEqual(original.principal, repriced.principal);
+  assert.equal(matchesReview(original, repriced), true);
+  assert.equal(matchesReview(original, review('10', '5')), false);
+  assert.equal(matchesReview(original, review('16')), false);
+  assert.equal(matchesReview(original, { ...original, positionShares: undefined }), false);
 });

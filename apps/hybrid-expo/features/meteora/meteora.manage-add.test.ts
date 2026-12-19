@@ -30,7 +30,7 @@ function setup() {
   const data = { owner: wallet, lowerBinId: -2, upperBinId: 2 };
   const sdk = {
     programId: programId.toBase58(),
-    readManagePosition: async () => ({ data, mintX, mintY, mintDecimals: { [mintX]: 9, [mintY]: 6 },
+    readManagePosition: async () => ({ data, activeBinId: 0, mintX, mintY, mintDecimals: { [mintX]: 9, [mintY]: 6 },
       buildAddLiquidity: async () => ({
         action: 'add_liquidity', poolAddress: pool.address, resourceAddress: 'position',
         transactions: [tx], additionalSigners: [],
@@ -93,4 +93,14 @@ test('add blocks missing token funds, insufficient SOL, changed ranges and expir
   await assert.rejects(quote(), /expired/);
   data.upperBinId++;
   await assert.rejects(quote(), /range/);
+});
+
+test('a price crossing during review blocks a wrong-side Add before building', async () => {
+  const { sdk, quote } = setup();
+  const read = sdk.readManagePosition;
+  sdk.readManagePosition = async (...args) => ({
+    ...await read(...args), activeBinId: 3,
+    buildAddLiquidity: async () => { throw new Error('Unexpected build'); },
+  });
+  await assert.rejects(quote(), /only USDC/);
 });

@@ -23,7 +23,9 @@ export function positionChart(bins: PositionBin[], lower: number, upper: number,
   }
   const maxOwn = Math.max(...amounts.map(row => row.own));
   const maxPool = Math.max(...amounts.map(row => row.pool));
-  if (!maxOwn || !maxPool) return null;
+  // Valid bins with zero owner balances are a real, empty position.
+  if (!maxOwn) return { empty: true, marker: null, current: 0, bars: [] };
+  if (!maxPool) return null;
   const current = Math.floor((active - lower) * count / width);
   return {
     current, marker: active < lower || active > upper ? null : (current + 0.5) * 100 / count,

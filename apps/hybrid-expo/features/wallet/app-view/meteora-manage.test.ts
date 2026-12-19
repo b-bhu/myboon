@@ -495,6 +495,10 @@ describe('address-bound manage estimate', () => {
     };
     assert.equal(MANAGE_FEE_LIMIT_SOL, '0.00001');
     assert.equal((await reviewForSwipe({ ...args, actions: prepare({}) })).changed, false);
+    const splitActions = prepare({ transactionCount: 2, networkLamports: '10000' });
+    const split = await reviewForSwipe({ ...args, actions: splitActions });
+    assert.equal(split.changed, true);
+    assert.equal((await reviewForSwipe({ ...args, actions: splitActions, costsKnown: true, displayed: split.review })).changed, false);
     for (const change of [{ networkLamports: '10001' }, { rentRequiredLamports: '1' },
       { fees: { ...estimate.fees, usdc: '1' } }, { tokenDeltas: { ...estimate.tokenDeltas, usdc: '99999' } }]) {
       assert.equal((await reviewForSwipe({ ...args, actions: prepare(change) })).changed, true);

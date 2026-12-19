@@ -367,7 +367,9 @@ function withinReview(displayed: ManageReview | AddReview, fresh: ManageReview |
   return matchesReview({
     ...prior, networkLamports: next.networkLamports,
     temporaryRentLamports: next.temporaryRentLamports,
-    transactionCount: costsKnown ? prior.transactionCount : next.transactionCount,
+    // A local estimate authorizes one transaction. A split plan needs
+    // explicit review before the first wallet handoff.
+    transactionCount: costsKnown ? prior.transactionCount : 1,
   }, next);
 }
 

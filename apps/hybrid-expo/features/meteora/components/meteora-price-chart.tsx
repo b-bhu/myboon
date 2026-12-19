@@ -114,7 +114,7 @@ export function MeteoraPriceChart({
             accessibilityLabel={`Price ${quote} ${quoteLabel}`}>{quote}</Text>
           {change != null && <Text style={[styles.change, {
             color: change < 0 ? METEORA_COLORS.negative : METEORA_COLORS.positive,
-          }]}>{changeLabel} · 24h</Text>}
+          }]}>{changeLabel} · ≈24h</Text>}
         </View>
       )}
       timeframes={TIMEFRAMES}
@@ -139,8 +139,8 @@ export function MeteoraPriceChart({
     />
     {daily && <View style={styles.range}>
       <View style={styles.row}>
-        <Text style={styles.label}>24h low</Text>
-        <Text style={styles.label}>24h high</Text>
+        <Text style={styles.label}>≈24h low</Text>
+        <Text style={styles.label}>≈24h high</Text>
       </View>
       <View style={styles.row}>
         <Text style={styles.limit}>{quotePrice(daily.low, quoteLabel)}</Text>

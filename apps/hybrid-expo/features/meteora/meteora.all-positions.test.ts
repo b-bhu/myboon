@@ -16,7 +16,7 @@ test('the pool picker and add lookup can reach the last page and reject repeated
     assert.equal(query.refresh, true);
     pages.push(query.page);
     return {
-      data: { page: query.page, hasNext: query.page === 1,
+      data: { page: query.page, total: 2, hasNext: query.page === 1,
         items: [{ address: repeat ? 'a' : String(query.page), isClosed: false }] },
       freshness: { state: 'live' },
     };
@@ -47,7 +47,7 @@ test('hydrates legacy summary rows by position and bin range once per pool, neve
     reads++;
     assert.equal(pool, 'pool');
     assert.equal(wallet, 'wallet');
-    return { data: { page: 1, hasNext: false, items }, freshness: { state: 'live' } };
+    return { data: { page: 1, total: items.length, hasNext: false, items }, freshness: { state: 'live' } };
   });
   const signal = new AbortController().signal;
   const result = await fillPositionDetails(rows, 'wallet', signal);
@@ -64,7 +64,14 @@ test('hydrates legacy summary rows by position and bin range once per pool, neve
   assert.equal(reads, 2);
   assert.equal(updated[2].balances?.totalUsd, 0.84);
   assert.equal(updated[0], result[0]);
+  // The wallet list can omit a confirmed create before indexing. Hydrate
+  // the expected position only, never a sibling or the preview amounts.
+  const direct = await fillPositionDetails([], 'wallet', signal, undefined, [rows[2]]);
+  assert.equal(direct.length, 1);
+  assert.equal(direct[0].address, 'c');
+  assert.equal(direct[0].balances?.totalUsd, 0.84);
   items[0].upperBinId++;
+  assert.deepEqual(await fillPositionDetails([], 'wallet', signal, undefined, [rows[2]]), []);
   items[1].address = 'other';
   const partial = await fillPositionDetails(rows, 'wallet', signal);
   assert.deepEqual(partial.map(needsPositionDetails), [false, true, true]);

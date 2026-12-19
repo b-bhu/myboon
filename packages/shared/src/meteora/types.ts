@@ -241,6 +241,7 @@ export interface MeteoraPortfolio {
 }
 
 export interface MeteoraPortfolioQuery {
+  signal?: AbortSignal
   refresh?: boolean
   page?: number
   pageSize?: number
@@ -279,6 +280,7 @@ export interface MeteoraPosition {
 }
 
 export interface MeteoraPositionQuery {
+  signal?: AbortSignal
   /** Ignore results and in-flight reads from before a wallet change or manual refresh. */
   refresh?: boolean
   status?: MeteoraPositionStatus

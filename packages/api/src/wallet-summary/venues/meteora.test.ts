@@ -379,3 +379,43 @@ test('positions route: no address answers not_connected, an upstream failure ans
     globalThis.fetch = originalFetch
   }
 })
+
+test('positions: terminal pages cannot silently undercount pools, global or pool-specific positions', async t => {
+  const wallets = [POOL_A, POOL_B, 'So11111111111111111111111111111111111111112']
+  t.mock.method(console, 'error', () => {})
+  t.mock.method(globalThis, 'fetch', async (input: unknown) => {
+    const url = new URL(String(input))
+    const wallet = url.searchParams.get('user')
+    const page = { page: 1, pageSize: 50, hasNext: false }
+    return url.pathname === '/portfolio/open'
+      ? Response.json({ ...page, totalCount: wallet === wallets[0] ? 2 : 1, totalPositions: wallet === wallets[1] ? 2 : 1,
+          pools: [portfolioPool(POOL_A, 'SOL', '0')] })
+      : Response.json({ ...page, totalCount: wallet === wallets[2] ? 2 : 1, positions: [upstreamPosition('one', false)] })
+  })
+  for (const wallet of wallets) {
+    const body = await fetchMeteoraPositions(wallet)
+    assert.equal(body.status, 'unavailable')
+    assert.deepEqual(body.positions, [])
+  }
+})
+
+test('positions: absolute deadline cancels a stalled page before more retries start', async t => {
+  t.mock.method(console, 'error', () => {})
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let calls = 0
+  let aborted = false
+  t.mock.method(globalThis, 'fetch', async (_: unknown, init: RequestInit) => {
+    calls++
+    return new Promise<Response>((_, reject) => {
+      init.signal?.addEventListener('abort', () => {
+        aborted = true
+        reject(new Error('aborted'))
+      })
+    })
+  })
+  const result = fetchMeteoraPositions('11111111111111111111111111111111')
+  t.mock.timers.tick(12_000)
+  assert.equal((await result).status, 'unavailable')
+  assert.equal(aborted, true)
+  assert.equal(calls, 1)
+})

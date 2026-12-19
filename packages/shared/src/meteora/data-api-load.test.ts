@@ -41,3 +41,29 @@ test('cache invalidation detaches older public loads', async () => {
   await before
   assert.equal((await client.getProtocolMetrics()).data.totalPools, 2)
 })
+
+test('wallet reads cancel independently and stop upstream only when the last caller leaves', async () => {
+  const wallet = 'GThUX1Atko4tqhN2NaiTazWSeFWMuiUvfFnyJyUghFMJ'
+  let calls = 0
+  let aborted = 0
+  const client = new MeteoraDataApiClient({ fetch: async (_, init) => {
+    calls++
+    return new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        aborted++
+        reject(new Error('cancelled'))
+      })
+    })
+  } })
+  const a = new AbortController()
+  const b = new AbortController()
+  const first = client.getOpenPortfolio(wallet, { signal: a.signal })
+  const second = client.getOpenPortfolio(wallet, { signal: b.signal })
+  a.abort()
+  await assert.rejects(first, /cancelled/)
+  assert.equal(aborted, 0)
+  b.abort()
+  await assert.rejects(second, /cancelled/)
+  assert.equal(aborted, 1)
+  assert.equal(calls, 1)
+})

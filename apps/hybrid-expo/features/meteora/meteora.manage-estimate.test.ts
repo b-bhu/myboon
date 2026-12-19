@@ -68,6 +68,7 @@ function fixture(action: ManageIntent['action'] = 'claim') {
   const sdk = {
     programId: programId.toBase58(),
     readManagePosition: async () => ({
+      activeBinId: 0,
       ...snapshot, buildClaim: build,
       buildClosePosition: async () => ({ ...await build(), transactions: [tx(op(4))] }),
     }),

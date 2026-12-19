@@ -1134,6 +1134,7 @@ export class MeteoraSdkClient {
     }
     return {
       data: position.positionData,
+      activeBinId: pool.lbPair.activeId,
       lamports,
       mintDecimals: Object.fromEntries(tokens.flatMap(token =>
         token ? [[token.publicKey.toBase58(), token.mint.decimals] as const] : [])),

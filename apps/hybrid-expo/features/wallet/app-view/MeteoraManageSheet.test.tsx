@@ -15,7 +15,7 @@ const { outputText } = ts.transpileModule(readFileSync(new URL('./MeteoraManageS
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
 });
 
-async function mount(waitForPrices?: Promise<void>) {
+async function mount(waitForPrices?: Promise<void>, options: { activeBinId?: number; shares?: number; count?: number; rent?: string } = {}) {
   const timers = new Map<number, () => void>();
   const pool = { address: 'pool', pair: 'A/B', approvedByMeteora: true,
     tokenX: { address: 'A', symbol: 'A', decimals: 1 }, tokenY: { address: 'B', symbol: 'B', decimals: 1 } };
@@ -41,9 +41,9 @@ async function mount(waitForPrices?: Promise<void>) {
     if (offline) throw new Error('Offline');
     return {
       asOf: new Date(now).toISOString(), wallet: 'wallet', poolAddress: 'pool', positionAddress: 'position',
-      mintX: 'A', mintY: 'B', mintDecimals: { A: 1, B: 1 }, rewardMints: [], lamports: 20_000_001,
+      activeBinId: options.activeBinId ?? 1, mintX: 'A', mintY: 'B', mintDecimals: { A: 1, B: 1 }, rewardMints: [], lamports: 20_000_001,
       data: { owner, feeOwner: owner, lowerBinId: 1, upperBinId: 1, feeX: 10, feeY: 0, rewardOne: 0, rewardTwo: 0,
-        positionBinData: [{ binId: 1, binLiquidity: 100, positionLiquidity: 100,
+        positionBinData: [{ binId: 1, binLiquidity: 100, positionLiquidity: options.shares ?? 100,
           binXAmount: 40 * reads.length, binYAmount: 0 }] },
     };
   };
@@ -51,7 +51,9 @@ async function mount(waitForPrices?: Promise<void>) {
     checks++;
     await hold;
     const estimate = { ...displayed.estimate, asOf: new Date(now).toISOString(), networkLamports: '10000000',
-      tokenDeltas: { A: '60' }, displayOnly: false };
+      transactionCount: options.count ?? 1,
+      rentReturnedLamports: options.rent ?? displayed.estimate.rentReturnedLamports,
+      tokenDeltas: options.rent ? displayed.estimate.tokenDeltas : { A: '60' }, displayOnly: false };
     const review = { preview: { ...displayed.preview, estimate }, estimate };
     return { review, changed: !costsKnown, actions: {
       executeRemove: async (_context: object, preview: object, update: typeof progress) => {
@@ -255,3 +257,34 @@ for (const state of ['submitted', 'partial', 'syncing']) {
     await act(() => ui.tree.unmount());
   });
 }
+
+test('a split plan discloses the approval count before sending', async () => {
+  const ui = await mount(undefined, { count: 2 });
+  await act(async () => ui.swipe().props.onComplete());
+  assert.equal(ui.counts().sent, 0);
+  assert.match(ui.text(), /2 transactions to approve/);
+  await act(() => ui.tree.unmount());
+});
+
+test('empty positions disable Remove with no percentage or retry controls', async () => {
+  const ui = await mount(undefined, { shares: 0 });
+  await ui.press('Remove');
+  assert.match(ui.text(), /No liquidity to remove/);
+  assert.doesNotMatch(ui.text(), /25%|Retry|YOU RECEIVE/);
+  assert.equal(ui.swipe().props.disabled, true);
+  await act(() => ui.tree.unmount());
+});
+
+test('one-sided Add shows the eligible token and labels returned rent by net direction', async () => {
+  const ui = await mount(undefined, { activeBinId: 0, rent: '20000000' });
+  await ui.press('Add');
+  const inputs = ui.tree.root.findAllByType('Input' as never);
+  assert.equal(inputs.length, 1);
+  assert.equal(inputs[0].props.accessibilityLabel, 'Add A');
+  await act(() => inputs[0].props.onChangeText('0.1'));
+  assert.match(ui.text(), /You pay/);
+  await act(async () => ui.swipe().props.onComplete());
+  assert.match(ui.text(), /To your wallet.*≈ \$0.50.*0.02 SOL returned/);
+  assert.doesNotMatch(ui.text(), /You pay/);
+  await act(() => ui.tree.unmount());
+});

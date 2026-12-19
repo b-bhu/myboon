@@ -15,7 +15,7 @@ const FIXTURE_COSTS = [
   { label: 'Position extension rent', value: '0 SOL', refundable: true },
   { label: 'Bin-array rent', value: '0 SOL' },
   { label: 'Bin-array extension rent', value: '0 SOL' },
-  { label: 'Token account rent', value: '0 SOL', refundable: true },
+  { label: 'Token account rent', value: '0 SOL' },
   { label: 'Maximum network fee', value: '0.00005 SOL' },
   { label: 'Total native required', value: '0.05745608 SOL' },
 ] as const;

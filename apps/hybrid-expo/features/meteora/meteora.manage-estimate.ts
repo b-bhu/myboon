@@ -28,6 +28,7 @@ export type ManageEstimate = ManageIntent & {
   rewards: Amounts;
   tokenDeltas: Amounts;
   remaining: Amounts;
+  positionShares?: string;
   networkLamports: string;
   rentReturnedLamports: string;
   rentRequiredLamports: string;

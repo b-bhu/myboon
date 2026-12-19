@@ -2,7 +2,8 @@ import type { MeteoraPhaseTwoPreview } from './meteora.form';
 import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
 
 // The P&L and wallet feeds may lag a confirmed on-chain mutation. Keep the
-// chain result across navigation for a short, bounded catch-up period.
+// chain result across navigation until indexing catches up. Suppress older
+// snapshots for a bounded window after the wallet feed confirms the update.
 type Target = { wallet: string; pool: string; address: string };
 type Change = Target & { state: 'opened' | 'closed'; signature?: string };
 type Movement = { x: string; y: string };
@@ -13,7 +14,7 @@ type Update = Target & { state: 'add' | 'remove' | 'claim'; before: WalletMeteor
 type Row = Pick<WalletMeteoraPosition, 'address'> & Partial<Pick<WalletMeteoraPosition,
   'poolAddress' | 'balances' | 'unclaimedFees' | 'lowerBinId' | 'upperBinId'>>;
 
-export const positionRefreshDelays = [2_000, 5_000, 10_000, 20_000];
+export const positionRefreshDelays = [2_000, 5_000, 10_000, 20_000, 30_000, 60_000];
 
 // Compare decimal token amounts exactly. USD repricing and changes in
 // formatting do not establish that a transaction has reached the indexer.
@@ -58,11 +59,16 @@ export function createPositionSync(now = Date.now) {
     until: number;
     provisional?: PortfolioPosition;
     verified?: WalletMeteoraPosition;
+    indexed?: boolean;
   }>();
   function prune() {
     const time = now();
     for (const [key, change] of recent) {
-      if (time >= change.until) recent.delete(key);
+      if (time < change.until) continue;
+      // A missing record is not proof of closure. Retain a non-signable
+      // receipt for unresolved mutations, never stale, actionable balances.
+      if (change.provisional && !change.indexed) change.verified = undefined;
+      else recent.delete(key);
     }
   }
 
@@ -116,6 +122,17 @@ export function createPositionSync(now = Date.now) {
         && (pool === undefined || pool === change.pool)
         && (address === undefined ? !!pool : address === change.address));
     },
+    missingRows(wallet: string, rows: WalletMeteoraPosition[]) {
+      prune();
+      const addresses = new Set(rows.map(row => row.address));
+      const missing: PortfolioPosition[] = [];
+      for (const change of recent.values()) {
+        if (change.wallet === wallet && change.provisional && !addresses.has(change.address)) {
+          missing.push(change.provisional);
+        }
+      }
+      return missing;
+    },
     needsUpdate(wallet: string, row: WalletMeteoraPosition) {
       prune();
       const change = recent.get(`${wallet}:${row.poolAddress}:${row.address}`);
@@ -127,7 +144,7 @@ export function createPositionSync(now = Date.now) {
     },
     // Only presentation surfaces may synthesize rows. Signing and add-mode
     // lookups continue to use reconcile() with real upstream records.
-    portfolio(wallet: string, pool: string | null, items: PortfolioPosition[], fromServer = false) {
+    portfolio(wallet: string, pool: string | null, items: PortfolioPosition[], fromServer = false, walletRows = items) {
       const clean = items.some(row => row.syncing) ? items.filter(row => !row.syncing) : items;
       const result = this.reconcile(wallet, pool, clean);
       let visible = result.visible;
@@ -141,7 +158,15 @@ export function createPositionSync(now = Date.now) {
           row.balances?.x.amount != null && row.balances?.y.amount != null &&
           (!('before' in change) || reflectsUpdate(row, change));
         if (matched) {
-          if (fromServer) change.verified = row;
+          if (fromServer) {
+            change.verified = row;
+            // A direct pool lookup is enough to display this position, but
+            // cannot prove a delayed wallet feed will include it on navigation.
+            if (!change.indexed) {
+              if (pool === null && walletRows.includes(row)) change.indexed = true;
+              change.until = now() + 120_000;
+            }
+          }
           continue;
         }
         // A lagging feed must never replace already verified data with an

@@ -313,7 +313,7 @@ test('chart and unsigned review share only a recent verified position for the sa
     publicKey: owner, mint: { decimals: 6 },
   }
   const pool = {
-    tokenX: token, tokenY: token, rewards: [], lbPair: { rewardInfos: [] },
+    tokenX: token, tokenY: token, rewards: [], lbPair: { activeId: -49, rewardInfos: [] },
     program: { idl: { instructions: [] } },
   }
   let reads = 0
@@ -352,6 +352,7 @@ test('chart and unsigned review share only a recent verified position for the sa
   t.mock.timers.tick(59_999)
   const cached = await snapshot()
   assert.equal(cached.lamports, 10)
+  assert.equal(cached.activeBinId, -49)
   assert.equal(Date.parse(cached.asOf), start)
   assert.equal('buildClaim' in cached, false)
   t.mock.timers.tick(1)

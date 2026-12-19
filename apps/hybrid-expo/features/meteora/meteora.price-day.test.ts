@@ -10,7 +10,7 @@ function series(): MeteoraOhlcvSeries {
     candles: Array.from({ length: 26 }, (_, i) => ({
       timestamp: (hour + (i - 25) * HOUR_MS) / 1000, timestampIso: '',
       open: i === 1 ? '100' : '110', close: '110', volume: '0',
-      low: i === 0 ? '1' : '80', high: i === 25 ? '999' : '120',
+      low: i === 0 ? '1' : '80', high: '120',
     })),
   };
 }
@@ -27,11 +27,27 @@ test('uses the opening price of exactly the 24 completed hours and the current q
   assert.equal(poolPriceDay(data, 50, false, hour)?.marker, 0);
 });
 
+test('range includes intrahour extremes, fresh breakouts and no future bars', () => {
+  const data = series();
+  const open = data.candles[25];
+  open.high = '150';
+  open.low = '70';
+  data.candles.push({ ...open, high: '999', timestamp: open.timestamp + 3600 });
+  const day = poolPriceDay(data, 130, false, hour)!;
+  assert.equal(day.high, 150);
+  assert.equal(day.low, 70);
+  assert.equal(day.marker, 0.75);
+  assert.equal(poolPriceDay(data, 160, false, hour)?.high, 160);
+  assert.equal(poolPriceDay(data, 60, false, hour)?.low, 60);
+  data.candles.splice(25);
+  assert.equal(poolPriceDay(data, 160, false, hour)?.high, 160);
+});
+
 test('inversion exchanges high and low, and uses the reciprocal return', () => {
   const data = series();
   data.candles.forEach(c => { c.timestamp *= 1000; });
   const inverse = poolPriceDay(data, 125, true, hour)!;
-  assert.equal(inverse.low, 1 / 120);
+  assert.equal(inverse.low, 1 / 125);
   assert.equal(inverse.high, 1 / 80);
   assert.equal(inverse.change?.toFixed(2), '-20.00');
   assert.equal(inverse.marker, 0);

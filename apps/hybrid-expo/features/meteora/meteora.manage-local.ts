@@ -4,6 +4,8 @@ import { decimalToAtomic } from './meteora.form';
 import { amountsFor, MANAGE_FEE_LIMIT_LAMPORTS } from './meteora.manage-amounts';
 import type { ManageEstimate, ManageIntent } from './meteora.manage-estimate';
 
+export { RemoveUnavailable } from './meteora.manage-amounts';
+
 export type ManageSnapshot = Awaited<ReturnType<MeteoraSdkClient['readManageSnapshot']>>;
 export const MANAGE_SNAPSHOT_TTL_MS = 60_000;
 
@@ -57,6 +59,21 @@ function atomic(value: string, decimals: number) {
   return decimalToAtomic(value.startsWith('.') ? '0' + value : value, decimals);
 }
 
+export function depositSide(activeBinId: number, lower: number, upper: number) {
+  if (!Number.isSafeInteger(activeBinId)) throw new Error('Refresh the active bin to add funds.');
+  return activeBinId < lower ? 'x' : activeBinId > upper ? 'y' : 'both';
+}
+
+export function validateDepositSide(
+  pool: MeteoraPoolDetail, activeBinId: number, lower: number, upper: number, x: string, y: string,
+) {
+  const side = depositSide(activeBinId, lower, upper);
+  if ((side === 'x' && BigInt(y) !== 0n) || (side === 'y' && BigInt(x) !== 0n)) {
+    const symbol = side === 'x' ? pool.tokenX.symbol : pool.tokenY.symbol;
+    throw new Error('This range currently accepts only ' + symbol + '.');
+  }
+}
+
 export function localDepositReview(
   snapshot: ManageSnapshot, pool: MeteoraPoolDetail, x: string, y: string,
   balances?: { x: string | null; y: string | null },
@@ -66,6 +83,7 @@ export function localDepositReview(
   const tokenXAtomic = atomic(x, pool.tokenX.decimals);
   const tokenYAtomic = atomic(y, pool.tokenY.decimals);
   if (tokenXAtomic === '0' && tokenYAtomic === '0') throw new Error('Enter an amount.');
+  validateDepositSide(pool, snapshot.activeBinId, data.lowerBinId, data.upperBinId, tokenXAtomic, tokenYAtomic);
   for (const [token, amount, available] of [
     [pool.tokenX, tokenXAtomic, balances?.x],
     [pool.tokenY, tokenYAtomic, balances?.y],

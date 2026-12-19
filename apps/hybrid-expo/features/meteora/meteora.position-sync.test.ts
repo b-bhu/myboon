@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createPositionSync } from './meteora.position-sync';
+import { readFileSync } from 'node:fs';
+import { URL } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import React from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import ts from 'typescript';
+import type { UseMeteoraPositionsResult } from '../wallet/app-view/useMeteoraPositions';
+import * as positions from '../wallet/app-view/meteora-positions';
+import { createPositionSync, positionRefreshDelays } from './meteora.position-sync';
 
 test('hide only the confirmed close across stale pool and wallet reads, including after navigation', () => {
   let time = 0;
@@ -169,5 +177,77 @@ test('managed rows stay visible and distinct from their stale balances across po
       : { ...before, balances: amounts(action === 'add' ? '2' : '0') };
     assert.equal(sync.portfolio('w', 'p', [fresh], true).updating, false);
     assert.deepEqual(sync.portfolio('w', null, [before], true).visible, [fresh]);
+  }
+});
+
+test('a late wallet feed cannot drop confirmed rows, including after a direct pool refresh', () => {
+  for (const action of ['opened', 'add', 'remove', 'claim'] as const) {
+    let time = 0;
+    const sync = createPositionSync(() => time);
+    if (action === 'opened') sync.created({ wallet: 'w', pool: 'p', address: 'a' }, 'pool', reviewed);
+    else sync.managed('w', before, action);
+    const sibling = { ...before, address: 'b' };
+    const fresh = { ...before, balances: amounts(action === 'add' ? '2' : '0'), unclaimedFees: amounts('0') };
+    const held = sync.portfolio('w', null, [sibling], true);
+    assert.deepEqual(sync.missingRows('w', [sibling]).map(row => row.address), ['a']);
+    assert.deepEqual(sync.missingRows('other', [sibling]), []);
+    time = 120_001;
+    const delayed = sync.portfolio('w', null, held.visible);
+    assert.equal(delayed.updating, true);
+    assert.equal(delayed.visible[0]?.syncing?.action, action);
+    assert.equal(delayed.visible[1], sibling);
+    assert.equal(sync.portfolio('w', null, [fresh], true, []).visible[0], fresh);
+    time += 120_001;
+    assert.equal(sync.portfolio('w', null, []).visible[0]?.syncing?.action, action);
+    assert.equal(sync.portfolio('w', null, [fresh], true).updating, false);
+    time += 120_001;
+    assert.equal(sync.hasRecentChange('w'), false);
+  }
+});
+
+test('a slow or exhausted pool lookup only locks the pending position', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const sync = createPositionSync();
+  sync.created({ wallet: 'w', pool: 'p', address: 'a' }, 'pool', reviewed);
+  const sibling = { ...before, address: 'b' };
+  const payload = { status: 'ok', positions: [sibling], totalPools: 1, hasMore: false };
+  const { outputText } = ts.transpileModule(readFileSync(
+    new URL('../wallet/app-view/useMeteoraPositions.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const dependencies: Record<string, unknown> = {
+    react: React, './meteora-positions': positions,
+    '@/features/wallet/wallet.refresh': { subscribeWalletDataChanged: () => undefined },
+    '@/features/meteora/meteora.position-sync': { meteoraPositionSync: sync, positionRefreshDelays },
+    '@/features/meteora/meteora.all-positions': { fillPositionDetails: async () => { await hold; return [sibling]; } },
+    '@/lib/api': { resolveApiBaseUrl: () => 'https://example.invalid',
+      fetchWithTimeout: async () => ({ ok: true, status: 200, json: async () => payload }) },
+    '@/lib/api-client-session': { apiClientSessionHeaders: () => ({}) },
+  };
+  const hook = {} as { useMeteoraPositions: (wallet: string, details: boolean) => UseMeteoraPositionsResult };
+  const timers: (() => void)[] = [];
+  runInNewContext(outputText, {
+    exports: hook, require: (name: string) => dependencies[name], AbortController,
+    setTimeout: (fn: () => void) => timers.push(fn), clearTimeout: () => {},
+  });
+  let result!: UseMeteoraPositionsResult;
+  function Probe() { result = hook.useMeteoraPositions('w', true); return null; }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(React.createElement(Probe)); });
+  try {
+    assert.equal(result.loading, false);
+    assert.equal(result.positions?.[1], sibling);
+    await act(async () => { release(); });
+    for (const _ of positionRefreshDelays) await act(async () => { timers.shift()!(); });
+    assert.equal(timers.length, 0);
+    assert.equal(result.delayed, true);
+    assert.equal(result.error, null);
+    assert.equal(result.hasMore, false);
+    assert.equal(result.positions?.[0]?.syncing?.action, 'opened');
+    assert.equal(result.positions?.[1], sibling);
+  } finally {
+    await act(async () => tree.unmount());
   }
 });

@@ -95,6 +95,7 @@ export function MeteoraDepositCosts({ preview, comesBack }: Pick<MeteoraPosition
   const estimate = preview?.reviewedCosts;
   const setup = estimate && BigInt(estimate.binArrayRentLamports) + BigInt(estimate.bitmapExtensionRentLamports);
   const network = estimate?.maximumNetworkFeeLamports;
+  const accountRent = estimate?.tokenAccountRentLamports;
   return (
     <View style={styles.summary}>
       <View style={styles.summaryLine}>
@@ -103,10 +104,13 @@ export function MeteoraDepositCosts({ preview, comesBack }: Pick<MeteoraPosition
           <Text style={styles.summaryValue}>{network != null ? `${formatWalletAtomicAmount(network, 9)} SOL` : NO_DATA}</Text>
         </View>
         <View style={styles.rentColumn}>
-          <Text style={styles.summaryText}>Refundable rent</Text>
+          <Text style={styles.summaryText}>Est. rent back at close</Text>
           <Text style={styles.summaryValue}>{comesBack != null ? `${comesBack} SOL` : NO_DATA}</Text>
         </View>
       </View>
+      {accountRent != null && BigInt(accountRent) > 0n && (
+        <Text style={styles.summaryText}>Token account rent · up to {formatWalletAtomicAmount(accountRent, 9)} SOL, separate from closing</Text>
+      )}
       {setup !== undefined && setup > 0n && (
         <Text style={styles.summaryText}>Nonrefundable setup · {formatWalletAtomicAmount(setup.toString(), 9)} SOL</Text>
       )}

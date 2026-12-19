@@ -3,8 +3,8 @@ import { adaptMeteoraCandles } from './meteora.chart-adapter';
 
 export const HOUR_MS = 3_600_000;
 
-/** The hourly bars are indexed by start. Exclude the open hour and never
- * substitute an older bar for a missing hour within the window. */
+/** Hourly OHLCV can only approximate a rolling day at its oldest edge.
+ * Include the open hour and latest quote, even if the feed delays that bar. */
 export function poolPriceDay(
   series: MeteoraOhlcvSeries | undefined,
   current: number | null,
@@ -19,9 +19,12 @@ export function poolPriceDay(
   if (duplicateTimes.some(within) || bars.length !== 24 ||
       bars.some((bar, i) => bar.timeMs !== start + i * HOUR_MS)) return null;
 
-  const low = Math.min(...bars.map(bar => bar.low));
-  const high = Math.max(...bars.map(bar => bar.high));
-  const price = current && current > 0 ? (inverted ? 1 / current : current) : NaN;
+  if (duplicateTimes.includes(hourStart)) return null;
+  const openHour = candles.find(bar => bar.timeMs === hourStart);
+  const price = current && current > 0 && Number.isFinite(current) ? (inverted ? 1 / current : current) : NaN;
+  const quotes = Number.isFinite(price) ? [price] : [];
+  const low = Math.min(...bars.map(bar => bar.low), openHour?.low ?? Infinity, ...quotes);
+  const high = Math.max(...bars.map(bar => bar.high), openHour?.high ?? -Infinity, ...quotes);
   const change = (price / bars[0].open - 1) * 100;
   const marker = !Number.isFinite(price) ? null : high === low
     ? (price === low ? 0.5 : price > high ? 1 : 0)

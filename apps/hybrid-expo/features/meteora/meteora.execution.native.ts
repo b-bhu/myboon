@@ -62,10 +62,14 @@ export interface MeteoraExecutionDependencies {
 }
 
 export type NativeMeteoraExecutionRequest = MeteoraExecutionRequest<Transaction, Keypair>;
-export type NativeMeteoraExecutionController = MeteoraExecutionController<Transaction, Keypair>;
+export type NativeMeteoraExecutionController = MeteoraExecutionController<Transaction, Keypair> & {
+  canReviewHandoff(pending: MeteoraPendingExecution): Promise<boolean>;
+  releaseReviewedHandoff(pending: MeteoraPendingExecution, isCurrentWallet: () => boolean): Promise<boolean>;
+};
 
 const activeWalletScopes = new Map<string, string>();
 const DEFAULT_CONFIRMATION_TIMEOUT_MS = 45_000;
+const RECONCILE_TIMEOUT_MS = 5_000;
 // First read is immediate. Check recent submissions more often, then back
 // off on long waits. The existing timeout and block-height bounds still apply.
 const POLL_DELAYS_MS = [350, 600, 1_000, 1_500, 2_000, 2_000, 3_000] as const;
@@ -559,6 +563,7 @@ export function createMeteoraExecutionController(
   const commitment = dependencies.commitment ?? 'confirmed';
   const confirmationTimeoutMs = dependencies.confirmationTimeoutMs
     ?? DEFAULT_CONFIRMATION_TIMEOUT_MS;
+  const reconcileTimeoutMs = Math.min(confirmationTimeoutMs, RECONCILE_TIMEOUT_MS);
   const maxTransactions = dependencies.maxTransactions ?? DEFAULT_MAX_TRANSACTIONS;
   const explorerBaseUrl = dependencies.explorerBaseUrl ?? 'https://explorer.solana.com';
   const now = dependencies.now ?? Date.now;
@@ -847,7 +852,7 @@ export function createMeteoraExecutionController(
 
       if (request.reconcile) {
         try {
-          const reconciled = await request.reconcile(reconcileContext(pending));
+          const reconciled = await withTimeout(Promise.resolve(request.reconcile(reconcileContext(pending))), reconcileTimeoutMs);
           if (reconciled === false) {
             pending.status = 'confirmed_syncing';
             pending.updatedAt = now();
@@ -1251,7 +1256,7 @@ export function createMeteoraExecutionController(
 
     if (options?.reconcile) {
       try {
-        const reconciled = await withTimeout(Promise.resolve(options.reconcile(reconcileContext(pending))), confirmationTimeoutMs);
+        const reconciled = await withTimeout(Promise.resolve(options.reconcile(reconcileContext(pending))), reconcileTimeoutMs);
         if (reconciled === false) {
           const syncError: MeteoraExecutionError = {
             code: 'SYNC_PENDING',
@@ -1308,9 +1313,47 @@ export function createMeteoraExecutionController(
     );
   }
 
+  // Expiry proves that this handoff cannot land later. It does not tell us
+  // whether an unknown wallet operation already landed. The wallet owner must
+  // also inspect their activity and explicitly acknowledge that uncertainty.
+  async function canReviewHandoff(pending: MeteoraPendingExecution): Promise<boolean> {
+    if (pending.status !== 'confirmation_unknown' && pending.status !== 'partially_complete') return false;
+    const { connection } = dependencies;
+    const height = pending.preparedLastValidBlockHeight;
+    if (!connection.getBlockHeight || height == null || !Number.isSafeInteger(height) || height <= 0) return false;
+    const lastValid = Math.max(height, ...pending.steps.map(step => step.lastValidBlockHeight));
+    const finalized = await withTimeout(connection.getBlockHeight('finalized'), reconcileTimeoutMs);
+    if (!Number.isSafeInteger(finalized) || finalized <= lastValid) return false;
+    // Never release a still-pending signature or infer failure from an RPC error.
+    const results = await withTimeout(Promise.all(pending.steps.map(step =>
+      inspectSignature(connection, step.signature, 'finalized'))), reconcileTimeoutMs);
+    return results.every((state, i) =>
+      (state === 'confirmed' && pending.steps[i].status === 'confirmed') ||
+      (state === 'failed' && pending.steps[i].status === 'onchain_failed') ||
+      (state === 'missing' && pending.steps[i].status === 'confirmation_unknown'));
+  }
+
+  async function releaseReviewedHandoff(pending: MeteoraPendingExecution, isCurrentWallet: () => boolean) {
+    const scope = walletScope(pending.network, pending.walletAddress);
+    if (activeWalletScopes.has(scope) || !isCurrentWallet()) return false;
+    activeWalletScopes.set(scope, pending.intentId);
+    try {
+      const current = await pendingStore.findActive(pending.walletAddress, pending.network);
+      if (!current || JSON.stringify(current) !== JSON.stringify(pending) ||
+          !await canReviewHandoff(current) || !isCurrentWallet()) return false;
+      // Deliberately no receipt, success notification, continuation or replay.
+      await pendingStore.remove(current.intentId);
+      return true;
+    } finally {
+      activeWalletScopes.delete(scope);
+    }
+  }
+
   return {
     execute,
     recover,
+    canReviewHandoff,
+    releaseReviewedHandoff,
     activeIntentId() {
       return activeIntent;
     },

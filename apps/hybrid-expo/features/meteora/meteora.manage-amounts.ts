@@ -4,6 +4,13 @@ import type { ManageEstimate, ManageIntent } from './meteora.manage-estimate';
 type Snapshot = Awaited<ReturnType<MeteoraSdkClient['readManagePosition']>>;
 type Amounts = Record<string, string>;
 
+export class RemoveUnavailable extends Error {
+  constructor(readonly reason: 'empty' | 'dust') {
+    super(reason === 'empty' ? 'No liquidity to remove.'
+      : 'This percentage returns no tokens. Choose a larger amount or close the position.');
+  }
+}
+
 export const MANAGE_FEE_LIMIT_LAMPORTS = '10000';
 
 export function raw(value: { toString(): string } | undefined): bigint {
@@ -20,6 +27,7 @@ export function amountsFor(intent: ManageIntent, snapshot: Pick<Snapshot, 'mintX
   const { mintX, mintY, rewardMints, data } = snapshot;
   const principal: Amounts = {};
   const remaining: Amounts = {};
+  const positionShares: string[] = [];
   const fees: Amounts = {};
   const rewards: Amounts = {};
   if (!data.positionBinData.length || data.positionBinData.length !== data.upperBinId - data.lowerBinId + 1) {
@@ -30,6 +38,7 @@ export function amountsFor(intent: ManageIntent, snapshot: Pick<Snapshot, 'mintX
     const shares = raw(bin.positionLiquidity);
     if (shares > supply || bin.binId !== data.lowerBinId + i) throw new Error('Inconsistent bin balances.');
     // Burn whole shares first. Each reserve pays out independently per bin.
+    if (intent.action === 'remove_liquidity') positionShares.push(shares.toString());
     const burn = shares * BigInt(intent.removeBps) / 10_000n;
     for (const [mint, reserve] of [[mintX, raw(bin.binXAmount)], [mintY, raw(bin.binYAmount)]] as const) {
       const received = supply ? reserve * burn / supply : 0n;
@@ -55,6 +64,13 @@ export function amountsFor(intent: ManageIntent, snapshot: Pick<Snapshot, 'mintX
   for (const group of [principal, fees, rewards]) {
     for (const [mint, value] of Object.entries(group)) credit(tokenDeltas, mint, BigInt(value));
   }
+  if (intent.action === 'remove_liquidity') {
+    if (!positionShares.some(shares => shares !== '0')) throw new RemoveUnavailable('empty');
+    if (!Object.values(principal).some(value => BigInt(value) > 0n)) {
+      throw new RemoveUnavailable('dust');
+    }
+    return { principal, fees, rewards, tokenDeltas, remaining, positionShares: positionShares.join(',') };
+  }
   return { principal, fees, rewards, tokenDeltas, remaining };
 }
 
@@ -65,11 +81,14 @@ export function matchesReview(review: ManageEstimate, current: ManageEstimate) {
     'rentRequiredLamports', 'temporaryRentLamports',
   ] as const;
   if (fixed.some(key => review[key] !== current[key])) return false;
+  // A percentage burns shares in each bin. Require the same share distribution
+  // and exact payout, even when trades change the valuation of what remains.
+  if (current.action === 'remove_liquidity' &&
+    (!review.positionShares || review.positionShares !== current.positionShares)) return false;
   // Fees and rewards may accrue between review and signing. Check each
   // component separately so extra rewards cannot mask lost fees or principal.
   for (const key of ['mintDecimals', 'principal', 'remaining', 'fees', 'rewards', 'tokenDeltas'] as const) {
-    // Claim never burns shares. Trades can change the unwithdrawn token mix.
-    if (key === 'remaining' && current.action === 'claim') continue;
+    if (key === 'remaining' && current.action !== 'close_position') continue;
     const before = review[key];
     const after = current[key];
     if (Object.keys(before).length !== Object.keys(after).length) return false;

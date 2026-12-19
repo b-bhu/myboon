@@ -134,6 +134,22 @@ test('account creation rent estimates required by wallet and liquidity SDKs rema
   assert.deepEqual(await response.json(), { jsonrpc: '2.0', id: 15, result: 2039280 })
 })
 
+test('transient Solana JSON-RPC read errors preserve HTTP backoff without changing submission semantics', async () => {
+  const read = { jsonrpc: '2.0', id: 1, method: 'getAccountInfo', params: ['test'] }
+  const send = { jsonrpc: '2.0', id: 2, method: 'sendTransaction', params: ['signed'] }
+  for (const status of [429, 502, 503, 504]) {
+    const failure = { jsonrpc: '2.0', id: 1, error: { code: -32005, message: 'busy' } }
+    const proxy = app(async () => Response.json(failure, { status, headers: { 'Retry-After': '1' } }))
+    const post = (body: unknown) => proxy.request('/rpc/solana', { method: 'POST', body: JSON.stringify(body) })
+    const response = await post(read)
+    assert.equal(response.status, status)
+    assert.equal(response.headers.get('retry-after'), '1')
+    assert.deepEqual(await response.json(), failure)
+    assert.equal((await post([read, { ...read, id: 3 }])).status, status)
+    assert.equal((await post(send)).status, 200)
+  }
+})
+
 test('RPC proxy preserves explicitly submitted signed payloads exactly once', async () => {
   const received: unknown[] = []
   const proxy = app(async (_input, init) => {

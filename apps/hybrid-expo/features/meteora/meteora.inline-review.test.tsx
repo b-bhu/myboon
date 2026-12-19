@@ -85,12 +85,23 @@ test('one mounted swipe carries the deposit through calculation and approval wit
   assert.equal(swipe.props.disabled, true);
   assert.equal(swipe.props.label, 'Calculating…');
   await act(() => view.update(<MeteoraPositionReviewStep {...fixture()} />));
-  assert.match(content(view), /Max network fee.*0.000005 SOL.*Refundable rent.*0.04 SOL/);
+  assert.match(content(view), /Max network fee.*0.000005 SOL.*Est. rent back at close.*0.04 SOL/);
   assert.doesNotMatch(content(view), /Details|Nonrefundable|extension rent|Slippage/);
   assert.equal(view.root.findByType('Swipe' as never), swipe);
   assert.equal(swipe.props.disabled, false);
   assert.equal(swipe.props.label, 'Swipe to open');
   assert.equal(swipe.props.value, '≈ 10 USDC');
+  await act(() => view.unmount());
+});
+
+test('token account rent is independent of the close refund', async () => {
+  const props = fixture();
+  const preview = props.preview!;
+  let view!: ReactTestRenderer;
+  await act(() => { view = create(<MeteoraPositionReviewStep {...props} preview={{ ...preview,
+    reviewedCosts: { ...preview.reviewedCosts!, tokenAccountRentLamports: '2039280' },
+  }} />); });
+  assert.match(content(view), /Est. rent back at close.*0.04 SOL.*Token account rent.*0.00203928 SOL/);
   await act(() => view.unmount());
 });
 

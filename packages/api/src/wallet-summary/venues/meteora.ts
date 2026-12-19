@@ -97,15 +97,32 @@ export const meteoraVenue = {
 } satisfies WalletVenue
 
 /** Never publish partial wallet totals when a page fails or repeats. */
-export async function fetchMeteoraPositions(solana: string | null): Promise<MeteoraPositionsResponse> {
+export async function fetchMeteoraPositions(solana: string | null, caller?: AbortSignal): Promise<MeteoraPositionsResponse> {
   if (!solana) return { status: 'not_connected', positions: [], totalPools: 0, hasMore: false }
+  // One deadline for the entire read, below the mobile 15s timeout. Cancel
+  // sibling requests too when one pool fails validation or a page is lost.
+  const controller = new AbortController()
+  const { signal } = controller
+  const cancel = () => controller.abort()
+  if (caller?.aborted) cancel()
+  else caller?.addEventListener('abort', cancel, { once: true })
+  const deadline = setTimeout(cancel, 12_000)
   try {
     const positions: WalletMeteoraPosition[] = []
     const seenPools = new Set<string>()
     const seenPositions = new Set<string>()
+    let totalPools: number | undefined
+    let totalPositions: number | undefined
     for (let page = 1; ; page++) {
-      const portfolio = await client.getOpenPortfolio(solana, { page, pageSize: 50 })
+      const portfolio = await client.getOpenPortfolio(solana, { page, pageSize: 50, signal })
       const { pools, hasNext } = portfolio.data
+      totalPools ??= portfolio.data.totalPools
+      totalPositions ??= portfolio.data.totalPositions
+      if (!Number.isSafeInteger(totalPools) || !Number.isSafeInteger(totalPositions) ||
+          totalPools !== portfolio.data.totalPools || totalPositions !== portfolio.data.totalPositions ||
+          totalPools < seenPools.size + pools.length || hasNext !== (seenPools.size + pools.length < totalPools)) {
+        throw new Error('Inconsistent portfolio totals')
+      }
       if (portfolio.freshness.state === 'stale' || portfolio.data.page !== page || (hasNext && !pools.length)) {
         throw new Error('Incomplete portfolio')
       }
@@ -117,16 +134,21 @@ export async function fetchMeteoraPositions(solana: string | null): Promise<Mete
       for (let start = 0; start < pools.length; start += 6) {
         const batch = await Promise.all(pools.slice(start, start + 6).map(async pool => {
           const rows: WalletMeteoraPosition[] = []
+          let expected: number | undefined
           for (let index = 1; ; index++) {
-            const result = await client.getPositions(pool.poolAddress, solana, { status: 'open', page: index, pageSize: 100 })
+            const result = await client.getPositions(pool.poolAddress, solana, { status: 'open', page: index, pageSize: 100, signal })
             const data = result.data
+            expected ??= data.total
+            const count = rows.length + data.items.length
+            if (!Number.isSafeInteger(expected) || expected !== data.total || count > expected ||
+                data.hasNext !== (count < expected)) throw new Error('Inconsistent pool position totals')
             if (result.freshness.state === 'stale' || data.page !== index || (data.hasNext && !data.items.length)) {
               throw new Error('Incomplete positions')
             }
             for (const position of data.items) {
               if (!position.address || seenPositions.has(position.address)) throw new Error('Repeated or missing position')
               seenPositions.add(position.address)
-              if (position.isClosed) continue
+              if (position.isClosed) throw new Error('Closed position in open portfolio')
               rows.push({
                 address: position.address,
                 balances: position.balances,
@@ -154,9 +176,14 @@ export async function fetchMeteoraPositions(solana: string | null): Promise<Mete
       }
       if (!hasNext) break
     }
+    if (positions.length !== totalPositions || signal.aborted) throw new Error('Incomplete open position set')
     return { status: 'ok', positions, totalPools: seenPools.size, hasMore: false }
   } catch (error) {
-    console.error('[api] wallet-meteora-positions failed:', error)
+    if (!caller?.aborted) console.error('[api] wallet-meteora-positions failed:', error)
     return { status: 'unavailable', positions: [], totalPools: 0, hasMore: false, error: 'meteora_positions_failed' }
+  } finally {
+    clearTimeout(deadline)
+    caller?.removeEventListener('abort', cancel)
+    cancel()
   }
 }

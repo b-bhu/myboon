@@ -3,7 +3,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, ScrollView, T
 import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
 import { useMeteoraSheet } from '@/features/meteora/use-meteora-sheet';
 import { invalidateManageSnapshot, loadManageSnapshot } from '@/features/meteora/meteora.manage-snapshot';
-import { localDepositReview, localManageReview, MANAGE_SNAPSHOT_TTL_MS, type ManageSnapshot } from '@/features/meteora/meteora.manage-local';
+import { RemoveUnavailable, depositSide, localDepositReview, localManageReview, MANAGE_SNAPSHOT_TTL_MS, type ManageSnapshot } from '@/features/meteora/meteora.manage-local';
 import type { MeteoraExecutionUpdate } from '@/features/meteora/meteora.form';
 import { MeteoraTransactionProgress } from '@/features/meteora/components/MeteoraTransactionProgress';
 import { SwipeToConfirm } from '@/features/markets/action/SwipeToConfirm';
@@ -135,6 +135,8 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
   }, [pool, walletAddress, active, balanceRequest]);
 
   const selection = useMemo(() => ({ key, pool, position, freshness, nonce }), [key, pool, position, freshness, nonce]);
+  const sideAllowed = adding && snapshot && Number.isSafeInteger(snapshot.activeBinId)
+    ? depositSide(snapshot.activeBinId, snapshot.data.lowerBinId, snapshot.data.upperBinId) : undefined;
   const known = checked?.selection === selection ? checked.review : undefined;
   const local = useMemo(() => {
     if (empty || !snapshot || !pool) return {};
@@ -142,11 +144,14 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
       return { review: option === 'add' ? localDepositReview(snapshot, pool, amountX, amountY, balances)
         : localManageReview(snapshot, pool, option, preset) };
     } catch (reason) {
+      if (reason instanceof RemoveUnavailable) return { error: reason.message, unavailable: reason.reason };
       const message = meteoraPreparationErrorMessage(reason);
       return { error: option === 'claim' && /no fee|no reward/i.test(message) ? 'Nothing to claim yet.' : message };
     }
   }, [empty, snapshot, pool, option, preset, amountX, amountY, balances]);
-  const review = known ?? local.review;
+  // A refresh can invalidate a previously priced amount, e.g. a new active bin
+  // or a position emptied elsewhere. Keep any in-progress receipt intact.
+  const review = !locked && local.error ? undefined : known ?? local.review;
   const asOf = review?.estimate.asOf ?? snapshot?.asOf;
   const [expired, setExpired] = useState<string>();
   useEffect(() => {
@@ -159,16 +164,17 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
   }, [active, asOf, known]);
   const staleEstimate = asOf && (expired === asOf || !remainingMs(asOf));
   const failure = staleEstimate ? held?.error ?? 'Estimate expired. Retry to update the amounts.'
-    : !snapshot ? held?.error : !known ? local.error : undefined;
+    : !snapshot ? held?.error : local.error;
+  const noLiquidity = !staleEstimate && local.unavailable === 'empty';
   const ready = active && !!review && !failure && (!adding || !form.getWalletBalances || balances?.request === balanceRequest);
   // A new read timestamp alone must not interrupt a gesture. Bind consent to
-  // the chosen action, token amounts, withdrawal remainder and actual costs.
+  // the chosen action, token amounts, shares to burn, transaction count and actual costs.
   const estimate = review?.estimate;
   const detail = review && 'remaining' in review.estimate ? review.estimate : undefined;
   const net = estimate && prices ? manageNetUsd(estimate, prices) : undefined;
   const consentKey = JSON.stringify([key, estimate?.tokenDeltas, estimate?.mintDecimals,
     estimate?.networkLamports, estimate?.rentRequiredLamports, estimate?.rentReturnedLamports,
-    estimate?.temporaryRentLamports, option === 'remove' && detail?.remaining, !!known, net != null && net < 0]);
+    estimate?.temporaryRentLamports, detail?.positionShares, detail?.transactionCount, !!known, net != null && net < 0]);
   const request = useMemo(() => ({ selection, consentKey, ready }), [selection, consentKey, ready]);
   // A background/foreground round trip cannot restore an interrupted approval.
   const session = useMemo(() => ({ selection, visible, blocked }), [selection, visible, blocked]);
@@ -257,17 +263,21 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
     </Text>}
     {option === 'remove' && stays != null && <Text style={styles.caption}>{dollars(stays)} stays in this position</Text>}
     <View style={[styles.row, { flexWrap: 'wrap' }]}>
-      <Text style={styles.netLabel}>{adding ? 'You pay' : net != null && net < 0 ? 'Net cost' : 'To your wallet'}
+      <Text style={styles.netLabel}>{net == null ? 'Wallet estimate' : net < 0 ? (adding ? 'You pay' : 'Net cost') : 'To your wallet'}
         {estimate && <Text style={styles.fee}>  ·  {fee}</Text>}
       </Text>
       <Text style={styles.net}>{!estimate || !prices ? '—' : net == null ? 'USD unavailable' : '≈ ' + dollars(Math.abs(net))}</Text>
     </View>
+    {adding && known && estimate && rent && estimate.rentReturnedLamports !== '0' && <Text style={styles.caption}>
+      Includes {formatManageAmounts(rent, estimate, symbols, false)} returned from the wrapped SOL account
+    </Text>}
     {known && estimate && estimate.rentRequiredLamports !== '0' && <Text style={styles.caption}>
       Includes account rent of {formatManageAmounts({ [wrappedSol]: estimate.rentRequiredLamports }, estimate, symbols, false)}
     </Text>}
     {estimate && prices && net == null && <Text style={styles.caption}>{formatManageAmounts(netWalletAmounts(estimate), estimate, symbols)}</Text>}
   </View>;
   const swipeLabel = empty ? 'Enter an amount'
+    : noLiquidity ? 'No liquidity to remove'
     : failure === 'Nothing to claim yet.' ? 'No fees to claim'
     : failure || (blocked && !loading && !locked) ? 'Estimate unavailable'
     : !ready && !locked ? estimate ? 'Updating estimate…' : 'Estimating…'
@@ -299,13 +309,16 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
                     <Text style={[styles.label, option === id && styles.active]}>{id[0].toUpperCase() + id.slice(1)}</Text>
                   </Pressable>)}
               </View>
-              {option === 'remove' && <View style={styles.tabs}>
+              {option === 'remove' && !noLiquidity && <View style={styles.tabs}>
                 {[25, 50, 75].map(n => <Pressable key={n} accessibilityRole="button" disabled={locked}
                   accessibilityState={{ selected: preset === n }} style={[styles.tab, preset === n && styles.chosen]}
                   onPress={() => setPreset(n)}><Text style={[styles.label, preset === n && styles.active]}>{n}%</Text></Pressable>)}
               </View>}
               {adding && pool && <>
                 {(['x', 'y'] as const).map(side => {
+                  // If price crossed during entry, preserve the invalid amount for correction.
+                  const input = side === 'x' ? amountX : amountY;
+                  if (sideAllowed && sideAllowed !== 'both' && sideAllowed !== side && !input) return null;
                   const token = side === 'x' ? pool.tokenX : pool.tokenY;
                   const raw = estimate?.tokenDeltas[token.address];
                   const value = prices && estimate && raw != null
@@ -316,7 +329,7 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
                       <Text style={styles.value}>{token.symbol}</Text>
                       <TextInput editable={!locked && !blocked} accessibilityLabel={'Add ' + token.symbol}
                         placeholder="0.00" placeholderTextColor={semantic.text.dim} keyboardType="decimal-pad"
-                        value={side === 'x' ? amountX : amountY} onChangeText={side === 'x' ? setAmountX : setAmountY}
+                        value={input} onChangeText={side === 'x' ? setAmountX : setAmountY}
                         style={styles.input} />
                     </View>
                     <View style={styles.row}>
@@ -325,15 +338,17 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
                     </View>
                   </View>;
                 })}
-                <Text style={styles.caption}>Spot · Current range</Text>
+                <Text style={styles.caption}>Spot · {sideAllowed === 'x' ? pool.tokenX.symbol + ' only' :
+                  sideAllowed === 'y' ? pool.tokenY.symbol + ' only' : 'Current range'}</Text>
               </>}
               {!locked && ((blocked && !loading) || failure) ? <View>
                 <Text accessibilityLiveRegion="polite" style={styles.caption}>{failure ?? 'Wallet or pool data unavailable. Refresh to continue.'}</Text>
-                <Pressable accessibilityRole="button" onPress={retryQuote}><Text style={styles.link}>{failure === 'Nothing to claim yet.' ? 'Check for fees' : 'Retry'}</Text></Pressable>
+                {(!local.unavailable || staleEstimate || blocked) &&
+                  <Pressable accessibilityRole="button" onPress={retryQuote}><Text style={styles.link}>{failure === 'Nothing to claim yet.' ? 'Check for fees' : 'Retry'}</Text></Pressable>}
               </View> : !empty && !estimate && !locked ? <View style={styles.row}>
                 <ActivityIndicator color={tokens.colors.accent} /><Text style={styles.caption}>Estimating…</Text>
               </View> : null}
-              {!adding && estimate && pool && <>
+              {!adding && estimate && pool && Object.values(estimate.tokenDeltas).some(raw => BigInt(raw) > 0n) && <>
                   <View style={styles.slab} accessibilityLiveRegion="polite">
                     <Text style={styles.kicker}>YOU RECEIVE</Text>
                     {Object.entries(estimate.tokenDeltas).map(([mint, raw]) => {
@@ -359,7 +374,11 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
             {strip?.buttons === 'retry' ? <View accessibilityLiveRegion="polite">
               <Text style={styles.caption}>{strip.message}</Text>
               <Pressable accessibilityRole="button" onPress={retryQuote}><Text style={styles.link}>Retry</Text></Pressable>
-            </View> : ready && !!known && <Text accessibilityLiveRegion="polite" style={styles.caption}>Amounts updated. Review before swiping.</Text>}
+            </View> : ready && !!known && <Text accessibilityLiveRegion="polite" style={styles.caption}>
+              {detail && detail.transactionCount > 1
+                ? detail.transactionCount + ' transactions to approve. Each settles separately.'
+                : 'Amounts updated. Review before swiping.'}
+            </Text>}
             {costs}
             <SwipeToConfirm consentKey={consentKey}
               label={swipeLabel} accent="accent" disabled={!ready} onComplete={() => void confirm()} />

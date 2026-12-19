@@ -52,6 +52,7 @@ function PositionChart({ position, walletAddress, pool }: Pick<CardProps, 'walle
     <Pressable accessibilityRole="button" onPress={() => setAttempt(n => n + 1)}>
       <Text style={styles.link}>Retry liquidity chart</Text>
     </Pressable>;
+  if (chart.empty) return <Text style={styles.note}>No liquidity in this position.</Text>;
   const marker = chart.marker;
   const label = meteoraPoolRangePriceLabel(String(activePrice));
   return <View accessible accessibilityLabel={`Position liquidity above, pool liquidity below. Current price ${label}`}>
@@ -104,7 +105,7 @@ export function PositionCard({ walletAddress, position, stale, onRefresh, onMana
     {expanded && <>
       {syncing && <View style={{ gap: 4 }}>
         <Text style={styles.amount}>{{
-          opened: 'Position opened', add: 'Funds added', remove: 'Liquidity removed', claim: 'Claim confirmed',
+          opened: 'Position opened', add: 'Funds added', remove: 'Liquidity removed', claim: 'Fees claimed',
         }[syncing.action]} · Confirmed on Solana</Text>
         {pool && syncing.reviewed && <Text style={styles.note}>
           Reviewed {syncing.action === 'remove' ? 'withdrawal' : 'deposit'} · {syncing.reviewed.x} {pool.tokenX.symbol} + {syncing.reviewed.y} {pool.tokenY.symbol}

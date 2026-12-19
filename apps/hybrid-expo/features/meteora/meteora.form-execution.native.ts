@@ -449,7 +449,7 @@ async function normalizePreview(
       { label: 'Maximum network fee', value: costEstimate.maximumNetworkFeeLamports === null
         ? 'Unavailable' : `${formatLamports(costEstimate.maximumNetworkFeeLamports)} SOL` },
       { label: 'Token account rent', value: costEstimate.tokenAccountRentLamports === null
-        ? 'Unavailable for Token-2022 extensions' : `${formatLamports(costEstimate.tokenAccountRentLamports)} SOL`, refundable: true },
+        ? 'Unavailable for Token-2022 extensions' : `${formatLamports(costEstimate.tokenAccountRentLamports)} SOL` },
       { label: 'Total native required', value: nativeReserveLamports === null ? 'Unavailable' : `${formatLamports(nativeReserveLamports.toString())} SOL` },
     ] : [{ label: 'Transaction estimate', value: 'Unavailable. Retry preview.' }],
     nativeReserve: nativeReserveLamports === null ? null : formatLamports(nativeReserveLamports.toString()),
@@ -477,7 +477,7 @@ function positionCostEstimate(estimate: import('@myboon/shared/meteora').Meteora
       { label: 'Position extension rent', value: `${formatLamports(estimate.positionReallocRentLamports)} SOL`, refundable: true },
       { label: 'Bin-array rent', value: `${formatLamports(estimate.binArrayRentLamports)} SOL` },
       { label: 'Bin-array extension rent', value: `${formatLamports(estimate.bitmapExtensionRentLamports)} SOL` },
-      { label: 'Token account rent', value: estimate.tokenAccountRentLamports === null ? 'Unavailable for Token-2022 extensions' : `${formatLamports(estimate.tokenAccountRentLamports)} SOL`, refundable: true },
+      { label: 'Token account rent', value: estimate.tokenAccountRentLamports === null ? 'Unavailable for Token-2022 extensions' : `${formatLamports(estimate.tokenAccountRentLamports)} SOL` },
       { label: 'Maximum network fee', value: estimate.maximumNetworkFeeLamports === null ? 'Unavailable' : `${formatLamports(estimate.maximumNetworkFeeLamports)} SOL` },
       { label: 'Total native required', value: reserve === null ? 'Unavailable' : `${formatLamports(reserve.toString())} SOL` },
     ], nativeReserve: reserve === null ? null : formatLamports(reserve.toString()), transactionCount: estimate.transactionCount,
