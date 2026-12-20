@@ -27,22 +27,29 @@ test('Privy sessions require an app-specific signed access token and current exp
   assert.equal(await verifyPrivy(await sign(60), 'app', async () => publicKey), null)
 })
 
-test('challenge proof is bound to installation, owner, secret and token before registration', async () => {
+function registrationFixture() {
   let code = '', challenge: string[] | undefined
   let current: Record<string, unknown> | undefined
   const db = {
     release() {},
     async query(sql: string, args: string[]) {
-      if (sql.startsWith('select * from')) return { rows: current ? [current] : [] }
+      if (sql.startsWith('select * from')) return { rows: current?.installation === args[0] ? [current] : [] }
+      if (sql.includes('from atlas.notification_devices where token_hash=$1'))
+        return { rows: current?.token_hash === args[0] ? [current] : [] }
       if (sql.startsWith('insert into atlas.notification_challenges')) challenge = args
       if (sql.startsWith('delete from atlas.notification_challenges') && sql.includes('challenge_hash')) {
         if (!challenge || !challenge.every((value, i) => args[i] === value)) return { rowCount: 0 }
         challenge = undefined
       }
       if (sql.startsWith('insert into atlas.notification_devices')) {
-        current = { owner_id: args[1], key_hash: args[2], token_hash: args[3], token: args[4], preferences: args[5] }
+        current = { installation: args[0], owner_id: args[1], key_hash: args[2], token_hash: args[3], token: args[4], preferences: args[5] }
       }
-      return { rowCount: sql.startsWith('select 1') ? 0 : 1 }
+      if (sql.startsWith('update atlas.notification_devices')) {
+        assert.equal(current?.owner_id, args[1])
+        assert.equal(current?.token_hash, args[3])
+        current = { ...current, installation: args[0], key_hash: args[2], preferences: args[4] }
+      }
+      return { rowCount: 1 }
     },
   }
   const service = notificationRegistry({
@@ -51,15 +58,22 @@ test('challenge proof is bound to installation, owner, secret and token before r
     createNotificationPool: () => ({ connect: async () => db }) as unknown as Pool,
     async sendChallenge(_token, _id, proof) { code = proof },
   })!
+  return { service, state: () => ({ current, code, challenge }) }
+}
+
+test('challenge proof is bound to installation, owner, secret and token before registration', async () => {
+  const { service, state } = registrationFixture()
   assert.equal(await service.put(identity, { ...request, token: 'unknown_push_service' }), null)
   assert.equal(await service.put(identity, request), 'challenge')
+  const { code, current, challenge } = state()
   assert.ok(code && !current)
   assert.deepEqual(challenge, [identity.installation, identity.owner, identity.keyHash, hash(request.token), hash(code)])
   assert.equal(await service.put({ ...identity, owner: 'other' }, request, code), null)
   assert.equal(await service.put({ ...identity, keyHash: 'other' }, request, code), null)
   assert.equal(await service.put(identity, request, key), null)
   assert.deepEqual(await service.put(identity, request, code), prefs)
-  const encrypted = (current as unknown as { token: string }).token
+  const encrypted = state().current?.token
+  assert.ok(typeof encrypted === 'string')
   assert.notEqual(encrypted, request.token)
   assert.equal(decryptNotificationToken(encrypted, key), request.token)
   assert.throws(() => decryptNotificationToken(encrypted, '23'.repeat(32)))
@@ -69,6 +83,35 @@ test('challenge proof is bound to installation, owner, secret and token before r
   await service.put(identity, disarmed)
   assert.deepEqual(await service.put(identity, structuredClone(request)), { ...prefs, rules: disarmed.rules })
   assert.equal(await service.put(identity, { ...request, token: request.token.replace('abc','xyz') }), 'challenge')
+})
+
+test('only fresh device proof can move an existing token to a new installation of the same owner', async () => {
+  const { service, state } = registrationFixture()
+  const disarmed = { ...request, rules: [{ ...rule, armed: false }] }
+  assert.equal(await service.put(identity, disarmed), 'challenge')
+  const firstCode = state().code
+  await service.put(identity, disarmed, firstCode)
+  const restored = { ...identity, installation: 'restored-installation', keyHash: hash('new secret') }
+  const retry = () => ({ ...structuredClone(request), installation: restored.installation })
+  const before = state().current
+  assert.ok(before)
+  assert.equal(await service.put({ ...restored, owner: 'other' }, retry()), null)
+  assert.equal(await service.put(restored, retry()), 'challenge')
+  const { code } = state()
+  assert.notEqual(code, firstCode)
+  assert.equal(await service.put(restored, retry(), firstCode), null)
+  assert.equal(await service.put({ ...restored, keyHash: 'wrong' }, retry(), code), null)
+  assert.equal(await service.put({ ...restored, owner: 'other' }, retry(), code), null)
+  assert.equal(state().current, before)
+  before.revision = 'changed'
+  assert.equal(await service.put(restored, retry(), code), null)
+  delete before.revision
+  assert.deepEqual(await service.put(restored, retry(), code), { ...prefs, rules: disarmed.rules })
+  assert.equal(state().current?.installation, restored.installation)
+  assert.equal(state().current?.token, before.token)
+  assert.equal(await service.put(identity, request, code), null)
+  assert.equal(await service.put({ ...restored, keyHash: identity.keyHash }, retry()), null)
+  assert.deepEqual(await service.put(restored, retry()), { ...prefs, rules: disarmed.rules })
 })
 
 test('strict API validates preferences, protects reads and permits proof-only opt-out when paused', async () => {
