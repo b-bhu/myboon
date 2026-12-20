@@ -137,29 +137,47 @@ export function notificationRegistry(
           where installation=$1 for update`, [installation])
         if (current && (current.owner_id !== owner || current.key_hash !== keyHash)) return null
         const changed = current?.token_hash !== tokenHash
+        // A restored app can lose its installation secret but keep its Expo token.
+        // Only a new installation of the same account can recover this binding.
+        // Avoid locking two devices during ordinary token rotation.
+        const bound = changed ? (await db.query(`
+          select installation, owner_id, key_hash, preferences, extract(epoch from since)::text as revision
+          from atlas.notification_devices where token_hash=$1${current ? '' : ' for update'}`,
+          [tokenHash])).rows[0] : undefined
+        if (bound && (current || bound.owner_id !== owner)) return null
+        // Bind recovery to the original consent too. Opt-out, rotation or a preference
+        // change between issuing and consuming the challenge invalidates that proof.
+        const proofHash = (code: string) => bound
+          ? hash(JSON.stringify([code, bound.installation, bound.key_hash, bound.revision]))
+          : hash(code)
         if (changed && !challenge) {
           await db.query('select pg_advisory_xact_lock(hashtextextended($1, 1))', [owner])
           await db.query(`delete from atlas.notification_challenges where issued_at <= now() - interval '5 minutes'`)
-          if ((await db.query('select 1 from atlas.notification_devices where token_hash=$1', [tokenHash])).rowCount) return null
           const issued = await db.query(`insert into atlas.notification_challenges
             (installation,owner_id,key_hash,token_hash,challenge_hash)
             select $1,$2,$3,$4,$5 where not exists (
               select 1 from atlas.notification_challenges where owner_id=$2 and issued_at > now()-interval '30 seconds')
             on conflict (installation) do update set token_hash=$4, challenge_hash=$5, issued_at=clock_timestamp()
-              where notification_challenges.owner_id=$2 and notification_challenges.key_hash=$3`, [...args, hash(proof)])
+                where notification_challenges.owner_id=$2 and notification_challenges.key_hash=$3`, [...args, proofHash(proof)])
           return issued.rowCount ? 'challenge' : 'limited'
         }
         if (changed) {
           const consumed = await db.query(`delete from atlas.notification_challenges
             where installation=$1 and owner_id=$2 and key_hash=$3 and token_hash=$4
-              and challenge_hash=$5 and issued_at > clock_timestamp()-interval '5 minutes'`, [...args, hash(challenge!)])
+              and challenge_hash=$5 and issued_at > clock_timestamp()-interval '5 minutes'`, [...args, proofHash(challenge!)])
           if (!consumed.rowCount) return null
         } else {
           await db.query('delete from atlas.notification_challenges where installation=$1', [installation])
         }
-        const previous: AlertPreferences | undefined = current?.preferences
+        const previous: AlertPreferences | undefined = (current ?? bound)?.preferences
         if (prefs.rules) prefs.rules = prefs.rules.map(rule =>
           previous?.rules?.some(r => r.id === rule.id && !r.armed) ? { ...rule, armed: false } : rule)
+        if (bound) {
+          await db.query('delete from atlas.notification_challenges where installation=$1', [bound.installation])
+          await db.query(`update atlas.notification_devices set installation=$1, key_hash=$3,
+            preferences=$5, since=clock_timestamp() where owner_id=$2 and token_hash=$4`, [...args, prefs])
+          return prefs
+        }
         await db.query(`insert into atlas.notification_devices as device
           (installation,owner_id,key_hash,token_hash,token,preferences)
           values ($1,$2,$3,$4,$5,$6)
