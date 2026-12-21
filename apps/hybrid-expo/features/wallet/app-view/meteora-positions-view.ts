@@ -103,6 +103,8 @@ export function groupPositionsByPool(
 /** The pool facts the header line and the rows need (useMeteoraPoolsMeta). */
 export interface MeteoraPoolMeta {
   base?: string;
+  baseDecimals?: number;
+  quoteDecimals?: number;
   quote?: string;
   /** The pool's base fee percent, as Meteora sent it; null when absent. */
   baseFeePct: string | null;
