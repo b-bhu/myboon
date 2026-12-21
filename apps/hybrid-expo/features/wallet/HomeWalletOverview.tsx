@@ -484,13 +484,8 @@ export function HomeWalletOverview({
     onOpenMove: openMoveWithPrefill,
     onToggle: toggleHoldingsView,
     onToken: openHolding,
-    renderTokens: (items) => (
-      <HeldTokens
-        items={items}
-        summary={walletSummary.summary}
-        hidden={hidden}
-        open={openHolding}
-      />
+    renderTokens: (items, open) => (
+      <HeldTokens items={items} summary={walletSummary.summary} hidden={hidden} open={open ?? openHolding} />
     ),
     onFocus: setHoldingsFocus,
     holdingsInView,

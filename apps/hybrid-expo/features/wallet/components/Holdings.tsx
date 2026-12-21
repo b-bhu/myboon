@@ -17,6 +17,8 @@ import { appSummaryLines } from '../wallet-portfolio.rows';
 import { useMeteoraPositions } from '../app-view/useMeteoraPositions';
 import { useMeteoraPoolsMeta } from '../app-view/useMeteoraPoolsMeta';
 import { PolymarketAppView } from '../app-view/PolymarketAppView';
+import SegmentedControl from '@/components/ui/SegmentedControl';
+import { AssetHoldings } from './AssetHoldings';
 import { Link, h, usd, LiquidityCards, PerpCards } from '../app-view/HoldingCards';
 
 const names = {
@@ -60,7 +62,7 @@ export function useHoldings(props: Props) {
   const {
     solana,
     evm,
-    summaryState: { summary, loading, error, retry },
+    summaryState: { summary, loading, error, errorStatus, retry },
     holdings,
     hidden,
     onFocus,
@@ -73,14 +75,16 @@ export function useHoldings(props: Props) {
     holdingsError = null,
   } = props;
   const [expanded, expand] = useState<Id | null>(null);
+  const [lens, setLens] = useState<'protocol' | 'asset'>('protocol');
   const [pinned, pin] = useState<Id | null>(null);
   const [preview, glide] = useState<Id | null>(null);
   const focus = preview ?? pinned;
-  const lp = useMeteoraPositions(!hidden && expanded === 'meteora' ? solana : null, true);
+  const lp = useMeteoraPositions(!hidden && (expanded === 'meteora' || lens === 'asset') ? solana : null, true);
   const meta = useMeteoraPoolsMeta(lp.positions?.map((position) => position.poolAddress) ?? []);
   const identity = JSON.stringify([solana, evm]);
   useEffect(() => {
     expand(null);
+    setLens('protocol');
     pin(null);
     glide(null);
   }, [identity, hidden]);
@@ -124,7 +128,21 @@ export function useHoldings(props: Props) {
         >
           <Text style={[h.label, { paddingVertical: 14, fontSize: 17 }]}>Holdings</Text>
         </Pressable>
-        <Text style={h.note}>By protocol</Text>
+        <SegmentedControl
+          label="Holdings view"
+          variant="compact"
+          selectedKey={lens}
+          onValueChange={(value) => {
+            if (value === 'protocol' || value === 'asset') {
+              setLens(value);
+              expand(null);
+            }
+          }}
+          options={[
+            { key: 'protocol', label: 'By protocol' },
+            { key: 'asset', label: 'By asset' },
+          ]}
+        />
       </View>
       {!!total && !hidden && (
         <View
@@ -194,17 +212,17 @@ export function useHoldings(props: Props) {
     const locked = !!error || apps?.[id]?.status !== 'ok';
     return (
       <View key={identity + id} style={{ gap: 9, paddingHorizontal: 7 }}>
-        {!hidden &&
+        {lens === 'protocol' && !hidden &&
           id === 'spot' &&
           (holdings && renderTokens ? (
             renderTokens(holdings.items, props.onToken)
           ) : (
             <Text style={h.note}>Token details unavailable</Text>
           ))}
-        {!hidden && id === 'polymarket' && (
+        {lens === 'protocol' && !hidden && id === 'polymarket' && (
           <PolymarketAppView compact solana={solana} evm={evm} onOpenMove={onOpenMove} />
         )}
-        {!hidden && id === 'phoenix' && (
+        {lens === 'protocol' && !hidden && id === 'phoenix' && (
           <>
             <Text style={h.note}>
               Cash available {usd(apps?.phoenix.summary?.collateralUsd)} · Unrealized P&amp;L{' '}
@@ -213,7 +231,7 @@ export function useHoldings(props: Props) {
             <PerpCards solana={solana} locked={locked} move={() => onOpenMove({ from: 'phoenix' })} />
           </>
         )}
-        {!hidden && id === 'meteora' && (
+        {lens === 'protocol' && !hidden && id === 'meteora' && (
           <LiquidityCards
             read={lp}
             meta={meta}
@@ -221,7 +239,7 @@ export function useHoldings(props: Props) {
             fees={apps?.meteora.summary?.unclaimedFeesUsd ?? null}
           />
         )}
-        <Link press={() => onSelectApp(id)}>
+        {lens === 'protocol' && <Link press={() => onSelectApp(id)}>
           {'Open ' +
             names[id] +
             (id === 'pacifica'
@@ -232,7 +250,7 @@ export function useHoldings(props: Props) {
                   ? ''
                   : ' · Orders') +
             ' ↗'}
-        </Link>
+        </Link>}
       </View>
     );
   }
@@ -248,7 +266,24 @@ export function useHoldings(props: Props) {
       {!summary && !loading && !holdingsLoading && !error && !holdingsError && (
         <Text style={h.note}>Connect a wallet to view holdings</Text>
       )}
-      {summary &&
+      {lens === 'asset' ? (
+        <AssetHoldings
+          summary={errorStatus === 404 ? null : summary}
+          holdings={holdings}
+          positions={lp.positions}
+          meta={meta}
+          truncated={lp.hasMore}
+          stale={!!error || !!holdingsError || !!lp.error}
+          loading={holdingsLoading || lp.loading}
+          hidden={hidden}
+          identity={identity}
+          renderTokens={renderTokens}
+          onWalletToken={props.onToken}
+          onOpenMove={onOpenMove}
+          onOpenApp={onSelectApp}
+          onRetry={retry}
+        />
+      ) : summary &&
         rows.map(({ id, value, text, unknown }) => {
           const open = expanded === id;
           return (
