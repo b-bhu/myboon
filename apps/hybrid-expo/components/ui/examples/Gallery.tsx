@@ -3,10 +3,12 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { semantic, tokens } from '@/theme';
 import InteractionExample from './Interaction.example';
 import RollingNumberExample from './RollingNumber.example';
+import SegmentedControlExample from './SegmentedControl.example';
 
 const examples = [
   { id: 'interaction', title: 'Interaction and haptics', Component: InteractionExample },
   { id: 'rolling-number', title: 'Rolling number', Component: RollingNumberExample },
+  { id: 'segments', title: 'Segmented control', Component: SegmentedControlExample },
 ];
 
 export default function Gallery() {
