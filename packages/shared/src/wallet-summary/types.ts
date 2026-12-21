@@ -248,3 +248,5 @@ export type WalletValuePage = SourceCoverage & {
   interval:'1h'|'1d'
   points:{at:string;observedAt:string;valueUsd:string;assets?:string[]}[]
 }
+export type WalletActivityEvent = WalletEvent & {action?:string;executionId?:string;trade?:boolean}
+export type WalletActivityPage = SourceCoverage & {events:WalletActivityEvent[]}
