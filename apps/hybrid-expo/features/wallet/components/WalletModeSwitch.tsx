@@ -31,7 +31,6 @@ const MODE_ICONS: Record<WalletActionMode, 'swap-vert' | 'swap-horiz' | 'send' |
 
 type SegmentNode = { measureInWindow: (callback: (x: number, y: number, w: number, h: number) => void) => void };
 
-const MODE_LABEL_INK = 'rgba(2,27,38,0.69)';
 const TOOLTIP_AUTO_DISMISS_MS = 1800;
 const TOOLTIP_WIDTH = 104;
 
@@ -107,13 +106,11 @@ export function WalletModeSwitch({
           accessibilityLabel={option.label}
           accessibilityState={{ selected: mode === option.id }}
           accessibilityHint={option.enabled ? 'Switch to this mode' : 'Coming soon'}
-          style={[styles.segment, mode === option.id && styles.segmentOn]}
+          style={styles.segment}
         >
-          <MaterialIcons
-            name={MODE_ICONS[option.id]}
-            size={15}
-            color={mode === option.id ? color.gold : MODE_LABEL_INK}
-          />
+          <View style={[styles.icon, mode === option.id && styles.segmentOn]}>
+            <MaterialIcons name={MODE_ICONS[option.id]} size={22} color={mode === option.id ? color.navy : color.gold} />
+          </View>
           <Text style={[styles.label, mode === option.id && styles.labelOn]}>
             {option.label}
           </Text>
@@ -139,28 +136,11 @@ export function WalletModeSwitch({
 }
 
 const styles = StyleSheet.create({
-  track: {
-    flexDirection: 'row',
-    padding: 3,
-    borderRadius: 10,
-    backgroundColor: 'rgba(2,27,38,0.08)',
-    marginBottom: 10,
-  },
-  segment: {
-    flex: 1,
-    height: 34,
-    borderRadius: 8,
-    flexDirection: 'row',
-    gap: 5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  segmentOn: { backgroundColor: color.navy },
-  label: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: MODE_LABEL_INK,
-  },
+  track: { flexDirection: 'row', paddingHorizontal: 8, paddingBottom: 9 },
+  segment: { flex: 1, minHeight: 65, gap: 4, alignItems: 'center', justifyContent: 'center' },
+  icon: { height: 40, width: 40, borderRadius: 20, backgroundColor: color.navy, alignItems: 'center', justifyContent: 'center' },
+  segmentOn: { backgroundColor: color.gold },
+  label: { fontSize: 12, fontWeight: '600', color: color.text },
   labelOn: { color: color.gold },
   backdrop: {
     flex: 1,
