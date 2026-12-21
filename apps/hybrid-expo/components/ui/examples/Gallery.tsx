@@ -6,6 +6,7 @@ import RollingNumberExample from './RollingNumber.example';
 import SegmentedControlExample from './SegmentedControl.example';
 import RangeIndicatorExample from './RangeIndicator.example';
 import TimeScrubberExample from './useTimeScrubber.example';
+import ActionTrayExample from './ActionTray.example';
 
 const examples = [
   { id: 'interaction', title: 'Interaction and haptics', Component: InteractionExample },
@@ -13,6 +14,7 @@ const examples = [
   { id: 'segments', title: 'Segmented control', Component: SegmentedControlExample },
   { id: 'range', title: 'Range indicator', Component: RangeIndicatorExample },
   { id: 'scrubber', title: 'Time scrubber', Component: TimeScrubberExample },
+  { id: 'tray', title: 'Action tray', Component: ActionTrayExample },
 ];
 
 export default function Gallery() {
