@@ -3,6 +3,7 @@
 // (gold area 552px = 65% of 844), and the segmented switch renders the four
 // mode labels in this order with Swap first and default.
 export type WalletActionMode = 'swap' | 'move' | 'send' | 'receive';
+export type WalletActionSelection = WalletActionMode | null;
 
 export type WalletActionModeOption = {
   id: WalletActionMode;

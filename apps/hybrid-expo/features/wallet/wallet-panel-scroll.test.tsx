@@ -87,6 +87,7 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
   };
   // Model shared-value boundary reactions without claiming native animation timing.
   const reactions = new Set<() => void>();
+  const backHandlers = new Set<() => boolean>();
   const reanimated = {
     __esModule: true,
     default: Animated,
@@ -133,6 +134,10 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     react: React,
     'react-native': {
       Platform: { OS: 'android' },
+      BackHandler: { addEventListener: (_name: string, handler: () => boolean) => {
+        backHandlers.add(handler);
+        return { remove: () => backHandlers.delete(handler) };
+      } },
       Pressable,
       RefreshControl,
       ScrollView,
@@ -186,6 +191,7 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     actionRenders,
     moveRenders,
     scrollCalls,
+    pressBack: () => [...backHandlers].some((handler) => handler()),
     get actionMounts() {
       return actionMounts;
     },
@@ -221,6 +227,9 @@ test('wallet panel scroll keeps composer mounted and only toggles it at the pane
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(React.createElement(loaded.Overview, overviewProps()));
+  });
+  await act(async () => {
+    renderer.root.findByType(loaded.ModeSwitchHost).props.onSelect('swap');
   });
 
   const views = renderer.root.findAllByType(loaded.View);
@@ -289,7 +298,7 @@ test('wallet panel scroll keeps composer mounted and only toggles it at the pane
   assert.equal(loaded.actionUnmounts, 0);
 });
 
-test('wallet mode shell: the switch renders above a fixed 430 action body in the default swap mode', async () => {
+test('wallet entry renders holdings with no active action until a mode is selected', async () => {
   const loaded = loadOverview();
   let renderer!: ReactTestRenderer;
   await act(async () => {
@@ -297,22 +306,52 @@ test('wallet mode shell: the switch renders above a fixed 430 action body in the
   });
 
   const switchNode = renderer.root.findByType(loaded.ModeSwitchHost);
-  assert.equal(switchNode.props.mode, 'swap');
+  assert.equal(switchNode.props.mode, null);
+  assert.equal(loaded.actionRenders.length, 0);
 
-  // views[0] is the wallet container, views[1] the gold upper block, views[2]
-  // the action body frame: it must carry the fixed height in the default state.
-  const body = renderer.root.findAllByType(loaded.View)[2].props.style;
-  assert.equal(body.height, 430);
-
-  // Re-selecting the only enabled mode must not move the frame or remount or
-  // re-render the composer ("switching changes only the panel body; header,
-  // panel height and slider position never move").
-  const rendersBefore = loaded.actionRenders.length;
   await act(async () => {
     switchNode.props.onSelect('swap');
   });
+  assert.equal(renderer.root.findByType(loaded.ModeSwitchHost).props.mode, 'swap');
+  assert.equal(loaded.actionRenders.length, 1);
   assert.equal(renderer.root.findAllByType(loaded.View)[2].props.style.height, 430);
-  assert.equal(loaded.actionRenders.length, rendersBefore);
+
+  await act(async () => {
+    renderer.root.findByType(loaded.ModeSwitchHost).props.onSelect('swap');
+  });
+  assert.equal(renderer.root.findByType(loaded.ModeSwitchHost).props.mode, null);
+  assert.equal(loaded.actionRenders.length, 1);
+});
+
+test('Spot prefill explicitly opens Swap once and consumes its route param', async () => {
+  const loaded = loadOverview();
+  let handled = 0;
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(React.createElement(loaded.Overview, overviewProps(1, {
+      prefillMint: 'mint-1',
+      onPrefillHandled: () => { handled += 1; },
+    })));
+  });
+  assert.equal(renderer.root.findByType(loaded.ModeSwitchHost).props.mode, 'swap');
+  assert.equal((loaded.actionRenders.at(-1)?.swapPrefill as { mint?: string })?.mint, 'mint-1');
+  assert.equal(handled, 1);
+});
+
+test('Android Back cannot dismiss a running action', async () => {
+  const loaded = loadOverview();
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(React.createElement(loaded.Overview, overviewProps()));
+  });
+  await act(async () => {
+    renderer.root.findByType(loaded.ModeSwitchHost).props.onSelect('move');
+  });
+  await act(async () => {
+    (loaded.moveRenders.at(-1)?.onBusyChange as ((busy: boolean) => void) | undefined)?.(true);
+  });
+  assert.equal(loaded.pressBack(), true);
+  assert.equal(renderer.root.findByType(loaded.ModeSwitchHost).props.mode, 'move');
 });
 
 /** The lift wrapper's translateY, read from the rendered AnimatedView tree. */
@@ -337,6 +376,9 @@ test('wallet keyboard lift: a keyboard overlapping the slider lifts the panel bl
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(React.createElement(loaded.Overview, overviewProps()));
+  });
+  await act(async () => {
+    renderer.root.findByType(loaded.ModeSwitchHost).props.onSelect('swap');
   });
   assert.equal(panelLift(loaded, renderer), -152);
   // The lift is a transform only: the action frame keeps its size.

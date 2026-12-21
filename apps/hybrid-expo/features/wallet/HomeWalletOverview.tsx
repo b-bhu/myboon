@@ -156,7 +156,9 @@ export function HomeWalletOverview({
   openApp?: string;
   onOpenAppHandled?: () => void;
 }) {
-  const [mode, setModeState] = useState<WalletActionMode>('swap');
+  // Ordinary Wallet entry is holdings only. A mode becomes active only from
+  // an explicit control or navigation hand-off.
+  const [mode, setModeState] = useState<WalletActionMode | null>(null);
   // #906: a Spot token the Swap mode opens with as its pay card. Any mode
   // switch clears it, so a later Swap starts empty.
   const [swapPrefill, setSwapPrefill] = useState<SwapPrefill | null>(null);
@@ -171,10 +173,13 @@ export function HomeWalletOverview({
   // the App view remounts the panel onto the fresh prefill; a running move
   // bumps nothing and the mounted run is left untouched.
   const [moveHandoff, setMoveHandoff] = useState(0);
+  const [tradeBusy, setTradeBusy] = useState(false);
+  const handledPrefillMint = useRef<string | null>(null);
+  const handledOpenApp = useRef<string | null>(null);
   const setMode = useCallback((next: WalletActionMode) => {
     setSwapPrefill(null);
     setMovePrefill(null);
-    setModeState(next);
+    setModeState((current) => current === next ? null : next);
   }, []);
   // Called by the Spot token row's Swap action (#844). #1065: it also clears
   // any Move prefill — leaving Move through the Spot hand-off ends it.
@@ -184,14 +189,18 @@ export function HomeWalletOverview({
     setModeState('swap');
   }, []);
   useEffect(() => {
-    if (!prefillMint) return;
-    setSwapFromSpot(prefillMint);
+    if (!prefillMint) {
+      handledPrefillMint.current = null;
+      return;
+    }
+    if (handledPrefillMint.current === prefillMint) return;
+    handledPrefillMint.current = prefillMint;
+    if (!tradeBusy) setSwapFromSpot(prefillMint);
     onPrefillHandled?.();
-  }, [prefillMint, setSwapFromSpot, onPrefillHandled]);
+  }, [prefillMint, setSwapFromSpot, onPrefillHandled, tradeBusy]);
   // The app view state (#771): no app is open until something dispatches
   // `select`, so the shell below never shows on screen for now.
   const [appView, appViewDispatch] = useReducer(walletAppViewReducer, initialWalletAppView);
-  const [tradeBusy, setTradeBusy] = useState(false);
   const [upperHeight, setUpperHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const [panelCovered, setPanelCovered] = useState(false);
@@ -253,23 +262,44 @@ export function HomeWalletOverview({
   // chain addresses this surface already shows. The reducer bails out while
   // the id is unchanged, so repeated syncs never loop or reset.
   const walletId = `${chainAddress('solana') ?? ''}|${chainAddress('evm') ?? ''}`;
+  const previousWalletId = useRef(walletId);
   useEffect(() => {
     appViewDispatch({ type: 'wallet-change', walletId });
+    if (previousWalletId.current !== walletId) {
+      previousWalletId.current = walletId;
+      setModeState(null);
+      setSwapPrefill(null);
+      setMovePrefill(null);
+    }
   }, [walletId]);
 
   // #866: a market screen's strip comes back to Home with `openApp`; the
   // Wallet opens that app's view once and Home clears the param, so going
   // back does not reopen it. Same shape as `prefillMint` above.
   useEffect(() => {
+    if (!openApp) {
+      handledOpenApp.current = null;
+      return;
+    }
+    if (handledOpenApp.current === openApp) return;
+    handledOpenApp.current = openApp;
     if (openApp === 'swap') {
       appViewDispatch({ type: 'back' });
-      if (!tradeBusy) setMode('swap');
+      if (!tradeBusy) {
+        setSwapPrefill(null);
+        setMovePrefill(null);
+        setModeState('swap');
+      }
       lowerPanel();
       onOpenAppHandled?.();
       return;
     }
     const action = openAppSelect(openApp);
     if (!action) return;
+    if (tradeBusy) {
+      onOpenAppHandled?.();
+      return;
+    }
     appViewDispatch(action);
     onOpenAppHandled?.();
   }, [openApp, appViewDispatch, onOpenAppHandled, lowerPanel, tradeBusy, setMode]);
@@ -282,13 +312,14 @@ export function HomeWalletOverview({
   // (TP/SL, Manage, cash-out) is an RN Modal: its dialog takes Back first, as
   // today, and this handler never sees that press.
   useEffect(() => {
-    if (Platform.OS !== 'android' || !active || !appView.selectedApp) return;
+    if (Platform.OS !== 'android' || !active || (!appView.selectedApp && mode === null)) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      appViewDispatch({ type: 'back' });
+      if (appView.selectedApp) appViewDispatch({ type: 'back' });
+      else if (!tradeBusy) setModeState(null);
       return true;
     });
     return () => subscription.remove();
-  }, [active, appView.selectedApp]);
+  }, [active, appView.selectedApp, mode, tradeBusy]);
 
   // #1065: the Polymarket app view's strip (via AppView's onOpenMove) opens
   // Move with the prefill and the view closes alongside (the inline handler
@@ -406,7 +437,7 @@ export function HomeWalletOverview({
         {/* The lift wrapper carries the mode switch and the action body
             together, so the raised panel never slides under the switch. */}
         <Animated.View style={keyboardLiftStyle}>
-        <View style={styles.actionBody}>
+        {mode !== null ? <View style={styles.actionBody}>
           <ScrollView
             accessibilityElementsHidden={panelCovered}
             importantForAccessibility={panelCovered ? 'no-hide-descendants' : 'auto'}
@@ -419,7 +450,7 @@ export function HomeWalletOverview({
           >
             {/* Receive (#719) renders its QR card in the same fixed frame;
                 anything signed stays on the swap composer. */}
-            {!solanaConnected && chains.length === 0 ? (
+            {mode === null ? null : !solanaConnected && chains.length === 0 ? (
               <WalletNotConnectedPanel onConnect={onConnect} />
             ) : mode === 'send' ? (
               <SendPanel solanaAddress={chainAddress('solana')} evmAddress={summaryEvm} onBusyChange={setTradeBusy} />
@@ -463,7 +494,7 @@ export function HomeWalletOverview({
               />
             )}
           </ScrollView>
-        </View>
+        </View> : null}
         </Animated.View>
       </View>
 
@@ -509,11 +540,15 @@ export function HomeWalletOverview({
               solana={chainAddress('solana')}
               evm={summaryEvm}
               summaryState={walletSummary}
-              onSelectApp={(app) => appViewDispatch({ type: 'select', app })}
+              onSelectApp={(app) => {
+                if (!tradeBusy) appViewDispatch({ type: 'select', app });
+              }}
             />
             {chainAddress('solana') && (
               <Pressable accessibilityRole="button" style={{ paddingVertical: 14 }}
-                onPress={() => appViewDispatch({ type: 'select', app: 'pacifica' })}>
+                onPress={() => {
+                  if (!tradeBusy) appViewDispatch({ type: 'select', app: 'pacifica' });
+                }}>
                 <Text style={styles.description}>Pacifica · Manage exits</Text>
               </Pressable>
             )}

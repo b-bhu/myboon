@@ -40,7 +40,7 @@ export function WalletModeSwitch({
   locked = false,
   onSelect,
 }: {
-  mode: WalletActionMode;
+  mode: WalletActionMode | null;
   /** A pending composer locks the switch ("locked while pending"). */
   locked?: boolean;
   onSelect: (mode: WalletActionMode) => void;
@@ -68,7 +68,7 @@ export function WalletModeSwitch({
   }
 
   function handlePress(id: WalletActionMode) {
-    if (locked || id === mode) return;
+    if (locked) return;
     const option = WALLET_ACTION_MODES.find((candidate) => candidate.id === id);
     if (!option) return;
     if (option.enabled) {
