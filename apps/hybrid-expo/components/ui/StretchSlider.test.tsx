@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { URL } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import test from 'node:test';
+import React from 'react';
+import { act, create } from 'react-test-renderer';
+import ts from 'typescript';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const host = (name: string) => {
+  const Host = (props: Record<string, unknown>) =>
+    React.createElement(name, props, props.children as React.ReactNode);
+  Host.displayName = `Stub${name}`;
+  return Host;
+};
+function load() {
+  const code = ts.transpileModule(
+    readFileSync(new URL('./StretchSlider/index.tsx', import.meta.url), 'utf8'),
+    {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.React,
+        esModuleInterop: true,
+      },
+    },
+  ).outputText;
+  const exports: Record<string, unknown> = {};
+  const gesture = { Pan: () => builder(), Tap: () => builder(), Race: (...items: unknown[]) => items };
+  function builder() {
+    const item: Record<string, unknown> = {};
+    for (const method of ['enabled', 'activeOffsetX', 'failOffsetY']) item[method] = () => item;
+    for (const method of ['onStart', 'onUpdate', 'onEnd', 'onFinalize'])
+      item[method] = (callback: unknown) => {
+        item[method] = callback;
+        return item;
+      };
+    return item;
+  }
+  const native = {
+    View: host('View'),
+    Pressable: host('Pressable'),
+    Text: host('Text'),
+    StyleSheet: { create: (v: unknown) => v },
+  };
+  const animation = {
+    __esModule: true,
+    default: { View: host('AnimatedView') },
+    runOnJS: (fn: unknown) => fn,
+    useAnimatedStyle: (fn: () => unknown) => fn(),
+    useSharedValue: (value: number) => React.useRef({ value }).current,
+    withTiming: (value: number) => value,
+  };
+  const haptics = { useInteractionHaptics: () => ({ reset: () => {}, threshold: () => {} }) };
+  const theme = {
+    semantic: { background: { surface: '#111' }, text: { dim: '#aaa', primary: '#fff' } },
+    tokens: {
+      spacing: { xs: 4, sm: 8, md: 12 },
+      radius: { full: 999, sm: 4 },
+      fontSize: { sm: 12 },
+      colors: { accent: '#ff0' },
+    },
+  };
+  runInNewContext(
+    code,
+    {
+      exports,
+      React,
+      require: (name: string) =>
+        name === 'react'
+          ? React
+          : name === 'react-native'
+            ? native
+            : name === 'react-native-gesture-handler'
+              ? { Gesture: gesture, GestureDetector: host('GestureDetector') }
+              : name === 'react-native-reanimated'
+                ? animation
+                : name === '../haptics'
+                  ? haptics
+                  : theme,
+    },
+    { filename: 'StretchSlider.fixture.js' },
+  );
+  return exports as {
+    default: React.ComponentType<Record<string, unknown>>;
+    normalizeSliderValue: (v: number, min: number, max: number, step: number) => number;
+  };
+}
+
+test('slider normalization clamps bounds, snaps to step and handles a zero range', () => {
+  const { normalizeSliderValue } = load();
+  assert.equal(normalizeSliderValue(110, 0, 100, 5), 100);
+  assert.equal(normalizeSliderValue(42, 0, 100, 5), 40);
+  assert.equal(normalizeSliderValue(8, 8, 8, 1), 8);
+});
+
+test('shortcut and accessible changes use the controlled callback contract', async () => {
+  const { default: StretchSlider } = load();
+  const changes: number[] = [];
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => {
+    renderer = create(
+      React.createElement(StretchSlider, {
+        min: 0,
+        max: 100,
+        step: 1,
+        value: 50,
+        shortcuts: [{ label: 'Max', value: 100 }],
+        onChange: (value: number) => changes.push(value),
+      }),
+    );
+  });
+  const max = renderer.root.findByType('Pressable' as never);
+  await act(async () => {
+    max.props.onPress();
+  });
+  assert.deepEqual(changes, [100]);
+  const control = renderer.root.findByType('GestureDetector' as never).props.children;
+  await act(async () => {
+    control.props.onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } });
+  });
+  assert.deepEqual(changes, [100, 49]);
+});
+
+test('tap, vertical failure and claimed pan cancellation settle once', async () => {
+  const { default: StretchSlider } = load();
+  const events: string[] = [];
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => {
+    renderer = create(
+      React.createElement(StretchSlider, {
+        min: 0,
+        max: 100,
+        step: 10,
+        value: 20,
+        onStart: () => events.push('start'),
+        onChange: (value: number) => events.push(`change:${value}`),
+        onEnd: (value: number) => events.push(`end:${value}`),
+        onCancel: () => events.push('cancel'),
+      }),
+    );
+  });
+  await act(async () => {
+    renderer.root
+      .findByProps({ accessibilityRole: 'adjustable' })
+      .props.onLayout({ nativeEvent: { layout: { width: 100 } } });
+  });
+  const detector = renderer.root.findByType('GestureDetector' as never);
+  const [pan, tap] = detector.props.gesture as {
+    onStart?: () => void;
+    onEnd?: (event: { x: number }, success?: boolean) => void;
+    onFinalize?: (event: unknown, success: boolean) => void;
+  }[];
+  await act(async () => {
+    pan.onFinalize?.({}, false);
+    tap.onEnd?.({ x: 50 });
+  });
+  assert.deepEqual(events, ['start', 'change:50', 'end:50']);
+  await act(async () => {
+    pan.onStart?.();
+    pan.onEnd?.({ x: 50 }, false);
+    pan.onFinalize?.({}, false);
+  });
+  assert.deepEqual(events.at(-1), 'cancel');
+});
