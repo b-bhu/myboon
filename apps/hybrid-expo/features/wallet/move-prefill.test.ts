@@ -7,7 +7,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { applyMovePrefill, movePrefillVerb, type MovePrefill } from './move-prefill';
+import { heldMoveSource, applyMovePrefill, movePrefillVerb, resolveWalletTokenPrefill, type MovePrefill, type WalletTokenPrefill } from './move-prefill';
+import type { WalletHoldings } from '@myboon/shared/wallet-summary';
+import type { SwapToken } from '@/features/swap/swap.types';
 
 /** The prefill arrives from callers, so out-of-scope names can reach the
  * function despite the narrow type. The cast keeps the strings testable. */
@@ -60,4 +62,37 @@ test('The prefilled side type carries the app place the panel picks', () => {
   assert.ok(state.to);
   assert.deepEqual(state.to.place, { kind: 'app', app: 'phoenix' });
   assert.equal(state.to.prefilled, true);
+});
+
+test('Move uses only the exact held mint, never an empty featured row or symbol collision', () => {
+  const rows = [
+    {address:'featured', symbol:'SOL'},
+    {address:'empty', symbol:'SOL', balanceAtomic:'0'},
+    {address:'held', symbol:'SOL', balanceAtomic:'1'},
+  ];
+  assert.equal(heldMoveSource(rows, 'held'),rows[2]);
+  for (const mint of ['empty','featured','missing']) assert.equal(heldMoveSource(rows,mint),undefined);
+});
+
+test('wallet-token Move prefill preserves typed identity and rejects absent or ambiguous sources', () => {
+  const prefill: WalletTokenPrefill = {
+    source: 'solana', assetKey: 'spl:wrapped', kind: 'spl', mint: 'So111', quantityRaw: '2500', decimals: 9,
+  };
+  const holding = {
+    assetKey: 'spl:wrapped', kind: 'spl', mint: 'So111', quantityRaw: '2500', decimals: 9,
+    symbol: 'SOL', valueUsd: '0.25', priceUsd: '100', move24hPct: null, quoteAt: null,
+    freshness: 'fresh', source: 'helius',
+  } as const;
+  const holdings = { asOf: 'now', gaps: [], partial: false, items: [holding] } as WalletHoldings;
+  const row: SwapToken = { address: 'So111', symbol: 'SOL', name: 'Wrapped SOL', decimals: 9, balanceAtomic: '2500' };
+  assert.equal(resolveWalletTokenPrefill(prefill, holdings, [row]), row);
+  assert.equal(resolveWalletTokenPrefill(prefill, holdings, []), null);
+  assert.equal(resolveWalletTokenPrefill(prefill, { ...holdings, items: [] }, [row]), null);
+  assert.equal(resolveWalletTokenPrefill({ ...prefill, assetKey: 'native:sol' }, holdings, [row]), null);
+  assert.equal(resolveWalletTokenPrefill(prefill, holdings, [row, { ...row }]), null);
+  const native = { ...holding, assetKey: 'native:sol', kind: 'native' as const };
+  assert.equal(resolveWalletTokenPrefill(prefill, { ...holdings, items: [holding, native] }, [row]), null);
+  const wrappedSol = { ...prefill, assetKey: 'spl:wrapped', kind: 'spl' as const, mint: 'So11111111111111111111111111111111111111112' };
+  const wrappedHolding = { ...holding, mint: wrappedSol.mint };
+  assert.equal(resolveWalletTokenPrefill(wrappedSol, { ...holdings, items: [wrappedHolding] }, [{ ...row, address: wrappedSol.mint }]), null);
 });

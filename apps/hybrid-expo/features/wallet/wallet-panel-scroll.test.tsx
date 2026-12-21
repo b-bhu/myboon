@@ -54,7 +54,7 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
   const holdingsRenders: RenderProps[] = [];
   const holdingsReads: unknown[][] = [];
   const holdingsState = {
-    data: { asOf: '2026-12-21T00:00:00.000Z', gaps: [], partial: false, items: [] },
+    data: { asOf: '2026-12-21T00:00:00.000Z', gaps: [], partial: false, items: [] as unknown[] },
     loading: false,
     error: undefined,
     retry: () => {},
@@ -98,9 +98,24 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
   const actionRenders: RenderProps[] = [];
   // Records what the Move panel is handed, so a test can read its `evmAddress`.
   const moveRenders: RenderProps[] = [];
+  const appViewRenders: RenderProps[] = [];
+  const positionRenders: RenderProps[] = [];
+  const heldTokenRenders: RenderProps[] = [];
   function MovePanel(props: RenderProps) {
     moveRenders.push(props);
     return null;
+  }
+  function AppViewHost(props: RenderProps) {
+    appViewRenders.push(props);
+    return React.createElement('AppView', props);
+  }
+  function WalletPositionHost(props: RenderProps) {
+    positionRenders.push(props);
+    return React.createElement('WalletPosition', props);
+  }
+  function HeldTokensHost(props: RenderProps) {
+    heldTokenRenders.push(props);
+    return React.createElement('HeldTokens', props);
   }
   let actionMounts = 0;
   let actionUnmounts = 0;
@@ -224,13 +239,20 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     '@/features/wallet/components/LegalLinks': { LegalLinks: () => null },
     '@/features/wallet/components/SendPanel': { SendPanel: () => null },
     '@/features/wallet/components/MovePanel': { MovePanel },
+    '@/features/wallet/components/HeldTokens': { HeldTokens: HeldTokensHost },
+    '@/features/wallet/app-view/WalletPosition': { WalletPosition: WalletPositionHost },
     '@/features/wallet/components/PortfolioSection': { PortfolioSection: () => null },
-    '@/features/wallet/app-view/AppView': { AppView: () => null },
+    '@/features/wallet/app-view/AppView': { AppView: AppViewHost },
     // #771: the app-view shell never renders in this harness (nothing selects
     // an app); the reducer stays a pass-through so `wallet-change` syncs bail.
     '@/features/wallet/app-view.state': {
       initialWalletAppView: { walletId: null, selectedApp: null },
-      walletAppViewReducer: (state: unknown) => state,
+      walletAppViewReducer: (state: { selectedApp: string | null; walletId: string | null }, action: { type: string; app?: string; walletId?: string | null }) => {
+        if (action.type === 'select') return { ...state, selectedApp: action.app ?? null };
+        if (action.type === 'back') return { ...state, selectedApp: null };
+        if (action.type === 'wallet-change') return { selectedApp: null, walletId: action.walletId ?? null };
+        return state;
+      },
     },
     '@/features/chain/chain.contract': {},
     '@/features/wallet/wallet.types': {},
@@ -254,6 +276,8 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     ModeSwitchHost,
     Pressable,
     ActionTrayHost,
+    AppViewHost,
+    HeldTokensHost,
     overviewRenders,
     holdingsRenders,
     holdingsReads,
@@ -262,6 +286,9 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     RefreshControl,
     actionRenders,
     moveRenders,
+    appViewRenders,
+    positionRenders,
+    heldTokenRenders,
     scrollCalls,
     pressBack: () => [...backHandlers].some((handler) => handler()),
     get actionMounts() {
@@ -335,6 +362,82 @@ test('closing the tray preserves the same Portfolio scroller and its position', 
   });
   assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
   assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, false);
+});
+
+test('a held token opens in the existing tray and hands its exact identity to Move', async () => {
+  const loaded = loadOverview();
+  const holding = {
+    assetKey: 'spl:mint-a', kind: 'spl', mint: 'mint-a', symbol: 'AAA', quantityRaw: '1234', decimals: 3,
+    valueUsd: null, priceUsd: null, move24hPct: null, quoteAt: null, freshness: 'missing', source: 'helius',
+  };
+  loaded.holdingsState.data.items = [holding];
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(React.createElement(loaded.Overview, overviewProps(1, {
+      chainAddress: (chain: string) => chain === 'solana' ? 'sol-address' : null,
+      hidden: true,
+    })));
+  });
+  const scroll = renderer.root.findByType(loaded.AnimatedScrollView);
+  const holdingsProps = loaded.holdingsRenders.at(-1)!;
+  const renderedSlot = (holdingsProps.renderTokens as (items: unknown[]) => React.ReactNode)([holding]);
+  const slotElement = renderedSlot as React.ReactElement<{ hidden?: boolean; items?: unknown[] }>;
+  assert.equal(slotElement.type, loaded.HeldTokensHost);
+  assert.equal(slotElement.props.hidden, true);
+  assert.equal(slotElement.props.items instanceof Array, true);
+
+  await act(async () => (holdingsProps.onToken as (item: typeof holding) => void)(holding));
+  assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, true);
+  assert.equal(loaded.appViewRenders.length, 0);
+  let detail = loaded.positionRenders.at(-1)!;
+  assert.equal(detail.mint, holding.mint);
+  assert.equal(detail.assetKey, holding.assetKey);
+  assert.equal(detail.holdings, loaded.holdingsState.data);
+  assert.equal(detail.hidden, true);
+  assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
+
+  await act(async () => (detail.onClose as () => void)());
+  assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, false);
+  assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
+  await act(async () => (loaded.holdingsRenders.at(-1)?.onToken as (item: typeof holding) => void)(holding));
+  detail = loaded.positionRenders.at(-1)!;
+  await act(async () => (detail.onMove as (item: typeof holding) => void)(holding));
+  assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode, 'move');
+  assert.equal(loaded.moveRenders.at(-1)?.prefill && (loaded.moveRenders.at(-1)?.prefill as { fromWalletToken: unknown }).fromWalletToken !== undefined, true);
+  assert.equal(JSON.stringify(loaded.moveRenders.at(-1)?.prefill), JSON.stringify({
+    fromWalletToken: {
+      source: 'solana', assetKey: holding.assetKey, kind: holding.kind, mint: holding.mint,
+      quantityRaw: holding.quantityRaw, decimals: holding.decimals,
+    },
+  }));
+  assert.equal(loaded.moveRenders.at(-1)?.holdings, loaded.holdingsState.data);
+  assert.equal(new Set(loaded.holdingsReads.map((read) => JSON.stringify(read))).size, 1);
+});
+
+test('the standalone Spot view keeps the shared holdings and summary and closes before Send', async () => {
+  const loaded = loadOverview();
+  const holding = {
+    assetKey: 'spl:usdc', kind: 'spl', mint: 'usdc-mint', symbol: 'USDC', quantityRaw: '1', decimals: 6,
+    valueUsd: '1', priceUsd: '1', move24hPct: null, quoteAt: null, freshness: 'fresh', source: 'helius',
+  };
+  loaded.holdingsState.data.items = [holding];
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(React.createElement(loaded.Overview, overviewProps(1, {
+      chainAddress: (chain: string) => chain === 'solana' ? 'sol-address' : null,
+      walletSummary: { summary: { apps: { spot: { status: 'ok' } } }, loading: false, error: null, errorStatus: null, retry: () => {} },
+    })));
+  });
+  await act(async () => (loaded.holdingsRenders.at(-1)?.onSelectApp as (app: string) => void)('spot'));
+  const app = loaded.appViewRenders.at(-1)!;
+  assert.equal(app.holdings, loaded.holdingsState.data);
+  assert.equal(app.walletSummary && typeof app.walletSummary, 'object');
+  await act(async () => (app.onOpenSpotMint as (mint: string) => void)(holding.mint));
+  const openedApp = loaded.appViewRenders.at(-1)!;
+  assert.equal(openedApp.selectedSpotMint, holding.mint);
+  await act(async () => (openedApp.onSendFromSpot as () => void)());
+  assert.equal(renderer.root.findAllByType(loaded.AppViewHost).length, 0);
+  assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode, 'send');
 });
 
 test('the overview shares masking and shows the compact header only after its headline scrolls away', async () => {

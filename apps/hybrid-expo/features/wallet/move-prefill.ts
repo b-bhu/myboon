@@ -13,10 +13,24 @@
  */
 
 import { MOVE_APPS, type MoveAppKey, type MoveAppPlace } from './move/move-plan';
+import type { Holding, WalletHoldings } from '@myboon/shared/wallet-summary';
+import type { SwapToken } from '@/features/swap/swap.types';
+
+/** Exact identity of a holding opened from the wallet. Mint alone is not
+ * enough: native SOL and wrapped SOL share a mint. */
+export interface WalletTokenPrefill {
+  source: 'solana';
+  assetKey: string;
+  kind: Holding['kind'];
+  mint: string;
+  quantityRaw: string;
+  decimals: number;
+}
 
 /** The optional prefill input: Move opened with From or To already set. */
 export interface MovePrefill {
   from?: MoveAppKey;
+  fromWalletToken?: WalletTokenPrefill;
   to?: MoveAppKey;
 }
 
@@ -63,4 +77,35 @@ export function movePrefillVerb(state: {
   if (state.to?.prefilled) return 'deposit';
   if (state.from?.prefilled) return 'withdraw';
   return 'move';
+}
+
+/** Planner rows include zero-balance SOL/USDC placeholders. A prefill requires actual units. */
+export function heldMoveSource<T extends { address: string; balanceAtomic?: string }>(
+  rows: readonly T[], mint?: string,
+): T | undefined {
+  return rows.find(row => row.address === mint && /^\d+$/.test(row.balanceAtomic ?? '') &&
+    BigInt(row.balanceAtomic ?? '0') > 0n);
+}
+
+/** Resolve the exact wallet identity against current holdings and Move's
+ * balance feed. A missing or duplicate match stays unavailable. */
+export function resolveWalletTokenPrefill(
+  prefill: WalletTokenPrefill,
+  holdings: WalletHoldings | null | undefined,
+  rows: readonly SwapToken[],
+): SwapToken | null {
+  const identity = holdings?.items.filter((item) =>
+    item.assetKey === prefill.assetKey && item.kind === prefill.kind && item.mint === prefill.mint &&
+    item.quantityRaw === prefill.quantityRaw && item.decimals === prefill.decimals,
+  ) ?? [];
+  if (identity.length !== 1) return null;
+  const holding = identity[0];
+  // Move's source rows are mint keyed. They cannot distinguish native SOL
+  // from wrapped SOL, so a same-mint collision is unavailable until the
+  // source model carries the asset identity through the quote path.
+  if (holdings?.items.some((item) => item.mint === holding.mint && item.assetKey !== holding.assetKey)) return null;
+  if (holding.kind === 'spl' && holding.mint === 'So11111111111111111111111111111111111111112') return null;
+  const matches = rows.filter((row) => row.address === holding.mint && row.balanceAtomic === holding.quantityRaw &&
+    row.decimals === holding.decimals);
+  return matches.length === 1 ? matches[0] : null;
 }

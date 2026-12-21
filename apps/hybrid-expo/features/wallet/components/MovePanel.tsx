@@ -51,8 +51,10 @@ import { useMoveQuote2 } from '../move/useMoveQuote2';
 import { moveTokenRows, walletSolBalanceUi } from '../move/move-token-rows';
 import { moveNotPossibleLine } from '../move/move-errors';
 import type { MoveQuote, MoveQuoteTokens } from '../move/move-quote';
-import { applyMovePrefill, movePrefillVerb, type MovePrefill } from '../move-prefill';
+import { applyMovePrefill, movePrefillVerb, resolveWalletTokenPrefill, type MovePrefill } from '../move-prefill';
 import { useWalletSummary } from '../useWalletSummary';
+import type { WalletHoldings } from '@myboon/shared/wallet-summary';
+import { State, useWalletRead } from './WalletRead';
 
 /**
  * MovePanel — the Move mode body (issue #1049; mock frames "1. Action panel:
@@ -117,6 +119,15 @@ interface SidePick {
 }
 
 const idOf = (place: MovePlace): string => (place.kind === 'app' ? place.app : place.token.address);
+const samePlace = (left: MovePlace, right: MovePlace): boolean => {
+  if (left.kind !== right.kind) return false;
+  if (left.kind === 'app' && right.kind === 'app') return left.app === right.app;
+  if (left.kind === 'token' && right.kind === 'token') {
+    return left.token.address === right.token.address && left.token.decimals === right.token.decimals &&
+      left.token.balanceAtomic === right.token.balanceAtomic;
+  }
+  return false;
+};
 
 /** A held token's balance in UI units, read exactly; null when unknown. */
 function holdingUi(token: SwapToken | null | undefined): number | null {
@@ -312,6 +323,10 @@ export function MovePanel({
   onConnect,
   onBusyChange,
   prefill,
+  holdings,
+  holdingsLoading = false,
+  holdingsError,
+  holdingsRetry,
   sliderRowRef,
   onSliderRowLayout,
   amountFieldRef,
@@ -327,6 +342,11 @@ export function MovePanel({
   onBusyChange?: (busy: boolean) => void;
   /** A side named before Move opened (Deposit fills To, Withdraw fills From). */
   prefill?: MovePrefill;
+  /** Home's shared holdings read for exact token-prefill resolution. */
+  holdings?: WalletHoldings | null;
+  holdingsLoading?: boolean;
+  holdingsError?: string | null;
+  holdingsRetry?: () => void;
   /** #805's keyboard-lift refs, the same ones Swap's composer takes. */
   sliderRowRef?: RefObject<View | null>;
   onSliderRowLayout?: () => void;
@@ -337,6 +357,15 @@ export function MovePanel({
   const wallet = useWallet();
   const poly = usePolymarketWallet();
   const summary = useWalletSummary(solanaAddress, evmAddress);
+  const identityRead = useWalletRead<WalletHoldings>(
+    solanaAddress ?? '',
+    holdings === undefined && prefill?.fromWalletToken && solanaAddress
+      ? `/wallet/holdings?solana=${encodeURIComponent(solanaAddress)}`
+      : null,
+  );
+  const walletTokenRead = holdings === undefined
+    ? identityRead
+    : { data: holdings ?? undefined, loading: holdingsLoading, error: holdingsError ?? undefined, retry: holdingsRetry ?? identityRead.retry };
   // Held tokens: the same balances load Swap uses (`spotClient.getWalletBalances`
   // → `heldTokensFromBalances`, its SOL logo fallback inside); null while it runs.
   const [heldTokens, setHeldTokens] = useState<SwapToken[] | null>(null);
@@ -420,6 +449,14 @@ export function MovePanel({
   // picks (Swap's held-token list keeps its behaviour). While the balances
   // load the lists stay app-only, as shipped.
   const walletTokens = useMemo(() => (heldTokens === null ? [] : moveTokenRows(heldTokens)), [heldTokens]);
+  const resolvedWalletToken = useMemo(() => {
+    const target = prefill?.fromWalletToken;
+    return target ? resolveWalletTokenPrefill(target, walletTokenRead.data, heldTokens ?? []) : null;
+  }, [prefill?.fromWalletToken, walletTokenRead.data, heldTokens]);
+  const walletTokenPrefillLoading = Boolean(prefill?.fromWalletToken) &&
+    (heldTokens === null || walletTokenRead.loading);
+  const walletTokenPrefillUnavailable = Boolean(prefill?.fromWalletToken) && !walletTokenPrefillLoading &&
+    (resolvedWalletToken === null || !walletTokens.some((token) => token.address === resolvedWalletToken.address));
   const sources = useMemo(() => moveSourcesFrom(summary.summary, walletTokens), [summary.summary, walletTokens]);
   const destinations = useMemo(() => moveDestinations(walletTokens), [walletTokens]);
   // Solana USDC as a place, held or not (the default To and a prefill's other
@@ -451,10 +488,12 @@ export function MovePanel({
     () =>
       picks.from ??
       {
-        place: (picks.to?.prefilled ? usdcPlace : defaultFrom === null ? usdcPlace : (defaultFrom.place as MovePlace)),
-        prefilled: false,
+        place: prefill?.fromWalletToken && resolvedWalletToken
+          ? { kind: 'token', token: resolvedWalletToken }
+          : (picks.to?.prefilled ? usdcPlace : defaultFrom === null ? usdcPlace : (defaultFrom.place as MovePlace)),
+        prefilled: Boolean(prefill?.fromWalletToken && resolvedWalletToken),
       },
-    [picks.from, picks.to, defaultFrom, usdcPlace],
+    [picks.from, picks.to, defaultFrom, usdcPlace, prefill?.fromWalletToken, resolvedWalletToken],
   );
   const toPick = useMemo<SidePick>(() => {
     if (picks.to) return picks.to;
@@ -465,7 +504,7 @@ export function MovePanel({
     return { place: fromIsUsdc ? { kind: 'app', app: 'phoenix' } : usdcPlace, prefilled: false };
   }, [picks.to, picks.from, fromPick, usdcPlace]);
 
-  const dataLoading = heldTokens === null || (summary.summary === null && summary.loading);
+  const dataLoading = heldTokens === null || (summary.summary === null && summary.loading) || walletTokenPrefillLoading;
   // Nothing to move: every From balance is 0 (an app's cash, or a listed
   // token's balance — #1063 lists only priced tokens, SOL and USDC).
   const nothingToMove = useMemo(
@@ -478,14 +517,20 @@ export function MovePanel({
   );
 
   const fromOption = useMemo<MoveSourceOption | null>(
-    () => sources.find((option) => idOf(option.place as MovePlace) === idOf(fromPick.place)) ?? null,
-    [sources, fromPick],
+    () => sources.find((option) => {
+      if (prefill?.fromWalletToken && resolvedWalletToken && picks.from === null) {
+        return option.place.kind === 'token' && samePlace(option.place, fromPick.place);
+      }
+      return samePlace(option.place as MovePlace, fromPick.place);
+    }) ?? null,
+    [sources, fromPick, prefill?.fromWalletToken, resolvedWalletToken, picks.from],
   );
   const fromHolding = useMemo<SwapToken | null>(() => {
     const place = fromPick.place;
     if (place.kind !== 'token') return null;
+    if (prefill?.fromWalletToken && resolvedWalletToken && picks.from === null) return resolvedWalletToken;
     return heldTokens?.find((token) => token.address === place.token.address) ?? null;
-  }, [fromPick, heldTokens]);
+  }, [fromPick, heldTokens, prefill?.fromWalletToken, resolvedWalletToken, picks.from]);
   // The amount's unit (USDC for apps) and the From balance in that unit.
   const fromSymbol = fromPick.place.kind === 'app' ? USDC.symbol : fromPick.place.token.symbol;
   const fromToken = fromPick.place.kind === 'app' ? USDC : fromPick.place.token;
@@ -514,6 +559,9 @@ export function MovePanel({
   const solBalanceUi = useMemo<number | null>(() => walletSolBalanceUi(heldTokens), [heldTokens]);
 
   const plan = useMemo<MovePlan>(() => {
+    if (walletTokenPrefillUnavailable && picks.from === null) {
+      return { ok: false, reason: { line: 'Selected token unavailable', strong: 'Choose a held token' } };
+    }
     if (dataLoading) return { ok: false, reason: { line: 'Enter an amount', strong: '' } };
     if (nothingToMove) {
       return { ok: false, reason: { line: 'Not possible · Nothing to move yet', strong: 'Add funds with Receive' } };
@@ -526,7 +574,7 @@ export function MovePanel({
       fromBalanceUi,
       solBalanceUi,
     });
-  }, [dataLoading, nothingToMove, fromPick, toPick, amount, amountUsd, fromBalanceUi, solBalanceUi]);
+  }, [walletTokenPrefillUnavailable, picks.from, dataLoading, nothingToMove, fromPick, toPick, amount, amountUsd, fromBalanceUi, solBalanceUi]);
 
   // The quote hook keys its effect on the plan's identity; the tap-requote
   // copies the plan (same content, new identity) to ask for a fresh quote.
@@ -608,7 +656,7 @@ export function MovePanel({
       const selected = current[side];
       // Re-picking the selected row changes nothing (a prefilled row keeps
       // its tag until ANOTHER row on that side gets picked).
-      if (selected && idOf(selected.place) === id) return current;
+      if (selected && samePlace(selected.place, place)) return current;
       return { ...current, [side]: { place, prefilled: false } };
     });
     if (side === 'from') {
@@ -828,7 +876,7 @@ export function MovePanel({
     list.map((option) => {
       const pick = side === 'from' ? fromPick : toPick;
       const other = side === 'from' ? toPick : fromPick;
-      const selected = idOf(pick.place) === option.id;
+      const selected = samePlace(pick.place, option.place as MovePlace);
       const locked = pick.prefilled && selected;
       const dim =
         side === 'from'
@@ -870,6 +918,7 @@ export function MovePanel({
 
   return (
     <View style={styles.panel} testID="move-panel">
+      {prefill?.fromWalletToken ? <State read={walletTokenRead} /> : null}
       <View style={styles.bay}>
         {/* The header row (mock grid): the two columns and the empty gutter. */}
         <View style={styles.bayHead}>

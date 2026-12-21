@@ -22,24 +22,28 @@ import { Image } from 'expo-image';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { swapTheme as color } from '@/features/swap/swap.theme';
-import { useWalletSummary } from '@/features/wallet/useWalletSummary';
 import { tokens as theme } from '@/theme';
 import { spotTokenList } from './spot-token-list';
+import type { WalletSummary } from '@myboon/shared/wallet-summary';
 
 export const SpotTokenList = memo(function SpotTokenList({
-  solana,
-  evm,
+  summary,
+  loading = false,
+  error,
+  retry,
   onSwap,
+  onOpenToken,
 }: {
-  solana: string | null;
-  evm: string | null;
+  summary: WalletSummary | null;
+  loading?: boolean;
+  error?: string | null;
+  retry?: () => void;
   /** The Wallet's `setSwapFromSpot` (#906): fills the pay card and selects Swap. */
   onSwap: (mint: string) => void;
+  onOpenToken?: (mint: string) => void;
 }) {
-  const { summary, loading } = useWalletSummary(solana, evm);
   const list = spotTokenList(summary);
   const router = useRouter();
-  const unpriced = summary?.apps.spot.summary?.tokens.filter(t=>t.valueUsd===null||t.valueUsd<1)??[];
 
   return (
     <ScrollView
@@ -66,7 +70,7 @@ export const SpotTokenList = memo(function SpotTokenList({
           {list.rows.map((row,index) => (
             <View key={row.mint+index} style={styles.row}>
               <Pressable style={styles.rowLeft} accessibilityRole="button" accessibilityLabel={'Open '+row.symbol}
-                onPress={()=>router.push(holdingHref(row.mint))}>
+                onPress={()=>onOpenToken ? onOpenToken(row.mint) : router.push(holdingHref(row.mint))}>
                 {row.iconUrl ? (
                   <Image source={row.iconUrl} style={styles.icon} contentFit="cover" />
                 ) : (
@@ -110,11 +114,11 @@ export const SpotTokenList = memo(function SpotTokenList({
       ) : (
         <Text style={styles.empty}>Nothing to show until Spot loads.</Text>
       )}
-      {unpriced.length?<Text style={styles.note}>Small and unpriced holdings</Text>:null}
-      {unpriced.map((t,i)=><Pressable key={t.mint+i} style={styles.row} accessibilityRole="button"
-        onPress={()=>router.push(holdingHref(t.mint))}>
-        <Text style={styles.symbol}>{t.symbol??t.mint}</Text><Text style={styles.value}>{t.balance??'—'}</Text>
-      </Pressable>)}
+      {error && !loading ? (
+        <Pressable accessibilityRole="button" onPress={retry} style={styles.retry}>
+          <Text style={styles.note}>{summary ? 'Showing previous Spot data · Retry' : 'Spot unavailable · Retry'}</Text>
+        </Pressable>
+      ) : null}
       <Text style={styles.note}>Swap opens Swap mode here with the token filled in.</Text>
     </ScrollView>
   );
@@ -151,4 +155,5 @@ const styles = StyleSheet.create({
   skeletonBar: { width: 72, height: 14, borderRadius: 4 },
   empty: { color: color.dim, fontSize: 13, textAlign: 'center', paddingVertical: 24 },
   note: { color: color.dim, fontSize: 11, textAlign: 'center' },
+  retry: { alignSelf: 'center', padding: 10 },
 });

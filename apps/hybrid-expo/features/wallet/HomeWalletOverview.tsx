@@ -28,7 +28,9 @@ import {
   type WalletSourcesState,
   type WalletTotals,
 } from '@/features/wallet/wallet.types';
-import type { WalletHoldings } from '@myboon/shared/wallet-summary';
+import type { Holding, WalletHoldings } from '@myboon/shared/wallet-summary';
+import { HeldTokens } from '@/features/wallet/components/HeldTokens';
+import { WalletPosition } from '@/features/wallet/app-view/WalletPosition';
 
 const MemoActionPanel = memo(WalletActionPanel);
 const MemoModeSwitch = memo(WalletModeSwitch);
@@ -161,9 +163,13 @@ export function HomeWalletOverview({
   // bumps nothing and the mounted run is left untouched.
   const [moveHandoff, setMoveHandoff] = useState(0);
   const [tradeBusy, setTradeBusy] = useState(false);
+  const [selectedSpotMint, setSelectedSpotMint] = useState<string | null>(null);
+  const [selectedSpotAssetKey, setSelectedSpotAssetKey] = useState<string | null>(null);
+  const [selectedHoldingKey, setSelectedHoldingKey] = useState<string | null>(null);
   const handledPrefillMint = useRef<string | null>(null);
   const handledOpenApp = useRef<string | null>(null);
   const setMode = useCallback((next: WalletActionMode) => {
+    setSelectedHoldingKey(null);
     setSwapPrefill(null);
     setMovePrefill(null);
     setModeState((current) => (current === next ? null : next));
@@ -216,6 +222,9 @@ export function HomeWalletOverview({
       setModeState(null);
       setSwapPrefill(null);
       setMovePrefill(null);
+      setSelectedSpotMint(null);
+      setSelectedSpotAssetKey(null);
+      setSelectedHoldingKey(null);
     }
   }, [walletId]);
 
@@ -257,14 +266,16 @@ export function HomeWalletOverview({
   // (TP/SL, Manage, cash-out) is an RN Modal: its dialog takes Back first, as
   // today, and this handler never sees that press.
   useEffect(() => {
-    if (Platform.OS !== 'android' || !active || (!appView.selectedApp && mode === null)) return;
+    if (Platform.OS !== 'android' || !active || (!appView.selectedApp && mode === null && selectedHoldingKey === null)) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (appView.selectedApp) appViewDispatch({ type: 'back' });
+      if (tradeBusy) return true;
+      if (selectedHoldingKey) setSelectedHoldingKey(null);
+      else if (appView.selectedApp) appViewDispatch({ type: 'back' });
       else if (!tradeBusy) setModeState(null);
       return true;
     });
     return () => subscription.remove();
-  }, [active, appView.selectedApp, mode, tradeBusy]);
+  }, [active, appView.selectedApp, mode, tradeBusy, selectedHoldingKey]);
 
   // #1065: the Polymarket app view's strip (via AppView's onOpenMove) opens
   // Move with the prefill and the view closes alongside (the inline handler
@@ -285,6 +296,39 @@ export function HomeWalletOverview({
     },
     [tradeBusy],
   );
+
+  const openHolding = useCallback((item: Holding) => {
+    if (tradeBusy) return;
+    setSelectedHoldingKey(item.assetKey);
+  }, [tradeBusy]);
+  const openSpotMint = useCallback((mint: string) => {
+    if (tradeBusy) return;
+    setSelectedSpotMint(mint);
+    const matches = holdingsRead.data?.items.filter((item) => item.mint === mint) ?? [];
+    setSelectedSpotAssetKey(matches.length === 1 ? matches[0]!.assetKey : null);
+  }, [tradeBusy, holdingsRead.data]);
+  const openMoveFromHolding = useCallback((item: Holding) => {
+    if (tradeBusy) return;
+    setSelectedHoldingKey(null);
+    setSelectedSpotMint(null);
+    setSelectedSpotAssetKey(null);
+    openMoveWithPrefill({
+      fromWalletToken: {
+        source: 'solana', assetKey: item.assetKey, kind: item.kind, mint: item.mint,
+        quantityRaw: item.quantityRaw, decimals: item.decimals,
+      },
+    });
+  }, [openMoveWithPrefill, tradeBusy]);
+  const runSpotAction = useCallback((action: 'send' | 'receive') => {
+    if (tradeBusy) return;
+    appViewDispatch({ type: 'back' });
+    setSelectedHoldingKey(null);
+    setSelectedSpotMint(null);
+    setSelectedSpotAssetKey(null);
+    setMode(action);
+  }, [tradeBusy, setMode]);
+  const selectedHolding = holdingsRead.data?.items.find((item) => item.assetKey === selectedHoldingKey) ?? null;
+  const tokenDetailOpen = selectedHolding !== null || (appView.selectedApp === 'spot' && selectedSpotMint !== null);
 
   const setRefreshAtTop = useCallback((atTop: boolean) => setRefreshAllowed(atTop), []);
   const setHoldingsPosition = useCallback((atHoldings: boolean) => {
@@ -329,7 +373,10 @@ export function HomeWalletOverview({
     },
     onOpenMove: openMoveWithPrefill,
     onToggle: toggleHoldingsView,
-    onToken: () => {},
+    onToken: openHolding,
+    renderTokens: (items) => (
+      <HeldTokens items={items} summary={walletSummary.summary} hidden={hidden} open={openHolding} />
+    ),
     onFocus: setHoldingsFocus,
     holdingsInView,
   });
@@ -344,10 +391,11 @@ export function HomeWalletOverview({
   useEffect(() => {
     const leavingWallet = wasActive.current && !active;
     wasActive.current = active;
-    if (!active && !tradeBusy && !prefillMint && !openApp && (leavingWallet || mode !== null)) {
+    if (!active && !tradeBusy && !prefillMint && !openApp && (leavingWallet || mode !== null || selectedHoldingKey !== null)) {
       setModeState(null);
+      setSelectedHoldingKey(null);
     }
-  }, [active, tradeBusy, prefillMint, openApp, mode]);
+  }, [active, tradeBusy, prefillMint, openApp, mode, selectedHoldingKey]);
 
   return (
     <View style={styles.wallet}>
@@ -356,9 +404,9 @@ export function HomeWalletOverview({
         style={styles.panelScroll}
         scrollEnabled={active && !tradeBusy}
         stickyHeaderIndices={[1]}
-        pointerEvents={mode === null ? 'auto' : 'none'}
-        accessibilityElementsHidden={mode !== null}
-        importantForAccessibility={mode !== null ? 'no-hide-descendants' : 'auto'}
+        pointerEvents={mode === null && !tokenDetailOpen ? 'auto' : 'none'}
+        accessibilityElementsHidden={mode !== null || tokenDetailOpen}
+        importantForAccessibility={mode !== null || tokenDetailOpen ? 'no-hide-descendants' : 'auto'}
         showsVerticalScrollIndicator={false}
         scrollEventThrottle={16}
         onScroll={onAccountScroll}
@@ -428,23 +476,49 @@ export function HomeWalletOverview({
       </Animated.ScrollView>
       <View
         style={[styles.actionDock, !active && styles.actionDockInactive]}
-        pointerEvents={mode === null ? 'auto' : 'none'}
-        accessibilityElementsHidden={mode !== null}
-        importantForAccessibility={mode !== null ? 'no-hide-descendants' : 'auto'}
+        pointerEvents={mode === null && !tokenDetailOpen ? 'auto' : 'none'}
+        accessibilityElementsHidden={mode !== null || tokenDetailOpen}
+        importantForAccessibility={mode !== null || tokenDetailOpen ? 'no-hide-descendants' : 'auto'}
       >
         <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={setMode} />
       </View>
       <ActionTray
-        visible={mode !== null && (active || tradeBusy)}
-        title={mode ? `${mode[0].toUpperCase()}${mode.slice(1)}` : 'Wallet actions'}
+        visible={(mode !== null || selectedHolding !== null) && (active || tradeBusy)}
+        title={mode ? `${mode[0].toUpperCase()}${mode.slice(1)}` : selectedHolding?.symbol ?? 'Wallet actions'}
         onDismiss={() => {
-          if (!tradeBusy) setModeState(null);
+          if (!tradeBusy) {
+            setModeState(null);
+            setSelectedHoldingKey(null);
+          }
         }}
         locked={tradeBusy}
         keyboardHandledByParent
-        footer={<MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={setMode} />}
+        footer={selectedHolding ? undefined : <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={setMode} />}
       >
-        {!solanaConnected && chains.length === 0 ? (
+        {selectedHolding && mode === null ? (
+          <WalletPosition
+            solana={solanaAddress}
+            mint={selectedHolding.mint}
+            assetKey={selectedHolding.assetKey}
+            holdings={holdingsRead.data ?? null}
+            holdingsLoading={holdingsRead.loading}
+            holdingsError={holdingsRead.error ?? null}
+            retry={holdingsRead.retry}
+            hidden={hidden}
+            busy={tradeBusy}
+            onClose={() => {
+              if (!tradeBusy) setSelectedHoldingKey(null);
+            }}
+            onSwap={(mint) => {
+              if (tradeBusy) return;
+              setSelectedHoldingKey(null);
+              setSwapFromSpot(mint);
+            }}
+            onMove={openMoveFromHolding}
+            onSend={() => runSpotAction('send')}
+            onReceive={() => runSpotAction('receive')}
+          />
+        ) : !solanaConnected && chains.length === 0 ? (
           <WalletNotConnectedPanel onConnect={onConnect} />
         ) : mode === 'send' ? (
           <SendPanel
@@ -466,6 +540,10 @@ export function HomeWalletOverview({
             onConnect={onConnect}
             onBusyChange={setTradeBusy}
             prefill={movePrefill ?? undefined}
+            holdings={holdingsRead.data ?? null}
+            holdingsLoading={holdingsRead.loading}
+            holdingsError={holdingsRead.error ?? null}
+            holdingsRetry={holdingsRead.retry}
             sliderRowRef={sliderRowRef}
             onSliderRowLayout={onSliderRowLayout}
             amountFieldRef={amountFieldRef}
@@ -488,15 +566,50 @@ export function HomeWalletOverview({
           app={appView.selectedApp}
           solana={chainAddress('solana')}
           evm={summaryEvm}
-          onBack={() => appViewDispatch({ type: 'back' })}
-          onSwapFromSpot={(mint) => {
+          onBack={() => {
+            if (tradeBusy) return;
+            setSelectedSpotMint(null);
+            setSelectedSpotAssetKey(null);
             appViewDispatch({ type: 'back' });
+          }}
+          onSwapFromSpot={(mint) => {
+            if (tradeBusy) return;
+            appViewDispatch({ type: 'back' });
+            setSelectedSpotMint(null);
+            setSelectedSpotAssetKey(null);
             setSwapFromSpot(mint);
           }}
           onOpenMove={(prefill) => {
+            if (tradeBusy) return;
             appViewDispatch({ type: 'back' });
+            setSelectedSpotMint(null);
+            setSelectedSpotAssetKey(null);
             openMoveWithPrefill(prefill);
           }}
+          holdings={holdingsRead.data ?? null}
+          holdingsLoading={holdingsRead.loading}
+          hidden={hidden}
+          walletSummary={walletSummary.summary}
+          walletSummaryLoading={walletSummary.loading}
+          walletSummaryError={walletSummary.error}
+          retryWalletSummary={retryWalletData}
+          selectedSpotMint={appView.selectedApp === 'spot' ? selectedSpotMint : null}
+          selectedSpotAssetKey={selectedSpotAssetKey}
+          onOpenSpotMint={openSpotMint}
+          onCloseSpotToken={() => {
+            if (!tradeBusy) {
+              setSelectedSpotMint(null);
+              setSelectedSpotAssetKey(null);
+            }
+          }}
+          onMoveFromSpot={(item) => {
+            if (tradeBusy) return;
+            appViewDispatch({ type: 'back' });
+            openMoveFromHolding(item);
+          }}
+          onSendFromSpot={() => runSpotAction('send')}
+          onReceiveFromSpot={() => runSpotAction('receive')}
+          tradeBusy={tradeBusy}
           style={styles.appViewOverlay}
         />
       ) : null}
