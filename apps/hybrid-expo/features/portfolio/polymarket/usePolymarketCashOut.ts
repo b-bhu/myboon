@@ -8,7 +8,7 @@
  * order via the CLOB and flags the activity as stale when the refresh fails.
  */
 
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 
 import {
@@ -136,9 +136,14 @@ export function usePolymarketCashOut({
     }
   }, [cancellingId, poly.client, setActivityFreshness, setOpenOrders]);
 
+  const collecting = useRef(false);
+  const redeemed = useRef(new Set<string>());
   async function collect(position: PortfolioPosition) {
     const id = positionKey(position);
-    if (actionsDisabled || !poly.client || redeemingId) return;
+    const settlement = position.proxyWallet + ':' + position.conditionId;
+    if (actionsDisabled || !poly.client || redeemingId || collecting.current ||
+      redeemed.current.has(settlement) || !(position.currentValue > 0)) return;
+    collecting.current = true;
     setRedeemingId(id);
     setRedeemError(null);
     try {
@@ -146,11 +151,13 @@ export function usePolymarketCashOut({
         conditionId: position.conditionId,
       });
       if (!result.ok) throw new Error(result.error || 'Collect failed');
+      redeemed.current.add(settlement);
       await loadPortfolio();
     } catch (error) {
       logRedeemError('profile-positions-tab', error, position);
       setRedeemError({ id, message: formatRedeemError(error) });
     } finally {
+      collecting.current = false;
       setRedeemingId(null);
     }
   }

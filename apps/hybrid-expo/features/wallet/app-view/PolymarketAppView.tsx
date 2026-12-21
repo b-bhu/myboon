@@ -35,6 +35,7 @@ import { truncateUsd } from '@/features/polymarket/formatPolymarketMoney';
 import { WithdrawModal } from '@/components/polymarket/WithdrawModal';
 import { getPolymarketMarketHref } from '@/features/polymarket/polymarket.navigation';
 import type { MovePrefill } from '@/features/wallet/move-prefill';
+import { OutcomeCards } from './OutcomeCards';
 import { PolymarketAppTop } from './PolymarketAppTop';
 import {
   buildPolymarketActivityItems,
@@ -69,10 +70,12 @@ import type {
 import { semantic } from '@/theme';
 
 export function PolymarketAppView({
+  compact = false,
   solana,
   evm,
   onOpenMove,
 }: {
+  compact?: boolean;
   solana: string | null;
   evm: string | null;
   /** #1065: the strip hands Move the Polymarket prefill; AppView passes the Wallet's open-Move path. */
@@ -223,7 +226,7 @@ export function PolymarketAppView({
     accountState,
   });
   // `refresh` reloads every open quote; the cash-out sheet's Retry uses it (#846).
-  const { quotes: sellQuotes, booksByAsset: sellQuoteBooks, refresh: refreshSellQuotes } = usePositionSellQuotes(positions);
+  const { quotes: sellQuotes, booksByAsset: sellQuoteBooks, refresh: refreshSellQuotes } = usePositionSellQuotes(compact ? portfolio?.openOutcomes ?? [] : positions);
 
   const cashOut = usePolymarketCashOut({
     poly,
@@ -355,7 +358,21 @@ export function PolymarketAppView({
   ]);
 
   return (
-    <View style={styles.screen} testID="polymarket-app-view">
+    <View style={compact ? undefined : styles.screen} testID="polymarket-app-view">
+      {compact ? (
+        portfolioVisible && portfolio && portfolio.address.toLowerCase() === poly.client?.account.wallet.toLowerCase() ? (
+          <OutcomeCards key={walletScopedKey}
+            cash={cashBalance} ready={portfolio.summary.readyToCollect ?? redeemablePositions.reduce((sum,p)=>sum+Math.max(0,p.currentValue??0),0)}
+            positions={portfolio.openOutcomes ?? []} redeemablePositions={redeemablePositions}
+            sellQuotes={sellQuotes} onCashOut={cashOut.handleCashOut}
+            redeemingId={cashOut.redeemingId} redeemError={cashOut.redeemError}
+            onCollect={cashOut.collect} polyClient={poly.client}
+            move={handleOpenMoveWithdraw} retry={onRefresh}
+            warning={activityFreshness.error ?? (activityFreshness.stale ? 'Positions may be stale' : null)}
+            actionsDisabled={actionsDisabled || portfolioLoading || refreshing}
+          />
+        ) : <Text style={polyStyles.showingNote} onPress={onRefresh}>{portfolioLoading?'Loading…':'Positions unavailable · Retry'}</Text>
+      ) : (
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
@@ -385,6 +402,7 @@ export function PolymarketAppView({
         <PortfolioTabBar tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
         <PortfolioTabBody tabKey={activeTab} tab={tabs[activeTab]} />
       </ScrollView>
+      )}
 
       {poly.polygonAddress && poly.client && solanaAddress && (
         <WithdrawModal

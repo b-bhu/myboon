@@ -16,6 +16,7 @@ import type { MovePrefill } from '../move-prefill';
 import { appSummaryLines } from '../wallet-portfolio.rows';
 import { useMeteoraPositions } from '../app-view/useMeteoraPositions';
 import { useMeteoraPoolsMeta } from '../app-view/useMeteoraPoolsMeta';
+import { PolymarketAppView } from '../app-view/PolymarketAppView';
 import { Link, h, usd, LiquidityCards } from '../app-view/HoldingCards';
 
 const names = {
@@ -63,6 +64,7 @@ export function useHoldings(props: Props) {
     holdings,
     hidden,
     onFocus,
+    onOpenMove,
     onSelectApp,
     onToggle,
     renderTokens,
@@ -199,6 +201,9 @@ export function useHoldings(props: Props) {
           ) : (
             <Text style={h.note}>Token details unavailable</Text>
           ))}
+        {!hidden && id === 'polymarket' && (
+          <PolymarketAppView compact solana={solana} evm={evm} onOpenMove={onOpenMove} />
+        )}
         {!hidden && id === 'meteora' && (
           <LiquidityCards
             read={lp}
