@@ -25,6 +25,7 @@ export function quantities(open:bigint,close:bigint,deltas:(bigint|null)[]){
 async function spot(q:Query,step:number,gaps:string[]){
   const client=q.io.coingecko
   if(!client){gaps.push('Historical prices unavailable');return []}
+  const marketClient=client
   const [balances,history]=await Promise.all([helius(q,'balances',{limit:'100'}),helius(q,'history',{limit:'100',tokenAccounts:'balanceChanged'})])
   if(!Array.isArray(balances.balances)||!Array.isArray(history.data)||balances.pagination?.hasMore!==false||
     history.pagination?.hasMore!==false||history.data.some((r:any)=>r.error===null&&!r.balanceChanges?.length)){
@@ -59,7 +60,7 @@ async function spot(q:Query,step:number,gaps:string[]){
       })
       quantities(BigInt(first.balanceRaw),BigInt(last.balanceRaw),deltas)?.forEach((n,i)=>measured.set(closes[i+1],n))
     }
-    const marks=await readHistory(client,{instrument:mint===native?'coin:solana':'solana:token:'+mint,
+    const marks=await readHistory(marketClient,{instrument:mint===native?'coin:solana':'solana:token:'+mint,
       interval:q.interval,from:q.from,to:q.to,currency:'USD'},Date.now()).catch(()=>null)
     return {mint,measured,scale:first?.decimals??last?.decimals,marks:new Map(marks?.points.map(p=>[Date.parse(p.time),String(p.close)]))}
   }
