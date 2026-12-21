@@ -1,5 +1,5 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type {
@@ -8,10 +8,12 @@ import type {
   WalletHistorySource,
 } from '@myboon/shared/wallet-summary';
 import { swapTheme as color } from '@/features/swap/swap.theme';
+import { ActionTray } from '@/components/ui/ActionTray';
 import {
   activityDays,
   assetName,
   activityTitle,
+  matchingFee,
   mergeHistory,
   monthWindows,
   quantity,
@@ -88,6 +90,58 @@ function amount(e: WalletActivityEvent, hidden: boolean) {
     .map((l) => (hidden ? '••••' : quantity(l.deltaRaw, l.decimals, true)) + ' ' + assetName(l.assetKey))
     .join('\n');
 }
+type ReceiptState = { event: WalletActivityEvent; events: WalletActivityEvent[] };
+function Receipt({
+  receipt,
+  hidden,
+  close,
+  restoreFocusRef,
+}: {
+  receipt: ReceiptState | null;
+  hidden: boolean;
+  close: () => void;
+  restoreFocusRef: React.RefObject<View | null>;
+}) {
+  const event = receipt?.event;
+  const fee = event ? matchingFee(event, receipt.events) : undefined;
+  return (
+    <ActionTray
+      visible={!!event}
+      title={event ? activityTitle(event) : 'Activity'}
+      onDismiss={close}
+      restoreFocusRef={restoreFocusRef}
+      compact
+    >
+      {event ? (
+        <View style={s.panel}>
+          <Text style={s.title}>
+            {event.status} · {event.sources.join(' + ')}
+          </Text>
+          <Text style={s.note}>{new Date(event.at).toLocaleString()}</Text>
+          {event.legs.length ? (
+            <Text style={s.title}>{amount(event, hidden)}</Text>
+          ) : (
+            <Text style={s.note}>Exact changes unavailable</Text>
+          )}
+          {fee ? <Text style={s.body}>Network fee · {amount(fee, hidden)}</Text> : null}
+          {event.tx ? (
+            <Text selectable style={s.note}>
+              Transaction{'\n'}
+              {hidden ? '••••' : event.tx}
+            </Text>
+          ) : null}
+          {event.executionId ? (
+            <Text selectable style={s.note}>
+              Event{'\n'}
+              {hidden ? '••••' : event.executionId}
+            </Text>
+          ) : null}
+          <Action label="Done" onPress={close} />
+        </View>
+      ) : null}
+    </ActionTray>
+  );
+}
 function Timeline({
   month,
   filter,
@@ -96,7 +150,20 @@ function Timeline({
   solana,
   evm,
   hidden,
-}: Props & { month: Date; filter: string; search: string; clear: () => void }) {
+  receiptOpen,
+  onReceiptOpen,
+}: Props & {
+  month: Date;
+  filter: string;
+  search: string;
+  clear: () => void;
+  receiptOpen: boolean;
+  onReceiptOpen: (
+    event: WalletActivityEvent,
+    events: WalletActivityEvent[],
+    restoreFocusRef: React.RefObject<View | null>,
+  ) => void;
+}) {
   const windows = useMemo(
     () =>
       monthWindows(month).flatMap((period) =>
@@ -109,6 +176,8 @@ function Timeline({
   );
   const [pages, setPages] = useState<Record<string, WalletActivityPage>>({});
   const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const rowsById = useRef(new Map<string, View>());
+  const receiptOrigin = useRef<View | null>(null);
   const onPage = useMemo(
     () => (key: string, page?: WalletActivityPage) =>
       setPages((prev) => {
@@ -130,6 +199,8 @@ function Timeline({
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingHorizontal: 17, paddingBottom: 40 }}
+        importantForAccessibility={receiptOpen ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={receiptOpen}
       >
         <Text style={s.note}>
           Search covers loaded records only. {covered ? '' : 'History may be incomplete.'}
@@ -155,7 +226,22 @@ function Timeline({
             </Pressable>
             {!closed[day] &&
               rows.map((e) => (
-                <View key={e.id} style={[s.row, { minHeight: 68, paddingVertical: 8 }]}>
+                <Pressable
+                  key={e.id}
+                  ref={(ref) => {
+                    if (ref) rowsById.current.set(e.id, ref as unknown as View);
+                    else rowsById.current.delete(e.id);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${activityTitle(e)} · ${e.venue ?? e.sources.join(' · ')} · ${new Date(e.at).toLocaleString()}`}
+                  style={[s.row, { minHeight: 68, paddingVertical: 8 }]}
+                  onPress={() => {
+                    if (e.status === 'confirmed') {
+                      receiptOrigin.current = rowsById.current.get(e.id) ?? null;
+                      onReceiptOpen(e, events, receiptOrigin);
+                    }
+                  }}
+                >
                   <View style={{ backgroundColor: color.card, padding: 8, borderRadius: 20 }}>
                     <MaterialIcons
                       name={
@@ -183,7 +269,7 @@ function Timeline({
                   >
                     {amount(e, hidden)}
                   </Text>
-                </View>
+                </Pressable>
               ))}
           </View>
         ))}
@@ -214,6 +300,15 @@ function Timeline({
 
 function Activity(props: Props) {
   const insets = useSafeAreaInsets();
+  const restoreFocusRef = useRef<View | null>(null);
+  const [receipt, setReceipt] = useState<ReceiptState | null>(null);
+  const openReceipt = useCallback(
+    (event: WalletActivityEvent, events: WalletActivityEvent[], originRef: React.RefObject<View | null>) => {
+      restoreFocusRef.current = originRef.current;
+      setReceipt({ event, events });
+    },
+    [],
+  );
   const [search, setSearch] = useState('');
   const [finding, find] = useState(false);
   const [filter, setFilter] = useState('All');
@@ -224,9 +319,18 @@ function Activity(props: Props) {
   const forward = (now.getFullYear() - month.getFullYear()) * 12 + now.getMonth() - month.getMonth();
   const shift = (n: number) => new Date(month.getFullYear(), month.getMonth() + Math.min(n, forward), 1);
   return (
-    <Modal visible onRequestClose={props.onClose} statusBarTranslucent>
+    <Modal
+      visible
+      onRequestClose={() => {
+        if (receipt) setReceipt(null);
+        else props.onClose();
+      }}
+      statusBarTranslucent
+    >
       <View
         accessibilityViewIsModal
+        importantForAccessibility={receipt ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={!!receipt}
         style={{ flex: 1, backgroundColor: color.navy, paddingTop: insets.top, paddingBottom: insets.bottom }}
       >
         <View style={[s.row, { minHeight: 60, paddingHorizontal: 14 }]}>
@@ -331,8 +435,16 @@ function Activity(props: Props) {
             setSearch('');
             setFilter('All');
           }}
+          receiptOpen={!!receipt}
+          onReceiptOpen={openReceipt}
         />
       </View>
+      <Receipt
+        receipt={receipt}
+        hidden={props.hidden}
+        close={() => setReceipt(null)}
+        restoreFocusRef={restoreFocusRef}
+      />
     </Modal>
   );
 }
