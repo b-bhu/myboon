@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { WalletEvent } from '@myboon/shared/wallet-summary';
-import { activityDays, mergeHistory, monthWindows, quantity, walletWindow } from './wallet-history';
+import {
+  activityDays,
+  matchingFee,
+  mergeHistory,
+  monthWindows,
+  quantity,
+  walletWindow,
+} from './wallet-history';
 test('overlapping pages preserve grouped events and exact quantities', () => {
   const row = { id: 'a', at: '2026-01-01T00:00:00Z' } as WalletEvent;
   assert.equal(mergeHistory([row], [row, { ...row, id: 'b' }]).length, 2);
@@ -45,4 +52,7 @@ test('local midnight, search, distinct fills and exact fee linkage', () => {
   );
   assert.equal(activityDays(rows, 'Transfers', '').size, 0);
   assert.equal(activityDays(rows, 'All', 'abc', true).size, 0);
+  assert.equal(matchingFee(event, rows), fee);
+  assert.equal(matchingFee({ ...event, tx: undefined }, rows), undefined);
+  assert.equal(matchingFee(fee, rows), undefined);
 });

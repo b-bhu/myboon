@@ -15,8 +15,9 @@ import { activityDays } from './wallet-history';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const host = (name: string) => {
-  const Host = (props: Record<string, unknown>) =>
-    React.createElement(name, props, props.children as React.ReactNode);
+  const Host = React.forwardRef<unknown, Record<string, unknown>>((props, ref) =>
+    React.createElement(name, { ...props, ref }, props.children as React.ReactNode),
+  );
   Host.displayName = `Stub${name}`;
   return Host;
 };
@@ -56,6 +57,7 @@ function loadActivity() {
   }).outputText;
   const exports: Record<string, unknown> = {};
   const requests: string[] = [];
+  const trayProps: Record<string, unknown>[] = [];
   const pageCache = new Map<string, WalletActivityPage>();
   const eventsByAddress = new Map<string, WalletActivityEvent[]>();
   const native = {
@@ -93,7 +95,12 @@ function loadActivity() {
         const sourceName = params.get('source') ?? 'spot';
         pageCache.set(url, {
           source: sourceName as WalletHistorySource,
-          events: eventsByAddress.get(address) ?? [],
+          events: (eventsByAddress.get(address) ?? []).filter(
+            (event) =>
+              event.sources.some((source) => source.toLowerCase() === sourceName) &&
+              Date.parse(event.at) >= Date.parse(params.get('from') ?? '') &&
+              Date.parse(event.at) < Date.parse(params.get('to') ?? ''),
+          ),
           coverage: 'complete',
           gaps: [],
           nextCursor: null,
@@ -106,8 +113,23 @@ function loadActivity() {
       return { data: pageCache.get(url), error: null, loading: false, retry: () => {} };
     },
   };
+  const actionTray = {
+    ActionTray: ({ children, visible, ...props }: Record<string, unknown>) => {
+      trayProps.push({ ...props, visible });
+      return visible
+        ? React.createElement('ActionTray', { ...props, visible }, children as React.ReactNode)
+        : null;
+    },
+  };
   const walletHistory = {
     activityDays,
+    matchingFee: (event: WalletActivityEvent, events: WalletActivityEvent[]) =>
+      event.tx && event.kind !== 'fee' && event.status === 'confirmed'
+        ? events.find(
+            (fee) =>
+              fee.status === 'confirmed' && fee.kind === 'fee' && fee.tx === event.tx && fee.id !== event.id,
+          )
+        : undefined,
     assetName: (key: string) => (key.includes('native') ? 'SOL' : key),
     activityTitle: (event: WalletActivityEvent) => event.action ?? 'Activity',
     mergeHistory: <T extends { id: string; at: string }>(before: T[], page: T[]) =>
@@ -134,6 +156,7 @@ function loadActivity() {
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     '@expo/vector-icons/MaterialIcons': vectorIcons,
     '@/features/swap/swap.theme': theme,
+    '@/components/ui/ActionTray': actionTray,
     './WalletRead': walletRead,
     '../wallet-history': walletHistory,
   };
@@ -151,6 +174,7 @@ function loadActivity() {
     }>,
     requests,
     eventsByAddress,
+    trayProps,
   };
 }
 function textNodes(renderer: ReturnType<typeof create>) {
@@ -267,6 +291,131 @@ test('same-signature confirmed fills remain separate while duplicate event IDs m
   ];
   const groups = activityDays(events, 'Trades', '', false);
   assert.equal([...groups.values()].flat().length, 2);
+});
+
+test('receipt tray shows only verified event evidence, fee once, and back closes only receipt', async () => {
+  const { Component, eventsByAddress, requests, trayProps } = loadActivity();
+  const first = { ...row('fill-a', now.toISOString(), 'shared-signature'), executionId: 'action-a' };
+  const second = {
+    ...row('fill-b', new Date(Date.now() - 60_000).toISOString(), 'shared-signature'),
+    executionId: 'action-b',
+  };
+  const fee: WalletActivityEvent = {
+    ...row('network-fee', now.toISOString(), 'shared-signature'),
+    kind: 'fee',
+    action: 'Network fee',
+    trade: false,
+    legs: [{ assetKey: first.legs[0].assetKey, deltaRaw: '-5000', decimals: 9 }],
+  };
+  const venueOnly: WalletActivityEvent = {
+    ...row('venue-only', now.toISOString(), ''),
+    kind: 'unknown',
+    action: 'Collateral adjustment',
+    tx: undefined,
+    executionId: undefined,
+    legs: [],
+  };
+  const ambiguous: WalletActivityEvent = {
+    ...row('ambiguous', now.toISOString(), 'uncertain'),
+    status: 'ambiguous',
+  };
+  eventsByAddress.set('wallet-a', [first, second, fee, venueOnly, ambiguous]);
+  let closed = 0;
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => {
+    renderer = create(
+      React.createElement(Component, {
+        solana: 'wallet-a',
+        evm: null,
+        hidden: false,
+        onClose: () => {
+          closed += 1;
+        },
+      }),
+    );
+  });
+  const before = new Set(requests).size;
+  const firstRow = renderer.root.findByProps({
+    accessibilityLabel: `Swap · Phoenix · ${new Date(first.at).toLocaleString()}`,
+  });
+  await act(async () => {
+    firstRow.props.onPress();
+  });
+  let tray = renderer.root.findByType('ActionTray' as never);
+  assert.equal(tray.props.visible, true);
+  const restoreFocusRef = tray.props.restoreFocusRef;
+  assert.ok(restoreFocusRef, 'receipt keeps a stable origin ref for focus restoration');
+  assert.match(textNodes(renderer), /confirmed.*Phoenix/);
+  assert.match(textNodes(renderer), /Network fee/);
+  assert.match(textNodes(renderer), /Transaction/);
+  assert.match(textNodes(renderer), /shared-signature/);
+  assert.match(textNodes(renderer), /action-a/);
+  assert.doesNotMatch(textNodes(renderer), /action-b|uncertain|USD/);
+  assert.equal(new Set(requests).size, before, 'opening a receipt issues no transaction request');
+  assert.ok(requests.every((request) => request.startsWith('/wallet/activity?')));
+  await act(async () => {
+    renderer.update(
+      React.createElement(Component, {
+        solana: 'wallet-a',
+        evm: null,
+        hidden: true,
+        onClose: () => {
+          closed += 1;
+        },
+      }),
+    );
+  });
+  assert.doesNotMatch(textNodes(renderer), /shared-signature|action-a|−1\.25/);
+  assert.match(textNodes(renderer), /•••• SOL/);
+  const modal = renderer.root.findByType('Modal' as never);
+  await act(async () => {
+    modal.props.onRequestClose();
+  });
+  assert.equal(renderer.root.findAllByType('ActionTray' as never).length, 0);
+  assert.equal(
+    trayProps.at(-1)?.restoreFocusRef,
+    restoreFocusRef,
+    'the tray retains the same focus ref while dismissing',
+  );
+  assert.equal(closed, 0, 'the Activity screen stays open after receipt back');
+  await act(async () => {
+    renderer.update(
+      React.createElement(Component, {
+        solana: 'wallet-a',
+        evm: null,
+        hidden: false,
+        onClose: () => {
+          closed += 1;
+        },
+      }),
+    );
+  });
+  const secondRow = renderer.root.findByProps({
+    accessibilityLabel: `Swap · Phoenix · ${new Date(second.at).toLocaleString()}`,
+  });
+  await act(async () => {
+    secondRow.props.onPress();
+  });
+  tray = renderer.root.findByType('ActionTray' as never);
+  assert.match(textNodes(renderer), /action-b/);
+  await act(async () => {
+    renderer.update(
+      React.createElement(Component, {
+        solana: 'wallet-b',
+        evm: null,
+        hidden: false,
+        onClose: () => {
+          closed += 1;
+        },
+      }),
+    );
+  });
+  assert.equal(renderer.root.findAllByType('ActionTray' as never).length, 0);
+  await act(async () => {
+    renderer.root.findByType('Modal' as never).props.onRequestClose();
+  });
+  assert.equal(closed, 1, 'account change clears receipt and subsequent back closes Activity');
+  assert.doesNotMatch(textNodes(renderer), /action-b/);
 });
 
 test('Home history action is beside notifications and uses a visible icon on the dark Wallet header', () => {

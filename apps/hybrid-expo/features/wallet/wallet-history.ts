@@ -48,6 +48,12 @@ export function activityTitle(e: WalletActivityEvent) {
     }[e.kind]
   );
 }
+export function matchingFee(event: WalletActivityEvent, events: WalletActivityEvent[]) {
+  if (!event.tx || event.kind === 'fee' || event.status !== 'confirmed') return undefined;
+  return events.find(
+    (fee) => fee.status === 'confirmed' && fee.kind === 'fee' && fee.tx === event.tx && fee.id !== event.id,
+  );
+}
 export function activityDays(events: WalletActivityEvent[], filter: string, search: string, hidden = false) {
   const days = new Map<string, WalletActivityEvent[]>();
   for (const e of mergeHistory([], events) as WalletActivityEvent[]) {
