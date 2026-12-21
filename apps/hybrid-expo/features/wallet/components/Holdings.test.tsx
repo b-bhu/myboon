@@ -46,7 +46,7 @@ type Props = {
 };
 
 function load() {
-  const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[] } = {
+  const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[]; assetProps: Record<string, unknown>[] } = {
     selected: [],
     tokens: 0,
     opened: [],
@@ -55,6 +55,7 @@ function load() {
     polymarketProps: [],
     perpProps: [],
     movePrefills: [],
+    assetProps: [],
   };
   const native = {
     View: 'View',
@@ -96,6 +97,17 @@ function load() {
       PolymarketAppView: function PolymarketStub(props: Record<string, unknown>) {
         calls.polymarketProps.push(props);
         return React.createElement('Text', null, props.compact ? 'Polymarket compact' : 'Polymarket full');
+      },
+    },
+    '@/components/ui/SegmentedControl': {
+      default: function SegmentedStub(props: { options: { key: string; label: string }[]; onValueChange: (key: string) => void }) {
+        return React.createElement('View', null, ...props.options.map((option) => React.createElement('Pressable', { key: option.key, accessibilityLabel: option.label, onPress: () => props.onValueChange(option.key) }, React.createElement('Text', null, option.label))));
+      },
+    },
+    './AssetHoldings': {
+      AssetHoldings: function AssetHoldingsStub(props: Record<string, unknown>) {
+        calls.assetProps.push(props);
+        return React.createElement('Text', null, 'Asset source lens');
       },
     },
     '../app-view/HoldingCards': {
@@ -372,4 +384,18 @@ test('Phoenix cards follow identity changes, lock stale actions, and disappear w
   });
   assert.equal(calls.perpProps.length, beforeHidden, 'hidden balances do not mount private position cards');
   assert.doesNotMatch(textNodes(tree).join('|'), /Phoenix positions/);
+});
+
+test('By asset keeps protocol total and passes wallet ownership inputs without showing protocol rows', () => {
+  const { mount, calls } = load();
+  const { tree } = mount();
+  const before = textNodes(tree).filter((value) => value === 'By protocol').length;
+  assert.ok(before > 0);
+  act(() => tree.root.findByProps({ accessibilityLabel: 'By asset' }).props.onPress());
+  assert.ok(textNodes(tree).includes('Asset source lens'));
+  assert.equal(calls.assetProps.length, 1);
+  assert.equal(calls.assetProps[0].truncated, false);
+  assert.equal(calls.assetProps[0].identity, JSON.stringify(['sol', 'evm']));
+  assert.equal(typeof calls.assetProps[0].onWalletToken, 'function');
+  assert.equal(textNodes(tree).includes('Open Phoenix · Orders ↗'), false);
 });
