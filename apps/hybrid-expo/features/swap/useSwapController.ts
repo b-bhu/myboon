@@ -196,6 +196,7 @@ export interface SwapControllerOptions {
    * another mode. The owner keeps the object alive across the unmount.
    */
   formMemory?: SwapFormMemory;
+  walletTray?: boolean;
 }
 
 /** The Swap form the Wallet remembers for one wallet session. */
@@ -342,6 +343,7 @@ export function useSwapController({
   requestedMint,
   controllerOptions,
   formMemory,
+  walletTray = false,
 }: SwapControllerOptions = {}): SwapController {
   // Call the real hooks on every render so hook ordering and production context
   // behavior remain unchanged. The fixture may then replace their returned
@@ -378,7 +380,8 @@ export function useSwapController({
       (() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)),
     [controllerOptions?.notifySuccess],
   );
-  const formWalletKey = wallet.sessionKey ?? wallet.address ?? 'disconnected';
+  const reversal = useRef<string | null>(null);
+  const formWalletKey = walletTray ? JSON.stringify([wallet.address, wallet.sessionKey]) : wallet.sessionKey ?? wallet.address ?? 'disconnected';
   const walletName = (wallet as { walletName?: string | null }).walletName ?? null;
   // Only the plain Wallet Swap form (no Spot prefill) is remembered across a mode switch.
   const remembersForm = !!formMemory && mode === 'swap' && !requestedMint;
@@ -386,8 +389,8 @@ export function useSwapController({
     remembersForm && formMemory?.current?.walletKey === formWalletKey ? formMemory.current : null;
   const rememberedSlippage = rememberedForm ? rememberedSlippageChoice(rememberedForm) : null;
   const [selectedToken, setSelectedToken] = useState<SwapToken | null>(null);
-  const [inputToken, setInputToken] = useState<SwapToken>(rememberedForm?.inputToken ?? SOL);
-  const [outputToken, setOutputToken] = useState<SwapToken>(rememberedForm?.outputToken ?? USDC);
+  const [inputToken, setInputToken] = useState<SwapToken>(rememberedForm?.inputToken ?? (walletTray ? USDC : SOL));
+  const [outputToken, setOutputToken] = useState<SwapToken>(rememberedForm?.outputToken ?? (walletTray ? SOL : USDC));
   const [amount, setAmount] = useState(rememberedForm?.amount ?? '');
   const [phase, setPhase] = useState<SwapExecutionPhase>('compose');
   const [pickerSide, setPickerSide] = useState<SwapSide>('input');
@@ -462,7 +465,7 @@ export function useSwapController({
   const previousModeRef = useRef(mode);
   const previousRequestedMintRef = useRef(requestedMint);
   const previousContextRef = useRef(
-    `${mode}:${requestedMint ?? ''}:${wallet.sessionKey ?? wallet.address ?? 'disconnected'}`,
+    `${mode}:${requestedMint ?? ''}:${formWalletKey}`,
   );
 
   const customSlippageState = useMemo(() => {
@@ -984,7 +987,7 @@ export function useSwapController({
   }, [active, reconcilePending]);
 
   useEffect(() => {
-    const context = `${mode}:${requestedMint ?? ''}:${wallet.sessionKey ?? wallet.address ?? 'disconnected'}`;
+    const context = `${mode}:${requestedMint ?? ''}:${formWalletKey}`;
     if (context === previousContextRef.current) return;
     previousContextRef.current = context;
     const modeChanged = previousModeRef.current !== mode;
@@ -997,7 +1000,13 @@ export function useSwapController({
     setExtremeConfirmationState('');
     setPendingReady(false);
     setPendingError(null);
-    if (modeChanged || requestedMintChanged) setAmount('');
+    if (modeChanged || requestedMintChanged || walletTray) setAmount('');
+    if (walletTray) {
+      reversal.current = null;
+      setInputToken(USDC);
+      setOutputToken(SOL);
+      setSelectedToken(null);
+    }
     quoteSequence.current += 1;
     clearPrepared('compose', true, false);
     if (active) {
@@ -1012,6 +1021,8 @@ export function useSwapController({
   }, [
     active,
     clearPrepared,
+    formWalletKey,
+    walletTray,
     mode,
     reconcilePending,
     requestedMint,
@@ -1030,10 +1041,20 @@ export function useSwapController({
       setCustomSlippageState('0.5');
     }
     quoteSequence.current += 1;
+    if (walletTray) {
+      setQuote(null);
+      setQuoteError(null);
+      quoteOwner.current = undefined;
+      if (phase === 'picker') setPhase('compose');
+    }
     clearPrepared('compose', true, true);
-  }, [active, clearPrepared, customSlippageState.error, slippageMode]);
+  }, [active, clearPrepared, customSlippageState.error, slippageMode, phase, walletTray]);
 
   useEffect(() => {
+    if (walletTray && requestedMint && formMemory) {
+      formMemory.current = null;
+      return;
+    }
     if (!remembersForm || !formMemory) return;
     formMemory.current = {
       walletKey: formWalletKey,
@@ -1045,6 +1066,8 @@ export function useSwapController({
     };
   }, [
     remembersForm,
+    walletTray,
+    requestedMint,
     formMemory,
     formWalletKey,
     inputToken,
@@ -1590,11 +1613,18 @@ export function useSwapController({
       if (invalidatePreparedTrade()) {
         // An edit ends the confirmed swap's balance catch-up.
         stopBalanceWait();
+        reversal.current = null;
         setAmount(value);
       }
     },
     [invalidatePreparedTrade, stopBalanceWait],
   );
+  useEffect(() => {
+    if (walletTray && phase === 'confirmed') {
+      reversal.current = null;
+      setAmount('');
+    }
+  }, [phase, walletTray]);
   // Done stays on screen for DONE_RESET_MS, then the form starts fresh. Any edit
   // before that starts fresh at once (the edit paths above). Balances are read
   // again here because the balance feed often lags the confirmation by seconds.
@@ -1659,24 +1689,36 @@ export function useSwapController({
       pairTouchedRef.current = true;
       setInputToken(nextInput);
       setOutputToken(nextOutput);
-      setAmount((typed) => sanitizeAmountInput(typed, nextInput.decimals));
+      reversal.current = null;
+      setAmount((typed) => walletTray && nextInput.address !== inputToken.address
+        ? '' : sanitizeAmountInput(typed, nextInput.decimals));
       setQuote(null);
       setQuoteError(null);
       setPhase('compose');
     },
-    [inputToken, invalidatePreparedTrade, outputToken, pickerSide, stopBalanceWait],
+    [inputToken, invalidatePreparedTrade, outputToken, pickerSide, stopBalanceWait, walletTray],
   );
   const reversePair = useCallback(() => {
     if (!invalidatePreparedTrade()) return;
     stopBalanceWait();
-    // Flip keeps the typed number in the pay field (0.3 USDC to SOL becomes 0.3 SOL to USDC).
+    // A reversal remembers only the editable text, never the route.
+    if (walletTray) {
+      const current = quoteRef.current;
+      const valid = quoteCurrent && current === quote && routeReady(current, Date.now())
+        && Date.now() - quoteAtRef.current <= QUOTE_STALE_MS;
+      setAmount(reversal.current ?? (valid
+        ? formatAtomicAmount(current.outAmountAtomic, outputToken.decimals, outputToken.decimals)
+        : ''));
+      reversal.current = amount;
+    } else {
+      setAmount((typed) => sanitizeAmountInput(typed, outputToken.decimals));
+    }
     pairTouchedRef.current = true;
     setInputToken(outputToken);
     setOutputToken(inputToken);
-    setAmount((typed) => sanitizeAmountInput(typed, outputToken.decimals));
     setQuote(null);
     setQuoteError(null);
-  }, [inputToken, invalidatePreparedTrade, outputToken, stopBalanceWait]);
+  }, [inputToken, invalidatePreparedTrade, outputToken, stopBalanceWait, walletTray, amount, quoteCurrent, quote]);
   const retry = useCallback(() => {
     if (phase === 'unknown' || !invalidatePreparedTrade()) return;
     stopBalanceWait();
@@ -1693,6 +1735,7 @@ export function useSwapController({
   const setSlippageMode = useCallback(
     (value: SlippageMode) => {
       if (invalidatePreparedTrade()) {
+        reversal.current = null;
         sessionRef.current = { ...sessionRef.current, slippageMode: value };
         setSlippageModeState(value);
         setExtremeConfirmationState('');
@@ -1703,6 +1746,7 @@ export function useSwapController({
   const setCustomSlippage = useCallback(
     (value: string) => {
       if (invalidatePreparedTrade()) {
+        reversal.current = null;
         sessionRef.current = {
           ...sessionRef.current,
           slippageMode: 'custom',
@@ -1790,7 +1834,7 @@ export function useSwapController({
   }, [active, phase, reconcilePending]);
 
   // The last pair a wallet used comes back next time (spec 3.1).
-  const remembersPair = mode === 'swap' && !requestedMint;
+  const remembersPair = !walletTray && mode === 'swap' && !requestedMint;
   useEffect(() => {
     setPairReady(false);
     if (!active || !wallet.address || !remembersPair) return;
