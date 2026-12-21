@@ -5,12 +5,14 @@ import InteractionExample from './Interaction.example';
 import RollingNumberExample from './RollingNumber.example';
 import SegmentedControlExample from './SegmentedControl.example';
 import RangeIndicatorExample from './RangeIndicator.example';
+import TimeScrubberExample from './useTimeScrubber.example';
 
 const examples = [
   { id: 'interaction', title: 'Interaction and haptics', Component: InteractionExample },
   { id: 'rolling-number', title: 'Rolling number', Component: RollingNumberExample },
   { id: 'segments', title: 'Segmented control', Component: SegmentedControlExample },
   { id: 'range', title: 'Range indicator', Component: RangeIndicatorExample },
+  { id: 'scrubber', title: 'Time scrubber', Component: TimeScrubberExample },
 ];
 
 export default function Gallery() {
