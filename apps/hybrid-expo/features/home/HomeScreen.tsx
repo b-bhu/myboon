@@ -234,12 +234,12 @@ export default function HomeScreen() {
       style={styles.screen}
       behavior="padding"
     >
-      {focused ? <StatusBar style={destination === 'wallet' ? 'dark' : 'light'} /> : null}
+      {focused ? <StatusBar style="light" /> : null}
       <Animated.View
         style={[
           StyleSheet.absoluteFill,
           {
-            backgroundColor: destination === 'wallet' ? tokens.colors.primaryDim : backgroundColor,
+            backgroundColor: destination === 'wallet' ? tokens.colors.walletCore : backgroundColor,
           },
         ]}
       />
@@ -250,8 +250,8 @@ export default function HomeScreen() {
           destination === 'wallet' && styles.headerWallet,
         ]}
       >
-        <AppTopBarLogo
-          tintColor={destination === 'wallet' ? '#021B26' : undefined}
+          <AppTopBarLogo
+          tintColor={destination === 'wallet' ? '#FFFFFF' : undefined}
           logoHeight={destination === 'wallet' ? 30 : undefined}
         />
         <View style={styles.headerSpacer} />
@@ -272,11 +272,10 @@ export default function HomeScreen() {
           <MaterialIcons
             name="notifications-none"
             size={destination === 'wallet' ? 20 : 24}
-            color={destination === 'wallet' ? tokens.colors.walletCore : semantic.text.primary}
+            color={destination === 'wallet' ? '#FFFFFF' : semantic.text.primary}
           />
         </Pressable>
-        <AvatarTrigger
-          tone={destination === 'wallet' ? 'wallet' : undefined}
+          <AvatarTrigger
           onBeforeOpen={() => {
             Keyboard.dismiss();
             setSurfaceVersion((key) => key + 1);
@@ -382,7 +381,7 @@ const styles = StyleSheet.create({
   // Wallet gold top flood, mock frame group 1 "Swap (default)" (wallet.html):
   // .gold padding 12px sides, 12px bottom; the safe-area inset stays above.
   headerWallet: {
-    backgroundColor: tokens.colors.primaryDim,
+    backgroundColor: tokens.colors.walletCore,
     paddingHorizontal: 12,
     paddingBottom: 12,
   },
