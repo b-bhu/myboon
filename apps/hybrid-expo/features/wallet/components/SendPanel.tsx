@@ -41,6 +41,9 @@ import { sendAddressError, trimSendAddress } from '@/features/wallet/send-addres
 import { useSendTransfer } from '@/features/wallet/useSendTransfer';
 import { SendSlider } from '@/features/wallet/components/SendSlider';
 import { SendStrip } from '@/features/wallet/components/SendStrip';
+import { AmountInput } from '@/components/ui/AmountInput';
+import StretchSlider from '@/components/ui/StretchSlider';
+import RollingNumber from '@/components/ui/RollingNumber';
 
 /** The balance the panel holds after a confirmed send (#1132). Only in this panel's state. */
 interface SentBalance {
@@ -87,11 +90,11 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
     });
   }
   const [amount, setAmount] = useState('');
+  const [keypadVisible, setKeypadVisible] = useState(false);
   const [address, setAddress] = useState('');
   const pasteRequest = useRef(0);
   const [pasteError, setPasteError] = useState('');
   const lockedRef = useRef(false);
-  const [activeChip, setActiveChip] = useState<SendChipPercent | null>(null);
   // Issue #823: derived from the field, so typing and pasting recheck on every
   // change — empty shows nothing, a fix clears the line.
   const addressError = sendAddressError(address);
@@ -159,7 +162,6 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
     (percent: SendChipPercent) => {
       if (balanceAtomic === null) return;
       setAmount(chipAmountText(balanceAtomic, percent));
-      setActiveChip(percent);
       resetTransfer();
     },
     [balanceAtomic, resetTransfer],
@@ -168,7 +170,6 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
   const handleAmount = useCallback(
     (text: string) => {
       setAmount(sanitizeAmountText(text));
-      setActiveChip(null);
       resetTransfer();
     },
     [resetTransfer],
@@ -199,12 +200,17 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
 
   const chipsDisabled = balanceAtomic === null || balanceAtomic === '0' || locked;
   // Issue #1121: the typed amount turns the error colour above the balance.
-  const overBalance =
-    amountAtomic !== null && balanceAtomic !== null && BigInt(amountAtomic) > BigInt(balanceAtomic);
   const addressValid = toAddress !== null;
   // The USD line shows the typed amount to two cents (the mock's "≈ $" line).
   const usdText =
     amountAtomic === null ? '0.00' : (Number(amountAtomic) / 10 ** SEND_USDC_DECIMALS).toFixed(2);
+  const percentage = amountAtomic === null || balanceAtomic === null || balanceAtomic === '0'
+    ? 0
+    : Math.min(100, Number((BigInt(amountAtomic) * 100n) / BigInt(balanceAtomic)));
+  const projectedAtomic = amountAtomic !== null && balanceAtomic !== null
+    ? sendBalanceAfter(balanceAtomic, amountAtomic)
+    : null;
+  const overBalance = amountAtomic !== null && balanceAtomic !== null && BigInt(amountAtomic) > BigInt(balanceAtomic);
 
   return (
     <View style={styles.panel}>
@@ -213,7 +219,11 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
           <Text style={styles.label}>YOU SEND</Text>
           <View style={styles.topRight}>
             {balanceAtomic !== null ? (
-              <Text style={styles.label}>{`Bal ${balanceText(balanceAtomic)} · `}</Text>
+              <View style={styles.balanceLine}>
+                <Text style={styles.label}>Bal </Text>
+                <RollingNumber value={balanceText(balanceAtomic)} textStyle={styles.label} />
+                <Text style={styles.label}> · </Text>
+              </View>
             ) : null}
             <Pressable
               onPress={() => handleChip(100)}
@@ -232,15 +242,20 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
             <SwapTokenAvatar token={USDC} size={28} />
             <Text style={styles.pillLabel}>USDC</Text>
           </View>
-          <TextInput
+          <AmountInput
             value={amount}
             onChangeText={handleAmount}
-            editable={!locked}
-            placeholder="0"
-            placeholderTextColor={tokens.colors.textFaint}
-            keyboardType="decimal-pad"
+            precision={SEND_USDC_DECIMALS}
+            unit="USDC"
+            customKeypad
+            showKeypad={keypadVisible}
+            disabled={locked}
             accessibilityLabel="Amount to send in USDC"
-            style={[styles.amount, overBalance && styles.amountOver]}
+            availableText={balanceAtomic === null ? 'Available balance unavailable' : `Available ${balanceText(balanceAtomic)} USDC`}
+            projectedText={overBalance ? 'Projected balance unavailable · amount exceeds balance' : projectedAtomic === null ? 'Enter an amount to preview the balance' : `After send · ${balanceText(projectedAtomic)} USDC`}
+            onFocus={() => setKeypadVisible(true)}
+            onBlur={() => setKeypadVisible(false)}
+            onDismiss={() => setKeypadVisible(false)}
           />
         </View>
         <View style={styles.bottom}>
@@ -294,25 +309,16 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
         </View>
       </View>
 
-      <View style={[styles.chips, chipsDisabled && styles.chipsOff]}>
-        {SEND_CHIPS.map((chip) => (
-          <Pressable
-            key={chip.label}
-            disabled={chipsDisabled}
-            onPress={() => handleChip(chip.percent)}
-            accessibilityRole="button"
-            accessibilityLabel={
-              chip.percent === 100 ? 'Send the full balance' : `Send ${chip.label} of the balance`
-            }
-            accessibilityState={{ disabled: chipsDisabled, selected: activeChip === chip.percent }}
-            style={[styles.chip, activeChip === chip.percent && styles.chipOn]}
-          >
-            <Text style={[styles.chipLabel, activeChip === chip.percent && styles.chipLabelOn]}>
-              {chip.label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+      <StretchSlider
+        min={0}
+        max={100}
+        step={1}
+        value={percentage}
+        disabled={chipsDisabled}
+        formatLabel={(value) => `${value}% · ${value === 100 ? 'Max' : 'of available'}`}
+        shortcuts={SEND_CHIPS.map((chip) => ({ label: chip.label, value: chip.percent }))}
+        onChange={(value) => handleChip(value as SendChipPercent)}
+      />
 
       <SendStrip
         stage={transfer.stage}
@@ -321,6 +327,7 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
         rentLamports={transfer.rentLamports}
       />
       <SendSlider
+        intentKey={JSON.stringify([solanaAddress, USDC.address, amountAtomic, toAddress, balanceAtomic])}
         input={{
           stage: transfer.canSign || transfer.stage !== 'idle' ? transfer.stage : 'idle',
           ready: ready && transfer.canSign,
@@ -403,19 +410,7 @@ const styles = StyleSheet.create({
   },
   pillLabel: { fontSize: 15, fontWeight: '600', color: color.text },
   // Mock `.amtn`: 34px mono, right aligned.
-  amount: {
-    flex: 1,
-    minWidth: 0,
-    padding: 0,
-    textAlign: 'left',
-    fontSize: 34,
-    fontWeight: '600',
-    fontFamily: 'monospace',
-    letterSpacing: -1.5,
-    color: color.text,
-  },
-  // Mock `.amtn.dn`: the typed amount above the balance.
-  amountOver: { color: color.error },
+  balanceLine: { flexDirection: 'row', alignItems: 'center' },
   bottom: {
     flexDirection: 'row-reverse',
     justifyContent: 'space-between',
@@ -474,20 +469,5 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
     color: color.text,
   },
-  // Mock `.chips.eq`: four equal 32-tall chips, 8 gap.
-  chips: { flexDirection: 'row', gap: 8, height: 32 },
-  chipsOff: { opacity: 0.4 },
-  chip: {
-    flex: 1,
-    height: 32,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: color.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  chipOn: { borderColor: color.gold },
-  chipLabel: { fontSize: 12, fontWeight: '600', color: color.text },
-  chipLabelOn: { color: color.gold },
   pressed: { opacity: 0.7 },
 });

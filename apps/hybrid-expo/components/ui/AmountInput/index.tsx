@@ -1,5 +1,5 @@
-import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react';
+import { BackHandler, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { semantic, tokens } from '@/theme';
 import RollingNumber from '../RollingNumber';
 
@@ -20,6 +20,9 @@ export type AmountInputProps = {
   onBlur?: TextInputProps['onBlur'];
   onDismiss?: () => void;
   accessibilityLabel?: string;
+  inputRef?: RefObject<TextInput | null>;
+  /** Keeps the native keyboard disabled while focus controls a custom keypad. */
+  customKeypad?: boolean;
 };
 export function normalizeAmountDraft(input: string, precision: number, localeSeparator = ','): string | null {
   if (!Number.isInteger(precision) || precision < 0) return null;
@@ -47,11 +50,22 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
     onBlur,
     onDismiss,
     accessibilityLabel = 'Amount',
+    inputRef,
+    customKeypad = false,
   },
   forwardedRef,
 ) {
   const [focused, setFocused] = useState(false);
   const input = useRef<TextInput>(null);
+  useEffect(() => {
+    if (!focused || !customKeypad) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      input.current?.blur();
+      onDismiss?.();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [customKeypad, focused, onDismiss]);
   useImperativeHandle(
     forwardedRef,
     () => ({
@@ -104,12 +118,15 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
             </Pressable>
           ) : null}
           <TextInput
-            ref={input}
+            ref={(node) => {
+              input.current = node;
+              if (inputRef) inputRef.current = node;
+            }}
             accessibilityElementsHidden={!focused}
             accessibilityLabel={accessibilityLabel}
             accessibilityState={{ disabled: !editable }}
             keyboardType="decimal-pad"
-            showSoftInputOnFocus={!showKeypad}
+            showSoftInputOnFocus={!(customKeypad || showKeypad)}
             value={value}
             editable={editable}
             onChangeText={commit}

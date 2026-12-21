@@ -24,7 +24,14 @@ function load() {
     },
   }).outputText;
   const exports: Record<string, unknown> = {};
+  let backPress: (() => boolean) | undefined;
   const native = {
+    BackHandler: {
+      addEventListener: (_event: string, callback: () => boolean) => {
+        backPress = callback;
+        return { remove: () => { backPress = undefined; } };
+      },
+    },
     View: host('View'),
     Pressable: host('Pressable'),
     Text: host('Text'),
@@ -56,9 +63,11 @@ function load() {
     },
     { filename: 'AmountInput.fixture.js' },
   );
+  exports.getBackPress = () => backPress;
   return exports as {
     AmountInput: React.ComponentType<Record<string, unknown>>;
     normalizeAmountDraft: (value: string, precision: number, separator?: string) => string | null;
+    getBackPress: () => (() => boolean) | undefined;
   };
 }
 
@@ -101,4 +110,24 @@ test('keypad and paste only emit valid canonical controlled drafts', async () =>
     five.props.onPress();
   });
   assert.equal(changes.at(-1), '1.5');
+});
+
+test('custom keypad keeps the native keyboard disabled and Android Back dismisses without changing the draft', async () => {
+  const { AmountInput, getBackPress } = load();
+  let dismissals = 0;
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => {
+    renderer = create(React.createElement(AmountInput, {
+      value: '12.5', precision: 6, customKeypad: true, showKeypad: false,
+      onChangeText: () => {}, onDismiss: () => { dismissals += 1; },
+    }));
+  });
+  const input = renderer.root.findByType('TextInput' as never);
+  assert.equal(input.props.showSoftInputOnFocus, false);
+  await act(async () => { input.props.onFocus?.({}); });
+  assert.ok(getBackPress());
+  await act(async () => { assert.equal(getBackPress()?.(), true); });
+  assert.equal(dismissals, 1);
+  assert.equal(renderer.root.findByType('TextInput' as never).props.value, '12.5');
+  await act(async () => { renderer.unmount(); });
 });

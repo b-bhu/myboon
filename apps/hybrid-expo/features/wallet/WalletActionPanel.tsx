@@ -39,6 +39,7 @@ export function WalletActionPanel({
   sliderRowRef,
   onSliderRowLayout,
   amountFieldRef,
+  onAmountEntryChange,
 }: {
   onChartTokenChange?: (token: WalletChartSelection | null) => void;
   active: boolean;
@@ -50,6 +51,7 @@ export function WalletActionPanel({
   sliderRowRef?: RefObject<View | null>;
   onSliderRowLayout?: () => void;
   amountFieldRef?: RefObject<TextInput | null>;
+  onAmountEntryChange?: (active: boolean) => void;
 }) {
   const prefillMint = swapPrefill?.mint ?? null;
   const [consumedPrefill, setConsumedPrefill] = useState<SwapPrefill | null>(null);
@@ -136,6 +138,7 @@ export function WalletActionPanel({
       sliderRowRef={sliderRowRef}
       onSliderRowLayout={onSliderRowLayout}
       amountFieldRef={amountFieldRef}
+      onAmountEntryChange={onAmountEntryChange}
     />
   );
 }

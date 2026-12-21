@@ -17,14 +17,16 @@ import {
 } from 'react-native';
 import { AssetSwap } from '@/features/swap/components/AssetSwap';
 import { SwapTokenPicker } from '@/features/swap/components/SwapTokenPicker';
+import HoldToConfirm from '@/components/ui/HoldToConfirm';
 import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
 import { formatAtomicAmount, parseUiAmountToAtomic } from '@/features/swap/swap.math';
 import { formatTokenAtomic, formatUsd } from '@/features/swap/swap.format';
 import { exchangeRate, formatTook, minimumReceivedLabel, providerFee, swapReceiptLine, swapSliderCopy } from '@/features/swap/swap.display';
 import { swapTheme as color } from '@/features/swap/swap.theme';
+import { eligibleSwapBalanceAtomic, swapConfirmIntentKey } from '@/features/swap/swap.confirm-intent';
 import { WalletTokenPicker } from '@/features/wallet/components/WalletTokenPicker';
 import type { SwapToken, SwapSide } from '@/features/swap/swap.types';
-import { SOL, sumAtomicStrings, type SwapController } from '@/features/swap/useSwapController';
+import { SOL, SOL_FEE_RESERVE_LAMPORTS, sumAtomicStrings, type SwapController } from '@/features/swap/useSwapController';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
 import {
@@ -82,6 +84,7 @@ export type SwapComposerProps = {
   sliderRowRef?: RefObject<View | null>;
   onSliderRowLayout?: () => void;
   amountFieldRef?: RefObject<TextInput | null>;
+  onAmountEntryChange?: (active: boolean) => void;
 };
 
 export function SwapComposer({
@@ -97,6 +100,7 @@ export function SwapComposer({
   sliderRowRef,
   onSliderRowLayout,
   amountFieldRef,
+  onAmountEntryChange,
 }: SwapComposerProps) {
   const runtimeWalletSheet = useWalletSheet();
   const walletSheet = walletSheetOverride ?? runtimeWalletSheet;
@@ -310,6 +314,21 @@ export function SwapComposer({
   const swipeText = order
     ? `${formatTokenAtomic(order.inAmountAtomic, c.inputToken.decimals)} ${c.inputToken.symbol} for ${formatTokenAtomic(order.outAmountAtomic, c.outputToken.decimals)} ${c.outputToken.symbol}`
     : `${c.amount} ${c.inputToken.symbol}`;
+  const intentKey = swapConfirmIntentKey({
+    walletSession: c.wallet.sessionKey,
+    walletAddress: c.wallet.address,
+    inputMint: c.inputToken.address,
+    outputMint: c.outputToken.address,
+    amount: c.amountAtomic,
+    draft: c.amount,
+    quoteId: order?.requestId ?? null,
+    quotedInput: order?.inAmountAtomic ?? null,
+    quotedOutput: order?.outAmountAtomic ?? null,
+    minimumOutput: order?.minimumOutAmountAtomic ?? null,
+    expiresAt: order?.expiresAt ?? null,
+    slippageBps: c.slippageBps,
+    route: order?.route ?? null,
+  });
   const heading = c.mode === 'swap' ? 'Swap' :`${c.mode === 'buy' ? 'Buy' : 'Sell'} ${c.selectedToken?.symbol ?? ''}`.trim();
   // The facts row: always there, at one height. Dashes until a quote exists.
   const facts = noRoute ? (
@@ -361,9 +380,17 @@ export function SwapComposer({
   // every slider state (swipe, statuses, typing).
   const slider = (
     <View ref={sliderRowRef} collapsable={false} onLayout={onSliderRowLayout} style={styles.sliderRow}>
-      {showSwipe ? <SwipeToConfirm key={swipeKey} receiveAmount={c.outputUi} outputToken={c.outputToken}
-        disabled={!canSwipe}
-        slider={{ state: 'idle', route: 'SWAP', action: swipeText }}
+      {showSwipe ? inWallet ? <HoldToConfirm
+        key={swipeKey}
+        label="Hold to swap"
+        secondaryText={c.quoteCurrent ? `Receive ${c.outputUi} ${c.outputToken.symbol}` : 'Waiting for a current quote'}
+        eligible={canSwipe}
+        intentKey={intentKey}
+        busy={c.interactionBusy}
+        resultText={c.phase === 'confirmed' ? 'Swap complete' : undefined}
+        onConfirm={() => { cancelGesture(); Keyboard.dismiss(); setSwipeKey((value) => value + 1); void c.swap(); }}
+      /> : <SwipeToConfirm key={swipeKey} receiveAmount={c.outputUi} outputToken={c.outputToken}
+        disabled={!canSwipe} slider={{ state: 'idle', route: 'SWAP', action: swipeText }}
         onComplete={() => { cancelGesture(); Keyboard.dismiss(); setSwipeKey((value) => value + 1); void c.swap(); }} /> :
         slide ? <SlideStatus slide={slide} /> :
         <Pressable disabled={!statusAction || loading} onPress={() => { Keyboard.dismiss(); statusAction?.(); }}
@@ -400,6 +427,12 @@ export function SwapComposer({
         inputToken={c.inputToken} outputToken={c.outputToken} amount={c.amount}
         outputAmount={c.outputUi} inputUsd={c.inputUsd} outputUsd={c.outputUsd}
         inputBalance={c.inputBalanceAtomic} outputBalance={c.outputBalanceAtomic}
+        eligibleBalanceAtomic={eligibleSwapBalanceAtomic(
+          c.inputBalanceAtomic,
+          c.inputToken.address,
+          SOL.address,
+          SOL_FEE_RESERVE_LAMPORTS,
+        )}
         outputBalanceWait={c.outputBalanceWait}
         projected={inWallet && order && c.quoteCurrent && c.phase === 'compose' ?
           {pay: order.inAmountAtomic, receive: order.outAmountAtomic} : undefined}
@@ -411,7 +444,8 @@ export function SwapComposer({
         canReverse={c.mode === 'swap' && !payFromSpot} payTag={payFromSpot ? 'From Spot' : undefined}
         onAmount={(value) => { cancelGesture(); c.setManualAmount(value); }}
         // The next tap on the amount after a finished swap starts a fresh one.
-        onAmountFocus={() => { if (c.phase === 'confirmed') c.invalidatePreparedTrade(); }} onAmountBlur={() => {}}
+        onAmountFocus={() => { onAmountEntryChange?.(true); if (c.phase === 'confirmed') c.invalidatePreparedTrade(); }}
+        onAmountBlur={() => onAmountEntryChange?.(false)}
         onPicker={openPicker} onReverse={() => gesture.current?.handleTap()}
         onBalancePercent={(percent) => { cancelGesture(); c.balancePercent(percent); }}
         footer={slider}

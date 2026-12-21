@@ -260,7 +260,10 @@ export function HomeWalletOverview({
     };
   }, []);
   useEffect(() => {
-    if (mode !== "swap") setSwapChartSelection(null);
+    if (mode !== "swap") {
+      setSwapChartSelection(null);
+      setSwapKeyboardVisible(false);
+    }
   }, [mode]);
   const solanaAddress = chainAddress("solana");
   const holdingsRead = useWalletRead<WalletHoldings>(
@@ -698,6 +701,7 @@ export function HomeWalletOverview({
             surfaceKey={`${surfaceVersion}`}
             onBusyChange={setTradeBusy}
             onChartTokenChange={setSwapChartSelection}
+            onAmountEntryChange={setSwapKeyboardVisible}
             swapPrefill={swapPrefill}
             sliderRowRef={sliderRowRef}
             onSliderRowLayout={onSliderRowLayout}

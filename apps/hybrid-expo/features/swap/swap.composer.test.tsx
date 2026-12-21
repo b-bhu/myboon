@@ -8,6 +8,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import * as math from './swap.math';
+import * as confirmIntent from './swap.confirm-intent';
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -77,6 +78,8 @@ function loadComposer(access?: { kind: string; label: string }) {
   const SwapTokenAvatar = () => React.createElement('SwapTokenAvatar');
   const SwipeToConfirm = (props: Record<string, unknown>) =>
     React.createElement('SwipeToConfirm', props);
+  const HoldToConfirm = (props: Record<string, unknown>) =>
+    React.createElement('HoldToConfirm', props);
   const WalletSecondarySheet = (props: Record<string, unknown>) =>
     React.createElement('WalletSecondarySheet', props, props.children as React.ReactNode);
   const host = (name: string) => {
@@ -110,7 +113,9 @@ function loadComposer(access?: { kind: string; label: string }) {
     '@/features/wallet/components/WalletTokenPicker': { WalletTokenPicker: host('InlineTokenPicker') },
     '@/features/swap/components/SwapTokenPicker': { SwapTokenPicker: host('RoutedTokenPicker') },
     '@/features/swap/components/SwipeToConfirm': { SwipeToConfirm },
+    '@/components/ui/HoldToConfirm': { __esModule: true, default: HoldToConfirm },
     '@/features/swap/swap.math': math,
+    '@/features/swap/swap.confirm-intent': confirmIntent,
     '@/features/swap/swap.format': require('./swap.format'),
     '@/features/swap/swap.motion': {
       useSwapValueAnimation: () => ({ opacity: 1, transform: [] }),
@@ -125,6 +130,7 @@ function loadComposer(access?: { kind: string; label: string }) {
     },
     '@/features/swap/useSwapController': {
       SOL: sol,
+      SOL_FEE_RESERVE_LAMPORTS: 5000000n,
       sumAtomicStrings: (...values: (string | null)[]) =>
         values.reduce((sum, value) => sum + BigInt(value ?? '0'), 0n).toString(),
     },
@@ -152,14 +158,14 @@ function loadComposer(access?: { kind: string; label: string }) {
     },
     { filename: 'SwapComposer.fixture.js' },
   );
-  return { SwapComposer: exports.SwapComposer!, AssetSwap, SwipeToConfirm };
+  return { SwapComposer: exports.SwapComposer!, AssetSwap, SwipeToConfirm, HoldToConfirm };
 }
 
 
 function controller(overrides: Record<string, unknown> = {}) {
   const calls = { swap: 0, retry: 0, invalidate: 0, reverse: 0, openPicker: 0 };
   const c: Record<string, unknown> = {
-    mode: 'swap', wallet: { connected: true, address: 'fixture-wallet' }, walletName: null,
+    mode: 'swap', wallet: { connected: true, address: 'fixture-wallet', sessionKey: 'fixture-session' }, walletName: null,
     inputToken: sol, outputToken: usdc, selectedToken: null, amount: '1', phase: 'compose',
     pickerSide: 'input', tokenQuery: '', tokenResults: [], tokenResultsFor: '', tokenLoading: false, tokenError: false,
     heldTokens: [], balances: { [sol.address as string]: '3000000000' }, balancesResolved: true, balancesError: null,
@@ -185,7 +191,7 @@ function controller(overrides: Record<string, unknown> = {}) {
 
 async function renderComposer(
   c: Record<string, unknown>,
-  options: { access?: { kind: string; label: string }; active?: boolean; surfaceKey?: string; walletActions?: boolean; inWallet?: boolean } = {},
+  options: { access?: { kind: string; label: string }; active?: boolean; surfaceKey?: string; walletActions?: boolean; inWallet?: boolean; onAmountEntryChange?: (active: boolean) => void } = {},
 ) {
   const loaded = loadComposer(options.access);
   const composer = loaded.SwapComposer;
@@ -199,6 +205,7 @@ async function renderComposer(
     walletSheet,
     walletActions: options.walletActions ?? false,
     inWallet: options.inWallet,
+    onAmountEntryChange: options.onAmountEntryChange,
   };
   await act(async () => {
     renderer = create(React.createElement(composer, { ...props, controller: c }));
@@ -208,6 +215,7 @@ async function renderComposer(
     walletSheetCalls,
     AssetSwap: loaded.AssetSwap,
     SwipeToConfirm: loaded.SwipeToConfirm,
+    HoldToConfirm: loaded.HoldToConfirm,
     async update(next: Record<string, unknown>) {
       await act(async () => {
         renderer.update(React.createElement(composer, { ...props, controller: next }));
@@ -289,6 +297,54 @@ test('the Wallet panel is the fixed layout and a failure adds no row', async () 
   const routed = await renderComposer(controller().c, { inWallet: false });
   assert.equal(routed.renderer.root.findByType(routed.AssetSwap).props.fixed, false);
   await routed.dispose();
+  await h.dispose();
+});
+
+test('Wallet Swap uses reserve-aware sizing and binds HoldToConfirm to the exact quote', async () => {
+  const state = controller();
+  const entry: boolean[] = [];
+  const h = await renderComposer(state.c, {
+    inWallet: true,
+    onAmountEntryChange: (active) => entry.push(active),
+  });
+  const asset = h.renderer.root.findByType(h.AssetSwap);
+  assert.equal(asset.props.eligibleBalanceAtomic, '2995000000');
+  const hold = h.renderer.root.findByType(h.HoldToConfirm);
+  assert.equal(hold.props.label, 'Hold to swap');
+  assert.equal(hold.props.eligible, true);
+  assert.match(hold.props.secondaryText, /Receive 150 USDC/);
+  const oldIntent = hold.props.intentKey;
+  await act(async () => {
+    asset.props.onAmountFocus();
+    asset.props.onAmountBlur();
+  });
+  assert.deepEqual(entry, [true, false]);
+
+  await h.update({ ...state.c, quote: order('quote-new') });
+  const refreshed = h.renderer.root.findByType(h.HoldToConfirm);
+  assert.notEqual(refreshed.props.intentKey, oldIntent);
+  assert.equal(refreshed.props.eligible, true);
+  await act(async () => refreshed.props.onConfirm());
+  await h.settle();
+  assert.equal(state.calls.swap, 1);
+  await h.dispose();
+});
+
+test('Wallet Swap disables hold confirmation while the visible quote is stale', async () => {
+  const state = controller({ quoteCurrent: false, quoteRefreshing: true });
+  const h = await renderComposer(state.c, { inWallet: true });
+  const hold = h.renderer.root.findByType(h.HoldToConfirm);
+  assert.equal(hold.props.eligible, false);
+  assert.match(hold.props.secondaryText, /Waiting for a current quote/);
+  assert.equal(h.renderer.root.findByType(h.AssetSwap).props.receiveDimmed, true);
+  await h.dispose();
+});
+
+test('routed Swap retains the existing swipe control', async () => {
+  const state = controller();
+  const h = await renderComposer(state.c, { inWallet: false });
+  assert.equal(h.renderer.root.findAllByType(h.SwipeToConfirm).length, 1);
+  assert.equal(h.renderer.root.findAllByType(h.HoldToConfirm).length, 0);
   await h.dispose();
 });
 

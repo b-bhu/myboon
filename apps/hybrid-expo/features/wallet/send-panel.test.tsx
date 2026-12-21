@@ -100,6 +100,11 @@ function loadPanel(getStringAsync: () => Promise<string>, getStage: () => string
     },
     '@/features/wallet/components/SendSlider': { SendSlider: host('SendSlider') },
     '@/features/wallet/components/SendStrip': { SendStrip: host('SendStrip') },
+    '@/components/ui/AmountInput': {
+      AmountInput: (props: Record<string, unknown>) => React.createElement('AmountInputHost', props),
+    },
+    '@/components/ui/StretchSlider': { __esModule: true, default: host('StretchSlider') },
+    '@/components/ui/RollingNumber': { __esModule: true, default: host('RollingNumber') },
   };
   runInNewContext(
     src,
