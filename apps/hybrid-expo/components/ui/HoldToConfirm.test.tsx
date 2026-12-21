@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { URL } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import test from 'node:test';
+import React from 'react';
+import { act, create } from 'react-test-renderer';
+import ts from 'typescript';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const host = (name: string) => {
+  const Host = (props: Record<string, unknown>) =>
+    React.createElement(name, props, props.children as React.ReactNode);
+  Host.displayName = `Stub${name}`;
+  return Host;
+};
+function load() {
+  const code = ts.transpileModule(
+    readFileSync(new URL('./HoldToConfirm/index.tsx', import.meta.url), 'utf8'),
+    {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.React,
+        esModuleInterop: true,
+      },
+    },
+  ).outputText;
+  const exports: Record<string, unknown> = {};
+  const jobs: { callback: () => void; cancelled: boolean }[] = [];
+  let onAppState: ((state: string) => void) | undefined;
+  const native = {
+    AppState: {
+      addEventListener: (_event: string, callback: (state: string) => void) => {
+        onAppState = callback;
+        return { remove: () => {} };
+      },
+    },
+    View: host('View'),
+    Pressable: host('Pressable'),
+    Text: host('Text'),
+    StyleSheet: { create: (v: unknown) => v },
+  };
+  const animation = {
+    __esModule: true,
+    default: { View: host('AnimatedView') },
+    useReducedMotion: () => false,
+    useSharedValue: (value: number) => React.useRef({ value }).current,
+    useAnimatedStyle: (fn: () => unknown) => fn(),
+    withTiming: (value: number) => value,
+  };
+  const theme = {
+    semantic: { background: { surface: '#111' }, text: { primary: '#fff', dim: '#aaa', accent: '#ff0' } },
+    tokens: { spacing: { xxs: 2, sm: 8, md: 12, lg: 16 }, radius: { md: 6 }, fontSize: { sm: 12 } },
+  };
+  runInNewContext(
+    code,
+    {
+      exports,
+      React,
+      require: (name: string) =>
+        name === 'react'
+          ? React
+          : name === 'react-native'
+            ? native
+            : name === 'react-native-reanimated'
+              ? animation
+              : theme,
+      setTimeout: (callback: () => void) => {
+        const job = { callback, cancelled: false };
+        jobs.push(job);
+        return job;
+      },
+      clearTimeout: (job: { cancelled: boolean }) => {
+        job.cancelled = true;
+      },
+    },
+    { filename: 'HoldToConfirm.fixture.js' },
+  );
+  return {
+    Component: exports.default as React.ComponentType<Record<string, unknown>>,
+    jobs,
+    background: (state: string) => onAppState?.(state),
+  };
+}
+
+test('hold cancels early and stale intent, then confirms once after a complete hold', async () => {
+  const { Component, jobs } = load();
+  let confirmed = 0;
+  const props = {
+    label: 'Confirm',
+    eligible: true,
+    intentKey: 'quote-a',
+    onConfirm: () => {
+      confirmed += 1;
+    },
+  };
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => {
+    renderer = create(React.createElement(Component, props));
+  });
+  let hold = renderer.root.findByProps({ accessibilityLabel: 'Confirm' });
+  await act(async () => {
+    hold.props.onPressIn();
+    hold.props.onPressOut();
+  });
+  jobs.at(-1)!.callback();
+  assert.equal(confirmed, 0);
+  await act(async () => {
+    renderer.update(React.createElement(Component, props));
+    hold = renderer.root.findByProps({ accessibilityLabel: 'Confirm' });
+    hold.props.onPressIn();
+  });
+  const stale = jobs.at(-1)!;
+  await act(async () => {
+    renderer.update(React.createElement(Component, { ...props, intentKey: 'quote-b' }));
+  });
+  stale.callback();
+  assert.equal(confirmed, 0);
+  await act(async () => {
+    renderer.root.findByProps({ accessibilityLabel: 'Confirm' }).props.onPressIn();
+  });
+  jobs.at(-1)!.callback();
+  assert.equal(confirmed, 1);
+  await act(async () => {
+    renderer.root.findByProps({ accessibilityLabel: 'Confirm' }).props.onPressIn();
+  });
+  assert.equal(confirmed, 1);
+});
+
+test('background cancels a hold and accessible confirmation uses the same single guard', async () => {
+  const { Component, jobs, background } = load();
+  let confirmed = 0;
+  let renderer!: ReturnType<typeof create>;
+  await act(async () => {
+    renderer = create(
+      React.createElement(Component, {
+        label: 'Send',
+        eligible: true,
+        intentKey: 'intent',
+        onConfirm: () => {
+          confirmed += 1;
+        },
+      }),
+    );
+  });
+  await act(async () => {
+    renderer.root.findByProps({ accessibilityLabel: 'Send' }).props.onPressIn();
+    background('background');
+  });
+  await act(async () => {
+    jobs.at(-1)!.callback();
+  });
+  assert.equal(confirmed, 0);
+  await act(async () => {
+    renderer.root.findByProps({ accessibilityLabel: 'Confirm action' }).props.onPress();
+  });
+  await act(async () => {
+    renderer.root.findByProps({ accessibilityLabel: 'Confirm Send' }).props.onPress();
+  });
+  assert.equal(confirmed, 1);
+});
