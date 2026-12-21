@@ -20,6 +20,7 @@ import { AppTopBarLogo } from '@/components/AppTopBar';
 import { AvatarTrigger } from '@/components/AvatarTrigger';
 import { AlertSettings } from '@/features/feed/components/feed-notifications';
 import { HomeWalletOverview } from '@/features/wallet/HomeWalletOverview';
+import { WalletActivity } from '@/features/wallet/components/WalletActivity';
 import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
 import { HomeFeedOverview } from '@/features/home/components/HomeFeedOverview';
 import { HomeNavigation, type HomeDestination } from '@/features/home/components/HomeNavigation';
@@ -60,6 +61,8 @@ export default function HomeScreen() {
   }, [openApp]);
   const [searchApps, setSearchApps] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [hidden] = useState(false);
   const [surfaceVersion, setSurfaceVersion] = useState(0);
   const scrollY = useRef(new Animated.Value(0)).current;
   const wallet = useWallet();
@@ -259,6 +262,14 @@ export default function HomeScreen() {
           style={styles.headerAction} onPress={() => setSearchApps(true)}>
           <MaterialIcons name="search" size={24} color={semantic.text.primary} />
         </Pressable>}
+        {destination === 'wallet' && <Pressable
+          style={styles.headerAction}
+          accessibilityRole="button"
+          accessibilityLabel="Wallet activity"
+          onPress={() => { Keyboard.dismiss(); setActivityOpen(true); }}
+        >
+          <MaterialIcons name="history" size={20} color={semantic.text.primary} />
+        </Pressable>}
         <Pressable
           style={styles.headerAction}
           accessibilityRole="button"
@@ -355,6 +366,7 @@ export default function HomeScreen() {
           </View>
         </> : <Text style={styles.notificationText}>Notifications are unavailable on this device.</Text>}
       </WalletSecondarySheet>
+      {activityOpen ? <WalletActivity solana={walletAddress} evm={summaryEvm} hidden={hidden} onClose={() => setActivityOpen(false)} /> : null}
 
     </KeyboardAvoidingView>
   );
