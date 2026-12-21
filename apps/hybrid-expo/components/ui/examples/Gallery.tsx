@@ -7,6 +7,7 @@ import SegmentedControlExample from './SegmentedControl.example';
 import RangeIndicatorExample from './RangeIndicator.example';
 import TimeScrubberExample from './useTimeScrubber.example';
 import ActionTrayExample from './ActionTray.example';
+import AmountInputExample from './AmountInput.example';
 
 const examples = [
   { id: 'interaction', title: 'Interaction and haptics', Component: InteractionExample },
@@ -15,6 +16,7 @@ const examples = [
   { id: 'range', title: 'Range indicator', Component: RangeIndicatorExample },
   { id: 'scrubber', title: 'Time scrubber', Component: TimeScrubberExample },
   { id: 'tray', title: 'Action tray', Component: ActionTrayExample },
+  { id: 'amount', title: 'Amount input', Component: AmountInputExample },
 ];
 
 export default function Gallery() {
