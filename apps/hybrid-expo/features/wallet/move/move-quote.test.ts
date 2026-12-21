@@ -329,8 +329,8 @@ function hookHarness() {
   let result: UseMoveQuote2 | null = null;
   let renderer: ReactTestRenderer | null = null;
 
-  const Host = (props: { plan: MovePlan; amount: number | string; deps: MoveQuoteDeps }) => {
-    result = useMoveQuote2(props.plan, props.amount, props.deps);
+  const Host = (props: { plan: MovePlan; amount: number | string; deps: MoveQuoteDeps; draftKey?: string }) => {
+    result = useMoveQuote2(props.plan, props.amount, props.deps, props.draftKey);
     return null;
   };
 
@@ -341,15 +341,15 @@ function hookHarness() {
 
   return {
     current,
-    async mount(plan: MovePlan, amount: number | string, deps: MoveQuoteDeps): Promise<void> {
+    async mount(plan: MovePlan, amount: number | string, deps: MoveQuoteDeps, draftKey?: string): Promise<void> {
       await act(async () => {
-        renderer = create(React.createElement(Host, { plan, amount, deps }));
+        renderer = create(React.createElement(Host, { plan, amount, deps, draftKey }));
       });
     },
-    async update(plan: MovePlan, amount: number | string, deps: MoveQuoteDeps): Promise<void> {
+    async update(plan: MovePlan, amount: number | string, deps: MoveQuoteDeps, draftKey?: string): Promise<void> {
       assert.ok(renderer, 'harness was not mounted');
       await act(async () => {
-        renderer?.update(React.createElement(Host, { plan, amount, deps }));
+        renderer?.update(React.createElement(Host, { plan, amount, deps, draftKey }));
       });
     },
     async tick(t: test.TestContext, ms: number): Promise<void> {
@@ -374,6 +374,31 @@ function hookHarness() {
     },
   };
 }
+
+test('a changed draft key hides the previous estimate until the new route quote lands', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const fake = swapStepHarness();
+  const h = hookHarness();
+  try {
+    await h.mount(SOL_TO_PHOENIX, '1', fake.deps, 'native-sol');
+    await h.tick(t, MOVE_QUOTE_DEBOUNCE_MS);
+    await h.settle();
+    fake.respond(0, ORDER_FIXTURE);
+    await h.settle();
+    assert.ok(h.current().quote);
+
+    await h.update(SOL_TO_PHOENIX, '1', fake.deps, 'wrapped-sol');
+    assert.equal(h.current().quote, null);
+    await h.tick(t, MOVE_QUOTE_DEBOUNCE_MS);
+    await h.settle();
+    assert.equal(fake.callCount(), 2);
+    fake.respond(1, { ...ORDER_FIXTURE, outAmountAtomic: '110561332' });
+    await h.settle();
+    assert.equal(h.current().quote?.receiveUi, 110.561332);
+  } finally {
+    await h.dispose();
+  }
+});
 
 test('a second quote loading keeps the first quote visible with refreshing: true', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
