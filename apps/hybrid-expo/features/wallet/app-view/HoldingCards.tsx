@@ -1,6 +1,11 @@
-import { type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Modal, Pressable, View, Text, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
+import { useRouter } from 'expo-router';
+import RangeIndicator from '@/components/ui/RangeIndicator';
 import { swapTheme as c } from '@/features/swap/swap.theme';
+import type { WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
+import { rangeLabel, poolMetaLine, shortPosition, type MeteoraPoolMeta } from './meteora-positions-view';
+import { useMeteoraPositions } from './useMeteoraPositions';
 
 export const usd = (n: number | null | undefined) =>
   n != null && Number.isFinite(n) ? n.toLocaleString('en-US', { style: 'currency', currency: 'USD' }) : '—';
@@ -86,5 +91,105 @@ export function Card({ press, children }: { press: () => void; children: ReactNo
     >
       {children}
     </Pressable>
+  );
+}
+type LPProps = {
+  read: ReturnType<typeof useMeteoraPositions>;
+  meta: ReadonlyMap<string, MeteoraPoolMeta>;
+  locked: boolean;
+  fees: number | null;
+};
+export function LiquidityCards({ read, meta, locked, fees }: LPProps) {
+  const [selected, select] = useState<string | null>(null);
+  const router = useRouter();
+  const rows = read.positions ?? [];
+  const current = rows.find((p) => p.address === selected);
+  const disabled = locked || !!read.error || read.loading || read.updating;
+  const open = (p: WalletMeteoraPosition, action: 'add' | 'manage') => {
+    if (disabled) return;
+    select(null);
+    router.push({
+      pathname: '/markets/meteora/positions',
+      params: { poolAddress: p.poolAddress, positionAddress: p.address, action },
+    });
+  };
+  return (
+    <>
+      <Text style={h.note}>
+        {read.loading
+          ? 'Updating…'
+          : read.updating
+            ? 'Waiting for position updates'
+            : rows.length + ' open · ' + rows.filter((p) => p.outOfRange === false).length + ' in range'}
+        {' · ' + usd(fees) + ' unclaimed'}
+      </Text>
+      {read.error && <Link press={read.retry}>Positions may be stale · Retry</Link>}
+      {read.hasMore && (
+        <Link press={() => router.push('/markets/meteora/positions')}>Partial list · View positions ↗</Link>
+      )}
+      <View style={h.grid}>
+        {rows.map((p) => {
+          const m = meta.get(p.poolAddress);
+          const price = p.activePrice ?? (m?.currentPrice ? Number(m.currentPrice) : null);
+          const tone = p.outOfRange == null ? c.dim : p.outOfRange ? c.error : c.positive;
+          return (
+            <Card key={p.address} press={() => select(p.address)}>
+              <Text style={h.label}>{p.poolName}</Text>
+              <Text style={h.label}>{usd(p.balances?.totalUsd)}</Text>
+              <Text style={h.note}>
+                {poolMetaLine(m ? { ...m, currentPrice: price?.toString() ?? null } : null, 1).replace(
+                  /1 pos( · )?/,
+                  '',
+                )}
+              </Text>
+              <Text style={[h.note, { color: tone }]}>
+                {p.outOfRange == null ? '—' : p.outOfRange ? 'Out of range' : 'In range'}
+              </Text>
+              <RangeIndicator
+                min={
+                  p.minPrice !== null && p.maxPrice !== null
+                    ? p.minPrice - (p.maxPrice - p.minPrice) / 2
+                    : null
+                }
+                max={
+                  p.minPrice !== null && p.maxPrice !== null
+                    ? p.maxPrice + (p.maxPrice - p.minPrice) / 2
+                    : null
+                }
+                mark={price}
+                fill={
+                  p.minPrice !== null && p.maxPrice !== null
+                    ? { from: p.minPrice, to: p.maxPrice, color: tone }
+                    : undefined
+                }
+                startLabel={p.minPrice === null ? '—' : usd(p.minPrice)}
+                endLabel={p.maxPrice === null ? '—' : usd(p.maxPrice)}
+                startColor={tone}
+                endColor={tone}
+                description={`${p.poolName} price range`}
+                markLabel={price === null ? 'Current price unavailable' : `Current price ${usd(price)}`}
+              />
+            </Card>
+          );
+        })}
+      </View>
+      <Link press={() => router.push('/markets/meteora')}>Browse pools ↗</Link>
+      {current && (
+        <Tray title={current.poolName} close={() => select(null)}>
+          <Text style={h.note}>
+            {shortPosition(current.address)} · {rangeLabel(current.minPrice, current.maxPrice)}
+          </Text>
+          <Text style={h.label}>
+            {usd(current.balances?.totalUsd)} · {usd(current.unclaimedFees?.totalUsd)} unclaimed
+          </Text>
+          <Link disabled={disabled} press={() => open(current, 'manage')}>
+            Manage position ↗
+          </Link>
+          <Link disabled={disabled} press={() => open(current, 'add')}>
+            Add liquidity ↗
+          </Link>
+        </Tray>
+      )}
+    </>
   );
 }

@@ -26,6 +26,8 @@ import type { MeteoraPoolMeta } from './meteora-positions-view';
 function toMeteoraPoolMeta(detail: MeteoraPoolDetail): MeteoraPoolMeta {
   return {
     base: detail.tokenX.address,
+    baseDecimals: detail.tokenX.decimals,
+    quoteDecimals: detail.tokenY.decimals,
     quote: detail.tokenY.address,
     baseFeePct: detail.baseFeePct ?? null,
     currentPrice: detail.currentPrice ?? null,
@@ -54,6 +56,7 @@ export function useMeteoraPoolsMeta(addresses: readonly string[]): ReadonlyMap<s
       meteoraClient
         .getPool(address)
         .then((result) => {
+          if (result.data.address !== address || result.freshness.state === 'stale') return;
           // Pool facts are address-keyed global data: a landing that races
           // a set change is still true for this address, so it always
           // arrives — a dropped success here would leave that pool's meta

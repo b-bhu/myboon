@@ -14,7 +14,9 @@ import { type WalletProtocolId as Id, WALLET_PROTOCOL_IDS } from '../wallet.type
 import type { UseWalletSummaryResult } from '../useWalletSummary';
 import type { MovePrefill } from '../move-prefill';
 import { appSummaryLines } from '../wallet-portfolio.rows';
-import { Link, h, usd } from '../app-view/HoldingCards';
+import { useMeteoraPositions } from '../app-view/useMeteoraPositions';
+import { useMeteoraPoolsMeta } from '../app-view/useMeteoraPoolsMeta';
+import { Link, h, usd, LiquidityCards } from '../app-view/HoldingCards';
 
 const names = {
   spot: 'Solana',
@@ -72,6 +74,8 @@ export function useHoldings(props: Props) {
   const [pinned, pin] = useState<Id | null>(null);
   const [preview, glide] = useState<Id | null>(null);
   const focus = preview ?? pinned;
+  const lp = useMeteoraPositions(!hidden && expanded === 'meteora' ? solana : null, true);
+  const meta = useMeteoraPoolsMeta(lp.positions?.map((position) => position.poolAddress) ?? []);
   const identity = JSON.stringify([solana, evm]);
   useEffect(() => {
     expand(null);
@@ -185,6 +189,7 @@ export function useHoldings(props: Props) {
     </View>
   );
   function slot(id: Id) {
+    const locked = !!error || apps?.[id]?.status !== 'ok';
     return (
       <View key={identity + id} style={{ gap: 9, paddingHorizontal: 7 }}>
         {!hidden &&
@@ -194,6 +199,14 @@ export function useHoldings(props: Props) {
           ) : (
             <Text style={h.note}>Token details unavailable</Text>
           ))}
+        {!hidden && id === 'meteora' && (
+          <LiquidityCards
+            read={lp}
+            meta={meta}
+            locked={locked}
+            fees={apps?.meteora.summary?.unclaimedFeesUsd ?? null}
+          />
+        )}
         <Link press={() => onSelectApp(id)}>
           {'Open ' +
             names[id] +
