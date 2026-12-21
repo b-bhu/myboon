@@ -1,0 +1,296 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { URL } from 'node:url';
+import { runInNewContext } from 'node:vm';
+import React from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import ts from 'typescript';
+import { walletSummaryFixture } from '@myboon/shared/wallet-summary';
+import type { Holding, WalletHoldings } from '@myboon/shared/wallet-summary';
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+const outputText = ts.transpileModule(readFileSync(new URL('./Holdings.tsx', import.meta.url), 'utf8'), {
+  compilerOptions: {
+    module: ts.ModuleKind.CommonJS,
+    target: ts.ScriptTarget.ES2022,
+    jsx: ts.JsxEmit.React,
+  },
+}).outputText;
+
+const ids = ['spot', 'meteora', 'phoenix', 'pacifica', 'polymarket'] as const;
+const sampleHolding: Holding = {
+  assetKey: 'spl:unknown',
+  kind: 'spl',
+  mint: 'UnknownMint',
+  symbol: null,
+  quantityRaw: '100',
+  decimals: 2,
+  valueUsd: null,
+  priceUsd: null,
+  move24hPct: null,
+  quoteAt: null,
+  freshness: 'missing',
+  source: 'test',
+};
+
+type Props = {
+  summary?: typeof walletSummaryFixture | null;
+  loading?: boolean;
+  error?: string | null;
+  holdings?: WalletHoldings | null;
+  hidden?: boolean;
+  solana?: string | null;
+  evm?: string | null;
+};
+
+function load() {
+  const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; retries: number } = {
+    selected: [],
+    tokens: 0,
+    opened: [],
+    toggled: 0,
+    retries: 0,
+  };
+  const native = {
+    View: 'View',
+    Text: 'Text',
+    Pressable: 'Pressable',
+    StyleSheet: { hairlineWidth: 1, create: (value: unknown) => value },
+  };
+  const mocks: Record<string, unknown> = {
+    react: React,
+    'react-native': native,
+    'react-native-svg': { SvgXml: 'SvgXml' },
+    './ChainMarks': { SOLANA_MARK_SVG: 'solana' },
+    '@/features/home/marketBrandAssets': {
+      METEORA_MARK_SVG: 'meteora',
+      PACIFICA_MARK_SVG: 'pacifica',
+      PHOENIX_MARK_SVG: 'phoenix',
+      POLYMARKET_MARK_SVG: 'polymarket',
+    },
+    '@/features/swap/swap.theme': {
+      swapTheme: {
+        navy: '#001',
+        card: '#112',
+        border: '#223',
+        text: '#fff',
+        dim: '#999',
+        gold: '#fc0',
+        positive: '#0f0',
+      },
+    },
+    '../wallet.types': { WALLET_PROTOCOL_IDS: ids },
+    '../wallet-portfolio.rows': {
+      appSummaryLines: () => ({
+        phoenix: 'Equity $43,012.40 · 2 positions',
+        pacifica: 'Available $9,621.40 · 1 position',
+        meteora: '2+ pools · $18.40 fees',
+      }),
+    },
+    '../app-view/HoldingCards': {
+      h: {
+        row: { flexDirection: 'row' },
+        label: { color: '#fff' },
+        note: { color: '#999' },
+        link: { color: '#fc0' },
+      },
+      usd: (value: number | null | undefined) => (value == null ? '—' : '$' + value.toFixed(2)),
+      Link: ({ children, press, disabled }: { children: string; press: () => void; disabled?: boolean }) =>
+        React.createElement(
+          'Pressable',
+          { accessibilityRole: 'button', onPress: press, disabled },
+          React.createElement('Text', null, children),
+        ),
+    },
+  };
+  const loaded = {} as {
+    useHoldings: (props: Record<string, unknown>) => { header: React.ReactNode; body: React.ReactNode };
+  };
+  runInNewContext(outputText, { exports: loaded, React, require: (id: string) => mocks[id] });
+
+  function Harness(props: Props) {
+    const result = loaded.useHoldings({
+      solana: props.solana ?? 'sol',
+      evm: props.evm ?? 'evm',
+      summaryState: {
+        summary: props.summary === undefined ? walletSummaryFixture : props.summary,
+        loading: props.loading ?? false,
+        error: props.error ?? null,
+        retry: () => calls.retries++,
+      },
+      holdings:
+        props.holdings === undefined
+          ? { asOf: new Date(0).toISOString(), gaps: [], partial: false, items: [] }
+          : props.holdings,
+      hidden: props.hidden ?? false,
+      onSelectApp: (id: string) => calls.opened.push(id),
+      onOpenMove: () => {},
+      onToggle: () => calls.toggled++,
+      renderTokens: () => {
+        calls.tokens++;
+        return React.createElement('Text', null, 'Token list');
+      },
+      onToken: () => {},
+      onFocus: (id: string | null) => calls.selected.push(id ?? ''),
+    });
+    return React.createElement('View', null, result.header, result.body);
+  }
+
+  function mount(props: Props = {}) {
+    let tree!: ReactTestRenderer;
+    act(() => {
+      tree = create(React.createElement(Harness, props));
+    });
+    const update = (next: Props) => act(() => tree.update(React.createElement(Harness, next)));
+    return { tree, update, calls };
+  }
+  return { mount, calls };
+}
+
+function textNodes(tree: ReactTestRenderer) {
+  return tree.root.findAllByType('Text' as never).flatMap((node) => {
+    const value = node.props.children;
+    return (Array.isArray(value) ? value : [value]).filter(
+      (part): part is string => typeof part === 'string',
+    );
+  });
+}
+function pressable(
+  tree: ReactTestRenderer,
+  predicate: (node: { props: Record<string, unknown> }) => boolean,
+) {
+  return tree.root.find((node) => String(node.type) === 'Pressable' && predicate(node as never));
+}
+
+test('unpriced Solana holdings remain reachable without a fabricated weight', () => {
+  const summary = structuredClone(walletSummaryFixture);
+  summary.apps.spot.valueUsd = 0;
+  summary.apps.spot.summary!.tokenCount = 1;
+  const { mount } = load();
+  const { tree } = mount({
+    summary,
+    holdings: { asOf: new Date(0).toISOString(), gaps: [], partial: true, items: [sampleHolding] },
+  });
+  const rowText = textNodes(tree);
+  assert.ok(rowText.includes('Solana'));
+  assert.ok(rowText.includes('Unpriced'));
+  assert.equal(tree.root.findAllByProps({ accessibilityLabel: 'Solana 0.0% of known value' }).length, 0);
+  assert.ok(tree.root.findByProps({ accessibilityLabel: 'Expand Solana' }));
+});
+
+test('loading and stale errors retain the known rows with retry; empty data stays distinct', () => {
+  const { mount } = load();
+  const loading = mount({ loading: true });
+  assert.ok(textNodes(loading.tree).includes('Updating holdings…'));
+  const stale = mount({ error: 'offline' });
+  assert.ok(textNodes(stale.tree).includes('Incomplete or stale · Retry'));
+  const retryText = stale.tree.root
+    .findAllByType('Text' as never)
+    .find((node) => node.props.children === 'Incomplete or stale · Retry');
+  assert.ok(retryText?.parent);
+  act(() => retryText!.parent!.props.onPress());
+  assert.equal(stale.calls.retries, 1);
+  const empty = mount({ summary: null });
+  assert.ok(textNodes(empty.tree).includes('Connect a wallet to view holdings'));
+});
+
+test('value sorting stays aligned with allocation segment identities', () => {
+  const summary = structuredClone(walletSummaryFixture);
+  summary.apps.spot.valueUsd = 100_000;
+  summary.apps.meteora.valueUsd = 1_000;
+  const { mount } = load();
+  const { tree } = mount({ summary });
+  const names = textNodes(tree);
+  assert.ok(names.indexOf('Solana') < names.indexOf('Phoenix'));
+  const labels = tree.root
+    .findAllByProps({ accessibilityRole: 'button' })
+    .map((node) => node.props.accessibilityLabel);
+  const total = Object.values(summary.apps).reduce(
+    (sum, app) => sum + (app.status === 'ok' ? (app.valueUsd ?? 0) : 0),
+    0,
+  );
+  assert.ok(labels.includes(`Solana ${((100_000 / total) * 100).toFixed(1)}% of known value`));
+  assert.ok(
+    labels.includes(`Phoenix ${((summary.apps.phoenix.valueUsd! / total) * 100).toFixed(1)}% of known value`),
+  );
+});
+
+test('one expansion slot at a time retains protocol navigation, including Pacifica exit', () => {
+  const { mount } = load();
+  const { tree, calls } = mount();
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Phoenix' }).props.onPress());
+  assert.ok(textNodes(tree).includes('Open Phoenix · Orders ↗'));
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Pacifica' }).props.onPress());
+  assert.ok(textNodes(tree).includes('Open Pacifica · Exit ↗'));
+  assert.equal(textNodes(tree).includes('Open Phoenix · Orders ↗'), false);
+  act(() =>
+    pressable(
+      tree,
+      (node) =>
+        (node.props.children as { props?: { children?: unknown } } | undefined)?.props?.children ===
+        'Open Pacifica · Exit ↗',
+    ).props.onPress?.(),
+  );
+  assert.deepEqual(calls.opened, ['pacifica']);
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Solana' }).props.onPress());
+  assert.equal(calls.tokens, 1);
+  assert.ok(textNodes(tree).includes('Open Solana ↗'));
+});
+
+test('allocation glide follows horizontal movement, ignores vertical scroll, and tap pin survives release', () => {
+  const { mount } = load();
+  const { tree, calls } = mount();
+  const allocation = tree.root.find(
+    (node) =>
+      String(node.type) === 'View' && typeof node.props.onMoveShouldSetResponderCapture === 'function',
+  );
+  act(() => allocation.props.onLayout({ nativeEvent: { layout: { width: 100 } } }));
+  act(() => allocation.props.onStartShouldSetResponderCapture({ nativeEvent: { pageX: 0, pageY: 0 } }));
+  assert.equal(
+    allocation.props.onMoveShouldSetResponderCapture({ nativeEvent: { pageX: 1, pageY: 20 } }),
+    false,
+  );
+  assert.equal(
+    allocation.props.onMoveShouldSetResponderCapture({ nativeEvent: { pageX: 20, pageY: 1 } }),
+    true,
+  );
+  act(() => allocation.props.onResponderMove({ nativeEvent: { pageX: 95 } }));
+  assert.equal(calls.selected.at(-1), 'spot');
+  act(() => allocation.props.onResponderRelease());
+  assert.equal(calls.selected.at(-1), '');
+  const segment = allocation.find(
+    (node) =>
+      String(node.type) === 'Pressable' && String(node.props.accessibilityLabel).startsWith('Solana '),
+  );
+  act(() => segment.props.onPress());
+  assert.equal(calls.selected.at(-1), 'spot');
+  act(() => allocation.props.onResponderRelease());
+  assert.equal(calls.selected.at(-1), 'spot');
+});
+
+test('identity and hidden-state changes clear expanded and focused content', async () => {
+  const { mount } = load();
+  const { tree, update, calls } = mount();
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Phoenix' }).props.onPress());
+  await act(async () => {
+    update({ solana: 'other' });
+    await Promise.resolve();
+  });
+  assert.equal(textNodes(tree).includes('Open Phoenix · Orders ↗'), false);
+  const phoenixSegment = tree.root
+    .findAllByProps({ accessibilityRole: 'button' })
+    .find((node) => String(node.props.accessibilityLabel).startsWith('Phoenix '));
+  act(() => phoenixSegment?.props.onPress());
+  assert.equal(calls.selected.at(-1), 'phoenix');
+  await act(async () => {
+    update({ solana: 'other', hidden: true });
+    await Promise.resolve();
+  });
+  assert.equal(calls.selected.at(-1), '');
+  assert.equal(
+    textNodes(tree).some((value) => value.endsWith('%')),
+    false,
+  );
+});

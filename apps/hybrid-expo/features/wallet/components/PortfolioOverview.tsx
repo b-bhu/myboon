@@ -4,7 +4,12 @@ import { Pressable, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, useReducedMotion, type SharedValue } from 'react-native-reanimated';
 import type { WalletHoldings, WalletValuePage } from '@myboon/shared/wallet-summary';
 import { swapTheme as c } from '@/features/swap/swap.theme';
-import { WALLET_PROTOCOL_IDS, type WalletProtocolId, type WalletSourcesState, type WalletTotals } from '../wallet.types';
+import {
+  WALLET_PROTOCOL_IDS,
+  type WalletProtocolId,
+  type WalletSourcesState,
+  type WalletTotals,
+} from '../wallet.types';
 import { balanceCoverage, historyPath, portfolioGrid, sourceNames } from '../value-history';
 import { historyWindow, type Period } from '../token-history';
 import { Action, Coverage, s, useWalletRead } from './WalletRead';
@@ -14,7 +19,8 @@ import { useTimeScrubber } from '@/components/ui/useTimeScrubber';
 import RollingNumber from '@/components/ui/RollingNumber';
 
 function holdingQuantity(raw: string, decimals: number): string {
-  if (!/^\d+$/.test(raw) || !Number.isInteger(decimals) || decimals < 0 || decimals > 255) return 'Unknown units';
+  if (!/^\d+$/.test(raw) || !Number.isInteger(decimals) || decimals < 0 || decimals > 255)
+    return 'Unknown units';
   const scale = 10n ** BigInt(decimals);
   const amount = BigInt(raw);
   const whole = amount / scale;
@@ -35,6 +41,7 @@ type Props = {
   totals: WalletTotals;
   walletSources: WalletSourcesState;
   summaryLoading: boolean;
+  holdings: { data?: WalletHoldings; loading: boolean; error?: string; retry: () => void };
   refreshKey: number;
   onCompactValue?: (value: string) => void;
   onMainBalanceBottom?: (bottom: number) => void;
@@ -53,6 +60,7 @@ export function PortfolioOverview({
   totals,
   walletSources,
   summaryLoading,
+  holdings,
   refreshKey,
   onCompactValue,
   onMainBalanceBottom,
@@ -75,8 +83,6 @@ export function PortfolioOverview({
     meteora: useWalletRead<WalletValuePage>(scope, path('meteora')),
     polymarket: useWalletRead<WalletValuePage>(scope, path('polymarket')),
   };
-  const holdingsPath = active && solana ? '/wallet/holdings?' + new URLSearchParams({ solana }) : null;
-  const holdings = useWalletRead<WalletHoldings>(scope, holdingsPath);
   const refreshReads = useRef<() => void>(() => {});
   refreshReads.current = () => {
     Object.values(reads).forEach((read) => read.retry());
@@ -92,15 +98,23 @@ export function PortfolioOverview({
     choose('1D');
   }, [scope]);
   const current = balanceCoverage(totals.totalUsd, walletSources, holdings.data);
-  const headline = current.value === null
-    ? summaryLoading || holdings.loading ? 'Loading portfolio…' : 'Portfolio unavailable'
-    : usd(current.value);
-  const currentNote = holdings.error && holdings.data
-    ? 'Holdings may be stale'
-    : current.unpriced > 0
-    ? 'Some assets unpriced'
-    : current.partial ? 'Partial or stale balance' : note;
-  useEffect(() => { onCompactValue?.(headline); }, [headline, onCompactValue]);
+  const headline =
+    current.value === null
+      ? summaryLoading || holdings.loading
+        ? 'Loading portfolio…'
+        : 'Portfolio unavailable'
+      : usd(current.value);
+  const currentNote =
+    holdings.error && holdings.data
+      ? 'Holdings may be stale'
+      : current.unpriced > 0
+        ? 'Some assets unpriced'
+        : current.partial
+          ? 'Partial or stale balance'
+          : note;
+  useEffect(() => {
+    onCompactValue?.(headline);
+  }, [headline, onCompactValue]);
   const ids = WALLET_PROTOCOL_IDS.filter((id) => !!path(id) && walletSources[id].status !== 'idle');
   const selected = focus ?? source;
   const sources = selected ? [selected] : ids;
@@ -141,7 +155,13 @@ export function PortfolioOverview({
       year: '2-digit',
     });
   return (
-    <View style={{ paddingTop: 6, paddingBottom: 8 }} onLayout={(event) => { overviewTop.current = event.nativeEvent.layout.y; reportBalanceBottom(); }}>
+    <View
+      style={{ paddingTop: 6, paddingBottom: 8 }}
+      onLayout={(event) => {
+        overviewTop.current = event.nativeEvent.layout.y;
+        reportBalanceBottom();
+      }}
+    >
       <View style={s.row}>
         <Text style={[s.title, { fontSize: 18 }]}>Portfolio</Text>
         <Pressable
@@ -154,7 +174,12 @@ export function PortfolioOverview({
         </Pressable>
         <Text style={[s.note, { marginLeft: 'auto' }]}>Current value</Text>
       </View>
-      <View onLayout={(event) => { balanceBottom.current = event.nativeEvent.layout.y + event.nativeEvent.layout.height; reportBalanceBottom(); }}>
+      <View
+        onLayout={(event) => {
+          balanceBottom.current = event.nativeEvent.layout.y + event.nativeEvent.layout.height;
+          reportBalanceBottom();
+        }}
+      >
         <RollingNumber
           value={headline}
           masked={hidden}
@@ -168,14 +193,29 @@ export function PortfolioOverview({
         </View>
       )}
       {holdings.error ? <Action label="Retry holdings" onPress={holdings.retry} /> : null}
-      {holdings.data ? <Coverage gaps={holdings.data.gaps} attribution={holdings.data.attribution} asOf={holdings.data.asOf} /> : null}
-      {holdings.data?.items.filter((item) => item.valueUsd === null).map((item) => (
-        <Text key={item.assetKey} style={s.note} accessibilityLabel={hidden
-          ? `${item.symbol ?? 'Token'} balance hidden, unpriced`
-          : `${item.symbol ?? item.mint} ${holdingQuantity(item.quantityRaw, item.decimals)} units, unpriced`}>
-          {item.symbol ?? item.mint.slice(0, 8)} · {hidden ? '••••' : holdingQuantity(item.quantityRaw, item.decimals)} · Unpriced
-        </Text>
-      ))}
+      {holdings.data ? (
+        <Coverage
+          gaps={holdings.data.gaps}
+          attribution={holdings.data.attribution}
+          asOf={holdings.data.asOf}
+        />
+      ) : null}
+      {holdings.data?.items
+        .filter((item) => item.valueUsd === null)
+        .map((item) => (
+          <Text
+            key={item.assetKey}
+            style={s.note}
+            accessibilityLabel={
+              hidden
+                ? `${item.symbol ?? 'Token'} balance hidden, unpriced`
+                : `${item.symbol ?? item.mint} ${holdingQuantity(item.quantityRaw, item.decimals)} units, unpriced`
+            }
+          >
+            {item.symbol ?? item.mint.slice(0, 8)} ·{' '}
+            {hidden ? '••••' : holdingQuantity(item.quantityRaw, item.decimals)} · Unpriced
+          </Text>
+        ))}
       {ids.length > 0 && (
         <>
           {selected && <Text style={s.title}>{sourceNames[selected]} history</Text>}
