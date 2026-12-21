@@ -64,3 +64,9 @@ test('receivePanelCopy: strip lines and copy label per chain', () => {
     copyLabel: 'Copy EVM address',
   });
 });
+
+test('blank addresses cannot expose the previous QR', () => {
+  for (const chain of ['evm','solana'] as const) {
+    assert.notEqual(receivePanelState({chain, activeChains:[chain],solanaAddress:' ',evmAddress:''}),'connected');
+  }
+});

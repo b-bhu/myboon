@@ -26,16 +26,17 @@
  */
 
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useCallback, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import type { Chain } from '@/features/chain/chain.contract';
 import { tokens } from '@/theme';
+import SegmentedControl from '@/components/ui/SegmentedControl';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { swapTheme as color } from '@/features/swap/swap.theme';
-import { WALLET_ACTION_BODY_HEIGHT } from '@/features/wallet/wallet-mode';
+import { SOLANA_ADDRESS_PATTERN } from '../send-address';
 import { ChainMark, type ChainMarkName } from '@/features/wallet/components/ChainMarks';
 import {
   receivePanelCopy,
@@ -55,25 +56,22 @@ const WORKS_ON: Record<ReceiveChain, readonly ChainMarkName[]> = {
   evm: ['base', 'ethereum', 'arbitrum', 'polygon', 'optimism', 'bnb'],
 };
 
-function NetworkToggle({ chain, onSelect }: { chain: ReceiveChain; onSelect: (chain: ReceiveChain) => void }) {
+function NetworkToggle({
+  chain,
+  onSelect,
+}: {
+  chain: ReceiveChain;
+  onSelect: (chain: ReceiveChain) => void;
+}) {
   return (
-    <View style={styles.toggle}>
-      {(['solana', 'evm'] as const).map((id) => (
-        <Pressable
-          key={id}
-          accessibilityRole="tab"
-          accessibilityLabel={`${NETWORK_LABEL[id]} address`}
-          accessibilityState={{ selected: chain === id }}
-          onPress={() => onSelect(id)}
-          style={[styles.toggleSegment, chain === id && styles.toggleSegmentOn]}
-        >
-          <Text style={[styles.toggleLabel, chain === id && styles.toggleLabelOn]}>{id}</Text>
-        </Pressable>
-      ))}
-    </View>
+    <SegmentedControl
+      variant="equal"
+      options={(['solana', 'evm'] as const).map((id) => ({ key: id, label: NETWORK_LABEL[id] }))}
+      selectedKey={chain}
+      onValueChange={(key) => onSelect(key as ReceiveChain)}
+    />
   );
 }
-
 function ConnectPrompt({ chain }: { chain: ReceiveChain }) {
   const { open } = useWalletSheet();
   const network = NETWORK_LABEL[chain];
@@ -98,37 +96,58 @@ function DormantNote({ network }: { network: string }) {
     <View style={styles.note}>
       <Text style={styles.noteTitle}>{network} is not set up yet</Text>
       <Text style={styles.noteBody}>
-        The EVM wallet has not been created on this device, so there is no
-        address to receive on yet.
+        The EVM wallet has not been created on this device, so there is no address to receive on yet.
       </Text>
     </View>
   );
 }
 
-export function ReceivePanel({ solanaAddress, evmAddress, chains }: {
+export function ReceivePanel({
+  solanaAddress,
+  evmAddress,
+  chains,
+}: {
   solanaAddress: string | null;
   evmAddress: string | null;
   chains: readonly Chain[];
 }) {
   const [chain, setChain] = useState<ReceiveChain>('solana');
-  const [copied, setCopied] = useState(false);
+  const [feedback, setFeedback] = useState<'copied' | 'failed' | null>(null);
+  const copied = feedback === 'copied';
+  const generation = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const address = chain === 'solana' ? solanaAddress : evmAddress;
-  const state: ReceivePanelStateName = receivePanelState({
-    chain,
-    solanaAddress,
-    evmAddress,
-    activeChains: chains,
-  });
+  const valid = address && (chain === 'solana' ? SOLANA_ADDRESS_PATTERN : /^0x[0-9a-f]{40}$/i).test(address);
+  const state: ReceivePanelStateName =
+    !valid && address
+      ? 'not-connected'
+      : receivePanelState({
+          chain,
+          solanaAddress,
+          evmAddress,
+          activeChains: chains,
+        });
   const network = NETWORK_LABEL[chain];
   const copy = receivePanelCopy(chain);
 
+  useLayoutEffect(() => {
+    setFeedback(null);
+    return () => {
+      generation.current++;
+      clearTimeout(timer.current);
+    };
+  }, [chain, state, solanaAddress, evmAddress]);
+
   const handleCopy = useCallback(async () => {
-    if (!address) return;
-    await Clipboard.setStringAsync(address);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  }, [address]);
+    if (!address || state !== 'connected') return;
+    clearTimeout(timer.current);
+    const current = ++generation.current;
+    const ok = await Clipboard.setStringAsync(address).catch(() => false);
+    if (generation.current !== current) return;
+    if (ok) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    setFeedback(ok ? 'copied' : 'failed');
+    timer.current = setTimeout(() => setFeedback(null), 1500);
+  }, [address, state]);
 
   return (
     <View style={styles.panel}>
@@ -137,9 +156,17 @@ export function ReceivePanel({ solanaAddress, evmAddress, chains }: {
         {state === 'connected' && address !== null ? (
           <View style={styles.qrBody} accessibilityLabel={`${network} receive address`}>
             <View style={styles.qrTile}>
-              <QRCode value={address} size={126} color={tokens.colors.walletCore} backgroundColor="transparent" />
+              <QRCode
+                key={address}
+                value={address}
+                size={110}
+                color={tokens.colors.walletCore}
+                backgroundColor="transparent"
+              />
             </View>
-            <Text selectable style={styles.addr}>{address}</Text>
+            <Text selectable style={styles.addr}>
+              {address}
+            </Text>
           </View>
         ) : null}
         {state === 'dormant-evm' ? <DormantNote network={network} /> : null}
@@ -169,7 +196,7 @@ export function ReceivePanel({ solanaAddress, evmAddress, chains }: {
               color={copied ? tokens.colors.viridian : tokens.colors.accent}
             />
             <Text style={[styles.copyLabel, copied && { color: tokens.colors.viridian }]}>
-              {copied ? 'Address copied' : copy.copyLabel}
+              {copied ? 'Address copied' : feedback === 'failed' ? 'Copy failed · Retry' : copy.copyLabel}
             </Text>
           </Pressable>
         </>
@@ -184,24 +211,24 @@ const styles = StyleSheet.create({
   // card, the "Works on" row, the strip and the Copy button off the gold
   // background onto the navy panel, like Send.
   panel: {
-    height: WALLET_ACTION_BODY_HEIGHT,
+    minHeight: 380,
     borderRadius: color.composerRadius,
     backgroundColor: color.navy,
     paddingTop: 10,
     paddingHorizontal: 12,
     paddingBottom: 12,
-    gap: 8,
+    gap: 5,
   },
   card: {
-    flex: 1,
+    flexGrow: 1,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: tokens.colors.borderMuted,
     backgroundColor: tokens.colors.ground,
-    padding: 12,
+    padding: 6,
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: 6,
   },
   // Design `.seg.sm`: 200 wide, hairline track, 28-tall segments.
   toggle: {
@@ -232,9 +259,7 @@ const styles = StyleSheet.create({
   qrBody: { alignItems: 'center', gap: 10 },
   // Design `.qr`: light tile, dark modules, so scans resolve on any camera.
   qrTile: {
-    width: 142,
-    height: 142,
-    padding: 8,
+    padding: 16,
     borderRadius: 8,
     backgroundColor: tokens.colors.bone,
     alignItems: 'center',
@@ -248,11 +273,12 @@ const styles = StyleSheet.create({
   // Design `.chainrow2`: 32 tall, "Works on" label + marks centered with an
   // 8 gap; the body's 8 gap pads the row on each side.
   chainRow: {
-    height: 32,
+    minHeight: 26,
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 5,
   },
   chainRowLabel: {
     fontSize: 11,
@@ -262,7 +288,7 @@ const styles = StyleSheet.create({
     color: tokens.colors.textDim,
   },
   // Design `.dstrip`: 52 tall, both lines dim mono 11, gap 4, padding 0 4.
-  dstrip: { height: 52, justifyContent: 'center', gap: 4, paddingHorizontal: 4 },
+  dstrip: { minHeight: 32, justifyContent: 'center', gap: 4, paddingHorizontal: 4 },
   dstripLine: {
     fontSize: 11,
     fontFamily: 'monospace',
@@ -272,7 +298,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 5,
     paddingHorizontal: 12,
   },
   noteTitle: {
@@ -288,12 +314,12 @@ const styles = StyleSheet.create({
   },
   // Design `.copybtn`: 54 tall gold outline, radius 12 — where the slider sits.
   copy: {
-    minHeight: 54,
+    minHeight: 46,
     alignSelf: 'stretch',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 5,
     borderRadius: 12,
     borderWidth: 1.5,
     borderColor: tokens.colors.accent,
