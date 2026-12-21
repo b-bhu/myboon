@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>MyBoon · Wallet exploration</title>
+<link rel="stylesheet" href="phone.css">
+<link rel="stylesheet" href="navigation.css">
+<link rel="stylesheet" href="wallet.mock.css">
+<link rel="stylesheet" href="wallet.mock.activity.css">
+</head>
+<body data-page="Wallet">
+<main id="phone">
+  <header><img alt="MyBoon" src="ref/wordmark.png"><span class="demo">Demo wallet</span>
+    <button id="miniPortfolio" inert aria-label="Return to portfolio overview"><span id="miniTotal" class="rolling"></span><small id="miniChange"></small></button>
+    <button id="history" aria-label="Recent activity" data-icon="history"></button>
+  </header>
+  <div id="workspace">
+    <section id="portfolio" aria-label="Portfolio">
+      <div id="overview">
+      <div class="heading"><h1 id="scope">Portfolio</h1><button id="unpin" hidden aria-label="Show full portfolio">×</button><button id="privacy" aria-label="Hide balances" data-icon="eye"></button><span id="time">Today</span></div>
+      <div id="total" class="rolling"></div><div id="change"></div>
+      <div id="chartBox"><svg id="chart" viewBox="0 0 360 106" preserveAspectRatio="none" tabindex="0" role="slider" aria-label="Portfolio history" aria-valuemin="0" aria-valuemax="72">
+        <defs><linearGradient id="shade" x2="0" y2="1"><stop stop-color="var(--viridian)" stop-opacity=".25"/><stop offset="1" stop-color="var(--viridian)" stop-opacity="0"/></linearGradient></defs>
+        <path d="M0 19H360M0 53H360M0 87H360" stroke="var(--border)" stroke-dasharray="2 5" opacity=".6"/>
+        <path id="area" fill="url(#shade)"/><path id="trace" fill="none" stroke="var(--viridian)" stroke-width="2.5" stroke-linejoin="round"/>
+        <path id="cursor" stroke="var(--dim)" stroke-dasharray="3 3"/><circle id="dot" r="5" fill="var(--viridian)" stroke="var(--walletCore)" stroke-width="2"/>
+      </svg></div>
+      <div id="periods"></div>
+      </div>
+      <div id="holdingsView"><div id="holdingsHead">
+      <div class="heading holdings"><h2><button id="toggleHoldings" aria-controls="holdingsView">Holdings<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 12 5-5 5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></h2><div id="filters" role="group" aria-label="Group holdings"><button aria-pressed="true">By protocol</button><button aria-pressed="false">By asset</button></div></div>
+      <div id="mix" role="group" aria-label="Allocation. Slide to preview, tap to pin or release."></div></div><div id="positions"></div></div>
+    </section>
+    <section id="market" hidden aria-label="Simulated market chart">
+      <div class="split"><div id="marketName"></div><small id="mTime"></small></div>
+      <div class="marketQuote"><b id="mPrice"></b><span id="mChange"></span></div>
+      <svg id="mGraph" viewBox="0 0 360 100" preserveAspectRatio="none" tabindex="0" role="slider" aria-label="Sample price history" aria-valuemin="0" aria-valuemax="84">
+        <defs><linearGradient id="mShade" x2="0" y2="1"><stop stop-color="var(--tone)" stop-opacity=".3"/><stop offset="1" stop-color="var(--tone)" stop-opacity="0"/></linearGradient></defs>
+        <path d="M0 15H360M0 50H360M0 85H360" stroke="var(--border)" stroke-dasharray="2 5" opacity=".6"/>
+        <path id="mArea" fill="url(#mShade)"/><path id="mLine" vector-effect="non-scaling-stroke" fill="none" stroke="var(--tone)" stroke-width="2.4" stroke-linejoin="round"/>
+        <path id="mCursor" stroke="var(--dim)" stroke-dasharray="3 3"/><ellipse id="mDot" rx="5" ry="5" vector-effect="non-scaling-stroke" fill="var(--tone)" stroke="var(--walletCore)" stroke-width="2"/>
+      </svg>
+      <div id="ranges"></div>
+    </section>
+    <section id="tray" aria-label="Wallet actions">
+      <button id="handle" aria-controls="body" aria-expanded="false" aria-label="Expand wallet actions"></button>
+      <div id="body" inert><div id="form"></div></div>
+      <div id="actions"></div>
+    </section>
+  </div>
+  <footer><a href="feed.html" data-icon="feed">Feed</a><a href="apps.html" data-icon="apps">Apps</a><button id="home" aria-current="page" data-icon="wallet">Wallet</button></footer>
+  <section id="activity" hidden aria-labelledby="activityTitle">
+    <div id="activityNav">
+      <button id="activityBack" data-icon="chevron">Wallet</button>
+      <h2 id="activityTitle">Activity</h2>
+      <button id="findActivity" aria-label="Search activity" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
+    </div>
+    <input hidden type="search" id="activitySearch" placeholder="Search tokens, apps or addresses" aria-label="Search activity" autocomplete="off">
+    <div id="activityFilters" role="group" aria-label="Activity type"></div>
+    <div id="timeWindow">
+      <div id="timeline" tabindex="0" aria-label="Sample activity timeline"></div>
+      <div id="monthRail" tabindex="0" role="slider" aria-label="Jump to month" aria-orientation="vertical" aria-valuemin="0">
+        <div id="monthTicks"></div><div id="monthThumb"><span></span></div>
+      </div>
+    </div>
+    <div id="receiptShade" hidden><section id="receipt" aria-labelledby="receiptTitle" role="dialog" aria-modal="true"></section></div>
+  </section>
+</main>
+<dialog aria-labelledby="title"><div id="bar"><h2 id="title">Recent activity</h2><button id="close" aria-label="Close">×</button></div><div id="sheet"></div></dialog>
+<a class="compare" href="wallet.html">View original Wallet ↗</a>
+<script src="b/confirm.js"></script>
+<script src="wallet.mock.move.js"></script>
+<script src="wallet.mock.swap.js"></script>
+<script src="wallet.mock.polymarket.js"></script>
+<script src="wallet.mock.solana.js"></script>
+<script src="wallet.mock.phoenix.js"></script>
+<script src="wallet.mock.meteora.js"></script>
+<script src="wallet.mock.portfolio.js"></script>
+<script src="wallet.mock.activity.js"></script>
+<script src="wallet.mock.js"></script>
+</body>
+</html>
