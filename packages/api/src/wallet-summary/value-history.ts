@@ -32,11 +32,12 @@ async function spot(q:Query,step:number,gaps:string[]){
   }
   const changes=history.data.filter((r:any)=>r.error===null).flatMap((r:any)=>r.balanceChanges.map((c:any)=>({...c,time:r.timestamp*1000})))
   const mints=[...new Set<string>([native,...balances.balances.map((b:any)=>b.mint),...changes.map((c:any)=>c.mint)])]
-  if(mints.length>4||mints.some(m=>!m||!validMint(m)||balances.balances.filter((b:any)=>b.mint===m).length>1)){
+  if(mints.some(m=>!m||!validMint(m)||balances.balances.filter((b:any)=>b.mint===m).length>1)){
     gaps.push('Incomplete token account coverage');return []
   }
   const closes=Array.from({length:(q.to-q.from)/step},(_,i)=>q.from+(i+1)*step)
-  const series=await Promise.all(mints.map(async mint=>{
+  const series=[] as Awaited<ReturnType<typeof readMint>>[]
+  async function readMint(mint:string){
     const direct=async(at:number)=>{
       const b=await helius(q,'balance-at',{mint,time:String(at/1000-1)}).catch(()=>null)
       return b&&b.mint===mint&&(!b.wallet||b.wallet===q.wallet)&&!b.hasMore&&!(b.accounts?.length>1)&&
@@ -61,7 +62,10 @@ async function spot(q:Query,step:number,gaps:string[]){
     const marks=await readHistory(client,{instrument:mint===native?'coin:solana':'solana:token:'+mint,
       interval:q.interval,from:q.from,to:q.to,currency:'USD'},Date.now()).catch(()=>null)
     return {mint,measured,scale:first?.decimals??last?.decimals,marks:new Map(marks?.points.map(p=>[Date.parse(p.time),String(p.close)]))}
-  }))
+  }
+  // Keep provider fan-out bounded while allowing accounts with more than four
+  // held assets to receive covered history instead of being rejected outright.
+  for(let i=0;i<mints.length;i+=4) series.push(...await Promise.all(mints.slice(i,i+4).map(readMint)))
   return closes.flatMap(at=>{
     let total=0n
     const assets:string[]=[]
