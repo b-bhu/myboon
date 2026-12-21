@@ -39,7 +39,7 @@ export function receivePanelState({
 }): ReceivePanelStateName {
   const address = chain === 'solana' ? solanaAddress : evmAddress;
   const active = activeChains.includes(chain);
-  if (address !== null && active) return 'connected';
+  if (address?.trim() && active) return 'connected';
   // "Not set up yet" is EVM-specific: its chain activates before the embedded
   // wallet is provisioned, so an active chain may legitimately have no wallet
   // yet. Solana has no equivalent state — an addressless Solana is just not
