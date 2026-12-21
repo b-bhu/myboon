@@ -1,0 +1,174 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type {
+  Holding,
+  WalletSummary,
+  WalletMeteoraPosition,
+  WalletPerpPositionDetail,
+} from '@myboon/shared/wallet-summary';
+import { assetOwnership, atomic, units } from './asset-ownership';
+import { triggerBar, probability } from './app-view/holding-bars';
+
+const mint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const skip = { status: 'not_connected', valueUsd: null, summary: null };
+const summary = {
+  apps: {
+    spot: { status: 'ok', valueUsd: 125.28 },
+    meteora: {
+      status: 'ok',
+      valueUsd: 140,
+      summary: { totalPools: 1, pools: [{ poolAddress: 'pool', valueUsd: 140 }] },
+    },
+    polymarket: skip,
+    pacifica: skip,
+    phoenix: {
+      status: 'ok',
+      valueUsd: 180,
+      summary: {
+        collateralUsd: 180,
+        unrealizedPnlUsd: 0,
+        positionCount: 1,
+        positions: [{ symbol: 'SOL', size: 1e9 }],
+      },
+    },
+  },
+} as unknown as WalletSummary;
+const wallet = {
+  assetKey: 'solana:spl:' + mint,
+  kind: 'spl',
+  mint,
+  symbol: 'USDC',
+  decimals: 6,
+  valueUsd: '125.28',
+  quantityRaw: '125280000',
+} as Holding;
+const holdings = { items: [wallet], partial: false, asOf: '', gaps: [] };
+const positions = ['one', 'two'].map((address) => ({
+  address,
+  poolAddress: 'pool',
+  balances: { x: { amount: '70', usd: 70 }, y: { amount: '0', usd: 0 } },
+})) as WalletMeteoraPosition[];
+const meta = new Map([
+  [
+    'pool',
+    {
+      base: mint,
+      quote: 'other',
+      baseDecimals: 6,
+      quoteDecimals: 8,
+      tokenXSymbol: 'USDC',
+      tokenYSymbol: 'SOL',
+      currentPrice: null,
+      baseFeePct: null,
+    },
+  ],
+]);
+test('exact quantities and source limits, including two positions per pool and a perp', () => {
+  const { assets, residuals } = assetOwnership(summary, holdings, positions, meta);
+  assert.equal(assets.length, 1);
+  assert.equal(assets[0].item.quantityRaw, '445280000');
+  assert.equal(assets[0].item.valueUsd, '445.28');
+  assert.equal(assets[0].wallet?.quantityRaw, '125280000');
+  assert.deepEqual(
+    assets[0].sources.map((s) => s.availableRaw),
+    ['125280000', null, null, null],
+  );
+  assert.deepEqual(
+    assets[0].sources.filter((s) => s.position).map((s) => s.position?.address),
+    ['one', 'two'],
+  );
+  assert.equal(residuals[0].usd, 0);
+  assert.equal(units(atomic('123456789101112131415.012300', 6)!, 6), '123456789101112131415.0123');
+  assert.equal(atomic('0.0000011', 6), null);
+});
+test('incomplete, duplicate or unverified LP snapshots remain unsplit', () => {
+  for (const result of [
+    assetOwnership(summary, holdings, positions, new Map()),
+    assetOwnership(summary, holdings, positions, meta, true),
+    assetOwnership(summary, holdings, [positions[0], positions[0]], meta),
+    assetOwnership(summary, holdings, [positions[0]], meta),
+  ]) {
+    assert.equal(result.assets[0].item.quantityRaw, '305280000');
+    assert.equal(result.residuals.find((s) => s.id === 'meteora')?.usd, 140);
+  }
+  const stale = assetOwnership(summary, { ...holdings, partial: true }, positions, meta, false, true);
+  assert.equal(stale.assets[0].sources[0].availableRaw, null);
+  assert.equal(stale.assets[0].partial, true);
+});
+test('same symbols, native and wrapped identities, and secondary quotes do not create value', () => {
+  const unpriced = {
+    ...wallet,
+    symbol: 'SOL',
+    mint: 'wrapped',
+    assetKey: 'solana:spl:wrapped',
+    valueUsd: null,
+    priceUsd: '77',
+  };
+  const result = assetOwnership(
+    summary,
+    {
+      ...holdings,
+      items: [
+        wallet,
+        unpriced,
+        { ...unpriced, kind: 'native', assetKey: 'solana:native:wrapped' },
+        { ...unpriced, mint: 'other', assetKey: 'solana:spl:other' },
+      ],
+    },
+    positions,
+    meta,
+  );
+  assert.equal(result.assets.filter((r) => r.item.symbol === 'SOL' && r.item.valueUsd === null).length, 3);
+});
+test('pUSD is independent of USDC, prediction value stays separate', () => {
+  const poly = {
+    status: 'ok' as const,
+    valueUsd: 32,
+    summary: {
+      cashUsd: 12,
+      openPositionsValueUsd: 19,
+      readyToCollectUsd: 1,
+      totalPnlUsd: 0,
+      openPositionCount: 1,
+    },
+  };
+  const result = assetOwnership(
+    { ...summary, apps: { ...summary.apps, polymarket: poly } },
+    holdings,
+    positions,
+    meta,
+  );
+  assert.equal(result.assets[1].item.symbol, 'pUSD');
+  assert.equal(result.assets[1].item.valueUsd, '12');
+  assert.equal(result.residuals.find((s) => s.id === 'polymarket')?.usd, 20);
+});
+test('trigger labels follow price, missing/invalid evidence stays unknown, outcome price never inverted', () => {
+  const bar = (tp: number | null, sl: number | null, mark: number | null, side = 'long') =>
+    triggerBar({
+      takeProfitPriceUsd: tp,
+      stopLossPriceUsd: sl,
+      markPriceUsd: mark,
+      side,
+    } as WalletPerpPositionDetail);
+  assert.equal(bar(20, 10, 11).left.label, 'SL');
+  assert.equal(bar(10, 20, 11, 'short').left.label, 'TP');
+  assert.equal(bar(10, 20, 11).dot, 10);
+  assert.equal(bar(10, 20, 50).dot, 100);
+  assert.equal(bar(10, 10, 5).dot, 50);
+  assert.equal(bar(10, null, 5).dot, 50);
+  assert.equal(bar(10, null, NaN).dot, null);
+  assert.equal(probability(0.76), 76);
+  assert.equal(probability(0.68), 68);
+  assert.equal(probability(null), null);
+});
+test('out of sync spot snapshots keep quantities and show the summary once', () => {
+  const model = assetOwnership(
+    summary,
+    { ...holdings, items: [{ ...wallet, valueUsd: '123' }] },
+    positions,
+    meta,
+  );
+  assert.equal(model.residuals.find((r) => r.id === 'spot')?.usd, 125.28);
+  assert.equal(model.assets[0].sources[0].availableRaw, null);
+  assert.equal(model.assets[0].item.valueUsd, '320');
+});
