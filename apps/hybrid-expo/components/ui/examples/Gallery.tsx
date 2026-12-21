@@ -8,6 +8,7 @@ import RangeIndicatorExample from './RangeIndicator.example';
 import TimeScrubberExample from './useTimeScrubber.example';
 import ActionTrayExample from './ActionTray.example';
 import AmountInputExample from './AmountInput.example';
+import StretchSliderExample from './StretchSlider.example';
 
 const examples = [
   { id: 'interaction', title: 'Interaction and haptics', Component: InteractionExample },
@@ -17,6 +18,7 @@ const examples = [
   { id: 'scrubber', title: 'Time scrubber', Component: TimeScrubberExample },
   { id: 'tray', title: 'Action tray', Component: ActionTrayExample },
   { id: 'amount', title: 'Amount input', Component: AmountInputExample },
+  { id: 'stretch', title: 'Stretch slider', Component: StretchSliderExample },
 ];
 
 export default function Gallery() {
