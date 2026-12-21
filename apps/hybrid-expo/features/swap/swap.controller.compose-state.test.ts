@@ -334,3 +334,44 @@ test('the pair the user picks is saved and is still there after leaving and comi
   assert.equal(h.current.inputToken.address, fixtureUsdc);
   assert.equal(h.current.outputToken.address, fixtureSol);
 });
+
+test('Wallet tray reverses with the quoted units and reopens with a fresh quote', async t => {
+  const memory: SwapFormMemory = {current:null};
+  const h = await createControllerFixture({walletTray:true,formMemory:memory});
+  t.after(() => h.dispose());
+  assert.equal(h.current.inputToken.address,fixtureUsdc);
+  assert.equal(h.current.outputToken.address,fixtureSol);
+  h.fixture.quoteRequest = async request => ({ ...h.baseOrder(request), outAmountAtomic:'200000000' });
+  await h.run(c => c.setManualAmount('30'));
+  await h.settle(PAST_DEBOUNCE);
+  await h.run(c => c.reversePair());
+  assert.equal(h.current.amount,'0.2');
+  assert.equal(h.current.quoteCurrent,false);
+  await h.run(c => c.reversePair());
+  assert.equal(h.current.amount,'30');
+  await h.dispose();
+  const next = await createControllerFixture({walletTray:true,formMemory:memory,controllerOptions:{wallet:h.fixture.wallet}});
+  t.after(() => next.dispose());
+  assert.equal(next.current.amount,'30');
+  assert.equal(next.current.quoteCurrent,false);
+  await next.settle(PAST_DEBOUNCE);
+  assert.equal(next.current.quoteCurrent,true);
+});
+
+test('Wallet tray never sizes from a stale response after an edit and reversal', async t => {
+  const h = await createControllerFixture({walletTray:true});
+  t.after(() => h.dispose());
+  const late = deferred<SwapOrderResponse>();
+  h.fixture.quoteRequest = () => late.promise;
+  await h.run(c => c.setManualAmount('30'));
+  await h.settle(PAST_DEBOUNCE);
+  await h.run(c => c.reversePair());
+  assert.equal(h.current.amount,'');
+  await h.run(c => c.setManualAmount('1'));
+  await h.run(c => c.reversePair());
+  assert.equal(h.current.amount,'');
+  late.resolve(h.baseOrder(h.fixture.calls.quotes[0]));
+  await h.settle(1);
+  assert.equal(h.current.quoteCurrent,false);
+  assert.equal(h.current.amount,'');
+});

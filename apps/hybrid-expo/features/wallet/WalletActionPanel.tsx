@@ -37,6 +37,7 @@ export function WalletActionPanel({ active, controllerActive = active, surfaceKe
     active: controllerActive,
     requestedMint: prefillMint ?? undefined,
     controllerOptions,
+    walletTray: true,
     formMemory: walletSwapForm,
   });
   // The hook loads the token for requestedMint; move it into the pay side once.
