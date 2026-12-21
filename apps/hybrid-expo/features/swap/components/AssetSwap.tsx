@@ -14,8 +14,8 @@ import type { SwapSide, SwapToken } from '@/features/swap/swap.types';
 const webNoFocusRing = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as TextStyle) : null;
 
 /** Mock .composer at 390 x 844: the action panel is one fixed height. */
-export const SWAP_PANEL_HEIGHT = 430;
-export const SWAP_CARD_HEIGHT = 148;
+export const SWAP_PANEL_HEIGHT = 380;
+export const SWAP_CARD_HEIGHT = 98;
 export const SWAP_FACTS_HEIGHT = 40;
 export const SWAP_SLIDER_HEIGHT = 54;
 const PANEL_PADDING = 12;
@@ -44,6 +44,7 @@ export function AssetSwap({
   /** The receive line's state after the latest confirmed swap: 'polling' while the feed is read
       again (a missing row is loading, not a real zero), 'waiting' past the limit (the line says
       the balance is still updating), null the rest of the time. */
+  projected,
   outputBalanceWait = null,
   connected,
   balancesResolved,
@@ -72,6 +73,7 @@ export function AssetSwap({
   outputUsd: number | null;
   inputBalance?: string;
   outputBalance?: string;
+  projected?: {pay: string; receive: string};
   /** The receive line's state after the latest confirmed swap, see the prop above. */
   outputBalanceWait?: null | 'polling' | 'waiting';
   /** A connected wallet shows balances; before they load the line is a short skeleton. */
@@ -80,7 +82,7 @@ export function AssetSwap({
   busy: boolean;
   /** The receive number is from an older quote: show it dimmed until the new one lands. */
   receiveDimmed?: boolean;
-  /** The Wallet panel: fixed 430 high, cards 148, facts 40, slider pinned 12 from the bottom. */
+  /** Wallet-only amount-first pair and percentage shortcuts. */
   fixed?: boolean;
   onAmount: (amount: string) => void;
   onAmountFocus: () => void;
@@ -129,6 +131,10 @@ export function AssetSwap({
             ? '0'
             : '';
     const hasBalance = balanceText !== '' && balanceText !== '—';
+    const delta = projected && (isPay ? projected.pay : projected.receive);
+    const after = delta && known && hasBalance && !receiveWait && /^\d+$/.test(balance ?? '0') && /^\d+$/.test(delta)
+      ? BigInt(balance ?? '0') + (isPay ? -1n : 1n) * BigInt(delta)
+      : null;
     const balanceLoading =
       connected && balance === undefined && (!balancesResolved || receiveWait === 'polling');
     const canMax = hasBalance && balance !== undefined && /^\d+$/.test(balance) && BigInt(balance) > 0n;
@@ -140,7 +146,7 @@ export function AssetSwap({
           <Text style={styles.label}>{isPay ? 'YOU PAY' : 'YOU RECEIVE'}</Text>
           {isPay && payTag ? <Text style={styles.payTag}>{payTag}</Text> : null}
         </View>
-        <View style={styles.midRow}>
+        <View style={[styles.midRow, fixed && styles.amountFirst]}>
           <Pressable
             onPress={() => onPicker(side)}
             disabled={disabledPick}
@@ -169,13 +175,13 @@ export function AssetSwap({
                 onSubmitEditing={() => { onAmountBlur(); Keyboard.dismiss(); }}
                 placeholder="0"
                 placeholderTextColor={color.dim}
-                style={[styles.amount, { fontSize }, webNoFocusRing]}
+                style={[styles.amount, { fontSize }, fixed && styles.leading, webNoFocusRing]}
                 accessibilityLabel="You pay amount"
               />
             ) : (
               <Text
                 selectable
-                style={[styles.output, { fontSize }, receiveEmpty && styles.outputEmpty, receiveDimmed && !receiveEmpty && styles.dimmed]}
+                style={[styles.output, { fontSize }, fixed && styles.leading, receiveEmpty && styles.outputEmpty, receiveDimmed && !receiveEmpty && styles.dimmed]}
                 numberOfLines={1}
                 accessibilityLabel={`You receive ${shown} ${token.symbol}`}
               >
@@ -184,7 +190,7 @@ export function AssetSwap({
             )}
           </Animated.View>
         </View>
-        <View style={styles.bottomRow}>
+        <View style={[styles.bottomRow, fixed && styles.amountFirst]}>
           <View style={styles.balanceGroup}>
             {/* The receive balance past the limit: the line itself says the feed is behind. */}
             {receiveWait === 'waiting' ? (
@@ -206,13 +212,15 @@ export function AssetSwap({
                     style={styles.balanceText}
                     accessibilityLabel={`${isPay ? 'Pay' : 'Receive'} balance ${balanceText} ${token.symbol}`}
                   >
-                    {`${balanceText} ${token.symbol}`}
+                    {after !== null && after >= 0n
+                      ? `${balanceText} → ≈${formatBalance(after.toString(), token.decimals)} ${token.symbol}`
+                      : `${balanceText} ${token.symbol}`}
                   </Text>
                 ) : null}
               </>
             )}
-            {isPay && canMax ? <Text style={styles.balanceText}>{' · '}</Text> : null}
-            {isPay && canMax ? (
+            {isPay && canMax && !fixed ? <Text style={styles.balanceText}>{' · '}</Text> : null}
+            {isPay && canMax && !fixed ? (
               <Pressable
                 disabled={busy}
                 onPress={() => onBalancePercent(100)}
@@ -240,7 +248,7 @@ export function AssetSwap({
         <Pressable
           disabled={busy || !canReverse}
           onPress={onReverse}
-          style={[styles.flip, (!canReverse || busy) && styles.reverseDisabled]}
+          style={[styles.flip, fixed && styles.circle, (!canReverse || busy) && styles.reverseDisabled]}
           accessibilityRole="button"
           accessibilityLabel="Reverse pair"
           accessibilityHint="Reverses the selected swap pair"
@@ -252,6 +260,14 @@ export function AssetSwap({
       {renderCard('output', outputToken, outputUsd, outputBalance, outputLocked)}
       {fixed ? (
         <>
+          <View style={styles.sizes}>
+            {[25, 50, 75, 100].map(value => <Pressable key={value} accessibilityRole="button"
+              accessibilityLabel={`Use ${value}% of available balance`}
+              disabled={busy || !balancesResolved || !inputBalance}
+              onPress={() => onBalancePercent(value)} style={styles.percent}>
+              <Text style={styles.maxText}>{value === 100 ? 'Max' : `${value}%`}</Text>
+            </Pressable>)}
+          </View>
           <View style={styles.factsFixed}>{children}</View>
           <View style={styles.footerFixed}>{footer}</View>
         </>
@@ -268,7 +284,12 @@ export function AssetSwap({
 const styles = StyleSheet.create({
   // One dark panel holds both cards, the facts row and the slider (mock "Swap (default)").
   stack: { backgroundColor: color.navy, borderRadius: color.composerRadius, padding: PANEL_PADDING, gap: 0 },
-  stackFixed: { height: SWAP_PANEL_HEIGHT, overflow: 'hidden' },
+  stackFixed: { minHeight: SWAP_PANEL_HEIGHT },
+  amountFirst: {flexDirection: 'row-reverse'},
+  leading: {textAlign:'left'},
+  circle: {borderRadius:22, width:40,height:40},
+  sizes: {flexDirection:'row',gap:6,marginTop:6},
+  percent: {flex:1,alignItems:'center',justifyContent:'center',borderRadius:16,backgroundColor:color.card,minHeight:30},
   assetCard: {
     backgroundColor: color.card,
     borderWidth: 1,
@@ -278,7 +299,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     gap: 4,
   },
-  assetCardFixed: { height: SWAP_CARD_HEIGHT, paddingVertical: 12, gap: 0, justifyContent: 'space-between' },
+  assetCardFixed: { minHeight: SWAP_CARD_HEIGHT, paddingVertical: 6, gap: 0, justifyContent: 'space-between' },
   payCard: { marginBottom: 8 },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 16 },
   label: {
@@ -377,13 +398,6 @@ const styles = StyleSheet.create({
   reverseDisabled: { opacity: 0.6 },
   below: { marginTop: 8 },
   // Facts row: always there, always 40, whatever it says.
-  factsFixed: { height: SWAP_FACTS_HEIGHT, marginTop: 8, overflow: 'hidden', justifyContent: 'center' },
-  // The slider sits 12 from the panel bottom whatever else changes.
-  footerFixed: {
-    position: 'absolute',
-    left: PANEL_PADDING,
-    right: PANEL_PADDING,
-    bottom: PANEL_PADDING,
-    height: SWAP_SLIDER_HEIGHT,
-  },
+  factsFixed: { minHeight: SWAP_FACTS_HEIGHT, marginTop: 6, justifyContent: 'center' },
+  footerFixed: {marginTop: 6},
 });

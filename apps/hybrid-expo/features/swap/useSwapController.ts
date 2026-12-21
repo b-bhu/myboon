@@ -1789,7 +1789,7 @@ export function useSwapController({
   // Token search (spec 3.4): the empty query is the Popular list, fetched once;
   // a typed query follows after a short pause. Rows are never cleared, only replaced.
   useEffect(() => {
-    if (phase !== 'picker' || !active) return;
+    if (phase !== 'picker' || !active || (walletTray && pickerSide === 'input')) return;
     const query = tokenQuery.trim();
     if (query === '' && tokenResultsForRef.current === '') {
       setTokenLoading(false);
@@ -1822,7 +1822,7 @@ export function useSwapController({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [active, phase, requestSearchTokens, tokenQuery, tokenRetryKey]);
+  }, [active, phase, pickerSide, walletTray, requestSearchTokens, tokenQuery, tokenRetryKey]);
 
   // A swap that may have landed keeps checking the chain until it can say how it ended.
   useEffect(() => {

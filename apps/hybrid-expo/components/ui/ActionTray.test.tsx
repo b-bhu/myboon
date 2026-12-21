@@ -1,23 +1,28 @@
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { runInNewContext } from 'node:vm';
-import { URL } from 'node:url';
-import test from 'node:test';
-import React from 'react';
-import { act, create } from 'react-test-renderer';
-import ts from 'typescript';
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { runInNewContext } from "node:vm";
+import { URL } from "node:url";
+import test from "node:test";
+import React from "react";
+import { act, create } from "react-test-renderer";
+import ts from "typescript";
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
 function load() {
-  const src = ts.transpileModule(readFileSync(new URL('./ActionTray/index.tsx', import.meta.url), 'utf8'), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.React,
-      esModuleInterop: true,
+  const src = ts.transpileModule(
+    readFileSync(new URL("./ActionTray/index.tsx", import.meta.url), "utf8"),
+    {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.React,
+        esModuleInterop: true,
+      },
     },
-  }).outputText;
+  ).outputText;
   const exports: { ActionTray?: React.ComponentType<any> } = {};
   let back: (() => boolean) | undefined;
   let pan: any;
@@ -26,7 +31,7 @@ function load() {
     const Host = React.forwardRef<any, any>((p, r) =>
       React.createElement(name, { ...p, ref: r }, p.children),
     );
-    Host.displayName = 'Stub' + name;
+    Host.displayName = "Stub" + name;
     return Host;
   };
   const Animated = {
@@ -41,12 +46,16 @@ function load() {
     },
     timing: (v: any, o: any) => ({ start: () => v.setValue(o.toValue) }),
     spring: (v: any, o: any) => ({ start: () => v.setValue(o.toValue) }),
-    parallel: (animations: any[]) => ({ start: () => animations.forEach((a) => a.start()) }),
-    View: host('AnimatedView'),
+    parallel: (animations: any[]) => ({
+      start: () => animations.forEach((a) => a.start()),
+    }),
+    View: host("AnimatedView"),
   };
   const rn: any = {
     Animated,
-    AccessibilityInfo: { setAccessibilityFocus: (tag: number) => focused.push(tag) },
+    AccessibilityInfo: {
+      setAccessibilityFocus: (tag: number) => focused.push(tag),
+    },
     findNodeHandle: (node: any) => node?.id ?? (node ? 1 : null),
     BackHandler: {
       addEventListener: (_: string, fn: () => boolean) => {
@@ -54,7 +63,11 @@ function load() {
         return { remove() {} };
       },
     },
-    Keyboard: { isVisible: () => false, dismiss() {}, addListener: () => ({ remove() {} }) },
+    Keyboard: {
+      isVisible: () => false,
+      dismiss() {},
+      addListener: () => ({ remove() {} }),
+    },
     PanResponder: {
       create: (p: any) => {
         pan = p;
@@ -66,18 +79,20 @@ function load() {
         };
       },
     },
-    Pressable: host('Pressable'),
-    ScrollView: host('ScrollView'),
-    Text: host('Text'),
-    View: host('View'),
+    Pressable: host("Pressable"),
+    ScrollView: host("ScrollView"),
+    Text: host("Text"),
+    View: host("View"),
     useWindowDimensions: () => ({ height: 800 }),
   };
   const mocks: any = {
     react: React,
-    'react-native': rn,
-    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 20, bottom: 10 }) },
-    'react-native-reanimated': { useReducedMotion: () => false },
-    '@/theme': { tokens: { colors: { walletCore: '#031F2C' } } },
+    "react-native": rn,
+    "react-native-safe-area-context": {
+      useSafeAreaInsets: () => ({ top: 20, bottom: 10 }),
+    },
+    "react-native-reanimated": { useReducedMotion: () => false },
+    "@/theme": { tokens: { colors: { walletCore: "#031F2C" } } },
   };
   runInNewContext(
     src,
@@ -95,7 +110,7 @@ function load() {
         return 1;
       },
     },
-    { filename: 'ActionTray.fixture.js' },
+    { filename: "ActionTray.fixture.js" },
   );
   return {
     Component: exports.ActionTray!,
@@ -108,7 +123,7 @@ function load() {
     focused,
   };
 }
-test('ActionTray dismisses by handle drag and invokes controlled close', async () => {
+test("ActionTray dismisses by handle drag and invokes controlled close", async () => {
   const l = load();
   let closed = 0;
   let r: any;
@@ -116,17 +131,17 @@ test('ActionTray dismisses by handle drag and invokes controlled close', async (
     r = create(
       React.createElement(
         l.Component,
-        { visible: true, title: 'Picker', onDismiss: () => closed++ },
-        React.createElement('Row'),
+        { visible: true, title: "Picker", onDismiss: () => closed++ },
+        React.createElement("Row"),
       ),
     );
   });
-  assert.ok(r.root.findAllByProps({ accessibilityLabel: 'Close' }).length >= 2);
+  assert.ok(r.root.findAllByProps({ accessibilityLabel: "Close" }).length >= 2);
   await act(async () => l.pan.onPanResponderRelease({}, { dy: 120 }));
   assert.equal(closed, 1);
   await act(async () => r.unmount());
 });
-test('ActionTray busy lock rejects drag and Back dismissal', async () => {
+test("ActionTray busy lock rejects drag and Back dismissal", async () => {
   const l = load();
   let closed = 0;
   let r: any;
@@ -134,7 +149,7 @@ test('ActionTray busy lock rejects drag and Back dismissal', async () => {
     r = create(
       React.createElement(l.Component, {
         visible: true,
-        title: 'Working',
+        title: "Working",
         locked: true,
         onDismiss: () => closed++,
       }),
@@ -147,20 +162,38 @@ test('ActionTray busy lock rejects drag and Back dismissal', async () => {
   assert.equal(closed, 0);
   await act(async () => r.unmount());
 });
-test('ActionTray accepts interrupted visibility changes and settles at latest target', async () => {
+test("ActionTray accepts interrupted visibility changes and settles at latest target", async () => {
   const l = load();
   let r: any;
   await act(async () => {
-    r = create(React.createElement(l.Component, { visible: true, title: 'Picker', onDismiss: () => {} }));
+    r = create(
+      React.createElement(l.Component, {
+        visible: true,
+        title: "Picker",
+        onDismiss: () => {},
+      }),
+    );
   });
   await act(async () => {
-    r.update(React.createElement(l.Component, { visible: false, title: 'Picker', onDismiss: () => {} }));
-    r.update(React.createElement(l.Component, { visible: true, title: 'Picker', onDismiss: () => {} }));
+    r.update(
+      React.createElement(l.Component, {
+        visible: false,
+        title: "Picker",
+        onDismiss: () => {},
+      }),
+    );
+    r.update(
+      React.createElement(l.Component, {
+        visible: true,
+        title: "Picker",
+        onDismiss: () => {},
+      }),
+    );
   });
-  assert.ok(r.root.findByProps({ accessibilityRole: 'header' }));
+  assert.ok(r.root.findByProps({ accessibilityRole: "header" }));
   await act(async () => r.unmount());
 });
-test('ActionTray measures changing content and restores focus when closed', async () => {
+test("ActionTray measures changing content and restores focus when closed", async () => {
   const l = load();
   let r: any;
   const restore = React.createRef<any>();
@@ -169,24 +202,53 @@ test('ActionTray measures changing content and restores focus when closed', asyn
     r = create(
       React.createElement(l.Component, {
         visible: true,
-        title: 'Picker',
+        title: "Picker",
         onDismiss: () => {},
         restoreFocusRef: restore,
       }),
     );
   });
-  const content = r.root.find((node: any) => typeof node.props.onLayout === 'function');
-  await act(async () => content.props.onLayout({ nativeEvent: { layout: { height: 420 } } }));
+  const content = r.root.find(
+    (node: any) => typeof node.props.onLayout === "function",
+  );
+  await act(async () =>
+    content.props.onLayout({ nativeEvent: { layout: { height: 420 } } }),
+  );
   await act(async () =>
     r.update(
       React.createElement(l.Component, {
         visible: false,
-        title: 'Picker',
+        title: "Picker",
         onDismiss: () => {},
         restoreFocusRef: restore,
       }),
     ),
   );
   assert.ok(l.focused.includes(42));
+  await act(async () => r.unmount());
+});
+
+test("fixed above content stays outside the independently scrolling tray body", async () => {
+  const l = load();
+  let r: any;
+  await act(async () => {
+    r = create(
+      React.createElement(
+        l.Component,
+        {
+          visible: true,
+          title: "Swap",
+          onDismiss: () => {},
+          above: React.createElement("TokenChart"),
+        },
+        React.createElement("SwapComposer"),
+      ),
+    );
+  });
+  const chart = r.root.findByType("TokenChart");
+  const scroll = r.root.findByType("ScrollView");
+  assert.equal(chart.parent.type, "View");
+  assert.equal(scroll.findAllByType("TokenChart").length, 0);
+  assert.equal(scroll.findAllByType("SwapComposer").length, 1);
   await act(async () => r.unmount());
 });

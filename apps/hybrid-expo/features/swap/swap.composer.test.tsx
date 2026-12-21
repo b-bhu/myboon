@@ -107,7 +107,8 @@ function loadComposer(access?: { kind: string; label: string }) {
     },
     '@/features/swap/components/SwapChecks': { SwapChecks: () => null },
     '@/features/swap/components/AssetSwap': { AssetSwap, SwapTokenAvatar },
-    '@/features/swap/components/SwapTokenPicker': { SwapTokenPicker: () => null },
+    '@/features/wallet/components/WalletTokenPicker': { WalletTokenPicker: host('InlineTokenPicker') },
+    '@/features/swap/components/SwapTokenPicker': { SwapTokenPicker: host('RoutedTokenPicker') },
     '@/features/swap/components/SwipeToConfirm': { SwipeToConfirm },
     '@/features/swap/swap.math': math,
     '@/features/swap/swap.format': require('./swap.format'),
@@ -442,4 +443,16 @@ test('Swap waits during restore and offers chain-specific recovery for signed-in
     assert.equal(h.walletSheetCalls.open, access.kind === 'restoring' ? 0 : 1);
     await h.dispose();
   }
+});
+
+test('Wallet picker replaces the pair in place while Spot keeps its sheet', async () => {
+  const state = controller({ phase: 'picker', pickerSide: 'input' });
+  const tray = await renderComposer(state.c, {inWallet:true});
+  assert.equal(tray.renderer.root.findAllByType(tray.AssetSwap).length,0);
+  assert.equal(tray.renderer.root.findAll(node => String(node.type) === 'InlineTokenPicker').length,1);
+  await tray.dispose();
+  const spot = await renderComposer(state.c,{inWallet:false});
+  assert.equal(spot.renderer.root.findAllByType(spot.AssetSwap).length,1);
+  assert.equal(spot.renderer.root.findAll(node => String(node.type) === 'RoutedTokenPicker').length,1);
+  await spot.dispose();
 });

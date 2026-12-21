@@ -1,31 +1,39 @@
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { runInNewContext } from 'node:vm';
-import { URL } from 'node:url';
-import test from 'node:test';
-import React from 'react';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import ts from 'typescript';
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { runInNewContext } from "node:vm";
+import { URL } from "node:url";
+import test from "node:test";
+import React from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import ts from "typescript";
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(
+  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
+).IS_REACT_ACT_ENVIRONMENT = true;
 
 const require = createRequire(import.meta.url);
 
 type RenderProps = Record<string, unknown>;
 
 function host(name: string) {
-  const Component = React.forwardRef((props: RenderProps, ref: React.Ref<unknown>) => {
-    React.useImperativeHandle(ref, () => ({ scrollTo: () => {} }));
-    return React.createElement(name, props, props.children as React.ReactNode);
-  });
+  const Component = React.forwardRef(
+    (props: RenderProps, ref: React.Ref<unknown>) => {
+      React.useImperativeHandle(ref, () => ({ scrollTo: () => {} }));
+      return React.createElement(
+        name,
+        props,
+        props.children as React.ReactNode,
+      );
+    },
+  );
   Component.displayName = name;
   return Component;
 }
 
 function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
   const source = ts.transpileModule(
-    readFileSync(new URL('./HomeWalletOverview.tsx', import.meta.url), 'utf8'),
+    readFileSync(new URL("./HomeWalletOverview.tsx", import.meta.url), "utf8"),
     {
       compilerOptions: {
         target: ts.ScriptTarget.ES2022,
@@ -36,66 +44,104 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     },
   ).outputText;
   const exports: { HomeWalletOverview?: React.ComponentType<RenderProps> } = {};
-  const View = host('View');
-  const ScrollView = host('ScrollView');
+  const View = host("View");
+  const ActionTrayBody = host("ActionTrayBody");
+  const ActionTrayAbove = host("ActionTrayAbove");
+  const TokenChartNode = host("TokenChart");
+  const ScrollView = host("ScrollView");
   const scrollCalls: unknown[][] = [];
-  const AnimatedScrollView = React.forwardRef((props: RenderProps, ref: React.Ref<unknown>) => {
-    React.useImperativeHandle(ref, () => ({
-      scrollTo: (...args: unknown[]) => scrollCalls.push(args),
-    }));
-    return React.createElement('AnimatedScrollView', props, props.children as React.ReactNode);
-  });
-  AnimatedScrollView.displayName = 'AnimatedScrollView';
-  const Pressable = host('Pressable');
-  const Text = host('Text');
-  const RefreshControl = host('RefreshControl');
-  const ModeSwitchHost = host('WalletModeSwitch');
+  const AnimatedScrollView = React.forwardRef(
+    (props: RenderProps, ref: React.Ref<unknown>) => {
+      React.useImperativeHandle(ref, () => ({
+        scrollTo: (...args: unknown[]) => scrollCalls.push(args),
+      }));
+      return React.createElement(
+        "AnimatedScrollView",
+        props,
+        props.children as React.ReactNode,
+      );
+    },
+  );
+  AnimatedScrollView.displayName = "AnimatedScrollView";
+  const Pressable = host("Pressable");
+  const Text = host("Text");
+  const RefreshControl = host("RefreshControl");
+  const ModeSwitchHost = host("WalletModeSwitch");
   const overviewRenders: RenderProps[] = [];
   const holdingsRenders: RenderProps[] = [];
   const holdingsReads: unknown[][] = [];
   const holdingsState = {
-    data: { asOf: '2026-12-21T00:00:00.000Z', gaps: [], partial: false, items: [] as unknown[] },
+    data: {
+      asOf: "2026-12-21T00:00:00.000Z",
+      gaps: [],
+      partial: false,
+      items: [] as unknown[],
+    },
     loading: false,
     error: undefined,
     retry: () => {},
   };
-  const HoldingsHeader = host('HoldingsHeader');
+  const HoldingsHeader = host("HoldingsHeader");
   function useHoldings(props: RenderProps) {
     holdingsRenders.push(props);
     return {
       header: React.createElement(HoldingsHeader, {
-        accessibilityRole: 'button',
-        accessibilityLabel: props.holdingsInView ? 'Return to portfolio overview' : 'Show holdings list',
+        accessibilityRole: "button",
+        accessibilityLabel: props.holdingsInView
+          ? "Return to portfolio overview"
+          : "Show holdings list",
         onToggle: props.onToggle,
       }),
-      body: React.createElement('HoldingsBody'),
+      body: React.createElement("HoldingsBody"),
     };
   }
   function useWalletRead<T>(scope: string, path: string | null) {
     holdingsReads.push([scope, path]);
-    return holdingsState as { data?: T; loading: boolean; error?: string; retry: () => void };
+    return holdingsState as {
+      data?: T;
+      loading: boolean;
+      error?: string;
+      retry: () => void;
+    };
   }
   function ActionTrayHost(props: RenderProps) {
     return props.visible
       ? React.createElement(
-          'ActionTray',
+          "ActionTray",
           props,
           React.createElement(Pressable, {
-            accessibilityRole: 'button',
-            accessibilityLabel: 'Close',
+            accessibilityRole: "button",
+            accessibilityLabel: "Close",
             onPress: props.onDismiss,
           }),
-          React.createElement('TrayGrip', { accessibilityLabel: 'Tray grip' }),
-          props.children as React.ReactNode,
+          React.createElement("TrayGrip", { accessibilityLabel: "Tray grip" }),
+          props.above
+            ? React.createElement(
+                ActionTrayAbove,
+                null,
+                props.above as React.ReactNode,
+              )
+            : null,
+          React.createElement(
+            ActionTrayBody,
+            null,
+            props.children as React.ReactNode,
+          ),
           props.footer as React.ReactNode,
         )
       : null;
   }
   function PortfolioOverviewHost(props: RenderProps) {
     overviewRenders.push(props);
-    return React.createElement('PortfolioOverview', props);
+    return React.createElement("PortfolioOverview", props);
   }
   const actionRenders: RenderProps[] = [];
+  const chartRenders: RenderProps[] = [];
+  const keyboardListeners = new Map<string, (event?: unknown) => void>();
+  const TokenChartHost = (props: RenderProps) => {
+    chartRenders.push(props);
+    return React.createElement(TokenChartNode, props);
+  };
   // Records what the Move panel is handed, so a test can read its `evmAddress`.
   const moveRenders: RenderProps[] = [];
   const appViewRenders: RenderProps[] = [];
@@ -107,15 +153,15 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
   }
   function AppViewHost(props: RenderProps) {
     appViewRenders.push(props);
-    return React.createElement('AppView', props);
+    return React.createElement("AppView", props);
   }
   function WalletPositionHost(props: RenderProps) {
     positionRenders.push(props);
-    return React.createElement('WalletPosition', props);
+    return React.createElement("WalletPosition", props);
   }
   function HeldTokensHost(props: RenderProps) {
     heldTokenRenders.push(props);
-    return React.createElement('HeldTokens', props);
+    return React.createElement("HeldTokens", props);
   }
   let actionMounts = 0;
   let actionUnmounts = 0;
@@ -127,20 +173,27 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
         actionUnmounts += 1;
       };
     }, []);
-    return React.createElement('WalletActionPanel', props);
+    return React.createElement("WalletActionPanel", props);
   }
   // #805: the keyboard hook is mocked, so this harness never loads react-native
   // or the keyboard library. Stable identities keep MemoActionPanel's memo
   // behaviour exactly as in production (the real hook returns stable refs too).
-  const keyboardLiftStyle = { transform: [{ translateY: lift.keyboardLiftPx ? -lift.keyboardLiftPx : 0 }] };
+  const keyboardLiftStyle = {
+    transform: [{ translateY: lift.keyboardLiftPx ? -lift.keyboardLiftPx : 0 }],
+  };
   const sliderRowRef = { current: null };
   const amountFieldRef = { current: null };
   const onSliderRowLayout = () => {};
   function useWalletKeyboardLift() {
-    return { keyboardLiftStyle, sliderRowRef, amountFieldRef, onSliderRowLayout };
+    return {
+      keyboardLiftStyle,
+      sliderRowRef,
+      amountFieldRef,
+      onSliderRowLayout,
+    };
   }
   const Animated = {
-    View: host('AnimatedView'),
+    View: host("AnimatedView"),
     ScrollView: AnimatedScrollView,
   };
   // Model shared-value boundary reactions without claiming native animation timing.
@@ -168,7 +221,8 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     },
     useAnimatedStyle: (update: () => unknown) => update(),
     useAnimatedScrollHandler:
-      (handlers: { onScroll: (event: unknown) => void }) => (event: { nativeEvent: unknown }) =>
+      (handlers: { onScroll: (event: unknown) => void }) =>
+      (event: { nativeEvent: unknown }) =>
         handlers.onScroll(event.nativeEvent),
     useAnimatedReaction: (
       prepare: () => boolean,
@@ -195,8 +249,14 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
   };
   const mocks: Record<string, unknown> = {
     react: React,
-    'react-native': {
-      Platform: { OS: 'android' },
+    "react-native": {
+      Platform: { OS: "android" },
+      Keyboard: {
+        addListener: (name: string, listener: (event?: unknown) => void) => {
+          keyboardListeners.set(name, listener);
+          return { remove: () => keyboardListeners.delete(name) };
+        },
+      },
       BackHandler: {
         addEventListener: (_name: string, handler: () => boolean) => {
           backHandlers.add(handler);
@@ -209,53 +269,79 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
       StyleSheet: { create: (styles: unknown) => styles },
       Text,
       View,
-      useWindowDimensions: () => ({ width: 390, height: 844, scale: 1, fontScale: 1 }),
+      useWindowDimensions: () => ({
+        width: 390,
+        height: 844,
+        scale: 1,
+        fontScale: 1,
+      }),
     },
-    'react-native-reanimated': reanimated,
-    '@/features/swap/swap.theme': {
+    "react-native-reanimated": reanimated,
+    "@/features/swap/swap.theme": {
       swapTheme: {
-        navy: '#000',
-        gold: '#fff',
-        dim: '#777',
-        border: '#333',
-        text: '#111',
-        card: '#eee',
+        navy: "#000",
+        gold: "#fff",
+        dim: "#777",
+        border: "#333",
+        text: "#111",
+        card: "#eee",
         panelOverlap: 24,
         composerInset: 14,
       },
     },
-    '@/features/wallet/WalletActionPanel': { WalletActionPanel },
-    '@/features/wallet/useWalletKeyboardLift': { useWalletKeyboardLift },
-    '@/features/wallet/components/ReceivePanel': { ReceivePanel: () => null },
-    '@/features/wallet/components/WalletNotConnectedPanel': { WalletNotConnectedPanel: () => null },
-    '@/features/wallet/components/WalletModeSwitch': { WalletModeSwitch: ModeSwitchHost },
-    '@/components/ui/ActionTray': { ActionTray: ActionTrayHost },
-    '@/features/wallet/components/PortfolioOverview': { PortfolioOverview: PortfolioOverviewHost },
-    '@/features/wallet/components/Holdings': { useHoldings },
-    '@/features/wallet/components/WalletRead': { useWalletRead, Action: () => null },
-    '@/features/wallet/components/WalletInsights': { WalletInsights: () => null },
-    '@/features/wallet/wallet-mode': { WALLET_ACTION_BODY_HEIGHT: 430 },
-    '@/features/wallet/components/ChainRow': { ChainRow: () => null },
-    '@/features/wallet/components/LegalLinks': { LegalLinks: () => null },
-    '@/features/wallet/components/SendPanel': { SendPanel: () => null },
-    '@/features/wallet/components/MovePanel': { MovePanel },
-    '@/features/wallet/components/HeldTokens': { HeldTokens: HeldTokensHost },
-    '@/features/wallet/app-view/WalletPosition': { WalletPosition: WalletPositionHost },
-    '@/features/wallet/components/PortfolioSection': { PortfolioSection: () => null },
-    '@/features/wallet/app-view/AppView': { AppView: AppViewHost },
+    "@/features/wallet/WalletActionPanel": { WalletActionPanel },
+    "@/features/wallet/useWalletKeyboardLift": { useWalletKeyboardLift },
+    "@/features/wallet/components/ReceivePanel": { ReceivePanel: () => null },
+    "@/features/wallet/components/WalletNotConnectedPanel": {
+      WalletNotConnectedPanel: () => null,
+    },
+    "@/features/wallet/components/WalletModeSwitch": {
+      WalletModeSwitch: ModeSwitchHost,
+    },
+    "@/components/ui/ActionTray": { ActionTray: ActionTrayHost },
+    "@/features/wallet/components/PortfolioOverview": {
+      PortfolioOverview: PortfolioOverviewHost,
+    },
+    "@/features/wallet/components/WalletChart": { TokenChart: TokenChartHost },
+    "@/features/wallet/components/Holdings": { useHoldings },
+    "@/features/wallet/components/WalletRead": {
+      useWalletRead,
+      Action: () => null,
+    },
+    "@/features/wallet/components/WalletInsights": {
+      WalletInsights: () => null,
+    },
+    "@/features/wallet/wallet-mode": { WALLET_ACTION_BODY_HEIGHT: 430 },
+    "@/features/wallet/components/ChainRow": { ChainRow: () => null },
+    "@/features/wallet/components/LegalLinks": { LegalLinks: () => null },
+    "@/features/wallet/components/SendPanel": { SendPanel: () => null },
+    "@/features/wallet/components/MovePanel": { MovePanel },
+    "@/features/wallet/components/HeldTokens": { HeldTokens: HeldTokensHost },
+    "@/features/wallet/app-view/WalletPosition": {
+      WalletPosition: WalletPositionHost,
+    },
+    "@/features/wallet/components/PortfolioSection": {
+      PortfolioSection: () => null,
+    },
+    "@/features/wallet/app-view/AppView": { AppView: AppViewHost },
     // #771: the app-view shell never renders in this harness (nothing selects
     // an app); the reducer stays a pass-through so `wallet-change` syncs bail.
-    '@/features/wallet/app-view.state': {
+    "@/features/wallet/app-view.state": {
       initialWalletAppView: { walletId: null, selectedApp: null },
-      walletAppViewReducer: (state: { selectedApp: string | null; walletId: string | null }, action: { type: string; app?: string; walletId?: string | null }) => {
-        if (action.type === 'select') return { ...state, selectedApp: action.app ?? null };
-        if (action.type === 'back') return { ...state, selectedApp: null };
-        if (action.type === 'wallet-change') return { selectedApp: null, walletId: action.walletId ?? null };
+      walletAppViewReducer: (
+        state: { selectedApp: string | null; walletId: string | null },
+        action: { type: string; app?: string; walletId?: string | null },
+      ) => {
+        if (action.type === "select")
+          return { ...state, selectedApp: action.app ?? null };
+        if (action.type === "back") return { ...state, selectedApp: null };
+        if (action.type === "wallet-change")
+          return { selectedApp: null, walletId: action.walletId ?? null };
         return state;
       },
     },
-    '@/features/chain/chain.contract': {},
-    '@/features/wallet/wallet.types': {},
+    "@/features/chain/chain.contract": {},
+    "@/features/wallet/wallet.types": {},
   };
   runInNewContext(
     source,
@@ -265,7 +351,7 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
       URLSearchParams,
       require: (name: string) => (name in mocks ? mocks[name] : require(name)),
     },
-    { filename: 'HomeWalletOverview.fixture.js' },
+    { filename: "HomeWalletOverview.fixture.js" },
   );
   return {
     Overview: exports.HomeWalletOverview!,
@@ -276,6 +362,9 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     ModeSwitchHost,
     Pressable,
     ActionTrayHost,
+    ActionTrayAbove,
+    ActionTrayBody,
+    TokenChartNode,
     AppViewHost,
     HeldTokensHost,
     overviewRenders,
@@ -285,6 +374,9 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     HoldingsHeader,
     RefreshControl,
     actionRenders,
+    chartRenders,
+    showKeyboard: () => keyboardListeners.get("keyboardDidShow")?.(),
+    hideKeyboard: () => keyboardListeners.get("keyboardDidHide")?.(),
     moveRenders,
     appViewRenders,
     positionRenders,
@@ -300,8 +392,16 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
   };
 }
 
-function overviewProps(surfaceVersion = 1, extra: RenderProps = {}): RenderProps {
-  const source = { valueUsd: null, resolvedAt: null, error: null, loading: false };
+function overviewProps(
+  surfaceVersion = 1,
+  extra: RenderProps = {},
+): RenderProps {
+  const source = {
+    valueUsd: null,
+    resolvedAt: null,
+    error: null,
+    loading: false,
+  };
   return {
     active: true,
     surfaceVersion,
@@ -309,11 +409,22 @@ function overviewProps(surfaceVersion = 1, extra: RenderProps = {}): RenderProps
     chainAddress: () => null,
     chainBalance: () => null,
     summaryEvm: null,
-    walletSummary: { summary: null, loading: false, error: null, errorStatus: null, retry: () => {} },
+    walletSummary: {
+      summary: null,
+      loading: false,
+      error: null,
+      errorStatus: null,
+      retry: () => {},
+    },
     solanaConnected: true,
     onDisconnectChain: () => {},
     walletTotals: { totalUsd: null },
-    walletSources: { spot: source, phoenix: source, pacifica: source, meteora: source },
+    walletSources: {
+      spot: source,
+      phoenix: source,
+      pacifica: source,
+      meteora: source,
+    },
     walletRefreshing: false,
     onWalletRefresh: () => {},
     onRetrySource: () => {},
@@ -322,7 +433,7 @@ function overviewProps(surfaceVersion = 1, extra: RenderProps = {}): RenderProps
   };
 }
 
-test('Wallet keeps the action switch at rest and opens the selected existing form in ActionTray', async () => {
+test("Wallet keeps the action switch at rest and opens the selected existing form in ActionTray", async () => {
   const loaded = loadOverview();
   let renderer!: ReactTestRenderer;
   await act(async () => {
@@ -330,21 +441,36 @@ test('Wallet keeps the action switch at rest and opens the selected existing for
   });
   const switchNode = renderer.root.findAllByType(loaded.ModeSwitchHost)[0];
   assert.equal(switchNode.props.mode, null);
-  assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, false);
+  assert.equal(
+    renderer.root.findByType(loaded.ActionTrayHost).props.visible,
+    false,
+  );
   await act(async () => {
-    switchNode.props.onSelect('move');
+    switchNode.props.onSelect("move");
   });
-  assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, true);
-  assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode, 'move');
-  assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.keyboardHandledByParent, true);
+  assert.equal(
+    renderer.root.findByType(loaded.ActionTrayHost).props.visible,
+    true,
+  );
+  assert.equal(
+    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode,
+    "move",
+  );
+  assert.equal(
+    renderer.root.findByType(loaded.ActionTrayHost).props
+      .keyboardHandledByParent,
+    true,
+  );
   assert.ok(
-    renderer.root.findAllByType(loaded.Pressable).some((node) => node.props.accessibilityLabel === 'Close'),
+    renderer.root
+      .findAllByType(loaded.Pressable)
+      .some((node) => node.props.accessibilityLabel === "Close"),
   );
   assert.ok(loaded.moveRenders.length > 0);
   assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost).length, 2);
 });
 
-test('closing the tray preserves the same Portfolio scroller and its position', async () => {
+test("closing the tray preserves the same Portfolio scroller and its position", async () => {
   const loaded = loadOverview();
   let renderer!: ReactTestRenderer;
   await act(async () => {
@@ -355,39 +481,72 @@ test('closing the tray preserves the same Portfolio scroller and its position', 
     scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 120 } } });
   });
   await act(async () => {
-    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('swap');
+    renderer.root
+      .findAllByType(loaded.ModeSwitchHost)[0]
+      .props.onSelect("swap");
   });
   await act(async () => {
-    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('swap');
+    renderer.root
+      .findAllByType(loaded.ModeSwitchHost)[0]
+      .props.onSelect("swap");
   });
   assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
-  assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, false);
+  assert.equal(
+    renderer.root.findByType(loaded.ActionTrayHost).props.visible,
+    false,
+  );
 });
 
-test('a held token opens in the existing tray and hands its exact identity to Move', async () => {
+test("a held token opens in the existing tray and hands its exact identity to Move", async () => {
   const loaded = loadOverview();
   const holding = {
-    assetKey: 'spl:mint-a', kind: 'spl', mint: 'mint-a', symbol: 'AAA', quantityRaw: '1234', decimals: 3,
-    valueUsd: null, priceUsd: null, move24hPct: null, quoteAt: null, freshness: 'missing', source: 'helius',
+    assetKey: "spl:mint-a",
+    kind: "spl",
+    mint: "mint-a",
+    symbol: "AAA",
+    quantityRaw: "1234",
+    decimals: 3,
+    valueUsd: null,
+    priceUsd: null,
+    move24hPct: null,
+    quoteAt: null,
+    freshness: "missing",
+    source: "helius",
   };
   loaded.holdingsState.data.items = [holding];
   let renderer!: ReactTestRenderer;
   await act(async () => {
-    renderer = create(React.createElement(loaded.Overview, overviewProps(1, {
-      chainAddress: (chain: string) => chain === 'solana' ? 'sol-address' : null,
-      hidden: true,
-    })));
+    renderer = create(
+      React.createElement(
+        loaded.Overview,
+        overviewProps(1, {
+          chainAddress: (chain: string) =>
+            chain === "solana" ? "sol-address" : null,
+          hidden: true,
+        }),
+      ),
+    );
   });
   const scroll = renderer.root.findByType(loaded.AnimatedScrollView);
   const holdingsProps = loaded.holdingsRenders.at(-1)!;
-  const renderedSlot = (holdingsProps.renderTokens as (items: unknown[]) => React.ReactNode)([holding]);
-  const slotElement = renderedSlot as React.ReactElement<{ hidden?: boolean; items?: unknown[] }>;
+  const renderedSlot = (
+    holdingsProps.renderTokens as (items: unknown[]) => React.ReactNode
+  )([holding]);
+  const slotElement = renderedSlot as React.ReactElement<{
+    hidden?: boolean;
+    items?: unknown[];
+  }>;
   assert.equal(slotElement.type, loaded.HeldTokensHost);
   assert.equal(slotElement.props.hidden, true);
   assert.equal(slotElement.props.items instanceof Array, true);
 
-  await act(async () => (holdingsProps.onToken as (item: typeof holding) => void)(holding));
-  assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, true);
+  await act(async () =>
+    (holdingsProps.onToken as (item: typeof holding) => void)(holding),
+  );
+  assert.equal(
+    renderer.root.findByType(loaded.ActionTrayHost).props.visible,
+    true,
+  );
   assert.equal(loaded.appViewRenders.length, 0);
   let detail = loaded.positionRenders.at(-1)!;
   assert.equal(detail.mint, holding.mint);
@@ -397,53 +556,111 @@ test('a held token opens in the existing tray and hands its exact identity to Mo
   assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
 
   await act(async () => (detail.onClose as () => void)());
-  assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, false);
+  assert.equal(
+    renderer.root.findByType(loaded.ActionTrayHost).props.visible,
+    false,
+  );
   assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
-  await act(async () => (loaded.holdingsRenders.at(-1)?.onToken as (item: typeof holding) => void)(holding));
+  await act(async () =>
+    (loaded.holdingsRenders.at(-1)?.onToken as (item: typeof holding) => void)(
+      holding,
+    ),
+  );
   detail = loaded.positionRenders.at(-1)!;
-  await act(async () => (detail.onMove as (item: typeof holding) => void)(holding));
-  assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode, 'move');
-  assert.equal(loaded.moveRenders.at(-1)?.prefill && (loaded.moveRenders.at(-1)?.prefill as { fromWalletToken: unknown }).fromWalletToken !== undefined, true);
-  assert.equal(JSON.stringify(loaded.moveRenders.at(-1)?.prefill), JSON.stringify({
-    fromWalletToken: {
-      source: 'solana', assetKey: holding.assetKey, kind: holding.kind, mint: holding.mint,
-      quantityRaw: holding.quantityRaw, decimals: holding.decimals,
-    },
-  }));
+  await act(async () =>
+    (detail.onMove as (item: typeof holding) => void)(holding),
+  );
+  assert.equal(
+    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode,
+    "move",
+  );
+  assert.equal(
+    loaded.moveRenders.at(-1)?.prefill &&
+      (loaded.moveRenders.at(-1)?.prefill as { fromWalletToken: unknown })
+        .fromWalletToken !== undefined,
+    true,
+  );
+  assert.equal(
+    JSON.stringify(loaded.moveRenders.at(-1)?.prefill),
+    JSON.stringify({
+      fromWalletToken: {
+        source: "solana",
+        assetKey: holding.assetKey,
+        kind: holding.kind,
+        mint: holding.mint,
+        quantityRaw: holding.quantityRaw,
+        decimals: holding.decimals,
+      },
+    }),
+  );
   assert.equal(loaded.moveRenders.at(-1)?.holdings, loaded.holdingsState.data);
-  assert.equal(new Set(loaded.holdingsReads.map((read) => JSON.stringify(read))).size, 1);
+  assert.equal(
+    new Set(loaded.holdingsReads.map((read) => JSON.stringify(read))).size,
+    1,
+  );
 });
 
-test('the standalone Spot view keeps the shared holdings and summary and closes before Send', async () => {
+test("the standalone Spot view keeps the shared holdings and summary and closes before Send", async () => {
   const loaded = loadOverview();
   const holding = {
-    assetKey: 'spl:usdc', kind: 'spl', mint: 'usdc-mint', symbol: 'USDC', quantityRaw: '1', decimals: 6,
-    valueUsd: '1', priceUsd: '1', move24hPct: null, quoteAt: null, freshness: 'fresh', source: 'helius',
+    assetKey: "spl:usdc",
+    kind: "spl",
+    mint: "usdc-mint",
+    symbol: "USDC",
+    quantityRaw: "1",
+    decimals: 6,
+    valueUsd: "1",
+    priceUsd: "1",
+    move24hPct: null,
+    quoteAt: null,
+    freshness: "fresh",
+    source: "helius",
   };
   loaded.holdingsState.data.items = [holding];
   let renderer!: ReactTestRenderer;
   await act(async () => {
-    renderer = create(React.createElement(loaded.Overview, overviewProps(1, {
-      chainAddress: (chain: string) => chain === 'solana' ? 'sol-address' : null,
-      walletSummary: { summary: { apps: { spot: { status: 'ok' } } }, loading: false, error: null, errorStatus: null, retry: () => {} },
-    })));
+    renderer = create(
+      React.createElement(
+        loaded.Overview,
+        overviewProps(1, {
+          chainAddress: (chain: string) =>
+            chain === "solana" ? "sol-address" : null,
+          walletSummary: {
+            summary: { apps: { spot: { status: "ok" } } },
+            loading: false,
+            error: null,
+            errorStatus: null,
+            retry: () => {},
+          },
+        }),
+      ),
+    );
   });
-  await act(async () => (loaded.holdingsRenders.at(-1)?.onSelectApp as (app: string) => void)('spot'));
+  await act(async () =>
+    (loaded.holdingsRenders.at(-1)?.onSelectApp as (app: string) => void)(
+      "spot",
+    ),
+  );
   const app = loaded.appViewRenders.at(-1)!;
   assert.equal(app.holdings, loaded.holdingsState.data);
-  assert.equal(app.walletSummary && typeof app.walletSummary, 'object');
-  await act(async () => (app.onOpenSpotMint as (mint: string) => void)(holding.mint));
+  assert.equal(app.walletSummary && typeof app.walletSummary, "object");
+  await act(async () =>
+    (app.onOpenSpotMint as (mint: string) => void)(holding.mint),
+  );
   const openedApp = loaded.appViewRenders.at(-1)!;
   assert.equal(openedApp.selectedSpotMint, holding.mint);
   await act(async () => (openedApp.onSendFromSpot as () => void)());
   assert.equal(renderer.root.findAllByType(loaded.AppViewHost).length, 0);
-  assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode, 'send');
+  assert.equal(
+    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode,
+    "send",
+  );
 });
 
-test('the overview shares masking and shows the compact header only after its headline scrolls away', async () => {
+test("the overview shares masking and shows the compact header only after its headline scrolls away", async () => {
   const loaded = loadOverview();
   let scrolledPastHeadline = false;
-  let compactValue = '';
+  let compactValue = "";
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(
@@ -465,7 +682,7 @@ test('the overview shares masking and shows the compact header only after its he
   assert.equal(overview.hidden, true);
   await act(async () => {
     (overview.onMainBalanceBottom as (bottom: number) => void)(90);
-    (overview.onCompactValue as (value: string) => void)('••••');
+    (overview.onCompactValue as (value: string) => void)("••••");
   });
   await act(async () => {
     renderer.root
@@ -473,10 +690,10 @@ test('the overview shares masking and shows the compact header only after its he
       .props.onScroll({ nativeEvent: { contentOffset: { y: 100 } } });
   });
   assert.equal(scrolledPastHeadline, true);
-  assert.equal(compactValue, '••••');
+  assert.equal(compactValue, "••••");
 });
 
-test('the sticky Holdings header shares one holdings read and toggles the same scroller', async () => {
+test("the sticky Holdings header shares one holdings read and toggles the same scroller", async () => {
   const loaded = loadOverview();
   let renderer!: ReactTestRenderer;
   await act(async () => {
@@ -484,17 +701,30 @@ test('the sticky Holdings header shares one holdings read and toggles the same s
       React.createElement(
         loaded.Overview,
         overviewProps(1, {
-          chainAddress: (chain: string) => (chain === 'solana' ? 'sol-address' : null),
+          chainAddress: (chain: string) =>
+            chain === "solana" ? "sol-address" : null,
         }),
       ),
     );
   });
   const scroll = renderer.root.findByType(loaded.AnimatedScrollView);
-  assert.deepEqual(Array.from(scroll.props.stickyHeaderIndices as number[]), [1]);
-  assert.equal(new Set(loaded.holdingsReads.map((read) => JSON.stringify(read))).size, 1);
-  assert.equal(loaded.holdingsReads[0]?.[1], '/wallet/holdings?solana=sol-address');
+  assert.deepEqual(
+    Array.from(scroll.props.stickyHeaderIndices as number[]),
+    [1],
+  );
+  assert.equal(
+    new Set(loaded.holdingsReads.map((read) => JSON.stringify(read))).size,
+    1,
+  );
+  assert.equal(
+    loaded.holdingsReads[0]?.[1],
+    "/wallet/holdings?solana=sol-address",
+  );
   assert.equal(loaded.overviewRenders.at(-1)?.holdings, loaded.holdingsState);
-  assert.equal(loaded.holdingsRenders.at(-1)?.holdings, loaded.holdingsState.data);
+  assert.equal(
+    loaded.holdingsRenders.at(-1)?.holdings,
+    loaded.holdingsState.data,
+  );
   const header = renderer.root.findByType(loaded.HoldingsHeader);
   const wrapper = header.parent!;
   await act(async () => {
@@ -503,42 +733,74 @@ test('the sticky Holdings header shares one holdings read and toggles the same s
   await act(async () => {
     header.props.onToggle();
   });
-  assert.equal((loaded.scrollCalls.at(-1)?.[0] as { y: number; animated: boolean }).y, 390);
-  assert.equal((loaded.scrollCalls.at(-1)?.[0] as { y: number; animated: boolean }).animated, true);
+  assert.equal(
+    (loaded.scrollCalls.at(-1)?.[0] as { y: number; animated: boolean }).y,
+    390,
+  );
+  assert.equal(
+    (loaded.scrollCalls.at(-1)?.[0] as { y: number; animated: boolean })
+      .animated,
+    true,
+  );
   await act(async () => {
     scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 390 } } });
   });
   const stickyHeader = renderer.root.findByType(loaded.HoldingsHeader);
-  assert.equal(stickyHeader.props.accessibilityLabel, 'Return to portfolio overview');
+  assert.equal(
+    stickyHeader.props.accessibilityLabel,
+    "Return to portfolio overview",
+  );
   await act(async () => {
     stickyHeader.props.onToggle();
   });
-  assert.equal((loaded.scrollCalls.at(-1)?.[0] as { y: number; animated: boolean }).y, 0);
-  assert.equal((loaded.scrollCalls.at(-1)?.[0] as { y: number; animated: boolean }).animated, true);
+  assert.equal(
+    (loaded.scrollCalls.at(-1)?.[0] as { y: number; animated: boolean }).y,
+    0,
+  );
+  assert.equal(
+    (loaded.scrollCalls.at(-1)?.[0] as { y: number; animated: boolean })
+      .animated,
+    true,
+  );
   assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
 });
 
-test('a running Move locks mode changes and cannot be dismissed by Android Back', async () => {
+test("a running Move locks mode changes and cannot be dismissed by Android Back", async () => {
   const loaded = loadOverview();
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(React.createElement(loaded.Overview, overviewProps()));
   });
   await act(async () => {
-    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('move');
+    renderer.root
+      .findAllByType(loaded.ModeSwitchHost)[0]
+      .props.onSelect("move");
   });
   await act(async () => {
-    (loaded.moveRenders.at(-1)?.onBusyChange as ((busy: boolean) => void) | undefined)?.(true);
+    (
+      loaded.moveRenders.at(-1)?.onBusyChange as
+        | ((busy: boolean) => void)
+        | undefined
+    )?.(true);
   });
   const traySwitch = renderer.root.findAllByType(loaded.ModeSwitchHost).at(-1)!;
   assert.equal(traySwitch.props.locked, true);
   assert.equal(loaded.pressBack(), true);
-  assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, true);
-  assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode, 'move');
-  assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost).at(-1)?.props.mode, 'move');
+  assert.equal(
+    renderer.root.findByType(loaded.ActionTrayHost).props.visible,
+    true,
+  );
+  assert.equal(
+    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode,
+    "move",
+  );
+  assert.equal(
+    renderer.root.findAllByType(loaded.ModeSwitchHost).at(-1)?.props.mode,
+    "move",
+  );
 });
 
-test('Spot prefill explicitly opens Swap and consumes its route parameter once', async () => {
+test("Spot prefill explicitly opens Swap and consumes its route parameter once", async () => {
   const loaded = loadOverview();
   let handled = 0;
   let renderer!: ReactTestRenderer;
@@ -547,7 +809,7 @@ test('Spot prefill explicitly opens Swap and consumes its route parameter once',
       React.createElement(
         loaded.Overview,
         overviewProps(1, {
-          prefillMint: 'mint-1',
+          prefillMint: "mint-1",
           onPrefillHandled: () => {
             handled += 1;
           },
@@ -555,12 +817,18 @@ test('Spot prefill explicitly opens Swap and consumes its route parameter once',
       ),
     );
   });
-  assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode, 'swap');
-  assert.equal((loaded.actionRenders.at(-1)?.swapPrefill as { mint?: string })?.mint, 'mint-1');
+  assert.equal(
+    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode,
+    "swap",
+  );
+  assert.equal(
+    (loaded.actionRenders.at(-1)?.swapPrefill as { mint?: string })?.mint,
+    "mint-1",
+  );
   assert.equal(handled, 1);
 });
 
-test('a prefill arriving before Wallet is active is not cleared by the inactive transition', async () => {
+test("a prefill arriving before Wallet is active is not cleared by the inactive transition", async () => {
   const loaded = loadOverview();
   let handled = 0;
   let renderer!: ReactTestRenderer;
@@ -570,7 +838,7 @@ test('a prefill arriving before Wallet is active is not cleared by the inactive 
         loaded.Overview,
         overviewProps(1, {
           active: false,
-          prefillMint: 'mint-2',
+          prefillMint: "mint-2",
           onPrefillHandled: () => {
             handled += 1;
           },
@@ -578,14 +846,17 @@ test('a prefill arriving before Wallet is active is not cleared by the inactive 
       ),
     );
   });
-  assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, false);
+  assert.equal(
+    renderer.root.findByType(loaded.ActionTrayHost).props.visible,
+    false,
+  );
   await act(async () => {
     renderer.update(
       React.createElement(
         loaded.Overview,
         overviewProps(1, {
           active: true,
-          prefillMint: 'mint-2',
+          prefillMint: "mint-2",
           onPrefillHandled: () => {
             handled += 1;
           },
@@ -593,33 +864,96 @@ test('a prefill arriving before Wallet is active is not cleared by the inactive 
       ),
     );
   });
-  assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, true);
-  assert.equal((loaded.actionRenders.at(-1)?.swapPrefill as { mint?: string })?.mint, 'mint-2');
+  assert.equal(
+    renderer.root.findByType(loaded.ActionTrayHost).props.visible,
+    true,
+  );
+  assert.equal(
+    (loaded.actionRenders.at(-1)?.swapPrefill as { mint?: string })?.mint,
+    "mint-2",
+  );
   assert.equal(handled, 1);
 });
 
-test('the tray Close control dismisses the action', async () => {
+test("the tray Close control dismisses the action", async () => {
   const loaded = loadOverview();
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(React.createElement(loaded.Overview, overviewProps()));
   });
   await act(async () => {
-    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('swap');
+    renderer.root
+      .findAllByType(loaded.ModeSwitchHost)[0]
+      .props.onSelect("swap");
   });
   const close = renderer.root
     .findAllByType(loaded.Pressable)
-    .find((node) => node.props.accessibilityLabel === 'Close');
+    .find((node) => node.props.accessibilityLabel === "Close");
   assert.ok(close);
   await act(async () => {
     close!.props.onPress();
   });
-  assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, false);
+  assert.equal(
+    renderer.root.findByType(loaded.ActionTrayHost).props.visible,
+    false,
+  );
 });
 
-test('Move reads Polymarket cash from the deposit wallet, not the Privy owner address', async () => {
-  const OWNER = '0xOwnerSignerAddress';
-  const DEPOSIT = '0xPolymarketDepositWallet';
+test("Swap keeps the selected chart above its scrolling tray, compacts for the keyboard, and preserves Wallet scroll", async () => {
+  const loaded = loadOverview();
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(React.createElement(loaded.Overview, overviewProps()));
+  });
+  const scroll = renderer.root.findByType(loaded.AnimatedScrollView);
+  await act(async () => {
+    scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 287 } } });
+  });
+  await act(async () => {
+    renderer.root
+      .findAllByType(loaded.ModeSwitchHost)[0]
+      .props.onSelect("swap");
+  });
+  await act(async () => {
+    (
+      loaded.actionRenders.at(-1)?.onChartTokenChange as (
+        selection: unknown,
+      ) => void
+    )({
+      address: "exact-token-mint",
+      symbol: "AAA",
+      native: false,
+    });
+  });
+
+  const chart = renderer.root.findByType(loaded.TokenChartNode);
+  assert.equal(chart.props.address, "exact-token-mint");
+  assert.equal(chart.props.symbol, "AAA");
+  assert.equal(chart.props.native, false);
+  assert.equal(chart.parent?.parent?.type, "ActionTrayAbove");
+  assert.equal(
+    renderer.root
+      .findByType(loaded.ActionTrayBody)
+      .findAllByType(loaded.TokenChartNode).length,
+    0,
+  );
+  assert.equal(loaded.chartRenders.at(-1)?.compact, false);
+
+  await act(async () => loaded.showKeyboard());
+  assert.equal(loaded.chartRenders.at(-1)?.compact, true);
+  await act(async () => loaded.hideKeyboard());
+  assert.equal(loaded.chartRenders.at(-1)?.compact, false);
+
+  const tray = renderer.root.findByType(loaded.ActionTrayHost);
+  await act(async () => (tray.props.onDismiss as () => void)());
+  assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
+  assert.equal(loaded.scrollCalls.length, 0);
+  assert.equal(renderer.root.findAllByType(loaded.TokenChartNode).length, 0);
+});
+
+test("Move reads Polymarket cash from the deposit wallet, not the Privy owner address", async () => {
+  const OWNER = "0xOwnerSignerAddress";
+  const DEPOSIT = "0xPolymarketDepositWallet";
   const loaded = loadOverview();
   // Trigger the Move selection through the always-visible dock control.
   // Keep a renderer so this follows the real mounted action path.
@@ -629,15 +963,17 @@ test('Move reads Polymarket cash from the deposit wallet, not the Privy owner ad
       React.createElement(
         loaded.Overview,
         overviewProps(1, {
-          chains: ['evm'],
-          chainAddress: (chain: string) => (chain === 'evm' ? OWNER : null),
+          chains: ["evm"],
+          chainAddress: (chain: string) => (chain === "evm" ? OWNER : null),
           summaryEvm: DEPOSIT,
         }),
       ),
     );
   });
   await act(async () => {
-    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('move');
+    renderer.root
+      .findAllByType(loaded.ModeSwitchHost)[0]
+      .props.onSelect("move");
   });
   assert.equal(loaded.moveRenders.at(-1)?.evmAddress, DEPOSIT);
 });
