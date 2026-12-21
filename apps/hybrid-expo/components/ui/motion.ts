@@ -5,8 +5,9 @@ import {
   withSpring,
   withTiming,
   type SharedValue,
+  type WithSpringConfig,
+  type WithTimingConfig,
 } from 'react-native-reanimated';
-import type { WithSpringConfig, WithTimingConfig } from 'react-native-reanimated';
 
 /** Shared reduced-motion preference for UI controls. */
 export function useMotionPreference(): boolean {

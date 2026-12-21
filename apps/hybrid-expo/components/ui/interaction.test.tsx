@@ -26,8 +26,12 @@ function load(file: string, dependencies: Record<string, unknown>) {
   );
   return exports;
 }
-const host = (name: string) => (props: Record<string, unknown>) =>
-  React.createElement(name, props, props.children as React.ReactNode);
+const host = (name: string) => {
+  const Host = (props: Record<string, unknown>) =>
+    React.createElement(name, props, props.children as React.ReactNode);
+  Host.displayName = 'Stub' + name;
+  return Host;
+};
 
 test('interaction haptics deduplicate a threshold and reset allows it again', () => {
   const calls: string[] = [];
