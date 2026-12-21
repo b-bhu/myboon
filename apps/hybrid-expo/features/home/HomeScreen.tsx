@@ -62,7 +62,10 @@ export default function HomeScreen() {
   const [searchApps, setSearchApps] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
-  const [hidden] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  const [walletScrolled, setWalletScrolled] = useState(false);
+  const [compactPortfolioValue, setCompactPortfolioValue] = useState('Loading portfolio…');
+  const walletScrollToTopRef = useRef<(() => void) | null>(null);
   const [surfaceVersion, setSurfaceVersion] = useState(0);
   const scrollY = useRef(new Animated.Value(0)).current;
   const wallet = useWallet();
@@ -257,6 +260,18 @@ export default function HomeScreen() {
           tintColor={destination === 'wallet' ? '#FFFFFF' : undefined}
           logoHeight={destination === 'wallet' ? 30 : undefined}
         />
+        {destination === 'wallet' && walletScrolled ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={hidden ? 'Portfolio balance hidden' : 'Return to portfolio overview'}
+            onPress={() => walletScrollToTopRef.current?.()}
+            style={styles.compactWalletTotal}
+          >
+            <Text style={styles.compactWalletTotalText}>
+              {hidden ? '••••' : compactPortfolioValue}
+            </Text>
+          </Pressable>
+        ) : null}
         <View style={styles.headerSpacer} />
         {destination === 'apps' && <Pressable accessibilityRole="button" accessibilityLabel="Search apps"
           style={styles.headerAction} onPress={() => setSearchApps(true)}>
@@ -322,6 +337,11 @@ export default function HomeScreen() {
           walletSources={walletSources}
           walletRefreshing={walletRefreshing}
           onWalletRefresh={handleWalletRefresh}
+          hidden={hidden}
+          onToggleHidden={() => setHidden((value) => !value)}
+          onWalletScroll={setWalletScrolled}
+          scrollToTopRef={walletScrollToTopRef}
+          onCompactValue={setCompactPortfolioValue}
           onRetrySource={retryWalletSummary}
           prefillMint={prefillMint}
           onPrefillHandled={() => router.setParams({ prefillMint: undefined })}
@@ -400,4 +420,6 @@ const styles = StyleSheet.create({
   headerSpacer: {
     flex: 1,
   },
+  compactWalletTotal: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
+  compactWalletTotalText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] },
 });

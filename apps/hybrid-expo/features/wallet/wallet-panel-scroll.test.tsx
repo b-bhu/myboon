@@ -52,6 +52,7 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
   const Text = host('Text');
   const RefreshControl = host('RefreshControl');
   const ModeSwitchHost = host('WalletModeSwitch');
+  const overviewRenders: RenderProps[] = [];
   function ActionTrayHost(props: RenderProps) {
     return props.visible
       ? React.createElement('ActionTray', props,
@@ -59,6 +60,10 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
         React.createElement('TrayGrip', { accessibilityLabel: 'Tray grip' }),
         props.children as React.ReactNode, props.footer as React.ReactNode)
       : null;
+  }
+  function PortfolioOverviewHost(props: RenderProps) {
+    overviewRenders.push(props);
+    return React.createElement('PortfolioOverview', props);
   }
   const actionRenders: RenderProps[] = [];
   // Records what the Move panel is handed, so a test can read its `evmAddress`.
@@ -164,6 +169,7 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     '@/features/wallet/components/WalletNotConnectedPanel': { WalletNotConnectedPanel: () => null },
     '@/features/wallet/components/WalletModeSwitch': { WalletModeSwitch: ModeSwitchHost },
     '@/components/ui/ActionTray': { ActionTray: ActionTrayHost },
+    '@/features/wallet/components/PortfolioOverview': { PortfolioOverview: PortfolioOverviewHost },
     '@/features/wallet/wallet-mode': { WALLET_ACTION_BODY_HEIGHT: 430 },
     '@/features/wallet/components/ChainRow': { ChainRow: () => null },
     '@/features/wallet/components/LegalLinks': { LegalLinks: () => null },
@@ -198,6 +204,7 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     ModeSwitchHost,
     Pressable,
     ActionTrayHost,
+    overviewRenders,
     RefreshControl,
     actionRenders,
     moveRenders,
@@ -221,6 +228,7 @@ function overviewProps(surfaceVersion = 1, extra: RenderProps = {}): RenderProps
     chainAddress: () => null,
     chainBalance: () => null,
     summaryEvm: null,
+    walletSummary: { summary: null, loading: false, error: null, errorStatus: null, retry: () => {} },
     solanaConnected: true,
     onDisconnectChain: () => {},
     walletTotals: { totalUsd: null },
@@ -259,6 +267,31 @@ test('closing the tray preserves the same Portfolio scroller and its position', 
   await act(async () => { renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('swap'); });
   assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
   assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, false);
+});
+
+test('the overview shares masking and shows the compact header only after its headline scrolls away', async () => {
+  const loaded = loadOverview();
+  let scrolledPastHeadline = false;
+  let compactValue = '';
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(React.createElement(loaded.Overview, overviewProps(1, {
+      hidden: true,
+      onWalletScroll: (scrolled: boolean) => { scrolledPastHeadline = scrolled; },
+      onCompactValue: (value: string) => { compactValue = value; },
+    })));
+  });
+  const overview = loaded.overviewRenders.at(-1)!;
+  assert.equal(overview.hidden, true);
+  await act(async () => {
+    (overview.onMainBalanceBottom as ((bottom: number) => void))(90);
+    (overview.onCompactValue as ((value: string) => void))('••••');
+  });
+  await act(async () => {
+    renderer.root.findByType(loaded.AnimatedScrollView).props.onScroll({ nativeEvent: { contentOffset: { y: 100 } } });
+  });
+  assert.equal(scrolledPastHeadline, true);
+  assert.equal(compactValue, '••••');
 });
 
 test('a running Move locks mode changes and cannot be dismissed by Android Back', async () => {

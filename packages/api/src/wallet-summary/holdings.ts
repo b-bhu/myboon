@@ -3,13 +3,14 @@ import { SOL_MINT } from '@myboon/shared/latest-updates'
 import type { CoingeckoClient } from '../coingecko/client.js'
 import { COINGECKO_ATTRIBUTION } from '../coingecko/helpers.js'
 import { getWalletBalances,type CoingeckoWalletHolding } from '../coingecko/wallets.js'
-import { balanceOrigin, balanceRaw, fetchWalletBalances,type SpotWalletBalances } from '../spot/balances.js'
+import { balanceOrigin, balanceRaw, pageLimitReached, fetchWalletBalances,type SpotWalletBalances } from '../spot/balances.js'
 
 export const validAssetKey = (key:string) => key === 'solana:native:'+SOL_MINT || /^solana:spl:[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(key)
 export const decimal = (s:unknown):s is string => typeof s==='string' && /^-?\d{1,36}(?:\.\d{1,36})?$/.test(s)
 
 export type Quote = {row:CoingeckoWalletHolding; at:number; stale:boolean}
 export function joinHoldings(wallet:SpotWalletBalances,quotes:Quote[],now:number,gaps:string[]=[],origin=balanceOrigin):WalletHoldings {
+  if(pageLimitReached(wallet))gaps.push('Spot page limit reached')
   const items:Holding[]=[]
   const seen=new Set<string>()
   for(const token of wallet.tokens) {
@@ -48,7 +49,7 @@ export async function readHoldings(solana:string,client?:CoingeckoClient) {
   const wallet=await fetchWalletBalances(solana)
   if(wallet.wallet!==solana)throw new Error('Account mismatch')
   const gaps:string[]=[],quotes:Quote[]=[]
-  if(wallet.tokens.length>=1000)gaps.push('Spot page limit reached')
+
   if(!client)gaps.push('Market enrichment unavailable')
   if(client && wallet.tokens.length) for(let page=1;page<=5;page++) {
     const result=await getWalletBalances(client,solana,['solana'],{page,perPage:100}).catch(()=>null)
