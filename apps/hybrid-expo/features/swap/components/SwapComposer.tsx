@@ -22,7 +22,8 @@ import { formatAtomicAmount, parseUiAmountToAtomic } from '@/features/swap/swap.
 import { formatTokenAtomic, formatUsd } from '@/features/swap/swap.format';
 import { exchangeRate, formatTook, minimumReceivedLabel, providerFee, swapReceiptLine, swapSliderCopy } from '@/features/swap/swap.display';
 import { swapTheme as color } from '@/features/swap/swap.theme';
-import type { SwapSide } from '@/features/swap/swap.types';
+import { WalletTokenPicker } from '@/features/wallet/components/WalletTokenPicker';
+import type { SwapToken, SwapSide } from '@/features/swap/swap.types';
 import { SOL, sumAtomicStrings, type SwapController } from '@/features/swap/useSwapController';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
@@ -68,6 +69,8 @@ export type SwapComposerProps = {
   walletActions?: boolean;
   /** Wallet body: no heading row, no action menu (mode switch already covers it). */
   inWallet?: boolean;
+  onPreview?: (token: SwapToken) => void;
+  chartToken?: SwapToken;
   /** Pay token came from a Spot row (#906): tag it "From Spot" and lock the pay pill. */
   payFromSpot?: boolean;
   /**
@@ -89,6 +92,7 @@ export function SwapComposer({
   walletSheet: walletSheetOverride,
   walletActions = true,
   inWallet = false,
+  onPreview, chartToken,
   payFromSpot = false,
   sliderRowRef,
   onSliderRowLayout,
@@ -392,11 +396,13 @@ export function SwapComposer({
           <MaterialIcons name="expand-more" size={22} color={color.navy} />
         </Pressable> : <View ref={actionHeadingRef}><Text accessibilityRole="header" style={styles.actionName}>{heading}</Text></View>}
       </View>}
-      <AssetSwap
+      {inWallet && pickerOpen ? <WalletTokenPicker controller={c} onPreview={onPreview} chartToken={chartToken} /> : <AssetSwap
         inputToken={c.inputToken} outputToken={c.outputToken} amount={c.amount}
         outputAmount={c.outputUi} inputUsd={c.inputUsd} outputUsd={c.outputUsd}
         inputBalance={c.inputBalanceAtomic} outputBalance={c.outputBalanceAtomic}
         outputBalanceWait={c.outputBalanceWait}
+        projected={inWallet && order && c.quoteCurrent && c.phase === 'compose' ?
+          {pay: order.inAmountAtomic, receive: order.outAmountAtomic} : undefined}
         connected={c.wallet.connected} balancesResolved={c.balancesResolved}
         receiveDimmed={factsDimmed}
         fixed={inWallet}
@@ -412,11 +418,11 @@ export function SwapComposer({
       >
         {facts}
         {detailsToggle}
-      </AssetSwap>
+      </AssetSwap>}
       {c.phase === 'confirmed' && c.resultMessage ? <Text accessibilityLiveRegion="polite" style={styles.srStatus}>{c.resultMessage}</Text> : null}
       {comingSoon ? <Text accessibilityLiveRegion="polite" style={styles.feedback}>{comingSoon}</Text> : null}
       <WalletSecondarySheet
-        visible={active && (surface !== null || pickerOpen)}
+        visible={active && (surface !== null || (!inWallet && pickerOpen))}
         title={
           pickerOpen
             ? `Choose ${c.pickerSide === 'input' ? 'Pay' : 'Receive'} asset`
@@ -430,7 +436,7 @@ export function SwapComposer({
         busy={c.interactionBusy && c.phase !== 'unknown'}
         presentation={surface === 'details' ? 'dialog' : 'sheet'}
       >
-        {pickerOpen ? (
+        {pickerOpen && !inWallet ? (
           <SwapTokenPicker
             query={c.tokenQuery}
             onQuery={c.setTokenQuery}
