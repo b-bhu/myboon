@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Interaction lab · MyBoon</title>
+<link rel="stylesheet" href="../shared/tokens.css">
+<link rel="stylesheet" href="lab.css">
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <img src="../ref/wordmark.png" alt="MyBoon">
+    <span class="divider"></span> <span class="label">Design studio</span>
+    <button id="saved" aria-pressed="false">Saved <span>0</span></button>
+  </div>
+</header>
+<main class="wrap">
+  <div class="intro">
+    <svg id="wave" viewBox="0 0 520 150" aria-hidden="true"></svg>
+    <h1>Interaction lab<span>.</span></h1>
+    <p>Try a gesture, save a favorite, or shuffle the wall. All data is simulated.</p>
+  </div>
+  <nav aria-label="Wall views"></nav>
+  <section id="grid" aria-label="Interactive components"></section>
+  <section id="empty" hidden><h2>No saved components yet</h2>
+    <p>Use the bookmark on any component to keep it here.</p>
+    <button id="show">Browse all components</button>
+  </section>
+</main>
+<dialog aria-label="Component preview">
+  <div class="bar controls"><button id="prev" aria-label="Previous component"></button><span id="position"></span>
+  <button id="next" aria-label="Next component"></button><button id="close" aria-label="Close preview" autofocus></button></div>
+  <div id="focus"></div>
+  <p id="note"></p>
+</dialog>
+<script src="lab.js"></script>
+<script src="stretch.js"></script>
+<script src="fold.js"></script>
+<script src="orbit.js"></script>
+<script src="light.js"></script>
+<script src="values.js"></script>
+<script src="confirm.js"></script>
+<script src="actions.js"></script>
+<script src="discovery.js"></script>
+</body>
+</html>
