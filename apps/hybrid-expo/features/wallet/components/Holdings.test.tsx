@@ -103,7 +103,19 @@ function load() {
           { accessibilityRole: 'button', onPress: press, disabled },
           React.createElement('Text', null, children),
         ),
+      LiquidityCards: () => React.createElement('Text', null, 'LP positions'),
     },
+    '../app-view/useMeteoraPositions': {
+      useMeteoraPositions: () => ({
+        positions: [],
+        totalPools: 0,
+        hasMore: false,
+        loading: false,
+        error: null,
+        retry: () => {},
+      }),
+    },
+    '../app-view/useMeteoraPoolsMeta': { useMeteoraPoolsMeta: () => new Map() },
   };
   const loaded = {} as {
     useHoldings: (props: Record<string, unknown>) => { header: React.ReactNode; body: React.ReactNode };
