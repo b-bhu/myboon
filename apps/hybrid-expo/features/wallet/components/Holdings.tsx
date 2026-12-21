@@ -17,7 +17,7 @@ import { appSummaryLines } from '../wallet-portfolio.rows';
 import { useMeteoraPositions } from '../app-view/useMeteoraPositions';
 import { useMeteoraPoolsMeta } from '../app-view/useMeteoraPoolsMeta';
 import { PolymarketAppView } from '../app-view/PolymarketAppView';
-import { Link, h, usd, LiquidityCards } from '../app-view/HoldingCards';
+import { Link, h, usd, LiquidityCards, PerpCards } from '../app-view/HoldingCards';
 
 const names = {
   spot: 'Solana',
@@ -203,6 +203,15 @@ export function useHoldings(props: Props) {
           ))}
         {!hidden && id === 'polymarket' && (
           <PolymarketAppView compact solana={solana} evm={evm} onOpenMove={onOpenMove} />
+        )}
+        {!hidden && id === 'phoenix' && (
+          <>
+            <Text style={h.note}>
+              Cash available {usd(apps?.phoenix.summary?.collateralUsd)} · Unrealized P&amp;L{' '}
+              {usd(apps?.phoenix.summary?.unrealizedPnlUsd)}
+            </Text>
+            <PerpCards solana={solana} locked={locked} move={() => onOpenMove({ from: 'phoenix' })} />
+          </>
         )}
         {!hidden && id === 'meteora' && (
           <LiquidityCards
