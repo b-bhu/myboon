@@ -2,8 +2,12 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { semantic, tokens } from '@/theme';
 import InteractionExample from './Interaction.example';
+import RollingNumberExample from './RollingNumber.example';
 
-const examples = [{ id: 'interaction', title: 'Interaction and haptics', Component: InteractionExample }];
+const examples = [
+  { id: 'interaction', title: 'Interaction and haptics', Component: InteractionExample },
+  { id: 'rolling-number', title: 'Rolling number', Component: RollingNumberExample },
+];
 
 export default function Gallery() {
   const [selected, setSelected] = useState(examples[0].id);
