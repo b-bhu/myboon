@@ -14,7 +14,7 @@ const reader: Device = { installation: 'a', owner_id: 'user', since: new Date(no
   preferences: { general: true, stories: false, entities: [], activity: false } }
 const publicNews: Candidate = { importance: 80, slug: 'solana', audience: 'general', development_id: 'sol',
   batch_id: 'pass', headline: 'Solana', body: 'Observation', update_id: 'one',
-  published_at: new Date(now - minute), completed_at: new Date(now) }
+  published_at: new Date(now - minute), published_exact: new Date(now - minute).toISOString(), completed_at: new Date(now) }
 const follower: Device = { ...reader, installation: 'b',
   preferences: { ...reader.preferences, stories: true, entities: ['bitcoin'] } }
 const btc: Candidate = { ...publicNews, slug: 'bitcoin', audience: 'followers', update_id: 'two',

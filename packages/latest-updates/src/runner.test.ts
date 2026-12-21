@@ -303,6 +303,22 @@ describe('editorial publication batches', () => {
   const c = cand('bitcoin', FIXTURE_NOW);
   const d = passingCase().draft;
   const notification = { importance: 86, audience: 'general', headline: d.title, body: d.body.split('\n')[0] };
+  it.each([
+    [enabled, undefined, 'missing'],
+    [enabled, null, 'missing'],
+    [enabled, { ...notification, headline: 'untrusted text' }, 'invalid'],
+    [enabled, notification, undefined],
+    [enabled, { ...notification, audience: 'none' }, undefined],
+    [cfg({ visibility: 'live' }), undefined, undefined],
+  ] as const)('reports metadata drops safely for case %#', async (config, value, reason) => {
+    const { store } = fakeStore([c], { openBatch: vi.fn(), completeBatch: vi.fn() });
+    const log = vi.fn();
+    const result = await runOnce({ store, llm: writeReply(c, { notification: value }), config, log });
+    expect(result.published).toBe(1);
+    expect(log.mock.calls.filter(([line]) => line.includes('notification_metadata_dropped'))).toEqual(
+      reason ? [[JSON.stringify({ level: 'warn', event: 'notification_metadata_dropped', reason })]] : []);
+  });
+
   it('uses one batch per pass across workers and closes only after every publication', async () => {
     const other = cand('solana', FIXTURE_NOW);
     const openBatch = vi.fn(async (_id: string) => {});
