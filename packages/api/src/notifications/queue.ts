@@ -10,7 +10,7 @@ type Database = Pick<PoolClient, 'query'>
 
 // This runs under the planner advisory lock. The durable unique keys also
 // protect against process restarts and multiple installations for a reader.
-async function enqueue(db: Database, device: Binding, alert: Alert, now: number) {
+async function enqueue(db: Database, device: Binding, alert: Alert, now: number, observedAt?: string) {
   const day = alert.data.kind === 'latest' ? localTime(now, device.preferences.timezone).day : null
   const id = randomUUID()
   const result = await db.query(`
@@ -21,11 +21,11 @@ async function enqueue(db: Database, device: Binding, alert: Alert, now: number)
       from atlas.notification_devices d
       where installation=$11 and owner_id=$12 and since=$13 and since < $7
       and ($9::date is null or (select count(*) from atlas.notification_deliveries
-        where owner_id=$12 and editorial_day=$9) < 3)
+        where owner_id=$12 and editorial_day=$9 and state <> 'skipped') < 3)
       and ($10::text is null or not exists (select 1 from atlas.notification_deliveries
         where owner_id=$12 and cooldown=$10 and created_at > now() - interval '6 hours'))
     on conflict do nothing`, [id, alert.key, alert.development, alert.title, alert.body,
-    { ...alert.data, deliveryId: id }, new Date(alert.at), new Date(alert.expires), day,
+    { ...alert.data, deliveryId: id }, observedAt ?? new Date(alert.at), new Date(alert.expires), day,
     alert.cooldown ?? null, device.installation, device.owner_id, device.revision])
   return result.rowCount === 1
 }
@@ -41,7 +41,10 @@ export async function plan(pool: Pool, spots: Spot[], activity: Alert | undefine
       return 0
     }
     // No historical replay, even on first start after a prolonged outage.
-    const candidates = await db.query<Candidate>(`select * from atlas.notification_candidates
+    // Date loses sub-millisecond precision. Carry the original value through
+    // selection for the exact publication check immediately before dispatch.
+    const candidates = await db.query<Candidate>(`select *, published_at::text as published_exact
+      from atlas.notification_candidates
       where published_at > now() - interval '1 hour' and completed_at > now() - interval '1 hour'
       order by completed_at desc, batch_id, update_id`)
     const batches = new Map<string, Candidate[]>()
@@ -73,7 +76,7 @@ export async function plan(pool: Pool, spots: Spot[], activity: Alert | undefine
       for (const devices of readers.values()) {
         for (const batch of batches.values()) {
           const selected = selectEditorial(devices, batch, now)
-          if (selected && await enqueue(db, selected.device as Binding, selected.alert, now)) count++
+          if (selected && await enqueue(db, selected.device as Binding, selected.alert, now, selected.observedAt)) count++
         }
         for (const device of devices) {
           const prefs = device.preferences

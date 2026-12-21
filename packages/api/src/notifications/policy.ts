@@ -11,7 +11,7 @@ export type Device = {
 export type Candidate = {
   batch_id: string; update_id: string; slug: string; development_id: string
   importance: number; audience: 'general' | 'followers'; headline: string; body: string
-  published_at: Date; completed_at: Date
+  published_at: Date; published_exact: string; completed_at: Date
 }
 export type Alert = {
   key: string; development: string; title: string; body: string; at: number; expires: number
@@ -51,7 +51,7 @@ export function selectEditorial(devices: Device[], batch: Candidate[], now: numb
         title: c.headline, body: c.body, at, expires: at + hour,
         data: { kind: 'latest', updateId: c.update_id },
       }
-      return [{ device, alert, score: c.importance + (followed ? 12 : 0) }]
+      return [{ device, alert, observedAt: c.published_exact, score: c.importance + (followed ? 12 : 0) }]
     })
   })
   return eligible.sort((a,b) => b.score - a.score || b.alert.at - a.alert.at ||

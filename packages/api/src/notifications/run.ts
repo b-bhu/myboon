@@ -1,4 +1,5 @@
 import 'dotenv/config'
+import { atStage, failureDetails } from './diagnostics.js'
 import { createCoingeckoClient } from '../coingecko/client.js'
 import { createNotificationPool } from './registry.js'
 import { expoProvider } from './expo.js'
@@ -18,9 +19,9 @@ async function run(env: NodeJS.ProcessEnv) {
         apiBase: env.COINGECKO_API_BASE || 'https://pro-api.coingecko.com/api/v3', rpm: 1 }),
     })
     console.info('[notifications]', summary)
-  } finally { await pool.end() }
+  } finally { await atStage('shutdown', () => pool.end()) }
 }
-run(process.env).catch(() => {
-  console.error('[notifications] pass failed')
+run(process.env).catch(error => {
+  console.error('[notifications] pass failed', JSON.stringify(failureDetails(error)))
   process.exitCode = 1
 })

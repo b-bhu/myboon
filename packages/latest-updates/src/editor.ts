@@ -160,7 +160,9 @@ function parseNotification(raw: unknown, title: string, post: string): Editorial
 }
 
 /** Throws on anything that is not the strict shape: the caller turns that into an `error` run row. */
-export function parseModelReply(raw: string): ModelDecision {
+type OnDrop = (reason: 'missing' | 'invalid') => void;
+
+export function parseModelReply(raw: string, onDrop?: OnDrop): ModelDecision {
   const reply = parseJsonReply(raw);
   const decision = asString(reply.decision).toLowerCase();
   const reason = asString(reply.reason);
@@ -181,13 +183,15 @@ export function parseModelReply(raw: string): ModelDecision {
       actionKinds: (['swap','spot','perps'] as const).filter(k => Array.isArray(a.actionKinds) && a.actionKinds.includes(k)) }];
   }) : undefined;
   const notification = parseNotification(reply.notification, title, body);
-  return { decision, reason, draft: { ...(notification ? { notification } : {}), ...(assets ? {assets} : {}), title, body, claims: parseClaims(reply.claims), priceWindowHours, priceWindowEndsAt: null, actionKinds } };
+  const claims = parseClaims(reply.claims);
+  if (!notification) onDrop?.(reply.notification == null ? 'missing' : 'invalid');
+  return { decision, reason, draft: { ...(notification ? { notification } : {}), ...(assets ? {assets} : {}), title, body, claims, priceWindowHours, priceWindowEndsAt: null, actionKinds } };
 }
 
 const snip = (text: string) => text.replace(/\s+/g, ' ').slice(0, 300);
 
 /** One model call. A timeout, a failed call or an unusable reply is an `error` outcome, never a decision. */
-export async function askEditor(bundle: Bundle, llm: Llm, notifications = false): Promise<EditorOutcome> {
+export async function askEditor(bundle: Bundle, llm: Llm, notifications = false, onDrop?: OnDrop): Promise<EditorOutcome> {
   let raw: string;
   try {
     raw = await llm([
@@ -199,7 +203,7 @@ export async function askEditor(bundle: Bundle, llm: Llm, notifications = false)
     return { kind: 'error', code: 'llm_error', message: snip(error instanceof Error ? error.message : String(error)) };
   }
   try {
-    return { kind: 'decision', model: parseModelReply(raw) };
+    return { kind: 'decision', model: parseModelReply(raw, notifications ? onDrop : undefined) };
   } catch (error) {
     return { kind: 'error', code: 'bad_json', message: snip(error instanceof Error ? error.message : String(error)) };
   }

@@ -1,3 +1,4 @@
+import { atStage, initialClient } from './diagnostics.js'
 import type { Pool } from 'pg'
 import type { ActivityEvent, ActivityPage } from '@myboon/shared/activity-engine'
 import type { CoingeckoClient } from '../coingecko/client.js'
@@ -93,26 +94,28 @@ export async function dispatch(worker: Worker, row: Claim) {
 
 export async function runPass(worker: Worker) {
   const { pool, client, activity } = worker
-  await clean(pool)
-  await receipts(worker)
-  const { rows: [needs] } = await pool.query(`
+  const db = await initialClient(pool)
+  try { await atStage('cleanup', () => clean(db)) }
+  finally { db.release() }
+  await atStage('receipts', () => receipts(worker))
+  const { rows: [needs] } = await atStage('preferences', () => pool.query(`
     select exists(select 1 from atlas.notification_devices) as any_device,
       exists(select 1 from atlas.notification_devices where preferences->>'activity'='true') as activity,
       exists(select 1 from atlas.notification_devices where preferences->>'prices'='true'
-        or preferences @> '{"rules":[{"armed":true}]}') as prices`)
+        or preferences @> '{"rules":[{"armed":true}]}') as prices`))
   if (!needs.any_device) return { queued: 0, processed: 0 }
-  const [samples, alert] = await Promise.all([
+  const [samples, alert] = await atStage('sources', () => Promise.all([
     needs.prices ? sampleSpots(client) : [],
     needs.activity ? activity?.latest() : undefined,
-  ])
-  const queued = await plan(pool, samples, alert)
+  ]))
+  const queued = await atStage('plan', () => plan(pool, samples, alert))
   const until = Date.now() + 40_000
   let processed = 0
   async function drain() {
     while (Date.now() < until) {
-      const row = await claim(pool)
+      const row = await atStage('claim', () => claim(pool))
       if (!row) break
-      await dispatch(worker, row)
+      await atStage('dispatch', () => dispatch(worker, row))
       processed++
     }
   }

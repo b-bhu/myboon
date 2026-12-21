@@ -65,7 +65,8 @@ async function handle(deps: RunDeps, c: Candidate, now: Date, summary: RunSummar
     summary.no_bundle += 1;
     return;
   }
-  const outcome = await askEditor(bundle, llm, !!batchId);
+  let dropReason: 'missing' | 'invalid' | undefined;
+  const outcome = await askEditor(bundle, llm, !!batchId, reason => { dropReason = reason; });
   let write: Parameters<Store['record']>[0];
   if (outcome.kind === 'error') {
     write = { entityId: c.entityId, newestItemId: c.newestItemId, decision: 'error', reason: `${outcome.code}: ${outcome.message}`, checkFailures: [] };
@@ -98,8 +99,10 @@ async function handle(deps: RunDeps, c: Candidate, now: Date, summary: RunSummar
     summary.already_decided += 1;
     return;
   }
-  if (result.decision === 'published') summary.published += 1;
-  else if (result.decision === 'skip') summary.skip += 1;
+  if (result.decision === 'published') {
+    summary.published += 1;
+    if (dropReason) log(JSON.stringify({ level: 'warn', event: 'notification_metadata_dropped', reason: dropReason }));
+  } else if (result.decision === 'skip') summary.skip += 1;
   else if (result.decision === 'error') {
     summary.error += 1;
     if (outcome.kind === 'error') summary[errorBucket(outcome.code)] += 1;
