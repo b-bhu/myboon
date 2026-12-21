@@ -266,7 +266,7 @@ export function useHoldings(props: Props) {
       {!summary && !loading && !holdingsLoading && !error && !holdingsError && (
         <Text style={h.note}>Connect a wallet to view holdings</Text>
       )}
-      {lens === 'asset' ? (
+      {lens === 'asset' && !!(solana || evm) && !!summary ? (
         <AssetHoldings
           summary={errorStatus === 404 ? null : summary}
           holdings={holdings}
@@ -283,7 +283,7 @@ export function useHoldings(props: Props) {
           onOpenApp={onSelectApp}
           onRetry={retry}
         />
-      ) : summary &&
+      ) : lens === 'asset' ? null : summary &&
         rows.map(({ id, value, text, unknown }) => {
           const open = expanded === id;
           return (

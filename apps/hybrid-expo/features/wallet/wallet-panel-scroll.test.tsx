@@ -470,6 +470,30 @@ test("Wallet keeps the action switch at rest and opens the selected existing for
   assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost).length, 2);
 });
 
+test("the native action dock boundary stays mounted while Receive opens in its overlay", async () => {
+  const loaded = loadOverview();
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(React.createElement(loaded.Overview, overviewProps()));
+  });
+  const dock = renderer.root
+    .findAllByType(loaded.View)
+    .find((node) => node.props.collapsable === false)!;
+  assert.ok(dock);
+  const dockSwitch = renderer.root.findAllByType(loaded.ModeSwitchHost)[0];
+  assert.equal(dock.props.collapsable, false);
+  await act(async () => dockSwitch.props.onSelect("receive"));
+  assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, true);
+  assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost)[0], dockSwitch);
+  assert.equal(
+    renderer.root.findAllByType(loaded.View).find((node) => node.props.collapsable === false),
+    dock,
+  );
+  assert.equal(dock.props.pointerEvents, "none");
+  assert.equal(dock.props.accessibilityElementsHidden, true);
+  await act(async () => renderer.unmount());
+});
+
 test("closing the tray preserves the same Portfolio scroller and its position", async () => {
   const loaded = loadOverview();
   let renderer!: ReactTestRenderer;

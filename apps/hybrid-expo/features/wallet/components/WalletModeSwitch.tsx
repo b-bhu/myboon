@@ -96,7 +96,7 @@ export function WalletModeSwitch({
   }
 
   return (
-    <View style={styles.track}>
+    <View collapsable={false} style={styles.track}>
       {WALLET_ACTION_MODES.map((option) => (
         <Pressable
           key={option.id}

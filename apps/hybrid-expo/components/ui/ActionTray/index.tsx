@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -58,18 +57,16 @@ export function ActionTray({
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const reduced = useReducedMotion();
-  const available = Math.max(220, windowHeight - insets.top - 12);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const available = Math.max(0, windowHeight - insets.top - keyboardHeight - 12);
   const bound = Math.min(maxHeight ?? available, available);
   const translateY = useRef(new Animated.Value(bound)).current;
-  const animatedHeight = useRef(new Animated.Value(bound)).current;
   const trayRef = useRef<NativeView>(null);
   const wasVisible = useRef(false);
   const dismissRef = useRef(onDismiss);
   const lockedRef = useRef(locked);
   dismissRef.current = onDismiss;
   lockedRef.current = locked;
-  const [measuredHeight, setMeasuredHeight] = useState(0);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
 
   useEffect(() => {
     if (keyboardHandledByParent) return;
@@ -86,41 +83,34 @@ export function ActionTray({
   }, [keyboardHandledByParent]);
 
   useEffect(() => {
-    const targetHeight = Math.min(measuredHeight || bound, bound);
-    const duration = reduced ? 0 : 220;
-    Animated.parallel([
-      Animated.timing(animatedHeight, {
-        toValue: visible ? targetHeight : 0,
-        duration,
-        useNativeDriver: false,
-      }),
-      Animated.timing(translateY, {
-        toValue: visible ? 0 : targetHeight,
-        duration,
-        useNativeDriver: true,
-      }),
-    ]).start();
+    if (!visible) {
+      if (wasVisible.current) {
+        requestAnimationFrame(() => {
+          const tag = findNodeHandle(restoreFocusRef?.current ?? null);
+          if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
+        });
+      }
+      wasVisible.current = false;
+      return;
+    }
+    const animation = Animated.timing(translateY, {
+      toValue: 0,
+      duration: reduced ? 0 : 220,
+      useNativeDriver: false,
+    });
+    animation.start();
     if (visible) {
       requestAnimationFrame(() => {
         const tag = findNodeHandle(trayRef.current);
         if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
       });
-    } else if (wasVisible.current) {
-      requestAnimationFrame(() => {
-        const tag = findNodeHandle(restoreFocusRef?.current ?? null);
-        if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
-      });
     }
     wasVisible.current = visible;
-  }, [
-    animatedHeight,
-    bound,
-    measuredHeight,
-    reduced,
-    restoreFocusRef,
-    translateY,
-    visible,
-  ]);
+    return () => {
+      animation.stop();
+      translateY.stopAnimation();
+    };
+  }, [bound, reduced, restoreFocusRef, translateY, visible]);
 
   useEffect(() => {
     if (!visible) return;
@@ -154,32 +144,16 @@ export function ActionTray({
           else
             Animated.spring(translateY, {
               toValue: 0,
-              useNativeDriver: true,
+              useNativeDriver: false,
             }).start();
         },
         onPanResponderTerminate: () =>
           Animated.spring(translateY, {
             toValue: 0,
-            useNativeDriver: true,
+            useNativeDriver: false,
           }).start(),
       }),
     [locked, onDismiss, translateY],
-  );
-
-  const onContentLayout = useCallback(
-    (event: { nativeEvent: { layout: { height: number } } }) => {
-      const bottomInset = keyboardHandledByParent
-        ? insets.bottom
-        : Math.max(insets.bottom - keyboardHeight, 0);
-      const next = Math.min(
-        event.nativeEvent.layout.height + Math.max(bottomInset, 12),
-        bound,
-      );
-      setMeasuredHeight((previous) =>
-        Math.abs(previous - next) < 1 ? previous : next,
-      );
-    },
-    [bound, insets.bottom, keyboardHandledByParent, keyboardHeight],
   );
 
   if (!visible) return null;
@@ -207,16 +181,12 @@ export function ActionTray({
           borderTopLeftRadius: 24,
           borderTopRightRadius: 24,
           paddingBottom: Math.max(insets.bottom - keyboardHeight, 12),
-          maxHeight: bound,
-          height: animatedHeight,
+          maxHeight: '100%',
           overflow: "hidden",
           transform: [{ translateY }],
         }}
       >
-        <View
-          onLayout={onContentLayout}
-          style={{ maxHeight: bound, flexShrink: 0 }}
-        >
+        <View style={{ maxHeight: bound, flexShrink: 0 }}>
           <View
             {...pan.panHandlers}
             style={{ paddingHorizontal: 18, paddingTop: 10, flexShrink: 0 }}
