@@ -4,7 +4,7 @@
  * wallet-summary API contract types and fixture (from main).
  */
 export type {
-  WalletHistorySource, WalletValuePage, Holding, WalletCoverage, WalletHoldings, WalletLeg, WalletEvent, WalletHistoryPage, TradingResult, Contributions, WalletPerformanceResponse,
+  WalletHistorySource, WalletValuePage, WalletActivityEvent, WalletActivityPage, Holding, WalletCoverage, WalletHoldings, WalletLeg, WalletEvent, WalletHistoryPage, TradingResult, Contributions, WalletPerformanceResponse,
   AppSummary,
   PacificaSummary,
   PhoenixSummary,
