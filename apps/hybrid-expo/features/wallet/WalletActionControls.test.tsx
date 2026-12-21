@@ -153,11 +153,11 @@ test('Swap connects the custom keypad and sizing slider to the exact controlled 
   await act(async () => {
     renderer = create(React.createElement(loaded.Component, props));
   });
-  const edit = renderer.root.findByProps({ accessibilityLabel: 'Edit You pay amount in SOL' });
-  await act(async () => edit.props.onPress());
   const amountInput = renderer.root.findByType(loaded.AmountInput);
-  assert.equal(amountInput.props.showKeypad, true);
-  assert.equal(amountInput.props.value, '0.75');
+  assert.equal(amountInput.props.customKeypad, true);
+  await act(async () => amountInput.props.onFocus());
+  assert.equal(renderer.root.findByType(loaded.AmountInput).props.showKeypad, true);
+  assert.equal(renderer.root.findByType(loaded.AmountInput).props.value, '0.75');
   await act(async () => amountInput.props.onChangeText('0.751'));
   assert.equal(calls.amount, '0.751');
 

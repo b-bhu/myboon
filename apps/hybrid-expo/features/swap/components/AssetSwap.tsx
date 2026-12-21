@@ -1,9 +1,9 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import type { ReactNode, RefObject } from 'react';
-import { Animated, BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
-import { useEffect, useRef, useState } from 'react';
-import { AmountInput, type AmountInputHandle } from '@/components/ui/AmountInput';
+import { Animated, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
+import { useState } from 'react';
+import { AmountInput } from '@/components/ui/AmountInput';
 import RollingNumber from '@/components/ui/RollingNumber';
 import StretchSlider from '@/components/ui/StretchSlider';
 import { parseUiAmountToAtomic, sanitizeAmountInput } from '@/features/swap/swap.math';
@@ -108,19 +108,7 @@ export function AssetSwap({
   /** The slider. */
   footer?: ReactNode;
 }) {
-  const amountInputRef = useRef<AmountInputHandle>(null);
   const [amountFocused, setAmountFocused] = useState(false);
-  useEffect(() => {
-    if (fixed && amountFocused) amountInputRef.current?.focus();
-  }, [amountFocused, fixed]);
-  useEffect(() => {
-    if (!fixed || !amountFocused) return;
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      amountInputRef.current?.dismiss();
-      return true;
-    });
-    return () => subscription.remove();
-  }, [amountFocused, fixed]);
   let sizePercent = 0;
   try {
     const available = eligibleBalanceAtomic && /^\d+$/.test(eligibleBalanceAtomic)
@@ -193,37 +181,30 @@ export function AssetSwap({
           </Pressable>
           <Animated.View style={[styles.amountColumn, isPay ? payMotion : receiveMotion]}>
             {isPay && fixed ? (
-              amountFocused ? (
-                <AmountInput
-                  ref={amountInputRef}
-                  value={amount}
-                  onChangeText={onAmount}
-                  precision={token.decimals}
-                  availableText={hasBalance ? `Available ${balanceText} ${token.symbol}` : undefined}
-                  projectedText={after !== null && after >= 0n ? `After swap ≈${formatBalance(after.toString(), token.decimals)} ${token.symbol}` : undefined}
-                  showKeypad
-                  disabled={busy || inputLocked}
-                  accessibilityLabel={`You pay amount in ${token.symbol}`}
-                  onFocus={() => {
-                    setAmountFocused(true);
-                    onAmountFocus();
-                  }}
-                  onBlur={() => {
-                    setAmountFocused(false);
-                    onAmountBlur();
-                  }}
-                  onDismiss={() => {
-                    setAmountFocused(false);
-                    Keyboard.dismiss();
-                  }}
-                />
-              ) : (
-                <Pressable accessibilityRole="button" accessibilityLabel={`Edit You pay amount in ${token.symbol}`}
-                  disabled={busy || inputLocked} onPress={() => setAmountFocused(true)}>
-                  <RollingNumber value={amount || '0'} accessibilityLabel={`You pay ${amount || '0'} ${token.symbol}`}
-                    textStyle={[styles.amount, styles.leading, { fontSize }]} />
-                </Pressable>
-              )
+              <AmountInput
+                value={amount}
+                onChangeText={onAmount}
+                precision={token.decimals}
+                availableText={hasBalance ? `Available ${balanceText} ${token.symbol}` : undefined}
+                projectedText={after !== null && after >= 0n ? `After swap ≈${formatBalance(after.toString(), token.decimals)} ${token.symbol}` : undefined}
+                showKeypad={amountFocused}
+                customKeypad
+                inputRef={payInputRef}
+                disabled={busy || inputLocked}
+                accessibilityLabel={`You pay amount in ${token.symbol}`}
+                onFocus={() => {
+                  setAmountFocused(true);
+                  onAmountFocus();
+                }}
+                onBlur={() => {
+                  setAmountFocused(false);
+                  onAmountBlur();
+                }}
+                onDismiss={() => {
+                  setAmountFocused(false);
+                  Keyboard.dismiss();
+                }}
+              />
             ) : isPay ? (
               <TextInput
                 ref={payInputRef}

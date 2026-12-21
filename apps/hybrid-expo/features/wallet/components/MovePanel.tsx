@@ -1050,8 +1050,7 @@ const styles = StyleSheet.create({
   rowText: { flex: 1, minWidth: 0, gap: 1 },
   rowName: { color: color.text, fontSize: 13, fontWeight: '600' },
   rowSmall: { color: color.dim, fontSize: 10.5, fontFamily: 'monospace' },
-  // The amount block (mock .mv-amt): hairline top, centered big amount with
-  // the unit beside it, then the chips.
+  // The amount block (mock .mv-amt): hairline top around the shared keypad and slider.
   amountBlock: { marginTop: 2, borderTopWidth: 1, borderTopColor: color.border, paddingTop: 10 },
   amountRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   confirmBlock: { gap: 8 },
@@ -1059,30 +1058,6 @@ const styles = StyleSheet.create({
   receiveValue: { color: color.text, fontSize: 14, fontWeight: '600', textAlign: 'right' },
   retryQuote: { alignSelf: 'center', paddingVertical: 4 },
   retryQuoteText: { color: color.gold, fontSize: 11, textDecorationLine: 'underline' },
-  amount: {
-    flexShrink: 1,
-    minWidth: 40,
-    padding: 0,
-    textAlign: 'right',
-    fontWeight: '600',
-    fontFamily: 'monospace',
-    letterSpacing: -1.5,
-    lineHeight: 36,
-    color: color.text,
-  },
-  unit: { marginLeft: 6, color: color.dim, fontSize: 13, fontWeight: '500' },
-  // The chips (mock .chips): centered 26-tall pills.
-  chips: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: 8 },
-  chip: {
-    height: 26,
-    paddingHorizontal: 12,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: color.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  chipLabel: { color: color.dim, fontSize: 12, fontWeight: '600' },
   sliderRow: { marginTop: 4 },
   // The run slider (mock .swipe.pending/.done/.failed — the same 54-tall
   // track, 46 thumb and copy shapes as Swap's status slider).
@@ -1115,7 +1090,6 @@ const styles = StyleSheet.create({
   runErrorLine: { color: color.dim, fontSize: 10.5, fontFamily: 'monospace', textAlign: 'center' },
   runDismiss: { position: 'absolute', right: 0, bottom: 0 },
   runDismissText: { color: color.dim, fontSize: 10.5, fontFamily: 'monospace', textDecorationLine: 'underline' },
-  chipLocked: { opacity: 0.4 },
   // The off slider (mock .swipe.off): the same 54-tall track dimmed, with the
   // slashed thumb on the card colour and the reason pair.
   offSlider: {
