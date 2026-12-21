@@ -46,13 +46,15 @@ type Props = {
 };
 
 function load() {
-  const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; retries: number; polymarketProps: Record<string, unknown>[] } = {
+  const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[] } = {
     selected: [],
     tokens: 0,
     opened: [],
     toggled: 0,
     retries: 0,
     polymarketProps: [],
+    perpProps: [],
+    movePrefills: [],
   };
   const native = {
     View: 'View',
@@ -111,6 +113,10 @@ function load() {
           React.createElement('Text', null, children),
         ),
       LiquidityCards: () => React.createElement('Text', null, 'LP positions'),
+      PerpCards: function PerpCardsStub(props: Record<string, unknown>) {
+        calls.perpProps.push(props);
+        return React.createElement('Text', null, 'Phoenix positions');
+      },
     },
     '../app-view/useMeteoraPositions': {
       useMeteoraPositions: () => ({
@@ -145,7 +151,7 @@ function load() {
           : props.holdings,
       hidden: props.hidden ?? false,
       onSelectApp: (id: string) => calls.opened.push(id),
-      onOpenMove: () => {},
+      onOpenMove: (prefill: Record<string, unknown>) => calls.movePrefills.push(prefill),
       onToggle: () => calls.toggled++,
       renderTokens: () => {
         calls.tokens++;
@@ -325,4 +331,45 @@ test('expanded Polymarket protocol mounts the compact portfolio with wallet addr
   assert.equal(calls.polymarketProps[0].solana, 'solana-1');
   assert.equal(calls.polymarketProps[0].evm, 'evm-1');
   assert.equal(typeof calls.polymarketProps[0].onOpenMove, 'function');
+});
+
+test('expanded Phoenix shows available collateral and passes current wallet, stale lock, and Move source', () => {
+  const { mount, calls } = load();
+  const { tree } = mount({ solana: 'solana-1' });
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Phoenix' }).props.onPress());
+  assert.ok(textNodes(tree).some((value) => value.includes('Cash available')));
+  assert.ok(textNodes(tree).some((value) => value.includes('Unrealized P&L')));
+  assert.ok(textNodes(tree).includes('Phoenix positions'));
+  assert.ok(textNodes(tree).includes('Open Phoenix · Orders ↗'));
+  assert.equal(calls.perpProps.length, 1);
+  assert.equal(calls.perpProps[0].solana, 'solana-1');
+  assert.equal(calls.perpProps[0].locked, false);
+  act(() => (calls.perpProps[0].move as () => void)());
+  assert.equal(calls.movePrefills.length, 1);
+  assert.equal(calls.movePrefills[0].from, 'phoenix');
+});
+
+test('Phoenix cards follow identity changes, lock stale actions, and disappear while balances are hidden', async () => {
+  const { mount, calls } = load();
+  const { tree, update } = mount({ solana: 'solana-a' });
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Phoenix' }).props.onPress());
+  assert.equal(calls.perpProps.at(-1)?.solana, 'solana-a');
+  await act(async () => {
+    update({ solana: 'solana-a', error: 'summary unavailable' });
+    await Promise.resolve();
+  });
+  assert.equal(calls.perpProps.at(-1)?.locked, true);
+  await act(async () => {
+    update({ solana: 'solana-b' });
+    await Promise.resolve();
+  });
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Phoenix' }).props.onPress());
+  assert.equal(calls.perpProps.at(-1)?.solana, 'solana-b');
+  const beforeHidden = calls.perpProps.length;
+  await act(async () => {
+    update({ solana: 'solana-b', hidden: true });
+    await Promise.resolve();
+  });
+  assert.equal(calls.perpProps.length, beforeHidden, 'hidden balances do not mount private position cards');
+  assert.doesNotMatch(textNodes(tree).join('|'), /Phoenix positions/);
 });

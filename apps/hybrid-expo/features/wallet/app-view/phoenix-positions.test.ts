@@ -9,6 +9,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { perpCardFigures, perpPrice, perpTag } from './phoenix-positions';
+import { triggerBar } from './holding-bars';
 import { applyPerpPositionsResponse, perpPositionsUrl } from './perp-positions';
 import { NO_DATA } from '@/lib/format';
 import type { WalletPerpPositionDetail } from '@myboon/shared/wallet-summary';
@@ -32,6 +33,44 @@ function position(over: Partial<WalletPerpPositionDetail> = {}): WalletPerpPosit
     ...over,
   };
 }
+
+describe('Phoenix triggerBar', () => {
+  it('orders a long pair by price and clamps a mark above both triggers', () => {
+    const bar = triggerBar(position({ markPriceUsd: 190, takeProfitPriceUsd: 175, stopLossPriceUsd: 140 }));
+    assert.deepEqual(bar.left, { label: 'SL', price: 140 });
+    assert.deepEqual(bar.right, { label: 'TP', price: 175 });
+    assert.equal(bar.dot, 100);
+  });
+
+  it('reverses a short pair without changing TP and SL meaning; clamps a low mark', () => {
+    const bar = triggerBar(position({ side: 'short', markPriceUsd: 120, takeProfitPriceUsd: 140, stopLossPriceUsd: 180 }));
+    assert.deepEqual(bar.left, { label: 'TP', price: 140 });
+    assert.deepEqual(bar.right, { label: 'SL', price: 180 });
+    assert.equal(bar.dot, 0);
+  });
+
+  it('keeps the TP and SL labels when a crossed long pair is ordered by price', () => {
+    const bar = triggerBar(position({ takeProfitPriceUsd: 130, stopLossPriceUsd: 140 }));
+    assert.deepEqual(bar.left, { label: 'TP', price: 130 });
+    assert.deepEqual(bar.right, { label: 'SL', price: 140 });
+  });
+
+  it('centers a known mark with equal or incomplete triggers and omits an unknown mark', () => {
+    assert.equal(triggerBar(position({ takeProfitPriceUsd: 150, stopLossPriceUsd: 150 })).dot, 50);
+    const one = triggerBar(position({ side: 'long', takeProfitPriceUsd: null, stopLossPriceUsd: 140 }));
+    assert.deepEqual(one.left, { label: 'SL', price: 140 });
+    assert.deepEqual(one.right, { label: 'TP', price: null });
+    assert.equal(one.dot, 50);
+    assert.equal(triggerBar(position({ markPriceUsd: null })).dot, null);
+  });
+
+  it('treats non-finite and non-positive trigger prices as absent', () => {
+    const bar = triggerBar(position({ takeProfitPriceUsd: Number.NaN, stopLossPriceUsd: 0 }));
+    assert.equal(bar.left.price, null);
+    assert.equal(bar.right.price, null);
+    assert.equal(bar.dot, 50);
+  });
+});
 
 describe('perpCardFigures', () => {
   it('formats a long with leverage, P&L line and TP/SL', () => {
