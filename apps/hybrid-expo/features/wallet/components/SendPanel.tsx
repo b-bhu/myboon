@@ -20,7 +20,6 @@ import { tokens } from '@/theme';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import { SwapTokenAvatar } from '@/features/swap/components/AssetSwap';
 import { USDC } from '@/features/swap/useSwapController';
-import { WALLET_ACTION_BODY_HEIGHT } from '@/features/wallet/wallet-mode';
 import { useWalletSummary } from '@/features/wallet/useWalletSummary';
 import {
   SEND_CHIPS,
@@ -89,6 +88,8 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
   }
   const [amount, setAmount] = useState('');
   const [address, setAddress] = useState('');
+  const pasteRequest = useRef(0);
+  const [pasteError, setPasteError] = useState('');
   const lockedRef = useRef(false);
   const [activeChip, setActiveChip] = useState<SendChipPercent | null>(null);
   // Issue #823: derived from the field, so typing and pasting recheck on every
@@ -100,6 +101,7 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
   const amountAtomic = sendAmountAtomic(amount);
   const toAddress = address !== '' && !addressError ? address : null;
   const ready =
+    !pasteError &&
     toAddress !== null &&
     amountAtomic !== null &&
     balanceAtomic !== null &&
@@ -137,6 +139,7 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
     };
   }, [solanaAddress]);
   const locked = sendInputsLocked(transfer.stage);
+  const resetTransfer = transfer.reset;
   lockedRef.current = locked;
   const busy = transfer.stage === 'pending' || transfer.stage === 'checking';
   useEffect(() => {
@@ -152,29 +155,46 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
   });
 
   // A user edit ends a receipt (#1120): the transfer stage goes back to idle.
-  const handleChip = useCallback((percent: SendChipPercent) => {
-    if (balanceAtomic === null) return;
-    setAmount(chipAmountText(balanceAtomic, percent));
-    setActiveChip(percent);
-    transfer.reset();
-  }, [balanceAtomic, transfer.reset]);
+  const handleChip = useCallback(
+    (percent: SendChipPercent) => {
+      if (balanceAtomic === null) return;
+      setAmount(chipAmountText(balanceAtomic, percent));
+      setActiveChip(percent);
+      resetTransfer();
+    },
+    [balanceAtomic, resetTransfer],
+  );
 
-  const handleAmount = useCallback((text: string) => {
-    setAmount(sanitizeAmountText(text));
-    setActiveChip(null);
-    transfer.reset();
-  }, [transfer.reset]);
+  const handleAmount = useCallback(
+    (text: string) => {
+      setAmount(sanitizeAmountText(text));
+      setActiveChip(null);
+      resetTransfer();
+    },
+    [resetTransfer],
+  );
 
   // Typed and pasted addresses both lose leading and trailing spaces (#1120).
-  const handleAddress = useCallback((text: string) => {
-    setAddress(trimSendAddress(text));
-    transfer.reset();
-  }, [transfer.reset]);
+  const handleAddress = useCallback(
+    (text: string) => {
+      if (lockedRef.current) return;
+      pasteRequest.current++;
+      setPasteError('');
+      setAddress(trimSendAddress(text));
+      resetTransfer();
+    },
+    [resetTransfer],
+  );
 
   const handlePaste = useCallback(async () => {
-    const text = await Clipboard.getStringAsync().catch(() => '');
-    // A paste that finishes after the swipe must not change the address.
-    if (text && !lockedRef.current) handleAddress(text);
+    const request = ++pasteRequest.current;
+    const text = await Clipboard.getStringAsync().catch(() => null);
+    if (request !== pasteRequest.current || lockedRef.current) return;
+    if (!text?.trim()) {
+      setPasteError(text === null ? 'Clipboard unavailable. Type an address.' : 'Clipboard is empty.');
+      return;
+    }
+    handleAddress(text);
   }, [handleAddress]);
 
   const chipsDisabled = balanceAtomic === null || balanceAtomic === '0' || locked;
@@ -192,7 +212,9 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
         <View style={styles.top}>
           <Text style={styles.label}>YOU SEND</Text>
           <View style={styles.topRight}>
-            {balanceAtomic !== null ? <Text style={styles.label}>{`Bal ${balanceText(balanceAtomic)} · `}</Text> : null}
+            {balanceAtomic !== null ? (
+              <Text style={styles.label}>{`Bal ${balanceText(balanceAtomic)} · `}</Text>
+            ) : null}
             <Pressable
               onPress={() => handleChip(100)}
               disabled={chipsDisabled}
@@ -245,6 +267,7 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
           </Pressable>
         </View>
         <TextInput
+          multiline
           value={address}
           onChangeText={handleAddress}
           editable={!locked}
@@ -256,9 +279,9 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
           style={styles.address}
         />
         <View style={styles.bottom}>
-          {addressError ? (
+          {pasteError || addressError ? (
             <Text style={styles.cardError} accessibilityLabel="Address error">
-              {addressError}
+              {pasteError || addressError}
             </Text>
           ) : addressValid ? (
             <View style={styles.validRow}>
@@ -278,11 +301,15 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
             disabled={chipsDisabled}
             onPress={() => handleChip(chip.percent)}
             accessibilityRole="button"
-            accessibilityLabel={chip.percent === 100 ? 'Send the full balance' : `Send ${chip.label} of the balance`}
+            accessibilityLabel={
+              chip.percent === 100 ? 'Send the full balance' : `Send ${chip.label} of the balance`
+            }
             accessibilityState={{ disabled: chipsDisabled, selected: activeChip === chip.percent }}
             style={[styles.chip, activeChip === chip.percent && styles.chipOn]}
           >
-            <Text style={[styles.chipLabel, activeChip === chip.percent && styles.chipLabelOn]}>{chip.label}</Text>
+            <Text style={[styles.chipLabel, activeChip === chip.percent && styles.chipLabelOn]}>
+              {chip.label}
+            </Text>
           </Pressable>
         ))}
       </View>
@@ -302,7 +329,10 @@ function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelP
           address,
           tookSeconds: transfer.tookSeconds,
         }}
-        onSwipe={transfer.send}
+        onSwipe={() => {
+          pasteRequest.current++;
+          return transfer.send();
+        }}
         onCheck={transfer.check}
       />
     </View>
@@ -313,24 +343,24 @@ const styles = StyleSheet.create({
   // The dark action panel, Swap's and Move's shape: the fixed 430px body
   // (mock `.composer`: 10 top, 12 sides and bottom, 8 gap, 14 radius).
   panel: {
-    height: WALLET_ACTION_BODY_HEIGHT,
+    minHeight: 380,
     borderRadius: color.composerRadius,
     backgroundColor: color.navy,
     paddingTop: 10,
     paddingHorizontal: 12,
     paddingBottom: 12,
-    gap: 8,
+    gap: 4,
   },
   // Mock `.pcard`: a card on the card colour with a hairline edge; the two
   // cards share the free height.
   card: {
-    flex: 1,
-    minHeight: 0,
+    flexGrow: 1,
+    minHeight: 90,
     borderRadius: 8,
     borderWidth: 1,
     borderColor: color.border,
     backgroundColor: color.card,
-    padding: 12,
+    padding: 8,
     justifyContent: 'space-between',
   },
   // The address card's edge is tinted while the address is valid (mock `.pcard.pre`).
@@ -351,7 +381,13 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   dimmed: { opacity: 0.4 },
-  mid: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 44 },
+  mid: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    minHeight: 44,
+  },
   // Mock `.pick`: a 40-tall pill with the token icon and name.
   pill: {
     height: 40,
@@ -371,7 +407,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     padding: 0,
-    textAlign: 'right',
+    textAlign: 'left',
     fontSize: 34,
     fontWeight: '600',
     fontFamily: 'monospace',
@@ -380,7 +416,12 @@ const styles = StyleSheet.create({
   },
   // Mock `.amtn.dn`: the typed amount above the balance.
   amountOver: { color: color.error },
-  bottom: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 16 },
+  bottom: {
+    flexDirection: 'row-reverse',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    minHeight: 16,
+  },
   // Mock `.addrf`: 15px mono.
   address: {
     padding: 0,
