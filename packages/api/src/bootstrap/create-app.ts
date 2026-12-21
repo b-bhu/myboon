@@ -231,7 +231,7 @@ export function createApp(config: ApiConfig, options: {
   app.route('/perps/phoenix', createPhoenixRoutes({ upstream: phoenixUpstream }))
   app.route('/spot', createSpotRoutes({ heliusRpcUrl: config.heliusRpcUrl, balances: spotBalances }))
   app.route('/wallet', createWalletSummaryRoutes({
-    coingecko, heliusRpcUrl: config.heliusRpcUrl,
+    coingecko, heliusRpcUrl: config.heliusRpcUrl, heliusApiKey: config.heliusApiKey, historyPhoenix: phoenixUpstream,
     service: createWalletSummaryService({
       venues: walletVenues({
         phoenix: phoenixUpstream,

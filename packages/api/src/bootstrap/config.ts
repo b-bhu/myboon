@@ -61,6 +61,7 @@ export type ApiConfig = {
   pacificaIconBase?: string
   /** HELIUS_RPC_URL as set, for /spot; unlike solanaRpcUrl it has no SOLANA_RPC_URL fallback. */
   heliusRpcUrl?: string
+  heliusApiKey?: string
   /** Relay's wallet Move key, read from RELAY_API_KEY; optional so a missing key degrades instead of stopping the API. */
   relayApiKey?: string
   swapPriorityFeeMaxLamports?: string
@@ -212,6 +213,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     pacificaApiBase: env.PACIFICA_API_BASE,
     pacificaIconBase: env.PACIFICA_ICON_BASE,
     heliusRpcUrl: env.HELIUS_RPC_URL,
+    heliusApiKey: env.HELIUS_API_KEY?.trim(),
     relayApiKey,
     swapPriorityFeeMaxLamports: priorityFee,
     swapTradingEnabled: env.SWAP_TRADING_KILL_SWITCH !== '1' && env.SWAP_TRADING_KILL_SWITCH !== 'true',

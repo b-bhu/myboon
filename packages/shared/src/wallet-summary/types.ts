@@ -236,3 +236,15 @@ export type Contributions = Record<'opening'|'closing'|'delta'|'market'|'externa
 export type WalletPerformanceResponse = WalletCoverage & Contributions & {
   scope:string; byPosition:(Contributions & {assetKey:string})[]
 }
+export type WalletHistorySource = 'spot'|'pacifica'|'phoenix'|'meteora'|'polymarket'
+type SourceCoverage = WalletCoverage & {
+  source: WalletHistorySource
+  coverage: 'complete'|'partial'|'unavailable'
+  nextCursor: string|null
+  from:string
+  to:string
+}
+export type WalletValuePage = SourceCoverage & {
+  interval:'1h'|'1d'
+  points:{at:string;observedAt:string;valueUsd:string;assets?:string[]}[]
+}

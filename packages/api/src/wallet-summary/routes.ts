@@ -10,6 +10,7 @@
  * proxy, the forwarding headers are trusted only when TRUST_PROXY_HEADERS
  * is set, exactly as /rpc does.
  */
+import { mountSourceHistory, type SourceOptions } from './source-history.js'
 import { historyPager,readLedger,type Period } from './wallet-history.js'
 import { readHoldings,validAssetKey } from './holdings.js'
 import { readPerformance } from './performance.js'
@@ -85,7 +86,7 @@ function identityFromContext(context: Context, trustForwardedHeaders: boolean): 
   }
 }
 
-export function createWalletSummaryRoutes(options: {
+export function createWalletSummaryRoutes(options: SourceOptions & {
   service: WalletSummaryService
   heliusRpcUrl?: string
   coingecko?: CoingeckoClient
@@ -114,6 +115,7 @@ export function createWalletSummaryRoutes(options: {
   const pacificaPositions = options.pacificaPositions ?? fetchPacificaPositions
   const identityFor = (c: Context) => identityFromContext(c, options.trustForwardedHeaders === true)
 
+  mountSourceHistory(routes, options, phoenixUpstream, c => limiter.consume(identityFor(c),1).ok)
   const page = historyPager()
   for (const path of ['holdings','history','performance','trading-result'] as const) routes.get('/'+path,async c=>{
     c.header('Cache-Control','private, no-store')
