@@ -8,9 +8,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 
-(
-  globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
-).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const require = createRequire(import.meta.url);
 
@@ -53,12 +51,44 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
   const RefreshControl = host('RefreshControl');
   const ModeSwitchHost = host('WalletModeSwitch');
   const overviewRenders: RenderProps[] = [];
+  const holdingsRenders: RenderProps[] = [];
+  const holdingsReads: unknown[][] = [];
+  const holdingsState = {
+    data: { asOf: '2026-12-21T00:00:00.000Z', gaps: [], partial: false, items: [] },
+    loading: false,
+    error: undefined,
+    retry: () => {},
+  };
+  const HoldingsHeader = host('HoldingsHeader');
+  function useHoldings(props: RenderProps) {
+    holdingsRenders.push(props);
+    return {
+      header: React.createElement(HoldingsHeader, {
+        accessibilityRole: 'button',
+        accessibilityLabel: props.holdingsInView ? 'Return to portfolio overview' : 'Show holdings list',
+        onToggle: props.onToggle,
+      }),
+      body: React.createElement('HoldingsBody'),
+    };
+  }
+  function useWalletRead<T>(scope: string, path: string | null) {
+    holdingsReads.push([scope, path]);
+    return holdingsState as { data?: T; loading: boolean; error?: string; retry: () => void };
+  }
   function ActionTrayHost(props: RenderProps) {
     return props.visible
-      ? React.createElement('ActionTray', props,
-        React.createElement(Pressable, { accessibilityRole: 'button', accessibilityLabel: 'Close', onPress: props.onDismiss }),
-        React.createElement('TrayGrip', { accessibilityLabel: 'Tray grip' }),
-        props.children as React.ReactNode, props.footer as React.ReactNode)
+      ? React.createElement(
+          'ActionTray',
+          props,
+          React.createElement(Pressable, {
+            accessibilityRole: 'button',
+            accessibilityLabel: 'Close',
+            onPress: props.onDismiss,
+          }),
+          React.createElement('TrayGrip', { accessibilityLabel: 'Tray grip' }),
+          props.children as React.ReactNode,
+          props.footer as React.ReactNode,
+        )
       : null;
   }
   function PortfolioOverviewHost(props: RenderProps) {
@@ -110,7 +140,9 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
       if (!ref.current) {
         let value = initial;
         ref.current = {
-          get value() { return value; },
+          get value() {
+            return value;
+          },
           set value(next: number) {
             value = next;
             for (const reaction of reactions) reaction();
@@ -120,8 +152,9 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
       return ref.current;
     },
     useAnimatedStyle: (update: () => unknown) => update(),
-    useAnimatedScrollHandler: (handlers: { onScroll: (event: unknown) => void }) =>
-      (event: { nativeEvent: unknown }) => handlers.onScroll(event.nativeEvent),
+    useAnimatedScrollHandler:
+      (handlers: { onScroll: (event: unknown) => void }) => (event: { nativeEvent: unknown }) =>
+        handlers.onScroll(event.nativeEvent),
     useAnimatedReaction: (
       prepare: () => boolean,
       react: (value: boolean, previous: boolean | null) => void,
@@ -139,7 +172,9 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
         };
         reactions.add(evaluate);
         evaluate();
-        return () => { reactions.delete(evaluate); };
+        return () => {
+          reactions.delete(evaluate);
+        };
       }, dependencies);
     },
   };
@@ -147,10 +182,12 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     react: React,
     'react-native': {
       Platform: { OS: 'android' },
-      BackHandler: { addEventListener: (_name: string, handler: () => boolean) => {
-        backHandlers.add(handler);
-        return { remove: () => backHandlers.delete(handler) };
-      } },
+      BackHandler: {
+        addEventListener: (_name: string, handler: () => boolean) => {
+          backHandlers.add(handler);
+          return { remove: () => backHandlers.delete(handler) };
+        },
+      },
       Pressable,
       RefreshControl,
       ScrollView,
@@ -161,7 +198,16 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     },
     'react-native-reanimated': reanimated,
     '@/features/swap/swap.theme': {
-      swapTheme: { navy: '#000', gold: '#fff', dim: '#777', border: '#333', text: '#111', card: '#eee', panelOverlap: 24, composerInset: 14 },
+      swapTheme: {
+        navy: '#000',
+        gold: '#fff',
+        dim: '#777',
+        border: '#333',
+        text: '#111',
+        card: '#eee',
+        panelOverlap: 24,
+        composerInset: 14,
+      },
     },
     '@/features/wallet/WalletActionPanel': { WalletActionPanel },
     '@/features/wallet/useWalletKeyboardLift': { useWalletKeyboardLift },
@@ -170,6 +216,9 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     '@/features/wallet/components/WalletModeSwitch': { WalletModeSwitch: ModeSwitchHost },
     '@/components/ui/ActionTray': { ActionTray: ActionTrayHost },
     '@/features/wallet/components/PortfolioOverview': { PortfolioOverview: PortfolioOverviewHost },
+    '@/features/wallet/components/Holdings': { useHoldings },
+    '@/features/wallet/components/WalletRead': { useWalletRead, Action: () => null },
+    '@/features/wallet/components/WalletInsights': { WalletInsights: () => null },
     '@/features/wallet/wallet-mode': { WALLET_ACTION_BODY_HEIGHT: 430 },
     '@/features/wallet/components/ChainRow': { ChainRow: () => null },
     '@/features/wallet/components/LegalLinks': { LegalLinks: () => null },
@@ -191,6 +240,7 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     {
       exports,
       React,
+      URLSearchParams,
       require: (name: string) => (name in mocks ? mocks[name] : require(name)),
     },
     { filename: 'HomeWalletOverview.fixture.js' },
@@ -205,6 +255,10 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     Pressable,
     ActionTrayHost,
     overviewRenders,
+    holdingsRenders,
+    holdingsReads,
+    holdingsState,
+    HoldingsHeader,
     RefreshControl,
     actionRenders,
     moveRenders,
@@ -244,15 +298,21 @@ function overviewProps(surfaceVersion = 1, extra: RenderProps = {}): RenderProps
 test('Wallet keeps the action switch at rest and opens the selected existing form in ActionTray', async () => {
   const loaded = loadOverview();
   let renderer!: ReactTestRenderer;
-  await act(async () => { renderer = create(React.createElement(loaded.Overview, overviewProps())); });
+  await act(async () => {
+    renderer = create(React.createElement(loaded.Overview, overviewProps()));
+  });
   const switchNode = renderer.root.findAllByType(loaded.ModeSwitchHost)[0];
   assert.equal(switchNode.props.mode, null);
   assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, false);
-  await act(async () => { switchNode.props.onSelect('move'); });
+  await act(async () => {
+    switchNode.props.onSelect('move');
+  });
   assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, true);
   assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode, 'move');
   assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.keyboardHandledByParent, true);
-  assert.ok(renderer.root.findAllByType(loaded.Pressable).some((node) => node.props.accessibilityLabel === 'Close'));
+  assert.ok(
+    renderer.root.findAllByType(loaded.Pressable).some((node) => node.props.accessibilityLabel === 'Close'),
+  );
   assert.ok(loaded.moveRenders.length > 0);
   assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost).length, 2);
 });
@@ -260,11 +320,19 @@ test('Wallet keeps the action switch at rest and opens the selected existing for
 test('closing the tray preserves the same Portfolio scroller and its position', async () => {
   const loaded = loadOverview();
   let renderer!: ReactTestRenderer;
-  await act(async () => { renderer = create(React.createElement(loaded.Overview, overviewProps())); });
+  await act(async () => {
+    renderer = create(React.createElement(loaded.Overview, overviewProps()));
+  });
   const scroll = renderer.root.findByType(loaded.AnimatedScrollView);
-  await act(async () => { scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 120 } } }); });
-  await act(async () => { renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('swap'); });
-  await act(async () => { renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('swap'); });
+  await act(async () => {
+    scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 120 } } });
+  });
+  await act(async () => {
+    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('swap');
+  });
+  await act(async () => {
+    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('swap');
+  });
   assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
   assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, false);
 });
@@ -275,30 +343,87 @@ test('the overview shares masking and shows the compact header only after its he
   let compactValue = '';
   let renderer!: ReactTestRenderer;
   await act(async () => {
-    renderer = create(React.createElement(loaded.Overview, overviewProps(1, {
-      hidden: true,
-      onWalletScroll: (scrolled: boolean) => { scrolledPastHeadline = scrolled; },
-      onCompactValue: (value: string) => { compactValue = value; },
-    })));
+    renderer = create(
+      React.createElement(
+        loaded.Overview,
+        overviewProps(1, {
+          hidden: true,
+          onWalletScroll: (scrolled: boolean) => {
+            scrolledPastHeadline = scrolled;
+          },
+          onCompactValue: (value: string) => {
+            compactValue = value;
+          },
+        }),
+      ),
+    );
   });
   const overview = loaded.overviewRenders.at(-1)!;
   assert.equal(overview.hidden, true);
   await act(async () => {
-    (overview.onMainBalanceBottom as ((bottom: number) => void))(90);
-    (overview.onCompactValue as ((value: string) => void))('••••');
+    (overview.onMainBalanceBottom as (bottom: number) => void)(90);
+    (overview.onCompactValue as (value: string) => void)('••••');
   });
   await act(async () => {
-    renderer.root.findByType(loaded.AnimatedScrollView).props.onScroll({ nativeEvent: { contentOffset: { y: 100 } } });
+    renderer.root
+      .findByType(loaded.AnimatedScrollView)
+      .props.onScroll({ nativeEvent: { contentOffset: { y: 100 } } });
   });
   assert.equal(scrolledPastHeadline, true);
   assert.equal(compactValue, '••••');
 });
 
+test('the sticky Holdings header shares one holdings read and toggles the same scroller', async () => {
+  const loaded = loadOverview();
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      React.createElement(
+        loaded.Overview,
+        overviewProps(1, {
+          chainAddress: (chain: string) => (chain === 'solana' ? 'sol-address' : null),
+        }),
+      ),
+    );
+  });
+  const scroll = renderer.root.findByType(loaded.AnimatedScrollView);
+  assert.deepEqual(Array.from(scroll.props.stickyHeaderIndices as number[]), [1]);
+  assert.equal(new Set(loaded.holdingsReads.map((read) => JSON.stringify(read))).size, 1);
+  assert.equal(loaded.holdingsReads[0]?.[1], '/wallet/holdings?solana=sol-address');
+  assert.equal(loaded.overviewRenders.at(-1)?.holdings, loaded.holdingsState);
+  assert.equal(loaded.holdingsRenders.at(-1)?.holdings, loaded.holdingsState.data);
+  const header = renderer.root.findByType(loaded.HoldingsHeader);
+  const wrapper = header.parent!;
+  await act(async () => {
+    wrapper.props.onLayout({ nativeEvent: { layout: { y: 390 } } });
+  });
+  await act(async () => {
+    header.props.onToggle();
+  });
+  assert.equal((loaded.scrollCalls.at(-1)?.[0] as { y: number; animated: boolean }).y, 390);
+  assert.equal((loaded.scrollCalls.at(-1)?.[0] as { y: number; animated: boolean }).animated, true);
+  await act(async () => {
+    scroll.props.onScroll({ nativeEvent: { contentOffset: { y: 390 } } });
+  });
+  const stickyHeader = renderer.root.findByType(loaded.HoldingsHeader);
+  assert.equal(stickyHeader.props.accessibilityLabel, 'Return to portfolio overview');
+  await act(async () => {
+    stickyHeader.props.onToggle();
+  });
+  assert.equal((loaded.scrollCalls.at(-1)?.[0] as { y: number; animated: boolean }).y, 0);
+  assert.equal((loaded.scrollCalls.at(-1)?.[0] as { y: number; animated: boolean }).animated, true);
+  assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
+});
+
 test('a running Move locks mode changes and cannot be dismissed by Android Back', async () => {
   const loaded = loadOverview();
   let renderer!: ReactTestRenderer;
-  await act(async () => { renderer = create(React.createElement(loaded.Overview, overviewProps())); });
-  await act(async () => { renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('move'); });
+  await act(async () => {
+    renderer = create(React.createElement(loaded.Overview, overviewProps()));
+  });
+  await act(async () => {
+    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('move');
+  });
   await act(async () => {
     (loaded.moveRenders.at(-1)?.onBusyChange as ((busy: boolean) => void) | undefined)?.(true);
   });
@@ -315,9 +440,17 @@ test('Spot prefill explicitly opens Swap and consumes its route parameter once',
   let handled = 0;
   let renderer!: ReactTestRenderer;
   await act(async () => {
-    renderer = create(React.createElement(loaded.Overview, overviewProps(1, {
-      prefillMint: 'mint-1', onPrefillHandled: () => { handled += 1; },
-    })));
+    renderer = create(
+      React.createElement(
+        loaded.Overview,
+        overviewProps(1, {
+          prefillMint: 'mint-1',
+          onPrefillHandled: () => {
+            handled += 1;
+          },
+        }),
+      ),
+    );
   });
   assert.equal(renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode, 'swap');
   assert.equal((loaded.actionRenders.at(-1)?.swapPrefill as { mint?: string })?.mint, 'mint-1');
@@ -329,15 +462,33 @@ test('a prefill arriving before Wallet is active is not cleared by the inactive 
   let handled = 0;
   let renderer!: ReactTestRenderer;
   await act(async () => {
-    renderer = create(React.createElement(loaded.Overview, overviewProps(1, {
-      active: false, prefillMint: 'mint-2', onPrefillHandled: () => { handled += 1; },
-    })));
+    renderer = create(
+      React.createElement(
+        loaded.Overview,
+        overviewProps(1, {
+          active: false,
+          prefillMint: 'mint-2',
+          onPrefillHandled: () => {
+            handled += 1;
+          },
+        }),
+      ),
+    );
   });
   assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, false);
   await act(async () => {
-    renderer.update(React.createElement(loaded.Overview, overviewProps(1, {
-      active: true, prefillMint: 'mint-2', onPrefillHandled: () => { handled += 1; },
-    })));
+    renderer.update(
+      React.createElement(
+        loaded.Overview,
+        overviewProps(1, {
+          active: true,
+          prefillMint: 'mint-2',
+          onPrefillHandled: () => {
+            handled += 1;
+          },
+        }),
+      ),
+    );
   });
   assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, true);
   assert.equal((loaded.actionRenders.at(-1)?.swapPrefill as { mint?: string })?.mint, 'mint-2');
@@ -347,11 +498,19 @@ test('a prefill arriving before Wallet is active is not cleared by the inactive 
 test('the tray Close control dismisses the action', async () => {
   const loaded = loadOverview();
   let renderer!: ReactTestRenderer;
-  await act(async () => { renderer = create(React.createElement(loaded.Overview, overviewProps())); });
-  await act(async () => { renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('swap'); });
-  const close = renderer.root.findAllByType(loaded.Pressable).find((node) => node.props.accessibilityLabel === 'Close');
+  await act(async () => {
+    renderer = create(React.createElement(loaded.Overview, overviewProps()));
+  });
+  await act(async () => {
+    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('swap');
+  });
+  const close = renderer.root
+    .findAllByType(loaded.Pressable)
+    .find((node) => node.props.accessibilityLabel === 'Close');
   assert.ok(close);
-  await act(async () => { close!.props.onPress(); });
+  await act(async () => {
+    close!.props.onPress();
+  });
   assert.equal(renderer.root.findByType(loaded.ActionTrayHost).props.visible, false);
 });
 
@@ -363,10 +522,19 @@ test('Move reads Polymarket cash from the deposit wallet, not the Privy owner ad
   // Keep a renderer so this follows the real mounted action path.
   let renderer!: ReactTestRenderer;
   await act(async () => {
-    renderer = create(React.createElement(loaded.Overview, overviewProps(1, {
-      chains: ['evm'], chainAddress: (chain: string) => (chain === 'evm' ? OWNER : null), summaryEvm: DEPOSIT,
-    })));
+    renderer = create(
+      React.createElement(
+        loaded.Overview,
+        overviewProps(1, {
+          chains: ['evm'],
+          chainAddress: (chain: string) => (chain === 'evm' ? OWNER : null),
+          summaryEvm: DEPOSIT,
+        }),
+      ),
+    );
   });
-  await act(async () => { renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('move'); });
+  await act(async () => {
+    renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect('move');
+  });
   assert.equal(loaded.moveRenders.at(-1)?.evmAddress, DEPOSIT);
 });
