@@ -36,8 +36,10 @@ const hasAmount = (amount: number | string): boolean => {
 
 const hasSteps = (plan: MovePlan): boolean => plan.ok && plan.steps.length > 0;
 
-export function useMoveQuote2(plan: MovePlan, amount: number | string, deps: MoveQuoteDeps = {}): UseMoveQuote2 {
-  const [quote, setQuote] = useState<MoveQuote | null>(null);
+export function useMoveQuote2(plan: MovePlan, amount: number | string, deps: MoveQuoteDeps = {}, draftKey?: string): UseMoveQuote2 {
+  // Refreshes can keep showing an earlier estimate for the same draft only.
+  const [estimate, setEstimate] = useState<{quote: MoveQuote; key?: string} | null>(null);
+  const quote = estimate && estimate.key === draftKey ? estimate.quote : null;
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,7 +58,7 @@ export function useMoveQuote2(plan: MovePlan, amount: number | string, deps: Mov
       runToken.current += 1;
       setRefreshing(false);
       setError(null);
-      setQuote(null);
+      setEstimate(null);
       return;
     }
 
@@ -68,7 +70,7 @@ export function useMoveQuote2(plan: MovePlan, amount: number | string, deps: Mov
       try {
         const next = await quoteMove(inputsRef.current.plan, inputsRef.current.amount, inputsRef.current.deps);
         if (token !== runToken.current) return;
-        setQuote(next);
+        setEstimate({quote:next,key:draftKey});
         setError(null);
         setRefreshing(false);
       } catch (err) {
@@ -86,7 +88,7 @@ export function useMoveQuote2(plan: MovePlan, amount: number | string, deps: Mov
       clearInterval(refresh);
       runToken.current += 1;
     };
-  }, [quotable, plan, amount]);
+  }, [quotable, plan, amount, draftKey]);
 
   return { quote, refreshing, error };
 }
