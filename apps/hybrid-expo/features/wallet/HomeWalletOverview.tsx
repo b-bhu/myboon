@@ -11,6 +11,7 @@ import {
 import Animated, {
   runOnJS,
   useAnimatedScrollHandler,
+  useSharedValue,
 } from 'react-native-reanimated';
 import type { Chain } from '@/features/chain/chain.contract';
 import { openAppSelect } from '@/features/home/open-app-param';
@@ -33,6 +34,7 @@ import { SendPanel } from '@/features/wallet/components/SendPanel';
 import { MovePanel } from '@/features/wallet/components/MovePanel';
 import type { MovePrefill } from '@/features/wallet/move-prefill';
 import { PortfolioSection } from '@/features/wallet/components/PortfolioSection';
+import { PortfolioOverview } from '@/features/wallet/components/PortfolioOverview';
 import { ChainRow } from '@/features/wallet/components/ChainRow';
 import { LegalLinks } from '@/features/wallet/components/LegalLinks';
 import type { UseWalletSummaryResult } from '@/features/wallet/useWalletSummary';
@@ -107,6 +109,8 @@ export function HomeWalletOverview({
   chainBalance,
   summaryEvm,
   walletSummary,
+  walletTotals,
+  walletSources,
   solanaConnected,
   onDisconnectChain,
   walletRefreshing,
@@ -117,6 +121,11 @@ export function HomeWalletOverview({
   onPrefillHandled,
   openApp,
   onOpenAppHandled,
+  hidden = false,
+  onToggleHidden = () => {},
+  onWalletScroll,
+  scrollToTopRef,
+  onCompactValue,
 }: {
   active: boolean;
   surfaceVersion: number;
@@ -144,6 +153,11 @@ export function HomeWalletOverview({
   /** #866: `openApp` route param from a market screen's strip; opens that app's view once. */
   openApp?: string;
   onOpenAppHandled?: () => void;
+  hidden?: boolean;
+  onToggleHidden?: () => void;
+  onWalletScroll?: (scrolledPastBalance: boolean) => void;
+  scrollToTopRef?: React.MutableRefObject<(() => void) | null>;
+  onCompactValue?: (value: string) => void;
 }) {
   // Ordinary Wallet entry is holdings only. A mode becomes active only from
   // an explicit control or navigation hand-off.
@@ -192,6 +206,8 @@ export function HomeWalletOverview({
   const [appView, appViewDispatch] = useReducer(walletAppViewReducer, initialWalletAppView);
   const [refreshAllowed, setRefreshAllowed] = useState(true);
   const accountScrollRef = useRef<Animated.ScrollView>(null);
+  const portfolioScroll = useSharedValue(0);
+  const [compactThreshold, setCompactThreshold] = useState(0);
   const wasActive = useRef(active);
   const {
     sliderRowRef,
@@ -282,10 +298,17 @@ export function HomeWalletOverview({
   const setRefreshAtTop = useCallback((atTop: boolean) => setRefreshAllowed(atTop), []);
   const onAccountScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
+      portfolioScroll.value = event.contentOffset.y;
       runOnJS(setRefreshAtTop)(event.contentOffset.y <= 1);
+      if (onWalletScroll) runOnJS(onWalletScroll)(event.contentOffset.y > compactThreshold);
     },
-  }, [setRefreshAtTop]);
+  }, [setRefreshAtTop, portfolioScroll, onWalletScroll, compactThreshold]);
   const showSolana = solanaConnected && chains.includes('solana');
+  useEffect(() => {
+    if (!scrollToTopRef) return;
+    scrollToTopRef.current = () => accountScrollRef.current?.scrollTo({ y: 0, animated: true });
+    return () => { scrollToTopRef.current = null; };
+  }, [scrollToTopRef]);
   useEffect(() => {
     const leavingWallet = wasActive.current && !active;
     wasActive.current = active;
@@ -302,8 +325,13 @@ export function HomeWalletOverview({
         showsVerticalScrollIndicator={false} scrollEventThrottle={16} onScroll={onAccountScroll}
         refreshControl={<RefreshControl enabled={refreshAllowed} refreshing={walletRefreshing} onRefresh={onWalletRefresh} tintColor={color.gold} />}
         contentContainerStyle={styles.accounts}>
+        <PortfolioOverview solana={chainAddress('solana')} evm={summaryEvm} active={active}
+          hidden={hidden} toggle={onToggleHidden} focus={null} scroll={portfolioScroll}
+          note="" retry={onWalletRefresh} totals={walletTotals} walletSources={walletSources}
+          summaryLoading={walletSummary.loading} refreshKey={walletRefreshing ? 1 : 0}
+          onCompactValue={onCompactValue} onMainBalanceBottom={setCompactThreshold} />
         <PortfolioSection solana={chainAddress('solana')} evm={summaryEvm} summaryState={walletSummary}
-          onSelectApp={(app) => { if (!tradeBusy) appViewDispatch({ type: 'select', app }); }} />
+          hidden={hidden} onSelectApp={(app) => { if (!tradeBusy) appViewDispatch({ type: 'select', app }); }} />
         {chainAddress('solana') ? <Pressable accessibilityRole="button" style={{ paddingVertical: 14 }}
           onPress={() => { if (!tradeBusy) appViewDispatch({ type: 'select', app: 'pacifica' }); }}>
           <Text style={styles.description}>Pacifica exits</Text>

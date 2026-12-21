@@ -107,7 +107,8 @@ const APP_MARK_SVG: Record<PortfolioAppKey, string> = {
 /** #858: the loading table shows five skRow-shaped placeholders; stable keys. */
 const SKELETON_ROW_KEYS = ['skel:0', 'skel:1', 'skel:2', 'skel:3', 'skel:4'];
 
-function formatUsd(value: number): string {
+function formatUsd(value: number, hidden = false): string {
+  if (hidden) return '••••';
   return value.toLocaleString('en-US', {
     style: 'currency',
     currency: 'USD',
@@ -144,12 +145,14 @@ export const PortfolioSection = memo(function PortfolioSection({
   solana,
   evm,
   summaryState,
+  hidden = false,
   onSelectApp,
 }: {
   solana: string | null;
   evm: string | null;
   /** Home's one `useWalletSummary` result (#1013): this section fetches nothing. */
   summaryState: UseWalletSummaryResult;
+  hidden?: boolean;
   onSelectApp?: (app: PortfolioAppSelectKey) => void;
 }) {
   const { summary, loading, error, errorStatus, retry } = summaryState;
@@ -407,7 +410,7 @@ export const PortfolioSection = memo(function PortfolioSection({
         mark: { uri: null, letter: 'S' },
         color: tokens.walletBrand.spot,
         state: stale ? 'stale' : 'ok',
-        value: entry.row.valueUsd === null ? NO_DATA : formatUsd(entry.row.valueUsd),
+        value: hidden ? '••••' : entry.row.valueUsd === null ? NO_DATA : formatUsd(entry.row.valueUsd),
         chip: null,
         chipNegative: false,
         age: ageLabel(state?.byApp.spot.asOf ?? null),
@@ -427,8 +430,8 @@ export const PortfolioSection = memo(function PortfolioSection({
       mark: { xml: APP_MARK_SVG[entry.appKey] },
       color: tokens.walletBrand[entry.appKey],
       state: failed ? 'error' : stale ? 'stale' : 'ok',
-      value: entry.kind === 'app' ? formatUsd(entry.row.valueUsd) : '',
-      chip: pnlChipText(pnl),
+      value: entry.kind === 'app' ? formatUsd(entry.row.valueUsd, hidden) : '',
+      chip: hidden ? '' : pnlChipText(pnl),
       chipNegative: pnl !== null && pnl < 0,
       age: ageLabel(state?.byApp[entry.appKey].asOf ?? null),
       accessibilityLabel: `Open ${name} portfolio`,
@@ -452,7 +455,7 @@ export const PortfolioSection = memo(function PortfolioSection({
         key: `spot:${entry.row.chain}`,
         name: 'Spot · Solana',
         valueUsd: entry.valueUsd,
-        valueText: formatUsd(entry.valueUsd),
+        valueText: formatUsd(entry.valueUsd, hidden),
         stale: state?.byApp.spot.status === 'stale',
         other: false,
         accessibilityLabel: 'Open Spot',
@@ -465,7 +468,7 @@ export const PortfolioSection = memo(function PortfolioSection({
       key: `app:${entry.appKey}`,
       name,
       valueUsd: entry.valueUsd,
-      valueText: formatUsd(entry.valueUsd),
+      valueText: formatUsd(entry.valueUsd, hidden),
       stale: entry.stale,
       other: false,
       accessibilityLabel: `Open ${name} portfolio`,
@@ -477,7 +480,7 @@ export const PortfolioSection = memo(function PortfolioSection({
       key: 'other',
       name: `Other ${moreCount}`,
       valueUsd: hiddenSum,
-      valueText: formatUsd(hiddenSum),
+      valueText: formatUsd(hiddenSum, hidden),
       stale: false,
       other: true,
       accessibilityLabel: `Other ${moreCount} holdings`,
@@ -494,22 +497,8 @@ export const PortfolioSection = memo(function PortfolioSection({
       </View>
 
       {showSkeletons ? (
-        <View style={styles.countLabelRow}>
-          <Text style={styles.label}>Total balance · </Text>
-          <View style={[styles.countSkeleton, styles.skeleton]} />
-          <Text style={styles.label}> apps</Text>
-        </View>
-      ) : (
-        <Text style={styles.label}>{`Total balance · ${appCount} apps`}</Text>
-      )}
-      {showSkeletons ? (
-        <>
-          <View style={[styles.totalSkeleton, styles.skeleton]} />
-          <View style={[styles.barSkeleton, styles.skeleton]} />
-        </>
-      ) : (
-        <>
-          <Text style={styles.total}>{formatUsd(total)}</Text>
+        <View style={[styles.barSkeleton, styles.skeleton]} />
+      ) : !hidden ? (
           <AllocationBar
             segments={[
               ...PORTFOLIO_APP_KEYS.map((key) => ({
@@ -520,10 +509,9 @@ export const PortfolioSection = memo(function PortfolioSection({
               { id: 'spot' as const, valueUsd: spotValue, stale: state?.byApp.spot.status === 'stale' },
             ]}
           />
-        </>
-      )}
+      ) : <Text style={styles.label}>Balances hidden</Text>}
 
-      {solana && !isMock && summary ? <WalletInsights key={identityKey} solana={solana} evm={evm}/> : null}
+      {solana && !isMock && summary && !hidden ? <WalletInsights key={identityKey} solana={solana} evm={evm}/> : null}
       <View
         accessibilityRole="tablist"
         style={styles.seg}
@@ -570,7 +558,7 @@ export const PortfolioSection = memo(function PortfolioSection({
             <View style={[styles.mapSkeleton, styles.skeleton]} />
           ) : (
             <>
-              {seg === 'spot' && solana && !isMock ? <SpotMap key={identityKey} solana={solana} openList={openSpotRow}/> : mapItems.length > 0 ? <PortfolioMap items={mapItems} totalUsd={total} /> : null}
+              {hidden ? <Text style={styles.label}>Balances hidden</Text> : seg === 'spot' && solana && !isMock ? <SpotMap key={identityKey} solana={solana} openList={openSpotRow}/> : mapItems.length > 0 ? <PortfolioMap items={mapItems} totalUsd={total} /> : null}
               {mapFailNames.length > 0 ? (
                 // #1016: the frame's "One app failing" copy with the existing
                 // failure-row styles, under the map; empty tiles draw no box,
@@ -598,7 +586,7 @@ export const PortfolioSection = memo(function PortfolioSection({
             items={cardItems}
             skeleton={showSkeletons}
             moreCount={moreCount}
-            moreValue={formatUsd(hiddenSum)}
+            moreValue={formatUsd(hiddenSum, hidden)}
             onShowAll={() => setShowAll(true)}
           />
         ) : showSkeletons
@@ -608,7 +596,7 @@ export const PortfolioSection = memo(function PortfolioSection({
             return (
               <PortfolioSpotRow
                 key={`spot:${entry.row.chain}`}
-                valueText={entry.row.valueUsd === null ? NO_DATA : formatUsd(entry.row.valueUsd)}
+                valueText={hidden ? '••••' : entry.row.valueUsd === null ? NO_DATA : formatUsd(entry.row.valueUsd)}
                 stale={spotStale}
                 // The freshness label ticks with the 30s age tick, so this
                 // string — not the row object — is what invalidates the memo.
@@ -639,8 +627,8 @@ export const PortfolioSection = memo(function PortfolioSection({
             <PortfolioAppRow
               key={`app:${entry.appKey}`}
               appKey={entry.appKey}
-              summaryLine={entry.row.summaryLine}
-              valueText={formatUsd(entry.row.valueUsd)}
+              summaryLine={hidden ? 'Balances hidden' : entry.row.summaryLine}
+              valueText={formatUsd(entry.row.valueUsd, hidden)}
               stale={entry.stale}
               // The freshness label ticks with the 30s age tick, so this
               // string — not the row object — is what invalidates the memo.
@@ -664,7 +652,7 @@ export const PortfolioSection = memo(function PortfolioSection({
             accessibilityLabel={`Show all ${list.length} rows`}
             style={({ pressed }) => [styles.moreRow, pressed && styles.rowPressed]}
           >
-            <Text style={styles.moreLabel}>{`+${moreCount} more · ${formatUsd(hiddenSum)}`}</Text>
+            <Text style={styles.moreLabel}>{hidden ? `+${moreCount} more · ••••` : `+${moreCount} more · ${formatUsd(hiddenSum)}`}</Text>
             <Text style={styles.moreAction}>Show all</Text>
           </Pressable>
         ) : null}

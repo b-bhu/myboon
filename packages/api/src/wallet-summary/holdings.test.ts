@@ -37,3 +37,13 @@ test('preserves exact Helius raw balances without changing existing Spot respons
     assert.equal(Object.hasOwn(data.tokens[0],'kind'),false)
   }finally{globalThis.fetch=original}
 })
+test('a full Helius page remains partial when non-fungibles are filtered out',async()=>{
+  const {createSpotBalances}=await import('../spot/balances.js')
+  const original=globalThis.fetch
+  try {
+    globalThis.fetch=async()=>new Response(JSON.stringify({result:{items:Array(1000).fill({interface:'V1_NFT'})}}))
+    const data=await createSpotBalances({heliusRpcUrl:'https://example.test'}).fetchWalletBalances(solana)
+    assert.deepEqual(data.tokens,[])
+    assert.deepEqual(joinHoldings(data,[],0).gaps,['Spot page limit reached'])
+  } finally {globalThis.fetch=original}
+})

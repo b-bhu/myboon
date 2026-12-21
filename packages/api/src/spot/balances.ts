@@ -64,6 +64,11 @@ export interface SpotTokenBalance {
   valueUsd: number | null
 }
 
+// Record page coverage before filtering non-fungible assets. Keep legacy Spot JSON unchanged.
+const limitedPages = new WeakSet<SpotWalletBalances>()
+export function pageLimitReached(wallet: SpotWalletBalances) {
+  return limitedPages.has(wallet)
+}
 export interface SpotWalletBalances {
   wallet: string
   totalValueUsd: number | null
@@ -200,6 +205,7 @@ export function createSpotBalances(options: SpotBalancesOptions = {}): SpotBalan
     const totalValueUsd = knownValues.reduce((sum, value) => sum + value, 0)
 
     const data: SpotWalletBalances = { wallet, totalValueUsd, tokens }
+    if ((result.items?.length ?? 0) >= 1000) limitedPages.add(data)
     balancesCache.set(wallet, { data, expiresAt: now + BALANCES_CACHE_TTL_MS })
     return data
   }

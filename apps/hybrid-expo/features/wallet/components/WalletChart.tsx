@@ -1,0 +1,234 @@
+import { useEffect, useState, useRef } from 'react';
+import { Text, View } from 'react-native';
+import Svg, { Path, Line, Circle, Defs, LinearGradient, Stop } from 'react-native-svg';
+import { swapTheme as c } from '@/features/swap/swap.theme';
+import { subscribeHistory } from '../../feed/use-replay';
+import {
+  historyWindow,
+  marketGrid,
+  marketPath,
+  periods,
+  tokenInstrument,
+  type Period,
+  type Sample,
+} from '../token-history';
+import { MarketCredit } from '@/components/MarketCredit';
+import { formatSpotPrice } from '../app-view/spot-token-list';
+import { s, Action } from './WalletRead';
+import { useTimeScrubber } from '@/components/ui/useTimeScrubber';
+import SegmentedControl from '@/components/ui/SegmentedControl';
+
+export function Periods({
+  period,
+  choose,
+  all = false,
+}: {
+  period: Period;
+  choose: (p: Period) => void;
+  all?: boolean;
+}) {
+  return (
+    <SegmentedControl
+      variant="compact"
+      options={periods.filter((p) => all || p !== 'All').map((p) => ({ key: p, label: p }))}
+      selectedKey={period}
+      onValueChange={(key) => choose(key as Period)}
+    />
+  );
+}
+
+export function Trace({
+  data,
+  selectedTime,
+  begin,
+  move,
+  cancel,
+  end,
+  previous,
+  next,
+  small = false,
+  label,
+}: {
+  data: Sample[];
+  selectedTime: number | null;
+  begin: (x: number, width: number) => void;
+  move: (x: number, width: number) => void;
+  cancel: () => void;
+  end: () => void;
+  previous: () => void;
+  next: () => void;
+  small?: boolean;
+  label: string;
+}) {
+  const origin = useRef({ x: 0, y: 0 });
+  const [width, set] = useState(1);
+  const values = data.flatMap((d) => (d.value === null ? [] : [d.value]));
+  const min = Math.min(...values),
+    max = Math.max(...values);
+  const x = (i: number) => 4 + (352 * i) / Math.max(1, data.length - 1);
+  const y = (v: number) => (max === min ? 50 : 94 - (88 * (v - min)) / (max - min));
+  const index = selectedTime === null ? null : data.findIndex((sample) => sample.time === selectedTime);
+  let line = '',
+    fill = '';
+  const singles: number[] = [];
+  data.forEach(({ value }, i) => {
+    if (value === null) return;
+    const start = data[i - 1]?.value == null;
+    const end = data[i + 1]?.value == null;
+    const coords = x(i) + ' ' + y(value);
+    line += (start ? 'M' : 'L') + coords;
+    fill += (start ? 'M' + x(i) + ' 100' : '') + 'L' + coords + (end ? 'L' + x(i) + ' 100Z' : '');
+    if (start && end) singles.push(i);
+  });
+  const point = index === null || index < 0 ? undefined : data[index];
+  return (
+    <View
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel={label}
+      accessibilityValue={{
+        text: point ? new Date(point.time).toLocaleString() + ' ' + (point.value ?? 'Gap') : 'Latest',
+      }}
+      accessibilityActions={[
+        { name: 'increment' },
+        { name: 'decrement' },
+        { name: 'activate', label: 'Latest' },
+      ]}
+      onAccessibilityAction={({ nativeEvent: { actionName: name } }) =>
+        name === 'activate' ? end() : name === 'increment' ? next() : previous()
+      }
+      onLayout={(e) => set(e.nativeEvent.layout.width)}
+      onStartShouldSetResponder={({ nativeEvent: e }) => {
+        origin.current = { x: e.pageX, y: e.pageY };
+        return false;
+      }}
+      onMoveShouldSetResponder={({ nativeEvent: e }) =>
+        Math.abs(e.pageX - origin.current.x) > Math.max(4, Math.abs(e.pageY - origin.current.y))
+      }
+      onResponderGrant={(e) => begin(e.nativeEvent.locationX, width)}
+      onResponderMove={(e) => move(e.nativeEvent.locationX, width)}
+      onResponderTerminate={cancel}
+      onResponderRelease={end}
+      style={small ? { width: 76, height: 42 } : { flex: 1, minHeight: 26 }}
+    >
+      <Svg pointerEvents="none" width="100%" height="100%" viewBox="0 0 360 100" preserveAspectRatio="none">
+        <Defs>
+          <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor={c.positive} stopOpacity={0.25} />
+            <Stop offset="1" stopColor={c.positive} stopOpacity={0} />
+          </LinearGradient>
+        </Defs>
+        {!small && <Path d="M0 18H360M0 50H360M0 82H360" stroke={c.border} strokeDasharray="2 5" />}
+        {!!fill && <Path d={fill} fill="url(#fade)" />}
+        {!!line && <Path d={line} fill="none" stroke={c.positive} strokeWidth={small ? 5 : 2.4} />}
+        {singles.map((i) => (
+          <Circle key={i} cx={x(i)} cy={y(data[i]!.value!)} r={small ? 6 : 3} fill={c.positive} />
+        ))}
+        {index !== null && index >= 0 && (
+          <Line x1={x(index)} x2={x(index)} y1={0} y2={100} stroke={c.gold} strokeWidth={small ? 5 : 2} />
+        )}
+      </Svg>
+    </View>
+  );
+}
+
+export function useMarket(address: string, native: boolean, period: Period, end: number) {
+  const [retry, set] = useState(0);
+  const instrument = tokenInstrument(address, native);
+  const window = historyWindow(period, end);
+  const path = instrument ? marketPath(instrument, window) : null;
+  const [result, save] = useState<{ path: string; data: Sample[] }>();
+  useEffect(() => {
+    if (!path || !instrument) return;
+    let current = true;
+    const read = subscribeHistory(path, 'wallet' + retry);
+    const receive = (data: Parameters<typeof marketGrid>[0]) => {
+      if (current)
+        save({
+          path,
+          data: marketGrid(data, instrument, historyWindow(period, end)),
+        });
+    };
+    void read.promise.then(receive, () => receive(null));
+    return () => {
+      current = false;
+      read.release();
+    };
+  }, [path, instrument, period, end, retry]);
+  return {
+    data: path === result?.path ? result?.data : path ? undefined : [],
+    retry: () => {
+      save(undefined);
+      set((n) => n + 1);
+    },
+  };
+}
+
+export function TokenChart({
+  address,
+  native,
+  symbol,
+  compact = false,
+}: {
+  address: string;
+  native: boolean;
+  symbol: string;
+  compact?: boolean;
+}) {
+  const [period, choose] = useState<Period>('1D');
+  const [end] = useState(Date.now);
+  const { data, retry } = useMarket(address, native, period, end);
+  const times = data?.map((point) => point.time) ?? [];
+  const scrubber = useTimeScrubber({
+    times,
+    bounds: { start: times[0] ?? 0, end: times.at(-1) ?? 0 },
+    width: 1,
+    resetKey: address + '|' + period,
+  });
+  const sample =
+    data?.find((point) => point.time === scrubber.selectedTime) ??
+    (scrubber.selectedTime === null ? data?.at(-1) : undefined);
+  const available = data?.some((d) => d.value !== null);
+  return (
+    <View style={{ paddingHorizontal: 14, paddingVertical: 4 }}>
+      <Text style={s.title}>
+        {symbol} · Market price {sample?.value != null ? formatSpotPrice(sample.value) : '—'}
+      </Text>
+      {!compact && (
+        <>
+          <Text style={s.note}>{sample ? new Date(sample.time).toLocaleString() : ''}</Text>
+          {!data ? (
+            <Text style={s.note}>Loading prices…</Text>
+          ) : available ? (
+            <View style={{ height: 96 }}>
+              <Trace
+                label={symbol + ' price'}
+                data={data}
+                selectedTime={scrubber.selectedTime}
+                begin={scrubber.begin}
+                move={scrubber.move}
+                cancel={scrubber.cancel}
+                end={scrubber.end}
+                previous={scrubber.previous}
+                next={scrubber.next}
+              />
+            </View>
+          ) : (
+            <View style={s.row}>
+              <Text style={s.note}>Price history unavailable</Text>
+              <Action label="Retry" onPress={retry} />
+            </View>
+          )}
+          <Periods
+            period={period}
+            choose={(p) => {
+              scrubber.end();
+              choose(p);
+            }}
+          />
+          <MarketCredit style={s.note} sources="CoinGecko" />
+        </>
+      )}
+    </View>
+  );
+}
