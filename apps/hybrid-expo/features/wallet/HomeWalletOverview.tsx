@@ -598,6 +598,7 @@ export function HomeWalletOverview({
         />
       </Animated.ScrollView>
       <View
+        collapsable={false}
         style={[styles.actionDock, !active && styles.actionDockInactive]}
         pointerEvents={mode === null && !tokenDetailOpen ? "auto" : "none"}
         accessibilityElementsHidden={mode !== null || tokenDetailOpen}

@@ -149,8 +149,8 @@ function load() {
 
   function Harness(props: Props) {
     const result = loaded.useHoldings({
-      solana: props.solana ?? 'sol',
-      evm: props.evm ?? 'evm',
+      solana: props.solana === undefined ? 'sol' : props.solana,
+      evm: props.evm === undefined ? 'evm' : props.evm,
       summaryState: {
         summary: props.summary === undefined ? walletSummaryFixture : props.summary,
         loading: props.loading ?? false,
@@ -398,4 +398,19 @@ test('By asset keeps protocol total and passes wallet ownership inputs without s
   assert.equal(calls.assetProps[0].identity, JSON.stringify(['sol', 'evm']));
   assert.equal(typeof calls.assetProps[0].onWalletToken, 'function');
   assert.equal(textNodes(tree).includes('Open Phoenix · Orders ↗'), false);
+});
+
+test('By asset uses the parent connect or retry state before the first summary', () => {
+  const disconnected = load();
+  const empty = disconnected.mount({ solana: null, evm: null, summary: null });
+  act(() => empty.tree.root.findByProps({ accessibilityLabel: 'By asset' }).props.onPress());
+  assert.ok(textNodes(empty.tree).includes('Connect a wallet to view holdings'));
+  assert.equal(disconnected.calls.assetProps.length, 0);
+  assert.equal(textNodes(empty.tree).includes('Asset source lens'), false);
+
+  const connectedError = load();
+  const failed = connectedError.mount({ summary: null, error: 'offline' });
+  act(() => failed.tree.root.findByProps({ accessibilityLabel: 'By asset' }).props.onPress());
+  assert.ok(textNodes(failed.tree).includes('Could not load holdings · Retry'));
+  assert.equal(connectedError.calls.assetProps.length, 0);
 });

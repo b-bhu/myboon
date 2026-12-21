@@ -28,6 +28,7 @@ function load() {
   let backRegistrations = 0;
   let pan: any;
   let focused: number[] = [];
+  const animationDrivers: boolean[] = [];
   const host = (name: string) => {
     const Host = React.forwardRef<any, any>((p, r) =>
       React.createElement(name, { ...p, ref: r }, p.children),
@@ -44,9 +45,16 @@ function load() {
       setValue(v: number) {
         this.v = v;
       }
+      stopAnimation() {}
     },
-    timing: (v: any, o: any) => ({ start: () => v.setValue(o.toValue) }),
-    spring: (v: any, o: any) => ({ start: () => v.setValue(o.toValue) }),
+    timing: (v: any, o: any) => {
+      animationDrivers.push(o.useNativeDriver);
+      return { start: () => v.setValue(o.toValue), stop() {} };
+    },
+    spring: (v: any, o: any) => {
+      animationDrivers.push(o.useNativeDriver);
+      return { start: () => v.setValue(o.toValue), stop() {} };
+    },
     parallel: (animations: any[]) => ({
       start: () => animations.forEach((a) => a.start()),
     }),
@@ -123,6 +131,7 @@ function load() {
       return pan;
     },
     focused,
+    animationDrivers,
     get backRegistrations() {
       return backRegistrations;
     },
@@ -192,7 +201,9 @@ test("ActionTray keeps Back registration stable and reads the latest lock and di
     );
   });
   assert.equal(l.backRegistrations, 1);
-  await act(async () => l.back?.());
+  await act(async () => {
+    l.back?.();
+  });
   assert.equal(firstClosed, 0);
   assert.equal(latestClosed, 1);
   await act(async () => {
@@ -205,7 +216,9 @@ test("ActionTray keeps Back registration stable and reads the latest lock and di
       }),
     );
   });
-  await act(async () => l.back?.());
+  await act(async () => {
+    l.back?.();
+  });
   assert.equal(latestClosed, 1);
   assert.equal(l.backRegistrations, 1);
   await act(async () => r.unmount());
@@ -241,7 +254,28 @@ test("ActionTray accepts interrupted visibility changes and settles at latest ta
   assert.ok(r.root.findByProps({ accessibilityRole: "header" }));
   await act(async () => r.unmount());
 });
-test("ActionTray measures changing content and restores focus when closed", async () => {
+test("ActionTray height and translation always use the JS animation driver", async () => {
+  const l = load();
+  let r: any;
+  await act(async () => {
+    r = create(
+      React.createElement(l.Component, {
+        visible: true,
+        title: "Picker",
+        onDismiss: () => {},
+      }),
+    );
+  });
+  assert.deepEqual(l.animationDrivers, [false]);
+  await act(async () => {
+    l.pan.onPanResponderMove({}, { dy: 32, dx: 0 });
+    l.pan.onPanResponderRelease({}, { dy: 32, dx: 0 });
+    l.pan.onPanResponderTerminate();
+  });
+  assert.deepEqual(l.animationDrivers, [false, false, false]);
+  await act(async () => r.unmount());
+});
+test("ActionTray uses intrinsic content height within the host bound and restores focus when closed", async () => {
   const l = load();
   let r: any;
   const restore = React.createRef<any>();
@@ -256,12 +290,9 @@ test("ActionTray measures changing content and restores focus when closed", asyn
       }),
     );
   });
-  const content = r.root.find(
-    (node: any) => typeof node.props.onLayout === "function",
-  );
-  await act(async () =>
-    content.props.onLayout({ nativeEvent: { layout: { height: 420 } } }),
-  );
+  const tray = r.root.findByProps({ accessibilityViewIsModal: true });
+  assert.equal(tray.props.style.height, undefined);
+  assert.equal(tray.props.style.maxHeight, '100%');
   await act(async () =>
     r.update(
       React.createElement(l.Component, {
