@@ -64,6 +64,10 @@ export function ActionTray({
   const animatedHeight = useRef(new Animated.Value(bound)).current;
   const trayRef = useRef<NativeView>(null);
   const wasVisible = useRef(false);
+  const dismissRef = useRef(onDismiss);
+  const lockedRef = useRef(locked);
+  dismissRef.current = onDismiss;
+  lockedRef.current = locked;
   const [measuredHeight, setMeasuredHeight] = useState(0);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
 
@@ -127,12 +131,12 @@ export function ActionTray({
           Keyboard.dismiss();
           return true;
         }
-        if (!locked) onDismiss();
+        if (!lockedRef.current) dismissRef.current();
         return true;
       },
     );
     return () => subscription.remove();
-  }, [locked, onDismiss, visible]);
+  }, [visible]);
 
   const pan = useMemo(
     () =>

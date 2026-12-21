@@ -1,8 +1,12 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import type { ReactNode, RefObject } from 'react';
-import { Animated, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
-import { sanitizeAmountInput } from '@/features/swap/swap.math';
+import { Animated, BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextStyle } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AmountInput, type AmountInputHandle } from '@/components/ui/AmountInput';
+import RollingNumber from '@/components/ui/RollingNumber';
+import StretchSlider from '@/components/ui/StretchSlider';
+import { parseUiAmountToAtomic, sanitizeAmountInput } from '@/features/swap/swap.math';
 import { amountFontSize, formatBalance } from '@/features/swap/swap.display';
 import { formatUsd } from '@/features/swap/swap.format';
 import { useSwapValueAnimation } from '@/features/swap/swap.motion';
@@ -40,6 +44,7 @@ export function AssetSwap({
   inputUsd,
   outputUsd,
   inputBalance,
+  eligibleBalanceAtomic,
   outputBalance,
   /** The receive line's state after the latest confirmed swap: 'polling' while the feed is read
       again (a missing row is loading, not a real zero), 'waiting' past the limit (the line says
@@ -72,6 +77,8 @@ export function AssetSwap({
   inputUsd: number | null;
   outputUsd: number | null;
   inputBalance?: string;
+  /** Atomic balance available after protocol reserves, for the sizing slider. */
+  eligibleBalanceAtomic?: string;
   outputBalance?: string;
   projected?: {pay: string; receive: string};
   /** The receive line's state after the latest confirmed swap, see the prop above. */
@@ -101,6 +108,29 @@ export function AssetSwap({
   /** The slider. */
   footer?: ReactNode;
 }) {
+  const amountInputRef = useRef<AmountInputHandle>(null);
+  const [amountFocused, setAmountFocused] = useState(false);
+  useEffect(() => {
+    if (fixed && amountFocused) amountInputRef.current?.focus();
+  }, [amountFocused, fixed]);
+  useEffect(() => {
+    if (!fixed || !amountFocused) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      amountInputRef.current?.dismiss();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [amountFocused, fixed]);
+  let sizePercent = 0;
+  try {
+    const available = eligibleBalanceAtomic && /^\d+$/.test(eligibleBalanceAtomic)
+      ? BigInt(eligibleBalanceAtomic)
+      : 0n;
+    const entered = BigInt(parseUiAmountToAtomic(amount || '0', inputToken.decimals));
+    if (available > 0n) sizePercent = Math.max(0, Math.min(100, Number((entered * 10_000n) / available) / 100));
+  } catch {
+    sizePercent = 0;
+  }
   const payMotion = useSwapValueAnimation(amount);
   const receiveMotion = useSwapValueAnimation(outputAmount);
 
@@ -162,7 +192,39 @@ export function AssetSwap({
             {!locked ? <MaterialIcons name="expand-more" size={18} color={color.dim} /> : null}
           </Pressable>
           <Animated.View style={[styles.amountColumn, isPay ? payMotion : receiveMotion]}>
-            {isPay ? (
+            {isPay && fixed ? (
+              amountFocused ? (
+                <AmountInput
+                  ref={amountInputRef}
+                  value={amount}
+                  onChangeText={onAmount}
+                  precision={token.decimals}
+                  availableText={hasBalance ? `Available ${balanceText} ${token.symbol}` : undefined}
+                  projectedText={after !== null && after >= 0n ? `After swap ≈${formatBalance(after.toString(), token.decimals)} ${token.symbol}` : undefined}
+                  showKeypad
+                  disabled={busy || inputLocked}
+                  accessibilityLabel={`You pay amount in ${token.symbol}`}
+                  onFocus={() => {
+                    setAmountFocused(true);
+                    onAmountFocus();
+                  }}
+                  onBlur={() => {
+                    setAmountFocused(false);
+                    onAmountBlur();
+                  }}
+                  onDismiss={() => {
+                    setAmountFocused(false);
+                    Keyboard.dismiss();
+                  }}
+                />
+              ) : (
+                <Pressable accessibilityRole="button" accessibilityLabel={`Edit You pay amount in ${token.symbol}`}
+                  disabled={busy || inputLocked} onPress={() => setAmountFocused(true)}>
+                  <RollingNumber value={amount || '0'} accessibilityLabel={`You pay ${amount || '0'} ${token.symbol}`}
+                    textStyle={[styles.amount, styles.leading, { fontSize }]} />
+                </Pressable>
+              )
+            ) : isPay ? (
               <TextInput
                 ref={payInputRef}
                 value={amount}
@@ -178,6 +240,9 @@ export function AssetSwap({
                 style={[styles.amount, { fontSize }, fixed && styles.leading, webNoFocusRing]}
                 accessibilityLabel="You pay amount"
               />
+            ) : fixed && !receiveEmpty && !receiveDimmed ? (
+              <RollingNumber value={receiveShown} accessibilityLabel={`You receive ${receiveShown} ${token.symbol}`}
+                textStyle={[styles.output, { fontSize }, styles.leading]} />
             ) : (
               <Text
                 selectable
@@ -261,12 +326,11 @@ export function AssetSwap({
       {fixed ? (
         <>
           <View style={styles.sizes}>
-            {[25, 50, 75, 100].map(value => <Pressable key={value} accessibilityRole="button"
-              accessibilityLabel={`Use ${value}% of available balance`}
-              disabled={busy || !balancesResolved || !inputBalance}
-              onPress={() => onBalancePercent(value)} style={styles.percent}>
-              <Text style={styles.maxText}>{value === 100 ? 'Max' : `${value}%`}</Text>
-            </Pressable>)}
+            <StretchSlider min={0} max={100} step={1} value={sizePercent}
+              disabled={busy || inputLocked || !balancesResolved || !eligibleBalanceAtomic || eligibleBalanceAtomic === '0'}
+              formatLabel={(value) => `${Math.round(value)}%`}
+              shortcuts={[25, 50, 75, 100].map(value => ({ label: value === 100 ? 'Max' : `${value}%`, value }))}
+              onChange={onBalancePercent} />
           </View>
           <View style={styles.factsFixed}>{children}</View>
           <View style={styles.footerFixed}>{footer}</View>

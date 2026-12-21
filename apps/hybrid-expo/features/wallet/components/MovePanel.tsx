@@ -8,6 +8,10 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { AmountInput } from '@/components/ui/AmountInput';
+import HoldToConfirm from '@/components/ui/HoldToConfirm';
+import RollingNumber from '@/components/ui/RollingNumber';
+import StretchSlider from '@/components/ui/StretchSlider';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { SvgXml } from 'react-native-svg';
 import {
@@ -17,10 +21,9 @@ import {
   USDC,
 } from '@/features/swap/useSwapController';
 import { SwapTokenAvatar } from '@/features/swap/components/AssetSwap';
-import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
-import { type SwapSliderFeeSplit, amountFontSize, formatTook } from '@/features/swap/swap.display';
+import { formatTook } from '@/features/swap/swap.display';
 import { formatUsd, formatTokenNumber } from '@/features/swap/swap.format';
-import { formatAtomicAmount, sanitizeAmountInput } from '@/features/swap/swap.math';
+import { formatAtomicAmount, parseUiAmountToAtomic, sanitizeAmountInput } from '@/features/swap/swap.math';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import type { SwapToken } from '@/features/swap/swap.types';
 import { useWallet } from '@/hooks/useWallet';
@@ -52,6 +55,7 @@ import { applyMovePrefill, movePrefillVerb, resolveWalletTokenPrefill, type Move
 import { useWalletSummary } from '../useWalletSummary';
 import type { WalletHoldings } from '@myboon/shared/wallet-summary';
 import { State, useWalletRead } from './WalletRead';
+import { amountAtPercent, amountIsSpendable, claimMoveIntent, percentOfAvailable, spendableAtomic, uiAmountToAtomicFloor } from '../move/move-amount';
 
 // The three apps' brand marks, the same SVGs the Portfolio cards draw (#842).
 const APP_MARK_SVG: Record<MoveAppKey, string> = {
@@ -60,11 +64,6 @@ const APP_MARK_SVG: Record<MoveAppKey, string> = {
   pacifica: PACIFICA_MARK_SVG,
 };
 
-/**
- * `SwipeToConfirm` always needs a token for its default copy; Move always
- * passes the `slider` input instead, so a stable placeholder is enough.
- */
-const SWIPE_TOKEN: SwapToken = { address: 'move-slider', symbol: 'USDC', name: 'USD Coin', decimals: 6 };
 
 /** One side's pick: the place, and whether it is still a prefill. */
 interface SidePick {
@@ -326,6 +325,7 @@ export function MovePanel({
   const [heldTokens, setHeldTokens] = useState<SwapToken[] | null>(null);
   // The typed amount, exactly as typed (Swap's Pay-field rule).
   const [amount, setAmount] = useState('');
+  const [amountEditing, setAmountEditing] = useState(false);
   // The From/To picks; null means "the side default", derived below, so a
   // default also repairs itself when the summary or the balances land.
   const [picks, setPicks] = useState<{ from: SidePick | null; to: SidePick | null }>(() => {
@@ -475,6 +475,39 @@ export function MovePanel({
     if (fromPick.place.kind === 'app') return fromOption?.balanceUsd ?? null;
     return holdingUi(fromHolding);
   }, [fromPick, fromOption, fromHolding]);
+  const maxSpendableAtomic = useMemo(() => {
+    if (fromPick.place.kind === 'app') {
+      const cash = fromOption?.balanceUsd;
+      return cash == null || cash <= 0 ? null : uiAmountToAtomicFloor(cash, USDC.decimals);
+    }
+    const balance = fromHolding?.balanceAtomic ?? null;
+    if (balance === null) return null;
+    return spendableAtomic(balance, fromHolding?.address === SOL.address ? SOL_FEE_RESERVE_LAMPORTS.toString() : '0');
+  }, [fromPick, fromOption, fromHolding]);
+  const typedAtomic = useMemo(() => {
+    if (!amount.trim()) return null;
+    try {
+      const parsed = parseUiAmountToAtomic(amount, fromToken.decimals);
+      return /^\d+$/.test(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }, [amount, fromToken.decimals]);
+  const projectedAtomic = maxSpendableAtomic !== null && typedAtomic !== null &&
+    BigInt(typedAtomic) > 0n && BigInt(typedAtomic) <= BigInt(maxSpendableAtomic)
+    ? (() => {
+        const fullBalance = fromPick.place.kind === 'token' ? fromHolding?.balanceAtomic : maxSpendableAtomic;
+        return fullBalance && /^\d+$/.test(fullBalance) && BigInt(fullBalance) >= BigInt(typedAtomic)
+          ? (BigInt(fullBalance) - BigInt(typedAtomic)).toString()
+          : null;
+      })()
+    : null;
+  const availableText = maxSpendableAtomic === null
+    ? 'Available —'
+    : `Available ${formatAtomicAmount(maxSpendableAtomic, fromToken.decimals)} ${fromSymbol}`;
+  const projectedText = projectedAtomic === null
+    ? undefined
+    : `Projected ${formatAtomicAmount(projectedAtomic, fromToken.decimals)} ${fromSymbol} remaining`;
 
   // The amount's USD value: the token price applied; unknown when there is no
   // price or no balance to divide it out of (USDC and the apps' cash are $1).
@@ -547,6 +580,7 @@ export function MovePanel({
       .map((item) => `${item.assetKey}:${item.kind}`).sort() ?? [];
   };
   const draftKey = JSON.stringify([
+    wallet.sessionKey,
     solanaAddress,
     poly.tradingAddress ?? poly.polygonAddress,
     idOf(fromPick.place), fromPick.place.kind === 'token' ? fromPick.place.token.balanceAtomic : null,
@@ -554,7 +588,11 @@ export function MovePanel({
     walletTokenIdentity(fromPick.place),
     prefill?.fromWalletToken && picks.from === null ? prefill.fromWalletToken.assetKey : null,
     idOf(toPick.place), toPick.place.kind === 'token' ? toPick.place.token.balanceAtomic : null,
+    toPick.place.kind === 'token' ? toPick.place.token.decimals : null,
     amount,
+    fromBalanceUi,
+    maxSpendableAtomic,
+    quotePlan.ok ? quotePlan.steps : quotePlan.reason,
   ]);
   const move = useMoveQuote2(quotePlan, amount, {
     tokens: quoteTokens,
@@ -567,6 +605,23 @@ export function MovePanel({
   // A refresh failure keeps the last quote; its numbers stay on the slider
   // with the retry line until a tap asks for a fresh quote.
   const refreshFailed = move.quote !== null && move.error !== null && !move.refreshing;
+  const quote = move.quote;
+  const moveIntentKey = JSON.stringify([
+    draftKey,
+    quotePlan.ok ? quotePlan.steps : quotePlan.reason,
+    quote ? [quote.receiveUi, quote.receiveSymbol, quote.fees, quote.timeSeconds] : null,
+  ]);
+  const latestMoveIntent = useRef(moveIntentKey);
+  latestMoveIntent.current = moveIntentKey;
+  const completedMoveIntent = useRef<string | null>(null);
+  useEffect(() => {
+    completedMoveIntent.current = null;
+  }, [moveIntentKey]);
+  const previousRun = useRef(run);
+  useEffect(() => {
+    if (previousRun.current !== null && run === null) completedMoveIntent.current = null;
+    previousRun.current = run;
+  }, [run]);
 
   // The Done phase resets to ready after 3 s, same as Swap; the timer lives
   // here, so returning to a done panel past its deadline dismisses at once.
@@ -622,59 +677,13 @@ export function MovePanel({
     [fromToken.decimals],
   );
 
-  // The chips fill that share of the From balance (Max = the full balance;
-  // for SOL keep Swap's 0.005 reserve — the controller's balancePercent rule).
-  const fillChip = useCallback(
-    (percent: number) => {
-      if (fromPick.place.kind === 'app') {
-        const cash = fromOption?.balanceUsd;
-        if (cash == null || cash <= 0) return;
-        // The app unit is USDC (6 decimals): the exact share, then read back
-        // with Swap's trimmed formatter so the field shows "60", not
-        // "60.000000" — the controller's balancePercent behaves the same.
-        const share = (cash * (percent / 100)).toFixed(6);
-        const atomic = share.replace('.', '');
-        setAmount(sanitizeAmountInput(formatAtomicAmount(atomic, USDC.decimals, USDC.decimals), USDC.decimals));
-        return;
-      }
-      if (fromHolding === null || fromHolding.balanceAtomic === undefined || !/^\d+$/.test(fromHolding.balanceAtomic)) {
-        return;
-      }
-      const balance = BigInt(fromHolding.balanceAtomic);
-      const spendable =
-        fromHolding.address === SOL.address
-          ? balance > SOL_FEE_RESERVE_LAMPORTS
-            ? balance - SOL_FEE_RESERVE_LAMPORTS
-            : 0n
-          : balance;
-      if (spendable === 0n) return;
-      const share = ((spendable * BigInt(percent)) / 100n).toString();
-      setAmount(sanitizeAmountInput(formatAtomicAmount(share, fromToken.decimals, fromToken.decimals), fromToken.decimals));
-    },
-    [fromPick, fromOption, fromHolding, fromToken.decimals],
-  );
+  const fillPercent = useCallback((percent: number) => {
+    const atomic = amountAtPercent(maxSpendableAtomic, percent);
+    if (atomic === null) return;
+    setAmount(sanitizeAmountInput(formatAtomicAmount(atomic, fromToken.decimals, fromToken.decimals), fromToken.decimals));
+  }, [maxSpendableAtomic, fromToken.decimals]);
 
   const reQuoteTap = useCallback(() => setReQuote((value) => value + 1), []);
-
-  // A completed swipe or press: normally the move start (the run store takes
-  // the plan, the quote and the picks), but after a failed refresh the
-  // surface re-quotes instead (the issue's rule: tap re-quotes, the last
-  // quote stays).
-  const onSliderConfirm = useCallback(() => {
-    if (refreshFailed) {
-      reQuoteTap();
-      return;
-    }
-    if (!run && !move.refreshing && !move.error && quotePlan.ok && move.quote !== null) {
-      // The #1049 seam first (a caller may listen), then the run store starts.
-      onStartMove?.(quotePlan, move.quote);
-      mover.start(quotePlan, move.quote, fromPick.place, toPick.place, Number(amount.trim()));
-    }
-  }, [run, move.refreshing, move.error, refreshFailed, reQuoteTap, quotePlan, move.quote, onStartMove, mover, fromPick, toPick, amount]);
-
-  if (!wallet.connected) {
-    return <WalletNotConnectedPanel onConnect={onConnect ?? (() => undefined)} />;
-  }
 
   const verb = movePrefillVerb(picks);
   // The slider's lines. Quoted: "<n> step(s) · $<total> fees · ~<time>" over
@@ -682,20 +691,7 @@ export function MovePanel({
   // in flight dims the same numbers (`refreshing` → disabled); a refresh
   // failure swaps the small line for the retry line and keeps the strong one.
   // No quote and no failure (first load): the steps over the plain verb.
-  const quote = move.quote;
   const stepsLabel = quotePlan.ok ? `${quotePlan.steps.length} step${quotePlan.steps.length === 1 ? '' : 's'}` : '';
-  const strongLine =
-    quote !== null
-      ? `Swipe to ${verb} ${amount === '' ? '0' : amount} ${fromSymbol} → ≈${formatTokenNumber(quote.receiveUi)} ${currency(toPick.place)}`
-      : `Swipe to ${verb}`;
-  const feeSplit: SwapSliderFeeSplit | null =
-    quote !== null
-      ? {
-          execution: formatUsd(quote.fees.networkUsd),
-          app: formatUsd(quote.fees.appUsd),
-          swap: formatUsd(quote.fees.swapUsd),
-        }
-      : null;
 
   // The run's own numbers: where the money sits, the receipt's sent and got.
   const money = moveHeld && run ? moneyLocation(run) : null;
@@ -710,6 +706,18 @@ export function MovePanel({
     signMessage: typeof wallet.signMessage === 'function',
     polymarketClient: poly.client != null,
   });
+  // Hold completion revalidates the full visible intent against this render.
+  // The control binds the hold to intentKey; this second guard covers a
+  // quote/identity change between its timer and this controller callback.
+  const onMoveConfirm = useCallback(() => {
+    if (!claimMoveIntent(moveIntentKey, latestMoveIntent.current, completedMoveIntent.current)) return;
+    if (!wallet.connected || run || move.refreshing || move.error || !quotePlan.ok || quote === null || signerGap !== null || missing || dataLoading) return;
+    if (!amountIsSpendable(typedAtomic, maxSpendableAtomic)) return;
+    completedMoveIntent.current = moveIntentKey;
+    onStartMove?.(quotePlan, quote);
+    mover.start(quotePlan, quote, fromPick.place, toPick.place, Number(amount.trim()));
+  }, [moveIntentKey, run, move.refreshing, move.error, quotePlan, quote, signerGap, missing, dataLoading,
+    typedAtomic, maxSpendableAtomic, onStartMove, mover, fromPick.place, toPick.place, amount, wallet.connected]);
 
   // The slider body: a run shows its own slider (mock group 3: In progress,
   // Done (receipt), Failed, Checking); the ready panel shows the quote slider
@@ -768,22 +776,33 @@ export function MovePanel({
         />
       );
     }
-  } else if (quotePlan.ok && move.error === null && signerGap === null) {
+  } else if (quotePlan.ok && signerGap === null) {
+    const quoteMatches = quote !== null && !move.refreshing && move.error === null;
+    const holdEligible = quoteMatches && !missing && !dataLoading && typedAtomic !== null && maxSpendableAtomic !== null &&
+      BigInt(typedAtomic) > 0n && BigInt(typedAtomic) <= BigInt(maxSpendableAtomic);
     sliderBody = (
-      <SwipeToConfirm
-        receiveAmount={quote !== null ? formatTokenNumber(quote.receiveUi) : '0'}
-        outputToken={SWIPE_TOKEN}
-        onComplete={onSliderConfirm}
-        disabled={move.refreshing || quote === null}
-        slider={{
-          state: 'idle',
-          route: refreshFailed ? "Couldn't refresh · tap to retry" : stepsLabel === '' ? null : stepsLabel,
-          fees: quote !== null && !refreshFailed ? formatUsd(quote.fees.totalUsd) : null,
-          time: quote !== null && !refreshFailed ? quoteTime(quote.timeSeconds) : null,
-          action: strongLine,
-          feeSplit,
-        }}
-      />
+      <View style={styles.confirmBlock}>
+        {quoteMatches ? (
+          <View style={styles.receiveLine} accessibilityLabel={`Estimated receive ${formatTokenNumber(quote.receiveUi)} ${currency(toPick.place)}`}>
+            <Text style={styles.rowSmall}>Estimated receive</Text>
+            <RollingNumber value={`${formatTokenNumber(quote.receiveUi)} ${currency(toPick.place)}`} textStyle={styles.receiveValue} />
+          </View>
+        ) : null}
+        {refreshFailed ? (
+          <Pressable onPress={reQuoteTap} accessibilityRole="button" accessibilityLabel="Retry Move quote" style={styles.retryQuote}>
+            <Text style={styles.retryQuoteText}>Couldn’t refresh quote · Tap to retry</Text>
+          </Pressable>
+        ) : null}
+        <HoldToConfirm
+          label={`Hold to ${verb}`}
+          secondaryText={quoteMatches ? `${stepsLabel} · ${formatUsd(quote.fees.totalUsd)} fees · ${quoteTime(quote.timeSeconds)}` : stepsLabel || 'Getting a quote…'}
+          eligible={holdEligible}
+          intentKey={moveIntentKey}
+          busy={move.refreshing || moveHeld}
+          onConfirm={onMoveConfirm}
+          alternativeLabel={`Confirm ${verb}`}
+        />
+      </View>
     );
   } else if (signerGap !== null) {
     // The wallet cannot sign a step (#1061): the off tile's two lines, before
@@ -844,6 +863,10 @@ export function MovePanel({
       );
     });
 
+  if (!wallet.connected) {
+    return <WalletNotConnectedPanel onConnect={onConnect ?? (() => undefined)} />;
+  }
+
   if (picker && !run) {
     const search = query.trim().toLowerCase();
     const list = (picker === 'from' ? sources : destinations).filter(option =>
@@ -884,25 +907,26 @@ export function MovePanel({
           {!moveHeld && <MaterialIcons name="expand-more" color={color.dim} size={18}/>}
         </Pressable>;
       })}
-      {!moveHeld && !missing && fromBalanceUi !== null &&
-        <Text style={styles.rowSmall}>Available {formatTokenNumber(fromBalanceUi)} {currency(fromPick.place)}</Text>}
       {route.length > 0 && <Text style={styles.rowSmall}>{route.map(step => step.name).join(' → ')}</Text>}
 
       <View style={styles.amountBlock}>
         <View style={styles.amountRow}>
-          <TextInput
-            ref={amountFieldRef}
+          <AmountInput
+            inputRef={amountFieldRef}
             value={run != null ? String(run.amountUi) : amount}
             onChangeText={onAmount}
-            editable={!moveHeld}
-            keyboardType="decimal-pad"
-            returnKeyType="done"
-            placeholder="0"
-            placeholderTextColor={color.placeholder}
-            style={[styles.amount, { fontSize: amountFontSize(amount === '' ? '0' : amount) }]}
+            precision={fromToken.decimals}
+            unit={fromSymbol}
+            availableText={run === null ? availableText : undefined}
+            projectedText={run === null ? projectedText : undefined}
+            customKeypad
+            showKeypad={amountEditing}
+            disabled={moveHeld}
             accessibilityLabel="Move amount"
+            onFocus={() => setAmountEditing(true)}
+            onBlur={() => setAmountEditing(false)}
+            onDismiss={() => { Keyboard.dismiss(); setAmountEditing(false); }}
           />
-          <Text style={styles.unit}>{fromSymbol}</Text>
         </View>
         {run != null && mover.phase === 'done' ? (
           // The chips become a one-line receipt (mock "Done (receipt)").
@@ -947,26 +971,16 @@ export function MovePanel({
             <MoveRunDismiss onDismiss={() => mover.dismiss()} />
           </View>
         ) : (
-          <View style={styles.chips}>
-            {[
-              { label: '25%', percent: 25 },
-              { label: '50%', percent: 50 },
-              { label: '75%', percent: 75 },
-              { label: 'Max', percent: 100 },
-            ].map((chip) => (
-              <Pressable
-                key={chip.label}
-                style={[styles.chip, moveHeld && styles.chipLocked]}
-                accessibilityRole="button"
-                accessibilityLabel={`Move ${chip.label} of the From balance`}
-                accessibilityState={{ disabled: moveHeld }}
-                disabled={moveHeld}
-                onPress={() => fillChip(chip.percent)}
-              >
-                <Text style={styles.chipLabel}>{chip.label}</Text>
-              </Pressable>
-            ))}
-          </View>
+          <StretchSlider
+            min={0}
+            max={100}
+            step={1}
+            value={percentOfAvailable(typedAtomic, maxSpendableAtomic)}
+            shortcuts={[{ label: '25%', value: 25 }, { label: '50%', value: 50 }, { label: '75%', value: 75 }, { label: 'Max', value: 100 }]}
+            disabled={moveHeld || maxSpendableAtomic === null || BigInt(maxSpendableAtomic) === 0n}
+            onChange={fillPercent}
+            formatLabel={(value) => `${value}%`}
+          />
         )}
       </View>
 
@@ -1040,6 +1054,11 @@ const styles = StyleSheet.create({
   // the unit beside it, then the chips.
   amountBlock: { marginTop: 2, borderTopWidth: 1, borderTopColor: color.border, paddingTop: 10 },
   amountRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  confirmBlock: { gap: 8 },
+  receiveLine: { minHeight: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  receiveValue: { color: color.text, fontSize: 14, fontWeight: '600', textAlign: 'right' },
+  retryQuote: { alignSelf: 'center', paddingVertical: 4 },
+  retryQuoteText: { color: color.gold, fontSize: 11, textDecorationLine: 'underline' },
   amount: {
     flexShrink: 1,
     minWidth: 40,

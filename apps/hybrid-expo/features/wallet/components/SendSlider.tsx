@@ -9,37 +9,36 @@
  */
 
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
+import HoldToConfirm from '@/components/ui/HoldToConfirm';
 import { swapTheme } from '@/features/swap/swap.theme';
-import {
-  SEND_USDC_MINT,
-  SEND_USDC_DECIMALS,
-  sendSliderCopy,
-  type SendSliderInput,
-} from '@/features/wallet/send-panel.state';
-
-const USDC = { address: SEND_USDC_MINT, symbol: 'USDC', name: 'USD Coin', decimals: SEND_USDC_DECIMALS };
+import { sendSliderCopy, type SendSliderInput } from '@/features/wallet/send-panel.state';
 
 export function SendSlider({
   input,
+  intentKey,
   onSwipe,
   onCheck,
 }: {
   input: SendSliderInput;
+  intentKey: string;
   onSwipe: () => void;
   /** Checks an unknown send on the chain; never sends (#1122). */
   onCheck: () => void;
 }) {
   const copy = sendSliderCopy(input);
   const swipeable = input.stage === 'failed' || (input.stage === 'idle' && input.ready);
+  const small = input.stage === 'idle' ? 'Hold to send' : copy.small;
   if (swipeable) {
     return (
-      <SwipeToConfirm
-        key={input.stage}
-        receiveAmount={`${input.amount}|${input.address}`}
-        outputToken={USDC}
-        onComplete={onSwipe}
-        slider={{ state: 'idle', route: copy.small, action: copy.strong }}
+      <HoldToConfirm
+        key={intentKey}
+        label={input.stage === 'failed' ? 'Hold to retry send' : 'Hold to send'}
+        secondaryText={input.stage === 'failed' ? copy.small : copy.strong}
+        eligible={input.ready}
+        intentKey={intentKey}
+        resetKey={input.stage}
+        onConfirm={onSwipe}
+        alternativeLabel={input.stage === 'failed' ? 'Confirm retry send' : 'Confirm send'}
       />
     );
   }
@@ -52,7 +51,7 @@ export function SendSlider({
         style={styles.track}
       >
         <Text style={styles.small} numberOfLines={1}>
-          {copy.small}
+          {small}
         </Text>
         <Text style={styles.strong} numberOfLines={1}>
           {copy.strong}
@@ -69,7 +68,7 @@ export function SendSlider({
       style={[styles.track, done && styles.done, input.stage === 'idle' && styles.off]}
     >
       <Text style={styles.small} numberOfLines={1}>
-        {copy.small}
+        {small}
       </Text>
       <Text style={[styles.strong, done && styles.strongDone]} numberOfLines={1}>
         {copy.strong}

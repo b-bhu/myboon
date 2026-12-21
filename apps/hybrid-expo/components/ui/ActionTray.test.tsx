@@ -25,6 +25,7 @@ function load() {
   ).outputText;
   const exports: { ActionTray?: React.ComponentType<any> } = {};
   let back: (() => boolean) | undefined;
+  let backRegistrations = 0;
   let pan: any;
   let focused: number[] = [];
   const host = (name: string) => {
@@ -59,6 +60,7 @@ function load() {
     findNodeHandle: (node: any) => node?.id ?? (node ? 1 : null),
     BackHandler: {
       addEventListener: (_: string, fn: () => boolean) => {
+        backRegistrations += 1;
         back = fn;
         return { remove() {} };
       },
@@ -121,6 +123,9 @@ function load() {
       return pan;
     },
     focused,
+    get backRegistrations() {
+      return backRegistrations;
+    },
   };
 }
 test("ActionTray dismisses by handle drag and invokes controlled close", async () => {
@@ -160,6 +165,49 @@ test("ActionTray busy lock rejects drag and Back dismissal", async () => {
     l.back?.();
   });
   assert.equal(closed, 0);
+  await act(async () => r.unmount());
+});
+test("ActionTray keeps Back registration stable and reads the latest lock and dismiss callback", async () => {
+  const l = load();
+  let firstClosed = 0;
+  let latestClosed = 0;
+  let r: any;
+  await act(async () => {
+    r = create(
+      React.createElement(l.Component, {
+        visible: true,
+        title: "Picker",
+        onDismiss: () => firstClosed++,
+      }),
+    );
+  });
+  assert.equal(l.backRegistrations, 1);
+  await act(async () => {
+    r.update(
+      React.createElement(l.Component, {
+        visible: true,
+        title: "Picker",
+        onDismiss: () => latestClosed++,
+      }),
+    );
+  });
+  assert.equal(l.backRegistrations, 1);
+  await act(async () => l.back?.());
+  assert.equal(firstClosed, 0);
+  assert.equal(latestClosed, 1);
+  await act(async () => {
+    r.update(
+      React.createElement(l.Component, {
+        visible: true,
+        title: "Picker",
+        locked: true,
+        onDismiss: () => latestClosed++,
+      }),
+    );
+  });
+  await act(async () => l.back?.());
+  assert.equal(latestClosed, 1);
+  assert.equal(l.backRegistrations, 1);
   await act(async () => r.unmount());
 });
 test("ActionTray accepts interrupted visibility changes and settles at latest target", async () => {
