@@ -46,12 +46,13 @@ type Props = {
 };
 
 function load() {
-  const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; retries: number } = {
+  const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; retries: number; polymarketProps: Record<string, unknown>[] } = {
     selected: [],
     tokens: 0,
     opened: [],
     toggled: 0,
     retries: 0,
+    polymarketProps: [],
   };
   const native = {
     View: 'View',
@@ -88,6 +89,12 @@ function load() {
         pacifica: 'Available $9,621.40 · 1 position',
         meteora: '2+ pools · $18.40 fees',
       }),
+    },
+    '../app-view/PolymarketAppView': {
+      PolymarketAppView: function PolymarketStub(props: Record<string, unknown>) {
+        calls.polymarketProps.push(props);
+        return React.createElement('Text', null, props.compact ? 'Polymarket compact' : 'Polymarket full');
+      },
     },
     '../app-view/HoldingCards': {
       h: {
@@ -305,4 +312,17 @@ test('identity and hidden-state changes clear expanded and focused content', asy
     textNodes(tree).some((value) => value.endsWith('%')),
     false,
   );
+});
+
+test('expanded Polymarket protocol mounts the compact portfolio with wallet addresses', () => {
+  const { mount, calls } = load();
+  const { tree } = mount({ solana: 'solana-1', evm: 'evm-1' });
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Polymarket' }).props.onPress());
+  assert.ok(textNodes(tree).includes('Polymarket compact'));
+  assert.ok(textNodes(tree).includes('Open Polymarket · Orders ↗'));
+  assert.equal(calls.polymarketProps.length, 1);
+  assert.equal(calls.polymarketProps[0].compact, true);
+  assert.equal(calls.polymarketProps[0].solana, 'solana-1');
+  assert.equal(calls.polymarketProps[0].evm, 'evm-1');
+  assert.equal(typeof calls.polymarketProps[0].onOpenMove, 'function');
 });

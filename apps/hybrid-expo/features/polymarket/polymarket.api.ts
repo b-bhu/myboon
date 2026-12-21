@@ -1219,6 +1219,8 @@ export interface PortfolioData {
   address: string;
   portfolioValue: number | null;
   positions: PortfolioPosition[];
+  /** Open-only list for Wallet. Legacy positions includes settled outcomes. */
+  openOutcomes?: PortfolioPosition[];
   redeemablePositions: PortfolioPosition[];
   closedPositions: ClosedPortfolioPosition[];
   activity: ActivityItem[];
@@ -1407,6 +1409,9 @@ export async function fetchPortfolio(client: SecureClient): Promise<PortfolioDat
   // lists stay capped (#445).
   const merged = mergeHeldPositions(openPage.items, redeemablePage.items).map(mapSdkPosition);
   const positions = merged.slice(0, HELD_POSITIONS_CAP);
+  const settled = new Set(redeemablePage.items.map(position => position.assetId));
+  const openOutcomes = openPage.items.filter(position => !settled.has(position.assetId))
+    .slice(0, HELD_POSITIONS_CAP).map(mapSdkPosition);
   const redeemablePositions = redeemablePage.items
     .slice(0, REDEEMABLE_POSITIONS_CAP)
     .map(mapSdkPosition)
@@ -1427,6 +1432,7 @@ export async function fetchPortfolio(client: SecureClient): Promise<PortfolioDat
     address: client.account.wallet,
     portfolioValue: numberOrZero(value.value),
     positions,
+    openOutcomes,
     redeemablePositions,
     closedPositions,
     activity,
