@@ -31,6 +31,7 @@ export interface SpotTokenRow {
    */
   line: string | null;
   /** `usd` format, e.g. "$1,250.00". */
+  /** A null mark stays visibly unpriced and never becomes a fabricated zero. */
   value: string;
 }
 
@@ -51,7 +52,10 @@ export interface SpotTokenList {
 export function formatSpotQuantity(balance: number): string {
   if (balance >= 1000) return balance.toLocaleString('en-US', { maximumFractionDigits: 0 });
   if (balance >= 1) {
-    return balance.toLocaleString('en-US', { maximumFractionDigits: 2, minimumFractionDigits: balance % 1 ? 2 : 0 });
+    return balance.toLocaleString('en-US', {
+      maximumFractionDigits: 2,
+      minimumFractionDigits: balance % 1 ? 2 : 0,
+    });
   }
   return String(balance);
 }
@@ -70,8 +74,8 @@ export function spotTokenList(summary: WalletSummary | null): SpotTokenList | nu
   const slot = summary?.apps.spot;
   if (!slot || !slot.summary) return null;
   const rows = slot.summary.tokens
-    .filter((token) => token.valueUsd !== null && token.valueUsd >= SPOT_DUST_USD)
-    .sort((a, b) => (b.valueUsd ?? 0) - (a.valueUsd ?? 0))
+    .filter((token) => token.valueUsd === null || token.valueUsd >= SPOT_DUST_USD)
+    .sort((a, b) => (b.valueUsd ?? -Infinity) - (a.valueUsd ?? -Infinity))
     .map((token) => {
       const balance = token.balance != null ? formatSpotQuantity(token.balance) : null;
       const price = token.priceUsd != null ? formatSpotPrice(token.priceUsd) : null;
@@ -84,7 +88,7 @@ export function spotTokenList(summary: WalletSummary | null): SpotTokenList | nu
         // Both halves unknown (neither field) draws no line.
         balance,
         line: [balance, price].filter(Boolean).join(' · ') || null,
-        value: usd(token.valueUsd ?? 0),
+        value: token.valueUsd === null ? 'Unpriced' : usd(token.valueUsd),
       };
     });
   return {

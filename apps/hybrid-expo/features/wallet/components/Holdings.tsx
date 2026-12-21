@@ -197,7 +197,7 @@ export function useHoldings(props: Props) {
         {!hidden &&
           id === 'spot' &&
           (holdings && renderTokens ? (
-            renderTokens(holdings.items)
+            renderTokens(holdings.items, props.onToken)
           ) : (
             <Text style={h.note}>Token details unavailable</Text>
           ))}

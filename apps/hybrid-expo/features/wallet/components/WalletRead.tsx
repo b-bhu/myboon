@@ -26,9 +26,9 @@ export function useWalletRead<T>(scope:string,path:string|null){
   const state=key===result.key?result:{data:undefined,error:undefined,loading:!!path};
   return {...state,retry:()=>retry(n=>n+1)};
 }
-export function Action({label,onPress,active=false}:{label:string;onPress:()=>void;active?:boolean}){
-  return <Pressable accessibilityRole="button" accessibilityState={{selected:active}} onPress={onPress}
-    style={({pressed})=>[s.action,pressed&&{opacity:0.6},active&&{borderColor:color.gold}]}>
+export function Action({label,onPress,active=false,disabled=false}:{label:string;onPress:()=>void;active?:boolean;disabled?:boolean}){
+  return <Pressable accessibilityRole="button" accessibilityState={{selected:active,disabled}} disabled={disabled} onPress={onPress}
+    style={({pressed})=>[s.action,pressed&&{opacity:0.6},active&&{borderColor:color.gold},disabled&&{opacity:0.45}]}>
     <Text style={s.link}>{label}</Text></Pressable>;
 }
 export function State({read,restart}:{read:{loading:boolean;error?:string;data?:unknown;retry:()=>void};restart?:()=>void}){

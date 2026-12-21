@@ -48,7 +48,8 @@ import { usePhoenixCancel } from './usePhoenixCancel';
 import { usePhoenixOrders } from './usePhoenixOrders';
 import { useMeteoraPositions } from './useMeteoraPositions';
 import { usePerpPositions } from './usePerpPositions';
-import type { WalletPerpPositionDetail } from '@myboon/shared/wallet-summary';
+import type { Holding, WalletHoldings, WalletPerpPositionDetail, WalletSummary } from '@myboon/shared/wallet-summary';
+import { WalletPosition } from './WalletPosition';
 
 /** Display titles for the known Wallet apps; unknown ids fall back to the id. */
 const APP_TITLES: Readonly<Record<string, string>> = {
@@ -100,6 +101,21 @@ export const AppView = memo(function AppView({
   onBack,
   onSwapFromSpot,
   onOpenMove,
+  holdings,
+  holdingsLoading = false,
+  hidden = false,
+  selectedSpotMint,
+  selectedSpotAssetKey,
+  onOpenSpotMint,
+  onCloseSpotToken,
+  onMoveFromSpot,
+  onSendFromSpot,
+  onReceiveFromSpot,
+  tradeBusy = false,
+  walletSummary,
+  walletSummaryLoading = false,
+  walletSummaryError,
+  retryWalletSummary,
   style,
 }: {
   /** The selected app id; titles resolve from it so callers stay generic. */
@@ -115,6 +131,22 @@ export const AppView = memo(function AppView({
    *  (`{ to: 'polymarket' }` / `{ from: 'polymarket' }`); the Wallet closes
    *  the app view and opens Move with it. */
   onOpenMove?: (prefill: MovePrefill) => void;
+  /** One Home-owned holdings result, shared with the expanded Solana slot. */
+  holdings?: WalletHoldings | null;
+  holdingsLoading?: boolean;
+  hidden?: boolean;
+  selectedSpotMint?: string | null;
+  selectedSpotAssetKey?: string | null;
+  onOpenSpotMint?: (mint: string) => void;
+  onCloseSpotToken?: () => void;
+  onMoveFromSpot?: (holding: Holding) => void;
+  onSendFromSpot?: () => void;
+  onReceiveFromSpot?: () => void;
+  tradeBusy?: boolean;
+  walletSummary?: WalletSummary | null;
+  walletSummaryLoading?: boolean;
+  walletSummaryError?: string | null;
+  retryWalletSummary?: () => void;
   /** Positioning from the mount point — the shell overlays the Portfolio. */
   style?: StyleProp<ViewStyle>;
 }) {
@@ -293,7 +325,33 @@ export const AppView = memo(function AppView({
         // control and title above stay as they are.
         <PolymarketAppView solana={solana} evm={evm} onOpenMove={onOpenMove} />
       ) : app === 'spot' && onSwapFromSpot ? (
-        <SpotTokenList solana={solana} evm={evm} onSwap={onSwapFromSpot} />
+        <View style={{ flex: 1 }}>
+          <SpotTokenList
+            summary={walletSummary ?? null}
+            loading={walletSummaryLoading}
+            error={walletSummaryError}
+            retry={retryWalletSummary}
+            onSwap={onSwapFromSpot}
+            onOpenToken={onOpenSpotMint}
+          />
+          {selectedSpotMint ? (
+            <WalletPosition
+              style={styles.spotDetail}
+              solana={solana}
+              mint={selectedSpotMint}
+              assetKey={selectedSpotAssetKey ?? undefined}
+              holdings={holdings}
+              holdingsLoading={holdingsLoading}
+              hidden={hidden}
+              busy={tradeBusy}
+              onClose={onCloseSpotToken}
+              onSwap={onSwapFromSpot}
+              onMove={onMoveFromSpot}
+              onSend={onSendFromSpot}
+              onReceive={onReceiveFromSpot}
+            />
+          ) : null}
+        </View>
 
       ) : null}
     </View>
@@ -319,4 +377,5 @@ const styles = StyleSheet.create({
   // padding applies, and the content stacks with the Polymarket view's gap.
   meteoraScroll: { flex: 1 },
   meteoraContent: { gap: 12, paddingBottom: 40 },
+  spotDetail: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: color.navy },
 });

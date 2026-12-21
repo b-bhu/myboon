@@ -1,0 +1,239 @@
+import { useMemo, useState } from 'react';
+import { Image, Pressable, Text, View } from 'react-native';
+import type { Holding, WalletSummary, TradingResult } from '@myboon/shared/wallet-summary';
+import { swapTheme as c } from '@/features/swap/swap.theme';
+import { MarketCredit } from '@/components/MarketCredit';
+import { quantity } from '../wallet-history';
+import { usd } from '../app-view/phoenix-top';
+import { formatSpotPrice, SPOT_DUST_USD } from '../app-view/spot-token-list';
+import { Action, State, Coverage, useWalletRead, s } from './WalletRead';
+import { Trace, TokenChart, useMarket } from './WalletChart';
+import { HoldingUpdates } from './HoldingUpdates';
+import { WalletHistory } from './WalletHistory';
+import { SOL_ADDRESS } from '../token-history';
+import { useTimeScrubber } from '@/components/ui/useTimeScrubber';
+import RollingNumber from '@/components/ui/RollingNumber';
+
+function name(h: Holding) {
+  return h.kind === 'native'
+    ? 'SOL'
+    : h.mint === SOL_ADDRESS
+      ? 'Wrapped SOL'
+      : h.symbol || h.mint.slice(0, 6);
+}
+function mark(h: Holding) {
+  return h.valueUsd == null ? 'Unpriced' : usd(Number(h.valueUsd));
+}
+type Common = { hidden: boolean; open: (item: Holding) => void };
+function Token({
+  item,
+  open,
+  hidden,
+  icon,
+  selectedTime,
+  scrubber,
+  end,
+}: Common & {
+  item: Holding;
+  icon?: string | null;
+  selectedTime: number | null;
+  scrubber: ReturnType<typeof useTimeScrubber>;
+  end: number;
+}) {
+  const { data, retry } = useMarket(item.mint, item.kind === 'native', '1D', end);
+  const point = selectedTime === null ? undefined : data?.find((entry) => entry.time === selectedTime);
+  const price = point?.value;
+  const symbol = name(item);
+  return (
+    <View style={[s.entry, s.row, { flexWrap: 'nowrap' }]}>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => open(item)}
+        style={[s.row, { flex: 1, flexWrap: 'nowrap' }]}
+      >
+        {icon ? (
+          <Image source={{ uri: icon }} style={{ width: 28, height: 28, borderRadius: 14 }} />
+        ) : (
+          <View
+            style={{
+              backgroundColor: c.card,
+              borderRadius: 14,
+              width: 28,
+              height: 28,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Text style={s.link}>{symbol[0]}</Text>
+          </View>
+        )}
+        <View style={{ flex: 1 }}>
+          <Text numberOfLines={1} style={s.title}>
+            {symbol}
+          </Text>
+          <Text numberOfLines={1} style={s.note}>
+            {hidden ? '••••' : quantity(item.quantityRaw, item.decimals)}
+          </Text>
+          {item.kind === 'spl' && (
+            <Text style={s.note}>
+              {item.mint.slice(0, 4)}…{item.mint.slice(-4)}
+            </Text>
+          )}
+        </View>
+      </Pressable>
+      {!hidden &&
+        (data?.some((p) => p.value !== null) ? (
+          <Trace
+            label={symbol + ' price'}
+            small
+            data={data}
+            selectedTime={selectedTime}
+            begin={scrubber.begin}
+            move={scrubber.move}
+            cancel={scrubber.cancel}
+            end={scrubber.end}
+            previous={scrubber.previous}
+            next={scrubber.next}
+          />
+        ) : data ? (
+          <Pressable onPress={retry} accessibilityRole="button">
+            <Text style={s.note}>Retry chart</Text>
+          </Pressable>
+        ) : (
+          <Text style={s.note}>…</Text>
+        ))}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => open(item)}
+        style={{ alignItems: 'flex-end', maxWidth: '36%' }}
+      >
+        <RollingNumber
+          value={mark(item)}
+          masked={hidden}
+          textStyle={s.title}
+          accessibilityLabel={hidden ? 'Hidden value' : `${symbol} ${mark(item)}`}
+        />
+        {!hidden &&
+          (selectedTime !== null ? (
+            <Text style={s.note}>{price == null ? 'Gap' : formatSpotPrice(price)}</Text>
+          ) : (
+            item.move24hPct != null && (
+              <Text style={[s.note, { color: Number(item.move24hPct) < 0 ? c.error : c.positive }]}>
+                {Number(item.move24hPct).toFixed(2)}%
+              </Text>
+            )
+          ))}
+      </Pressable>
+    </View>
+  );
+}
+
+export function HeldTokens({
+  items,
+  open,
+  hidden,
+  summary,
+}: Common & { items: Holding[]; summary: WalletSummary | null }) {
+  const [dust, show] = useState(false);
+  const [count, more] = useState(6);
+  const [end] = useState(() => Math.floor(Date.now() / 3600000) * 3600000);
+  const timeline = useMemo(
+    () =>
+      Array.from({ length: 24 }, (_, i) => ({
+        time: end - (23 - i) * 3600000,
+        value: null,
+      })),
+    [end],
+  );
+  const scrubber = useTimeScrubber({
+    times: timeline.map((point) => point.time),
+    bounds: { start: timeline[0]!.time, end: timeline.at(-1)!.time },
+    width: 76,
+    resetKey: String(end),
+  });
+  const { selectedTime } = scrubber;
+  const filtered = items
+    .filter((h) => dust || h.valueUsd === null || Number(h.valueUsd) >= SPOT_DUST_USD)
+    .sort((a, b) => Number(b.valueUsd) - Number(a.valueUsd));
+  return (
+    <View>
+      {!hidden && selectedTime !== null && (
+        <Text style={s.note}>Market prices · {new Date(selectedTime).toLocaleString()}</Text>
+      )}
+      {filtered.slice(0, count).map((item) => (
+        <Token
+          key={item.assetKey}
+          item={item}
+          icon={summary?.apps.spot.summary?.tokens.find((t) => t.mint === item.mint)?.iconUrl}
+          {...{ open, hidden, selectedTime, scrubber, end }}
+        />
+      ))}
+      {!items.length && <Text style={s.note}>No tokens reported</Text>}
+      {filtered.length > count && <Action label="More tokens" onPress={() => more(count + 10)} />}
+      {(dust || filtered.length < items.length) && (
+        <Action label={dust ? 'Hide dust' : 'Show tokens under $1'} onPress={() => show(!dust)} />
+      )}
+      {!!items.length && !hidden && <MarketCredit style={s.note} sources="CoinGecko" />}
+    </View>
+  );
+}
+
+export function TokenDetail({ item, solana, hidden }: { item: Holding; solana: string; hidden: boolean }) {
+  const [tab, set] = useState<string>();
+  const read = useWalletRead<TradingResult>(
+    solana,
+    hidden ? null : '/wallet/trading-result?' + new URLSearchParams({ solana, assetKey: item.assetKey }),
+  );
+  const data = read.data?.assetKey === item.assetKey ? read.data : null;
+  return (
+    <View style={s.panel}>
+      <Text selectable style={s.note}>
+        {item.kind === 'native' ? 'Native SOL' : item.mint}
+      </Text>
+      <View style={s.row}>
+        <Text style={s.title}>
+          {hidden ? '••••' : quantity(item.quantityRaw, item.decimals) + ' ' + name(item) + ' · '}
+        </Text>
+        <RollingNumber
+          value={mark(item)}
+          masked={hidden}
+          textStyle={s.title}
+          accessibilityLabel={hidden ? 'Hidden value' : `${name(item)} ${mark(item)}`}
+        />
+      </View>
+      {!hidden && (
+        <>
+          <TokenChart address={item.mint} native={item.kind === 'native'} symbol={name(item)} />
+          <State read={read} />
+          {data && (
+            <>
+              {data.averageBuyUsd !== null && (
+                <Text style={s.body}>Average buy {formatSpotPrice(Number(data.averageBuyUsd))}</Text>
+              )}
+              {data.unrealizedUsd !== null && (
+                <Text style={s.body}>Unrealized P&L {usd(Number(data.unrealizedUsd))}</Text>
+              )}
+              <Coverage {...data} />
+            </>
+          )}
+          <View style={s.row}>
+            <Action
+              label="History"
+              active={tab === 'history'}
+              onPress={() => set(tab === 'history' ? undefined : 'history')}
+            />
+            {item.assetRef && (
+              <Action
+                label="Updates"
+                active={tab === 'updates'}
+                onPress={() => set(tab === 'updates' ? undefined : 'updates')}
+              />
+            )}
+          </View>
+          {tab === 'history' && <WalletHistory solana={solana} assetKey={item.assetKey} />}
+          {tab === 'updates' && item.assetRef && <HoldingUpdates solana={solana} assetRef={item.assetRef} />}
+        </>
+      )}
+    </View>
+  );
+}
