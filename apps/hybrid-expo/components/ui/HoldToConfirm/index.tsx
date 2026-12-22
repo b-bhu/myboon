@@ -7,6 +7,7 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withTiming,
+  withRepeat,
 } from 'react-native-reanimated';
 import { semantic, tokens } from '@/theme';
 
@@ -39,13 +40,27 @@ export default function HoldToConfirm({
   const [width, setWidth] = useState(0);
   const reduced = useReducedMotion();
   const progress = useSharedValue(0);
+  const [holding, setHolding] = useState(false);
+  const gleam = useSharedValue(0);
+  useEffect(() => {
+    gleam.value =
+      walletHeight && !reduced && eligible && !holding && !busy
+        ? withRepeat(withTiming(1, { duration: 3200, easing: Easing.linear }), -1, false)
+        : 0;
+    return () => {
+      gleam.value = 0;
+    };
+  }, [walletHeight, reduced, eligible, holding, busy, gleam]);
+  const sweep = useAnimatedStyle(() => ({
+    transform: [{ translateX: width * (Math.min(1, gleam.value / 0.65) * 2 - 1) }, { rotate: '15deg' }],
+  }));
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const generation = useRef(0);
   const latched = useRef(false);
   const currentIntent = useRef(intentKey);
   currentIntent.current = intentKey;
   const [armed, setArmed] = useState(false);
-  const [holding, setHolding] = useState(false);
+
   const complete = useCallback(() => {
     if (!eligible || busy || latched.current) return;
     latched.current = true;
@@ -99,8 +114,14 @@ export default function HoldToConfirm({
     latched.current = false;
     setHolding(false);
     setArmed(false);
-    progress.value = 0;
-  }, [intentKey, resetKey, progress]);
+    progress.value = walletHeight
+      ? withTiming(0, {
+          duration: rewindDuration * progress.value,
+          easing: Easing.linear,
+          reduceMotion: ReduceMotion.Never,
+        })
+      : 0;
+  }, [intentKey, resetKey, progress, walletHeight]);
   useEffect(() => {
     if (!eligible || busy) cancel();
   }, [eligible, busy, cancel]);
@@ -144,12 +165,25 @@ export default function HoldToConfirm({
           backgroundColor: '#031F2C',
         }}
       >
+        {!!width && !reduced && eligible && !holding && !busy && (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              { position: 'absolute', left: '42%', width: '16%', height: '160%', backgroundColor: '#FFD16614' },
+              sweep,
+            ]}
+          />
+        )}
         {copy('#FFD166')}
         <Animated.View
           pointerEvents="none"
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
-          style={[styles.fill, { overflow: 'hidden', justifyContent: 'center', backgroundColor: '#FFD166' }, fill]}
+          style={[
+            styles.fill,
+            { overflow: 'hidden', justifyContent: 'center', backgroundColor: '#FFD166' },
+            fill,
+          ]}
         >
           {copy('#031F2C')}
         </Animated.View>

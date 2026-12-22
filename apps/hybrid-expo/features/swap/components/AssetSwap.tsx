@@ -14,11 +14,12 @@ import {
 } from 'react-native';
 import { useState, useRef, useEffect } from 'react';
 import { useWindowDimensions } from 'react-native';
-import { AmountInput, AmountKeypad, type AmountInputHandle } from '@/components/ui/AmountInput';
+import { AmountInput, AmountKeypad, WalletDigits, type AmountInputHandle } from '@/components/ui/AmountInput';
 import Motion, {
   Easing,
-  FadeInRight,
-  FadeIn,
+  type EntryAnimationsValues,
+  withSequence,
+  FadeInUp,
   useSharedValue,
   useAnimatedStyle,
   withTiming,
@@ -43,13 +44,46 @@ export const SWAP_FACTS_HEIGHT = 40;
 export const SWAP_SLIDER_HEIGHT = 54;
 const PANEL_PADDING = 12;
 
+export type PillBounds = { x: number; y: number; width: number; height: number };
+
+// Reanimated supplies the final window position after the pair/grid switch.
+// Keep only the departing pill's measured bounds, never its mounted controls.
+export function travelFrom(source: PillBounds, duration: number) {
+  return (target: EntryAnimationsValues) => {
+    'worklet';
+    const x = source.x + source.width / 2 - target.targetGlobalOriginX - target.targetWidth / 2;
+    const y = source.y + source.height / 2 - target.targetGlobalOriginY - target.targetHeight / 2;
+    const easing = Easing.bezier(0.26, 0.56, 0.26, 1);
+    const first = { duration: duration * 0.45, easing };
+    const last = { duration: duration * 0.55, easing };
+    return {
+      initialValues: {
+        transform: [
+          { translateX: x },
+          { translateY: y },
+          { scale: source.width / Math.max(1, target.targetWidth) },
+        ],
+      },
+      animations: {
+        transform: [
+          { translateX: withTiming(0, { duration, easing }) },
+          { translateY: withSequence(withTiming(0.45 * y - 12, first), withTiming(0, last)) },
+          { scale: withSequence(withTiming(0.96, first), withTiming(1, last)) },
+        ],
+      },
+    };
+  };
+}
+
 export function SwapTokenAvatar({ token, size = 25 }: { token: SwapToken; size?: number }) {
   const avatarStyle = { width: size, height: size, borderRadius: size / 2 };
   return token.logoURI ? (
     <Image source={token.logoURI} style={[styles.avatar, avatarStyle]} contentFit="cover" />
   ) : (
     <View style={[styles.avatar, styles.avatarFallback, avatarStyle]}>
-      <Text style={[styles.avatarLetter, { fontSize: Math.max(8, size * 0.55) }]}>{token.symbol.slice(0, 1)}</Text>
+      <Text style={[styles.avatarLetter, { fontSize: Math.max(8, size * 0.55) }]}>
+        {token.symbol.slice(0, 1)}
+      </Text>
     </View>
   );
 }
@@ -57,9 +91,11 @@ export function SwapTokenAvatar({ token, size = 25 }: { token: SwapToken; size?:
 /** Controlled presentation: order preparation, signing and submission belong to the controller. */
 export function AssetSwap({
   returningSide,
+  returnFrom,
   dollars,
   onCurrency,
   onSizing,
+  onRestoreSizing,
   inputToken,
   outputToken,
   amount,
@@ -93,9 +129,11 @@ export function AssetSwap({
   children,
   footer,
 }: {
+  returnFrom?: PillBounds;
   returningSide?: SwapSide;
   dollars?: string;
   onCurrency?: () => void;
+  onRestoreSizing?: (text: string, usd?: string) => void;
   onSizing?: (drag: boolean) => void;
   inputToken: SwapToken;
   outputToken: SwapToken;
@@ -121,7 +159,7 @@ export function AssetSwap({
   onAmount: (amount: string) => void;
   onAmountFocus: () => void;
   onAmountBlur: () => void;
-  onPicker: (side: SwapSide) => void;
+  onPicker: (side: SwapSide, bounds?: PillBounds) => void;
   onReverse: () => void;
   onBalancePercent: (percent: number) => void;
   payInputRef: RefObject<TextInput | null> | ((node: TextInput | null) => void);
@@ -139,24 +177,48 @@ export function AssetSwap({
   const { width: windowWidth, height } = useWindowDimensions();
   const [containerWidth, setContainerWidth] = useState<number>();
   const width = containerWidth ?? windowWidth;
+  const replaceOnKey = useRef(false);
   const editor = useRef<AmountInputHandle>(null);
-  const before = useRef('');
+  const before = useRef<{ amount: string; dollars?: string }>({ amount: '' });
   const rotation = useSharedValue(0);
   const offset = useSharedValue(0);
-  const up = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
-  const down = useAnimatedStyle(() => ({ transform: [{ translateY: -offset.value }] }));
+  const rowHeight = amountFocused && height <= 610 ? 74 : height <= 760 ? 80 : 93;
+  const pillNodes = useRef<Partial<Record<SwapSide, View | null>>>({});
+  const up = useAnimatedStyle(() => {
+    const arc = 4 * offset.value * (1 - offset.value);
+    return {
+      transform: [
+        { translateY: rowHeight * offset.value },
+        { translateX: -62 * arc },
+        { scale: 1 - 0.14 * arc },
+      ],
+    };
+  });
+  const down = useAnimatedStyle(() => {
+    const arc = 4 * offset.value * (1 - offset.value);
+    return {
+      transform: [
+        { translateY: -rowHeight * offset.value },
+        { translateX: 5 * arc },
+        { scale: 1 - 0.14 * arc },
+      ],
+    };
+  });
   const spin = useAnimatedStyle(() => ({ transform: [{ rotate: rotation.value + 'deg' }] }));
   const previous = useRef([inputToken.address, outputToken.address]);
-  const rowHeight = amountFocused && height <= 610 ? 74 : height <= 760 ? 80 : 93;
   useEffect(() => {
     const [pay, receive] = previous.current;
     if (fixed && pay === outputToken.address && receive === inputToken.address) {
-      rotation.value = withTiming(rotation.value + 180, { duration: 380 });
-      offset.value = rowHeight;
-      offset.value = withTiming(0, { duration: 370 });
+      rotation.value = withTiming(rotation.value + 180, {
+        duration: 380,
+        easing: Easing.bezier(0.2, 0.7, 0.2, 1),
+      });
+      offset.value = 1;
+      offset.value = withTiming(0, { duration: 370, easing: Easing.bezier(0.35, 0, 0.18, 1) });
+      replaceOnKey.current = amountFocused;
     }
     previous.current = [inputToken.address, outputToken.address];
-  }, [inputToken.address, outputToken.address, fixed, rowHeight, rotation, offset]);
+  }, [inputToken.address, outputToken.address, fixed, rowHeight, rotation, offset, amountFocused]);
 
   const [settled, setSettled] = useState('');
   const [drag, setDrag] = useState(false);
@@ -226,7 +288,8 @@ export function AssetSwap({
       delta && known && hasBalance && !receiveWait && /^\d+$/.test(balance ?? '0') && /^\d+$/.test(delta)
         ? BigInt(balance ?? '0') + (isPay ? -1n : 1n) * BigInt(delta)
         : null;
-    const balanceLoading = connected && balance === undefined && (!balancesResolved || receiveWait === 'polling');
+    const balanceLoading =
+      connected && balance === undefined && (!balancesResolved || receiveWait === 'polling');
     const canMax = hasBalance && balance !== undefined && /^\d+$/.test(balance) && BigInt(balance) > 0n;
     const fiatText = formatUsd(isPay ? (amount === '' ? null : usd) : receiveEmpty ? null : usd);
     const disabledPick = busy || locked;
@@ -236,8 +299,11 @@ export function AssetSwap({
       const value = isPay ? (dollars ?? amount) : receiveEmpty ? '0.00' : receiveShown;
       const size = value.length > 9 ? 17 : short ? 22 : Math.max(23, Math.min(29, 0.07 * width));
       const projectedBalance =
-        after !== null && after >= 0n ? '≈' + formatBalance(after.toString(), token.decimals) : balanceText;
-      const equivalent = isPay && dollars !== undefined ? (amount || '0') + ' SOL' : fiatText || '—';
+        after !== null && after >= 0n
+          ? balanceText + ' → ' + formatBalance(after.toString(), token.decimals)
+          : balanceText && balanceText + (isPay ? ' available' : ' balance');
+      const equivalent =
+        isPay && dollars !== undefined ? (amount || '0') + ' SOL' : fiatText || (!amount ? '$0.00' : '—');
       return (
         <View
           style={{
@@ -258,12 +324,14 @@ export function AssetSwap({
                 ref={editor}
                 inputRef={payInputRef}
                 inlineSize={size}
+                currencyPrefix={dollars !== undefined ? '$' : undefined}
                 value={value}
                 precision={dollars === undefined ? token.decimals : 2}
                 customKeypad
                 disabled={busy}
                 accessibilityLabel={'You pay amount in ' + (dollars === undefined ? token.symbol : 'USD')}
                 onChangeText={(next) => {
+                  replaceOnKey.current = false;
                   setSettled('');
                   onAmount(next);
                 }}
@@ -272,82 +340,105 @@ export function AssetSwap({
                   onAmountFocus();
                 }}
                 onBlur={() => {
+                  replaceOnKey.current = false;
                   setAmountFocused(false);
                   onAmountBlur();
                 }}
                 onDismiss={() => {
+                  replaceOnKey.current = false;
                   setAmountFocused(false);
                   onAmountBlur();
                 }}
               />
             ) : (
-              <Text
-                accessibilityLabel={'You receive ' + (receiveDimmed ? '0.00' : value) + ' ' + token.symbol}
-                style={{
-                  fontSize: size,
-                  color: receiveEmpty || receiveDimmed ? color.dim : color.positive,
-                  fontWeight: '600',
-                  fontVariant: ['tabular-nums'],
-                  includeFontPadding: false,
-                }}
-              >
-                {receiveDimmed ? '0.00' : value}
-              </Text>
+              <WalletDigits
+                label={'You receive ' + (receiveDimmed ? '0.00' : value) + ' ' + token.symbol}
+                value={receiveDimmed ? '0.00' : value}
+                ink={color.positive}
+                size={size}
+              />
             )}
             <Pressable
               disabled={!isPay || !onCurrency || busy}
-              onPress={onCurrency}
+              accessibilityRole={isPay && onCurrency ? 'button' : undefined}
+              onPress={() => {
+                replaceOnKey.current = false;
+                onCurrency?.();
+                editor.current?.focus();
+              }}
               accessibilityLabel={isPay && onCurrency ? 'Change Pay currency' : undefined}
             >
               <Motion.Text
                 key={String(dollars !== undefined)}
-                entering={FadeIn.duration(190)}
-                style={{ fontSize: 13, lineHeight: 19, color: isPay && onCurrency ? color.gold : color.dim }}
+                entering={FadeInUp.duration(190).withInitialValues({
+                  opacity: 0.35,
+                  transform: [{ translateY: 12 }],
+                })}
+                style={{
+                  fontSize: narrow ? 11 : 13,
+                  lineHeight: 19,
+                  color: isPay && onCurrency ? color.gold : color.dim,
+                }}
               >
                 {equivalent}
+                {isPay && onCurrency ? ' ⇄' : ''}
               </Motion.Text>
             </Pressable>
           </View>
-          <Motion.View
-            entering={
-              returningSide === side
-                ? FadeInRight.duration(390)
-                    .easing(Easing.bezier(0.26, 0.56, 0.26, 1))
-                    .withInitialValues({ opacity: 1, transform: [{ translateX: -width * 0.54 }] })
-                : undefined
-            }
-            style={[isPay ? up : down, { maxWidth: '49%', alignItems: 'flex-end', gap: 4 }]}
-          >
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={'Choose ' + (isPay ? 'Pay' : 'Receive') + ' asset, ' + token.symbol}
-              disabled={disabledPick}
-              onPress={() => {
-                editor.current?.dismiss();
-                onPicker(side);
-              }}
+          <View style={{ maxWidth: '49%', alignItems: 'flex-end', gap: 4 }}>
+            <Motion.View
+              style={isPay ? up : down}
+              entering={returningSide === side && returnFrom ? travelFrom(returnFrom, 390) : undefined}
+            >
+              <Pressable
+                ref={(node) => {
+                  pillNodes.current[side] = node;
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={'Choose ' + (isPay ? 'Pay' : 'Receive') + ' asset, ' + token.symbol}
+                disabled={disabledPick}
+                onPress={() => {
+                  const node = pillNodes.current[side];
+                  const show = (bounds?: PillBounds) => {
+                    editor.current?.dismiss();
+                    onPicker(side, bounds);
+                  };
+                  if (node?.measureInWindow)
+                    node.measureInWindow((x, y, width, height) => show({ x, y, width, height }));
+                  else show();
+                }}
+                style={{
+                  minHeight: 42,
+                  borderRadius: 30,
+                  borderWidth: 1,
+                  borderColor: color.border,
+                  backgroundColor: '#063343',
+                  paddingLeft: 6,
+                  paddingRight: narrow ? 6 : 10,
+                  flexDirection: 'row',
+                  gap: narrow ? 4 : 7,
+                  alignItems: 'center',
+                }}
+              >
+                <SwapTokenAvatar token={token} size={28} />
+                <Text
+                  style={{ flexShrink: 1, fontSize: narrow ? 14 : 16, fontWeight: '600', color: color.text }}
+                >
+                  {token.symbol}
+                </Text>
+                {!locked && <MaterialIcons name="expand-more" size={15} color={color.dim} />}
+              </Pressable>
+            </Motion.View>
+            <Text
               style={{
-                minHeight: 42,
-                borderRadius: 30,
-                borderWidth: 1,
-                borderColor: color.border,
-                backgroundColor: '#063343',
-                paddingHorizontal: 10,
-                flexDirection: 'row',
-                gap: 7,
-                alignItems: 'center',
+                fontSize: narrow ? 11 : 12,
+                lineHeight: 16,
+                color: after !== null ? color.text : color.dim,
               }}
             >
-              <SwapTokenAvatar token={token} size={28} />
-              <Text style={{ flexShrink: 1, fontSize: narrow ? 14 : 16, fontWeight: '600', color: color.text }}>
-                {token.symbol}
-              </Text>
-              {!locked && <MaterialIcons name="expand-more" size={18} color={color.dim} />}
-            </Pressable>
-            <Text style={{ fontSize: narrow ? 11 : 12, lineHeight: 16, color: color.dim }}>
-              {receiveWait ? 'Balance updating' : projectedBalance ? projectedBalance + ' ' + token.symbol : '—'}
+              {receiveWait ? 'Balance updating' : projectedBalance || '—'}
             </Text>
-          </Motion.View>
+          </View>
         </View>
       );
     }
@@ -370,7 +461,7 @@ export function AssetSwap({
             <Text style={styles.symbol} numberOfLines={1}>
               {token.symbol}
             </Text>
-            {!locked ? <MaterialIcons name="expand-more" size={18} color={color.dim} /> : null}
+            {!locked ? <MaterialIcons name="expand-more" size={15} color={color.dim} /> : null}
           </Pressable>
           <Animated.View style={[styles.amountColumn, isPay ? payMotion : receiveMotion]}>
             {isPay ? (
@@ -480,9 +571,9 @@ export function AssetSwap({
             pointerEvents="box-none"
             style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}
           >
-            <View style={{ height: 1, backgroundColor: color.border, width: '92%' }} />
+            <View style={{ height: 1, backgroundColor: color.border, width: '100%' }} />
             <Pressable
-              disabled={busy || !canReverse}
+              disabled={busy || !canReverse || drag}
               onPress={onReverse}
               accessibilityRole="button"
               accessibilityLabel="Reverse pair"
@@ -513,9 +604,13 @@ export function AssetSwap({
             value={sizePercent}
             disabled={busy || !balancesResolved || !eligibleBalanceAtomic || eligibleBalanceAtomic === '0'}
             formatLabel={() => sizeLabel}
-            shortcuts={[25, 50, 75, 100].map((value) => ({ label: value === 100 ? 'Max' : value + '%', value }))}
+            shortcuts={[25, 50, 75, 100].map((value) => ({
+              label: value === 100 ? 'Max' : value + '%',
+              value,
+            }))}
             onStart={() => {
-              before.current = amount;
+              replaceOnKey.current = false;
+              before.current = { amount, dollars };
               setDrag(true);
               onSizing?.(true);
             }}
@@ -528,13 +623,23 @@ export function AssetSwap({
             onCancel={() => {
               setDrag(false);
               onSizing?.(false);
-              onAmount(before.current);
+              if (onRestoreSizing) onRestoreSizing(before.current.amount, before.current.dollars);
+              else onAmount(before.current.amount);
             }}
           />
         </View>
         {children}
         {amountFocused && (
-          <AmountKeypad walletHeight={height} disabled={busy} onKey={(key) => editor.current?.pressKey(key)} />
+          <AmountKeypad
+            walletHeight={height}
+            disabled={busy}
+            onKey={(key) => {
+              if (!replaceOnKey.current) return editor.current?.pressKey(key);
+              replaceOnKey.current = false;
+              setSettled('');
+              onAmount(key === 'backspace' ? '' : key === 'decimal' ? (inputToken.decimals ? '0.' : '') : key);
+            }}
+          />
         )}
         {footer}
       </>
@@ -594,7 +699,13 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     paddingHorizontal: 4,
   },
-  midRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  midRow: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
   pill: {
     height: 40,
     maxWidth: '56%',

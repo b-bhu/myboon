@@ -17,7 +17,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { AssetSwap } from '@/features/swap/components/AssetSwap';
+import { AssetSwap, type PillBounds } from '@/features/swap/components/AssetSwap';
 import { SwapTokenPicker } from '@/features/swap/components/SwapTokenPicker';
 import HoldToConfirm from '@/components/ui/HoldToConfirm';
 import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
@@ -73,7 +73,7 @@ export type SwapComposerProps = {
   walletActions?: boolean;
   /** Wallet body: no heading row, no action menu (mode switch already covers it). */
   inWallet?: boolean;
-  onPreview?: (token: SwapToken) => void;
+  onPreview?: (token: SwapToken, preview?: boolean) => void;
   chartToken?: SwapToken;
   /** Pay token came from a Spot row (#906): tag it "From Spot" and lock the pay pill. */
   payFromSpot?: boolean;
@@ -107,11 +107,27 @@ export function SwapComposer({
   searching, onSearchChange, onAmountEntryChange,
 }: SwapComposerProps) {
   const { height } = useWindowDimensions();
+  const [sourcePill, setSourcePill] = useState<PillBounds>();
+  const returnFrom = useRef<PillBounds | undefined>(undefined);
   const [returningSide, setReturningSide] = useState<SwapSide>();
   const [typing, setTyping] = useState(false);
   const [sizing, setSizing] = useState(false);
   const primaryHeight = height <= 720 ? 54 : 58;
-  const hideSecondary = (searching && height <= 760) || (typing && height <= 610);
+  const [keyboardTop, setKeyboardTop] = useState<number>();
+  useEffect(() => {
+    if (!searching) {
+      setKeyboardTop(undefined);
+      return;
+    }
+    const show = Keyboard.addListener('keyboardDidShow', (e) => setKeyboardTop(e.endCoordinates.screenY));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardTop(undefined));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [searching]);
+  const hideSecondary =
+    (searching && Math.min(height, keyboardTop ?? height) < 485) || (typing && height <= 610);
   const runtimeWalletSheet = useWalletSheet();
   const walletSheet = walletSheetOverride ?? runtimeWalletSheet;
   const [surface, setSurface] = useState<Surface>(null);
@@ -230,11 +246,15 @@ export function SwapComposer({
     if (next === 'slippage' && !c.invalidatePreparedTrade()) return;
     setSurface(next);
   }
-  function openPicker(side: SwapSide) {
+  function openPicker(side: SwapSide, bounds?: PillBounds) {
     rememberFocus();
     if (c.interactionBusy) return;
     setSurface(null);
-    if (inWallet) setReturningSide(side);
+    if (inWallet) {
+      setReturningSide(side);
+      setSourcePill(bounds);
+      returnFrom.current = undefined;
+    }
     c.openPicker(side);
   }
   function chooseAction(action: WalletAction) {
@@ -353,7 +373,7 @@ export function SwapComposer({
 
   if (
     inWallet &&
-    phase === 'compose' &&
+    (phase === 'compose' || pickerOpen) &&
     c.wallet.connected &&
     c.pendingReady &&
     !c.pendingError &&
@@ -414,27 +434,17 @@ export function SwapComposer({
           minHeight: height <= 760 ? 32 : 39,
           flexDirection: 'row',
           alignItems: 'center',
-          justifyContent: 'space-between',
+          justifyContent: 'center',
         }}
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={c.quoteCurrent && order ? rateText + ' · Swap details' : 'Rate unavailable'}
+          accessibilityLabel={(c.quoteCurrent && order ? rateText : 'Rate unavailable') + ' · Swap details and slippage settings'}
           disabled={c.interactionBusy}
-          style={{ flexShrink: 1 }}
+          style={{ flex:1, minHeight:height<=760?32:39,alignItems:'center',justifyContent:'center' }}
           onPress={() => openSurface('details')}
         >
-          <Text style={{ color: color.dim, fontSize: 12 }}>Rate · {c.quoteCurrent ? rateText : '—'} ⌄</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Slippage settings"
-          disabled={c.interactionBusy}
-          onPress={() => openSurface('slippage')}
-        >
-          <Text style={{ color: color.dim, fontSize: 12 }}>
-            Slippage {order && c.quoteCurrent ? order.slippageBps / 100 + '%' : '—'}
-          </Text>
+          <Text style={{ color: color.dim, fontSize: 12,textAlign:'center' }}>{c.quoteCurrent ? rateText : 'Rate —'}  ·  Details ›</Text>
         </Pressable>
       </View>
     ) : noRoute ? (
@@ -530,14 +540,14 @@ export function SwapComposer({
       onLayout={onSliderRowLayout}
       style={inWallet ? { minHeight: primaryHeight } : styles.sliderRow}
     >
-      {showSwipe && !(inWallet && pickerOpen) ? (
+      {showSwipe && (!inWallet || !pickerOpen || (!!order && c.quoteCurrent)) ? (
         inWallet ? (
           <HoldToConfirm
             key={swipeKey}
             walletHeight={primaryHeight}
             label="Hold to swap"
             secondaryText={
-              'Min ' + (minimum === '—' ? 'Unavailable' : minimum + ' ' + c.outputToken.symbol) + ' · Fee ' + networkFees
+              'Min ' + (minimum === '—' ? 'Unavailable' : minimum + ' ' + c.outputToken.symbol) + ' · Network fee ' + networkFees
             }
             eligible={canSwipe}
             intentKey={intentKey}
@@ -575,18 +585,18 @@ export function SwapComposer({
           style={{
             minHeight: primaryHeight,
             borderRadius: 32,
-            backgroundColor: '#0A4A60',
+            backgroundColor: slide?.kind==='done' ? color.positive : '#0A4A60',
             justifyContent: 'center',
             alignItems: 'center',
             paddingHorizontal: 12,
           }}
         >
-          {slide && <Text style={{ fontSize: 12, color: color.dim, textAlign: 'center' }}>{slide.small}</Text>}
+          {slide && <Text style={{ fontSize: 12, color: slide.kind==='done'?color.navy:color.dim, textAlign: 'center' }}>{slide.small}</Text>}
           <Text
             style={{
               color:
                 slide?.kind === 'done'
-                  ? color.positive
+                  ? color.navy
                   : slide?.kind === 'failed' || c.balanceError
                     ? color.error
                     : color.text,
@@ -594,8 +604,11 @@ export function SwapComposer({
               textAlign: 'center',
             }}
           >
-            {slide?.big ?? status ?? (order && c.quoteCurrent ? 'Hold to swap' : 'Enter an amount')}
+            {slide?.kind==='done'?'✓ ':''}{slide?.big ?? status ?? (order && c.quoteCurrent ? 'Hold to swap' : 'Enter an amount')}
           </Text>
+          {status==='Enter an amount' && c.inputBalanceAtomic && c.balancesResolved && (
+            <Text style={{color:color.dim,fontSize:12}}>{formatTokenAtomic(c.inputBalanceAtomic,c.inputToken.decimals)} {c.inputToken.symbol} available</Text>
+          )}
         </Pressable>
       ) : slide ? (
         <SlideStatus slide={slide} />
@@ -640,6 +653,8 @@ export function SwapComposer({
     <AssetSwap
       key={inWallet ? JSON.stringify([c.wallet.sessionKey, c.wallet.address]) : undefined}
       returningSide={returningSide}
+      returnFrom={returnFrom.current}
+      onRestoreSizing={c.restoreSizing}
       dollars={c.solDollars}
       onCurrency={c.toggleDollars}
       onSizing={setSizing}
@@ -700,7 +715,7 @@ export function SwapComposer({
       {detailsToggle}
     </AssetSwap>
   );
-  const dim = pickerOpen ? { opacity: 0.45 } : undefined;
+  const dim = { opacity: pickerOpen ? 0.45 : 1, transitionDuration: 200 };
   const walletBody = !inWallet ? (
     pair
   ) : (
@@ -709,6 +724,10 @@ export function SwapComposer({
         <WalletTokenPicker
           key={c.pickerSide + c.wallet.sessionKey}
           controller={c}
+          sourcePill={sourcePill}
+          onCardBounds={(bounds) => {
+            returnFrom.current = bounds;
+          }}
           onPreview={onPreview}
           chartToken={chartToken}
           onSearchChange={onSearchChange}
@@ -816,7 +835,10 @@ export function SwapComposer({
           {[c.inputToken, c.outputToken].map(token => (
             <SwapChecks key={token.address} mint={token.address} symbol={token.symbol} onClose={closeSurface} />
           ))}
-          <FeeDetail label="Slippage tolerance" value={order ? `${order.slippageBps / 100}%` : 'Unavailable'} />
+          {inWallet && <Pressable accessibilityRole="button" accessibilityLabel="Slippage settings" style={{minHeight:42,justifyContent:'center'}} onPress={()=>openSurface('slippage')}>
+            <Text style={{color:color.gold}}>Slippage settings ›</Text>
+          </Pressable>}
+          <FeeDetail label="Slippage tolerance"  value={order ? `${order.slippageBps / 100}%` : 'Unavailable'} />
           {inWallet&&<FeeDetail label="Minimum received" value={minimum==="—"?"Unavailable":minimum+" "+c.outputToken.symbol}/>}
           <FeeDetail label="Price impact" value={impactLabel(order, c.quoteCurrent, Date.now())} />
           <FeeDetail label="Provider fee" value={feeOrder ? providerFee(feeOrder, c.inputToken, c.outputToken) : 'Unavailable'} />

@@ -55,7 +55,7 @@ function load(initial: { inputToken: SwapToken; outputToken: SwapToken }) {
     react: React,
     'react-native': { Text: 'Text', View: 'View' },
     '@/features/swap/swap.theme': { swapTheme: { navy: '#001', text: '#fff' } },
-    '@/features/swap/components/SwapComposer': { SwapComposer: () => null },
+    '@/features/swap/components/SwapComposer': { SwapComposer: 'Composer' },
     '@/features/swap/useSwapController': { SOL, USDC, useSwapController: () => controller },
     '@/features/wallet/swap-prefill': { isSwapPrefillPending: () => false, nextSwapPrefillStep: () => null },
   };
@@ -123,5 +123,32 @@ test('reversing two volatile tokens preserves the selected market', () => {
   Object.assign(panel.controller, { inputToken: SOL, outputToken: OTHER });
   act(() => tree.update(panel.render(true)));
   assert.equal((panel.callbacks.at(-1) as SwapToken).address, SOL.address);
+  act(() => tree.unmount());
+});
+
+test('a committed volatile Receive replaces Pay history and cancelling preview restores it', () => {
+  const panel = load({ inputToken: SOL, outputToken: USDC });
+  let tree!: ReturnType<typeof create>;
+  act(() => {
+    tree = create(panel.render(true));
+  });
+  const latest = () => panel.callbacks.at(-1) as { address: string; preview: boolean };
+  assert.equal(latest().address, SOL.address);
+  panel.controller.outputToken = OTHER;
+  act(() => tree.update(panel.render(true)));
+  assert.equal(latest().address, OTHER.address);
+  panel.controller.phase = 'picker';
+  act(() => tree.update(panel.render(true)));
+  const preview = tree.root.findByType('Composer' as any).props.onPreview;
+  act(() => preview(SOL, true));
+  assert.equal(latest().preview, true);
+  assert.equal(latest().address, SOL.address);
+  act(() => preview(OTHER, false));
+  assert.equal(latest().address, OTHER.address);
+  assert.equal(latest().preview, false);
+  panel.controller.inputToken = { ...OTHER, address: 'mint-spl' };
+  panel.controller.outputToken = { ...OTHER, address: 'mint-second' };
+  act(() => tree.update(panel.render(true)));
+  assert.equal(latest().address, 'mint-second');
   act(() => tree.unmount());
 });

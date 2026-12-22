@@ -59,7 +59,9 @@ export default function StretchSlider({
 }: StretchSliderProps) {
   const [width, setWidth] = useState(0);
   const travel = Math.max(0, width - (integrated ? 104 : 30));
-  const current = integrated ? Math.max(min, Math.min(max, value)) : normalizeSliderValue(value, min, max, step);
+  const current = integrated
+    ? Math.max(min, Math.min(max, value))
+    : normalizeSliderValue(value, min, max, step);
   const progress = useSharedValue(max > min ? (current - min) / (max - min) : 0);
   const preset = useSharedValue(-1);
   const startRatio = useSharedValue(0);
@@ -140,7 +142,16 @@ export default function StretchSlider({
     });
   const tap = Gesture.Tap()
     .enabled(!disabled)
-    .onEnd((event) => {
+    .onEnd((event, success) => {
+      if (integrated) {
+        if (!success || !travel) return;
+        const p = Math.max(0, Math.min(100, ((event.x - 76) * 100) / travel));
+        const stop = Math.round(p / 25) * 25;
+        // The landmark Pressables own their entire 44-unit hit area.
+        if (stop > 0 && (Math.abs(p - stop) * travel) / 100 <= 22) return;
+        runOnJS(adjust)(p <= 2 ? 0 : p);
+        return;
+      }
       runOnJS(haptics.reset)();
       if (onStart) runOnJS(onStart)();
       if (travel && max > min) {
@@ -169,7 +180,7 @@ export default function StretchSlider({
     setWidth(event.nativeEvent.layout.width);
   if (integrated)
     return (
-      <GestureDetector gesture={pan}>
+      <GestureDetector gesture={gesture}>
         <View
           onLayout={onLayout}
           style={{ height: 36, borderRadius: 18, backgroundColor: '#031F2C', justifyContent: 'center' }}
@@ -180,25 +191,66 @@ export default function StretchSlider({
               styles.fill,
               {
                 left: 4,
+                backgroundColor: '#FFD166',
+                borderRadius: 15,
+                overflow: 'hidden',
+                zIndex: 1,
                 height: 30,
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                paddingHorizontal: 11,
+                paddingLeft: 14,
+                paddingRight: 18,
               },
               integratedFill,
             ]}
           >
             <Text style={{ color: '#031F2C', fontWeight: '700' }}>{formatLabel(value)}</Text>
-            <Text
+            <View
               style={{
-                color: '#031F2C',
-                opacity:
-                  current > 0 && Math.abs(current - 25 * Math.round(current / 25)) < 6 && current > 15 ? 0 : 1,
+                width: 4,
+                height: 16,
+                borderRadius: 2,
+                backgroundColor: '#031F2C',
+                opacity: current > 12.5 && Math.abs(current - 25 * Math.round(current / 25)) < 10 ? 0 : 0.7,
               }}
+            />
+            <View
+              accessible={false}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={{ position: 'absolute', inset: 0 }}
             >
-              Ⅱ
-            </Text>
+              {shortcuts.map(({ value: stop, label }) => (
+                <View
+                  key={label}
+                  style={{
+                    position: 'absolute',
+                    left: 72 + (travel * stop) / 100 - 22,
+                    width: 44,
+                    height: 30,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: '#031F2C' }}>
+                    {label.replace('%', '')}
+                  </Text>
+                  {current === stop && (
+                    <View
+                      style={{
+                        position: 'absolute',
+                        bottom: 1,
+                        width: 4,
+                        height: 4,
+                        borderRadius: 2,
+                        backgroundColor: '#031F2C',
+                      }}
+                    />
+                  )}
+                </View>
+              ))}
+            </View>
           </Animated.View>
           <View
             accessible
@@ -227,7 +279,7 @@ export default function StretchSlider({
                   justifyContent: 'center',
                 }}
               >
-                <Text style={{ fontSize: 12, color: current >= stop ? '#031F2C' : '#9CB8C2', fontWeight: '600' }}>
+                <Text style={{ fontSize: 13, color: '#9CB8C2', fontWeight: '600' }}>
                   {label.replace('%', '')}
                 </Text>
               </Pressable>

@@ -59,6 +59,21 @@ export function ActionTray({
   const insets = useSafeAreaInsets();
   const { height: windowHeight, width } = useWindowDimensions();
   const reduced = useReducedMotion();
+  // Mount both siblings at the same boundary before the first layout transition.
+  const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (!swap || !visible) {
+      setOpened(false);
+      return;
+    }
+    let current = true;
+    requestAnimationFrame(() => {
+      if (current) setOpened(true);
+    });
+    return () => {
+      current = false;
+    };
+  }, [swap, visible]);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [hostWidth, setHostWidth] = useState<number>();
   const [keyboardTop, setTop] = useState<number | null>(null);
@@ -132,11 +147,15 @@ export function ActionTray({
         Keyboard.dismiss();
         return true;
       }
+      if (swap && entering) {
+        dismissEntry?.();
+        return true;
+      }
       if (!lockedRef.current) dismissRef.current();
       return true;
     });
     return () => subscription.remove();
-  }, [visible]);
+  }, [visible, swap, entering, dismissEntry]);
 
   const pan = useMemo(
     () =>
@@ -145,7 +164,7 @@ export function ActionTray({
         onMoveShouldSetPanResponder: (_, gesture) =>
           !locked && gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
         onPanResponderMove: (_, gesture) => {
-          if (!locked) translateY.setValue(Math.max(0, gesture.dy));
+          if (!locked && !swap) translateY.setValue(Math.max(0, gesture.dy));
         },
         onPanResponderRelease: (_, gesture) => {
           if (!locked && gesture.dy > 90) onDismiss();
@@ -161,7 +180,7 @@ export function ActionTray({
             useNativeDriver: false,
           }).start(),
       }),
-    [locked, onDismiss, translateY],
+    [locked, onDismiss, translateY, swap],
   );
 
   if (!visible) return null;
@@ -193,8 +212,15 @@ export function ActionTray({
         </Motion.View>
         <Motion.View
           layout={transition}
+          pointerEvents={opened || reduced ? "auto" : "none"}
+          accessibilityElementsHidden={!opened && !reduced}
           style={{
+            ...(!opened && !reduced ? { height: 0, overflow: "hidden" as const } : {}),
             flexShrink: 1,
+            shadowColor: "#000",
+            shadowOpacity: 0.22,
+            shadowRadius: 14,
+            shadowOffset: { width: 0, height: -5 },
             borderTopLeftRadius: 25,
             borderTopRightRadius: 25,
             backgroundColor: "#063343",
@@ -213,7 +239,11 @@ export function ActionTray({
               accessibilityLabel="Dismiss keypad"
               accessibilityRole="button"
               onPress={dismissEntry}
-              style={{ minHeight: windowHeight <= 610 ? 22 : 30, alignItems: "center", justifyContent: "center" }}
+              style={{
+                minHeight: windowHeight <= 610 ? 22 : 30,
+                alignItems: "center",
+                justifyContent: "center",
+              }}
             >
               {grip}
               <View
@@ -232,7 +262,7 @@ export function ActionTray({
           ) : (
             <View
               style={{
-                minHeight: 42,
+                minHeight: searching && keyboardTop !== null && keyboardTop < 485 ? 38 : 42,
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
@@ -241,14 +271,34 @@ export function ActionTray({
               <Text accessibilityRole="header" style={{ color: "#F5FAFC", fontSize: 18, fontWeight: "600" }}>
                 {title}
               </Text>
-              {grip}
+              <View
+                {...pan.panHandlers}
+                style={{
+                  position: "absolute",
+                  left: "50%",
+                  marginLeft: -36,
+                  width: 72,
+                  height: 42,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {grip}
+              </View>
               <Pressable
                 accessibilityRole="button"
                 disabled={locked}
                 onPress={onDismiss}
-                style={{ minHeight: 42, justifyContent: "center" }}
+                style={{
+                  minWidth: 52,
+                  minHeight: searching && keyboardTop !== null && keyboardTop < 485 ? 38 : 42,
+                  alignItems: "flex-end",
+                  justifyContent: "center",
+                }}
               >
-                <Text style={{ color: "#FFD166" }}>Close</Text>
+                <Text style={{ color: "#FFD166", fontSize: gutter === 11 ? 12 : 13, fontWeight: "600" }}>
+                  Close
+                </Text>
               </Pressable>
             </View>
           )}

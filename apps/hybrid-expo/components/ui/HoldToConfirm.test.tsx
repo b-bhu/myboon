@@ -15,17 +15,14 @@ const host = (name: string) => {
   return Host;
 };
 function load() {
-  const code = ts.transpileModule(
-    readFileSync(new URL('./HoldToConfirm/index.tsx', import.meta.url), 'utf8'),
-    {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.CommonJS,
-        jsx: ts.JsxEmit.React,
-        esModuleInterop: true,
-      },
+  const code = ts.transpileModule(readFileSync(new URL('./HoldToConfirm/index.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
     },
-  ).outputText;
+  }).outputText;
   const exports: Record<string, unknown> = {};
   const jobs: { callback: () => void; cancelled: boolean }[] = [];
   let onAppState: ((state: string) => void) | undefined;
@@ -49,6 +46,7 @@ function load() {
     useReducedMotion: () => false,
     useSharedValue: (value: number) => React.useRef({ value }).current,
     useAnimatedStyle: (fn: () => unknown) => fn(),
+    withRepeat: (v: number) => v,
     withTiming: (value: number) => value,
   };
   const theme = {

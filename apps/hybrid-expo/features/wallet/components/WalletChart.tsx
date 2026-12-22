@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Image, Text, View } from 'react-native';
 import Svg, { Path, Line, Circle, Defs, LinearGradient, Stop } from 'react-native-svg';
 import { swapTheme as c } from '@/features/swap/swap.theme';
 import { subscribeHistory } from '../../feed/use-replay';
@@ -46,6 +46,7 @@ export function Trace({
   end,
   previous,
   next,
+  trend,
   small = false,
   label,
 }: {
@@ -57,6 +58,7 @@ export function Trace({
   end: () => void;
   previous: () => void;
   next: () => void;
+  trend?: string;
   small?: boolean;
   label: string;
 }) {
@@ -114,15 +116,34 @@ export function Trace({
       <Svg pointerEvents="none" width="100%" height="100%" viewBox="0 0 360 100" preserveAspectRatio="none">
         <Defs>
           <LinearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={c.positive} stopOpacity={0.25} />
-            <Stop offset="1" stopColor={c.positive} stopOpacity={0} />
+            <Stop offset="0" stopColor={trend ?? c.positive} stopOpacity={trend ? 0.3 : 0.25} />
+            <Stop offset="1" stopColor={trend ?? c.positive} stopOpacity={0} />
           </LinearGradient>
         </Defs>
         {!small && <Path d="M0 18H360M0 50H360M0 82H360" stroke={c.border} strokeDasharray="2 5" />}
         {!!fill && <Path d={fill} fill="url(#fade)" />}
-        {!!line && <Path d={line} fill="none" stroke={c.positive} strokeWidth={small ? 5 : 2.4} />}
+        {!!line && (
+          <Path
+            d={line}
+            fill="none"
+            stroke={trend ?? c.positive}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect={trend ? 'non-scaling-stroke' : undefined}
+            strokeWidth={trend ? 2.4 : small ? 5 : 2.4}
+          />
+        )}
+        {trend && data.at(-1)?.value != null && (
+          <Circle
+            cx={x(data.length - 1)}
+            cy={y(data.at(-1)!.value!)}
+            r={small ? 6 : 4}
+            fill={trend}
+            stroke={c.navy}
+          />
+        )}
         {singles.map((i) => (
-          <Circle key={i} cx={x(i)} cy={y(data[i]!.value!)} r={small ? 6 : 3} fill={c.positive} />
+          <Circle key={i} cx={x(i)} cy={y(data[i]!.value!)} r={small ? 6 : 3} fill={trend ?? c.positive} />
         ))}
         {index !== null && index >= 0 && (
           <Line x1={x(index)} x2={x(index)} y1={0} y2={100} stroke={c.gold} strokeWidth={small ? 5 : 2} />
@@ -169,12 +190,20 @@ export function TokenChart({
   native,
   symbol,
   compact = false,
+  logoURI,
+  preview,
+  alternate,
+  switchAsset,
   adaptive = false,
 }: {
   address: string;
   native: boolean;
   symbol: string;
   compact?: boolean;
+  logoURI?: string | null;
+  preview?: boolean;
+  alternate?: string;
+  switchAsset?: () => void;
   adaptive?: boolean;
 }) {
   const [height, setHeight] = useState(0);
@@ -195,10 +224,14 @@ export function TokenChart({
   if (adaptive) {
     const tiny = height < 89,
       short = height < 187;
+    const first = data?.find((d) => d.value != null)?.value;
+    const change = first && sample?.value != null ? (sample.value / first - 1) * 100 : null;
+    const trend = (change ?? 0) < 0 ? c.error : c.positive;
     const graph =
       available && data ? (
         <Trace
           label={symbol + ' price'}
+          trend={trend}
           small={tiny}
           data={data}
           selectedTime={scrubber.selectedTime}
@@ -210,23 +243,49 @@ export function TokenChart({
           next={scrubber.next}
         />
       ) : data ? (
-        <Action label="Price history unavailable · Retry" onPress={retry} />
+        <Action label={tiny ? 'Retry' : 'Price history unavailable · Retry'} onPress={retry} />
       ) : (
         <Text style={s.note}>Loading prices…</Text>
       );
     return (
       <View
-        style={{ flex: 1, paddingHorizontal: 17, justifyContent: 'center' }}
+        style={{ flex: 1, paddingHorizontal: 20, justifyContent: 'center' }}
         onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <Text style={s.title}>{symbol}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+          <Pressable
+            accessibilityRole="button"
+            disabled={!switchAsset}
+            onPress={switchAsset}
+            accessibilityLabel={switchAsset ? symbol + ', show ' + alternate + ' chart' : symbol}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, flexShrink: 1 }}
+          >
+            {!!logoURI && (
+              <Image source={{ uri: logoURI }} style={{ width: 26, height: 26, borderRadius: 13 }} />
+            )}
+            <Text style={[s.title, { flexShrink: 1 }]}>
+              {symbol}
+              {switchAsset ? ' ⇄' : ''}
+            </Text>
+            {preview && <Text style={{ color: c.gold, fontSize: 12 }}>Preview</Text>}
+          </Pressable>
+          {!short && <Text style={s.note}>{period}</Text>}
           {tiny && graph}
           {short && <Text style={s.title}>{sample?.value != null ? formatSpotPrice(sample.value) : '—'}</Text>}
         </View>
         {!short && (
           <>
-            <Text style={s.title}>{sample?.value != null ? formatSpotPrice(sample.value) : '—'}</Text>
+            <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+              <Text style={[s.title, { fontSize: 28, flexShrink: 1 }]}>
+                {sample?.value != null ? formatSpotPrice(sample.value) : '—'}
+              </Text>
+              {change !== null && (
+                <Text style={{ color: trend, fontWeight: '600' }}>
+                  {change >= 0 ? '+' : ''}
+                  {change.toFixed(2)}%
+                </Text>
+              )}
+            </View>
             <Text style={s.note}>{sample ? new Date(sample.time).toLocaleString() : ''}</Text>
           </>
         )}

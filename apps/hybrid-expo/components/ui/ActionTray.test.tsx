@@ -11,18 +11,15 @@ import ts from "typescript";
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
-function load() {
-  const src = ts.transpileModule(
-    readFileSync(new URL("./ActionTray/index.tsx", import.meta.url), "utf8"),
-    {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.CommonJS,
-        jsx: ts.JsxEmit.React,
-        esModuleInterop: true,
-      },
+function load(defer?: Array<() => void>) {
+  const src = ts.transpileModule(readFileSync(new URL("./ActionTray/index.tsx", import.meta.url), "utf8"), {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
     },
-  ).outputText;
+  }).outputText;
   const exports: { ActionTray?: React.ComponentType<any> } = {};
   let back: (() => boolean) | undefined;
   let backRegistrations = 0;
@@ -30,9 +27,7 @@ function load() {
   let focused: number[] = [];
   const animationDrivers: boolean[] = [];
   const host = (name: string) => {
-    const Host = React.forwardRef<any, any>((p, r) =>
-      React.createElement(name, { ...p, ref: r }, p.children),
-    );
+    const Host = React.forwardRef<any, any>((p, r) => React.createElement(name, { ...p, ref: r }, p.children));
     Host.displayName = "Stub" + name;
     return Host;
   };
@@ -60,7 +55,7 @@ function load() {
     }),
     View: host("AnimatedView"),
   };
-  const keyboard: Record<string,(event?:unknown)=>void> = {};
+  const keyboard: Record<string, (event?: unknown) => void> = {};
   const rn: any = {
     Animated,
     AccessibilityInfo: {
@@ -77,9 +72,13 @@ function load() {
     Keyboard: {
       isVisible: () => false,
       dismiss() {},
-      addListener: (event:string, listener:(event?:unknown)=>void) => {
-        keyboard[event]=listener;
-        return {remove(){delete keyboard[event]}};
+      addListener: (event: string, listener: (event?: unknown) => void) => {
+        keyboard[event] = listener;
+        return {
+          remove() {
+            delete keyboard[event];
+          },
+        };
       },
     },
     PanResponder: {
@@ -128,14 +127,16 @@ function load() {
       setTimeout,
       clearTimeout,
       requestAnimationFrame: (callback: () => void) => {
-        callback();
+        if (defer) defer.push(callback);
+        else callback();
         return 1;
       },
     },
     { filename: "ActionTray.fixture.js" },
   );
   return {
-    keyboard, Component: exports.ActionTray!,
+    keyboard,
+    Component: exports.ActionTray!,
     get back() {
       return back;
     },
@@ -383,5 +384,22 @@ test('Wallet search lifts the whole tray only by remaining keyboard overlap and 
     host().props.onLayout({nativeEvent:{layout:{width:390}}});
   });
   assert.equal(host().props.style.paddingBottom, 0);
+  act(() => tree.unmount());
+});
+
+test("first Swap tap lays out a collapsed tray then shares the chart transition", () => {
+  const frames: Array<() => void> = [];
+  const l = load(frames);
+  let tree!: ReturnType<typeof create>;
+  act(() => {
+    tree = create(<l.Component swap visible title="Swap" onDismiss={() => {}} />);
+  });
+  const siblings = () => tree.root.findAllByType("MotionView" as never);
+  assert.equal(siblings()[1].props.style.height, 0);
+  act(() => frames.forEach((fn) => fn()));
+  const [chart, tray] = siblings();
+  assert.equal(tray.props.style.height, undefined);
+  assert.ok(chart.props.layout);
+  assert.equal(chart.props.layout, tray.props.layout);
   act(() => tree.unmount());
 });

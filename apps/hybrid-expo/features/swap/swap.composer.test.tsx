@@ -281,7 +281,11 @@ test('the facts row is always there, with dashes until a quote exists', async ()
   const state = controller({ amount: '', amountAtomic: null, quote: null, outputUi: '—' });
   const h = await renderComposer(state.c, { inWallet: true });
   const text = screenText(h.renderer);
-  for (const label of ['Rate', 'Slippage']) assert.match(text, new RegExp(label), label);
+  assert.match(text, /Details ›/);
+  const details = h.renderer.root.findAll(
+    (node) => String(node.props.accessibilityLabel).includes('Swap details') && !!node.props.onPress,
+  )[0];
+  await act(async () => details.props.onPress());
   assert.ok(h.renderer.root.findAllByProps({ accessibilityLabel: 'Slippage settings' }).length > 0);
   assert.match(text, /Rate unavailable/);
   assert.equal(h.renderer.root.findAllByType(h.HoldToConfirm).length, 0);
@@ -312,7 +316,7 @@ test('Wallet Swap uses reserve-aware sizing and binds HoldToConfirm to the exact
   const hold = h.renderer.root.findByType(h.HoldToConfirm);
   assert.equal(hold.props.label, 'Hold to swap');
   assert.equal(hold.props.eligible, true);
-  assert.match(hold.props.secondaryText, /Min .* USDC · Fee /);
+  assert.match(hold.props.secondaryText, /Min .* USDC · Network fee /);
   const oldIntent = hold.props.intentKey;
   await act(async () => {
     asset.props.onAmountFocus();
@@ -505,6 +509,10 @@ test('Wallet picker replaces the pair in place while Spot keeps its sheet', asyn
   const tray = await renderComposer(state.c, {inWallet:true});
   assert.equal(tray.renderer.root.findAllByType(tray.AssetSwap).length,0);
   assert.equal(tray.renderer.root.findAll(node => String(node.type) === 'InlineTokenPicker').length,1);
+  const hold = tray.renderer.root.findByType(tray.HoldToConfirm);
+  assert.equal(hold.props.eligible, false);
+  await act(async () => hold.props.onConfirm());
+  assert.equal(state.calls.swap, 0);
   await tray.dispose();
   const spot = await renderComposer(state.c,{inWallet:false});
   assert.equal(spot.renderer.root.findAllByType(spot.AssetSwap).length,1);

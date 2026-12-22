@@ -1086,6 +1086,16 @@ test('Wallet sizes spendable units, reverses quoted amounts exactly and floors S
   await h.run((c) => c.toggleDollars?.());
   await h.run((c) => c.editDollars?.('1.25'));
   assert.equal(h.current.amount, '0.008333333');
+  await h.run((c) => c.editDollars?.('1.20'));
+  const before = h.current.amount;
+  await h.run((c) => c.balancePercent(100));
+  assert.equal(h.current.solDollars, undefined);
+  await h.run((c) => c.restoreSizing?.(before, '1.20'));
+  assert.equal(h.current.amount, before);
+  assert.equal(h.current.solDollars, '1.20');
+  await h.run((c) => c.reversePair());
+  await h.run((c) => c.reversePair());
+  assert.equal(h.current.solDollars, '1.20');
   assert.equal(h.fixture.calls.sign, 0);
 });
 
@@ -1119,4 +1129,11 @@ test('Wallet rejection retains the draft, retry only quotes and stale discovery 
   await h.settle();
   assert.notEqual(h.current.tokenResultsFor, 'old');
   assert.equal(h.current.amount, '1');
+});
+
+test('Wallet SOL prefill never conflicts with the default Receive', async (t) => {
+  const h = await createControllerFixture({ walletTray: true, requestedMint: fixtureSol });
+  t.after(() => h.dispose());
+  assert.equal(h.current.inputToken.address, fixtureSol);
+  assert.equal(h.current.outputToken.address, fixtureUsdc);
 });

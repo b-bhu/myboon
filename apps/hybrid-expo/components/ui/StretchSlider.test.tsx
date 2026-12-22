@@ -15,17 +15,14 @@ const host = (name: string) => {
   return Host;
 };
 function load() {
-  const code = ts.transpileModule(
-    readFileSync(new URL('./StretchSlider/index.tsx', import.meta.url), 'utf8'),
-    {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.CommonJS,
-        jsx: ts.JsxEmit.React,
-        esModuleInterop: true,
-      },
+  const code = ts.transpileModule(readFileSync(new URL('./StretchSlider/index.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
     },
-  ).outputText;
+  }).outputText;
   const exports: Record<string, unknown> = {};
   const gesture = { Pan: () => builder(), Tap: () => builder(), Race: (...items: unknown[]) => items };
   function builder() {
@@ -186,7 +183,13 @@ test('Wallet integrates presets, snaps in the padded travel span and cancels dra
   });
   const detector = tree.root.findByType('GestureDetector' as never);
   act(() => detector.props.children.props.onLayout({ nativeEvent: { layout: { width: 356 } } }));
-  const pan = detector.props.gesture;
+  const [pan, tap] = detector.props.gesture;
+  const gold = tree.root.findAll(
+    (n) => Array.isArray(n.props.style) && n.props.style.some((s: any) => s?.backgroundColor === '#FFD166'),
+  );
+  assert.ok(gold.length);
+  tap.onEnd({ x: 101 }, true);
+  assert.deepEqual(events.splice(0), [10]);
   pan.onStart();
   for (const x of [76, 198, 328]) pan.onUpdate({ x });
   pan.onFinalize({}, false);

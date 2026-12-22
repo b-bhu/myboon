@@ -244,6 +244,8 @@ export function HomeWalletOverview({ onSwapEntry,
   const [swapChartSelection, setSwapChartSelection] =
     useState<WalletChartSelection | null>(null);
   const [swapKeyboardVisible, setSwapKeyboardVisible] = useState(false);
+  const [dismissPicker, setDismissPicker] = useState<(() => void) | null>(null);
+  const registerDismiss = useCallback((close: (() => void) | null) => setDismissPicker(() => close), []);
   const [searching, setSearching] = useState(false);
   const [compactThreshold, setCompactThreshold] = useState(0);
   const wasActive = useRef(active);
@@ -524,9 +526,7 @@ export function HomeWalletOverview({ onSwapEntry,
         stickyHeaderIndices={[1]}
         pointerEvents={mode === null && !tokenDetailOpen ? "auto" : "none"}
         accessibilityElementsHidden={mode !== null || tokenDetailOpen}
-        importantForAccessibility={
-          mode !== null || tokenDetailOpen ? "no-hide-descendants" : "auto"
-        }
+        importantForAccessibility={mode !== null || tokenDetailOpen ? "no-hide-descendants" : "auto"}
         showsVerticalScrollIndicator={false}
         scrollEventThrottle={16}
         onScroll={onAccountScroll}
@@ -578,8 +578,7 @@ export function HomeWalletOverview({ onSwapEntry,
             accessibilityRole="button"
             style={{ paddingVertical: 14 }}
             onPress={() => {
-              if (!tradeBusy)
-                appViewDispatch({ type: "select", app: "pacifica" });
+              if (!tradeBusy) appViewDispatch({ type: "select", app: "pacifica" });
             }}
           >
             <Text style={styles.description}>Pacifica exits</Text>
@@ -595,48 +594,43 @@ export function HomeWalletOverview({ onSwapEntry,
           onDisconnectChain={onDisconnectChain}
         />
       </Animated.ScrollView>
-      <View
-        collapsable={false}
-        style={[styles.actionDock, !active && styles.actionDockInactive]}
-        pointerEvents={mode === null && !tokenDetailOpen ? "auto" : "none"}
-        accessibilityElementsHidden={mode !== null || tokenDetailOpen}
-        importantForAccessibility={
-          mode !== null || tokenDetailOpen ? "no-hide-descendants" : "auto"
-        }
-      >
-        <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={setMode} />
-      </View>
+      {mode !== "swap" && (
+        <View
+          collapsable={false}
+          style={[styles.actionDock, !active && styles.actionDockInactive]}
+          pointerEvents={mode === null && !tokenDetailOpen ? "auto" : "none"}
+          accessibilityElementsHidden={mode !== null || tokenDetailOpen}
+          importantForAccessibility={mode !== null || tokenDetailOpen ? "no-hide-descendants" : "auto"}
+        >
+          <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={setMode} />
+        </View>
+      )}
       <ActionTray
-        swap={mode==="swap"}
+        swap={mode === "swap"}
         entering={swapKeyboardVisible}
         searching={searching}
-        dismissEntry={()=>{amountFieldRef.current?.blur();setSwapKeyboardVisible(false)}}
-        visible={
-          (mode !== null || selectedHolding !== null) && (active || tradeBusy)
-        }
+        dismissEntry={() => {
+          amountFieldRef.current?.blur();
+          setSwapKeyboardVisible(false);
+        }}
+        visible={(mode !== null || selectedHolding !== null) && (active || tradeBusy)}
         title={
-          mode
-            ? `${mode[0].toUpperCase()}${mode.slice(1)}`
-            : (selectedHolding?.symbol ?? "Wallet actions")
+          mode ? `${mode[0].toUpperCase()}${mode.slice(1)}` : (selectedHolding?.symbol ?? "Wallet actions")
         }
         onDismiss={() => {
+          if (mode === "swap" && dismissPicker) {
+            if (Keyboard.isVisible()) Keyboard.dismiss();
+            else dismissPicker();
+            return;
+          }
           if (!tradeBusy) {
             setModeState(null);
             setSelectedHoldingKey(null);
           }
         }}
-        locked={tradeBusy}
+        locked={tradeBusy && !(mode === "swap" && dismissPicker)}
         keyboardHandledByParent
-        above={
-          mode === "swap" && swapChartSelection ? (
-            <TokenChart
-              adaptive
-              address={swapChartSelection.address}
-              native={swapChartSelection.native}
-              symbol={swapChartSelection.symbol}
-            />
-          ) : null
-        }
+        above={mode === "swap" && swapChartSelection ? <TokenChart adaptive {...swapChartSelection} /> : null}
         footer={
           selectedHolding || swapKeyboardVisible ? undefined : (
             <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={setMode} />
@@ -702,8 +696,10 @@ export function HomeWalletOverview({ onSwapEntry,
             controllerActive={active}
             surfaceKey={`${surfaceVersion}`}
             onBusyChange={setTradeBusy}
+            onPickerDismiss={registerDismiss}
             onChartTokenChange={setSwapChartSelection}
-            searching={searching} onSearchChange={setSearching}
+            searching={searching}
+            onSearchChange={setSearching}
             onAmountEntryChange={setSwapKeyboardVisible}
             swapPrefill={swapPrefill}
             sliderRowRef={sliderRowRef}
@@ -744,9 +740,7 @@ export function HomeWalletOverview({ onSwapEntry,
           walletSummaryLoading={walletSummary.loading}
           walletSummaryError={walletSummary.error}
           retryWalletSummary={retryWalletData}
-          selectedSpotMint={
-            appView.selectedApp === "spot" ? selectedSpotMint : null
-          }
+          selectedSpotMint={appView.selectedApp === "spot" ? selectedSpotMint : null}
           selectedSpotAssetKey={selectedSpotAssetKey}
           onOpenSpotMint={openSpotMint}
           onCloseSpotToken={() => {

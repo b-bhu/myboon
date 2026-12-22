@@ -72,7 +72,8 @@ function load() {
   const mocks: Record<string, unknown> = {
     react: React,
     'react-native': {
-      useWindowDimensions:()=>({width:390,height:844}),BackHandler: {
+      useWindowDimensions: () => ({ width: 390, height: 844 }),
+      BackHandler: {
         addEventListener: (_name: string, handler: () => boolean) => {
           backHandlers.add(handler);
           return { remove: () => backHandlers.delete(handler) };
@@ -95,7 +96,9 @@ function load() {
     'react-native-reanimated': {
       __esModule: true,
       default: { View: AnimatedView },
-      FadeIn:fade,FadeInRight:fade,Easing:{bezier:()=>null},
+      FadeIn: fade,
+      FadeInUp: fade,
+      Easing: { bezier: () => null },
       ReduceMotion: { System: 'system' },
     },
     '@/features/swap/swap.theme': {
