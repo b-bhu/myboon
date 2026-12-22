@@ -30,7 +30,7 @@ function usd(amount?: { ui: string }) {
   return value
 }
 export function normalizeSubaccount(row: TraderStateSubaccountSnapshot) {
-  const m = row.margin
+  const m = row.marginError ? undefined : row.margin
   const initial = usd(m?.initialMargin)
   const effective = usd(m?.effectiveCollateral)
   const equity = usd(m?.portfolioValue)
@@ -43,6 +43,7 @@ export function normalizeSubaccount(row: TraderStateSubaccountSnapshot) {
   )
   return {
     ...row,
+    margin: m,
     mode: row.subaccountIndex === 0 ? 'cross' : 'isolated',
     equityUsd: equity,
     depositedUsdc: Number(row.collateral) / 1e6,

@@ -191,60 +191,38 @@ export function mergePhoenixTraderState(
   const legacy = Array.isArray(rawRecord?.traders) ? rawRecord.traders : []
   const v1 = asRecordLoose(v1Raw)
   const accounts = asRecordLoose(v1?.snapshot)?.subaccounts
-  // V1 owns membership. Overlay only identity-matched legacy display fields.
-  const traders = !Array.isArray(accounts)
-    ? legacy
-    : accounts.map((raw) => {
-        const row = asRecordLoose(raw) ?? {}
-        const id = parseNullableInt(row.subaccountIndex)
-        if (id === null || id < 0) throw new Error('Invalid Phoenix subaccount')
-        const portfolio = parseNullableInt(v1?.traderPdaIndex) ?? 0
-        const prior = asRecordLoose(
-          legacy.find((item) => {
-            const t = asRecordLoose(item)
-            return (
-              (parseNullableInt(t?.traderPdaIndex) ?? 0) === portfolio &&
-              (parseNullableInt(t?.traderSubaccountIndex) ?? 0) === id
-            )
-          }),
-        )
-        const margin = asRecordLoose(row.margin)
-        const positions = Array.isArray(row.positions)
-          ? row.positions.map((item) => {
-              const p = asRecordLoose(item) ?? {}
-              const old = Array.isArray(prior?.positions)
-                ? asRecordLoose(
-                    prior.positions.find(
-                      (r) =>
-                        normalizeVenueSymbol(asStringRaw(asRecordLoose(r)?.symbol)) ===
-                        normalizeVenueSymbol(asStringRaw(p.symbol)),
-                    ),
-                  )
-                : null
-              const risk = asRecordLoose(asRecordLoose(margin?.positions)?.[String(p.symbol)])
-              return {
-                ...old,
-                ...p,
-                ...risk,
-                positionSize: p.basePositionUnits ?? old?.positionSize,
-                entryPrice: p.entryPriceUsd ?? old?.entryPrice,
-              }
-            })
-          : prior?.positions
-        return {
-          ...prior,
-          ...margin,
-          positions,
-          traderPdaIndex: portfolio,
-          traderSubaccountIndex: id,
-          collateralBalance:
-            row.collateral === undefined ? prior?.collateralBalance : { ui: String(Number(row.collateral) / 1e6) },
-        }
-      })
-  if (!v1Raw) return { traders, triggerSource: 'legacy' }
-
+  // Choose one coherent snapshot. Legacy may predate an internal transfer
+  // or a cancellation and must never patch current V1 balances or exits.
+  if (!Array.isArray(accounts)) return { traders: legacy, triggerSource: 'legacy' }
+  const traders = accounts.map((raw) => {
+    const row = asRecordLoose(raw) ?? {}
+    const id = parseNullableInt(row.subaccountIndex)
+    if (id === null || id < 0) throw new Error('Invalid Phoenix subaccount')
+    const margin = row.marginError ? null : asRecordLoose(row.margin)
+    const positions = Array.isArray(row.positions)
+      ? row.positions.map((item) => {
+          const p = asRecordLoose(item) ?? {}
+          const risk = asRecordLoose(asRecordLoose(margin?.positions)?.[String(p.symbol)])
+          return { ...p, ...risk, positionSize: p.basePositionUnits, entryPrice: p.entryPriceUsd }
+        })
+      : []
+    const limitOrders: Record<string, unknown[]> = {}
+    for (const group of Array.isArray(row.orders) ? row.orders : []) {
+      const symbol = normalizeVenueSymbol(asStringRaw(group.symbol))
+      if (symbol && Array.isArray(group.orders)) limitOrders[symbol] = group.orders
+    }
+    return {
+      ...margin,
+      positions,
+      limitOrders,
+      marginUnavailable: margin?.portfolioValue == null,
+      traderPdaIndex: parseNullableInt(v1?.traderPdaIndex) ?? 0,
+      traderSubaccountIndex: id,
+      collateralBalance: row.collateral == null ? null : { ui: String(Number(row.collateral) / 1e6) },
+    }
+  })
   const enrichment = buildPhoenixTriggerEnrichment(v1Raw)
-  if (enrichment.size === 0) return { traders, triggerSource: 'legacy' }
+  if (enrichment.size === 0) return { traders, triggerSource: 'v1' }
 
   const enrichedTraders = traders.map((rawTrader) => {
     const trader = asRecordLoose(rawTrader)
@@ -260,8 +238,8 @@ export function mergePhoenixTraderState(
 
           return {
             ...position,
-            takeProfitPrice: position.takeProfitPrice ?? trigger.takeProfitPrice,
-            stopLossPrice: position.stopLossPrice ?? trigger.stopLossPrice,
+            takeProfitPrice: trigger.takeProfitPrice,
+            stopLossPrice: trigger.stopLossPrice,
             takeProfitTriggers: trigger.takeProfitTriggers,
             stopLossTriggers: trigger.stopLossTriggers,
             conditionalTakeProfitTriggers: trigger.conditionalTakeProfitTriggers,

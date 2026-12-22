@@ -73,6 +73,7 @@ export async function getPhoenixTraderState(
     )
       throw Error('Phoenix account mismatch')
     const merged = mergePhoenixTraderState(raw, v1Raw)
+    const source = merged.triggerSource === 'v1' ? v1Record : rawRecord
     return {
       status: 200,
       body: {
@@ -80,8 +81,8 @@ export async function getPhoenixTraderState(
         action: 'get_trader_state',
         authority,
         pdaIndex,
-        slot: parseNullableInt(v1Record?.slot) ?? parseNullableInt(rawRecord?.slot),
-        slotIndex: parseNullableInt(v1Record?.slotIndex) ?? parseNullableInt(rawRecord?.slotIndex),
+        slot: parseNullableInt(source?.slot),
+        slotIndex: parseNullableInt(source?.slotIndex),
         traders: merged.traders,
         triggerSource: merged.triggerSource,
         raw: {

@@ -3,7 +3,7 @@ import { getTransactionDecoder, address, createSolanaRpc, signature } from '@sol
 import type { RegisterIxInstruction } from '@ellipsis-labs/rise'
 import { z } from 'zod'
 import { fresh, check, discover, IntentError, type snapshot } from './accounts.js'
-import { idle, intentSchema, order } from './orders.js'
+import { fundChild, idle, intentSchema, order } from './orders.js'
 import { buildRegistration, compile, disclosure, message, submitRegistration, wire } from './onboarding.js'
 import { Journal } from './journal.js'
 import type { PhoenixUpstream } from './upstream.js'
@@ -18,6 +18,61 @@ const transfer = owner
     amountUsdc: z.string().max(20).optional(),
   })
   .strict()
+
+type Portfolio = ReturnType<typeof snapshot> & { withdrawalsAvailable?: boolean }
+export function checkWithdrawal(state: Portfolio, amount: bigint) {
+  const a = state.accounts.find((x) => x.subaccountIndex === 0)
+  check(a && state.status === 'ready', 'TRADER_NOT_READY', 409)
+  check(
+    state.withdrawalsAvailable === true &&
+      (a.capabilities ?? state.capabilities).capabilities.withdrawCollateral?.immediate,
+    'WITHDRAWALS_PAUSED',
+  )
+  check(
+    amount > 0n &&
+      amount <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      a.withdrawableUsdc !== null &&
+      Number(amount) / 1e6 <= a.withdrawableUsdc,
+    'INSUFFICIENT_WITHDRAWABLE',
+  )
+  const cd = a.cooldownStatus
+  check(
+    cd &&
+      Number.isSafeInteger(cd.lastDepositSlot) &&
+      cd.lastDepositSlot >= 0 &&
+      Number.isSafeInteger(cd.cooldownPeriodInSlots) &&
+      cd.cooldownPeriodInSlots >= 0,
+    'WITHDRAWAL_STATUS_UNAVAILABLE',
+    503,
+  )
+  check(state.head >= cd.lastDepositSlot + cd.cooldownPeriodInSlots, 'WITHDRAWAL_COOLDOWN')
+}
+
+// Rise exposes the aggregate queue, not an account-level pending flag.
+// Ask the program about this message. Escrow requests are unrelated.
+export async function simulateIntent(
+  rpc: ReturnType<typeof createSolanaRpc>,
+  transaction: ReturnType<typeof wire>,
+  slot: number,
+  withdraw: boolean,
+) {
+  try {
+    const simulation = await rpc
+      .simulateTransaction(transaction, { encoding: 'base64', sigVerify: false, commitment: 'confirmed' })
+      .send()
+    fresh(slot, Number(simulation.context.slot))
+    const err = simulation.value.err
+    if (withdraw && err !== null) {
+      const reason = (err as { InstructionError?: [number, { Custom?: number }] }).InstructionError?.[1]
+      check(Number(reason?.Custom) !== 37122, 'WITHDRAWAL_PENDING', 409)
+      check(err !== undefined, 'WITHDRAWAL_STATUS_UNAVAILABLE', 503)
+    }
+    check(err === null, 'SIMULATION_FAILED_REFRESH')
+  } catch (err) {
+    if (withdraw && !(err instanceof IntentError)) throw new IntentError('WITHDRAWAL_STATUS_UNAVAILABLE', 503)
+    throw err
+  }
+}
 
 export async function funds(
   up: PhoenixUpstream,
@@ -41,32 +96,55 @@ export async function funds(
     check(!n, 'DEPOSIT_TO_CROSS')
     return ixs.buildDepositIxs({ ...account, amount })
   }
-  const source = i.action === 'add' ? cross : a
-  check(
-    source.withdrawableUsdc !== null &&
-      source.withdrawableUsdc >= Number(amount) / 1e6 &&
-      !source.escrowRequests?.length,
-    'INSUFFICIENT_WITHDRAWABLE',
-  )
   if (i.action === 'withdraw') {
     check(!n, 'WITHDRAW_FROM_CROSS')
-    check(state.withdrawalsAvailable, 'WITHDRAWALS_PAUSED')
-    check(
-      !a.cooldownStatus || state.head >= a.cooldownStatus.lastDepositSlot + a.cooldownStatus.cooldownPeriodInSlots,
-      'WITHDRAWAL_COOLDOWN',
-    )
+    checkWithdrawal(state, amount)
     return ixs.buildWithdrawIxs({ ...account, amount })
   }
+  const source = i.action === 'add' ? cross : a
+  check(
+    source.withdrawableUsdc !== null && source.withdrawableUsdc >= Number(amount) / 1e6,
+    'INSUFFICIENT_WITHDRAWABLE',
+  )
   check(n, 'CHILD_REQUIRED')
+  if (i.action === 'add') return fundChild(up.getRawSdkClient(), authority, n, amount)
   return ixs.buildTransferCollateral({
     authority,
     traderPdaIndex: 0,
-    srcSubaccountIndex: i.action === 'add' ? 0 : n,
-    dstSubaccountIndex: i.action === 'add' ? n : 0,
+    srcSubaccountIndex: n,
+    dstSubaccountIndex: 0,
     amount,
   })
 }
 
+// Read finalized height before history, and refresh activation after history.
+// If either read fails, retain the reservation, including after expiry.
+export async function reconcileRegistration(
+  store: Journal,
+  authority: string,
+  height: number,
+  lookup: (sig: string) => Promise<{ confirmationStatus?: string | null; err: unknown; slot: bigint } | null>,
+  refresh: () => ReturnType<typeof discover>,
+) {
+  const pending = store.read(authority)
+  if (!pending?.payload.submitted) return
+  const sig = pending.payload.signature
+  const status = sig ? await lookup(sig) : undefined
+  const state = await refresh()
+  const inactive = state.status === 'unregistered' || state.status === 'activation_required'
+  const failed =
+    status?.confirmationStatus === 'finalized' && status.err != null && Number(status.slot) <= state.head
+  const expired = status === null && height > pending.expiry
+  if (state.status === 'ready' || (inactive && (failed || expired)))
+    store.clearConfirmed(authority, pending.payload)
+  return { state, status, sig }
+}
+
+function hasAccounts(
+  state: Awaited<ReturnType<typeof discover>>,
+): state is Extract<Awaited<ReturnType<typeof discover>>, { accounts: unknown }> {
+  return 'accounts' in state
+}
 export function foundation(up: PhoenixUpstream) {
   const routes = new Hono()
   let db: Journal | undefined
@@ -85,16 +163,22 @@ export function foundation(up: PhoenixUpstream) {
   })
   routes.get('/accounts/:authority', async (c) => {
     const authority = address(c.req.param('authority'))
-    const state = await discover(up, authority)
-    const pending = up.config.journalPath ? journal().read(authority) : null
-    const sig = c.req.query('signature') ?? pending?.payload.signature
     const rpc = createSolanaRpc(up.config.rpcUrl)
-    const status = sig
-      ? (await rpc.getSignatureStatuses([signature(sig)], { searchTransactionHistory: true }).send()).value[0]
-      : null
+    const store = up.config.journalPath ? journal() : null
+    const height = store?.read(authority)
+      ? Number(await rpc.getBlockHeight({ commitment: 'finalized' }).send())
+      : 0
+    const lookup = async (s: string) =>
+      (await rpc.getSignatureStatuses([signature(s)], { searchTransactionHistory: true }).send()).value[0]
+    const resolved =
+      store && (await reconcileRegistration(store, authority, height, lookup, () => discover(up, authority)))
+    const state: Awaited<ReturnType<typeof discover>> = resolved?.state ?? (await discover(up, authority))
+    const pending = store?.read(authority)
+    const sig = resolved ? resolved.sig : c.req.query('signature')
+    const status = resolved ? resolved.status : sig ? await lookup(sig) : null
     if (status && !status.err)
       check(
-        state.head >= Number(status.slot) && (!('slot' in state) || state.slot >= Number(status.slot)),
+        state.head >= Number(status.slot) && (!hasAccounts(state) || state.slot >= Number(status.slot)),
         'REFRESH_PENDING',
         409,
       )
@@ -102,9 +186,11 @@ export function foundation(up: PhoenixUpstream) {
     // A signature alone must never release another draft's reservation.
     if (
       pending &&
+      !pending.payload.submitted &&
+      !resolved &&
       sig &&
       status?.confirmationStatus === 'finalized' &&
-      'accounts' in state &&
+      hasAccounts(state) &&
       state.slot >= Number(status.slot)
     ) {
       const tx = await rpc
@@ -123,11 +209,10 @@ export function foundation(up: PhoenixUpstream) {
         done = true
       }
     }
-    const height = pending ? Number(await rpc.getBlockHeight({ commitment: 'finalized' }).send()) : 0
     return c.json({
       ...state,
       pending:
-        !done && pending && pending.expiry >= height
+        !done && pending && (pending.payload.submitted || pending.expiry >= height)
           ? { kind: pending.payload.kind, expiry: pending.expiry, signature: pending.payload.signature }
           : null,
       confirmation: status?.err ? 'failed' : (status?.confirmationStatus ?? null),
@@ -139,15 +224,28 @@ export function foundation(up: PhoenixUpstream) {
     const authority = address(owner.parse(body).authority)
     const auth = c.req.header('X-Phoenix-Authorization')
     const rpc = createSolanaRpc(up.config.rpcUrl)
-    const state = await discover(up, authority)
     const height = Number(await rpc.getBlockHeight({ commitment: 'finalized' }).send())
+    const resolved =
+      kind === 'preview'
+        ? undefined
+        : await reconcileRegistration(
+            journal(),
+            authority,
+            height,
+            async (s) =>
+              (await rpc.getSignatureStatuses([signature(s)], { searchTransactionHistory: true }).send()).value[0],
+            () => discover(up, authority),
+          )
+    const state: Awaited<ReturnType<typeof discover>> = resolved?.state ?? (await discover(up, authority))
     if (kind === 'preview') {
-      check('accounts' in state, 'ACTIVATION_REQUIRED', 409)
+      check(hasAccounts(state), 'ACTIVATION_REQUIRED', 409)
       const { preview, builder, account } = await order(up, state, intentSchema.parse(body))
       return c.json({ preview, builder, account, slot: state.slot })
     }
     const store = journal()
     const pending = store.read(authority)
+    if (pending?.payload.submitted)
+      return c.json({ status: 'reconcile', signature: pending.payload.signature }, 409)
     if (kind === 'registration' || kind === 'submit') {
       if (state.status === 'ready') return c.json({ status: 'ready' })
       check(state.status !== 'restricted', 'RESTRICTED')
@@ -194,7 +292,7 @@ export function foundation(up: PhoenixUpstream) {
         expiry,
       })
     }
-    check('accounts' in state, 'ACTIVATION_REQUIRED', 409)
+    check(hasAccounts(state), 'ACTIVATION_REQUIRED', 409)
     const bundle =
       kind === 'order'
         ? await order(up, state, intentSchema.parse(body))
@@ -210,11 +308,7 @@ export function foundation(up: PhoenixUpstream) {
     )
     // The risk preview is conservative. Verify the actual unsigned message
     // against on-chain margin, capabilities, token/rent and withdrawal rules.
-    const simulation = await rpc
-      .simulateTransaction(unsignedTransaction, { encoding: 'base64', sigVerify: false, commitment: 'confirmed' })
-      .send()
-    fresh(state.slot, Number(simulation.context.slot))
-    check(!simulation.value.err, 'SIMULATION_FAILED_REFRESH')
+    await simulateIntent(rpc, unsignedTransaction, state.slot, kind === 'transfer' && body.action === 'withdraw')
     store.claim(authority, height, expiry, { kind, blockhash: lifetime.blockhash, message: message(tx) })
     return c.json({ ...bundle, requiredSigners: Object.keys(tx.signatures), expiry, unsignedTransaction })
   })

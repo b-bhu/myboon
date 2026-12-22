@@ -35,6 +35,13 @@ Issue #1487. All paths below are relative to /perps/phoenix/v2. This API prepare
 - No attached exits at entry. Invalid exit direction or tick is rejected and valid attached exits return ATTACHED_EXITS_UNSUPPORTED. Once a position is confirmed, use the existing position-conditional-order endpoint with exact portfolio, child, position side, trigger prices and confirmed size. Refresh after partial fills. Never show protection until V1 confirms it.
 - Existing v1-style /tx/market-order and /tx/limit-order callers retain compatibility for base quantities. They reject explicit margin/exit intent fields. The historical raw reduce-only bypass (d11f2411) remains available to legacy exits. That commit gives no rationale. The newer SDK wraps both ordinary and conditional instructions. V2 checks builder and trader attribution including reduce-only. If the builder is unavailable, the legacy raw reduce-only route remains available for risk reduction. Migrate clients to /preview and /order before retiring those paths. Legacy invite routes are compatibility only.
 
+## Reconciliation and data completeness
+
+- The server saves the fee payer signature and submission flag together before contacting Phoenix. Submitted rows survive expiry. The account and build routes query signature history and refresh account state. Another registration requires confirmed inactivity plus finalized failure or an expired blockhash with no signature in history. On RPC failure retain the pending record. Legacy submitted rows without signatures require manual investigation if the account remains inactive.
+- A V1 snapshot supersedes legacy balances, positions, orders and exits together. If a subaccount has no usable margin, portfolio equity is unavailable.
+- Both withdrawal routes check cooldown and simulate the compiled message. Rise 0.16.2 reports program error 37122 for an existing pending withdrawal. The queue header is global and escrow requests are unrelated. Simulation checks eligibility at one slot, without directly reading the queue entry or proving settlement. Before rollout verify a wallet with a known queued request receives WITHDRAWAL_PENDING on both routes and succeeds after settlement. RPC failure or missing evidence blocks preparation.
+- Post-fill trigger prices must be tick aligned and on the correct side of the current mark, including profitable stops. Fixed quantities must fit the latest confirmed position.
+
 ## Evidence
 
 Run pnpm --filter @myboon/api typecheck and pnpm --filter @myboon/api test. Fixtures exercise the V1 merge, balances, authorization states, signup submission and timeout, journal contention, market/limit order packets on both sides, isolated allocation, reduction, return of idle collateral and invalid protection.

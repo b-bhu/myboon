@@ -11,15 +11,19 @@ import {
 } from '@ellipsis-labs/rise'
 import { sdkAuthority } from './sdk.js'
 import { activationStatus, snapshot } from './accounts.js'
-import { intentSchema, order, preview, selectAccount, type Intent } from './orders.js'
+import { leverageAt, intentSchema, order, preview, selectAccount, type Intent } from './orders.js'
 import { Journal, type Pending } from './journal.js'
-import { funds } from './foundation.js'
+import { checkProtection } from './routes.js'
+import { serializeSdkInstruction } from './sdk.js'
+import { buildReallocTraderIx } from '@ellipsis-labs/rise'
+import { parsePositionConditionalOrderBody } from './request.js'
+import { funds, checkWithdrawal, simulateIntent, reconcileRegistration } from './foundation.js'
 import { compile, wire, submitRegistration, message, buildRegistration } from './onboarding.js'
 import { mergePhoenixTraderState } from './triggers.js'
 import { parseSdkOrderBuilderBody } from './request.js'
-import { sumPhoenixPortfolioValue } from '@myboon/shared/wallet-summary'
+import { accountSummary, sumPhoenixPortfolioValue } from '@myboon/shared/wallet-summary'
 import type { PhoenixUpstream } from './upstream.js'
-import { type Blockhash, address } from '@solana/kit'
+import { getSignatureFromTransaction, getTransactionDecoder, type Blockhash, address } from '@solana/kit'
 const authority = createPhoenixConfig().builderAuthority
 const trader = 'DKFCmpF6jdG4m2wwztJaUSbDU3WvnRJ2jPtYV8HQX5WS'
 const life = { blockhash: '11111111111111111111111111111111' as Blockhash, lastValidBlockHeight: 300n }
@@ -158,6 +162,7 @@ test('one durable allocation per wallet before blockhash expiry', () => {
 test('transfer failure and sweep guard', async () => {
   const up = {
     getRawSdkClient: () => ({
+      pda: { getTraderAddress: () => trader },
       ixs: {
         buildTransferCollateral: async () => {
           throw Error('failed transfer')
@@ -181,6 +186,7 @@ test('standard registration and authenticated referral submit, timeout cannot fa
   const tx = compile(authority, [ix], life)
   const j = new Journal(':memory:')
   let calls = 0
+  let expected = ''
   const up = {
     config: {},
     getRawSdkClient: () => ({
@@ -197,9 +203,10 @@ test('standard registration and authenticated referral submit, timeout cannot fa
     }),
     fetchJson: async (path: string) => {
       calls++
+      assert.equal(j.read(authority)?.payload.signature, expected)
       if (path === '/v1/exchange/send-register-ixs') throw Error('timeout')
       assert.equal(path, '/v1/referral/activate-tx')
-      return { signature: 'fixture' }
+      return { signature: expected }
     },
   } as unknown as PhoenixUpstream
   assert.equal((await buildRegistration(up, authority, trader, true, life, false)).kind, 'standard')
@@ -215,11 +222,72 @@ test('standard registration and authenticated referral submit, timeout cannot fa
       ...tx,
       signatures: { ...tx.signatures, [address(authority)]: new Uint8Array(64).fill(1) },
     } as typeof tx)
+    expected = getSignatureFromTransaction(getTransactionDecoder().decode(Buffer.from(signed, 'base64')))
     if (kind === 'referral')
-      assert.equal((await submitRegistration(up, j, authority, p, signed, 'Bearer fixture')).signature, 'fixture')
+      assert.equal((await submitRegistration(up, j, authority, p, signed, 'Bearer fixture')).signature, expected)
     else await assert.rejects(submitRegistration(up, j, authority, p, signed), /RECONCILE/)
-    await submitRegistration(up, j, authority, j.read(authority)!.payload, signed, 'Bearer fixture')
+    assert.equal(
+      (await submitRegistration(up, j, authority, j.read(authority)!.payload, signed, 'Bearer fixture')).signature,
+      expected,
+    )
+    const expired = height + 81
+    assert.throws(() => j.claim(authority, expired, expired + 100, p), /INTENT_PENDING/)
+    const refresh = async () => ({
+      authority,
+      head: 120,
+      version: 1,
+      traderPda: trader,
+      traderPdaIndex: 0,
+      status: 'unregistered' as const,
+    })
+    await assert.rejects(
+      reconcileRegistration(
+        j,
+        authority,
+        expired,
+        async () => {
+          throw Error('timeout')
+        },
+        refresh,
+      ),
+      /timeout/,
+    )
+    await reconcileRegistration(
+      j,
+      authority,
+      expired,
+      async () => ({ confirmationStatus: 'confirmed', slot: 100n, err: null }),
+      refresh,
+    )
+    assert.equal(j.read(authority)?.payload.signature, expected)
+    await reconcileRegistration(
+      j,
+      authority,
+      expired,
+      async (sig) => {
+        assert.equal(sig, expected)
+        return null
+      },
+      refresh,
+    )
+    assert.equal(j.read(authority), undefined)
   }
+  const submitted: Pending = {
+    kind: 'referral',
+    message: message(tx),
+    blockhash: life.blockhash,
+    signature: expected,
+    submitted: true,
+  }
+  j.claim(authority, 300, 380, submitted)
+  await reconcileRegistration(
+    j,
+    authority,
+    301,
+    async () => null,
+    async () => ({ ...state(), traderPda: trader, withdrawalsAvailable: true }),
+  )
+  assert.equal(j.read(authority), undefined)
   assert.equal(calls, 2)
   j.close()
 })
@@ -243,7 +311,8 @@ test('both directions and order types route via Flight, isolated close sweeps on
   }
   const capture = (args: Args) => {
     calls.push(args)
-    return ix(life.blockhash)
+    const stage = 'marginType' in args ? 1 : 'traderWallet' in args ? 2 : 'dstSubaccountIndex' in args ? 3 : 4
+    return { ...ix(life.blockhash), data: [stage] }
   }
   const up = {
     getSdkClient: () => ({
@@ -280,7 +349,24 @@ test('both directions and order types route via Flight, isolated close sweeps on
         assert.equal(result.preview.quantity, 0.011)
         assert.equal(result.preview.protection, 'none')
         assert.equal(result.account.traderSubaccountIndex, start === base ? 1 : 0)
-        if (start === base) assert.equal(calls[2].amount, 100000000n)
+        if (start === base) {
+          assert.equal(calls[2].amount, 100000000n)
+          assert.equal(result.instructions.length, 5)
+          const ixs = result.instructions as { data: number[] }[]
+          assert.deepEqual([ixs[0].data, ixs[1].data, ixs[3].data], [[1], [2], [3]])
+          assert.deepEqual(
+            result.instructions[2],
+            serializeSdkInstruction(
+              buildReallocTraderIx({
+                payer: sdkAuthority(authority),
+                trader: sdkAuthority(authority),
+                traderAccount: authority as never,
+              }),
+            ),
+          )
+          assert.equal((result.instructions[3] as { programId: string }).programId, life.blockhash)
+          assert.equal((result.instructions[4] as { programId: string }).programId, flight.FLIGHT_PROGRAM_ADDRESS)
+        }
         const args = calls.at(-2)!
         assert.equal(args.side, side === 'long' ? Side.Bid : Side.Ask)
         assert.equal(args.orderFlags, OrderFlags.None)
@@ -309,4 +395,136 @@ test('both directions and order types route via Flight, isolated close sweeps on
     })),
     /FLIGHT_ATTRIBUTION/,
   )
+})
+
+test('V1 margin error cannot inherit a legacy balance, stale stop, or cancelled order', () => {
+  const legacy = {
+    traders: [
+      {
+        traderSubaccountIndex: 0,
+        portfolioValue: { ui: '1000' },
+        positions: [{ ...position, stopLossPrice: 90 }],
+        limitOrders: { BTC: [{}] },
+      },
+    ],
+  }
+  const data = raw([
+    { ...row(0, 900), margin: undefined, marginError: 'unavailable', positions: [position] },
+    row(1, 100),
+  ])
+  const merged = mergePhoenixTraderState(legacy, data)
+  assert.equal(snapshot(data, authority, 100).equityUsd, null)
+  assert.equal(sumPhoenixPortfolioValue(merged.traders), null)
+  const summary = accountSummary(merged.traders as Record<string, unknown>[])
+  assert.equal(summary.portfolioValue, null)
+  assert.equal(summary.riskLabel, '--')
+  const parent = merged.traders[0] as { positions: Record<string, unknown>[]; limitOrders: unknown }
+  assert.equal(parent.positions[0].stopLossPrice, null)
+  assert.deepEqual(parent.limitOrders, {})
+})
+
+test('25x at 150 lots uses interpolated 30x cap', () => {
+  const tiers = [
+    { ...m.leverageTiers[0], maxSizeBaseLots: 100n },
+    { ...m.leverageTiers[0], maxSizeBaseLots: 200n, maxLeverage: 20 },
+  ]
+  assert.deepEqual(
+    [100, 101, 150, 200, 201].map((lots) => leverageAt(tiers, lots)),
+    [40, 39, 30, 20, 1],
+  )
+  assert.equal(
+    preview(
+      state(),
+      { ...base, leverage: 25, marginUsdc: '60', slippageBps: 0 },
+      { ...m, baseLotsDecimals: 0, tickSize: 1000000, leverageTiers: tiers },
+      { ...book, asks: [[10, 500]], bids: [[9, 500]] },
+      1,
+    ).quantity,
+    150,
+  )
+})
+
+test('add collateral expands the destination before transferring', async () => {
+  const transfer = { programAddress: life.blockhash, accounts: [], data: [5] }
+  const up = {
+    getRawSdkClient: () => ({
+      pda: {
+        getTraderAddress: ({ subaccountIndex }: { subaccountIndex: number }) => {
+          assert.equal(subaccountIndex, 1)
+          return trader
+        },
+      },
+      ixs: { buildTransferCollateral: () => transfer },
+    }),
+  } as unknown as PhoenixUpstream
+  const result = await funds(up, state([row(), row(1, 100)]), {
+    authority,
+    subaccountIndex: 1,
+    action: 'add',
+    amountUsdc: '20',
+  })
+  assert.deepEqual(result, [
+    buildReallocTraderIx({
+      payer: sdkAuthority(authority),
+      trader: sdkAuthority(authority),
+      traderAccount: trader as never,
+    }),
+    transfer,
+  ])
+})
+
+test('withdrawal ignores escrow, enforces cooldown and requires affirmative program simulation', async () => {
+  const portfolio = {
+    ...state([
+      { ...row(), escrowRequests: [{}], cooldownStatus: { lastDepositSlot: 92, cooldownPeriodInSlots: 10 } },
+    ]),
+    withdrawalsAvailable: true,
+  }
+  portfolio.capabilities.capabilities.withdrawCollateral = { immediate: true, viaColdActivation: false }
+  assert.throws(() => checkWithdrawal(portfolio, 1n), /COOLDOWN/)
+  portfolio.head = 102
+  checkWithdrawal(portfolio, 1n)
+  assert.throws(() => checkWithdrawal({ ...portfolio, withdrawalsAvailable: false }, 1n), /PAUSED/)
+  assert.throws(
+    () =>
+      checkWithdrawal({ ...portfolio, accounts: [{ ...portfolio.accounts[0], cooldownStatus: undefined }] }, 1n),
+    /UNAVAILABLE/,
+  )
+  const signedWire = wire(compile(authority, [], life))
+  const run = (err: unknown) =>
+    simulateIntent(
+      {
+        simulateTransaction: (tx: string) => ({
+          send: async () => {
+            assert.equal(tx, signedWire)
+            if (err instanceof Error) throw err
+            return { context: { slot: 103 }, value: { err } }
+          },
+        }),
+      } as unknown as Parameters<typeof simulateIntent>[0],
+      signedWire,
+      100,
+      true,
+    )
+  await run(null)
+  await assert.rejects(run({ InstructionError: [1, { Custom: 37122 }] }), /WITHDRAWAL_PENDING/)
+  await assert.rejects(run(new Error('timeout')), /WITHDRAWAL_STATUS_UNAVAILABLE/)
+  await assert.rejects(run(undefined), /WITHDRAWAL_STATUS_UNAVAILABLE/)
+})
+
+test('post-fill exits use current mark, tick, side and confirmed lots', () => {
+  const run = (fields: Record<string, unknown>, lots = '110', markPrice: number | null = 120) => {
+    const b = parsePositionConditionalOrderBody({ authority, symbol: 'BTC', side: 'long', ...fields })
+    if ('response' in b) throw Error('parse')
+    checkProtection(b, lots, b.sizeBaseLots, m, { markPrice, receivedAt: Date.now() })
+  }
+  run({ sl: 110 })
+  assert.throws(() => run({ tp: 105 }), /MISMATCH/)
+  run({ side: 'short', sl: 90 }, '-110', 80)
+  assert.throws(() => run({ side: 'short', tp: 95 }, '-110', 80), /MISMATCH/)
+  assert.throws(() => run({ sl: 110.5 }), /OFF_TICK/)
+  assert.throws(() => run({ sl: 110, sizeBaseLots: 111 }), /EXIT_SIZE/)
+  assert.throws(() => run({ sl: 110, sizePercent: 'bad' }), /parse/)
+  assert.throws(() => run({ sl: 110 }, '110', null), /MARK_UNAVAILABLE/)
+  assert.throws(() => run({ sl: 110 }, '-110'), /MISMATCH/)
 })

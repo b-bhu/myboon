@@ -9,6 +9,7 @@ import {
   compileTransaction,
   createSolanaRpc,
   createTransactionMessage,
+  getSignatureFromTransaction,
   getTransactionDecoder,
   getTransactionEncoder,
   pipe,
@@ -127,7 +128,7 @@ export async function submitRegistration(
   check(p.kind === 'standard' || auth, 'PHOENIX_SESSION_REQUIRED', 400)
   const tx = getTransactionDecoder().decode(Buffer.from(transaction, 'base64'))
   check(message(tx) === p.message && tx.signatures[address(authority)], 'SIGNATURE_OR_MESSAGE_MISMATCH', 400)
-  const submitting = { ...p, submitted: true }
+  const submitting = { ...p, submitted: true, signature: getSignatureFromTransaction(tx) }
   journal.replace(authority, p, submitting)
   let result: { signature?: string }
   try {
@@ -160,6 +161,6 @@ export async function submitRegistration(
     }
     throw new IntentError('RECONCILE_REGISTRATION', 409)
   }
-  journal.replace(authority, submitting, { ...submitting, signature: result.signature })
-  return { status: 'reconcile', signature: result.signature }
+  check(!result.signature || result.signature === submitting.signature, 'RECONCILE_REGISTRATION', 409)
+  return { status: 'reconcile', signature: submitting.signature }
 }

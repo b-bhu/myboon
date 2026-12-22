@@ -1,5 +1,8 @@
-import { discover, registeredBuilder } from './accounts.js'
-import { foundation } from './foundation.js'
+import { createSolanaRpc } from '@solana/kit'
+import type { RegisterIxInstruction } from '@ellipsis-labs/rise'
+import { compile, wire } from './onboarding.js'
+import { check, IntentError, discover, registeredBuilder } from './accounts.js'
+import { foundation, checkWithdrawal, simulateIntent } from './foundation.js'
 import { Hono } from 'hono'
 import { OrderFlags } from '@ellipsis-labs/rise'
 import {
@@ -37,6 +40,51 @@ import { getPhoenixTraderState } from './trader-state.js'
 import type { PhoenixUpstream } from './upstream.js'
 import { upstreamErrorPayload, upstreamProxyStatusCode, upstreamStatusCode } from './upstream.js'
 import type { NormalizedPhoenixMarket } from './types.js'
+
+export function checkProtection(
+  builder: Exclude<ReturnType<typeof parsePositionConditionalOrderBody>, { response: Response }>,
+  positionLots: string | undefined,
+  size: bigint | null,
+  market: { baseLotsDecimals: number; tickSize: number },
+  stats: { markPrice: number | null; receivedAt: number } | undefined,
+) {
+  const sign = builder.positionSide === 'long' ? 1 : -1
+  check(positionLots && /^-?\d+$/.test(positionLots), 'POSITION_OR_EXIT_MISMATCH')
+  const confirmed = BigInt(positionLots) * BigInt(sign)
+  check(confirmed > 0n, 'POSITION_OR_EXIT_MISMATCH')
+  const mark = stats?.markPrice
+  check(
+    mark && mark > 0 && Number.isFinite(mark) && stats && Math.abs(Date.now() - stats.receivedAt) <= 10000,
+    'MARK_UNAVAILABLE',
+    503,
+  )
+  const scale = 10 ** market.baseLotsDecimals
+  check(
+    Number.isSafeInteger(market.tickSize) &&
+      market.tickSize > 0 &&
+      Number.isInteger(market.baseLotsDecimals) &&
+      Math.abs(market.baseLotsDecimals) <= 12,
+    'MARKET_PRECISION',
+  )
+  for (const [price, direction] of [
+    [builder.takeProfitPriceUsd, sign],
+    [builder.stopLossPriceUsd, -sign],
+  ] as const) {
+    if (price === null) continue
+    const ticks = (Number(price) * 1e6) / (market.tickSize * scale)
+    check(
+      Number.isSafeInteger(Math.round(ticks)) &&
+        Math.round(ticks) > 0 &&
+        (Math.round(ticks) * market.tickSize * scale) / 1e6 === Number(price),
+      'OFF_TICK',
+    )
+    check((Number(price) - mark) * direction > 0, 'POSITION_OR_EXIT_MISMATCH')
+  }
+  if (builder.baseUnits !== null)
+    check(size !== null && Number(size) / scale === Number(builder.baseUnits), 'OFF_LOT')
+  if (size !== null) check(size > 0n && size <= confirmed, 'INVALID_EXIT_SIZE')
+  else check(builder.sizePercent && confirmed * BigInt(builder.sizePercent) >= 100n, 'INVALID_EXIT_SIZE')
+}
 
 const SUPPORTED_CANDLE_INTERVALS = new Set(['1m', '5m', '15m', '30m', '1h', '4h', '1d'])
 
@@ -429,16 +477,12 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
               .find((a) => a.subaccountIndex === builder.traderSubaccountIndex)
               ?.positions.find((p) => p.symbol === builder.symbol)
           : null
-      const sign = builder.positionSide === 'long' ? 1 : -1
-      const entry = Number(position?.entryPriceUsd)
-      if (
-        !position ||
-        !(Number(position.basePositionLots) * sign > 0) ||
-        !(entry > 0) ||
-        (builder.takeProfitPriceUsd !== null && (Number(builder.takeProfitPriceUsd) - entry) * sign <= 0) ||
-        (builder.stopLossPriceUsd !== null && (Number(builder.stopLossPriceUsd) - entry) * sign >= 0)
-      )
-        return c.json({ code: 'POSITION_OR_EXIT_MISMATCH' }, 422)
+      await client.exchange.ready()
+      const market = client.exchange.market(builder.symbol)
+      check(market, 'MARKET_UNAVAILABLE', 503)
+      const stats = (await upstream.getMarketStats([builder.symbol])).get(builder.symbol)
+      const size = await resolvePositionConditionalSize(client, builder.symbol, builder)
+      checkProtection(builder, position?.basePositionLots, size.sizeBaseLots, market, stats)
       const { greaterTriggerOrder, lessTriggerOrder } = await positionConditionalTriggers(
         client,
         builder.symbol,
@@ -446,7 +490,6 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
         builder.takeProfitPriceUsd,
         builder.stopLossPriceUsd,
       )
-      const size = await resolvePositionConditionalSize(client, builder.symbol, builder)
       const setupIxs = await buildMissingConditionalOrdersAccountIxs(client, builder)
       const placeIx = await client.ixs.buildPlacePositionConditionalOrder({
         authority: builder.authority,
@@ -466,6 +509,7 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
         settlement: 'pending',
       })
     } catch (err) {
+      if (err instanceof IntentError) return c.json({ code: err.code }, err.status)
       console.error(
         '[api] Phoenix position conditional builder unavailable:',
         err instanceof Error ? err.message : err,
@@ -513,16 +557,21 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
       const state = await discover(upstream, String(builder.input.authority))
       const cross = 'accounts' in state ? state.accounts.find((a) => a.subaccountIndex === 0) : null
       if (!cross || state.status !== 'ready') return c.json({ code: 'TRADER_NOT_READY' }, 409)
-      if (
-        cross.withdrawableUsdc === null ||
-        !('withdrawalsAvailable' in state && state.withdrawalsAvailable) ||
-        Number(builder.input.amount) / 1e6 > cross.withdrawableUsdc ||
-        cross.escrowRequests?.length
-      )
-        return c.json({ code: 'INSUFFICIENT_WITHDRAWABLE' }, 422)
+      check('accounts' in state, 'TRADER_NOT_READY', 409)
+      checkWithdrawal(state, builder.input.amount as bigint)
       const raw = await upstream.getSdkClient().ixs.buildWithdrawIxs(builder.input as never)
-      return c.json(sdkInstructionBuilderResponse('withdraw', '/tx/withdraw', raw))
+      const bundle = sdkInstructionBuilderResponse('withdraw', '/tx/withdraw', raw)
+      const rpc = createSolanaRpc(upstream.config.rpcUrl)
+      const lifetime = (await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send()).value
+      await simulateIntent(
+        rpc,
+        wire(compile(state.authority, bundle.instructions as RegisterIxInstruction[], lifetime)),
+        state.slot,
+        true,
+      )
+      return c.json(bundle)
     } catch (err) {
+      if (err instanceof IntentError) return c.json({ code: err.code }, err.status)
       console.error('[api] Phoenix withdraw builder unavailable:', err instanceof Error ? err.message : err)
       return c.json(
         upstreamErrorPayload(err, 'Phoenix withdraw builder unavailable'),

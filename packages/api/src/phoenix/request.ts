@@ -415,7 +415,10 @@ export function parsePositionConditionalOrderBody(body: Record<string, unknown>)
 
   const sizePercentSource = baseUnitsValue === null && sizeBaseLotsValue === null ? body.sizePercent ?? 100 : body.sizePercent
   const sizePercent = isBlankInput(sizePercentSource) ? null : parseNonNegativeInteger(sizePercentSource)
-  if (sizePercent !== null && (sizePercent < 1 || sizePercent > 100)) {
+  const invalidPercent = sizePercent === null
+    ? !isBlankInput(sizePercentSource) || (baseUnitsValue === null && sizeBaseLotsValue === null)
+    : sizePercent < 1 || sizePercent > 100
+  if (invalidPercent) {
     return { response: Response.json({ error: 'Invalid sizePercent', code: 'INVALID_SIZE_PERCENT', field: 'sizePercent' }, { status: 400 }) }
   }
   if ((baseUnitsValue !== null || sizeBaseLotsValue !== null) && sizePercent !== null) {

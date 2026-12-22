@@ -1,6 +1,7 @@
 import {
   computeProjectedLiquidation,
   normalizeMarketParams,
+  buildReallocTraderIx,
   MarginType,
   OrderFlags,
   Side,
@@ -134,6 +135,37 @@ function isolatedLiquidation(m: ExchangeMarketSnapshot, signedLots: number, ref:
   return result.liquidationPriceTicks === null ? null : Number(result.liquidationPriceTicks) * tickUsd
 }
 
+// Mirrors Rise 0.16.2 getLeverageConstant / interpolateU64 (internal).
+export function leverageAt(tiers: ExchangeMarketSnapshot['leverageTiers'], lots: number) {
+  const idx = tiers.findIndex((t) => t.maxSizeBaseLots >= BigInt(lots))
+  if (idx < 0) return 1
+  const hi = tiers[idx]
+  if (idx === 0) return hi.maxLeverage
+  const lo = tiers[idx - 1]
+  const ratio = (lots - Number(lo.maxSizeBaseLots)) / Number(hi.maxSizeBaseLots - lo.maxSizeBaseLots)
+  return Math.trunc(lo.maxLeverage + ratio * (hi.maxLeverage - lo.maxLeverage))
+}
+
+// Equivalent to Rise buildTransferCollateralFlow for a cross-to-child transfer.
+export async function fundChild(
+  client: ReturnType<PhoenixUpstream['getSdkClient']>,
+  authority: ReturnType<typeof sdkAuthority>,
+  n: number,
+  amount: bigint,
+) {
+  const traderAccount = await client.pda.getTraderAddress({ authority, traderPdaIndex: 0, subaccountIndex: n })
+  return [
+    buildReallocTraderIx({ payer: authority, trader: authority, traderAccount }),
+    await client.ixs.buildTransferCollateral({
+      authority,
+      traderPdaIndex: 0,
+      srcSubaccountIndex: 0,
+      dstSubaccountIndex: n,
+      amount,
+    }),
+  ]
+}
+
 export function preview(
   state: State,
   i: Intent,
@@ -230,10 +262,10 @@ export function preview(
     Math.abs(Number(existing?.basePositionLots ?? 0)) +
     sameSymbolOrders.reduce((n, o) => n + Math.abs(Number(o.sizeRemainingLots)), 0)
   check(Number.isSafeInteger(prior + lots), 'INVALID_EXPOSURE')
-  const tier = market.leverageTiers.find((t) => t.maxSizeBaseLots >= BigInt(prior + lots))
-  const required = tier && tier.maxLeverage > 0 ? maxNotional / tier.maxLeverage : null
+  const cap = leverageAt(market.leverageTiers, prior + lots)
+  const required = cap > 0 ? maxNotional / cap : null
   if (!i.reduceOnly) {
-    check(tier && required !== null && (!isolated || i.leverage! <= tier.maxLeverage), 'LEVERAGE_TIER')
+    check(market.leverageTiers.length && required !== null && (!isolated || i.leverage! <= cap), 'LEVERAGE_TIER')
     check(
       cross.availableMarginUsd !== null &&
         cross.availableMarginUsd >= (isolated ? allocation : required + reserve),
@@ -308,15 +340,7 @@ export async function order(up: PhoenixUpstream, state: State, i: Intent, loadBu
         traderSubaccountIndex: p.index,
       }),
     )
-    instructions.push(
-      await client.ixs.buildTransferCollateral({
-        authority,
-        traderPdaIndex: 0,
-        srcSubaccountIndex: 0,
-        dstSubaccountIndex: p.index,
-        amount: parseUsdcAmountAtomic(i.marginUsdc!)!,
-      }),
-    )
+    instructions.push(...(await fundChild(client, authority, p.index, parseUsdcAmountAtomic(i.marginUsdc!)!)))
   }
   const packet = {
     symbol,

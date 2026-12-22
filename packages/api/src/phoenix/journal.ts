@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { check } from './accounts.js'
 
-// Keep one durable in-flight write per portfolio until blockhash expiry. This
+// Submitted registrations survive expiry until signature and account reconciliation. This
 // protects child selection across concurrent API workers on the same volume.
 export class Journal {
   private readonly db: DatabaseSync
@@ -12,7 +12,9 @@ export class Journal {
     )
   }
   claim(authority: string, height: number, expiry: number, payload: Pending) {
-    this.db.prepare('DELETE FROM phoenix_intent WHERE expiry < ?').run(height)
+    this.db
+      .prepare("DELETE FROM phoenix_intent WHERE expiry < ? AND COALESCE(json_extract(payload,'$.submitted'),0)=0")
+      .run(height)
     check(
       this.db
         .prepare('INSERT OR IGNORE INTO phoenix_intent VALUES (?,?,?)')
