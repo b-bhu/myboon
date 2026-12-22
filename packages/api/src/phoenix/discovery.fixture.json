@@ -1,0 +1,536 @@
+{
+  "start": 1797958348774,
+  "end": 1797958349348,
+  "markets": [
+    {
+      "symbol": "BTC",
+      "marketPubkey": "AXFz1MuzMUBHi5UKJuK3FDCQ73o3rSzubGU2mPr4LLU7",
+      "marketStatus": "active",
+      "isolatedOnly": false,
+      "metadata": {
+        "name": "Bitcoin",
+        "assetClass": "crypto",
+        "classifications": [
+          "l1",
+          "featured"
+        ]
+      },
+      "leverageTiers": [
+        {
+          "maxLeverage": 40
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        }
+      ],
+      "baseLotsDecimals": 4,
+      "statsSnapshot": {
+        "slot": 484672977,
+        "slotIndex": 338,
+        "openInterestBaseLots": "5221286",
+        "fundingStartIntervalTimestamp": "1797955200",
+        "cumulativeFundingRate": "99515"
+      }
+    },
+    {
+      "symbol": "kBONK",
+      "marketPubkey": "3buzmSTXNBCqkheACHT1epmxNYP3GwMKCFEZiXLwbNrk",
+      "marketStatus": "active",
+      "isolatedOnly": false,
+      "metadata": {
+        "name": "Bonk",
+        "assetClass": "crypto"
+      },
+      "leverageTiers": [
+        {
+          "maxLeverage": 10
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        }
+      ],
+      "baseLotsDecimals": -2,
+      "statsSnapshot": {
+        "slot": 484672977,
+        "slotIndex": 338,
+        "openInterestBaseLots": "178847",
+        "fundingStartIntervalTimestamp": "1797955200",
+        "cumulativeFundingRate": "-19237"
+      }
+    },
+    {
+      "symbol": "AAPL",
+      "marketPubkey": "5pheia5Tou27SJnJjQdrRUMpbWmXF5jU7cXMLBt8upzz",
+      "marketStatus": "active",
+      "isolatedOnly": false,
+      "metadata": {
+        "name": "Apple",
+        "assetClass": "equities",
+        "classifications": [
+          "featured"
+        ]
+      },
+      "leverageTiers": [
+        {
+          "maxLeverage": 20
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        }
+      ],
+      "baseLotsDecimals": 3,
+      "statsSnapshot": {
+        "slot": 484672977,
+        "slotIndex": 338,
+        "openInterestBaseLots": "241130",
+        "fundingStartIntervalTimestamp": "1797955200",
+        "cumulativeFundingRate": "12681"
+      }
+    },
+    {
+      "symbol": "ETH",
+      "marketPubkey": "9u7aqptdRFbsnnoHtjK13E5JkeM14EW5fAKTRPidVF88",
+      "marketStatus": "active",
+      "isolatedOnly": false,
+      "metadata": {
+        "name": "Ethereum",
+        "assetClass": "crypto",
+        "classifications": [
+          "l1",
+          "featured"
+        ]
+      },
+      "leverageTiers": [
+        {
+          "maxLeverage": 25
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        }
+      ],
+      "baseLotsDecimals": 3,
+      "statsSnapshot": {
+        "slot": 484672977,
+        "slotIndex": 338,
+        "openInterestBaseLots": "7341794",
+        "fundingStartIntervalTimestamp": "1797955200",
+        "cumulativeFundingRate": "-13565"
+      }
+    },
+    {
+      "symbol": "USDJPY",
+      "marketPubkey": "BYg7gMEExVWeDYsqEKxnFUftWEXqKnVDZkYN3XwzhNTb",
+      "marketStatus": "active",
+      "isolatedOnly": false,
+      "metadata": {
+        "name": "Yen",
+        "assetClass": null,
+        "classifications": [
+          "fx"
+        ]
+      },
+      "leverageTiers": [
+        {
+          "maxLeverage": 100
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        }
+      ],
+      "baseLotsDecimals": 3,
+      "statsSnapshot": {
+        "slot": 484672977,
+        "slotIndex": 338,
+        "openInterestBaseLots": "121691082",
+        "fundingStartIntervalTimestamp": "1797955200",
+        "cumulativeFundingRate": "295"
+      }
+    },
+    {
+      "symbol": "NEAR",
+      "marketPubkey": "AHLLA4oggZssMt1M3sfyZ1z2XWt9m6JjNzjS5getE78q",
+      "marketStatus": "active",
+      "isolatedOnly": false,
+      "metadata": {
+        "name": "NEAR Protocol",
+        "assetClass": "crypto",
+        "classifications": [
+          "featured"
+        ]
+      },
+      "leverageTiers": [
+        {
+          "maxLeverage": 10
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        }
+      ],
+      "baseLotsDecimals": 0,
+      "statsSnapshot": {
+        "slot": 484672977,
+        "slotIndex": 338,
+        "openInterestBaseLots": "154592",
+        "fundingStartIntervalTimestamp": "1797955200",
+        "cumulativeFundingRate": "214134"
+      }
+    },
+    {
+      "symbol": "GOLD",
+      "marketPubkey": "7B7hDscDNBGFpNGypFygoiANCpdM3JR2PY3JbvPvQtmk",
+      "marketStatus": "active",
+      "isolatedOnly": true,
+      "metadata": {
+        "name": "Gold",
+        "assetClass": "commodities"
+      },
+      "leverageTiers": [
+        {
+          "maxLeverage": 25
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        }
+      ],
+      "baseLotsDecimals": 3,
+      "statsSnapshot": {
+        "slot": 484672977,
+        "slotIndex": 338,
+        "openInterestBaseLots": "21596",
+        "fundingStartIntervalTimestamp": "1797955200",
+        "cumulativeFundingRate": "276698"
+      }
+    },
+    {
+      "symbol": "SOL",
+      "marketPubkey": "71Si24E4uc3oCaPbPZTozC1ptSNNqygjjebxSmErSsC2",
+      "marketStatus": "active",
+      "isolatedOnly": false,
+      "metadata": {
+        "name": "Solana",
+        "assetClass": "crypto",
+        "classifications": [
+          "solana",
+          "l1",
+          "featured"
+        ]
+      },
+      "leverageTiers": [
+        {
+          "maxLeverage": 25
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        },
+        {
+          "maxLeverage": 1
+        }
+      ],
+      "baseLotsDecimals": 2,
+      "statsSnapshot": {
+        "slot": 484672977,
+        "slotIndex": 338,
+        "openInterestBaseLots": "22881843",
+        "fundingStartIntervalTimestamp": "1797955200",
+        "cumulativeFundingRate": "54776"
+      }
+    }
+  ],
+  "batch": [
+    {
+      "symbol": "BTC",
+      "timestamp_ms": "1797958349000",
+      "mark_price": 45391,
+      "oracle_price": 45407,
+      "prev_day_mark_price": 45309,
+      "open_interest": 522.1286,
+      "day_volume_usd": 8447003.42,
+      "day_volume_base": 185.8327,
+      "current_funding_rate": 0.00124192510018,
+      "eight_hour_funding_rate": 0.00993540080143,
+      "annualized_funding_rate": 10.8792638776,
+      "circulating_supply": 20086206,
+      "market_cap": 912054355842
+    },
+    {
+      "symbol": "kBONK",
+      "timestamp_ms": "1797958349000",
+      "mark_price": 0.001875,
+      "oracle_price": 0.001877,
+      "prev_day_mark_price": 0.001912,
+      "open_interest": 17884700,
+      "day_volume_usd": 7130.66,
+      "day_volume_base": 3765100,
+      "current_funding_rate": 0.00106666666667,
+      "eight_hour_funding_rate": 0.00853333333333,
+      "annualized_funding_rate": 9.344,
+      "circulating_supply": 87994390841.16978,
+      "market_cap": 165165471.6088757
+    },
+    {
+      "symbol": "AAPL",
+      "timestamp_ms": "1797958349000",
+      "mark_price": 341.75,
+      "oracle_price": 341.73,
+      "prev_day_mark_price": 339.2,
+      "open_interest": 241.13,
+      "day_volume_usd": 67246.76,
+      "day_volume_base": 195.84,
+      "current_funding_rate": 0.000585223116313,
+      "eight_hour_funding_rate": 0.0046817849305,
+      "annualized_funding_rate": 5.1265544989,
+      "circulating_supply": 14594180000,
+      "market_cap": 4987269131400
+    },
+    {
+      "symbol": "ETH",
+      "timestamp_ms": "1797958349000",
+      "mark_price": 1470.4,
+      "oracle_price": 1470.6,
+      "prev_day_mark_price": 1485.9,
+      "open_interest": 7341.794,
+      "day_volume_usd": 1756272.4,
+      "day_volume_base": 1192.056,
+      "current_funding_rate": 0.00122415669206,
+      "eight_hour_funding_rate": 0.00979325353645,
+      "annualized_funding_rate": 10.7236126224,
+      "circulating_supply": 122058930.79155314,
+      "market_cap": 179499863622.05804
+    },
+    {
+      "symbol": "USDJPY",
+      "timestamp_ms": "1797958349000",
+      "mark_price": 161.581,
+      "oracle_price": 161.627,
+      "prev_day_mark_price": 161.589,
+      "open_interest": 121691.082,
+      "day_volume_usd": 41294.9,
+      "day_volume_base": 255.634,
+      "current_funding_rate": 0,
+      "eight_hour_funding_rate": 0,
+      "annualized_funding_rate": 0,
+      "circulating_supply": null,
+      "market_cap": null
+    },
+    {
+      "symbol": "NEAR",
+      "timestamp_ms": "1797958349000",
+      "mark_price": 2.0726,
+      "oracle_price": 2.0747,
+      "prev_day_mark_price": 2.2079,
+      "open_interest": 154592,
+      "day_volume_usd": 92584.77,
+      "day_volume_base": 43446,
+      "current_funding_rate": -0.0010307504262,
+      "eight_hour_funding_rate": -0.00824600340957,
+      "annualized_funding_rate": -9.02937373347,
+      "circulating_supply": 1306677554,
+      "market_cap": 2710963921.2838
+    },
+    {
+      "symbol": "GOLD",
+      "timestamp_ms": "1797958349000",
+      "mark_price": 3597.6,
+      "oracle_price": 3596.3,
+      "prev_day_mark_price": 3628.2,
+      "open_interest": 21.596,
+      "day_volume_usd": 48616.55,
+      "day_volume_base": 13.525,
+      "current_funding_rate": 0.00061500877128,
+      "eight_hour_funding_rate": 0.00492007017024,
+      "annualized_funding_rate": 5.38747683641,
+      "circulating_supply": null,
+      "market_cap": null
+    },
+    {
+      "symbol": "SOL",
+      "timestamp_ms": "1797958349000",
+      "mark_price": 57.5,
+      "oracle_price": 57.5,
+      "prev_day_mark_price": 57.77,
+      "open_interest": 228818.43,
+      "day_volume_usd": 5950669.1,
+      "day_volume_base": 102630.22,
+      "current_funding_rate": 0.00136946859903,
+      "eight_hour_funding_rate": 0.0109557487923,
+      "annualized_funding_rate": 11.9965449275,
+      "circulating_supply": 587296838.8226068,
+      "market_cap": 33769568232.299892
+    }
+  ],
+  "views": [
+    {
+      "symbol": "BTC",
+      "slot": 484672979,
+      "markPrice": {
+        "price": 45391,
+        "slot": 484672979
+      },
+      "currentFundingRatePercentage": 0.0012557555462536626,
+      "fundingIntervalSeconds": 3600,
+      "fundingPeriodSeconds": 28800,
+      "openInterest": {
+        "value": 5221286,
+        "decimals": 4,
+        "ui": "522.1286"
+      }
+    },
+    {
+      "symbol": "kBONK",
+      "slot": 484672979,
+      "markPrice": {
+        "price": 0.001875,
+        "slot": 484672979
+      },
+      "currentFundingRatePercentage": 0.0010666666666666667,
+      "fundingIntervalSeconds": 3600,
+      "fundingPeriodSeconds": 28800,
+      "openInterest": {
+        "value": 17884700,
+        "decimals": 0,
+        "ui": "17884700"
+      }
+    },
+    {
+      "symbol": "AAPL",
+      "slot": 484672979,
+      "markPrice": {
+        "price": 341.75,
+        "slot": 484672979
+      },
+      "currentFundingRatePercentage": 0.0005852231163130944,
+      "fundingIntervalSeconds": 3600,
+      "fundingPeriodSeconds": 28800,
+      "openInterest": {
+        "value": 241130,
+        "decimals": 3,
+        "ui": "241.130"
+      }
+    },
+    {
+      "symbol": "ETH",
+      "slot": 484672979,
+      "markPrice": {
+        "price": 1470.4,
+        "slot": 484672979
+      },
+      "currentFundingRatePercentage": 0.0012241566920565832,
+      "fundingIntervalSeconds": 3600,
+      "fundingPeriodSeconds": 28800,
+      "openInterest": {
+        "value": 7341794,
+        "decimals": 3,
+        "ui": "7341.794"
+      }
+    },
+    {
+      "symbol": "USDJPY",
+      "slot": 484672979,
+      "markPrice": {
+        "price": 161.584,
+        "slot": 484672979
+      },
+      "currentFundingRatePercentage": 0,
+      "fundingIntervalSeconds": 3600,
+      "fundingPeriodSeconds": 28800,
+      "openInterest": {
+        "value": 121691082,
+        "decimals": 3,
+        "ui": "121691.082"
+      }
+    },
+    {
+      "symbol": "NEAR",
+      "slot": 484672979,
+      "markPrice": {
+        "price": 2.0726,
+        "slot": 484672979
+      },
+      "currentFundingRatePercentage": -0.0011579658400077198,
+      "fundingIntervalSeconds": 3600,
+      "fundingPeriodSeconds": 28800,
+      "openInterest": {
+        "value": 154592,
+        "decimals": 0,
+        "ui": "154592"
+      }
+    },
+    {
+      "symbol": "GOLD",
+      "slot": 484672979,
+      "markPrice": {
+        "price": 3597.6,
+        "slot": 484672979
+      },
+      "currentFundingRatePercentage": 0.0006115187903046475,
+      "fundingIntervalSeconds": 3600,
+      "fundingPeriodSeconds": 28800,
+      "openInterest": {
+        "value": 21596,
+        "decimals": 3,
+        "ui": "21.596"
+      }
+    },
+    {
+      "symbol": "SOL",
+      "slot": 484672979,
+      "markPrice": {
+        "price": 57.5,
+        "slot": 484672976
+      },
+      "currentFundingRatePercentage": 0.0013913043478260868,
+      "fundingIntervalSeconds": 3600,
+      "fundingPeriodSeconds": 28800,
+      "openInterest": {
+        "value": 22881843,
+        "decimals": 2,
+        "ui": "228818.43"
+      }
+    }
+  ]
+}

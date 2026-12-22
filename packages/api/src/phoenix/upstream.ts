@@ -12,7 +12,7 @@ import type {
 } from './types.js'
 
 export class PhoenixUpstreamError extends Error {
-  constructor(readonly status: number, readonly upstreamBody: string) {
+  constructor(readonly status: number, readonly upstreamBody: string, readonly retryAfter?: string | null) {
     super(`Phoenix upstream failed (${status})`)
   }
 }
@@ -167,7 +167,7 @@ export function createPhoenixUpstream(config: PhoenixConfig) {
 
       if (!res.ok) {
         const upstreamBody = await res.text().catch(() => '')
-        throw new PhoenixUpstreamError(res.status, upstreamBody)
+        throw new PhoenixUpstreamError(res.status, upstreamBody, res.headers.get('retry-after'))
       }
 
       const text = await res.text()

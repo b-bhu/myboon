@@ -1,3 +1,4 @@
+import { discovery } from './discovery.js'
 import { createSolanaRpc } from '@solana/kit'
 import type { RegisterIxInstruction } from '@ellipsis-labs/rise'
 import { compile, wire } from './onboarding.js'
@@ -108,6 +109,39 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
       executionMode: 'solana_instruction_builder',
       depositBuilderAvailable: true,
       withdrawBuilderAvailable: true,
+    })
+  })
+
+  const publicMarkets = discovery(upstream)
+  phoenixRoutes.get('/discovery', async (c) => {
+    c.header('Cache-Control', 'no-store')
+    const payload = await publicMarkets.read()
+    if (!payload) {
+      c.header('Retry-After', '5')
+      return c.json({ code: 'PHOENIX_CATALOG_UNAVAILABLE', retryable: true }, 503)
+    }
+    return c.json(payload)
+  })
+  phoenixRoutes.get('/discovery/icons/:id', async (c) => {
+    const url = publicMarkets.logo(c.req.param('id'))
+    if (!url) return c.notFound()
+    // Stream the approved catalog asset. Browser/CDN caching avoids a second
+    // unbounded map of expired listing IDs in the API process.
+    const icon = await fetch(url, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(upstream.config.requestTimeoutMs),
+    }).catch(() => null)
+    const mime = icon?.headers.get('content-type')
+    if (!icon?.ok || !mime || !/^image\/(svg\+xml|png|webp)(;|$)/i.test(mime)) {
+      await icon?.body?.cancel()
+      return c.notFound()
+    }
+    return new Response(icon.body, {
+      headers: {
+        'Cache-Control': 'public, max-age=3600',
+        'Content-Type': mime,
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+      },
     })
   })
 
