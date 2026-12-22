@@ -12,9 +12,17 @@ h1,#time,small,.detail{font-size:13px;color:var(--dim);font-weight:500}
 #privacy{width:38px;height:38px;display:grid;place-items:center;color:var(--dim)}
 #privacy svg{width:17px}
 #time,#filters{margin-left:auto}
-#total{font-size:39px;font-weight:680;line-height:1.13;letter-spacing:-1.7px}
-#change{color:var(--viridian);font-size:14px;font-weight:600;margin-top:5px}
-#chart{display:block;width:100%;height:clamp(76px,13dvh,128px);margin:8px 0 2px;touch-action:pan-y;cursor:crosshair}
+#total{font-size:32px;font-weight:700;letter-spacing:-.5px;margin-bottom:10px}
+#solQuote{display:flex;align-items:center;gap:7px;min-height:41px;border-top:1px solid var(--border);font-size:14px}
+#solQuote strong{font-weight:600;white-space:nowrap}
+#solMark .coin{width:21px;height:21px}
+#solClose{margin-left:auto;font-size:18px}
+#solTime{font-size:12px}
+#change{font-size:13px;font-weight:600}
+#solQuote.compact{border-color:transparent}
+#solQuote.compact :is(#solClose,#change,#solTime){display:none}
+@media(max-width:365px){#solQuote{gap:4px}#solQuote:has(#solTime:not(:empty)) #solMark{display:none}#solTime{font-size:11px}}
+#chart{display:block;width:100%;height:clamp(76px,12dvh,116px);margin:0 0 2px;touch-action:pan-y;cursor:crosshair}
 #periods{justify-content:space-between;margin:0 -4px}
 #periods button,#filters button,.preset{color:var(--dim);height:36px;border-radius:18px;font-weight:600;font-size:13px;padding:0 12px}
 #periods button[aria-pressed=true],#filters button[aria-pressed=true]{color:var(--gold);background:var(--ground)}
@@ -22,11 +30,10 @@ h2{font-size:18px;letter-spacing:-.4px}
 .holdings{height:54px;margin-top:11px;border-top:1px solid var(--border)}
 #filters button{font-size:12px;height:32px;padding:0 10px}
 #total.rolling{justify-content:flex-start;line-height:1.2}
-#scope.specific{color:var(--scope);font-weight:650}
 #unpin{font-size:21px;color:var(--dim);width:32px;height:36px}
-#chart #trace{stroke:var(--scope)}
-#chart #dot{fill:var(--scope)}
-#shade stop{stop-color:var(--scope)}
+#chart #trace{stroke:var(--trend)}
+#chart #dot{fill:var(--trend)}
+#shade stop{stop-color:var(--trend)}
 #trace,#dot,#shade stop{transition:stroke .18s,fill .18s,stop-color .18s}
 #filters{background:var(--ground);border-radius:24px;padding:3px}
 #filters button[aria-pressed=true]{background:var(--lift)}
@@ -410,12 +417,12 @@ button.equivalent{color:var(--gold);padding-right:14px}
   .heading:first-child{justify-content:flex-start;height:42px}
   #time{display:none}
   #total{position:absolute;right:20px;top:9px;font-size:21px;letter-spacing:-.4px}
-  #change{display:none}
-  #chart{height:calc(100cqh - 54px);margin:0}
+  #solQuote{min-height:28px;border:0}
+  #chart{height:calc(100cqh - 76px);margin:0}
   #periods,.holdings,#mix,#positions{display:none}
 }
 @container summary (height < 86px){
-  #chart{display:none}
+  #chart,#solQuote{display:none}
 }
 @container summary (height < 24px){
   .heading:first-child,#total{display:none}
@@ -444,12 +451,12 @@ button.equivalent{color:var(--gold);padding-right:14px}
 #portfolio .account,#holdingsHead{user-select:none}
 #phone:not(.walletAction) #overview{position:relative;overflow:hidden}
 #overview #chart{transform-origin:100% 0}
-#overview #total,#overview #change{transform-origin:0 0;width:max-content;max-width:100%}
+#overview #total{transform-origin:0 0;width:max-content;max-width:100%}
+#solQuote{transform-origin:0 0}
 #trace{vector-effect:non-scaling-stroke}
 #phone>header{position:relative}
 #miniPortfolio{display:flex;align-items:center;position:absolute;right:44px;top:0;width:auto;max-width:calc(100% - 128px);height:100%;margin:0;gap:8px;opacity:var(--compact,0);transform:translateY(calc(12px * (1 - var(--compact,0))))}
 #miniTotal.rolling{flex:none;font-size:18px;letter-spacing:-.6px}
-#miniChange{font-weight:650;white-space:nowrap;font-size:12px;overflow:hidden;text-overflow:ellipsis}
 #phone .demo{opacity:calc(1 - min(1,var(--compact,0) * 5))}
 #portfolio.scrolling button:active{background:transparent}
 #phone.walletAction #overview,#phone.walletAction #holdingsView,#phone.walletAction #holdingsHead{display:contents}
