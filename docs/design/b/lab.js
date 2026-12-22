@@ -1,7 +1,17 @@
 const $ = id => document.getElementById(id);
-const groups = ['On the wall','New'];
+const groups = ['On the wall','New','Trading'];
 // Each demo owns its gestures and styles. The gallery owns browsing and review.
 const entries = [
+  ['Direction Ticket',2,'Edit the entry or add TP / SL.','Depth percentages compare each price to the $150 midpoint. Take profit and stop loss use percentage moves from your entry, with estimated triggers rounded to $0.05. Clear a field to remove that exit.'],
+  ['Morphing Form',2,'Edit a price or inspect market depth.','Tap or glide over a limit level, or type a price. Market shows estimated fills for each direction. Both holds simulate an order.'],
+  ['Depth Ruler',2,'Drag vertically. Move right for faster steps.','The yellow tick selects a price. Each tick is $0.05. Coral bars show asks, mint bars show bids. The synthetic book stays still while you drag.'],
+  ['Execution Preview',2,'Drag the size to fill successive levels.','Switch between buying and selling. Each column is one level from the same sample book. The bright portion is the quantity used. Estimates exclude fees.'],
+  ['Margin Choice',2,'Switch modes and change initial margin.','Gold is the initial margin. Mint shows the remaining shared collateral in Cross. This illustration assumes a $1,000 account with no other positions.'],
+  ['Position preview',2,'Drag an exit line or edit its price.','Try switching from long to short. The target and stop mirror around the entry price. The example uses one SOL and shows gross changes before fees.'],
+  ['Morphing field',2,'Tap the price to unfold a precision ruler.','Drag the ticks beneath the fixed pointer, type a price or use a preset. Done keeps your edit. Cancel restores the previous price.'],
+  ['Contextual keypad',2,'Switch fields without moving the keys.','Compare margin, leverage and exit presets. The percentage shortcuts use a sample $500 balance. Exit values are price moves.'],
+  ['What-if scrubber',2,'Hold and glide. Release to return to now.','Explore a hypothetical price on a one SOL long or a simplified liquidity range. The pool split illustrates direction only. It is not a position quote.'],
+  ['Expanding choice',2,'Open a pill and choose in place.','The active pill borrows the row while its neighbors step away. Tap outside or press Escape to keep your selection.'],
   ["BStretch",1,"Drag to 20× to see Boon react.","Drag the grip or tap the number to type. The yellow fill reveals Boon at the far end of the track. Switch off the reaction to compare. Compare 7 days with 100 percentage steps. Try it for leverage, a partial close, swap size, pool width, a spending limit or Replay.","Days slider · L8fQ7zxfi6Vjdscz"],
   ["BStack",1,"Sweep across the prints to lift one.","Keep the neighbors in view while bringing one item forward. Try it for related stories, multiple accounts or saved strategies.","Kat Yu · Card fan","https://katyu.me/"],
   ["BOrbit",1,"Turn the dial to change your share.","A long circular path fits into a small square. Try balance allocation, splitting a deposit or tracking a target.","Circular sizing · zm-VmBLQAkmvEZi1"],
@@ -42,7 +52,7 @@ const cards = new Map();
 const key = 'myboon.lab.bookmarks.v1';
 let saved = new Set();
 try { saved = new Set(JSON.parse(localStorage.getItem(key) || '[]').filter(n=>entries.some(([name])=>name===n))); } catch {}
-let group = 0, current = '', showingSaved = false;
+let group = location.search === '?trading' && (!location.hash || location.hash==='#grid') ? 2 : 0, current = '', showingSaved = false;
 const dialog = document.querySelector('dialog');
 function mount(name) {
   const demo = document.createElement('div');
@@ -84,6 +94,7 @@ function bookmark(name) {
 }
 for(const [name,g,hint] of entries) {
   const card=document.createElement('article');
+  if(name==='Direction Ticket')card.classList.add('ticket-study');
   card.innerHTML=`<div class="caption"><h2>${name}</h2><div class="tools"></div></div>
     <div class="stage"></div><p class="hint">${hint}</p>`;
   for(const [action,title,fn] of [['reset','Reset',()=>mount(name)],['save','Save',()=>bookmark(name)],['expand','Focus',()=>focusDemo(name)]]) {
@@ -177,7 +188,7 @@ dialog.onclick=e=>{
   if(e.target===dialog && (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom)) dialog.close();
 };
 window.addEventListener('DOMContentLoaded',()=>{
-  const id=location.hash.slice(1);
+  const id=decodeURIComponent(location.hash.slice(1));
   if(cards.has(id))focusDemo(id);
 });
 

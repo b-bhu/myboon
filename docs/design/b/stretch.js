@@ -10,12 +10,16 @@
   const clamp = (x,lo=0,hi=1)=>Math.min(hi,Math.max(lo,x));
   const motion=()=>!matchMedia('(prefers-reduced-motion:reduce)').matches;
 
-  window.registerB('BStretch',root=>{
+  const artwork=new URL('boon-shock.png',document.currentScript.src).href;
+  // The gallery supplies no options. Embedded tickets can use leverage alone.
+  function renderStretch(root,options){
+
     const modes=[
       {label:'Leverage',lo:1,hi:20,value:5,unit:'×',detail:n=>'$100 margin  ·  $'+(100*n).toLocaleString('en-US')+' exposure'},
       {label:'Days',lo:1,hi:7,value:2,unit:' days',detail:n=>n===1?'Last 24 hours':'Last '+n*24+' hours'},
       {label:'Share',lo:0,hi:100,value:40,unit:'%',detail:n=>n*5+' of 500 USDC'}
     ];
+    if(options)Object.assign(modes[0],{hi:options.max,value:options.value});
     root.innerHTML=`<style>${base}
       section{margin:auto;max-width:352px;text-align:center}
       .rail{margin:0 0 17px;position:relative;background:var(--walletCore);border-radius:40px;padding:5px;height:62px;touch-action:pan-y;user-select:none;cursor:ew-resize;box-shadow:inset 0 1px 4px #031f2c80}
@@ -48,7 +52,7 @@
       .limit{position:absolute;right:66px;display:none;pointer-events:none;font-size:13px;font-weight:700}
       .bar.has-boon.at-max .limit{display:block}
     </style><section><div class="reaction"><button class="switch" role="switch" aria-checked="true">Boon reaction</button></div><div class="rail">
-      <div class="max"></div><div class="bar"><div class="peek" aria-hidden="true"><img alt="" draggable="false" src="boon-shock.png"></div><span class="limit" aria-hidden="true">Max leverage</span><button class="number"><span></span><span></span></button><input hidden inputmode="numeric" maxlength="3"></div>
+      <div class="max"></div><div class="bar"><div class="peek" aria-hidden="true"><img alt="" draggable="false" src="${artwork}"></div><span class="limit" aria-hidden="true">Max leverage</span><button class="number"><span></span><span></span></button><input hidden inputmode="numeric" maxlength="3"></div>
       <div tabindex="0" role="slider" style="position:absolute;inset:0;border-radius:40px;pointer-events:none"></div>
     </div><p></p><footer>${modes.map(m=>'<button>'+m.label+'</button>').join('')}</footer></section>`;
     const $=s=>root.querySelector(s);
@@ -99,7 +103,7 @@
       number.setAttribute('aria-label','Edit '+n+unit);
       slider.setAttribute('aria-valuenow',n);
       react();
-      $('p').textContent=m.detail(n);
+      if(options)options.onChange(n);else $('p').textContent=m.detail(n);
     }
     function choose(i){
       m=modes[i];last='';toggle.hidden=i!==0;
@@ -153,8 +157,24 @@
       else if(d.edit)edit();
       else if(d.track)draw(Math.round(m.lo+clamp((e.clientX-d.left)/d.span)*(m.hi-m.lo)));
     };
+    if(options){
+      const style=document.createElement('style');
+      style.textContent=`
+        section{max-width:none}
+        .reaction,p,footer{display:none}
+        .rail{margin:0;height:var(--stretch-height,46px);padding:4px}
+        .max,.bar,.number{height:calc(var(--stretch-height,46px) - 8px);min-height:0}
+        .number{font-size:18px}
+        .peek img{width:44px;height:36px}
+        .limit{right:55px}
+      `;
+      root.append(style);
+    }
     choose(0);
-  });
+  }
+  window.mountBStretch=(host,options)=>renderStretch(host.attachShadow({mode:'open'}),options);
+  if(!window.registerB)return;
+  window.registerB('BStretch',renderStretch);
 
   window.registerB('BLens',root=>{
     const data=[15,25,20,30,12,32,46,19,26,30,50,72,45,59,35,29,41,38,32,57,62,78,82,61,49,45,55,62,52,33,27];

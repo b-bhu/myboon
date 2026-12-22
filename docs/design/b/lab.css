@@ -44,6 +44,9 @@ body:has(dialog[open]){overflow:hidden}
 #close{margin-left:auto}
 #focus article{border:none}
 #focus .stage{min-height:300px}
+/* Opening one editor should leave its neighbors' controls in place. */
+#grid .ticket-study .stage{align-items:start}
+#grid{scroll-margin-top:12px}
 #focus .expand{display:none}
 #note{border-top:1px solid var(--border);padding:18px 22px 22px;margin:0;font-size:14px}
 @media(hover:hover){
@@ -74,3 +77,5 @@ body:has(dialog[open]){overflow:hidden}
 #note :is(a,span){display:block;margin-top:12px;color:var(--gold);font-size:13px;overflow-wrap:anywhere}
 @media(max-width:700px){nav{justify-content:flex-start;gap:18px}nav span{display:inline}#mix{font-size:13px}}
 @media(max-width:380px){nav{gap:12px}nav span{display:none}}
+@media(max-width:490px){nav{justify-content:space-between;gap:4px}nav span{display:none}#mix{margin-left:0}}
+@media(max-width:380px){nav button{font-size:12px}#mix .icon{display:none}.caption h2{font-size:15px}}
