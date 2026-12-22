@@ -60,7 +60,7 @@ const TRADERS = [
       'JUP-PERP': [conditional('tp-2', 'take_profit', '2')],
     },
   },
-  // No traderPdaIndex / traderSubaccountIndex: list index and 0.
+  // No traderPdaIndex / traderSubaccountIndex: primary portfolio and cross.
   {
     positions: [{ symbol: 'BTC-PERP', positionSize: '-0.5', entryPrice: '30000' }],
     limitOrders: {
@@ -90,7 +90,7 @@ test('toPhoenixOrders lists conditional TP and SL orders joined to their positio
       conditionalOrderIndex: null,
       executionDirection: null,
       canCancel: false,
-      traderPdaIndex: 1,
+      traderPdaIndex: 0,
       traderSubaccountIndex: 0,
     },
     {

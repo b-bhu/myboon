@@ -1,3 +1,8 @@
+import { createSolanaRpc } from '@solana/kit'
+import type { RegisterIxInstruction } from '@ellipsis-labs/rise'
+import { compile, wire } from './onboarding.js'
+import { check, IntentError, discover, registeredBuilder } from './accounts.js'
+import { foundation, checkWithdrawal, simulateIntent } from './foundation.js'
 import { Hono } from 'hono'
 import { OrderFlags } from '@ellipsis-labs/rise'
 import {
@@ -36,6 +41,51 @@ import type { PhoenixUpstream } from './upstream.js'
 import { upstreamErrorPayload, upstreamProxyStatusCode, upstreamStatusCode } from './upstream.js'
 import type { NormalizedPhoenixMarket } from './types.js'
 
+export function checkProtection(
+  builder: Exclude<ReturnType<typeof parsePositionConditionalOrderBody>, { response: Response }>,
+  positionLots: string | undefined,
+  size: bigint | null,
+  market: { baseLotsDecimals: number; tickSize: number },
+  stats: { markPrice: number | null; receivedAt: number } | undefined,
+) {
+  const sign = builder.positionSide === 'long' ? 1 : -1
+  check(positionLots && /^-?\d+$/.test(positionLots), 'POSITION_OR_EXIT_MISMATCH')
+  const confirmed = BigInt(positionLots) * BigInt(sign)
+  check(confirmed > 0n, 'POSITION_OR_EXIT_MISMATCH')
+  const mark = stats?.markPrice
+  check(
+    mark && mark > 0 && Number.isFinite(mark) && stats && Math.abs(Date.now() - stats.receivedAt) <= 10000,
+    'MARK_UNAVAILABLE',
+    503,
+  )
+  const scale = 10 ** market.baseLotsDecimals
+  check(
+    Number.isSafeInteger(market.tickSize) &&
+      market.tickSize > 0 &&
+      Number.isInteger(market.baseLotsDecimals) &&
+      Math.abs(market.baseLotsDecimals) <= 12,
+    'MARKET_PRECISION',
+  )
+  for (const [price, direction] of [
+    [builder.takeProfitPriceUsd, sign],
+    [builder.stopLossPriceUsd, -sign],
+  ] as const) {
+    if (price === null) continue
+    const ticks = (Number(price) * 1e6) / (market.tickSize * scale)
+    check(
+      Number.isSafeInteger(Math.round(ticks)) &&
+        Math.round(ticks) > 0 &&
+        (Math.round(ticks) * market.tickSize * scale) / 1e6 === Number(price),
+      'OFF_TICK',
+    )
+    check((Number(price) - mark) * direction > 0, 'POSITION_OR_EXIT_MISMATCH')
+  }
+  if (builder.baseUnits !== null)
+    check(size !== null && Number(size) / scale === Number(builder.baseUnits), 'OFF_LOT')
+  if (size !== null) check(size > 0n && size <= confirmed, 'INVALID_EXIT_SIZE')
+  else check(builder.sizePercent && confirmed * BigInt(builder.sizePercent) >= 100n, 'INVALID_EXIT_SIZE')
+}
+
 const SUPPORTED_CANDLE_INTERVALS = new Set(['1m', '5m', '15m', '30m', '1h', '4h', '1d'])
 
 export interface PhoenixRoutesOptions {
@@ -46,6 +96,7 @@ export interface PhoenixRoutesOptions {
 export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
   const { upstream } = options
   const phoenixRoutes = new Hono()
+  phoenixRoutes.route('/v2', foundation(upstream))
 
   // GET /perps/phoenix/health
   phoenixRoutes.get('/health', (c) => {
@@ -142,7 +193,9 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
     appendOptionalQuery(params, 'orderStatus', c.req.query('orderStatus'))
 
     try {
-      const raw = await upstream.fetchJson<unknown>(`/trader/${encodeURIComponent(authority)}/order-history?${params.toString()}`)
+      const raw = await upstream.fetchJson<unknown>(
+        `/trader/${encodeURIComponent(authority)}/order-history?${params.toString()}`,
+      )
       const rawRecord = asRecordLoose(raw)
       return c.json({
         venueId: 'phoenix',
@@ -155,7 +208,10 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
         raw,
       })
     } catch (err) {
-      console.error(`[api] Phoenix order history ${authority} unavailable:`, err instanceof Error ? err.message : err)
+      console.error(
+        `[api] Phoenix order history ${authority} unavailable:`,
+        err instanceof Error ? err.message : err,
+      )
       return c.json(upstreamErrorPayload(err, 'Phoenix order history unavailable'), upstreamProxyStatusCode(err))
     }
   })
@@ -177,7 +233,9 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
     appendOptionalQuery(params, 'cursor', c.req.query('cursor'))
 
     try {
-      const raw = await upstream.fetchJson<unknown>(`/trader/${encodeURIComponent(authority)}/trades-history?${params.toString()}`)
+      const raw = await upstream.fetchJson<unknown>(
+        `/trader/${encodeURIComponent(authority)}/trades-history?${params.toString()}`,
+      )
       const rawRecord = asRecordLoose(raw)
       return c.json({
         venueId: 'phoenix',
@@ -190,7 +248,10 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
         raw,
       })
     } catch (err) {
-      console.error(`[api] Phoenix trade history ${authority} unavailable:`, err instanceof Error ? err.message : err)
+      console.error(
+        `[api] Phoenix trade history ${authority} unavailable:`,
+        err instanceof Error ? err.message : err,
+      )
       return c.json(upstreamErrorPayload(err, 'Phoenix trade history unavailable'), upstreamProxyStatusCode(err))
     }
   })
@@ -209,7 +270,9 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
     appendOptionalQuery(params, 'prevCursor', c.req.query('prevCursor'))
 
     try {
-      const raw = await upstream.fetchJson<unknown>(`/trader/${encodeURIComponent(authority)}/collateral-history?${params.toString()}`)
+      const raw = await upstream.fetchJson<unknown>(
+        `/trader/${encodeURIComponent(authority)}/collateral-history?${params.toString()}`,
+      )
       const rawRecord = asRecordLoose(raw)
       return c.json({
         venueId: 'phoenix',
@@ -222,8 +285,14 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
         raw,
       })
     } catch (err) {
-      console.error(`[api] Phoenix collateral history ${authority} unavailable:`, err instanceof Error ? err.message : err)
-      return c.json(upstreamErrorPayload(err, 'Phoenix collateral history unavailable'), upstreamProxyStatusCode(err))
+      console.error(
+        `[api] Phoenix collateral history ${authority} unavailable:`,
+        err instanceof Error ? err.message : err,
+      )
+      return c.json(
+        upstreamErrorPayload(err, 'Phoenix collateral history unavailable'),
+        upstreamProxyStatusCode(err),
+      )
     }
   })
 
@@ -247,7 +316,10 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
       })
     } catch (err) {
       console.error('[api] Phoenix invite activation unavailable:', err instanceof Error ? err.message : err)
-      return c.json(upstreamErrorPayload(err, 'Phoenix invite activation unavailable'), upstreamProxyStatusCode(err))
+      return c.json(
+        upstreamErrorPayload(err, 'Phoenix invite activation unavailable'),
+        upstreamProxyStatusCode(err),
+      )
     }
   })
 
@@ -260,7 +332,10 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
     if (missing.length > 0) return c.json(missingFieldsPayload(missing), 400)
 
     try {
-      const raw = await upstream.fetchJson<unknown>('/v1/invite/activate-with-referral', { method: 'POST', body: parsed.body })
+      const raw = await upstream.fetchJson<unknown>('/v1/invite/activate-with-referral', {
+        method: 'POST',
+        body: parsed.body,
+      })
       const rawRecord = asRecordLoose(raw)
       return c.json({
         venueId: 'phoenix',
@@ -271,7 +346,10 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
       })
     } catch (err) {
       console.error('[api] Phoenix referral activation unavailable:', err instanceof Error ? err.message : err)
-      return c.json(upstreamErrorPayload(err, 'Phoenix referral activation unavailable'), upstreamProxyStatusCode(err))
+      return c.json(
+        upstreamErrorPayload(err, 'Phoenix referral activation unavailable'),
+        upstreamProxyStatusCode(err),
+      )
     }
   })
 
@@ -306,7 +384,10 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
       return c.json(sdkInstructionBuilderResponse('place_market_order', endpoint, raw))
     } catch (err) {
       console.error('[api] Phoenix market order builder unavailable:', err instanceof Error ? err.message : err)
-      return c.json(upstreamErrorPayload(err, 'Phoenix market order builder unavailable'), upstreamProxyStatusCode(err))
+      return c.json(
+        upstreamErrorPayload(err, 'Phoenix market order builder unavailable'),
+        upstreamProxyStatusCode(err),
+      )
     }
   })
 
@@ -341,7 +422,10 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
       return c.json(sdkInstructionBuilderResponse('place_limit_order', endpoint, raw))
     } catch (err) {
       console.error('[api] Phoenix limit order builder unavailable:', err instanceof Error ? err.message : err)
-      return c.json(upstreamErrorPayload(err, 'Phoenix limit order builder unavailable'), upstreamProxyStatusCode(err))
+      return c.json(
+        upstreamErrorPayload(err, 'Phoenix limit order builder unavailable'),
+        upstreamProxyStatusCode(err),
+      )
     }
   })
 
@@ -361,8 +445,14 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
       const raw = await upstream.fetchJson<unknown>(endpoint, { method: 'POST', body: parsed.body })
       return c.json(instructionBuilderResponse('cancel_conditional_order', endpoint, raw))
     } catch (err) {
-      console.error('[api] Phoenix conditional cancel builder unavailable:', err instanceof Error ? err.message : err)
-      return c.json(upstreamErrorPayload(err, 'Phoenix conditional cancel builder unavailable'), upstreamProxyStatusCode(err))
+      console.error(
+        '[api] Phoenix conditional cancel builder unavailable:',
+        err instanceof Error ? err.message : err,
+      )
+      return c.json(
+        upstreamErrorPayload(err, 'Phoenix conditional cancel builder unavailable'),
+        upstreamProxyStatusCode(err),
+      )
     }
   })
 
@@ -374,9 +464,25 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
     const builder = parsePositionConditionalOrderBody(parsed.body)
     if ('response' in builder) return builder.response
 
-    const endpoint = 'sdk:ixs.buildPlacePositionConditionalOrder:raw'
+    const endpoint = 'sdk:ixs.buildPlacePositionConditionalOrder:flight'
     try {
-      const client = upstream.getRawSdkClient()
+      const client = upstream.getSdkClient()
+      const [state, flightBuilder] = await Promise.all([
+        discover(upstream, builder.authority),
+        registeredBuilder(upstream),
+      ])
+      const position =
+        'accounts' in state && builder.traderPdaIndex === 0
+          ? state.accounts
+              .find((a) => a.subaccountIndex === builder.traderSubaccountIndex)
+              ?.positions.find((p) => p.symbol === builder.symbol)
+          : null
+      await client.exchange.ready()
+      const market = client.exchange.market(builder.symbol)
+      check(market, 'MARKET_UNAVAILABLE', 503)
+      const stats = (await upstream.getMarketStats([builder.symbol])).get(builder.symbol)
+      const size = await resolvePositionConditionalSize(client, builder.symbol, builder)
+      checkProtection(builder, position?.basePositionLots, size.sizeBaseLots, market, stats)
       const { greaterTriggerOrder, lessTriggerOrder } = await positionConditionalTriggers(
         client,
         builder.symbol,
@@ -384,7 +490,6 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
         builder.takeProfitPriceUsd,
         builder.stopLossPriceUsd,
       )
-      const size = await resolvePositionConditionalSize(client, builder.symbol, builder)
       const setupIxs = await buildMissingConditionalOrdersAccountIxs(client, builder)
       const placeIx = await client.ixs.buildPlacePositionConditionalOrder({
         authority: builder.authority,
@@ -398,10 +503,21 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
         traderSubaccountIndex: builder.traderSubaccountIndex,
       })
       const raw = setupIxs.length > 0 ? [...setupIxs, placeIx] : placeIx
-      return c.json(sdkInstructionBuilderResponse('place_position_conditional_order', endpoint, raw))
+      return c.json({
+        ...sdkInstructionBuilderResponse('place_position_conditional_order', endpoint, raw),
+        builder: flightBuilder,
+        settlement: 'pending',
+      })
     } catch (err) {
-      console.error('[api] Phoenix position conditional builder unavailable:', err instanceof Error ? err.message : err)
-      return c.json(upstreamErrorPayload(err, 'Phoenix position conditional builder unavailable'), upstreamProxyStatusCode(err))
+      if (err instanceof IntentError) return c.json({ code: err.code }, err.status)
+      console.error(
+        '[api] Phoenix position conditional builder unavailable:',
+        err instanceof Error ? err.message : err,
+      )
+      return c.json(
+        upstreamErrorPayload(err, 'Phoenix position conditional builder unavailable'),
+        upstreamProxyStatusCode(err),
+      )
     }
   })
 
@@ -414,6 +530,11 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
     if (builder.response) return builder.response
 
     try {
+      if (builder.input.traderPdaIndex || builder.input.traderSubaccountIndex)
+        return c.json({ code: 'USE_V2_TRANSFER' }, 422)
+      const state = await discover(upstream, String(builder.input.authority))
+      const cross = 'accounts' in state ? state.accounts.find((a) => a.subaccountIndex === 0) : null
+      if (!cross || state.status !== 'ready') return c.json({ code: 'TRADER_NOT_READY' }, 409)
       const raw = await upstream.getSdkClient().ixs.buildDepositIxs(builder.input as never)
       return c.json(sdkInstructionBuilderResponse('deposit', '/tx/deposit', raw))
     } catch (err) {
@@ -431,11 +552,31 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
     if (builder.response) return builder.response
 
     try {
+      if (builder.input.traderPdaIndex || builder.input.traderSubaccountIndex)
+        return c.json({ code: 'USE_V2_TRANSFER' }, 422)
+      const state = await discover(upstream, String(builder.input.authority))
+      const cross = 'accounts' in state ? state.accounts.find((a) => a.subaccountIndex === 0) : null
+      if (!cross || state.status !== 'ready') return c.json({ code: 'TRADER_NOT_READY' }, 409)
+      check('accounts' in state, 'TRADER_NOT_READY', 409)
+      checkWithdrawal(state, builder.input.amount as bigint)
       const raw = await upstream.getSdkClient().ixs.buildWithdrawIxs(builder.input as never)
-      return c.json(sdkInstructionBuilderResponse('withdraw', '/tx/withdraw', raw))
+      const bundle = sdkInstructionBuilderResponse('withdraw', '/tx/withdraw', raw)
+      const rpc = createSolanaRpc(upstream.config.rpcUrl)
+      const lifetime = (await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send()).value
+      await simulateIntent(
+        rpc,
+        wire(compile(state.authority, bundle.instructions as RegisterIxInstruction[], lifetime)),
+        state.slot,
+        true,
+      )
+      return c.json(bundle)
     } catch (err) {
+      if (err instanceof IntentError) return c.json({ code: err.code }, err.status)
       console.error('[api] Phoenix withdraw builder unavailable:', err instanceof Error ? err.message : err)
-      return c.json(upstreamErrorPayload(err, 'Phoenix withdraw builder unavailable'), upstreamProxyStatusCode(err))
+      return c.json(
+        upstreamErrorPayload(err, 'Phoenix withdraw builder unavailable'),
+        upstreamProxyStatusCode(err),
+      )
     }
   })
 
@@ -446,11 +587,14 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
 
     const interval = c.req.query('interval') ?? '1h'
     if (!SUPPORTED_CANDLE_INTERVALS.has(interval)) {
-      return c.json({
-        error: 'Unsupported Phoenix candle interval',
-        code: 'UNSUPPORTED_INTERVAL',
-        supportedIntervals: [...SUPPORTED_CANDLE_INTERVALS],
-      }, 400)
+      return c.json(
+        {
+          error: 'Unsupported Phoenix candle interval',
+          code: 'UNSUPPORTED_INTERVAL',
+          supportedIntervals: [...SUPPORTED_CANDLE_INTERVALS],
+        },
+        400,
+      )
     }
 
     try {
@@ -465,7 +609,9 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
 
       const cacheKey = params.toString()
       const raw = await upstream.getCandles(cacheKey)
-      const candles = raw.data.map(normalizeCandle).filter((candle): candle is NonNullable<ReturnType<typeof normalizeCandle>> => candle !== null)
+      const candles = raw.data
+        .map(normalizeCandle)
+        .filter((candle): candle is NonNullable<ReturnType<typeof normalizeCandle>> => candle !== null)
       return c.json(candles)
     } catch (err) {
       console.error(`[api] Phoenix candles ${venueSymbol} unavailable:`, err instanceof Error ? err.message : err)

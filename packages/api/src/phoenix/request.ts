@@ -303,6 +303,11 @@ export function parseSdkOrderBuilderBody(body: Record<string, unknown>, kind: 'm
     return { response: Response.json({ error: 'Invalid side', code: 'INVALID_SIDE', field: 'side' }, { status: 400 }) }
   }
 
+  // Existing mobile clients omit mode. Never accept a V2 intent on a
+  // legacy path that defaults account indexes to cross.
+  if (['marginMode','marginUsdc','leverage','tpSl','takeProfit','stopLoss','takeProfitPriceUsd','stopLossPriceUsd'].some(k=>body[k]!=null)) {
+    return { response: Response.json({code:'USE_V2_ORDER'}, {status:422}) }
+  }
   const quantitySource = body.quantity ?? body.baseUnits ?? body.baseQuantity ?? body.numBaseUnits
   const quantity = parseFiniteJsonNumber(quantitySource)
   if (quantity === null || quantity <= 0) {
@@ -410,7 +415,10 @@ export function parsePositionConditionalOrderBody(body: Record<string, unknown>)
 
   const sizePercentSource = baseUnitsValue === null && sizeBaseLotsValue === null ? body.sizePercent ?? 100 : body.sizePercent
   const sizePercent = isBlankInput(sizePercentSource) ? null : parseNonNegativeInteger(sizePercentSource)
-  if (sizePercent !== null && (sizePercent < 1 || sizePercent > 100)) {
+  const invalidPercent = sizePercent === null
+    ? !isBlankInput(sizePercentSource) || (baseUnitsValue === null && sizeBaseLotsValue === null)
+    : sizePercent < 1 || sizePercent > 100
+  if (invalidPercent) {
     return { response: Response.json({ error: 'Invalid sizePercent', code: 'INVALID_SIZE_PERCENT', field: 'sizePercent' }, { status: 400 }) }
   }
   if ((baseUnitsValue !== null || sizeBaseLotsValue !== null) && sizePercent !== null) {

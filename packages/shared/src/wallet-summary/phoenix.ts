@@ -40,6 +40,7 @@ function statusText(value: unknown): string {
 }
 
 function worstRiskLabel(traders: PhoenixTraderRecord[]): string {
+  if (traders.some((t) => t.marginUnavailable === true)) return '--';
   const order = ['Safe', 'At Risk', 'Cancellable', 'Liquidatable', 'Backstop Liquidatable', 'High Risk'];
   let worst = 'Safe';
   for (const trader of traders) {
@@ -56,6 +57,7 @@ function worstRiskLabel(traders: PhoenixTraderRecord[]): string {
  * and USD-lots convention PhoenixProfileScreen's own (unexported) summary
  * uses, summed across every trader record for this authority.
  *
+ * A V1 account with unavailable margin invalidates the portfolio total.
  * A wallet with zero trader-PDA records (never traded on Phoenix) is a
  * legitimate $0, not a failure — mirrors the same `records.length > 0` check
  * PhoenixProfileScreen's own `worstRiskLabel` uses for the same reason.
@@ -67,6 +69,7 @@ function worstRiskLabel(traders: PhoenixTraderRecord[]): string {
  */
 export function sumPhoenixPortfolioValue(traders: unknown[]): number | null {
   if (traders.length === 0) return 0;
+  if (traders.some((t) => asRecord(t)?.marginUnavailable === true)) return null;
   const values = traders
     .map((trader) => toUsd(asRecord(trader)?.portfolioValue))
     .filter((value): value is number => value !== null);
@@ -118,6 +121,7 @@ export function toUsd(input: unknown): number | null {
 }
 
 export function sumUsd(records: PhoenixTraderRecord[], key: string): number | null {
+  if (key !== 'collateralBalance' && records.some((r) => r.marginUnavailable === true)) return null;
   const values = records
     .map((record) => toUsd(record[key]))
     .filter((value): value is number => value !== null);

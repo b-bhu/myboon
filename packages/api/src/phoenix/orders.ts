@@ -1,0 +1,385 @@
+import {
+  computeProjectedLiquidation,
+  normalizeMarketParams,
+  buildReallocTraderIx,
+  MarginType,
+  OrderFlags,
+  Side,
+  flight,
+  type ExchangeMarketSnapshot,
+  type OrderbookView,
+} from '@ellipsis-labs/rise'
+import { z } from 'zod'
+import { type Account, check, fresh, registeredBuilder, type snapshot } from './accounts.js'
+import { parseUsdcAmountAtomic } from './request.js'
+import { sdkAuthority, sdkSymbol, serializeSdkInstruction, sdkInstructionBuilderResponse } from './sdk.js'
+import type { PhoenixUpstream } from './upstream.js'
+
+const dollars = z
+  .string()
+  .max(20)
+  .refine((v) => {
+    const a = parseUsdcAmountAtomic(v)
+    return a !== null && a <= BigInt(Number.MAX_SAFE_INTEGER)
+  })
+const index = z.number().int().min(0).max(255)
+export const intentSchema = z
+  .object({
+    authority: z.string(),
+    symbol: z.string().regex(/^[A-Z0-9._-]{1,32}$/),
+    side: z.enum(['long', 'short']),
+    orderType: z.enum(['market', 'limit']),
+    marginMode: z.enum(['cross', 'isolated']),
+    subaccountIndex: index.optional(),
+    marginUsdc: dollars.optional(),
+    leverage: z.number().positive().optional(),
+    notionalUsd: dollars.optional(),
+    limitPrice: dollars.optional(),
+    slippageBps: z.number().int().min(0).max(9999).optional(),
+    reduceOnly: z.boolean().default(false),
+    takeProfit: dollars.optional(),
+    stopLoss: dollars.optional(),
+  })
+  .strict()
+export type Intent = z.infer<typeof intentSchema>
+type State = ReturnType<typeof snapshot>
+
+export function idle(a: Account) {
+  return (
+    !a.positions.length &&
+    !a.orders.length &&
+    !a.triggers.length &&
+    !a.splines.length &&
+    !a.escrowRequests?.length &&
+    !a.spotCollaterals?.some((c) => Number(c.balance) !== 0) &&
+    !Number(a.margin?.lockedDepositRemaining?.ui ?? 0) &&
+    !a.marginError &&
+    a.initialMarginUsd === 0
+  )
+}
+export function selectAccount(accounts: Account[], i: Intent) {
+  const cross = accounts.find((a) => a.subaccountIndex === 0)
+  check(cross, 'NO_CROSS')
+  if (i.marginMode === 'cross') {
+    check(!i.subaccountIndex, 'ACCOUNT_MODE_MISMATCH')
+    return { index: 0, current: cross, cross }
+  }
+  if (i.subaccountIndex !== undefined) {
+    const current = accounts.find((a) => a.subaccountIndex === i.subaccountIndex)
+    check(
+      current && current.subaccountIndex > 0 && current.positions.some((p) => p.symbol === i.symbol),
+      'POSITION_NOT_FOUND',
+    )
+    check(i.reduceOnly, 'USE_MARGIN_TRANSFER_OR_CLOSE')
+    return { index: current.subaccountIndex, current, cross }
+  }
+  check(!i.reduceOnly, 'MISSING_POSITION_ACCOUNT')
+  const free = accounts.find((a) => a.subaccountIndex > 0 && idle(a) && a.depositedUsdc === 0 && a.equityUsd === 0)
+  let n = 1
+  while (accounts.some((a) => a.subaccountIndex === n)) n++
+  check(free || n <= 255, 'NO_FREE_SUBACCOUNT')
+  return { index: free?.subaccountIndex ?? n, current: free, cross }
+}
+
+// Scenario for a newly funded child, assuming one fill at the reference price.
+// There are no other positions, resting orders, funding or spot collateral.
+function isolatedLiquidation(m: ExchangeMarketSnapshot, signedLots: number, ref: number, collateral: number) {
+  const risk = m.riskFactors
+  if (!risk) return null
+  const tickUsd = m.tickSize * 10 ** (m.baseLotsDecimals - 6)
+  const ticks = Math.round(ref / tickUsd)
+  const bps = (raw: number | undefined, percent: number) => String(raw ?? Math.round(percent * 100))
+  const params = normalizeMarketParams({
+    symbol: m.symbol,
+    assetId: m.assetId,
+    tickSize: String(m.tickSize),
+    baseLotDecimals: m.baseLotsDecimals,
+    markPriceTicks: String(ticks),
+    leverageTiers: m.leverageTiers.map((t) => ({
+      upperBoundSize: String(t.maxSizeBaseLots),
+      maxLeverage: String(t.maxLeverage),
+      limitOrderRiskFactorBps: String(t.limitOrderRiskFactor),
+    })),
+    riskFactors: {
+      maintenanceMarginFactorBps: bps(risk.maintenanceBps, risk.maintenance),
+      backstopMarginFactorBps: bps(risk.backstopBps, risk.backstop),
+      highRiskMarginFactorBps: bps(risk.highRiskBps, risk.highRisk),
+    },
+    cancelOrderRiskFactorBps: bps(risk.cancelOrderBps, risk.cancelOrder),
+    upnlRiskFactor: bps(risk.upnlBps, risk.upnl),
+    upnlRiskFactorForWithdrawals: bps(risk.upnlForWithdrawalsBps, risk.upnlForWithdrawals),
+    isolatedOnly: m.isolatedOnly,
+  })
+  const result = computeProjectedLiquidation(
+    {
+      basePositionLots: BigInt(signedLots),
+      virtualQuotePositionLots: -BigInt(signedLots) * BigInt(ticks) * BigInt(m.tickSize),
+      collateralBalanceQuoteLots: BigInt(Math.floor(collateral * 1e6)),
+      visibleOrders: [],
+      limitOrderState: {
+        totalNonReduceOnlyAskBaseLots: 0n,
+        totalReduceOnlyAskBaseLots: 0n,
+        totalNonReduceOnlyBidBaseLots: 0n,
+        totalReduceOnlyBidBaseLots: 0n,
+        lowestAsk: 0n,
+        highestBid: 0n,
+      },
+      portfolioUnsettledFundingQuoteLots: 0n,
+      portfolioDiscountedUnrealizedPnlQuoteLots: 0n,
+      portfolioMaintenanceMarginQuoteLots: 0n,
+      targetDiscountedUnrealizedPnlQuoteLots: 0n,
+      targetMaintenanceMarginQuoteLots: 0n,
+    },
+    params,
+  )
+  return result.liquidationPriceTicks === null ? null : Number(result.liquidationPriceTicks) * tickUsd
+}
+
+// Mirrors Rise 0.16.2 getLeverageConstant / interpolateU64 (internal).
+export function leverageAt(tiers: ExchangeMarketSnapshot['leverageTiers'], lots: number) {
+  const idx = tiers.findIndex((t) => t.maxSizeBaseLots >= BigInt(lots))
+  if (idx < 0) return 1
+  const hi = tiers[idx]
+  if (idx === 0) return hi.maxLeverage
+  const lo = tiers[idx - 1]
+  const ratio = (lots - Number(lo.maxSizeBaseLots)) / Number(hi.maxSizeBaseLots - lo.maxSizeBaseLots)
+  return Math.trunc(lo.maxLeverage + ratio * (hi.maxLeverage - lo.maxLeverage))
+}
+
+// Equivalent to Rise buildTransferCollateralFlow for a cross-to-child transfer.
+export async function fundChild(
+  client: ReturnType<PhoenixUpstream['getSdkClient']>,
+  authority: ReturnType<typeof sdkAuthority>,
+  n: number,
+  amount: bigint,
+) {
+  const traderAccount = await client.pda.getTraderAddress({ authority, traderPdaIndex: 0, subaccountIndex: n })
+  return [
+    buildReallocTraderIx({ payer: authority, trader: authority, traderAccount }),
+    await client.ixs.buildTransferCollateral({
+      authority,
+      traderPdaIndex: 0,
+      srcSubaccountIndex: 0,
+      dstSubaccountIndex: n,
+      amount,
+    }),
+  ]
+}
+
+export function preview(
+  state: State,
+  i: Intent,
+  market: ExchangeMarketSnapshot,
+  book: OrderbookView,
+  feeBps: number,
+) {
+  const { index, current, cross } = selectAccount(state.accounts, i)
+  check(state.authority === i.authority, 'AUTHORITY_MISMATCH')
+  const isolated = index !== 0,
+    buy = i.side === 'long',
+    limit = i.orderType === 'limit'
+  check(
+    market.symbol === i.symbol && book.symbol === i.symbol && market.marketStatus === 'active',
+    'MARKET_UNAVAILABLE',
+  )
+  check(!market.isolatedOnly || isolated || i.reduceOnly, 'ISOLATED_ONLY')
+  fresh(book.slot, state.head)
+  check(
+    (limit && i.limitPrice && i.slippageBps === undefined) ||
+      (!limit && !i.limitPrice && i.slippageBps !== undefined),
+    'PRICE_INPUT',
+  )
+  const decimals = market.baseLotsDecimals,
+    tick = market.tickSize
+  check(
+    Number.isSafeInteger(tick) && tick > 0 && Number.isInteger(decimals) && Math.abs(decimals) <= 12,
+    'MARKET_PRECISION',
+  )
+  const scale = 10 ** decimals
+  const levels = buy ? book.asks : book.bids
+  const top = levels[0]?.[0]
+  check(top > 0 && Number.isFinite(top), 'NO_QUOTE')
+  const reference = limit ? Number(i.limitPrice) : top
+  const rawTicks = (reference * 1e6) / (tick * scale)
+  const bound = limit
+    ? Math.round(rawTicks)
+    : buy
+      ? Math.floor(rawTicks * (1 + i.slippageBps! / 10000) + 1e-8)
+      : Math.ceil(rawTicks * (1 - i.slippageBps! / 10000) - 1e-8)
+  check(Number.isSafeInteger(bound) && bound > 0 && (!limit || Math.abs(rawTicks - bound) < 1e-7), 'OFF_TICK')
+  const price = (bound * tick * scale) / 1e6
+  const existing = current?.positions.find((p) => p.symbol === i.symbol)
+  let lots: number,
+    allocation = 0
+  if (i.reduceOnly) {
+    check(
+      existing &&
+        Number(existing.basePositionLots) * (buy ? 1 : -1) < 0 &&
+        !i.marginUsdc &&
+        !i.leverage &&
+        !i.notionalUsd,
+      'INVALID_CLOSE',
+    )
+    lots = Math.abs(Number(existing.basePositionLots))
+  } else {
+    check(state.status === 'ready', 'RESTRICTED')
+    const caps = state.capabilities.capabilities
+    const access = limit ? caps.placeLimitOrder : caps.placeMarketOrder
+    check(
+      (access.immediate || access.viaColdActivation) &&
+        (caps.riskIncreasingTrade.immediate || caps.riskIncreasingTrade.viaColdActivation),
+      'RESTRICTED',
+    )
+    check(cross.exposureUsd !== null && cross.equityUsd !== null, 'MISSING_MARGIN')
+    if (isolated) {
+      check(i.marginUsdc && i.leverage && i.leverage >= 1 && !i.notionalUsd, 'ISOLATED_SIZE')
+      allocation = Number(i.marginUsdc)
+    } else check(i.notionalUsd && !i.leverage && !i.marginUsdc, 'CROSS_SIZE')
+    const target = isolated ? allocation * i.leverage! : Number(i.notionalUsd)
+    lots = Math.floor((target * scale) / reference + 1e-10)
+  }
+  check(Number.isSafeInteger(lots) && lots > 0, 'BELOW_ONE_LOT')
+  const quantity = lots / scale,
+    notional = quantity * reference
+  const crossing = buy ? price >= top : price <= top
+  if (!limit)
+    check(
+      levels.filter(([p]) => (buy ? p <= price : p >= price)).reduce((a, [, q]) => a + q, 0) >= quantity,
+      'INSUFFICIENT_DEPTH',
+    )
+  const validExit = (v: string, sign: number) =>
+    (Number(v) - reference) * sign * (buy ? 1 : -1) > 0 &&
+    Math.abs((Number(v) * 1e6) / (scale * tick) - Math.round((Number(v) * 1e6) / (scale * tick))) < 1e-7
+  check((!i.takeProfit || validExit(i.takeProfit, 1)) && (!i.stopLoss || validExit(i.stopLoss, -1)), 'EXIT_PRICE')
+  check(!i.takeProfit && !i.stopLoss, 'ATTACHED_EXITS_UNSUPPORTED')
+  const maxNotional = quantity * Math.max(price, reference, top)
+  const exchangeFeeUsd = notional * (crossing ? market.takerFee : market.makerFee)
+  const builderFeeUsd = (notional * feeBps) / 10000
+  const reserve = maxNotional * (Math.max(0, market.takerFee, market.makerFee) + feeBps / 10000)
+  check(Number.isFinite(reserve) && feeBps >= 0, 'FEES_UNAVAILABLE')
+  const sameSymbolOrders = current?.orders.filter((o) => o.symbol === i.symbol).flatMap((o) => o.orders) ?? []
+  const prior =
+    Math.abs(Number(existing?.basePositionLots ?? 0)) +
+    sameSymbolOrders.reduce((n, o) => n + Math.abs(Number(o.sizeRemainingLots)), 0)
+  check(Number.isSafeInteger(prior + lots), 'INVALID_EXPOSURE')
+  const cap = leverageAt(market.leverageTiers, prior + lots)
+  const required = cap > 0 ? maxNotional / cap : null
+  if (!i.reduceOnly) {
+    check(market.leverageTiers.length && required !== null && (!isolated || i.leverage! <= cap), 'LEVERAGE_TIER')
+    check(
+      cross.availableMarginUsd !== null &&
+        cross.availableMarginUsd >= (isolated ? allocation : required + reserve),
+      'INSUFFICIENT_MARGIN',
+    )
+    if (isolated)
+      check(
+        cross.withdrawableUsdc !== null &&
+          allocation <= cross.withdrawableUsdc &&
+          required + reserve <= allocation,
+        'INSUFFICIENT_ALLOCATION',
+      )
+  }
+  const projectedEquity = (isolated ? allocation : (cross.equityUsd ?? 0)) - reserve
+  const projectedExposure = isolated
+    ? notional
+    : cross.exposureUsd === null
+      ? null
+      : cross.exposureUsd -
+        (Math.abs(Number(existing?.basePositionLots ?? 0)) / scale) * reference +
+        (Math.abs(Number(existing?.basePositionLots ?? 0) + (buy ? lots : -lots)) / scale) * reference
+  return {
+    index,
+    create: !current,
+    quantity,
+    price,
+    allocation,
+    notional,
+    protection: 'none',
+    currentLiquidationPrice: i.reduceOnly
+      ? Number(current?.margin?.positions[i.symbol]?.liquidationPrice?.ui) > 0
+        ? Number(current?.margin?.positions[i.symbol]?.liquidationPrice.ui)
+        : null
+      : null,
+    projectedLiquidationPrice:
+      isolated && !i.reduceOnly
+        ? isolatedLiquidation(market, buy ? lots : -lots, reference, projectedEquity)
+        : null,
+    projectedGrossLeverage:
+      !i.reduceOnly && projectedEquity > 0 && projectedExposure !== null
+        ? projectedExposure / projectedEquity
+        : null,
+    projectedFreeMarginUsd:
+      i.reduceOnly || required === null
+        ? null
+        : (isolated ? allocation : cross.availableMarginUsd!) - required - reserve,
+    exchangeFeeUsd,
+    builderFeeUsd,
+    totalFeeUsd: exchangeFeeUsd + builderFeeUsd,
+    settlement: limit ? (crossing ? 'direct_then_pending_if_resting' : 'pending') : 'direct',
+  }
+}
+
+export async function order(up: PhoenixUpstream, state: State, i: Intent, loadBuilder = registeredBuilder) {
+  const client = up.getSdkClient(),
+    authority = sdkAuthority(i.authority),
+    symbol = sdkSymbol(i.symbol)
+  await client.exchange.ready()
+  const [book, builder] = await Promise.all([client.api.orderbook().getOrderbook(symbol), loadBuilder(up)])
+  const market = client.exchange.market(symbol)
+  check(market, 'UNKNOWN_MARKET')
+  const p = preview(state, i, market, book, builder.feeBps)
+  const account = { authority, traderPdaIndex: 0, traderSubaccountIndex: p.index }
+  const instructions = []
+  if (p.create)
+    instructions.push(await client.ixs.buildRegisterTrader({ ...account, marginType: MarginType.Isolated }))
+  if (p.allocation) {
+    instructions.push(
+      await client.ixs.buildSyncParentToChild({
+        traderWallet: authority,
+        traderPdaIndex: 0,
+        traderSubaccountIndex: p.index,
+      }),
+    )
+    instructions.push(...(await fundChild(client, authority, p.index, parseUsdcAmountAtomic(i.marginUsdc!)!)))
+  }
+  const packet = {
+    symbol,
+    baseUnits: p.quantity.toFixed(Math.max(0, market.baseLotsDecimals)),
+    side: i.side === 'long' ? Side.Bid : Side.Ask,
+    orderFlags: i.reduceOnly ? OrderFlags.ReduceOnly : OrderFlags.None,
+  }
+  const input = { ...account, symbol }
+  const price = p.price.toFixed(Math.max(0, 6 - market.baseLotsDecimals))
+  const ix =
+    i.orderType === 'market'
+      ? await client.ixs.buildPlaceMarketOrder({
+          ...input,
+          orderPacket: await client.orderPackets.buildMarketOrderPacket({ ...packet, priceLimitUsd: price }),
+        })
+      : await client.ixs.buildPlaceLimitOrder({
+          ...input,
+          orderPacket: await client.orderPackets.buildLimitOrderPacket({ ...packet, priceUsd: price }),
+        })
+  const trader = await client.pda.getTraderAddress({ authority, traderPdaIndex: 0, subaccountIndex: p.index })
+  const routed = [serializeSdkInstruction(ix)]
+  check(
+    routed.some(
+      (row) =>
+        row.programId === flight.FLIGHT_PROGRAM_ADDRESS &&
+        row.keys.some((k) => k.pubkey === trader) &&
+        row.keys.some((k) => k.pubkey === builder.trader),
+    ),
+    'FLIGHT_ATTRIBUTION_UNVERIFIED',
+    503,
+  )
+  instructions.push(ix)
+  if (i.reduceOnly && p.index)
+    instructions.push(
+      await client.ixs.buildTransferCollateralChildToParent({
+        authority,
+        traderPdaIndex: 0,
+        childSubaccountIndex: p.index,
+      }),
+    )
+  return { account, preview: p, builder, ...sdkInstructionBuilderResponse('order', 'flight', instructions) }
+}
