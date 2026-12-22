@@ -71,7 +71,7 @@ function toPositions(traders: PhoenixTraderRecord[]): WalletPerpPosition[] {
 export function toPhoenixPositionDetails(traders: PhoenixTraderRecord[]): WalletPerpPositionDetail[] {
   const rows: Array<WalletPerpPositionDetail & { sortValueUsd: number }> = []
 
-  for (const [traderIndex, trader] of traders.entries()) {
+  for (const trader of traders) {
     const positions = Array.isArray(trader.positions) ? trader.positions : []
     for (const item of positions) {
       const record = asRecord(item)
@@ -111,7 +111,7 @@ export function toPhoenixPositionDetails(traders: PhoenixTraderRecord[]): Wallet
         pnlPct,
         takeProfitPriceUsd: toUsd(record.takeProfitPrice),
         stopLossPriceUsd: toUsd(record.stopLossPrice),
-        traderPdaIndex: toNumber(trader.traderPdaIndex) ?? traderIndex,
+        traderPdaIndex: toNumber(trader.traderPdaIndex) ?? 0,
         traderSubaccountIndex: toNumber(trader.traderSubaccountIndex) ?? 0,
         sortValueUsd: Math.abs(valueUsd ?? 0),
       })

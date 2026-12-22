@@ -5,6 +5,8 @@
  * default the module-level constants used to carry.
  */
 export interface PhoenixConfig {
+  referralCode?: string
+  journalPath?: string
   /** PHOENIX_API_BASE */
   apiBase: string
   /** PHOENIX_WS_URL; defaults to the `/v1/ws` path on the API base. */
@@ -38,6 +40,8 @@ const DEFAULT_API_BASE = 'https://perp-api.phoenix.trade'
 export function createPhoenixConfig(overrides: Partial<PhoenixConfig> = {}): PhoenixConfig {
   const apiBase = overrides.apiBase ?? DEFAULT_API_BASE
   return {
+    referralCode: overrides.referralCode,
+    journalPath: overrides.journalPath,
     apiBase,
     wsUrl: overrides.wsUrl ?? `${apiBase.replace(/^http/i, 'ws').replace(/\/$/, '')}/v1/ws`,
     rpcUrl: overrides.rpcUrl ?? 'https://api.mainnet-beta.solana.com',

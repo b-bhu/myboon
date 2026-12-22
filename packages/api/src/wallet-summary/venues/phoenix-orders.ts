@@ -41,10 +41,10 @@ function findPosition(trader: PhoenixTraderRecord, symbol: string) {
 export function toPhoenixOrders(traders: PhoenixTraderRecord[]): WalletPhoenixOrder[] {
   const rows: WalletPhoenixOrder[] = []
 
-  for (const [traderIndex, trader] of traders.entries()) {
+  for (const trader of traders) {
     const limitOrders = asRecord(trader.limitOrders)
     if (!limitOrders) continue
-    const traderPdaIndex = toNumber(trader.traderPdaIndex) ?? traderIndex
+    const traderPdaIndex = toNumber(trader.traderPdaIndex) ?? 0
     const traderSubaccountIndex = toNumber(trader.traderSubaccountIndex) ?? 0
 
     for (const [symbol, rawOrders] of Object.entries(limitOrders)) {

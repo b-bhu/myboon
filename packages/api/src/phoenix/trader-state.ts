@@ -3,13 +3,20 @@ import { mergePhoenixTraderState } from './triggers.js'
 import { upstreamErrorPayload, upstreamProxyStatusCode } from './upstream.js'
 import type { PhoenixUpstream } from './upstream.js'
 
-async function getPhoenixTraderStateV1(upstream: PhoenixUpstream, authority: string, traderPdaIndex: number): Promise<unknown | null> {
+async function getPhoenixTraderStateV1(
+  upstream: PhoenixUpstream,
+  authority: string,
+  traderPdaIndex: number,
+): Promise<unknown | null> {
   try {
     return await upstream.fetchJson<unknown>(
       `/v1/trader/state/${encodeURIComponent(authority)}?traderPdaIndex=${traderPdaIndex}`,
     )
   } catch (err) {
-    console.warn(`[api] Phoenix v1 trader state ${authority} unavailable:`, err instanceof Error ? err.message : err)
+    console.warn(
+      `[api] Phoenix v1 trader state ${authority} unavailable:`,
+      err instanceof Error ? err.message : err,
+    )
     return null
   }
 }
@@ -28,7 +35,10 @@ export type PhoenixTraderStatePayload = {
 
 export type PhoenixTraderStateResponse =
   | { status: 200; body: PhoenixTraderStatePayload }
-  | { status: 400 | 404 | 409 | 422 | 429 | 502 | 504; body: { error: string; code?: string; upstreamStatus?: number } }
+  | {
+      status: 400 | 404 | 409 | 422 | 429 | 502 | 504
+      body: { error: string; code?: string; upstreamStatus?: number }
+    }
 
 // Serves GET /perps/phoenix/trader/:authority/state?pdaIndex=0 and lets the wallet summary call the same
 // logic directly. Returns exactly the status + JSON body the route used to build inline, error mapping unchanged.
@@ -47,11 +57,21 @@ export async function getPhoenixTraderState(
   const params = new URLSearchParams({ pdaIndex: String(pdaIndex) })
   try {
     const [raw, v1Raw] = await Promise.all([
-      upstream.fetchJson<unknown>(`/trader/${encodeURIComponent(authority)}/state?${params.toString()}`),
+      upstream
+        .fetchJson<unknown>(`/trader/${encodeURIComponent(authority)}/state?${params.toString()}`)
+        .catch((error) => ({ legacyError: error })),
       getPhoenixTraderStateV1(upstream, authority, pdaIndex),
     ])
     const rawRecord = asRecordLoose(raw)
     const v1Record = asRecordLoose(v1Raw)
+    if (rawRecord?.legacyError && !Array.isArray(asRecordLoose(v1Record?.snapshot)?.subaccounts))
+      throw rawRecord.legacyError
+    if (
+      v1Record &&
+      ((v1Record.authority != null && v1Record.authority !== authority) ||
+        (v1Record.traderPdaIndex != null && v1Record.traderPdaIndex !== pdaIndex))
+    )
+      throw Error('Phoenix account mismatch')
     const merged = mergePhoenixTraderState(raw, v1Raw)
     return {
       status: 200,
@@ -65,7 +85,7 @@ export async function getPhoenixTraderState(
         traders: merged.traders,
         triggerSource: merged.triggerSource,
         raw: {
-          legacy: raw,
+          legacy: rawRecord?.legacyError ? null : raw,
           v1: v1Raw,
         },
       },

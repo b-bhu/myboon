@@ -9,7 +9,10 @@ import {
 } from './parse.js'
 import type { PhoenixPositionTriggerEnrichment } from './types.js'
 
-export function triggerRecordPriceUsd(triggerRecord: Record<string, unknown>, positionRecord: Record<string, unknown>): number | null {
+export function triggerRecordPriceUsd(
+  triggerRecord: Record<string, unknown>,
+  positionRecord: Record<string, unknown>,
+): number | null {
   const trigger = asRecordLoose(triggerRecord.trigger)
   if (!trigger) return null
 
@@ -23,9 +26,7 @@ export function triggerRecordPriceUsd(triggerRecord: Record<string, unknown>, po
 
   const entryTicks = parseNullableNumber(positionRecord.entryPriceTicks)
   const entryUsd = parseNullableNumber(positionRecord.entryPriceUsd)
-  const tickDivisor = entryTicks !== null && entryUsd !== null && entryUsd > 0
-    ? entryTicks / entryUsd
-    : 1000
+  const tickDivisor = entryTicks !== null && entryUsd !== null && entryUsd > 0 ? entryTicks / entryUsd : 1000
 
   return tickDivisor > 0 ? triggerTicks / tickDivisor : null
 }
@@ -42,7 +43,10 @@ export function activeTriggerRows(input: unknown): Record<string, unknown>[] {
     })
 }
 
-export function enrichTriggerPriceRows(rows: Record<string, unknown>[], positionRecord: Record<string, unknown>): unknown[] {
+export function enrichTriggerPriceRows(
+  rows: Record<string, unknown>[],
+  positionRecord: Record<string, unknown>,
+): unknown[] {
   return rows.map((row) => {
     const trigger = asRecordLoose(row.trigger)
     const triggerPriceUsd = triggerRecordPriceUsd(row, positionRecord)
@@ -61,7 +65,10 @@ export function enrichTriggerPriceRows(rows: Record<string, unknown>[], position
   })
 }
 
-export function firstTriggerPriceUsd(rows: Record<string, unknown>[], positionRecord: Record<string, unknown>): number | null {
+export function firstTriggerPriceUsd(
+  rows: Record<string, unknown>[],
+  positionRecord: Record<string, unknown>,
+): number | null {
   for (const row of rows) {
     const price = triggerRecordPriceUsd(row, positionRecord)
     if (price !== null) return price
@@ -84,14 +91,16 @@ export function syntheticOrderFromTrigger(
 
   const positionLots = Math.abs(parseNullableNumber(positionRecord.basePositionLots) ?? 0)
   const positionDecimals = parseNullableInt(positionRecord.baseLotsDecimals) ?? 2
-  const sizeUi = positionLots > 0
-    ? positionLots / (10 ** positionDecimals)
-    : parseNullableNumber(asRecordLoose(positionRecord.positionSize)?.ui)
+  const sizeUi =
+    positionLots > 0
+      ? positionLots / 10 ** positionDecimals
+      : parseNullableNumber(asRecordLoose(positionRecord.positionSize)?.ui)
   const percent = parseNullableNumber(trigger.percent)
-  const id = asStringRaw(row.conditionalTakeProfitId)
-    ?? asStringRaw(row.conditionalStopLossId)
-    ?? asStringRaw(row.orderId)
-    ?? `${symbol}-${kind}-${price}`
+  const id =
+    asStringRaw(row.conditionalTakeProfitId) ??
+    asStringRaw(row.conditionalStopLossId) ??
+    asStringRaw(row.orderId) ??
+    `${symbol}-${kind}-${price}`
   const cancelMeta = conditionalTriggerCancelMeta(row, id)
 
   return {
@@ -174,9 +183,64 @@ export function buildPhoenixTriggerEnrichment(v1Raw: unknown): Map<string, Phoen
   return result
 }
 
-export function mergePhoenixTraderState(raw: unknown, v1Raw: unknown | null): { traders: unknown[]; triggerSource: 'v1' | 'legacy' } {
+export function mergePhoenixTraderState(
+  raw: unknown,
+  v1Raw: unknown | null,
+): { traders: unknown[]; triggerSource: 'v1' | 'legacy' } {
   const rawRecord = asRecordLoose(raw)
-  const traders = Array.isArray(rawRecord?.traders) ? rawRecord.traders : []
+  const legacy = Array.isArray(rawRecord?.traders) ? rawRecord.traders : []
+  const v1 = asRecordLoose(v1Raw)
+  const accounts = asRecordLoose(v1?.snapshot)?.subaccounts
+  // V1 owns membership. Overlay only identity-matched legacy display fields.
+  const traders = !Array.isArray(accounts)
+    ? legacy
+    : accounts.map((raw) => {
+        const row = asRecordLoose(raw) ?? {}
+        const id = parseNullableInt(row.subaccountIndex)
+        if (id === null || id < 0) throw new Error('Invalid Phoenix subaccount')
+        const portfolio = parseNullableInt(v1?.traderPdaIndex) ?? 0
+        const prior = asRecordLoose(
+          legacy.find((item) => {
+            const t = asRecordLoose(item)
+            return (
+              (parseNullableInt(t?.traderPdaIndex) ?? 0) === portfolio &&
+              (parseNullableInt(t?.traderSubaccountIndex) ?? 0) === id
+            )
+          }),
+        )
+        const margin = asRecordLoose(row.margin)
+        const positions = Array.isArray(row.positions)
+          ? row.positions.map((item) => {
+              const p = asRecordLoose(item) ?? {}
+              const old = Array.isArray(prior?.positions)
+                ? asRecordLoose(
+                    prior.positions.find(
+                      (r) =>
+                        normalizeVenueSymbol(asStringRaw(asRecordLoose(r)?.symbol)) ===
+                        normalizeVenueSymbol(asStringRaw(p.symbol)),
+                    ),
+                  )
+                : null
+              const risk = asRecordLoose(asRecordLoose(margin?.positions)?.[String(p.symbol)])
+              return {
+                ...old,
+                ...p,
+                ...risk,
+                positionSize: p.basePositionUnits ?? old?.positionSize,
+                entryPrice: p.entryPriceUsd ?? old?.entryPrice,
+              }
+            })
+          : prior?.positions
+        return {
+          ...prior,
+          ...margin,
+          positions,
+          traderPdaIndex: portfolio,
+          traderSubaccountIndex: id,
+          collateralBalance:
+            row.collateral === undefined ? prior?.collateralBalance : { ui: String(Number(row.collateral) / 1e6) },
+        }
+      })
   if (!v1Raw) return { traders, triggerSource: 'legacy' }
 
   const enrichment = buildPhoenixTriggerEnrichment(v1Raw)
@@ -189,21 +253,21 @@ export function mergePhoenixTraderState(raw: unknown, v1Raw: unknown | null): { 
     const traderSubaccountIndex = parseNullableInt(trader.traderSubaccountIndex) ?? 0
     const positions = Array.isArray(trader.positions)
       ? trader.positions.map((rawPosition) => {
-        const position = asRecordLoose(rawPosition)
-        const venueSymbol = normalizeVenueSymbol(asStringRaw(position?.symbol))
-        const trigger = venueSymbol ? enrichment.get(`${traderSubaccountIndex}:${venueSymbol}`) : undefined
-        if (!position || !trigger) return rawPosition
+          const position = asRecordLoose(rawPosition)
+          const venueSymbol = normalizeVenueSymbol(asStringRaw(position?.symbol))
+          const trigger = venueSymbol ? enrichment.get(`${traderSubaccountIndex}:${venueSymbol}`) : undefined
+          if (!position || !trigger) return rawPosition
 
-        return {
-          ...position,
-          takeProfitPrice: position.takeProfitPrice ?? trigger.takeProfitPrice,
-          stopLossPrice: position.stopLossPrice ?? trigger.stopLossPrice,
-          takeProfitTriggers: trigger.takeProfitTriggers,
-          stopLossTriggers: trigger.stopLossTriggers,
-          conditionalTakeProfitTriggers: trigger.conditionalTakeProfitTriggers,
-          conditionalStopLossTriggers: trigger.conditionalStopLossTriggers,
-        }
-      })
+          return {
+            ...position,
+            takeProfitPrice: position.takeProfitPrice ?? trigger.takeProfitPrice,
+            stopLossPrice: position.stopLossPrice ?? trigger.stopLossPrice,
+            takeProfitTriggers: trigger.takeProfitTriggers,
+            stopLossTriggers: trigger.stopLossTriggers,
+            conditionalTakeProfitTriggers: trigger.conditionalTakeProfitTriggers,
+            conditionalStopLossTriggers: trigger.conditionalStopLossTriggers,
+          }
+        })
       : trader.positions
 
     const limitOrders = asRecordLoose(trader.limitOrders) ? { ...asRecordLoose(trader.limitOrders) } : {}
@@ -211,7 +275,7 @@ export function mergePhoenixTraderState(raw: unknown, v1Raw: unknown | null): { 
       const [subaccountIndex, venueSymbol] = key.split(':')
       if (Number(subaccountIndex) !== traderSubaccountIndex || trigger.syntheticOrders.length === 0) continue
 
-      const existing = Array.isArray(limitOrders[venueSymbol]) ? limitOrders[venueSymbol] as unknown[] : []
+      const existing = Array.isArray(limitOrders[venueSymbol]) ? (limitOrders[venueSymbol] as unknown[]) : []
       const existingIds = new Set(
         existing
           .map((order) => asStringRaw(asRecordLoose(order)?.orderSequenceNumber))

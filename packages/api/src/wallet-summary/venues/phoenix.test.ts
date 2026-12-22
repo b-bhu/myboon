@@ -156,8 +156,7 @@ test('toPhoenixPositionDetails maps every open position with full detail', () =>
         { symbol: 'JUP-PERP', positionSize: '0', positionValue: '0' },
       ],
     },
-    // No traderPdaIndex / traderSubaccountIndex: falls back to the list
-    // index and 0.
+    // No traderPdaIndex / traderSubaccountIndex: defaults to the primary portfolio and cross.
     {
       positions: [
         {
@@ -199,7 +198,7 @@ test('toPhoenixPositionDetails maps every open position with full detail', () =>
       pnlPct: -12.5,
       takeProfitPriceUsd: null,
       stopLossPriceUsd: null,
-      traderPdaIndex: 1,
+      traderPdaIndex: 0,
       traderSubaccountIndex: 0,
     },
     {
@@ -231,7 +230,7 @@ test('toPhoenixPositionDetails maps every open position with full detail', () =>
       pnlPct: null,
       takeProfitPriceUsd: null,
       stopLossPriceUsd: null,
-      traderPdaIndex: 1,
+      traderPdaIndex: 0,
       traderSubaccountIndex: 0,
     },
   ])

@@ -243,6 +243,8 @@ export function loadPhoenixConfig(env: NodeJS.ProcessEnv = process.env): Phoenix
   }
 
   return createPhoenixConfig({
+    referralCode: env.PHOENIX_REFERRAL_CODE,
+    journalPath: env.PHOENIX_JOURNAL_PATH,
     apiBase: env.PHOENIX_API_BASE || undefined,
     wsUrl: env.PHOENIX_WS_URL || undefined,
     rpcUrl: env.PHOENIX_RPC_URL || env.SOLANA_RPC_URL || undefined,

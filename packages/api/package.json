@@ -28,7 +28,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@ellipsis-labs/rise": "0.4.9",
+    "@ellipsis-labs/rise": "0.16.2",
     "@hono/node-server": "^1.13.0",
     "@myboon/shared": "workspace:*",
     "@solana/kit": "8.6.0",
