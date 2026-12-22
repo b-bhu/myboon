@@ -128,7 +128,7 @@ function inspect(i){
   $('solClose').textContent=money(value)
   $('change').textContent=(delta>=0?'+':'')+(delta/points[0].value*100).toFixed(2)+'%'
   $('change').style.color=delta<0?'var(--vermillion)':'var(--viridian)'
-  $('solTime').textContent=point===72?'':date
+  $('solPriceTime').textContent=point===72?'':date
   $('dot').setAttribute('cx',x);$('dot').setAttribute('cy',curve[point]??y)
   $('cursor').setAttribute('d',point===72?'':`M${x} 0V106`)
   $('chart').setAttribute('aria-valuenow',point)

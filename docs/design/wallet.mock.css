@@ -17,13 +17,13 @@ h1,#time,small,.detail{font-size:13px;color:var(--dim);font-weight:500}
 #solQuote strong{font-weight:600;white-space:nowrap}
 #solMark .coin{width:21px;height:21px}
 #solClose{margin-left:auto;font-size:18px}
-#solTime{font-size:12px}
+#solPriceTime{font-size:12px}
 #change{font-size:13px;font-weight:600}
 #solQuote.compact{border-color:transparent}
-#solQuote.compact :is(#solClose,#change,#solTime){display:none}
-@media(max-width:365px){#solQuote{gap:4px}#solQuote:has(#solTime:not(:empty)) #solMark{display:none}#solTime{font-size:11px}}
+#solQuote.compact :is(#solClose,#change,#solPriceTime){display:none}
+@media(max-width:365px){#solQuote{gap:4px}#solQuote:has(#solPriceTime:not(:empty)) #solMark{display:none}#solPriceTime{font-size:11px}}
 #chart{display:block;width:100%;height:clamp(76px,12dvh,116px);margin:0 0 2px;touch-action:pan-y;cursor:crosshair}
-#periods{justify-content:space-between;margin:0 -4px}
+#periods{justify-content:space-between;margin:0}
 #periods button,#filters button,.preset{color:var(--dim);height:36px;border-radius:18px;font-weight:600;font-size:13px;padding:0 12px}
 #periods button[aria-pressed=true],#filters button[aria-pressed=true]{color:var(--gold);background:var(--ground)}
 h2{font-size:18px;letter-spacing:-.4px}
