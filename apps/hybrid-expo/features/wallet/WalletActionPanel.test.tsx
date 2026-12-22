@@ -113,3 +113,15 @@ test('closing Wallet Swap clears the chart selection so Portfolio can return', (
   });
   assert.equal(panel.callbacks.at(-1), null);
 });
+
+test('reversing two volatile tokens preserves the selected market', () => {
+  const panel = load({ inputToken: OTHER, outputToken: SOL });
+  let tree!: ReturnType<typeof create>;
+  act(() => {
+    tree = create(panel.render(true));
+  });
+  Object.assign(panel.controller, { inputToken: SOL, outputToken: OTHER });
+  act(() => tree.update(panel.render(true)));
+  assert.equal((panel.callbacks.at(-1) as SwapToken).address, SOL.address);
+  act(() => tree.unmount());
+});

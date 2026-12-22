@@ -4,6 +4,8 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { RefObject } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  ScrollView,
+  useWindowDimensions,
   AccessibilityInfo,
   ActivityIndicator,
   findNodeHandle,
@@ -84,6 +86,8 @@ export type SwapComposerProps = {
   sliderRowRef?: RefObject<View | null>;
   onSliderRowLayout?: () => void;
   amountFieldRef?: RefObject<TextInput | null>;
+  searching?: boolean;
+  onSearchChange?: (value: boolean) => void;
   onAmountEntryChange?: (active: boolean) => void;
 };
 
@@ -100,8 +104,14 @@ export function SwapComposer({
   sliderRowRef,
   onSliderRowLayout,
   amountFieldRef,
-  onAmountEntryChange,
+  searching, onSearchChange, onAmountEntryChange,
 }: SwapComposerProps) {
+  const { height } = useWindowDimensions();
+  const [returningSide, setReturningSide] = useState<SwapSide>();
+  const [typing, setTyping] = useState(false);
+  const [sizing, setSizing] = useState(false);
+  const primaryHeight = height <= 720 ? 54 : 58;
+  const hideSecondary = (searching && height <= 760) || (typing && height <= 610);
   const runtimeWalletSheet = useWalletSheet();
   const walletSheet = walletSheetOverride ?? runtimeWalletSheet;
   const [surface, setSurface] = useState<Surface>(null);
@@ -117,9 +127,16 @@ export function SwapComposer({
     },
     [amountFieldRef],
   );
-  // AssetSwap types this slot as a RefObject; the Wallet rides a callback on
-  // the same node it already drives focus with (#805).
-  const payInputSlot = (amountFieldRef ? attachPayInput : payInputRef) as RefObject<TextInput | null>;
+  const payInputSlot = amountFieldRef ? attachPayInput : payInputRef;
+  useEffect(() => {
+    if (!inWallet) return;
+    return () => {
+      setSizing(false);
+      setTyping(false);
+      onAmountEntryChange?.(false);
+      onSearchChange?.(false);
+    };
+  }, [inWallet, active, c.wallet.sessionKey, c.wallet.address, onAmountEntryChange, onSearchChange]);
   const actionHeadingRef = useRef<View>(null);
   const restorePayFocus = useRef(false);
   const gesture = useRef<ReverseGestureController | null>(null);
@@ -217,6 +234,7 @@ export function SwapComposer({
     rememberFocus();
     if (c.interactionBusy) return;
     setSurface(null);
+    if (inWallet) setReturningSide(side);
     c.openPicker(side);
   }
   function chooseAction(action: WalletAction) {
@@ -238,7 +256,7 @@ export function SwapComposer({
   }
   const pickerOpen = c.phase === 'picker';
   const order = c.quote;
-  const feeOrder = c.activeOrder ?? (order?.kind === 'signable' ? order : null);
+  const feeOrder = c.activeOrder ?? (inWallet || order?.kind === 'signable' ? order : null);
   const networkLamports = feeOrder && [feeOrder.fees.signatureFeeLamports, feeOrder.fees.priorityFeeLamports, feeOrder.fees.rentFeeLamports].some((fee) => fee !== null)
     ? sumAtomicStrings(feeOrder.fees.signatureFeeLamports, feeOrder.fees.priorityFeeLamports, feeOrder.fees.rentFeeLamports) : null;
   const networkFees = networkLamports === null ? 'Unavailable' : `${formatAtomicAmount(networkLamports, 9, 9)} SOL`;
@@ -256,20 +274,41 @@ export function SwapComposer({
     if (phase === 'preparing' || phase === 'awaiting_signature' || phase === 'executing') startedAtRef.current ??= Date.now();
     else if (phase !== 'confirmed') startedAtRef.current = null;
     if (phase !== 'confirmed') { setReceipt(null); return; }
-    setReceipt((current) => current ?? {
-      sent: `${formatTokenAtomic(c.activeOrder?.inAmountAtomic ?? c.amountAtomic, c.inputToken.decimals)} ${c.inputToken.symbol}`,
-      got: `${c.receivedAtomic ? formatTokenAtomic(c.receivedAtomic, c.outputToken.decimals) : c.outputUi} ${c.outputToken.symbol}`,
-      took: startedAtRef.current === null ? null : Date.now() - startedAtRef.current,
-      fees: feeCopy,
-    });
-  }, [phase, c.activeOrder, c.amountAtomic, c.receivedAtomic, c.outputUi, c.inputToken.decimals, c.inputToken.symbol, c.outputToken.decimals, c.outputToken.symbol, feeCopy, startedAtRef]);
+    setReceipt(
+      (current) =>
+        current ?? {
+          sent:
+            inWallet && !c.sentAtomic && !c.activeOrder
+              ? 'Unavailable'
+              : `${formatTokenAtomic(c.sentAtomic ?? c.activeOrder?.inAmountAtomic ?? c.amountAtomic, c.inputToken.decimals)} ${c.inputToken.symbol}`,
+          got:
+            inWallet && !c.receivedAtomic
+              ? 'Unavailable'
+              : `${c.receivedAtomic ? formatTokenAtomic(c.receivedAtomic, c.outputToken.decimals) : c.outputUi} ${c.outputToken.symbol}`,
+          took: startedAtRef.current === null ? null : Date.now() - startedAtRef.current,
+          fees: feeCopy,
+        },
+    );
+  }, [phase,inWallet,c.sentAtomic, c.activeOrder, c.amountAtomic, c.receivedAtomic, c.outputUi, c.inputToken.decimals, c.inputToken.symbol, c.outputToken.decimals, c.outputToken.symbol, feeCopy, startedAtRef]);
   const minimum = minimumReceivedLabel(order, c.outputToken.decimals);
   const rateText = (() => { const text = exchangeRate(order, c.inputToken, c.outputToken); return text === 'Unavailable' ? '—' : text; })();
   // A number from an older quote stays visible, dimmed, until the new quote lands.
   const factsDimmed = !!order && !c.quoteCurrent;
-  const canSwipe = active && surface === null && !walletSheet.isOpen && c.phase === 'compose' &&
-    runtimeWalletSheet.access?.kind !== 'restoring' && c.wallet.connected && c.pendingReady && !c.pendingError && !c.interactionBusy &&
-    !!order && c.quoteCurrent && !c.balanceError && !c.customSlippageError &&
+  const canSwipe =
+    (!inWallet || (!sizing && !c.quoteRefreshing && !c.quoteError)) &&
+    active &&
+    surface === null &&
+    !walletSheet.isOpen &&
+    c.phase === 'compose' &&
+    runtimeWalletSheet.access?.kind !== 'restoring' &&
+    c.wallet.connected &&
+    c.pendingReady &&
+    !c.pendingError &&
+    !c.interactionBusy &&
+    !!order &&
+    c.quoteCurrent &&
+    !c.balanceError &&
+    !c.customSlippageError &&
     (!c.isExtremeSlippage || c.extremeConfirmation.trim().toUpperCase() === 'CONFIRM');
   let status: string | null = null;
   let statusAction: (() => void) | undefined;
@@ -284,7 +323,11 @@ export function SwapComposer({
     ({ kind: retryable ? 'failed' : 'off', small: reason, big: action, action: retryable ? c.retry : undefined });
   if (c.phase === 'confirmed' && receipt) {
     const doneCopy = swapSliderCopy({ state: 'done', fees: receipt.fees, time: formatTook(receipt.took), received: receipt.got });
-    slide = { kind: 'done', small: doneCopy.small, big: doneCopy.strong };
+    slide = {
+      kind: 'done',
+      small: doneCopy.small,
+      big: receipt.got === 'Unavailable' ? 'Swap confirmed' : doneCopy.strong,
+    };
   } else if (c.phase === 'confirmed') status = 'Swap complete';
   else if (c.phase === 'unknown') slide = stepCopy('Checking your swap…', 3);
   else if (c.phase === 'preparing') slide = stepCopy('Preparing…', 1);
@@ -308,6 +351,39 @@ export function SwapComposer({
     status = 'Confirm slippage in settings'; statusAction = () => openSurface('slippage');
   }
 
+  if (
+    inWallet &&
+    phase === 'compose' &&
+    c.wallet.connected &&
+    c.pendingReady &&
+    !c.pendingError &&
+    !c.balancesError &&
+    runtimeWalletSheet.access?.kind !== 'restoring'
+  ) {
+    if (!c.amount) {
+      slide = null;
+      status = 'Enter an amount';
+      statusAction = () => payInputRef.current?.focus();
+    } else if (!c.amountAtomic || c.balanceError) {
+      slide = null;
+      status = c.balanceError
+        ? 'Insufficient ' + c.inputToken.symbol
+        : amountError === 'Amount too large'
+          ? amountError
+          : 'Amount too small';
+      statusAction = undefined;
+    } else if (!c.customSlippageError && c.balancesResolved && !noRoute) {
+      if (c.quoteRefreshing || sizing) {
+        slide = null;
+        status = 'Getting quote…';
+        loading = true;
+        statusAction = undefined;
+      } else if (!order || !c.quoteCurrent || !routeReady(order, Date.now()) || c.quoteError) {
+        status = null;
+        slide = failureSlide(order ? 'Quote expired' : 'Quote unavailable', 'Refresh quote', true);
+      }
+    }
+  }
   // A status with nothing to tap (a validation or balance message) is blocked: dimmed, grey tile.
   const blocked = !loading && !statusAction && c.phase !== 'confirmed';
   const showSwipe = slide === null && status === null;
@@ -320,7 +396,7 @@ export function SwapComposer({
     inputMint: c.inputToken.address,
     outputMint: c.outputToken.address,
     amount: c.amountAtomic,
-    draft: c.amount,
+    draft: inWallet ? JSON.stringify([c.amount, c.solDollars, typing, surfaceKey, order?.fees]) : c.amount,
     quoteId: order?.requestId ?? null,
     quotedInput: order?.inAmountAtomic ?? null,
     quotedOutput: order?.outAmountAtomic ?? null,
@@ -331,47 +407,116 @@ export function SwapComposer({
   });
   const heading = c.mode === 'swap' ? 'Swap' :`${c.mode === 'buy' ? 'Buy' : 'Sell'} ${c.selectedToken?.symbol ?? ''}`.trim();
   // The facts row: always there, at one height. Dashes until a quote exists.
-  const facts = noRoute ? (
-    <View style={styles.noRouteStrip}>
-      <MaterialIcons name="block" size={18} color={color.error} />
-      <Text numberOfLines={2} style={styles.noRouteText}>{`No route for ${c.amount} ${c.inputToken.symbol}. Try a smaller amount.`}</Text>
-    </View>
-  ) : c.phase === 'confirmed' && receipt ? (
-    <Text accessibilityLabel={swapReceiptLine(receipt)} numberOfLines={1} style={styles.receiptLine}>
-      Receipt: sent <Text style={styles.receiptValue}>{receipt.sent}</Text> · got{' '}
-      <Text style={styles.receiptValue}>{receipt.got}</Text>
-    </Text>
-  ) : (
-    <View style={[styles.quoteStrip, factsDimmed && styles.dimmed]}>
-      <Pressable style={[styles.metric, styles.metricRate]} accessibilityRole="button"
-        accessibilityLabel="Rate and token checks" onPress={() => openSurface('details')} disabled={c.interactionBusy}>
-        <Text style={styles.metricLabel}>{inWallet ? 'Rate · Checks ⌄' : 'Exchange rate'}</Text>
-        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
-          accessibilityLabel={rateText === '—' ? 'Rate unavailable' : rateText} style={styles.metricValue}>
-          {rateText}
-        </Text>
-      </Pressable>
-      <Pressable style={[styles.metric, styles.metricSlippage]}
-        onPress={() => openSurface('slippage')} disabled={c.interactionBusy}
-        accessibilityRole="button" accessibilityLabel="Slippage settings" accessibilityState={{ disabled: c.interactionBusy }}>
-        <Text style={styles.metricLabel}>Slippage</Text>
-        <Text style={styles.metricValue}>{c.slippageMode === 'auto' ? 'Auto' : c.slippageBps === undefined ? 'Invalid' : `${c.slippageBps / 100}%`} ⌄</Text>
-      </Pressable>
-      <View style={[styles.metric, styles.metricMin]}>
-        <Text style={styles.metricLabel}>{inWallet ? 'Min received' : 'Minimum received'}</Text>
-        <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}
-          accessibilityLabel={minimum === '—' ? 'Minimum received unavailable' : `Minimum received ${minimum} ${c.outputToken.symbol}`}
-          style={styles.metricValue}>
-          {minimum === '—' ? '—' : `${minimum} ${c.outputToken.symbol}`}
-        </Text>
+  const facts =
+    inWallet && !noRoute && phase !== 'confirmed' ? (
+      <View
+        style={{
+          minHeight: height <= 760 ? 32 : 39,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={c.quoteCurrent && order ? rateText + ' · Swap details' : 'Rate unavailable'}
+          disabled={c.interactionBusy}
+          style={{ flexShrink: 1 }}
+          onPress={() => openSurface('details')}
+        >
+          <Text style={{ color: color.dim, fontSize: 12 }}>Rate · {c.quoteCurrent ? rateText : '—'} ⌄</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Slippage settings"
+          disabled={c.interactionBusy}
+          onPress={() => openSurface('slippage')}
+        >
+          <Text style={{ color: color.dim, fontSize: 12 }}>
+            Slippage {order && c.quoteCurrent ? order.slippageBps / 100 + '%' : '—'}
+          </Text>
+        </Pressable>
       </View>
-    </View>
-  );
+    ) : noRoute ? (
+      <View style={[styles.noRouteStrip, inWallet && { height: undefined, minHeight: 39 }]}>
+        <MaterialIcons name="block" size={18} color={color.error} />
+        <Text
+          numberOfLines={inWallet ? undefined : 2}
+          style={styles.noRouteText}
+        >{`No route for ${c.amount} ${c.inputToken.symbol}. Try a smaller amount.`}</Text>
+      </View>
+    ) : c.phase === 'confirmed' && receipt ? (
+      <Text
+        accessibilityLabel={swapReceiptLine(receipt)}
+        numberOfLines={inWallet ? undefined : 1}
+        style={
+          inWallet
+            ? { color: color.dim, minHeight: 39, fontSize: 12, textAlign: 'center', textAlignVertical: 'center' }
+            : styles.receiptLine
+        }
+      >
+        Receipt: sent <Text style={styles.receiptValue}>{receipt.sent}</Text> · got{' '}
+        <Text style={styles.receiptValue}>{receipt.got}</Text>
+      </Text>
+    ) : (
+      <View style={[styles.quoteStrip, factsDimmed && styles.dimmed]}>
+        <Pressable
+          style={[styles.metric, styles.metricRate]}
+          accessibilityRole="button"
+          accessibilityLabel="Rate and token checks"
+          onPress={() => openSurface('details')}
+          disabled={c.interactionBusy}
+        >
+          <Text style={styles.metricLabel}>{inWallet ? 'Rate · Checks ⌄' : 'Exchange rate'}</Text>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+            accessibilityLabel={rateText === '—' ? 'Rate unavailable' : rateText}
+            style={styles.metricValue}
+          >
+            {rateText}
+          </Text>
+        </Pressable>
+        <Pressable
+          style={[styles.metric, styles.metricSlippage]}
+          onPress={() => openSurface('slippage')}
+          disabled={c.interactionBusy}
+          accessibilityRole="button"
+          accessibilityLabel="Slippage settings"
+          accessibilityState={{ disabled: c.interactionBusy }}
+        >
+          <Text style={styles.metricLabel}>Slippage</Text>
+          <Text style={styles.metricValue}>
+            {c.slippageMode === 'auto' ? 'Auto' : c.slippageBps === undefined ? 'Invalid' : `${c.slippageBps / 100}%`} ⌄
+          </Text>
+        </Pressable>
+        <View style={[styles.metric, styles.metricMin]}>
+          <Text style={styles.metricLabel}>{inWallet ? 'Min received' : 'Minimum received'}</Text>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+            accessibilityLabel={
+              minimum === '—' ? 'Minimum received unavailable' : `Minimum received ${minimum} ${c.outputToken.symbol}`
+            }
+            style={styles.metricValue}
+          >
+            {minimum === '—' ? '—' : `${minimum} ${c.outputToken.symbol}`}
+          </Text>
+        </View>
+      </View>
+    );
   const detailsToggle = !inWallet ? (
-    <Pressable style={styles.feeToggle} onPress={() => openSurface('details')} disabled={c.interactionBusy}
-      accessibilityRole="button" accessibilityLabel="Swap fees and route details"
+    <Pressable
+      style={styles.feeToggle}
+      onPress={() => openSurface('details')}
+      disabled={c.interactionBusy}
+      accessibilityRole="button"
+      accessibilityLabel="Swap fees and route details"
       accessibilityHint="Opens the swap details dialog"
-      accessibilityState={{ disabled: c.interactionBusy, expanded: surface === 'details' }}>
+      accessibilityState={{ disabled: c.interactionBusy, expanded: surface === 'details' }}
+    >
       <Text style={[styles.feeText, styles.feeSummary]}>{feeSummary}</Text>
       <Text style={styles.feeText}>Details ⌄</Text>
     </Pressable>
@@ -379,35 +524,224 @@ export function SwapComposer({
   // #805: this row is the slider the Wallet's keyboard lift measures; it covers
   // every slider state (swipe, statuses, typing).
   const slider = (
-    <View ref={sliderRowRef} collapsable={false} onLayout={onSliderRowLayout} style={styles.sliderRow}>
-      {showSwipe ? inWallet ? <HoldToConfirm
-        key={swipeKey}
-        label="Hold to swap"
-        secondaryText={c.quoteCurrent ? `Receive ${c.outputUi} ${c.outputToken.symbol}` : 'Waiting for a current quote'}
-        eligible={canSwipe}
-        intentKey={intentKey}
-        busy={c.interactionBusy}
-        resultText={c.phase === 'confirmed' ? 'Swap complete' : undefined}
-        onConfirm={() => { cancelGesture(); Keyboard.dismiss(); setSwipeKey((value) => value + 1); void c.swap(); }}
-      /> : <SwipeToConfirm key={swipeKey} receiveAmount={c.outputUi} outputToken={c.outputToken}
-        disabled={!canSwipe} slider={{ state: 'idle', route: 'SWAP', action: swipeText }}
-        onComplete={() => { cancelGesture(); Keyboard.dismiss(); setSwipeKey((value) => value + 1); void c.swap(); }} /> :
-        slide ? <SlideStatus slide={slide} /> :
-        <Pressable disabled={!statusAction || loading} onPress={() => { Keyboard.dismiss(); statusAction?.(); }}
-          accessibilityRole="button" accessibilityLabel={status ?? 'Swap'}
+    <View
+      ref={sliderRowRef}
+      collapsable={false}
+      onLayout={onSliderRowLayout}
+      style={inWallet ? { minHeight: primaryHeight } : styles.sliderRow}
+    >
+      {showSwipe && !(inWallet && pickerOpen) ? (
+        inWallet ? (
+          <HoldToConfirm
+            key={swipeKey}
+            walletHeight={primaryHeight}
+            label="Hold to swap"
+            secondaryText={
+              'Min ' + (minimum === '—' ? 'Unavailable' : minimum + ' ' + c.outputToken.symbol) + ' · Fee ' + networkFees
+            }
+            eligible={canSwipe}
+            intentKey={intentKey}
+            busy={c.interactionBusy}
+            resultText={c.phase === 'confirmed' ? 'Swap complete' : undefined}
+            onConfirm={() => {
+              if (!canSwipe || !routeReady(order, Date.now())) return;
+              cancelGesture();
+              Keyboard.dismiss();
+              setSwipeKey((value) => value + 1);
+              void c.swap();
+            }}
+          />
+        ) : (
+          <SwipeToConfirm
+            key={swipeKey}
+            receiveAmount={c.outputUi}
+            outputToken={c.outputToken}
+            disabled={!canSwipe}
+            slider={{ state: 'idle', route: 'SWAP', action: swipeText }}
+            onComplete={() => {
+              cancelGesture();
+              Keyboard.dismiss();
+              setSwipeKey((value) => value + 1);
+              void c.swap();
+            }}
+          />
+        )
+      ) : inWallet ? (
+        <Pressable
+          disabled={!(slide?.action ?? statusAction) || loading}
+          onPress={slide?.action ?? statusAction}
+          accessibilityRole="button"
+          accessibilityLabel={slide ? slide.small + ' ' + slide.big : (status ?? 'Swap')}
+          style={{
+            minHeight: primaryHeight,
+            borderRadius: 32,
+            backgroundColor: '#0A4A60',
+            justifyContent: 'center',
+            alignItems: 'center',
+            paddingHorizontal: 12,
+          }}
+        >
+          {slide && <Text style={{ fontSize: 12, color: color.dim, textAlign: 'center' }}>{slide.small}</Text>}
+          <Text
+            style={{
+              color:
+                slide?.kind === 'done'
+                  ? color.positive
+                  : slide?.kind === 'failed' || c.balanceError
+                    ? color.error
+                    : color.text,
+              fontWeight: '600',
+              textAlign: 'center',
+            }}
+          >
+            {slide?.big ?? status ?? (order && c.quoteCurrent ? 'Hold to swap' : 'Enter an amount')}
+          </Text>
+        </Pressable>
+      ) : slide ? (
+        <SlideStatus slide={slide} />
+      ) : (
+        <Pressable
+          disabled={!statusAction || loading}
+          onPress={() => {
+            Keyboard.dismiss();
+            statusAction?.();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={status ?? 'Swap'}
           accessibilityState={{ disabled: !statusAction || loading, busy: loading }}
-          style={[styles.inlineAction, c.phase === 'confirmed' && styles.inlineSuccess, blocked && styles.slideOff]}>
-          <View style={[styles.statusThumb, loading && styles.slideThumbBusy, blocked && styles.slideThumbOff, c.phase === 'confirmed' && styles.successThumb]}>
-            {loading ? <ActivityIndicator size="small" color={color.gold} />
-              : blocked ? <MaterialIcons name="block" size={20} color={color.dim} />
-              : <MaterialIcons name={c.phase === 'confirmed' ? 'check' : 'arrow-forward'} size={21} color={color.navy} />}
+          style={[styles.inlineAction, c.phase === 'confirmed' && styles.inlineSuccess, blocked && styles.slideOff]}
+        >
+          <View
+            style={[
+              styles.statusThumb,
+              loading && styles.slideThumbBusy,
+              blocked && styles.slideThumbOff,
+              c.phase === 'confirmed' && styles.successThumb,
+            ]}
+          >
+            {loading ? (
+              <ActivityIndicator size="small" color={color.gold} />
+            ) : blocked ? (
+              <MaterialIcons name="block" size={20} color={color.dim} />
+            ) : (
+              <MaterialIcons name={c.phase === 'confirmed' ? 'check' : 'arrow-forward'} size={21} color={color.navy} />
+            )}
           </View>
-          <View style={styles.statusCopy}><Text numberOfLines={2} style={styles.statusLabel}>{status}</Text></View>
-        </Pressable>}
+          <View style={styles.statusCopy}>
+            <Text numberOfLines={2} style={styles.statusLabel}>
+              {status}
+            </Text>
+          </View>
+        </Pressable>
+      )}
     </View>
   );
+  const pair = (
+    <AssetSwap
+      key={inWallet ? JSON.stringify([c.wallet.sessionKey, c.wallet.address]) : undefined}
+      returningSide={returningSide}
+      dollars={c.solDollars}
+      onCurrency={c.toggleDollars}
+      onSizing={setSizing}
+      inputToken={c.inputToken}
+      outputToken={c.outputToken}
+      amount={c.amount}
+      outputAmount={c.outputUi}
+      inputUsd={c.inputUsd}
+      outputUsd={c.outputUsd}
+      inputBalance={c.inputBalanceAtomic}
+      outputBalance={c.outputBalanceAtomic}
+      eligibleBalanceAtomic={eligibleSwapBalanceAtomic(
+        c.inputBalanceAtomic,
+        c.inputToken.address,
+        SOL.address,
+        SOL_FEE_RESERVE_LAMPORTS,
+      )}
+      outputBalanceWait={c.outputBalanceWait}
+      projected={
+        inWallet && order && c.quoteCurrent && !c.balanceError && !c.quoteRefreshing && c.phase === 'compose'
+          ? { pay: order.inAmountAtomic, receive: order.outAmountAtomic }
+          : undefined
+      }
+      connected={c.wallet.connected}
+      balancesResolved={c.balancesResolved}
+      receiveDimmed={factsDimmed}
+      fixed={inWallet}
+      busy={c.interactionBusy}
+      payInputRef={payInputSlot}
+      inputLocked={c.mode === 'sell' || payFromSpot}
+      outputLocked={c.mode === 'buy'}
+      canReverse={c.mode === 'swap' && !payFromSpot}
+      payTag={payFromSpot ? 'From Spot' : undefined}
+      onAmount={(value) => {
+        cancelGesture();
+        if (c.solDollars !== undefined) c.editDollars?.(value);
+        else c.setManualAmount(value);
+      }}
+      // The next tap on the amount after a finished swap starts a fresh one.
+      onAmountFocus={() => {
+        setTyping(true);
+        onAmountEntryChange?.(true);
+        if (c.phase === 'confirmed') c.invalidatePreparedTrade();
+      }}
+      onAmountBlur={() => {
+        setTyping(false);
+        onAmountEntryChange?.(false);
+      }}
+      onPicker={openPicker}
+      onReverse={() => (inWallet ? c.reversePair() : gesture.current?.handleTap())}
+      onBalancePercent={(percent) => {
+        cancelGesture();
+        c.balancePercent(percent);
+      }}
+      footer={inWallet ? null : slider}
+    >
+      {(!inWallet || !hideSecondary || noRoute) && facts}
+      {detailsToggle}
+    </AssetSwap>
+  );
+  const dim = pickerOpen ? { opacity: 0.45 } : undefined;
+  const walletBody = !inWallet ? (
+    pair
+  ) : (
+    <>
+      {pickerOpen ? (
+        <WalletTokenPicker
+          key={c.pickerSide + c.wallet.sessionKey}
+          controller={c}
+          onPreview={onPreview}
+          chartToken={chartToken}
+          onSearchChange={onSearchChange}
+        />
+      ) : (
+        <ScrollView keyboardShouldPersistTaps="handled" style={{ flexShrink: 1, flexGrow: 0 }}>
+          {pair}
+        </ScrollView>
+      )}
+      {pickerOpen && !hideSecondary && (
+        <View
+          style={dim}
+          pointerEvents="none"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          {facts}
+        </View>
+      )}
+      {!(pickerOpen && hideSecondary) && (
+        <View
+          style={dim}
+          pointerEvents={pickerOpen ? 'none' : 'auto'}
+          accessibilityElementsHidden={pickerOpen}
+          importantForAccessibility={pickerOpen ? 'no-hide-descendants' : 'auto'}
+        >
+          {slider}
+        </View>
+      )}
+    </>
+  );
   return (
-    <View>
+    <View style={inWallet?{flexShrink:1}:undefined}>
       {!inWallet && <View style={styles.heading}>
         {walletActions ? <Pressable
           ref={actionHeadingRef}
@@ -423,36 +757,7 @@ export function SwapComposer({
           <MaterialIcons name="expand-more" size={22} color={color.navy} />
         </Pressable> : <View ref={actionHeadingRef}><Text accessibilityRole="header" style={styles.actionName}>{heading}</Text></View>}
       </View>}
-      {inWallet && pickerOpen ? <WalletTokenPicker controller={c} onPreview={onPreview} chartToken={chartToken} /> : <AssetSwap
-        inputToken={c.inputToken} outputToken={c.outputToken} amount={c.amount}
-        outputAmount={c.outputUi} inputUsd={c.inputUsd} outputUsd={c.outputUsd}
-        inputBalance={c.inputBalanceAtomic} outputBalance={c.outputBalanceAtomic}
-        eligibleBalanceAtomic={eligibleSwapBalanceAtomic(
-          c.inputBalanceAtomic,
-          c.inputToken.address,
-          SOL.address,
-          SOL_FEE_RESERVE_LAMPORTS,
-        )}
-        outputBalanceWait={c.outputBalanceWait}
-        projected={inWallet && order && c.quoteCurrent && c.phase === 'compose' ?
-          {pay: order.inAmountAtomic, receive: order.outAmountAtomic} : undefined}
-        connected={c.wallet.connected} balancesResolved={c.balancesResolved}
-        receiveDimmed={factsDimmed}
-        fixed={inWallet}
-        busy={c.interactionBusy} payInputRef={payInputSlot}
-        inputLocked={c.mode === 'sell' || payFromSpot} outputLocked={c.mode === 'buy'}
-        canReverse={c.mode === 'swap' && !payFromSpot} payTag={payFromSpot ? 'From Spot' : undefined}
-        onAmount={(value) => { cancelGesture(); c.setManualAmount(value); }}
-        // The next tap on the amount after a finished swap starts a fresh one.
-        onAmountFocus={() => { onAmountEntryChange?.(true); if (c.phase === 'confirmed') c.invalidatePreparedTrade(); }}
-        onAmountBlur={() => onAmountEntryChange?.(false)}
-        onPicker={openPicker} onReverse={() => gesture.current?.handleTap()}
-        onBalancePercent={(percent) => { cancelGesture(); c.balancePercent(percent); }}
-        footer={slider}
-      >
-        {facts}
-        {detailsToggle}
-      </AssetSwap>}
+      {walletBody}
       {c.phase === 'confirmed' && c.resultMessage ? <Text accessibilityLiveRegion="polite" style={styles.srStatus}>{c.resultMessage}</Text> : null}
       {comingSoon ? <Text accessibilityLiveRegion="polite" style={styles.feedback}>{comingSoon}</Text> : null}
       <WalletSecondarySheet
@@ -512,6 +817,7 @@ export function SwapComposer({
             <SwapChecks key={token.address} mint={token.address} symbol={token.symbol} onClose={closeSurface} />
           ))}
           <FeeDetail label="Slippage tolerance" value={order ? `${order.slippageBps / 100}%` : 'Unavailable'} />
+          {inWallet&&<FeeDetail label="Minimum received" value={minimum==="—"?"Unavailable":minimum+" "+c.outputToken.symbol}/>}
           <FeeDetail label="Price impact" value={impactLabel(order, c.quoteCurrent, Date.now())} />
           <FeeDetail label="Provider fee" value={feeOrder ? providerFee(feeOrder, c.inputToken, c.outputToken) : 'Unavailable'} />
           <FeeDetail label="Signature fee" value={feeOrder?.fees.signatureFeeLamports == null ? 'Unavailable' : `${formatAtomicAmount(feeOrder.fees.signatureFeeLamports, 9, 9)} SOL`} />

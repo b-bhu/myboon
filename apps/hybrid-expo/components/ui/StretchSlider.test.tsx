@@ -45,6 +45,8 @@ function load() {
     StyleSheet: { create: (v: unknown) => v },
   };
   const animation = {
+    Easing: { bezier: () => null },
+    ReduceMotion: { System: 1 },
     __esModule: true,
     default: { View: host('AnimatedView') },
     runOnJS: (fn: unknown) => fn,
@@ -163,4 +165,31 @@ test('tap, vertical failure and claimed pan cancellation settle once', async () 
     pan.onFinalize?.({}, false);
   });
   assert.deepEqual(events.at(-1), 'cancel');
+});
+
+test('Wallet integrates presets, snaps in the padded travel span and cancels drags', () => {
+  const { default: Slider } = load();
+  let tree!: ReturnType<typeof create>;
+  const events: number[] = [];
+  act(() => {
+    tree = create(
+      <Slider
+        integrated
+        min={0}
+        max={100}
+        step={1}
+        value={0}
+        onChange={(value: number) => events.push(value)}
+        onCancel={() => events.push(-1)}
+      />,
+    );
+  });
+  const detector = tree.root.findByType('GestureDetector' as never);
+  act(() => detector.props.children.props.onLayout({ nativeEvent: { layout: { width: 356 } } }));
+  const pan = detector.props.gesture;
+  pan.onStart();
+  for (const x of [76, 198, 328]) pan.onUpdate({ x });
+  pan.onFinalize({}, false);
+  assert.deepEqual(events, [0, 50, 100, -1]);
+  act(() => tree.unmount());
 });

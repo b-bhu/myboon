@@ -118,7 +118,7 @@ const AccountBody = memo(function AccountBody({
   );
 });
 
-export function HomeWalletOverview({
+export function HomeWalletOverview({ onSwapEntry,
   active,
   surfaceVersion,
   chains,
@@ -144,6 +144,7 @@ export function HomeWalletOverview({
   scrollToTopRef,
   onCompactValue,
 }: {
+  onSwapEntry?:(entry:"amount"|"search"|null)=>void;
   active: boolean;
   surfaceVersion: number;
   chains: readonly Chain[];
@@ -243,24 +244,23 @@ export function HomeWalletOverview({
   const [swapChartSelection, setSwapChartSelection] =
     useState<WalletChartSelection | null>(null);
   const [swapKeyboardVisible, setSwapKeyboardVisible] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [compactThreshold, setCompactThreshold] = useState(0);
   const wasActive = useRef(active);
   const { sliderRowRef, onSliderRowLayout, amountFieldRef } =
     useWalletKeyboardLift();
   useEffect(() => {
-    const show = Keyboard.addListener("keyboardDidShow", () =>
-      setSwapKeyboardVisible(true),
+    onSwapEntry?.(
+      active && mode === "swap" ? (swapKeyboardVisible ? "amount" : searching ? "search" : null) : null,
     );
-    const hide = Keyboard.addListener("keyboardDidHide", () =>
-      setSwapKeyboardVisible(false),
-    );
-    return () => {
-      show.remove();
-      hide.remove();
-    };
+  }, [active, mode, swapKeyboardVisible, searching, onSwapEntry]);
+  useEffect(() => {
+    const hide = Keyboard.addListener("keyboardDidHide", () => setSearching(false));
+    return () => hide.remove();
   }, []);
   useEffect(() => {
     if (mode !== "swap") {
+      setSearching(false);
       setSwapChartSelection(null);
       setSwapKeyboardVisible(false);
     }
@@ -336,18 +336,16 @@ export function HomeWalletOverview({
       (!appView.selectedApp && mode === null && selectedHoldingKey === null)
     )
       return;
-    const subscription = BackHandler.addEventListener(
-      "hardwareBackPress",
-      () => {
-        if (tradeBusy) return true;
-        if (selectedHoldingKey) setSelectedHoldingKey(null);
-        else if (appView.selectedApp) appViewDispatch({ type: "back" });
-        else if (!tradeBusy) setModeState(null);
-        return true;
-      },
-    );
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (mode === "swap" && (tradeBusy || swapKeyboardVisible)) return false;
+      if (tradeBusy) return true;
+      if (selectedHoldingKey) setSelectedHoldingKey(null);
+      else if (appView.selectedApp) appViewDispatch({ type: "back" });
+      else if (!tradeBusy) setModeState(null);
+      return true;
+    });
     return () => subscription.remove();
-  }, [active, appView.selectedApp, mode, tradeBusy, selectedHoldingKey]);
+  }, [active, appView.selectedApp, mode, tradeBusy, selectedHoldingKey, swapKeyboardVisible]);
 
   // #1065: the Polymarket app view's strip (via AppView's onOpenMove) opens
   // Move with the prefill and the view closes alongside (the inline handler
@@ -609,6 +607,10 @@ export function HomeWalletOverview({
         <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={setMode} />
       </View>
       <ActionTray
+        swap={mode==="swap"}
+        entering={swapKeyboardVisible}
+        searching={searching}
+        dismissEntry={()=>{amountFieldRef.current?.blur();setSwapKeyboardVisible(false)}}
         visible={
           (mode !== null || selectedHolding !== null) && (active || tradeBusy)
         }
@@ -628,16 +630,15 @@ export function HomeWalletOverview({
         above={
           mode === "swap" && swapChartSelection ? (
             <TokenChart
-              key={swapChartSelection.address + "|" + swapChartSelection.native}
+              adaptive
               address={swapChartSelection.address}
               native={swapChartSelection.native}
               symbol={swapChartSelection.symbol}
-              compact={swapKeyboardVisible}
             />
           ) : null
         }
         footer={
-          selectedHolding ? undefined : (
+          selectedHolding || swapKeyboardVisible ? undefined : (
             <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={setMode} />
           )
         }
@@ -702,6 +703,7 @@ export function HomeWalletOverview({
             surfaceKey={`${surfaceVersion}`}
             onBusyChange={setTradeBusy}
             onChartTokenChange={setSwapChartSelection}
+            searching={searching} onSearchChange={setSearching}
             onAmountEntryChange={setSwapKeyboardVisible}
             swapPrefill={swapPrefill}
             sliderRowRef={sliderRowRef}

@@ -169,12 +169,15 @@ export function TokenChart({
   native,
   symbol,
   compact = false,
+  adaptive = false,
 }: {
   address: string;
   native: boolean;
   symbol: string;
   compact?: boolean;
+  adaptive?: boolean;
 }) {
+  const [height, setHeight] = useState(0);
   const [period, choose] = useState<Period>('1D');
   const [end] = useState(Date.now);
   const { data, retry } = useMarket(address, native, period, end);
@@ -189,6 +192,58 @@ export function TokenChart({
     data?.find((point) => point.time === scrubber.selectedTime) ??
     (scrubber.selectedTime === null ? data?.at(-1) : undefined);
   const available = data?.some((d) => d.value !== null);
+  if (adaptive) {
+    const tiny = height < 89,
+      short = height < 187;
+    const graph =
+      available && data ? (
+        <Trace
+          label={symbol + ' price'}
+          small={tiny}
+          data={data}
+          selectedTime={scrubber.selectedTime}
+          begin={scrubber.begin}
+          move={scrubber.move}
+          cancel={scrubber.cancel}
+          end={scrubber.end}
+          previous={scrubber.previous}
+          next={scrubber.next}
+        />
+      ) : data ? (
+        <Action label="Price history unavailable · Retry" onPress={retry} />
+      ) : (
+        <Text style={s.note}>Loading prices…</Text>
+      );
+    return (
+      <View
+        style={{ flex: 1, paddingHorizontal: 17, justifyContent: 'center' }}
+        onLayout={(e) => setHeight(e.nativeEvent.layout.height)}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <Text style={s.title}>{symbol}</Text>
+          {tiny && graph}
+          {short && <Text style={s.title}>{sample?.value != null ? formatSpotPrice(sample.value) : '—'}</Text>}
+        </View>
+        {!short && (
+          <>
+            <Text style={s.title}>{sample?.value != null ? formatSpotPrice(sample.value) : '—'}</Text>
+            <Text style={s.note}>{sample ? new Date(sample.time).toLocaleString() : ''}</Text>
+          </>
+        )}
+        {!tiny && <View style={{ flex: 1 }}>{graph}</View>}
+        {!short && (
+          <Periods
+            period={period}
+            choose={(p) => {
+              scrubber.end();
+              choose(p);
+            }}
+          />
+        )}
+        <MarketCredit style={s.note} sources="CoinGecko" />
+      </View>
+    );
+  }
   return (
     <View style={{ paddingHorizontal: 14, paddingVertical: 4 }}>
       <Text style={s.title}>

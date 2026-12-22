@@ -1,9 +1,10 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react';
 import { BackHandler, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { semantic, tokens } from '@/theme';
+import Motion, { FadeInUp, Easing, ReduceMotion, useReducedMotion } from 'react-native-reanimated';
 import RollingNumber from '../RollingNumber';
 
-export type AmountInputHandle = { focus: () => void; dismiss: () => void };
+export type AmountInputHandle = { focus: () => void; dismiss: () => void; pressKey: (key: string) => void };
 export type AmountInputProps = {
   value: string;
   onChangeText: (draft: string) => void;
@@ -20,8 +21,9 @@ export type AmountInputProps = {
   onBlur?: TextInputProps['onBlur'];
   onDismiss?: () => void;
   accessibilityLabel?: string;
-  inputRef?: RefObject<TextInput | null>;
+  inputRef?: RefObject<TextInput | null> | ((node: TextInput | null) => void);
   /** Keeps the native keyboard disabled while focus controls a custom keypad. */
+  inlineSize?: number;
   customKeypad?: boolean;
 };
 export function normalizeAmountDraft(input: string, precision: number, localeSeparator = ','): string | null {
@@ -52,6 +54,7 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
     accessibilityLabel = 'Amount',
     inputRef,
     customKeypad = false,
+    inlineSize,
   },
   forwardedRef,
 ) {
@@ -66,22 +69,20 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
     });
     return () => subscription.remove();
   }, [customKeypad, focused, onDismiss]);
-  useImperativeHandle(
-    forwardedRef,
-    () => ({
-      focus: () => input.current?.focus(),
-      dismiss: () => {
-        input.current?.blur();
-        onDismiss?.();
-      },
-    }),
-    [onDismiss],
-  );
+  useImperativeHandle(forwardedRef, () => ({
+    pressKey: (key) => pressKey(key),
+    focus: () => input.current?.focus(),
+    dismiss: () => {
+      input.current?.blur();
+      onDismiss?.();
+    },
+  }));
   const editable = !disabled && !readOnly;
   const commit = (candidate: string) => {
     if (!editable) return;
     const valid = normalizeAmountDraft(candidate, precision, localeSeparator);
-    if (valid !== null) onChangeText(valid);
+    if (valid !== null && !(inlineSize && precision === 0 && valid.includes('.')))
+      onChangeText(inlineSize && valid.startsWith('.') ? '0' + valid : valid);
   };
   const pressKey = (key: string) => {
     if (key === 'dismiss') {
@@ -94,7 +95,7 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
       return;
     }
     if (key === 'decimal') {
-      commit(value.includes('.') ? value : `${value || '0'}.`);
+      if (!value.includes('.') || !inlineSize) commit(value.includes('.') ? value : `${value || '0'}.`);
       return;
     }
     commit(`${value}${key}`);
@@ -110,17 +111,29 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
               disabled={!editable}
               onPress={() => input.current?.focus()}
             >
-              <RollingNumber
-                value={value}
-                accessibilityLabel={accessibilityLabel}
-                textStyle={styles.rolling}
-              />
+              {inlineSize ? (
+                <Text
+                  accessibilityLabel={accessibilityLabel}
+                  style={{
+                    fontSize: inlineSize,
+                    fontWeight: '600',
+                    color: semantic.text.primary,
+                    fontVariant: ['tabular-nums'],
+                    includeFontPadding: false,
+                  }}
+                >
+                  {value || '0.00'}
+                </Text>
+              ) : (
+                <RollingNumber value={value} accessibilityLabel={accessibilityLabel} textStyle={styles.rolling} />
+              )}
             </Pressable>
           ) : null}
           <TextInput
             ref={(node) => {
               input.current = node;
-              if (inputRef) inputRef.current = node;
+              if (typeof inputRef === 'function') inputRef(node);
+              else if (inputRef) inputRef.current = node;
             }}
             accessibilityElementsHidden={!focused}
             accessibilityLabel={accessibilityLabel}
@@ -138,7 +151,16 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
               setFocused(false);
               onBlur?.(event);
             }}
-            style={[styles.input, !focused && styles.hiddenInput]}
+            selectionColor={inlineSize ? '#FFD166' : undefined}
+            cursorColor={inlineSize ? '#FFD166' : undefined}
+            placeholder={inlineSize ? '0.00' : undefined}
+            style={[
+              styles.input,
+              inlineSize
+                ? { fontSize: inlineSize, fontWeight: '600', paddingVertical: 0, fontVariant: ['tabular-nums'] }
+                : null,
+              !focused && styles.hiddenInput,
+            ]}
           />
         </View>
         {unit ? (
@@ -160,18 +182,40 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
   );
 });
 
-export function AmountKeypad({ disabled, onKey }: { disabled: boolean; onKey: (key: string) => void }) {
-  const rows = [
-    ['1', '2', '3'],
-    ['4', '5', '6'],
-    ['7', '8', '9'],
-    ['decimal', '0', 'backspace'],
-    ['dismiss'],
-  ];
-  return (
-    <View accessibilityLabel="Amount keypad" style={styles.keypad}>
-      {rows.map((row, index) => (
-        <View key={index} style={styles.keyRow}>
+export function AmountKeypad({
+  disabled,
+  onKey,
+  walletHeight,
+}: {
+  walletHeight?: number;
+  disabled: boolean;
+  onKey: (key: string) => void;
+}) {
+  const reduced = useReducedMotion();
+  const latest = useRef(onKey);
+  latest.current = onKey;
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  function stop() {
+    clearTimeout(timer.current);
+  }
+  function erase() {
+    stop();
+    latest.current('backspace');
+    timer.current = setTimeout(function repeat() {
+      latest.current('backspace');
+      timer.current = setTimeout(repeat, 85);
+    }, 400);
+  }
+  useEffect(() => stop, [disabled]);
+  const short = !!walletHeight && walletHeight <= 760;
+  const rows = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['decimal', '0', 'backspace'], ['dismiss']];
+  const content = (
+    <View
+      accessibilityLabel="Amount keypad"
+      style={walletHeight ? { gap: short ? 2.25 : 3, paddingBottom: short ? 6 : 9 } : styles.keypad}
+    >
+      {rows.slice(0, walletHeight ? 4 : 5).map((row, index) => (
+        <View key={index} style={[styles.keyRow, walletHeight ? { gap: short ? 6 : 7 } : null]}>
           {row.map((key) => (
             <Pressable
               key={key}
@@ -186,10 +230,39 @@ export function AmountKeypad({ disabled, onKey }: { disabled: boolean; onKey: (k
                       : key
               }
               disabled={disabled}
-              onPress={() => onKey(key)}
-              style={[styles.key, key === 'dismiss' && styles.dismiss]}
+              onPressIn={walletHeight && key === 'backspace' ? erase : undefined}
+              onPressOut={stop}
+              onTouchEnd={stop}
+              onTouchCancel={stop}
+              onPress={walletHeight && key === 'backspace' ? undefined : () => onKey(key)}
+              style={({ pressed }) => [
+                styles.key,
+                key === 'dismiss' && styles.dismiss,
+                walletHeight
+                  ? {
+                      minHeight: Math.max(33, Math.min(46.5, walletHeight * 0.0495)),
+                      borderRadius: 13,
+                      borderWidth: 1,
+                      borderColor: pressed ? '#FFD166' : 'transparent',
+                      backgroundColor: pressed ? '#665735' : '#083D50',
+                      transform: [{ scale: pressed && !reduced ? 0.94 : 1 }],
+                      transitionDuration: reduced ? 0 : 140,
+                    }
+                  : null,
+              ]}
             >
-              <Text style={styles.keyText}>
+              <Text
+                style={[
+                  styles.keyText,
+                  walletHeight
+                    ? {
+                        fontSize: key === 'backspace' ? 21 : 25,
+                        color: key === 'backspace' ? '#FFD166' : '#F5FAFC',
+                        includeFontPadding: false,
+                      }
+                    : null,
+                ]}
+              >
                 {key === 'decimal' ? '.' : key === 'backspace' ? '⌫' : key === 'dismiss' ? 'Done' : key}
               </Text>
             </Pressable>
@@ -197,6 +270,18 @@ export function AmountKeypad({ disabled, onKey }: { disabled: boolean; onKey: (k
         </View>
       ))}
     </View>
+  );
+  return walletHeight ? (
+    <Motion.View
+      entering={FadeInUp.duration(220)
+        .easing(Easing.out(Easing.ease))
+        .withInitialValues({ opacity: 0.3, transform: [{ translateY: 12 }] })
+        .reduceMotion(ReduceMotion.System)}
+    >
+      {content}
+    </Motion.View>
+  ) : (
+    content
   );
 }
 

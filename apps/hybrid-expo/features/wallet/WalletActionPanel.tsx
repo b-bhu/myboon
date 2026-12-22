@@ -40,6 +40,8 @@ export function WalletActionPanel({
   onSliderRowLayout,
   amountFieldRef,
   onAmountEntryChange,
+  searching,
+  onSearchChange,
 }: {
   onChartTokenChange?: (token: WalletChartSelection | null) => void;
   active: boolean;
@@ -51,6 +53,8 @@ export function WalletActionPanel({
   sliderRowRef?: RefObject<View | null>;
   onSliderRowLayout?: () => void;
   amountFieldRef?: RefObject<TextInput | null>;
+  searching?: boolean;
+  onSearchChange?: (value: boolean) => void;
   onAmountEntryChange?: (active: boolean) => void;
 }) {
   const prefillMint = swapPrefill?.mint ?? null;
@@ -68,7 +72,16 @@ export function WalletActionPanel({
   const stableOutput =
     outputToken.address === USDC.address ||
     (outputToken.verified === true && ['USDT', 'USDC', 'PYUSD'].includes(outputToken.symbol));
-  const chartToken = stableOutput ? inputToken : outputToken;
+  const [selected, setSelected] = useState(outputToken);
+  const stableInput =
+    inputToken.address === USDC.address ||
+    (inputToken.verified && ['USDT', 'USDC', 'PYUSD'].includes(inputToken.symbol));
+  const chartToken = stableOutput
+    ? inputToken
+    : !stableInput && selected.address === inputToken.address
+      ? inputToken
+      : outputToken;
+  useEffect(() => setSelected(chartToken), [chartToken]);
   useEffect(() => {
     onChartTokenChange?.(active ? chartSelection(chartToken) : null);
   }, [active, chartToken, onChartTokenChange]);
@@ -138,6 +151,8 @@ export function WalletActionPanel({
       sliderRowRef={sliderRowRef}
       onSliderRowLayout={onSliderRowLayout}
       amountFieldRef={amountFieldRef}
+      searching={searching}
+      onSearchChange={onSearchChange}
       onAmountEntryChange={onAmountEntryChange}
     />
   );

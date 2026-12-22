@@ -60,6 +60,7 @@ function load() {
     }),
     View: host("AnimatedView"),
   };
+  const keyboard: Record<string,(event?:unknown)=>void> = {};
   const rn: any = {
     Animated,
     AccessibilityInfo: {
@@ -76,7 +77,10 @@ function load() {
     Keyboard: {
       isVisible: () => false,
       dismiss() {},
-      addListener: () => ({ remove() {} }),
+      addListener: (event:string, listener:(event?:unknown)=>void) => {
+        keyboard[event]=listener;
+        return {remove(){delete keyboard[event]}};
+      },
     },
     PanResponder: {
       create: (p: any) => {
@@ -95,13 +99,21 @@ function load() {
     View: host("View"),
     useWindowDimensions: () => ({ height: 800 }),
   };
+  const transition: object = new Proxy({}, { get: () => () => transition });
   const mocks: any = {
     react: React,
     "react-native": rn,
     "react-native-safe-area-context": {
       useSafeAreaInsets: () => ({ top: 20, bottom: 10 }),
     },
-    "react-native-reanimated": { useReducedMotion: () => false },
+    "react-native-reanimated": {
+      __esModule: true,
+      default: { View: host("MotionView") },
+      Easing: { bezier: () => null },
+      ReduceMotion: { System: 1 },
+      LinearTransition: transition,
+      useReducedMotion: () => false,
+    },
     "@/theme": { tokens: { colors: { walletCore: "#031F2C" } } },
   };
   runInNewContext(
@@ -123,7 +135,7 @@ function load() {
     { filename: "ActionTray.fixture.js" },
   );
   return {
-    Component: exports.ActionTray!,
+    keyboard, Component: exports.ActionTray!,
     get back() {
       return back;
     },
@@ -330,4 +342,46 @@ test("fixed above content stays outside the independently scrolling tray body", 
   assert.equal(scroll.findAllByType("TokenChart").length, 0);
   assert.equal(scroll.findAllByType("SwapComposer").length, 1);
   await act(async () => r.unmount());
+});
+
+test("Wallet Swap entry uses bottom inset once and dismisses via the grip", () => {
+  const l = load();
+  let dismissed = 0;
+  let tree!: ReturnType<typeof create>;
+  act(() => {
+    tree = create(
+      <l.Component swap entering visible title="Swap" dismissEntry={() => dismissed++} onDismiss={() => {}} />,
+    );
+  });
+  const frame = tree.root.findAllByType("MotionView" as never).at(-1)!;
+  assert.equal(frame.props.style.paddingBottom, 14);
+  const grip = tree.root.findByProps({ accessibilityLabel: "Dismiss keypad" });
+  assert.equal(grip.props.style.minHeight, 30);
+  grip.props.onPress();
+  assert.equal(dismissed, 1);
+  act(() => tree.unmount());
+});
+
+test('Wallet search lifts the whole tray only by remaining keyboard overlap and restores on hide', () => {
+  const l = load();
+  let tree!: ReturnType<typeof create>;
+  let bottom = 800;
+  act(() => {
+    tree = create(<l.Component visible swap searching title="Swap" onDismiss={() => {}} keyboardHandledByParent />, {
+      createNodeMock: () => ({measureInWindow: (report: (...args:number[]) => void) => report(0, 80, 390, bottom - 80)}),
+    });
+  });
+  const host = () => tree.root.findByProps({accessibilityViewIsModal: true});
+  act(() => l.keyboard.keyboardDidShow({endCoordinates:{screenY:500}}));
+  assert.equal(host().props.style.paddingBottom, 300);
+  bottom = 500;
+  act(() => host().props.onLayout({nativeEvent:{layout:{width:390}}}));
+  assert.equal(host().props.style.paddingBottom, 0, 'resized Android window already ends above keyboard');
+  bottom = 800;
+  act(() => {
+    l.keyboard.keyboardDidHide();
+    host().props.onLayout({nativeEvent:{layout:{width:390}}});
+  });
+  assert.equal(host().props.style.paddingBottom, 0);
+  act(() => tree.unmount());
 });

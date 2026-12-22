@@ -258,6 +258,9 @@ export interface SwapController {
   quote: SwapOrderResponse | null;
   /** The quote is for the pair, amount and slippage on screen right now. */
   quoteCurrent: boolean;
+  solDollars?:string;
+  toggleDollars?:()=>void;
+  editDollars?:(value:string)=>void;
   quoteRefreshing: boolean;
   quoteError: PlainSwapError | null;
   /** The signable order a Swap press is running (receipt and fees read from it). */
@@ -271,6 +274,7 @@ export interface SwapController {
   unknownRequestId: string | null;
   resultMessage: string | null;
   /** What actually arrived once a swap confirmed, in atomic units of the receive token. */
+  sentAtomic?:string|null;
   receivedAtomic: string | null;
   amountAtomic: string | null;
   inputUsd: number | null;
@@ -406,6 +410,8 @@ export function useSwapController({
   const [balancesError, setBalancesError] = useState<string | null>(null);
   const [pendingReady, setPendingReady] = useState(false);
   const [pendingError, setPendingError] = useState<string | null>(null);
+  const [dollars, setDollars] = useState<string>();
+  const [priceTime, setPriceTime] = useState(0);
   const [prices, setPrices] = useState<Record<string, number | null>>({});
   const [quote, setQuote] = useState<SwapOrderResponse | null>(null);
   const [quoteRefreshing, setQuoteRefreshing] = useState(false);
@@ -424,6 +430,7 @@ export function useSwapController({
   const [, setTerminalSignature] = useState<string | null>(null);
   const [unknownRequestId, setUnknownRequestId] = useState<string | null>(null);
   const [resultMessage, setResultMessage] = useState<string | null>(null);
+  const [sentAtomic, setSentAtomic] = useState<string | null>(null);
   const [receivedAtomic, setReceivedAtomic] = useState<string | null>(null);
   const [balanceWait, setBalanceWait] = useState<SwapBalanceWaitState | null>(null);
   const [pairReady, setPairReady] = useState(false);
@@ -552,6 +559,7 @@ export function useSwapController({
       setTerminalSignature(null);
       setUnknownRequestId(null);
       setResultMessage(null);
+      setSentAtomic(null);
       setReceivedAtomic(null);
       if (nextPhase && phase !== 'picker') setPhase(nextPhase);
       return true;
@@ -722,12 +730,15 @@ export function useSwapController({
   useEffect(() => {
     if (!active) return;
     let cancelled = false;
+    setPriceTime(0);
+    setDollars(undefined);
+    const requestedAt = Date.now();
     void requestTokenPrices([inputToken.address, outputToken.address])
       .then((response) => {
-        if (!cancelled)
-          setPrices(
-            Object.fromEntries(response.prices.map((price) => [price.mint, price.usdPrice])),
-          );
+        if (!cancelled) {
+          setPriceTime('asOf' in response ? Date.parse(String(response.asOf)) : requestedAt);
+          setPrices(Object.fromEntries(response.prices.map((price) => [price.mint, price.usdPrice])));
+        }
       })
       .catch(() => {
         if (!cancelled) setPrices({});
@@ -735,7 +746,15 @@ export function useSwapController({
     return () => {
       cancelled = true;
     };
-  }, [active, inputToken.address, outputToken.address, requestTokenPrices]);
+  }, [active, inputToken.address, outputToken.address, requestTokenPrices, formWalletKey]);
+  useEffect(() => {
+    if (!walletTray || !priceTime) return;
+    const timer = setTimeout(() => {
+      setPriceTime(0);
+      setDollars(undefined);
+    }, Math.max(0, priceTime + QUOTE_STALE_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [priceTime, walletTray]);
   const quoteContext = JSON.stringify([wallet.address, wallet.sessionKey, slippageMode, slippageBps]);
   // Quote while typing (spec 3.2): follows the amount after a short pause, keeps
   // the previous quote on screen until the new one lands, and never builds a
@@ -830,11 +849,23 @@ export function useSwapController({
     }
   }, [amount, inputToken.decimals]);
   const quoteCurrent =
-    routeReady(quote, Date.now()) && quoteOwner.current === quoteContext &&
+    (!walletTray || Date.now() - quoteAtRef.current < QUOTE_STALE_MS) &&
+    routeReady(quote, Date.now()) &&
+    quoteOwner.current === quoteContext &&
     quote.inputMint === inputToken.address &&
     quote.outputMint === outputToken.address &&
     quote.inAmountAtomic === amountAtomic &&
     (slippageBps === undefined || quote.slippageBps === slippageBps);
+  const [, tickExpiry] = useState(0);
+  useEffect(() => {
+    if (!walletTray || !quoteCurrent || !quote) return;
+    const deadline = Math.min(
+      quoteAtRef.current + QUOTE_STALE_MS,
+      quote.expiresAt ? Date.parse(quote.expiresAt) : Infinity,
+    );
+    const timer = setTimeout(() => tickExpiry((n) => n + 1), Math.max(0, deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [walletTray, quoteCurrent, quote]);
   // An idle screen with a valid amount keeps its price fresh.
   useEffect(() => {
     if (!active || phase !== 'compose' || !quoteCurrent) return;
@@ -907,6 +938,21 @@ export function useSwapController({
           ) {
             await swapPendingStore.remove(item.requestId);
             if (!isCurrent()) return;
+            if (
+              walletTray &&
+              item.inputMint === draftRef.current.inputMint &&
+              item.outputMint === draftRef.current.outputMint
+            ) {
+              const tx = await rpc
+                .getTransaction(item.signature, { maxSupportedTransactionVersion: 0, commitment: 'confirmed' })
+                .catch(() => null);
+              if (!isCurrent()) return;
+              const settled = tx
+                ? settledSwapBalancesFromTransaction(tx as unknown as SwapConfirmedTransactionLike, item)
+                : null;
+              setSentAtomic(item.inAmountAtomic);
+              setReceivedAtomic(settled?.receivedAtomic ?? null);
+            }
             spotClient.clearCache();
             const refreshed = await loadBalances(true)
               .then((next) => next !== null)
@@ -959,7 +1005,7 @@ export function useSwapController({
     refreshWalletData,
     rpc,
     spotClient,
-    swapPendingStore,
+    swapPendingStore,walletTray,
     wallet.address,
     wallet.sessionKey,
   ]);
@@ -1003,6 +1049,13 @@ export function useSwapController({
     if (modeChanged || requestedMintChanged || walletTray) setAmount('');
     if (walletTray) {
       reversal.current = null;
+      setQuote(null);
+      setQuoteError(null);
+      setPhase('compose');
+      setDollars(undefined);
+      setTokenResults([]);
+      setTokenResultsFor(null);
+      tokenResultsForRef.current = null;
       setInputToken(USDC);
       setOutputToken(SOL);
       setSelectedToken(null);
@@ -1209,6 +1262,11 @@ export function useSwapController({
       if (!guard()) return;
       refreshWalletData();
       setResultMessage(refreshed ? balancesCopy : 'Swap confirmed. Refresh Wallet to update balances.');
+      setSentAtomic(
+        executionResponse?.inputAmountResultAtomic ??
+          executionResponse?.totalInputAmountAtomic ??
+          confirmedOrder.inAmountAtomic,
+      );
       setReceivedAtomic(settled ? settled.receivedAtomic : fallbackReceivedAtomic());
       await Promise.resolve(notifySuccess()).catch(() => null);
       if (!guard()) return;
@@ -1554,7 +1612,11 @@ export function useSwapController({
         const plain = describeSwapError(error, step);
         setPendingReady(true);
         setActiveOrder(null);
-        if (plain.kind === 'rejected') {
+        if (walletTray && plain.kind === 'rejected') {
+          setQuote(null);
+          setFailure({ ...plain, reason: 'Wallet approval rejected', action: 'Refresh quote' });
+          movePhase('failed');
+        } else if (plain.kind === 'rejected') {
           // Closing or rejecting the wallet popup is not an error: back to ready.
           setFailure(null);
           movePhase('compose');
@@ -1604,6 +1666,7 @@ export function useSwapController({
     wallet.sessionKey,
     wallet.signTransaction,
     quoteCurrent,
+    walletTray,
     walletSheet,
   ]);
 
@@ -1614,14 +1677,20 @@ export function useSwapController({
         // An edit ends the confirmed swap's balance catch-up.
         stopBalanceWait();
         reversal.current = null;
+        setDollars(undefined);
+        if (walletTray && value !== draftRef.current.amount) {
+          setQuote(null);
+          setQuoteError(null);
+        }
         setAmount(value);
       }
     },
-    [invalidatePreparedTrade, stopBalanceWait],
+    [invalidatePreparedTrade, stopBalanceWait, walletTray],
   );
   useEffect(() => {
     if (walletTray && phase === 'confirmed') {
       reversal.current = null;
+      setDollars(undefined);
       setAmount('');
     }
   }, [phase, walletTray]);
@@ -1629,7 +1698,7 @@ export function useSwapController({
   // before that starts fresh at once (the edit paths above). Balances are read
   // again here because the balance feed often lags the confirmation by seconds.
   useEffect(() => {
-    if (phase !== 'confirmed' || !active) return;
+    if (phase !== 'confirmed' || !active || walletTray) return;
     const timer = setTimeout(() => {
       if (phaseRef.current !== 'confirmed') return;
       if (invalidatePreparedTrade()) setAmount('');
@@ -1638,7 +1707,7 @@ export function useSwapController({
       refreshWalletData();
     }, DONE_RESET_MS);
     return () => clearTimeout(timer);
-  }, [active, invalidatePreparedTrade, loadBalances, phase, refreshWalletData, spotClient]);
+  }, [active, invalidatePreparedTrade, loadBalances, phase, refreshWalletData, spotClient, walletTray]);
   // After a confirmed swap the balance feed often lags the confirmation by seconds:
   // read again every SWAP_BALANCE_POLL_MS until the receive token's rise is seen or
   // SWAP_BALANCE_POLL_LIMIT_MS passes; past the limit the receive line says the balance
@@ -1679,6 +1748,7 @@ export function useSwapController({
   }, [phase]);
   const selectToken = useCallback(
     (token: SwapToken) => {
+      if (walletTray && token.address === (pickerSide === 'input' ? outputToken : inputToken).address) return;
       if (!invalidatePreparedTrade()) return;
       stopBalanceWait();
       // Picking the token that is on the other side swaps the two. The typed amount stays.
@@ -1687,11 +1757,17 @@ export function useSwapController({
       const nextOutput =
         pickerSide === 'output' ? token : token.address === outputToken.address ? inputToken : outputToken;
       pairTouchedRef.current = true;
+      if (nextInput.address !== inputToken.address) setDollars(undefined);
       setInputToken(nextInput);
       setOutputToken(nextOutput);
       reversal.current = null;
-      setAmount((typed) => walletTray && nextInput.address !== inputToken.address
-        ? '' : sanitizeAmountInput(typed, nextInput.decimals));
+      setAmount((typed) =>
+        walletTray
+          ? nextInput.address === inputToken.address
+            ? typed
+            : ''
+          : sanitizeAmountInput(typed, nextInput.decimals),
+      );
       setQuote(null);
       setQuoteError(null);
       setPhase('compose');
@@ -1703,6 +1779,7 @@ export function useSwapController({
     stopBalanceWait();
     // A reversal remembers only the editable text, never the route.
     if (walletTray) {
+      setDollars(undefined);
       const current = quoteRef.current;
       const valid = quoteCurrent && current === quote && routeReady(current, Date.now())
         && Date.now() - quoteAtRef.current <= QUOTE_STALE_MS;
@@ -1796,6 +1873,7 @@ export function useSwapController({
       return;
     }
     let cancelled = false;
+    if (walletTray) setTokenError(false);
     setTokenLoading(true);
     const timer = setTimeout(
       () => {
@@ -1822,7 +1900,7 @@ export function useSwapController({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [active, phase, pickerSide, walletTray, requestSearchTokens, tokenQuery, tokenRetryKey]);
+  }, [active, phase, pickerSide, walletTray, requestSearchTokens, tokenQuery, tokenRetryKey, formWalletKey]);
 
   // A swap that may have landed keeps checking the chain until it can say how it ended.
   useEffect(() => {
@@ -1896,6 +1974,16 @@ export function useSwapController({
     inputToken.symbol,
     wallet.connected,
   ]);
+  const solPrice = prices[SOL.address];
+  const canConvert = () =>
+    walletTray &&
+    inputToken.address === SOL.address &&
+    !!solPrice &&
+    Number.isFinite(solPrice) &&
+    solPrice > 0 &&
+    priceTime > 0 &&
+    Date.now() >= priceTime &&
+    Date.now() - priceTime < QUOTE_STALE_MS;
   const receiveAtLeast = quoteForPair
     ? formatTokenAtomic(quoteForPair.minimumOutAmountAtomic, outputToken.decimals)
     : '0';
@@ -1920,6 +2008,26 @@ export function useSwapController({
     balancesError,
     pendingReady,
     pendingError,
+    solDollars: canConvert() ? dollars : undefined,
+    toggleDollars: canConvert()
+      ? () => {
+          if (!canConvert() || !invalidatePreparedTrade()) return;
+          setDollars(dollars === undefined ? (amount && inputUsd != null ? inputUsd.toFixed(2) : '') : undefined);
+        }
+      : undefined,
+    editDollars: (draft) => {
+      if (!/^\d*(?:\.\d{0,2})?$/.test(draft) || !canConvert() || !solPrice || !invalidatePreparedTrade()) return;
+      // Divide the exact decimal price into cents before truncating to lamports.
+      const [whole, fraction = ''] = draft.split('.');
+      const cents = BigInt((whole || '0') + fraction.padEnd(2, '0'));
+      const [base, exponent = '0'] = String(solPrice).split('e');
+      const scale = (base.split('.')[1]?.length ?? 0) - Number(exponent);
+      const units =
+        (cents * 10n ** BigInt(7 + Math.max(0, scale))) /
+        (BigInt(base.replace('.', '')) * 10n ** BigInt(Math.max(0, -scale)));
+      setManualAmount(draft ? formatAtomicAmount(units.toString(), 9, 9) : '');
+      setDollars(draft);
+    },
     prices,
     quote: quoteForPair,
     quoteCurrent,

@@ -68,10 +68,11 @@ function load() {
   const TextInput = presses('TextInput');
   const ScrollView = presses('ScrollView');
   const AnimatedView = presses('AnimatedView');
+  const fade: object = new Proxy({}, { get: () => () => fade });
   const mocks: Record<string, unknown> = {
     react: React,
     'react-native': {
-      BackHandler: {
+      useWindowDimensions:()=>({width:390,height:844}),BackHandler: {
         addEventListener: (_name: string, handler: () => boolean) => {
           backHandlers.add(handler);
           return { remove: () => backHandlers.delete(handler) };
@@ -94,7 +95,7 @@ function load() {
     'react-native-reanimated': {
       __esModule: true,
       default: { View: AnimatedView },
-      FadeIn: { duration: () => ({ reduceMotion: () => ({}) }) },
+      FadeIn:fade,FadeInRight:fade,Easing:{bezier:()=>null},
       ReduceMotion: { System: 'system' },
     },
     '@/features/swap/swap.theme': {
@@ -196,8 +197,13 @@ function load() {
   };
 }
 
-test('gliding previews only the settled mint and release commits that exact token', () => {
+for(const side of ['input','output'])for(const end of ['onTouchEnd','onTouchCancel'])test(side+' glide '+end+' suppresses selection until a separate tap', () => {
   const picker = load();
+  if (side === 'input') {
+    picker.controller.pickerSide = 'input';
+    picker.controller.inputToken = A;
+    picker.controller.outputToken = OTHER;
+  }
   picker.mount();
   assert.equal(picker.selected.length, 0);
   act(() => picker.token(A.address).props.onLongPress());
@@ -206,7 +212,11 @@ test('gliding previews only the settled mint and release commits that exact toke
   picker.advanceTimers();
   assert.equal(picker.previews.at(-1), B.address);
   assert.equal(picker.selected.length, 0);
-  act(() => picker.grid().props.onTouchEnd({ nativeEvent: { pageX: 120, pageY: 25 } }));
+  act(() => picker.grid().props[end]({ nativeEvent: { pageX: 120, pageY: 25 } }));
+  act(() => picker.token(A.address).props.onPress());
+  assert.deepEqual(picker.selected, []);
+  act(() => picker.grid().props.onTouchStart({ nativeEvent: { pageX: 120, pageY: 25 } }));
+  act(() => picker.token(B.address).props.onPress());
   assert.deepEqual(picker.selected, [B.address]);
   assert.equal(picker.cancelCount(), 0);
   assert.equal(picker.previews.at(-1), A.address);
@@ -250,7 +260,7 @@ test('picker keeps stable bounded height and distinct mint labels for same-symbo
   assert.equal(picker.tree().root.findAllByType('TextInput' as never).length, 1);
   assert.equal(picker.scroll().props.nestedScrollEnabled, true);
   const frame = picker.tree().root.findByType('AnimatedView' as never);
-  assert.equal((frame.props.style as { height: number }).height, 380);
+  assert.equal((frame.props.style as { height: number }).height, 227);
   assert.equal(
     tokenLabels.some((label) => String(label).includes('Gamma Asset')),
     false,
@@ -272,5 +282,8 @@ test('Pay and Receive pills expose their own eligible sets', () => {
   assert.ok(
     picker.tree().root.findByProps({ accessibilityLabel: 'AAA, Beta Asset, mint mint-b, unverified' }),
   );
-  assert.ok(picker.tree().root.findByProps({ accessibilityLabel: 'CCC, Gamma Asset, mint mint-c' }));
+  assert.equal(
+    picker.tree().root.findAllByProps({ accessibilityLabel: 'CCC, Gamma Asset, mint mint-c' }).length,
+    0,
+  );
 });

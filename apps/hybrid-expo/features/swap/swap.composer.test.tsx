@@ -93,7 +93,7 @@ function loadComposer(access?: { kind: string; label: string }) {
     react: React,
     '@expo/vector-icons/MaterialIcons': () => React.createElement('MaterialIcons'),
     'react-native': {
-      AccessibilityInfo: {
+      ScrollView:host('ScrollView'),useWindowDimensions:()=>({width:390,height:844}),AccessibilityInfo: {
         announceForAccessibility: async () => {},
         setAccessibilityFocus: () => {},
       },
@@ -281,10 +281,10 @@ test('the facts row is always there, with dashes until a quote exists', async ()
   const state = controller({ amount: '', amountAtomic: null, quote: null, outputUi: '—' });
   const h = await renderComposer(state.c, { inWallet: true });
   const text = screenText(h.renderer);
-  for (const label of ['Rate', 'Slippage', 'Min received']) assert.match(text, new RegExp(label), label);
+  for (const label of ['Rate', 'Slippage']) assert.match(text, new RegExp(label), label);
   assert.ok(h.renderer.root.findAllByProps({ accessibilityLabel: 'Slippage settings' }).length > 0);
   assert.match(text, /Rate unavailable/);
-  assert.match(text, /Minimum received unavailable/);
+  assert.equal(h.renderer.root.findAllByType(h.HoldToConfirm).length, 0);
   assert.match(text, /Enter an amount/);
   await h.dispose();
 });
@@ -312,7 +312,7 @@ test('Wallet Swap uses reserve-aware sizing and binds HoldToConfirm to the exact
   const hold = h.renderer.root.findByType(h.HoldToConfirm);
   assert.equal(hold.props.label, 'Hold to swap');
   assert.equal(hold.props.eligible, true);
-  assert.match(hold.props.secondaryText, /Receive 150 USDC/);
+  assert.match(hold.props.secondaryText, /Min .* USDC · Fee /);
   const oldIntent = hold.props.intentKey;
   await act(async () => {
     asset.props.onAmountFocus();
@@ -333,9 +333,8 @@ test('Wallet Swap uses reserve-aware sizing and binds HoldToConfirm to the exact
 test('Wallet Swap disables hold confirmation while the visible quote is stale', async () => {
   const state = controller({ quoteCurrent: false, quoteRefreshing: true });
   const h = await renderComposer(state.c, { inWallet: true });
-  const hold = h.renderer.root.findByType(h.HoldToConfirm);
-  assert.equal(hold.props.eligible, false);
-  assert.match(hold.props.secondaryText, /Waiting for a current quote/);
+  assert.equal(h.renderer.root.findAllByType(h.HoldToConfirm).length, 0);
+  assert.match(screenText(h.renderer), /Getting quote…/);
   assert.equal(h.renderer.root.findByType(h.AssetSwap).props.receiveDimmed, true);
   await h.dispose();
 });
@@ -511,4 +510,36 @@ test('Wallet picker replaces the pair in place while Spot keeps its sheet', asyn
   assert.equal(spot.renderer.root.findAllByType(spot.AssetSwap).length,1);
   assert.equal(spot.renderer.root.findAll(node => String(node.type) === 'RoutedTokenPicker').length,1);
   await spot.dispose();
+});
+
+test('Wallet entry, error and refresh actions do not submit a trade', async () => {
+  const state = controller({ amount: '', amountAtomic: null, quote: null, quoteCurrent: false });
+  const h = await renderComposer(state.c, { inWallet: true });
+  let focuses = 0;
+  h.renderer.root.findByType(h.AssetSwap).props.payInputRef.current = { focus: () => focuses++ };
+  await act(async () => h.renderer.root.findByProps({ accessibilityLabel: 'Enter an amount' }).props.onPress());
+  assert.equal(focuses, 1);
+  for (const [overrides, label] of [
+    [{ amount: '0' }, 'Amount too small'],
+    [{ amount: '5', amountAtomic: '5000000000', balanceError: 'Not enough SOL' }, 'Insufficient SOL'],
+    [{ amount: '1', amountAtomic: '1000000000' }, 'Quote unavailable'],
+    [
+      {
+        amount: '1',
+        amountAtomic: '1000000000',
+        quote: { ...order('expired'), expiresAt: new Date(0).toISOString() },
+      },
+      'Quote expired',
+    ],
+  ] as const) {
+    await h.update({ ...state.c, ...overrides });
+    assert.match(screenText(h.renderer), new RegExp(label));
+    assert.equal(h.renderer.root.findAllByType(h.HoldToConfirm).length, 0);
+  }
+  await act(async () =>
+    h.renderer.root.findByProps({ accessibilityLabel: 'Quote expired Refresh quote' }).props.onPress(),
+  );
+  assert.equal(state.calls.retry, 1);
+  assert.equal(state.calls.swap, 0);
+  await h.dispose();
 });

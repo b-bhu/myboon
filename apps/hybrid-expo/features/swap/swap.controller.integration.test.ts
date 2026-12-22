@@ -1053,3 +1053,70 @@ test('an unseen order whose last valid block height is past fails with the money
 });
 
 
+
+test('Wallet sizes spendable units, reverses quoted amounts exactly and floors SOL dollar entry', async (t) => {
+  const h = await createControllerFixture({ walletTray: true });
+  t.after(() => h.dispose());
+  h.fixture.balances = { [fixtureUsdc]: '125280000', [fixtureSol]: '1300000000' };
+  await h.run((c) => c.retryBalances().then(() => {}));
+  assert.equal(h.current.inputToken.address, fixtureUsdc);
+  assert.equal(h.current.outputToken.address, fixtureSol);
+  h.fixture.quoteRequest = async (request) => ({ ...h.baseOrder(request), outAmountAtomic: '8333333' });
+  await h.run((c) => c.setManualAmount('1.25'));
+  await h.settle(PAST_DEBOUNCE);
+  assert.equal(BigInt(h.current.inputBalanceAtomic!) - BigInt(h.current.quote!.inAmountAtomic), 124030000n);
+  assert.equal(BigInt(h.current.outputBalanceAtomic!) + BigInt(h.current.quote!.outAmountAtomic), 1308333333n);
+  await h.run((c) => c.balancePercent(50));
+  assert.equal(h.current.amount, '62.64');
+  h.fixture.quoteRequest = async (request) => ({ ...h.baseOrder(request), outAmountAtomic: '200000000' });
+  await h.run((c) => c.setManualAmount('30'));
+  await h.settle(PAST_DEBOUNCE);
+  await h.run((c) => c.reversePair());
+  assert.equal(h.current.amount, '0.2');
+  assert.equal(h.current.quote, null);
+  await h.run((c) => c.reversePair());
+  assert.equal(h.current.amount, '30');
+  assert.equal(h.current.quote, null);
+  await h.run((c) => c.setManualAmount('200'));
+  assert.ok(h.current.balanceError);
+  await h.run((c) => c.reversePair());
+  assert.equal(h.current.amount, '');
+  await h.run((c) => c.balancePercent(100));
+  assert.equal(h.current.amount, '1.295');
+  await h.run((c) => c.toggleDollars?.());
+  await h.run((c) => c.editDollars?.('1.25'));
+  assert.equal(h.current.amount, '0.008333333');
+  assert.equal(h.fixture.calls.sign, 0);
+});
+
+test('Wallet rejection retains the draft, retry only quotes and stale discovery cannot cross sides', async (t) => {
+  const h = await createControllerFixture({ walletTray: true });
+  t.after(() => h.dispose());
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  h.fixture.signError = new Error('User rejected the request.');
+  await h.run((c) => c.swap());
+  assert.equal(h.current.phase, 'failed');
+  assert.equal(h.current.failure?.kind, 'rejected');
+  assert.equal(h.current.amount, '1');
+  assert.equal(h.current.quote, null);
+  await h.run((c) => c.retry());
+  await h.settle(30);
+  assert.ok(h.current.quoteCurrent);
+  assert.equal(h.fixture.calls.sign, 1);
+  assert.equal(h.fixture.calls.execute, 0);
+  const delayed = deferred<typeof h.fixture.tokens>();
+  h.fixture.searchRequest = async (q) => (q === 'old' ? delayed.promise : Promise.reject(new Error('offline')));
+  await h.run((c) => c.openPicker('output'));
+  await h.run((c) => c.setTokenQuery('old'));
+  await h.settle(PAST_DEBOUNCE);
+  await h.run((c) => c.setTokenQuery('new'));
+  await h.settle(PAST_DEBOUNCE);
+  assert.equal(h.current.tokenError, true);
+  await h.run((c) => c.cancelPicker());
+  await h.run((c) => c.openPicker('input'));
+  delayed.resolve(h.fixture.tokens);
+  await h.settle();
+  assert.notEqual(h.current.tokenResultsFor, 'old');
+  assert.equal(h.current.amount, '1');
+});
