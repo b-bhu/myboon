@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  ReduceMotion,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { semantic, tokens } from '@/theme';
 import { useInteractionHaptics } from '../haptics';
 
@@ -32,6 +39,7 @@ export type StretchSliderProps = {
   onChange: (value: number) => void;
   onEnd?: (value: number) => void;
   onCancel?: () => void;
+  integrated?: boolean;
   trailingDecoration?: React.ReactNode;
 };
 export default function StretchSlider({
@@ -46,17 +54,27 @@ export default function StretchSlider({
   onChange,
   onEnd,
   onCancel,
+  integrated = false,
   trailingDecoration,
 }: StretchSliderProps) {
   const [width, setWidth] = useState(0);
-  const travel = Math.max(0, width - 30);
-  const current = normalizeSliderValue(value, min, max, step);
+  const travel = Math.max(0, width - (integrated ? 104 : 30));
+  const current = integrated
+    ? Math.max(min, Math.min(max, value))
+    : normalizeSliderValue(value, min, max, step);
   const progress = useSharedValue(max > min ? (current - min) / (max - min) : 0);
+  const preset = useSharedValue(-1);
+  const startRatio = useSharedValue(0);
   const claimed = useSharedValue(false);
   const haptics = useInteractionHaptics(!disabled);
   useEffect(() => {
+    if (integrated && claimed.value) return;
+    if (integrated && Math.abs(preset.value - current) < 0.02) {
+      preset.value = -1;
+      return;
+    }
     progress.value = max > min ? (current - min) / (max - min) : 0;
-  }, [current, max, min, progress]);
+  }, [current, max, min, progress, integrated, claimed, preset]);
   const sendChange = useCallback(
     (next: number) => {
       onChange(next);
@@ -67,28 +85,39 @@ export default function StretchSlider({
   const adjust = useCallback(
     (next: number) => {
       const normalized = normalizeSliderValue(next, min, max, step);
-      if (normalized === current || disabled) return;
+      if ((!integrated && normalized === current) || disabled) return;
       onStart?.();
-      progress.value = withTiming(max > min ? (normalized - min) / (max - min) : 0);
+      if (integrated) preset.value = normalized;
+      progress.value = withTiming(
+        max > min ? (normalized - min) / (max - min) : 0,
+        integrated
+          ? { duration: 250, easing: Easing.bezier(0.22, 1.15, 0.3, 1), reduceMotion: ReduceMotion.System }
+          : undefined,
+      );
       sendChange(normalized);
       onEnd?.(normalized);
     },
-    [current, disabled, max, min, onEnd, onStart, progress, sendChange, step],
+    [integrated, preset, current, disabled, max, min, onEnd, onStart, progress, sendChange, step],
   );
   const pan = Gesture.Pan()
     .enabled(!disabled)
-    .activeOffsetX([-6, 6])
+    .activeOffsetX(integrated ? [-3, 3] : [-6, 6])
     .failOffsetY([-8, 8])
     .onStart(() => {
+      startRatio.value = progress.value;
       claimed.value = true;
       runOnJS(haptics.reset)();
       if (onStart) runOnJS(onStart)();
     })
     .onUpdate((event) => {
       if (travel && max > min) {
-        const ratio = Math.max(0, Math.min(1, (event.x - 15) / travel));
+        let ratio = Math.max(0, Math.min(1, (event.x - (integrated ? 76 : 15)) / travel));
+        if (integrated) {
+          const stop = Math.round(ratio * 4) / 4;
+          if (Math.abs(stop - ratio) <= 0.020001) ratio = stop;
+        }
         const next = normalizeSliderValue(min + ratio * (max - min), min, max, step);
-        progress.value = ratio;
+        progress.value = integrated ? next / 100 : ratio;
         runOnJS(sendChange)(next);
       }
     })
@@ -103,7 +132,9 @@ export default function StretchSlider({
       if (claimed.value) {
         claimed.value = false;
         if (!success) {
-          progress.value = withTiming(max > min ? (current - min) / (max - min) : 0);
+          progress.value = integrated
+            ? startRatio.value
+            : withTiming(max > min ? (current - min) / (max - min) : 0);
           runOnJS(haptics.reset)();
           if (onCancel) runOnJS(onCancel)();
         }
@@ -111,7 +142,16 @@ export default function StretchSlider({
     });
   const tap = Gesture.Tap()
     .enabled(!disabled)
-    .onEnd((event) => {
+    .onEnd((event, success) => {
+      if (integrated) {
+        if (!success || !travel) return;
+        const p = Math.max(0, Math.min(100, ((event.x - 76) * 100) / travel));
+        const stop = Math.round(p / 25) * 25;
+        // The landmark Pressables own their entire 44-unit hit area.
+        if (stop > 0 && (Math.abs(p - stop) * travel) / 100 <= 22) return;
+        runOnJS(adjust)(p <= 2 ? 0 : p);
+        return;
+      }
       runOnJS(haptics.reset)();
       if (onStart) runOnJS(onStart)();
       if (travel && max > min) {
@@ -123,6 +163,9 @@ export default function StretchSlider({
       }
     });
   const gesture = Gesture.Race(pan, tap);
+  const integratedFill = useAnimatedStyle(() => ({
+    width: 96 + travel * Math.min(1, Math.max(0, progress.value)),
+  }));
   const animated = useAnimatedStyle(() => ({ width: `${Math.max(0, Math.min(1, progress.value)) * 100}%` }));
   const thumbStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: travel * Math.max(0, Math.min(1, progress.value)) }],
@@ -135,6 +178,116 @@ export default function StretchSlider({
     adjust(event.nativeEvent.actionName === 'increment' ? current + step : current - step);
   const onLayout = (event: { nativeEvent: { layout: { width: number } } }) =>
     setWidth(event.nativeEvent.layout.width);
+  if (integrated)
+    return (
+      <GestureDetector gesture={gesture}>
+        <View
+          onLayout={onLayout}
+          style={{ height: 36, borderRadius: 18, backgroundColor: '#031F2C', justifyContent: 'center' }}
+        >
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.fill,
+              {
+                left: 4,
+                backgroundColor: '#FFD166',
+                borderRadius: 15,
+                overflow: 'hidden',
+                zIndex: 1,
+                height: 30,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingLeft: 14,
+                paddingRight: 18,
+              },
+              integratedFill,
+            ]}
+          >
+            <Text style={{ color: '#031F2C', fontWeight: '700' }}>{formatLabel(value)}</Text>
+            <View
+              style={{
+                width: 4,
+                height: 16,
+                borderRadius: 2,
+                backgroundColor: '#031F2C',
+                opacity: current > 12.5 && Math.abs(current - 25 * Math.round(current / 25)) < 10 ? 0 : 0.7,
+              }}
+            />
+            <View
+              accessible={false}
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              style={{ position: 'absolute', inset: 0 }}
+            >
+              {shortcuts.map(({ value: stop, label }) => (
+                <View
+                  key={label}
+                  style={{
+                    position: 'absolute',
+                    left: 72 + (travel * stop) / 100 - 22,
+                    width: 44,
+                    height: 30,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: '#031F2C' }}>
+                    {label.replace('%', '')}
+                  </Text>
+                  {current === stop && (
+                    <View
+                      style={{
+                        position: 'absolute',
+                        bottom: 1,
+                        width: 4,
+                        height: 4,
+                        borderRadius: 2,
+                        backgroundColor: '#031F2C',
+                      }}
+                    />
+                  )}
+                </View>
+              ))}
+            </View>
+          </Animated.View>
+          <View
+            accessible
+            accessibilityRole="adjustable"
+            accessibilityLabel="Percentage of spendable balance"
+            accessibilityValue={{ min, max, now: current, text: formatLabel(value) }}
+            accessibilityActions={accessibilityActions}
+            onAccessibilityAction={onAccessibilityAction}
+            style={{ width: 76, height: 36 }}
+          />
+          {shortcuts.map(({ value: stop, label }) => {
+            const center = 76 + (travel * stop) / 100;
+            return (
+              <Pressable
+                key={label}
+                disabled={disabled}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                onPress={() => adjust(stop)}
+                style={{
+                  position: 'absolute',
+                  left: center - 22,
+                  width: 44,
+                  height: 36,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Text style={{ fontSize: 13, color: '#9CB8C2', fontWeight: '600' }}>
+                  {label.replace('%', '')}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </GestureDetector>
+    );
   return (
     <View style={styles.root}>
       <View style={styles.shortcutRow}>

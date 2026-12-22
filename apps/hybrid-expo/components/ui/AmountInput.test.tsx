@@ -38,7 +38,14 @@ function load() {
     TextInput: host('TextInput'),
     StyleSheet: { create: (v: unknown) => v },
   };
+  const transition: object = new Proxy({}, { get: () => () => transition });
   const theme = {
+    __esModule: true,
+    default: { View: host('MotionView'), Text: host('MotionText') },
+    useReducedMotion: () => false,
+    Easing: { out: () => null },
+    ReduceMotion: { System: 1 },
+    FadeInUp: transition,
     semantic: { background: { lift: '#222', surface: '#111' }, text: { primary: '#fff', dim: '#aaa' } },
     tokens: {
       spacing: { xs: 4, sm: 8, md: 12 },
@@ -51,6 +58,8 @@ function load() {
     code,
     {
       exports,
+      setTimeout,
+      clearTimeout,
       React,
       require: (name: string) =>
         name === 'react'
@@ -65,6 +74,7 @@ function load() {
   );
   exports.getBackPress = () => backPress;
   return exports as {
+    AmountKeypad: React.ComponentType<Record<string, unknown>>;
     AmountInput: React.ComponentType<Record<string, unknown>>;
     normalizeAmountDraft: (value: string, precision: number, separator?: string) => string | null;
     getBackPress: () => (() => boolean) | undefined;
@@ -130,4 +140,51 @@ test('custom keypad keeps the native keyboard disabled and Android Back dismisse
   assert.equal(dismissals, 1);
   assert.equal(renderer.root.findByType('TextInput' as never).props.value, '12.5');
   await act(async () => { renderer.unmount(); });
+});
+
+test('Wallet delete repeats only after 400ms, every 85ms and stops on cancellation or unmount', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { AmountKeypad } = load();
+  let count = 0;
+  let tree!: ReturnType<typeof create>;
+  act(() => {
+    tree = create(<AmountKeypad walletHeight={640} onKey={() => count++} />);
+  });
+  const key = tree.root.findByProps({ accessibilityLabel: 'Delete previous digit' });
+  key.props.onPressIn();
+  t.mock.timers.tick(399);
+  assert.equal(count, 1);
+  t.mock.timers.tick(1);
+  assert.equal(count, 2);
+  t.mock.timers.tick(85);
+  assert.equal(count, 3);
+  key.props.onTouchCancel();
+  t.mock.timers.tick(500);
+  assert.equal(count, 3);
+  key.props.onPressIn();
+  act(() => tree.unmount());
+  t.mock.timers.tick(500);
+  assert.equal(count, 4);
+});
+
+test('Wallet accepts grouped amounts and reports ambiguous or invalid paste', () => {
+  const { AmountInput } = load();
+  const changes: string[] = [];
+  let tree!: ReturnType<typeof create>;
+  act(() => {
+    tree = create(
+      <AmountInput
+        value=""
+        inlineSize={24}
+        precision={6}
+        onChangeText={(value: string) => changes.push(value)}
+      />,
+    );
+  });
+  const input = tree.root.findByType('TextInput' as never);
+  act(() => input.props.onChangeText('1,234.50'));
+  act(() => input.props.onChangeText('12,34.50'));
+  assert.deepEqual(changes, ['1234.50']);
+  assert.ok(tree.root.findByProps({ accessibilityRole: 'alert' }));
+  act(() => tree.unmount());
 });

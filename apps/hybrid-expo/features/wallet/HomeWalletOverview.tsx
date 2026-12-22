@@ -118,7 +118,7 @@ const AccountBody = memo(function AccountBody({
   );
 });
 
-export function HomeWalletOverview({
+export function HomeWalletOverview({ onSwapEntry,
   active,
   surfaceVersion,
   chains,
@@ -144,6 +144,7 @@ export function HomeWalletOverview({
   scrollToTopRef,
   onCompactValue,
 }: {
+  onSwapEntry?:(entry:"amount"|"search"|null)=>void;
   active: boolean;
   surfaceVersion: number;
   chains: readonly Chain[];
@@ -243,24 +244,25 @@ export function HomeWalletOverview({
   const [swapChartSelection, setSwapChartSelection] =
     useState<WalletChartSelection | null>(null);
   const [swapKeyboardVisible, setSwapKeyboardVisible] = useState(false);
+  const [dismissPicker, setDismissPicker] = useState<(() => void) | null>(null);
+  const registerDismiss = useCallback((close: (() => void) | null) => setDismissPicker(() => close), []);
+  const [searching, setSearching] = useState(false);
   const [compactThreshold, setCompactThreshold] = useState(0);
   const wasActive = useRef(active);
   const { sliderRowRef, onSliderRowLayout, amountFieldRef } =
     useWalletKeyboardLift();
   useEffect(() => {
-    const show = Keyboard.addListener("keyboardDidShow", () =>
-      setSwapKeyboardVisible(true),
+    onSwapEntry?.(
+      active && mode === "swap" ? (swapKeyboardVisible ? "amount" : searching ? "search" : null) : null,
     );
-    const hide = Keyboard.addListener("keyboardDidHide", () =>
-      setSwapKeyboardVisible(false),
-    );
-    return () => {
-      show.remove();
-      hide.remove();
-    };
+  }, [active, mode, swapKeyboardVisible, searching, onSwapEntry]);
+  useEffect(() => {
+    const hide = Keyboard.addListener("keyboardDidHide", () => setSearching(false));
+    return () => hide.remove();
   }, []);
   useEffect(() => {
     if (mode !== "swap") {
+      setSearching(false);
       setSwapChartSelection(null);
       setSwapKeyboardVisible(false);
     }
@@ -336,18 +338,16 @@ export function HomeWalletOverview({
       (!appView.selectedApp && mode === null && selectedHoldingKey === null)
     )
       return;
-    const subscription = BackHandler.addEventListener(
-      "hardwareBackPress",
-      () => {
-        if (tradeBusy) return true;
-        if (selectedHoldingKey) setSelectedHoldingKey(null);
-        else if (appView.selectedApp) appViewDispatch({ type: "back" });
-        else if (!tradeBusy) setModeState(null);
-        return true;
-      },
-    );
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (mode === "swap" && (tradeBusy || swapKeyboardVisible)) return false;
+      if (tradeBusy) return true;
+      if (selectedHoldingKey) setSelectedHoldingKey(null);
+      else if (appView.selectedApp) appViewDispatch({ type: "back" });
+      else if (!tradeBusy) setModeState(null);
+      return true;
+    });
     return () => subscription.remove();
-  }, [active, appView.selectedApp, mode, tradeBusy, selectedHoldingKey]);
+  }, [active, appView.selectedApp, mode, tradeBusy, selectedHoldingKey, swapKeyboardVisible]);
 
   // #1065: the Polymarket app view's strip (via AppView's onOpenMove) opens
   // Move with the prefill and the view closes alongside (the inline handler
@@ -526,9 +526,7 @@ export function HomeWalletOverview({
         stickyHeaderIndices={[1]}
         pointerEvents={mode === null && !tokenDetailOpen ? "auto" : "none"}
         accessibilityElementsHidden={mode !== null || tokenDetailOpen}
-        importantForAccessibility={
-          mode !== null || tokenDetailOpen ? "no-hide-descendants" : "auto"
-        }
+        importantForAccessibility={mode !== null || tokenDetailOpen ? "no-hide-descendants" : "auto"}
         showsVerticalScrollIndicator={false}
         scrollEventThrottle={16}
         onScroll={onAccountScroll}
@@ -580,8 +578,7 @@ export function HomeWalletOverview({
             accessibilityRole="button"
             style={{ paddingVertical: 14 }}
             onPress={() => {
-              if (!tradeBusy)
-                appViewDispatch({ type: "select", app: "pacifica" });
+              if (!tradeBusy) appViewDispatch({ type: "select", app: "pacifica" });
             }}
           >
             <Text style={styles.description}>Pacifica exits</Text>
@@ -597,47 +594,45 @@ export function HomeWalletOverview({
           onDisconnectChain={onDisconnectChain}
         />
       </Animated.ScrollView>
-      <View
-        collapsable={false}
-        style={[styles.actionDock, !active && styles.actionDockInactive]}
-        pointerEvents={mode === null && !tokenDetailOpen ? "auto" : "none"}
-        accessibilityElementsHidden={mode !== null || tokenDetailOpen}
-        importantForAccessibility={
-          mode !== null || tokenDetailOpen ? "no-hide-descendants" : "auto"
-        }
-      >
-        <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={setMode} />
-      </View>
+      {mode !== "swap" && (
+        <View
+          collapsable={false}
+          style={[styles.actionDock, !active && styles.actionDockInactive]}
+          pointerEvents={mode === null && !tokenDetailOpen ? "auto" : "none"}
+          accessibilityElementsHidden={mode !== null || tokenDetailOpen}
+          importantForAccessibility={mode !== null || tokenDetailOpen ? "no-hide-descendants" : "auto"}
+        >
+          <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={setMode} />
+        </View>
+      )}
       <ActionTray
-        visible={
-          (mode !== null || selectedHolding !== null) && (active || tradeBusy)
-        }
+        swap={mode === "swap"}
+        entering={swapKeyboardVisible}
+        searching={searching}
+        dismissEntry={() => {
+          amountFieldRef.current?.blur();
+          setSwapKeyboardVisible(false);
+        }}
+        visible={(mode !== null || selectedHolding !== null) && (active || tradeBusy)}
         title={
-          mode
-            ? `${mode[0].toUpperCase()}${mode.slice(1)}`
-            : (selectedHolding?.symbol ?? "Wallet actions")
+          mode ? `${mode[0].toUpperCase()}${mode.slice(1)}` : (selectedHolding?.symbol ?? "Wallet actions")
         }
         onDismiss={() => {
+          if (mode === "swap" && dismissPicker) {
+            if (Keyboard.isVisible()) Keyboard.dismiss();
+            else dismissPicker();
+            return;
+          }
           if (!tradeBusy) {
             setModeState(null);
             setSelectedHoldingKey(null);
           }
         }}
-        locked={tradeBusy}
+        locked={tradeBusy && !(mode === "swap" && dismissPicker)}
         keyboardHandledByParent
-        above={
-          mode === "swap" && swapChartSelection ? (
-            <TokenChart
-              key={swapChartSelection.address + "|" + swapChartSelection.native}
-              address={swapChartSelection.address}
-              native={swapChartSelection.native}
-              symbol={swapChartSelection.symbol}
-              compact={swapKeyboardVisible}
-            />
-          ) : null
-        }
+        above={mode === "swap" && swapChartSelection ? <TokenChart adaptive {...swapChartSelection} /> : null}
         footer={
-          selectedHolding ? undefined : (
+          selectedHolding || swapKeyboardVisible ? undefined : (
             <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={setMode} />
           )
         }
@@ -701,7 +696,10 @@ export function HomeWalletOverview({
             controllerActive={active}
             surfaceKey={`${surfaceVersion}`}
             onBusyChange={setTradeBusy}
+            onPickerDismiss={registerDismiss}
             onChartTokenChange={setSwapChartSelection}
+            searching={searching}
+            onSearchChange={setSearching}
             onAmountEntryChange={setSwapKeyboardVisible}
             swapPrefill={swapPrefill}
             sliderRowRef={sliderRowRef}
@@ -742,9 +740,7 @@ export function HomeWalletOverview({
           walletSummaryLoading={walletSummary.loading}
           walletSummaryError={walletSummary.error}
           retryWalletSummary={retryWalletData}
-          selectedSpotMint={
-            appView.selectedApp === "spot" ? selectedSpotMint : null
-          }
+          selectedSpotMint={appView.selectedApp === "spot" ? selectedSpotMint : null}
           selectedSpotAssetKey={selectedSpotAssetKey}
           onOpenSpotMint={openSpotMint}
           onCloseSpotToken={() => {

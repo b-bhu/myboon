@@ -63,6 +63,8 @@ export default function HomeScreen() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [hidden, setHidden] = useState(false);
+  const [entry, setEntry] = useState<'amount' | 'search' | null>(null);
+  const walletEntry = destination === 'wallet' ? entry : null;
   const [walletScrolled, setWalletScrolled] = useState(false);
   const [compactPortfolioValue, setCompactPortfolioValue] = useState('Loading portfolio…');
   const walletScrollToTopRef = useRef<(() => void) | null>(null);
@@ -249,7 +251,7 @@ export default function HomeScreen() {
           },
         ]}
       />
-      <View
+      {walletEntry!=='amount' && <View
         style={[
           styles.header,
           { paddingTop: insets.top + 4 },
@@ -307,7 +309,7 @@ export default function HomeScreen() {
             setSurfaceVersion((key) => key + 1);
           }}
         />
-      </View>
+      </View>}
 
       <View style={[styles.destination, destination !== 'feed' && styles.hiddenDestination]}>
         <HomeFeedOverview
@@ -323,7 +325,7 @@ export default function HomeScreen() {
       </View>
 
       <View style={[styles.destination, destination !== 'wallet' && styles.hiddenDestination]}>
-        <HomeWalletOverview
+        <HomeWalletOverview onSwapEntry={setEntry}
           active={walletSectionVisible}
           surfaceVersion={surfaceVersion}
           chains={displayChains}
@@ -362,7 +364,7 @@ export default function HomeScreen() {
           ))}
         />
       </View>
-      <HomeNavigation
+      {!walletEntry && <HomeNavigation
         selected={destination}
         bottomInset={insets.bottom}
         onSelect={(next) => {
@@ -370,7 +372,7 @@ export default function HomeScreen() {
           setSurfaceVersion((key) => key + 1);
           setDestination(next);
         }}
-      />
+      />}
       <WalletSecondarySheet
         visible={focused && notificationsOpen}
         title="Notifications"

@@ -15,17 +15,14 @@ const host = (name: string) => {
   return Host;
 };
 function load() {
-  const code = ts.transpileModule(
-    readFileSync(new URL('./HoldToConfirm/index.tsx', import.meta.url), 'utf8'),
-    {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.CommonJS,
-        jsx: ts.JsxEmit.React,
-        esModuleInterop: true,
-      },
+  const code = ts.transpileModule(readFileSync(new URL('./HoldToConfirm/index.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
     },
-  ).outputText;
+  }).outputText;
   const exports: Record<string, unknown> = {};
   const jobs: { callback: () => void; cancelled: boolean }[] = [];
   let onAppState: ((state: string) => void) | undefined;
@@ -42,11 +39,14 @@ function load() {
     StyleSheet: { create: (v: unknown) => v },
   };
   const animation = {
+    Easing: { linear: (x: number) => x },
+    ReduceMotion: { Never: 'never' },
     __esModule: true,
     default: { View: host('AnimatedView') },
     useReducedMotion: () => false,
     useSharedValue: (value: number) => React.useRef({ value }).current,
     useAnimatedStyle: (fn: () => unknown) => fn(),
+    withRepeat: (v: number) => v,
     withTiming: (value: number) => value,
   };
   const theme = {
@@ -159,4 +159,39 @@ test('background cancels a hold and accessible confirmation uses the same single
     renderer.root.findByProps({ accessibilityLabel: 'Confirm Send' }).props.onPress();
   });
   assert.equal(confirmed, 1);
+});
+
+test('Wallet requires continuous hold, cancels on lost eligibility and latches a completed order', async () => {
+  const { Component, jobs } = load();
+  let calls = 0;
+  const props = {
+    walletHeight: 58,
+    label: 'Hold to swap',
+    intentKey: 'order',
+    eligible: true,
+    onConfirm: () => calls++,
+  };
+  let tree!: ReturnType<typeof create>;
+  await act(async () => {
+    tree = create(<Component {...props} />);
+  });
+  const hold = () => tree.root.findByProps({ accessibilityLabel: 'Hold to swap' });
+  assert.equal(tree.root.findAllByType('Pressable' as never).length, 1);
+  for (const cancel of ['onTouchEnd', 'onTouchCancel', 'onBlur', 'onPressOut']) {
+    await act(async () => hold().props.onPressIn());
+    await act(async () => hold().props[cancel]());
+    jobs.at(-1)!.callback();
+  }
+  await act(async () => hold().props.onPressIn());
+  await act(async () => tree.update(<Component {...props} eligible={false} />));
+  jobs.at(-1)!.callback();
+  assert.equal(calls, 0);
+  await act(async () => tree.update(<Component {...props} intentKey="new" />));
+  await act(async () => hold().props.onPressIn());
+  await act(async () => {
+    jobs.at(-1)!.callback();
+    jobs.at(-1)!.callback();
+  });
+  assert.equal(calls, 1);
+  await act(async () => tree.unmount());
 });

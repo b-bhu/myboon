@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import type { RefObject } from 'react';
 import { Text, View, type TextInput } from 'react-native';
 import { swapTheme as color } from '@/features/swap/swap.theme';
@@ -23,12 +23,15 @@ const walletSwapForm: SwapFormMemory = { current: null };
 
 /** A Spot token the Wallet's Swap mode opens with as the pay card (#906). */
 export type SwapPrefill = { mint: string; source: 'spot' };
-export type WalletChartSelection = { address: string; symbol: string; native: boolean };
-function chartSelection(token: SwapToken): WalletChartSelection {
-  return { address: token.address, symbol: token.symbol, native: token.address === SOL.address };
-}
+export type WalletChartSelection = Pick<SwapToken, 'address' | 'symbol' | 'logoURI'> & {
+  native: boolean;
+  preview: boolean;
+  alternate?: string;
+  switchAsset?: () => void;
+};
 
 export function WalletActionPanel({
+  onPickerDismiss,
   onChartTokenChange,
   active,
   controllerActive = active,
@@ -40,7 +43,10 @@ export function WalletActionPanel({
   onSliderRowLayout,
   amountFieldRef,
   onAmountEntryChange,
+  searching,
+  onSearchChange,
 }: {
+  onPickerDismiss?: (dismiss: (() => void) | null) => void;
   onChartTokenChange?: (token: WalletChartSelection | null) => void;
   active: boolean;
   controllerActive?: boolean;
@@ -51,6 +57,8 @@ export function WalletActionPanel({
   sliderRowRef?: RefObject<View | null>;
   onSliderRowLayout?: () => void;
   amountFieldRef?: RefObject<TextInput | null>;
+  searching?: boolean;
+  onSearchChange?: (value: boolean) => void;
   onAmountEntryChange?: (active: boolean) => void;
 }) {
   const prefillMint = swapPrefill?.mint ?? null;
@@ -65,13 +73,52 @@ export function WalletActionPanel({
     formMemory: walletSwapForm,
   });
   const { inputToken, outputToken } = controller;
+  useEffect(() => {
+    onPickerDismiss?.(controller.phase === 'picker' ? controller.cancelPicker : null);
+    return () => onPickerDismiss?.(null);
+  }, [controller.phase, controller.cancelPicker, onPickerDismiss]);
   const stableOutput =
     outputToken.address === USDC.address ||
     (outputToken.verified === true && ['USDT', 'USDC', 'PYUSD'].includes(outputToken.symbol));
-  const chartToken = stableOutput ? inputToken : outputToken;
+  const pair = [inputToken, outputToken]
+    .map((t) => t.address + ':' + !!t.verified)
+    .sort()
+    .join('|');
+  const [choice, choose] = useState<{ pair: string; mint: string }>();
+  const [preview, setPreview] = useState<SwapToken | null>(null);
+  const preferred = stableOutput ? inputToken : outputToken;
+  // Preserve an explicit choice or the current market across a pivot, never across a new pair.
+  const previous = useRef({ pair, mint: preferred.address });
+  const mint =
+    choice?.pair === pair
+      ? choice.mint
+      : previous.current.pair === pair
+        ? previous.current.mint
+        : preferred.address;
+  const chartToken = mint === inputToken.address ? inputToken : outputToken;
+  const alternate = chartToken === inputToken ? outputToken : inputToken;
+  const shown = controller.phase === 'picker' && preview ? preview : chartToken;
   useEffect(() => {
-    onChartTokenChange?.(active ? chartSelection(chartToken) : null);
-  }, [active, chartToken, onChartTokenChange]);
+    previous.current = { pair, mint: chartToken.address };
+    if (choice && choice.pair !== pair) choose(undefined);
+    if (controller.phase !== 'picker' || !active) setPreview(null);
+  }, [controller.phase, active, pair, chartToken, choice]);
+  useEffect(() => {
+    onChartTokenChange?.(
+      active
+        ? {
+            address: shown.address,
+            symbol: shown.symbol,
+            native: shown.address === SOL.address,
+            logoURI: shown.logoURI,
+            preview: !!preview && controller.phase === 'picker',
+            alternate: alternate.symbol,
+            switchAsset:
+              controller.phase === 'picker' ? undefined : () => choose({ pair, mint: alternate.address }),
+          }
+        : null,
+    );
+  }, [active, shown, chartToken, alternate, pair, preview, controller.phase, onChartTokenChange]);
   // The hook loads the token for requestedMint; move it into the pay side once.
   const selectedToken =
     prefillMint === SOL.address
@@ -129,7 +176,7 @@ export function WalletActionPanel({
       active={active}
       surfaceKey={surfaceKey}
       onBusyChange={onBusyChange}
-      onPreview={(token) => onChartTokenChange?.(chartSelection(token))}
+      onPreview={(token, temporary) => setPreview(temporary ? token : null)}
       chartToken={chartToken}
       controller={controller}
       walletSheet={controllerOptions?.walletSheet}
@@ -138,6 +185,8 @@ export function WalletActionPanel({
       sliderRowRef={sliderRowRef}
       onSliderRowLayout={onSliderRowLayout}
       amountFieldRef={amountFieldRef}
+      searching={searching}
+      onSearchChange={onSearchChange}
       onAmountEntryChange={onAmountEntryChange}
     />
   );

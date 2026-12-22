@@ -31,7 +31,73 @@ function host(name: string) {
   return Component;
 }
 
-function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
+// Render the actual adaptive layout with local history and native drawing stubs.
+function loadChart() {
+  const source = ts.transpileModule(
+    readFileSync(
+      new URL("./components/WalletChart.tsx", import.meta.url),
+      "utf8",
+    ),
+    {
+      compilerOptions: {
+        target: ts.ScriptTarget.ES2022,
+        module: ts.ModuleKind.CommonJS,
+        jsx: ts.JsxEmit.React,
+      },
+    },
+  ).outputText;
+  const exports = {} as Record<
+    "TokenChart" | "Trace" | "Periods",
+    React.ComponentType<RenderProps>
+  >;
+  const mocks: Record<string, unknown> = {
+    react: React,
+    "react-native": { View: "View", Text: "Text", Pressable: "Pressable" },
+    "react-native-svg": {
+      default: "Svg",
+      Path: "Path",
+      Circle: "Circle",
+      Defs: "Defs",
+      LinearGradient: "LinearGradient",
+      Stop: "Stop",
+    },
+    "@/features/swap/swap.theme": { swapTheme: {} },
+    "../../feed/use-replay": {
+      subscribeHistory: () => ({
+        promise: Promise.resolve([
+          { time: 1, value: 10 },
+          { time: 2, value: 11 },
+        ]),
+        release() {},
+      }),
+    },
+    "../token-history": {
+      periods: ["1D", "1W"],
+      tokenInstrument: (address: string) => address,
+      historyWindow: (period: string) => period,
+      marketPath: (address: string, period: string) => address + period,
+      marketGrid: (samples: unknown) => samples,
+    },
+    "@/components/MarketCredit": { MarketCredit: "MarketCredit" },
+    "../app-view/spot-token-list": { formatSpotPrice: String },
+    "./WalletRead": { s: {} },
+    "@/components/ui/useTimeScrubber": {
+      useTimeScrubber: () => ({ selectedTime: null, end() {} }),
+    },
+    "@/components/ui/SegmentedControl": { default: "SegmentedControl" },
+  };
+  runInNewContext(source, {
+    React,
+    exports,
+    require: (name: string) => mocks[name],
+  });
+  return exports;
+}
+
+function loadOverview(
+  lift: { keyboardLiftPx?: number } = {},
+  TokenChartNode: React.ElementType = host("TokenChart"),
+) {
   const source = ts.transpileModule(
     readFileSync(new URL("./HomeWalletOverview.tsx", import.meta.url), "utf8"),
     {
@@ -47,7 +113,6 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
   const View = host("View");
   const ActionTrayBody = host("ActionTrayBody");
   const ActionTrayAbove = host("ActionTrayAbove");
-  const TokenChartNode = host("TokenChart");
   const ScrollView = host("ScrollView");
   const scrollCalls: unknown[][] = [];
   const AnimatedScrollView = React.forwardRef(
@@ -136,12 +201,6 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     return React.createElement("PortfolioOverview", props);
   }
   const actionRenders: RenderProps[] = [];
-  const chartRenders: RenderProps[] = [];
-  const keyboardListeners = new Map<string, (event?: unknown) => void>();
-  const TokenChartHost = (props: RenderProps) => {
-    chartRenders.push(props);
-    return React.createElement(TokenChartNode, props);
-  };
   // Records what the Move panel is handed, so a test can read its `evmAddress`.
   const moveRenders: RenderProps[] = [];
   const appViewRenders: RenderProps[] = [];
@@ -252,10 +311,7 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     "react-native": {
       Platform: { OS: "android" },
       Keyboard: {
-        addListener: (name: string, listener: (event?: unknown) => void) => {
-          keyboardListeners.set(name, listener);
-          return { remove: () => keyboardListeners.delete(name) };
-        },
+        addListener: () => ({ remove() {} }),
       },
       BackHandler: {
         addEventListener: (_name: string, handler: () => boolean) => {
@@ -302,7 +358,7 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     "@/features/wallet/components/PortfolioOverview": {
       PortfolioOverview: PortfolioOverviewHost,
     },
-    "@/features/wallet/components/WalletChart": { TokenChart: TokenChartHost },
+    "@/features/wallet/components/WalletChart": { TokenChart: TokenChartNode },
     "@/features/wallet/components/Holdings": { useHoldings },
     "@/features/wallet/components/WalletRead": {
       useWalletRead,
@@ -374,9 +430,6 @@ function loadOverview(lift: { keyboardLiftPx?: number } = {}) {
     HoldingsHeader,
     RefreshControl,
     actionRenders,
-    chartRenders,
-    showKeyboard: () => keyboardListeners.get("keyboardDidShow")?.(),
-    hideKeyboard: () => keyboardListeners.get("keyboardDidHide")?.(),
     moveRenders,
     appViewRenders,
     positionRenders,
@@ -923,8 +976,9 @@ test("the tray Close control dismisses the action", async () => {
   );
 });
 
-test("Swap keeps the selected chart above its scrolling tray, compacts for the keyboard, and preserves Wallet scroll", async () => {
-  const loaded = loadOverview();
+test("Swap adapts the selected chart to the height above its tray and preserves Wallet scroll", async () => {
+  const { TokenChart, Trace, Periods } = loadChart();
+  const loaded = loadOverview({}, TokenChart);
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(React.createElement(loaded.Overview, overviewProps()));
@@ -954,19 +1008,49 @@ test("Swap keeps the selected chart above its scrolling tray, compacts for the k
   assert.equal(chart.props.address, "exact-token-mint");
   assert.equal(chart.props.symbol, "AAA");
   assert.equal(chart.props.native, false);
-  assert.equal(chart.parent?.parent?.type, "ActionTrayAbove");
+  assert.equal(chart.parent?.type, "ActionTrayAbove");
   assert.equal(
     renderer.root
       .findByType(loaded.ActionTrayBody)
       .findAllByType(loaded.TokenChartNode).length,
     0,
   );
-  assert.equal(loaded.chartRenders.at(-1)?.compact, false);
-
-  await act(async () => loaded.showKeyboard());
-  assert.equal(loaded.chartRenders.at(-1)?.compact, true);
-  await act(async () => loaded.hideKeyboard());
-  assert.equal(loaded.chartRenders.at(-1)?.compact, false);
+  assert.equal(chart.props.adaptive, true);
+  const resize = async (height: number) => {
+    await act(async () => {
+      chart
+        .find((node) => node.parent === chart && typeof node.props.onLayout === "function")
+        .props.onLayout({ nativeEvent: { layout: { height } } });
+    });
+  };
+  const setEntry = async (active: boolean) => {
+    await act(async () => {
+      (
+        loaded.actionRenders.at(-1)?.onAmountEntryChange as (
+          active: boolean,
+        ) => void
+      )(active);
+    });
+    assert.equal(
+      renderer.root.findByType(loaded.ActionTrayHost).props.entering,
+      active,
+    );
+  };
+  await resize(187);
+  await act(async () => chart.findByType(Periods).props.choose("1W"));
+  await setEntry(true);
+  assert.equal(chart.findByType(Periods).props.period, "1W");
+  await resize(186);
+  assert.equal(chart.findAllByType(Periods).length, 0);
+  await resize(89);
+  assert.equal(chart.findByType(Trace).props.small, false);
+  await resize(88);
+  assert.equal(chart.findByType(Trace).props.small, true);
+  await setEntry(false);
+  assert.equal(chart.findByType(Trace).props.small, true);
+  await resize(187);
+  assert.equal(chart.findByType(Periods).props.period, "1W");
+  assert.equal(chart.props.address, "exact-token-mint");
 
   const tray = renderer.root.findByType(loaded.ActionTrayHost);
   await act(async () => (tray.props.onDismiss as () => void)());
