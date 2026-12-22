@@ -14,10 +14,17 @@ import {
   type View as NativeView,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Motion, { Easing, LinearTransition, ReduceMotion, useReducedMotion } from "react-native-reanimated";
+import Motion, {
+  Easing,
+  LinearTransition,
+  ReduceMotion,
+  SlideOutDown,
+  useReducedMotion,
+} from "react-native-reanimated";
 import { tokens } from "@/theme";
 
 export type ActionTrayProps = {
+  walletDock?: { height: number; dragging: boolean; grip: ReactNode };
   swap?: boolean;
   entering?: boolean;
   searching?: boolean;
@@ -40,6 +47,7 @@ export type ActionTrayProps = {
 /** Controlled bottom surface for interruptible content. Dragging begins on the handle. */
 export function ActionTray({
   visible,
+  walletDock,
   swap,
   entering,
   searching,
@@ -56,13 +64,14 @@ export function ActionTray({
   restoreFocusRef,
   keyboardHandledByParent = false,
 }: ActionTrayProps) {
+  const docked = !!walletDock || !!swap;
   const insets = useSafeAreaInsets();
   const { height: windowHeight, width } = useWindowDimensions();
   const reduced = useReducedMotion();
   // Mount both siblings at the same boundary before the first layout transition.
   const [opened, setOpened] = useState(false);
   useEffect(() => {
-    if (!swap || !visible) {
+    if (!docked || !visible) {
       setOpened(false);
       return;
     }
@@ -73,7 +82,7 @@ export function ActionTray({
     return () => {
       current = false;
     };
-  }, [swap, visible]);
+  }, [docked, visible]);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [hostWidth, setHostWidth] = useState<number>();
   const [keyboardTop, setTop] = useState<number | null>(null);
@@ -184,10 +193,12 @@ export function ActionTray({
   );
 
   if (!visible) return null;
-  if (swap) {
-    const transition = LinearTransition.duration(searching ? 260 : 380)
-      .easing(Easing.bezier(0.22, 0.86, 0.22, 1))
-      .reduceMotion(ReduceMotion.System);
+  if (docked) {
+    const transition = walletDock?.dragging
+      ? undefined
+      : LinearTransition.duration(searching ? 260 : 380)
+          .easing(Easing.bezier(0.22, 0.86, 0.22, 1))
+          .reduceMotion(ReduceMotion.System);
     const gutter = (hostWidth ?? width) <= 355 ? 11 : 17;
     const lift = searching && keyboardTop !== null ? Math.max(0, hostBottom - keyboardTop) : 0;
     const grip = <View style={{ width: 48, height: 5, borderRadius: 3, backgroundColor: "#6B95A1" }} />;
@@ -202,7 +213,7 @@ export function ActionTray({
         style={{
           position: "absolute",
           inset: 0,
-          backgroundColor: "#031F2C",
+          backgroundColor: swap ? "#031F2C" : "transparent",
           paddingTop: entering ? insets.top : 0,
           paddingBottom: lift,
         }}
@@ -211,18 +222,27 @@ export function ActionTray({
           {above}
         </Motion.View>
         <Motion.View
+          ref={trayRef}
+          exiting={
+            walletDock && !reduced
+              ? SlideOutDown.duration(380).easing(Easing.bezier(0.22, 0.86, 0.22, 1))
+              : undefined
+          }
           layout={transition}
           pointerEvents={opened || reduced ? "auto" : "none"}
           accessibilityElementsHidden={!opened && !reduced}
           style={{
-            ...(!opened && !reduced ? { height: 0, overflow: "hidden" as const } : {}),
+            ...(walletDock && !entering && !searching
+              ? { height: walletDock.height || undefined, overflow: "hidden" as const }
+              : {}),
+            ...(!opened && !reduced ? { height: walletDock ? 105 : 0, overflow: "hidden" as const } : {}),
             flexShrink: 1,
             shadowColor: "#000",
             shadowOpacity: 0.22,
             shadowRadius: 14,
             shadowOffset: { width: 0, height: -5 },
-            borderTopLeftRadius: 25,
-            borderTopRightRadius: 25,
+            borderTopLeftRadius: walletDock ? 24 : 25,
+            borderTopRightRadius: walletDock ? 24 : 25,
             backgroundColor: "#063343",
             borderTopWidth: 1,
             borderColor: "#185A70",
@@ -271,20 +291,22 @@ export function ActionTray({
               <Text accessibilityRole="header" style={{ color: "#F5FAFC", fontSize: 18, fontWeight: "600" }}>
                 {title}
               </Text>
-              <View
-                {...pan.panHandlers}
-                style={{
-                  position: "absolute",
-                  left: "50%",
-                  marginLeft: -36,
-                  width: 72,
-                  height: 42,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                {grip}
-              </View>
+              {walletDock?.grip ?? (
+                <View
+                  {...pan.panHandlers}
+                  style={{
+                    position: "absolute",
+                    left: "50%",
+                    marginLeft: -36,
+                    width: 72,
+                    height: 42,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  {grip}
+                </View>
+              )}
               <Pressable
                 accessibilityRole="button"
                 disabled={locked}
@@ -302,8 +324,18 @@ export function ActionTray({
               </Pressable>
             </View>
           )}
-          {children}
-          {footer && <View style={{ paddingTop: 8 }}>{footer}</View>}
+          {walletDock && !swap ? (
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              style={{ flex: 1 }}
+              contentContainerStyle={{ flexGrow: 1 }}
+            >
+              {children}
+            </ScrollView>
+          ) : (
+            children
+          )}
+          {footer && <View style={{ paddingTop: walletDock ? 0 : 8 }}>{footer}</View>}
         </Motion.View>
       </View>
     );

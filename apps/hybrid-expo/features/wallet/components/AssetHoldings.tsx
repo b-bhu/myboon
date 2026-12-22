@@ -39,6 +39,9 @@ const percent = (part: string, total: string) => {
 
 type Props = {
   summary: WalletSummary | null;
+  model?: ReturnType<typeof assetOwnership> | null;
+  pinValue?: (id: string) => void;
+  highlight?: string | null;
   holdings: WalletHoldings | null;
   positions: WalletMeteoraPosition[] | null;
   meta: ReadonlyMap<string, MeteoraPoolMeta>;
@@ -47,7 +50,12 @@ type Props = {
   loading: boolean;
   hidden: boolean;
   identity: string;
-  renderTokens?: (items: Holding[], open?: (item: Holding) => void) => ReactNode;
+  renderTokens?: (
+    items: Holding[],
+    open?: (item: Holding) => void,
+    pinValue?: (key: string) => void,
+    highlight?: string | null,
+  ) => ReactNode;
   onWalletToken: (item: Holding) => void;
   onOpenMove: (prefill: MovePrefill) => void;
   onOpenApp: (id: WalletProtocolId) => void;
@@ -56,6 +64,9 @@ type Props = {
 
 export function AssetHoldings({
   summary,
+  model: sharedModel,
+  pinValue,
+  highlight,
   holdings,
   positions,
   meta,
@@ -74,8 +85,9 @@ export function AssetHoldings({
   const [selectedKey, selectKey] = useState<string | null>(null);
   const [selectedSource, selectSource] = useState<string | null>(null);
   const model = useMemo(
-    () => (summary ? assetOwnership(summary, holdings, positions, meta, truncated, stale) : null),
-    [summary, holdings, positions, meta, truncated, stale],
+    () =>
+      sharedModel ?? (summary ? assetOwnership(summary, holdings, positions, meta, truncated, stale) : null),
+    [sharedModel, summary, holdings, positions, meta, truncated, stale],
   );
   const selected = model?.assets.find((asset) => asset.item.assetKey === selectedKey) ?? null;
   const selectedContribution =
@@ -170,7 +182,7 @@ export function AssetHoldings({
       {stale && <Link press={onRetry}>Source values may be stale · Retry</Link>}
       {truncated && <Text style={h.note}>Some source coverage is incomplete.</Text>}
       {renderTokens ? (
-        renderTokens(model?.assets.map((asset) => asset.item) ?? [], openAsset)
+        renderTokens(model?.assets.map((asset) => asset.item) ?? [], openAsset, pinValue, highlight)
       ) : (
         <Text style={h.note}>Token rows unavailable</Text>
       )}
@@ -304,9 +316,22 @@ export function AssetHoldings({
         <View accessibilityRole="summary" accessibilityLabel="Open positions" style={{ gap: 5 }}>
           <Text style={h.label}>Open positions</Text>
           {positionResiduals.map((residual, index) => (
-            <Link key={`${residual.id}:${residual.reason}:${index}`} press={() => onOpenApp(residual.id)}>
-              {`${sourceLabel[residual.id]} · ${residual.reason} · ${hidden ? '••••' : usd(residual.usd)} ↗`}
-            </Link>
+            <View key={index} style={h.row}>
+              <Link press={() => onOpenApp(residual.id)}>
+                {sourceLabel[residual.id] + ' · ' + residual.reason + ' ↗'}
+              </Link>
+              <Pressable
+                accessibilityRole="button"
+                disabled={hidden}
+                onPress={() => pinValue?.('residual' + model?.residuals.indexOf(residual))}
+              >
+                <Text
+                  style={highlight === 'residual' + model?.residuals.indexOf(residual) ? h.label : h.note}
+                >
+                  {hidden ? '••••' : usd(residual.usd)}
+                </Text>
+              </Pressable>
+            </View>
           ))}
         </View>
       )}
@@ -314,7 +339,11 @@ export function AssetHoldings({
         <View style={{ gap: 4 }}>
           <Text style={h.note}>Unmatched coverage</Text>
           {otherResiduals.map((residual, index) => (
-            <Text key={`${residual.id}:${residual.reason}:${index}`} style={h.note}>
+            <Text
+              key={`${residual.id}:${residual.reason}:${index}`}
+              style={highlight === 'residual' + model?.residuals.indexOf(residual) ? h.label : h.note}
+              onPress={hidden ? undefined : () => pinValue?.('residual' + model?.residuals.indexOf(residual))}
+            >
               {sourceLabel[residual.id]} · {residual.reason} · {hidden ? '••••' : usd(residual.usd)}
             </Text>
           ))}

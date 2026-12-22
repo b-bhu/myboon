@@ -259,6 +259,7 @@ function loadOverview(
   const reactions = new Set<() => void>();
   const backHandlers = new Set<() => boolean>();
   const reanimated = {
+    useReducedMotion:()=>false,
     __esModule: true,
     default: Animated,
     runOnJS: (callback: (...args: unknown[]) => void) => callback,
@@ -862,6 +863,10 @@ test("a running Move locks mode changes and cannot be dismissed by Android Back"
   });
   const traySwitch = renderer.root.findAllByType(loaded.ModeSwitchHost).at(-1)!;
   assert.equal(traySwitch.props.locked, true);
+  const run=loaded.moveRenders.at(-1)?.prefill;
+  await act(async()=>renderer.update(React.createElement(loaded.Overview,overviewProps(1,{prefillMint:"late",openApp:"swap"}))));
+  assert.equal(loaded.moveRenders.at(-1)?.prefill,run);
+  assert.equal(loaded.actionMounts,0);
   assert.equal(loaded.pressBack(), true);
   assert.equal(
     renderer.root.findByType(loaded.ActionTrayHost).props.visible,
@@ -1084,4 +1089,89 @@ test("Move reads Polymarket cash from the deposit wallet, not the Privy owner ad
       .props.onSelect("move");
   });
   assert.equal(loaded.moveRenders.at(-1)?.evmAddress, DEPOSIT);
+});
+
+test("repeated same-mint handoff remounts Swap and Back dismisses one layer at a time", async () => {
+  const loaded = loadOverview();
+  let tree!: ReactTestRenderer;
+  let calls = 0;
+  const screen = (prefillMint?: string) =>
+    React.createElement(
+      loaded.Overview,
+      overviewProps(1, {
+        prefillMint,
+        onPrefillHandled: () => {
+          calls++;
+        },
+      }),
+    );
+  await act(async () => {
+    tree = create(screen("mint"));
+  });
+  const count = loaded.actionMounts;
+  await act(async () => tree.update(screen()));
+  await act(async () => tree.update(screen("mint")));
+  assert.equal(calls, 2);
+  assert.equal(loaded.actionMounts, count + 1);
+  const panel = loaded.actionRenders.at(-1)!;
+  await act(async () => {
+    (panel.onAmountEntryChange as (v: boolean) => void)(true);
+  });
+  await act(async () => {
+    assert.ok(loaded.pressBack());
+  });
+  const tray = () => tree.root.findByType(loaded.ActionTrayHost).props;
+  assert.equal(tray().visible, true);
+  assert.equal(tray().entering, false);
+  await act(async () => {
+    assert.ok(loaded.pressBack());
+  });
+  assert.equal(tray().visible, false);
+  await act(async () => tree.unmount());
+});
+
+test("grip drag cancels to prior position, expands and restores last action", async () => {
+  const loaded = loadOverview();
+  let tree!: ReactTestRenderer;
+  await act(async () => {
+    tree = create(React.createElement(loaded.Overview, overviewProps()));
+  });
+  const tray = () => tree.root.findByType(loaded.ActionTrayHost).props;
+  const grip = () =>
+    tree.root.findByProps({ accessibilityLabel: "Expand wallet actions" })
+      .props;
+  const event = (pageY: number) => ({ nativeEvent: { pageY, identifier: 1 } });
+  await act(async () =>
+    tree.root
+      .findAllByType(loaded.View)[0]
+      .props.onLayout({ nativeEvent: { layout: { height: 720 } } }),
+  );
+  await act(async () => {
+    grip().onTouchStart(event(600));
+    grip().onTouchMove(event(250));
+  });
+  await act(async () => grip().onTouchCancel());
+  assert.equal(tray().visible, false);
+  await act(async () =>
+    tree.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect("receive"),
+  );
+  const open = () => tray().walletDock.grip.props;
+  assert.equal(tray().walletDock.height, 455);
+  await act(async () => {
+    open().onTouchStart(event(255));
+    open().onTouchMove(event(70));
+  });
+  assert.equal(tray().walletDock.height, 640);
+  await act(async () => open().onTouchCancel());
+  assert.equal(tray().walletDock.height, 455);
+  await act(async () => {
+    open().onTouchStart(event(255));
+    open().onTouchMove(event(50));
+    open().onTouchEnd(event(50));
+  });
+  assert.equal(tray().walletDock.height, 720);
+  await act(async () => tray().onDismiss());
+  await act(async () => grip().onPress());
+  assert.equal(tray().title, "Receive");
+  await act(async () => tree.unmount());
 });

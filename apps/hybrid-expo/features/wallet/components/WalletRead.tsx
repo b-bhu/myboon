@@ -5,7 +5,7 @@ import {fetchWithTimeout,resolveApiBaseUrl} from '@/lib/api';
 import {apiClientSessionHeaders} from '@/lib/api-client-session';
 import {swapTheme as color} from '@/features/swap/swap.theme';
 
-export function useWalletRead<T>(scope:string,path:string|null){
+export function useWalletRead<T>(scope:string,path:string|null,refreshKey=0){
   const key=scope+'|'+path;
   const [version,retry]=useState(0);
   const [result,set]=useState<{key:string;data?:T;loading:boolean;error?:string}>({key:'',loading:false});
@@ -15,14 +15,17 @@ export function useWalletRead<T>(scope:string,path:string|null){
     set(prev=>({key,loading:true,data:prev.key===key?prev.data:undefined}));
     void fetchWithTimeout(resolveApiBaseUrl()+path,{headers:{Accept:'application/json',...apiClientSessionHeaders()},
       signal:controller.signal,timeoutMs:25000}).then(async res=>{
+      if(!res.ok){
+        const body=await res.json().catch(()=>null);
+        throw new Error(body?.code||('HTTP '+res.status));
+      }
       const data=await res.json();
-      if(!res.ok)throw new Error(data?.code);
       if(!controller.signal.aborted)set({key,data,loading:false});
     }).catch(err=>{
       if(!controller.signal.aborted)set(prev=>({key,loading:false,error:err.message||'unavailable',data:prev.key===key?prev.data:undefined}));
     });
     return ()=>controller.abort();
-  },[key,path,version]);
+  },[key,path,version,refreshKey]);
   const state=key===result.key?result:{data:undefined,error:undefined,loading:!!path};
   return {...state,retry:()=>retry(n=>n+1)};
 }

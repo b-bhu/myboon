@@ -31,7 +31,7 @@ import {
   reportFundedDormantChains,
 } from '@/features/wallet/dormantBalance';
 import { summaryEvmAddress } from '@/features/wallet/wallet-summary-evm';
-import { computeSolanaChainTotal } from '@/features/wallet/wallet.totals';
+import { computeWalletTotals, portfolioSources, computeSolanaChainTotal } from '@/features/wallet/wallet.totals';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { useEvmBalance } from '@/features/wallet/useEvmBalance';
 import { useWalletSourcesFromSummary } from '@/features/wallet/useWalletSourcesFromSummary';
@@ -86,18 +86,24 @@ export default function HomeScreen() {
   // until restored/enabled (server then answers Polymarket `not_connected`).
   // The owner address stays on `chainAddress`: chain row, Receive. Move's
   // balances read the summary, so Move takes `summaryEvm` too.
-  const summaryEvm = summaryEvmAddress(polymarket.tradingAddress);
+  const resolving = polymarket.isLoading || polymarket.signerStatus === 'preparing';
+  const owner = polymarket.signer?.descriptor.address ?? evm.address;
+  const summaryEvm = !resolving && polymarket.isReady && (!owner ||
+    owner.toLowerCase() === polymarket.polygonAddress?.toLowerCase())
+    ? summaryEvmAddress(polymarket.tradingAddress) : null;
   // #1013: the one `useWalletSummary` call for Home and the Portfolio — the
   // result feeds the sources mapping below and travels down through
   // HomeWalletOverview to PortfolioSection, so pull-to-refresh and any Retry
   // (either view, any row) refetch both from the same state.
   const walletSummary = useWalletSummary(walletAddress, summaryEvm);
   const {
-    totals: walletTotals,
     sources: walletSources,
     retry: retryWalletSummary,
   } = useWalletSourcesFromSummary(walletAddress, summaryEvm, walletSummary);
+  const portfolio = portfolioSources(walletSources, walletAddress, summaryEvm);
+  const walletTotals = computeWalletTotals(portfolio);
   const walletSectionVisible = focused && destination === 'wallet';
+  const [refreshKey, incrementRefresh] = useState(0);
   const [walletRefreshing, setWalletRefreshing] = useState(false);
 
   const backgroundColor = scrollY.interpolate({
@@ -110,6 +116,7 @@ export default function HomeScreen() {
 
   const handleWalletRefresh = useCallback(() => {
     setWalletRefreshing(true);
+    incrementRefresh((n) => n + 1);
     // The summary is one server call for every app: pull-to-refresh and a
     // per-app retry are the same refetch (#912).
     retryWalletSummary();
@@ -336,8 +343,11 @@ export default function HomeScreen() {
           solanaConnected={wallet.connected}
           onDisconnectChain={handleDisconnectChain}
           walletTotals={walletTotals}
-          walletSources={walletSources}
+          walletSources={portfolio}
+          resolving={resolving}
+          legacyFunds={!!walletSources.pacifica.valueUsd}
           walletRefreshing={walletRefreshing}
+          refreshKey={refreshKey}
           onWalletRefresh={handleWalletRefresh}
           hidden={hidden}
           onToggleHidden={() => setHidden((value) => !value)}
@@ -358,6 +368,7 @@ export default function HomeScreen() {
             <DormantChainNotice
               key={entry.chain}
               chain={entry.chain}
+              hidden={hidden}
               balanceUsd={entry.balanceUsd}
               onActivate={handleActivateDormantChain}
             />

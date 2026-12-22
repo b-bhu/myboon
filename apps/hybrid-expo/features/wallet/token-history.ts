@@ -50,3 +50,65 @@ export function marketGrid(
     return { time, value: prices.get(time) ?? null };
   });
 }
+
+const sol = 'coin:solana';
+export function solRequest(period: Period, now: number) {
+  const base = historyWindow(period, now);
+  const window = { ...base, count: base.count + 1, start: base.start - base.step };
+  const all = period === 'All';
+  const path = all
+    ? '/market/history?instrument=coin%3Asolana&currency=USD&range=all'
+    : marketPath(sol, window);
+  return { path, all, window };
+}
+
+export function solSeries(data: MarketHistory, request: ReturnType<typeof solRequest>) {
+  const { all, window } = request;
+  const start = Date.parse(data.from);
+  const end = Date.parse(data.to);
+  const count = (end - start) / window.step;
+  if (
+    data.instrument !== sol ||
+    data.currency !== 'USD' ||
+    data.interval !== window.interval ||
+    !Array.isArray(data.points) ||
+    !Number.isInteger(count) ||
+    start < 0 ||
+    count < 0 ||
+    end !== window.end ||
+    (!all && start !== window.start) ||
+    !['partial', 'complete'].includes(data.coverage) ||
+    typeof data.attribution !== 'string' ||
+    !Number.isFinite(Date.parse(data.asOf))
+  )
+    throw new Error('Invalid SOL window');
+  let previous = start;
+  const grid: Sample[] = Array.from({ length: count }, (_, i) => ({
+    time: start + (i + 1) * window.step,
+    value: null,
+  }));
+  for (const point of data.points) {
+    const time = Date.parse(point.time);
+    const slot = grid[(time - start) / window.step - 1];
+    if (
+      !slot ||
+      time <= previous ||
+      !Number.isFinite(point.close) ||
+      point.close < 0 ||
+      (all && previous === start && time !== start + window.step)
+    )
+      throw new Error('Invalid SOL close');
+    slot.value = point.close;
+    previous = time;
+  }
+  const first = grid[0]?.value;
+  const last = grid.at(-1)?.value;
+  const change = first && last != null && count >= 2 ? (last / first - 1) * 100 : null;
+  return {
+    grid,
+    change,
+    attribution: data.attribution,
+    incomplete: data.coverage === 'partial' || data.points.length !== count,
+    size: data.points.length,
+  };
+}

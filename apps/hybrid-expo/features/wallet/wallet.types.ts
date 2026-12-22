@@ -6,6 +6,8 @@
 
 export type WalletProtocolId = 'spot' | 'meteora' | 'phoenix' | 'pacifica' | 'polymarket';
 
+export const PORTFOLIO_IDS = ['spot','meteora','phoenix','polymarket'] as const;
+
 export const WALLET_PROTOCOL_IDS: readonly WalletProtocolId[] = [
   'spot',
   'meteora',

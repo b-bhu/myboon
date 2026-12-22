@@ -24,10 +24,17 @@ function name(h: Holding) {
 function mark(h: Holding) {
   return h.valueUsd == null ? 'Unpriced' : usd(Number(h.valueUsd));
 }
-type Common = { hidden: boolean; open: (item: Holding) => void };
+type Common = {
+  pinValue?: (id: string) => void;
+  highlight?: string | null;
+  hidden: boolean;
+  open: (item: Holding) => void;
+};
 function Token({
   item,
   open,
+  pinValue,
+  highlight,
   hidden,
   icon,
   selectedTime,
@@ -104,11 +111,15 @@ function Token({
         ))}
       <Pressable
         accessibilityRole="button"
-        onPress={() => open(item)}
-        style={{ alignItems: 'flex-end', maxWidth: '36%' }}
+        onPress={() => (pinValue && !hidden ? pinValue(item.assetKey) : open(item))}
+        style={{
+          backgroundColor: highlight === item.assetKey ? c.card : undefined,
+          alignItems: 'flex-end',
+          maxWidth: '36%',
+        }}
       >
         <RollingNumber
-          value={mark(item)}
+          value={hidden ? '••••' : mark(item)}
           masked={hidden}
           textStyle={s.title}
           accessibilityLabel={hidden ? 'Hidden value' : `${symbol} ${mark(item)}`}
@@ -131,6 +142,8 @@ function Token({
 export function HeldTokens({
   items,
   open,
+  pinValue,
+  highlight,
   hidden,
   summary,
 }: Common & { items: Holding[]; summary: WalletSummary | null }) {
@@ -165,7 +178,7 @@ export function HeldTokens({
           key={item.assetKey}
           item={item}
           icon={summary?.apps.spot.summary?.tokens.find((t) => t.mint === item.mint)?.iconUrl}
-          {...{ open, hidden, selectedTime, scrubber, end }}
+          {...{ open, pinValue, highlight, hidden, selectedTime, scrubber, end }}
         />
       ))}
       {!items.length && <Text style={s.note}>No tokens reported</Text>}
@@ -195,7 +208,7 @@ export function TokenDetail({ item, solana, hidden }: { item: Holding; solana: s
           {hidden ? '••••' : quantity(item.quantityRaw, item.decimals) + ' ' + name(item) + ' · '}
         </Text>
         <RollingNumber
-          value={mark(item)}
+          value={hidden ? '••••' : mark(item)}
           masked={hidden}
           textStyle={s.title}
           accessibilityLabel={hidden ? 'Hidden value' : `${name(item)} ${mark(item)}`}

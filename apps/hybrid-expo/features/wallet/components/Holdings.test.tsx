@@ -1,3 +1,5 @@
+import * as ownership from '../asset-ownership';
+import * as walletTypes from '../wallet.types';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -85,7 +87,7 @@ function load() {
         positive: '#0f0',
       },
     },
-    '../wallet.types': { WALLET_PROTOCOL_IDS: ids },
+    '../wallet.types': walletTypes,'../asset-ownership':ownership,
     '../wallet-portfolio.rows': {
       appSummaryLines: () => ({
         phoenix: 'Equity $43,012.40 · 2 positions',
@@ -151,6 +153,7 @@ function load() {
     const result = loaded.useHoldings({
       solana: props.solana === undefined ? 'sol' : props.solana,
       evm: props.evm === undefined ? 'evm' : props.evm,
+      sources:Object.fromEntries(ids.map(id=>[id,{status:'resolved'}])),
       summaryState: {
         summary: props.summary === undefined ? walletSummaryFixture : props.summary,
         loading: props.loading ?? false,
@@ -244,7 +247,7 @@ test('value sorting stays aligned with allocation segment identities', () => {
   const labels = tree.root
     .findAllByProps({ accessibilityRole: 'button' })
     .map((node) => node.props.accessibilityLabel);
-  const total = Object.values(summary.apps).reduce(
+  const total = walletTypes.PORTFOLIO_IDS.map(id=>summary.apps[id]).reduce(
     (sum, app) => sum + (app.status === 'ok' ? (app.valueUsd ?? 0) : 0),
     0,
   );
@@ -254,23 +257,19 @@ test('value sorting stays aligned with allocation segment identities', () => {
   );
 });
 
-test('one expansion slot at a time retains protocol navigation, including Pacifica exit', () => {
+test('one expansion slot at a time retains protocol navigation, excluding legacy Pacifica', () => {
   const { mount } = load();
   const { tree, calls } = mount();
   act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Phoenix' }).props.onPress());
   assert.ok(textNodes(tree).includes('Open Phoenix · Orders ↗'));
-  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Pacifica' }).props.onPress());
-  assert.ok(textNodes(tree).includes('Open Pacifica · Exit ↗'));
-  assert.equal(textNodes(tree).includes('Open Phoenix · Orders ↗'), false);
-  act(() =>
-    pressable(
-      tree,
-      (node) =>
-        (node.props.children as { props?: { children?: unknown } } | undefined)?.props?.children ===
-        'Open Pacifica · Exit ↗',
-    ).props.onPress?.(),
-  );
-  assert.deepEqual(calls.opened, ['pacifica']);
+  assert.ok(!textNodes(tree).includes('Pacifica'));
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Meteora' }).props.onPress());
+  assert.ok(!textNodes(tree).includes('Phoenix positions'));
+  assert.ok(textNodes(tree).includes('Open Meteora · Recent positions ↗'));
+  act(() => pressable(tree, node =>
+    (node.props.children as {props?: {children?: unknown}} | undefined)?.props?.children ===
+      'Open Meteora · Recent positions ↗').props.onPress());
+  assert.deepEqual(calls.opened, ['meteora']);
   act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Solana' }).props.onPress());
   assert.equal(calls.tokens, 1);
   assert.ok(textNodes(tree).includes('Open Solana ↗'));

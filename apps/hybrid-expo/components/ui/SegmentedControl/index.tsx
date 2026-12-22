@@ -14,7 +14,7 @@ export type SegmentedControlProps = {
   selectedKey: string;
   onValueChange: (key: string) => void;
   label?: string;
-  variant?: 'equal' | 'compact';
+  variant?: 'equal' | 'compact' | 'market';
 };
 
 export default function SegmentedControl({
@@ -53,9 +53,17 @@ export default function SegmentedControl({
     <View
       accessibilityRole="tablist"
       accessibilityLabel={label}
-      style={[styles.track, variant === 'equal' ? styles.equal : styles.compact]}
+      style={[
+        styles.track,
+        variant === 'market' ? styles.market : variant === 'equal' ? styles.equal : styles.compact,
+      ]}
     >
-      {target ? <Animated.View pointerEvents="none" style={[styles.indicator, indicatorStyle]} /> : null}
+      {target ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.indicator, variant === 'market' && { backgroundColor: '#063343' }, indicatorStyle]}
+        />
+      ) : null}
       {options.map((option) => (
         <Pressable
           key={option.key}
@@ -67,13 +75,18 @@ export default function SegmentedControl({
           onPress={() => {
             if (!option.disabled && option.key !== selectedKey) onValueChange(option.key);
           }}
-          style={[styles.option, variant === 'equal' && styles.equalOption]}
+          style={[
+            styles.option,
+            variant !== 'compact' && styles.equalOption,
+            variant === 'market' && { paddingHorizontal: 0, minHeight: 44 },
+          ]}
         >
           <Text
             allowFontScaling
             style={[
               styles.text,
               option.key === selectedKey && styles.selectedText,
+              variant === 'market' && { color: option.key === selectedKey ? '#FFD166' : '#9CB8C2' },
               option.disabled && styles.disabled,
             ]}
           >
@@ -95,6 +108,7 @@ const styles = StyleSheet.create({
     borderRadius: tokens.radius.full,
     backgroundColor: semantic.background.surface,
   },
+  market: { alignSelf: 'stretch', backgroundColor: 'transparent' },
   equal: { alignSelf: 'stretch' },
   compact: { alignSelf: 'flex-start' },
   option: {

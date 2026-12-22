@@ -133,7 +133,7 @@ test('wallet mode shell: four modes in order, all four enabled, fixed 430 body',
   assert.equal(loaded.modes.WALLET_ACTION_BODY_HEIGHT, 430);
 });
 
-test('the switch renders the four labels in order with Swap selected on load', async () => {
+test('the switch renders the four labels in order when Swap is explicitly selected', async () => {
   const loaded = loadSwitch();
   const { renderer, selected } = await renderSwitch(loaded);
 
@@ -152,7 +152,7 @@ test('the switch renders the four labels in order with Swap selected on load', a
   );
   assert.deepEqual(
     segments.map((segment) => segment.props.accessibilityHint),
-    ['Switch to this mode', 'Switch to this mode', 'Switch to this mode', 'Switch to this mode'],
+    ['Close this action', 'Switch to this mode', 'Switch to this mode', 'Switch to this mode'],
   );
   assert.deepEqual(selected, []);
 });

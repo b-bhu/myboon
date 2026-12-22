@@ -16,19 +16,7 @@ const MODE_ICONS: Record<WalletActionMode, 'swap-vert' | 'swap-horiz' | 'send' |
   receive: 'download',
 };
 
-/**
- * Wallet action mode switch — Swap | Move | Send | Receive (issue #715,
- * design wallet.html "Action panel (four modes)"): a four-column track
- * (#021B2614, radius 10) of 34px segments; the selected mode is navy with
- * gold text, the rest navy-on-gold at 69% ink.
- *
- * Swap is the only designed mode today: the placeholder modes stay disabled
- * and say "Coming soon" when tapped — an anchored tooltip with the same
- * mechanic the retired activity tiles used — instead of switching. The
- * switch is locked while a trade is pending, and a real mode change closes
- * any open keyboard.
- */
-
+// The resting dock has no selected tab. The same controls dismiss the active action.
 type SegmentNode = { measureInWindow: (callback: (x: number, y: number, w: number, h: number) => void) => void };
 
 const TOOLTIP_AUTO_DISMISS_MS = 1800;
@@ -104,8 +92,8 @@ export function WalletModeSwitch({
           onPress={() => handlePress(option.id)}
           accessibilityRole="tab"
           accessibilityLabel={option.label}
-          accessibilityState={{ selected: mode === option.id }}
-          accessibilityHint={option.enabled ? 'Switch to this mode' : 'Coming soon'}
+          accessibilityState={{ selected: mode === option.id,disabled:locked }}
+          accessibilityHint={mode===option.id?'Close this action':option.enabled ? 'Switch to this mode' : 'Coming soon'}
           style={styles.segment}
         >
           <View style={[styles.icon, mode === option.id && styles.segmentOn]}>
@@ -138,7 +126,7 @@ export function WalletModeSwitch({
 const styles = StyleSheet.create({
   track: { flexDirection: 'row', paddingHorizontal: 8, paddingBottom: 9 },
   segment: { flex: 1, minHeight: 65, gap: 4, alignItems: 'center', justifyContent: 'center' },
-  icon: { height: 40, width: 40, borderRadius: 20, backgroundColor: color.navy, alignItems: 'center', justifyContent: 'center' },
+  icon: { height: 40, width: 40, borderRadius: 20, backgroundColor: '#0A4A60', alignItems: 'center', justifyContent: 'center' },
   segmentOn: { backgroundColor: color.gold },
   label: { fontSize: 12, fontWeight: '600', color: color.text },
   labelOn: { color: color.gold },

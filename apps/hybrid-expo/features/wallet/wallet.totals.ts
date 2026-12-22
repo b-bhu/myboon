@@ -61,6 +61,21 @@ export function computeSolanaChainTotal(sources: WalletSourcesState): number | n
   return onSolana.reduce((sum, id) => sum + (sources[id].valueUsd ?? 0), 0);
 }
 
+export function portfolioSources(
+  sources: WalletSourcesState,
+  solana: string | null,
+  deposit: string | null,
+): WalletSourcesState {
+  const idle = { status: 'idle' as const, valueUsd: null, resolvedAt: null, error: null, detail: null };
+  return {
+    spot: solana ? sources.spot : idle,
+    meteora: solana ? sources.meteora : idle,
+    phoenix: solana ? sources.phoenix : idle,
+    polymarket: deposit ? sources.polymarket : idle,
+    pacifica: idle,
+  };
+}
+
 export function computeWalletTotals(sources: WalletSourcesState): WalletTotals {
   const resolved = WALLET_PROTOCOL_IDS.filter((id) => hasValue(sources, id));
   if (resolved.length === 0) {

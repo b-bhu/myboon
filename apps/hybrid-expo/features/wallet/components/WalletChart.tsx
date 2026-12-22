@@ -82,7 +82,9 @@ export function Trace({
     fill += (start ? 'M' + x(i) + ' 100' : '') + 'L' + coords + (end ? 'L' + x(i) + ' 100Z' : '');
     if (start && end) singles.push(i);
   });
+  const latest = data.reduce((last, sample, i) => (sample.value == null ? last : i), -1);
   const point = index === null || index < 0 ? undefined : data[index];
+  const marker = index ?? latest;
   return (
     <View
       accessible
@@ -133,10 +135,10 @@ export function Trace({
             strokeWidth={trend ? 2.4 : small ? 5 : 2.4}
           />
         )}
-        {trend && data.at(-1)?.value != null && (
+        {trend && marker >= 0 && data[marker]?.value != null && (
           <Circle
-            cx={x(data.length - 1)}
-            cy={y(data.at(-1)!.value!)}
+            cx={x(marker)}
+            cy={y(data[marker]!.value!)}
             r={small ? 6 : 4}
             fill={trend}
             stroke={c.navy}
@@ -271,7 +273,9 @@ export function TokenChart({
           </Pressable>
           {!short && <Text style={s.note}>{period}</Text>}
           {tiny && graph}
-          {short && <Text style={s.title}>{sample?.value != null ? formatSpotPrice(sample.value) : '—'}</Text>}
+          {short && (
+            <Text style={s.title}>{sample?.value != null ? formatSpotPrice(sample.value) : '—'}</Text>
+          )}
         </View>
         {!short && (
           <>
