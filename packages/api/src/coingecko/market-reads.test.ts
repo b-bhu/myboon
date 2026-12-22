@@ -73,10 +73,10 @@ test('snapshot preserves request order and stale prices are suppressed',async()=
 const publicId = '926c080d-627a-4574-9bc2-df9473a7a4fa'
 const historyUrl = (asset:string, view='at') => '/market/history?updateId='+publicId+'&assetKey='+asset+'&view='+view
 const activityUrl = (asset:string, view='at') => '/latest-updates/'+publicId+'/activity?assetId='+asset+'&view='+view
-function publicFixture(respond: (url:URL)=>Response) {
+function publicFixture(respond: (url:URL)=>Response, clock = ()=>time(0.5)) {
   const calls:URL[] = []
   const client = createCoingeckoClient({
-    apiBase:'https://example.test', apiKey:'secret', rpm:30, now:()=>time(0.5),
+    apiBase:'https://example.test', apiKey:'secret', rpm:30, now:clock,
     fetchImpl:async input=>{
       const url = new URL(String(input))
       calls.push(url)
@@ -87,7 +87,7 @@ function publicFixture(respond: (url:URL)=>Response) {
     {asset_key:'bitcoin',instrument_id:'coin:bitcoin',context_kind:'market',price_window_hours:24,price_window_ends_at:iso(time(-2))},
     {asset_key:'solana',instrument_id:'solana:pool:'+SOL_POOL,context_kind:'evidence',price_window_hours:3,price_window_ends_at:iso(time(-4))},
   ]
-  const app = createMarketReadRoutes({client, supabaseUrl:'https://example.test',serviceRoleKey:'fake', now:()=>time(0.5),
+  const app = createMarketReadRoutes({client, supabaseUrl:'https://example.test',serviceRoleKey:'fake', now:clock,
     loadUpdate:id=>loadTimelineUpdate(async <T>()=>[{
       id:publicId, headline:'Orca SOL/USDC pool liquidity falls', published_at:iso(time(-1.5)), approved_assets:approved,
     } as T],id)})
@@ -207,5 +207,112 @@ test('neither a stale cached page nor a close older than the publication hour ca
     const app = createMarketReadRoutes({client,supabaseUrl:'https://example.test',serviceRoleKey:'fake',
       now:()=>now,loadUpdate:async()=>update})
     assert.equal((await app.request(replay+'since')).status,stale ? 503 : 404)
+  }
+})
+
+const allSol = '/market/history?instrument=coin%3Asolana&currency=USD&range=all'
+const midnight = Date.UTC(2026,11,12)
+const day = 24 * HOUR
+
+test('All shares one bounded daily read, preserves fetch time and rolls over at UTC midnight',async()=>{
+  let clock = midnight + day - 1000
+  const {calls,request} = publicFixture(()=>Response.json({
+    prices:[[midnight,20],[midnight-day,10],[midnight,20],[midnight+1,30],[midnight+day,40]],
+    total_volumes:[[midnight,100]],
+  }),()=>clock)
+  const expected = {
+    instrument:'coin:solana', currency:'USD', interval:'1d', attribution:'Data by Coingecko API',
+    from:iso(midnight-2*day), to:iso(midnight), asOf:iso(clock), coverage:'complete',
+    points:[{time:iso(midnight-day),close:10,volume:null},{time:iso(midnight),close:20,volume:null}],
+  }
+  for (const response of await Promise.all([request(allSol),request(allSol)])) {
+    assert.equal(response.status,200)
+    assert.deepEqual(await response.json(),expected)
+  }
+  clock += 500
+  assert.deepEqual(await (await request(allSol)).json(),expected)
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].pathname,'/coins/solana/market_chart/range')
+  assert.deepEqual(Object.fromEntries(calls[0].searchParams),{
+    vs_currency:'usd',interval:'daily',from:'1577836800',to:String(midnight/1000),
+  })
+  clock += 500
+  const next = await (await request(allSol)).json() as MarketHistory
+  assert.equal(calls.length,2)
+  assert.equal(calls[1].searchParams.get('to'),String(clock/1000))
+  assert.equal(next.to,iso(clock))
+  assert.equal(next.points.at(-1)?.close,40)
+})
+
+test('All retains sparse and single observations without filling gaps or extending endpoints',async()=>{
+  const first = Date.UTC(2020,3,12)
+  const invalid = [null,[],[midnight,0],[midnight,-1],[midnight,'1'],[midnight,Infinity],
+    [midnight-1,1],[midnight+day,1],[Date.UTC(2019,11,31),1],['0',1]]
+  for (const prices of [[[first,1],[midnight,2]],[[midnight-day,3]]]) {
+    const response = await fixture({prices:[...invalid,...prices]}).request(allSol)
+    const body = await response.json() as MarketHistory
+    assert.equal(body.coverage,'partial')
+    assert.equal(body.from,iso(prices[0][0]-day))
+    assert.equal(body.to,iso(midnight))
+    assert.deepEqual(body.points,prices.map(([at,close])=>({time:iso(at),close,volume:null})))
+  }
+  for (const data of [null,{}, {prices:{}},{prices:[]},{prices:invalid},{prices:[[first,1],[first,2]]}]) {
+    const response = await fixture(data).request(allSol)
+    assert.equal(response.status,404)
+    assert.deepEqual(await response.json(),{error:'market_unavailable'})
+  }
+})
+
+test('All rejects stale fallback and hides provider failures, then recovers',async()=>{
+  let clock = now
+  let fail = false
+  const {request} = publicFixture(()=>fail ? new Response('provider details',{status:500})
+    : Response.json({prices:[[midnight,12]]}),()=>clock)
+  assert.equal((await request(allSol)).status,200)
+  clock += 61_000
+  fail = true
+  const response = await request(allSol)
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{error:'market_retry'})
+  fail = false
+  assert.equal((await request(allSol)).status,200)
+})
+
+test('All rejects mixed, missing, duplicate and unsupported selectors before upstream reads',async()=>{
+  const {request,paths} = fixture({})
+  for (const url of [
+    ...['interval=1d','from=','to=','updateId=live','wallet=x','range=all','currency=USD','instrument=coin:solana']
+      .map(extra=>allSol+'&'+extra),
+    allSol.replace('solana','bitcoin'),allSol.replace('USD','quote'),allSol.replace('all','max'),
+    allSol.replace('&currency=USD',''),allSol.replace('instrument=coin%3Asolana&',''),allSol.replace('&range=all',''),
+  ]) {
+    const response = await request(url)
+    assert.equal(response.status,400,url)
+    assert.deepEqual(await response.json(),{error:'invalid_market_request'})
+  }
+  assert.deepEqual(paths,[])
+})
+
+test('finite SOL windows retain every comparison close across overlapping OHLC boundaries',async()=>{
+  for (const [interval,count] of [['1h',25],['1h',169],['1h',721],['1d',91],['1d',366]] as const) {
+    const step = interval === '1h' ? HOUR : day
+    const to = interval === '1h' ? now : midnight
+    const from = to - count*step
+    const rows = Array.from({length:count+1},(_,i)=>[from+i*step,1,2,3,i+1])
+    const {request,calls} = publicFixture(url=>{
+      const left = Number(url.searchParams.get('from'))*1000
+      const right = Number(url.searchParams.get('to'))*1000
+      return Response.json(rows.filter(([at])=>at>=left && at<=right))
+    })
+    const response = await request('/market/history?instrument=coin:solana&currency=USD&interval='+interval+
+      '&from='+iso(from)+'&to='+iso(to))
+    const body = await response.json() as MarketHistory
+    assert.equal(body.coverage,'complete')
+    assert.deepEqual(body.points,rows.slice(1).map(row=>({time:iso(row[0]),close:row[4],volume:null})))
+    assert.equal(calls.length,count===366 ? 3 : 1)
+    for (const url of calls) {
+      assert.equal(url.pathname,'/coins/solana/ohlc/range')
+      assert.equal(url.searchParams.get('interval'),interval==='1h' ? 'hourly' : 'daily')
+    }
   }
 })
