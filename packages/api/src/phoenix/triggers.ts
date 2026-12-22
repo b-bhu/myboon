@@ -4,6 +4,7 @@ import {
   asRecordLoose,
   asStringRaw,
   normalizeVenueSymbol,
+  parseFiniteJsonNumber,
   parseNullableInt,
   parseNullableNumber,
 } from './parse.js'
@@ -183,6 +184,63 @@ export function buildPhoenixTriggerEnrichment(v1Raw: unknown): Map<string, Phoen
   return result
 }
 
+type Row = Record<string, unknown>
+function ui(value: unknown) {
+  return parseFiniteJsonNumber(asRecordLoose(value)?.ui ?? value)
+}
+
+// Rise 0.16.2 computeMarketMarginFromInputs calculates signed position value
+// at the mark, then adds virtual quote lots to get PnL (funding is separate).
+// Leverage is a display field, not inferable from the tier or required margin.
+function walletPosition(p: Row, risk: Row | null, legacy: unknown[]) {
+  const symbol = normalizeVenueSymbol(asStringRaw(p.symbol))
+  const lots = String(p.basePositionLots)
+  if (!symbol || !/^[-]?\d+$/.test(lots)) throw Error('Invalid Phoenix position')
+  const sign = Math.sign(Number(lots))
+  if (!sign) return { ...p, positionSize: 0 }
+  const size = ui(p.basePositionUnits)
+  const entry = ui(p.entryPriceUsd)
+  const matches = legacy.map(asRecordLoose).filter((old): old is Row => {
+    if (!old || normalizeVenueSymbol(asStringRaw(old.symbol)) !== symbol) return false
+    if (
+      old.positionSequenceNumber != null &&
+      String(old.positionSequenceNumber) !== String(p.positionSequenceNumber)
+    )
+      return false
+    if (old.basePositionLots != null && String(old.basePositionLots) !== lots) return false
+    const sameSequence =
+      p.positionSequenceNumber != null && String(old.positionSequenceNumber) === String(p.positionSequenceNumber)
+    const sameUnits = size !== null && size === ui(old.positionSize)
+    if (size !== null && !sameUnits) return false
+    if (entry !== null && entry !== ui(old.entryPrice)) return false
+    return (sameSequence && (sameUnits || String(old.basePositionLots) === lots)) || (sameUnits && entry !== null)
+  })
+  const old = matches.length === 1 ? matches[0] : undefined
+  const quantity = size ?? ui(old?.positionSize)
+  if (quantity === null || Math.sign(quantity) !== sign) throw Error('Phoenix position size unavailable')
+  const value = ui(risk?.positionValue)
+  const signedValue = value === null ? null : sign * Math.abs(value)
+  const quote = String(p.virtualQuotePositionLots)
+  const mark = signedValue === null ? null : signedValue / quantity
+  const valueLots = signedValue === null ? null : Math.round(signedValue * 1e6)
+  const pnl =
+    valueLots === null
+      ? null
+      : /^-?\d+$/.test(quote) && Number.isSafeInteger(valueLots)
+        ? Number(BigInt(valueLots) + BigInt(quote)) / 1e6
+        : ui(old?.unrealizedPnl)
+  const leverage = ui(old?.leverage)
+  return {
+    ...p,
+    ...risk,
+    positionSize: String(quantity),
+    entryPrice: entry === null ? old?.entryPrice : { ui: String(entry) },
+    markPrice: mark === null ? null : { ui: String(mark) },
+    unrealizedPnl: pnl === null ? null : { ui: String(pnl) },
+    leverage: value !== null && leverage && leverage > 0 ? leverage : null,
+  }
+}
+
 export function mergePhoenixTraderState(
   raw: unknown,
   v1Raw: unknown | null,
@@ -193,19 +251,42 @@ export function mergePhoenixTraderState(
   const accounts = asRecordLoose(v1?.snapshot)?.subaccounts
   // Choose one coherent snapshot. Legacy may predate an internal transfer
   // or a cancellation and must never patch current V1 balances or exits.
-  if (!Array.isArray(accounts)) return { traders: legacy, triggerSource: 'legacy' }
+  if (!Array.isArray(accounts)) {
+    if (v1Raw != null) throw Error('Incomplete Phoenix snapshot')
+    return { traders: legacy, triggerSource: 'legacy' }
+  }
+  const ids = new Set<number>()
+  const portfolio = parseNullableInt(v1?.traderPdaIndex) ?? 0
+  const sameSlot =
+    Number.isSafeInteger(v1?.slot) &&
+    Number(v1?.slot) > 0 &&
+    v1?.slot === rawRecord?.slot &&
+    (v1?.slotIndex == null || rawRecord?.slotIndex == null || v1.slotIndex === rawRecord.slotIndex) &&
+    (rawRecord?.authority == null || rawRecord.authority === v1?.authority)
   const traders = accounts.map((raw) => {
     const row = asRecordLoose(raw) ?? {}
-    const id = parseNullableInt(row.subaccountIndex)
-    if (id === null || id < 0) throw new Error('Invalid Phoenix subaccount')
+    const id = row.subaccountIndex
+    if (
+      typeof id !== 'number' ||
+      !Number.isSafeInteger(id) ||
+      id < 0 ||
+      ids.has(id) ||
+      !Array.isArray(row.positions)
+    )
+      throw Error('Incomplete Phoenix subaccounts')
+    ids.add(id)
     const margin = row.marginError ? null : asRecordLoose(row.margin)
-    const positions = Array.isArray(row.positions)
-      ? row.positions.map((item) => {
-          const p = asRecordLoose(item) ?? {}
-          const risk = asRecordLoose(asRecordLoose(margin?.positions)?.[String(p.symbol)])
-          return { ...p, ...risk, positionSize: p.basePositionUnits, entryPrice: p.entryPriceUsd }
-        })
+    const prior = sameSlot
+      ? legacy
+          .map(asRecordLoose)
+          .filter((t) => t && (t.traderPdaIndex ?? 0) === portfolio && (t.traderSubaccountIndex ?? 0) === id)
       : []
+    const display = prior.length === 1 && Array.isArray(prior[0]?.positions) ? prior[0].positions : []
+    const positions = row.positions.map((item: unknown) => {
+      const p = asRecordLoose(item) ?? {}
+      const risk = asRecordLoose(asRecordLoose(margin?.positions)?.[String(p.symbol)])
+      return walletPosition(p, risk, display)
+    })
     const limitOrders: Record<string, unknown[]> = {}
     for (const group of Array.isArray(row.orders) ? row.orders : []) {
       const symbol = normalizeVenueSymbol(asStringRaw(group.symbol))
@@ -215,12 +296,13 @@ export function mergePhoenixTraderState(
       ...margin,
       positions,
       limitOrders,
-      marginUnavailable: margin?.portfolioValue == null,
-      traderPdaIndex: parseNullableInt(v1?.traderPdaIndex) ?? 0,
+      marginUnavailable: ui(margin?.portfolioValue) === null,
+      traderPdaIndex: portfolio,
       traderSubaccountIndex: id,
       collateralBalance: row.collateral == null ? null : { ui: String(Number(row.collateral) / 1e6) },
     }
   })
+  if (!ids.has(0)) throw Error('Missing Phoenix cross account')
   const enrichment = buildPhoenixTriggerEnrichment(v1Raw)
   if (enrichment.size === 0) return { traders, triggerSource: 'v1' }
 

@@ -412,6 +412,8 @@ test('V1 margin error cannot inherit a legacy balance, stale stop, or cancelled 
     { ...row(0, 900), margin: undefined, marginError: 'unavailable', positions: [position] },
     row(1, 100),
   ])
+  assert.throws(() => mergePhoenixTraderState(legacy, raw([row(), row()])), /Incomplete/)
+  assert.throws(() => mergePhoenixTraderState(legacy, raw([row(1)])), /Missing/)
   const merged = mergePhoenixTraderState(legacy, data)
   assert.equal(snapshot(data, authority, 100).equityUsd, null)
   assert.equal(sumPhoenixPortfolioValue(merged.traders), null)
@@ -421,6 +423,37 @@ test('V1 margin error cannot inherit a legacy balance, stale stop, or cancelled 
   const parent = merged.traders[0] as { positions: Record<string, unknown>[]; limitOrders: unknown }
   assert.equal(parent.positions[0].stopLossPrice, null)
   assert.deepEqual(parent.limitOrders, {})
+})
+
+test('same-slot display fields cannot restore cancelled protection or legacy equity', () => {
+  const old = {
+    symbol: 'BTC',
+    positionSize: '1',
+    entryPrice: '100',
+    leverage: '5',
+    unrealizedPnl: '20',
+    stopLossPrice: 90,
+  }
+  const legacy = {
+    slot: 100,
+    slotIndex: 1,
+    traders: [{ traderPdaIndex: 0, traderSubaccountIndex: 0, portfolioValue: 1000, positions: [old] }],
+  }
+  const current = { symbol: 'BTC', basePositionLots: '100', basePositionUnits: '1', entryPriceUsd: '100' }
+  const data = raw([
+    {
+      ...row(0, 900),
+      positions: [current],
+      margin: { ...row(0, 900).margin, positions: { BTC: { positionValue: { ui: '120' } } } },
+    },
+  ])
+  const { traders } = mergePhoenixTraderState(legacy, data)
+  const [p] = (traders[0] as { positions: Record<string, unknown>[] }).positions
+  assert.equal(sumPhoenixPortfolioValue(traders), 900)
+  assert.equal(p.stopLossPrice, null)
+  assert.deepEqual(p.markPrice, { ui: '120' })
+  assert.deepEqual(p.unrealizedPnl, { ui: '20' })
+  assert.equal(p.leverage, 5)
 })
 
 test('25x at 150 lots uses interpolated 30x cap', () => {

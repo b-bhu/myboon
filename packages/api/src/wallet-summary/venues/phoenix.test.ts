@@ -423,3 +423,107 @@ test('GET /wallet/phoenix/positions answers every state', async () => {
     down.restore()
   }
 })
+
+test('Wallet reader uses V1 signed value and virtual quote, with same-position leverage only', async () => {
+  const usd = (n: number) => ({ ui: String(n), decimals: 6, value: n * 1e6 })
+  const current = {
+    symbol: 'BTC',
+    positionSequenceNumber: '9',
+    basePositionLots: '100',
+    basePositionUnits: '1',
+    entryPriceUsd: '100',
+    entryPriceTicks: '10000',
+    virtualQuotePositionLots: '-100000000',
+    accumulatedFundingQuoteLots: '400000',
+    unsettledFundingQuoteLots: '250000',
+    takeProfitTriggers: [],
+    stopLossTriggers: [],
+    conditionalTakeProfitTriggers: [],
+    conditionalStopLossTriggers: [],
+  }
+  const old = {
+    symbol: 'BTC-PERP',
+    positionSize: { ui: '1' },
+    entryPrice: usd(100),
+    markPrice: usd(120),
+    unrealizedPnl: usd(20),
+    leverage: '5',
+    stopLossPrice: usd(90),
+  }
+  const cross = {
+    subaccountIndex: 0,
+    sequence: 4,
+    collateral: '900000000',
+    positions: [current],
+    orders: [],
+    triggers: [],
+    splines: [],
+    margin: {
+      portfolioValue: usd(920),
+      positions: { BTC: { positionValue: usd(120), liquidationPrice: usd(81) } },
+    },
+  }
+  let rows: unknown[] = [cross]
+  let slot = 100
+  let prior: unknown = old
+  const { restore } = stubFetch((url) =>
+    url.pathname === legacyPath(WALLET)
+      ? Response.json({
+          slot,
+          slotIndex: 2,
+          traders: [
+            { traderPdaIndex: 0, traderSubaccountIndex: 0, positions: [prior], portfolioValue: usd(1000) },
+          ],
+        })
+      : Response.json({
+          authority: WALLET,
+          traderPdaIndex: 0,
+          slot: 100,
+          slotIndex: 2,
+          snapshot: { subaccounts: rows },
+        }),
+  )
+  const read = createPhoenixPositionsReader(
+    createPhoenixUpstream(createPhoenixConfig({ apiBase: 'https://phoenix.test' })),
+  )
+  try {
+    const healthy = await read(WALLET)
+    assert.equal(healthy.status, 'ok')
+    const [p] = healthy.positions
+    assert.deepEqual(
+      [p.valueUsd, p.markPriceUsd, p.entryPriceUsd, p.unrealizedPnlUsd, p.pnlPct, p.leverage, p.stopLossPriceUsd],
+      [120, 120, 100, 20, 20, 5, null],
+    )
+    prior = { ...old, positionSize: '2' }
+    assert.equal((await read(WALLET)).positions[0].leverage, null)
+    slot = 99
+    prior = { ...old, leverage: 50, unrealizedPnl: usd(500) }
+    rows = [
+      {
+        ...cross,
+        positions: [
+          { ...current, basePositionLots: '-100', basePositionUnits: '-1', virtualQuotePositionLots: '100000000' },
+        ],
+        margin: { ...cross.margin, positions: { BTC: { positionValue: usd(-120) } } },
+      },
+    ]
+    const [short] = (await read(WALLET)).positions
+    assert.deepEqual(
+      [short.side, short.markPriceUsd, short.unrealizedPnlUsd, short.pnlPct, short.leverage],
+      ['short', 120, -20, -20, null],
+    )
+    slot = 100
+    rows = [{ ...cross, positions: [{ ...current, basePositionUnits: undefined, entryPriceUsd: undefined }] }]
+    prior = old
+    assert.equal((await read(WALLET)).status, 'unavailable')
+    prior = { ...old, positionSequenceNumber: '9', basePositionLots: '100' }
+    assert.equal((await read(WALLET)).positions[0].size, 1)
+    rows = [cross, cross]
+    assert.equal((await read(WALLET)).status, 'unavailable')
+    await assert.rejects(phoenixVenue.fetch(context(WALLET)), /unavailable/)
+    rows = [{ ...cross, subaccountIndex: 1 }]
+    assert.equal((await read(WALLET)).status, 'unavailable')
+  } finally {
+    restore()
+  }
+})
