@@ -72,9 +72,11 @@ export function Trace({
   const index = selectedTime === null ? null : data.findIndex((sample) => sample.time === selectedTime);
   let line = '',
     fill = '';
+  let endpoint=-1;
   const singles: number[] = [];
   data.forEach(({ value }, i) => {
     if (value === null) return;
+    endpoint=i;
     const start = data[i - 1]?.value == null;
     const end = data[i + 1]?.value == null;
     const coords = x(i) + ' ' + y(value);
@@ -82,6 +84,7 @@ export function Trace({
     fill += (start ? 'M' + x(i) + ' 100' : '') + 'L' + coords + (end ? 'L' + x(i) + ' 100Z' : '');
     if (start && end) singles.push(i);
   });
+
   const point = index === null || index < 0 ? undefined : data[index];
   return (
     <View
@@ -133,10 +136,10 @@ export function Trace({
             strokeWidth={trend ? 2.4 : small ? 5 : 2.4}
           />
         )}
-        {trend && data.at(-1)?.value != null && (
+        {trend && endpoint >= 0 && (
           <Circle
-            cx={x(data.length - 1)}
-            cy={y(data.at(-1)!.value!)}
+            cx={x(endpoint)}
+            cy={y(data[endpoint]!.value!)}
             r={small ? 6 : 4}
             fill={trend}
             stroke={c.navy}

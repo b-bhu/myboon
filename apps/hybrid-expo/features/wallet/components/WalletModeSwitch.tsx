@@ -104,7 +104,7 @@ export function WalletModeSwitch({
           onPress={() => handlePress(option.id)}
           accessibilityRole="tab"
           accessibilityLabel={option.label}
-          accessibilityState={{ selected: mode === option.id }}
+          disabled={locked} accessibilityState={{ disabled:locked, selected: mode === option.id }}
           accessibilityHint={option.enabled ? 'Switch to this mode' : 'Coming soon'}
           style={styles.segment}
         >
@@ -136,9 +136,9 @@ export function WalletModeSwitch({
 }
 
 const styles = StyleSheet.create({
-  track: { flexDirection: 'row', paddingHorizontal: 8, paddingBottom: 9 },
+  track: { flexDirection: 'row', paddingHorizontal: 8, minHeight:74,paddingBottom: 8 },
   segment: { flex: 1, minHeight: 65, gap: 4, alignItems: 'center', justifyContent: 'center' },
-  icon: { height: 40, width: 40, borderRadius: 20, backgroundColor: color.navy, alignItems: 'center', justifyContent: 'center' },
+  icon: { height: 40, width: 40, borderRadius: 20, backgroundColor: "#0A4A60", alignItems: 'center', justifyContent: 'center' },
   segmentOn: { backgroundColor: color.gold },
   label: { fontSize: 12, fontWeight: '600', color: color.text },
   labelOn: { color: color.gold },

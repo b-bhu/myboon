@@ -11,7 +11,7 @@ import ts from "typescript";
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 const require = createRequire(import.meta.url);
-function load(defer?: Array<() => void>) {
+function load(defer?: (() => void)[]) {
   const src = ts.transpileModule(readFileSync(new URL("./ActionTray/index.tsx", import.meta.url), "utf8"), {
     compilerOptions: {
       target: ts.ScriptTarget.ES2022,
@@ -110,7 +110,7 @@ function load(defer?: Array<() => void>) {
       default: { View: host("MotionView") },
       Easing: { bezier: () => null },
       ReduceMotion: { System: 1 },
-      LinearTransition: transition,
+      LinearTransition: transition, SlideOutDown:transition,
       useReducedMotion: () => false,
     },
     "@/theme": { tokens: { colors: { walletCore: "#031F2C" } } },
@@ -388,7 +388,7 @@ test('Wallet search lifts the whole tray only by remaining keyboard overlap and 
 });
 
 test("first Swap tap lays out a collapsed tray then shares the chart transition", () => {
-  const frames: Array<() => void> = [];
+  const frames: (() => void)[] = [];
   const l = load(frames);
   let tree!: ReturnType<typeof create>;
   act(() => {
@@ -402,4 +402,29 @@ test("first Swap tap lays out a collapsed tray then shares the chart transition"
   assert.ok(chart.props.layout);
   assert.equal(chart.props.layout, tray.props.layout);
   act(() => tree.unmount());
+});
+
+test("Wallet dock follows the drag, cancels to fit, expands, and respects a mid-gesture lock",()=>{
+ const l=load();
+ const snaps:boolean[]=[];
+ let closed=0;
+ let tree!:ReturnType<typeof create>;
+ const render=(locked=false)=><l.Component visible title="Send" locked={locked} onDismiss={()=>closed++} walletDock={{expanded:false,setExpanded:(v:boolean)=>snaps.push(v)}}/>;
+ act(()=>{tree=create(render())});
+ const panel=()=>tree.root.findAllByType("MotionView" as never).at(-1)!;
+ act(()=>panel().props.onLayout({nativeEvent:{layout:{height:400}}}));
+ act(()=>{l.pan.onPanResponderGrant();l.pan.onPanResponderMove({},{dy:-180})});
+ assert.equal(panel().props.style.height,580);
+ act(()=>l.pan.onPanResponderTerminate());
+ assert.equal(panel().props.style.height,undefined);
+ assert.deepEqual(snaps,[]);
+ act(()=>{l.pan.onPanResponderGrant();l.pan.onPanResponderRelease({},{dy:-300})});
+ assert.deepEqual(snaps,[true]);
+ act(()=>{l.pan.onPanResponderGrant();l.pan.onPanResponderMove({},{dy:290})});
+ const old=l.pan;
+ act(()=>tree.update(render(true)));
+ act(()=>old.onPanResponderRelease({},{dy:290}));
+ assert.equal(closed,0);
+ assert.equal(panel().props.style.height,undefined);
+ act(()=>tree.unmount());
 });

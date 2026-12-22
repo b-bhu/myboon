@@ -1,3 +1,4 @@
+import {assetOwnership} from '../asset-ownership';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -64,7 +65,7 @@ function load() {
     StyleSheet: { hairlineWidth: 1, create: (value: unknown) => value },
   };
   const mocks: Record<string, unknown> = {
-    react: React,
+    '../asset-ownership':{assetOwnership}, react: React,
     'react-native': native,
     'react-native-svg': { SvgXml: 'SvgXml' },
     './ChainMarks': { SOLANA_MARK_SVG: 'solana' },
@@ -244,7 +245,7 @@ test('value sorting stays aligned with allocation segment identities', () => {
   const labels = tree.root
     .findAllByProps({ accessibilityRole: 'button' })
     .map((node) => node.props.accessibilityLabel);
-  const total = Object.values(summary.apps).reduce(
+  const total = Object.values(summary.apps).filter(a=>a!==summary.apps.pacifica).reduce(
     (sum, app) => sum + (app.status === 'ok' ? (app.valueUsd ?? 0) : 0),
     0,
   );
@@ -254,23 +255,23 @@ test('value sorting stays aligned with allocation segment identities', () => {
   );
 });
 
-test('one expansion slot at a time retains protocol navigation, including Pacifica exit', () => {
+test('one expansion slot at a time retains protocol navigation, excluding legacy Pacifica', () => {
   const { mount } = load();
   const { tree, calls } = mount();
   act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Phoenix' }).props.onPress());
   assert.ok(textNodes(tree).includes('Open Phoenix · Orders ↗'));
-  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Pacifica' }).props.onPress());
-  assert.ok(textNodes(tree).includes('Open Pacifica · Exit ↗'));
+  assert.ok(!textNodes(tree).includes('Pacifica'));
+  act(()=>tree.root.findByProps({accessibilityLabel:'Expand Meteora'}).props.onPress());
   assert.equal(textNodes(tree).includes('Open Phoenix · Orders ↗'), false);
   act(() =>
     pressable(
       tree,
       (node) =>
         (node.props.children as { props?: { children?: unknown } } | undefined)?.props?.children ===
-        'Open Pacifica · Exit ↗',
+        'Open Meteora · Recent positions ↗',
     ).props.onPress?.(),
   );
-  assert.deepEqual(calls.opened, ['pacifica']);
+  assert.deepEqual(calls.opened, ['meteora']);
   act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Solana' }).props.onPress());
   assert.equal(calls.tokens, 1);
   assert.ok(textNodes(tree).includes('Open Solana ↗'));

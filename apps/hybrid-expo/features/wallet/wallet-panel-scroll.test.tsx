@@ -278,6 +278,7 @@ function loadOverview(
       }
       return ref.current;
     },
+    useReducedMotion:()=>false,
     useAnimatedStyle: (update: () => unknown) => update(),
     useAnimatedScrollHandler:
       (handlers: { onScroll: (event: unknown) => void }) =>
@@ -310,7 +311,7 @@ function loadOverview(
     react: React,
     "react-native": {
       Platform: { OS: "android" },
-      Keyboard: {
+      Keyboard: {isVisible:()=>false,dismiss() {},
         addListener: () => ({ remove() {} }),
       },
       BackHandler: {
@@ -1084,4 +1085,65 @@ test("Move reads Polymarket cash from the deposit wallet, not the Privy owner ad
       .props.onSelect("move");
   });
   assert.equal(loaded.moveRenders.at(-1)?.evmAddress, DEPOSIT);
+});
+
+test("Repeated mint handoffs, busy Move and layered Swap Back are independent",async()=>{
+ const l=loadOverview();
+ let tree!:ReactTestRenderer;
+ let handled=0;
+ const render=(prefillMint?:string,openApp?:string)=>React.createElement(l.Overview,overviewProps(1,{prefillMint,openApp,onPrefillHandled:()=>handled++}));
+ await act(async()=>{tree=create(render("mint"))});
+ const first=l.actionRenders.at(-1)!.swapPrefill;
+ await act(async()=>tree.update(render("mint")));
+ assert.equal(handled,1);
+ await act(async()=>tree.update(render()));
+ await act(async()=>tree.update(render("mint")));
+ assert.equal(handled,2);
+ assert.notEqual(l.actionRenders.at(-1)!.swapPrefill,first);
+ const mode=()=>tree.root.findAllByType(l.ModeSwitchHost)[0].props.mode;
+ const action=()=>l.actionRenders.at(-1)!;
+ await act(async()=>{(action().onAmountEntryChange as (v:boolean)=>void)(true)});
+ await act(async()=>{assert.equal(l.pressBack(),true)});
+ assert.equal(mode(),"swap");
+ assert.equal(tree.root.findByType(l.ActionTrayHost).props.entering,false);
+ let picker=0;
+ await act(async()=>{(action().onPickerDismiss as (fn:()=>void)=>void)(()=>picker++)});
+ await act(async()=>{l.pressBack()});
+ assert.equal(picker,1);
+ await act(async()=>{(action().onPickerDismiss as (v:null)=>void)(null)});
+ await act(async()=>{l.pressBack()});
+ assert.equal(mode(),null);
+ await act(async()=>tree.update(render(undefined,"swap")));
+ assert.equal(mode(),"swap");
+ await act(async()=>tree.update(render()));
+ await act(async()=>{(l.holdingsRenders.at(-1)!.onOpenMove as (p:object)=>void)({from:"polymarket"})});
+ const prefill=l.moveRenders.at(-1)!.prefill;
+ await act(async()=>{(l.moveRenders.at(-1)!.onBusyChange as (v:boolean)=>void)(true)});
+ await act(async()=>tree.update(render("mint")));
+ await act(async()=>{(l.holdingsRenders.at(-1)!.onOpenMove as (p:object)=>void)({to:"polymarket"})});
+ assert.equal(mode(),"move");
+ assert.equal(l.moveRenders.at(-1)!.prefill,prefill);
+ await act(async()=>tree.unmount());
+});
+test("Each action returns to one scroller and the grip remembers the last action",async()=>{
+ const l=loadOverview();
+ let tree!:ReactTestRenderer;
+ await act(async()=>{tree=create(React.createElement(l.Overview,overviewProps()))});
+ const scroll=tree.root.findByType(l.AnimatedScrollView);
+ const grip=()=>tree.root.findByProps({accessibilityLabel:"Expand wallet actions"});
+ const tray=()=>tree.root.findByType(l.ActionTrayHost);
+ await act(async()=>scroll.props.onScroll({nativeEvent:{contentOffset:{y:253}}}));
+ for(const mode of ["swap","move","send","receive"]){
+   await act(async()=>tree.root.findAllByType(l.ModeSwitchHost)[0].props.onSelect(mode));
+   assert.equal(scroll.props.pointerEvents,"none");
+   assert.equal(scroll.props.accessibilityElementsHidden,true);
+   await act(async()=>tray().props.onDismiss());
+   assert.equal(tree.root.findByType(l.AnimatedScrollView),scroll);
+   assert.equal(scroll.props.pointerEvents,"auto");
+   await act(async()=>grip().props.onPress());
+   assert.equal(tree.root.findAllByType(l.ModeSwitchHost)[0].props.mode,mode);
+   await act(async()=>tray().props.onDismiss());
+ }
+ assert.equal(l.scrollCalls.length,0);
+ await act(async()=>tree.unmount());
 });

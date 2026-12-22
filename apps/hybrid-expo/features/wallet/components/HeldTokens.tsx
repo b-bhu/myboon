@@ -24,10 +24,10 @@ function name(h: Holding) {
 function mark(h: Holding) {
   return h.valueUsd == null ? 'Unpriced' : usd(Number(h.valueUsd));
 }
-type Common = { hidden: boolean; open: (item: Holding) => void };
+type Common = { allocation?:{focus:string|null;toggle:(id:string)=>void}; hidden: boolean; open: (item: Holding) => void };
 function Token({
   item,
-  open,
+  open,allocation,
   hidden,
   icon,
   selectedTime,
@@ -45,7 +45,7 @@ function Token({
   const price = point?.value;
   const symbol = name(item);
   return (
-    <View style={[s.entry, s.row, { flexWrap: 'nowrap' }]}>
+    <View style={[s.entry, s.row,allocation?.focus===item.assetKey&&{backgroundColor:c.card}, { flexWrap: 'nowrap' }]}>
       <Pressable
         accessibilityRole="button"
         onPress={() => open(item)}
@@ -104,11 +104,11 @@ function Token({
         ))}
       <Pressable
         accessibilityRole="button"
-        onPress={() => open(item)}
+        onPress={() => allocation&&!hidden&&Number(item.valueUsd)>0?allocation.toggle(item.assetKey):open(item)}
         style={{ alignItems: 'flex-end', maxWidth: '36%' }}
       >
         <RollingNumber
-          value={mark(item)}
+          value={hidden?'••••':mark(item)}
           masked={hidden}
           textStyle={s.title}
           accessibilityLabel={hidden ? 'Hidden value' : `${symbol} ${mark(item)}`}
@@ -130,7 +130,7 @@ function Token({
 
 export function HeldTokens({
   items,
-  open,
+  open,allocation,
   hidden,
   summary,
 }: Common & { items: Holding[]; summary: WalletSummary | null }) {
@@ -165,7 +165,7 @@ export function HeldTokens({
           key={item.assetKey}
           item={item}
           icon={summary?.apps.spot.summary?.tokens.find((t) => t.mint === item.mint)?.iconUrl}
-          {...{ open, hidden, selectedTime, scrubber, end }}
+          {...{ open,allocation, hidden, selectedTime, scrubber, end }}
         />
       ))}
       {!items.length && <Text style={s.note}>No tokens reported</Text>}
@@ -195,7 +195,7 @@ export function TokenDetail({ item, solana, hidden }: { item: Holding; solana: s
           {hidden ? '••••' : quantity(item.quantityRaw, item.decimals) + ' ' + name(item) + ' · '}
         </Text>
         <RollingNumber
-          value={mark(item)}
+          value={hidden?'••••':mark(item)}
           masked={hidden}
           textStyle={s.title}
           accessibilityLabel={hidden ? 'Hidden value' : `${name(item)} ${mark(item)}`}

@@ -36,12 +36,12 @@ function formatUsd(value: number): string {
 
 export function DormantChainNotice({
   chain,
-  balanceUsd,
+  balanceUsd, hidden=false,
   onActivate,
 }: {
   chain: Chain;
   /** Measured, non-zero. The detection layer never passes null or zero here. */
-  balanceUsd: number;
+  balanceUsd: number; hidden?:boolean;
   onActivate: (chain: Chain) => void;
 }) {
   const label = CHAIN_LABEL[chain];
@@ -58,7 +58,7 @@ export function DormantChainNotice({
       </View>
 
       <Text style={styles.body}>
-        You have {formatUsd(balanceUsd)} on {label}, which you have not added to
+        You have {hidden?'••••':formatUsd(balanceUsd)} on {label}, which you have not added to
         your wallet yet. Add it to see the balance and use it.
       </Text>
 

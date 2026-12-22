@@ -15,8 +15,12 @@ export function useWalletRead<T>(scope:string,path:string|null){
     set(prev=>({key,loading:true,data:prev.key===key?prev.data:undefined}));
     void fetchWithTimeout(resolveApiBaseUrl()+path,{headers:{Accept:'application/json',...apiClientSessionHeaders()},
       signal:controller.signal,timeoutMs:25000}).then(async res=>{
+      if(!res.ok){
+        const contentType=res.headers?.get('content-type');
+        const code=contentType&&!contentType.includes('json')?null:await res.json().then(body=>body?.code,()=>null);
+        throw new Error(code || 'HTTP '+res.status);
+      }
       const data=await res.json();
-      if(!res.ok)throw new Error(data?.code);
       if(!controller.signal.aborted)set({key,data,loading:false});
     }).catch(err=>{
       if(!controller.signal.aborted)set(prev=>({key,loading:false,error:err.message||'unavailable',data:prev.key===key?prev.data:undefined}));

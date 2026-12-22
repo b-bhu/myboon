@@ -1,15 +1,8 @@
-import type { WalletValuePage, WalletHistorySource, WalletHoldings } from '@myboon/shared/wallet-summary';
-import type { historyWindow, Sample } from './token-history';
+import type { WalletHoldings } from '@myboon/shared/wallet-summary';
+import type { MarketHistory } from '@myboon/shared/market-data';
+import { historyWindow, marketPath, type Period, type Sample } from './token-history';
 import type { WalletSourcesState } from './wallet.types';
 import { isTotalPartial } from './wallet.totals';
-
-export const sourceNames = {
-  spot: 'Solana',
-  meteora: 'Meteora',
-  phoenix: 'Phoenix',
-  pacifica: 'Pacifica',
-  polymarket: 'Polymarket',
-};
 
 export function balanceCoverage(
   total: number | null,
@@ -17,57 +10,93 @@ export function balanceCoverage(
   holdings?: WalletHoldings,
 ) {
   const unpriced = holdings?.items.filter((h) => h.valueUsd === null).length ?? 0;
-  const noMarks = unpriced > 0 && unpriced === holdings?.items.length;
-  const unknownSpot =
+  const unknown =
     total === 0 &&
     sources.spot.valueUsd === 0 &&
-    (!holdings || noMarks || (!holdings.items.length && holdings.partial));
+    holdings &&
+    (unpriced > 0 || holdings.partial) &&
+    !holdings.items.some((h) => h.valueUsd !== null);
   const partial =
     !!unpriced ||
     isTotalPartial(sources) ||
     !!holdings?.partial ||
     !!holdings?.gaps.length ||
     holdings?.items.some((h) => h.freshness === 'stale') ||
-    (sources.spot.valueUsd != null && !holdings);
-  return { value: unknownSpot ? null : total, unpriced, partial };
+    (sources.spot.valueUsd != null && !holdings) ||
+    Object.values(sources).some((s) => s.status === 'resolved' && s.valueUsd === null);
+  return { value: unknown ? null : total, unpriced, partial };
 }
 
-export function historyPath(
-  source: WalletHistorySource,
-  address: string | null,
-  w: ReturnType<typeof historyWindow>,
-) {
-  return address
-    ? '/wallet/value-history?' +
-        new URLSearchParams({
-          [source === 'polymarket' ? 'evm' : 'solana']: address,
-          source,
-          interval: w.interval,
-          from: new Date(w.start).toISOString(),
-          to: new Date(w.end).toISOString(),
-        })
-    : null;
+const instrument = 'coin:solana';
+export function solWindow(period: Period, now: number) {
+  const w = historyWindow(period, now);
+  // The first close is the comparison baseline, not the first period return.
+  const start = w.start - w.step;
+  const all = period === 'All';
+  const path = all
+    ? '/market/history?instrument=coin%3Asolana&currency=USD&range=all'
+    : marketPath(instrument, { ...w, start });
+  return { ...w, start, all, path };
 }
 
-// Wallet buckets are stamped at their exclusive close. Require every requested source.
-export function portfolioGrid(
-  pages: (WalletValuePage | undefined)[],
-  w: ReturnType<typeof historyWindow>,
-): Sample[] {
-  const maps = pages.map((p) => {
-    const byDate = new Map<number, number>();
-    if (p && p.interval === w.interval && p.coverage !== 'unavailable')
-      for (const point of p.points) {
-        const value = Number(point.valueUsd);
-        if (point.valueUsd.trim() && Number.isFinite(value)) byDate.set(Date.parse(point.at), value);
-      }
-    return byDate;
-  });
-  return Array.from({ length: w.count }, (_, i) => {
-    const time = w.start + (i + 1) * w.step;
-    const values = maps.map((m) => m.get(time));
-    const value =
-      values.length && values.every((v) => v !== undefined) ? values.reduce((a, b) => a + b, 0) : null;
-    return { time, value };
-  });
+export function solSeries(data: MarketHistory | null, w: ReturnType<typeof solWindow>) {
+  const invalid = () => {
+    throw new Error('Invalid SOL market history');
+  };
+  if (
+    !data ||
+    data.instrument !== instrument ||
+    data.currency !== 'USD' ||
+    data.interval !== w.interval ||
+    !Array.isArray(data.points) ||
+    !['complete', 'partial'].includes(data.coverage) ||
+    typeof data.attribution !== 'string' ||
+    !Number.isFinite(Date.parse(data.asOf)) ||
+    Date.parse(data.to) !== w.end
+  )
+    return invalid();
+  const start = Date.parse(data.from);
+  if (
+    !Number.isFinite(start) ||
+    start % w.step ||
+    start > w.end ||
+    (!w.all && start !== w.start) ||
+    (w.all && start < Date.UTC(1970, 0))
+  )
+    return invalid();
+  const prices = new Map<number, number>();
+  let previous = start;
+  for (const point of data.points) {
+    const time = Date.parse(point?.time);
+    if (
+      !Number.isFinite(time) ||
+      time % w.step ||
+      time <= previous ||
+      time > w.end ||
+      !Number.isFinite(point.close) ||
+      point.close < 0
+    )
+      return invalid();
+    if (w.all && !prices.size && time !== start + w.step) return invalid();
+    prices.set(time, point.close);
+    previous = time;
+  }
+  const count = (w.end - start) / w.step;
+  const grid: Sample[] = prices.size
+    ? Array.from({ length: count }, (_, i) => {
+        const time = start + (i + 1) * w.step;
+        return { time, value: prices.get(time) ?? null };
+      })
+    : [];
+  const first = grid[0]?.value,
+    last = grid.at(-1)?.value;
+  const delta = prices.size >= 2 && first && last != null ? (last / first - 1) * 100 : null;
+  return {
+    grid,
+    delta,
+    latest: prices.size ? { time: previous, value: prices.get(previous)! } : undefined,
+    size: prices.size,
+    incomplete: prices.size < count || data.coverage === 'partial',
+    attribution: data.attribution,
+  };
 }

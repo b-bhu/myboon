@@ -82,3 +82,39 @@ export function computeWalletTotals(sources: WalletSourcesState): WalletTotals {
 
   return { totalUsd, mix, lastResolvedAt };
 }
+
+/** Home only. Keep the unprojected summary for exits and transaction checks. */
+export function portfolioScope(
+  solana: string | null,
+  deposit: string | null,
+  summary: import('@myboon/shared/wallet-summary').WalletSummary | null,
+  raw: WalletSourcesState,
+  mapped: import('./wallet-summary.mapping').WalletAppSourceStates | null,
+) {
+  const sources = { ...raw };
+  const apps = summary ? { ...summary.apps } : null;
+  for (const id of WALLET_PROTOCOL_IDS) {
+    if (id === 'pacifica' || !(id === 'polymarket' ? deposit : solana)) {
+      sources[id] = { status: 'idle', valueUsd: null, resolvedAt: null, error: null, detail: null };
+      if (apps) apps[id] = { status: 'not_connected', summary: null, valueUsd: null };
+    } else if (apps && mapped?.[id].status === 'stale') {
+      // Display only. Mark the entire asset model stale to disable spending.
+      Object.assign(apps, {
+        [id]: { status: 'ok', valueUsd: mapped[id].valueUsd, summary: mapped[id].summary },
+      });
+    }
+  }
+  // Helius adds only priced tokens. An empty sum for non-empty, entirely
+  // unmarked holdings is unknown, unlike a wallet with no tokens.
+  const spot = apps?.spot.summary;
+  if (spot?.tokens.length && spot.tokens.every((t) => t.valueUsd === null) && sources.spot.valueUsd === 0) {
+    sources.spot = { ...sources.spot, valueUsd: null };
+    if (apps) apps.spot = { ...apps.spot, valueUsd: null };
+  }
+  return {
+    sources,
+    totals: computeWalletTotals(sources),
+    summary: summary && apps ? { ...summary, apps } : null,
+    legacyFunded: !!solana && !!raw.pacifica.valueUsd,
+  };
+}
