@@ -243,6 +243,14 @@ export function loadPhoenixConfig(env: NodeJS.ProcessEnv = process.env): Phoenix
   }
 
   return createPhoenixConfig({
+    discovery: {
+      refreshMs: positiveInt('PHOENIX_DISCOVERY_REFRESH_MS'),
+      comparisonMaxMs: positiveInt('PHOENIX_DISCOVERY_COMPARISON_MAX_MS'),
+      statsFreshMs: positiveInt('PHOENIX_DISCOVERY_STATS_FRESH_MS'),
+      statsMaxMs: positiveInt('PHOENIX_DISCOVERY_STATS_MAX_MS'),
+      catalogFreshMs: positiveInt('PHOENIX_DISCOVERY_CATALOG_FRESH_MS'),
+      catalogMaxMs: positiveInt('PHOENIX_DISCOVERY_CATALOG_MAX_MS'),
+    },
     referralCode: env.PHOENIX_REFERRAL_CODE,
     journalPath: env.PHOENIX_JOURNAL_PATH,
     apiBase: env.PHOENIX_API_BASE || undefined,

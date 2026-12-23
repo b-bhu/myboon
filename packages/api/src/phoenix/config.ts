@@ -4,7 +4,16 @@
  * module owns the defaults, so an unset or invalid value keeps the same
  * default the module-level constants used to carry.
  */
+export const discoveryDefaults = {
+  refreshMs: 120_000,
+  comparisonMaxMs: 300_000,
+  statsFreshMs: 30_000,
+  statsMaxMs: 120_000,
+  catalogFreshMs: 300_000,
+  catalogMaxMs: 1_800_000,
+}
 export interface PhoenixConfig {
+  discovery?: Partial<typeof discoveryDefaults>
   referralCode?: string
   journalPath?: string
   /** PHOENIX_API_BASE */
@@ -40,6 +49,7 @@ const DEFAULT_API_BASE = 'https://perp-api.phoenix.trade'
 export function createPhoenixConfig(overrides: Partial<PhoenixConfig> = {}): PhoenixConfig {
   const apiBase = overrides.apiBase ?? DEFAULT_API_BASE
   return {
+    discovery: overrides.discovery,
     referralCode: overrides.referralCode,
     journalPath: overrides.journalPath,
     apiBase,
