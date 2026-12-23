@@ -189,3 +189,167 @@ test('stars persist by listing on a device across restart', async () => {
   map.set(savedKey, 'broken');
   assert.equal((await favorites(store).load()).size, 0);
 });
+
+test('PH03, PH06–12: fixture A search, alphabetical sorting, numeric ties, thresholds and classes', () => {
+  const a = [
+    { ...market('BTC', 'Bitcoin', -12, 100000), latestMark: 100 },
+    { ...market('kBONK', 'Bonk', 9, 1000000), latestMark: 0.00001234 },
+    { ...market('USD/JPY', 'Yen', 0, 0, 'fx'), latestMark: 151.237, openInterestUsd: 0 },
+    { ...unknown, displaySymbol: 'NEW', name: 'New' },
+  ];
+  const list = (markets: unknown[], opts: Partial<Options> = {}) =>
+    select(
+      parseDiscovery({ ...response, markets }),
+      { ...initial, ...opts },
+      new Set(a.map((m) => m.marketId)),
+      T,
+    );
+  const names = (opts: Partial<Options> = {}) => list(a, opts).map((m) => m.label);
+  assert.equal(price(0.00001234, false), '$0.00001234');
+  assert.equal(price(151.237, true), '151.237');
+  assert.deepEqual(names(), ['kBONK', 'BTC', 'USD/JPY', 'NEW']);
+  assert.deepEqual(names({ tab: 'Saved' }), names());
+  assert.deepEqual(names({ tab: 'Movers' }), ['BTC', 'kBONK', 'USD/JPY']);
+  assert.deepEqual(names({ tab: 'Movers', filters: { ...defaults, minimum: 100000 } }), ['BTC', 'kBONK']);
+  assert.deepEqual(names({ sort: { key: 'market', asc: true } }), ['BTC', 'kBONK', 'NEW', 'USD/JPY']);
+  for (const [search, label] of [
+    ['b T-c', 'BTC'],
+    ['bitCOIN', 'BTC'],
+    ['K.b onK', 'kBONK'],
+    ['usd jpy', 'USD/JPY'],
+    ['USD/JPY', 'USD/JPY'],
+    ['yen', 'USD/JPY'],
+  ])
+    assert.deepEqual(names({ search }), [label]);
+  for (const minimum of [10000, 100000, 1000000]) {
+    const amounts = [0, null, minimum - 1, minimum, minimum + 1].map((n, i) => market('M' + i, 'Coin', 0, n));
+    assert.deepEqual(
+      list(amounts, { filters: { ...defaults, minimum } }).map((m) => m.volume),
+      [minimum + 1, minimum],
+    );
+  }
+  const extra = [...a, market('AAPL', 'Apple', 1, 1, 'stocks'), market('GOLD', 'Gold', 2, 2, 'commodities')];
+  for (const asset of ['crypto', 'fx', 'stocks', 'commodities', 'all'] as const)
+    assert.equal(
+      list(extra, { filters: { ...defaults, asset } }).length,
+      asset === 'all' ? 6 : asset === 'crypto' ? 2 : 1,
+    );
+  const numeric = [10, 2, 100, 10.00001, 10, null].map((n, i) => ({
+    ...market('M' + i, 'Coin', n, n),
+    latestMark: n,
+    openInterestUsd: n,
+  }));
+  for (const key of ['change', 'volume', 'oi', 'price'] as const)
+    for (const asc of [true, false]) {
+      const opts = { sort: { key, asc } };
+      const expected = asc ? [1, 0, 4, 3, 2, 5] : [2, 3, 0, 4, 1, 5];
+      for (const input of [numeric, [...numeric].reverse()])
+        assert.deepEqual(
+          list(input, opts).map((r) => r.label),
+          expected.map((i) => 'M' + i),
+        );
+    }
+});
+
+test('PH11, PH13–15: B windows, signed changes, saved intersection and independent gaps', () => {
+  const marks = Array.from(
+    { length: 25 },
+    (_, i) => ({ 0: 100, 12: 80, 18: 110, 24: 88, 5: 115, 15: 125, 21: 135 })[i] ?? 95,
+  );
+  const m = (changePct: number, volumeUsd: number) => ({ coverage: 'complete', changePct, volumeUsd });
+  const b = {
+    ...btc,
+    markSeries: marks,
+    windows: { '6h': m(-20, 9000), '12h': m(10, 10000), '24h': m(-12, 100000) },
+  };
+  const other = { ...bonk, windows: { '6h': m(5, 50000), '12h': m(5, 50000), '24h': m(5, 50000) } };
+  const data = parseDiscovery({ ...response, markets: [b, other] });
+  for (const window of ['6h', '12h', '24h'] as const) {
+    const read = (o: Partial<Options>) =>
+      select(data, { ...initial, window, ...o }, new Set([b.marketId, other.marketId]), T + 42000);
+    for (const tab of ['Markets', 'Saved', 'Movers'] as const) {
+      const first = read({ tab })[0];
+      assert.equal(first.label, tab === 'Movers' || window === '24h' ? 'BTC' : 'kBONK');
+    }
+    const r = read({ tab: 'Movers' })[0];
+    assert.deepEqual([r.price, r.oi, r.points.at(-1)], [112, 5600, 88]);
+    assert.deepEqual(r.points, marks.slice({ '6h': 18, '12h': 12, '24h': 0 }[window]));
+    assert.equal(
+      read({ tab: 'Saved', search: 'Bitcoin', filters: { asset: 'crypto', direction: 'Gainers', minimum: 10000 } })
+        .length,
+      window === '12h' ? 1 : 0,
+    );
+  }
+  const partial = parseDiscovery({
+    ...response,
+    markets: [market('A', 'a', 1, null), market('B', 'b', null, 10)],
+  });
+  assert.equal(select(partial, { ...initial, tab: 'Movers' }, saved, T)[0].label, 'A');
+  assert.equal(select(partial, { ...initial, filters: { ...defaults, minimum: 10 } }, saved, T)[0].label, 'B');
+});
+
+test('PH18–21: staggered clocks, source age limits and failed foreground refresh', () => {
+  const now = T + 300001;
+  const data = parseDiscovery({ ...response, markets: [{ ...btc, statsAsOfMs: now }], catalogAsOfMs: now });
+  for (const window of ['6h', '12h', '24h'] as const) {
+    const selected = select(data, { ...initial, window }, saved, now);
+    assert.deepEqual(
+      [selected[0].change, selected[0].volume, selected[0].price, selected[0].points.length],
+      [null, null, 112, 0],
+    );
+    for (const filters of [
+      { ...defaults, minimum: 1 },
+      { ...defaults, direction: 'Gainers' as const },
+    ])
+      assert.equal(select(data, { ...initial, window, filters }, saved, now).length, 0);
+  }
+  assert.equal(freshness(s, T + 300000).stale, false);
+  assert.equal(freshness(s, T + 300001).stale, true);
+  assert.equal(freshness(s, T + 1800000).available, true);
+  assert.equal(freshness(s, T + 1800001).available, false);
+});
+
+test('PH05, PH21–23: return invalidates older listing replies, suspended reads never renew clocks', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: T });
+  const trace: { at: number; ok: (payload: unknown) => void; fail: () => void }[] = [];
+  let state!: State;
+  const client = session(
+    () => new Promise((ok, fail) => trace.push({ at: Date.now() - T, ok, fail })),
+    (s) => (state = s),
+  );
+  client.setActive(true);
+  trace[0].ok(response);
+  await Promise.resolve();
+  t.mock.timers.tick(20000);
+  void client.refresh(true);
+  assert.equal(trace.length, 2);
+  client.setActive(false);
+  t.mock.timers.tick(280001);
+  client.setActive(true);
+  assert.equal(select(state.data, { ...initial, tab: 'Movers' }, saved, state.now).length, 0);
+  assert.equal(freshness(state.data, state.now).stale, true);
+  const replacement = { ...btc, marketId: 'phoenix:NEW_KEY', latestMark: 123, statsAsOfMs: Date.now() };
+  trace[2].ok({ ...response, catalogAsOfMs: Date.now(), comparisonAsOfMs: T + 300000, markets: [replacement] });
+  await Promise.resolve();
+  trace[1].ok(response);
+  await Promise.resolve();
+  assert.equal(select(state.data, initial, saved, state.now)[0].price, 123);
+  assert.equal(select(state.data, { ...initial, tab: 'Saved' }, saved, state.now).length, 0);
+  void client.refresh(true);
+  client.setActive(false);
+  t.mock.timers.tick(1800001);
+  client.setActive(true);
+  assert.equal(freshness(state.data, state.now).available, false);
+  trace[4].ok({ ...response, catalogAsOfMs: Date.now() });
+  await Promise.resolve();
+  trace[3].fail();
+  await Promise.resolve();
+  assert.equal(state.failed, false);
+  assert.equal(state.pulling, false);
+  assert.equal(state.data?.markets.length, 4);
+  assert.deepEqual(
+    trace.map((r) => r.at),
+    [0, 20000, 300001, 300001, 2100002],
+  );
+  client.setActive(false);
+});

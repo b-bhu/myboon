@@ -122,7 +122,12 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
                       r.label,
                       r.name,
                       r.leverage ? r.leverage + ' times' : '',
-                      options.window + ' change ' + delta(r.change),
+                      options.window +
+                        ' change ' +
+                        (r.change === null
+                          ? 'unavailable'
+                          : (r.change < 0 ? 'down ' : r.change > 0 ? 'up ' : '') +
+                            delta(Math.abs(r.change)).replace('+', '')),
                       'Price ' + price(r.price, r.asset === 'fx'),
                       'Volume ' + usd(r.volume),
                       'Open interest ' + usd(r.oi),

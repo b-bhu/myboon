@@ -53,7 +53,9 @@ export default function DiscoveryScreen() {
   const searching = !!o.search.trim() || filters.length > 0;
   const clear = () => set({ ...o, filters: defaults, search: '' });
   const status = failed
-    ? 'Refresh failed · Showing cached markets'
+    ? stale
+      ? 'Refresh failed · Stale catalog'
+      : 'Refresh failed · Cached markets'
     : stale
       ? 'Market catalog is stale'
       : !comparison
@@ -64,13 +66,15 @@ export default function DiscoveryScreen() {
             ? 'Some market data is unavailable'
             : null;
   const error = !available && (failed || !!data);
-  const empty = searching
-    ? 'No matching markets'
-    : movers
-      ? comparison
-        ? 'No movers yet'
-        : 'Updating market history…'
-      : 'No saved markets yet';
+  const needsHistory = movers || o.filters.minimum > 0 || o.filters.direction !== 'Both';
+  const empty =
+    !comparison && needsHistory
+      ? 'Updating market history…'
+      : searching
+        ? 'No matching markets'
+        : movers
+          ? 'No movers yet'
+          : 'No saved markets yet';
   const retry = { label: 'Retry', onPress: () => void refresh(true) };
   return (
     <View style={[s.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
@@ -126,7 +130,7 @@ export default function DiscoveryScreen() {
       </View>
       {!!filters.length ? (
         <View style={[s.row, s.summary]}>
-          <Text style={s.caption}>{filters.join(' · ')}</Text>
+          <Text style={[s.caption, { flexShrink: 1 }]}>{filters.join(' · ')}</Text>
           <Pressable accessibilityRole="button" onPress={clear}>
             <Text style={s.link}>Clear</Text>
           </Pressable>
@@ -143,9 +147,9 @@ export default function DiscoveryScreen() {
           </Pressable>
         )
       )}
-      {available && status && rows.length > 0 ? (
+      {available && status && (rows.length > 0 || failed || stale) ? (
         <View style={[s.row, s.summary]}>
-          <Text style={s.caption}>{status}</Text>
+          <Text style={[s.caption, { flexShrink: 1 }]}>{status}</Text>
           {failed && (
             <Pressable accessibilityRole="button" onPress={retry.onPress}>
               <Text style={s.link}>Retry</Text>
@@ -165,7 +169,7 @@ export default function DiscoveryScreen() {
                 ? 'Tap a star to save a market on this device.'
                 : undefined
           }
-          retry={error || failed ? retry : searching ? { label: 'Clear', onPress: clear } : undefined}
+          retry={error ? retry : searching ? { label: 'Clear', onPress: clear } : undefined}
           containerStyle={s.center}
           titleStyle={s.title}
           messageStyle={s.caption}

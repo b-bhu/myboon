@@ -125,7 +125,7 @@ export function select(s: Snapshot | null, o: Options, saved: ReadonlySet<string
     return [
       {
         ...m,
-        market: m.label,
+        market: normalize(m.label),
         change,
         volume,
         price,
