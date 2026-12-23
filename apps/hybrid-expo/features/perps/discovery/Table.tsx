@@ -37,7 +37,7 @@ type Props = {
   saved: Set<string> | null;
   sort: (key: Column) => void;
   toggle: (id: string) => void;
-  open: (symbol: string) => void;
+  open: (symbol: string, marketId: string) => void;
   pulling: boolean;
   pull: () => void;
 };
@@ -136,7 +136,7 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
                     ]
                       .filter(Boolean)
                       .join(', ')}
-                    onPress={() => r.route && open(r.route)}
+                    onPress={() => r.route && open(r.route, r.id)}
                   >
                     <TokenIcon size={narrow ? 19 : 23} identity={{ iconUrl: r.icon }} letter={r.label[0]} />
                     <View style={{ flex: 1, marginLeft: 4 }}>
@@ -186,7 +186,7 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
                   focusable={false}
                   disabled={!r.route}
                   key={r.id}
-                  onPress={() => r.route && open(r.route)}
+                  onPress={() => r.route && open(r.route, r.id)}
                   style={[s.line, s.row]}
                 >
                   <View style={{ width: markWidth, alignItems: 'flex-end', paddingRight: 7 }}>

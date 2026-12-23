@@ -5,7 +5,7 @@ import {
   findMarketChartAnnotationAtPoint,
   nextAnnotationInLayout,
 } from './market-chart.annotations';
-import { createMarketChartGeometry } from './market-chart.geometry';
+import { createMarketChartGeometry, xForCandleIndex } from './market-chart.geometry';
 import type { MarketCandle, MarketChartAnnotation } from './market-chart.types';
 
 const candles: MarketCandle[] = Array.from({ length: 100 }, (_, index) => ({
@@ -85,6 +85,22 @@ describe('market chart annotation layout', () => {
 
     assert.equal(layouts.length, 2);
     assert.deepEqual(layouts.map((layout) => layout.annotations[0].id), ['a', 'b']);
+  });
+
+  it('keeps adjacent candle centers distinct and hit-testable in candle style, including the edges', () => {
+    const indices = [0, 1, 2, 3, 4, 5, 99];
+    const layouts = createMarketChartAnnotationLayouts([
+      ...indices.map((index) => annotation(String(index), index)),
+      annotation('same', 2),
+    ], candles, geometry, 'candle');
+
+    assert.equal(layouts.length, 7);
+    assert.equal(layouts[2].count, 2);
+    layouts.forEach((layout, index) => {
+      const center = xForCandleIndex(geometry, indices[index]);
+      assert.equal(layout.x, center);
+      assert.equal(findMarketChartAnnotationAtPoint(layouts, center, layout.y), layout);
+    });
   });
 
   it('omits unknown timestamps and malformed display contracts', () => {

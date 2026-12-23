@@ -1,0 +1,120 @@
+{
+  "log": [
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=BTC&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    {
+      "stage": "insert",
+      "text": "1h\n$130.920\n$123.960\n$117.000\n$110.040\n$103.080\n10:00\n12:00\n13:00\n$125.000\nF\nFeed · 5 of 8\n2026-12-17 11:20 UTC\nFunds add to Bitcoin exposure\nRead report →\nOlder\nNewer\n24h High\n$118\n24h Low\n$89\n24h Volume\n$8.4M\n24h Change\n+12.00%\n"
+    },
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    {
+      "stage": "focused",
+      "text": "1h\n$130.920\n$123.960\n$117.000\n$110.040\n$103.080\n10:00\n12:00\n13:00\n$125.000\nF\nFeed · 5 of 8\n2026-12-17 11:20 UTC\nFunds add to Bitcoin exposure\nRead report →\nOlder\nNewer\n24h High\n$118\n24h Low\n$89\n24h Volume\n$8.4M\n24h Change\n+12.00%\n"
+    },
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    {
+      "stage": "second failure",
+      "text": "\nBTC-PERP\nPhoenix\nMax 40×\n\n$112\n+$12 +12.00%\nFeed\n1h\n$130.920\n$123.960\n$117.000\n$110.040\n$103.080\n10:00\n12:00\n13:00\n$125.000\nFeed unavailable\nRetry Feed\n24h High\n$118\n24h Low\n$89\n24h Volume\n$8.4M\n24h Change\n+12.00%\n"
+    },
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    {
+      "stage": "cursor cycle",
+      "text": "\nBTC-PERP\nPhoenix\nMax 40×\n\n$112\n+$12 +12.00%\nFeed\n1h\n$130.920\n$123.960\n$117.000\n$110.040\n$103.080\n10:00\n12:00\n13:00\n$125.000\nFeed unavailable\nRetry Feed\n24h High\n$118\n24h Low\n$89\n24h Volume\n$8.4M\n24h Change\n+12.00%\n"
+    },
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    {
+      "stage": "hidden",
+      "text": "\nBTC-PERP\nPhoenix\nMax 40×\n\n$112\n+$12 +12.00%\nFeed\n1h\n$130.920\n$123.960\n$117.000\n$110.040\n$103.080\n10:00\n12:00\n13:00\n$125.000\n24h High\n$118\n24h Low\n$89\n24h Volume\n$8.4M\n24h Change\n+12.00%\n"
+    },
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/perps/phoenix/markets/ETH",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/candles?symbol=ETH&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=ETH&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=ETH&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=ethereum&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=ethereum&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=ethereum&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    {
+      "stage": "ETH race",
+      "text": "\nETH-PERP\nPhoenix\nMax 40×\n\n$112\n+$12 +12.00%\nFeed\n1h\n$130.920\n$123.960\n$117.000\n$110.040\n$103.080\n10:00\n12:00\n13:00\n$125.000\nNo reports in view\n24h High\n$118\n24h Low\n$89\n24h Volume\n$8.4M\n24h Change\n+12.00%\n"
+    },
+    "/perps/phoenix/markets/NET",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/candles?symbol=NET&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=NET&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=NET&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=cloudflare&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=cloudflare&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=cloudflare&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    {
+      "stage": "NET",
+      "text": "\nNET-PERP\nPhoenix\nMax 40×\n\n$112\n+$12 +12.00%\nFeed\n1h\n$130.920\n$123.960\n$117.000\n$110.040\n$103.080\n10:00\n12:00\n13:00\n$125.000\nNo reports in view\n24h High\n$118\n24h Low\n$89\n24h Volume\n$8.4M\n24h Change\n+12.00%\n"
+    },
+    "/perps/phoenix/markets/SOL",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/candles?symbol=SOL&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=SOL&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=SOL&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=solana&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=solana&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=solana&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    {
+      "stage": "SOL",
+      "text": "\nSOL-PERP\nPhoenix\nMax 40×\n\n$112\n+$12 +12.00%\nFeed\n1h\n$130.920\n$123.960\n$117.000\n$110.040\n$103.080\n10:00\n12:00\n13:00\n$125.000\nNo reports in view\n24h High\n$118\n24h Low\n$89\n24h Volume\n$8.4M\n24h Change\n+12.00%\n"
+    },
+    "/perps/phoenix/markets/ANT",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/candles?symbol=ANT&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=ANT&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=ANT&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=anthropic&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=anthropic&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=anthropic&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    {
+      "stage": "ANT",
+      "text": "\nANT-PERP\nPhoenix\nMax 40×\n\n$112\n+$12 +12.00%\nFeed\n1h\n$130.920\n$123.960\n$117.000\n$110.040\n$103.080\n10:00\n12:00\n13:00\n$125.000\nNo reports in view\n24h High\n$118\n24h Low\n$89\n24h Volume\n$8.4M\n24h Change\n+12.00%\n"
+    },
+    "/perps/phoenix/markets/COIN",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/candles?symbol=COIN&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=COIN&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=COIN&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=coinbase&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=coinbase&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=coinbase&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    {
+      "stage": "COIN",
+      "text": "\nCOIN-PERP\nPhoenix\nMax 40×\n\n$112\n+$12 +12.00%\nFeed\n1h\n$130.920\n$123.960\n$117.000\n$110.040\n$103.080\n10:00\n12:00\n13:00\n$125.000\nNo reports in view\n24h High\n$118\n24h Low\n$89\n24h Volume\n$8.4M\n24h Change\n+12.00%\n"
+    },
+    "/perps/phoenix/markets/NVDA",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/candles?symbol=NVDA&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=NVDA&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=NVDA&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=nvidia&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=nvidia&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=nvidia&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    {
+      "stage": "NVDA",
+      "text": "\nNVDA-PERP\nPhoenix\nMax 40×\n\n$112\n+$12 +12.00%\nFeed\n1h\n$130.920\n$123.960\n$117.000\n$110.040\n$103.080\n10:00\n12:00\n13:00\n$125.000\nNo reports in view\n24h High\n$118\n24h Low\n$89\n24h Volume\n$8.4M\n24h Change\n+12.00%\n"
+    }
+  ],
+  "writes": 0
+}

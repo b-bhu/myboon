@@ -25,6 +25,7 @@ export interface MarketChartTimeframeOption {
 }
 
 export interface MarketChartToolbarProps {
+  readonly compact?: boolean;
   /** Left side: the price, big. Leave out where the screen already shows one. */
   readonly price?: string | React.ReactElement;
   /** Candle interval dropdown; leave out when the screen drives the interval itself. */
@@ -43,6 +44,7 @@ export interface MarketChartToolbarProps {
  * data and fetches nothing.
  */
 export function MarketChartToolbar({
+  compact = false,
   price,
   timeframes,
   timeframeKey,
@@ -81,7 +83,7 @@ export function MarketChartToolbar({
   }, [onTimeframeChange, timeframeKey]);
 
   return (
-    <View style={styles.toolbar}>
+    <View style={[styles.toolbar, compact && styles.compact]}>
       {typeof price === 'string' ? (
         <Text
           style={styles.price}
@@ -97,13 +99,13 @@ export function MarketChartToolbar({
         <View style={styles.priceSpacer} />
       )}
 
-      <View style={styles.controls}>
+      <View style={[styles.controls, compact && { gap: 6 }]}>
         {extraControls}
 
         {selected ? (
           <View ref={anchorRef} collapsable={false}>
             <Pressable
-              style={({ pressed }) => [styles.timeframeButton, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.timeframeButton, compact && styles.smallInterval, pressed && styles.pressed]}
               hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel={`Candle interval, ${selected.label}`}
@@ -117,7 +119,7 @@ export function MarketChartToolbar({
           </View>
         ) : null}
 
-        <View style={styles.modeToggle} accessibilityRole="radiogroup" accessibilityLabel="Chart type">
+        <View style={[styles.modeToggle, compact && { width: 76 }]} accessibilityRole="radiogroup" accessibilityLabel="Chart type">
           <ModeButton mode="candles" selected={mode === 'candles'} label="Candlestick chart" onPress={onModeChange} />
           <View style={styles.modeDivider} />
           <ModeButton mode="line" selected={mode === 'line'} label="Line chart" onPress={onModeChange} />
@@ -191,6 +193,7 @@ function ModeButton({
       accessibilityRole="radio"
       accessibilityLabel={label}
       accessibilityState={{ checked: selected }}
+      aria-checked={selected}
       onPress={() => onPress(mode)}
     >
       <Icon
@@ -214,6 +217,8 @@ const styles = StyleSheet.create({
     borderColor: marketChartTheme.colors.divider,
     backgroundColor: marketChartTheme.colors.toolbar,
   },
+  compact: { height: 'auto', minHeight: 56, gap: 6, paddingVertical: 5 },
+  smallInterval: { width: 56, paddingHorizontal: 6 },
   price: {
     flex: 1,
     color: marketChartTheme.colors.primaryText,

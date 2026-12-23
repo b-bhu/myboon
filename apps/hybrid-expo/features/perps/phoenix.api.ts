@@ -24,6 +24,7 @@ export interface PhoenixMarket {
   lotSize: string | null;
   minOrderSize: string | null;
   markPrice: number | null;
+  yesterdayPrice?: number | null;
   oraclePrice: number | null;
   midPrice: number | null;
   fundingRate: number | null;
@@ -472,17 +473,33 @@ export async function fetchPhoenixMarkets(): Promise<PhoenixMarket[]> {
     .filter((market): market is PhoenixMarket => market !== null);
 }
 
-export async function fetchPhoenixMarket(symbol: string): Promise<PhoenixMarket> {
-  const normalized = normalizeVenueSymbol(symbol);
-  const markets = await fetchPhoenixMarkets();
-  const market = markets.find((item) => (
-    item.venueSymbol === normalized
-    || item.baseSymbol === normalized
-    || item.symbol === appSymbolFromVenueSymbol(normalized)
-  ));
+export async function fetchPhoenixMarket(symbol: string, signal?: AbortSignal): Promise<PhoenixMarket> {
+  const venue = normalizeVenueSymbol(symbol);
+  const payload = asRecord(await phoenixGet('/markets/' + encodeURIComponent(venue), { signal }));
+  const market = normalizeMarket(payload);
+  if (!market || market.venueSymbol !== venue || market.symbol.toUpperCase() !== appSymbolFromVenueSymbol(venue)) {
+    throw Error('Phoenix market unavailable');
+  }
+  // The single-market endpoint returns JSON numbers. Do not turn a malformed
+  // string into a plausible quote or allow a missing mark to size an order.
+  const metric = (key: string) => {
+    const value = payload?.[key];
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+  };
+  return { ...market, markPrice: metric('markPrice') || null, yesterdayPrice: metric('yesterdayPrice'),
+    volume24h: metric('volume24h'), openInterest: metric('openInterest') };
+}
 
-  if (!market) throw new Error(`Phoenix market ${symbol} not found`);
-  return market;
+export async function fetchDayMarks(symbol: string, end: number, signal: AbortSignal) {
+  const query = new URLSearchParams({
+    symbol: normalizeVenueSymbol(symbol),
+    interval: '5m',
+    count: '289',
+    enableExternalSource: 'false',
+    startTime: String(end - 86400000),
+    endTime: String(end),
+  });
+  return payloadArray(await phoenixGet('/candles?' + query, { signal }));
 }
 
 export async function fetchPhoenixCandles(

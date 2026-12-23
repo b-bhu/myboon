@@ -1,3 +1,4 @@
+import { rememberCatalog } from '../detail';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -184,7 +185,10 @@ export default function DiscoveryScreen() {
           pull={() => void refresh(true)}
           pulling={pulling}
           sort={(key) => set({ ...o, sort: nextSort(o, key) })}
-          open={(symbol) => router.push({ pathname: '/markets/phoenix/[symbol]', params: { symbol } })}
+          open={(symbol, marketId) => {
+            rememberCatalog(data);
+            router.push({ pathname: '/markets/phoenix/[symbol]', params: { symbol, marketId } });
+          }}
         />
       )}
       {picker && (

@@ -1,0 +1,41 @@
+{
+  "log": [
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=BTC&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=BTC&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    {
+      "stage": "after late P",
+      "value": "\nBTC-PERP\nPhoenix\nMax 40×\n\n$112\n+$12 +12.00%\nFeed\n1h\n$130.920\n$123.960\n$117.000\n$110.040"
+    },
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    {
+      "stage": "P cannot adopt Q",
+      "value": "\nMarket\nPhoenix\n\nPhoenix market unavailable\nRetry"
+    },
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=BTC&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2"
+  ],
+  "writes": 0
+}

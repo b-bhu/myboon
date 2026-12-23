@@ -1,0 +1,22 @@
+{
+  "selected": {
+    "symbol": "ABC19-PERP",
+    "marketId": "phoenix:test19"
+  },
+  "before": [
+    220,
+    580
+  ],
+  "after": [
+    220,
+    580
+  ],
+  "log": [
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/markets/ABC19",
+    "/perps/phoenix/candles?symbol=ABC19&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=ABC19&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=ABC19&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999"
+  ],
+  "writes": 0
+}

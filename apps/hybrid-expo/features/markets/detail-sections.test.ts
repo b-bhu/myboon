@@ -109,10 +109,9 @@ describe('#1125 only Meteora pool detail passes the outline variant', () => {
     assert.ok(sections.includes('borderColor: semantic.text.accentDim'), 'outline skin does not use the gold token');
   });
 
-  it('Polymarket, Phoenix and Pacifica keep their primary/secondary bars', () => {
+  it('Polymarket and Pacifica keep their primary/secondary bars', () => {
     for (const relPath of [
       '../polymarket/PolymarketMarketDetailScreen.tsx',
-      '../perps/PhoenixMarketDetailScreen.tsx',
       '../perps/PacificaMarketDetailScreen.tsx',
     ]) {
       const text = source(relPath);
@@ -123,9 +122,9 @@ describe('#1125 only Meteora pool detail passes the outline variant', () => {
 });
 
 it('Phoenix gates the bar and order form together and requests an external signer', () => {
-  const screen = source('../perps/PhoenixMarketDetailScreen.tsx');
+  const screen = source('../perps/PhoenixTrade.tsx');
   assert.match(screen, /const canTrade = readiness\.canTrade && Boolean\(wallet\.connection\)/);
-  assert.match(screen, /actionBar: !canTrade/);
-  assert.match(screen, /actionSheet: !canTrade \? null/);
-  assert.match(screen, /<ConnectionSheet externalOnly/);
+  assert.match(screen, /if \(canTrade\) setOwner\(session\)/);
+  assert.match(screen, /canTrade && owner === session && market.tradeable/);
+  assert.match(screen, /<ConnectionSheet\s+externalOnly/);
 });
