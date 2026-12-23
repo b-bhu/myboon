@@ -46,7 +46,9 @@ export function initialClient(pool: Pool, warn = console.warn) {
       if (info.code !== 'ETIMEDOUT') throw error
       warn('[notifications] retrying connection', { stage: 'connect', ...info })
       await delay(250)
-      return pool.connect()
+      const client = await pool.connect()
+      console.info('[notifications] connection recovered', { stage: 'connect', code: info.code, outcome: 'recovered' })
+      return client
     }
   })
 }

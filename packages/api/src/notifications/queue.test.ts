@@ -4,7 +4,7 @@ import test from 'node:test'
 import { PGlite } from '@electric-sql/pglite'
 import type { Pool } from 'pg'
 import { claim, current, plan } from './queue.js'
-import { dispatch, type Worker } from './worker.js'
+import { dispatch, runPass, type Worker } from './worker.js'
 import { encryptNotificationToken } from './registry.js'
 
 test('editorial claims retain microseconds, recheck the exact report and release only skipped quota', async t => {
@@ -41,7 +41,7 @@ test('editorial claims retain microseconds, recheck the exact report and release
   await db.query(`insert into atlas.notification_devices values
     ('phone','reader','proof',$1,'token-hash',$2,now()-interval '2 hours')`,
     [encryptNotificationToken('fixture', key), JSON.stringify({ general: true, timezone })])
-  async function publish() {
+  async function publish(runPlanner = true) {
     await db.exec(`
       with report as (
         insert into atlas.latest_updates values (gen_random_uuid(),1,'Title','Body',
@@ -53,15 +53,31 @@ test('editorial claims retain microseconds, recheck the exact report and release
       )
       insert into atlas.notification_events select batch_id,id,id::text,80,'general','Title','Body' from completed,report;
     `)
-    return plan(pool, [], undefined)
+    if (runPlanner) return plan(pool, [], undefined)
   }
   let sent = 0
   const worker = { pool, tokenKey: key, provider: {
     async send() { sent++; return { state: 'ticket', ticket: 'fixture' } },
   } } as unknown as Worker
-  assert.equal(await publish(), 1)
-  const first = (await claim(pool))!
-  await dispatch(worker, first)
+  await publish(false)
+  // Simulate a pooler that keeps handing back the same bad session until
+  // the worker holds it in a transaction and requests another backend.
+  let pinned = false
+  let destroyed = false
+  const bad = {
+    on() {},
+    async query(sql: string) {
+      if (sql === 'begin') pinned = true
+      else if (sql === 'rollback') pinned = false
+      else assert.equal(sql, 'show transaction_read_only')
+      return { rows: [{ transaction_read_only: 'on' }] }
+    },
+    release(destroy: boolean) { destroyed = destroy },
+  }
+  const contaminated = { ...client, connect: async () => pinned ? client : bad } as unknown as Pool
+  assert.deepEqual(await runPass({ ...worker, pool: contaminated }), { queued: 1, processed: 1 })
+  assert.equal(pinned, false)
+  assert.equal(destroyed, true)
   assert.equal(sent, 1, 'an unchanged public report must reach the provider')
   assert.equal(await plan(pool, [], undefined), 0)
   assert.equal(await publish(), 1)
@@ -76,4 +92,11 @@ test('editorial claims retain microseconds, recheck the exact report and release
   await db.exec("update atlas.notification_deliveries set state='unknown' where state='pending'")
   assert.equal(await publish(), 1, 'a skipped claim frees capacity')
   assert.equal(await publish(), 0, 'ticket, unknown and pending all reserve capacity')
+
+  // Losing the response after an external send must never replay that claim.
+  worker.provider.send = async () => { sent++; throw Object.assign(Error(), { code: '25006' }) }
+  await assert.rejects(runPass(worker), { stage: 'dispatch' })
+  assert.equal(sent, 2)
+  assert.deepEqual(await runPass(worker), { queued: 0, processed: 0 })
+  assert.equal(sent, 2)
 })
