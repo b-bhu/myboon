@@ -541,6 +541,9 @@ function collection(
     parent = false,
     parentId = 789,
     tp = true,
+    updated = 100,
+    sequence = 0,
+    filled = 0,
     short = false,
     other = false,
     capacity = 32,
@@ -551,12 +554,13 @@ function collection(
   const bytes = Buffer.alloc(96 + 112 * capacity)
   disc('account:conditional_order').copy(bytes)
   bytes.set(getAddressEncoder().encode(sdkAuthority(trader)), 8)
-  bytes.writeBigUInt64LE(100n, 80)
+  bytes.writeBigUInt64LE(BigInt(sequence), 72)
+  bytes.writeBigUInt64LE(BigInt(updated), 80)
   bytes[88] = active ? 1 : 0
   bytes[89] = capacity
   if (active) {
     const offset = 96 + 112
-    const values = [id, parent ? 500000 : 0, parent ? parentId : 0, size, fill, 0, slot]
+    const values = [id, parent ? 500000 : 0, parent ? parentId : 0, size, fill, filled, slot]
     values.forEach((n, i) => bytes.writeBigUInt64LE(BigInt(n), offset + i * 8))
     bytes[offset + 56] = other ? 2 : 1
     bytes[offset + 60] = percent ? 1 : 0
@@ -1079,4 +1083,117 @@ test('PX31 timestamped protected subscription remains separate from cached legac
     { channel: 'marketStatsV2', symbols: ['BTC'] },
     { channel: 'marketStatsV2', symbols: ['BTC'] },
   ])
+})
+
+async function linkedFixture(t: import('node:test').TestContext) {
+  const f = await fixture(t, {}, true)
+  const trader = await target(f)
+  f.book.asks = [[50000.1, 1]]
+  f.data.confirmed = (await f.post({ ...base, ...limit })).unsignedTransaction
+  f.data.status = { slot: 100, err: null, confirmationStatus: 'finalized' }
+  f.data.history = [{ signature: sig, slot: 100, err: null }]
+  function update(slot: number, fill: number, remaining: number[], parentId?: number) {
+    const orders = remaining.map((id) => ({
+      orderSequenceNumber: String(id),
+      priceTicks: '500000',
+      side: 'bid',
+      sizeRemainingLots: String(fill === 100 ? 60 : 100 - fill),
+    }))
+    f.data.rows = [{ ...exposed(fill), orders: [{ symbol: 'BTC', orders }] }]
+    f.data.slot = slot
+    f.data.account = collection(trader, { fill, parent: parentId !== undefined, parentId, updated: slot })
+  }
+  return { f, update, trader }
+}
+test('PX39 conflicting parents survive retries, restart and a later detach until all are closed', async (t) => {
+  const { f, update } = await linkedFixture(t)
+  update(100, 40, [789], 789)
+  assert.equal((await readback(f)).protection.parent, '789')
+  update(101, 40, [790], 790)
+  assert.equal((await readback(f)).protection.status, 'unknown')
+  f.restart()
+  update(102, 40, [790], 790)
+  assert.equal((await readback(f)).protection.status, 'unknown')
+  update(103, 40, [791], 791)
+  assert.equal((await readback(f)).protection.status, 'unknown')
+  f.restart()
+  for (const open of [[790], [789], [791], [789, 790]]) {
+    update(104, 100, open)
+    assert.equal((await readback(f)).protection.status, 'unknown')
+  }
+  update(105, 100, [])
+  assert.equal((await readback(f)).protection.attachment, 'detached')
+})
+test('PX39 an unrelated same-price order does not block a proven detach', async (t) => {
+  const { f, update } = await linkedFixture(t)
+  update(100, 40, [789], 789)
+  assert.equal((await readback(f)).protection.parent, '789')
+  update(101, 100, [790])
+  assert.equal((await readback(f)).protection.attachment, 'detached')
+})
+test('PX40 collection regression and leg resurrection never restore cancelled coverage', async (t) => {
+  const { f, update, trader } = await linkedFixture(t)
+  update(103, 100, [])
+  f.data.account = collection(trader, { tp: false, updated: 103, sequence: 20 })
+  assert.equal((await readback(f)).protection.status, 'incomplete')
+  f.restart()
+  for (const patch of [
+    { updated: 102, sequence: 20 },
+    { updated: 102, sequence: 20, tp: false },
+    { updated: 103, sequence: 19, tp: false },
+    { updated: 103, sequence: 20 },
+  ]) {
+    f.data.account = collection(trader, patch)
+    assert.equal((await readback(f)).protection.status, 'unknown')
+  }
+  f.data.slot = 104
+  f.data.account = collection(trader, { updated: 104, sequence: 21 })
+  assert.equal((await readback(f)).protection.status, 'unknown')
+  f.data.account = collection(trader, { updated: 104, sequence: 21, tp: false })
+  assert.equal((await readback(f)).protection.status, 'incomplete')
+})
+test('PX40 cumulative parent and exit fill counters cannot rewind after restart', async (t) => {
+  const { f, update, trader } = await linkedFixture(t)
+  update(100, 40, [789], 789)
+  assert.equal((await readback(f)).protection.lots, 40)
+  f.restart()
+  update(101, 20, [789], 789)
+  assert.equal((await readback(f)).protection.status, 'unknown')
+  update(102, 60, [789], 789)
+  assert.equal((await readback(f)).protection.lots, 60)
+  update(103, 80, [])
+  f.data.account = collection(trader, { updated: 103, filled: 20 })
+  assert.equal((await readback(f)).protection.lots, 80)
+  f.restart()
+  update(104, 90, [])
+  f.data.account = collection(trader, { updated: 104, filled: 10 })
+  assert.equal((await readback(f)).protection.status, 'unknown')
+})
+test('PX40 transport failure leaves latest trustworthy observation usable', async (t) => {
+  const { f, update } = await linkedFixture(t)
+  update(100, 40, [789], 789)
+  assert.equal((await readback(f)).protection.lots, 40)
+  update(101, 100, [])
+  f.data.fail = 'getAccountInfo'
+  assert.equal((await readback(f)).protection.status, 'unknown')
+  f.restart()
+  f.data.fail = ''
+  assert.equal((await readback(f)).protection.lots, 100)
+})
+
+test('PX40 replay of the exact earlier active bytes under newer RPC and portfolio slots stays unknown', async (t) => {
+  const { f, update, trader } = await linkedFixture(t)
+  update(102, 100, [])
+  const earlier = collection(trader, { updated: 102, sequence: 102 })
+  f.data.account = earlier
+  assert.equal((await readback(f)).protection.status, 'confirmed')
+  f.data.slot = 103
+  f.data.account = collection(trader, { updated: 103, sequence: 103, tp: false })
+  assert.equal((await readback(f)).protection.status, 'incomplete')
+  f.restart()
+  f.data.account = earlier
+  for (const slot of [103, 104]) {
+    f.data.slot = slot
+    assert.equal((await readback(f)).protection.status, 'unknown')
+  }
 })

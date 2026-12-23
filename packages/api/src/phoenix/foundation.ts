@@ -237,7 +237,7 @@ export function foundation(
       }
     }
     const evidence = known ?? (sig && store?.evidence(authority, sig))
-    let protection =
+    const protection =
       evidence && status?.confirmationStatus === 'finalized' && status.err === null && hasAccounts(state)
         ? await coverage(
             rpc,
@@ -246,30 +246,13 @@ export function foundation(
             Number(status.slot),
             state.slot,
             state.accounts.find((a) => a.subaccountIndex === evidence.plan.subaccountIndex),
+            (observed) => store!.observe(authority, sig!, evidence, observed),
           )
         : submitted
           ? { status: 'submitted' }
           : evidence || pending?.payload.evidence
             ? { status: 'unknown' }
             : undefined
-    if (
-      sig &&
-      evidence &&
-      hasAccounts(state) &&
-      protection &&
-      'conditionalId' in protection &&
-      protection.conditionalId
-    ) {
-      const prior = evidence.observed
-      const observation = {
-        id: protection.conditionalId,
-        slot: state.slot,
-        parent: prior?.parent ?? ('parent' in protection ? (protection.parent ?? undefined) : undefined),
-        detached: prior?.detached || ('attachment' in protection && protection.attachment === 'detached'),
-        disappearedAt: prior?.disappearedAt ?? (protection.status === 'absent' ? state.slot : undefined),
-      }
-      if (!store?.observe(authority, sig, evidence, observation)) protection = { status: 'unknown' }
-    }
     return c.json({
       ...state,
       protection,
