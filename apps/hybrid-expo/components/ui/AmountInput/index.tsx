@@ -220,6 +220,7 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
             selectionColor={inlineSize ? '#FFD166' : undefined}
             cursorColor={inlineSize ? '#FFD166' : undefined}
             placeholder={inlineSize ? '0.00' : undefined}
+            placeholderTextColor={inlineSize ? '#9CB8C2' : undefined}
             style={[
               styles.input,
               inlineSize
@@ -323,7 +324,7 @@ export function AmountKeypad({
                       borderColor: pressed ? '#FFD166' : 'transparent',
                       backgroundColor: pressed ? '#185A70' : '#083D50',
                       transform: [{ scale: pressed && !reduced ? 0.94 : 1 }],
-                      transitionDuration: reduced ? 0 : 140,
+                      transitionDuration: reduced ? '0ms' : '140ms',
                     }
                   : null,
               ]}

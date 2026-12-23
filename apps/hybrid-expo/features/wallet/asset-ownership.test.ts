@@ -172,3 +172,28 @@ test('out of sync spot snapshots keep quantities and show the summary once', () 
   assert.equal(model.assets[0].sources[0].availableRaw, null);
   assert.equal(model.assets[0].item.valueUsd, '320');
 });
+
+test('a loss stays in net equity and missing Spot does not contribute marked values', () => {
+  const snapshot = structuredClone(summary);
+  snapshot.apps.phoenix.valueUsd=80;
+  Object.assign(snapshot.apps.phoenix.summary!, {collateralUsd:100, unrealizedPnlUsd:-20});
+  Object.assign(snapshot.apps.spot, {status:'unavailable', valueUsd:null, summary:null});
+  const {assets,residuals}=assetOwnership(snapshot,holdings,positions,meta);
+  assert.equal(assets[0].item.valueUsd,'140');
+  assert.equal(assets[0].sources.find(s=>s.id==='spot')?.usd,null);
+  assert.equal(residuals.find(r=>r.id==='phoenix')?.usd,80);
+  assert.equal(assets.reduce((s,a)=>s+Number(a.item.valueUsd),0)+residuals.reduce((s,r)=>s+(r.usd??0),0),220);
+});
+
+test('different quote instants reconcile only when summary token identity and units match',()=>{
+  const snapshot=structuredClone(summary);
+  snapshot.apps.spot.summary={tokenCount:1,tokens:[{mint,symbol:'USDC',iconUrl:null,balance:125.28,priceUsd:1,valueUsd:125.28}]};
+  const newer={...holdings,items:[{...wallet,valueUsd:'125.26'}]};
+  const joined=assetOwnership(snapshot,newer,positions,meta);
+  assert.equal(joined.assets[0].item.valueUsd,'445.28');
+  assert.equal(joined.residuals.some(r=>r.id==='spot'),false);
+  newer.items[0].quantityRaw='125270000';
+  const mismatch=assetOwnership(snapshot,newer,positions,meta);
+  assert.equal(mismatch.residuals.find(r=>r.id==='spot')?.usd,125.28);
+  assert.equal(mismatch.assets[0].item.valueUsd,'320');
+});

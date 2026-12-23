@@ -53,10 +53,12 @@ function loadChart() {
   const mocks: Record<string, unknown> = {
     react: React,
     "react-native": { View: "View", Text: "Text", Pressable: "Pressable" },
+    "react-native-reanimated": {useAnimatedProps:(f:()=>unknown)=>f()},
+    "./MarketMarkers": {Guide:"Path",Endpoint:"Circle"},
     "react-native-svg": {
       default: "Svg",
       Path: "Path",
-      Circle: "Circle",
+      Circle: "Circle", Line: "Line",
       Defs: "Defs",
       LinearGradient: "LinearGradient",
       Stop: "Stop",
@@ -1146,4 +1148,48 @@ test("Each action returns to one scroller and the grip remembers the last action
  }
  assert.equal(l.scrollCalls.length,0);
  await act(async()=>tree.unmount());
+});
+
+test('SOL plot maps taps to the inset trace, moves the marker and hides it in a gap',()=>{
+  const {Trace}=loadChart();
+  const samples=[{time:1,value:10},{time:2,value:null},{time:3,value:12}];
+  let coordinate:number[]=[],released=0;
+  const draw=(selectedTime:number|null)=>React.createElement(Trace,{
+    data:samples,selectedTime,trend:'green',collapse:{scroll:{value:0},distance:300},
+    begin:(x:number,w:number)=>{coordinate=[x,w]},end:()=>released++,
+  });
+  let tree!:ReactTestRenderer;
+  act(()=>{tree=create(draw(null))});
+  const plot=()=>tree.root.findByProps({accessibilityRole:'adjustable'});
+  act(()=>plot().props.onLayout({nativeEvent:{layout:{width:360}}}));
+  act(()=>plot().props.onTouchStart({nativeEvent:{locationX:4}}));
+  assert.deepEqual(coordinate,[0,352]);
+  act(()=>tree.update(draw(1)));
+  assert.equal(tree.root.findAllByType('Circle' as never).find(n=>n.props.r===4)?.props.cx,4);
+  assert.equal(tree.root.findByType('Line' as never).props.strokeDasharray,'3 4');
+  act(()=>tree.update(draw(2)));
+  assert.equal(tree.root.findAllByType('Circle' as never).some(n=>n.props.r===4),false);
+  act(()=>plot().props.onTouchEnd());
+  assert.equal(released,1);
+  act(()=>tree.unmount());
+});
+
+test('closed grip drag uses the mounted tray and cancellation restores the original overview',async()=>{
+  const l=loadOverview();
+  let tree!:ReactTestRenderer;
+  const ref={current:null as null|(()=>void)};
+  await act(async()=>{tree=create(React.createElement(l.Overview,overviewProps(1,{scrollToTopRef:ref})))});
+  const grip=()=>tree.root.findByProps({accessibilityLabel:'Expand wallet actions'});
+  await act(async()=>tree.root.findAllByType('View' as never)[0].props.onLayout({nativeEvent:{layout:{height:800}}}));
+  const event=(pageY:number,timestamp:number)=>({nativeEvent:{pageY,timestamp}});
+  await act(async()=>grip().props.onTouchStart(event(700,0)));
+  await act(async()=>grip().props.onTouchMove(event(500,100)));
+  const tray=()=>tree.root.findByType(l.ActionTrayHost);
+  assert.equal(tray().props.walletDock.pulledHeight,305);
+  assert.equal(tray().props.visible,true);
+  assert.equal(ref.current,null);
+  await act(async()=>grip().props.onTouchCancel());
+  assert.equal(tray().props.visible,false);
+  assert.equal(typeof ref.current,'function');
+  await act(async()=>tree.unmount());
 });

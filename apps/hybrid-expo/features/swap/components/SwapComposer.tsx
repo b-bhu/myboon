@@ -715,7 +715,7 @@ export function SwapComposer({
       {detailsToggle}
     </AssetSwap>
   );
-  const dim = { opacity: pickerOpen ? 0.45 : 1, transitionDuration: 200 };
+  const dim = { opacity: pickerOpen ? 0.45 : 1, transitionDuration: '200ms' };
   const walletBody = !inWallet ? (
     pair
   ) : (

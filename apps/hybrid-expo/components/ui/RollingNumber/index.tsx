@@ -37,6 +37,8 @@ export type RollingNumberProps = {
   /** A single accessible value; ignored while masked. */
   accessibilityLabel?: string;
   /** Optional caller sizing and typography. */
+  /** Keep fixed-height glyphs out of Yoga baseline measurement during animated layout. */
+  centerGlyphs?: boolean;
   digitHeight?: number;
   textStyle?: StyleProp<TextStyle>;
 };
@@ -80,6 +82,7 @@ export default function RollingNumber({
   value,
   masked = false,
   accessibilityLabel,
+  centerGlyphs=false,
   digitHeight = tokens.fontSize.xl,
   textStyle,
 }: RollingNumberProps) {
@@ -91,7 +94,7 @@ export default function RollingNumber({
       accessible
       accessibilityRole="text"
       accessibilityLabel={masked ? 'Hidden value' : (accessibilityLabel ?? value)}
-      style={styles.row}
+      style={centerGlyphs ? styles.centeredRow : styles.row}
     >
       {masked ? (
         <Text style={[styles.text, textStyle]}>{visible}</Text>
@@ -117,6 +120,7 @@ export default function RollingNumber({
 }
 
 const styles = StyleSheet.create({
+  centeredRow: { flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center' },
   row: { flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'baseline' },
   digitWindow: { height: tokens.fontSize.xl, overflow: 'hidden' },
   digitStrip: { flexDirection: 'column' },

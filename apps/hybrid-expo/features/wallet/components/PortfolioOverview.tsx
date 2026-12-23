@@ -10,8 +10,9 @@ import type { WalletHoldings } from '@myboon/shared/wallet-summary';
 import { swapTheme as c } from '@/features/swap/swap.theme';
 import { type WalletSourcesState, type WalletTotals } from '../wallet.types';
 import { balanceCoverage, solWindow, solSeries } from '../value-history';
-import { type Period } from '../token-history';
-import { Action, Coverage, s } from './WalletRead';
+import { type Period, type Sample } from '../token-history';
+import { MarketCredit } from '@/components/MarketCredit';
+import { Action, s } from './WalletRead';
 import { Trace } from './WalletChart';
 import { usd } from '../app-view/phoenix-top';
 import { useTimeScrubber } from '@/components/ui/useTimeScrubber';
@@ -41,6 +42,9 @@ type Props = {
   summaryLoading: boolean;
   holdings: { data?: WalletHoldings; loading: boolean; error?: string; retry: () => void };
   refreshKey: number;
+  onPreviewChange?: (node: React.ReactNode) => void;
+  contracted?: boolean;
+  clearPin?: () => void;
   onCompactValue?: (value: string) => void;
   onMainBalanceBottom?: (bottom: number) => void;
 };
@@ -62,6 +66,9 @@ export function PortfolioOverview({
   holdings,
   refreshKey,
   onCompactValue,
+  clearPin,
+  onPreviewChange,
+  contracted = false,
   onMainBalanceBottom,
 }: Props) {
   const [period, choose] = useState<Period>('1D');
@@ -70,25 +77,49 @@ export function PortfolioOverview({
   const [plotTop, place] = useState(140);
   const plotHeight = Math.min(128, Math.max(76, height * 0.13));
   const reduced = useReducedMotion();
+  const [quoteTop, measureQuote] = useState(75);
+  const [previousGrid, setPreviousGrid] = useState<Sample[]>([]);
   const morph = useAnimatedStyle(() => {
     const p = reduced ? 0 : Math.min(1, Math.max(0, scroll.value / distance));
     const shrink = Math.min(1, p / 0.6);
     return {
-      opacity: 1 - Math.min(1, Math.max(0, (p - 0.68) / 0.18)),
+      opacity: 1 - Math.min(1, Math.max(0, (p - 0.68) / 0.32)),
       transform: [
         { translateX: (width - 32) * 0.3 * shrink },
         { translateY: p * distance - (plotTop + plotHeight / 2 - distance * 0.18) * shrink },
-        { scaleX: 1 - 0.6 * shrink },
+        { scaleX: 0.4 + 0.6 * (1 - shrink) ** 2 },
         { scaleY: 1 - 0.55 * shrink },
       ],
     };
   });
-  const compactQuote = useAnimatedStyle(() => {
-    const p = reduced ? 0 : Math.min(1, Math.max(0, scroll.value / distance));
-    const t = Math.max(0, Math.min(1, (p - 0.36) / 0.18));
-    const exit = Math.min(1, Math.max(0, (p - 0.68) / 0.18));
-    return { opacity: t * (1 - exit), transform: [{ translateY: p * distance + 8 }] };
+  const balanceMotion = useAnimatedStyle(() => {
+    const p = reduced ? 0 : Math.max(0, Math.min(1, scroll.value / distance));
+    const shrink = Math.min(1, p / 0.6);
+    const exit = Math.max(0, (p - 0.68) / 0.32);
+    return {
+      opacity: 1 - exit,
+      transform: [
+        { translateY: p * distance - 26 * shrink - exit * distance * 0.36 },
+        { scale: 1 - 0.27 * shrink - 0.23 * exit },
+      ],
+    };
   });
+  const quoteMotion = useAnimatedStyle(() => {
+    const p = reduced ? 0 : Math.max(0, Math.min(1, scroll.value / distance));
+    const shrink = Math.min(1, p / 0.6);
+    const exit = Math.max(0, (p - 0.68) / 0.32);
+    return {
+      opacity: 1 - exit,
+      borderTopColor: shrink > 0.3 ? 'transparent' : c.border,
+      transform: [
+        { translateY: p * distance - (quoteTop - 44) * shrink - exit * distance * 0.36 },
+        { scale: 1 - 0.1 * shrink },
+      ],
+    };
+  });
+  const fade = useAnimatedStyle(() => ({
+    opacity: reduced ? 1 : Math.max(0, 1 - scroll.value / (distance * 0.22)),
+  }));
   const [refresh, bump] = useState(0);
   const retryHoldings = useRef(holdings.retry);
   retryHoldings.current = holdings.retry;
@@ -108,8 +139,35 @@ export function PortfolioOverview({
     resetKey: period,
   });
   const point = grid.find((p) => p.time === scrubber.selectedTime) ?? latest;
+  const inspecting = scrubber.selectedTime !== null;
+  const baseline = grid[0]?.value;
+  const comparison = !inspecting
+    ? delta
+    : point?.value != null && baseline && delta != null
+      ? (point.value / baseline - 1) * 100
+      : null;
   const date = point ? new Date(point.time).toLocaleString() : '';
+  const stamp =
+    inspecting && point
+      ? new Date(point.time).toLocaleString(
+          undefined,
+          period === '1D'
+            ? { hour: 'numeric', minute: '2-digit' }
+            : period === '1W' || period === '1M'
+              ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }
+              : { month: 'short', day: 'numeric', year: 'numeric' },
+        )
+      : '';
+  const showStamp = inspecting && (width - 32) / fontScale >= 252 + stamp.length * 6;
   const trend = delta == null || delta === 0 ? c.dim : delta < 0 ? '#EF476F' : '#06D6A0';
+  const quoteColor = !comparison ? c.dim : comparison < 0 ? '#EF476F' : '#06D6A0';
+  const sources = [attribution, hidden ? undefined : holdings.data?.attribution].filter(
+    (s): s is string => !!s,
+  );
+  const gaps = [
+    incomplete && size ? 'Incomplete coverage' : '',
+    ...(!hidden ? (holdings.data?.gaps ?? []) : []),
+  ].filter(Boolean);
   const current = balanceCoverage(totals.totalUsd, walletSources, holdings.data);
   const headline =
     current.value === null
@@ -120,6 +178,12 @@ export function PortfolioOverview({
   useEffect(() => {
     onCompactValue?.(hidden ? '••••' : headline);
   }, [headline, hidden, onCompactValue]);
+  useEffect(() => {
+    if (!onPreviewChange) return;
+    onPreviewChange(
+      <ActionOverview balance={hidden ? '••••' : headline} quote={market.series} trend={trend} />,
+    );
+  }, [market.series, headline, hidden, onPreviewChange, trend]);
   const stale = Object.values(walletSources).filter((source) => source.status === 'stale');
   const dates = stale.flatMap((source) => (source.resolvedAt ? [source.resolvedAt] : []));
   if (holdings.data && (holdings.error || holdings.data.items.some((item) => item.freshness === 'stale')))
@@ -138,81 +202,105 @@ export function PortfolioOverview({
     .join(' · ');
   return (
     <View
-      style={{ gap: 4 }}
+      style={{ overflow: 'hidden' }}
       onLayout={({ nativeEvent: { layout } }) => {
         measure(layout.height);
         onMainBalanceBottom?.(layout.y + layout.height * 0.9);
       }}
     >
-      {!reduced && !!latest && !!size && size > 1 && (
-        <Animated.View
-          pointerEvents="none"
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={[
-            { position: 'absolute', top: 0, left: 0, width: '56%', zIndex: 1, backgroundColor: c.navy },
-            compactQuote,
-          ]}
-        >
-          <Text style={styles.label}>{hidden ? '••••' : headline}</Text>
-          <Text style={[styles.label, { color: trend }]}>SOL price · {usd(latest.value!)}</Text>
-        </Animated.View>
-      )}
-      <View style={s.row}>
-        <Text style={[s.title, { fontSize: 18 }]}>Portfolio</Text>
+      <Animated.View
+        style={[s.row, fade]}
+        pointerEvents={contracted ? 'none' : 'auto'}
+        importantForAccessibility={contracted ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={contracted}
+      >
+        <Text style={[s.note, { fontSize: 13, fontWeight: '500' }]}>Portfolio</Text>
+        {clearPin && !hidden && (
+          <Pressable
+            onPress={clearPin}
+            accessibilityLabel="Clear allocation focus"
+            accessibilityRole="button"
+            hitSlop={6}
+          >
+            <Text style={{ color: c.gold, fontSize: 20 }}>×</Text>
+          </Pressable>
+        )}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={hidden ? 'Show balances' : 'Hide balances'}
+          hitSlop={4}
           onPress={toggle}
           style={styles.eye}
         >
           <MaterialIcons name={hidden ? 'visibility-off' : 'visibility'} size={22} color={c.dim} />
         </Pressable>
         <Text style={[s.note, { marginLeft: 'auto' }]}>Current value</Text>
-      </View>
-      {current.value === null || headline.length * 20 * fontScale > width - 32 ? (
-        <Text style={styles.total}>{hidden ? '••••' : headline}</Text>
-      ) : (
-        <RollingNumber
-          key={solana + '|' + evm}
-          value={hidden ? '••••' : headline}
-          masked={hidden}
-          textStyle={styles.total}
-          digitHeight={Math.ceil(39 * fontScale)}
-          accessibilityLabel={'Portfolio balance ' + (hidden ? 'hidden' : headline)}
-        />
-      )}
-      {!hidden && !!status && <Text style={s.note}>{status}</Text>}
-      {!hidden &&
-        holdings.data?.items
-          .filter((item) => item.valueUsd === null)
-          .map((item) => (
-            <Text key={item.assetKey} style={s.note}>
-              {item.symbol ?? item.mint} · {holdingQuantity(item.quantityRaw, item.decimals)} units · Unpriced
+      </Animated.View>
+      <Animated.View style={[{ transformOrigin: 'left center' }, balanceMotion]}>
+        {current.value === null || headline.length * 20 * fontScale > width - 32 ? (
+          <Text style={styles.total}>{hidden ? '••••' : headline}</Text>
+        ) : (
+          <RollingNumber centerGlyphs
+            key={solana + '|' + evm}
+            value={hidden ? '••••' : headline}
+            masked={hidden}
+            textStyle={styles.total}
+            digitHeight={Math.ceil(39 * fontScale)}
+            accessibilityLabel={'Portfolio balance ' + (hidden ? 'hidden' : headline)}
+          />
+        )}
+      </Animated.View>
+      <Animated.View style={fade}>
+        {!hidden && !!status && <Text style={s.note}>{status}</Text>}
+        {!hidden &&
+          holdings.data?.items
+            .filter((item) => item.valueUsd === null)
+            .map((item) => (
+              <Text key={item.assetKey} style={s.note}>
+                {item.symbol ?? item.mint} · {holdingQuantity(item.quantityRaw, item.decimals)} units ·
+                Unpriced
+              </Text>
+            ))}
+        {!hidden &&
+          !holdings.data &&
+          missingMarks.map((item) => (
+            <Text key={item.mint} style={s.note}>
+              {item.symbol ?? item.mint} · {item.balance ?? 'Unknown'} units · Unpriced
             </Text>
           ))}
-      {!hidden &&
-        !holdings.data &&
-        missingMarks.map((item) => (
-          <Text key={item.mint} style={s.note}>
-            {item.symbol ?? item.mint} · {item.balance ?? 'Unknown'} units · Unpriced
-          </Text>
-        ))}
-      <View style={[s.row, styles.quote]}>
+      </Animated.View>
+      <Animated.View
+        onLayout={(e) => measureQuote(e.nativeEvent.layout.y)}
+        style={[s.row, styles.quote, { transformOrigin: 'left center' }, quoteMotion]}
+      >
         <SvgXml width={20} height={20} xml={SOLANA_MARK_SVG} />
         <Text style={styles.label}>SOL price</Text>
-        <View style={[s.row, { marginLeft: 'auto' }]}>
+        {showStamp && <Text style={s.note}>{stamp}</Text>}
+        <Animated.View
+          style={[
+            {
+              flexDirection: 'row',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              justifyContent: 'flex-end',
+              flexShrink: 1,
+              gap: 6,
+              marginLeft: 'auto',
+            },
+            fade,
+          ]}
+        >
           <Text style={styles.price}>{point?.value != null ? usd(point.value) : point ? 'Gap' : '—'}</Text>
-          {delta != null && (
-            <Text style={[styles.label, { color: trend }]}>
-              {delta > 0 ? '+' : ''}
-              {delta.toFixed(2)}%
+          {comparison != null && (
+            <Text style={[styles.label, { color: quoteColor }]}>
+              {comparison > 0 ? '+' : ''}
+              {comparison.toFixed(2)}%
             </Text>
           )}
-        </View>
-      </View>
+        </Animated.View>
+      </Animated.View>
       <Animated.View
-        style={[{ height: plotHeight, justifyContent: 'center' }, size && size > 1 ? morph : undefined]}
+        style={[{ height: plotHeight, justifyContent: 'center' }, size && size > 1 ? morph : fade]}
         onLayout={(e) => place(e.nativeEvent.layout.y)}
       >
         {size && size > 1 ? (
@@ -221,6 +309,10 @@ export function PortfolioOverview({
               'SOL price in USD · ' + period + ' · Latest close ' + new Date(latest!.time).toLocaleString()
             }
             data={grid}
+            reduced={reduced}
+            key={period}
+            previousGrid={previousGrid}
+            collapse={{ scroll, distance }}
             trend={trend}
             {...scrubber}
           />
@@ -236,50 +328,103 @@ export function PortfolioOverview({
           </Text>
         )}
       </Animated.View>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
-        {periods.map((p) => (
-          <Pressable
-            key={p}
-            accessibilityRole="button"
-            accessibilityState={{ selected: p === period }}
-            style={[
-              styles.period,
-              { minWidth: 42 * fontScale },
-              p === period && { backgroundColor: '#063343' },
-            ]}
-            onPress={() => {
-              scrubber.end();
-              choose(p);
-            }}
-          >
-            <Text style={[styles.label, { color: p === period ? '#FFD166' : c.dim }]}>{p}</Text>
-          </Pressable>
-        ))}
-      </View>
-      {market.error && (
-        <View style={s.row}>
-          {!!size && <Text style={s.note}>Couldn’t load SOL price · Stale</Text>}
-          <Action label="Retry" onPress={() => bump((n) => n + 1)} />
+      <Animated.View
+        style={fade}
+        pointerEvents={contracted ? 'none' : 'auto'}
+        accessibilityElementsHidden={contracted}
+        importantForAccessibility={contracted ? 'no-hide-descendants' : 'auto'}
+      >
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: 4 }}>
+          {periods.map((p) => (
+            <Pressable
+              key={p}
+              accessibilityRole="button"
+              hitSlop={{ top: 4, bottom: 4 }}
+              accessibilityState={{ selected: p === period }}
+              style={[
+                styles.period,
+                { minWidth: 42 * fontScale },
+                p === period && { backgroundColor: '#063343' },
+              ]}
+              onPress={() => {
+                scrubber.end();
+                setPreviousGrid(grid);
+                choose(p);
+              }}
+            >
+              <Text style={[styles.label, { color: p === period ? '#FFD166' : c.dim }]}>{p}</Text>
+            </Pressable>
+          ))}
         </View>
-      )}
-      {!!point && (
-        <Coverage
-          gaps={incomplete ? ['Incomplete coverage'] : []}
-          attribution={attribution}
-          asOf={new Date(point.time).toISOString()}
-        />
-      )}
-      {!hidden && holdings.data?.attribution && (
-        <Coverage
-          gaps={holdings.data.gaps}
-          attribution={holdings.data.attribution}
-          asOf={holdings.data.asOf}
-        />
-      )}
+        {market.error && (
+          <View style={s.row}>
+            {!!size && <Text style={s.note}>Couldn’t load SOL price · Stale</Text>}
+            <Action label="Retry" onPress={() => bump((n) => n + 1)} />
+          </View>
+        )}
+        <View style={{ minHeight: 18 }}>
+          {inspecting && !showStamp ? (
+            <Text style={s.note}>{date}</Text>
+          ) : (
+            <MarketCredit
+              style={s.note}
+              sources={sources}
+              detail={[...gaps, market.error && latest ? 'As of ' + date : ''].filter(Boolean).join(' · ')}
+            />
+          )}
+        </View>
+      </Animated.View>
     </View>
   );
 }
 
+/** A non-interactive projection of the same quote while the action occupies the lower viewport. */
+function ActionOverview({
+  balance,
+  quote,
+  trend,
+}: {
+  balance: string;
+  quote?: Quote['series'];
+  trend: string;
+}) {
+  const [available, resize] = useState(0);
+  const { fontScale, height } = useWindowDimensions();
+  const compact = available < 190 * fontScale;
+  const latest = quote?.latest;
+  const grid = quote?.grid ?? [];
+  const scrub = useTimeScrubber({ times: [], width: 0, bounds: { start: 0, end: 0 }, resetKey: 'preview' });
+  return (
+    <View
+      style={{ flex: 1, overflow: 'hidden', paddingHorizontal: 16 }}
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      onLayout={(e) => resize(e.nativeEvent.layout.height)}
+    >
+      {available >= 24 * fontScale && (
+        <View style={[s.row, { minHeight: 40, justifyContent: 'space-between' }]}>
+          <Text style={s.note}>Portfolio</Text>
+          <Text style={compact ? styles.price : styles.total}>{balance}</Text>
+        </View>
+      )}
+      {available >= 86 * fontScale && latest && (
+        <View style={{ flex: 1 }}>
+          <View style={s.row}>
+            <SvgXml xml={SOLANA_MARK_SVG} width={20} height={20} />
+            <Text style={styles.label}>SOL price</Text>
+            <Text style={[styles.price, { marginLeft: 'auto' }]}>{usd(latest.value!)}</Text>
+          </View>
+          {grid.length > 1 && (
+            <View style={{ flex: 1, maxHeight: Math.min(height * 0.13, 128) }}>
+              <Trace data={grid} {...scrub} trend={trend} label="SOL price in USD" />
+            </View>
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
 type Quote = { series?: ReturnType<typeof solSeries>; loading: boolean; error: boolean };
 let requestId = 0;
 function useSolPrice(active: boolean, period: Period, refresh: number) {
@@ -305,16 +450,21 @@ function useSolPrice(active: boolean, period: Period, refresh: number) {
   return quotes[period] ?? { loading: true, error: false };
 }
 const styles = StyleSheet.create({
-  eye: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  eye: { width: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center' },
   total: { fontSize: 32, lineHeight: 39, fontWeight: '700', color: '#F5FAFC', fontVariant: ['tabular-nums'] },
-  quote: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border, paddingTop: 8, marginTop: 8 },
+  quote: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: c.border,
+    paddingVertical: 8,
+    marginTop: 6,
+  },
   label: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: '#F5FAFC', fontVariant: ['tabular-nums'] },
   price: { fontSize: 18, lineHeight: 24, fontWeight: '700', color: '#F5FAFC', fontVariant: ['tabular-nums'] },
   period: {
     flexGrow: 1,
     flexBasis: 0,
-    minHeight: 44,
-    borderRadius: 22,
+    minHeight: 36,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },

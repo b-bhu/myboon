@@ -46,6 +46,7 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   });
   const { PortfolioOverview } = load('./PortfolioOverview.tsx', {
     '../../feed/use-replay': feed,
+    '@/components/MarketCredit': load('../../../components/MarketCredit.tsx',{'react-native':{Text:'Text',View:'View'}}),
     '../value-history': history,
     '../token-history': token,
     '@/components/ui/useTimeScrubber': scrub,
@@ -93,6 +94,7 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
       retry: () => {},
       data: {
         asOf: new Date(now).toISOString(),
+        attribution:'Powered by CoinGecko API',
         gaps: [],
         items: [{ symbol: 'ABC', assetKey: 'abc', valueUsd: null, quantityRaw: '12345', decimals: 2 }],
       },
@@ -133,8 +135,10 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   const labels = () =>
     tree.root.findAllByType('Text' as never).map((n) => React.Children.toArray(n.props.children).join(''));
   assert.ok(labels().includes('+5.00%'));
+  assert.equal(labels().filter(l=>l==='Powered by CoinGecko API').length,1);
   await act(async () => trace().begin(50, 100));
   assert.ok(labels().includes('Gap'));
+  assert.ok(!labels().some(l=>l.includes('%')));
   await act(async () => trace().move(0, 100));
   assert.ok(labels().includes('$100.00'));
   await act(async () => trace().cancel());

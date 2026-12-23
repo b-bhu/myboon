@@ -24,7 +24,12 @@ import Motion, {
 import { tokens } from "@/theme";
 
 export type ActionTrayProps = {
-  walletDock?: { expanded: boolean; setExpanded: (value: boolean) => void };
+  walletDock?: {
+    pulledHeight?: number;
+    measuredFit?: React.MutableRefObject<number>;
+    expanded: boolean;
+    setExpanded: (value: boolean) => void;
+  };
   swap?: boolean;
   entering?: boolean;
   searching?: boolean;
@@ -171,6 +176,8 @@ export function ActionTray({
   const panel = useRef(0);
   const fitted = useRef(0);
   const origin = useRef(0);
+  const pulling = walletDock?.pulledHeight;
+  const directHeight = pulling ?? dragHeight;
   const dock = useRef(walletDock);
   dock.current = walletDock;
   useEffect(() => {
@@ -200,7 +207,10 @@ export function ActionTray({
             setDragHeight(null);
             if (lockedRef.current) return;
             const target = origin.current - gesture.dy - 120 * Math.max(-1, Math.min(1, gesture.vy || 0));
-            const fit = Math.min(fitted.current || area.current * 0.65, area.current);
+            const fit = Math.min(
+              dock.current.measuredFit?.current || fitted.current || area.current * 0.65,
+              area.current,
+            );
             if (target < (104 + fit) / 2) dismissRef.current();
             else dock.current.setExpanded(target > (area.current + fit) / 2);
             return;
@@ -244,6 +254,7 @@ export function ActionTray({
         {...(exit ? { exiting: exit } : {})}
         ref={host}
         accessibilityViewIsModal
+        pointerEvents={pulling ? "none" : "auto"}
         onLayout={(event) => {
           area.current = event.nativeEvent.layout.height;
           setHostWidth(event.nativeEvent.layout.width);
@@ -252,42 +263,46 @@ export function ActionTray({
         style={{
           position: "absolute",
           inset: 0,
-          backgroundColor: swap ? "#031F2C" : "#0006",
+          backgroundColor: swap || walletDock ? "#031F2C" : "#0006",
           paddingTop: entering ? insets.top : 0,
           paddingBottom: lift,
         }}
       >
         <Motion.View
-          layout={dragHeight === null ? transition : undefined}
+          layout={directHeight == null ? transition : undefined}
           style={{ flex: 1, overflow: "hidden" }}
         >
           {above}
         </Motion.View>
         <Motion.View
-          layout={dragHeight === null ? transition : undefined}
+          layout={directHeight == null ? transition : undefined}
           ref={trayRef}
           onLayout={(e) => {
             panel.current = e.nativeEvent.layout.height;
             if (
               walletDock &&
               !walletDock.expanded &&
-              dragHeight === null &&
+              directHeight == null &&
               opened &&
               !entering &&
               !searching
-            )
+            ) {
               fitted.current = panel.current;
+              if (walletDock.measuredFit) walletDock.measuredFit.current = panel.current;
+            }
           }}
           pointerEvents={opened || reduced ? "auto" : "none"}
           accessibilityElementsHidden={!opened && !reduced}
           style={{
             ...(walletDock
               ? {
-                  height: dragHeight ?? (walletDock.expanded ? ("100%" as const) : undefined),
+                  height: directHeight ?? (walletDock.expanded ? ("100%" as const) : undefined),
                   overflow: "hidden" as const,
                 }
               : {}),
-            ...(!opened && !reduced ? { height: 0, overflow: "hidden" as const } : {}),
+            ...(!opened && !reduced && !pulling
+              ? { height: walletDock ? 105 : 0, overflow: "hidden" as const }
+              : {}),
             flexShrink: 1,
             shadowColor: "#000",
             shadowOpacity: 0.22,
@@ -391,9 +406,19 @@ export function ActionTray({
               </Pressable>
             </View>
           )}
-          {walletDock && !entering && !searching ? (
+          {/* Keep the same parent across focus and picker transitions. Reparenting remounts
+              the Swap controller, closing its keyboard and discarding the draft. */}
+          {walletDock ? (
             <ScrollView
               keyboardShouldPersistTaps="handled"
+              onContentSizeChange={(_, height) => {
+                if (walletDock.measuredFit && !entering && !searching)
+                  walletDock.measuredFit.current = Math.min(
+                    area.current,
+                    height + 42 + (footer ? 74 : 0) + 3,
+                  );
+              }}
+              scrollEnabled={!searching}
               style={{ flexShrink: 1, flexGrow: walletDock.expanded ? 1 : 0 }}
             >
               {children}
@@ -401,7 +426,7 @@ export function ActionTray({
           ) : (
             children
           )}
-          {footer && <View style={{ paddingTop: 8 }}>{footer}</View>}
+          {footer && <View style={{ paddingTop: walletDock ? 0 : 8 }}>{footer}</View>}
         </Motion.View>
       </Host>
     );

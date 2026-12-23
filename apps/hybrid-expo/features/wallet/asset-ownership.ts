@@ -78,6 +78,25 @@ export function assetOwnership(
     assets.set(key, row);
     return true;
   }
+  // The summary owns Helius valuation. /wallet/holdings adds CoinGecko
+  // quotes at another instant. Match by unique mint and exact units before
+  // preferring summary marks, never scale unrelated quotes to fit the total.
+  const tokens = apps.spot.status === 'ok' ? apps.spot.summary?.tokens : undefined;
+  const byMint = new Map(tokens?.map((token) => [token.mint, token]));
+  const matched =
+    !!tokens &&
+    !!holdings &&
+    tokens.length === holdings.items.length &&
+    byMint.size === tokens.length &&
+    new Set(holdings.items.map((item) => item.mint)).size === tokens.length &&
+    holdings.items.every((item) => {
+      const token = byMint.get(item.mint);
+      return (
+        token?.balance != null &&
+        Number.isFinite(token.balance) &&
+        atomic(String(token.balance), item.decimals) === item.quantityRaw
+      );
+    });
   let marked = 0;
   for (const item of holdings?.items ?? []) {
     if (
@@ -86,7 +105,13 @@ export function assetOwnership(
       !/^\d+$/.test(item.quantityRaw)
     )
       continue;
-    const usd = item.valueUsd !== null && Number.isFinite(+item.valueUsd) ? +item.valueUsd : null;
+    // A positions read can outlive its summary. Keep units, but never add
+    // stale Spot marks to an allocation that excludes Spot equity.
+    const mark = matched ? byMint.get(item.mint)?.valueUsd : item.valueUsd;
+    const usd =
+      apps.spot.status === 'ok' && apps.spot.valueUsd != null && mark != null && Number.isFinite(+mark)
+        ? +mark
+        : null;
     marked += usd ?? 0;
     add(item, {
       id: 'spot',
@@ -182,7 +207,10 @@ export function assetOwnership(
       amount &&
       cash != null &&
       app.valueUsd != null &&
+      // A negative P&L cannot occupy a positive bar segment. Keep the
+      // net account as a single residual instead of double counting collateral.
       remainder != null &&
+      remainder >= 0 &&
       close(cash + remainder, app.valueUsd) &&
       add(synthetic(phoenix ? USDC : 'pUSD', phoenix ? 'USDC' : 'pUSD', 6), {
         id,

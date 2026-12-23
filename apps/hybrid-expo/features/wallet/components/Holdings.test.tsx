@@ -67,6 +67,8 @@ function load() {
   const mocks: Record<string, unknown> = {
     '../asset-ownership':{assetOwnership}, react: React,
     'react-native': native,
+    '@expo/vector-icons/MaterialIcons': {default:'MaterialIcon'},
+    'react-native-reanimated':{default:{View:'View'},ReduceMotion:{System:0},...Object.fromEntries(['FadeIn','LinearTransition'].map(name=>[name,{duration:()=>({reduceMotion:()=>null})}]))},
     'react-native-svg': { SvgXml: 'SvgXml' },
     './ChainMarks': { SOLANA_MARK_SVG: 'solana' },
     '@/features/home/marketBrandAssets': {
@@ -414,4 +416,24 @@ test('By asset uses the parent connect or retry state before the first summary',
   act(() => failed.tree.root.findByProps({ accessibilityLabel: 'By asset' }).props.onPress());
   assert.ok(textNodes(failed.tree).includes('Could not load holdings · Retry'));
   assert.equal(connectedError.calls.assetProps.length, 0);
+});
+
+test('holding a segment previews only, and masking preserves the lens without exposing protocol links',async()=>{
+  const {mount}=load();
+  const {tree,update,calls}=mount();
+  const segment=tree.root.find(n=>String(n.type)==='Pressable' && String(n.props.accessibilityLabel).startsWith('Solana '));
+  assert.equal(segment.props.delayLongPress,230);
+  act(()=>segment.props.onLongPress());
+  assert.equal(calls.selected.at(-1),'spot');
+  act(()=>segment.props.onPressOut());
+  assert.equal(calls.selected.at(-1),'');
+  act(()=>tree.root.findByProps({accessibilityLabel:'Expand Solana'}).props.onPress());
+  await act(async()=>update({hidden:true}));
+  assert.doesNotMatch(textNodes(tree).join('|'),/Open Solana|Token list/);
+  await act(async()=>update({hidden:false}));
+  assert.match(textNodes(tree).join('|'),/Open Solana/);
+  act(()=>tree.root.findByProps({accessibilityLabel:'By asset'}).props.onPress());
+  await act(async()=>update({hidden:true}));
+  assert.ok(textNodes(tree).includes('Asset source lens'));
+  act(()=>tree.unmount());
 });

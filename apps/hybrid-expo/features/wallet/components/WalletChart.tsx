@@ -1,3 +1,5 @@
+import { useAnimatedProps, type SharedValue } from 'react-native-reanimated';
+import { Guide, Endpoint } from './MarketMarkers';
 import { useEffect, useState, useRef } from 'react';
 import { Pressable, Image, Text, View } from 'react-native';
 import Svg, { Path, Line, Circle, Defs, LinearGradient, Stop } from 'react-native-svg';
@@ -48,6 +50,9 @@ export function Trace({
   next,
   trend,
   small = false,
+  previousGrid,
+  collapse,
+  reduced = false,
   label,
 }: {
   data: Sample[];
@@ -60,31 +65,75 @@ export function Trace({
   next: () => void;
   trend?: string;
   small?: boolean;
+  previousGrid?: Sample[];
+  collapse?: { scroll: SharedValue<number>; distance: number };
+  reduced?: boolean;
   label: string;
 }) {
   const origin = useRef({ x: 0, y: 0 });
   const [width, set] = useState(1);
+  const scrubX = (x: number) => x - (width * 4) / 360;
+  const plotWidth = (width * 352) / 360;
+  const [from] = useState(() => {
+    if (
+      reduced ||
+      !previousGrid?.length ||
+      previousGrid.some((p) => p.value == null) ||
+      data.some((p) => p.value == null)
+    )
+      return null;
+    const values = previousGrid.map((p) => p.value!);
+    const min = Math.min(...values),
+      max = Math.max(...values);
+    return values.map((v) => (max === min ? 50 : 94 - (88 * (v - min)) / (max - min)));
+  });
+  const [progress, advance] = useState(from ? 0 : 1);
+  useEffect(() => {
+    if (!from) return;
+    let frame = 0;
+    const start = performance.now();
+    const draw = (now: number) => {
+      const t = Math.max(0, Math.min(1, (now - start) / 235));
+      advance(1 - (1 - t) ** 3);
+      if (t < 1) frame = requestAnimationFrame(draw);
+    };
+    frame = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(frame);
+  }, [from]);
+  const decoration = useAnimatedProps(() => ({
+    opacity: !collapse || reduced ? 1 : Math.max(0, 1 - collapse.scroll.value / (collapse.distance * 0.42)),
+  }));
   const values = data.flatMap((d) => (d.value === null ? [] : [d.value]));
   const min = Math.min(...values),
     max = Math.max(...values);
   const x = (i: number) => 4 + (352 * i) / Math.max(1, data.length - 1);
   const y = (v: number) => (max === min ? 50 : 94 - (88 * (v - min)) / (max - min));
+  const ordinate = (i: number) => {
+    const dest = y(data[i].value!);
+    if (!from || progress >= 1 || selectedTime != null) return dest;
+    const position = (i * (from.length - 1)) / Math.max(1, data.length - 1);
+    const a = Math.floor(position),
+      b = Math.min(a + 1, from.length - 1);
+    const source = from[a] + (position - a) * (from[b] - from[a]);
+    return source + (dest - source) * progress;
+  };
   const index = selectedTime === null ? null : data.findIndex((sample) => sample.time === selectedTime);
   let line = '',
     fill = '';
-  let endpoint=-1;
+  let endpoint = -1;
   const singles: number[] = [];
   data.forEach(({ value }, i) => {
     if (value === null) return;
-    endpoint=i;
+    endpoint = i;
     const start = data[i - 1]?.value == null;
     const end = data[i + 1]?.value == null;
-    const coords = x(i) + ' ' + y(value);
+    const coords = x(i) + ' ' + ordinate(i);
     line += (start ? 'M' : 'L') + coords;
     fill += (start ? 'M' + x(i) + ' 100' : '') + 'L' + coords + (end ? 'L' + x(i) + ' 100Z' : '');
     if (start && end) singles.push(i);
   });
 
+  if (index !== null && index >= 0) endpoint = data[index].value == null ? -1 : index;
   const point = index === null || index < 0 ? undefined : data[index];
   return (
     <View
@@ -103,6 +152,9 @@ export function Trace({
         name === 'activate' ? end() : name === 'increment' ? next() : previous()
       }
       onLayout={(e) => set(e.nativeEvent.layout.width)}
+      onTouchStart={collapse ? (e) => begin(scrubX(e.nativeEvent.locationX), plotWidth) : undefined}
+      onTouchEnd={collapse ? end : undefined}
+      onTouchCancel={collapse ? cancel : undefined}
       onStartShouldSetResponder={({ nativeEvent: e }) => {
         origin.current = { x: e.pageX, y: e.pageY };
         return false;
@@ -110,8 +162,8 @@ export function Trace({
       onMoveShouldSetResponder={({ nativeEvent: e }) =>
         Math.abs(e.pageX - origin.current.x) > Math.max(4, Math.abs(e.pageY - origin.current.y))
       }
-      onResponderGrant={(e) => begin(e.nativeEvent.locationX, width)}
-      onResponderMove={(e) => move(e.nativeEvent.locationX, width)}
+      onResponderGrant={(e) => begin(scrubX(e.nativeEvent.locationX), plotWidth)}
+      onResponderMove={(e) => move(scrubX(e.nativeEvent.locationX), plotWidth)}
       onResponderTerminate={cancel}
       onResponderRelease={end}
       style={small ? { width: 76, height: 42 } : { flex: 1, minHeight: 26 }}
@@ -123,7 +175,14 @@ export function Trace({
             <Stop offset="1" stopColor={trend ?? c.positive} stopOpacity={0} />
           </LinearGradient>
         </Defs>
-        {!small && <Path d="M0 18H360M0 50H360M0 82H360" stroke={c.border} strokeDasharray="2 5" />}
+        {!small && (
+          <Guide
+            animatedProps={decoration}
+            d="M0 18H360M0 50H360M0 82H360"
+            stroke={c.border}
+            strokeDasharray="2 5"
+          />
+        )}
         {!!fill && <Path d={fill} fill="url(#fade)" />}
         {!!line && (
           <Path
@@ -137,9 +196,10 @@ export function Trace({
           />
         )}
         {trend && endpoint >= 0 && (
-          <Circle
+          <Endpoint
+            animatedProps={decoration}
             cx={x(endpoint)}
-            cy={y(data[endpoint]!.value!)}
+            cy={ordinate(endpoint)}
             r={small ? 6 : 4}
             fill={trend}
             stroke={c.navy}
@@ -149,7 +209,15 @@ export function Trace({
           <Circle key={i} cx={x(i)} cy={y(data[i]!.value!)} r={small ? 6 : 3} fill={trend ?? c.positive} />
         ))}
         {index !== null && index >= 0 && (
-          <Line x1={x(index)} x2={x(index)} y1={0} y2={100} stroke={c.gold} strokeWidth={small ? 5 : 2} />
+          <Line
+            x1={x(index)}
+            x2={x(index)}
+            y1={0}
+            y2={100}
+            stroke={collapse ? c.dim : c.gold}
+            strokeDasharray={collapse ? '3 4' : undefined}
+            strokeWidth={small ? 5 : collapse ? 1 : 2}
+          />
         )}
       </Svg>
     </View>
@@ -274,7 +342,9 @@ export function TokenChart({
           </Pressable>
           {!short && <Text style={s.note}>{period}</Text>}
           {tiny && graph}
-          {short && <Text style={s.title}>{sample?.value != null ? formatSpotPrice(sample.value) : '—'}</Text>}
+          {short && (
+            <Text style={s.title}>{sample?.value != null ? formatSpotPrice(sample.value) : '—'}</Text>
+          )}
         </View>
         {!short && (
           <>

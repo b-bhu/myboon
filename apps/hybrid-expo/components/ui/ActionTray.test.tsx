@@ -428,3 +428,25 @@ test("Wallet dock follows the drag, cancels to fit, expands, and respects a mid-
  assert.equal(panel().props.style.height,undefined);
  act(()=>tree.unmount());
 });
+
+test("Wallet Swap keeps one mounted form through keypad and picker focus and Back", () => {
+  const {Component: Tray} = load();
+  let renders = 0;
+  const dock = { expanded: false, setExpanded: () => {} };
+  function Form() {
+    const [draft] = React.useState(() => ++renders);
+    return React.createElement("Draft", {draft});
+  }
+  const render = (entering: boolean, searching: boolean) => (
+    <Tray visible swap title="Swap" walletDock={dock} entering={entering} searching={searching} onDismiss={() => {}}>
+      <Form />
+    </Tray>
+  );
+  let tree!: ReturnType<typeof create>;
+  act(() => { tree = create(render(false, false)); });
+  for (const [entering, searching] of [[true,false],[false,false],[false,true],[false,false]]) {
+    act(() => tree.update(render(entering, searching)));
+    assert.equal(tree.root.findByType("Draft" as never).props.draft, 1);
+  }
+  act(() => tree.unmount());
+});
