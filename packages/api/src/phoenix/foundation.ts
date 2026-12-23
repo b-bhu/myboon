@@ -1,8 +1,16 @@
+import { coverage } from './conditional-state.js'
 import { Hono } from 'hono'
 import { getTransactionDecoder, address, createSolanaRpc, signature } from '@solana/kit'
 import type { RegisterIxInstruction } from '@ellipsis-labs/rise'
 import { z } from 'zod'
-import { fresh, check, discover, IntentError, type snapshot } from './accounts.js'
+import {
+  fresh,
+  check,
+  discover as readAccounts,
+  registeredBuilder,
+  IntentError,
+  type snapshot,
+} from './accounts.js'
 import { fundChild, idle, intentSchema, order } from './orders.js'
 import { buildRegistration, compile, disclosure, message, submitRegistration, wire } from './onboarding.js'
 import { Journal } from './journal.js'
@@ -124,7 +132,7 @@ export async function reconcileRegistration(
   authority: string,
   height: number,
   lookup: (sig: string) => Promise<{ confirmationStatus?: string | null; err: unknown; slot: bigint } | null>,
-  refresh: () => ReturnType<typeof discover>,
+  refresh: () => ReturnType<typeof readAccounts>,
 ) {
   const pending = store.read(authority)
   if (!pending?.payload.submitted) return
@@ -141,11 +149,11 @@ export async function reconcileRegistration(
 }
 
 function hasAccounts(
-  state: Awaited<ReturnType<typeof discover>>,
-): state is Extract<Awaited<ReturnType<typeof discover>>, { accounts: unknown }> {
+  state: Awaited<ReturnType<typeof readAccounts>>,
+): state is Extract<Awaited<ReturnType<typeof readAccounts>>, { accounts: unknown }> {
   return 'accounts' in state
 }
-export function foundation(up: PhoenixUpstream) {
+export function foundation(up: PhoenixUpstream, discover = readAccounts, loadBuilder = registeredBuilder) {
   const routes = new Hono()
   let db: Journal | undefined
   function journal() {
@@ -172,7 +180,7 @@ export function foundation(up: PhoenixUpstream) {
       (await rpc.getSignatureStatuses([signature(s)], { searchTransactionHistory: true }).send()).value[0]
     const resolved =
       store && (await reconcileRegistration(store, authority, height, lookup, () => discover(up, authority)))
-    const state: Awaited<ReturnType<typeof discover>> = resolved?.state ?? (await discover(up, authority))
+    const state: Awaited<ReturnType<typeof readAccounts>> = resolved?.state ?? (await discover(up, authority))
     const pending = store?.read(authority)
     const sig = resolved ? resolved.sig : c.req.query('signature')
     const status = resolved ? resolved.status : sig ? await lookup(sig) : null
@@ -182,21 +190,23 @@ export function foundation(up: PhoenixUpstream) {
         'REFRESH_PENDING',
         409,
       )
-    let done = false
+    let done = false,
+      submitted = false
     // A signature alone must never release another draft's reservation.
     if (
       pending &&
       !pending.payload.submitted &&
       !resolved &&
       sig &&
-      status?.confirmationStatus === 'finalized' &&
+      (status?.confirmationStatus === 'finalized' ||
+        (pending.payload.evidence && status?.confirmationStatus === 'confirmed')) &&
       hasAccounts(state) &&
       state.slot >= Number(status.slot)
     ) {
       const tx = await rpc
         .getTransaction(signature(sig), {
           encoding: 'base64',
-          commitment: 'finalized',
+          commitment: status.confirmationStatus,
           maxSupportedTransactionVersion: 0,
         })
         .send()
@@ -205,12 +215,50 @@ export function foundation(up: PhoenixUpstream) {
         message(getTransactionDecoder().decode(Buffer.from(tx.transaction[0], 'base64'))) ===
           pending.payload.message
       ) {
-        journal().clearConfirmed(authority, pending.payload)
-        done = true
+        if (status.confirmationStatus !== 'finalized')
+          submitted = status.err === null && tx.meta?.err === null
+        else {
+          if (
+            pending.payload.evidence &&
+            status.err === null &&
+            tx.meta?.err === null &&
+            tx.slot === status.slot
+          )
+            journal().record(authority, sig, pending.payload.evidence)
+          journal().clearConfirmed(authority, pending.payload)
+          done = true
+        }
       }
     }
+    const evidence = sig && store?.evidence(authority, sig)
+    let protection =
+      evidence && status?.confirmationStatus === 'finalized' && status.err === null && hasAccounts(state)
+        ? await coverage(
+            rpc,
+            evidence,
+            sig!,
+            Number(status.slot),
+            state.slot,
+            state.accounts.find((a) => a.subaccountIndex === evidence.plan.subaccountIndex),
+          )
+        : submitted
+          ? { status: 'submitted' }
+          : evidence || pending?.payload.evidence
+            ? { status: 'unknown' }
+            : undefined
+    if (
+      sig &&
+      evidence &&
+      hasAccounts(state) &&
+      protection &&
+      'conditionalId' in protection &&
+      protection.conditionalId &&
+      !store?.observe(authority, sig, evidence, protection.conditionalId, state.slot)
+    )
+      protection = { status: 'unknown' }
     return c.json({
       ...state,
+      protection,
       pending:
         !done && pending && (pending.payload.submitted || pending.expiry >= height)
           ? { kind: pending.payload.kind, expiry: pending.expiry, signature: pending.payload.signature }
@@ -233,13 +281,14 @@ export function foundation(up: PhoenixUpstream) {
             authority,
             height,
             async (s) =>
-              (await rpc.getSignatureStatuses([signature(s)], { searchTransactionHistory: true }).send()).value[0],
+              (await rpc.getSignatureStatuses([signature(s)], { searchTransactionHistory: true }).send())
+                .value[0],
             () => discover(up, authority),
           )
-    const state: Awaited<ReturnType<typeof discover>> = resolved?.state ?? (await discover(up, authority))
+    const state: Awaited<ReturnType<typeof readAccounts>> = resolved?.state ?? (await discover(up, authority))
     if (kind === 'preview') {
       check(hasAccounts(state), 'ACTIVATION_REQUIRED', 409)
-      const { preview, builder, account } = await order(up, state, intentSchema.parse(body))
+      const { preview, builder, account } = await order(up, state, intentSchema.parse(body), loadBuilder)
       return c.json({ preview, builder, account, slot: state.slot })
     }
     const store = journal()
@@ -255,12 +304,15 @@ export function foundation(up: PhoenixUpstream) {
           .strict()
           .parse(body)
         check(pending && pending.expiry >= height, 'EXPIRED_REGISTRATION', 409)
-        return c.json(await submitRegistration(up, store, authority, pending.payload, input.transaction, auth))
+        return c.json(
+          await submitRegistration(up, store, authority, pending.payload, input.transaction, auth),
+        )
       }
     }
     check(!pending || pending.expiry < height, 'INTENT_PENDING', 409)
     const lifetime = (await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send()).value
     const expiry = Number(lifetime.lastValidBlockHeight)
+    check(Number.isSafeInteger(expiry) && expiry >= height, 'EXPIRED_BLOCKHASH', 409)
     if (kind === 'registration') {
       const { standard } = owner
         .extend({ standard: z.boolean().default(false) })
@@ -293,23 +345,39 @@ export function foundation(up: PhoenixUpstream) {
       })
     }
     check(hasAccounts(state), 'ACTIVATION_REQUIRED', 409)
-    const bundle =
+    const result =
       kind === 'order'
-        ? await order(up, state, intentSchema.parse(body))
+        ? await order(up, state, intentSchema.parse(body), loadBuilder)
         : {
+            evidence: undefined,
             account: { authority, traderPdaIndex: 0, traderSubaccountIndex: body.subaccountIndex },
-            ...sdkInstructionBuilderResponse('transfer', 'rise', await funds(up, state, transfer.parse(body))),
+            ...sdkInstructionBuilderResponse(
+              'transfer',
+              'rise',
+              await funds(up, state, transfer.parse(body)),
+            ),
           }
+    const { evidence, ...bundle } = result
     const tx = compile(authority, bundle.instructions as RegisterIxInstruction[], lifetime)
     const unsignedTransaction = wire(tx)
     check(
-      Object.keys(tx.signatures).every((k) => k === authority),
+      Object.keys(tx.signatures).length === 1 && Object.keys(tx.signatures)[0] === authority,
       'UNEXPECTED_SIGNER',
     )
     // The risk preview is conservative. Verify the actual unsigned message
     // against on-chain margin, capabilities, token/rent and withdrawal rules.
-    await simulateIntent(rpc, unsignedTransaction, state.slot, kind === 'transfer' && body.action === 'withdraw')
-    store.claim(authority, height, expiry, { kind, blockhash: lifetime.blockhash, message: message(tx) })
+    await simulateIntent(
+      rpc,
+      unsignedTransaction,
+      state.slot,
+      kind === 'transfer' && body.action === 'withdraw',
+    )
+    store.claim(authority, height, expiry, {
+      kind,
+      evidence,
+      blockhash: lifetime.blockhash,
+      message: message(tx),
+    })
     return c.json({ ...bundle, requiredSigners: Object.keys(tx.signatures), expiry, unsignedTransaction })
   })
   return routes

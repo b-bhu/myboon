@@ -5,10 +5,17 @@ import {
   MarginType,
   OrderFlags,
   Side,
+  baseLots,
+  ticks,
+  getPhoenixConditionalOrdersAddress,
+  PHOENIX_PROGRAM_ADDRESS,
   flight,
   type ExchangeMarketSnapshot,
   type OrderbookView,
 } from '@ellipsis-labs/rise'
+import { createSolanaRpc } from '@solana/kit'
+import { entry, triggerOrders } from './protection.js'
+import { collectionBytes, checkCapacity, collectionState, type Evidence } from './conditional-state.js'
 import { z } from 'zod'
 import { type Account, check, fresh, registeredBuilder, type snapshot } from './accounts.js'
 import { parseUsdcAmountAtomic } from './request.js'
@@ -22,6 +29,11 @@ const dollars = z
     const a = parseUsdcAmountAtomic(v)
     return a !== null && a <= BigInt(Number.MAX_SAFE_INTEGER)
   })
+const marketPrice = z
+  .string()
+  .max(40)
+  .regex(/^\d+(?:\.\d{1,18})?$/)
+  .refine((v) => Number(v) > 0)
 const index = z.number().int().min(0).max(255)
 export const intentSchema = z
   .object({
@@ -34,11 +46,11 @@ export const intentSchema = z
     marginUsdc: dollars.optional(),
     leverage: z.number().positive().optional(),
     notionalUsd: dollars.optional(),
-    limitPrice: dollars.optional(),
+    limitPrice: marketPrice.optional(),
     slippageBps: z.number().int().min(0).max(9999).optional(),
     reduceOnly: z.boolean().default(false),
-    takeProfit: dollars.optional(),
-    stopLoss: dollars.optional(),
+    takeProfit: marketPrice.optional(),
+    stopLoss: marketPrice.optional(),
   })
   .strict()
 export type Intent = z.infer<typeof intentSchema>
@@ -74,7 +86,9 @@ export function selectAccount(accounts: Account[], i: Intent) {
     return { index: current.subaccountIndex, current, cross }
   }
   check(!i.reduceOnly, 'MISSING_POSITION_ACCOUNT')
-  const free = accounts.find((a) => a.subaccountIndex > 0 && idle(a) && a.depositedUsdc === 0 && a.equityUsd === 0)
+  const free = accounts.find(
+    (a) => a.subaccountIndex > 0 && idle(a) && a.depositedUsdc === 0 && a.equityUsd === 0,
+  )
   let n = 1
   while (accounts.some((a) => a.subaccountIndex === n)) n++
   check(free || n <= 255, 'NO_FREE_SUBACCOUNT')
@@ -153,7 +167,11 @@ export async function fundChild(
   n: number,
   amount: bigint,
 ) {
-  const traderAccount = await client.pda.getTraderAddress({ authority, traderPdaIndex: 0, subaccountIndex: n })
+  const traderAccount = await client.pda.getTraderAddress({
+    authority,
+    traderPdaIndex: 0,
+    subaccountIndex: n,
+  })
   return [
     buildReallocTraderIx({ payer: authority, trader: authority, traderAccount }),
     await client.ixs.buildTransferCollateral({
@@ -172,6 +190,7 @@ export function preview(
   market: ExchangeMarketSnapshot,
   book: OrderbookView,
   feeBps: number,
+  mark?: { markPrice: number | null; receivedAt: number },
 ) {
   const { index, current, cross } = selectAccount(state.accounts, i)
   check(state.authority === i.authority, 'AUTHORITY_MISMATCH')
@@ -200,14 +219,8 @@ export function preview(
   const top = levels[0]?.[0]
   check(top > 0 && Number.isFinite(top), 'NO_QUOTE')
   const reference = limit ? Number(i.limitPrice) : top
-  const rawTicks = (reference * 1e6) / (tick * scale)
-  const bound = limit
-    ? Math.round(rawTicks)
-    : buy
-      ? Math.floor(rawTicks * (1 + i.slippageBps! / 10000) + 1e-8)
-      : Math.ceil(rawTicks * (1 - i.slippageBps! / 10000) - 1e-8)
-  check(Number.isSafeInteger(bound) && bound > 0 && (!limit || Math.abs(rawTicks - bound) < 1e-7), 'OFF_TICK')
-  const price = (bound * tick * scale) / 1e6
+  const pricing = entry(i, market, top)
+  const price = Number(pricing.priceUsd)
   const existing = current?.positions.find((p) => p.symbol === i.symbol)
   let lots: number,
     allocation = 0
@@ -235,8 +248,7 @@ export function preview(
       check(i.marginUsdc && i.leverage && i.leverage >= 1 && !i.notionalUsd, 'ISOLATED_SIZE')
       allocation = Number(i.marginUsdc)
     } else check(i.notionalUsd && !i.leverage && !i.marginUsdc, 'CROSS_SIZE')
-    const target = isolated ? allocation * i.leverage! : Number(i.notionalUsd)
-    lots = Math.floor((target * scale) / reference + 1e-10)
+    lots = pricing.lots()
   }
   check(Number.isSafeInteger(lots) && lots > 0, 'BELOW_ONE_LOT')
   const quantity = lots / scale,
@@ -247,11 +259,27 @@ export function preview(
       levels.filter(([p]) => (buy ? p <= price : p >= price)).reduce((a, [, q]) => a + q, 0) >= quantity,
       'INSUFFICIENT_DEPTH',
     )
-  const validExit = (v: string, sign: number) =>
-    (Number(v) - reference) * sign * (buy ? 1 : -1) > 0 &&
-    Math.abs((Number(v) * 1e6) / (scale * tick) - Math.round((Number(v) * 1e6) / (scale * tick))) < 1e-7
-  check((!i.takeProfit || validExit(i.takeProfit, 1)) && (!i.stopLoss || validExit(i.stopLoss, -1)), 'EXIT_PRICE')
-  check(!i.takeProfit && !i.stopLoss, 'ATTACHED_EXITS_UNSUPPORTED')
+  const protection =
+    i.takeProfit || i.stopLoss
+      ? pricing.protection(index, lots, current, !limit || crossing, mark)
+      : ('none' as const)
+  if (protection !== 'none') {
+    check(
+      Number.isSafeInteger(market.assetId) && market.assetId >= 0 && market.assetId <= 0xffffffff,
+      'MARKET_UNAVAILABLE',
+    )
+    check(
+      Number.isFinite(market.makerFee) &&
+        Number.isFinite(market.takerFee) &&
+        Number.isInteger(feeBps) &&
+        feeBps <= 10000,
+      'FEES_UNAVAILABLE',
+    )
+    check(
+      levels.every(([p, q]) => Number.isFinite(q) && q > 0 && Number.isFinite(p) && p > 0),
+      'NO_QUOTE',
+    )
+  }
   const maxNotional = quantity * Math.max(price, reference, top)
   const exchangeFeeUsd = notional * (crossing ? market.takerFee : market.makerFee)
   const builderFeeUsd = (notional * feeBps) / 10000
@@ -265,7 +293,10 @@ export function preview(
   const cap = leverageAt(market.leverageTiers, prior + lots)
   const required = cap > 0 ? maxNotional / cap : null
   if (!i.reduceOnly) {
-    check(market.leverageTiers.length && required !== null && (!isolated || i.leverage! <= cap), 'LEVERAGE_TIER')
+    check(
+      market.leverageTiers.length && required !== null && (!isolated || i.leverage! <= cap),
+      'LEVERAGE_TIER',
+    )
     check(
       cross.availableMarginUsd !== null &&
         cross.availableMarginUsd >= (isolated ? allocation : required + reserve),
@@ -294,7 +325,7 @@ export function preview(
     price,
     allocation,
     notional,
-    protection: 'none',
+    protection,
     currentLiquidationPrice: i.reduceOnly
       ? Number(current?.margin?.positions[i.symbol]?.liquidationPrice?.ui) > 0
         ? Number(current?.margin?.positions[i.symbol]?.liquidationPrice.ui)
@@ -327,7 +358,14 @@ export async function order(up: PhoenixUpstream, state: State, i: Intent, loadBu
   const [book, builder] = await Promise.all([client.api.orderbook().getOrderbook(symbol), loadBuilder(up)])
   const market = client.exchange.market(symbol)
   check(market, 'UNKNOWN_MARKET')
-  const p = preview(state, i, market, book, builder.feeBps)
+  const active =
+    i.orderType === 'market' ||
+    (i.side === 'long'
+      ? Number(i.limitPrice) >= book.asks[0]?.[0]
+      : Number(i.limitPrice) <= book.bids[0]?.[0])
+  const mark =
+    (i.takeProfit || i.stopLoss) && active ? (await up.getMarketStats([symbol])).get(symbol) : undefined
+  const p = preview(state, i, market, book, builder.feeBps, mark)
   const account = { authority, traderPdaIndex: 0, traderSubaccountIndex: p.index }
   const instructions = []
   if (p.create)
@@ -350,29 +388,99 @@ export async function order(up: PhoenixUpstream, state: State, i: Intent, loadBu
   }
   const input = { ...account, symbol }
   const price = p.price.toFixed(Math.max(0, 6 - market.baseLotsDecimals))
-  const ix =
-    i.orderType === 'market'
-      ? await client.ixs.buildPlaceMarketOrder({
-          ...input,
-          orderPacket: await client.orderPackets.buildMarketOrderPacket({ ...packet, priceLimitUsd: price }),
-        })
-      : await client.ixs.buildPlaceLimitOrder({
-          ...input,
-          orderPacket: await client.orderPackets.buildLimitOrderPacket({ ...packet, priceUsd: price }),
-        })
   const trader = await client.pda.getTraderAddress({ authority, traderPdaIndex: 0, subaccountIndex: p.index })
-  const routed = [serializeSdkInstruction(ix)]
-  check(
-    routed.some(
-      (row) =>
-        row.programId === flight.FLIGHT_PROGRAM_ADDRESS &&
-        row.keys.some((k) => k.pubkey === trader) &&
-        row.keys.some((k) => k.pubkey === builder.trader),
-    ),
-    'FLIGHT_ATTRIBUTION_UNVERIFIED',
-    503,
-  )
-  instructions.push(ix)
+  const plan = p.protection
+  let evidence: Evidence | undefined
+  let createCollection = false,
+    collectionRentLamports = '0'
+  const orders = []
+  if (plan !== 'none') {
+    const collection = await getPhoenixConditionalOrdersAddress({ traderAccount: trader })
+    const rpc = createSolanaRpc(up.config.rpcUrl)
+    const c = await collectionState(rpc, trader, collection, state.slot)
+    const priorIds = checkCapacity(
+      c,
+      plan,
+      state.accounts.find((a) => a.subaccountIndex === p.index),
+    )
+    evidence = { plan, trader, collection, priorIds }
+    createCollection = !c
+    if (createCollection) {
+      const capacity = 32
+      const [rent, payer] = await Promise.all([
+        rpc.getMinimumBalanceForRentExemption(BigInt(collectionBytes(capacity))).send(),
+        rpc.getBalance(authority, { commitment: 'confirmed', minContextSlot: BigInt(state.slot) }).send(),
+      ])
+      fresh(Number(payer.context.slot), state.head)
+      check(rent > 0n && payer.value > rent, 'INSUFFICIENT_RENT')
+      collectionRentLamports = String(rent)
+      instructions.push(await client.ixs.buildCreateConditionalOrdersAccount({ ...account, capacity }))
+    }
+    const triggers = triggerOrders(plan)
+    const numBaseLots = baseLots(BigInt(plan.lots)),
+      priceInTicks = ticks(BigInt(plan.entryTicks))
+    if (i.orderType === 'market') {
+      const params = await client.orderPackets.buildMarketOrderPacket({
+        ...packet,
+        priceLimitUsd: plan.entryUsd,
+      })
+      orders.push(
+        await client.ixs.buildPlaceMarketOrder({
+          ...input,
+          orderPacket: { ...params, numBaseLots, priceInTicks, minBaseLotsToFill: numBaseLots },
+        }),
+        await client.ixs.buildPlacePositionConditionalOrder({
+          ...input,
+          ...triggers,
+          sizeBaseLots: numBaseLots,
+        }),
+      )
+    } else {
+      const params = await client.orderPackets.buildLimitOrderPacket({ ...packet, priceUsd: plan.entryUsd })
+      orders.push(
+        await client.ixs.buildPlaceLimitOrderWithConditionals({
+          ...input,
+          ...triggers,
+          orderPacket: { ...params, __kind: 'Limit', numBaseLots, priceInTicks },
+        }),
+      )
+    }
+  } else {
+    orders.push(
+      i.orderType === 'market'
+        ? await client.ixs.buildPlaceMarketOrder({
+            ...input,
+            orderPacket: await client.orderPackets.buildMarketOrderPacket({
+              ...packet,
+              priceLimitUsd: price,
+            }),
+          })
+        : await client.ixs.buildPlaceLimitOrder({
+            ...input,
+            orderPacket: await client.orderPackets.buildLimitOrderPacket({ ...packet, priceUsd: price }),
+          }),
+    )
+  }
+  // Flight owner proxy prefix (6 accounts) followed by Phoenix inner accounts.
+  // Conditional orders append wallet, collection and system program after the spline.
+  for (const ix of orders) {
+    const row = serializeSdkInstruction(ix)
+    const keys = row.keys.map((k) => k.pubkey)
+    check(
+      row.programId === flight.FLIGHT_PROGRAM_ADDRESS &&
+        keys[1] === PHOENIX_PROGRAM_ADDRESS &&
+        keys[2] === builder.authority &&
+        keys[3] === builder.trader &&
+        keys[5] === authority &&
+        keys[10] === trader &&
+        (!evidence ||
+          (keys.at(ix === orders.at(-1) ? -5 : -2) === market.marketPubkey &&
+            (ix !== orders.at(-1) || keys.at(-2) === evidence.collection))),
+      'FLIGHT_ATTRIBUTION_UNVERIFIED',
+      503,
+    )
+    instructions.push(ix)
+  }
   if (i.reduceOnly && p.index)
     instructions.push(
       await client.ixs.buildTransferCollateralChildToParent({
@@ -381,5 +489,24 @@ export async function order(up: PhoenixUpstream, state: State, i: Intent, loadBu
         childSubaccountIndex: p.index,
       }),
     )
-  return { account, preview: p, builder, ...sdkInstructionBuilderResponse('order', 'flight', instructions) }
+  const details = evidence
+    ? {
+        ...p,
+        protection: {
+          ...evidence.plan,
+          trader,
+          collection: evidence.collection,
+          feePayer: authority,
+          createCollection,
+          collectionRentLamports,
+        },
+      }
+    : p
+  return {
+    account,
+    preview: details,
+    builder,
+    evidence,
+    ...sdkInstructionBuilderResponse('order', 'flight', instructions),
+  }
 }

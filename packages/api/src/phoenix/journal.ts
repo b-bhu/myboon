@@ -1,3 +1,4 @@
+import type { Evidence } from './conditional-state.js'
 import { DatabaseSync } from 'node:sqlite'
 import { check } from './accounts.js'
 
@@ -8,12 +9,17 @@ export class Journal {
   constructor(path: string) {
     this.db = new DatabaseSync(path)
     this.db.exec(
+      'CREATE TABLE IF NOT EXISTS phoenix_protection (authority TEXT, signature TEXT, evidence TEXT, PRIMARY KEY(authority,signature))',
+    )
+    this.db.exec(
       'PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS phoenix_intent (authority TEXT PRIMARY KEY, expiry INTEGER, payload TEXT)',
     )
   }
   claim(authority: string, height: number, expiry: number, payload: Pending) {
     this.db
-      .prepare("DELETE FROM phoenix_intent WHERE expiry < ? AND COALESCE(json_extract(payload,'$.submitted'),0)=0")
+      .prepare(
+        "DELETE FROM phoenix_intent WHERE expiry < ? AND COALESCE(json_extract(payload,'$.submitted'),0)=0",
+      )
       .run(height)
     check(
       this.db
@@ -41,6 +47,26 @@ export class Journal {
       .prepare('DELETE FROM phoenix_intent WHERE authority=? AND payload=?')
       .run(authority, JSON.stringify(prior))
   }
+  record(authority: string, signature: string, evidence: Evidence) {
+    this.db
+      .prepare('INSERT OR IGNORE INTO phoenix_protection VALUES (?,?,?)')
+      .run(authority, signature, JSON.stringify(evidence))
+  }
+  evidence(authority: string, signature: string): Evidence | undefined {
+    const row = this.db
+      .prepare('SELECT evidence FROM phoenix_protection WHERE authority=? AND signature=?')
+      .get(authority, signature)
+    return row ? JSON.parse(String(row.evidence)) : undefined
+  }
+  observe(authority: string, signature: string, prior: Evidence, id: string, slot: number) {
+    const observed = { id, slot }
+    return (
+      this.db
+        .prepare('UPDATE phoenix_protection SET evidence=? WHERE authority=? AND signature=? AND evidence=?')
+        .run(JSON.stringify({ ...prior, observed }), authority, signature, JSON.stringify(prior)).changes ===
+      1
+    )
+  }
   close() {
     this.db.close()
   }
@@ -52,4 +78,5 @@ export type Pending = {
   signature?: string
   submitted?: boolean
   code?: string
+  evidence?: Evidence
 }

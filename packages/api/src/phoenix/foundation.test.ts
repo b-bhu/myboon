@@ -8,6 +8,7 @@ import {
   OrderFlags,
   Side,
   flight,
+  PHOENIX_PROGRAM_ADDRESS,
 } from '@ellipsis-labs/rise'
 import { sdkAuthority } from './sdk.js'
 import { activationStatus, snapshot } from './accounts.js'
@@ -74,7 +75,14 @@ const m = {
   takerFee: 0.00035,
   assetId: 1,
   isolatedOnly: false,
-  riskFactors: { maintenance: 50, backstop: 25, highRisk: 75, cancelOrder: 90, upnl: 80, upnlForWithdrawals: 50 },
+  riskFactors: {
+    maintenance: 50,
+    backstop: 25,
+    highRisk: 75,
+    cancelOrder: 90,
+    upnl: 80,
+    upnlForWithdrawals: 50,
+  },
   leverageTiers: [{ maxSizeBaseLots: 10000n, maxLeverage: 40, limitOrderRiskFactor: 10000 }],
 } as ExchangeMarketSnapshot
 const book: OrderbookView = { slot: 100, symbol: 'BTC', asks: [[45100, 1]], bids: [[45090, 1]] }
@@ -127,7 +135,7 @@ test('idle selection excludes residual collateral, partial fills, orders and tri
   }
   assert.equal(selectAccount(state([row(), row(1, 0)]).accounts, base).index, 1)
 })
-test('tier, stale, unsupported protection, insufficient funds and tick checks', () => {
+test('tier, stale, protection validation, insufficient funds and tick checks', () => {
   const long = preview(state(), base, m, book, 1)
   assert.ok(
     long.projectedLiquidationPrice &&
@@ -142,11 +150,17 @@ test('tier, stale, unsupported protection, insufficient funds and tick checks', 
   assert.throws(() => preview(state(), base, { ...m, leverageTiers: [] }, book, 1), /TIER/)
   assert.throws(() => preview(state(), cross, { ...m, isolatedOnly: true }, book, 1), /ISOLATED_ONLY/)
   assert.throws(() => preview(state([row(0, 80)]), base, m, book, 1), /INSUFFICIENT_MARGIN/)
-  assert.throws(() => preview(state(), { ...base, takeProfit: '46000' }, m, book, 1), /ATTACHED_EXITS_UNSUPPORTED/)
+  assert.throws(() => preview(state(), { ...base, takeProfit: '46000' }, m, book, 1), /MARK_UNAVAILABLE/)
   assert.throws(() => preview(state(), { ...base, stopLoss: '46000' }, m, book, 1), /EXIT_PRICE/)
   assert.throws(
     () =>
-      preview(state(), { ...base, orderType: 'limit', slippageBps: undefined, limitPrice: '44500.2' }, m, book, 1),
+      preview(
+        state(),
+        { ...base, orderType: 'limit', slippageBps: undefined, limitPrice: '44500.2' },
+        m,
+        book,
+        1,
+      ),
     /OFF_TICK/,
   )
 })
@@ -224,10 +238,14 @@ test('standard registration and authenticated referral submit, timeout cannot fa
     } as typeof tx)
     expected = getSignatureFromTransaction(getTransactionDecoder().decode(Buffer.from(signed, 'base64')))
     if (kind === 'referral')
-      assert.equal((await submitRegistration(up, j, authority, p, signed, 'Bearer fixture')).signature, expected)
+      assert.equal(
+        (await submitRegistration(up, j, authority, p, signed, 'Bearer fixture')).signature,
+        expected,
+      )
     else await assert.rejects(submitRegistration(up, j, authority, p, signed), /RECONCILE/)
     assert.equal(
-      (await submitRegistration(up, j, authority, j.read(authority)!.payload, signed, 'Bearer fixture')).signature,
+      (await submitRegistration(up, j, authority, j.read(authority)!.payload, signed, 'Bearer fixture'))
+        .signature,
       expected,
     )
     const expired = height + 81
@@ -304,9 +322,18 @@ test('both directions and order types route via Flight, isolated close sweeps on
     return {
       ...ix(flight.FLIGHT_PROGRAM_ADDRESS),
       accounts: [
-        { address: trader, role: 1 },
-        { address: authority, role: 3 },
-      ],
+        authority,
+        PHOENIX_PROGRAM_ADDRESS,
+        authority,
+        trader,
+        authority,
+        authority,
+        authority,
+        authority,
+        authority,
+        authority,
+        authority,
+      ].map((address) => ({ address, role: 1 })),
     }
   }
   const capture = (args: Args) => {
@@ -365,12 +392,16 @@ test('both directions and order types route via Flight, isolated close sweeps on
             ),
           )
           assert.equal((result.instructions[3] as { programId: string }).programId, life.blockhash)
-          assert.equal((result.instructions[4] as { programId: string }).programId, flight.FLIGHT_PROGRAM_ADDRESS)
+          assert.equal(
+            (result.instructions[4] as { programId: string }).programId,
+            flight.FLIGHT_PROGRAM_ADDRESS,
+          )
         }
         const args = calls.at(-2)!
         assert.equal(args.side, side === 'long' ? Side.Bid : Side.Ask)
         assert.equal(args.orderFlags, OrderFlags.None)
-        if (orderType === 'market') assert.equal(args.priceLimitUsd, side === 'long' ? '45325.00' : '44865.00')
+        if (orderType === 'market')
+          assert.equal(args.priceLimitUsd, side === 'long' ? '45325.00' : '44865.00')
         else assert.equal(args.priceUsd, '45095.00')
         assert.equal(calls.at(-1)?.traderSubaccountIndex, result.preview.index)
         assert.equal(result.preview.settlement, orderType === 'market' ? 'direct' : 'pending')
@@ -382,7 +413,14 @@ test('both directions and order types route via Flight, isolated close sweeps on
   const close = await order(
     up,
     active,
-    { ...base, marginUsdc: undefined, leverage: undefined, reduceOnly: true, side: 'short', subaccountIndex: 1 },
+    {
+      ...base,
+      marginUsdc: undefined,
+      leverage: undefined,
+      reduceOnly: true,
+      side: 'short',
+      subaccountIndex: 1,
+    },
     builder,
   )
   assert.equal(calls.at(-3)?.orderFlags, OrderFlags.ReduceOnly)
@@ -520,7 +558,10 @@ test('withdrawal ignores escrow, enforces cooldown and requires affirmative prog
   assert.throws(() => checkWithdrawal({ ...portfolio, withdrawalsAvailable: false }, 1n), /PAUSED/)
   assert.throws(
     () =>
-      checkWithdrawal({ ...portfolio, accounts: [{ ...portfolio.accounts[0], cooldownStatus: undefined }] }, 1n),
+      checkWithdrawal(
+        { ...portfolio, accounts: [{ ...portfolio.accounts[0], cooldownStatus: undefined }] },
+        1n,
+      ),
     /UNAVAILABLE/,
   )
   const signedWire = wire(compile(authority, [], life))
