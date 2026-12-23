@@ -116,28 +116,23 @@ const money=n=>n.toLocaleString('en-US',{style:'currency',currency:'USD'})
 const amount=n=>hidden?'••••':money(n)
 const detail=(name,value)=>`<div class="detail"><span>${name}</span><b>${value}</b></div>`
 const periods=['1D','1W','1M','3M','1Y','All']
-const days=[1,7,30,90,365,490]
-const moves=[42.18,86.85,129.26,240.10,405.13,547.06]
 const now=Date.now()
+const days=[1,7,30,90,365,(now-Date.UTC(2020,3,10))/86400000]
+$('solMark').innerHTML=mark('SOL')
 let points=[]
 function inspect(i){
   point=Math.max(0,Math.min(72,i))
   const {x,y,value}=points[point],delta=value-points[0].value
   const t=new Date(now-(72-point)/72*days[period]*86400000)
-  const date=point===72?['Today','Past week','Past month','Past 3 months','Past year','All time'][period]:t.toLocaleString('en-US',period===0?{hour:'numeric',minute:'2-digit'}:{month:'short',day:'numeric',year:'numeric'})
-  roll($('total'),amount(value))
-  $('change').textContent=hidden?'••••':(delta>=0?'+':'')+money(delta)+'  ('+(delta/points[0].value*100).toFixed(2)+'%)'
+  const date=t.toLocaleString('en-US',period===0?{hour:'numeric',minute:'2-digit'}:{month:'short',day:'numeric',year:'numeric'})
+  $('solClose').textContent=money(value)
+  $('change').textContent=(delta>=0?'+':'')+(delta/points[0].value*100).toFixed(2)+'%'
   $('change').style.color=delta<0?'var(--vermillion)':'var(--viridian)'
-  const part=allocation()
-  roll($('miniTotal'),amount(value))
-  $('miniChange').textContent=hidden?'':part?weight(part):(delta>=0?'+':'')+(delta/points[0].value*100).toFixed(2)+'%'
-  $('miniChange').style.color=part?part.color:$('change').style.color
-  $('miniPortfolio').setAttribute('aria-label',(part?.name||'Portfolio')+' '+amount(value)+'. Return to overview')
-  $('time').textContent=date
+  $('solPriceTime').textContent=point===72?'':date
   $('dot').setAttribute('cx',x);$('dot').setAttribute('cy',curve[point]??y)
   $('cursor').setAttribute('d',point===72?'':`M${x} 0V106`)
   $('chart').setAttribute('aria-valuenow',point)
-  $('chart').setAttribute('aria-valuetext',date+' '+amount(value))
+  $('chart').setAttribute('aria-valuetext','SOL price '+date+' '+money(value))
 }
 $('periods').onclick=e=>{if(e.target.tagName==='BUTTON'){period=periods.indexOf(e.target.textContent);plot()}}
 const chart=$('chart')

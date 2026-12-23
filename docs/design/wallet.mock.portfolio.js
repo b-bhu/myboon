@@ -37,29 +37,20 @@ function groupHoldings(){
   return grouped.map((g,i)=>({...g,color:assetColors[g.name]||['#f78ead','#77d6be','#ebaa62'][i%3]}))
 }
 
-// Give each piece a different sample history while keeping the aggregate
-// identical in both lenses at every scrub point.
-function historySeries(row){
-  const v=moves[period],noise=i=>Math.sin(i*.33+period)*.12+Math.cos(i*.81)*.06+Math.sin(i*3.53)*.052+Math.cos(i*.107)*.23
-  const selected=parts.filter(p=>(lens==='By protocol'?p.location:p.asset)===row?.name)
-  const share=row?row.value/total:1
+// Illustrative USD market prices, independent of the portfolio and allocation.
+function solPriceSeries(){
+  const change=[2.78,-4.21,8.34,13.75,-12.24,47.8][period]
+  const start=150/(1+change/100)
   return Array.from({length:73},(_,i)=>{
     const t=i/72
-    const sum=total-v*(1-t)+v*(noise(i)-(1-t)*noise(0)-t*noise(72))
-    if(!row)return sum
-    const offset=p=>{
-      const seed=p.asset.charCodeAt(0)+p.location.charCodeAt(1)*7
-      const wave=x=>.6*Math.cos(seed*.7+x*.17)+.32*Math.sin(seed+x*.42)+.16*Math.sin(seed*3+x*1.25)
-      return p.usd*v/total*(wave(i)-wave(72)+1.3*Math.sin(seed)*(1-t))*.48
-    }
-    const drift=items=>items.reduce((n,p)=>n+offset(p),0)
-    return (sum-drift(parts))*share+drift(selected)
+    const wave=.19*Math.sin(i*.21+period)+.097*Math.sin(i*.93)+.055*Math.sin(i*2.4)+.045*Math.cos(i*1.57+period)
+    return start+(150-start)*t+Math.abs(150-start)*Math.sin(t*Math.PI)*wave
   })
 }
 let curve=[],frame
 function plot(){
-  const row=allocation()
-  const series=historySeries(row)
+  const series=solPriceSeries()
+  $('chart').style.setProperty('--trend',series[72]<series[0]?'var(--vermillion)':'var(--viridian)')
   const min=Math.min(...series),max=Math.max(...series)
   points=series.map((value,i)=>({x:6+i*348/72,y:94-82*(value-min)/(max-min||1),value}))
   const start=curve,started=performance.now()
@@ -74,7 +65,7 @@ function plot(){
     if(t<1)frame=requestAnimationFrame(draw)
   }
   $('periods').querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',period===i))
-  $('chart').setAttribute('aria-label',(row?.name||'Portfolio')+' history')
+  $('chart').setAttribute('aria-label','SOL price in USD · '+periods[period])
   inspect(72)
   draw(started)
 }
@@ -84,8 +75,10 @@ function showAllocation(name){
   const row=allocation()
   const color=row?.color||'var(--viridian)'
   $('portfolio').style.setProperty('--scope',color)
-  $('scope').textContent=row?row.name+' · '+weight(row):'Portfolio'
-  $('scope').classList.toggle('specific',!!row)
+  $('scope').textContent='Portfolio'
+  roll($('total'),amount(total))
+  roll($('miniTotal'),amount(total))
+  $('miniPortfolio').setAttribute('aria-label','Portfolio '+amount(total)+'. Return to overview')
   $('unpin').hidden=!row||!!slide
   $('mix').classList.toggle('focused',!!row)
   const targets=lens==='By asset'?$('positions').querySelectorAll('.solRow,#assetPositions'):$('positions').children
@@ -97,7 +90,7 @@ function showAllocation(name){
     fold.classList.toggle('highlight',r===row)
     fold.querySelector('.pinValue')?.setAttribute('aria-pressed',r.name===pinned)
   })
-  plot()
+  if(!points.length)plot()
 }
 function list(){
   clearTimeout(slide?.timer)
@@ -185,7 +178,7 @@ function bindPortfolio(){
 function bindPortfolioScroll(){
   const view=$('portfolio'),hero=$('overview'),mini=$('miniPortfolio')
   const heading=hero.querySelector('.heading'),periods=$('periods')
-  const total=$('total'),change=$('change'),graph=$('chart')
+  const total=$('total'),quote=$('solQuote'),graph=$('chart')
   const grid=graph.querySelector('path'),dot=$('dot')
   const clamp=n=>Math.max(0,Math.min(1,n))
   let distance=0,paused=false,saved=0,mouse=null,skipClick=false
@@ -208,7 +201,8 @@ function bindPortfolioScroll(){
       node.style.transform=motion?'translate('+x+'px,'+(drift-top*shrink)+'px) scale('+scale+')':''
     }
     move(total,exit*55,22,1-.27*shrink-.23*exit)
-    move(change,0,34,1-.1*shrink)
+    move(quote,0,34,1-.1*shrink)
+    quote.classList.toggle('compact',motion&&shrink>.38)
     if(motion){
       const width=1-.60*(1-(1-shrink)**2)
       const height=1-.55*shrink
@@ -220,7 +214,7 @@ function bindPortfolioScroll(){
     heading.inert=progress>.2
     periods.inert=progress>.32
     grid.style.opacity=dot.style.opacity=1-shrink
-    graph.style.opacity=change.style.opacity=1-clamp(exit*1.8)
+    graph.style.opacity=quote.style.opacity=1-clamp(exit*1.8)
     graph.inert=exit>.54
     total.style.opacity=1-clamp(exit*1.35)
     $('phone').style.setProperty('--compact',compact)

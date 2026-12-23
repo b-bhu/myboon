@@ -12,15 +12,19 @@
 <body data-page="Wallet">
 <main id="phone">
   <header><img alt="MyBoon" src="ref/wordmark.png"><span class="demo">Demo wallet</span>
-    <button id="miniPortfolio" inert aria-label="Return to portfolio overview"><span id="miniTotal" class="rolling"></span><small id="miniChange"></small></button>
+    <button id="miniPortfolio" inert aria-label="Return to portfolio overview"><span id="miniTotal" class="rolling"></span></button>
     <button id="history" aria-label="Recent activity" data-icon="history"></button>
   </header>
   <div id="workspace">
     <section id="portfolio" aria-label="Portfolio">
       <div id="overview">
-      <div class="heading"><h1 id="scope">Portfolio</h1><button id="unpin" hidden aria-label="Show full portfolio">×</button><button id="privacy" aria-label="Hide balances" data-icon="eye"></button><span id="time">Today</span></div>
-      <div id="total" class="rolling"></div><div id="change"></div>
-      <div id="chartBox"><svg id="chart" viewBox="0 0 360 106" preserveAspectRatio="none" tabindex="0" role="slider" aria-label="Portfolio history" aria-valuemin="0" aria-valuemax="72">
+      <div class="heading"><h1 id="scope">Portfolio</h1><button id="unpin" hidden aria-label="Clear allocation focus">×</button><button id="privacy" aria-label="Hide balances" data-icon="eye"></button><span id="time">Current value</span></div>
+      <div id="total" class="rolling"></div>
+      <div id="solQuote">
+        <span id="solMark" aria-hidden="true"></span><strong>SOL price</strong>
+        <small id="solPriceTime"></small><b id="solClose"></b><span id="change"></span>
+      </div>
+      <div id="chartBox"><svg id="chart" viewBox="0 0 360 106" preserveAspectRatio="none" tabindex="0" role="slider" aria-label="SOL price in USD" aria-valuemin="0" aria-valuemax="72">
         <defs><linearGradient id="shade" x2="0" y2="1"><stop stop-color="var(--viridian)" stop-opacity=".25"/><stop offset="1" stop-color="var(--viridian)" stop-opacity="0"/></linearGradient></defs>
         <path d="M0 19H360M0 53H360M0 87H360" stroke="var(--border)" stroke-dasharray="2 5" opacity=".6"/>
         <path id="area" fill="url(#shade)"/><path id="trace" fill="none" stroke="var(--viridian)" stroke-width="2.5" stroke-linejoin="round"/>
