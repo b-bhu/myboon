@@ -65,6 +65,7 @@ import {
   findCandleIndexByTime,
   isViewportAtLiveEdge,
   panViewport,
+  rebaseHistoryAnchor,
   reconcileViewportForCandles,
   toMarketChartViewport,
   zoomViewport,
@@ -401,6 +402,19 @@ export function MarketChart({
         minimumVisibleCandles,
       },
     );
+    // A page can arrive while a gesture is still reporting cumulative
+    // translation. Its anchors and the pending frame use the old indices.
+    const first = previousCandles[0];
+    if (first && candles[0]?.timeMs < first.timeMs) {
+      const offset = findCandleIndexByTime(candles, first.timeMs);
+      if (offset) {
+        const shift = (anchor: IndexViewport) => rebaseHistoryAnchor(anchor, offset);
+        panStartViewportRef.current = shift(panStartViewportRef.current);
+        timeAxisStartViewportRef.current = shift(timeAxisStartViewportRef.current);
+        pinchStartRef.current.viewport = shift(pinchStartRef.current.viewport);
+        if (scheduledViewportRef.current) scheduledViewportRef.current = shift(scheduledViewportRef.current);
+      }
+    }
     previousCandlesRef.current = candles;
     commitViewport(nextViewport);
 
@@ -443,6 +457,7 @@ export function MarketChart({
       status.kind !== 'ready'
       || !hasMoreHistory
       || isLoadingHistory
+      || Math.floor(viewportRef.current.start) > historyLoadThreshold
       || publicViewport.visibleStartIndex > historyLoadThreshold
     ) {
       return;
