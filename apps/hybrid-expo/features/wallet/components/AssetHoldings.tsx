@@ -46,8 +46,8 @@ type Props = {
   toggle?: (id: string) => void;
   meta: ReadonlyMap<string, MeteoraPoolMeta>;
   truncated: boolean;
-  stale: boolean;
-  loading: boolean;
+  stale: ReadonlySet<WalletProtocolId>;
+  refreshing: ReadonlySet<WalletProtocolId>;
   hidden: boolean;
   identity: string;
   renderTokens?: (items: Holding[], open?: (item: Holding) => void) => ReactNode;
@@ -67,7 +67,7 @@ export function AssetHoldings({
   toggle,
   truncated,
   stale,
-  loading,
+  refreshing,
   hidden,
   identity,
   renderTokens,
@@ -104,11 +104,13 @@ export function AssetHoldings({
     }
   }, [identity, model, selectedKey, selectedSource]);
 
+  const loading = refreshing.size > 0;
+  const blocked = (id: WalletProtocolId) => stale.has(id) || refreshing.has(id);
   const openAsset = (item: Holding) => {
     const asset = model?.assets.find((candidate) => candidate.item.assetKey === item.assetKey);
     if (!asset) return;
     const only = asset.sources.length === 1 ? asset.sources[0] : undefined;
-    if (only?.id === 'spot' && asset.wallet && only.availableRaw !== null && !stale && !loading) {
+    if (only?.id === 'spot' && asset.wallet && only.availableRaw !== null && !blocked('spot')) {
       onWalletToken(asset.wallet);
       return;
     }
@@ -118,7 +120,7 @@ export function AssetHoldings({
   };
 
   const canUseSource = (asset: Asset, source: Contribution) => {
-    if (stale || loading) return false;
+    if (blocked(source.id)) return false;
     if (source.id === 'spot') return !!asset.wallet && source.availableRaw !== null;
     if (source.usd === null) return false;
     // The planner owns Phoenix's spendable balance check. Collateral is only a
@@ -130,7 +132,7 @@ export function AssetHoldings({
   };
 
   const openSource = (asset: Asset, source: Contribution) => {
-    if (stale || loading) return;
+    if (blocked(source.id)) return;
     if (source.id !== 'meteora' && !canUseSource(asset, source)) return;
     if (source.id === 'spot' && asset.wallet) {
       selectKey(null);
@@ -171,7 +173,6 @@ export function AssetHoldings({
   return (
     <View style={{ gap: 10 }}>
       {loading && <Text style={h.note}>Refreshing asset sources…</Text>}
-      {stale && <Link press={onRetry}>Source values may be stale · Retry</Link>}
       {truncated && <Text style={h.note}>Some source coverage is incomplete.</Text>}
       {renderTokens ? (
         renderTokens(model?.assets.map((asset) => asset.item) ?? [], openAsset)
@@ -284,7 +285,7 @@ export function AssetHoldings({
                   </Text>
                   {selectedContribution.id === 'meteora' && selectedContribution.position ? (
                     <Link
-                      disabled={stale || loading}
+                      disabled={blocked('meteora')}
                       press={() => openSource(selected, selectedContribution)}
                     >
                       Open exact position ↗

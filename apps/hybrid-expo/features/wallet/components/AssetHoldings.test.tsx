@@ -117,7 +117,7 @@ function load() {
     throw new Error('Unexpected import ' + id);
   }, exports);
   const Component = exports.AssetHoldings!;
-  const render = (hidden = false) => {
+  const render = (hidden = false, stale = new Set<string>(), refreshing = new Set<string>()) => {
     let renderer!: ReactTestRenderer;
     act(() => {
       renderer = create(
@@ -127,8 +127,8 @@ function load() {
           positions,
           meta,
           truncated: false,
-          stale: false,
-          loading: false,
+          stale,
+          refreshing,
           hidden,
           identity: 'wallet-a',
           renderTokens: (items: Holding[], open?: (item: Holding) => void) =>
@@ -186,6 +186,28 @@ test('asset lens opens source breakdown in tray and keeps LP positions distinct'
     (loaded.routes[0]?.params as Record<string, unknown> | undefined)?.positionAddress,
     'position-one',
   );
+});
+
+test('stale Phoenix does not lock the wallet or a verified Meteora position', () => {
+  const loaded = load();
+  const renderer = loaded.render(false, new Set(['phoenix']));
+  press(renderer, 'USDC');
+  pressText(renderer, 'Meteora');
+  pressText(renderer, 'Open exact position');
+  assert.equal(loaded.routes.length, 1);
+  press(renderer, 'USDC');
+  pressText(renderer, 'Wallet');
+  pressText(renderer, 'Open Wallet token actions');
+  assert.equal(loaded.walletOpens[0]?.quantityRaw, '125280000');
+});
+
+test('a refreshing Meteora read does not block wallet actions', () => {
+  const loaded = load();
+  const renderer = loaded.render(false, new Set(), new Set(['meteora']));
+  press(renderer, 'USDC');
+  pressText(renderer, 'Wallet');
+  pressText(renderer, 'Open Wallet token actions');
+  assert.equal(loaded.walletOpens[0]?.quantityRaw, '125280000');
 });
 
 test('single-source wallet opens exact wallet holding, never the aggregate quantity', () => {

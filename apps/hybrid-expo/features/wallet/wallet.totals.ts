@@ -98,7 +98,7 @@ export function portfolioScope(
       sources[id] = { status: 'idle', valueUsd: null, resolvedAt: null, error: null, detail: null };
       if (apps) apps[id] = { status: 'not_connected', summary: null, valueUsd: null };
     } else if (apps && mapped?.[id].status === 'stale') {
-      // Display only. Mark the entire asset model stale to disable spending.
+      // Retain the last value for display. The matching source stays stale and cannot fund actions.
       Object.assign(apps, {
         [id]: { status: 'ok', valueUsd: mapped[id].valueUsd, summary: mapped[id].summary },
       });

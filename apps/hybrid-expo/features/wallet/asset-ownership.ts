@@ -57,7 +57,7 @@ export function assetOwnership(
   positions: WalletMeteoraPosition[] | null,
   meta: ReadonlyMap<string, MeteoraPoolMeta>,
   truncated = false,
-  stale = false,
+  stale: ReadonlySet<WalletProtocolId> = new Set(),
 ) {
   const assets = new Map<string, Asset>();
   const residuals: { id: WalletProtocolId; usd: number | null; reason: string }[] = [];
@@ -67,7 +67,7 @@ export function assetOwnership(
     const row: Asset = assets.get(key) ?? {
       item: { ...item, quantityRaw: '0', valueUsd: null },
       sources: [],
-      partial: stale,
+      partial: stale.has(source.id),
     };
     if (item.decimals !== row.item.decimals) return false;
     if (source.id === 'spot') row.wallet = item;
@@ -116,7 +116,7 @@ export function assetOwnership(
     add(item, {
       id: 'spot',
       quantityRaw: item.quantityRaw,
-      availableRaw: stale || apps.spot.status !== 'ok' ? null : item.quantityRaw,
+      availableRaw: stale.has('spot') || apps.spot.status !== 'ok' ? null : item.quantityRaw,
       usd,
     });
   }
@@ -142,12 +142,13 @@ export function assetOwnership(
   // Reconcile the entire LP snapshot before attributing either leg. Never infer
   // quantities from a pool value or repeat pool-wide fees for each position.
   const lp = apps.meteora;
+  let meteoraOutOfSync = false;
   if (lp.status === 'ok' && (lp.valueUsd || positions?.length || lp.summary?.totalPools)) {
     const legs: { item: Holding; source: Contribution }[] = [];
     const seen = new Set<string>();
     const pools = new Map<string, number>();
     const valid =
-      !stale &&
+      !stale.has('meteora') &&
       !truncated &&
       !lp.summary?.hasMore &&
       positions?.every((position) => {
@@ -176,20 +177,26 @@ export function assetOwnership(
         }
         return true;
       });
+    const overview = lp.summary;
+    let reconciled = false;
     if (
       valid &&
       lp.valueUsd !== null &&
-      lp.summary?.totalPools === pools.size &&
-      lp.summary.pools.every(
-        (p) => p.poolAddress && p.valueUsd !== null && close(pools.get(p.poolAddress) ?? NaN, p.valueUsd),
-      ) &&
-      close(
-        [...pools.values()].reduce((a, b) => a + b, 0),
-        lp.valueUsd,
-      )
+      overview?.totalPools === pools.size &&
+      overview.pools.length === pools.size &&
+      new Set(overview.pools.map((p) => p.poolAddress)).size === pools.size &&
+      overview.pools.every((p) => p.poolAddress && pools.has(p.poolAddress) && p.valueUsd !== null)
     ) {
-      legs.forEach(({ item, source }) => add(item, source));
-    } else residuals.push({ id: 'meteora', usd: lp.valueUsd, reason: 'Liquidity · token split unavailable' });
+      // Independently cached reads can have the same positions but different marks.
+      // Signal a retry instead of relaxing reconciliation or inventing a split.
+      meteoraOutOfSync =
+        !overview.pools.every((p) => close(pools.get(p.poolAddress!)!, p.valueUsd!)) ||
+        !close([...pools.values()].reduce((a, b) => a + b, 0), lp.valueUsd);
+      reconciled = !meteoraOutOfSync;
+    }
+    if (reconciled) legs.forEach(({ item, source }) => add(item, source));
+    else
+      residuals.push({ id: 'meteora', usd: lp.valueUsd, reason: 'Liquidity · token split unavailable' });
   }
   for (const id of ['phoenix', 'polymarket'] as const) {
     const app = apps[id];
@@ -203,7 +210,7 @@ export function assetOwnership(
         (apps.polymarket.summary?.readyToCollectUsd ?? NaN);
     // Only split components reported by the same summary when they reconcile.
     if (
-      !stale &&
+      !stale.has(id) &&
       amount &&
       cash != null &&
       app.valueUsd != null &&
@@ -234,5 +241,6 @@ export function assetOwnership(
   return {
     assets: [...assets.values()].sort((a, b) => Number(b.item.valueUsd) - Number(a.item.valueUsd)),
     residuals,
+    meteoraOutOfSync,
   };
 }
