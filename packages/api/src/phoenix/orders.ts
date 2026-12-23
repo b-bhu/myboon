@@ -20,7 +20,7 @@ import { z } from 'zod'
 import { type Account, check, fresh, registeredBuilder, type snapshot } from './accounts.js'
 import { parseUsdcAmountAtomic } from './request.js'
 import { sdkAuthority, sdkSymbol, serializeSdkInstruction, sdkInstructionBuilderResponse } from './sdk.js'
-import type { PhoenixUpstream } from './upstream.js'
+import type { PhoenixUpstream, ProtectionMark } from './upstream.js'
 
 const dollars = z
   .string()
@@ -190,7 +190,7 @@ export function preview(
   market: ExchangeMarketSnapshot,
   book: OrderbookView,
   feeBps: number,
-  mark?: { markPrice: number | null; receivedAt: number },
+  mark?: ProtectionMark,
 ) {
   const { index, current, cross } = selectAccount(state.accounts, i)
   check(state.authority === i.authority, 'AUTHORITY_MISMATCH')
@@ -261,7 +261,7 @@ export function preview(
     )
   const protection =
     i.takeProfit || i.stopLoss
-      ? pricing.protection(index, lots, current, !limit || crossing, mark)
+      ? pricing.protection(index, lots, current, !limit || crossing, state.head, mark)
       : ('none' as const)
   if (protection !== 'none') {
     check(
@@ -363,8 +363,7 @@ export async function order(up: PhoenixUpstream, state: State, i: Intent, loadBu
     (i.side === 'long'
       ? Number(i.limitPrice) >= book.asks[0]?.[0]
       : Number(i.limitPrice) <= book.bids[0]?.[0])
-  const mark =
-    (i.takeProfit || i.stopLoss) && active ? (await up.getMarketStats([symbol])).get(symbol) : undefined
+  const mark = (i.takeProfit || i.stopLoss) && active ? await up.getProtectionMark(symbol) : undefined
   const p = preview(state, i, market, book, builder.feeBps, mark)
   const account = { authority, traderPdaIndex: 0, traderSubaccountIndex: p.index }
   const instructions = []

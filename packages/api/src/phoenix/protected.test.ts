@@ -27,7 +27,8 @@ import { wire } from './onboarding.js'
 import { snapshot } from './accounts.js'
 import { sdkAuthority } from './sdk.js'
 import { foundation } from './foundation.js'
-import type { PhoenixUpstream } from './upstream.js'
+import { createPhoenixConfig } from './config.js'
+import { createPhoenixUpstream, parseProtectionMark, type PhoenixUpstream } from './upstream.js'
 
 const key = (n: number) => getAddressDecoder().decode(Buffer.alloc(32, n))
 const authority = sdkAuthority(key(1)),
@@ -83,12 +84,18 @@ const base = {
   stopLoss: '48000',
 }
 const original = global.fetch
-async function fixture(t: import('node:test').TestContext, overrides: Partial<typeof btc> = {}) {
+async function fixture(
+  t: import('node:test').TestContext,
+  overrides: Partial<typeof btc> = {},
+  disk = false,
+) {
   const rpcUrl = 'http://127.0.0.1:9999'
   const market = { ...btc, ...overrides }
   const data = {
     mark: 50000,
     age: 0,
+    timestamp: null as unknown,
+    markSlot: 100,
     balance: 50000000,
     slot: 100,
     rows: [row()] as unknown[],
@@ -169,11 +176,36 @@ async function fixture(t: import('node:test').TestContext, overrides: Partial<ty
     traderPdaIndex: 0,
     subaccountIndex: 0,
   })
+  const dir = disk ? mkdtempSync(join(tmpdir(), 'px-archive-')) : null
+  const journalPath = dir ? join(dir, 'test.sqlite') : ':memory:'
+  let store: Journal | undefined
+  t.after(() => {
+    store?.close()
+    if (dir) {
+      unlinkSync(journalPath)
+      rmdirSync(dir)
+    }
+  })
   const up = {
-    config: { journalPath: ':memory:', rpcUrl },
+    config: { journalPath, rpcUrl },
     getSdkClient: () => client,
-    getMarketStats: async () =>
-      new Map([['BTC', { receivedAt: Date.now() - data.age, markPrice: data.mark }]]),
+    getProtectionMark: async () => {
+      const mark = parseProtectionMark(
+        JSON.stringify({
+          channel: 'marketStatsV2',
+          slot: 100,
+          stats: [
+            {
+              symbol: 'BTC',
+              timestamp: data.timestamp === null ? Math.floor(Date.now() / 1000) : data.timestamp,
+              markPrice: data.mark,
+              markPriceSlot: data.markSlot,
+            },
+          ],
+        }),
+      )
+      return mark ? { ...mark, receivedAt: mark.receivedAt - data.age } : undefined
+    },
   } as unknown as PhoenixUpstream
   const discover = async () => ({
     ...snapshot(
@@ -200,11 +232,23 @@ async function fixture(t: import('node:test').TestContext, overrides: Partial<ty
     traderPda: key(10),
     withdrawalsAvailable: true,
   })
-  const app = foundation(up, discover, async () => ({
-    authority: builderAuthority,
-    trader,
-    feeBps: data.fee,
-  }))
+  const start = () =>
+    foundation(
+      up,
+      discover,
+      async () => ({
+        authority: builderAuthority,
+        trader,
+        feeBps: data.fee,
+      }),
+      (path) => (store = new Journal(path)),
+    )
+  let app = start()
+  function restart() {
+    store?.close()
+    store = undefined
+    app = start()
+  }
   async function post(body: unknown = base, path = 'order', expected = 200) {
     const response = await app.request('/' + path, {
       method: 'POST',
@@ -215,7 +259,19 @@ async function fixture(t: import('node:test').TestContext, overrides: Partial<ty
     assert.equal(response.status, expected, JSON.stringify(result))
     return result
   }
-  return { post, client, book, data, market, sims, trader, app }
+  return {
+    post,
+    client,
+    book,
+    data,
+    market,
+    sims,
+    trader,
+    get app() {
+      return app
+    },
+    restart,
+  }
 }
 
 const disc = (s: string) => createHash('sha256').update(s).digest().subarray(0, 8)
@@ -483,6 +539,7 @@ function collection(
     percent = false,
     active = true,
     parent = false,
+    parentId = 789,
     tp = true,
     short = false,
     other = false,
@@ -499,7 +556,7 @@ function collection(
   bytes[89] = capacity
   if (active) {
     const offset = 96 + 112
-    const values = [id, parent ? 500000 : 0, parent ? 789 : 0, size, fill, 0, slot]
+    const values = [id, parent ? 500000 : 0, parent ? parentId : 0, size, fill, 0, slot]
     values.forEach((n, i) => bytes.writeBigUInt64LE(BigInt(n), offset + i * 8))
     bytes[offset + 56] = other ? 2 : 1
     bytes[offset + 60] = percent ? 1 : 0
@@ -868,4 +925,158 @@ test('PX37 journal reopened by another worker preserves reservations and identit
   } finally {
     third.close()
   }
+})
+
+test('PX31 source seconds and local receipt must both be fresh on preview and build', async (t) => {
+  const f = await fixture(t)
+  const seconds = Math.floor(Date.now() / 1000)
+  f.data.timestamp = String(seconds)
+  await f.post(base, 'preview')
+  for (const timestamp of [seconds - 75, seconds + 75, seconds * 1000, 'bad', undefined, seconds + 0.25]) {
+    f.data.timestamp = timestamp
+    await rejects(f, base, 'MARK_UNAVAILABLE', 503)
+    await rejects(f, { ...base, ...limit }, 'MARK_UNAVAILABLE', 503)
+  }
+  f.data.timestamp = seconds
+  f.data.markSlot = 67
+  await rejects(f, base, 'MARK_UNAVAILABLE', 503)
+  f.data.markSlot = 101
+  await rejects(f, base, 'MARK_UNAVAILABLE', 503)
+  f.data.markSlot = 100
+  f.data.age = 75000
+  await rejects(f, base, 'MARK_UNAVAILABLE', 503)
+  f.data.age = 0
+  assert.equal(f.sims.length, 0)
+  assert.equal((await f.post()).preview.protection.status, 'proposed')
+})
+test('PX39 prior parent identity survives restart, changed linkage and conflicting detach stay unknown', async (t) => {
+  const f = await fixture(t, {}, true)
+  const trader = await target(f)
+  f.book.asks = [[50000.1, 1]]
+  f.data.confirmed = (await f.post({ ...base, ...limit })).unsignedTransaction
+  f.data.status = { slot: 100, err: null, confirmationStatus: 'finalized' }
+  f.data.history = [{ signature: sig, slot: 100, err: null }]
+  const open = (orderSequenceNumber: string) => ({
+    orderSequenceNumber,
+    sizeRemainingLots: '60',
+    priceTicks: '500000',
+    side: 'bid',
+  })
+  const orders = [{ symbol: 'BTC', orders: [open('789'), open('790')] }]
+  f.data.rows = [{ ...exposed(40), orders }]
+  f.data.account = collection(trader, { parent: true, fill: 40 })
+  assert.equal((await readback(f)).protection.parent, '789')
+  f.restart()
+  f.data.slot = 101
+  f.data.account = collection(trader, { parent: true, fill: 40, parentId: 790 })
+  assert.equal((await readback(f)).protection.status, 'unknown')
+  f.data.rows = [{ ...exposed(100), orders }]
+  f.data.account = collection(trader)
+  assert.equal((await readback(f)).protection.status, 'unknown')
+  f.data.rows = [exposed(100)]
+  assert.equal((await readback(f)).protection.attachment, 'detached')
+  f.restart()
+  f.data.rows = [{ ...exposed(40), orders }]
+  f.data.account = collection(trader, { parent: true, fill: 40 })
+  assert.equal((await readback(f)).protection.status, 'unknown')
+})
+test('PX40 disappearance is idempotent, stale and contradictory observations cannot resurrect coverage', async (t) => {
+  const f = await fixture(t, {}, true)
+  const trader = await target(f)
+  f.data.confirmed = (await f.post()).unsignedTransaction
+  f.data.status = { slot: 100, err: null, confirmationStatus: 'finalized' }
+  f.data.history = [{ signature: sig, slot: 100, err: null }]
+  f.data.rows = [exposed(100)]
+  f.data.account = collection(trader)
+  assert.equal((await readback(f)).protection.status, 'confirmed')
+  f.data.slot = 101
+  f.data.account = collection(trader, { active: false })
+  const first = await readback(f)
+  assert.equal(first.protection.status, 'absent')
+  f.restart()
+  assert.deepEqual((await readback(f)).protection, first.protection)
+  f.data.account = collection(trader)
+  for (const slot of [101, 100, 102]) {
+    f.data.slot = slot
+    assert.equal((await readback(f)).protection.status, 'unknown')
+  }
+  f.data.account = collection(trader, { active: false })
+  assert.deepEqual((await readback(f)).protection, first.protection)
+})
+for (const delayed of [true, false])
+  test(
+    'PX38 protected evidence survives reservation replacement and restart, delayed=' + delayed,
+    async (t) => {
+      const f = await fixture(t, {}, true)
+      f.data.height = 1
+      f.data.expiry = 10
+      const a = await f.post()
+      f.data.confirmed = a.unsignedTransaction
+      f.data.status = { slot: 100, err: null, confirmationStatus: 'confirmed' }
+      if (!delayed) assert.equal((await readback(f)).protection.status, 'submitted')
+      f.data.height = 11
+      f.data.expiry = 20
+      const b = await f.post({ ...base, takeProfit: '53000' })
+      assert.notEqual(b.unsignedTransaction, a.unsignedTransaction)
+      f.restart()
+      f.data.status = { slot: 100, err: null, confirmationStatus: 'finalized' }
+      f.data.history = [{ signature: sig, slot: 100, err: null }]
+      f.data.account = collection(await target(f))
+      f.data.rows = [exposed(100)]
+      const result = await readback(f)
+      assert.equal(result.protection.status, 'confirmed')
+      assert.equal(result.protection.conditionalId, '55')
+      assert.equal(result.pending.expiry, 20)
+      assert.equal((await f.post(base, 'order', 409)).code, 'INTENT_PENDING')
+      f.restart()
+      assert.deepEqual((await readback(f)).protection, result.protection)
+    },
+  )
+
+test('PX31 timestamped protected subscription remains separate from cached legacy market reads', async (t) => {
+  const originalWs = global.WebSocket
+  const subscriptions: unknown[] = []
+  class FakeSocket {
+    static OPEN = 1
+    readyState = 1
+    onopen?: () => void
+    onmessage?: (event: { data: string }) => void
+    constructor() {
+      queueMicrotask(() => this.onopen?.())
+    }
+    close() {
+      this.readyState = 3
+    }
+    send(json: string) {
+      const { subscription } = JSON.parse(json)
+      subscriptions.push(subscription)
+      const legacy = { channel: 'market', symbol: 'BTC', markPx: 40000 }
+      const batch = {
+        channel: 'marketStatsV2',
+        slot: 485070210,
+        stats: [{ symbol: 'BTC', timestamp: 1798044358, markPrice: 46790, markPriceSlot: 485070210 }],
+      }
+      for (const message of [legacy, batch]) this.onmessage?.({ data: JSON.stringify(message) })
+    }
+  }
+  global.WebSocket = FakeSocket as unknown as typeof WebSocket
+  t.after(() => {
+    global.WebSocket = originalWs
+  })
+  const up = createPhoenixUpstream(
+    createPhoenixConfig({ wsUrl: 'ws://127.0.0.1:9999', marketStatsTimeoutMs: 100 }),
+  )
+  assert.equal((await up.getMarketStats(['BTC'])).get('BTC')?.markPrice, 40000)
+  for (let i = 0; i < 2; i++) {
+    const mark = await up.getProtectionMark('BTC')
+    assert.equal(mark?.sourceMs, 1798044358000)
+    assert.equal(mark?.markPrice, 46790)
+    assert.equal(mark?.markSlot, 485070210)
+  }
+  assert.equal((await up.getMarketStats(['BTC'])).get('BTC')?.markPrice, 40000)
+  assert.deepEqual(subscriptions, [
+    { channel: 'market', symbol: 'BTC' },
+    { channel: 'marketStatsV2', symbols: ['BTC'] },
+    { channel: 'marketStatsV2', symbols: ['BTC'] },
+  ])
 })

@@ -16,7 +16,13 @@ export type Evidence = {
   trader: string
   collection: string
   priorIds: string[]
-  observed?: { id: string; slot: number }
+  observed?: {
+    id: string
+    slot: number
+    parent?: string
+    detached?: boolean
+    disappearedAt?: number
+  }
 }
 
 // Rise 0.16.2 ConditionalOrderCollection codec includes the 8-byte discriminator.
@@ -126,7 +132,7 @@ export async function coverage(
     const seen = evidence.observed
     if (
       seen &&
-      slot > seen.slot &&
+      (seen.disappearedAt !== undefined || slot > seen.slot) &&
       !c.activeOrderIndices.some((n) => String(c.orders[n].sequenceNumber) === seen.id)
     ) {
       return {
@@ -136,7 +142,7 @@ export async function coverage(
         legs: plan.legs.map((l) => ({ kind: l.kind, status: 'absent', lots: 0 })),
       }
     }
-    if (matches.length !== 1) return unknown
+    if (seen?.disappearedAt !== undefined || matches.length !== 1) return unknown
     const index = matches[0],
       row = c.orders[index]
     if (
@@ -152,20 +158,34 @@ export async function coverage(
     if (Number(position?.basePositionLots ?? 0) !== plan.priorLots + (plan.side === 'long' ? lots : -lots))
       return unknown
     const parent = row.orderId?.orderSequenceNumber.toString()
+    const openOrders = account.orders.filter((g) => g.symbol === plan.symbol).flatMap((g) => g.orders)
+    const side = plan.side === 'long' ? 'bid' : 'ask'
     if (parent) {
-      const open = account.orders
-        .filter((g) => g.symbol === plan.symbol)
-        .flatMap((g) => g.orders)
-        .filter((o) => o.orderSequenceNumber === parent)
+      const open = openOrders.filter((o) => o.orderSequenceNumber === parent)
       if (
         plan.attachment !== 'parent' ||
+        seen?.detached ||
+        (seen?.parent !== undefined && seen.parent !== parent) ||
+        row.orderId?.priceInTicks !== BigInt(plan.entryTicks) ||
+        row.fillableSize === row.maxSize ||
         open.length !== 1 ||
         Number(open[0].sizeRemainingLots) !== plan.lots - Number(row.fillableSize) ||
         Number(open[0].priceTicks) !== plan.entryTicks ||
-        open[0].side !== (plan.side === 'long' ? 'bid' : 'ask')
+        open[0].side !== side
       )
         return unknown
-    } else if (row.fillableSize !== row.maxSize) return unknown
+    } else {
+      if (row.fillableSize !== row.maxSize) return unknown
+      if (
+        plan.attachment === 'parent' &&
+        openOrders.some((o) =>
+          seen?.parent !== undefined
+            ? o.orderSequenceNumber === seen.parent
+            : o.side === side && Number(o.priceTicks) === plan.entryTicks,
+        )
+      )
+        return unknown
+    }
     const legs = plan.legs.map((l) => {
       const greater = l.direction === 'greater'
       const t = greater ? row.greaterTriggerOrder : row.lessTriggerOrder

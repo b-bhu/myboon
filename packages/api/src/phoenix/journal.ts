@@ -9,11 +9,34 @@ export class Journal {
   constructor(path: string) {
     this.db = new DatabaseSync(path)
     this.db.exec(
-      'CREATE TABLE IF NOT EXISTS phoenix_protection (authority TEXT, signature TEXT, evidence TEXT, PRIMARY KEY(authority,signature))',
+      'PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS phoenix_protection (authority TEXT, signature TEXT, evidence TEXT, PRIMARY KEY(authority,signature))',
     )
     this.db.exec(
-      'PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS phoenix_intent (authority TEXT PRIMARY KEY, expiry INTEGER, payload TEXT)',
+      'CREATE TABLE IF NOT EXISTS phoenix_intent (authority TEXT PRIMARY KEY, expiry INTEGER, payload TEXT)',
     )
+    // Reservations can be reclaimed by any worker, even before the wallet's
+    // first signature poll. Archive the exact draft atomically with deletion.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS phoenix_order_draft (
+        authority TEXT, message TEXT, evidence TEXT, PRIMARY KEY(authority,message)
+      );
+      CREATE TRIGGER IF NOT EXISTS phoenix_archive_protected BEFORE DELETE ON phoenix_intent
+      WHEN json_extract(OLD.payload,'$.evidence') IS NOT NULL
+      BEGIN
+        INSERT OR IGNORE INTO phoenix_order_draft VALUES (
+          OLD.authority,json_extract(OLD.payload,'$.message'),json_extract(OLD.payload,'$.evidence')
+        );
+      END;
+    `)
+  }
+  archived(authority: string, message: string): Evidence | undefined {
+    const row = this.db
+      .prepare('SELECT evidence FROM phoenix_order_draft WHERE authority=? AND message=?')
+      .get(authority, message)
+    return row ? JSON.parse(String(row.evidence)) : undefined
+  }
+  hasArchived(authority: string) {
+    return !!this.db.prepare('SELECT 1 FROM phoenix_order_draft WHERE authority=? LIMIT 1').get(authority)
   }
   claim(authority: string, height: number, expiry: number, payload: Pending) {
     this.db
@@ -58,8 +81,12 @@ export class Journal {
       .get(authority, signature)
     return row ? JSON.parse(String(row.evidence)) : undefined
   }
-  observe(authority: string, signature: string, prior: Evidence, id: string, slot: number) {
-    const observed = { id, slot }
+  observe(
+    authority: string,
+    signature: string,
+    prior: Evidence,
+    observed: NonNullable<Evidence['observed']>,
+  ) {
     return (
       this.db
         .prepare('UPDATE phoenix_protection SET evidence=? WHERE authority=? AND signature=? AND evidence=?')

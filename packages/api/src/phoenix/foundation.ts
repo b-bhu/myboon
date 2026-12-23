@@ -153,12 +153,17 @@ function hasAccounts(
 ): state is Extract<Awaited<ReturnType<typeof readAccounts>>, { accounts: unknown }> {
   return 'accounts' in state
 }
-export function foundation(up: PhoenixUpstream, discover = readAccounts, loadBuilder = registeredBuilder) {
+export function foundation(
+  up: PhoenixUpstream,
+  discover = readAccounts,
+  loadBuilder = registeredBuilder,
+  openJournal = (path: string) => new Journal(path),
+) {
   const routes = new Hono()
   let db: Journal | undefined
   function journal() {
     check(up.config.journalPath, 'JOURNAL_NOT_CONFIGURED', 503)
-    return (db ??= new Journal(up.config.journalPath))
+    return (db ??= openJournal(up.config.journalPath))
   }
   routes.onError((err, c) => {
     if (err instanceof IntentError) return c.json({ code: err.code }, err.status)
@@ -192,14 +197,18 @@ export function foundation(up: PhoenixUpstream, discover = readAccounts, loadBui
       )
     let done = false,
       submitted = false
+    const known = sig ? store?.evidence(authority, sig) : undefined
+    const mayMatchProtected = sig && !known && (pending?.payload.evidence || store?.hasArchived(authority))
     // A signature alone must never release another draft's reservation.
     if (
-      pending &&
-      !pending.payload.submitted &&
+      store &&
+      !known &&
+      (pending || mayMatchProtected) &&
+      !pending?.payload.submitted &&
       !resolved &&
       sig &&
       (status?.confirmationStatus === 'finalized' ||
-        (pending.payload.evidence && status?.confirmationStatus === 'confirmed')) &&
+        (mayMatchProtected && status?.confirmationStatus === 'confirmed')) &&
       hasAccounts(state) &&
       state.slot >= Number(status.slot)
     ) {
@@ -210,27 +219,24 @@ export function foundation(up: PhoenixUpstream, discover = readAccounts, loadBui
           maxSupportedTransactionVersion: 0,
         })
         .send()
-      if (
-        tx &&
-        message(getTransactionDecoder().decode(Buffer.from(tx.transaction[0], 'base64'))) ===
-          pending.payload.message
-      ) {
-        if (status.confirmationStatus !== 'finalized')
-          submitted = status.err === null && tx.meta?.err === null
+      if (tx && tx.slot === status.slot) {
+        const exact = message(getTransactionDecoder().decode(Buffer.from(tx.transaction[0], 'base64')))
+        const matchesPending = pending?.payload.message === exact
+        const draft = matchesPending ? pending.payload.evidence : store.archived(authority, exact)
+        const success = status.err === null && tx.meta?.err === null
+        if (status.confirmationStatus !== 'finalized') submitted = !!draft && success
         else {
-          if (
-            pending.payload.evidence &&
-            status.err === null &&
-            tx.meta?.err === null &&
-            tx.slot === status.slot
-          )
-            journal().record(authority, sig, pending.payload.evidence)
-          journal().clearConfirmed(authority, pending.payload)
-          done = true
+          if (draft && success) store.record(authority, sig, draft)
+          // Only release the exact draft. An older receipt may arrive after a
+          // different wallet intent has already acquired the reservation.
+          if (matchesPending) {
+            store.clearConfirmed(authority, pending.payload)
+            done = true
+          }
         }
       }
     }
-    const evidence = sig && store?.evidence(authority, sig)
+    const evidence = known ?? (sig && store?.evidence(authority, sig))
     let protection =
       evidence && status?.confirmationStatus === 'finalized' && status.err === null && hasAccounts(state)
         ? await coverage(
@@ -252,10 +258,18 @@ export function foundation(up: PhoenixUpstream, discover = readAccounts, loadBui
       hasAccounts(state) &&
       protection &&
       'conditionalId' in protection &&
-      protection.conditionalId &&
-      !store?.observe(authority, sig, evidence, protection.conditionalId, state.slot)
-    )
-      protection = { status: 'unknown' }
+      protection.conditionalId
+    ) {
+      const prior = evidence.observed
+      const observation = {
+        id: protection.conditionalId,
+        slot: state.slot,
+        parent: prior?.parent ?? ('parent' in protection ? (protection.parent ?? undefined) : undefined),
+        detached: prior?.detached || ('attachment' in protection && protection.attachment === 'detached'),
+        disappearedAt: prior?.disappearedAt ?? (protection.status === 'absent' ? state.slot : undefined),
+      }
+      if (!store?.observe(authority, sig, evidence, observation)) protection = { status: 'unknown' }
+    }
     return c.json({
       ...state,
       protection,

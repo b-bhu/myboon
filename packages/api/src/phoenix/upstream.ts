@@ -64,14 +64,16 @@ function marketStatsCacheKey(venueSymbols: string[]): string {
   return [...new Set(venueSymbols)].sort().join(',')
 }
 
-function fetchMarketStatsViaWebSocket(
+function fetchMarketStatsViaWebSocket<T extends { symbol: string }>(
   wsUrl: string,
   timeoutMs: number,
   venueSymbols: string[],
-): Promise<Map<string, PhoenixMarketStats>> {
+  subscription: (symbol: string) => object,
+  parse: (input: unknown) => T | null,
+): Promise<Map<string, T>> {
   return new Promise((resolve) => {
     const expected = new Set(venueSymbols)
-    const stats = new Map<string, PhoenixMarketStats>()
+    const stats = new Map<string, T>()
     let settled = false
     let ws: WebSocket | null = null
 
@@ -93,12 +95,12 @@ function fetchMarketStatsViaWebSocket(
         for (const symbol of expected) {
           ws?.send(JSON.stringify({
             type: 'subscribe',
-            subscription: { channel: 'market', symbol },
+            subscription: subscription(symbol),
           }))
         }
       }
       ws.onmessage = (event: MessageEvent) => {
-        const message = parseMarketStatsMessage(event.data)
+        const message = parse(event.data)
         if (!message || !expected.has(message.symbol)) return
 
         stats.set(message.symbol, message)
@@ -112,11 +114,42 @@ function fetchMarketStatsViaWebSocket(
   })
 }
 
-function parseMarketStatsMessage(input: unknown): PhoenixMarketStats | null {
+function parseFrame(input: unknown) {
   const raw = typeof input === 'string' ? input : input instanceof Buffer ? input.toString('utf8') : null
   if (!raw) return null
 
-  const record = asRecordLoose(safeJsonParse(raw))
+  return asRecordLoose(safeJsonParse(raw))
+}
+
+export type ProtectionMark = {
+  symbol: string
+  markPrice: number
+  sourceMs: number
+  receivedAt: number
+  batchSlot: number
+  markSlot: number
+}
+
+// Rise 0.16.2 marketStatsV2 wire timestamps are epoch seconds. Never
+// substitute local arrival time or take markPrice from a separate feed.
+export function parseProtectionMark(input: unknown): ProtectionMark | null {
+  const batch = parseFrame(input)
+  if (batch?.channel !== 'marketStatsV2' || !Array.isArray(batch.stats) || batch.stats.length !== 1) return null
+  const row = asRecordLoose(batch.stats[0])
+  if (!row || typeof row.symbol !== 'string' || typeof row.markPrice !== 'number') return null
+  const integer = (value: unknown) => {
+    const n = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
+    return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : NaN
+  }
+  const sourceMs = integer(row.timestamp) * 1000
+  const batchSlot = integer(batch.slot)
+  const markSlot = integer(row.markPriceSlot)
+  if (!Number.isSafeInteger(sourceMs) || !(markSlot <= batchSlot)) return null
+  return { symbol: row.symbol, markPrice: row.markPrice, sourceMs, receivedAt: Date.now(), batchSlot, markSlot }
+}
+
+function parseMarketStatsMessage(input: unknown): PhoenixMarketStats | null {
+  const record = parseFrame(input)
   if (!record || record.channel !== 'market') return null
 
   const symbol = normalizeVenueSymbol(asStringRaw(record.symbol))
@@ -201,7 +234,8 @@ export function createPhoenixUpstream(config: PhoenixConfig) {
     if (symbols.length === 0) return new Map()
 
     return (await cachedJson(marketStatsCache, marketStatsCacheKey(symbols), config.marketStatsCacheTtlMs, () => (
-      fetchMarketStatsViaWebSocket(config.wsUrl, config.marketStatsTimeoutMs, symbols)
+      fetchMarketStatsViaWebSocket(config.wsUrl, config.marketStatsTimeoutMs, symbols,
+        (symbol) => ({ channel: 'market', symbol }), parseMarketStatsMessage)
     ))).data
   }
 
@@ -210,6 +244,12 @@ export function createPhoenixUpstream(config: PhoenixConfig) {
     return cachedJson(candlesCache, query, config.candlesCacheTtlMs, () => (
       fetchJson<unknown[]>(`/candles?${query}`)
     ))
+  }
+
+  async function getProtectionMark(symbol: string) {
+    const rows = await fetchMarketStatsViaWebSocket(config.wsUrl, config.marketStatsTimeoutMs, [symbol],
+      (name) => ({ channel: 'marketStatsV2', symbols: [name] }), parseProtectionMark)
+    return rows.get(symbol)
   }
 
   function getSdkClient(): PhoenixSdkClient {
@@ -246,6 +286,7 @@ export function createPhoenixUpstream(config: PhoenixConfig) {
     getRawMarkets,
     getMarketByVenueSymbol,
     getMarketStats,
+    getProtectionMark,
     getCandles,
     getSdkClient,
     getRawSdkClient,

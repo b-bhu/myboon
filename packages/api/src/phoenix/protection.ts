@@ -1,3 +1,4 @@
+import type { ProtectionMark } from './upstream.js'
 import {
   Direction,
   Side,
@@ -53,7 +54,8 @@ export function entry(i: Intent, m: ExchangeMarketSnapshot, top: number) {
       lots: number,
       account: Account | undefined,
       active: boolean,
-      mark?: { markPrice: number | null; receivedAt: number },
+      head: number,
+      mark?: ProtectionMark,
     ) {
       const positions = account?.positions.filter((p) => p.symbol === i.symbol) ?? []
       const prior = Number(positions[0]?.basePositionLots ?? 0)
@@ -93,13 +95,23 @@ export function entry(i: Intent, m: ExchangeMarketSnapshot, top: number) {
         const beyond = (value: bigint) => (greater ? trigger * unit > value : trigger * unit < value)
         check(beyond((tp ? cap : ref) * unit), 'EXIT_PRICE')
         if (active) {
-          const age = Date.now() - (mark?.receivedAt ?? NaN)
+          const now = Date.now()
+          const freshTime = (ms: number) => Number.isSafeInteger(ms) && ms <= now && now - ms <= 10000
           check(
             mark?.markPrice &&
               mark.markPrice > 0 &&
               Number.isFinite(mark.markPrice) &&
-              age >= 0 &&
-              age <= 10000,
+              mark.symbol === i.symbol &&
+              freshTime(mark.receivedAt) &&
+              freshTime(mark.sourceMs) &&
+              mark.sourceMs <= mark.receivedAt &&
+              Number.isSafeInteger(mark.batchSlot) &&
+              Number.isSafeInteger(mark.markSlot) &&
+              mark.markSlot > 0 &&
+              mark.markSlot <= mark.batchSlot &&
+              mark.batchSlot - mark.markSlot <= 32 &&
+              Math.abs(head - mark.batchSlot) <= 32 &&
+              Math.abs(head - mark.markSlot) <= 32,
             'MARK_UNAVAILABLE',
             503,
           )
