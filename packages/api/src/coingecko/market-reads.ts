@@ -44,6 +44,36 @@ export function instrumentParts(instrument: string) {
   return { kind: type, id: address }
 }
 
+export async function readAllSolHistory(client: CoingeckoClient, now: number): Promise<MarketHistory> {
+  const day = 24 * HOUR
+  const start = Date.UTC(2020, 0, 1) // Before SOL listing, fixed independently of caller input.
+  const to = Math.floor(now / day) * day
+  const result = await client.get<{ prices?: unknown }>('/coins/solana/market_chart/range', {
+    vs_currency: 'usd', interval: 'daily', from: start / 1000, to: to / 1000,
+  }, COINGECKO_OHLCV_POLICY)
+  const data = fresh(result)
+  if (!result.ok || !Number.isFinite(result.fetchedAt) || result.fetchedAt < to) throw new MarketError(503)
+  if (!Array.isArray(data?.prices)) throw new MarketError(404)
+
+  const closes = new Map<number, number>()
+  for (const row of data.prices) {
+    if (!Array.isArray(row) || row.length !== 2) continue
+    const [at, close] = row
+    if (!Number.isSafeInteger(at) || at % day || at < start || at > to || !Number.isFinite(close) || close <= 0) continue
+    if (closes.has(at) && closes.get(at) !== close) throw new MarketError(404)
+    closes.set(at, close)
+  }
+  if (!closes.size) throw new MarketError(404)
+  const times = [...closes.keys()].sort((a,b) => a - b)
+  const from = times[0] - day
+  return {
+    instrument: 'coin:solana', currency: 'USD', interval: '1d',
+    from: iso(from), to: iso(to), asOf: iso(result.fetchedAt), attribution: COINGECKO_ATTRIBUTION,
+    coverage: times.length === (to - from) / day ? 'complete' : 'partial',
+    points: times.map(at => ({ time: iso(at), close: closes.get(at)!, volume: null })),
+  }
+}
+
 export async function readHistory(client: CoingeckoClient, window: Window, now: number): Promise<MarketHistory> {
   const {from,to,instrument,currency,interval,since} = window
   const {kind,id} = instrumentParts(instrument)

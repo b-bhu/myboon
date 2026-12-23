@@ -5,7 +5,7 @@ import { loadTimelineUpdate } from '../latest-updates/timeline.js'
 import { readActivity } from '../latest-updates/activity.js'
 import type { CoingeckoClient } from './client.js'
 import { readStoryCandles } from './story-candles.js'
-import { HOUR, MarketError, readHistory, readSnapshots, type Window } from './market-reads.js'
+import { HOUR, MarketError, readAllSolHistory, readHistory, readSnapshots, type Window } from './market-reads.js'
 
 type Query = Record<string,string>
 type Loader = (id:string)=>Promise<TimelineUpdate|null>
@@ -78,6 +78,11 @@ export function createMarketReadRoutes(options:{
       if (Object.values(c.req.queries()).some(values=>values.length!==1)) throw new MarketError(400)
       const q = c.req.query()
       const at = now()
+      if ('range' in q) {
+        validKeys(q,['instrument','currency','range'])
+        if (q.range !== 'all' || q.instrument !== 'coin:solana' || q.currency !== 'USD') throw new MarketError(400)
+        return c.json(await readAllSolHistory(client,at))
+      }
       const replay = 'updateId' in q
       if (replay) validKeys(q,['updateId','assetKey','view'])
       const window = replay ? await updateWindow(load,q.updateId,q.assetKey,q.view,at) : directWindow(q)
