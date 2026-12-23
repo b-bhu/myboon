@@ -1,3 +1,4 @@
+import { SAFE_STORY_SLUG_RE } from './slug.js'
 import { cursorFor, readCursor, markerPage, markerRequest, type MarkerRow } from './markers.js'
 import { assetParams, spotMarkets, type AssetLink } from './spot.js'
 import type { CoingeckoClient } from '../coingecko/client.js'
@@ -24,7 +25,6 @@ const MAX_STORY_EVENT_OFFSET = 10_000
 const REQUEST_TIMEOUT_MS = 10_000
 // #691: how long a quotes() call may wait for a price refresh before the list answers with what it has.
 const MARKETS_QUOTES_WAIT_MS = 1500
-const SAFE_STORY_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,126}[a-z0-9])?$/
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 // Atlas entities carry the story card image inside the jsonb `card` column
 // (card.image = { url, source }); the PostgREST alias reads it as plain text.

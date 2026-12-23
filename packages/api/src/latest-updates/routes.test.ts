@@ -9,6 +9,7 @@ import { createStoryRoutes } from '../stories/routes.js'
 type Row = Record<string, unknown>
 interface Db {
   latest_update_timeline: Row[]
+  latest_updates_by_asset?: Row[]
   latest_updates: Row[]
   latest_update_items: Row[]
   entities: Row[]
@@ -92,7 +93,7 @@ function fakeRest(db: Db, options: { failTable?: string } = {}) {
     let rows = [...(db[table] ?? [])]
     for (const [key, value] of url.searchParams) {
       if (key === 'select' || key === 'order' || key === 'limit' || key === 'offset') continue
-      if (key === 'or' && table === 'latest_update_timeline') {
+      if (key === 'or' && (table === 'latest_update_timeline' || table === 'latest_updates_by_asset')) {
         const match = /^\(published_at\.lt\.([^,]+),and\(published_at\.eq\.\1,id\.lt\.([\da-f-]+)\)\)$/.exec(value)
         assert.ok(match, 'unexpected keyset expression')
         const [, time, id] = match
@@ -100,7 +101,10 @@ function fakeRest(db: Db, options: { failTable?: string } = {}) {
           || (row.published_at === time && String(row.id) < id!))
         continue
       }
-      if (value.startsWith('eq.')) rows = rows.filter((row) => String(row[key]) === value.slice(3))
+      if (key === 'published_at' && value.startsWith('gte.')) rows = rows.filter(row => String(row[key]) >= value.slice(4))
+      else if (key === 'published_at' && value.startsWith('lt.')) rows = rows.filter(row => String(row[key]) < value.slice(3))
+      else if (key === 'asset_refs' && value === 'ov.{bitcoin}') rows = rows.filter(row => Array.isArray(row[key]) && row[key].includes('bitcoin'))
+      else if (value.startsWith('eq.')) rows = rows.filter((row) => String(row[key]) === value.slice(3))
       else if (value === 'not.is.null') rows = rows.filter((row) => row[key] != null)
       else if (value.startsWith('in.(')) {
         const wanted = new Set(value.slice(4, -1).split(','))
@@ -821,4 +825,259 @@ test('by-assets filters approved references before paging, binding cursors to th
   assert.equal((await app.request(path+'&cursor='+first.nextCursor)).status,200)
   assert.equal((await app.request('/by-assets?asset=solana&cursor='+first.nextCursor)).status,400)
   assert.equal((await app.request(path+'&wallet=private')).status,400)
+})
+
+// #1498. Public-view fixture, UTC with six digits for exact lexical ordering.
+// Visibility and the database clock belong to the migrated view, outside fakeRest.
+const updateId = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
+const at = (time: string) => '2026-12-17T' + time + 'Z'
+const F = at('10:00:00')
+const U = at('11:00:00')
+const A = at('10:00:00.123455')
+const B = at('10:00:00.123456')
+const C = at('10:00:00.123457')
+const windowQuery = 'from=' + F + '&to=' + U
+const bitcoin = 'entitySlug=bitcoin'
+const scoped = bitcoin + '&' + windowQuery
+const fractional = bitcoin + '&from=' + A + '&to=' + C
+
+function filterFixture(mode: 'base' | 'bulk' | 'noise' = 'base') {
+  const db = emptyDb()
+  const rows = db.latest_update_timeline
+  function add(n: number, published_at: string, entity_slug = 'bitcoin') {
+    rows.push(timelineRow({
+      id: updateId(n), published_at, entity_slug, entity_name: entity_slug,
+      entity_type: n === 8 ? 'organization' : 'asset',
+      headline: n === 9 ? 'Bitcoin and NVIDIA' : n === 11 ? 'SOL/USDC on Orca' : 'Report ' + n,
+      price_window_ends_at: at('11:00:00'), price_window_hours: 24,
+      approved_assets: n === 11 ? null : n === 9 ? [{ asset_key: 'bitcoin' }] : [],
+      asset_refs: n === 9 || (mode === 'bulk' && n >= 20) ? ['bitcoin'] : [],
+    }))
+  }
+  add(1, '2026-12-10T09:00:00.000000Z')
+  add(2, at('09:59:59.999999'))
+  add(3, at('10:00:00.000000'))
+  add(4, A)
+  add(5, B)
+  add(6, B)
+  add(7, C)
+  add(8, at('10:15:00.000000'), 'nvidia')
+  add(9, at('10:30:00.000000'), 'bitcoin-mining')
+  add(10, at('11:00:00.000000'))
+  add(11, at('11:00:00.000001'), 'solana')
+  if (mode === 'bulk') for (let i = 20; i <= 51; i++) add(i, at('10:40:00.000000'))
+  if (mode === 'noise') for (let i = 20; i <= 51; i++) {
+    add(i, at('10:40:00.000000'), 'nvidia')
+    add(i + 32, at('12:00:00.000000'))
+  }
+  db.latest_updates_by_asset = rows
+  addEntity(db, ENTITY_A, 'bitcoin', 'Bitcoin')
+  addUpdate(db, ENTITY_A, 'live', A)
+  addUpdate(db, ENTITY_A, 'live', B)
+  for (const [n, signal, host, path] of [[6, SIGNAL_1, 'example.org', 'eligible'], [7, SIGNAL_2, 'lookonchain.com', 'blocked']] as const) {
+    addItem(db, updateId(n), 'Source', n === 6 ? A : B, signal, 'https://cdn.example/' + path)
+    db.signals.push({ signal_id: signal, link: 'https://' + host + '/1' })
+    db.latest_update_items.push({ latest_update_id: updateId(7), entity_item_id: updateId(n) })
+  }
+  const failures: { failTable?: string } = {}
+  const { seen, fetchImpl } = fakeRest(db, failures)
+  const app = routes(fetchImpl)
+  async function page(query: string, expected: number[], more = false) {
+    const result = await timeline(app, '?' + query)
+    assert.deepEqual(result.updates.map(u => u.id), expected.map(updateId), query)
+    if (more) assert.ok(result.nextCursor)
+    else assert.equal(result.nextCursor, null)
+    return result
+  }
+  async function invalid(query: string) {
+    const before = seen.length
+    const res = await app.request('/timeline?' + query)
+    assert.equal(res.status, 400, query)
+    assert.match((await res.json() as { error: string }).error, /^Invalid /)
+    assert.equal(seen.length, before, query)
+  }
+  return { page, invalid, app, seen, failures }
+}
+
+test('LU01–04: exact subject and independent half-open bounds at microsecond precision', async () => {
+  const { page } = filterFixture()
+  await page('', [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1])
+  await page(bitcoin, [10, 7, 6, 5, 4, 3, 2, 1])
+  await page('entitySlug=nvidia', [8])
+  await page('entitySlug=bitcoin-mining', [9])
+  for (const slug of ['btc', 'nvda', 'unknown']) await page('entitySlug=' + slug, [])
+  await page('from=' + F, [11, 10, 9, 8, 7, 6, 5, 4, 3])
+  await page('to=' + U, [9, 8, 7, 6, 5, 4, 3, 2, 1])
+  await page(windowQuery, [9, 8, 7, 6, 5, 4, 3])
+  await page(scoped, [7, 6, 5, 4, 3])
+  await page(bitcoin + '&from=' + B, [10, 7, 6, 5])
+  await page(bitcoin + '&to=' + B, [4, 3, 2, 1])
+  await page('entitySlug=nvidia&from=' + F + '&to=' + C, [])
+  const range = (from: string, to: string, ids: number[]) => page(bitcoin + '&from=' + from + '&to=' + to, ids)
+  await range(A, B, [4])
+  const ties = await range(B, C, [6, 5])
+  assert.deepEqual(ties.updates.map(u => u.publishedAt), [B, B])
+  await range(C, at('10:00:00.123458'), [7])
+  await range(A, C, [6, 5, 4])
+  await range(at('09:59:59.999999'), F, [2])
+})
+
+test('LU05, LU15, LU18: scoped seek preserves both predicates, ties, media and attachments', async () => {
+  const { page, seen } = filterFixture()
+  const first = await page(scoped + '&limit=2', [7, 6], true)
+  const second = await page('cursor=' + first.nextCursor + '&limit=3&to=2026-12-17T11:00:00.000000%2B00:00&' + bitcoin + '&from=2026-12-17T10:00:00.0Z', [5, 4, 3])
+  const reads = seen.filter(r => r.table === 'latest_update_timeline')
+  assert.equal(reads.length, 2)
+  for (const [i, { headers, params }] of reads.entries()) {
+    assert.equal(headers.get('accept-profile'), 'atlas')
+    assert.equal(params.get('entity_slug'), 'eq.bitcoin')
+    assert.deepEqual(params.getAll('published_at'), ['gte.' + at('10:00:00.000000'), 'lt.' + at('11:00:00.000000')])
+    assert.equal(params.get('order'), 'published_at.desc,id.desc')
+    assert.equal(params.get('limit'), String(i + 3))
+    assert.equal(params.has('asset_refs'), false)
+    assert.equal(params.get('or'), i === 0 ? null : '(published_at.lt.' + B + ',and(published_at.eq.' + B + ',id.lt.' + updateId(6) + '))')
+  }
+  assert.equal(seen.find(r => r.table === 'latest_update_items')!.params.get('latest_update_id'), 'in.(' + [7, 6].map(updateId).join(',') + ')')
+  assert.deepEqual(first.updates.map(u => u.imageUrl), ['https://cdn.example/eligible', null])
+  const all = await page('', [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1])
+  assert.deepEqual([...first.updates, ...second.updates], all.updates.slice(4, 9))
+  const sol = await page('entitySlug=solana', [11])
+  assert.deepEqual(sol.updates[0], all.updates[0])
+  assert.ok(sol.updates[0]!.chart)
+  assert.deepEqual(sol.updates[0]!.actions, ['swap', 'spot', 'perps'])
+  const before = seen.length
+  await page('entitySlug=none', [])
+  assert.deepEqual(seen.slice(before).map(r => r.table), ['latest_update_timeline'])
+  let suffix = ''
+  for (const id of [7, 6, 5, 4, 3]) {
+    const next = await page(scoped + '&limit=1' + suffix, [id], id !== 3)
+    suffix = '&cursor=' + next.nextCursor
+  }
+})
+
+test('LU06–08, LU16: scope includes missing filters and binds fractional windows without breaking legacy pages', async () => {
+  const { page, invalid, seen } = filterFixture()
+  const first = await page(fractional + '&limit=1', [6], true)
+  const cursor = '&cursor=' + first.nextCursor
+  const second = await page(fractional.replaceAll('Z', '%2B00:00') + '&limit=1' + cursor, [5], true)
+  await page(fractional + '&cursor=' + second.nextCursor, [4])
+  for (const read of seen.filter(r => r.table === 'latest_update_timeline')) {
+    assert.deepEqual(read.params.getAll('published_at'), ['gte.' + A, 'lt.' + C])
+  }
+  for (const changed of [fractional.replace(A, B), fractional.replace('123457', '123458'), fractional.replace('bitcoin', 'nvidia'),
+    fractional.slice(bitcoin.length + 1), bitcoin + '&from=' + A, bitcoin + '&to=' + C, '']) await invalid(changed + cursor)
+  for (const [query, head, next, added] of [
+    [bitcoin, 10, 7, 'from=0001-01-01T00:00:00Z'], ['from=' + F, 11, 10, bitcoin],
+    ['to=' + U, 9, 8, 'from=' + F], [windowQuery, 9, 8, bitcoin],
+  ] as const) {
+    const start = await page(query + '&limit=1', [head], true)
+    const after = '&cursor=' + start.nextCursor
+    await page(query + '&limit=1' + after, [next], true)
+    const params = seen.filter(r => r.table === 'latest_update_timeline').at(-1)!.params
+    assert.equal(params.has('entity_slug'), query === bitcoin)
+    assert.equal(params.getAll('published_at').length, Number(query.includes('from=')) + Number(query.includes('to=')))
+    await invalid(query + '&' + added + after)
+  }
+  const old = Buffer.from(at('11:00:00.000000') + '|' + updateId(10)).toString('base64url')
+  await page('limit=3&cursor=' + old, [9, 8, 7], true)
+  await invalid(scoped + '&cursor=' + old)
+  for (const token of ['', 'bad!', first.nextCursor!.split('.')[0] + '.', first.nextCursor!.slice(0, -1), first.nextCursor + cursor]) {
+    await invalid(fractional + '&cursor=' + token)
+  }
+  const noisy = filterFixture('noise')
+  const p1 = await noisy.page(scoped + '&limit=2', [7, 6], true)
+  const p2 = await noisy.page(scoped + '&limit=2&cursor=' + p1.nextCursor, [5, 4], true)
+  await noisy.page(scoped + '&limit=2&cursor=' + p2.nextCursor, [3])
+})
+
+test('LU09–12: reject invalid syntax, duplicate filters, invalid ranges and IDs before any reads', async () => {
+  const { page, invalid } = filterFixture()
+  for (const slug of ['a', '7', 'a--b', 'token-42', 'a'.repeat(128)]) await page('entitySlug=' + slug, [])
+  for (const slug of ['', 'a'.repeat(129), 'BTC', '-a', 'a-', 'a_b', 'a.b', 'a%20b', 'a%2Fb', 'é']) await invalid('entitySlug=' + slug)
+  for (const key of ['from', 'to']) {
+    for (const zone of ['Z', '%2B00:00']) {
+      for (const fraction of ['', '.1', '.10', '.100', '.1000', '.10000', '.100000']) {
+        const value = key + '=2026-12-17T10:00:00' + fraction + zone
+        const ids = key === 'from' ? [11, 10, 9, 8, 7, 6, 5, 4, ...(fraction ? [] : [3])] : [...(fraction ? [3] : []), 2, 1]
+        await page(value, ids)
+      }
+    }
+    for (const date of ['0000-01-01','2026-02-29','2026-04-31','2026-00-10','2026-13-10','2026-12-00']) {
+      await invalid(key + '=' + date + 'T00:00:00Z')
+    }
+    for (const time of ['', 'T24:00:00Z','T10:60:00Z','T10:00:60Z','T10:00Z','T10:00:00','T10:00:00.Z',
+      'T10:00:00.1234567Z','T10:00:00%2B01:00','T10:00:00-05:00','T10:00:00-00:00','T10:00:00+00:00']) {
+      await invalid(key + '=2026-12-17' + time)
+    }
+  }
+  for (const date of ['2024-02-29T23:59:59.999999Z','0001-01-01T00:00:00Z','0099-12-31T00:00:00Z']) {
+    await page('from=' + date, [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1])
+  }
+  const short = await page('from=2026-12-17T10:00:00.1Z&limit=1', [11], true)
+  await page('from=2026-12-17T10:00:00.100000Z&limit=1&cursor=' + short.nextCursor, [10], true)
+  await invalid('from=' + F + '&to=2026-12-17T10:00:00.000%2B00:00')
+  await invalid('from=' + B + '&to=' + A)
+  for (const [key, value, other] of [['entitySlug', 'bitcoin', 'nvidia'], ['from', A, B], ['to', B, C]] as const) {
+    for (const suffix of ['', '=', '=%20', '=' + value + '&' + key + '=' + value, '=' + value + '&' + key + '=' + other, '=' + value + '&' + key + '=']) {
+      await invalid(key + suffix)
+    }
+  }
+  for (let mask = 1; mask < 8; mask++) {
+    await invalid('ids=' + updateId(7) + '&' + scoped.split('&').filter((_, i) => mask & (1 << i)).join('&'))
+  }
+  await invalid('ids=&' + scoped)
+})
+
+test('LU13–14: legacy limits, ties and standalone ID lookup', async () => {
+  const { page } = filterFixture('bulk')
+  const bulk = Array.from({ length: 32 }, (_, i) => 51 - i)
+  for (const [limit, count] of [['', 12], ['0', 1], ['1', 1], ['30', 30], ['31', 30], ['99', 30], ['-1', 12], ['1.5', 12], ['text', 12], ['9007199254740992', 12]] as const) {
+    const param = limit ? 'limit=' + limit : ''
+    const result = await page(scoped + '&' + param, bulk.slice(0, count), true)
+    if (limit === '30') await page(scoped + '&limit=30&cursor=' + result.nextCursor, [21, 20, 7, 6, 5, 4, 3])
+    await page(param, [11, 10, ...bulk].slice(0, count), true)
+  }
+  const base = filterFixture()
+  await base.page('ids=' + [3, 7].map(updateId).join(',') + '&limit=1', [7, 3])
+  await base.page('ids=' + updateId(99), [])
+  await base.invalid('ids=bad')
+  await base.invalid('ids=' + bulk.slice(0, 31).map(updateId).join(','))
+  const start = await base.page('limit=2', [11, 10], true)
+  await base.invalid('ids=' + updateId(7) + '&cursor=' + start.nextCursor)
+})
+
+test('LU19–20: read failures, recovery, legacy reduction and by-assets remain independent', async () => {
+  const { app, failures, page, invalid } = filterFixture()
+  const first = await page(scoped + '&limit=2', [7, 6], true)
+  for (const failTable of ['latest_update_timeline', 'latest_update_items', 'public_story_items']) {
+    failures.failTable = failTable
+    const res = await app.request('/timeline?' + scoped + '&limit=2')
+    assert.equal(res.status, 500)
+    assert.deepEqual(await res.json(), { error: 'Unable to load latest updates' })
+    await invalid('entitySlug=BTC')
+    delete failures.failTable
+    assert.deepEqual(await page(scoped + '&limit=2', [7, 6], true), first)
+  }
+  const legacy = await get(app)
+  assert.equal(legacy.status, 200)
+  assert.deepEqual(legacy.body.updates.map(u => u.publishedAt), [B])
+  const path = '/by-assets?asset=bitcoin'
+  async function assetPage(server: Hono, suffix = '') {
+    const res = await server.request(path + suffix)
+    assert.equal(res.status, 200)
+    return await res.json() as { items: TimelinePage['updates'], nextCursor: string | null }
+  }
+  assert.deepEqual(await assetPage(app), { items: (await page('entitySlug=bitcoin-mining', [9])).updates, nextCursor: null })
+  const bulk = filterFixture('bulk')
+  const tagged = await assetPage(bulk.app)
+  assert.ok(tagged.nextCursor)
+  const next = await assetPage(bulk.app, '&cursor=' + tagged.nextCursor)
+  assert.equal(next.items[0]!.id, updateId(39))
+  assert.equal((await bulk.app.request('/by-assets?asset=solana&cursor=' + tagged.nextCursor)).status, 400)
+  failures.failTable = 'latest_updates_by_asset'
+  for (const [query, status, code] of [['/by-assets?asset=BTC', 400, 'INVALID_QUERY'], [path, 503, 'UNAVAILABLE']] as const) {
+    const res = await app.request(query)
+    assert.equal(res.status, status)
+    assert.equal((await res.json() as { code: string }).code, code)
+  }
 })
