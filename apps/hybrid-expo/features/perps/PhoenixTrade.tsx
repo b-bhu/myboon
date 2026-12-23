@@ -1,3 +1,4 @@
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -19,6 +20,7 @@ type OrderType = 'market' | 'limit';
 type AmountMode = 'usd' | 'base';
 
 export function PhoenixTrade({ market }: { market: PhoenixMarket }) {
+  const insets = useSafeAreaInsets();
   const wallet = useWallet();
   const connect = useConnectionSheet('solana');
   const [owner, setOwner] = useState<string | null>(null);
@@ -80,21 +82,33 @@ export function PhoenixTrade({ market }: { market: PhoenixMarket }) {
   }
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        disabled={!market.tradeable}
-        accessibilityState={{ disabled: !market.tradeable }}
-        onPress={trade}
+      <View
         style={{
-          margin: 12,
-          borderRadius: 14,
-          padding: 15,
-          backgroundColor: c.accent,
-          opacity: market.tradeable ? 1 : 0.5,
+          backgroundColor: c.surface,
+          paddingHorizontal: 14,
+          paddingTop: 10,
+          paddingBottom: Math.max(10, insets.bottom),
+          borderTopWidth: 1,
+          borderColor: c.border,
         }}
       >
-        <Text style={{ color: c.onAccent, textAlign: 'center', fontWeight: '800', fontSize: 16 }}>Trade</Text>
-      </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={!market.tradeable}
+          accessibilityState={{ disabled: !market.tradeable }}
+          onPress={trade}
+          style={{
+            borderRadius: 10,
+            minHeight: 48,
+            justifyContent: 'center',
+            borderColor: c.accent,
+            borderWidth: 1,
+            opacity: market.tradeable ? 1 : 0.5,
+          }}
+        >
+          <Text style={{ color: c.accent, textAlign: 'center', fontWeight: '600', fontSize: 15 }}>Trade</Text>
+        </Pressable>
+      </View>
       {connect.visible && (
         <ConnectionSheet
           externalOnly

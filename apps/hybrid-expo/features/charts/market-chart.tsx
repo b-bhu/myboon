@@ -136,6 +136,7 @@ export function MarketChart({
   onRetry,
   resetSignal = 0,
   annotations = [],
+  annotationStyle = 'cluster',
   selectedAnnotationId = null,
   onAnnotationSelectionChange,
 }: MarketChartProps) {
@@ -209,9 +210,9 @@ export function MarketChart({
 
   const annotationLayouts = useMemo(() => (
     annotationsRequested
-      ? createMarketChartAnnotationLayouts(annotations, candles, geometry)
+      ? createMarketChartAnnotationLayouts(annotations, candles, geometry, annotationStyle)
       : []
-  ), [annotations, annotationsRequested, candles, geometry]);
+  ), [annotations, annotationStyle, annotationsRequested, candles, geometry]);
   const visibleAnnotations = useMemo(
     () => annotationLayouts.flatMap((layout) => layout.annotations),
     [annotationLayouts],
@@ -1086,13 +1087,40 @@ export function MarketChart({
                 </SvgText>
               </G>
             ) : null}
+            {annotationStyle === 'candle' && annotationLayouts.map((layout) => {
+              const selected = layout.annotations.some((item) => item.id === selectedAnnotationId);
+              const { x, y } = layout;
+              return (
+                <G key={layout.id}>
+                  {selected && (
+                    <>
+                      <Line
+                        x1={x} x2={x} y1={geometry.plotTop} y2={y}
+                        stroke={marketChartTheme.colors.highlight} strokeOpacity={0.65}
+                        strokeDasharray="2 3" strokeWidth={1}
+                      />
+                      <Circle
+                        cx={x} cy={y} r={7.5} fill={marketChartTheme.colors.canvas}
+                        stroke={marketChartTheme.colors.highlight} strokeOpacity={0.55} strokeWidth={1.5}
+                      />
+                    </>
+                  )}
+                  <Circle
+                    cx={x} cy={y} r={selected ? 5 : 3.5}
+                    fill={selected ? marketChartTheme.colors.highlight : marketChartTheme.colors.primaryText}
+                  />
+                </G>
+              );
+            })}
           </Svg>
         ) : null}
 
-        <ChartAnnotationOverlay
-          layouts={annotationLayouts}
-          selectedAnnotationId={selectedAnnotationId}
-        />
+        {annotationStyle === 'cluster' && (
+          <ChartAnnotationOverlay
+            layouts={annotationLayouts}
+            selectedAnnotationId={selectedAnnotationId}
+          />
+        )}
 
         {selectedCandle ? (
           <View

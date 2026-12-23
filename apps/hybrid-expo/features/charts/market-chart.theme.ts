@@ -19,6 +19,7 @@ export const marketChartTheme = {
     primaryText: '#E8F2F4',
     secondaryText: '#9CB8C2',
     accent: tokens.colors.primary,
+    highlight: tokens.colors.accent,
     bullish: tokens.colors.viridian,
     bearish: tokens.colors.vermillion,
     selection: '#C5D8DD',

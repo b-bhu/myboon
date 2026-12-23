@@ -80,6 +80,8 @@ export interface MarketChartProps {
   readonly historyLoadThreshold?: number;
   readonly onRetry?: () => void;
   readonly resetSignal?: number;
+  /** Pin a dot and selection guide to each annotated candle instead of clustering nearby markers. */
+  readonly annotationStyle?: 'cluster' | 'candle';
   readonly annotations?: readonly MarketChartAnnotation[];
   readonly selectedAnnotationId?: string | null;
   readonly onAnnotationSelectionChange?: (annotation: MarketChartAnnotation | null) => void;

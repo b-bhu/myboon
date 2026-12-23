@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  useWindowDimensions,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppProfileButton } from '@/components/AppProfileButton';
 import { MeteoraBack } from '../meteora/components/MeteoraBack';
@@ -64,18 +72,16 @@ export function PhoenixMarketDetailScreen({ symbol, marketId }: { symbol: string
     return () => ctrl.abort();
   }, [symbol, marketId, attempt]);
   return (
-    <View
-      style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom, backgroundColor: c.screen }}
-    >
+    <View style={{ flex: 1, paddingTop: insets.top, backgroundColor: c.screen }}>
       <View style={s.header}>
         <MeteoraBack
           onPress={() => (router.canGoBack() ? router.back() : router.replace('/markets/phoenix'))}
         />
-        <View style={{ flex: 1, gap: 2 }}>
+        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Text style={s.name} numberOfLines={1} adjustsFontSizeToFit>
             {verified ? verified.listing.label + '-PERP' : 'Market'}
           </Text>
-          <Text style={s.caption}>Phoenix</Text>
+          <Text style={[s.caption, { fontSize: 11 }]}>Phoenix</Text>
         </View>
         {!!verified?.market.maxLeverage && verified.market.maxLeverage > 0 && (
           <Text style={s.max}>Max {verified.market.maxLeverage}×</Text>
@@ -116,9 +122,11 @@ const usd = (n: number | null) =>
   n === null || n < 0 ? NO_DATA : n >= 1e6 ? formatUsdCompact(n) : price(n, false);
 
 function Detail({ market: initial, listing }: { market: PhoenixMarket; listing: Listing }) {
+  const { height } = useWindowDimensions();
   const [market, setMarket] = useState(initial);
   const [inspection, inspect] = useState<{ time: number; price: number } | null>(null);
   const fx = listing.asset === 'fx';
+  const quote = price(inspection?.price ?? market.markPrice, fx);
   const range = useDay(market.venueSymbol);
   const change = changes(market.markPrice, market.yesterdayPrice, fx);
   const color = change?.diff ? (change.diff > 0 ? c.positive : c.negative) : c.textDim;
@@ -132,33 +140,37 @@ function Detail({ market: initial, listing }: { market: PhoenixMarket; listing: 
   return (
     <>
       <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
-        <View style={s.quote}>
-          <Text style={s.price}>{price(inspection?.price ?? market.markPrice, fx)}</Text>
-          {inspection ? (
-            <Text style={s.caption}>
-              Trade · {new Date(inspection.time).toISOString().slice(0, 16).replace('T', ' ')} UTC
-            </Text>
-          ) : (
-            <Text
-              style={[s.value, { color }]}
-              accessibilityLabel={
-                change
-                  ? '24 hour change, ' +
-                    (change.diff > 0 ? 'up ' : change.diff < 0 ? 'down ' : 'unchanged ') +
-                    change.amount +
-                    ', ' +
-                    change.percent
-                  : '24 hour change unavailable'
-              }
-            >
-              {change?.amount ?? NO_DATA} {change?.percent ?? NO_DATA}
-            </Text>
-          )}
-        </View>
         <PhoenixPriceChart
+          quote={
+            <View style={s.quote}>
+              <Text style={[s.price, quote.length > 9 && { fontSize: 16 }]} adjustsFontSizeToFit>
+                {quote}
+              </Text>
+              {inspection ? (
+                <Text style={s.caption}>
+                  Trade · {new Date(inspection.time).toISOString().slice(0, 16).replace('T', ' ')} UTC
+                </Text>
+              ) : (
+                <Text
+                  style={[s.change, { color }]}
+                  accessibilityLabel={
+                    change
+                      ? '24 hour change, ' +
+                        (change.diff > 0 ? 'up ' : change.diff < 0 ? 'down ' : 'unchanged ') +
+                        change.amount +
+                        ', ' +
+                        change.percent
+                      : '24 hour change unavailable'
+                  }
+                >
+                  {change?.amount ?? NO_DATA} {change?.percent ?? NO_DATA}
+                </Text>
+              )}
+            </View>
+          }
           symbol={market.venueSymbol}
           fx={fx}
-          height={265}
+          height={Math.min(300, Math.max(230, height * 0.41))}
           onScrub={(value, time) => inspect(value != null && time != null ? { time, price: value } : null)}
           onLiveMarketStats={(stats) => setMarket((m) => applyPhoenixLiveMarketStats(m, stats))}
         />
@@ -176,29 +188,30 @@ function Detail({ market: initial, listing }: { market: PhoenixMarket; listing: 
   );
 }
 const s = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', gap: 7, padding: 10 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+    minHeight: 52,
+    borderBottomWidth: 1,
+    borderColor: c.border,
+  },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14 },
-  name: { fontSize: 16, fontWeight: '800', color: c.text, flexShrink: 1 },
+  name: { fontSize: 15, fontWeight: '700', color: c.text, flexShrink: 1 },
   caption: { fontSize: 12, color: c.textDim },
   max: {
-    fontSize: 12,
-    color: c.accent,
+    fontSize: 10,
+    color: c.text,
     fontWeight: '700',
-    backgroundColor: c.surfaceRaised,
-    padding: 6,
-    borderRadius: 7,
-    marginRight: 'auto',
+    backgroundColor: c.border,
+    padding: 3,
+    borderRadius: 4,
   },
-  quote: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 15,
-    paddingVertical: 8,
-  },
-  price: { fontSize: 26, fontWeight: '800', fontVariant: ['tabular-nums'], color: c.text },
+  quote: { flex: 1, gap: 1 },
+  price: { fontSize: 21, fontWeight: '700', fontVariant: ['tabular-nums'], color: c.text },
+  change: { fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] },
   value: { fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'], color: c.text },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', padding: 14, rowGap: 16 },
-  cell: { width: '33.33%', gap: 5 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 14, justifyContent: 'space-between' },
+  cell: { width: '47%', gap: 4, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.border },
 });

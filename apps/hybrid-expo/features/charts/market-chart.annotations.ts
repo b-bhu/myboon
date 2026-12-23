@@ -33,6 +33,7 @@ export function createMarketChartAnnotationLayouts(
   annotations: readonly MarketChartAnnotation[],
   candles: readonly MarketCandle[],
   geometry: MarketChartGeometry,
+  style: 'cluster' | 'candle' = 'cluster',
 ): MarketChartAnnotationLayout[] {
   if (annotations.length === 0 || candles.length === 0) return [];
 
@@ -73,7 +74,7 @@ export function createMarketChartAnnotationLayouts(
   const clusters: AnnotationPoint[][][] = [];
   candleGroups.forEach((group) => {
     const current = clusters.at(-1);
-    if (!current || groupX(group) - groupX(current[0]) > ANNOTATION_CLUSTER_WINDOW) {
+    if (!current || style === 'candle' || groupX(group) - groupX(current[0]) > ANNOTATION_CLUSTER_WINDOW) {
       clusters.push([group]);
       return;
     }
@@ -91,7 +92,7 @@ export function createMarketChartAnnotationLayouts(
   return clusters.map((cluster) => {
     const pointsInCluster = cluster.flat();
     const annotationsInCluster = pointsInCluster.map((point) => point.annotation);
-    const x = clamp(
+    const x = style === 'candle' ? pointsInCluster[0].x : clamp(
       pointsInCluster.reduce((sum, point) => sum + point.x, 0) / pointsInCluster.length,
       geometry.plotLeft + radius,
       geometry.plotRight - radius,

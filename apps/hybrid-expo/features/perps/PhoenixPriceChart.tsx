@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, useWindowDimensions, StyleSheet, Text, View } from 'react-native';
 import { usePhoenixFeed, PhoenixReader } from './PhoenixFeed';
 import { price } from './discovery/model';
 import { IconRefresh, IconSparkles } from '@tabler/icons-react-native';
@@ -49,6 +49,7 @@ interface PhoenixResyncReplay {
 }
 
 interface PhoenixPriceChartProps {
+  quote: ReactElement;
   symbol: string;
   height?: number;
   fx: boolean;
@@ -56,12 +57,14 @@ interface PhoenixPriceChartProps {
   onLiveMarketStats: (stats: PhoenixLiveMarketStats) => void;
 }
 export function PhoenixPriceChart({
+  quote,
   symbol,
   height = DEFAULT_CHART_HEIGHT,
   fx,
   onScrub,
   onLiveMarketStats,
 }: PhoenixPriceChartProps) {
+  const { width } = useWindowDimensions();
   const [timeframeIndex, setTimeframeIndex] = useState(DEFAULT_PHOENIX_CHART_TIMEFRAME_INDEX);
   const [mode, setMode] = useState<MarketChartMode>('candles');
   const [{ rawCandles, hasMoreHistory }, setCandleHistory] = useState<PhoenixCandleHistoryState>({
@@ -337,6 +340,8 @@ export function PhoenixPriceChart({
   return (
     <View style={styles.container}>
       <MarketChartToolbar
+        compact
+        price={quote}
         timeframes={PHOENIX_CHART_TIMEFRAMES.map((candidate, index) => ({
           key: String(index),
           label: candidate.label,
@@ -366,6 +371,8 @@ export function PhoenixPriceChart({
               accessibilityRole="switch"
               accessibilityLabel="Feed"
               accessibilityState={{ checked: feed.shown }}
+              aria-checked={feed.shown}
+              hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => feed.toggle(!feed.shown)}
               style={[styles.feedButton, feed.shown && styles.feedButtonSelected]}
             >
@@ -373,7 +380,11 @@ export function PhoenixPriceChart({
                 size={14}
                 color={feed.shown ? tokens.colors.accent : marketChartTheme.colors.secondaryText}
               />
-              <Text style={[styles.feedButtonLabel, feed.shown && styles.feedButtonLabelSelected]}>Feed</Text>
+              {width >= 370 && !historyError && (
+                <Text style={[styles.feedButtonLabel, feed.shown && styles.feedButtonLabelSelected]}>
+                  Feed
+                </Text>
+              )}
             </Pressable>
           </>
         }
@@ -408,6 +419,7 @@ export function PhoenixPriceChart({
           onRetry={handleRetry}
           clearInspectionOnRelease
           onViewportChange={reportView}
+          annotationStyle="candle"
           annotations={feed.shown ? feed.annotations : []}
           selectedAnnotationId={feed.shown ? feed.marker : null}
           onAnnotationSelectionChange={feed.tap}
@@ -434,7 +446,8 @@ const styles = StyleSheet.create({
     backgroundColor: marketChartTheme.colors.canvas,
   },
   feedButton: {
-    width: 72,
+    minWidth: 34,
+    paddingHorizontal: 8,
     height: marketChartTheme.metrics.controlHeight,
     flexDirection: 'row',
     alignItems: 'center',
