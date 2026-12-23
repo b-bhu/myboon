@@ -1,5 +1,1 @@
-import { VenueMarketListScreen } from '@/features/markets/VenueMarketListScreen';
-
-export default function PhoenixMarketsRoute() {
-  return <VenueMarketListScreen venueId="phoenix" />;
-}
+export { default } from '@/features/perps/discovery/DiscoveryScreen';
