@@ -37,6 +37,8 @@ const sampleHolding: Holding = {
 };
 
 type Props = {
+  stalePhoenix?: boolean;
+  holdingsError?: string;
   summary?: typeof walletSummaryFixture | null;
   loading?: boolean;
   error?: string | null;
@@ -46,7 +48,8 @@ type Props = {
   evm?: string | null;
 };
 
-function load() {
+function load(reconcile = assetOwnership) {
+  let positionRetries = 0;
   const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[]; assetProps: Record<string, unknown>[] } = {
     selected: [],
     tokens: 0,
@@ -65,7 +68,7 @@ function load() {
     StyleSheet: { hairlineWidth: 1, create: (value: unknown) => value },
   };
   const mocks: Record<string, unknown> = {
-    '../asset-ownership':{assetOwnership}, react: React,
+    '../asset-ownership': { assetOwnership: reconcile }, react: React,
     'react-native': native,
     '@expo/vector-icons/MaterialIcons': {default:'MaterialIcon'},
     'react-native-reanimated':{default:{View:'View'},ReduceMotion:{System:0},...Object.fromEntries(['FadeIn','LinearTransition'].map(name=>[name,{duration:()=>({reduceMotion:()=>null})}]))},
@@ -140,7 +143,7 @@ function load() {
         hasMore: false,
         loading: false,
         error: null,
-        retry: () => {},
+        retry: () => { positionRetries++; },
       }),
     },
     '../app-view/useMeteoraPoolsMeta': { useMeteoraPoolsMeta: () => new Map() },
@@ -152,6 +155,10 @@ function load() {
 
   function Harness(props: Props) {
     const result = loaded.useHoldings({
+      holdingsError: props.holdingsError,
+      sources: props.stalePhoenix ? Object.fromEntries(
+        ['spot', 'meteora', 'phoenix', 'polymarket'].map((id) => [id, {status: id === 'phoenix' ? 'stale' : 'ok', resolvedAt: 1}]),
+      ) : undefined,
       solana: props.solana === undefined ? 'sol' : props.solana,
       evm: props.evm === undefined ? 'evm' : props.evm,
       summaryState: {
@@ -186,7 +193,7 @@ function load() {
     const update = (next: Props) => act(() => tree.update(React.createElement(Harness, next)));
     return { tree, update, calls };
   }
-  return { mount, calls };
+  return { mount, calls, positionRetries: () => positionRetries };
 }
 
 function textNodes(tree: ReactTestRenderer) {
@@ -387,6 +394,38 @@ test('Phoenix cards follow identity changes, lock stale actions, and disappear w
   });
   assert.equal(calls.perpProps.length, beforeHidden, 'hidden balances do not mount private position cards');
   assert.doesNotMatch(textNodes(tree).join('|'), /Phoenix positions/);
+});
+
+test('mismatched Meteora marks trigger only one paired retry per asset visit', () => {
+  const { mount, calls, positionRetries } = load((...args) => ({
+    ...assetOwnership(...args),
+    meteoraOutOfSync: true,
+  }));
+  const { tree, update } = mount();
+  const switchTo = (label: string) =>
+    act(() => tree.root.findByProps({ accessibilityLabel: label }).props.onPress());
+  switchTo('By asset');
+  update({ loading: true });
+  update({ loading: false });
+  assert.equal(calls.retries, 1);
+  assert.equal(positionRetries(), 1);
+  switchTo('By protocol');
+  switchTo('By asset');
+  assert.equal(calls.retries, 2);
+  assert.equal(positionRetries(), 2);
+});
+
+test('By asset isolates per-venue errors and keeps full summary failures global', () => {
+  for (const [input, expected] of [
+    [{ stalePhoenix: true }, ['phoenix']],
+    [{ holdingsError: 'spot offline' }, ['spot']],
+    [{ error: 'offline' }, ['meteora', 'phoenix', 'polymarket', 'spot']],
+  ] as const) {
+    const { mount, calls } = load();
+    const { tree } = mount(input);
+    act(() => tree.root.findByProps({ accessibilityLabel: 'By asset' }).props.onPress());
+    assert.deepEqual(Array.from(calls.assetProps.at(-1)?.stale as Set<string>).sort(), expected);
+  }
 });
 
 test('By asset keeps protocol total and passes wallet ownership inputs without showing protocol rows', () => {

@@ -81,6 +81,31 @@ test('exact quantities and source limits, including two positions per pool and a
   assert.equal(units(atomic('123456789101112131415.012300', 6)!, 6), '123456789101112131415.0123');
   assert.equal(atomic('0.0000011', 6), null);
 });
+test('staleness applies only to the contributing venue, including cached ok summaries', () => {
+  for (const id of ['spot', 'meteora', 'phoenix', 'polymarket'] as const) {
+    const result = assetOwnership(summary, holdings, positions, meta, false, new Set([id]));
+    const asset = result.assets[0];
+    assert.equal(asset.sources[0].availableRaw, id === 'spot' ? null : '125280000');
+    assert.equal(asset.sources.filter((s) => s.position).length, id === 'meteora' ? 0 : 2);
+    assert.equal(asset.sources.some((s) => s.id === 'phoenix'), id !== 'phoenix');
+    assert.equal(asset.partial, id === 'spot');
+    assert.equal(result.meteoraOutOfSync, false);
+    const residual = result.residuals.reduce((sum, r) => sum + (r.usd ?? 0), 0);
+    assert.equal(Number(asset.item.valueUsd) + residual, 445.28);
+  }
+});
+
+test('different LP marks request reconciliation without attributing unverified units', () => {
+  const changed = structuredClone(positions);
+  changed[0].balances!.x.usd = 70.0006;
+  const mismatch = assetOwnership(summary, holdings, changed, meta);
+  assert.equal(mismatch.meteoraOutOfSync, true);
+  assert.equal(mismatch.assets[0].item.quantityRaw, '305280000');
+  assert.equal(mismatch.residuals.find((r) => r.id === 'meteora')?.usd, 140);
+  assert.equal(assetOwnership(summary, holdings, positions, new Map()).meteoraOutOfSync, false);
+  assert.equal(assetOwnership(summary, holdings, positions, meta).meteoraOutOfSync, false);
+});
+
 test('incomplete, duplicate or unverified LP snapshots remain unsplit', () => {
   for (const result of [
     assetOwnership(summary, holdings, positions, new Map()),
@@ -91,7 +116,7 @@ test('incomplete, duplicate or unverified LP snapshots remain unsplit', () => {
     assert.equal(result.assets[0].item.quantityRaw, '305280000');
     assert.equal(result.residuals.find((s) => s.id === 'meteora')?.usd, 140);
   }
-  const stale = assetOwnership(summary, { ...holdings, partial: true }, positions, meta, false, true);
+  const stale = assetOwnership(summary, { ...holdings, partial: true }, positions, meta, false, new Set(['spot', 'meteora', 'phoenix', 'polymarket']));
   assert.equal(stale.assets[0].sources[0].availableRaw, null);
   assert.equal(stale.assets[0].partial, true);
 });

@@ -218,12 +218,36 @@ export function useHoldings(props: Props) {
       return { id, value, text, unknown };
     })
     .sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
-  const stale =
-    !!error || !!holdingsError || !!lp.error || rows.some((r) => props.sources?.[r.id].status === 'stale');
+  // A failed summary affects every venue. Detail reads belong only to their own source.
+  const stale = new Set<Id>(
+    rows.filter(({ id }) => error || props.sources?.[id]?.status === 'stale').map(({ id }) => id),
+  );
+  if (holdingsError) stale.add('spot');
+  if (lp.error || lp.updating) stale.add('meteora');
+  const refreshing = new Set<Id>();
+  if (holdingsLoading) refreshing.add('spot');
+  if (lp.loading) refreshing.add('meteora');
+  const retrySources = () => {
+    retry();
+    if (lp.error || lens === 'asset') lp.retry();
+  };
   const model =
     lens === 'asset' && summary
       ? assetOwnership(summary, holdings, lp.positions, meta, lp.hasMore, stale)
       : null;
+  const retriedFor = useRef<string | null>(null);
+  const mismatch = model?.meteoraOutOfSync;
+  const retryPositions = lp.retry;
+  useEffect(() => {
+    // One paired refresh per visit. Persistent differences stay explicitly unsplit.
+    if (lens !== 'asset' || hidden || !solana) {
+      retriedFor.current = null;
+    } else if (mismatch && !loading && !lp.loading && retriedFor.current !== identity) {
+      retriedFor.current = identity;
+      retry();
+      retryPositions();
+    }
+  }, [lens, hidden, solana, identity, mismatch, loading, lp.loading, retry, retryPositions]);
   const segments = (
     model
       ? [
@@ -398,7 +422,7 @@ export function useHoldings(props: Props) {
     </View>
   );
   function slot(id: Id) {
-    const locked = stale || apps?.[id]?.status !== 'ok';
+    const locked = stale.has(id) || apps?.[id]?.status !== 'ok';
     return (
       <View key={identity + id} style={{ gap: 9, paddingHorizontal: 7 }}>
         {lens === 'protocol' &&
@@ -453,9 +477,13 @@ export function useHoldings(props: Props) {
       layout={LinearTransition.duration(220).reduceMotion(ReduceMotion.System)}
     >
       {(loading || holdingsLoading) && <Text style={h.note}>Updating holdings…</Text>}
-      {(stale || rows.some((r) => r.text === 'Unavailable')) && !(loading || holdingsLoading) && (
-        <Link press={retry}>
-          {summary ? 'Incomplete or stale · Retry' : 'Could not load holdings · Retry'}
+      {(stale.size > 0 || mismatch || rows.some((r) => r.text === 'Unavailable')) && !(loading || holdingsLoading) && (
+        <Link press={retrySources}>
+          {!summary
+            ? 'Could not load holdings · Retry'
+            : lens === 'asset' && stale.size
+              ? `${Array.from(stale, (id) => names[id]).join(', ')} stale · Retry`
+              : 'Incomplete or stale · Retry'}
         </Link>
       )}
       {!summary && !loading && !holdingsLoading && !error && !holdingsError && (
@@ -472,14 +500,14 @@ export function useHoldings(props: Props) {
           meta={meta}
           truncated={lp.hasMore}
           stale={stale}
-          loading={holdingsLoading || lp.loading}
+          refreshing={refreshing}
           hidden={hidden}
           identity={identity}
           renderTokens={(items, open) => renderTokens?.(items, open, { focus, toggle })}
           onWalletToken={props.onToken}
           onOpenMove={onOpenMove}
           onOpenApp={onSelectApp}
-          onRetry={retry}
+          onRetry={retrySources}
         />
       ) : lens === 'asset' ? null : (
         summary &&
