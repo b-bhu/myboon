@@ -3,7 +3,8 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import type { LatestUpdate, LatestUpdateSource, LatestUpdatesResponse } from '@myboon/shared/latest-updates'
 import { createSupabaseRest } from '@myboon/shared/supabase-rest'
-import { loadTimeline, parseCursor } from './timeline.js'
+import { SAFE_STORY_SLUG_RE } from '../stories/slug.js'
+import { loadTimeline, parseCursor, type TimelineFilters } from './timeline.js'
 
 /**
  * Public read of the latest updates written by the myboon-latest-updates job (#623, D2 #633).
@@ -274,15 +275,23 @@ export function createLatestUpdateRoutes(config: LatestUpdateRoutesConfig): Hono
 
   app.get('/timeline', async (c) => {
     const limit = boundedInteger(c.req.query('limit'), LATEST_UPDATES_DEFAULT_LIMIT, 1, LATEST_UPDATES_MAX_LIMIT)
+    const filters = timelineFilters(c.req.queries())
+    if (!filters) return c.json({ error: 'Invalid timeline filters' }, 400)
+    const { entitySlug, from, to } = filters
+    const scope = entitySlug || from || to
+      ? createHash('sha256').update(JSON.stringify({ entitySlug, from, to })).digest('base64url') + '.'
+      : ''
     const raw = c.req.queries('cursor')
-    const cursor = raw?.length === 1 ? parseCursor(raw[0]!) : null
+    const cursor = raw?.length === 1 && raw[0]?.startsWith(scope) ? parseCursor(raw[0].slice(scope.length)) : null
     if (raw && !cursor) return c.json({ error: 'Invalid cursor' }, 400)
     const ids = c.req.query('ids')?.split(',')
-    if (ids && (raw || ids.length > LATEST_UPDATES_MAX_LIMIT || ids.some(id => !UUID_RE.test(id)))) {
+    if (ids && (scope || raw || ids.length > LATEST_UPDATES_MAX_LIMIT || ids.some(id => !UUID_RE.test(id)))) {
       return c.json({ error: 'Invalid update IDs' }, 400)
     }
     try {
-      return c.json(await loadTimeline(readRows, loadMedia, ids?.length ?? limit, cursor, ids))
+      const page = await loadTimeline(readRows, loadMedia, ids?.length ?? limit, cursor, ids, undefined, filters)
+      if (page.nextCursor) page.nextCursor = scope + page.nextCursor
+      return c.json(page)
     } catch (error) {
       return latestUpdatesError(c, error)
     }
@@ -298,6 +307,36 @@ export function createLatestUpdateRoutes(config: LatestUpdateRoutesConfig): Hono
   })
 
   return app
+}
+
+// Validate the calendar date only with Date. Fixed-width UTC strings keep all
+// six digits for range comparisons, PostgREST predicates and the cursor scope.
+function utcBound(value: string): string | null {
+  const match = /^(\d{4}-\d\d-\d\d)(T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d)(?:\.(\d{1,6}))?(?:Z|\+00:00)$/.exec(value)
+  if (!match) return null
+  const [, date, time, fraction = ''] = match
+  if (!date || date.startsWith('0000') || !Number.isFinite(Date.parse(date))
+    || new Date(date).toISOString().slice(0, 10) !== date) return null
+  return date + time + '.' + fraction.padEnd(6, '0') + 'Z'
+}
+
+function timelineFilters(query: Record<string, string[]>): TimelineFilters | null {
+  const filters: TimelineFilters = {}
+  for (const key of ['entitySlug', 'from', 'to'] as const) {
+    const values = query[key]
+    if (!values) continue
+    if (values.length !== 1 || !values[0]) return null
+    if (key === 'entitySlug') {
+      if (!SAFE_STORY_SLUG_RE.test(values[0])) return null
+      filters.entitySlug = values[0]
+    } else {
+      const bound = utcBound(values[0])
+      if (!bound) return null
+      filters[key] = bound
+    }
+  }
+  if (filters.from && filters.to && filters.from >= filters.to) return null
+  return filters
 }
 
 function validUpdate(row: UpdateRow): ValidUpdate | null {

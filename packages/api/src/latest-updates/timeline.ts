@@ -1,5 +1,6 @@
 import { coinIdentity, matchesUpdateInstrument, solUpdateInstrument, SOL_MINT, SOL_POOL, SOL_POOL_INSTRUMENT, type TimelineAsset, type TimelinePage, type TimelineUpdate } from '@myboon/shared/latest-updates'
 
+export type TimelineFilters = { entitySlug?: string, from?: string, to?: string }
 type Cursor = Pick<TimelineUpdate, 'id' | 'publishedAt'>
 type Attachments = Pick<TimelineUpdate, 'asset' | 'actions' | 'chart'>
 type TimelineRow = {
@@ -117,6 +118,7 @@ export async function loadTimeline(
   cursor: Cursor | null,
   ids?: string[],
   assets?: string[],
+  filters?: TimelineFilters,
 ): Promise<TimelinePage> {
   // The invoker view joins active entities and filters live, readable posts before LIMIT.
   const query = new URLSearchParams({
@@ -126,6 +128,9 @@ export async function loadTimeline(
   })
   if (assets) query.set('asset_refs', 'ov.{' + assets.join(',') + '}')
   if (ids) query.set('id', 'in.(' + ids.join(',') + ')')
+  if (filters?.entitySlug) query.set('entity_slug', 'eq.' + filters.entitySlug)
+  if (filters?.from) query.append('published_at', 'gte.' + filters.from)
+  if (filters?.to) query.append('published_at', 'lt.' + filters.to)
   if (cursor) {
     const { publishedAt, id } = cursor
     query.set('or', `(published_at.lt.${publishedAt},and(published_at.eq.${publishedAt},id.lt.${id}))`)
