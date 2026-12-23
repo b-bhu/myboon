@@ -1,3 +1,4 @@
+import Motion, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { AppsLanding } from './components/AppsLanding';
 import type { CatalogEntry } from './apps-catalog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -31,7 +32,7 @@ import {
   reportFundedDormantChains,
 } from '@/features/wallet/dormantBalance';
 import { summaryEvmAddress } from '@/features/wallet/wallet-summary-evm';
-import { computeSolanaChainTotal } from '@/features/wallet/wallet.totals';
+import { computeSolanaChainTotal, portfolioScope } from '@/features/wallet/wallet.totals';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { useEvmBalance } from '@/features/wallet/useEvmBalance';
 import { useWalletSourcesFromSummary } from '@/features/wallet/useWalletSourcesFromSummary';
@@ -65,8 +66,11 @@ export default function HomeScreen() {
   const [hidden, setHidden] = useState(false);
   const [entry, setEntry] = useState<'amount' | 'search' | null>(null);
   const walletEntry = destination === 'wallet' ? entry : null;
+  const [walletCovered,setWalletCovered]=useState(false);
+  const compactProgress=useSharedValue(0);
+  const compactStyle=useAnimatedStyle(()=>({opacity:compactProgress.value,transform:[{translateY:12*(1-compactProgress.value)}]}));
   const [walletScrolled, setWalletScrolled] = useState(false);
-  const [compactPortfolioValue, setCompactPortfolioValue] = useState('Loading portfolio…');
+  const [compactPortfolioValue, setCompactPortfolioValue] = useState({identity:'',value:'Loading portfolio…'});
   const walletScrollToTopRef = useRef<(() => void) | null>(null);
   const [surfaceVersion, setSurfaceVersion] = useState(0);
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -86,17 +90,23 @@ export default function HomeScreen() {
   // until restored/enabled (server then answers Polymarket `not_connected`).
   // The owner address stays on `chainAddress`: chain row, Receive. Move's
   // balances read the summary, so Move takes `summaryEvm` too.
-  const summaryEvm = summaryEvmAddress(polymarket.tradingAddress);
+  const summaryEvm = summaryEvmAddress(polymarket.isReady && evm.address &&
+    polymarket.polygonAddress?.toLowerCase()===evm.address.toLowerCase()?polymarket.tradingAddress:null);
   // #1013: the one `useWalletSummary` call for Home and the Portfolio — the
   // result feeds the sources mapping below and travels down through
   // HomeWalletOverview to PortfolioSection, so pull-to-refresh and any Retry
   // (either view, any row) refetch both from the same state.
   const walletSummary = useWalletSummary(walletAddress, summaryEvm);
   const {
-    totals: walletTotals,
-    sources: walletSources,
+    mapped, sources: rawSources,
     retry: retryWalletSummary,
   } = useWalletSourcesFromSummary(walletAddress, summaryEvm, walletSummary);
+  const identity=[walletAddress,evm.address,summaryEvm].join('|');
+  const projection=useMemo(()=>portfolioScope(walletAddress,summaryEvm,walletSummary.summary,rawSources,mapped),
+    [walletAddress,summaryEvm,walletSummary.summary,rawSources,mapped]);
+  const {sources:walletSources,totals:walletTotals}=projection;
+  useEffect(()=>{setWalletScrolled(false);compactProgress.value=0},[identity,compactProgress]);
+  const saveCompact=useCallback((value:string)=>setCompactPortfolioValue({identity,value}),[identity]);
   const walletSectionVisible = focused && destination === 'wallet';
   const [walletRefreshing, setWalletRefreshing] = useState(false);
 
@@ -141,12 +151,14 @@ export default function HomeScreen() {
     [wallet.connected, wallet.address, evm.address],
   );
 
-  // Solana is what sits on Solana (Spot, Meteora, Phoenix, Pacifica); EVM is the
+  // Solana is what sits on Solana (Spot, Meteora, Phoenix); EVM is the
   // Polymarket cash on Polygon. Polymarket is not counted under Solana, so the
   // same dollars never show under both chains (the portfolio total still counts
   // every venue once). Null means unknown — still loading, or the read failed —
   // and renders the unavailable marker rather than a zero we did not measure.
   const solanaChainUsd = useMemo(() => computeSolanaChainTotal(walletSources), [walletSources]);
+  // The dormant-chain warning must still see legacy balances excluded from Portfolio.
+  const dormantSolanaUsd = useMemo(() => computeSolanaChainTotal(rawSources), [rawSources]);
   const chainBalance = useCallback(
     (chain: Chain): number | null => (chain === 'solana' ? solanaChainUsd : evmBalanceUsd),
     [solanaChainUsd, evmBalanceUsd],
@@ -184,7 +196,7 @@ export default function HomeScreen() {
             evm: evm.address,
           },
           balancesUsd: {
-            solana: solanaChainUsd,
+            solana: dormantSolanaUsd,
             evm: evmBalanceUsd,
           },
         }),
@@ -195,7 +207,7 @@ export default function HomeScreen() {
       wallet.address,
       evm.isProvisioned,
       evm.address,
-      solanaChainUsd,
+      dormantSolanaUsd,
       evmBalanceUsd,
     ],
   );
@@ -262,17 +274,19 @@ export default function HomeScreen() {
           tintColor={destination === 'wallet' ? '#FFFFFF' : undefined}
           logoHeight={destination === 'wallet' ? 30 : undefined}
         />
-        {destination === 'wallet' && walletScrolled ? (
+        {destination === 'wallet' && !walletCovered ? (
+          <Motion.View style={[styles.compactWalletTotal, compactStyle]} pointerEvents={walletScrolled?'auto':'none'} aria-hidden={!walletScrolled}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={hidden ? 'Portfolio balance hidden' : 'Return to portfolio overview'}
+            accessibilityLabel={(hidden ? 'Portfolio balance hidden' : compactPortfolioValue.identity===identity ? compactPortfolioValue.value : 'Portfolio') + '. Return to portfolio overview'}
             onPress={() => walletScrollToTopRef.current?.()}
-            style={styles.compactWalletTotal}
+            style={{minHeight:44,justifyContent:'center'}}
           >
-            <Text style={styles.compactWalletTotalText}>
-              {hidden ? '••••' : compactPortfolioValue}
+            <Text adjustsFontSizeToFit numberOfLines={1} minimumFontScale={0.7} style={styles.compactWalletTotalText}>
+              {hidden ? '••••' : compactPortfolioValue.identity===identity?compactPortfolioValue.value:'—'}
             </Text>
           </Pressable>
+          </Motion.View>
         ) : null}
         <View style={styles.headerSpacer} />
         {destination === 'apps' && <Pressable accessibilityRole="button" accessibilityLabel="Search apps"
@@ -325,7 +339,10 @@ export default function HomeScreen() {
       </View>
 
       <View style={[styles.destination, destination !== 'wallet' && styles.hiddenDestination]}>
-        <HomeWalletOverview onSwapEntry={setEntry}
+        <HomeWalletOverview key={identity}
+          portfolioSummary={projection.summary}
+          legacyFunded={projection.legacyFunded}
+          resolving={!summaryEvm && polymarket.isLoading} onSwapEntry={setEntry}
           active={walletSectionVisible}
           surfaceVersion={surfaceVersion}
           chains={displayChains}
@@ -341,9 +358,9 @@ export default function HomeScreen() {
           onWalletRefresh={handleWalletRefresh}
           hidden={hidden}
           onToggleHidden={() => setHidden((value) => !value)}
-          onWalletScroll={setWalletScrolled}
+          compactProgress={compactProgress} onWalletScroll={setWalletScrolled} onCoverChange={setWalletCovered}
           scrollToTopRef={walletScrollToTopRef}
-          onCompactValue={setCompactPortfolioValue}
+          onCompactValue={saveCompact}
           onRetrySource={retryWalletSummary}
           prefillMint={prefillMint}
           onPrefillHandled={() => router.setParams({ prefillMint: undefined })}
@@ -358,7 +375,7 @@ export default function HomeScreen() {
             <DormantChainNotice
               key={entry.chain}
               chain={entry.chain}
-              balanceUsd={entry.balanceUsd}
+              balanceUsd={entry.balanceUsd} hidden={hidden}
               onActivate={handleActivateDormantChain}
             />
           ))}
@@ -422,6 +439,6 @@ const styles = StyleSheet.create({
   headerSpacer: {
     flex: 1,
   },
-  compactWalletTotal: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
-  compactWalletTotalText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  compactWalletTotal: {maxWidth:'36%',flexShrink:1, minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
+  compactWalletTotalText: { color: '#FFFFFF', fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'] },
 });

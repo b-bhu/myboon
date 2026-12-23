@@ -28,12 +28,14 @@ import type { WalletSummary } from '@myboon/shared/wallet-summary';
 
 export const SpotTokenList = memo(function SpotTokenList({
   summary,
+  hidden = false,
   loading = false,
   error,
   retry,
   onSwap,
   onOpenToken,
 }: {
+  hidden?: boolean;
   summary: WalletSummary | null;
   loading?: boolean;
   error?: string | null;
@@ -59,7 +61,7 @@ export const SpotTokenList = memo(function SpotTokenList({
           <Text style={styles.title}>Solana · Spot</Text>
           {list ? <Text style={styles.sub}>{list.countLine}</Text> : null}
         </View>
-        {list ? <Text style={styles.total}>{list.total}</Text> : null}
+        {list ? <Text style={styles.total}>{hidden ? '••••' : list.total}</Text> : null}
       </View>
       <View style={styles.labels}>
         <Text style={styles.label}>Tokens</Text>
@@ -80,13 +82,13 @@ export const SpotTokenList = memo(function SpotTokenList({
                 )}
                 <View style={styles.tokenCopy}>
                   <Text numberOfLines={1} style={styles.symbol}>{row.symbol}</Text>
-                  {row.line != null ? (
+                  {!hidden && row.line != null ? (
                     <Text numberOfLines={1} style={styles.subLine}>{row.line}</Text>
                   ) : null}
                 </View>
               </Pressable>
               <View style={styles.rowRight}>
-                <Text style={styles.value}>{row.value}</Text>
+                <Text style={styles.value}>{hidden ? '••••' : row.value}</Text>
                 <Pressable
                   onPress={() => onSwap(row.mint)}
                   accessibilityRole="button"

@@ -1,3 +1,13 @@
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import Motion, {
+  FadeIn,
+  LinearTransition,
+  ReduceMotion,
+  type SharedValue,
+  useAnimatedStyle,
+  useReducedMotion,
+} from 'react-native-reanimated';
+import { assetOwnership } from '../asset-ownership';
 import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { Pressable, Text, View, StyleSheet } from 'react-native';
 import { SOLANA_MARK_SVG } from './ChainMarks';
@@ -36,13 +46,30 @@ const marks = {
   polymarket: POLYMARKET_MARK_SVG,
 };
 const colors = {
-  spot: '#AC86FA',
-  phoenix: '#F28C60',
-  meteora: c.gold,
+  spot: '#06D6A0',
+  phoenix: '#ff995b',
+  meteora: '#9d89ff',
   pacifica: c.positive,
-  polymarket: '#5EA1FF',
+  polymarket: '#5b9aff',
 };
+const assetColors: Record<string, string> = {
+  SOL: '#a991ff',
+  USDC: '#58aaff',
+  pUSD: '#55d8ef',
+  JUP: '#00d6ad',
+};
+function assetColor(symbol: string | null, key: string) {
+  const hash = [...key].reduce((h, c) => (31 * h + c.charCodeAt(0)) >>> 0, 0);
+  return assetColors[symbol ?? ''] ?? ['#f78ead', '#77d6be', '#ebaa62'][hash % 3];
+}
 type Props = {
+  viewport?: number;
+  scroll?: SharedValue<number>;
+  headingTop?: SharedValue<number>;
+  revealRow?: (top: number) => void;
+  reset?: boolean;
+  resolving?: boolean;
+  sources?: import('../wallet.types').WalletSourcesState;
   solana: string | null;
   evm: string | null;
   summaryState: UseWalletSummaryResult;
@@ -51,18 +78,56 @@ type Props = {
   onSelectApp: (id: Id) => void;
   onOpenMove: (p: MovePrefill) => void;
   onToggle: () => void;
-  renderTokens?: (items: Holding[], open?: (item: Holding) => void) => ReactNode;
+  renderTokens?: (
+    items: Holding[],
+    open?: (item: Holding) => void,
+    allocation?: { focus: string | null; toggle: (key: string) => void },
+  ) => ReactNode;
   onToken: (item: Holding) => void;
   onFocus?: (id: Id | null) => void;
   holdingsInView?: boolean;
   holdingsLoading?: boolean;
   holdingsError?: string | null;
 };
+type Preview = { label: string; value: number | null };
+function ProtocolPreview({
+  rows,
+  scroll,
+  headingTop,
+}: {
+  rows: Preview[];
+  scroll: SharedValue<number>;
+  headingTop: SharedValue<number>;
+}) {
+  const reduced = useReducedMotion();
+  const count = rows.length;
+  const animation = useAnimatedStyle(() => {
+    const ratio = scroll.value / Math.max(1, headingTop.value);
+    const reveal = reduced ? Number(ratio >= 1) : Math.min(1, Math.max(0, (ratio - 0.19) / 0.81));
+    return { height: 26 * count * reveal, opacity: reveal };
+  });
+  return (
+    <Motion.View
+      pointerEvents="none"
+      aria-hidden
+      style={[{ overflow: 'hidden', paddingLeft: 46 }, animation]}
+    >
+      {rows.map(({ label, value }, i) => (
+        <View key={i} style={[h.row, { height: 26, flexWrap: 'nowrap' }]}>
+          <Text numberOfLines={1} style={[h.note, { flex: 1 }]}>
+            {label}
+          </Text>
+          <Text style={h.note}>{usd(value)}</Text>
+        </View>
+      ))}
+    </Motion.View>
+  );
+}
 export function useHoldings(props: Props) {
   const {
     solana,
     evm,
-    summaryState: { summary, loading, error, errorStatus, retry },
+    summaryState: { summary, loading, error, retry },
     holdings,
     hidden,
     onFocus,
@@ -76,10 +141,15 @@ export function useHoldings(props: Props) {
   } = props;
   const [expanded, expand] = useState<Id | null>(null);
   const [lens, setLens] = useState<'protocol' | 'asset'>('protocol');
-  const [pinned, pin] = useState<Id | null>(null);
-  const [preview, glide] = useState<Id | null>(null);
-  const focus = preview ?? pinned;
-  const lp = useMeteoraPositions(!hidden && (expanded === 'meteora' || lens === 'asset') ? solana : null, true);
+  const [pinned, pin] = useState<string | null>(null);
+  const [preview, glide] = useState<string | null>(null);
+  const focus = hidden ? null : (preview ?? pinned);
+  const longPress = useRef(false);
+  const barLayouts = useRef(new Map<string, { x: number; width: number }>());
+  const lp = useMeteoraPositions(
+    !hidden && (expanded === 'meteora' || lens === 'asset') ? solana : null,
+    true,
+  );
   const meta = useMeteoraPoolsMeta(lp.positions?.map((position) => position.poolAddress) ?? []);
   const identity = JSON.stringify([solana, evm]);
   useEffect(() => {
@@ -87,33 +157,95 @@ export function useHoldings(props: Props) {
     setLens('protocol');
     pin(null);
     glide(null);
-  }, [identity, hidden]);
+  }, [identity]);
+  useEffect(() => {
+    if (props.reset) {
+      expand(null);
+      setLens('protocol');
+      pin(null);
+      glide(null);
+    }
+  }, [props.reset]);
   const event = useRef(onFocus);
   event.current = onFocus;
   useEffect(() => {
-    event.current?.(focus);
-  }, [focus]);
+    event.current?.(lens === 'protocol' ? (focus as Id | null) : null);
+  }, [focus, lens]);
   const apps = summary?.apps;
   const lines = summary ? appSummaryLines(summary) : {};
   const spotCount = holdings?.items.length ?? apps?.spot.summary?.tokenCount ?? 0;
-  const rows = WALLET_PROTOCOL_IDS.map((id) => {
-    const app = apps?.[id];
-    const unknown =
-      id === 'spot' && spotCount > 0 && !app?.valueUsd && !holdings?.items.some((i) => i.valueUsd !== null);
-    const value = app?.status === 'ok' && !unknown ? app.valueUsd : null;
-    const text =
-      app?.status === 'unavailable'
-        ? 'Unavailable'
-        : app?.status === 'not_connected'
-          ? 'Not connected'
-          : id === 'spot'
-            ? spotCount + ' tokens'
-            : lines[id];
-    return { id, value, text, unknown };
-  }).sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
-  const segments = rows.filter((r) => !error && (r.value ?? 0) > 0);
+  const previewCount = (props.viewport ?? 0) >= 586 ? 2 : (props.viewport ?? 0) >= 482 ? 1 : 0;
+  function previewRows(id: Id): Preview[] {
+    if (!previewCount || hidden || apps?.[id].status !== 'ok') return [];
+    if (id === 'spot')
+      return (apps.spot.summary?.tokens ?? [])
+        .slice(0, previewCount)
+        .map((t) => ({ label: t.symbol ?? t.mint, value: t.valueUsd }));
+    if (id === 'meteora')
+      return (apps.meteora.summary?.pools ?? [])
+        .slice(0, previewCount)
+        .map((t) => ({ label: t.name, value: t.valueUsd }));
+    if (id === 'phoenix')
+      return (apps.phoenix.summary?.positions ?? [])
+        .slice(0, previewCount)
+        .map((t) => ({ label: t.symbol + ' · P&L', value: t.unrealizedPnlUsd }));
+    if (id === 'polymarket' && apps.polymarket.summary)
+      return [
+        { label: 'Cash', value: apps.polymarket.summary.cashUsd },
+        { label: 'Open positions', value: apps.polymarket.summary.openPositionsValueUsd },
+      ].slice(0, previewCount);
+    return [];
+  }
+  const reveal = useRef<Id | null>(null);
+  const rows = WALLET_PROTOCOL_IDS.filter((id) => id !== 'pacifica')
+    .map((id) => {
+      const app = apps?.[id];
+      const unknown =
+        id === 'spot' && spotCount > 0 && !app?.valueUsd && !holdings?.items.some((i) => i.valueUsd !== null);
+      const value = app?.status === 'ok' && !unknown ? app.valueUsd : null;
+      const text =
+        id === 'polymarket' && props.resolving
+          ? 'Resolving…'
+          : props.sources?.[id].status === 'stale'
+            ? 'Stale · ' + new Date(props.sources[id].resolvedAt!).toLocaleString()
+            : app?.status === 'unavailable'
+              ? 'Unavailable'
+              : app?.status === 'not_connected'
+                ? 'Not connected'
+                : id === 'spot'
+                  ? spotCount + ' tokens'
+                  : lines[id];
+      return { id, value, text, unknown };
+    })
+    .sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
+  const stale =
+    !!error || !!holdingsError || !!lp.error || rows.some((r) => props.sources?.[r.id].status === 'stale');
+  const model =
+    lens === 'asset' && summary
+      ? assetOwnership(summary, holdings, lp.positions, meta, lp.hasMore, stale)
+      : null;
+  const segments = (
+    model
+      ? [
+          ...model.assets.map(({ item }) => ({
+            id: item.assetKey,
+            name: item.symbol ?? item.mint,
+            value: Number(item.valueUsd),
+            color: assetColor(item.symbol, item.assetKey),
+          })),
+          ...model.residuals.map((r) => ({
+            id: r.id,
+            name: names[r.id],
+            value: r.usd,
+            // LP equity without a token split is a position in this lens.
+            color: r.id === 'meteora' ? '#ff995b' : colors[r.id],
+          })),
+        ]
+      : rows.map((r) => ({ ...r, name: names[r.id], color: colors[r.id] }))
+  ).filter((r) => (r.value ?? 0) > 0);
+  const highlight = segments.find((s) => s.id === focus);
   const total = segments.reduce((s, r) => s + (r.value ?? 0), 0);
-  const toggle = (id: Id) => pin(pinned === id ? null : id);
+  const toggle = (id: string) => pin(pinned === id ? null : id);
   const origin = useRef(0);
   const start = useRef({ x: 0, y: 0 });
   const width = useRef(0);
@@ -124,17 +256,34 @@ export function useHoldings(props: Props) {
           accessibilityRole="button"
           accessibilityLabel={holdingsInView ? 'Return to portfolio overview' : 'Show holdings list'}
           accessibilityState={{ expanded: holdingsInView }}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
           onPress={onToggle}
         >
-          <Text style={[h.label, { paddingVertical: 14, fontSize: 17 }]}>Holdings</Text>
+          <Text
+            style={[
+              h.label,
+              { paddingVertical: 8, fontSize: 20, lineHeight: 26, fontWeight: '700', letterSpacing: -0.2 },
+            ]}
+          >
+            Holdings
+          </Text>
+          <MaterialIcons
+            name={holdingsInView ? 'keyboard-arrow-down' : 'keyboard-arrow-up'}
+            color={c.dim}
+            size={20}
+            accessible={false}
+          />
         </Pressable>
         <SegmentedControl
           label="Holdings view"
+          selectedColor="#FFD166"
           variant="compact"
           selectedKey={lens}
           onValueChange={(value) => {
             if (value === 'protocol' || value === 'asset') {
               setLens(value);
+              pin(null);
+              glide(null);
               expand(null);
             }
           }}
@@ -146,34 +295,65 @@ export function useHoldings(props: Props) {
       </View>
       {!!total && !hidden && (
         <View
-          style={{ flexDirection: 'row', height: 40 }}
+          style={{ flexDirection: 'row', height: 32 }}
           onLayout={(e) => {
             width.current = e.nativeEvent.layout.width;
           }}
           onStartShouldSetResponderCapture={(e) => {
+            longPress.current = false;
             start.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
             return false;
           }}
           onMoveShouldSetResponderCapture={(e) =>
             Math.abs(e.nativeEvent.pageX - start.current.x) >
-            Math.max(6, Math.abs(e.nativeEvent.pageY - start.current.y))
+            Math.max(5, Math.abs(e.nativeEvent.pageY - start.current.y))
           }
           onResponderMove={(e) => {
-            let x = ((e.nativeEvent.pageX - start.current.x + origin.current) / width.current) * total;
+            const position = Math.max(
+              0,
+              Math.min(width.current, e.nativeEvent.pageX - start.current.x + origin.current),
+            );
+            if (segments.every(({ id }) => barLayouts.current.has(id))) {
+              glide(
+                segments.find(({ id }) => {
+                  const box = barLayouts.current.get(id)!;
+                  return position <= box.x + box.width;
+                })?.id ?? null,
+              );
+              return;
+            }
+            let x = (position / width.current) * total;
             glide(segments.find((s) => (x -= s.value ?? 0) <= 0)?.id ?? null);
           }}
           onResponderRelease={() => glide(null)}
           onResponderTerminate={() => glide(null)}
         >
-          {segments.map(({ id, value }) => (
+          {segments.map(({ id, value, name, color }) => (
             <Pressable
               key={id}
               accessibilityRole="button"
-              accessibilityLabel={
-                names[id] + ' ' + (((value ?? 0) / total) * 100).toFixed(1) + '% of known value'
-              }
-              onPress={() => toggle(id)}
+              accessibilityLabel={name + ' ' + (((value ?? 0) / total) * 100).toFixed(1) + '% of known value'}
+              accessibilityState={{ selected: id === pinned }}
+              onLayout={({ nativeEvent: { layout } }) => barLayouts.current.set(id, layout)}
+              delayLongPress={230}
+              onLongPress={() => {
+                longPress.current = true;
+                glide(id);
+              }}
+              onPressOut={() => {
+                if (longPress.current) glide(null);
+              }}
+              onPress={() => {
+                if (!longPress.current) toggle(id);
+                longPress.current = false;
+              }}
               onPressIn={(e) => {
+                longPress.current = false;
+                const layout = barLayouts.current.get(id);
+                if (layout) {
+                  origin.current = e.nativeEvent.locationX + layout.x;
+                  return;
+                }
                 origin.current =
                   e.nativeEvent.locationX +
                   (segments
@@ -185,44 +365,54 @@ export function useHoldings(props: Props) {
                     total) *
                     width.current;
               }}
-              style={{ flex: value ?? 0, justifyContent: 'center' }}
+              style={{ flex: value ?? 0, minWidth: 9, justifyContent: 'center' }}
             >
               <View
                 pointerEvents="none"
                 style={{
                   marginHorizontal: 1,
-                  height: focus === id ? 18 : 11,
+                  height: focus === id ? 17 : 12,
                   borderRadius: 4,
-                  backgroundColor: colors[id],
+                  backgroundColor: color,
                   opacity: focus && focus !== id ? 0.42 : 1,
                 }}
               />
+              {focus === id && (
+                <View
+                  pointerEvents="none"
+                  style={{
+                    position: 'absolute',
+                    top: 2,
+                    alignSelf: 'center',
+                    width: 6,
+                    height: 6,
+                    backgroundColor: color,
+                    transform: [{ rotate: '45deg' }],
+                  }}
+                />
+              )}
             </Pressable>
           ))}
         </View>
       )}
-      {focus && !hidden && (
-        <Pressable accessibilityRole="button" onPress={() => pin(null)}>
-          <Text style={[h.note, { color: colors[focus] }]}>{names[focus]} · share of known value ×</Text>
-        </Pressable>
-      )}
     </View>
   );
   function slot(id: Id) {
-    const locked = !!error || apps?.[id]?.status !== 'ok';
+    const locked = stale || apps?.[id]?.status !== 'ok';
     return (
       <View key={identity + id} style={{ gap: 9, paddingHorizontal: 7 }}>
-        {lens === 'protocol' && !hidden &&
+        {lens === 'protocol' &&
+          !hidden &&
           id === 'spot' &&
           (holdings && renderTokens ? (
             renderTokens(holdings.items, props.onToken)
           ) : (
             <Text style={h.note}>Token details unavailable</Text>
           ))}
-        {lens === 'protocol' && !hidden && id === 'polymarket' && (
+        {lens === 'protocol' && !hidden && id === 'polymarket' && !!evm && (
           <PolymarketAppView compact solana={solana} evm={evm} onOpenMove={onOpenMove} />
         )}
-        {lens === 'protocol' && !hidden && id === 'phoenix' && (
+        {lens === 'protocol' && !hidden && id === 'phoenix' && !!solana && (
           <>
             <Text style={h.note}>
               Cash available {usd(apps?.phoenix.summary?.collateralUsd)} · Unrealized P&amp;L{' '}
@@ -239,66 +429,92 @@ export function useHoldings(props: Props) {
             fees={apps?.meteora.summary?.unclaimedFeesUsd ?? null}
           />
         )}
-        {lens === 'protocol' && <Link press={() => onSelectApp(id)}>
-          {'Open ' +
-            names[id] +
-            (id === 'pacifica'
-              ? ' · Exit'
-              : id === 'meteora'
-                ? ' · Recent positions'
-                : id === 'spot'
-                  ? ''
-                  : ' · Orders') +
-            ' ↗'}
-        </Link>}
+        {lens === 'protocol' && !hidden && (
+          <Link press={() => onSelectApp(id)}>
+            {'Open ' +
+              names[id] +
+              (id === 'pacifica'
+                ? ' · Exit'
+                : id === 'meteora'
+                  ? ' · Recent positions'
+                  : id === 'spot'
+                    ? ''
+                    : ' · Orders') +
+              ' ↗'}
+          </Link>
+        )}
       </View>
     );
   }
   const body = (
-    <View key={identity}>
+    <Motion.View
+      key={identity + lens}
+      entering={FadeIn.duration(210).reduceMotion(ReduceMotion.System)}
+      layout={LinearTransition.duration(220).reduceMotion(ReduceMotion.System)}
+    >
       {(loading || holdingsLoading) && <Text style={h.note}>Updating holdings…</Text>}
-      {(error || holdingsError || rows.some((r) => r.text === 'Unavailable')) &&
-        !(loading || holdingsLoading) && (
-          <Link press={retry}>
-            {summary ? 'Incomplete or stale · Retry' : 'Could not load holdings · Retry'}
-          </Link>
-        )}
+      {(stale || rows.some((r) => r.text === 'Unavailable')) && !(loading || holdingsLoading) && (
+        <Link press={retry}>
+          {summary ? 'Incomplete or stale · Retry' : 'Could not load holdings · Retry'}
+        </Link>
+      )}
       {!summary && !loading && !holdingsLoading && !error && !holdingsError && (
         <Text style={h.note}>Connect a wallet to view holdings</Text>
       )}
       {lens === 'asset' && !!(solana || evm) && !!summary ? (
         <AssetHoldings
-          summary={errorStatus === 404 ? null : summary}
+          summary={summary}
+          model={model}
+          focus={focus}
+          toggle={toggle}
           holdings={holdings}
           positions={lp.positions}
           meta={meta}
           truncated={lp.hasMore}
-          stale={!!error || !!holdingsError || !!lp.error}
+          stale={stale}
           loading={holdingsLoading || lp.loading}
           hidden={hidden}
           identity={identity}
-          renderTokens={renderTokens}
+          renderTokens={(items, open) => renderTokens?.(items, open, { focus, toggle })}
           onWalletToken={props.onToken}
           onOpenMove={onOpenMove}
           onOpenApp={onSelectApp}
           onRetry={retry}
         />
-      ) : lens === 'asset' ? null : summary &&
+      ) : lens === 'asset' ? null : (
+        summary &&
         rows.map(({ id, value, text, unknown }) => {
           const open = expanded === id;
+          const previews = open ? [] : previewRows(id);
+          const toggleRow = () => {
+            reveal.current = open ? null : id;
+            expand(open ? null : id);
+          };
           return (
             <View
               key={id}
-              style={[styles.group, (open || focus === id) && { backgroundColor: c.card, borderRadius: 16 }]}
+              onLayout={(e) => {
+                if (reveal.current === id && open) {
+                  reveal.current = null;
+                  props.revealRow?.(e.nativeEvent.layout.y);
+                }
+              }}
+              style={[
+                styles.group,
+                open && { backgroundColor: c.card },
+                focus === id && { backgroundColor: colors[id] + '22' },
+              ]}
             >
               <View style={[h.row, { flexWrap: 'nowrap' }]}>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityState={{ expanded: open }}
-                  onPress={() => expand(open ? null : id)}
+                  onPress={toggleRow}
                   style={[styles.expand]}
                 >
-                  <SvgXml xml={marks[id]} width={34} height={34} />
+                  <View style={[styles.mark, id === 'polymarket' && { backgroundColor: '#F5FAFC' }]}>
+                    <SvgXml xml={marks[id]} width={25} height={25} />
+                  </View>
                   <View style={{ flex: 1 }}>
                     <Text style={[h.label, focus === id && { color: colors[id] }]}>{names[id]}</Text>
                     {!hidden && <Text style={h.note}>{text}</Text>}
@@ -306,9 +522,10 @@ export function useHoldings(props: Props) {
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
+                  accessibilityState={{ selected: pinned === id }}
                   disabled={hidden || !total || !value}
                   onPress={() => toggle(id)}
-                  style={{ alignItems: 'flex-end', maxWidth: '45%', paddingVertical: 10 }}
+                  style={{ alignItems: 'flex-end', maxWidth: '45%', paddingVertical: 6 }}
                 >
                   <Text style={h.label}>{hidden ? '••••' : unknown ? 'Unpriced' : usd(value)}</Text>
                   {!hidden && total > 0 && value != null && value > 0 && (
@@ -323,21 +540,38 @@ export function useHoldings(props: Props) {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={(open ? 'Collapse ' : 'Expand ') + names[id]}
-                  onPress={() => expand(open ? null : id)}
+                  onPress={toggleRow}
                   hitSlop={6}
                 >
-                  <Text style={h.label}>{open ? '⌃' : '⌄'}</Text>
+                  <MaterialIcons
+                    name={open ? 'keyboard-arrow-up' : 'keyboard-arrow-down'}
+                    color={c.dim}
+                    size={18}
+                    accessible={false}
+                  />
                 </Pressable>
               </View>
+              {props.scroll && props.headingTop && previews.length > 0 && (
+                <ProtocolPreview rows={previews} scroll={props.scroll} headingTop={props.headingTop} />
+              )}
               {open && slot(id)}
             </View>
           );
-        })}
-    </View>
+        })
+      )}
+    </Motion.View>
   );
-  return { header, body };
+  return { header, body, clearPin: pinned && highlight && !hidden ? () => pin(null) : undefined };
 }
 const styles = StyleSheet.create({
-  group: { paddingHorizontal: 7, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.border },
-  expand: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 66, paddingVertical: 10 },
+  mark: {
+    width: 37,
+    height: 37,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#063343',
+  },
+  group: { paddingHorizontal: 2, borderRadius: 16 },
+  expand: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 60, paddingVertical: 6 },
 });

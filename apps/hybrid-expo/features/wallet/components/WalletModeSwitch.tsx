@@ -7,13 +7,11 @@ import {
   type WalletActionMode,
 } from '@/features/wallet/wallet-mode';
 
-// Icons from the app's MaterialIcons set, matching the mock's mode glyphs:
-// ⇅ swap, ⇄ move, send arrow, receive download arrow.
-const MODE_ICONS: Record<WalletActionMode, 'swap-vert' | 'swap-horiz' | 'send' | 'download'> = {
-  swap: 'swap-vert',
-  move: 'swap-horiz',
-  send: 'send',
-  receive: 'download',
+const MODE_ICONS: Record<WalletActionMode, 'swap-horiz' | 'crop-free' | 'north-east' | 'south-west'> = {
+  swap: 'swap-horiz',
+  move: 'crop-free',
+  send: 'north-east',
+  receive: 'south-west',
 };
 
 /**
@@ -37,11 +35,12 @@ const TOOLTIP_WIDTH = 104;
 export function WalletModeSwitch({
   mode,
   locked = false,
-  onSelect,
+  onSelect, rememberTarget,
 }: {
   mode: WalletActionMode | null;
   /** A pending composer locks the switch ("locked while pending"). */
   locked?: boolean;
+  rememberTarget?: (node: View | null) => void;
   onSelect: (mode: WalletActionMode) => void;
 }) {
   const [tooltip, setTooltip] = useState<{ top: number; left: number } | null>(null);
@@ -73,6 +72,7 @@ export function WalletModeSwitch({
     if (option.enabled) {
       clearDismissTimer();
       setTooltip(null);
+      rememberTarget?.(segmentRefs.current[id] as View | null);
       onSelect(id);
       return;
     }
@@ -104,8 +104,8 @@ export function WalletModeSwitch({
           onPress={() => handlePress(option.id)}
           accessibilityRole="tab"
           accessibilityLabel={option.label}
-          accessibilityState={{ selected: mode === option.id }}
-          accessibilityHint={option.enabled ? 'Switch to this mode' : 'Coming soon'}
+          disabled={locked} accessibilityState={{ disabled:locked, selected: mode === option.id }}
+          accessibilityHint={option.enabled ? mode === option.id ? 'Dismiss this action' : 'Switch to this mode' : 'Coming soon'}
           style={styles.segment}
         >
           <View style={[styles.icon, mode === option.id && styles.segmentOn]}>
@@ -136,9 +136,9 @@ export function WalletModeSwitch({
 }
 
 const styles = StyleSheet.create({
-  track: { flexDirection: 'row', paddingHorizontal: 8, paddingBottom: 9 },
+  track: { flexDirection: 'row', paddingHorizontal: 0, minHeight:74,paddingBottom: 8 },
   segment: { flex: 1, minHeight: 65, gap: 4, alignItems: 'center', justifyContent: 'center' },
-  icon: { height: 40, width: 40, borderRadius: 20, backgroundColor: color.navy, alignItems: 'center', justifyContent: 'center' },
+  icon: { height: 40, width: 40, borderRadius: 20, backgroundColor: "#0A4A60", alignItems: 'center', justifyContent: 'center' },
   segmentOn: { backgroundColor: color.gold },
   label: { fontSize: 12, fontWeight: '600', color: color.text },
   labelOn: { color: color.gold },

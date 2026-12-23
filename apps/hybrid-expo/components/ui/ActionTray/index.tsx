@@ -14,10 +14,22 @@ import {
   type View as NativeView,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Motion, { Easing, LinearTransition, ReduceMotion, useReducedMotion } from "react-native-reanimated";
+import Motion, {
+  SlideOutDown,
+  Easing,
+  LinearTransition,
+  ReduceMotion,
+  useReducedMotion,
+} from "react-native-reanimated";
 import { tokens } from "@/theme";
 
 export type ActionTrayProps = {
+  walletDock?: {
+    pulledHeight?: number;
+    measuredFit?: React.MutableRefObject<number>;
+    expanded: boolean;
+    setExpanded: (value: boolean) => void;
+  };
   swap?: boolean;
   entering?: boolean;
   searching?: boolean;
@@ -40,6 +52,7 @@ export type ActionTrayProps = {
 /** Controlled bottom surface for interruptible content. Dragging begins on the handle. */
 export function ActionTray({
   visible,
+  walletDock,
   swap,
   entering,
   searching,
@@ -60,9 +73,10 @@ export function ActionTray({
   const { height: windowHeight, width } = useWindowDimensions();
   const reduced = useReducedMotion();
   // Mount both siblings at the same boundary before the first layout transition.
+  const isDock = !!walletDock;
   const [opened, setOpened] = useState(false);
   useEffect(() => {
-    if (!swap || !visible) {
+    if ((!swap && !isDock) || !visible) {
       setOpened(false);
       return;
     }
@@ -73,7 +87,7 @@ export function ActionTray({
     return () => {
       current = false;
     };
-  }, [swap, visible]);
+  }, [swap, visible, isDock]);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [hostWidth, setHostWidth] = useState<number>();
   const [keyboardTop, setTop] = useState<number | null>(null);
@@ -157,34 +171,78 @@ export function ActionTray({
     return () => subscription.remove();
   }, [visible, swap, entering, dismissEntry]);
 
+  const [dragHeight, setDragHeight] = useState<number | null>(null);
+  const area = useRef(windowHeight);
+  const panel = useRef(0);
+  const fitted = useRef(0);
+  const origin = useRef(0);
+  const pulling = walletDock?.pulledHeight;
+  const directHeight = pulling ?? dragHeight;
+  const dock = useRef(walletDock);
+  dock.current = walletDock;
+  useEffect(() => {
+    setDragHeight(null);
+  }, [visible, title, locked]);
   const pan = useMemo(
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
         onMoveShouldSetPanResponder: (_, gesture) =>
-          !locked && gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
+          !lockedRef.current &&
+          (dock.current ? Math.abs(gesture.dy) > 5 : gesture.dy > 8) &&
+          Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
+        onPanResponderGrant: () => {
+          origin.current = panel.current;
+        },
         onPanResponderMove: (_, gesture) => {
+          if (dock.current) {
+            if (!lockedRef.current)
+              setDragHeight(Math.min(area.current, Math.max(104, origin.current - gesture.dy)));
+            return;
+          }
           if (!locked && !swap) translateY.setValue(Math.max(0, gesture.dy));
         },
         onPanResponderRelease: (_, gesture) => {
-          if (!locked && gesture.dy > 90) onDismiss();
+          if (dock.current) {
+            setDragHeight(null);
+            if (lockedRef.current) return;
+            const target = origin.current - gesture.dy - 120 * Math.max(-1, Math.min(1, gesture.vy || 0));
+            const fit = Math.min(
+              dock.current.measuredFit?.current || fitted.current || area.current * 0.65,
+              area.current,
+            );
+            if (target < (104 + fit) / 2) dismissRef.current();
+            else dock.current.setExpanded(target > (area.current + fit) / 2);
+            return;
+          }
+          if (!lockedRef.current && gesture.dy > 90) dismissRef.current();
           else
             Animated.spring(translateY, {
               toValue: 0,
               useNativeDriver: false,
             }).start();
         },
-        onPanResponderTerminate: () =>
+        onPanResponderTerminate: () => {
+          if (dock.current) {
+            setDragHeight(null);
+            return;
+          }
           Animated.spring(translateY, {
             toValue: 0,
             useNativeDriver: false,
-          }).start(),
+          }).start();
+        },
       }),
-    [locked, onDismiss, translateY, swap],
+    [locked, translateY, swap],
   );
 
   if (!visible) return null;
-  if (swap) {
+  if (swap || walletDock) {
+    const Host = walletDock ? Motion.View : View;
+    const exit =
+      walletDock && !reduced
+        ? SlideOutDown.duration(380).easing(Easing.bezier(0.22, 0.86, 0.22, 1))
+        : undefined;
     const transition = LinearTransition.duration(searching ? 260 : 380)
       .easing(Easing.bezier(0.22, 0.86, 0.22, 1))
       .reduceMotion(ReduceMotion.System);
@@ -192,41 +250,70 @@ export function ActionTray({
     const lift = searching && keyboardTop !== null ? Math.max(0, hostBottom - keyboardTop) : 0;
     const grip = <View style={{ width: 48, height: 5, borderRadius: 3, backgroundColor: "#6B95A1" }} />;
     return (
-      <View
+      <Host
+        {...(exit ? { exiting: exit } : {})}
         ref={host}
         accessibilityViewIsModal
+        pointerEvents={pulling ? "none" : "auto"}
         onLayout={(event) => {
+          area.current = event.nativeEvent.layout.height;
           setHostWidth(event.nativeEvent.layout.width);
           host.current?.measureInWindow((_x, y, _w, h) => setBottom(y + h));
         }}
         style={{
           position: "absolute",
           inset: 0,
-          backgroundColor: "#031F2C",
+          backgroundColor: swap || walletDock ? "#031F2C" : "#0006",
           paddingTop: entering ? insets.top : 0,
           paddingBottom: lift,
         }}
       >
-        <Motion.View layout={transition} style={{ flex: 1, overflow: "hidden" }}>
+        <Motion.View
+          layout={directHeight == null ? transition : undefined}
+          style={{ flex: 1, overflow: "hidden" }}
+        >
           {above}
         </Motion.View>
         <Motion.View
-          layout={transition}
+          layout={directHeight == null ? transition : undefined}
+          ref={trayRef}
+          onLayout={(e) => {
+            panel.current = e.nativeEvent.layout.height;
+            if (
+              walletDock &&
+              !walletDock.expanded &&
+              directHeight == null &&
+              opened &&
+              !entering &&
+              !searching
+            ) {
+              fitted.current = panel.current;
+              if (walletDock.measuredFit) walletDock.measuredFit.current = panel.current;
+            }
+          }}
           pointerEvents={opened || reduced ? "auto" : "none"}
           accessibilityElementsHidden={!opened && !reduced}
           style={{
-            ...(!opened && !reduced ? { height: 0, overflow: "hidden" as const } : {}),
+            ...(walletDock
+              ? {
+                  height: directHeight ?? (walletDock.expanded ? ("100%" as const) : undefined),
+                  overflow: "hidden" as const,
+                }
+              : {}),
+            ...(!opened && !reduced && !pulling
+              ? { height: walletDock ? 105 : 0, overflow: "hidden" as const }
+              : {}),
             flexShrink: 1,
             shadowColor: "#000",
             shadowOpacity: 0.22,
             shadowRadius: 14,
             shadowOffset: { width: 0, height: -5 },
-            borderTopLeftRadius: 25,
-            borderTopRightRadius: 25,
+            borderTopLeftRadius: walletDock ? 24 : 25,
+            borderTopRightRadius: walletDock ? 24 : 25,
             backgroundColor: "#063343",
             borderTopWidth: 1,
             borderColor: "#185A70",
-            paddingHorizontal: gutter,
+            paddingHorizontal: walletDock ? 16 : gutter,
             paddingBottom: entering
               ? Math.max(14, insets.bottom)
               : searching && keyboardTop === null
@@ -272,6 +359,13 @@ export function ActionTray({
                 {title}
               </Text>
               <View
+                accessible={!!walletDock}
+                accessibilityRole="button"
+                accessibilityLabel="Collapse wallet actions"
+                accessibilityActions={[{ name: "activate" }]}
+                onAccessibilityAction={() => {
+                  if (!locked) onDismiss();
+                }}
                 {...pan.panHandlers}
                 style={{
                   position: "absolute",
@@ -283,7 +377,17 @@ export function ActionTray({
                   justifyContent: "center",
                 }}
               >
-                {grip}
+                {walletDock ? (
+                  <Pressable
+                    disabled={locked}
+                    onPress={onDismiss}
+                    style={{ width: 72, height: 42, alignItems: "center", justifyContent: "center" }}
+                  >
+                    {grip}
+                  </Pressable>
+                ) : (
+                  grip
+                )}
               </View>
               <Pressable
                 accessibilityRole="button"
@@ -302,10 +406,29 @@ export function ActionTray({
               </Pressable>
             </View>
           )}
-          {children}
-          {footer && <View style={{ paddingTop: 8 }}>{footer}</View>}
+          {/* Keep the same parent across focus and picker transitions. Reparenting remounts
+              the Swap controller, closing its keyboard and discarding the draft. */}
+          {walletDock ? (
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              onContentSizeChange={(_, height) => {
+                if (walletDock.measuredFit && !entering && !searching)
+                  walletDock.measuredFit.current = Math.min(
+                    area.current,
+                    height + 42 + (footer ? 74 : 0) + 3,
+                  );
+              }}
+              scrollEnabled={!searching}
+              style={{ flexShrink: 1, flexGrow: walletDock.expanded ? 1 : 0 }}
+            >
+              {children}
+            </ScrollView>
+          ) : (
+            children
+          )}
+          {footer && <View style={{ paddingTop: walletDock ? 0 : 8 }}>{footer}</View>}
         </Motion.View>
-      </View>
+      </Host>
     );
   }
   return (

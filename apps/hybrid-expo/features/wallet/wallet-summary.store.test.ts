@@ -333,3 +333,24 @@ test('a wallet-changed refetch bypasses a fresh held answer; dispose clears ever
     store.dispose();
   }
 });
+
+test('last subscriber leaving retires pending reads and refreshes for an old identity', async()=>{
+  const h=makeHarness();
+  const store=createWalletSummaryStore(h.deps);
+  const key=walletSummaryPairKey('A',null);
+  const leave=store.subscribe(key,()=>{});
+  store.request(key,'A',null);
+  leave();
+  await settle();
+  h.bus.notify();
+  assert.equal(h.fetch.calls.length,1);
+  store.subscribe(key,()=>{});
+  store.request(key,'A',null);
+  assert.equal(h.fetch.calls.length,2);
+  h.fetch.calls[1]!.resolve(okResponse({totals:{totalUsd:42}}));
+  await settle();
+  h.fetch.calls[0]!.resolve(okResponse({totals:{totalUsd:10}}));
+  await settle();
+  assert.equal(totalUsd(store.get(key)),42);
+  store.dispose();
+});

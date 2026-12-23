@@ -14,6 +14,7 @@ export type SegmentedControlProps = {
   selectedKey: string;
   onValueChange: (key: string) => void;
   label?: string;
+  selectedColor?: string;
   variant?: 'equal' | 'compact';
 };
 
@@ -21,7 +22,7 @@ export default function SegmentedControl({
   options,
   selectedKey,
   onValueChange,
-  label,
+  label, selectedColor,
   variant = 'equal',
 }: SegmentedControlProps) {
   const reduce = useReducedMotion();
@@ -74,6 +75,7 @@ export default function SegmentedControl({
             style={[
               styles.text,
               option.key === selectedKey && styles.selectedText,
+              option.key === selectedKey && selectedColor ? {color:selectedColor} : null,
               option.disabled && styles.disabled,
             ]}
           >

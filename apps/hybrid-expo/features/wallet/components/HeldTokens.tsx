@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Image, Pressable, Text, View } from 'react-native';
 import type { Holding, WalletSummary, TradingResult } from '@myboon/shared/wallet-summary';
 import { swapTheme as c } from '@/features/swap/swap.theme';
@@ -24,10 +24,10 @@ function name(h: Holding) {
 function mark(h: Holding) {
   return h.valueUsd == null ? 'Unpriced' : usd(Number(h.valueUsd));
 }
-type Common = { hidden: boolean; open: (item: Holding) => void };
+type Common = { rememberTarget?: (node: View | null) => void; allocation?:{focus:string|null;toggle:(id:string)=>void}; hidden: boolean; open: (item: Holding) => void };
 function Token({
   item,
-  open,
+  open,allocation,rememberTarget,
   hidden,
   icon,
   selectedTime,
@@ -40,15 +40,17 @@ function Token({
   scrubber: ReturnType<typeof useTimeScrubber>;
   end: number;
 }) {
+  const trigger=useRef<View>(null);
   const { data, retry } = useMarket(item.mint, item.kind === 'native', '1D', end);
   const point = selectedTime === null ? undefined : data?.find((entry) => entry.time === selectedTime);
   const price = point?.value;
   const symbol = name(item);
   return (
-    <View style={[s.entry, s.row, { flexWrap: 'nowrap' }]}>
+    <View style={[s.entry, s.row,allocation?.focus===item.assetKey&&{backgroundColor:c.card}, { flexWrap: 'nowrap' }]}>
       <Pressable
         accessibilityRole="button"
-        onPress={() => open(item)}
+        ref={trigger}
+        onPress={() => {rememberTarget?.(trigger.current);open(item)}}
         style={[s.row, { flex: 1, flexWrap: 'nowrap' }]}
       >
         {icon ? (
@@ -104,11 +106,11 @@ function Token({
         ))}
       <Pressable
         accessibilityRole="button"
-        onPress={() => open(item)}
+        onPress={() => allocation&&!hidden&&Number(item.valueUsd)>0?allocation.toggle(item.assetKey):(rememberTarget?.(trigger.current),open(item))}
         style={{ alignItems: 'flex-end', maxWidth: '36%' }}
       >
-        <RollingNumber
-          value={mark(item)}
+        <RollingNumber centerGlyphs
+          value={hidden?'••••':mark(item)}
           masked={hidden}
           textStyle={s.title}
           accessibilityLabel={hidden ? 'Hidden value' : `${symbol} ${mark(item)}`}
@@ -130,10 +132,11 @@ function Token({
 
 export function HeldTokens({
   items,
-  open,
+  creditProvided=false,
+  open,allocation,rememberTarget,
   hidden,
   summary,
-}: Common & { items: Holding[]; summary: WalletSummary | null }) {
+}: Common & { creditProvided?:boolean;items: Holding[]; summary: WalletSummary | null }) {
   const [dust, show] = useState(false);
   const [count, more] = useState(6);
   const [end] = useState(() => Math.floor(Date.now() / 3600000) * 3600000);
@@ -165,7 +168,7 @@ export function HeldTokens({
           key={item.assetKey}
           item={item}
           icon={summary?.apps.spot.summary?.tokens.find((t) => t.mint === item.mint)?.iconUrl}
-          {...{ open, hidden, selectedTime, scrubber, end }}
+          {...{ open,allocation,rememberTarget, hidden, selectedTime, scrubber, end }}
         />
       ))}
       {!items.length && <Text style={s.note}>No tokens reported</Text>}
@@ -173,7 +176,7 @@ export function HeldTokens({
       {(dust || filtered.length < items.length) && (
         <Action label={dust ? 'Hide dust' : 'Show tokens under $1'} onPress={() => show(!dust)} />
       )}
-      {!!items.length && !hidden && <MarketCredit style={s.note} sources="CoinGecko" />}
+      {!creditProvided && !!items.length && !hidden && <MarketCredit style={s.note} sources="CoinGecko" />}
     </View>
   );
 }
@@ -194,8 +197,8 @@ export function TokenDetail({ item, solana, hidden }: { item: Holding; solana: s
         <Text style={s.title}>
           {hidden ? '••••' : quantity(item.quantityRaw, item.decimals) + ' ' + name(item) + ' · '}
         </Text>
-        <RollingNumber
-          value={mark(item)}
+        <RollingNumber centerGlyphs
+          value={hidden?'••••':mark(item)}
           masked={hidden}
           textStyle={s.title}
           accessibilityLabel={hidden ? 'Hidden value' : `${name(item)} ${mark(item)}`}

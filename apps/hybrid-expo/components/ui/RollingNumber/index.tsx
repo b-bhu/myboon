@@ -37,6 +37,9 @@ export type RollingNumberProps = {
   /** A single accessible value; ignored while masked. */
   accessibilityLabel?: string;
   /** Optional caller sizing and typography. */
+  /** Keep fixed-height glyphs out of Yoga baseline measurement during animated layout. */
+  centerGlyphs?: boolean;
+  digitHeight?: number;
   textStyle?: StyleProp<TextStyle>;
 };
 
@@ -44,8 +47,10 @@ function RollingDigit({
   place,
   value,
   reducedMotion,
+  digitHeight = tokens.fontSize.xl,
   textStyle,
 }: {
+  digitHeight?:number;
   place: string;
   value: string;
   reducedMotion: boolean;
@@ -58,13 +63,13 @@ function RollingDigit({
     position.value = reducedMotion ? next : withTiming(next, { duration: 180 });
   }, [value, reducedMotion, position]);
   const moving = useAnimatedStyle(() => ({
-    transform: [{ translateY: -position.value * tokens.fontSize.xl }],
+    transform: [{ translateY: -position.value * digitHeight }],
   }));
   return (
-    <View key={place} style={styles.digitWindow}>
+    <View key={place} style={[styles.digitWindow,{height:digitHeight}]}>
       <Animated.View style={[styles.digitStrip, moving]}>
         {Array.from({ length: 10 }, (_, digit) => (
-          <Text key={digit} style={[styles.text, styles.stripDigit, textStyle]}>
+          <Text key={digit} style={[styles.text, styles.stripDigit, textStyle,{height:digitHeight}]}>
             {digit}
           </Text>
         ))}
@@ -77,6 +82,8 @@ export default function RollingNumber({
   value,
   masked = false,
   accessibilityLabel,
+  centerGlyphs=false,
+  digitHeight = tokens.fontSize.xl,
   textStyle,
 }: RollingNumberProps) {
   const reducedMotion = useReducedMotion();
@@ -87,7 +94,7 @@ export default function RollingNumber({
       accessible
       accessibilityRole="text"
       accessibilityLabel={masked ? 'Hidden value' : (accessibilityLabel ?? value)}
-      style={styles.row}
+      style={centerGlyphs ? styles.centeredRow : styles.row}
     >
       {masked ? (
         <Text style={[styles.text, textStyle]}>{visible}</Text>
@@ -96,7 +103,7 @@ export default function RollingNumber({
           slot.digit ? (
             <RollingDigit
               key={slot.key}
-              place={slot.key}
+              place={slot.key} digitHeight={digitHeight}
               value={slot.value}
               reducedMotion={reducedMotion}
               textStyle={textStyle}
@@ -113,6 +120,7 @@ export default function RollingNumber({
 }
 
 const styles = StyleSheet.create({
+  centeredRow: { flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'center' },
   row: { flexDirection: 'row', flexWrap: 'nowrap', alignItems: 'baseline' },
   digitWindow: { height: tokens.fontSize.xl, overflow: 'hidden' },
   digitStrip: { flexDirection: 'column' },

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Modal, Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ActionTray } from '@/components/ui/ActionTray';
@@ -41,6 +41,9 @@ type Props = {
   summary: WalletSummary | null;
   holdings: WalletHoldings | null;
   positions: WalletMeteoraPosition[] | null;
+  model?: ReturnType<typeof assetOwnership> | null;
+  focus?: string | null;
+  toggle?: (id: string) => void;
   meta: ReadonlyMap<string, MeteoraPoolMeta>;
   truncated: boolean;
   stale: boolean;
@@ -59,6 +62,9 @@ export function AssetHoldings({
   holdings,
   positions,
   meta,
+  model: provided,
+  focus,
+  toggle,
   truncated,
   stale,
   loading,
@@ -73,10 +79,8 @@ export function AssetHoldings({
   const router = useRouter();
   const [selectedKey, selectKey] = useState<string | null>(null);
   const [selectedSource, selectSource] = useState<string | null>(null);
-  const model = useMemo(
-    () => (summary ? assetOwnership(summary, holdings, positions, meta, truncated, stale) : null),
-    [summary, holdings, positions, meta, truncated, stale],
-  );
+  const model =
+    provided ?? (summary ? assetOwnership(summary, holdings, positions, meta, truncated, stale) : null);
   const selected = model?.assets.find((asset) => asset.item.assetKey === selectedKey) ?? null;
   const selectedContribution =
     selected?.sources.find((source) => sourceKey(source) === selectedSource) ?? null;
@@ -304,9 +308,20 @@ export function AssetHoldings({
         <View accessibilityRole="summary" accessibilityLabel="Open positions" style={{ gap: 5 }}>
           <Text style={h.label}>Open positions</Text>
           {positionResiduals.map((residual, index) => (
-            <Link key={`${residual.id}:${residual.reason}:${index}`} press={() => onOpenApp(residual.id)}>
-              {`${sourceLabel[residual.id]} · ${residual.reason} · ${hidden ? '••••' : usd(residual.usd)} ↗`}
-            </Link>
+            <View key={index} style={h.row}>
+              <Link press={() => onOpenApp(residual.id)}>
+                {sourceLabel[residual.id] + ' · ' + residual.reason + ' ↗'}
+              </Link>
+              <Pressable
+                accessibilityRole="button"
+                disabled={hidden || !residual.usd}
+                onPress={() => toggle?.(residual.id)}
+              >
+                <Text style={[h.label, focus === residual.id && { color: c.gold }]}>
+                  {hidden ? '••••' : usd(residual.usd)}
+                </Text>
+              </Pressable>
+            </View>
           ))}
         </View>
       )}
@@ -314,9 +329,16 @@ export function AssetHoldings({
         <View style={{ gap: 4 }}>
           <Text style={h.note}>Unmatched coverage</Text>
           {otherResiduals.map((residual, index) => (
-            <Text key={`${residual.id}:${residual.reason}:${index}`} style={h.note}>
-              {sourceLabel[residual.id]} · {residual.reason} · {hidden ? '••••' : usd(residual.usd)}
-            </Text>
+            <Pressable
+              key={`${residual.id}:${residual.reason}:${index}`}
+              accessibilityRole="button"
+              disabled={hidden || !residual.usd}
+              onPress={() => toggle?.(residual.id)}
+            >
+              <Text style={[h.note, focus === residual.id && { color: c.gold }]}>
+                {sourceLabel[residual.id]} · {residual.reason} · {hidden ? '••••' : usd(residual.usd)}
+              </Text>
+            </Pressable>
           ))}
         </View>
       )}

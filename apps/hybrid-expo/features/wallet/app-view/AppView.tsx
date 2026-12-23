@@ -327,6 +327,7 @@ export const AppView = memo(function AppView({
       ) : app === 'spot' && onSwapFromSpot ? (
         <View style={{ flex: 1 }}>
           <SpotTokenList
+            hidden={hidden}
             summary={walletSummary ?? null}
             loading={walletSummaryLoading}
             error={walletSummaryError}

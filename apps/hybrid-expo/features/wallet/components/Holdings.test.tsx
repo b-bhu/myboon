@@ -1,3 +1,4 @@
+import {assetOwnership} from '../asset-ownership';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -64,8 +65,10 @@ function load() {
     StyleSheet: { hairlineWidth: 1, create: (value: unknown) => value },
   };
   const mocks: Record<string, unknown> = {
-    react: React,
+    '../asset-ownership':{assetOwnership}, react: React,
     'react-native': native,
+    '@expo/vector-icons/MaterialIcons': {default:'MaterialIcon'},
+    'react-native-reanimated':{default:{View:'View'},ReduceMotion:{System:0},...Object.fromEntries(['FadeIn','LinearTransition'].map(name=>[name,{duration:()=>({reduceMotion:()=>null})}]))},
     'react-native-svg': { SvgXml: 'SvgXml' },
     './ChainMarks': { SOLANA_MARK_SVG: 'solana' },
     '@/features/home/marketBrandAssets': {
@@ -244,7 +247,7 @@ test('value sorting stays aligned with allocation segment identities', () => {
   const labels = tree.root
     .findAllByProps({ accessibilityRole: 'button' })
     .map((node) => node.props.accessibilityLabel);
-  const total = Object.values(summary.apps).reduce(
+  const total = Object.values(summary.apps).filter(a=>a!==summary.apps.pacifica).reduce(
     (sum, app) => sum + (app.status === 'ok' ? (app.valueUsd ?? 0) : 0),
     0,
   );
@@ -254,23 +257,23 @@ test('value sorting stays aligned with allocation segment identities', () => {
   );
 });
 
-test('one expansion slot at a time retains protocol navigation, including Pacifica exit', () => {
+test('one expansion slot at a time retains protocol navigation, excluding legacy Pacifica', () => {
   const { mount } = load();
   const { tree, calls } = mount();
   act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Phoenix' }).props.onPress());
   assert.ok(textNodes(tree).includes('Open Phoenix · Orders ↗'));
-  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Pacifica' }).props.onPress());
-  assert.ok(textNodes(tree).includes('Open Pacifica · Exit ↗'));
+  assert.ok(!textNodes(tree).includes('Pacifica'));
+  act(()=>tree.root.findByProps({accessibilityLabel:'Expand Meteora'}).props.onPress());
   assert.equal(textNodes(tree).includes('Open Phoenix · Orders ↗'), false);
   act(() =>
     pressable(
       tree,
       (node) =>
         (node.props.children as { props?: { children?: unknown } } | undefined)?.props?.children ===
-        'Open Pacifica · Exit ↗',
+        'Open Meteora · Recent positions ↗',
     ).props.onPress?.(),
   );
-  assert.deepEqual(calls.opened, ['pacifica']);
+  assert.deepEqual(calls.opened, ['meteora']);
   act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Solana' }).props.onPress());
   assert.equal(calls.tokens, 1);
   assert.ok(textNodes(tree).includes('Open Solana ↗'));
@@ -413,4 +416,24 @@ test('By asset uses the parent connect or retry state before the first summary',
   act(() => failed.tree.root.findByProps({ accessibilityLabel: 'By asset' }).props.onPress());
   assert.ok(textNodes(failed.tree).includes('Could not load holdings · Retry'));
   assert.equal(connectedError.calls.assetProps.length, 0);
+});
+
+test('holding a segment previews only, and masking preserves the lens without exposing protocol links',async()=>{
+  const {mount}=load();
+  const {tree,update,calls}=mount();
+  const segment=tree.root.find(n=>String(n.type)==='Pressable' && String(n.props.accessibilityLabel).startsWith('Solana '));
+  assert.equal(segment.props.delayLongPress,230);
+  act(()=>segment.props.onLongPress());
+  assert.equal(calls.selected.at(-1),'spot');
+  act(()=>segment.props.onPressOut());
+  assert.equal(calls.selected.at(-1),'');
+  act(()=>tree.root.findByProps({accessibilityLabel:'Expand Solana'}).props.onPress());
+  await act(async()=>update({hidden:true}));
+  assert.doesNotMatch(textNodes(tree).join('|'),/Open Solana|Token list/);
+  await act(async()=>update({hidden:false}));
+  assert.match(textNodes(tree).join('|'),/Open Solana/);
+  act(()=>tree.root.findByProps({accessibilityLabel:'By asset'}).props.onPress());
+  await act(async()=>update({hidden:true}));
+  assert.ok(textNodes(tree).includes('Asset source lens'));
+  act(()=>tree.unmount());
 });

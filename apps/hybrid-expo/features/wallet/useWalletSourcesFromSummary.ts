@@ -33,6 +33,7 @@ import type {
 } from '@/features/wallet/wallet.types';
 
 export interface UseWalletSourcesFromSummaryResult {
+  mapped: WalletAppSourceStates | null;
   sources: WalletSourcesState;
   totals: WalletTotals;
   /** Refetch the summary — one server call for every app. */
@@ -101,5 +102,5 @@ export function useWalletSourcesFromSummary(
   // The only place Home's total is computed — the shared rule, unchanged.
   const totals = useMemo(() => computeWalletTotals(sources), [sources]);
 
-  return { sources, totals, retry };
+  return { sources, totals, retry, mapped };
 }

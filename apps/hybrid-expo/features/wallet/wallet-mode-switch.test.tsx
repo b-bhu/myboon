@@ -152,7 +152,7 @@ test('the switch renders the four labels in order with Swap selected on load', a
   );
   assert.deepEqual(
     segments.map((segment) => segment.props.accessibilityHint),
-    ['Switch to this mode', 'Switch to this mode', 'Switch to this mode', 'Switch to this mode'],
+    ['Dismiss this action', 'Switch to this mode', 'Switch to this mode', 'Switch to this mode'],
   );
   assert.deepEqual(selected, []);
 });

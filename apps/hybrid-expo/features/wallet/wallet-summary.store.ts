@@ -144,6 +144,7 @@ export function createWalletSummaryStore(deps: WalletSummaryStoreDeps = {}): Wal
   const onWalletChanged =
     deps.subscribeWalletDataChanged ?? subscribeWalletDataChanged;
 
+  const activeReads = new Map<string, AbortController>();
   const records = new Map<string, SummaryEntry>();
   const listeners = new Map<string, Set<() => void>>();
   /** The one pending wallet-changed second refetch per pair. */
@@ -192,6 +193,8 @@ export function createWalletSummaryStore(deps: WalletSummaryStoreDeps = {}): Wal
     // One request per pair, always: a refetch while one runs shares it (the
     // answer may predate a wallet change; the 16 s refetch below catches up).
     if (existing?.inFlight) return;
+    const controller = new AbortController();
+    activeReads.set(pairKey, controller);
     setEntry({ ...(existing ?? blank(pairKey, solana, evm)), loading: true, inFlight: true });
 
     const params = new URLSearchParams();
@@ -199,6 +202,7 @@ export function createWalletSummaryStore(deps: WalletSummaryStoreDeps = {}): Wal
     if (evm) params.set('evm', evm);
 
     void doFetch(`${resolveApiBaseUrl()}/wallet/summary?${params.toString()}`, {
+      signal: controller.signal,
       headers: { Accept: 'application/json', ...apiClientSessionHeaders() },
     })
       .then(async (response) => {
@@ -211,11 +215,11 @@ export function createWalletSummaryStore(deps: WalletSummaryStoreDeps = {}): Wal
           // (#780): only 404 may enable the sample-data fallback.
           throw new WalletSummaryHttpError(message, response.status);
         }
-        // A success always becomes the pair's current answer: the pair key
-        // already ties this request to its addresses.
         return payload as WalletSummary;
       })
       .then((summary) => {
+        if (controller.signal.aborted) return;
+        activeReads.delete(pairKey);
         setEntry({
           ...current(pairKey, existing),
           summary,
@@ -227,6 +231,8 @@ export function createWalletSummaryStore(deps: WalletSummaryStoreDeps = {}): Wal
         });
       })
       .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        activeReads.delete(pairKey);
         // The previously held summary is deliberately NOT cleared: a failed
         // refresh never blanks a value the screens are showing (#767).
         setEntry({
@@ -278,7 +284,20 @@ export function createWalletSummaryStore(deps: WalletSummaryStoreDeps = {}): Wal
         const own = listeners.get(pairKey);
         if (!own) return;
         own.delete(listener);
-        if (own.size === 0) listeners.delete(pairKey);
+        if (own.size === 0) {
+          listeners.delete(pairKey);
+          // Preserve deduplication across a same-tick resubscription, but discard
+          // a retired identity before future wallet refreshes can refetch it.
+          queueMicrotask(() => {
+            if (listeners.has(pairKey)) return;
+            activeReads.get(pairKey)?.abort();
+            activeReads.delete(pairKey);
+            const pending = againTimers.get(pairKey);
+            if (pending !== undefined) clearTimer(pending);
+            againTimers.delete(pairKey);
+            records.delete(pairKey);
+          });
+        }
       };
     },
     request(pairKey, solana, evm) {
@@ -299,6 +318,8 @@ export function createWalletSummaryStore(deps: WalletSummaryStoreDeps = {}): Wal
     dispose() {
       for (const handle of againTimers.values()) clearTimer(handle);
       againTimers.clear();
+      for (const controller of activeReads.values()) controller.abort();
+      activeReads.clear();
       records.clear();
       listeners.clear();
       leftWalletBus?.();
