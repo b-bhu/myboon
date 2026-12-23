@@ -109,23 +109,36 @@ export function MarketScreen({ vm, onConnect, refreshing, onRefresh, refreshEnab
         }
       />
 
-      <Modal
-        visible={sheetOpen && vm.actionSheet != null}
-        transparent
-        animationType="slide"
-        presentationStyle="overFullScreen"
-        statusBarTranslucent
-        onRequestClose={dismiss}
-      >
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetBackdrop}>
-          <Pressable style={styles.sheetSpacer} onPress={dismiss} />
-          <View style={[styles.sheetPanel, { paddingBottom: insets.bottom + tokens.spacing.lg }]}>
-            <View style={styles.sheetHandle} />
-            {vm.actionSheet}
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <MarketActionSheet visible={sheetOpen && vm.actionSheet != null} dismiss={dismiss}>
+        {vm.actionSheet}
+      </MarketActionSheet>
     </View>
+  );
+}
+
+export function MarketActionSheet({ visible, dismiss, children }: {
+  visible: boolean;
+  dismiss: () => void;
+  children: React.ReactNode;
+}) {
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="slide"
+      presentationStyle="overFullScreen"
+      statusBarTranslucent
+      onRequestClose={dismiss}
+    >
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.sheetBackdrop}>
+        <Pressable style={styles.sheetSpacer} onPress={dismiss} />
+        <View style={[styles.sheetPanel, { paddingBottom: insets.bottom + tokens.spacing.lg }]}>
+          <View style={styles.sheetHandle} />
+          {children}
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 

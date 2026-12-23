@@ -1,0 +1,90 @@
+320 extra pass [
+  [ 0, 'cold', '/perps/phoenix/discovery' ],
+  [ 5000, 'A', '/perps/phoenix/discovery' ],
+  [ 300001, 'hold', '/perps/phoenix/discovery' ],
+  [ 1800001, 'hold', '/perps/phoenix/discovery' ],
+  [ 1812002, 'noMoves', '/perps/phoenix/discovery' ],
+  [ 1812002, 'null symbols', '/perps/phoenix/discovery' ]
+]
+390 extra pass [
+  [ 0, 'cold', '/perps/phoenix/discovery' ],
+  [ 5000, 'A', '/perps/phoenix/discovery' ],
+  [ 300001, 'hold', '/perps/phoenix/discovery' ],
+  [ 1800001, 'hold', '/perps/phoenix/discovery' ],
+  [ 1812002, 'noMoves', '/perps/phoenix/discovery' ],
+  [ 1812002, 'null symbols', '/perps/phoenix/discovery' ]
+]
+PH12 320 [ [ 0, 'A', '/perps/phoenix/discovery' ] ]
+focus before [ true, 'INPUT' ]
+focus after [ true, 'INPUT' ]
+PH25 320 ABC112-PERP [ 220, 580 ]
+log [
+  [ 0, 'A', '/perps/phoenix/discovery' ],
+  [ 0, 'A', '/perps/phoenix/discovery' ],
+  [ 0, 'variant', '/perps/phoenix/discovery' ],
+  [ 0, 'variant', '/perps/phoenix/discovery' ],
+  [ 0, 'variant', '/perps/phoenix/discovery' ],
+  [ 0, 'fail', '/perps/phoenix/discovery' ],
+  [ 0, 'A', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 20000, 'C', '/perps/phoenix/discovery' ],
+  [ 120000, 'fail', '/perps/phoenix/discovery' ],
+  [ 300000, 'fail', '/perps/phoenix/discovery' ],
+  [ 1800000, 'fail', '/perps/phoenix/discovery' ]
+]
+PH12 390 [ [ 0, 'A', '/perps/phoenix/discovery' ] ]
+focus before [ true, 'INPUT' ]
+focus after [ true, 'INPUT' ]
+PH25 390 ABC112-PERP [ 104, 580 ]
+log [
+  [ 0, 'A', '/perps/phoenix/discovery' ],
+  [ 0, 'A', '/perps/phoenix/discovery' ],
+  [ 0, 'variant', '/perps/phoenix/discovery' ],
+  [ 0, 'variant', '/perps/phoenix/discovery' ],
+  [ 0, 'variant', '/perps/phoenix/discovery' ],
+  [ 0, 'fail', '/perps/phoenix/discovery' ],
+  [ 0, 'A', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 0, 'C', '/perps/phoenix/discovery' ],
+  [ 20000, 'C', '/perps/phoenix/discovery' ],
+  [ 120000, 'fail', '/perps/phoenix/discovery' ],
+  [ 300000, 'fail', '/perps/phoenix/discovery' ],
+  [ 1800000, 'fail', '/perps/phoenix/discovery' ]
+]
+200 1797994714335 null [
+  [ 'AAPL', 'AAPL-PERP', 340.94, null, null ],
+  [ 'BTC', 'BTC-PERP', 47266, null, null ],
+  [ 'GOLD', 'GOLD-PERP', 3606.5, null, null ],
+  [ 'kBONK', 'KBONK-PERP', 0.001916, null, null ],
+  [ 'USD/JPY', 'USDJPY-PERP', 161.605, null, null ]
+]
+200 1797994714335 1797994680000 [
+  [ 'BTC', 'BTC-PERP', 47266, 3.889561104388956, 11543879.9792 ],
+  [
+    'USD/JPY',
+    'USDJPY-PERP',
+    161.605,
+    -0.0741968194296766,
+    144888.094398
+  ],
+  [ 'AAPL', 'AAPL-PERP', 340.94, -0.6643163077998814, 85563.86539 ],
+  [ 'GOLD', 'GOLD-PERP', 3606.5, -0.11355453387248404, 54161.1465 ],
+  [
+    'kBONK',
+    'KBONK-PERP',
+    0.001916,
+    0.6295907660021025,
+    9859.75749999999
+  ]
+]

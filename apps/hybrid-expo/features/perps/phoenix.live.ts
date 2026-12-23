@@ -180,6 +180,7 @@ export function applyPhoenixLiveMarketStats(
 
   return {
     ...market,
+    yesterdayPrice: stats.previousDayMarkPrice,
     markPrice: stats.markPrice,
     oraclePrice: stats.oraclePrice,
     fundingRate: stats.fundingRate,

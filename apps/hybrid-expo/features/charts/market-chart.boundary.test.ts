@@ -83,7 +83,7 @@ describe('shared chart boundary', () => {
 
   it('removes nonessential chart and Story transitions under reduced motion', () => {
     const chart = source('./market-chart.tsx');
-    const phoenix = source('../perps/PhoenixPriceChart.tsx');
+    const phoenix = source('../perps/PhoenixFeed.tsx');
     assert.match(chart, /useReducedMotion\(\)/);
     assert.match(chart, /entering=\{reduceMotion \? undefined : FadeIn\.duration\(160\)\}/);
     assert.match(chart, /transition=\{reduceMotion \? 0 : 120\}/);

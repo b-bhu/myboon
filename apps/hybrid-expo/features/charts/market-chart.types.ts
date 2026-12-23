@@ -70,6 +70,8 @@ export interface MarketChartProps {
   readonly formatTime: (timeMs: number) => string;
   readonly formatVolume?: (value: number) => string;
   readonly accessibilityLabel: string;
+  /** Clear a long-press inspection when the gesture ends instead of pinning it. */
+  readonly clearInspectionOnRelease?: boolean;
   readonly onSelectionChange?: (selection: MarketChartSelection) => void;
   readonly onViewportChange?: (viewport: MarketChartViewport) => void;
   readonly onLoadMoreHistory?: () => void;
@@ -78,6 +80,8 @@ export interface MarketChartProps {
   readonly historyLoadThreshold?: number;
   readonly onRetry?: () => void;
   readonly resetSignal?: number;
+  /** Pin a dot and selection guide to each annotated candle instead of clustering nearby markers. */
+  readonly annotationStyle?: 'cluster' | 'candle';
   readonly annotations?: readonly MarketChartAnnotation[];
   readonly selectedAnnotationId?: string | null;
   readonly onAnnotationSelectionChange?: (annotation: MarketChartAnnotation | null) => void;

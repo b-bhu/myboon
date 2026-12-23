@@ -1,0 +1,174 @@
+{
+  "log": [
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=BTC&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    {
+      "kind": "collision",
+      "blocked": true
+    },
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    {
+      "kind": "absent",
+      "blocked": true
+    },
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    {
+      "kind": "other",
+      "blocked": true
+    },
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    {
+      "kind": "stale",
+      "blocked": true
+    },
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    {
+      "kind": "offline",
+      "blocked": true
+    },
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    {
+      "kind": "missing",
+      "blocked": true
+    },
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    {
+      "kind": "replacement",
+      "blocked": true
+    },
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=BTC&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    "/perps/phoenix/markets/BTC",
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=BTC&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=C2",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/perps/phoenix/candles?symbol=BTC&interval=1h&count=180&enableExternalSource=true",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T15%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T15%3A00%3A00.000Z&cursor=C1",
+    "/latest-updates/timeline?entitySlug=bitcoin&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T15%3A00%3A00.000Z&cursor=C2"
+  ],
+  "safe": true,
+  "messages": [
+    {
+      "type": "subscribe",
+      "subscription": {
+        "channel": "candles",
+        "symbol": "BTC",
+        "timeframe": "1h"
+      }
+    },
+    {
+      "type": "subscribe",
+      "subscription": {
+        "channel": "marketStats",
+        "symbol": "BTC"
+      }
+    },
+    {
+      "type": "unsubscribe",
+      "subscription": {
+        "channel": "candles",
+        "symbol": "BTC",
+        "timeframe": "1h"
+      }
+    },
+    {
+      "type": "unsubscribe",
+      "subscription": {
+        "channel": "marketStats",
+        "symbol": "BTC"
+      }
+    },
+    {
+      "type": "subscribe",
+      "subscription": {
+        "channel": "candles",
+        "symbol": "BTC",
+        "timeframe": "1h"
+      }
+    },
+    {
+      "type": "subscribe",
+      "subscription": {
+        "channel": "marketStats",
+        "symbol": "BTC"
+      }
+    },
+    {
+      "type": "unsubscribe",
+      "subscription": {
+        "channel": "candles",
+        "symbol": "BTC",
+        "timeframe": "1h"
+      }
+    },
+    {
+      "type": "unsubscribe",
+      "subscription": {
+        "channel": "marketStats",
+        "symbol": "BTC"
+      }
+    },
+    {
+      "type": "subscribe",
+      "subscription": {
+        "channel": "candles",
+        "symbol": "BTC",
+        "timeframe": "1h"
+      }
+    },
+    {
+      "type": "subscribe",
+      "subscription": {
+        "channel": "marketStats",
+        "symbol": "BTC"
+      }
+    },
+    {
+      "type": "subscribe",
+      "subscription": {
+        "channel": "candles",
+        "symbol": "BTC",
+        "timeframe": "1h"
+      }
+    },
+    {
+      "type": "subscribe",
+      "subscription": {
+        "channel": "marketStats",
+        "symbol": "BTC"
+      }
+    }
+  ],
+  "writes": 0
+}

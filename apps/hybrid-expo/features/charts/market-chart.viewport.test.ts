@@ -8,6 +8,7 @@ import {
   findCandleIndexByTime,
   isViewportAtLiveEdge,
   panViewport,
+  rebaseHistoryAnchor,
   reconcileViewportForCandles,
   toMarketChartViewport,
   zoomViewport,
@@ -120,4 +121,18 @@ describe('public viewport and selection identity', () => {
     assert.equal(findCandleIndexByTime(data, 2_500), null);
     assert.equal(findCandleIndexByTime(data, null), null);
   });
+});
+
+it('keeps the same candle under a cumulative drag across a history prepend', () => {
+  const before = candles(115, 55);
+  const after = candles(170);
+  const start = { start: 55, end: 115 };
+  const offset = findCandleIndexByTime(after, before[0].timeMs)!;
+  const rebased = rebaseHistoryAnchor(start, offset);
+  for (const dx of [150, 225]) {
+    const original = panViewport(start, dx, 300, before.length);
+    const continued = panViewport(rebased, dx, 300, after.length);
+    assert.equal(before[original.start].timeMs, after[continued.start].timeMs);
+    assert.equal(before[original.end - 1].timeMs, after[continued.end - 1].timeMs);
+  }
 });

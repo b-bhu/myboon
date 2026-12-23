@@ -89,6 +89,14 @@ export function isViewportAtLiveEdge(
   return candleCount <= 0 || viewport.end >= candleCount - LIVE_EDGE_THRESHOLD;
 }
 
+/** Shift cumulative gesture anchors when older candles arrive mid-gesture. */
+export function rebaseHistoryAnchor(
+  anchor: IndexViewport,
+  prepended: number,
+): IndexViewport {
+  return { start: anchor.start + prepended, end: anchor.end + prepended };
+}
+
 export function reconcileViewportForCandles(
   viewport: IndexViewport,
   previousCandles: readonly MarketCandle[],

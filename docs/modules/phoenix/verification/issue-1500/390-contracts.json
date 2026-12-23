@@ -1,0 +1,28 @@
+{
+  "log": [
+    "/perps/phoenix/discovery",
+    "/perps/phoenix/markets/NVDA",
+    "/perps/phoenix/candles?symbol=NVDA&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=NVDA&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=NVDA&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=nvidia&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z",
+    "/latest-updates/timeline?entitySlug=nvidia&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z&cursor=FDqeATi99L7-N7DQQ7QwrvzIIMwg6NMvM3ilQJeQ26Q.MjAyNi0xMi0xN1QxMzoyMDowMC4xMjM0NTZafDAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMg",
+    "/perps/phoenix/markets/ETH",
+    "/perps/phoenix/candles?symbol=ETH&interval=1h&count=180&enableExternalSource=true",
+    "/perps/phoenix/candles?symbol=ETH&interval=5m&count=289&enableExternalSource=false&startTime=1797768000000&endTime=1797854400000",
+    "/perps/phoenix/candles?symbol=ETH&interval=1h&count=180&enableExternalSource=true&endTime=1797501599999",
+    "/latest-updates/timeline?entitySlug=ethereum&from=2026-12-17T10%3A00%3A00.000Z&to=2026-12-17T14%3A00%3A00.000Z"
+  ],
+  "dest": {
+    "pathname": "/",
+    "params": {
+      "openApp": "phoenix"
+    }
+  },
+  "queries": [
+    "?select=id%2Cheadline%2Cbody%2Cpublished_at%2Centity_slug%2Centity_name%2Centity_type%2Cprice_window_hours%2Cprice_window_ends_at%2Caction_kinds%2Capproved_assets&order=published_at.desc%2Cid.desc&limit=13&entity_slug=eq.nvidia&published_at=gte.2026-12-17T10%3A00%3A00.000000Z&published_at=lt.2026-12-17T14%3A00%3A00.000000Z",
+    "?select=id%2Cheadline%2Cbody%2Cpublished_at%2Centity_slug%2Centity_name%2Centity_type%2Cprice_window_hours%2Cprice_window_ends_at%2Caction_kinds%2Capproved_assets&order=published_at.desc%2Cid.desc&limit=13&entity_slug=eq.nvidia&published_at=gte.2026-12-17T10%3A00%3A00.000000Z&published_at=lt.2026-12-17T14%3A00%3A00.000000Z&or=%28published_at.lt.2026-12-17T13%3A20%3A00.123456Z%2Cand%28published_at.eq.2026-12-17T13%3A20%3A00.123456Z%2Cid.lt.00000000-0000-4000-8000-000000000002%29%29",
+    "?select=id%2Cheadline%2Cbody%2Cpublished_at%2Centity_slug%2Centity_name%2Centity_type%2Cprice_window_hours%2Cprice_window_ends_at%2Caction_kinds%2Capproved_assets&order=published_at.desc%2Cid.desc&limit=13&entity_slug=eq.ethereum&published_at=gte.2026-12-17T10%3A00%3A00.000000Z&published_at=lt.2026-12-17T14%3A00%3A00.000000Z"
+  ],
+  "writes": 0
+}
