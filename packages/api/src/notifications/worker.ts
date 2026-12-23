@@ -1,5 +1,5 @@
 import { atStage, initialClient } from './diagnostics.js'
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
 import type { ActivityEvent, ActivityPage } from '@myboon/shared/activity-engine'
 import type { CoingeckoClient } from '../coingecko/client.js'
 import { decryptNotificationToken } from './registry.js'
@@ -92,11 +92,58 @@ export async function dispatch(worker: Worker, row: Claim) {
   await settle(pool, row, result)
 }
 
+// A transaction pooler can return a different backend after every commit.
+// Check the effective mode inside the transaction that will do the writes.
+async function beginWritable(db: PoolClient) {
+  await db.query('begin')
+  const { rows } = await db.query('show transaction_read_only')
+  return rows[0]?.transaction_read_only === 'off'
+}
+
+async function discard(db: PoolClient) {
+  try { await db.query('rollback') }
+  catch { /* The connection is being destroyed. Preserve the original error. */ }
+  finally { db.release(true) }
+}
+
 export async function runPass(worker: Worker) {
+  const first = await initialClient(worker.pool)
+  let quarantined: PoolClient | undefined
+  try {
+    await atStage('cleanup', async () => {
+      let db: PoolClient | undefined = first
+      try {
+        if (!await beginWritable(first)) {
+          // Keep this backend checked out so even a LIFO pooler must choose
+          // another one. No table locks or changes on the read-only session.
+          // pg only installs its idle error listener after release. A pooler
+          // can close this held client while the healthy one is processing.
+          first.on('error', () => console.warn('[notifications] read-only connection closed'))
+          quarantined = first
+          db = undefined
+          console.warn('[notifications] read-only connection', { stage: 'cleanup', code: '25006', outcome: 'retrying' })
+          db = await worker.pool.connect()
+          if (!await beginWritable(db)) {
+            throw Object.assign(new Error('Read-only transaction'), { code: '25006' })
+          }
+        }
+        await clean(db)
+        await db.query('commit')
+        db.release()
+        db = undefined
+      } finally {
+        if (db) await discard(db)
+      }
+    })
+    if (quarantined) console.info('[notifications] writable alternative acquired', { stage: 'cleanup', code: '25006', outcome: 'recovered' })
+    return await processQueue(worker)
+  } finally {
+    if (quarantined) await discard(quarantined)
+  }
+}
+
+async function processQueue(worker: Worker) {
   const { pool, client, activity } = worker
-  const db = await initialClient(pool)
-  try { await atStage('cleanup', () => clean(db)) }
-  finally { db.release() }
   await atStage('receipts', () => receipts(worker))
   const { rows: [needs] } = await atStage('preferences', () => pool.query(`
     select exists(select 1 from atlas.notification_devices) as any_device,
