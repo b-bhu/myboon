@@ -125,6 +125,7 @@ export function MarketChart({
   formatTime,
   formatVolume,
   accessibilityLabel,
+  clearInspectionOnRelease = false,
   onSelectionChange,
   onViewportChange,
   onLoadMoreHistory,
@@ -488,6 +489,9 @@ export function MarketChart({
       })
       .onUpdate((event) => {
         selectAtX(event.x);
+      })
+      .onFinalize(() => {
+        if (clearInspectionOnRelease) clearSelection();
       });
 
     const pinch = Gesture.Pinch()
@@ -539,6 +543,8 @@ export function MarketChart({
   }, [
     candles.length,
     clearAnnotationSelection,
+    clearInspectionOnRelease,
+    clearSelection,
     flushScheduledViewport,
     handleSingleTap,
     minimumVisibleCandles,

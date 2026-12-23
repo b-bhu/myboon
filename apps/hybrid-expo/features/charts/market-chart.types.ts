@@ -70,6 +70,8 @@ export interface MarketChartProps {
   readonly formatTime: (timeMs: number) => string;
   readonly formatVolume?: (value: number) => string;
   readonly accessibilityLabel: string;
+  /** Clear a long-press inspection when the gesture ends instead of pinning it. */
+  readonly clearInspectionOnRelease?: boolean;
   readonly onSelectionChange?: (selection: MarketChartSelection) => void;
   readonly onViewportChange?: (viewport: MarketChartViewport) => void;
   readonly onLoadMoreHistory?: () => void;

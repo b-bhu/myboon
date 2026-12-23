@@ -6,7 +6,7 @@ import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { favorites, session, type State } from './session';
 
 const stars = favorites(AsyncStorage);
-async function request(signal: AbortSignal): Promise<unknown> {
+export async function requestCatalog(signal: AbortSignal): Promise<unknown> {
   const response = await fetchWithTimeout(resolveApiBaseUrl() + '/perps/phoenix/discovery', {
     signal,
     timeoutMs: 12000,
@@ -17,7 +17,7 @@ async function request(signal: AbortSignal): Promise<unknown> {
 export function useDiscovery() {
   const focused = useIsFocused();
   const [state, setState] = useState<State>({ data: null, failed: false, pulling: false, now: Date.now() });
-  const client = useMemo(() => session(request, setState), []);
+  const client = useMemo(() => session(requestCatalog, setState), []);
   useLayoutEffect(() => {
     if (!focused) return;
     const sync = () => client.setActive(AppState.currentState === 'active');
