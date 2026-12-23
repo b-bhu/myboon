@@ -1197,3 +1197,54 @@ test('PX40 replay of the exact earlier active bytes under newer RPC and portfoli
     assert.equal((await readback(f)).protection.status, 'unknown')
   }
 })
+
+test('PX40 ambiguous concurrent exposure cannot roll the collection back across a restart', async (t) => {
+  const { f, update, trader } = await linkedFixture(t)
+  update(102, 100, [])
+  const earlier = collection(trader, { updated: 102, sequence: 102 })
+  f.data.account = earlier
+  assert.equal((await readback(f)).protection.status, 'confirmed')
+  f.data.slot = 103
+  f.data.rows = [exposed(120)]
+  f.data.account = collection(trader, { updated: 103, sequence: 103, tp: false })
+  assert.equal((await readback(f)).protection.status, 'unknown')
+  f.restart()
+  f.data.slot = 104
+  f.data.rows = [exposed(100)]
+  f.data.account = earlier
+  assert.equal((await readback(f)).protection.status, 'unknown')
+  f.data.slot = 105
+  f.data.account = collection(trader, { updated: 105, sequence: 105, tp: false })
+  const recovered = await readback(f)
+  assert.equal(recovered.protection.status, 'incomplete')
+  assert.equal(recovered.protection.legs[0].status, 'absent')
+  assert.equal(recovered.protection.legs[1].status, 'confirmed')
+})
+for (const ambiguity of ['history', 'parent', 'first read', 'asset'])
+  test('PX40 independent collection checkpoint on ambiguous ' + ambiguity, async (t) => {
+    const { f, update, trader } = await linkedFixture(t)
+    update(102, 40, [789], 789)
+    const earlier = collection(trader, { updated: 102, sequence: 102, parent: true, fill: 40 })
+    f.data.account = earlier
+    if (ambiguity !== 'first read') assert.equal((await readback(f)).protection.status, 'confirmed')
+    update(103, 40, [789], 789)
+    f.data.account = collection(trader, {
+      updated: 103,
+      sequence: 103,
+      parent: true,
+      fill: 40,
+      other: ambiguity === 'asset',
+    })
+    if (ambiguity === 'history') f.data.fail = 'getSignaturesForAddress'
+    if (ambiguity === 'parent') f.data.rows = [exposed(40)]
+    if (ambiguity === 'first read') f.data.rows = [exposed(60)]
+    assert.equal((await readback(f)).protection.status, 'unknown')
+    f.restart()
+    f.data.fail = ''
+    update(104, 40, [789], 789)
+    f.data.account = earlier
+    assert.equal((await readback(f)).protection.status, 'unknown')
+    update(105, 60, [789], 789)
+    f.data.account = collection(trader, { updated: 105, sequence: 105, parent: true, fill: 60 })
+    assert.equal((await readback(f)).protection.lots, 60)
+  })

@@ -81,6 +81,31 @@ export class Journal {
       .get(authority, signature)
     return row ? JSON.parse(String(row.evidence)) : undefined
   }
+  // Read and advance under one writer lock. A concurrent reader may already
+  // have committed a newer version or more leg/parent evidence.
+  checkpoint(authority: string, signature: string, version: NonNullable<Evidence['collectionVersion']>) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const prior = this.evidence(authority, signature)
+      let latest: Evidence | undefined
+      if (prior) {
+        const slot = prior.collectionVersion?.slot ?? prior.observed?.collectionSlot ?? 0
+        const sequence = prior.collectionVersion?.sequence ?? prior.observed?.collectionSequence ?? '0'
+        if (version.slot >= slot && BigInt(version.sequence) >= BigInt(sequence)) {
+          latest = { ...prior, collectionVersion: version }
+          if (!prior.collectionVersion || version.slot !== slot || version.sequence !== sequence)
+            this.db
+              .prepare('UPDATE phoenix_protection SET evidence=? WHERE authority=? AND signature=?')
+              .run(JSON.stringify(latest), authority, signature)
+        }
+      }
+      this.db.exec('COMMIT')
+      return latest
+    } catch (err) {
+      this.db.exec('ROLLBACK')
+      throw err
+    }
+  }
   observe(
     authority: string,
     signature: string,

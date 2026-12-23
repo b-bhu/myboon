@@ -16,12 +16,14 @@ export type Evidence = {
   trader: string
   collection: string
   priorIds: string[]
+  collectionVersion?: { slot: number; sequence: string }
   observed?: {
     id: string
     slot: number
     parent?: string
     detached?: boolean
     disappearedAt?: number
+    // Older journals kept the collection version inside a successful observation.
     collectionSlot?: number
     collectionSequence?: string
     conflictingParents?: string[]
@@ -49,6 +51,7 @@ export async function collectionState(rpc: Rpc, trader: string, key: string, slo
   const result = decodeConditionalOrderCollection(bytes)
   check(
     result.header.traderKey === trader &&
+      result.header.sequenceNumber.lastUpdateSlot <= info.context.slot &&
       result.header.len <= result.header.capacity &&
       bytes.length === collectionBytes(result.header.capacity),
     'CONDITIONAL_ACCOUNT_INVALID',
@@ -101,14 +104,14 @@ export async function coverage(
   txSlot: number,
   slot: number,
   account: Account | undefined,
-  observe: (observation: NonNullable<Evidence['observed']>) => boolean,
+  checkpoint: (version: NonNullable<Evidence['collectionVersion']>) => Evidence | undefined,
+  persist: (prior: Evidence, observation: NonNullable<Evidence['observed']>) => boolean,
 ) {
   const unknown = { status: 'unknown' as const }
   const { plan, trader, collection, priorIds } = evidence
-  if (!account || account.subaccountIndex !== plan.subaccountIndex || slot < txSlot) return unknown
-  if (evidence.observed && slot < evidence.observed.slot) return unknown
+  if (slot < txSlot) return unknown
   try {
-    const [c, history] = await Promise.all([
+    const [collectionRead, historyRead] = await Promise.allSettled([
       collectionState(rpc, trader, collection, slot),
       rpc
         .getSignaturesForAddress(address(collection), {
@@ -117,30 +120,33 @@ export async function coverage(
         })
         .send(),
     ])
+    if (collectionRead.status !== 'fulfilled' || !collectionRead.value) return unknown
+    const c = collectionRead.value
+    const { lastUpdateSlot, sequenceNumber } = c.header.sequenceNumber
+    if (lastUpdateSlot < BigInt(txSlot) || !Number.isSafeInteger(Number(lastUpdateSlot))) return unknown
+    // A valid collection is evidence of its own version even when history,
+    // V1 or the conditional cannot yet be correlated. Save this before any
+    // coverage decision, including the very first ambiguous observation.
+    const latest = checkpoint({ slot: Number(lastUpdateSlot), sequence: String(sequenceNumber) })
+    if (!latest) return unknown
+    const seen = latest.observed
+    if (
+      !account ||
+      account.subaccountIndex !== plan.subaccountIndex ||
+      (seen && slot < seen.slot) ||
+      lastUpdateSlot > BigInt(slot) ||
+      historyRead.status !== 'fulfilled'
+    )
+      return unknown
+    const history = historyRead.value
     const successful = history.filter((t) => Number(t.slot) === txSlot && t.err === null)
     if (
-      !c ||
       successful.length !== 1 ||
       successful[0].signature !== signature ||
-      (history.length === 1000 && Number(history.at(-1)?.slot) >= txSlot) ||
-      c.header.sequenceNumber.lastUpdateSlot > BigInt(slot)
+      (history.length === 1000 && Number(history.at(-1)?.slot) >= txSlot)
     )
       return unknown
-    const seen = evidence.observed
-    // V1 and the RPC context can advance while a cached collection goes
-    // backwards. Compare the collection's own watermark independently.
-    const { lastUpdateSlot, sequenceNumber } = c.header.sequenceNumber
-    if (
-      lastUpdateSlot < BigInt(txSlot) ||
-      lastUpdateSlot < BigInt(seen?.collectionSlot ?? 0) ||
-      sequenceNumber < BigInt(seen?.collectionSequence ?? 0)
-    )
-      return unknown
-    const watermark = {
-      slot,
-      collectionSlot: Number(lastUpdateSlot),
-      collectionSequence: String(sequenceNumber),
-    }
+    const observe = (next: NonNullable<Evidence['observed']>) => persist(latest, next)
     const matches = c.activeOrderIndices.filter((index) => {
       const o = c.orders[index]
       return (
@@ -156,7 +162,7 @@ export async function coverage(
       (seen.disappearedAt !== undefined || slot > seen.slot) &&
       !c.activeOrderIndices.some((n) => String(c.orders[n].sequenceNumber) === seen.id)
     ) {
-      if (!observe({ ...seen, ...watermark, disappearedAt: seen.disappearedAt ?? slot })) return unknown
+      if (!observe({ ...seen, slot, disappearedAt: seen.disappearedAt ?? slot })) return unknown
       return {
         status: 'absent' as const,
         conditionalId: seen.id,
@@ -176,13 +182,21 @@ export async function coverage(
     )
       return unknown
     const parent = row.orderId?.orderSequenceNumber.toString()
+    if (
+      parent
+        ? plan.attachment !== 'parent' ||
+          row.orderId?.priceInTicks !== BigInt(plan.entryTicks) ||
+          row.fillableSize === row.maxSize
+        : row.fillableSize !== row.maxSize
+    )
+      return unknown
     const openOrders = account.orders.filter((g) => g.symbol === plan.symbol).flatMap((g) => g.orders)
     // Keep the original link even when a contradictory observation cannot
     // establish coverage. Every claimed parent must be gone before detach.
     if (parent && seen && (seen.detached || (seen.parent !== undefined && seen.parent !== parent))) {
       observe({
         ...seen,
-        ...watermark,
+        slot,
         conflictingParents: [...new Set([...(seen.conflictingParents ?? []), parent])],
       })
       return unknown
@@ -192,34 +206,8 @@ export async function coverage(
       filled = Number(row.filledSize)
     if (fillable < (seen?.fillable ?? 0) || filled < (seen?.filled ?? 0)) return unknown
     const lots = fillable - filled
-    const position = account.positions.find((p) => p.symbol === plan.symbol)
-    if (Number(position?.basePositionLots ?? 0) !== plan.priorLots + (plan.side === 'long' ? lots : -lots))
-      return unknown
-    const side = plan.side === 'long' ? 'bid' : 'ask'
-    if (parent) {
-      const open = openOrders.filter((o) => o.orderSequenceNumber === parent)
-      if (
-        plan.attachment !== 'parent' ||
-        row.orderId?.priceInTicks !== BigInt(plan.entryTicks) ||
-        row.fillableSize === row.maxSize ||
-        open.length !== 1 ||
-        Number(open[0].sizeRemainingLots) !== plan.lots - Number(row.fillableSize) ||
-        Number(open[0].priceTicks) !== plan.entryTicks ||
-        open[0].side !== side
-      )
-        return unknown
-    } else {
-      if (row.fillableSize !== row.maxSize) return unknown
-      if (
-        plan.attachment === 'parent' &&
-        openOrders.some((o) =>
-          seen?.parent !== undefined
-            ? o.orderSequenceNumber === seen.parent
-            : o.side === side && Number(o.priceTicks) === plan.entryTicks,
-        )
-      )
-        return unknown
-    }
+    // The collection establishes the conditional's own terms and counters.
+    // Commit them independently of position and resting-order agreement.
     const legs = plan.legs.map((l) => {
       const greater = l.direction === 'greater'
       const t = greater ? row.greaterTriggerOrder : row.lessTriggerOrder
@@ -230,8 +218,7 @@ export async function coverage(
           t.orderKind === StopLossOrderKind.IOC &&
           t.executionDirection === (greater ? Direction.GreaterThan : Direction.LessThan) &&
           Number(t.triggerPrice) === l.triggerTicks &&
-          Number(t.executionPrice) === l.executionTicks &&
-          (!lots || Number(position?.positionSequenceNumber) === t.positionSequenceNumber),
+          Number(t.executionPrice) === l.executionTicks,
         'AMBIGUOUS_PROTECTION',
       )
       return { kind: l.kind, status: 'confirmed', lots }
@@ -240,7 +227,7 @@ export async function coverage(
     if (
       !observe({
         ...seen,
-        ...watermark,
+        slot,
         id: String(row.sequenceNumber),
         parent: seen?.parent ?? parent,
         detached: !parent,
@@ -248,6 +235,37 @@ export async function coverage(
         filled,
         absentLegs: legs.filter((l) => l.status === 'absent').map((l) => l.kind),
       })
+    )
+      return unknown
+    const position = account.positions.find((p) => p.symbol === plan.symbol)
+    if (Number(position?.basePositionLots ?? 0) !== plan.priorLots + (plan.side === 'long' ? lots : -lots))
+      return unknown
+    const side = plan.side === 'long' ? 'bid' : 'ask'
+    if (parent) {
+      const open = openOrders.filter((o) => o.orderSequenceNumber === parent)
+      if (
+        open.length !== 1 ||
+        Number(open[0].sizeRemainingLots) !== plan.lots - Number(row.fillableSize) ||
+        Number(open[0].priceTicks) !== plan.entryTicks ||
+        open[0].side !== side
+      )
+        return unknown
+    } else {
+      if (
+        plan.attachment === 'parent' &&
+        openOrders.some((o) =>
+          seen?.parent !== undefined
+            ? o.orderSequenceNumber === seen.parent
+            : o.side === side && Number(o.priceTicks) === plan.entryTicks,
+        )
+      )
+        return unknown
+    }
+    if (
+      lots &&
+      [row.greaterTriggerOrder, row.lessTriggerOrder].some(
+        (t) => t.isActive && Number(position?.positionSequenceNumber) !== t.positionSequenceNumber,
+      )
     )
       return unknown
     return {

@@ -246,7 +246,8 @@ export function foundation(
             Number(status.slot),
             state.slot,
             state.accounts.find((a) => a.subaccountIndex === evidence.plan.subaccountIndex),
-            (observed) => store!.observe(authority, sig!, evidence, observed),
+            (version) => store!.checkpoint(authority, sig!, version),
+            (prior, observed) => store!.observe(authority, sig!, prior, observed),
           )
         : submitted
           ? { status: 'submitted' }
