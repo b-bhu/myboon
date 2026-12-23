@@ -136,8 +136,10 @@ export function ranking(input: unknown, T: number, since = 0) {
   if (!Array.isArray(input) || input.length > 3000) throw Error('Unusable history')
   const samples = new Map<number, { mark: number | null; volume: number | null }>()
   for (const raw of input) {
-    const r = record(raw),
-      time = number(r.time)
+    const r = record(raw)
+    // Phoenix omits externalSource on native candles. Check before deduplication.
+    if ('externalSource' in r) continue
+    const time = number(r.time)
     if (time === null || time < since || time >= T) continue
     const i = 1441 + (time - T) / minute
     if (i < 0 || !Number.isInteger(i)) continue

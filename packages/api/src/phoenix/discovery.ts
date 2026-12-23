@@ -97,14 +97,21 @@ export class Discovery {
       const rows = this.rows.filter((r) => !r.ambiguous && r.since < T)
       if (!rows.length) return
       const values = new Map<string, Ranking>()
+      // A throttle invalidates this entire generation, even if its brief
+      // pause ends while other workers are still waiting for their slots.
+      const initialResumeAt = this.resumeAt
+      const interrupted = () =>
+        this.resumeAt !== initialResumeAt || !this.available || Date.now() - T > this.policy.comparisonMaxMs
+      const queue = rows.map((row) => ({ row, retryAt: 0 }))
       let cursor = 0
       const worker = async () => {
-        while (cursor < rows.length) {
-          const row = rows[cursor++]
-          const wait = Math.max(0, this.nextStart - Date.now())
-          this.nextStart = Date.now() + wait + spacing
+        while (cursor < queue.length && !interrupted()) {
+          const { row, retryAt } = queue[cursor++]
+          const now = Date.now()
+          const wait = Math.max(now, this.nextStart, retryAt) - now
+          this.nextStart = now + wait + spacing
           if (wait) await new Promise<void>((resolve) => setTimeout(resolve, wait))
-          if (Date.now() < this.resumeAt || Date.now() - T > this.policy.comparisonMaxMs || !this.available) return
+          if (interrupted()) return
           const params = new URLSearchParams({
             timeframe: '1m',
             startTime: String(T - 1441 * minute),
@@ -117,15 +124,17 @@ export class Discovery {
             const result = ranking(await this.fetch(path), T, row.since)
             if (result.markSeries.some((x) => x !== null) || result.windows['6h'].volumeUsd !== null)
               values.set(row.id, result)
-          } catch {
-            // Never patch this cutoff with a different minute from the old snapshot.
-            if (Date.now() < this.resumeAt) return
+          } catch (error) {
+            if (interrupted()) return
+            // Retry transient failures once at the same T, behind first attempts.
+            const transient =
+              !(error instanceof PhoenixUpstreamError) || error.status >= 500 || error.status === 408
+            if (!retryAt && transient) queue.push({ row, retryAt: Date.now() + this.backoff(0) })
           }
         }
       }
       await Promise.all(Array.from({ length: parallelism }, worker))
-      if (Date.now() < this.resumeAt || !values.size || Date.now() - T > this.policy.comparisonMaxMs)
-        throw Error('No usable comparison')
+      if (interrupted() || !values.size) throw Error('No usable comparison')
       this.throttleFailures = 0
       this.snapshot = { T, values }
     })

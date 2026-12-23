@@ -198,6 +198,7 @@ function rig(count = 1, policy: Parameters<typeof createPhoenixConfig>[0] = {}) 
     omit: -1,
     failSymbol: -1,
     rateLimit: false,
+    firstError: 0,
     relist: false,
     stale: false,
   }
@@ -242,6 +243,8 @@ function rig(count = 1, policy: Parameters<typeof createPhoenixConfig>[0] = {}) 
     calls.peak = Math.max(calls.peak, ++calls.active)
     await wait(config.delay)
     calls.active--
+    if (config.firstError && calls.history === 1)
+      throw new PhoenixUpstreamError(config.firstError, '', config.firstError === 429 ? '1' : null)
     if (config.rateLimit) throw new PhoenixUpstreamError(429, '', '25')
     if (config.failSymbol === index) throw Error('timeout')
     const candles = minutes(end)
@@ -327,12 +330,12 @@ for (const readers of [1, 100])
       assert.equal(degraded.markets[3].windows['6h'].coverage, 'missing')
       assert.equal(degraded.markets[2].windows['6h'].coverage, 'complete')
       assert.equal(degraded.markets[4].statsFreshness, 'missing')
-      assert.equal(calls.history, 248)
+      assert.equal(calls.history, 249)
       config.failSymbol = -1
       config.omit = -1
       await advance(120000)
       const recovered = await read()
-      assert.equal(calls.history, 372)
+      assert.equal(calls.history, 373)
       assert.ok(
         recovered.markets.every((m) => m.statsFreshness === 'fresh' && m.windows['24h'].coverage === 'complete'),
       )
@@ -351,7 +354,7 @@ test('one consumer response supports pinned, saved and movers views without addi
   const { read, config, calls } = rig(4)
   config.failSymbol = 3
   const pending = read()
-  await advance(2000)
+  await advance(3000)
   await pending
   const { markets } = await read()
   function select(
@@ -419,7 +422,7 @@ test('one consumer response supports pinned, saved and movers views without addi
     markets.map((m) => m.latestMark),
     [112, 113, 114, 115],
   )
-  assert.equal(calls.history, 4)
+  assert.equal(calls.history, 5)
 })
 
 test('source times survive failure, rolling data expires, 503 is retryable and recovery is complete', async (t) => {
@@ -615,4 +618,31 @@ test('upstream Retry-After response is preserved, timed out history never stalls
   assert.equal(first.markets[0].statsFreshness, 'fresh')
   await new Promise((r) => setTimeout(r, 25))
   assert.equal((await read()).comparisonAsOfMs, null)
+})
+
+for (const code of [429, 503])
+  test('one early ' + code + ' recovers all 124 listings before the next cycle', async (t) => {
+    const advance = clock(t)
+    t.mock.method(Math, 'random', () => 0.1)
+    const { config, calls, read } = rig(124)
+    config.firstError = code
+    const cold = read()
+    await advance(60_000)
+    await cold
+    const ready = await read()
+    assert.equal(ready.markets.filter((m) => m.windows['24h'].coverage === 'complete').length, 124)
+    assert.equal(calls.history, 125)
+    assert.ok(calls.starts.every((x, i) => !i || x - calls.starts[i - 1] >= 400))
+    if (code === 429) assert.ok(calls.starts[1] - calls.starts[0] >= 1100)
+    else assert.equal(ready.comparisonAsOfMs, T)
+  })
+
+test('external candles cannot contribute or invalidate a native sample at the same timestamp', () => {
+  const native = minutes()
+  const foreign = { ...native[1440], externalSource: 'binance', markClose: 5000, volumeQuote: 1_000_000 }
+  const mixed = ranking([foreign, ...native], T)
+  assert.deepEqual(mixed, ranking(native, T))
+  const gap = ranking([...native.slice(0, 1440), foreign], T)
+  assert.equal(gap.markSeries.at(-1), null)
+  assert.deepEqual(gap.windows['6h'], { changePct: null, volumeUsd: null, coverage: 'partial' })
 })
