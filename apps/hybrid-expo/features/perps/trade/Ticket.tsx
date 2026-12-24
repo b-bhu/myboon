@@ -253,7 +253,10 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
       cancelAnimationFrame(second);
     };
   }, [active, final, session, stage]);
-  const chartHeight = Math.max(124, height - insets.top - 108 - sheet);
+  const chartHeight = Math.max(
+    fontScale > 1.25 || levels.some((l) => money(l.value).length > 12) ? 224 : 124,
+    height - insets.top - 108 - sheet,
+  );
   const priceOpen = fold === 'price' && !pad;
   const large = fontScale > 1.3;
   const pairMode = (key: 'side' | 'orderType' | 'marginMode') => (value: string) => {
@@ -555,7 +558,9 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
         {pad ? (
           <>
             <View style={s.row}>
-              <Text style={[s.small, { flex: 1 }]}>{padText}</Text>
+              <Text numberOfLines={1} ellipsizeMode="middle" style={[s.small, { flex: 1, minWidth: 0 }]}>
+                {padText}
+              </Text>
               <Pressable
                 accessibilityLabel="Dismiss keypad"
                 accessibilityRole="button"

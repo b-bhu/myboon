@@ -24,12 +24,14 @@ function Tag({
   tick,
   column,
   solo,
+  top,
 }: {
   g: MarketChartGeometry;
   level: Level;
   tick: bigint;
   column: number;
   solo: boolean;
+  top?: number;
 }) {
   const { name, color, value, set } = level;
   const basis = useRef({ price: 0, ratio: 0 });
@@ -46,8 +48,8 @@ function Tag({
     });
   const y = yForPrice(g, Number(value));
   const w = g.plotRight / 3;
-  const { fontScale } = useWindowDimensions();
-  const stacked = fontScale > 1.25 || money(value).length > 12;
+  const stacked = top !== undefined;
+  const center = (top ?? 0) + 18;
   return (
     <>
       {y >= g.plotTop && y <= g.priceBottom && (
@@ -63,6 +65,19 @@ function Tag({
           }}
         />
       )}
+      {stacked && (
+        <View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: 8,
+            top: Math.min(center, y),
+            width: 3,
+            height: Math.abs(y - center),
+            backgroundColor: color,
+          }}
+        />
+      )}
       <GestureDetector gesture={gesture}>
         <View
           accessibilityLabel={name + ' ' + money(value)}
@@ -70,7 +85,9 @@ function Tag({
           style={{
             position: 'absolute',
             left: stacked ? 4 : 4 + column * w,
-            top: stacked ? column * (g.height / 3) : Math.max(0, Math.min(g.priceBottom - 21, y - 11)),
+            height: stacked ? 36 : undefined,
+            justifyContent: 'center',
+            top: top ?? Math.max(0, Math.min(g.priceBottom - 21, y - 11)),
             backgroundColor: color,
             borderRadius: 6,
             padding: 4,
@@ -79,10 +96,10 @@ function Tag({
         >
           <Text
             adjustsFontSizeToFit
-            numberOfLines={stacked ? 2 : 1}
+            numberOfLines={1}
             style={{ fontWeight: '700', fontSize: g.width < 360 ? 10 : 11, color: dark }}
           >
-            {set && g.width >= 360 ? '= ' : ''}
+            {set && !stacked && g.width >= 360 ? '= ' : ''}
             {name} {money(value)}
           </Text>
         </View>
@@ -99,11 +116,25 @@ export function Levels({
   levels: Level[];
   tick: bigint;
 }) {
+  const { fontScale } = useWindowDimensions();
+  const stacked = fontScale > 1.25 || levels.some((l) => money(l.value).length > 12);
+  const tops = new Map<Level, number>();
+  if (stacked) {
+    const descending = [...levels].sort((a, b) => Number(b.value) - Number(a.value));
+    let next = g.plotTop;
+    descending.forEach((level, i) => {
+      const latest = g.priceBottom - 36 - (descending.length - i - 1) * 40;
+      const top = Math.min(latest, Math.max(next, yForPrice(g, Number(level.value)) - 18));
+      tops.set(level, top);
+      next = top + 40;
+    });
+  }
   return (
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       {levels.map((level) => (
         <Tag
           key={level.name}
+          top={tops.get(level)}
           {...{ g, tick, level }}
           solo={levels.length === 1 && level.name === 'Limit'}
           column={level.name === 'TP' ? 2 : level.name === 'SL' ? 1 : 0}

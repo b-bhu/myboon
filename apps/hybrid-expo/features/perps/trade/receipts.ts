@@ -29,6 +29,8 @@ export function receipts(
         key,
         JSON.stringify([receipt, ...previous.filter((r) => r.signature !== receipt.signature)]),
       );
+      // Session serializes writes for this authority through dispatch.
+      return () => storage.setItem(key, JSON.stringify(previous));
     },
   };
 }

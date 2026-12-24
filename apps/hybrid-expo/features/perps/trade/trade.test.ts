@@ -307,7 +307,11 @@ function harness() {
   const api: Client = {
     load: async () => saved,
     save: async (r) => {
+      const before = saved;
       saved = r;
+      return async () => {
+        saved = before;
+      };
     },
     read: async (signature) => {
       calls.push(signature ? 'signature' : 'account');
@@ -523,10 +527,45 @@ test('T27 T41 · delayed account reads, stale snapshots and errors do not restor
   stop();
 });
 
+test('T11 - fresh backing covers the tier and fee reserve, including resting lots', () => {
+  const s = snapshot();
+  const a = s.accounts[0];
+  a.availableMarginUsd = 50.22;
+  assert.throws(() => review(response(S), S, market, s), /fee reserve/);
+  a.availableMarginUsd = 50.23;
+  review(response(S), S, market, s);
+  a.orders = [{ symbol: 'BTC', orders: [{ sizeRemainingLots: '50' }] }];
+  const limits = {
+    ...market.limits,
+    leverageTiers: [
+      { maxLeverage: 10, maxSizeBaseLots: 100 },
+      { maxLeverage: 4, maxSizeBaseLots: 200 },
+    ],
+  };
+  assert.throws(() => review(response(S), S, { ...market, limits }, s), /fee reserve/);
+  a.availableMarginUsd = 72;
+  review(response(S), S, { ...market, limits }, s);
+});
 test('T28 · final rechecks slot, reservation and cross exposure before wallet and after signing', async () => {
-  for (const variant of ['stale', 'position', 'reservation', 'during']) {
+  for (const variant of [
+    'stale',
+    'position',
+    'reservation',
+    'during',
+    'funds',
+    'duringFunds',
+    'duringSave',
+  ]) {
     const { state, api, calls } = harness();
     let head = 810;
+    if (variant === 'duringSave') {
+      const save = api.save;
+      api.save = async (r) => {
+        const undo = await save(r);
+        head = 855;
+        return undo;
+      };
+    }
     const build = api.build;
     api.build = async (i) => {
       const b = await build(i);
@@ -548,7 +587,8 @@ test('T28 · final rechecks slot, reservation and cross exposure before wallet a
       async (tx) => {
         calls.push('wallet');
         tx.signatures[0].fill(3);
-        head = 855;
+        if (variant === 'duringFunds') state.accounts[0].availableMarginUsd = 0.01;
+        else if (variant !== 'duringSave') head = 855;
         return tx;
       },
     );
@@ -556,7 +596,7 @@ test('T28 · final rechecks slot, reservation and cross exposure before wallet a
     await sleep(2);
     state.accounts[0].positions = [{ symbol: 'BTC', basePositionLots: '-100' }];
     session.edit(
-      variant === 'position'
+      ['position', 'funds', 'duringFunds'].includes(variant)
         ? { ...draft, orderType: 'market', marginMode: 'cross', cross: '500' }
         : protectedDraft,
     );
@@ -568,16 +608,21 @@ test('T28 · final rechecks slot, reservation and cross exposure before wallet a
       state.slot = 855;
       state.head = 855;
     }
+    if (variant === 'funds') state.accounts[0].availableMarginUsd = 0.01;
     if (variant === 'position') state.accounts[0].positions = [];
     if (variant === 'reservation') state.pending = null;
     await session.hold();
-    assert.equal(calls.includes('wallet'), variant === 'during');
+    assert.equal(calls.includes('wallet'), variant.startsWith('during'));
+    assert.equal(await api.load(), null);
+    if (variant === 'during' || variant === 'duringSave')
+      assert.deepEqual(session.state.draft, protectedDraft);
+    if (variant.endsWith('unds')) assert.match(session.state.notice!, /Insufficient cross/);
     assert.ok(!calls.includes('send'));
     stop();
   }
 });
 test('T41 · failed or regressing account on edit hides previous protection and available funds', async () => {
-  for (const stale of [true, false]) {
+  for (const stale of ['slot', 'read', 'preview']) {
     const { api, state, create } = harness();
     api.load = async () => ({
       signature: 'a',
@@ -603,7 +648,11 @@ test('T41 · failed or regressing account on edit hides previous protection and 
     assert.equal(session.state.available, 900);
     session.edit({ ...draft, marginMode: 'cross', cross: '' });
     assert.equal(session.state.available, 1250);
-    if (stale) state.slot--;
+    if (stale === 'slot') state.slot--;
+    else if (stale === 'preview')
+      api.preview = async () => {
+        throw Error('STALE_SNAPSHOT');
+      };
     else
       api.read = async () => {
         throw Error('Offline');
@@ -628,6 +677,9 @@ test('T37 · legacy protected receipt survives additional attempts and remains s
   const first = { signature: 'one', index: 0, symbol: 'BTC', lots: 100, protected: true, trader: other };
   db.set('phoenix:v2:' + authority + ':BTC', JSON.stringify(first));
   const local = receipts(storage, authority, 'BTC');
+  const undo = await local.save({ ...first, signature: 'unsent' });
+  await undo();
+  assert.deepEqual(await local.history(), [first]);
   await local.save({ ...first, signature: 'two', protected: false });
   assert.deepEqual(
     (await local.history()).map((r) => r.signature),

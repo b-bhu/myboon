@@ -278,24 +278,47 @@ async function run() {
         await page.getByRole('button', { name: 'Hold to Long', exact: true, disabled: false }).waitFor();
         await text('Add +');
         await tap('Take profit %');
-        await tap('1');
+        await tap('4');
+        await tap('Stop loss %');
+        await tap('4');
         await tap('Dismiss keypad');
-        await wait(450);
-        await page
-          .getByRole('button', { name: 'Candle interval, 4h' })
-          .evaluate((el) => el.scrollIntoView({ block: 'start' }));
-        await shot('large-levels');
-        for (const name of ['Limit', 'TP']) {
-          const text = page
-            .locator('[aria-label^="' + name + ' $"]')
-            .first()
-            .locator('div[dir="auto"]')
-            .first();
-          assert.ok(await text.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
-        }
-        await tap('Margin USDC 12345.123456');
-        for (const digit of '1234567890') await tap(digit);
+        const checkLevels = async (short) => {
+          await wait(450);
+          await page
+            .getByRole('button', { name: 'Candle interval, 4h' })
+            .evaluate((el) => el.scrollIntoView({ block: 'start' }));
+          await shot(short ? 'large-short-levels' : 'large-levels');
+          let bottom = 0;
+          for (const name of short ? ['SL', 'Limit', 'TP'] : ['TP', 'Limit', 'SL']) {
+            const tag = page.locator('[aria-label^="' + name + ' $"]').first();
+            const box = await tag.boundingBox();
+            const plot = await tag.evaluate((el) => el.offsetParent.getBoundingClientRect().toJSON());
+            assert.ok(
+              box.y >= bottom && box.y + box.height <= plot.y + plot.height * 0.82 - 29,
+              JSON.stringify({ name, box, plot }),
+            );
+            bottom = box.y + box.height;
+            assert.ok(
+              await tag
+                .locator('div[dir="auto"]')
+                .first()
+                .evaluate((n) => n.scrollWidth <= n.clientWidth + 1),
+            );
+          }
+        };
+        await checkLevels(false);
+        await tap('Short');
+        await checkLevels(true);
+        await tap('Close trade');
+        await tap('Trade');
+        await tap('Margin USDC');
+        for (const digit of '1' + '0'.repeat(39)) await tap(digit);
         await shot('oversized');
+        const done = await page.getByRole('button', { name: 'Dismiss keypad' }).boundingBox();
+        assert.ok(
+          done.x >= 0 && done.x + done.width <= width && done.y >= 0 && done.y + done.height <= height,
+          JSON.stringify(done),
+        );
         await tap('Dismiss keypad');
         await tap('Close trade');
         await page.evaluate(() => {

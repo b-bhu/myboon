@@ -6,7 +6,7 @@ export type Client = {
   read: (signature?: string) => Promise<Snapshot>;
   history?: () => Promise<Receipt[]>;
   load: () => Promise<Receipt | null>;
-  save: (receipt: Receipt) => Promise<void>;
+  save: (receipt: Receipt) => Promise<void | (() => Promise<void>)>;
   preview: (intent: Intent) => Promise<Preview>;
   build: (intent: Intent) => Promise<Build>;
 };
@@ -175,15 +175,16 @@ export class Session {
         );
       const tick = grid(this.market)!.tick;
       const proposed = async (i: Intent) => {
+        trusted = false;
         const res = await this.api.preview(i);
         check(this.current(id));
-        trusted = false;
         const head = await this.rpc.getSlot('confirmed');
         check(this.current(id));
         fresh(res.slot, head);
         fresh(s.slot, head);
+        const terms = review(res, i, this.market, s);
         trusted = true;
-        return review(res, i, this.market, s);
+        return terms;
       };
       let reference = base.limitPrice;
       let intent = base;
@@ -271,6 +272,10 @@ export class Session {
         'Order reservation unavailable. Refresh.',
       );
       const terms = review(build, quote.intent, this.market, { ...snapshot, pending: null });
+      check(
+        JSON.stringify(terms.backing) === JSON.stringify(quote.review.backing),
+        'Cross collateral or resting orders changed. Refresh.',
+      );
       const until = requestedAt + (terms.plan === 'none' ? 30000 : 10000);
       check(Date.now() < until, 'Order review expired. Refresh.');
       const changed = JSON.stringify(terms) !== JSON.stringify(quote.review);
@@ -320,11 +325,7 @@ export class Session {
         this.rpc,
         this.sign,
         () => this.current(id) && Date.now() < f.until,
-        async (r) => {
-          await this.api.save(r);
-          this.receipt = r;
-          attempted = true;
-        },
+        (r) => this.api.save(r),
         async () => {
           check(this.current(id));
           const snapshot = await this.api.read();
@@ -342,6 +343,10 @@ export class Session {
             JSON.stringify(current) === JSON.stringify(f.review),
             'Account exposure changed. Review a new quote.',
           );
+        },
+        (r) => {
+          this.receipt = r;
+          attempted = true;
         },
       );
     } catch (e) {

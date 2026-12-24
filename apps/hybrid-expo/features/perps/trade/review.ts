@@ -224,6 +224,22 @@ function validatePlan(
   }
 }
 const near = (a: number, b: number) => Number.isFinite(a) && Math.abs(a - b) <= Math.abs(b) * 1e-12;
+// Mirror orders.ts leverageAt including outstanding lots. Some market feeds
+// omit tier boundaries, so also bind consent to unchanged cross inputs below.
+function crossCap(m: Market, lots: number) {
+  const tiers = m.limits?.leverageTiers;
+  check(Number.isSafeInteger(lots) && lots > 0 && m.maxLeverage && m.maxLeverage >= 1);
+  if (!tiers?.length || tiers.some((t) => t.maxSizeBaseLots == null)) return m.maxLeverage;
+  const index = tiers.findIndex((t) => t.maxSizeBaseLots! >= lots);
+  if (index < 0) return 1;
+  const hi = tiers[index];
+  check(hi.maxLeverage && hi.maxLeverage >= 1);
+  if (index === 0) return hi.maxLeverage;
+  const lo = tiers[index - 1];
+  check(lo.maxLeverage && lo.maxLeverage >= 1);
+  const ratio = (lots - lo.maxSizeBaseLots!) / (hi.maxSizeBaseLots! - lo.maxSizeBaseLots!);
+  return Math.trunc(lo.maxLeverage + ratio * (hi.maxLeverage - lo.maxLeverage));
+}
 export function review(t: Terms, i: Intent, m: Market, s: Snapshot) {
   const cross = account(s, i.authority);
   const { account: a, preview: p, builder: b } = t;
@@ -285,6 +301,30 @@ export function review(t: Terms, i: Intent, m: Market, s: Snapshot) {
       : p.settlement === 'direct',
   );
   const prior = isolated ? 0 : exposure(cross.positions, i.symbol);
+  let backing;
+  if (!isolated) {
+    const resting = cross.orders
+      .filter((row) => row.symbol === i.symbol)
+      .flatMap((row) => row.orders)
+      .reduce<number>((sum, o) => {
+        const raw = (o as { sizeRemainingLots?: string }).sizeRemainingLots;
+        check(raw != null && /^-?\d+$/.test(String(raw)), 'Check resting cross orders');
+        return sum + Math.abs(Number(raw));
+      }, 0);
+    const cap = crossCap(m, Math.abs(prior) + resting + lots);
+    const top = buy ? m.bestAsk : m.bestBid;
+    const maxNotional = p.quantity * Math.max(p.price, Number(reference), top ?? 0);
+    const { makerFee, takerFee } = m.fees;
+    check(Number.isFinite(makerFee) && Number.isFinite(takerFee), 'Cross fee reserve unavailable');
+    const reserve = maxNotional * (Math.max(0, makerFee!, takerFee!) + b.feeBps / 10000);
+    check(
+      cross.availableMarginUsd! >= maxNotional / cap + reserve,
+      'Insufficient cross margin including fee reserve',
+    );
+    // The precise book top used by the server isn't echoed for resting
+    // limits. Never carry its projected free margin across a backing change.
+    backing = { available: cross.availableMarginUsd, resting };
+  }
   validatePlan(p.protection, i, m, p.index, lots, prior, bound, tick);
   if (!i.limitPrice)
     for (const k of legs)
@@ -371,6 +411,6 @@ export function review(t: Terms, i: Intent, m: Market, s: Snapshot) {
     rows.Limits =
       'Conditional Flight fees settle pending. Reduce-only IOC may not fill. RWA bounds may be clamped. Check both exits after fills or cancellation.';
   } else rows.Protection = 'No exits requested';
-  return { rows, reference, lots, index: p.index, plan, flight: b };
+  return { backing, rows, reference, lots, index: p.index, plan, flight: b };
 }
 export type Review = ReturnType<typeof review>;

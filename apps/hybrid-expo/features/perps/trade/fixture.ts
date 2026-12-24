@@ -14,6 +14,8 @@ export const market = {
   status: 'active',
   tradeable: true,
   maxLeverage: 10,
+  limits: { leverageTiers: [{ maxLeverage: 10, maxSizeBaseLots: 10000 }] },
+  fees: { makerFee: 0.0001, takerFee: 0.00035 },
   markPrice: 50000,
   bestAsk: 50000,
   bestBid: 49999.9,

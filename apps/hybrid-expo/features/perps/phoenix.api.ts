@@ -5,6 +5,7 @@ export type PhoenixMarketStatus = 'active' | 'post_only' | 'paused' | 'closed' |
 
 export interface PhoenixLeverageTier {
   maxLeverage: number | null;
+  maxSizeBaseLots?: number | null;
   notionalCapUsd?: number | null;
 }
 
@@ -317,6 +318,7 @@ function normalizeLeverageTiers(input: unknown): PhoenixLeverageTier[] {
     const record = asRecord(item) ?? {};
     return {
       maxLeverage: asNumber(record.maxLeverage),
+      maxSizeBaseLots: asNumber(record.maxSizeBaseLots),
       notionalCapUsd: asNumber(record.notionalCapUsd),
     };
   });

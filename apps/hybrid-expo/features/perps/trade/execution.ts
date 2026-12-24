@@ -52,8 +52,9 @@ export async function authorize(
   rpc: Rpc,
   sign: Sign,
   current: () => boolean,
-  save: (receipt: Receipt) => Promise<void>,
+  save: (receipt: Receipt) => Promise<void | (() => Promise<void>)>,
   validate?: () => Promise<void>,
+  dispatch?: (receipt: Receipt) => void,
 ) {
   const tx = decode(build, authority);
   const message = Buffer.from(tx.message.serialize());
@@ -80,7 +81,7 @@ export async function authorize(
   const signature = bs58.encode(signed.signatures[0]);
   const raw = signed.serialize();
   const plan = review.plan;
-  await save({
+  const receipt = {
     signature,
     symbol,
     index: review.index,
@@ -88,11 +89,22 @@ export async function authorize(
     protected: plan !== 'none',
     requested: plan === 'none' ? [] : plan.legs.map((l) => l.kind),
     trader: plan === 'none' ? undefined : plan.trader,
-  });
-  active();
+  };
   await validate?.();
   await unexpired(build, rpc);
   active();
+  const undo = await save(receipt);
+  try {
+    active();
+    // Durable storage may yield long enough for the account or head to move.
+    await validate?.();
+    await unexpired(build, rpc);
+    active();
+  } catch (e) {
+    await undo?.();
+    throw e;
+  }
+  dispatch?.(receipt);
   try {
     check(
       (await rpc.sendRawTransaction(raw, { maxRetries: 0, preflightCommitment: 'confirmed' })) === signature,
