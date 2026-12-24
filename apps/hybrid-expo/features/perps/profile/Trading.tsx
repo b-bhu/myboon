@@ -26,11 +26,22 @@ function Chart({ data, height }: { data: Performance; height: number }) {
     bounds: { start: times[0], end: times[times.length - 1] },
     width: 0,
   });
+  const { width, fontScale } = useWindowDimensions();
+  const longest = useMemo(
+    () => points.reduce((n, p) => Math.max(n, usd(p.pnlUsd, true).length), 0),
+    [points],
+  );
+  const stacked = fontScale * (longest * 10 + 180) > width - 32;
   const selected = points.find((p) => p.timestamp === scrub.selectedTime);
   const point = selected ?? summary;
   const partial = coverage.status === 'partial';
   const value = point?.pnlUsd ?? null;
-  const time = selected ? utc(selected.timestamp) : data.period;
+  const start = utc(effective.start),
+    end = utc(effective.end);
+  const span =
+    start.slice(0, 10) === end.slice(0, 10)
+      ? start.slice(0, 16) + ' – ' + end.slice(11)
+      : start + ' → ' + end;
   const empty =
     coverage.status === 'empty'
       ? 'No trading activity'
@@ -41,12 +52,12 @@ function Chart({ data, height }: { data: Performance; height: number }) {
           : 'No measurable interval';
   return (
     <View style={{ gap: 5 }}>
-      <View style={[s.row, { flexWrap: 'wrap' }]}>
-        <Text accessibilityLiveRegion="polite" style={[s.bold, { color: tone(c, value) }]}>
+      <View style={stacked ? { gap: 3 } : s.row}>
+        <Text accessibilityLiveRegion="polite" style={[s.bold, { flexShrink: 0, color: tone(c, value) }]}>
           {usd(value, true)}
         </Text>
         <Note>
-          {time} P&L · All portfolios{partial ? ' · Subtotal' : ''}
+          {data.period} P&L · All portfolios{partial ? ' · Subtotal' : ''}
         </Note>
       </View>
       {summary && times.length > 1 ? (
@@ -64,11 +75,15 @@ function Chart({ data, height }: { data: Performance; height: number }) {
       ) : (
         <Note>{empty}</Note>
       )}
-      {effective.start != null && (
-        <Note>
-          {utc(effective.start)} → {utc(effective.end)}
-          {asOf === effective.end ? ' (as of)' : ' · As of ' + utc(asOf)}
-        </Note>
+      {selected ? (
+        <Note>{utc(selected.timestamp)}</Note>
+      ) : (
+        effective.start != null && (
+          <Note>
+            {span}
+            {asOf === effective.end ? ' (as of)' : ' · As of ' + utc(asOf)}
+          </Note>
+        )
       )}
       {partial && (
         <Note>
@@ -104,7 +119,7 @@ export function Trading({ owner, enabled, epoch, period, choose, hidden }: Props
   const load = useCallback((signal: AbortSignal) => performanceRead(owner, period, signal), [owner, period]);
   const { value, loading, failed, retry } = useRead(enabled, epoch, load);
   return (
-    <View style={{ gap: 8 }}>
+    <View style={{ gap: 2 }}>
       {hidden ? (
         <View style={{ height: height + 22 }}>
           <Note>

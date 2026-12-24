@@ -48,6 +48,9 @@ export const s = StyleSheet.create({
   button: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   track: { height: 5, borderRadius: 4, flexDirection: 'row', alignItems: 'center' },
 });
+// Give narrow text engines legal break points in long alphanumeric tickers.
+export const wrapSymbol = (value: string) =>
+  value.length > 10 ? value.replace(/(.{5})(?=.)/g, '$1\u200b') : value;
 export const mask = '••••';
 export const usd = (v: number | string | null, signed = false, price = false) => {
   if (v === null || !Number.isFinite(Number(v))) return '—';
@@ -84,7 +87,7 @@ export function Action({
       accessibilityRole="button"
       accessibilityState={{ disabled }}
       disabled={disabled}
-      style={s.button}
+      style={[s.button, { maxWidth: '100%' }]}
       onPress={onPress}
     >
       <Text style={{ color: disabled ? c.muted : c.accent, fontWeight: '700', fontSize: 13 }}>{label}</Text>

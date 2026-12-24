@@ -3,7 +3,10 @@ import type { PhoenixMarket } from '../phoenix.api';
 import type { Snapshot } from '../discovery/model';
 import type { Account, Child } from './contract';
 
-export type Listing = Snapshot['markets'][number] & { precision: PhoenixMarket['precision'] };
+export type Listing = Snapshot['markets'][number] & {
+  precision: PhoenixMarket['precision'];
+  receivedAt?: number;
+};
 export type Markets = Map<string, Listing>;
 export const numeric = (v?: string | number | null) =>
   v != null && String(v).trim() && Number.isFinite(Number(v)) ? Number(v) : null;
@@ -50,7 +53,13 @@ export function withdrawal(a: Account) {
 }
 export function markAt(m: Listing | undefined, now: number) {
   const age = m?.stats == null ? Infinity : now - m.stats;
-  if (!m?.mark || age < 0 || age > 120000) return null;
+  if (
+    !m?.mark ||
+    (m.stats != null && m.receivedAt != null && m.stats > m.receivedAt) ||
+    age < 0 ||
+    age > 120000
+  )
+    return null;
   return { value: m.mark, age, stale: m.stale || age > 30000 };
 }
 function grid(m?: Listing) {
@@ -190,6 +199,10 @@ export function rows(children: Child[], markets: Markets, source?: string) {
           const price =
             legs.length === 1 &&
             leg.state === 'active' &&
+            // Attached legs belong to their parent order. They may not cover
+            // any of the current position, even on the same side and market.
+            leg.parent == null &&
+            leg.remaining !== 0n &&
             leg.side === (long ? 'ask' : 'bid') &&
             leg.price &&
             leg.price > 0n

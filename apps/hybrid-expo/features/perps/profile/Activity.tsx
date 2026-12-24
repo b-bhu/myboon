@@ -4,7 +4,7 @@ import { decimal } from '../trade/draft';
 import type { Markets, Order } from './model';
 import type { EventRow } from './contract';
 import type { useHistory } from './reads';
-import { Action, Note, s, tone, usd, usePalette, utc } from './ui';
+import { wrapSymbol, Action, Note, s, tone, usd, usePalette, utc } from './ui';
 
 export function Icon({ symbol, markets }: { symbol: string; markets: Markets }) {
   return <TokenIcon size={31} identity={{ iconUrl: markets.get(symbol)?.icon ?? null }} letter={symbol[0]} />;
@@ -20,7 +20,7 @@ export function Orders({ orders, markets }: { orders: Order[]; markets: Markets 
           <Icon symbol={o.symbol} markets={markets} />
           <View style={{ flex: 1, gap: 5 }}>
             <View style={s.line}>
-              <Text style={[s.bold, { color: c.text }]}>{o.symbol}-PERP</Text>
+              <Text style={[s.bold, { color: c.text }]}>{wrapSymbol(o.symbol + '-PERP')}</Text>
               <Text style={[s.bold, { color: c.text }]}>
                 {o.exit ? 'Trigger ' : 'Limit '}
                 {usd(o.price === null ? null : decimal(o.price), false, true)}
@@ -76,21 +76,33 @@ function describe(row: EventRow) {
       ];
   }
 }
-export function History({ history, markets }: { history: ReturnType<typeof useHistory>; markets: Markets }) {
+export function History({
+  history,
+  markets,
+  record,
+}: {
+  record: (id: string, y: number) => void;
+  history: ReturnType<typeof useHistory>;
+  markets: Markets;
+}) {
   const c = usePalette();
   const { rows, reasons, loading, failure, done, next } = history;
   return (
     <>
-      <Note>Portfolio 0 · All markets</Note>
+      <Note>Portfolio 0 · All markets{loading && rows.length ? ' · Refreshing previous activity' : ''}</Note>
       {rows.map((row) => {
         const [symbol, action, detail] = describe(row);
         return (
-          <View key={row.id} style={[s.row, s.item, { borderColor: c.border }]}>
+          <View
+            key={row.id}
+            onLayout={(e) => record(row.id, e.nativeEvent.layout.y)}
+            style={[s.row, s.item, { borderColor: c.border }]}
+          >
             <Icon symbol={symbol} markets={markets} />
             <View style={{ flex: 1, gap: 4 }}>
               <View style={s.line}>
                 <Text style={[s.bold, { color: c.text }]}>
-                  {symbol} · {action}
+                  {wrapSymbol(symbol)} · {action}
                 </Text>
                 <Text style={[s.bold, { color: tone(c, row.impactUsd) }]}>
                   {row.type === 'fill' ? 'Realized ' : ''}

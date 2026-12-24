@@ -71,7 +71,7 @@ export function useRead<T>(enabled: boolean, epoch: number, load: (signal: Abort
     );
     return () => ctrl.abort();
   }, [load, enabled, epoch, attempt]);
-  return { ...result, retry: () => bump((n) => n + 1) };
+  return { ...result, retry: useCallback(() => bump((n) => n + 1), []) };
 }
 export type Source = { symbol?: string; marketId?: string };
 export function useMarkets(data: Account | undefined, source: Source, enabled: boolean, epoch: number) {
@@ -97,6 +97,8 @@ export function useMarkets(data: Account | undefined, source: Source, enabled: b
     async function load() {
       try {
         const catalog = parseDiscovery(await requestCatalog(signal));
+        // A future observation must never mature in memory while config loads.
+        const received = Date.now();
         const next: Markets = new Map();
         await Promise.all(
           (JSON.parse(symbols) as string[]).map(async (name) => {
@@ -113,7 +115,7 @@ export function useMarkets(data: Account | undefined, source: Source, enabled: b
               const listing = verifyListing(catalog, market, route, ids.current.get(name) ?? candidate.id);
               if (signal.aborted) return;
               ids.current.set(name, listing.id);
-              next.set(name, { ...listing, precision: market.precision });
+              next.set(name, { ...listing, receivedAt: received, precision: market.precision });
             } catch {
               /* Keep other markets usable. */
             }
@@ -141,12 +143,17 @@ type History = {
   done?: boolean;
 };
 const initial = (): History => ({ rows: [], reasons: [], loading: true });
-export function useHistory(owner: string, enabled: boolean, epoch: number) {
+export function useHistory(owner: string, enabled: boolean, epoch: number, selected = true) {
   const [state, set] = useState(initial);
+  // Only retain depth for a suspend/resume of this session. Tab changes
+  // and manual restarts deliberately begin a new history traversal.
+  const retained = useRef<EventRow[]>([]);
   const next = useRef<() => void>(() => {});
   const [reset, restart] = useState(0);
   useLayoutEffect(() => {
     next.current = () => {};
+    if (!selected) retained.current = [];
+
     if (!enabled) return;
     const ctrl = new AbortController(),
       signal = ctrl.signal;
@@ -157,10 +164,17 @@ export function useHistory(owner: string, enabled: boolean, epoch: number) {
       busy = false,
       done = false;
     let current = initial();
-    set(current);
+    const prior = retained.current;
+    let restoring = prior.length > 0;
     function update(changes: Partial<History>) {
       current = { ...current, ...changes };
-      set(current);
+      if (restoring && current.loading) {
+        set({ ...initial(), rows: prior });
+      } else {
+        restoring = false;
+        retained.current = current.rows;
+        set(current);
+      }
     }
     async function load() {
       if (busy || done || signal.aborted) return;
@@ -183,7 +197,7 @@ export function useHistory(owner: string, enabled: boolean, epoch: number) {
               seen.clear();
               restarted = true;
               current = initial();
-              set(current);
+              update({});
               continue;
             }
             throw e;
@@ -207,9 +221,20 @@ export function useHistory(owner: string, enabled: boolean, epoch: number) {
           done = cursor === null || loop;
           if (cursor !== null) visited.add(cursor);
           const { reasons, flight, status } = page.coverage;
-          const more = !done && !added.length;
+          const rows = current.rows.concat(added);
+          // Rebuild from page one using new cursors. Include the old tail
+          // when new records shifted it just beyond a page boundary.
+          const tail = prior[prior.length - 1];
+          const more =
+            !done &&
+            (!added.length ||
+              (restoring &&
+                (rows.length < prior.length ||
+                  (tail &&
+                    !rows.some((r) => r.id === tail.id) &&
+                    rows[rows.length - 1].timestamp >= tail.timestamp))));
           update({
-            rows: current.rows.concat(added),
+            rows,
             reasons: [
               ...new Set([
                 ...current.reasons,
@@ -238,6 +263,6 @@ export function useHistory(owner: string, enabled: boolean, epoch: number) {
     };
     void load();
     return () => ctrl.abort();
-  }, [enabled, epoch, owner, reset]);
+  }, [enabled, epoch, owner, reset, selected]);
   return { ...state, next: useCallback(() => next.current(), []) };
 }

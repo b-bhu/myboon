@@ -39,12 +39,13 @@ export function Periods({
             key={p}
             accessibilityRole="tab"
             accessibilityState={{ selected: p === period }}
-            hitSlop={{ top: 6, bottom: 6 }}
             onPress={() => choose(p)}
-            style={{ flex: 1, minHeight: 31, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
-              backgroundColor: period === p ? profile.selected : undefined }}
+            style={{ flex: 1, minHeight: 44, justifyContent: 'center' }}
           >
+            <View style={{ minHeight: 31, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
+              backgroundColor: period === p ? profile.selected : undefined }}>
             <Text style={{ fontWeight: '600', fontSize: 12, color: p === period ? profile.text : profile.muted }}>{p}</Text>
+            </View>
           </Pressable>
         ))}
       </View>

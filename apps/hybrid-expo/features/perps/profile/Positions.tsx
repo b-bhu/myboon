@@ -3,7 +3,7 @@ import { Pressable, View, Text, type GestureResponderEvent } from 'react-native'
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { decimal, units } from '../trade/draft';
 import { amount, markAt, gross, scenario, type Position, type Markets, type Listing } from './model';
-import { Action, Note, Stats, s, tone, usd, usePalette } from './ui';
+import { wrapSymbol, Action, Note, Stats, s, tone, usd, usePalette } from './ui';
 import { Icon } from './Activity';
 
 function Simulator({
@@ -36,7 +36,7 @@ function Simulator({
   return (
     <View>
       <View style={s.line}>
-        <Text style={[s.label, { color: c.text }]}>What if {p.symbol} hits</Text>
+        <Text style={[s.label, { color: c.text }]}>What if {wrapSymbol(p.symbol)} hits</Text>
         <Text style={[s.bold, { color: c.text }]}>{price}</Text>
       </View>
       <View
@@ -156,7 +156,7 @@ export function PositionRow({
           <Icon symbol={p.symbol} markets={markets} />
           <View style={{ flex: 1, gap: 4 }}>
             <View style={s.line}>
-              <Text style={[s.bold, { color: c.text }]}>{p.symbol}-PERP</Text>
+              <Text style={[s.bold, { color: c.text }]}>{wrapSymbol(p.symbol + '-PERP')}</Text>
               <Text style={[s.bold, { color: tone(c, value) }]}>{usd(value, true)}</Text>
             </View>
             <View style={s.line}>
@@ -220,7 +220,7 @@ export function PositionRow({
             <Note>What if unavailable · Requires fresh mark, size, entry and tick</Note>
           )}
           <Action
-            label={listing ? 'View ' + p.symbol + ' market →' : 'Market unavailable'}
+            label={listing ? 'View ' + wrapSymbol(p.symbol) + ' market →' : 'Market unavailable'}
             disabled={!listing}
             onPress={() => listing && view(listing)}
           />

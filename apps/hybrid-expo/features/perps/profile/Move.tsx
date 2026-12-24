@@ -1,18 +1,23 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Modal, Keyboard } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ActionTray } from '@/components/ui/ActionTray';
 import { MovePanel } from '@/features/wallet/components/MovePanel';
 import { useWalletBusy } from '@/features/wallet/wallet-visibility';
-import { moveRunSnapshot, subscribeMoveRun } from '@/features/wallet/move/move-run-store';
+import { dismissMoveRun, moveRunSnapshot, subscribeMoveRun } from '@/features/wallet/move/move-run-store';
 import { summaryEvmAddress } from '@/features/wallet/wallet-summary-evm';
 import { usePrivyEvmWallet } from '@/features/chain/usePrivyEvmWallet';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import type { MovePrefill } from '@/features/wallet/move-prefill';
-export function useBusy() {
+export function useBusy(owner: string) {
   const home = useWalletBusy();
   const run = useSyncExternalStore(subscribeMoveRun, moveRunSnapshot);
-  return home || !!run.run;
+  return (
+    home ||
+    (!!run.run &&
+      (!run.run.solanaOwner || run.run.solanaOwner === owner) &&
+      (run.phase === 'running' || run.phase === 'confirming' || run.run.unknownAt != null))
+  );
 }
 export function Move({
   owner,
@@ -26,9 +31,20 @@ export function Move({
   close: () => void;
 }) {
   const [busy, set] = useState(false);
+  const snapshot = useSyncExternalStore(subscribeMoveRun, moveRunSnapshot);
+  const owned = snapshot.run?.solanaOwner === owner;
+  const receipt = useRef(false);
+  // Never expose a second composer against the pre-run V2 balance.
+  useLayoutEffect(() => {
+    if (owned) receipt.current = true;
+    else if (receipt.current) close();
+  }, [owned, close]);
   function dismiss() {
     if (Keyboard.isVisible()) Keyboard.dismiss();
-    else if (!busy) close();
+    else if (!busy) {
+      if (owned && snapshot.phase === 'done') void dismissMoveRun().catch(() => {});
+      close();
+    }
   }
   return (
     <Modal transparent visible onRequestClose={dismiss}>

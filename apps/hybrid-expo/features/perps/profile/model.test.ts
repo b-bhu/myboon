@@ -99,10 +99,40 @@ test('20–24: raw conversion, zero filtering, bounds, long and short outcomes, 
   Object.assign(x.positions[0], { entryPriceUsd: '94.125', basePositionUnits: '4' });
   assert.equal(gross(rows([x], new Map()).positions[0], units('100')), 23.5);
 });
+test('order-linked conditional exits remain reports, never position bounds', () => {
+  const x = fixture('A').accounts![1];
+  x.positions[0].takeProfitTriggers = [];
+  x.triggers = [
+    {
+      ...x.positions[0],
+      conditionalTakeProfitTriggers: [
+        {
+          conditionalTakeProfitId: '91',
+          status: 'active',
+          trigger: {
+            side: 'ask',
+            triggerPriceTicks: '520',
+            attachedOrderSequenceNumber: '1',
+            usePercent: false,
+            fillableSizeLots: '0',
+          },
+        },
+      ],
+    },
+  ];
+  const { positions, orders } = rows([x], markets);
+  assert.equal(amount(orders.find((o) => o.id === '91')!.price), 130);
+  assert.equal(positions[0].right.price, null);
+  assert.equal(amount(scenario(positions[0], units('100'))!.high), 115);
+});
+
 test('23: mark age and stale flags', () => {
   const m = markets.get('X')!;
   for (const age of [-1, 120001]) assert.equal(markAt(m, 100 + age), null);
   for (const age of [30000, 30001, 120000]) assert.equal(markAt(m, 100 + age)?.stale, age > 30000);
+  const future = { ...m, stats: 5100, receivedAt: 100 };
+  assert.equal(markAt(future, 6100), null);
+  assert.equal(markAt({ ...future, receivedAt: 6000 }, 6100)?.value, 100);
   assert.ok(markAt({ ...m, stale: true }, 100)?.stale);
   assert.equal(markAt({ ...m, stats: null }, 100), null);
 });

@@ -18,7 +18,7 @@ const adapters = {
   '@/features/wallet/components/MovePanel': `import React from 'react';export function MovePanel({prefill}){React.useEffect(()=>{window.moves.push(prefill)},[]);return null}`,
   '@/components/ui/ActionTray': `import React from 'react';export const ActionTray=({children,onDismiss})=>React.createElement('button',{onClick:onDismiss},'Dismiss Move',children)`,
   '@/features/wallet/move/move-run-store':
-    'export const subscribeMoveRun=()=>()=>{}, moveRunSnapshot=()=>window.run',
+    'export const subscribeMoveRun=()=>()=>{}, moveRunSnapshot=()=>window.run,dismissMoveRun=async()=>{window.run={};window.render()}',
   '@/features/chain/usePrivyEvmWallet': 'export const usePrivyEvmWallet=()=>({})',
   '@/hooks/usePolymarketWallet': 'export const usePolymarketWallet=()=>({})',
   '@/hooks/useWallet': 'export const useWallet=()=>window.wallet',
@@ -50,6 +50,9 @@ window.Buffer=Buffer
 AccessibilityInfo.setAccessibilityFocus=()=>{}
 window.insets={top:0,bottom:0}
 window.run={}
+const clock=Date.now
+window.shift=0
+Date.now=()=>clock()+window.shift
 window.wallet={connected:true,address:authority,sessionKey:'A',source:'mwa',signAndSendTransaction(){throw Error('Forbidden')}}
 const names=['X','Y']
 const markets=names.map(venueSymbol=>({venueSymbol,symbol:venueSymbol+'-PERP',marketId:'phoenix:'+venueSymbol,metadata:{marketPubkey:venueSymbol},precision,latestMark:100,markPrice:130,statsAsOfMs:Date.now(),windows:{'24h':{volumeUsd:120000,changePct:1}}}))
@@ -146,6 +149,8 @@ async function run() {
       const tab = (name) => text(name).click();
       const visible = (name) => text(name).waitFor();
       await shot('overview');
+      for (const p of ['1D', '1W', '1M', '3M', 'All'])
+        assert.ok((await page.getByRole('tab', { name: p, exact: true }).boundingBox()).height >= 44);
       await visible('+$15.00');
       await tab('X-PERP');
       await visible('View X market →');
@@ -193,6 +198,7 @@ async function run() {
       // Elapsed plot, guide and signed readout at the middle observation.
       const plot = page.getByLabel('Trading P&L in USD');
       const svg = plot.locator('svg');
+      await wait();
       await plot.scrollIntoViewIfNeeded();
       const bounds = await svg.boundingBox();
       const x = bounds.x + (bounds.width * 39.2) / 360,
@@ -203,6 +209,7 @@ async function run() {
       await visible('−$2.25');
       assert.ok((await page.locator('body').innerText()).includes('00:01 UTC'));
       assert.equal(Number(await svg.locator('line').getAttribute('x1')), 39.2);
+      assert.equal((await svg.boundingBox()).y, bounds.y);
       await shot('scrub');
       await page.mouse.up();
       await visible('+$4.60');
@@ -435,6 +442,68 @@ async function run() {
         await wait();
       };
       const disabled = (name) => page.getByRole('button', { name, exact: true }).isDisabled();
+      // Same-session refresh recovers the loaded tail and row offset after a new event.
+      await page.evaluate(() => {
+        window.params = {};
+        window.rows = Array.from({ length: 60 }, (_, i) => ({
+          ...window.events[0],
+          id: 'row' + i,
+          symbol: 'EVENT' + i,
+          timestamp: 1800000000000 - i * 60000,
+        }));
+        window.replies = [
+          { rows: window.rows.slice(0, 30), nextCursor: 'more' },
+          { rows: window.rows.slice(30) },
+        ];
+      });
+      await tab('History');
+      await tap('Load more');
+      const anchor = text('EVENT46 · Flip long → short');
+      await anchor.scrollIntoViewIfNeeded();
+      await wait();
+      const before = (await anchor.boundingBox()).y;
+      await page.evaluate(() => {
+        const rows = [{ ...window.rows[0], id: 'new', symbol: 'LATEST' }, ...window.rows];
+        window.replies = [
+          { rows: rows.slice(0, 30), nextCursor: 'second' },
+          { rows: rows.slice(30, 60), nextCursor: 'third' },
+          { rows: rows.slice(60) },
+        ];
+        window.router.push({ pathname: 'detail', params: {} });
+      });
+      await wait();
+      await page.evaluate(() => window.router.back());
+      await visible('LATEST · Flip long → short');
+      await visible('EVENT59 · Flip long → short');
+      await wait();
+      assert.ok(Math.abs((await anchor.boundingBox()).y - before) < 3, 'history offset changed');
+      await tab('Positions');
+      // Reject future marks permanently for this read, then accept fresh evidence.
+      await reload(() => {
+        window.markets[0].statsAsOfMs = Date.now() + 5000;
+      });
+      await page.evaluate(() => (window.shift = 6000));
+      await page.waitForTimeout(1100);
+      assert.equal(await text('+$15.00').count(), 0);
+      await reload(() => (window.markets[0].statsAsOfMs = Date.now()));
+      await visible('+$15.00');
+      await tab('X-PERP');
+      await visible('View X market →');
+      await page.evaluate(() => {
+        window.delay = true;
+        window.shift += 31000;
+        window.markets[0].statsAsOfMs = Date.now();
+        window.releaseAccount = null;
+      });
+      await page.waitForFunction(() => !!window.releaseAccount);
+      assert.ok((await disabled('Withdraw')) && (await disabled('Deposit')));
+      assert.equal(await page.getByLabel('Hypothetical X price').count(), 0);
+      await page.evaluate(() => {
+        window.delay = false;
+        window.releaseAccount();
+      });
+      await wait();
+      assert.ok(!(await disabled('Deposit')));
       await reload(() => (window.chartFail = true));
       await visible('P&L unavailable · Retry');
       await visible('$777.00');
@@ -502,9 +571,40 @@ async function run() {
       await tap('Account unavailable · Retry');
       await visible('$777.00');
       await reload(() => {
-        window.run = { run: {} };
+        window.run = { run: { solanaOwner: window.wallet.address }, phase: 'running' };
       });
       assert.ok(await disabled('Deposit'));
+      await reload(() => {
+        window.run = { run: { solanaOwner: 'other' }, phase: 'failed' };
+      });
+      assert.ok(!(await disabled('Deposit')));
+      await reload(() => {
+        window.run = { run: { solanaOwner: window.wallet.address }, phase: 'failed' };
+      });
+      assert.ok(!(await disabled('Deposit')));
+      await tap('Withdraw');
+      await page.evaluate(() => {
+        window.run = { run: { solanaOwner: window.wallet.address }, phase: 'done' };
+        window.render();
+      });
+      await wait();
+      await tap('Dismiss Move');
+      await wait();
+      assert.ok(await page.evaluate(() => !window.run.run));
+      await tap('Withdraw');
+      await page.evaluate(() => {
+        window.run = { run: { solanaOwner: window.wallet.address }, phase: 'done' };
+        window.render();
+      });
+      await wait();
+      await page.evaluate(() => {
+        window.account.accounts[1].withdrawableUsdc = 0;
+        window.run = {};
+        window.render();
+      });
+      await wait();
+      assert.equal(await text('Dismiss Move').count(), 0);
+      assert.ok(await disabled('Withdraw'));
       await reload(() => {
         window.run = {};
         window.insets = { top: 23, bottom: 18 };
@@ -513,16 +613,70 @@ async function run() {
       await page.emulateMedia({ colorScheme: 'light' });
       await shot('light');
       assert.equal(
-        await text('$987,654,321,098.12').evaluate((el) => getComputedStyle(el).color),
+        await page
+          .getByLabel('$987,654,321,098.12')
+          .evaluate((el) => getComputedStyle(el.firstElementChild).color),
         'rgb(3, 31, 44)',
       );
 
+      await reload(() => {
+        const symbol = 'ASUPERLONGSYMBOL12345678';
+        window.markets.push({
+          ...window.markets[0],
+          symbol: symbol + '-PERP',
+          venueSymbol: symbol,
+          marketId: 'phoenix:long',
+          metadata: { marketPubkey: 'long' },
+          statsAsOfMs: Date.now(),
+        });
+        const x = window.account.accounts[1];
+        x.positions[0].symbol = symbol;
+        window.account.accounts = [
+          x,
+          ...Array.from({ length: 10 }, (_, i) => ({
+            ...window.account.accounts[0],
+            subaccountIndex: i + 1,
+          })),
+        ];
+      });
+      for (const scale of [1.6, 2]) {
+        const sheet = await page.addStyleTag({
+          content:
+            'div[dir="auto"] {font-size:' +
+            12 * scale +
+            'px !important} [aria-label="$987,654,321,098.12"] div {font-size:' +
+            26 * scale +
+            'px !important}',
+        });
+        await wait();
+        await shot('equity-' + scale);
+        const titles = page.getByRole('tab').filter({ hasText: /Positions|Open orders|History/ });
+        await titles.first().scrollIntoViewIfNeeded();
+        const boxes = await titles.evaluateAll((nodes) =>
+          nodes.map((el) => el.getBoundingClientRect().toJSON()),
+        );
+        assert.equal(boxes.length, 3);
+        for (const [i, box] of boxes.entries()) {
+          assert.ok(box.left >= 0 && box.right <= width);
+          for (const other of boxes.slice(i + 1))
+            assert.ok(other.left >= box.right || other.top >= box.bottom);
+        }
+        const row = page.getByText(/ASUPE.*PERP/).first();
+        await row.click();
+        const link = page.getByText(/View ASUPE/).first();
+        await link.scrollIntoViewIfNeeded();
+        assert.ok(await link.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+        await shot('long-' + scale);
+        await row.click();
+        await sheet.evaluate((el) => el.remove());
+        await page.getByLabel('Hide balances').scrollIntoViewIfNeeded();
+      }
       await page.addStyleTag({ content: 'div[dir="auto"] {font-size: 22px !important}' });
       await shot('large');
       await reload(() => {
         window.account.equityUsd = 0;
         window.account.accounts = [
-          { ...window.account.accounts[1], positions: [], orders: [], triggers: [], withdrawableUsdc: 0 },
+          { ...window.account.accounts[0], positions: [], orders: [], triggers: [], withdrawableUsdc: 0 },
         ];
         window.chart = {
           summary: null,

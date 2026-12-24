@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import {
   AppState,
   BackHandler,
@@ -112,11 +112,31 @@ export default function Screen() {
     </Palette.Provider>
   );
 }
+function Equity({ value, small }: { value: string; small: boolean }) {
+  const c = usePalette();
+  const style = [s.bold, { fontSize: small ? 26 : 31, color: c.text, letterSpacing: -0.6 }];
+  // Wrap only at thousands separators. Keep cents and the final group together.
+  const groups = value.match(/[^,]+,?/g) ?? [value];
+  if (value.length <= 9 || groups.length < 2) return <Text style={style}>{value}</Text>;
+  return (
+    <View
+      accessible
+      accessibilityLabel={value}
+      style={{ flexDirection: 'row', flexWrap: 'wrap', maxWidth: '100%' }}
+    >
+      {groups.map((part, index) => (
+        <Text key={index} numberOfLines={1} adjustsFontSizeToFit style={style}>
+          {part}
+        </Text>
+      ))}
+    </View>
+  );
+}
 function Risk({ values, hidden }: { values: ReturnType<typeof totals>; hidden: boolean }) {
   const c = usePalette(),
     { available, margin, utilization, unrealized, leverage, exposure } = values;
   return (
-    <View style={{ gap: 14 }}>
+    <View style={{ gap: 8 }}>
       <Stats
         items={[
           ['Available', hidden ? mask : usd(available)],
@@ -150,6 +170,8 @@ function Risk({ values, hidden }: { values: ReturnType<typeof totals>; hidden: b
     </View>
   );
 }
+// Match the fresh mark window. Snapshot slots only bound age at the server.
+const accountLifetime = 30000;
 const tabs = ['Positions', 'Open orders', 'History'];
 function Profile({
   owner,
@@ -175,7 +197,7 @@ function Profile({
   const [now, update] = useState(Date.now);
   const [move, open] = useState<MovePrefill | null>(null),
     lock = useRef(false),
-    busy = useBusy();
+    busy = useBusy(owner);
   const [foreground, setForeground] = useState(AppState.currentState !== 'background');
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => setForeground(state === 'active'));
@@ -195,7 +217,7 @@ function Profile({
   const read = useRead(enabled, epoch, load),
     data = read.value;
   const markets = useMarkets(data, source, enabled, epoch);
-  const history = useHistory(owner, enabled && tab === 2, epoch);
+  const history = useHistory(owner, enabled && tab === 2, epoch, tab === 2);
   const active = source.symbol?.replace(/-PERP$/, '');
   const priority =
     active && source.marketId && markets.get(active)?.id === source.marketId ? active : undefined;
@@ -209,7 +231,12 @@ function Profile({
       adjust(null);
     }
   }, [expanded, positions]);
-  const stale = !!(read.failed || read.loading || !enabled);
+  const expired = read.at !== undefined && (Date.now() - read.at >= accountLifetime || Date.now() < read.at);
+  const retry = read.retry;
+  useEffect(() => {
+    if (enabled && expired && !read.loading && !read.failed) retry();
+  }, [enabled, expired, read.loading, read.failed, retry]);
+  const stale = !!(expired || read.failed || read.loading || !enabled);
   const blocked = stale || busy || data?.status !== 'ready' || data.pending !== null;
   const reason = !blocked && data ? withdrawal(data) : null;
   const count = [positions.length, orders.some((o) => o.state === 'unknown') ? '?' : orders.length];
@@ -234,10 +261,39 @@ function Profile({
   }
   const offset = useRef(0);
   const viewport = useRef<View>(null);
+  const rowOffsets = useRef(new Map<string, number>());
+  const listTop = useRef(0);
+  const anchor = useRef<{ id: string; offset: number } | null>(null);
+  useLayoutEffect(() => {
+    if (tab !== 2 || hidden) {
+      anchor.current = null;
+      return;
+    }
+    if (!enabled) {
+      if (anchor.current) return;
+      const relative = offset.current - listTop.current;
+      if (relative < 0) return;
+      const row = history.rows.find((r) => (rowOffsets.current.get(r.id) ?? -1) >= relative);
+      if (row) anchor.current = { id: row.id, offset: rowOffsets.current.get(row.id)! - relative };
+      return;
+    }
+    if (history.loading || read.loading || !anchor.current) return;
+    const timer = requestAnimationFrame(() => {
+      const saved = anchor.current;
+      if (!saved) return;
+      const top = rowOffsets.current.get(saved.id);
+      if (top != null && history.rows.some((r) => r.id === saved.id))
+        scroll.current?.scrollTo({ y: listTop.current + top - saved.offset, animated: false });
+      anchor.current = null;
+    });
+    return () => cancelAnimationFrame(timer);
+  }, [enabled, hidden, tab, history.rows, history.loading, read.loading]);
+
   return (
     <View style={{ flex: 1 }} ref={viewport} collapsable={false}>
       <ScrollView
         ref={scroll}
+        contentContainerStyle={{ flexGrow: 1 }}
         stickyHeaderIndices={[1]}
         accessibilityActions={[{ name: 'refresh', label: 'Refresh profile' }]}
         onAccessibilityAction={(event) => {
@@ -253,7 +309,7 @@ function Profile({
           <RefreshControl refreshing={!!read.loading && !!data} onRefresh={refresh} tintColor={c.text} />
         }
       >
-        <View style={{ paddingHorizontal: small ? 12 : 18, paddingTop: 4, paddingBottom: 16, gap: 16 }}>
+        <View style={{ paddingHorizontal: small ? 12 : 18, paddingTop: 4, paddingBottom: 12, gap: 8 }}>
           <View style={s.line}>
             <View style={{ maxWidth: '100%' }}>
               <Pressable
@@ -266,9 +322,7 @@ function Profile({
                 <Note>Account equity</Note>
                 <MaterialIcons name={hidden ? 'visibility-off' : 'visibility'} color={c.muted} size={17} />
               </Pressable>
-              <Text style={[s.bold, { fontSize: small ? 26 : 31, color: c.text, letterSpacing: -0.6 }]}>
-                {hidden ? mask : usd(values?.equity ?? null)}
-              </Text>
+              <Equity value={hidden ? mask : usd(values?.equity ?? null)} small={small} />
             </View>
             <View style={[s.row, { gap: small ? 6 : 12 }]}>
               {['Deposit', 'Withdraw'].map((label, i) => {
@@ -282,6 +336,10 @@ function Profile({
                     disabled={disabled}
                     onPress={() => {
                       if (disabled || lock.current) return;
+                      if (!read.at || Date.now() - read.at >= accountLifetime || Date.now() < read.at) {
+                        retry();
+                        return;
+                      }
                       lock.current = true;
                       open(i ? { from: 'phoenix' } : { to: 'phoenix' });
                     }}
@@ -360,6 +418,8 @@ function Profile({
             style={[
               s.row,
               {
+                flexWrap: 'wrap',
+                rowGap: 0,
                 justifyContent: 'space-between',
                 backgroundColor: c.card,
                 borderTopLeftRadius: 22,
@@ -381,7 +441,7 @@ function Profile({
                 style={[
                   s.row,
                   {
-                    flexShrink: 1,
+                    maxWidth: '100%',
                     minHeight: 49,
                     gap: 5,
                     borderBottomWidth: 2,
@@ -418,9 +478,13 @@ function Profile({
           </View>
         </View>
         <View
+          onLayout={(e) => {
+            listTop.current = e.nativeEvent.layout.y;
+          }}
           style={{
             paddingHorizontal: small ? 12 : 16,
             backgroundColor: c.card,
+            flexGrow: 1,
             paddingBottom: 28 + insets.bottom,
             paddingTop: 5,
           }}
@@ -428,7 +492,7 @@ function Profile({
           {hidden ? (
             <Note>{mask}</Note>
           ) : tab === 2 ? (
-            <History {...{ history, markets }} />
+            <History {...{ history, markets }} record={(id, y) => rowOffsets.current.set(id, y)} />
           ) : !data?.accounts ? (
             <Note>{read.loading ? 'Loading…' : 'Account data unavailable'}</Note>
           ) : (
