@@ -42,7 +42,7 @@ const input = `
  window.dimensions=()=>Dimensions.get('window')
  AccessibilityInfo.setAccessibilityFocus=()=>{}
  window.catalog={catalogAsOfMs:Date.now(),markets:[{...market,marketId:'phoenix:'+market.metadata.marketPubkey}]}
- const state=snapshot(),trace=window.trace=[]
+ const state=snapshot(),trace=window.trace=[];window.fixture={state,market}
  let sent=false
  window.wallet={sessionKey:'fixture',source:'mwa',address:authority,connected:true,
  connection:{getSlot:async()=>810,getBlockHeight:async()=>900,sendRawTransaction:async()=>{
@@ -188,13 +188,17 @@ async function run() {
         await hold.click({ delay: 1450 });
         await page.getByText(/Final terms changed/).waitFor();
         await shot('review');
+        const fee = await page.getByText(/Entry estimate · was/).boundingBox();
+        assert.ok(fee.y >= 52 && fee.y + fee.height < height);
+        const change = await page.getByText(/Final terms changed/).boundingBox();
+        assert.ok(change.y >= 52 && change.y < height - 150);
         await page
           .getByText(/Final terms changed/)
           .evaluate((node) => node.scrollIntoView({ block: 'center' }));
         await shot('review-top');
         assert.equal(await page.evaluate(() => trace.includes('sign')), false);
-        await tap('Confirm Long without holding');
-        await tap('Confirm Hold to Long');
+        await tap('Accept revised Long without holding');
+        await tap('Confirm Hold to accept revised Long');
         await wait(320);
         await shot('result');
         const trace = await page.evaluate(() => window.trace);
@@ -252,17 +256,57 @@ async function run() {
           JSON.stringify(await page.evaluate(() => window.trace), null, 2),
         );
         await page.evaluate(() => {
+          Object.assign(window.fixture.state.accounts[0], {
+            withdrawableUsdc: 150000,
+            availableMarginUsd: 150000,
+          });
           window.insets = { top: 24, bottom: 30 };
           window.dimensions().fontScale = 1.6;
         });
         await page.addStyleTag({ content: 'div[dir="auto"]{font-size:21px!important}' });
         await tap('Trade');
         await tap('Margin USDC');
-        await tap('9');
+        for (const digit of '12345.123456') await tap(digit === '.' ? 'Decimal point' : digit);
         await wait(220);
         await shot('large');
         await tap('Dismiss keypad');
+        await wait(480);
+        await shot('large-review');
+        const amount = await page.getByText('12345.123456', { exact: true }).first().boundingBox();
+        const size = await page.getByText('$61,725.61728', { exact: true }).first().boundingBox();
+        assert.ok(amount.y + amount.height <= size.y && size.x >= 0 && size.x + size.width <= width);
+        await page.getByRole('button', { name: 'Hold to Long', exact: true, disabled: false }).waitFor();
+        await text('Add +');
+        await tap('Take profit %');
+        await tap('1');
+        await tap('Dismiss keypad');
+        await wait(450);
+        await page
+          .getByRole('button', { name: 'Candle interval, 4h' })
+          .evaluate((el) => el.scrollIntoView({ block: 'start' }));
+        await shot('large-levels');
+        for (const name of ['Limit', 'TP']) {
+          const text = page
+            .locator('[aria-label^="' + name + ' $"]')
+            .first()
+            .locator('div[dir="auto"]')
+            .first();
+          assert.ok(await text.evaluate((n) => n.scrollWidth <= n.clientWidth + 1));
+        }
+        await tap('Margin USDC 12345.123456');
+        for (const digit of '1234567890') await tap(digit);
+        await shot('oversized');
+        await tap('Dismiss keypad');
         await tap('Close trade');
+        await page.evaluate(() => {
+          window.fixture.market.maxLeverage = 3;
+          window.fixture.market.metadata.isolatedOnly = true;
+        });
+        await tap('Trade');
+        await page.getByText('Max 3×', { exact: true }).waitFor();
+        await tap('Trade');
+        assert.ok(await page.getByRole('button', { name: 'Cross' }).isDisabled());
+        await shot('cap');
         assert.deepEqual(errors, []);
         console.log(width, 'OK');
       } catch (e) {

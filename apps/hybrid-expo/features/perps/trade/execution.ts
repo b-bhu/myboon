@@ -53,11 +53,13 @@ export async function authorize(
   sign: Sign,
   current: () => boolean,
   save: (receipt: Receipt) => Promise<void>,
+  validate?: () => Promise<void>,
 ) {
   const tx = decode(build, authority);
   const message = Buffer.from(tx.message.serialize());
   const active = () => check(current(), 'Review closed or expired. Check pending status.');
   await unexpired(build, rpc);
+  await validate?.();
   active();
   let signed: VersionedTransaction;
   try {
@@ -87,6 +89,9 @@ export async function authorize(
     requested: plan === 'none' ? [] : plan.legs.map((l) => l.kind),
     trader: plan === 'none' ? undefined : plan.trader,
   });
+  active();
+  await validate?.();
+  await unexpired(build, rpc);
   active();
   try {
     check(
@@ -126,7 +131,6 @@ export function readback(s: Snapshot, r: Receipt) {
     !['resting', 'partial', 'detached'].includes(p.attachment ?? '') ||
     (p.attachment === 'resting' && p.lots !== 0) ||
     (p.attachment === 'partial' && (p.lots === 0 || p.lots === r.lots)) ||
-    (p.attachment === 'detached' && p.lots !== r.lots) ||
     !p.legs?.length ||
     (r.requested &&
       (r.requested.length !== p.legs.length ||

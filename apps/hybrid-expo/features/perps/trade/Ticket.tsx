@@ -119,6 +119,10 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
   const router = useRouter();
   const scroll = useRef<ScrollView>(null);
   const heading = useRef<View>(null);
+  const [details, setDetails] = useState(false);
+  const changes = useRef<View>(null);
+  const previousPad = useRef<Field | null>(null);
+  const positions = useRef<Record<string, number>>({});
   const [sheet, setSheet] = useState(428);
   const [fold, expand] = useState<'price' | 'exit' | null>(null);
   const [pad, focus] = useState<Field | null>(null);
@@ -139,6 +143,17 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
   const tick = grid(m)?.tick ?? 1n;
   const entry = limit ? d[d.side] : (final?.review.reference ?? st.reference ?? '');
   const amount = d[d.marginMode];
+  const stacked = fontScale > 1.25 || amount.length > 9 || money(decimal(target(d))).length > 11;
+  const padText =
+    pad === 'amount'
+      ? (isolated ? 'Margin ' : 'Notional ') + amount
+      : pad === 'limit'
+        ? 'Limit ' + entry
+        : pad === 'leverage'
+          ? 'Leverage ' + d.leverage
+          : pad
+            ? (pad === 'takeProfit' ? 'TP ' : 'SL ') + d[pad].value + d[pad].unit
+            : '';
   const priceOf = (k: Leg) => (final ? (quote?.intent[k] ?? '') : trigger(d, k, entry, tick));
   const summary = legs
     .filter((k) => d[k].value)
@@ -206,9 +221,27 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
     };
   }, [session]);
   useEffect(() => {
-    if (pad || final || stage === 'blocked' || (st.notice && stage === 'editing' && !amount))
-      requestAnimationFrame(() => scroll.current?.scrollToEnd({ animated: false }));
-  }, [pad, final, stage, st.notice, amount]);
+    const prior = previousPad.current;
+    previousPad.current = pad;
+    requestAnimationFrame(() => {
+      if (final?.changed) {
+        const node = changes.current;
+        if (Platform.OS === 'web') node?.focus();
+        else {
+          const tag = findNodeHandle(node);
+          if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
+        }
+        scroll.current?.scrollToEnd({ animated: false });
+      } else if (pad || final || stage === 'blocked' || (st.notice && stage === 'editing' && !amount))
+        scroll.current?.scrollToEnd({ animated: false });
+      else if (prior)
+        scroll.current?.scrollTo({
+          y: Math.max(0, (positions.current[prior] ?? 0) + (positions.current.sheet ?? 0) - height * 0.43),
+          animated: false,
+        });
+    });
+  }, [pad, final, stage, st.notice, amount, height]);
+
   useEffect(() => {
     if (!final || stage !== 'final' || final.changed || !active) return;
     let second = 0;
@@ -273,7 +306,10 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
         }}
       />
       <View
-        onLayout={(e) => setSheet(e.nativeEvent.layout.height)}
+        onLayout={(e) => {
+          positions.current.sheet = e.nativeEvent.layout.y;
+          setSheet(e.nativeEvent.layout.height);
+        }}
         style={[s.sheet, { paddingBottom: Math.max(14, insets.bottom) }]}
       >
         <View style={[s.row, { minHeight: 18, flexWrap: 'wrap' }]}>
@@ -285,20 +321,13 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
           >
             <Text style={s.bold}>{m.venueSymbol} / USDC</Text>
           </View>
-          {pad ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Dismiss keypad"
-              hitSlop={8}
-              onPress={() => focus(null)}
-            >
-              <Text style={s.action}>Done ⌄</Text>
-            </Pressable>
-          ) : (
-            <Text style={s.small}>
-              {st.available == null ? 'Margin unavailable' : money(String(st.available)) + ' available'}
-            </Text>
-          )}
+          <Text style={s.small}>
+            {st.available == null
+              ? 'Margin unavailable'
+              : isolated
+                ? st.available + ' USDC usable'
+                : money(String(st.available)) + ' shared'}
+          </Text>
         </View>
         {!locked && (
           <>
@@ -324,7 +353,10 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
                 {m.metadata.isolatedOnly ? 'Isolated only' : 'Cross availability unknown'}
               </Text>
             )}
-            <View style={[s.panel, { borderRadius: 18 }, pad === 'limit' && s.focus]}>
+            <View
+              onLayout={(e) => (positions.current.limit = e.nativeEvent.layout.y)}
+              style={[s.panel, { borderRadius: 18 }, pad === 'limit' && s.focus]}
+            >
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ expanded: priceOpen }}
@@ -388,13 +420,22 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
               accessibilityRole="button"
               accessibilityLabel={(isolated ? 'Margin USDC ' : 'Notional USD ') + amount}
               onPress={() => start('amount')}
-              style={[s.panel, s.row, { minHeight: 55 }, pad === 'amount' && s.focus]}
+              onLayout={(e) =>
+                (positions.current.amount = positions.current.leverage = e.nativeEvent.layout.y)
+              }
+              style={[
+                s.panel,
+                s.row,
+                { minHeight: 55 },
+                stacked && { flexDirection: 'column', alignItems: 'stretch', paddingVertical: 5 },
+                pad === 'amount' && s.focus,
+              ]}
             >
-              <View style={{ flex: 1 }}>
+              <View style={stacked ? undefined : { flex: 1 }}>
                 <Text style={s.small}>{isolated ? 'Margin · USDC' : 'Notional · USD'}</Text>
                 <Text style={s.value}>{amount || ' '}</Text>
               </View>
-              <View style={{ flex: 1, alignItems: 'flex-end' }}>
+              <View style={stacked ? undefined : { flex: 1, alignItems: 'flex-end' }}>
                 <Text style={s.small}>Target size</Text>
                 <Text style={[s.value, { textAlign: 'right' }]}>
                   {target(d) ? money(decimal(target(d))) : '—'}
@@ -429,7 +470,12 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
             ) : (
               <Text style={s.small}>Shared cross collateral · no isolated allocation</Text>
             )}
-            <View style={s.panel}>
+            <View
+              onLayout={(e) =>
+                (positions.current.takeProfit = positions.current.stopLoss = e.nativeEvent.layout.y)
+              }
+              style={s.panel}
+            >
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ expanded: fold === 'exit' }}
@@ -507,7 +553,20 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
         )}
 
         {pad ? (
-          <AmountKeypad key={pad} walletHeight={height} disabled={false} onKey={keypad} />
+          <>
+            <View style={s.row}>
+              <Text style={[s.small, { flex: 1 }]}>{padText}</Text>
+              <Pressable
+                accessibilityLabel="Dismiss keypad"
+                accessibilityRole="button"
+                onPress={() => focus(null)}
+                style={{ padding: 6 }}
+              >
+                <Text style={s.action}>Done ⌄</Text>
+              </Pressable>
+            </View>
+            <AmountKeypad key={pad} walletHeight={height} disabled={false} onKey={keypad} />
+          </>
         ) : (
           <>
             {!!st.notice && (
@@ -517,6 +576,17 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
             )}
             {!locked && st.result && (
               <View style={[s.panel, s.detail]} accessibilityLiveRegion="polite">
+                {st.signatures
+                  ?.filter((sig) => sig !== st.selected)
+                  .map((sig) => (
+                    <Pressable
+                      key={sig}
+                      accessibilityRole="button"
+                      onPress={() => void session.refresh(undefined, sig)}
+                    >
+                      <Text style={s.action}>Refresh transaction {sig}</Text>
+                    </Pressable>
+                  ))}
                 {st.result.map((line, i) => (
                   <Text key={i} selectable style={s.small}>
                     {line}
@@ -557,23 +627,33 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
             {terms && (
               <View style={[s.panel, s.detail]}>
                 <Text accessibilityRole="header" style={s.bold}>
-                  {final ? (final.changed ? 'Final terms changed · review again' : 'Final terms') : 'Review'}
+                  {final ? 'Final terms' : 'Review'} · {terms.rows.Entry}
                 </Text>
-                {Object.entries(terms.rows).map(([label, value]) => {
-                  const old = quote?.review.rows[label];
-                  const changed = old && old !== value;
-                  return (
-                    <View key={label}>
-                      <Text style={[s.small, { color: changed ? gold : dim }]}>
-                        {label}
-                        {changed ? ' · was ' + old : ''}
-                      </Text>
-                      <Text selectable style={[s.small, { fontSize: 13, color: changed ? gold : ink }]}>
-                        {value}
-                      </Text>
-                    </View>
-                  );
-                })}
+                {Object.entries(terms.rows)
+                  .filter(([k]) => !['Entry', 'Flight collector', 'Payer', 'Projected risk'].includes(k))
+                  .map(([k, v]) => (
+                    <Text key={k} style={[s.small, { color: ink }]}>
+                      {['TP', 'SL', 'Entry estimate', 'Collection'].includes(k) ? k + ' · ' : ''}
+                      {v}
+                    </Text>
+                  ))}
+                <Text style={s.small}>Network and setup charges extra · amount unavailable</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: details }}
+                  onPress={() => setDetails(!details)}
+                >
+                  <Text style={s.action}>
+                    {details ? 'Hide' : 'Show'} projected risk, payer and Flight routing
+                  </Text>
+                </Pressable>
+                {details &&
+                  ['Projected risk', 'Payer', 'Flight collector'].map((key) => (
+                    <Text key={key} selectable style={s.small}>
+                      {key} · {terms.rows[key]}
+                    </Text>
+                  ))}
+
                 {final && <Text style={s.action}>Expires at block {final.build.expiry}</Text>}
               </View>
             )}
@@ -586,6 +666,27 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
                 <Text style={s.action}>Cancel review</Text>
               </Pressable>
             )}
+            {final?.changed && quote && (
+              <View
+                ref={changes}
+                accessible
+                focusable
+                accessibilityLiveRegion="assertive"
+                style={[s.panel, { paddingVertical: 8 }]}
+              >
+                <Text accessibilityRole="header" style={s.action}>
+                  Final terms changed · review again
+                </Text>
+                {Object.entries(final.review.rows)
+                  .filter(([k, v]) => quote.review.rows[k] !== v)
+                  .map(([k, v]) => (
+                    <Text key={k} style={[s.small, { color: ink }]}>
+                      {k} · was {quote.review.rows[k]}
+                      {'\n'}Now {v}
+                    </Text>
+                  ))}
+              </View>
+            )}
             {busy ? (
               <Text accessibilityLiveRegion="polite" accessibilityState={{ busy: true }} style={s.action}>
                 {stage === 'building' ? 'Building final order…' : 'Waiting for wallet…'}
@@ -593,12 +694,18 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
             ) : (
               stage !== 'blocked' && (
                 <HoldToConfirm
-                  label={'Hold to ' + side}
-                  secondaryText={hint}
+                  label={final?.changed ? 'Hold to accept revised ' + side : 'Hold to ' + side}
+                  secondaryText={
+                    terms && eligible
+                      ? side + ' ' + m.venueSymbol + ' · ' + terms.lots + ' lots · ' + hint
+                      : hint
+                  }
                   actionColor={long ? mint : pink}
                   intentKey={JSON.stringify([st.revision, stage, editing, active])}
                   eligible={eligible}
-                  alternativeLabel={'Confirm ' + side + ' without holding'}
+                  alternativeLabel={
+                    (final?.changed ? 'Accept revised ' : 'Confirm ') + side + ' without holding'
+                  }
                   onConfirm={() => {
                     if (eligible) void session.hold();
                   }}
@@ -623,7 +730,7 @@ const s = StyleSheet.create({
     gap: 7,
   },
   panel: { backgroundColor: dark, borderRadius: 15, paddingHorizontal: 12 },
-  detail: { paddingVertical: 12, gap: 8 },
+  detail: { paddingVertical: 9, gap: 4 },
   small: { fontSize: 12, color: dim, fontVariant: ['tabular-nums'] },
   bold: { fontSize: 14, color: ink, fontWeight: '700', fontVariant: ['tabular-nums'] },
   value: { fontSize: 20, color: ink, fontWeight: '700', fontVariant: ['tabular-nums'] },

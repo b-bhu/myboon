@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Pressable, Text, View, StyleSheet } from 'react-native';
+import { useWindowDimensions, Pressable, Text, View, StyleSheet } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { yForPrice, type MarketChartGeometry } from '@/features/charts/market-chart.geometry';
 import { decimal, indicative, step, units } from './draft';
@@ -46,6 +46,8 @@ function Tag({
     });
   const y = yForPrice(g, Number(value));
   const w = g.plotRight / 3;
+  const { fontScale } = useWindowDimensions();
+  const stacked = fontScale > 1.25 || money(value).length > 12;
   return (
     <>
       {y >= g.plotTop && y <= g.priceBottom && (
@@ -67,17 +69,17 @@ function Tag({
           accessible
           style={{
             position: 'absolute',
-            left: 4 + column * w,
-            top: Math.max(0, Math.min(g.priceBottom - 21, y - 11)),
+            left: stacked ? 4 : 4 + column * w,
+            top: stacked ? column * (g.height / 3) : Math.max(0, Math.min(g.priceBottom - 21, y - 11)),
             backgroundColor: color,
             borderRadius: 6,
             padding: 4,
-            maxWidth: solo ? g.plotRight - 8 : w - 3,
+            maxWidth: stacked || solo ? g.plotRight - 8 : w - 3,
           }}
         >
           <Text
             adjustsFontSizeToFit
-            numberOfLines={1}
+            numberOfLines={stacked ? 2 : 1}
             style={{ fontWeight: '700', fontSize: g.width < 360 ? 10 : 11, color: dark }}
           >
             {set && g.width >= 360 ? '= ' : ''}

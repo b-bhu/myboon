@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
 import {
   ActivityIndicator,
@@ -74,6 +74,13 @@ export function PhoenixMarketDetailScreen({ symbol, marketId }: { symbol: string
     });
     return () => ctrl.abort();
   }, [symbol, marketId, attempt]);
+  const setMarket = useCallback(
+    (action: React.SetStateAction<PhoenixMarket>) =>
+      setVerified((v) =>
+        v ? { ...v, market: typeof action === 'function' ? action(v.market) : action } : v,
+      ),
+    [],
+  );
   const current = verified?.market.symbol.toUpperCase() === symbol ? verified : null;
   return (
     <View style={{ flex: 1, paddingTop: insets.top, backgroundColor: c.screen }}>
@@ -110,7 +117,7 @@ export function PhoenixMarketDetailScreen({ symbol, marketId }: { symbol: string
         )}
       </View>
       {current ? (
-        <Detail key={symbol} {...current} {...{ trading, setTrading, dismiss, back }} />
+        <Detail setMarket={setMarket} key={symbol} {...current} {...{ trading, setTrading, dismiss, back }} />
       ) : (
         <View style={s.center}>
           {error ? (
@@ -139,7 +146,8 @@ const usd = (n: number | null) =>
   n === null || n < 0 ? NO_DATA : n >= 1e6 ? formatUsdCompact(n) : price(n, false);
 
 function Detail({
-  market: initial,
+  market,
+  setMarket,
   listing,
   trading,
   setTrading,
@@ -147,6 +155,7 @@ function Detail({
   back,
 }: {
   market: PhoenixMarket;
+  setMarket: React.Dispatch<React.SetStateAction<PhoenixMarket>>;
   listing: Listing;
   trading: boolean;
   setTrading: (value: boolean) => void;
@@ -161,7 +170,7 @@ function Detail({
   }, [trading]);
   useEffect(() => () => setTrading(false), [setTrading]);
   const { height } = useWindowDimensions();
-  const [market, setMarket] = useState(initial);
+
   const [inspection, inspect] = useState<{ time: number; price: number } | null>(null);
   const fx = listing.asset === 'fx';
   const quote = price(inspection?.price ?? market.markPrice, fx);

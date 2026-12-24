@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { PHOENIX_API_PATH } from '../phoenix.api';
 import type { Intent } from './draft';
-import type { Receipt } from './execution';
+import { receipts } from './receipts';
 import type { Build, Preview, Snapshot } from './review';
 import type { Client } from './session';
 
@@ -44,13 +44,8 @@ async function call<T>(path: string, body?: Intent): Promise<T> {
   return data as T;
 }
 export function client(authority: string, symbol: string): Client {
-  const key = 'phoenix:v2:' + authority + ':' + symbol;
   return {
-    async load() {
-      const raw = await AsyncStorage.getItem(key);
-      return raw ? (JSON.parse(raw) as Receipt) : null;
-    },
-    save: (r) => AsyncStorage.setItem(key, JSON.stringify(r)),
+    ...receipts(AsyncStorage, authority, symbol),
     read: (signature) =>
       call<Snapshot>(
         'accounts/' +

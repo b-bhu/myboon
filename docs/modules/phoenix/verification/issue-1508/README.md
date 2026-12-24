@@ -4,6 +4,22 @@ The intercepted flow reached a changed final build, required renewed consent, si
 
 [Application commit 107d2ddd](https://github.com/b-bhu/myboon/commit/107d2dddf459553c9cf5200b42d87d8d3f67bcab) on 6716658a. The next commit adds only evidence. [Independent cases](https://github.com/b-bhu/myboon/issues/1508#issuecomment-8018846213) · [Designer notes](https://github.com/b-bhu/myboon/issues/1508#issuecomment-8018901605) · [Mock reference](reference/README.md).
 
+## PR 1509 revision after independent review
+
+The independent review of 13c37aff flagged four failures and eight partially verified cases. This revision addresses the four failures, the five design findings and the three additional contract issues (the oversized amount finding overlapped T44). These are builder retests, pending independent reevaluation. The original matrix below describes the first submission. The linked implementation images and traces are refreshed.
+
+- T28. A changed build must pass live head, account, reservation, expiry and exposure checks at signing and before sending. The protected review window runs for ten seconds from the order request. The tests move head 810 to 855 before consent and during signing, clear the reservation, and change a closing cross order into a potential opening order. They assert no stale send and no wallet call when stale before signing.
+- T41. Failed and regressing account reads on repricing remove available funds and replace prior coverage with uncertainty. Both variants run after a verified 40/100 detached read.
+- T02. The header and ticket share market state. The renderer switches 10× to isolated-only 3× and checks Cross is disabled. [320](rendered/320-cap.png) · [390](rendered/390-cap.png).
+- T44. With 150,000 available, 12345.123456 USDC and 5×, the renderer checks separate non-overlapping rows and eligible confirmation. [320](rendered/320-large-review.png) · [390](rendered/390-large-review.png). Invalid long drafts also stack. [320](rendered/320-oversized.png) · [390](rendered/390-oversized.png).
+- T31 and T43. Both fee figures now appear next to the renewed confirmation actions. The renderer checks the fee row and heading are in view before scrolling, then uses the accessible alternative. [320](rendered/320-review.png) · [390](rendered/390-review.png). Secondary risk, payer and routing details expand inline. Essential size, fees, exposure and limitations stay visible. The hold repeats side, market, lots and price terms.
+- T06 and T19. Done and the active value sit beside the keypad. Dismissal scrolls toward the edited row. Large level tags use staggered positions and retain exact guides. The renderer checks label width for the entry and 1% TP. [320](rendered/320-large-levels.png) · [390](rendered/390-large-levels.png).
+- T09. Isolated sizing uses the smaller of withdrawable USDC and trading margin. Cross uses trading margin alone. Tests cover 900 versus 1,250 and missing withdrawable collateral.
+- T40. Confirmed and incomplete detached protection can retain 40 of 100 lots after exits. Tests preserve per-leg status and reject out-of-range lots.
+- T37. Receipt history retains distinct signatures under the wallet and market key. Tests migrate a single legacy record, store another attempt, select the first signature and verify isolation. Storage does not prune prior receipts.
+
+From apps/hybrid-expo the revision ran pnpm test:markets (300 passed), pnpm exec tsc --noEmit --pretty false, pnpm exec eslint features/perps/trade features/perps/PhoenixMarketDetailScreen.tsx scripts/phoenix-trade.cjs and node scripts/phoenix-trade.cjs. Both widths use simulated signing, transport and accessibility settings. No native or live validation.
+
 ## Replay
 
 Run from apps/hybrid-expo after installing the workspace with pnpm. Node 24.20.0, pnpm 10.28.0, Windows Chrome. No emulator, live wallet, live orders, actual account access, or funds. No deployment.
@@ -20,7 +36,7 @@ pnpm exec eslint scripts/phoenix-trade.cjs
 node scripts/phoenix-trade.cjs
 ~~~
 
-Eight trade tests passed. Markets passed 297 including those eight, charts 83, Swap 33, shared controls 12. TypeScript and targeted ESLint returned zero without diagnostics. Both renderer runs returned OK. The market suite initially flagged a changed readiness expression. The final version preserves its existing readiness and connection gate plus focus and sign-only capability. The first render exposed a truncated narrow price tag, floating-point tails on estimated fees and a web-only focus error. The final captures include those corrections.
+On the first submission eight trade tests passed. Markets passed 297 including those eight, charts 83, Swap 33, shared controls 12. TypeScript and targeted ESLint returned zero without diagnostics. Both renderer runs returned OK. The market suite initially flagged a changed readiness expression. The final version preserves its existing readiness and connection gate plus focus and sign-only capability. The first render exposed a truncated narrow price tag, floating-point tails on estimated fees and a web-only focus error. The final captures include those corrections.
 
 [Fixture](../../../../../apps/hybrid-expo/features/perps/trade/fixture.ts) and [tests](../../../../../apps/hybrid-expo/features/perps/trade/trade.test.ts) model [main](https://github.com/b-bhu/myboon/blob/6716658a/packages/api/src/phoenix/README.md) and [protected](https://github.com/b-bhu/myboon/blob/b5c068d2/packages/api/src/phoenix/README.md) response shapes. The protected trader and collection addresses for fixture A and child 1 were independently checked with Rise 0.16.2 getPhoenixTraderAddress and getPhoenixConditionalOrdersAddress. The fixture v0 message uses an inert zero-lamport instruction and dummy signature bytes. It exercises wire preservation, not Phoenix instruction simulation. The tests use delayed promises and local timers.
 
@@ -49,7 +65,7 @@ The empty sheet starts near y414 at 390 and y232 at 320, compared with y416 and 
 | result | [390](rendered/390-result.png) | [320](rendered/320-result.png) | — |
 | large | [390](rendered/390-large.png) | [320](rendered/320-large.png) | — |
 
-## QA observations
+## First submission QA observations
 
 Pass means the listed fixture assertions or rendered observations succeeded. Partial identifies variants outside the executed coverage. Static means code inspection only. Native touch, device screen readers and venue behavior are outside all pass claims.
 

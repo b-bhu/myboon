@@ -4,13 +4,14 @@ import { authorize, decode, readback, unexpired, type Receipt, type Rpc, type Si
 
 export type Client = {
   read: (signature?: string) => Promise<Snapshot>;
+  history?: () => Promise<Receipt[]>;
   load: () => Promise<Receipt | null>;
   save: (receipt: Receipt) => Promise<void>;
   preview: (intent: Intent) => Promise<Preview>;
   build: (intent: Intent) => Promise<Build>;
 };
 type Quote = { intent: Intent; review: Review; until: number };
-type Final = { build: Build; review: Review; changed: boolean; until: number };
+type Final = { slot: number; intent: Intent; build: Build; review: Review; changed: boolean; until: number };
 export type State = {
   draft: Draft;
   revision: number;
@@ -18,6 +19,8 @@ export type State = {
   error?: string;
   notice?: string;
   available?: number;
+  signatures?: string[];
+  selected?: string;
   result?: string[];
   reference?: string;
   quote?: Quote;
@@ -74,9 +77,18 @@ export class Session {
       this.highest = s.slot;
     }
   }
-  async refresh(notice?: string) {
+  private usable(draft: Draft) {
+    if (!this.accountState) return undefined;
+    const a = account(this.accountState, this.authority);
+    if (draft.marginMode === 'cross') return a.availableMarginUsd!;
+    return Number.isFinite(a.withdrawableUsdc) && a.withdrawableUsdc! >= 0
+      ? Math.min(a.availableMarginUsd!, a.withdrawableUsdc!)
+      : undefined;
+  }
+  async refresh(notice?: string, signature = this.receipt?.signature) {
     if (this.stopped || ['signing', 'building'].includes(this.state.stage)) return;
     const id = this.invalidate();
+    this.accountState = undefined;
     this.update({
       stage: 'loading',
       revision: id,
@@ -89,18 +101,22 @@ export class Session {
       result: undefined,
     });
     try {
-      const r = await this.api.load();
+      const records = await this.api.history?.();
+      const r = records
+        ? (records.find((r) => r.signature === signature) ?? records[0])
+        : await this.api.load();
       if (!this.current(id)) return;
       check(!r || r.symbol === this.market.venueSymbol);
-      this.receipt = r;
+      this.receipt = r ?? null;
+      this.update({ signatures: records?.map((r) => r.signature), selected: r?.signature });
       const s = await this.api.read(r?.signature);
       if (!this.current(id)) return;
       this.observe(s);
       if (r) this.update({ result: readback(s, r) });
-      const cross = account(s, this.authority);
+      account(s, this.authority);
       check(!busy.has(this.authority), 'Another order is in progress. Refresh.');
       this.accountState = s;
-      this.update({ stage: 'editing', available: cross.availableMarginUsd! });
+      this.update({ stage: 'editing', available: this.usable(this.state.draft) });
       this.edit(this.state.draft);
     } catch (e) {
       if (this.current(id))
@@ -126,6 +142,7 @@ export class Session {
       stage: 'editing',
       revision: id,
       draft,
+      available: this.usable(draft),
       error: undefined,
       reference: undefined,
       quote: undefined,
@@ -140,22 +157,32 @@ export class Session {
     }
   }
   private async price(id: number, d: Draft, base: Intent) {
+    let trusted = false;
     try {
       const s = await this.api.read(this.receipt?.signature);
       if (!this.current(id)) return;
       this.observe(s);
+      account(s, this.authority);
       this.accountState = s;
       if (this.receipt) this.update({ result: readback(s, this.receipt) });
-      const cross = account(s, this.authority);
-      this.update({ available: cross.availableMarginUsd! });
+      const available = this.usable(d);
+      this.update({ available });
+      trusted = true;
+      if (d.marginMode === 'isolated')
+        check(
+          available != null && available >= Number(d.isolated),
+          'Check usable isolated margin and withdrawable USDC.',
+        );
       const tick = grid(this.market)!.tick;
       const proposed = async (i: Intent) => {
         const res = await this.api.preview(i);
         check(this.current(id));
+        trusted = false;
         const head = await this.rpc.getSlot('confirmed');
         check(this.current(id));
         fresh(res.slot, head);
         fresh(s.slot, head);
+        trusted = true;
         return review(res, i, this.market, s);
       };
       let reference = base.limitPrice;
@@ -181,6 +208,15 @@ export class Session {
       this.timer = setTimeout(() => this.expire(id), 10000);
     } catch (e) {
       if (!this.current(id)) return;
+      if (!trusted) {
+        this.accountState = undefined;
+        this.update({
+          available: undefined,
+          result: this.receipt
+            ? ['Protection unknown. Refresh original signature ' + this.receipt.signature]
+            : undefined,
+        });
+      }
       this.update({ stage: 'editing', error: message(e) });
       if (this.accountState?.pending || /pending Phoenix|REFRESH PENDING/i.test(message(e)))
         this.update({ stage: 'blocked', available: undefined });
@@ -216,6 +252,11 @@ export class Session {
     this.update({ stage: 'building', revision: id });
     let recovering = false;
     try {
+      const slot = await this.rpc.getSlot('confirmed');
+      if (!this.current(id)) return;
+      fresh(this.accountState!.slot, slot);
+      check(Date.now() < quote.until, 'Quote expired');
+      const requestedAt = Date.now();
       const build = await this.api.build(quote.intent);
       if (!this.current(id)) return;
       decode(build, this.authority);
@@ -230,9 +271,21 @@ export class Session {
         'Order reservation unavailable. Refresh.',
       );
       const terms = review(build, quote.intent, this.market, { ...snapshot, pending: null });
+      const until = requestedAt + (terms.plan === 'none' ? 30000 : 10000);
+      check(Date.now() < until, 'Order review expired. Refresh.');
       const changed = JSON.stringify(terms) !== JSON.stringify(quote.review);
-      this.update({ stage: 'final', final: { build, review: terms, changed, until: Date.now() + 30000 } });
-      this.timer = setTimeout(() => this.expire(id), 30000);
+      this.update({
+        stage: 'final',
+        final: {
+          slot: Math.min(slot, snapshot.slot),
+          intent: quote.intent,
+          build,
+          review: terms,
+          changed,
+          until,
+        },
+      });
+      this.timer = setTimeout(() => this.expire(id), until - Date.now());
     } catch (e) {
       if (this.current(id)) {
         recovering = true;
@@ -271,6 +324,24 @@ export class Session {
           await this.api.save(r);
           this.receipt = r;
           attempted = true;
+        },
+        async () => {
+          check(this.current(id));
+          const snapshot = await this.api.read();
+          const head = await this.rpc.getSlot('confirmed');
+          check(this.current(id));
+          fresh(f.slot, head);
+          fresh(snapshot.slot, head);
+          this.observe(snapshot);
+          check(
+            snapshot.pending?.kind === 'order' && snapshot.pending.expiry === f.build.expiry,
+            'Order reservation changed. Refresh.',
+          );
+          const current = review(f.build, f.intent, this.market, { ...snapshot, pending: null });
+          check(
+            JSON.stringify(current) === JSON.stringify(f.review),
+            'Account exposure changed. Review a new quote.',
+          );
         },
       );
     } catch (e) {

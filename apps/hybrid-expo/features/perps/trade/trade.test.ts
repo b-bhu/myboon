@@ -280,6 +280,7 @@ test('T38–T41 · transaction, net position and observed conditional states are
     ['resting', 0],
     ['partial', 40],
     ['detached', 100],
+    ['detached', 40],
   ] as const) {
     s.protection = {
       status: 'confirmed',
@@ -400,7 +401,10 @@ test('T21 T22 T27 T30 T31 T34 T36 T37 · real session ordering, pending recovery
     }
     const first = session.hold();
     await session.hold();
-    if (variant === 'closed') stop();
+    if (variant === 'closed') {
+      await sleep(2);
+      stop();
+    }
     await first;
     assert.equal(calls.filter((e) => e === 'build').length, 1);
     assert.ok(!calls.includes('wallet'));
@@ -516,5 +520,137 @@ test('T27 T41 · delayed account reads, stale snapshots and errors do not restor
   };
   await session.refresh();
   assert.match(session.state.result!.join(' '), /unknown/);
+  stop();
+});
+
+test('T28 · final rechecks slot, reservation and cross exposure before wallet and after signing', async () => {
+  for (const variant of ['stale', 'position', 'reservation', 'during']) {
+    const { state, api, calls } = harness();
+    let head = 810;
+    const build = api.build;
+    api.build = async (i) => {
+      const b = await build(i);
+      b.preview.projectedGrossLeverage = 7;
+      return b;
+    };
+    const session = new Session(
+      market,
+      authority,
+      api,
+      {
+        ...rpc,
+        getSlot: async () => head,
+        sendRawTransaction: async () => {
+          calls.push('send');
+          throw Error();
+        },
+      },
+      async (tx) => {
+        calls.push('wallet');
+        tx.signatures[0].fill(3);
+        head = 855;
+        return tx;
+      },
+    );
+    const stop = session.start(() => {});
+    await sleep(2);
+    state.accounts[0].positions = [{ symbol: 'BTC', basePositionLots: '-100' }];
+    session.edit(
+      variant === 'position'
+        ? { ...draft, orderType: 'market', marginMode: 'cross', cross: '500' }
+        : protectedDraft,
+    );
+    await sleep(370);
+    await session.hold();
+    assert.ok(session.state.final?.changed);
+    if (variant === 'stale') {
+      head = 855;
+      state.slot = 855;
+      state.head = 855;
+    }
+    if (variant === 'position') state.accounts[0].positions = [];
+    if (variant === 'reservation') state.pending = null;
+    await session.hold();
+    assert.equal(calls.includes('wallet'), variant === 'during');
+    assert.ok(!calls.includes('send'));
+    stop();
+  }
+});
+test('T41 · failed or regressing account on edit hides previous protection and available funds', async () => {
+  for (const stale of [true, false]) {
+    const { api, state, create } = harness();
+    api.load = async () => ({
+      signature: 'a',
+      index: 0,
+      symbol: 'BTC',
+      lots: 100,
+      protected: true,
+      trader: other,
+    });
+    state.protection = {
+      status: 'confirmed',
+      trader: other,
+      symbol: 'BTC',
+      conditionalId: '55',
+      attachment: 'detached',
+      lots: 40,
+      legs: [{ kind: 'stopLoss', status: 'confirmed', lots: 40 }],
+    };
+    const session = create(),
+      stop = session.start(() => {});
+    await sleep(5);
+    assert.match(session.state.result!.join(' '), /detached.*40\/100.*SL confirmed/);
+    assert.equal(session.state.available, 900);
+    session.edit({ ...draft, marginMode: 'cross', cross: '' });
+    assert.equal(session.state.available, 1250);
+    if (stale) state.slot--;
+    else
+      api.read = async () => {
+        throw Error('Offline');
+      };
+    session.edit(draft);
+    await sleep(370);
+    assert.equal(session.state.available, undefined);
+    assert.match(session.state.result!.join(' '), /unknown/);
+    assert.equal(session.state.quote, undefined);
+    stop();
+  }
+});
+test('T37 · legacy protected receipt survives additional attempts and remains selectable per market and wallet', async () => {
+  const { receipts } = await import('./receipts');
+  const db = new Map<string, string>();
+  const storage = {
+    getItem: async (k: string) => db.get(k) ?? null,
+    setItem: async (k: string, v: string) => {
+      db.set(k, v);
+    },
+  };
+  const first = { signature: 'one', index: 0, symbol: 'BTC', lots: 100, protected: true, trader: other };
+  db.set('phoenix:v2:' + authority + ':BTC', JSON.stringify(first));
+  const local = receipts(storage, authority, 'BTC');
+  await local.save({ ...first, signature: 'two', protected: false });
+  assert.deepEqual(
+    (await local.history()).map((r) => r.signature),
+    ['two', 'one'],
+  );
+  assert.equal(await receipts(storage, authority, 'SOL').load(), null);
+  assert.equal(await receipts(storage, other, 'BTC').load(), null);
+  const { api, create, state } = harness();
+  Object.assign(api, local);
+  const reads: (string | undefined)[] = [];
+  api.read = async (sig) => {
+    reads.push(sig);
+    return state;
+  };
+  state.accounts[0].withdrawableUsdc = null;
+  const session = create(),
+    stop = session.start(() => {});
+  await sleep(3);
+  assert.equal(session.state.available, undefined);
+  await session.refresh(undefined, 'one');
+  assert.deepEqual(reads, ['two', 'one']);
+  assert.equal(session.state.selected, 'one');
+  session.edit({ ...draft, marginMode: 'cross', cross: '' });
+  assert.equal(session.state.available, 1250);
   stop();
 });
