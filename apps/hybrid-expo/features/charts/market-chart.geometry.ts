@@ -67,6 +67,7 @@ export function createMarketChartGeometry(
   showVolume: boolean,
   options?: {
     readonly priceScale?: number;
+    readonly includePrices?: readonly number[];
     readonly rightPaddingCandles?: number;
     readonly rightPaddingPixels?: number;
   },
@@ -113,6 +114,12 @@ export function createMarketChartGeometry(
     }
   });
 
+  options?.includePrices?.forEach((value) => {
+    if (Number.isFinite(value) && value > 0) {
+      minimumPrice = Math.min(minimumPrice, value);
+      maximumPrice = Math.max(maximumPrice, value);
+    }
+  });
   if (!Number.isFinite(minimumPrice) || !Number.isFinite(maximumPrice)) {
     minimumPrice = 0;
     maximumPrice = 1;

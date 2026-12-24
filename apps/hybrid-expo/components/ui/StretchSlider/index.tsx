@@ -40,6 +40,7 @@ export type StretchSliderProps = {
   onEnd?: (value: number) => void;
   onCancel?: () => void;
   integrated?: boolean;
+  compactLabel?: string;
   trailingDecoration?: React.ReactNode;
 };
 export default function StretchSlider({
@@ -55,10 +56,11 @@ export default function StretchSlider({
   onEnd,
   onCancel,
   integrated = false,
+  compactLabel,
   trailingDecoration,
 }: StretchSliderProps) {
   const [width, setWidth] = useState(0);
-  const travel = Math.max(0, width - (integrated ? 104 : 30));
+  const travel = Math.max(0, width - (integrated ? 104 : compactLabel ? 96 : 30));
   const current = integrated
     ? Math.max(min, Math.min(max, value))
     : normalizeSliderValue(value, min, max, step);
@@ -111,7 +113,7 @@ export default function StretchSlider({
     })
     .onUpdate((event) => {
       if (travel && max > min) {
-        let ratio = Math.max(0, Math.min(1, (event.x - (integrated ? 76 : 15)) / travel));
+        let ratio = Math.max(0, Math.min(1, (event.x - (integrated || compactLabel ? 76 : 15)) / travel));
         if (integrated) {
           const stop = Math.round(ratio * 4) / 4;
           if (Math.abs(stop - ratio) <= 0.020001) ratio = stop;
@@ -155,7 +157,7 @@ export default function StretchSlider({
       runOnJS(haptics.reset)();
       if (onStart) runOnJS(onStart)();
       if (travel && max > min) {
-        const ratio = Math.max(0, Math.min(1, (event.x - 15) / travel));
+        const ratio = Math.max(0, Math.min(1, (event.x - (compactLabel ? 76 : 15)) / travel));
         const next = normalizeSliderValue(min + ratio * (max - min), min, max, step);
         progress.value = withTiming(ratio);
         runOnJS(sendChange)(next);
@@ -178,6 +180,53 @@ export default function StretchSlider({
     adjust(event.nativeEvent.actionName === 'increment' ? current + step : current - step);
   const onLayout = (event: { nativeEvent: { layout: { width: number } } }) =>
     setWidth(event.nativeEvent.layout.width);
+  if (compactLabel)
+    return (
+      <GestureDetector gesture={gesture}>
+        <View
+          onLayout={onLayout}
+          accessible
+          accessibilityRole="adjustable"
+          accessibilityLabel={compactLabel}
+          accessibilityState={{ disabled }}
+          accessibilityValue={{ min, max, now: current, text: formatLabel(current) }}
+          accessibilityActions={accessibilityActions}
+          onAccessibilityAction={onAccessibilityAction}
+          style={{
+            minHeight: 35,
+            padding: 4,
+            borderRadius: 20,
+            backgroundColor: '#031F2C',
+            justifyContent: 'center',
+            overflow: 'hidden',
+          }}
+        >
+          <Text
+            style={{ position: 'absolute', right: 20, color: '#9CB8C2', fontSize: 15, fontWeight: '700' }}
+          >
+            {formatLabel(max)}
+          </Text>
+          <Animated.View
+            style={[
+              {
+                minHeight: 27,
+                borderRadius: 18,
+                paddingHorizontal: 16,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                backgroundColor: '#FFD166',
+              },
+              integratedFill,
+              { maxWidth: '100%' },
+            ]}
+          >
+            <Text style={{ color: '#031F2C', fontSize: 17, fontWeight: '700' }}>{formatLabel(current)}</Text>
+            <View style={{ width: 4, height: 18, borderRadius: 2, backgroundColor: '#806733' }} />
+          </Animated.View>
+        </View>
+      </GestureDetector>
+    );
   if (integrated)
     return (
       <GestureDetector gesture={gesture}>

@@ -15,6 +15,7 @@ const holdDuration = 1300;
 const rewindDuration = 350;
 export type HoldToConfirmProps = {
   walletHeight?: number;
+  actionColor?: string;
   label: string;
   secondaryText?: string;
   eligible: boolean;
@@ -27,6 +28,7 @@ export type HoldToConfirmProps = {
 };
 export default function HoldToConfirm({
   walletHeight,
+  actionColor,
   label,
   secondaryText,
   eligible,
@@ -169,7 +171,13 @@ export default function HoldToConfirm({
           <Animated.View
             pointerEvents="none"
             style={[
-              { position: 'absolute', left: '42%', width: '16%', height: '160%', backgroundColor: '#FFD16614' },
+              {
+                position: 'absolute',
+                left: '42%',
+                width: '16%',
+                height: '160%',
+                backgroundColor: '#FFD16614',
+              },
               sweep,
             ]}
           />
@@ -201,27 +209,67 @@ export default function HoldToConfirm({
         onPressIn={start}
         onPressOut={cancel}
         onBlur={cancel}
-        style={[styles.target, (!eligible || busy) && styles.disabled]}
+        onTouchCancel={actionColor ? cancel : undefined}
+        onTouchEnd={actionColor ? cancel : undefined}
+        pressRetentionOffset={actionColor ? 0 : undefined}
+        style={[
+          styles.target,
+          (!eligible || busy) && styles.disabled,
+          actionColor
+            ? {
+                minHeight: 60,
+                borderRadius: 30,
+                opacity: 1,
+                backgroundColor: eligible && !busy ? actionColor : '#0A4A60',
+              }
+            : null,
+        ]}
       >
-        <Animated.View pointerEvents="none" style={[styles.fill, fill]} />
-        <Text style={styles.label}>
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.fill, actionColor ? { backgroundColor: '#FFD166' } : null, fill]}
+        />
+        <Text
+          style={[
+            styles.label,
+            actionColor ? { fontSize: 16, color: eligible && !busy ? '#031F2C' : '#9CB8C2' } : null,
+          ]}
+        >
           {latched.current && resultText ? resultText : holding ? `${label}…` : label}
         </Text>
-        {secondaryText ? <Text style={styles.secondary}>{secondaryText}</Text> : null}
+        {secondaryText ? (
+          <Text
+            style={[
+              styles.secondary,
+              actionColor
+                ? {
+                    fontSize: 12,
+                    fontWeight: '600',
+                    textAlign: 'center',
+                    color: eligible && !busy ? '#031F2C' : '#9CB8C2',
+                  }
+                : null,
+            ]}
+          >
+            {secondaryText}
+          </Text>
+        ) : null}
       </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={armed ? `Confirm ${label}` : alternativeLabel}
-        accessibilityState={{ disabled: !eligible || busy || latched.current }}
-        disabled={!eligible || busy || latched.current}
-        onPress={() => {
-          if (armed) complete();
-          else setArmed(true);
-        }}
-        style={styles.alternative}
-      >
-        <Text style={styles.secondary}>{armed ? `Tap again to confirm ${label}` : alternativeLabel}</Text>
-      </Pressable>
+      {(!actionColor || eligible) && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={armed ? `Confirm ${label}` : alternativeLabel}
+          accessibilityState={{ disabled: !eligible || busy || latched.current }}
+          disabled={!eligible || busy || latched.current}
+          onPress={() => {
+            if (armed) complete();
+            else setArmed(true);
+          }}
+          style={styles.alternative}
+        >
+          <Text style={styles.secondary}>{armed ? `Tap again to confirm ${label}` : alternativeLabel}</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
