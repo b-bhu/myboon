@@ -1,0 +1,121 @@
+[
+  "account",
+  "account",
+  [
+    "preview",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "long",
+      "marginMode": "cross",
+      "orderType": "limit",
+      "notionalUsd": "500",
+      "limitPrice": "49999.9"
+    }
+  ],
+  "account",
+  [
+    "preview",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "long",
+      "marginMode": "isolated",
+      "orderType": "limit",
+      "marginUsdc": "100",
+      "leverage": 5,
+      "limitPrice": "49999.9"
+    }
+  ],
+  "account",
+  [
+    "preview",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "short",
+      "marginMode": "isolated",
+      "orderType": "limit",
+      "marginUsdc": "100",
+      "leverage": 5,
+      "limitPrice": "50000"
+    }
+  ],
+  "account",
+  [
+    "preview",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "long",
+      "marginMode": "isolated",
+      "orderType": "market",
+      "marginUsdc": "100",
+      "leverage": 5,
+      "slippageBps": 50
+    }
+  ],
+  "account",
+  [
+    "preview",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "long",
+      "marginMode": "isolated",
+      "orderType": "market",
+      "marginUsdc": "100",
+      "leverage": 5,
+      "slippageBps": 50
+    }
+  ],
+  [
+    "preview",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "long",
+      "marginMode": "isolated",
+      "orderType": "market",
+      "marginUsdc": "100",
+      "leverage": 5,
+      "slippageBps": 50,
+      "takeProfit": "52000",
+      "stopLoss": "48000"
+    }
+  ],
+  [
+    "order",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "long",
+      "marginMode": "isolated",
+      "orderType": "market",
+      "marginUsdc": "100",
+      "leverage": 5,
+      "slippageBps": 50,
+      "takeProfit": "52000",
+      "stopLoss": "48000"
+    }
+  ],
+  "account",
+  "account",
+  "sign",
+  "account",
+  "send",
+  "reconcile",
+  "reconcile",
+  [
+    "Limit $49,999.9",
+    "Limit $49,782.9"
+  ],
+  [
+    "TP $50,778.6",
+    "TP $50,574.6"
+  ],
+  [
+    "SL $48,787.2",
+    "SL $48,933.7"
+  ]
+]

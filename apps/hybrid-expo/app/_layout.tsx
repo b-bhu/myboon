@@ -60,6 +60,7 @@ export default function RootLayout() {
                         <Stack.Screen name="markets/pacifica" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/pacifica/[symbol]" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/phoenix" options={{ headerShown: false }} />
+                        <Stack.Screen name="markets/phoenix/profile" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/phoenix/[symbol]" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/meteora" options={{ headerShown: false }} />
                         <Stack.Screen name="markets/meteora/positions" options={{ headerShown: false }} />

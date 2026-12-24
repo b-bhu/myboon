@@ -1,6 +1,9 @@
 import { coverage } from './conditional-state.js'
+import { historyReader } from './history.js'
+import { performance } from './performance.js'
+import { normalizeVenueSymbol } from './parse.js'
 import { Hono } from 'hono'
-import { getTransactionDecoder, address, createSolanaRpc, signature } from '@solana/kit'
+import { getTransactionDecoder, isAddress, address, createSolanaRpc, signature } from '@solana/kit'
 import type { RegisterIxInstruction } from '@ellipsis-labs/rise'
 import { z } from 'zod'
 import {
@@ -173,6 +176,37 @@ export function foundation(
   routes.use('*', async (c, next) => {
     c.header('Cache-Control', 'private, no-store')
     await next()
+  })
+  const history = historyReader(up)
+  // Keep validation outside the upstream boundary. A malformed SDK payload
+  // (including Zod or JSON errors) is a service failure.
+  async function profileRead<T>(request: Promise<T>) {
+    try {
+      return await request
+    } catch (error) {
+      if (error instanceof IntentError) throw error
+      throw new Error('Profile unavailable')
+    }
+  }
+  routes.get('/accounts/:authority/performance', async (c) => {
+    const authority = c.req.param('authority')
+    check(isAddress(authority), 'INVALID_INPUT', 400)
+    const period = z.enum(['1D', '1W', '1M', '3M', 'All']).default('1M').parse(c.req.query('period'))
+    return c.json(await profileRead(performance(up, authority, period)))
+  })
+  routes.get('/accounts/:authority/history', async (c) => {
+    const authority = c.req.param('authority')
+    const { limit = '30', symbol, cursor } = c.req.query()
+    const market = normalizeVenueSymbol(symbol)
+    check(
+      isAddress(authority) &&
+        /^(?:[1-9]\d?|100)$/.test(limit) &&
+        (symbol === undefined || (market && symbol.trim() === symbol)) &&
+        (cursor === undefined || /^[a-zA-Z0-9_-]{32}$/.test(cursor)),
+      'INVALID_INPUT',
+      400,
+    )
+    return c.json(await profileRead(history(authority, Number(limit), market ?? undefined, cursor)))
   })
   routes.get('/accounts/:authority', async (c) => {
     const authority = address(c.req.param('authority'))

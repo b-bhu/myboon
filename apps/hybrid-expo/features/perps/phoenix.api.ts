@@ -5,6 +5,7 @@ export type PhoenixMarketStatus = 'active' | 'post_only' | 'paused' | 'closed' |
 
 export interface PhoenixLeverageTier {
   maxLeverage: number | null;
+  maxSizeBaseLots?: number | null;
   notionalCapUsd?: number | null;
 }
 
@@ -24,6 +25,8 @@ export interface PhoenixMarket {
   lotSize: string | null;
   minOrderSize: string | null;
   markPrice: number | null;
+  bestBid?: number;
+  bestAsk?: number;
   yesterdayPrice?: number | null;
   oraclePrice: number | null;
   midPrice: number | null;
@@ -315,6 +318,7 @@ function normalizeLeverageTiers(input: unknown): PhoenixLeverageTier[] {
     const record = asRecord(item) ?? {};
     return {
       maxLeverage: asNumber(record.maxLeverage),
+      maxSizeBaseLots: asNumber(record.maxSizeBaseLots),
       notionalCapUsd: asNumber(record.notionalCapUsd),
     };
   });
@@ -486,8 +490,15 @@ export async function fetchPhoenixMarket(symbol: string, signal?: AbortSignal): 
     const value = payload?.[key];
     return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
   };
-  return { ...market, markPrice: metric('markPrice') || null, yesterdayPrice: metric('yesterdayPrice'),
-    volume24h: metric('volume24h'), openInterest: metric('openInterest') };
+  return {
+    ...market,
+    bestBid: metric('bestBid') || undefined,
+    bestAsk: metric('bestAsk') || undefined,
+    markPrice: metric('markPrice') || null,
+    yesterdayPrice: metric('yesterdayPrice'),
+    volume24h: metric('volume24h'),
+    openInterest: metric('openInterest'),
+  };
 }
 
 export async function fetchDayMarks(symbol: string, end: number, signal: AbortSignal) {

@@ -2,6 +2,8 @@
 
 Issue #1487. All paths below are relative to /perps/phoenix/v2. This API prepares unsigned Solana transactions. Only the two registration paths send a wallet-signed transaction through Phoenix for onboarder co-signing. Exchange fills, chart/UI work and continuous portfolio subscriptions are separate.
 
+See [Profile reads](./PROFILE.md) for the V2 dollar P&L and unified history endpoints, coverage and pagination.
+
 ## Configuration and rollout
 
 - Use Node 22.13+ with node:sqlite. PHOENIX_JOURNAL_PATH is the absolute path of a writable SQLite database on persistent storage. All API processes handling this wallet must use the same file on one host with working file locks. Do not enable separate per-replica journals. Move the atomic claim/compare-and-set operations to a shared transactional database before running independent write replicas. Without a path the new write endpoints fail closed. Protect file permissions and restrict write access to the authenticated wallet at the API gateway before enabling writes. A public client able to reserve an arbitrary wallet can otherwise temporarily block its builds.

@@ -10,13 +10,14 @@
  * step and on the done reset, which refreshes the wallet summary and balances.
  */
 
-import { useCallback, useEffect, useMemo, useSyncExternalStore, useRef } from 'react';
+import { useCallback, useState, useEffect, useMemo, useSyncExternalStore, useRef } from 'react';
 import { Connection } from '@solana/web3.js';
 import { SOLANA_RPC } from '@/features/perps/pacific.config';
 import { walletBalanceClient } from '@/features/wallet/wallet.balance-client';
 import type { MovePlace, MovePlan } from './move-plan';
 import type { MoveQuote } from './move-quote';
 import {
+  checkNewMove,
   dismissMoveRun,
   ensureMoveRunsLoaded,
   moveRunSnapshot,
@@ -54,7 +55,9 @@ export function useMoveRun({
   solanaAddress,
   wallet,
   poly,
+  newMoveOnly,
 }: {
+  newMoveOnly?: () => boolean;
   solanaAddress: string | null;
   wallet: MoveRunWallet;
   poly: MoveRunPolymarket;
@@ -119,29 +122,44 @@ export function useMoveRun({
 
   const snapshot = useSyncExternalStore(subscribeMoveRun, moveRunSnapshot);
 
-  // App start (the hook's first mount): adopt the saved run in its last
-  // state, or continue a run that sits at a step boundary. Re-fires only
-  // when the wallet identity changes (e.g. the hydrate completes); the store
-  // latches the load itself.
+  // Only ordinary Wallet may adopt or continue a saved run at mount.
+  const [gate, setGate] = useState<'checking' | 'blocked' | 'ready'>('checking');
+  useEffect(() => {
+    if (!newMoveOnly || !currentSession || !solanaAddress) return;
+    let active = true;
+    void checkNewMove(solanaAddress).then(
+      ok => { if (active) setGate(ok ? 'ready' : 'blocked'); },
+      () => { if (active) setGate('blocked'); },
+    );
+    return () => { active = false; };
+  }, [newMoveOnly, currentSession, solanaAddress]);
+
   const restore = useCallback(() => {
+    if (newMoveOnly) return;
     void ensureMoveRunsLoaded(contextRef.current).catch(() => {
       console.warn('[move][run] failed to load saved runs');
     });
-  }, []);
+  }, [newMoveOnly]);
   useEffect(restore, [restore, connected, currentSession, solanaAddress]);
 
   const start = useCallback((plan: MovePlan, quote: MoveQuote, from: MovePlace, to: MovePlace, amountUi: number) => {
-    if (contextRef.current === null) return;
-    void startMoveRunFromPanel(plan, quote, from, to, amountUi, contextRef.current).catch((error) => {
-      console.warn('[move][run] failed to start:', error);
+    const context = contextRef.current;
+    if (!context || (newMoveOnly && gate !== 'ready')) return;
+    const valid = newMoveOnly && (() => liveSession.current === currentSession && newMoveOnly());
+    void startMoveRunFromPanel(plan, quote, from, to, amountUi, context, {}, valid).then(ok => {
+      if (!ok && newMoveOnly) setGate('blocked');
+    }).catch((error) => {
+      if (newMoveOnly) setGate('blocked');
+      else console.warn('[move][run] failed to start:', error);
     });
-  }, []);
+  }, [newMoveOnly, gate, currentSession]);
 
   const retry = useCallback(() => {
+    if (newMoveOnly) return;
     void retryMoveRun(contextRef.current).catch((error) => {
       console.warn('[move][run] failed to retry:', error);
     });
-  }, []);
+  }, [newMoveOnly]);
 
   // The Dismiss tap (#1060) and the done reset: the store clears the run and
   // removes its saved record; a failure to remove lands in the console only.
@@ -152,7 +170,12 @@ export function useMoveRun({
   }, []);
 
   const state = snapshotForWallet(snapshot, context?.solanaAddress ?? null);
+  const recovery = state.run && (
+    state.phase === 'failed' || state.run.unknownAt != null ||
+    state.run.failedAt != null || state.run.cancelledAt != null
+  );
   return {
+    profileGate: newMoveOnly && recovery ? 'blocked' : gate,
     run: state.run,
     phase: state.phase as MoveRunPhase,
     error: state.error,

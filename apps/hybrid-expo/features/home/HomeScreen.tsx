@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppTopBarLogo } from '@/components/AppTopBar';
 import { AvatarTrigger } from '@/components/AvatarTrigger';
 import { AlertSettings } from '@/features/feed/components/feed-notifications';
+import { useBalancePrivacy } from '@/features/wallet/wallet-visibility';
 import { HomeWalletOverview } from '@/features/wallet/HomeWalletOverview';
 import { WalletActivity } from '@/features/wallet/components/WalletActivity';
 import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
@@ -63,7 +64,7 @@ export default function HomeScreen() {
   const [searchApps, setSearchApps] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
-  const [hidden, setHidden] = useState(false);
+  const [hidden, togglePrivacy] = useBalancePrivacy();
   const [entry, setEntry] = useState<'amount' | 'search' | null>(null);
   const walletEntry = destination === 'wallet' ? entry : null;
   const [walletCovered,setWalletCovered]=useState(false);
@@ -357,7 +358,7 @@ export default function HomeScreen() {
           walletRefreshing={walletRefreshing}
           onWalletRefresh={handleWalletRefresh}
           hidden={hidden}
-          onToggleHidden={() => setHidden((value) => !value)}
+          onToggleHidden={togglePrivacy}
           compactProgress={compactProgress} onWalletScroll={setWalletScrolled} onCoverChange={setWalletCovered}
           scrollToTopRef={walletScrollToTopRef}
           onCompactValue={saveCompact}
