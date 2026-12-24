@@ -1,0 +1,243 @@
+import { useLayoutEffect, useState, useRef, useCallback } from 'react';
+import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
+import { PHOENIX_API_PATH, fetchPhoenixMarket } from '../phoenix.api';
+import { parseDiscovery } from '../discovery/model';
+import { requestCatalog } from '../discovery/useDiscovery';
+import { verifyListing } from '../detail';
+import type { Account, Performance, Page, Range, EventRow } from './contract';
+import type { Markets } from './model';
+
+class Expired extends Error {}
+async function read<T>(owner: string, suffix: string, signal: AbortSignal): Promise<T> {
+  const res = await fetchWithTimeout(
+    resolveApiBaseUrl() + PHOENIX_API_PATH + '/v2/accounts/' + encodeURIComponent(owner) + suffix,
+    { method: 'GET', signal, cache: 'no-store', headers: { 'Cache-Control': 'no-store' }, timeoutMs: 30000 },
+  );
+  const data = await res.json();
+  if (res.status === 400 && data.code === 'INVALID_INPUT') throw new Expired();
+  if (!res.ok) throw Error();
+  return data;
+}
+export async function account(owner: string, signal: AbortSignal) {
+  const data = await read<Account>(owner, '', signal);
+  const children = data.accounts;
+  if (
+    data.authority !== owner ||
+    data.version !== 1 ||
+    data.traderPdaIndex !== 0 ||
+    !Number.isSafeInteger(data.head) ||
+    data.head <= 0 ||
+    !['ready', 'restricted', 'activation_required', 'unregistered'].includes(data.status) ||
+    (data.status === 'ready' && !children) ||
+    (children &&
+      (!Number.isSafeInteger(data.slot) ||
+        !data.slot ||
+        data.slot < 0 ||
+        Math.abs(data.slot - data.head) > 32 ||
+        !children.some((c) => c.subaccountIndex === 0) ||
+        new Set(children.map((c) => c.subaccountIndex)).size !== children.length ||
+        children.some((c) => !Array.isArray(c.positions) || !Array.isArray(c.orders))))
+  )
+    throw Error();
+  return data;
+}
+export async function performanceRead(owner: string, period: Range, signal: AbortSignal) {
+  const data = await read<Performance>(owner, '/performance?period=' + period, signal);
+  if (
+    data.scope !== 'authority' ||
+    data.period !== period ||
+    !Array.isArray(data.points) ||
+    !data.coverage?.flight ||
+    !data.effective
+  )
+    throw Error();
+  return data;
+}
+type Result<T> = { value?: T; failed?: boolean; loading?: boolean; at?: number };
+export function useRead<T>(enabled: boolean, epoch: number, load: (signal: AbortSignal) => Promise<T>) {
+  const [result, set] = useState<Result<T>>({});
+  const [attempt, bump] = useState(0);
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    const ctrl = new AbortController();
+    set((prev) => ({ ...prev, loading: true, failed: false }));
+    void load(ctrl.signal).then(
+      (value) => {
+        if (!ctrl.signal.aborted) set({ value, at: Date.now() });
+      },
+      () => {
+        if (!ctrl.signal.aborted) set((prev) => ({ ...prev, loading: false, failed: true }));
+      },
+    );
+    return () => ctrl.abort();
+  }, [load, enabled, epoch, attempt]);
+  return { ...result, retry: () => bump((n) => n + 1) };
+}
+export type Source = { symbol?: string; marketId?: string };
+export function useMarkets(data: Account | undefined, source: Source, enabled: boolean, epoch: number) {
+  const [markets, set] = useState<Markets>(new Map());
+  const ids = useRef(new Map<string, string>());
+  const symbols = JSON.stringify(
+    [
+      ...new Set(
+        data?.accounts?.flatMap((c) =>
+          [...c.positions, ...c.orders, ...(c.triggers ?? [])].map((x) => x.symbol),
+        ),
+      ),
+    ].sort(),
+  );
+  const { symbol, marketId } = source;
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    set(new Map());
+    if (symbols === '[]') return;
+    const ctrl = new AbortController(),
+      signal = ctrl.signal;
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const catalog = parseDiscovery(await requestCatalog(signal));
+        const next: Markets = new Map();
+        await Promise.all(
+          (JSON.parse(symbols) as string[]).map(async (name) => {
+            const route = name + '-PERP',
+              candidate = catalog.markets.find((m) => m.route === route);
+            if (!candidate || signal.aborted) return;
+            if (
+              (symbol === route || marketId === candidate.id) &&
+              (symbol !== route || marketId !== candidate.id)
+            )
+              return;
+            try {
+              const market = await fetchPhoenixMarket(route, signal);
+              const listing = verifyListing(catalog, market, route, ids.current.get(name) ?? candidate.id);
+              if (signal.aborted) return;
+              ids.current.set(name, listing.id);
+              next.set(name, { ...listing, precision: market.precision });
+            } catch {
+              /* Keep other markets usable. */
+            }
+          }),
+        );
+        if (!signal.aborted) set(next);
+      } catch {
+        if (!signal.aborted) set(new Map());
+      }
+      if (!signal.aborted) timer = setTimeout(load, 20000);
+    }
+    void load();
+    return () => {
+      ctrl.abort();
+      clearTimeout(timer);
+    };
+  }, [symbols, symbol, marketId, enabled, epoch]);
+  return markets;
+}
+type History = {
+  rows: EventRow[];
+  reasons: string[];
+  loading: boolean;
+  failure?: 'loop' | 'retry';
+  done?: boolean;
+};
+const initial = (): History => ({ rows: [], reasons: [], loading: true });
+export function useHistory(owner: string, enabled: boolean, epoch: number) {
+  const [state, set] = useState(initial);
+  const next = useRef<() => void>(() => {});
+  const [reset, restart] = useState(0);
+  useLayoutEffect(() => {
+    next.current = () => {};
+    if (!enabled) return;
+    const ctrl = new AbortController(),
+      signal = ctrl.signal;
+    const visited = new Set<string>(),
+      seen = new Set<string>();
+    let cursor: string | null = null,
+      restarted = false,
+      busy = false,
+      done = false;
+    let current = initial();
+    set(current);
+    function update(changes: Partial<History>) {
+      current = { ...current, ...changes };
+      set(current);
+    }
+    async function load() {
+      if (busy || done || signal.aborted) return;
+      busy = true;
+      update({ loading: true, failure: undefined });
+      try {
+        while (!signal.aborted) {
+          let page: Page;
+          try {
+            page = await read<Page>(
+              owner,
+              '/history?limit=30' + (cursor === null ? '' : '&cursor=' + encodeURIComponent(cursor)),
+              signal,
+            );
+          } catch (e) {
+            if (signal.aborted) return;
+            if (e instanceof Expired && cursor !== null && !restarted) {
+              cursor = null;
+              visited.clear();
+              seen.clear();
+              restarted = true;
+              current = initial();
+              set(current);
+              continue;
+            }
+            throw e;
+          }
+          if (signal.aborted) return;
+          if (
+            page.scope !== 'portfolio_0' ||
+            !Array.isArray(page.rows) ||
+            !page.coverage?.flight ||
+            (page.nextCursor !== null && typeof page.nextCursor !== 'string')
+          )
+            throw Error();
+          const added = page.rows.filter((row) => {
+            const id = row.type === 'flight_fee' ? 'group:' + row.groupId : 'event:' + row.id;
+            if (seen.has(id)) return false;
+            seen.add(id);
+            return true;
+          });
+          cursor = page.nextCursor;
+          const loop = cursor !== null && visited.has(cursor);
+          done = cursor === null || loop;
+          if (cursor !== null) visited.add(cursor);
+          const { reasons, flight, status } = page.coverage;
+          const more = !done && !added.length;
+          update({
+            rows: current.rows.concat(added),
+            reasons: [
+              ...new Set([
+                ...current.reasons,
+                ...reasons,
+                ...flight.reasons.map((r) => 'Flight ' + r),
+                ...(status === 'partial' && !reasons.length && !flight.reasons.length
+                  ? ['limited coverage']
+                  : []),
+              ]),
+            ],
+            loading: more,
+            done: cursor === null,
+            failure: loop ? 'loop' : undefined,
+          });
+          if (!more) return;
+        }
+      } catch {
+        if (!signal.aborted) update({ loading: false, failure: 'retry' });
+      } finally {
+        busy = false;
+      }
+    }
+    next.current = () => {
+      if (current.failure === 'loop') restart((n) => n + 1);
+      else void load();
+    };
+    void load();
+    return () => ctrl.abort();
+  }, [enabled, epoch, owner, reset]);
+  return { ...state, next: useCallback(() => next.current(), []) };
+}

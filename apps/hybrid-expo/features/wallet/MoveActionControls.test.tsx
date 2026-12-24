@@ -25,7 +25,7 @@ function host(name: string) {
   return Host;
 }
 
-function renderMovePanel() {
+function renderMovePanel(phoenixWithdrawable?: number) {
   const code = ts.transpileModule(
     readFileSync(new URL('./components/MovePanel.tsx', import.meta.url), 'utf8'),
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } },
@@ -104,7 +104,7 @@ function renderMovePanel() {
   const MovePanel = exports.MovePanel as React.ComponentType<Record<string, unknown>>;
   let renderer: ReactTestRenderer;
   act(() => {
-    renderer = create(React.createElement(MovePanel, { solanaAddress: 'sol-wallet-a', evmAddress: null, onStartMove: () => {} }));
+    renderer = create(React.createElement(MovePanel, { phoenixWithdrawable, solanaAddress: 'sol-wallet-a', evmAddress: null, onStartMove: () => {} }));
   });
   return {
     renderer: renderer!,
@@ -113,6 +113,19 @@ function renderMovePanel() {
     setMoveRun(next: typeof moveRun) { moveRun = next; },
   };
 }
+
+test('Profile withdrawal caps Move at verified cross USDC, independent of summary collateral', async () => {
+  const fixture = renderMovePanel(25);
+  await act(async () => { await Promise.resolve(); });
+  const last = (name: string) => fixture.captured.components[name]?.at(-1);
+  assert.equal(last('AmountInput')?.availableText, 'Available 25 USDC');
+  for (const value of ['25.01', '25']) {
+    await act(async () => { (last('AmountInput')?.onChangeText as (v: string) => void)(value); });
+    assert.equal(last('HoldToConfirm')?.eligible, value === '25');
+  }
+  assert.equal(fixture.moveStarts.length, 0);
+  await act(async () => { fixture.renderer.unmount(); });
+});
 
 test('Move typed amounts and Max share the same eligible balance after native SOL reserve', () => {
   const spendable = spendableAtomic('1000000000', '5000000');

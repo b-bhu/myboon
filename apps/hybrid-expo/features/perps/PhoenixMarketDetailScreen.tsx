@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useProfileLauncher } from './profile/launcher';
 import { useRouter } from 'expo-router';
 import {
   ActivityIndicator,
@@ -49,6 +50,7 @@ function useDay(symbol: string) {
 }
 
 export function PhoenixMarketDetailScreen({ symbol, marketId }: { symbol: string; marketId?: string }) {
+  const launcher = useProfileLauncher();
   const router = useRouter();
   const [trading, setTrading] = useState(false);
   const dismiss = useRef<() => void>(() => {});
@@ -112,7 +114,8 @@ export function PhoenixMarketDetailScreen({ symbol, marketId }: { symbol: string
           <AppProfileButton
             label="Open Phoenix profile"
             connected={wallet.connected}
-            onPress={() => router.navigate({ pathname: '/', params: { openApp: 'phoenix' } })}
+            triggerRef={launcher.ref}
+            onPress={() => launcher.open(current?.listing)}
           />
         )}
       </View>

@@ -1,0 +1,131 @@
+import { useCallback, useMemo } from 'react';
+import { Text, View, useWindowDimensions } from 'react-native';
+import { Periods, Trace } from '@/features/wallet/components/WalletChart';
+import { useTimeScrubber } from '@/components/ui/useTimeScrubber';
+import type { Performance, Range } from './contract';
+import { performanceRead, useRead } from './reads';
+import { Action, Note, s, tone, usd, usePalette, utc, mask } from './ui';
+
+function Chart({ data, height }: { data: Performance; height: number }) {
+  const c = usePalette(),
+    { coverage, summary, points, asOf, effective } = data;
+  const { times, plot } = useMemo(() => {
+    // Coverage identifies a gap but does not locate it. Show observations alone
+    // when connecting any adjacent samples could draw through a missing interval.
+    const isolated = coverage.reasons.some((r) => /gap|overlap|conflicting_bucket/.test(r));
+    return {
+      times: points.map((p) => p.timestamp),
+      plot: points.flatMap((p, i) => [
+        ...(isolated && i ? [{ time: (points[i - 1].timestamp + p.timestamp) / 2, value: null }] : []),
+        { time: p.timestamp, value: Number(p.pnlUsd) },
+      ]),
+    };
+  }, [points, coverage]);
+  const scrub = useTimeScrubber({
+    times,
+    bounds: { start: times[0], end: times[times.length - 1] },
+    width: 0,
+  });
+  const selected = points.find((p) => p.timestamp === scrub.selectedTime);
+  const point = selected ?? summary;
+  const partial = coverage.status === 'partial';
+  const value = point?.pnlUsd ?? null;
+  const time = selected ? utc(selected.timestamp) : data.period;
+  const empty =
+    coverage.status === 'empty'
+      ? 'No trading activity'
+      : coverage.reasons.includes('no_closed_observations')
+        ? 'No closed observations yet'
+        : coverage.reasons.includes('no_observations')
+          ? 'Observations unavailable'
+          : 'No measurable interval';
+  return (
+    <View style={{ gap: 5 }}>
+      <View style={[s.row, { flexWrap: 'wrap' }]}>
+        <Text accessibilityLiveRegion="polite" style={[s.bold, { color: tone(c, value) }]}>
+          {usd(value, true)}
+        </Text>
+        <Note>
+          {time} P&L · All portfolios{partial ? ' · Subtotal' : ''}
+        </Note>
+      </View>
+      {summary && times.length > 1 ? (
+        <View style={{ height }}>
+          <Trace
+            elapsed
+            reduced
+            {...scrub}
+            data={plot}
+            label="Trading P&L in USD"
+            spokenValue={usd(value, true) + ' at ' + utc(point?.timestamp ?? asOf)}
+            trend={tone(c, summary.pnlUsd)}
+          />
+        </View>
+      ) : (
+        <Note>{empty}</Note>
+      )}
+      {effective.start != null && (
+        <Note>
+          {utc(effective.start)} → {utc(effective.end)}
+          {asOf === effective.end ? ' (as of)' : ' · As of ' + utc(asOf)}
+        </Note>
+      )}
+      {partial && (
+        <Note>
+          Partial ·{' '}
+          {[
+            ...coverage.reasons.map((r) =>
+              r === 'bucket_gap_or_overlap' ? 'Missing or overlapping intervals' : r,
+            ),
+            ...(data.baseline === 'first_available' ? ['First available baseline'] : []),
+            ...(point?.verifiedAdditionalFlightCostUsd === null ? ['Flight fees unverified'] : []),
+            ...coverage.flight.reasons.map((r) =>
+              r === 'portfolio_0_only' ? 'Flight fees cover portfolio 0 only' : 'Flight fees · ' + r,
+            ),
+          ]
+            .join(' · ')
+            .replaceAll('_', ' ')}
+        </Note>
+      )}
+    </View>
+  );
+}
+type Props = {
+  owner: string;
+  enabled: boolean;
+  epoch: number;
+  period: Range;
+  choose: (v: Range) => void;
+  hidden: boolean;
+};
+export function Trading({ owner, enabled, epoch, period, choose, hidden }: Props) {
+  const c = usePalette(),
+    height = useWindowDimensions().width < 360 ? 88 : 110;
+  const load = useCallback((signal: AbortSignal) => performanceRead(owner, period, signal), [owner, period]);
+  const { value, loading, failed, retry } = useRead(enabled, epoch, load);
+  return (
+    <View style={{ gap: 8 }}>
+      {hidden ? (
+        <View style={{ height: height + 22 }}>
+          <Note>
+            {mask} {period} P&L
+          </Note>
+        </View>
+      ) : failed ? (
+        <Action label="P&L unavailable · Retry" onPress={retry} />
+      ) : loading || !value ? (
+        <Note>Loading trading P&L…</Note>
+      ) : (
+        <Chart data={value} height={height} />
+      )}
+      <Periods
+        period={period}
+        all
+        profile={{ ...c, selected: c.card }}
+        choose={(p) => {
+          if (p !== '1Y') choose(p);
+        }}
+      />
+    </View>
+  );
+}

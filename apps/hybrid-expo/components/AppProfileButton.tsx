@@ -18,6 +18,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { semantic, tokens } from '@/theme';
 
 export function AppProfileButton({
+  triggerRef,
   onPress,
   connected,
   label = 'Open profile',
@@ -26,6 +27,7 @@ export function AppProfileButton({
   iconColor,
   backgroundColor,
 }: {
+  triggerRef?: React.RefObject<View | null>;
   onPress: () => void;
   /** Drives the border treatment. */
   connected: boolean;
@@ -39,6 +41,7 @@ export function AppProfileButton({
 }) {
   return (
     <Pressable
+      ref={triggerRef}
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={label}

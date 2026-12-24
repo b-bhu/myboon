@@ -24,11 +24,32 @@ export function Periods({
   period,
   choose,
   all = false,
+  profile,
 }: {
   period: Period;
   choose: (p: Period) => void;
   all?: boolean;
+  profile?: { selected: string; text: string; muted: string };
 }) {
+  if (profile) {
+    return (
+      <View accessibilityRole="tablist" style={{ flexDirection: 'row', gap: 4 }}>
+        {periods.filter((p) => p !== '1Y').map((p) => (
+          <Pressable
+            key={p}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: p === period }}
+            hitSlop={{ top: 6, bottom: 6 }}
+            onPress={() => choose(p)}
+            style={{ flex: 1, minHeight: 31, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
+              backgroundColor: period === p ? profile.selected : undefined }}
+          >
+            <Text style={{ fontWeight: '600', fontSize: 12, color: p === period ? profile.text : profile.muted }}>{p}</Text>
+          </Pressable>
+        ))}
+      </View>
+    );
+  }
   return (
     <SegmentedControl
       variant="compact"
@@ -49,6 +70,8 @@ export function Trace({
   previous,
   next,
   trend,
+  elapsed = false,
+  spokenValue,
   small = false,
   previousGrid,
   collapse,
@@ -64,6 +87,8 @@ export function Trace({
   previous: () => void;
   next: () => void;
   trend?: string;
+  elapsed?: boolean;
+  spokenValue?: string;
   small?: boolean;
   previousGrid?: Sample[];
   collapse?: { scroll: SharedValue<number>; distance: number };
@@ -106,7 +131,9 @@ export function Trace({
   const values = data.flatMap((d) => (d.value === null ? [] : [d.value]));
   const min = Math.min(...values),
     max = Math.max(...values);
-  const x = (i: number) => 4 + (352 * i) / Math.max(1, data.length - 1);
+  const duration = elapsed && data.length ? data[data.length - 1].time - data[0].time : 0;
+  const x = (i: number) =>
+    4 + 352 * (duration > 0 ? (data[i].time - data[0].time) / duration : i / Math.max(1, data.length - 1));
   const y = (v: number) => (max === min ? 50 : 94 - (88 * (v - min)) / (max - min));
   const ordinate = (i: number) => {
     const dest = y(data[i].value!);
@@ -141,7 +168,7 @@ export function Trace({
       accessibilityRole="adjustable"
       accessibilityLabel={label}
       accessibilityValue={{
-        text: point ? new Date(point.time).toLocaleString() + ' ' + (point.value ?? 'Gap') : 'Latest',
+        text: spokenValue ?? (point ? new Date(point.time).toLocaleString() + ' ' + (point.value ?? 'Gap') : 'Latest'),
       }}
       accessibilityActions={[
         { name: 'increment' },

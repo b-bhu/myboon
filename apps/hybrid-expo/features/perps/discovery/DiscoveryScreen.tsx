@@ -1,5 +1,6 @@
 import { rememberCatalog } from '../detail';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { useProfileLauncher } from '../profile/launcher';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -40,6 +41,7 @@ function Choice({ label, on, press }: { label: string; on: boolean; press: () =>
 }
 
 export default function DiscoveryScreen() {
+  const launcher = useProfileLauncher();
   const router = useRouter(),
     insets = useSafeAreaInsets(),
     wallet = useWallet();
@@ -85,7 +87,8 @@ export default function DiscoveryScreen() {
         <AppProfileButton
           label="Open Phoenix profile"
           connected={wallet.connected}
-          onPress={() => router.navigate({ pathname: '/', params: { openApp: 'phoenix' } })}
+          triggerRef={launcher.ref}
+          onPress={() => launcher.open()}
         />
       </View>
       <View style={[s.row, s.tools]}>

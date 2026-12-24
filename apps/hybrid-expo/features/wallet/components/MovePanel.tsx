@@ -277,6 +277,7 @@ export function MovePanel({
   onConnect,
   onBusyChange,
   prefill,
+  phoenixWithdrawable,
   holdings,
   holdingsLoading = false,
   holdingsError,
@@ -296,6 +297,8 @@ export function MovePanel({
   onBusyChange?: (busy: boolean) => void;
   /** A side named before Move opened (Deposit fills To, Withdraw fills From). */
   prefill?: MovePrefill;
+  /** Profile's verified cross USDC limit, including a zero when withdrawals are blocked. */
+  phoenixWithdrawable?: number;
   /** Home's shared holdings read for exact wallet-token identity resolution. */
   holdings?: WalletHoldings | null;
   holdingsLoading?: boolean;
@@ -383,7 +386,13 @@ export function MovePanel({
   // picks (Swap's held-token list keeps its behaviour). While the balances
   // load the lists stay app-only, as shipped.
   const walletTokens = useMemo(() => (heldTokens === null ? [] : moveTokenRows(heldTokens)), [heldTokens]);
-  const sources = useMemo(() => moveSourcesFrom(summary.summary, walletTokens), [summary.summary, walletTokens]);
+  const sources = useMemo(() => {
+    const options = moveSourcesFrom(summary.summary, walletTokens);
+    if (phoenixWithdrawable === undefined) return options;
+    return options.map((option) => option.id === 'phoenix'
+      ? { ...option, balanceUsd: phoenixWithdrawable, disabled: phoenixWithdrawable <= 0 }
+      : option);
+  }, [summary.summary, walletTokens, phoenixWithdrawable]);
   const destinations = useMemo(() => moveDestinations(walletTokens), [walletTokens]);
   // Solana USDC as a place, held or not (the default To and a prefill's other
   // side land on it; the token rule (#1063) lists USDC either way).
