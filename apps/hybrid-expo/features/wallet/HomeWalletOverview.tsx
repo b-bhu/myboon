@@ -1,3 +1,4 @@
+import { useReportWalletBusy } from "./wallet-visibility";
 import { memo, useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import {
   BackHandler,
@@ -210,6 +211,7 @@ export function HomeWalletOverview({
   // bumps nothing and the mounted run is left untouched.
   const [moveHandoff, setMoveHandoff] = useState(0);
   const [tradeBusy, setTradeBusy] = useState(false);
+  useReportWalletBusy(tradeBusy);
   const [selectedSpotMint, setSelectedSpotMint] = useState<string | null>(null);
   const [selectedSpotAssetKey, setSelectedSpotAssetKey] = useState<string | null>(null);
   const [selectedHoldingKey, setSelectedHoldingKey] = useState<string | null>(null);
@@ -329,6 +331,15 @@ export function HomeWalletOverview({
       setSelectedHoldingKey(null);
       setSelectedSpotMint(null);
       setSelectedSpotAssetKey(null);
+    }
+    if (openApp === "wallet") {
+      if (!tradeBusy) {
+        appViewDispatch({ type: "back" });
+        setModeState(null);
+        setMovePrefill(null);
+      }
+      onOpenAppHandled?.();
+      return;
     }
     if (openApp === "swap") {
       appViewDispatch({ type: "back" });

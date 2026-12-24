@@ -272,7 +272,23 @@ function resumePendingLoad() {
 }
 
 let checking = false;
+let dismissing = false;
 let drivingRunId: string | null = null;
+
+// Profile may initiate a new move only. Wallet alone owns adoption and recovery.
+function canClaimDriver(owner: string) {
+  if (checking || dismissing || drivingRunId || loading || pendingLoad) return false;
+  if (!state.run) return true;
+  return !!state.run.solanaOwner && state.run.solanaOwner !== owner &&
+    (state.phase === 'failed' || state.phase === 'done' ||
+      state.run.failedAt != null || state.run.cancelledAt != null);
+}
+
+export async function checkNewMove(owner: string, deps: MoveRunDependencies = {}) {
+  if (!canClaimDriver(owner)) return false;
+  const saved = await resolveDeps(deps).load();
+  return canClaimDriver(owner) && !saved.some(run => !run.solanaOwner || run.solanaOwner === owner);
+}
 
 /** Open a run on a planned move and drive it. Returns false when a run is already live or the plan was rejected. */
 export async function startMoveRunFromPanel(
@@ -283,11 +299,21 @@ export async function startMoveRunFromPanel(
   amountUi: number,
   context: MoveRunContext,
   deps: MoveRunDependencies = {},
+  newMoveOnly?: () => boolean,
 ): Promise<boolean> {
-  if (state.run !== null || checking || drivingRunId || !plan.ok || !Number.isFinite(amountUi) || amountUi <= 0) return false;
+  if (!plan.ok || !Number.isFinite(amountUi) || amountUi <= 0) return false;
   const resolved = resolveDeps(deps);
-  await ensureMoveRunsLoaded(context, deps);
-  if (state.run !== null || requestedOwner !== context.solanaAddress) return false;
+  if (newMoveOnly) {
+    const owner = context.solanaAddress;
+    if (!(await checkNewMove(owner, deps)) || !canClaimDriver(owner) || !newMoveOnly()) return false;
+    // Replace only an inactive foreign receipt. Its persisted record remains intact.
+    requestedOwner = owner;
+    loadedOwner = owner;
+  } else {
+    if (state.run !== null || checking || drivingRunId) return false;
+    await ensureMoveRunsLoaded(context, deps);
+    if (state.run !== null || requestedOwner !== context.solanaAddress) return false;
+  }
   const run = startMoveRun(plan, from, to, amountUi);
   run.solanaOwner = context.solanaAddress;
   if (plan.steps.some(step => step.kind === 'withdraw' && step.app === 'pacifica')) {
@@ -339,7 +365,14 @@ export async function dismissMoveRun(deps: MoveRunDependencies = {}): Promise<vo
     || (run !== null && run.unknownAt != null && run.nothingToCheck === true);
   if (run === null || !dismessable || run.solanaOwner !== requestedOwner || checking || drivingRunId) return;
   const resolved = resolveDeps(deps);
-  await resolved.remove(run.id);
+  if (dismissing) return;
+  dismissing = true;
+  try {
+    await resolved.remove(run.id);
+  } finally {
+    dismissing = false;
+  }
+  if (state.run !== run) return;
   publish({ run: null, phase: 'ready', error: null, doneAt: null, ranMs: null, refreshTick: state.refreshTick + 1 });
 }
 
@@ -1028,6 +1061,7 @@ function fromAtomic(atomic: string, decimals: number): number {
 export function resetMoveRunStateForTests(): void {
   state = { run: null, phase: 'ready', error: null, feesUsd: null, doneAt: null, ranMs: null, refreshTick: 0 };
   listeners.clear();
+  dismissing = false;
   drivingRunId = null;
   requestedOwner = null;
   pendingLoad = null;

@@ -1,0 +1,575 @@
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
+import {
+  AppState,
+  BackHandler,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
+import { SvgXml } from 'react-native-svg';
+import { PublicKey } from '@solana/web3.js';
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { PHOENIX_MARK_SVG } from '@/features/home/marketBrandAssets';
+import { useBalancePrivacy } from '@/features/wallet/wallet-visibility';
+import { useWallet } from '@/hooks/useWallet';
+import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
+import { useConnectionSheet } from '@/features/wallet/components/useConnectionSheet';
+import type { MovePrefill } from '@/features/wallet/move-prefill';
+import { getPhoenixExecutionReadiness, type PhoenixSignAndSendTransactionFn } from '../phoenix.execution';
+import { account, useRead, useMarkets, useHistory, type Source } from './reads';
+import { totals, withdrawal, rows, type Listing } from './model';
+import { Note, Action, Stats, s, tone, usd, usePalette, mask, Palette, useSystemPalette } from './ui';
+import { History, Orders } from './Activity';
+import { PositionRow } from './Positions';
+import { Trading } from './Trading';
+import { Move, useBusy } from './Move';
+import type { Range } from './contract';
+
+function valid(address: string | null) {
+  try {
+    return !!address && new PublicKey(address).toBase58() === address;
+  } catch {
+    return false;
+  }
+}
+export default function Screen() {
+  const wallet = useWallet(),
+    router = useRouter(),
+    connect = useConnectionSheet('solana');
+  const params = useLocalSearchParams<{ source?: string; marketId?: string }>();
+  const c = useSystemPalette(),
+    insets = useSafeAreaInsets(),
+    focused = useIsFocused();
+  const ready = getPhoenixExecutionReadiness({
+    ...wallet,
+    signAndSendTransaction: wallet.signAndSendTransaction as PhoenixSignAndSendTransactionFn | null,
+  });
+  const back = useCallback(
+    () => (router.canGoBack() ? router.back() : router.replace('/markets/phoenix')),
+    [router],
+  );
+  useEffect(() => {
+    if (!focused || router.canGoBack()) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      back();
+      return true;
+    });
+    return () => sub.remove();
+  }, [focused, router, back]);
+  const owner = ready.canTrade && valid(wallet.address) ? wallet.address : null;
+  return (
+    <Palette.Provider value={c}>
+      <View style={{ flex: 1, backgroundColor: c.bg, paddingTop: insets.top }}>
+        <View style={[s.row, { minHeight: 52, paddingRight: 12, gap: 7 }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+            style={{ height: 44, width: 44, justifyContent: 'center', alignItems: 'center' }}
+            onPress={back}
+          >
+            <MaterialIcons size={20} name="arrow-back" color={c.text} />
+          </Pressable>
+          <SvgXml xml={PHOENIX_MARK_SVG} height={20} width={19} />
+          <Text accessibilityRole="header" style={[s.bold, { fontSize: 17, color: c.text }]}>
+            Phoenix Profile
+          </Text>
+        </View>
+        {owner ? (
+          <Profile
+            key={JSON.stringify([owner, wallet.sessionKey])}
+            owner={owner}
+            source={{
+              symbol: typeof params.source === 'string' ? params.source : undefined,
+              marketId: typeof params.marketId === 'string' ? params.marketId : undefined,
+            }}
+            focused={focused}
+            back={back}
+          />
+        ) : (
+          <View style={{ padding: 18 }}>
+            <Note>{ready.canTrade ? 'Unsupported Solana address' : ready.message}</Note>
+            {!wallet.isPreparing && (
+              <Action label="Connect Solana wallet" onPress={() => connect.open('solana')} />
+            )}
+            {connect.visible && (
+              <ConnectionSheet
+                visible
+                externalOnly
+                chain={connect.chain}
+                onConnected={connect.close}
+                onClose={connect.close}
+              />
+            )}
+          </View>
+        )}
+      </View>
+    </Palette.Provider>
+  );
+}
+function Equity({ value, small }: { value: string; small: boolean }) {
+  const c = usePalette();
+  const style = [s.bold, { fontSize: small ? 26 : 31, color: c.text, letterSpacing: -0.6 }];
+  // Wrap only at thousands separators. Keep cents and the final group together.
+  const groups = value.match(/[^,]+,?/g) ?? [value];
+  if (value.length <= 9 || groups.length < 2) return <Text style={style}>{value}</Text>;
+  return (
+    <View
+      accessible
+      accessibilityLabel={value}
+      style={{ flexDirection: 'row', flexWrap: 'wrap', maxWidth: '100%' }}
+    >
+      {groups.map((part, index) => (
+        <Text key={index} numberOfLines={1} adjustsFontSizeToFit style={style}>
+          {part}
+        </Text>
+      ))}
+    </View>
+  );
+}
+function Risk({ values, hidden }: { values: ReturnType<typeof totals>; hidden: boolean }) {
+  const c = usePalette(),
+    { available, margin, utilization, unrealized, leverage, exposure } = values;
+  return (
+    <View style={{ gap: 8 }}>
+      <Stats
+        items={[
+          ['Available', hidden ? mask : usd(available)],
+          ['Margin used', hidden ? mask : usd(margin)],
+          ['Leverage', hidden ? mask : leverage === null ? '—' : leverage.toFixed(2) + '×'],
+        ]}
+      />
+      <View style={s.line}>
+        <Note>Margin utilization</Note>
+        <Note>{hidden ? mask : utilization === null ? '—' : Number(utilization.toFixed(2)) + '%'}</Note>
+      </View>
+      <View style={[s.track, { backgroundColor: c.border }]}>
+        {!hidden && utilization !== null && (
+          <View
+            style={{
+              height: 5,
+              borderRadius: 4,
+              width: `${Math.max(0, Math.min(100, utilization))}%`,
+              backgroundColor: c.accent,
+            }}
+          />
+        )}
+      </View>
+      <View style={s.line}>
+        <Note>Unrealized P&L</Note>
+        <Text style={[s.bold, { color: hidden ? c.muted : tone(c, unrealized) }]}>
+          {hidden ? mask : usd(unrealized, true)}
+        </Text>
+      </View>
+      <Note>Portfolio 0 · Available is cross margin · Gross exposure {hidden ? mask : usd(exposure)}</Note>
+    </View>
+  );
+}
+// Match the fresh mark window. Snapshot slots only bound age at the server.
+const accountLifetime = 30000;
+const tabs = ['Positions', 'Open orders', 'History'];
+function Profile({
+  owner,
+  focused,
+  source,
+  back,
+}: {
+  owner: string;
+  focused: boolean;
+  source: Source;
+  back: () => void;
+}) {
+  const c = usePalette(),
+    router = useRouter(),
+    { width } = useWindowDimensions(),
+    insets = useSafeAreaInsets(),
+    small = width < 360;
+  const [hidden, toggle] = useBalancePrivacy();
+  const [tab, select] = useState(0),
+    [period, choose] = useState<Range>('1D');
+  const [epoch, set] = useState(0),
+    refresh = () => set((n) => n + 1);
+  const [now, update] = useState(Date.now);
+  const [move, open] = useState<MovePrefill | null>(null),
+    lock = useRef(false),
+    busy = useBusy(owner);
+  const [foreground, setForeground] = useState(AppState.currentState !== 'background');
+  useEffect(() => {
+    const listener = AppState.addEventListener('change', (state) => setForeground(state === 'active'));
+    return () => listener.remove();
+  }, []);
+  const enabled = focused && foreground && !move;
+  const [expanded, expand] = useState<string | null>(null),
+    [price, adjust] = useState<bigint | null>(null);
+  const scroll = useRef<ScrollView>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    update(Date.now());
+    const timer = setInterval(() => update(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [enabled]);
+  const load = useCallback((signal: AbortSignal) => account(owner, signal), [owner]);
+  const read = useRead(enabled, epoch, load),
+    data = read.value;
+  const markets = useMarkets(data, source, enabled, epoch);
+  const history = useHistory(owner, enabled && tab === 2, epoch, tab === 2);
+  const active = source.symbol?.replace(/-PERP$/, '');
+  const priority =
+    active && source.marketId && markets.get(active)?.id === source.marketId ? active : undefined;
+  const { positions, orders } = useMemo(
+    () => rows(data?.accounts ?? [], markets, priority),
+    [data, markets, priority],
+  );
+  useEffect(() => {
+    if (expanded && !positions.some((p) => p.key === expanded)) {
+      expand(null);
+      adjust(null);
+    }
+  }, [expanded, positions]);
+  const expired = read.at !== undefined && (Date.now() - read.at >= accountLifetime || Date.now() < read.at);
+  const retry = read.retry;
+  const closeMove = useCallback(() => {
+    lock.current = false;
+    open(null);
+  }, []);
+  const stickyHeight = useRef(49);
+  const previousEnabled = useRef(enabled);
+  useEffect(() => {
+    // Enabling useRead already starts a request in its layout effect.
+    const resumed = enabled && !previousEnabled.current;
+    previousEnabled.current = enabled;
+    if (enabled && !resumed && expired && !read.loading && !read.failed) retry();
+  }, [enabled, expired, read.loading, read.failed, retry]);
+  const stale = !!(expired || read.failed || read.loading || !enabled);
+  const blocked = stale || busy || data?.status !== 'ready' || data.pending !== null;
+  const reason = !blocked && data ? withdrawal(data) : null;
+  const count = [positions.length, orders.some((o) => o.state === 'unknown') ? '?' : orders.length];
+  const values = data && totals(data);
+  function view(m: Listing) {
+    if (!m.route) return;
+    if (m.route === source.symbol && m.id === source.marketId && router.canGoBack()) back();
+    else router.push({ pathname: '/markets/phoenix/[symbol]', params: { symbol: m.route, marketId: m.id } });
+  }
+  function reveal(box: View) {
+    const parent = viewport.current;
+    if (!parent) return;
+    box.measureLayout(
+      parent,
+      (_x, y, _w, h) =>
+        parent.measure((_a, _b, _c, height) => {
+          const delta = Math.min(y - stickyHeight.current - 7, y + h + insets.bottom + 16 - height);
+          if (delta > 0) scroll.current?.scrollTo({ y: offset.current + delta });
+        }),
+      () => {},
+    );
+  }
+  const offset = useRef(0);
+  const viewport = useRef<View>(null);
+  const rowOffsets = useRef(new Map<string, number>());
+  const overviewHeight = useRef(0);
+  const anchor = useRef<{ id: string; offset: number } | null>(null);
+  // Row and overview layout settle independently, including late chart results.
+  // Keep compensating until the user takes control of scrolling.
+  const restore = useCallback(() => {
+    const saved = anchor.current;
+    if (!saved || !enabled || history.loading || read.loading) return;
+    const top = rowOffsets.current.get(saved.id);
+    if (top != null)
+      scroll.current?.scrollTo({
+        y: overviewHeight.current + stickyHeight.current + top - saved.offset,
+        animated: false,
+      });
+  }, [enabled, history.loading, read.loading]);
+  useLayoutEffect(() => {
+    if (tab !== 2 || hidden) {
+      anchor.current = null;
+      return;
+    }
+    if (!enabled) {
+      if (anchor.current) return;
+      const relative = offset.current - overviewHeight.current - stickyHeight.current;
+      if (relative < 0) return;
+      const row = history.rows.find((r) => (rowOffsets.current.get(r.id) ?? -1) >= relative);
+      if (row) anchor.current = { id: row.id, offset: rowOffsets.current.get(row.id)! - relative };
+      return;
+    }
+    if (anchor.current && !history.loading && !history.rows.some((r) => r.id === anchor.current?.id))
+      anchor.current = null;
+    const timer = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(timer);
+  }, [enabled, hidden, tab, history.rows, history.loading, restore]);
+  const clearAnchor = () => {
+    anchor.current = null;
+  };
+
+  return (
+    <View style={{ flex: 1 }} ref={viewport} collapsable={false}>
+      <ScrollView
+        ref={scroll}
+        onScrollBeginDrag={clearAnchor}
+        onTouchStart={clearAnchor}
+        contentContainerStyle={{ flexGrow: 1 }}
+        stickyHeaderIndices={[1]}
+        accessibilityActions={[{ name: 'refresh', label: 'Refresh profile' }]}
+        onAccessibilityAction={(event) => {
+          if (event.nativeEvent.actionName === 'refresh') refresh();
+        }}
+        accessibilityElementsHidden={!!move}
+        importantForAccessibility={move ? 'no-hide-descendants' : 'auto'}
+        onScroll={(e) => {
+          offset.current = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
+        refreshControl={
+          <RefreshControl refreshing={!!read.loading && !!data} onRefresh={refresh} tintColor={c.text} />
+        }
+      >
+        <View
+          onLayout={(e) => {
+            overviewHeight.current = e.nativeEvent.layout.height;
+            restore();
+          }}
+          style={{ paddingHorizontal: small ? 12 : 18, paddingTop: 4, paddingBottom: 12, gap: 8 }}
+        >
+          <View style={s.line}>
+            <View style={{ maxWidth: '100%' }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={hidden ? 'Show balances' : 'Hide balances'}
+                hitSlop={6}
+                onPress={toggle}
+                style={[s.row, { minHeight: 36 }]}
+              >
+                <Note>Account equity</Note>
+                <MaterialIcons name={hidden ? 'visibility-off' : 'visibility'} color={c.muted} size={17} />
+              </Pressable>
+              <Equity value={hidden ? mask : usd(values?.equity ?? null)} small={small} />
+            </View>
+            <View style={[s.row, { gap: small ? 6 : 12 }]}>
+              {['Deposit', 'Withdraw'].map((label, i) => {
+                const disabled = hidden || blocked || !!(i && reason);
+                return (
+                  <Pressable
+                    key={label}
+                    accessibilityRole="button"
+                    accessibilityLabel={label}
+                    accessibilityState={{ disabled }}
+                    disabled={disabled}
+                    onPress={() => {
+                      if (disabled || lock.current) return;
+                      if (!read.at || Date.now() - read.at >= accountLifetime || Date.now() < read.at) {
+                        retry();
+                        return;
+                      }
+                      lock.current = true;
+                      open(i ? { from: 'phoenix' } : { to: 'phoenix' });
+                    }}
+                    style={{
+                      alignItems: 'center',
+                      minWidth: 44,
+                      paddingVertical: 6,
+                      gap: 5,
+                      opacity: disabled ? 0.55 : 1,
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 38,
+                        height: 38,
+                        borderRadius: 19,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: i ? c.card : c.gold,
+                      }}
+                    >
+                      <MaterialIcons
+                        name={i ? 'arrow-upward' : 'arrow-downward'}
+                        size={21}
+                        color={i ? c.accent : '#031F2C'}
+                      />
+                    </View>
+                    <Text style={{ color: c.text, fontWeight: '600', fontSize: 11 }}>{label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+          {hidden && <Note>Show balances to use Move</Note>}
+          {read.loading && <Note>Refreshing account…</Note>}
+          {read.failed && (
+            <Action
+              label={
+                data && !hidden
+                  ? 'Stale account · ' + Math.max(0, Math.floor((now - read.at!) / 1000)) + 's old · Retry'
+                  : 'Account unavailable · Retry'
+              }
+              onPress={read.retry}
+            />
+          )}
+          {!hidden && data && !stale && (
+            <>
+              {data.status !== 'ready' && (
+                <>
+                  <Note>
+                    {
+                      {
+                        unregistered: 'Phoenix account not registered',
+                        activation_required: 'Activation required',
+                        restricted: 'Account restricted · Read only',
+                      }[data.status]
+                    }
+                  </Note>
+                  <Action
+                    label="Open Phoenix in Wallet"
+                    onPress={() => router.navigate({ pathname: '/', params: { openApp: 'phoenix' } })}
+                  />
+                </>
+              )}
+              {!!data.pending && <Note>Pending Phoenix request · Refresh to check status</Note>}
+              {data.status === 'ready' && data.equityUsd === 0 && <Note>Zero equity</Note>}
+              {busy && <Note>Wallet busy</Note>}
+              {!!reason && <Note>{reason}</Note>}
+            </>
+          )}
+          <Trading key={period} {...{ period, choose, owner, enabled, epoch, hidden }} />
+          {values && data?.accounts && <Risk {...{ values, hidden }} />}
+        </View>
+        <View
+          onLayout={(e) => {
+            stickyHeight.current = e.nativeEvent.layout.height;
+            restore();
+          }}
+          style={{ backgroundColor: c.bg }}
+        >
+          <View
+            style={[
+              s.row,
+              {
+                flexWrap: 'wrap',
+                rowGap: 0,
+                justifyContent: 'space-between',
+                backgroundColor: c.card,
+                borderTopLeftRadius: 22,
+                borderTopRightRadius: 22,
+                paddingHorizontal: small ? 12 : 16,
+              },
+            ]}
+          >
+            {tabs.map((label, i) => (
+              <Pressable
+                key={label}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: tab === i }}
+                onPress={() => {
+                  select(i);
+                  expand(null);
+                  adjust(null);
+                }}
+                style={[
+                  s.row,
+                  {
+                    maxWidth: '100%',
+                    minHeight: 49,
+                    gap: 5,
+                    borderBottomWidth: 2,
+                    borderColor: tab === i ? c.accent : 'transparent',
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: tab === i ? c.text : c.muted,
+                    fontSize: small ? 12 : 13,
+                    fontWeight: '700',
+                    flexShrink: 1,
+                  }}
+                >
+                  {label}
+                </Text>
+                {!hidden && data?.accounts && i < 2 && (
+                  <Text
+                    style={{
+                      color: c.text,
+                      backgroundColor: c.border,
+                      fontSize: 11,
+                      paddingHorizontal: 4,
+                      paddingVertical: 2,
+                      borderRadius: 10,
+                    }}
+                  >
+                    {count[i]}
+                  </Text>
+                )}
+              </Pressable>
+            ))}
+          </View>
+        </View>
+        <View
+          style={{
+            paddingHorizontal: small ? 12 : 16,
+            backgroundColor: c.card,
+            flexGrow: 1,
+            paddingBottom: 28 + insets.bottom,
+            paddingTop: 5,
+          }}
+        >
+          {hidden ? (
+            <Note>{mask}</Note>
+          ) : tab === 2 ? (
+            <History
+              {...{ history, markets }}
+              record={(id, y) => {
+                rowOffsets.current.set(id, y);
+                if (anchor.current?.id === id) restore();
+              }}
+            />
+          ) : !data?.accounts ? (
+            <Note>{read.loading ? 'Loading…' : 'Account data unavailable'}</Note>
+          ) : (
+            <>
+              {stale && <Note>Last known account · Refresh for current values</Note>}
+              {tab === 1 ? (
+                <Orders {...{ orders, markets }} />
+              ) : positions.length ? (
+                positions.map((p) => (
+                  <PositionRow
+                    key={p.key}
+                    {...{ p, markets, now, stale, view, reveal }}
+                    expanded={p.key === expanded}
+                    chosen={price}
+                    choose={adjust}
+                    toggle={() => {
+                      expand(expanded === p.key ? null : p.key);
+                      adjust(null);
+                    }}
+                  />
+                ))
+              ) : (
+                <Note>No open positions</Note>
+              )}
+            </>
+          )}
+        </View>
+      </ScrollView>
+      {move && (
+        <Move
+          owner={owner}
+          prefill={move}
+          withdrawable={
+            data && !withdrawal(data)
+              ? (data.accounts?.find((c) => !c.subaccountIndex)?.withdrawableUsdc ?? 0)
+              : 0
+          }
+          close={closeMove}
+          active={focused && foreground}
+          expires={(read.at ?? 0) + accountLifetime}
+        />
+      )}
+    </View>
+  );
+}
