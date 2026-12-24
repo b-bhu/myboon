@@ -1,0 +1,286 @@
+import { attach, check, grid, initial, legs, sizing, type Draft, type Intent, type Market } from './draft';
+import { account, fresh, review, type Snapshot, type Review, type Build, type Preview } from './review';
+import { authorize, decode, readback, unexpired, type Receipt, type Rpc, type Sign } from './execution';
+
+export type Client = {
+  read: (signature?: string) => Promise<Snapshot>;
+  load: () => Promise<Receipt | null>;
+  save: (receipt: Receipt) => Promise<void>;
+  preview: (intent: Intent) => Promise<Preview>;
+  build: (intent: Intent) => Promise<Build>;
+};
+type Quote = { intent: Intent; review: Review; until: number };
+type Final = { build: Build; review: Review; changed: boolean; until: number };
+export type State = {
+  draft: Draft;
+  revision: number;
+  stage: 'loading' | 'blocked' | 'editing' | 'pricing' | 'quoted' | 'building' | 'final' | 'signing';
+  error?: string;
+  notice?: string;
+  available?: number;
+  result?: string[];
+  reference?: string;
+  quote?: Quote;
+  final?: Final;
+};
+const message = (e: unknown) => (e instanceof Error ? e.message : 'Phoenix unavailable. Refresh.');
+const busy = new Set<string>();
+export class Session {
+  state: State;
+  private generation = 0;
+  private stopped = true;
+  private receipt: Receipt | null = null;
+  private highest = 0;
+  private timer?: ReturnType<typeof setTimeout>;
+  private accountState?: Snapshot;
+  private emit: () => void = () => {};
+  constructor(
+    readonly market: Market,
+    readonly authority: string,
+    private api: Client,
+    private rpc: Rpc,
+    private sign: Sign,
+  ) {
+    this.state = { draft: initial(market), revision: 0, stage: 'loading' };
+  }
+  private update(patch: Partial<State>) {
+    if (this.stopped) return;
+    this.state = { ...this.state, ...patch };
+    this.emit();
+  }
+  private current = (id: number) => !this.stopped && id === this.generation;
+  private invalidate() {
+    clearTimeout(this.timer);
+    return ++this.generation;
+  }
+  start(emit: () => void) {
+    this.emit = emit;
+    this.stopped = false;
+    void this.refresh();
+    return () => {
+      this.stopped = true;
+      this.invalidate();
+      if (this.state.stage === 'final') void this.reconcileClosed();
+    };
+  }
+  private async reconcileClosed() {
+    await this.api.read(this.receipt?.signature).catch(() => null);
+  }
+  private observe(s: Snapshot) {
+    check(s.authority === this.authority && s.version === 1 && s.traderPdaIndex === 0, 'Account mismatch');
+    if (s.slot != null) {
+      fresh(s.slot, s.head);
+      check(s.slot >= this.highest, 'Stale account. Protection unknown. Refresh.');
+      this.highest = s.slot;
+    }
+  }
+  async refresh(notice?: string) {
+    if (this.stopped || ['signing', 'building'].includes(this.state.stage)) return;
+    const id = this.invalidate();
+    this.update({
+      stage: 'loading',
+      revision: id,
+      error: undefined,
+      notice,
+      available: undefined,
+      quote: undefined,
+      final: undefined,
+      reference: undefined,
+      result: undefined,
+    });
+    try {
+      const r = await this.api.load();
+      if (!this.current(id)) return;
+      check(!r || r.symbol === this.market.venueSymbol);
+      this.receipt = r;
+      const s = await this.api.read(r?.signature);
+      if (!this.current(id)) return;
+      this.observe(s);
+      if (r) this.update({ result: readback(s, r) });
+      const cross = account(s, this.authority);
+      check(!busy.has(this.authority), 'Another order is in progress. Refresh.');
+      this.accountState = s;
+      this.update({ stage: 'editing', available: cross.availableMarginUsd! });
+      this.edit(this.state.draft);
+    } catch (e) {
+      if (this.current(id))
+        this.update({
+          stage: 'blocked',
+          error: message(e),
+          result:
+            this.state.result ??
+            (this.receipt
+              ? ['Outcome and protection unknown. Refresh original signature ' + this.receipt.signature]
+              : undefined),
+        });
+    }
+  }
+  edit(draft: Draft) {
+    if (this.stopped || ['signing', 'building', 'final'].includes(this.state.stage)) return;
+    if (['blocked', 'loading'].includes(this.state.stage)) {
+      this.update({ draft });
+      return;
+    }
+    const id = this.invalidate();
+    this.update({
+      stage: 'editing',
+      revision: id,
+      draft,
+      error: undefined,
+      reference: undefined,
+      quote: undefined,
+    });
+    if (!draft[draft.marginMode]) return;
+    try {
+      const intent = sizing(draft, this.market, this.authority);
+      this.update({ stage: 'pricing' });
+      this.timer = setTimeout(() => void this.price(id, draft, intent), 300);
+    } catch (e) {
+      this.update({ error: message(e) });
+    }
+  }
+  private async price(id: number, d: Draft, base: Intent) {
+    try {
+      const s = await this.api.read(this.receipt?.signature);
+      if (!this.current(id)) return;
+      this.observe(s);
+      this.accountState = s;
+      if (this.receipt) this.update({ result: readback(s, this.receipt) });
+      const cross = account(s, this.authority);
+      this.update({ available: cross.availableMarginUsd! });
+      const tick = grid(this.market)!.tick;
+      const proposed = async (i: Intent) => {
+        const res = await this.api.preview(i);
+        check(this.current(id));
+        const head = await this.rpc.getSlot('confirmed');
+        check(this.current(id));
+        fresh(res.slot, head);
+        fresh(s.slot, head);
+        return review(res, i, this.market, s);
+      };
+      let reference = base.limitPrice;
+      let intent = base;
+      let terms: Review;
+      if (!reference) {
+        terms = await proposed(base);
+        if (!this.current(id)) return;
+        reference = terms.reference;
+        this.update({ reference });
+        if (legs.some((k) => d[k].value)) {
+          intent = attach(d, base, reference, tick);
+          terms = await proposed(intent);
+          check(terms.reference === reference, 'Market moved. Refresh to reprice exits.');
+        }
+      } else {
+        intent = attach(d, base, reference, tick);
+        terms = await proposed(intent);
+      }
+      if (!this.current(id)) return;
+      const quote = { intent, review: terms, until: Date.now() + 10000 };
+      this.update({ stage: 'quoted', quote });
+      this.timer = setTimeout(() => this.expire(id), 10000);
+    } catch (e) {
+      if (!this.current(id)) return;
+      this.update({ stage: 'editing', error: message(e) });
+      if (this.accountState?.pending || /pending Phoenix|REFRESH PENDING/i.test(message(e)))
+        this.update({ stage: 'blocked', available: undefined });
+    }
+  }
+  private expire(id: number) {
+    if (!this.current(id)) return;
+    if (this.state.final) {
+      void this.refresh('Final review expired. Check pending status.');
+      return;
+    }
+    this.update({
+      stage: 'editing',
+      quote: undefined,
+      reference: undefined,
+      error: 'Quote expired. Refresh before confirming.',
+    });
+  }
+  interrupt() {
+    if (this.state.stage === 'building') {
+      this.invalidate();
+      this.update({ stage: 'blocked', quote: undefined, error: 'Review interrupted. Check pending status.' });
+    } else if (this.state.stage === 'final') void this.refresh('Review interrupted. Check pending status.');
+  }
+  async hold() {
+    const { stage, quote, final } = this.state;
+    if (this.stopped || !quote || busy.has(this.authority)) return;
+    if (stage === 'final' && final?.changed) return this.send(final);
+    if (stage !== 'quoted') return;
+    if (Date.now() >= quote.until) return this.expire(this.generation);
+    busy.add(this.authority);
+    const id = this.invalidate();
+    this.update({ stage: 'building', revision: id });
+    let recovering = false;
+    try {
+      const build = await this.api.build(quote.intent);
+      if (!this.current(id)) return;
+      decode(build, this.authority);
+      await unexpired(build, this.rpc);
+      if (!this.current(id)) return;
+      // Re-read signed cross exposure. This build itself owns the reservation.
+      const snapshot = await this.api.read(this.receipt?.signature);
+      if (!this.current(id)) return;
+      this.observe(snapshot);
+      check(
+        snapshot.pending?.kind === 'order' && snapshot.pending.expiry === build.expiry,
+        'Order reservation unavailable. Refresh.',
+      );
+      const terms = review(build, quote.intent, this.market, { ...snapshot, pending: null });
+      const changed = JSON.stringify(terms) !== JSON.stringify(quote.review);
+      this.update({ stage: 'final', final: { build, review: terms, changed, until: Date.now() + 30000 } });
+      this.timer = setTimeout(() => this.expire(id), 30000);
+    } catch (e) {
+      if (this.current(id)) {
+        recovering = true;
+        busy.delete(this.authority);
+        this.update({ stage: 'blocked' });
+        await this.refresh(message(e));
+      }
+    } finally {
+      if (!recovering) {
+        busy.delete(this.authority);
+        if (!this.current(id)) await this.reconcileClosed();
+      }
+    }
+  }
+  // Called only after final terms have been laid out. Material changes need a new hold.
+  presented(final: Final) {
+    if (!final.changed && this.state.final === final) void this.send(final);
+  }
+  private async send(f: Final) {
+    if (this.stopped || this.state.stage !== 'final' || busy.has(this.authority)) return;
+    busy.add(this.authority);
+    const id = this.invalidate();
+    this.update({ stage: 'signing', revision: id });
+    let attempted = false;
+    let notice = 'Submitted. Check transaction, fills and exits separately.';
+    try {
+      await authorize(
+        f.build,
+        f.review,
+        this.market.venueSymbol,
+        this.authority,
+        this.rpc,
+        this.sign,
+        () => this.current(id) && Date.now() < f.until,
+        async (r) => {
+          await this.api.save(r);
+          this.receipt = r;
+          attempted = true;
+        },
+      );
+    } catch (e) {
+      notice = message(e);
+    } finally {
+      busy.delete(this.authority);
+      if (this.current(id)) {
+        this.update({ stage: 'blocked', draft: attempted ? initial(this.market) : this.state.draft });
+        await this.refresh(notice);
+      } else await this.reconcileClosed();
+    }
+  }
+}

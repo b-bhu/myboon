@@ -48,7 +48,16 @@ interface PhoenixResyncReplay {
   readonly liveUpdates: PhoenixCandle[];
 }
 
+export type ChartContext = {
+  mode: MarketChartMode;
+  timeframeIndex: number;
+  view: MarketChartViewport;
+  history: PhoenixCandle[];
+};
 interface PhoenixPriceChartProps {
+  context?: React.RefObject<ChartContext | null>;
+  trading?: Pick<import('../charts/market-chart.types').MarketChartProps, 'overlay' | 'includePrices'>;
+
   quote: ReactElement;
   symbol: string;
   height?: number;
@@ -58,6 +67,8 @@ interface PhoenixPriceChartProps {
 }
 export function PhoenixPriceChart({
   quote,
+  context,
+  trading,
   symbol,
   height = DEFAULT_CHART_HEIGHT,
   fx,
@@ -65,8 +76,11 @@ export function PhoenixPriceChart({
   onLiveMarketStats,
 }: PhoenixPriceChartProps) {
   const { width } = useWindowDimensions();
-  const [timeframeIndex, setTimeframeIndex] = useState(DEFAULT_PHOENIX_CHART_TIMEFRAME_INDEX);
-  const [mode, setMode] = useState<MarketChartMode>('candles');
+  const [seed] = useState(() => (trading ? context?.current : null));
+  const [timeframeIndex, setTimeframeIndex] = useState(
+    seed?.timeframeIndex ?? DEFAULT_PHOENIX_CHART_TIMEFRAME_INDEX,
+  );
+  const [mode, setMode] = useState<MarketChartMode>(seed?.mode ?? 'candles');
   const [{ rawCandles, hasMoreHistory }, setCandleHistory] = useState<PhoenixCandleHistoryState>({
     rawCandles: [],
     hasMoreHistory: true,
@@ -113,7 +127,10 @@ export function PhoenixPriceChart({
         const normalizedResponse = adaptPhoenixCandles(data);
         setCandleHistory((current) => ({
           ...current,
-          rawCandles: mergePhoenixCandlePages(data, current.rawCandles),
+          rawCandles: mergePhoenixCandlePages(
+            seed?.timeframeIndex === timeframeIndex ? seed.history : [],
+            mergePhoenixCandlePages(data, current.rawCandles),
+          ),
         }));
         setResolvedSeriesKey(seriesKey);
         setStatus(
@@ -147,7 +164,7 @@ export function PhoenixPriceChart({
       resyncControllerRef.current?.abort();
       resyncReplayRef.current = null;
     };
-  }, [reloadSignal, seriesKey, symbol, timeframe.count, timeframe.interval]);
+  }, [reloadSignal, seed, timeframeIndex, seriesKey, symbol, timeframe.count, timeframe.interval]);
 
   useEffect(() => {
     const update = live.candle;
@@ -251,8 +268,12 @@ export function PhoenixPriceChart({
   const feed = usePhoenixFeed(symbol, duration, candles);
   const { setView } = feed;
   const reportView = useCallback(
-    (view: MarketChartViewport) => setView({ duration, view }),
-    [duration, setView],
+    (view: MarketChartViewport) => {
+      if (trading) return;
+      if (context) context.current = { view, mode, timeframeIndex, history: rawCandles };
+      setView({ duration, view });
+    },
+    [duration, setView, context, mode, timeframeIndex, trading, rawCandles],
   );
 
   useEffect(() => {
@@ -351,47 +372,51 @@ export function PhoenixPriceChart({
         mode={mode}
         onModeChange={setMode}
         extraControls={
-          <>
-            {historyError ? (
+          !trading && (
+            <>
+              {historyError ? (
+                <Pressable
+                  style={({ pressed }) => [styles.iconButton, pressed && styles.controlPressed]}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel="Retry loading older candles"
+                  onPress={handleHistoryRetry}
+                >
+                  <IconRefresh
+                    size={marketChartTheme.metrics.iconSize}
+                    strokeWidth={2}
+                    color={marketChartTheme.colors.secondaryText}
+                  />
+                </Pressable>
+              ) : null}
               <Pressable
-                style={({ pressed }) => [styles.iconButton, pressed && styles.controlPressed]}
-                hitSlop={6}
-                accessibilityRole="button"
-                accessibilityLabel="Retry loading older candles"
-                onPress={handleHistoryRetry}
+                accessibilityRole="switch"
+                accessibilityLabel="Feed"
+                accessibilityState={{ checked: feed.shown }}
+                aria-checked={feed.shown}
+                hitSlop={{ top: 6, bottom: 6 }}
+                onPress={() => feed.toggle(!feed.shown)}
+                style={[styles.feedButton, feed.shown && styles.feedButtonSelected]}
               >
-                <IconRefresh
-                  size={marketChartTheme.metrics.iconSize}
-                  strokeWidth={2}
-                  color={marketChartTheme.colors.secondaryText}
+                <IconSparkles
+                  size={14}
+                  color={feed.shown ? tokens.colors.accent : marketChartTheme.colors.secondaryText}
                 />
+                {width >= 370 && !historyError && (
+                  <Text style={[styles.feedButtonLabel, feed.shown && styles.feedButtonLabelSelected]}>
+                    Feed
+                  </Text>
+                )}
               </Pressable>
-            ) : null}
-            <Pressable
-              accessibilityRole="switch"
-              accessibilityLabel="Feed"
-              accessibilityState={{ checked: feed.shown }}
-              aria-checked={feed.shown}
-              hitSlop={{ top: 6, bottom: 6 }}
-              onPress={() => feed.toggle(!feed.shown)}
-              style={[styles.feedButton, feed.shown && styles.feedButtonSelected]}
-            >
-              <IconSparkles
-                size={14}
-                color={feed.shown ? tokens.colors.accent : marketChartTheme.colors.secondaryText}
-              />
-              {width >= 370 && !historyError && (
-                <Text style={[styles.feedButtonLabel, feed.shown && styles.feedButtonLabelSelected]}>
-                  Feed
-                </Text>
-              )}
-            </Pressable>
-          </>
+            </>
+          )
         }
       />
 
       <View style={[styles.chartWrap, { height }]}>
         <MarketChart
+          {...trading}
+          initialRange={seed?.view}
           seriesKey={seriesKey}
           candles={candles}
           mode={mode}
@@ -399,7 +424,7 @@ export function PhoenixPriceChart({
           layers={{
             volume: true,
             currentPrice: true,
-            annotations: feed.shown,
+            annotations: !trading && feed.shown,
           }}
           height={height}
           formatPrice={(v) => price(v, fx)}
@@ -420,12 +445,12 @@ export function PhoenixPriceChart({
           clearInspectionOnRelease
           onViewportChange={reportView}
           annotationStyle="candle"
-          annotations={feed.shown ? feed.annotations : []}
-          selectedAnnotationId={feed.shown ? feed.marker : null}
+          annotations={!trading && feed.shown ? feed.annotations : []}
+          selectedAnnotationId={!trading && feed.shown ? feed.marker : null}
           onAnnotationSelectionChange={feed.tap}
         />
       </View>
-      {feed.shown && chartStatus.kind === 'ready' && <PhoenixReader feed={feed} />}
+      {!trading && feed.shown && chartStatus.kind === 'ready' && <PhoenixReader feed={feed} />}
     </View>
   );
 }

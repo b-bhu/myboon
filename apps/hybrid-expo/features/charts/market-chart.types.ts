@@ -52,6 +52,10 @@ export interface MarketChartViewport {
 }
 
 export interface MarketChartProps {
+  readonly overlay?: (geometry: import('./market-chart.geometry').MarketChartGeometry) => React.ReactNode;
+  readonly includePrices?: readonly number[];
+  readonly initialRange?: MarketChartViewport;
+
   /** Changes only when the market or interval changes, not for ordinary refreshes. */
   readonly seriesKey: string;
   readonly candles: readonly MarketCandle[];

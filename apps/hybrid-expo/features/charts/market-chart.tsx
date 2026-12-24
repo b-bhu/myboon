@@ -112,6 +112,9 @@ type KeyLikeEvent = {
 
 export function MarketChart({
   seriesKey,
+  overlay,
+  includePrices,
+  initialRange,
   candles,
   mode,
   status = { kind: 'ready' },
@@ -150,6 +153,7 @@ export function MarketChart({
   const [priceScale, setPriceScale] = useState(1);
 
   const viewportRef = useRef(viewport);
+  const initialRangeRef = useRef(initialRange);
   const previousCandlesRef = useRef(candles);
   const previousSeriesKeyRef = useRef(seriesKey);
   const previousResetSignalRef = useRef(resetSignal);
@@ -187,6 +191,7 @@ export function MarketChart({
     hasVisibleVolume,
     {
       priceScale,
+      includePrices,
       rightPaddingCandles: isViewportAtLiveEdge(viewport, candles.length)
         ? rightPaddingCandles
         : 0,
@@ -197,6 +202,7 @@ export function MarketChart({
   ), [
     candles,
     hasVisibleVolume,
+    includePrices,
     height,
     priceScale,
     rightPaddingCandles,
@@ -417,7 +423,14 @@ export function MarketChart({
       }
     }
     previousCandlesRef.current = candles;
-    commitViewport(nextViewport);
+    const range = initialRangeRef.current;
+    if (range && candles.length) {
+      initialRangeRef.current = undefined;
+      const start = candles.findIndex(c => c.timeMs === range.startTimeMs);
+      const span = range.visibleEndIndex - range.visibleStartIndex + 1;
+      const end = start < 0 || range.atLiveEdge ? candles.length : start + span;
+      commitViewport(clampViewport({ start: end - span, end }, candles.length, minimumVisibleCandles));
+    } else commitViewport(nextViewport);
 
     const selectedTime = selectionIdentityRef.current.timeMs;
     if (selectedTime !== null) {
@@ -836,7 +849,7 @@ export function MarketChart({
     ? `, ${visibleAnnotations.length} annotations`
     : '';
 
-  return (
+  const plot = (
     <GestureDetector gesture={gesture}>
       <View
         ref={chartHostRef}
@@ -1184,6 +1197,7 @@ export function MarketChart({
       </View>
     </GestureDetector>
   );
+  return overlay ? <View>{plot}{width > 0 && overlay(geometry)}</View> : plot;
 }
 
 function ChartAnnotationOverlay({

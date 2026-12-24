@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
 import {
   ActivityIndicator,
@@ -20,7 +20,7 @@ import { requestCatalog } from './discovery/useDiscovery';
 import { fetchPhoenixMarket, fetchDayMarks, type PhoenixMarket } from './phoenix.api';
 import { applyPhoenixLiveMarketStats } from './phoenix.live';
 import { changes, cutoff, dayRange, selectedCatalog, step, verifyListing } from './detail';
-import { PhoenixPriceChart } from './PhoenixPriceChart';
+import { PhoenixPriceChart, type ChartContext } from './PhoenixPriceChart';
 import { PhoenixTrade } from './PhoenixTrade';
 
 type Listing = ReturnType<typeof verifyListing>;
@@ -50,6 +50,9 @@ function useDay(symbol: string) {
 
 export function PhoenixMarketDetailScreen({ symbol, marketId }: { symbol: string; marketId?: string }) {
   const router = useRouter();
+  const [trading, setTrading] = useState(false);
+  const dismiss = useRef<() => void>(() => {});
+  const back = useRef<() => void>(() => {});
   const wallet = useWallet();
   const insets = useSafeAreaInsets();
   const [attempt, retry] = useState(0);
@@ -71,29 +74,43 @@ export function PhoenixMarketDetailScreen({ symbol, marketId }: { symbol: string
     });
     return () => ctrl.abort();
   }, [symbol, marketId, attempt]);
+  const current = verified?.market.symbol.toUpperCase() === symbol ? verified : null;
   return (
     <View style={{ flex: 1, paddingTop: insets.top, backgroundColor: c.screen }}>
       <View style={s.header}>
         <MeteoraBack
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/markets/phoenix'))}
+          onPress={() =>
+            trading ? back.current() : router.canGoBack() ? router.back() : router.replace('/markets/phoenix')
+          }
         />
         <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Text style={s.name} numberOfLines={1} adjustsFontSizeToFit>
+          <Text style={s.name} numberOfLines={trading ? 2 : 1} adjustsFontSizeToFit>
             {verified ? verified.listing.label + '-PERP' : 'Market'}
           </Text>
-          <Text style={[s.caption, { fontSize: 11 }]}>Phoenix</Text>
+          {!trading && <Text style={[s.caption, { fontSize: 11 }]}>Phoenix</Text>}
         </View>
         {!!verified?.market.maxLeverage && verified.market.maxLeverage > 0 && (
           <Text style={s.max}>Max {verified.market.maxLeverage}×</Text>
         )}
-        <AppProfileButton
-          label="Open Phoenix profile"
-          connected={wallet.connected}
-          onPress={() => router.navigate({ pathname: '/', params: { openApp: 'phoenix' } })}
-        />
+        {trading ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close trade"
+            style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}
+            onPress={() => dismiss.current()}
+          >
+            <Text style={{ color: c.accent, fontWeight: '700' }}>Close</Text>
+          </Pressable>
+        ) : (
+          <AppProfileButton
+            label="Open Phoenix profile"
+            connected={wallet.connected}
+            onPress={() => router.navigate({ pathname: '/', params: { openApp: 'phoenix' } })}
+          />
+        )}
       </View>
-      {verified ? (
-        <Detail {...verified} />
+      {current ? (
+        <Detail key={symbol} {...current} {...{ trading, setTrading, dismiss, back }} />
       ) : (
         <View style={s.center}>
           {error ? (
@@ -121,7 +138,28 @@ export function PhoenixMarketDetailScreen({ symbol, marketId }: { symbol: string
 const usd = (n: number | null) =>
   n === null || n < 0 ? NO_DATA : n >= 1e6 ? formatUsdCompact(n) : price(n, false);
 
-function Detail({ market: initial, listing }: { market: PhoenixMarket; listing: Listing }) {
+function Detail({
+  market: initial,
+  listing,
+  trading,
+  setTrading,
+  dismiss,
+  back,
+}: {
+  market: PhoenixMarket;
+  listing: Listing;
+  trading: boolean;
+  setTrading: (value: boolean) => void;
+  dismiss: React.RefObject<() => void>;
+  back: React.RefObject<() => void>;
+}) {
+  const context = useRef<ChartContext | null>(null);
+  const scroll = useRef<ScrollView>(null);
+  const offset = useRef(0);
+  useEffect(() => {
+    if (!trading) scroll.current?.scrollTo({ y: offset.current, animated: false });
+  }, [trading]);
+  useEffect(() => () => setTrading(false), [setTrading]);
   const { height } = useWindowDimensions();
   const [market, setMarket] = useState(initial);
   const [inspection, inspect] = useState<{ time: number; price: number } | null>(null);
@@ -139,8 +177,21 @@ function Detail({ market: initial, listing }: { market: PhoenixMarket; listing: 
   ];
   return (
     <>
-      <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        ref={scroll}
+        onScroll={(e) => {
+          if (!trading) offset.current = e.nativeEvent.contentOffset.y;
+        }}
+        scrollEventThrottle={16}
+        style={trading ? { ...StyleSheet.absoluteFillObject, opacity: 0 } : { flex: 1 }}
+        pointerEvents={trading ? 'none' : 'auto'}
+        aria-hidden={trading}
+        accessibilityElementsHidden={trading}
+        importantForAccessibility={trading ? 'no-hide-descendants' : 'auto'}
+        showsVerticalScrollIndicator={false}
+      >
         <PhoenixPriceChart
+          context={context}
           quote={
             <View style={s.quote}>
               <Text style={[s.price, quote.length > 9 && { fontSize: 16 }]} adjustsFontSizeToFit>
@@ -183,7 +234,7 @@ function Detail({ market: initial, listing }: { market: PhoenixMarket; listing: 
           ))}
         </View>
       </ScrollView>
-      <PhoenixTrade market={market} />
+      <PhoenixTrade {...{ market, trading, setTrading, dismiss, back, context, fx }} onMarket={setMarket} />
     </>
   );
 }
