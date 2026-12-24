@@ -90,11 +90,12 @@ export function History({
   return (
     <>
       <Note>Portfolio 0 · All markets{loading && rows.length ? ' · Refreshing previous activity' : ''}</Note>
-      {rows.map((row) => {
+      {rows.map((row, index) => {
         const [symbol, action, detail] = describe(row);
         return (
           <View
-            key={row.id}
+            // A prepended page can change position without resizing this row.
+            key={index + ':' + row.id}
             onLayout={(e) => record(row.id, e.nativeEvent.layout.y)}
             style={[s.row, s.item, { borderColor: c.border }]}
           >

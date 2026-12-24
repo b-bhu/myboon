@@ -159,6 +159,42 @@ beforeEach(() => {
   balances.set(USDC_MINT, 100);
 });
 
+it('Profile cannot claim a busy driver, can replace a foreign failure, and checks freshness after disk', async () => {
+  const plan = planOf([{ kind: 'deposit', app: 'phoenix', name: 'Phoenix' }]);
+  const other = { ...context(), solanaAddress: 'B' };
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  let attempts = 0;
+  const deps: MoveRunDependencies = {
+    ...storageDeps(),
+    load: async () => [...saved.values()],
+    depositToPhoenix: async () => { attempts++; await pending; throw Error('synthetic failure'); },
+  };
+  const request = (wallet: MoveRunContext, valid = () => true) =>
+    startMoveRunFromPanel(plan, QUOTE as never, solPlace, phoenixPlace, 5, wallet, deps, valid);
+  let live = true;
+  const stale = request(context(), () => live);
+  live = false;
+  assert.equal(await stale, false);
+  assert.equal(saved.size, 0);
+  assert.equal(await request(context()), true);
+  await waitFor(() => attempts === 1, 'first driver');
+  assert.equal(await request(other), false);
+  release();
+  await waitFor(() => moveRunSnapshot().phase === 'failed', 'foreign failure');
+  assert.equal(await request(context()), false);
+  assert.equal(await request(other), true);
+  await waitFor(() => moveRunSnapshot().phase === 'failed', 'second driver');
+  assert.equal(attempts, 2);
+  assert.deepEqual([...saved.values()].map(run => run.solanaOwner), ['W', 'B']);
+  let finish!: () => void;
+  const removal = dismissMoveRun({ remove: () => new Promise<void>(resolve => { finish = resolve; }) });
+  assert.equal(await request({ ...context(), solanaAddress: 'C' }), false);
+  finish();
+  await removal;
+  assert.equal(moveRunSnapshot().run, null);
+});
+
 it('blocks a new transfer until a failed receipt read can be retried', async () => {
   let writes = 0;
   const deps: MoveRunDependencies = {

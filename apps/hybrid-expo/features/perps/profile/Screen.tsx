@@ -233,8 +233,17 @@ function Profile({
   }, [expanded, positions]);
   const expired = read.at !== undefined && (Date.now() - read.at >= accountLifetime || Date.now() < read.at);
   const retry = read.retry;
+  const closeMove = useCallback(() => {
+    lock.current = false;
+    open(null);
+  }, []);
+  const stickyHeight = useRef(49);
+  const previousEnabled = useRef(enabled);
   useEffect(() => {
-    if (enabled && expired && !read.loading && !read.failed) retry();
+    // Enabling useRead already starts a request in its layout effect.
+    const resumed = enabled && !previousEnabled.current;
+    previousEnabled.current = enabled;
+    if (enabled && !resumed && expired && !read.loading && !read.failed) retry();
   }, [enabled, expired, read.loading, read.failed, retry]);
   const stale = !!(expired || read.failed || read.loading || !enabled);
   const blocked = stale || busy || data?.status !== 'ready' || data.pending !== null;
@@ -253,7 +262,7 @@ function Profile({
       parent,
       (_x, y, _w, h) =>
         parent.measure((_a, _b, _c, height) => {
-          const delta = Math.min(y - 56, y + h + insets.bottom + 16 - height);
+          const delta = Math.min(y - stickyHeight.current - 7, y + h + insets.bottom + 16 - height);
           if (delta > 0) scroll.current?.scrollTo({ y: offset.current + delta });
         }),
       () => {},
@@ -262,8 +271,20 @@ function Profile({
   const offset = useRef(0);
   const viewport = useRef<View>(null);
   const rowOffsets = useRef(new Map<string, number>());
-  const listTop = useRef(0);
+  const overviewHeight = useRef(0);
   const anchor = useRef<{ id: string; offset: number } | null>(null);
+  // Row and overview layout settle independently, including late chart results.
+  // Keep compensating until the user takes control of scrolling.
+  const restore = useCallback(() => {
+    const saved = anchor.current;
+    if (!saved || !enabled || history.loading || read.loading) return;
+    const top = rowOffsets.current.get(saved.id);
+    if (top != null)
+      scroll.current?.scrollTo({
+        y: overviewHeight.current + stickyHeight.current + top - saved.offset,
+        animated: false,
+      });
+  }, [enabled, history.loading, read.loading]);
   useLayoutEffect(() => {
     if (tab !== 2 || hidden) {
       anchor.current = null;
@@ -271,28 +292,27 @@ function Profile({
     }
     if (!enabled) {
       if (anchor.current) return;
-      const relative = offset.current - listTop.current;
+      const relative = offset.current - overviewHeight.current - stickyHeight.current;
       if (relative < 0) return;
       const row = history.rows.find((r) => (rowOffsets.current.get(r.id) ?? -1) >= relative);
       if (row) anchor.current = { id: row.id, offset: rowOffsets.current.get(row.id)! - relative };
       return;
     }
-    if (history.loading || read.loading || !anchor.current) return;
-    const timer = requestAnimationFrame(() => {
-      const saved = anchor.current;
-      if (!saved) return;
-      const top = rowOffsets.current.get(saved.id);
-      if (top != null && history.rows.some((r) => r.id === saved.id))
-        scroll.current?.scrollTo({ y: listTop.current + top - saved.offset, animated: false });
+    if (anchor.current && !history.loading && !history.rows.some((r) => r.id === anchor.current?.id))
       anchor.current = null;
-    });
+    const timer = requestAnimationFrame(restore);
     return () => cancelAnimationFrame(timer);
-  }, [enabled, hidden, tab, history.rows, history.loading, read.loading]);
+  }, [enabled, hidden, tab, history.rows, history.loading, restore]);
+  const clearAnchor = () => {
+    anchor.current = null;
+  };
 
   return (
     <View style={{ flex: 1 }} ref={viewport} collapsable={false}>
       <ScrollView
         ref={scroll}
+        onScrollBeginDrag={clearAnchor}
+        onTouchStart={clearAnchor}
         contentContainerStyle={{ flexGrow: 1 }}
         stickyHeaderIndices={[1]}
         accessibilityActions={[{ name: 'refresh', label: 'Refresh profile' }]}
@@ -309,7 +329,13 @@ function Profile({
           <RefreshControl refreshing={!!read.loading && !!data} onRefresh={refresh} tintColor={c.text} />
         }
       >
-        <View style={{ paddingHorizontal: small ? 12 : 18, paddingTop: 4, paddingBottom: 12, gap: 8 }}>
+        <View
+          onLayout={(e) => {
+            overviewHeight.current = e.nativeEvent.layout.height;
+            restore();
+          }}
+          style={{ paddingHorizontal: small ? 12 : 18, paddingTop: 4, paddingBottom: 12, gap: 8 }}
+        >
           <View style={s.line}>
             <View style={{ maxWidth: '100%' }}>
               <Pressable
@@ -413,7 +439,13 @@ function Profile({
           <Trading key={period} {...{ period, choose, owner, enabled, epoch, hidden }} />
           {values && data?.accounts && <Risk {...{ values, hidden }} />}
         </View>
-        <View style={{ backgroundColor: c.bg }}>
+        <View
+          onLayout={(e) => {
+            stickyHeight.current = e.nativeEvent.layout.height;
+            restore();
+          }}
+          style={{ backgroundColor: c.bg }}
+        >
           <View
             style={[
               s.row,
@@ -478,9 +510,6 @@ function Profile({
           </View>
         </View>
         <View
-          onLayout={(e) => {
-            listTop.current = e.nativeEvent.layout.y;
-          }}
           style={{
             paddingHorizontal: small ? 12 : 16,
             backgroundColor: c.card,
@@ -492,7 +521,13 @@ function Profile({
           {hidden ? (
             <Note>{mask}</Note>
           ) : tab === 2 ? (
-            <History {...{ history, markets }} record={(id, y) => rowOffsets.current.set(id, y)} />
+            <History
+              {...{ history, markets }}
+              record={(id, y) => {
+                rowOffsets.current.set(id, y);
+                if (anchor.current?.id === id) restore();
+              }}
+            />
           ) : !data?.accounts ? (
             <Note>{read.loading ? 'Loading…' : 'Account data unavailable'}</Note>
           ) : (
@@ -530,10 +565,9 @@ function Profile({
               ? (data.accounts?.find((c) => !c.subaccountIndex)?.withdrawableUsdc ?? 0)
               : 0
           }
-          close={() => {
-            lock.current = false;
-            open(null);
-          }}
+          close={closeMove}
+          active={focused && foreground}
+          expires={(read.at ?? 0) + accountLifetime}
         />
       )}
     </View>

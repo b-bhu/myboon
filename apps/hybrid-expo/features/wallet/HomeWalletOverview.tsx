@@ -332,6 +332,15 @@ export function HomeWalletOverview({
       setSelectedSpotMint(null);
       setSelectedSpotAssetKey(null);
     }
+    if (openApp === "wallet") {
+      if (!tradeBusy) {
+        appViewDispatch({ type: "back" });
+        setModeState(null);
+        setMovePrefill(null);
+      }
+      onOpenAppHandled?.();
+      return;
+    }
     if (openApp === "swap") {
       appViewDispatch({ type: "back" });
       if (!tradeBusy) {

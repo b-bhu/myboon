@@ -7,6 +7,16 @@ const fs = require('node:fs'),
 const dir = process.env.PROFILE_RENDER_DIR;
 if (dir) fs.mkdirSync(dir, { recursive: true });
 const adapters = {
+  'react-native': `export * from "react-native-web"
+  import React from "react";import * as rn from "react-native-web"
+  const listeners=new Set()
+  export const AppState={currentState:'active',addEventListener:(_,cb)=>{listeners.add(cb);return {remove:()=>listeners.delete(cb)}}}
+  window.appState=state=>{AppState.currentState=state;listeners.forEach(f=>f(state))}
+  export const useWindowDimensions=()=>({...rn.useWindowDimensions(),fontScale:window.scale||1})
+  export const Text=React.forwardRef((p,r)=>{
+    const style=rn.StyleSheet.flatten(p.style)||{}
+    return React.createElement(rn.Text,{...p,style:window.scale?[style,{fontSize:(style.fontSize||14)*window.scale}]:p.style,ref:r})
+  })`,
   'expo-router': 'export const useRouter=()=>window.router,useLocalSearchParams=()=>window.params',
   '@react-navigation/native':
     'import {useContext} from "react";export const useIsFocused=()=>useContext(window.Focus)',
@@ -59,7 +69,7 @@ const markets=names.map(venueSymbol=>({venueSymbol,symbol:venueSymbol+'-PERP',ma
 window.params={}
 window.moves=[]
 window.requests=[]
-window.events=events
+window.events=events;window.timeline=timeline
 window.markets=markets
 window.account=fixture(authority)
 window.replies=[]
@@ -459,7 +469,7 @@ async function run() {
       await tab('History');
       await tap('Load more');
       const anchor = text('EVENT46 · Flip long → short');
-      await anchor.scrollIntoViewIfNeeded();
+      await anchor.evaluate((el) => el.scrollIntoView({ block: 'center' }));
       await wait();
       const before = (await anchor.boundingBox()).y;
       await page.evaluate(() => {
@@ -477,6 +487,37 @@ async function run() {
       await visible('EVENT59 · Flip long → short');
       await wait();
       assert.ok(Math.abs((await anchor.boundingBox()).y - before) < 3, 'history offset changed');
+      await page.getByLabel('Deposit', { exact: true }).evaluate((el) => el.click());
+      await visible('Dismiss Move');
+      await page.evaluate(() => {
+        const rows = [
+          ...Array.from({ length: 5 }, (_, i) => ({ ...window.rows[0], id: 'n' + i, symbol: 'NEW' + i })),
+          ...window.rows,
+        ];
+        window.replies = [
+          { rows: rows.slice(0, 30), nextCursor: 'p2' },
+          { rows: rows.slice(30, 60), nextCursor: 'p3' },
+          { rows: rows.slice(60) },
+        ];
+        window.hold = '1D';
+        window.release = null;
+        window.requests = [];
+      });
+      await tap('Dismiss Move');
+      await visible('NEW0 · Flip long → short');
+      await visible('EVENT59 · Flip long → short');
+      await wait();
+      const checkAnchor = async () => {
+        const delta = (await anchor.boundingBox()).y - before;
+        assert.ok(Math.abs(delta) < 3, 'History drift: ' + delta);
+      };
+      await checkAnchor();
+      await page.evaluate(() => {
+        window.hold = null;
+        window.release();
+      });
+      await shot('history-restore');
+      await checkAnchor();
       await tab('Positions');
       // Reject future marks permanently for this read, then accept fresh evidence.
       await reload(() => {
@@ -570,6 +611,33 @@ async function run() {
       await page.evaluate(() => (window.account.slot = 109));
       await tap('Account unavailable · Retry');
       await visible('$777.00');
+      await tap('Deposit');
+      await visible('Dismiss Move');
+      await page.evaluate(() => {
+        window.shift += 40000;
+        window.requests = [];
+      });
+      await page.waitForTimeout(1100);
+      assert.equal(await text('Dismiss Move').count(), 0);
+      assert.equal(await page.evaluate(() => window.requests.filter((p) => p === '').length), 1);
+      await tap('Withdraw');
+      await visible('Dismiss Move');
+      await page.evaluate(() => {
+        window.requests = [];
+        window.appState('background');
+      });
+      await wait();
+      assert.equal(await text('Dismiss Move').count(), 0);
+      await page.evaluate(() => {
+        window.shift += 40000;
+        window.appState('active');
+      });
+      await wait();
+      assert.equal(await page.evaluate(() => window.requests.filter((p) => p === '').length), 1);
+      await reload(() => {
+        window.run = { run: { solanaOwner: 'other' }, phase: 'running' };
+      });
+      assert.ok((await disabled('Deposit')) && (await disabled('Withdraw')));
       await reload(() => {
         window.run = { run: { solanaOwner: window.wallet.address }, phase: 'running' };
       });
@@ -606,6 +674,32 @@ async function run() {
       assert.equal(await text('Dismiss Move').count(), 0);
       assert.ok(await disabled('Withdraw'));
       await reload(() => {
+        window.scale = 2;
+        window.chart = {
+          points: window.timeline.map((p, i) => (i === 1 ? { ...p, pnlUsd: '-12345678.123456' } : p)),
+        };
+        window.markets[0].statsAsOfMs = Date.now();
+      });
+      await plot.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await wait();
+      const box = await svg.boundingBox(),
+        cx = box.x + (box.width * 39.2) / 360,
+        cy = box.y + box.height / 2;
+      await page.mouse.move(cx + 14, cy);
+      await page.mouse.down();
+      await page.mouse.move(cx, cy, { steps: 3 });
+      await shot('negative-2x');
+      assert.ok((await page.locator('body').innerText()).includes('−$12,'));
+      assert.equal((await svg.boundingBox()).y, box.y);
+      await page.mouse.up();
+      await tab('X-PERP');
+      await page.waitForTimeout(670);
+      await shot('reveal-2x');
+      const lastTab = await text('History').boundingBox();
+      assert.ok((await text('Entry').boundingBox()).y >= lastTab.y + lastTab.height);
+      await reload(() => {
+        window.scale = 1;
+        window.chart = null;
         window.run = {};
         window.insets = { top: 23, bottom: 18 };
         window.account.equityUsd = 987654321098.12;

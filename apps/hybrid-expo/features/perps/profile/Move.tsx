@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Modal, Keyboard } from 'react-native';
+import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { AppState, Modal, Keyboard } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { ActionTray } from '@/components/ui/ActionTray';
 import { MovePanel } from '@/features/wallet/components/MovePanel';
@@ -15,16 +16,21 @@ export function useBusy(owner: string) {
   return (
     home ||
     (!!run.run &&
-      (!run.run.solanaOwner || run.run.solanaOwner === owner) &&
-      (run.phase === 'running' || run.phase === 'confirming' || run.run.unknownAt != null))
+      ((run.phase === 'running' && run.run.failedAt == null && run.run.cancelledAt == null) ||
+        run.phase === 'confirming' ||
+        (run.run.unknownAt != null && (!run.run.solanaOwner || run.run.solanaOwner === owner))))
   );
 }
 export function Move({
   owner,
   prefill,
   close,
+  expires,
+  active,
   withdrawable,
 }: {
+  expires: number;
+  active: boolean;
   withdrawable: number;
   owner: string;
   prefill: MovePrefill;
@@ -34,6 +40,32 @@ export function Move({
   const snapshot = useSyncExternalStore(subscribeMoveRun, moveRunSnapshot);
   const owned = snapshot.run?.solanaOwner === owner;
   const receipt = useRef(false);
+  const router = useRouter();
+  const live = useRef(true);
+  const valid = useCallback(
+    () =>
+      live.current &&
+      Date.now() < expires &&
+      AppState.currentState !== 'background' &&
+      AppState.currentState !== 'inactive',
+    [expires],
+  );
+  useLayoutEffect(() => {
+    live.current = active;
+    function check() {
+      if (!owned && !busy && !valid()) close();
+    }
+    check();
+    const timer = setInterval(check, 500);
+    return () => {
+      live.current = false;
+      clearInterval(timer);
+    };
+  }, [active, busy, owned, valid, close]);
+  function recover() {
+    close();
+    router.navigate({ pathname: '/', params: { openApp: 'wallet' } });
+  }
   // Never expose a second composer against the pre-run V2 balance.
   useLayoutEffect(() => {
     if (owned) receipt.current = true;
@@ -50,7 +82,7 @@ export function Move({
     <Modal transparent visible onRequestClose={dismiss}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <ActionTray visible title="Move" locked={busy} onDismiss={dismiss}>
-          <Composer {...{ owner, prefill, withdrawable, set }} />
+          <Composer {...{ owner, prefill, withdrawable, set, profileEntry: { valid, recover } }} />
         </ActionTray>
       </GestureHandlerRootView>
     </Modal>
@@ -62,7 +94,9 @@ function Composer({
   prefill,
   withdrawable,
   set,
+  profileEntry,
 }: {
+  profileEntry: { valid: () => boolean; recover: () => void };
   owner: string;
   prefill: MovePrefill;
   withdrawable: number;
@@ -85,6 +119,7 @@ function Composer({
       evmAddress={address}
       prefill={initial}
       phoenixWithdrawable={withdrawable}
+      profileEntry={profileEntry}
       onBusyChange={set}
     />
   );

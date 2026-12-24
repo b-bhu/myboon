@@ -278,6 +278,7 @@ export function MovePanel({
   onBusyChange,
   prefill,
   phoenixWithdrawable,
+  profileEntry,
   holdings,
   holdingsLoading = false,
   holdingsError,
@@ -299,6 +300,7 @@ export function MovePanel({
   prefill?: MovePrefill;
   /** Profile's verified cross USDC limit, including a zero when withdrawals are blocked. */
   phoenixWithdrawable?: number;
+  profileEntry?: { valid: () => boolean; recover: () => void };
   /** Home's shared holdings read for exact wallet-token identity resolution. */
   holdings?: WalletHoldings | null;
   holdingsLoading?: boolean;
@@ -340,7 +342,7 @@ export function MovePanel({
   // this tab or the Wallet never stops it. While a run is on, the lists and
   // chips lock, the amount field shows the run's amount, and the slider shows
   // its step instead of the quote.
-  const mover = useMoveRun({ solanaAddress, wallet, poly });
+  const mover = useMoveRun({ solanaAddress, wallet, poly, newMoveOnly: profileEntry?.valid });
   const run = mover.run;
   const moveHeld = run !== null;
   const [query, setQuery] = useState('');
@@ -656,8 +658,10 @@ export function MovePanel({
   const moveBusy =
     run !== null && (mover.phase === 'running' || mover.phase === 'confirming' || run.unknownAt != null);
   useEffect(() => {
-    onBusyChange?.(moveBusy);
-  }, [moveBusy, onBusyChange]);
+    // A previous receipt belongs to Wallet. The recovery prompt has no
+    // controls to drive it and must let the user leave.
+    onBusyChange?.(moveBusy && (!profileEntry || mover.profileGate === 'ready'));
+  }, [moveBusy, onBusyChange, profileEntry, mover.profileGate]);
 
   // Every settled step refreshes the wallet summary; the balances effect
   // below re-runs on the same tick.
@@ -719,14 +723,27 @@ export function MovePanel({
   // The control binds the hold to intentKey; this second guard covers a
   // quote/identity change between its timer and this controller callback.
   const onMoveConfirm = useCallback(() => {
+    if (profileEntry && (!profileEntry.valid() || mover.profileGate !== 'ready')) return;
     if (!claimMoveIntent(moveIntentKey, latestMoveIntent.current, completedMoveIntent.current)) return;
     if (!wallet.connected || run || move.refreshing || move.error || !quotePlan.ok || quote === null || signerGap !== null || missing || dataLoading) return;
     if (!amountIsSpendable(typedAtomic, maxSpendableAtomic)) return;
     completedMoveIntent.current = moveIntentKey;
     onStartMove?.(quotePlan, quote);
     mover.start(quotePlan, quote, fromPick.place, toPick.place, Number(amount.trim()));
-  }, [moveIntentKey, run, move.refreshing, move.error, quotePlan, quote, signerGap, missing, dataLoading,
+  }, [profileEntry, moveIntentKey, run, move.refreshing, move.error, quotePlan, quote, signerGap, missing, dataLoading,
     typedAtomic, maxSpendableAtomic, onStartMove, mover, fromPick.place, toPick.place, amount, wallet.connected]);
+
+  if (profileEntry && mover.profileGate !== 'ready') {
+    if (mover.profileGate === 'checking') return <ActivityIndicator accessibilityLabel="Checking previous moves" />;
+    return (
+      <View style={{ padding: 16, gap: 12 }}>
+        <Text style={styles.rowSmall}>A new move is unavailable. Open Move in Wallet to review previous activity.</Text>
+        <Pressable accessibilityRole="button" onPress={profileEntry.recover} style={{ minHeight: 44 }}>
+          <Text style={styles.runReceiptValue}>Open Wallet</Text>
+        </Pressable>
+      </View>
+    );
+  }
 
   // The slider body: a run shows its own slider (mock group 3: In progress,
   // Done (receipt), Failed, Checking); the ready panel shows the quote slider

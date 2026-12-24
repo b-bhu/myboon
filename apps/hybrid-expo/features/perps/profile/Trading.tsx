@@ -6,6 +6,17 @@ import type { Performance, Range } from './contract';
 import { performanceRead, useRead } from './reads';
 import { Action, Note, s, tone, usd, usePalette, utc, mask } from './ui';
 
+// Reserve whole lines for the widest observation. Break only between
+// thousands groups so the sign and currency stay with the leading digits.
+function moneyLines(text: string, capacity: number) {
+  const result = [''];
+  for (const group of text.match(/[^,]+,?/g) ?? [text]) {
+    const i = result.length - 1;
+    if (result[i] && result[i].length + group.length > capacity) result.push(group);
+    else result[i] += group;
+  }
+  return result;
+}
 function Chart({ data, height }: { data: Performance; height: number }) {
   const c = usePalette(),
     { coverage, summary, points, asOf, effective } = data;
@@ -36,6 +47,17 @@ function Chart({ data, height }: { data: Performance; height: number }) {
   const point = selected ?? summary;
   const partial = coverage.status === 'partial';
   const value = point?.pnlUsd ?? null;
+  const capacity = Math.max(1, Math.floor((width - 36) / (fontScale * 10.5)));
+  const lineCount = useMemo(
+    () =>
+      [...points, summary].reduce(
+        (n, p) => Math.max(n, moneyLines(usd(p?.pnlUsd ?? null, true), capacity).length),
+        1,
+      ),
+    [points, summary, capacity],
+  );
+  const formatted = usd(value, true);
+  const lines = moneyLines(formatted, capacity);
   const start = utc(effective.start),
     end = utc(effective.end);
   const span =
@@ -53,9 +75,13 @@ function Chart({ data, height }: { data: Performance; height: number }) {
   return (
     <View style={{ gap: 5 }}>
       <View style={stacked ? { gap: 3 } : s.row}>
-        <Text accessibilityLiveRegion="polite" style={[s.bold, { flexShrink: 0, color: tone(c, value) }]}>
-          {usd(value, true)}
-        </Text>
+        <View accessible accessibilityLiveRegion="polite" accessibilityLabel={formatted}>
+          {Array.from({ length: lineCount }, (_, i) => (
+            <Text key={i} numberOfLines={1} adjustsFontSizeToFit style={[s.bold, { color: tone(c, value) }]}>
+              {lines[i] ?? ' '}
+            </Text>
+          ))}
+        </View>
         <Note>
           {data.period} P&L · All portfolios{partial ? ' · Subtotal' : ''}
         </Note>
