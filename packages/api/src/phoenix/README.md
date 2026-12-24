@@ -34,7 +34,6 @@ See [Profile reads](./PROFILE.md) for the V2 dollar P&L and unified history endp
 - All quote metrics are USD except labeled USDC amounts. Gross leverage is absolute mark exposure divided by equity. Margin utilization is initial margin divided by effective collateral. Available trading margin is positive remaining effective collateral after initial margin. Withdrawal uses the venue’s separate withdrawableQuoteCollateral. Missing values stay null. Aggregated equity sums account portfolio values once.
 - Quotes and state must be within 32 slots of the reference RPC slot. Sizes round down to base lots. Prices respect base lot decimals and quote tick units. Market orders use the opposing best price with bounded depth and a directional slippage limit. Limit orders use the entered price. Resting exposure is included in tier checks. Projected free margin conservatively reserves the new requirement and fees, without netting possible offsets. Actual simulation is authoritative. The isolated liquidation projection assumes one fill at reference and no other exposure in the child. Cross liquidation projection is null. Use venue risk after fills.
 - Fee previews use published market rates and the on-chain Flight rate. Individual discounts, partial executions and actual fill prices can change realized cost. Market fills settle directly, crossing limits may settle partly directly and partly pending, resting or conditional fills settle pending. Referral attribution is separate from Flight. Never infer revenue from a successful build.
-- No attached exits at entry. Invalid exit direction or tick is rejected and valid attached exits return ATTACHED_EXITS_UNSUPPORTED. Once a position is confirmed, use the existing position-conditional-order endpoint with exact portfolio, child, position side, trigger prices and confirmed size. Refresh after partial fills. Never show protection until V1 confirms it.
 - Existing v1-style /tx/market-order and /tx/limit-order callers retain compatibility for base quantities. They reject explicit margin/exit intent fields. The historical raw reduce-only bypass (d11f2411) remains available to legacy exits. That commit gives no rationale. The newer SDK wraps both ordinary and conditional instructions. V2 checks builder and trader attribution including reduce-only. If the builder is unavailable, the legacy raw reduce-only route remains available for risk reduction. Migrate clients to /preview and /order before retiring those paths. Legacy invite routes are compatibility only.
 
 ## Reconciliation and data completeness
@@ -51,3 +50,53 @@ Run pnpm --filter @myboon/api typecheck and pnpm --filter @myboon/api test. Fixt
 Read-only checks against the repository default authority found an active 1 bp Flight account and matching collector. Public V1 and orderbook data plus synthetic available balances produced unsigned cross and isolated BTC packets. No production signing, funded trade, referral attribution, rent payment, queue processing, or revenue collection was verified. Verify deployed overrides separately.
 
 [Accounts](https://docs.phoenix.trade/sdk/accounts) · [Registration](https://docs.phoenix.trade/sdk/register) · [Collateral](https://docs.phoenix.trade/sdk/collateral) · [Risk](https://docs.phoenix.trade/sdk/margin) · [Flight](https://docs.phoenix.trade/builder-codes) · [Referrals](https://docs.phoenix.trade/incentive-programs/referral-program)
+
+## Protected entry (#1505)
+
+**Rollout blocked pending program evidence.** The local SDK tests do not execute Phoenix, Flight, rent allocation or the crank. Verify PX44–PX47 in the [QA protocol](https://github.com/b-bhu/myboon/issues/1505#issuecomment-7999583275) before enabling this release. The existing V2 request paths and Flight configuration are unchanged.
+
+Send either or both exit fields as positive USD decimal strings. The UI converts percentages. For BTC at 50000, examples for POST /preview then /order include
+
+~~~json
+{"authority":"<wallet>","symbol":"BTC","side":"long","marginMode":"isolated","marginUsdc":"100","leverage":5,"orderType":"market","slippageBps":50,"takeProfit":"52000","stopLoss":"48000"}
+{"authority":"<wallet>","symbol":"BTC","side":"short","marginMode":"cross","notionalUsd":"500","orderType":"limit","limitPrice":"50000","takeProfit":"48000","stopLoss":"52000"}
+~~~
+
+Both responses include preview.protection. Without exits this remains "none". With exits review the entire final response before signing. Example for the first request with 0.10 ticks and 0.0001 BTC per lot, using illustrative asset ID, addresses and rent
+
+~~~json
+{
+  "status":"proposed","attachment":"position","settlement":"pending",
+  "traderPdaIndex":0,"subaccountIndex":1,"symbol":"BTC","assetId":1,
+  "trader":"<child>","collection":"<conditional PDA>","feePayer":"<wallet>",
+  "createCollection":true,"collectionRentLamports":"26000000",
+  "side":"long","lots":100,"priorLots":0,"entryTicks":502500,"entryUsd":"50250",
+  "legs":[
+    {"kind":"takeProfit","triggerUsd":"52000","triggerTicks":520000,"executionUsd":"51870","executionTicks":518700,"toleranceBps":25,"direction":"greater","side":"sell","orderKind":"ioc","reduceOnly":true},
+    {"kind":"stopLoss","triggerUsd":"48000","triggerTicks":480000,"executionUsd":"43200","executionTicks":432000,"toleranceBps":1000,"direction":"less","side":"sell","orderKind":"ioc","reduceOnly":true}
+  ]
+}
+~~~
+
+For the short limit, attachment is "parent", subaccountIndex is 0 and entryUsd is "50000". TP buys below 48000 with a 48120 cap. SL buys above 52000 with a 57200 cap. Only requested legs appear. The fee payer covers network fees and any child registration or reallocation in addition to estimated collection rent. The estimate uses the Rise collection layout for 32 slots. Simulation of the whole message checks actual funding on /order.
+
+- Prices allow up to 18 fractional places on the venue tick grid, with tick counts up to 9007199254740991 and signed quote-lot notional limits. Collateral and notional inputs retain six places. Entry slippage applies only to markets. The executable quote and worst permitted entry must leave TP beyond the cap. Both exits must be on the appropriate side of the entry reference and, for active orders, the current mark. Protected market and crossing entries use a fresh marketStatsV2 subscription. The venue timestamp in epoch seconds and local receipt must each be within ten seconds, with mark and batch slots within the 32-slot snapshot window. The legacy market channel cannot supply this evidence. Resting limits use their entered price. Entry limits are one-sided. Favorable fills or later mark changes can cross an exit before activation.
+- Markets request full fill and absolute new lots in one transaction. Limits use a single native conditional parent with fill-linked sizing. A paired conditional uses opposite-side reduce-only IOC exits. Rise 0.16.2 rounds sell bounds down and buy bounds up to ticks, widening coarse-grid tolerances. RWA internal pricing may clamp effective bounds. Mark activation does not guarantee an exit or price. Insufficient liquidity or an all-or-none failure can leave exposure. Check both legs after any fill or cancellation.
+- Cross lots are shared. An addition to 300 existing lots by 100 requests 100 new protected lots. Individual lots cannot be segregated. Concurrent exposure changes may invalidate this coverage. We reject reductions, flips, percentage exits, legacy exits, unresolved parent orders and overlapping protection on the target market. Existing absolute exits must fit prior exposure. Use ordinary reduce-only to close. For existing positions keep using the position-conditional-order flow with refreshed size.
+- Fees above cover entry only. Conditional fills settle pending through Flight. The API never signs or submits these order messages.
+
+### Reconciliation
+
+Use step 6 with the original signature. Treat missing protection data as unknown. Confirmation is independent. A matching confirmed message can yield protection.status "submitted". On expiration, wallet and exact compiled message still identify an archived protected draft even if a newer order reserves the wallet. Continue polling with the original signature. The journal retains protected drafts across restarts without automatic pruning. On finalization the journal retains the plan and prior IDs keyed by wallet and signature. Readback requires a new conditional sequence in the execution slot on the correct trader collection and asset, a unique successful transaction touching that PDA in that slot, matching terms, consistent net exposure, linked order where applicable and recent V1 plus decoded collection. V1 alone cannot attribute a conditional to an entry. A partial readback can look like
+
+~~~json
+{"confirmation":"finalized","pending":null,"protection":{"status":"confirmed","trader":"<cross>","symbol":"BTC","index":1,"conditionalId":"55","parent":"789","attachment":"partial","lots":40,"legs":[{"kind":"takeProfit","status":"confirmed","lots":40},{"kind":"stopLoss","status":"confirmed","lots":40}]}}
+~~~
+
+"resting" has zero fillable lots. "partial" covers only current fillable lots less fills. "detached" requires evidence of full original coverage without a remaining parent. "incomplete" identifies an absent leg on an otherwise verified pair. "absent" requires a previously observed ID missing in a later complete collection. Once observed, parent identity cannot change. If the same conditional later claims another parent, a detach is ambiguous while any claimed parent is open. The journal records each validated collection sequence and update slot independently, even if the signature history, position or parent cannot be reconciled yet. It rejects older collections, cumulative fill regressions and reappearance of absent legs. A failed collection RPC read returns unknown without replacing trusted observations. Repeated disappearance reads are stable. A stale snapshot or an apparent resurrection of a missing conditional cannot restore confirmed coverage. Absence does not establish why the exit disappeared. After partial cancellation remaining lots may be unprotected. On close, flip, execution or cancellation before identification, stale or ambiguous IDs, unavailable history, concurrent exposure changes or missing state, show unknown and refresh. Never assume sibling cancellation. RPC history uses up to 1000 recent collection signatures, so old or truncated history can lose attribution. Collection slot, counters and position sequence semantics still require program validation. Keep the persistent journal across restarts.
+
+### Errors and retry
+
+- HTTP 400 INVALID_INPUT covers malformed decimal strings, percentages, nulls and schema errors. HTTP 422 PRICE_INPUT, OFF_TICK, PRICE_RANGE, EXIT_PRICE or EXIT_MARK require revisiting the entry or exits. BELOW_ONE_LOT, LEVERAGE_TIER, INSUFFICIENT_MARGIN, INSUFFICIENT_ALLOCATION and INSUFFICIENT_DEPTH require a new quote or size.
+- HTTP 422 PROTECTION_EXPOSURE, PROTECTION_CONFLICT, NO_FREE_SUBACCOUNT, CONDITIONAL_CAPACITY and INSUFFICIENT_RENT require account review. TRANSACTION_TOO_LARGE, UNEXPECTED_SIGNER or SIMULATION_FAILED_REFRESH return no usable transaction. Never remove a requested exit to retry.
+- HTTP 503 MARK_UNAVAILABLE, STALE_SNAPSHOT, CONDITIONAL_ACCOUNT_INVALID, FLIGHT_ATTRIBUTION_UNVERIFIED or PHOENIX_UNAVAILABLE require fresh trusted state. HTTP 409 INTENT_PENDING, REFRESH_PENDING or EXPIRED_BLOCKHASH require reconciliation before a new preview. Never reassemble or resend an expired transaction.
