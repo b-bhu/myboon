@@ -38,6 +38,7 @@ async function observations(
 ) {
   const buckets = new Map<number, Bucket>()
   const conflicts = new Set<number>()
+  let hasOpenBucket = false
   let upper = now,
     calls = 0
   // Walk years newest first. Within each window a capped explicit-start
@@ -58,7 +59,11 @@ async function observations(
       for (const b of page) {
         const t = end(b)
         if (start(b) >= t) throw new Error('Invalid bucket')
-        if (t > now || (t <= lower && !buckets.has(t))) continue
+        if (t > now) {
+          if (start(b) <= now) hasOpenBucket = true
+          continue
+        }
+        if (t <= lower && !buckets.has(t)) continue
         latest = Math.max(latest, t)
         const old = buckets.get(t)
         if (
@@ -86,6 +91,7 @@ async function observations(
     upper = previous
   }
   for (const t of conflicts) buckets.delete(t)
+  if (!buckets.size && hasOpenBucket) reasons.add('no_closed_observations')
   return [...buckets.values()].sort((a, b) => end(a) - end(b))
 }
 
@@ -130,8 +136,7 @@ export async function performance(up: PhoenixUpstream, authority: string, period
     inception !== null &&
     inception >= (from ?? 0) &&
     inception >= start(opening) &&
-    inception < end(opening) &&
-    !reasons.has('conflicting_bucket')
+    inception < end(opening)
   const baseline = atInception ? 'inception' : preceding ? 'preceding' : opening ? 'first_available' : 'none'
   const effectiveStart = opening ? (atInception ? start(opening) : end(opening)) : null
   const asOf = selected.length ? end(selected.at(-1)!) : null
@@ -147,7 +152,7 @@ export async function performance(up: PhoenixUpstream, authority: string, period
       const funding = await evidence(read.funding, paymentId, 0, fees)
       empty = !funding.rows.length && funding.frontier === -Infinity && !reasons.has('conflicting_bucket')
     }
-    if (!empty) reasons.add('no_observations')
+    if (!empty && !reasons.has('no_closed_observations')) reasons.add('no_observations')
   } else {
     if (!preceding && !atInception) reasons.add('incomplete_baseline')
     if (selected.length === 1 && !atInception) reasons.add('insufficient_observations')
@@ -161,7 +166,11 @@ export async function performance(up: PhoenixUpstream, authority: string, period
   const interval = trades.rows.filter(
     (f) => effectiveStart !== null && asOf !== null && f.timestamp >= effectiveStart && f.timestamp < asOf,
   )
-  const extra = await flightCosts(up, authority, fees)(interval, flows.rows)
+  const { debits: extra, unknownFrom } = await flightCosts(up, authority, fees)(
+    interval,
+    flows.rows,
+    Math.max(trades.frontier, flows.frontier),
+  )
   if (!empty) fees.add('portfolio_0_only')
   const base =
     atInception || !opening
@@ -175,7 +184,7 @@ export async function performance(up: PhoenixUpstream, authority: string, period
       taker = values.taker - base.taker
     const verifiedZero =
       time === effectiveStart ||
-      (fees.size === 1 && interval.some((f) => f.traderPdaIndex === 0 && f.timestamp < time))
+      (time <= unknownFrom && interval.some((f) => f.traderPdaIndex === 0 && f.timestamp < time))
     const cost = extra.filter((d) => d.timestamp < time).reduce((sum, d) => sum + microUsd(d.micro), 0n)
     const known = realized + unrealized + funding - maker - taker - cost
     return {

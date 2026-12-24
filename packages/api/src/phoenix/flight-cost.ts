@@ -58,13 +58,23 @@ export function flightCosts(up: PhoenixUpstream, authority: string, reasons: Set
       .getRawSdkClient()
       .pda.getTraderAddress({ authority: sdkAuthority(owner), traderPdaIndex, subaccountIndex })
   const attributed = new Set<string>()
-  return async (fills: Fill[], flows: Flow[]) => {
+  return async (fills: Fill[], flows: Flow[], frontier = -Infinity) => {
+    const deferred: Fill[] = []
+    // A cumulative scrub is uncertain only from its first unresolved event.
+    // Incomplete newest-first evidence can hide any event at or before its frontier.
+    let unknownFrom = frontier === -Infinity ? Infinity : -Infinity
+    function unresolved(reason: string, time: number) {
+      reasons.add(reason)
+      unknownFrom = Math.min(unknownFrom, time)
+    }
     const debits = new Map<string, Debit>()
     const groups = new Map<string, Fill[]>()
     for (const fill of fills) {
       if (fill.traderPdaIndex !== 0) continue
+      // A tie split across pages cannot establish a unique debit or a complete fill group.
+      if (fill.timestamp <= frontier) continue
       if (!fill.signature || fill.liquidity !== 'taker' || !placements.has(fill.instructionType)) {
-        reasons.add('pending_or_unverified')
+        unresolved('pending_or_unverified', fill.timestamp)
         continue
       }
       const key = [fill.signature, fill.subaccountIndex, fill.instructionIndex].join(':')
@@ -78,7 +88,8 @@ export function flightCosts(up: PhoenixUpstream, authority: string, reasons: Set
           sig = first.signature!
         if (!requests.has(sig)) {
           if (requests.size >= 8) {
-            reasons.add('rpc_limit')
+            unresolved('rpc_limit', first.timestamp)
+            deferred.push(...group)
             return
           }
           requests.set(sig, transaction(up, sig))
@@ -162,7 +173,7 @@ export function flightCosts(up: PhoenixUpstream, authority: string, reasons: Set
           const id = 'flight:' + flowId(matches[0])
           if (attributed.has(id)) {
             debits.delete(id)
-            reasons.add('ambiguous_debit')
+            unresolved('ambiguous_debit', first.timestamp)
             return
           }
           attributed.add(id)
@@ -176,10 +187,10 @@ export function flightCosts(up: PhoenixUpstream, authority: string, reasons: Set
             micro,
           })
         } catch {
-          reasons.add('unverified_execution')
+          unresolved('unverified_execution', first.timestamp)
         }
       }),
     )
-    return [...debits.values()]
+    return { debits: [...debits.values()], deferred, unknownFrom }
   }
 }

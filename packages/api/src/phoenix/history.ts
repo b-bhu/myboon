@@ -111,6 +111,7 @@ function flightRow(d: Debit) {
   }
 }
 type Row = ReturnType<typeof execution>[number] | ReturnType<typeof funding | typeof cash | typeof flightRow>
+type Deferred = { fills: Fill[]; flows: Flow[]; visible: Set<string> }
 function initial(authority: string, symbol?: string) {
   return {
     authority,
@@ -119,6 +120,7 @@ function initial(authority: string, symbol?: string) {
     funding: stream<Payment>(),
     flows: stream<Flow>(),
     pending: [] as Row[],
+    deferred: null as Deferred | null,
     reasons: new Set<string>(),
     feeReasons: new Set<string>(),
   }
@@ -131,10 +133,21 @@ async function collect(up: PhoenixUpstream, s: State, limit: number) {
   const { authority, symbol } = s
   const read = sources(up, authority, symbol)
   const charges = flightCosts(up, authority, s.feeReasons)
+  async function settle({ fills, flows, visible }: Deferred, evidenceFrontier = -Infinity) {
+    const { debits, deferred } = await charges(fills, flows, evidenceFrontier)
+    for (const debit of debits) {
+      if (!symbol || (debit.symbols.includes(symbol) && debit.fillIds.some((id) => visible.has(id))))
+        s.pending.push(flightRow(debit))
+    }
+    s.pending.sort((a, b) => b.timestamp - a.timestamp || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    s.deferred = deferred.length ? { fills: deferred, flows, visible } : null
+  }
+  // Complete the previous batch before advancing any of the source cursors.
+  if (s.deferred) await settle(s.deferred)
   let assets: ReturnType<typeof read.assets> | undefined
   const all = sources(up, authority)
   let unfiltered: Promise<[Stream<Fill>, Stream<Flow>]> | undefined
-  for (let pages = 0; s.pending.length < limit; ) {
+  for (let pages = 0; !s.deferred && s.pending.length < limit; ) {
     const cutoff = frontier(s)
     const times = active(s)
       .flatMap((source) => source.rows.map((r) => r.timestamp))
@@ -180,6 +193,7 @@ async function collect(up: PhoenixUpstream, s: State, limit: number) {
         rows.push(cash(f, decimals))
       }
     }
+    let evidenceFrontier = -Infinity
     let group = trades,
       transfers = flows
     if (symbol && trades.some((f) => f.signature)) {
@@ -190,24 +204,23 @@ async function collect(up: PhoenixUpstream, s: State, limit: number) {
       ])
       const [fills, cashFlows] = await unfiltered
       const keys = new Set(trades.map((f) => [f.signature, f.instructionIndex, f.subaccountIndex].join(':')))
-      group = fills.rows.filter(
-        (f) =>
-          keys.has([f.signature, f.instructionIndex, f.subaccountIndex].join(':')) &&
-          f.timestamp > fills.frontier,
+      group = fills.rows.filter((f) =>
+        keys.has([f.signature, f.instructionIndex, f.subaccountIndex].join(':')),
       )
       if (trades.some((f) => !group.some((candidate) => fillId(candidate) === fillId(f))))
         s.feeReasons.add('missing_group')
       transfers = cashFlows.rows
+      evidenceFrontier = Math.max(fills.frontier, cashFlows.frontier)
     }
-    for (const debit of await charges(group, transfers)) {
-      if (
-        !symbol ||
-        (debit.symbols.includes(symbol) && trades.some((t) => debit.fillIds.includes(fillId(t))))
-      )
-        rows.push(flightRow(debit))
-    }
-    rows.sort((a, b) => b.timestamp - a.timestamp || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     s.pending.push(...rows)
+    await settle(
+      {
+        fills: group.sort((a, b) => b.timestamp - a.timestamp),
+        flows: transfers,
+        visible: new Set(trades.map(fillId)),
+      },
+      evidenceFrontier,
+    )
   }
 }
 
@@ -222,10 +235,21 @@ export function historyReader(up: PhoenixUpstream) {
       throw new IntentError('INVALID_INPUT', 400)
     const s = saved ? structuredClone(saved) : initial(authority, symbol)
     s.reasons.delete('page_limit')
+    s.feeReasons.delete('rpc_limit')
     await collect(up, s, limit)
-    const rows = s.pending.splice(0, limit)
+    // Outstanding costs can interleave with tied rows. Release only the
+    // prefix strictly before the first possible deferred Flight ID.
+    const cutoff = s.deferred ? Math.max(...s.deferred.fills.map((f) => f.timestamp)) : -Infinity
+    const blocked = s.pending.findIndex(
+      (row) => row.timestamp < cutoff || (row.timestamp === cutoff && row.id >= 'flight:'),
+    )
+    const rows = s.pending.splice(0, blocked < 0 ? limit : Math.min(limit, blocked))
     let nextCursor: string | null = null
-    if (s.pending.length || active(s).some((source) => source.frontier !== -Infinity || source.rows.length)) {
+    if (
+      s.deferred ||
+      s.pending.length ||
+      active(s).some((source) => source.frontier !== -Infinity || source.rows.length)
+    ) {
       nextCursor = randomBytes(24).toString('base64url')
       if (snapshots.size >= 512) snapshots.delete(snapshots.keys().next().value!)
       snapshots.set(nextCursor, { state: s, expires: Date.now() + 900000 })

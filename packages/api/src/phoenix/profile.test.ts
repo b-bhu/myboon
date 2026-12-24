@@ -849,3 +849,141 @@ test('24: published JSON projections match the SDK-backed routes', async (t) => 
   handlers['collateral-history-v2'] = () => page([flow('deposit', 1)])
   assert.deepEqual({ coverage: (await get('history')).coverage }, examples[4])
 })
+
+test('21: both evidence streams must finish the tie at the page cap or before a failure', async (t) => {
+  const r = rig(t)
+  await route(r)
+  const trade = { ...fill('matched'), signature: sig() }
+  r.handlers.pnl = () => [bucket(open, 0), bucket(last, 4.7)]
+  for (const source of ['collateral-history-v2', 'trades-history']) {
+    for (const mode of ['limited', 'failed', 'complete']) {
+      r.handlers['trades-history'] = () => page([trade])
+      r.handlers['collateral-history-v2'] = () => page([flow()])
+      const cash = source === 'collateral-history-v2'
+      const newer = Array.from({ length: 399 }, (_, i) =>
+        cash
+          ? { ...flow('transfer', -5, 100 + i), timestamp: last + 399 - i }
+          : { ...fill('newer' + i, last + 399 - i), traderPdaIndex: 1 },
+      )
+      const entries = [
+        ...newer,
+        cash ? flow() : trade,
+        cash ? flow('transfer', -100000, 45) : { ...trade, fillId: 'tie' },
+      ]
+      r.handlers[source] = (u) => {
+        if (u.searchParams.has('marketSymbol')) return page([trade])
+        const offset = Number(u.searchParams.get(cash ? 'nextCursor' : 'cursor'))
+        if (mode === 'failed') {
+          if (offset) throw new Error('timeout')
+          return page(entries.slice(399, 400), '400')
+        }
+        return page(
+          entries.slice(offset, offset + 100),
+          offset < 300 || (offset === 300 && mode === 'limited') ? String(offset + 100) : undefined,
+        )
+      }
+      const result = await r.get('performance?period=1D')
+      const filtered = await r.get('history?symbol=BTC')
+      assert.equal(result.summary.verifiedAdditionalFlightCostUsd, mode === 'complete' ? '0.100000' : null)
+      assert.equal(result.summary.pnlUsd, mode === 'complete' ? '4.600000' : '4.700000')
+      assert.equal(
+        filtered.rows.filter((x: { type: string }) => x.type === 'flight_fee').length,
+        mode === 'complete' ? 1 : 0,
+      )
+      if (mode !== 'complete')
+        for (const body of [result, filtered])
+          assert.ok(
+            body.coverage.flight.reasons.includes(
+              mode === 'limited' ? 'evidence_limit' : 'evidence_unavailable',
+            ),
+          )
+    }
+  }
+})
+
+test('7: a later conflicting bucket does not erase a verified inception gain', async (t) => {
+  const r = rig(t)
+  r.handlers['collateral-history-v2'] = () =>
+    page([{ ...flow('deposit', 10000000), balanceAfter: 10000000, timestamp: last - 3 * quarter + 1 }])
+  r.handlers.pnl = () => [
+    bucket(last - 2 * quarter, 3),
+    bucket(last - quarter, 5),
+    bucket(last, 12),
+    bucket(last - quarter, 8),
+  ]
+  const result = await r.get('performance?period=All')
+  assert.equal(result.baseline, 'inception')
+  assert.deepEqual(
+    result.points.map((p: { pnlUsd: string }) => p.pnlUsd),
+    ['0.000000', '3.000000', '12.000000'],
+  )
+  assert.ok(result.coverage.reasons.includes('conflicting_bucket'))
+})
+
+test('17,23: nine direct costs survive the RPC cap at distinct and tied times', async (t) => {
+  const r = rig(t)
+  for (let n = 1; n <= 9; n++) await route(r, n)
+  for (const tied of [false, true]) {
+    const trades = Array.from({ length: 9 }, (_, i) => ({
+      ...fill('tx' + i, last - 1 - (tied ? 0 : i)),
+      signature: sig(i + 1),
+    }))
+    const flows = trades.map((f, i) => ({
+      ...flow('transfer', -100000, i),
+      signature: f.signature,
+      timestamp: Date.parse(f.timestamp),
+    }))
+    r.handlers['trades-history'] = () => page(trades)
+    r.handlers['collateral-history-v2'] = () => page(flows)
+    const expected = trades.flatMap((f, i) => ['fill:' + f.fillId, 'flight:flow:0:0:80:7:' + i + ':0'])
+    if (tied) expected.sort()
+    for (const filter of ['', '&symbol=BTC']) {
+      for (const n of [1, 30, 100]) {
+        let cursor = null,
+          count = 0
+        const ids: string[] = []
+        do {
+          r.calls.length = 0
+          const result = await r.get('history?limit=' + n + filter + (cursor ? '&cursor=' + cursor : ''))
+          assert.ok(r.calls.length <= 8)
+          ids.push(...result.rows.map((e: { id: string }) => e.id))
+          cursor = result.nextCursor
+          assert.ok(++count <= 20)
+          if (count === 1 && n > 1) {
+            assert.ok(cursor)
+            assert.ok(result.coverage.flight.reasons.includes('rpc_limit'))
+          }
+        } while (cursor)
+        assert.deepEqual(ids, expected)
+      }
+    }
+  }
+})
+
+test('4: later pending execution cannot change an earlier verified zero', async (t) => {
+  const r = rig(t)
+  await route(r, 1, 0, 'plain')
+  r.handlers.pnl = () => [bucket(open, 0), bucket(last - quarter, 5), bucket(last, 10)]
+  r.handlers['trades-history'] = () =>
+    page([
+      { ...fill('pending'), liquidity: 'maker' },
+      { ...fill('plain', last - quarter - 1), signature: sig() },
+    ])
+  const result = await r.get('performance?period=1D')
+  assert.deepEqual(
+    result.points.map(
+      (p: { verifiedAdditionalFlightCostUsd: string | null }) => p.verifiedAdditionalFlightCostUsd,
+    ),
+    ['0.000000', '0.000000', null],
+  )
+})
+
+test('6,7: an open bucket is not an empty account', async (t) => {
+  const r = rig(t)
+  r.handlers.pnl = () => [bucket(last + quarter, 12)]
+  const result = await r.get('performance?period=1D')
+  assert.equal(result.coverage.status, 'partial')
+  assert.ok(result.coverage.reasons.includes('no_closed_observations'))
+  assert.deepEqual(result.points, [])
+  assert.equal(result.summary, null)
+})
