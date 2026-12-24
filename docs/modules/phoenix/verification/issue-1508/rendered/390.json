@@ -1,0 +1,119 @@
+[
+  "account",
+  "account",
+  [
+    "preview",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "long",
+      "marginMode": "cross",
+      "orderType": "limit",
+      "notionalUsd": "500",
+      "limitPrice": "49999.9"
+    }
+  ],
+  "account",
+  [
+    "preview",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "long",
+      "marginMode": "isolated",
+      "orderType": "limit",
+      "marginUsdc": "100",
+      "leverage": 5,
+      "limitPrice": "49999.9"
+    }
+  ],
+  "account",
+  [
+    "preview",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "short",
+      "marginMode": "isolated",
+      "orderType": "limit",
+      "marginUsdc": "100",
+      "leverage": 5,
+      "limitPrice": "50000"
+    }
+  ],
+  "account",
+  [
+    "preview",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "long",
+      "marginMode": "isolated",
+      "orderType": "market",
+      "marginUsdc": "100",
+      "leverage": 5,
+      "slippageBps": 50
+    }
+  ],
+  "account",
+  [
+    "preview",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "long",
+      "marginMode": "isolated",
+      "orderType": "market",
+      "marginUsdc": "100",
+      "leverage": 5,
+      "slippageBps": 50
+    }
+  ],
+  [
+    "preview",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "long",
+      "marginMode": "isolated",
+      "orderType": "market",
+      "marginUsdc": "100",
+      "leverage": 5,
+      "slippageBps": 50,
+      "takeProfit": "52000",
+      "stopLoss": "48000"
+    }
+  ],
+  [
+    "order",
+    {
+      "authority": "A",
+      "symbol": "BTC",
+      "side": "long",
+      "marginMode": "isolated",
+      "orderType": "market",
+      "marginUsdc": "100",
+      "leverage": 5,
+      "slippageBps": 50,
+      "takeProfit": "52000",
+      "stopLoss": "48000"
+    }
+  ],
+  "account",
+  "sign",
+  "send",
+  "reconcile",
+  "reconcile",
+  [
+    "Limit $49,999.9",
+    "Limit $49,754.9"
+  ],
+  [
+    "TP $50,750",
+    "TP $50,546.1"
+  ],
+  [
+    "SL $48,759.8",
+    "SL $48,906.2"
+  ]
+]
