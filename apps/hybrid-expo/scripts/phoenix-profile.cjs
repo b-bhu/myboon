@@ -162,21 +162,17 @@ async function run() {
       for (const p of ['1D', '1W', '1M', '3M', 'All'])
         assert.ok((await page.getByRole('tab', { name: p, exact: true }).boundingBox()).height >= 44);
       await visible('+$15.00');
-      await tab('X-PERP');
-      await visible('View X market →');
+      await page.getByLabel('X position details').click();
+      await visible('Close position');
       await shot('long');
-      const slider = page.getByLabel('Hypothetical X price');
-      await slider.click({ position: { x: 1, y: 20 } });
-      await visible('−$15.00');
-      await shot('simulation');
       await tap('Hide balances');
-      assert.equal(await slider.count(), 0);
+      assert.equal(await page.getByText('Close position').count(), 0);
       assert.equal(await page.getByLabel('Trading P&L in USD').count(), 0);
       await tap('Show balances');
       await visible('−$15.00');
 
-      await tab('Y-PERP');
-      await visible('View Y market →');
+      await page.getByLabel('Y position details').click();
+      await visible('Close position');
       await shot('short');
       await tab('Open orders');
       await visible('Remaining 1.25');
@@ -392,13 +388,13 @@ async function run() {
       await tab('Open orders');
       assert.deepEqual(await instrumentOrder(), ['X-PERP', 'X-PERP', 'X-PERP', 'Y-PERP', 'Y-PERP']);
       await tab('Positions');
-      await tab('X-PERP');
-      await tap('View X market →');
+      await page.getByLabel('X position details').click();
+      await page.getByLabel('View X market').click();
       assert.equal(await context.inputValue(), 'changed');
       await tap('Open Phoenix profile');
       await visible('+$15.00');
-      await tab('Y-PERP');
-      await tap('View Y market →');
+      await page.getByLabel('Y position details').click();
+      await page.getByLabel('View Y market').click();
       assert.equal(
         await page.evaluate(
           () => window.params.symbol === 'Y-PERP' && window.params.marketId === 'phoenix:Y',
@@ -407,7 +403,7 @@ async function run() {
       );
       await page.evaluate(() => window.mount('profile', { source: 'X-PERP', marketId: 'phoenix:old' }));
       await visible('+$10.00');
-      await tab('X-PERP');
+      await page.getByLabel('X position details').click();
       await visible('Market unavailable');
       // Preparation, unsupported and disconnected sessions do not fetch private reads.
       await page.evaluate(() => {
@@ -528,8 +524,8 @@ async function run() {
       assert.equal(await text('+$15.00').count(), 0);
       await reload(() => (window.markets[0].statsAsOfMs = Date.now()));
       await visible('+$15.00');
-      await tab('X-PERP');
-      await visible('View X market →');
+      await page.getByLabel('X position details').click();
+      await visible('Close position');
       await page.evaluate(() => {
         window.delay = true;
         window.shift += 31000;
@@ -692,7 +688,7 @@ async function run() {
       assert.ok((await page.locator('body').innerText()).includes('−$12,'));
       assert.equal((await svg.boundingBox()).y, box.y);
       await page.mouse.up();
-      await tab('X-PERP');
+      await page.getByLabel('X position details').click();
       await page.waitForTimeout(670);
       await shot('reveal-2x');
       const lastTab = await text('History').boundingBox();

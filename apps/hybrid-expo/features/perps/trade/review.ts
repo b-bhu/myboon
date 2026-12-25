@@ -15,7 +15,7 @@ import {
   type Market,
 } from './draft';
 
-type Position = { symbol: string; basePositionLots: string };
+type Position = { symbol: string; basePositionLots: string; positionSequenceNumber?: string };
 export type Snapshot = {
   version: number;
   authority: string;
@@ -79,6 +79,8 @@ export type Terms = {
   account: { authority: string; traderPdaIndex: number; traderSubaccountIndex: number };
   builder: { authority: string; trader: string; feeBps: number };
   preview: {
+    close?: Intent['close'];
+    reduceOnly?: boolean;
     index: number;
     create: boolean;
     price: number;
@@ -103,7 +105,7 @@ export function fresh(slot: number, head: number) {
     'Stale Phoenix data. Refresh.',
   );
 }
-export function account(s: Snapshot, authority: string) {
+export function account(s: Snapshot, authority: string, closing = false) {
   check(s.version === 1 && s.authority === authority && s.traderPdaIndex === 0, 'Account mismatch');
   check(s.pending === null, 'Pending Phoenix request. Refresh after reconciliation.');
   check(
@@ -123,7 +125,7 @@ export function account(s: Snapshot, authority: string) {
     rows?.length === 1 && cross.mode === 'cross' && Number.isFinite(cross.availableMarginUsd),
     'Trading margin unavailable',
   );
-  check(cross.availableMarginUsd! > 0, 'No trading margin. Fund Phoenix from Wallet.');
+  if (!closing) check(cross.availableMarginUsd! > 0, 'No trading margin. Fund Phoenix from Wallet.');
   return cross;
 }
 function exposure(positions: Position[], symbol: string) {
@@ -241,7 +243,8 @@ function crossCap(m: Market, lots: number) {
   return Math.trunc(lo.maxLeverage + ratio * (hi.maxLeverage - lo.maxLeverage));
 }
 export function review(t: Terms, i: Intent, m: Market, s: Snapshot) {
-  const cross = account(s, i.authority);
+  const close = i.close;
+  const cross = account(s, i.authority, !!close);
   const { account: a, preview: p, builder: b } = t;
   const { tick, lot } = grid(m)!;
   const isolated = i.marginMode === 'isolated',
@@ -257,7 +260,7 @@ export function review(t: Terms, i: Intent, m: Market, s: Snapshot) {
       (isolated || !p.create) &&
       p.allocation === Number(i.marginUsdc ?? 0),
   );
-  if (isolated)
+  if (isolated && !close)
     check(
       cross.withdrawableUsdc != null &&
         p.allocation <= cross.withdrawableUsdc &&
@@ -275,13 +278,41 @@ export function review(t: Terms, i: Intent, m: Market, s: Snapshot) {
       : (refTicks * 9950n + 9999n) / 10000n;
   const bound = decimal(cap * tick);
   check(aligned(bound, tick) && near(p.price, Number(bound)));
-  const amount = units(i.marginUsdc ?? i.notionalUsd!) * BigInt(i.leverage ?? 1);
-  const lots = Number((amount * scale) / (units(reference) * lot));
+  if (close) {
+    const targets = s.accounts.filter((x) => x.subaccountIndex === i.subaccountIndex);
+    const matches = targets[0]?.positions.filter((x) => x.symbol === i.symbol);
+    check(
+      targets.length === 1 &&
+        matches?.length === 1 &&
+        String(matches[0].positionSequenceNumber) === close.sequence &&
+        String(matches[0].basePositionLots) === close.positionLots &&
+        Number(close.positionLots) * (buy ? 1 : -1) < 0 &&
+        Number.isSafeInteger(close.lots) &&
+        close.lots <= Math.abs(Number(close.positionLots)),
+      'Position changed. Reopen from Profile.',
+    );
+    check(
+      i.reduceOnly &&
+        i.orderType === 'market' &&
+        p.reduceOnly &&
+        !p.create &&
+        p.index === i.subaccountIndex &&
+        p.close?.lots === close.lots &&
+        p.close.positionLots === close.positionLots &&
+        p.close.sequence === close.sequence &&
+        p.protection === 'none' &&
+        p.projectedFreeMarginUsd === null,
+      'Close terms changed. Refresh.',
+    );
+  }
+  const amount = close ? 0n : units(i.marginUsdc ?? i.notionalUsd!) * BigInt(i.leverage ?? 1);
+  const lots = close?.lots ?? Number((amount * scale) / (units(reference) * lot));
   check(
     Number.isSafeInteger(lots) && lots > 0 && near(p.quantity, Number(decimal(BigInt(lots) * lot))),
     'Executable lot count changed or below minimum',
   );
-  if (m.minOrderSize != null) check(BigInt(lots) * lot >= units(m.minOrderSize), 'Below minimum order size');
+  if (!close && m.minOrderSize != null)
+    check(BigInt(lots) * lot >= units(m.minOrderSize), 'Below minimum order size');
   check(
     typeof b.authority === 'string' &&
       !!b.authority &&
@@ -291,8 +322,7 @@ export function review(t: Terms, i: Intent, m: Market, s: Snapshot) {
       b.feeBps >= 0 &&
       near(p.totalFeeUsd, p.exchangeFeeUsd + p.builderFeeUsd) &&
       near(p.builderFeeUsd, (p.notional * b.feeBps) / 10000) &&
-      Number.isFinite(p.projectedFreeMarginUsd) &&
-      p.projectedFreeMarginUsd! >= 0,
+      (!!close || (Number.isFinite(p.projectedFreeMarginUsd) && p.projectedFreeMarginUsd! >= 0)),
     'Check fees and available collateral',
   );
   check(
@@ -302,7 +332,7 @@ export function review(t: Terms, i: Intent, m: Market, s: Snapshot) {
   );
   const prior = isolated ? 0 : exposure(cross.positions, i.symbol);
   let backing;
-  if (!isolated) {
+  if (!isolated && !close) {
     const resting = cross.orders
       .filter((row) => row.symbol === i.symbol)
       .flatMap((row) => row.orders)
@@ -411,6 +441,15 @@ export function review(t: Terms, i: Intent, m: Market, s: Snapshot) {
     rows.Limits =
       'Conditional Flight fees settle pending. Reduce-only IOC may not fill. RWA bounds may be clamped. Check both exits after fills or cancellation.';
   } else rows.Protection = 'No exits requested';
+  if (close) {
+    delete rows.Entry;
+    delete rows.Collateral;
+    delete rows['Projected risk'];
+    delete rows.Protection;
+    rows.Fees = rows['Entry estimate'];
+    delete rows['Entry estimate'];
+    rows.Close = [buy ? 'Buy' : 'Sell', i.symbol, 'Reduce only', i.marginMode, p.index].join(' · ');
+  }
   return { backing, rows, reference, lots, index: p.index, plan, flight: b };
 }
 export type Review = ReturnType<typeof review>;

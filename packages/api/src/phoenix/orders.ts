@@ -48,6 +48,14 @@ export const intentSchema = z
     notionalUsd: dollars.optional(),
     limitPrice: marketPrice.optional(),
     slippageBps: z.number().int().min(0).max(9999).optional(),
+    close: z
+      .object({
+        lots: z.number().int().positive().safe(),
+        positionLots: z.string().regex(/^-?[1-9]\d{0,15}$/),
+        sequence: z.string().regex(/^\d{1,20}$/),
+      })
+      .strict()
+      .optional(),
     reduceOnly: z.boolean().default(false),
     takeProfit: marketPrice.optional(),
     stopLoss: marketPrice.optional(),
@@ -224,6 +232,7 @@ export function preview(
   const existing = current?.positions.find((p) => p.symbol === i.symbol)
   let lots: number,
     allocation = 0
+  if (i.close) check(i.reduceOnly && !limit && !i.takeProfit && !i.stopLoss, 'INVALID_CLOSE')
   if (i.reduceOnly) {
     check(
       existing &&
@@ -234,6 +243,17 @@ export function preview(
       'INVALID_CLOSE',
     )
     lots = Math.abs(Number(existing.basePositionLots))
+    if (i.close) {
+      check(
+        Number.isSafeInteger(lots) &&
+          i.close.positionLots === String(existing.basePositionLots) &&
+          i.close.sequence === String(existing.positionSequenceNumber) &&
+          i.close.lots <= lots,
+        'POSITION_CHANGED',
+        409,
+      )
+      lots = i.close.lots
+    }
   } else {
     check(state.status === 'ready', 'RESTRICTED')
     const caps = state.capabilities.capabilities
@@ -322,6 +342,7 @@ export function preview(
     index,
     create: !current,
     quantity,
+    ...(i.close ? { close: i.close, reduceOnly: true, closePriceTicks: pricing.priceTicks } : {}),
     price,
     allocation,
     notional,
@@ -444,6 +465,18 @@ export async function order(up: PhoenixUpstream, state: State, i: Intent, loadBu
         }),
       )
     }
+  } else if (i.close) {
+    const params = await client.orderPackets.buildMarketOrderPacket({ ...packet, priceLimitUsd: price })
+    orders.push(
+      await client.ixs.buildPlaceMarketOrder({
+        ...input,
+        orderPacket: {
+          ...params,
+          numBaseLots: baseLots(BigInt(i.close.lots)),
+          priceInTicks: ticks(BigInt(p.closePriceTicks!)),
+        },
+      }),
+    )
   } else {
     orders.push(
       i.orderType === 'market'

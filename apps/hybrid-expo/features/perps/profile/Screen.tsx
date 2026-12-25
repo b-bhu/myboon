@@ -23,9 +23,10 @@ import { useConnectionSheet } from '@/features/wallet/components/useConnectionSh
 import type { MovePrefill } from '@/features/wallet/move-prefill';
 import { getPhoenixExecutionReadiness, type PhoenixSignAndSendTransactionFn } from '../phoenix.execution';
 import { account, useRead, useMarkets, useHistory, type Source } from './reads';
-import { totals, withdrawal, rows, type Listing } from './model';
+import { totals, withdrawal, rows, type Position, type Listing } from './model';
 import { Note, Action, Stats, s, tone, usd, usePalette, mask, Palette, useSystemPalette } from './ui';
 import { History, Orders } from './Activity';
+import { CloseSheet } from './CloseSheet';
 import { PositionRow } from './Positions';
 import { Trading } from './Trading';
 import { Move, useBusy } from './Move';
@@ -203,9 +204,9 @@ function Profile({
     const listener = AppState.addEventListener('change', (state) => setForeground(state === 'active'));
     return () => listener.remove();
   }, []);
-  const enabled = focused && foreground && !move;
-  const [expanded, expand] = useState<string | null>(null),
-    [price, adjust] = useState<bigint | null>(null);
+  const [closing, setClosing] = useState<{ p: Position; listing: Listing } | null>(null);
+  const enabled = focused && foreground && !move && !closing;
+  const [expanded, expand] = useState<string | null>(null);
   const scroll = useRef<ScrollView>(null);
   useEffect(() => {
     if (!enabled) return;
@@ -228,7 +229,6 @@ function Profile({
   useEffect(() => {
     if (expanded && !positions.some((p) => p.key === expanded)) {
       expand(null);
-      adjust(null);
     }
   }, [expanded, positions]);
   const expired = read.at !== undefined && (Date.now() - read.at >= accountLifetime || Date.now() < read.at);
@@ -468,7 +468,6 @@ function Profile({
                 onPress={() => {
                   select(i);
                   expand(null);
-                  adjust(null);
                 }}
                 style={[
                   s.row,
@@ -541,11 +540,9 @@ function Profile({
                     key={p.key}
                     {...{ p, markets, now, stale, view, reveal }}
                     expanded={p.key === expanded}
-                    chosen={price}
-                    choose={adjust}
+                    close={(listing) => setClosing({ p, listing })}
                     toggle={() => {
                       expand(expanded === p.key ? null : p.key);
-                      adjust(null);
                     }}
                   />
                 ))
@@ -556,6 +553,7 @@ function Profile({
           )}
         </View>
       </ScrollView>
+      {closing && focused && !hidden && <CloseSheet {...closing} dismiss={() => setClosing(null)} />}
       {move && (
         <Move
           owner={owner}

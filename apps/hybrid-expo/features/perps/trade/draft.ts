@@ -4,7 +4,9 @@ export type Side = 'long' | 'short';
 export type Leg = 'takeProfit' | 'stopLoss';
 export const legs: Leg[] = ['takeProfit', 'stopLoss'];
 export type Exit = { unit: '%' | '$'; value: string };
+export type CloseSize = { lots: number; positionLots: string; sequence: string };
 export type Draft = {
+  closing?: CloseSize & { subaccountIndex: number; percent: number };
   side: Side;
   orderType: 'limit' | 'market';
   marginMode: 'isolated' | 'cross';
@@ -17,6 +19,9 @@ export type Draft = {
   stopLoss: Exit;
 };
 export type Intent = Pick<Draft, 'side' | 'orderType' | 'marginMode'> & {
+  close?: CloseSize;
+  reduceOnly?: true;
+  subaccountIndex?: number;
   authority: string;
   symbol: string;
   marginUsdc?: string;
