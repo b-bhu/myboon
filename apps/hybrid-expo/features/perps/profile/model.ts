@@ -212,6 +212,8 @@ export function rows(children: Child[], markets: Markets, source?: string) {
         }
         return [
           {
+            sequence: String(p.positionSequenceNumber),
+            positionLots: String(p.basePositionLots),
             key: [child, symbol, p.positionSequenceNumber].join(':'),
             symbol,
             child,

@@ -43,6 +43,7 @@ export class Session {
     private api: Client,
     private rpc: Rpc,
     private sign: Sign,
+    private readonly closing = false,
   ) {
     this.state = { draft: initial(market), revision: 0, stage: 'loading' };
   }
@@ -79,6 +80,7 @@ export class Session {
   }
   private usable(draft: Draft) {
     if (!this.accountState) return undefined;
+    if (this.closing) return undefined;
     const a = account(this.accountState, this.authority);
     if (draft.marginMode === 'cross') return a.availableMarginUsd!;
     return Number.isFinite(a.withdrawableUsdc) && a.withdrawableUsdc! >= 0
@@ -113,7 +115,7 @@ export class Session {
       if (!this.current(id)) return;
       this.observe(s);
       if (r) this.update({ result: readback(s, r) });
-      account(s, this.authority);
+      account(s, this.authority, this.closing);
       check(!busy.has(this.authority), 'Another order is in progress. Refresh.');
       this.accountState = s;
       this.update({ stage: 'editing', available: this.usable(this.state.draft) });
@@ -147,9 +149,24 @@ export class Session {
       reference: undefined,
       quote: undefined,
     });
-    if (!draft[draft.marginMode]) return;
+    if (this.closing ? !draft.closing : !draft[draft.marginMode]) return;
     try {
-      const intent = sizing(draft, this.market, this.authority);
+      let intent: Intent;
+      if (this.closing) {
+        const { subaccountIndex, lots, sequence, positionLots } = draft.closing!;
+        check(lots > 0, 'Select at least one lot.');
+        intent = {
+          authority: this.authority,
+          symbol: this.market.venueSymbol,
+          side: draft.side,
+          marginMode: draft.marginMode,
+          subaccountIndex,
+          reduceOnly: true,
+          orderType: 'market',
+          slippageBps: 50,
+          close: { lots, sequence, positionLots },
+        };
+      } else intent = sizing(draft, this.market, this.authority);
       this.update({ stage: 'pricing' });
       this.timer = setTimeout(() => void this.price(id, draft, intent), 300);
     } catch (e) {
@@ -162,13 +179,13 @@ export class Session {
       const s = await this.api.read(this.receipt?.signature);
       if (!this.current(id)) return;
       this.observe(s);
-      account(s, this.authority);
+      account(s, this.authority, this.closing);
       this.accountState = s;
       if (this.receipt) this.update({ result: readback(s, this.receipt) });
       const available = this.usable(d);
       this.update({ available });
       trusted = true;
-      if (d.marginMode === 'isolated')
+      if (!this.closing && d.marginMode === 'isolated')
         check(
           available != null && available >= Number(d.isolated),
           'Check usable isolated margin and withdrawable USDC.',
@@ -315,7 +332,9 @@ export class Session {
     const id = this.invalidate();
     this.update({ stage: 'signing', revision: id });
     let attempted = false;
-    let notice = 'Submitted. Check transaction, fills and exits separately.';
+    let notice = this.closing
+      ? 'Close submitted. Check fills, remaining position and exits.'
+      : 'Submitted. Check transaction, fills and exits separately.';
     try {
       await authorize(
         f.build,
