@@ -61,9 +61,10 @@ function load(initial: { inputToken: SwapToken; outputToken: SwapToken }) {
   };
   const loaded = {} as { WalletActionPanel: React.ComponentType<Record<string, unknown>> };
   runInNewContext(outputText, { exports: loaded, React, require: (name: string) => mocks[name] });
-  const render = (active: boolean) =>
+  const render = (active: boolean, hidden = false) =>
     React.createElement(loaded.WalletActionPanel, {
       active,
+      hidden,
       surfaceKey: 'wallet',
       onBusyChange: () => {},
       onChartTokenChange: (token: unknown) => callbacks.push(token),
@@ -150,5 +151,18 @@ test('a committed volatile Receive replaces Pay history and cancelling preview r
   panel.controller.outputToken = { ...OTHER, address: 'mint-second' };
   act(() => tree.update(panel.render(true)));
   assert.equal(latest().address, 'mint-second');
+  act(() => tree.unmount());
+});
+
+test('Swap forwards privacy to the composer without changing the chart or controller', () => {
+  const panel = load({ inputToken: SOL, outputToken: USDC });
+  let tree!: ReturnType<typeof create>;
+  act(() => { tree = create(panel.render(true, true)); });
+  const composer = () => tree.root.findByType('Composer' as never).props;
+  assert.equal(composer().hidden, true);
+  assert.equal(composer().chartToken.address, SOL.address);
+  act(() => tree.update(panel.render(true, false)));
+  assert.equal(composer().hidden, false);
+  assert.equal(composer().controller, panel.controller);
   act(() => tree.unmount());
 });

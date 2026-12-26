@@ -73,6 +73,7 @@ export type SwapComposerProps = {
   walletActions?: boolean;
   /** Wallet body: no heading row, no action menu (mode switch already covers it). */
   inWallet?: boolean;
+  hidden?: boolean;
   onPreview?: (token: SwapToken, preview?: boolean) => void;
   chartToken?: SwapToken;
   /** Pay token came from a Spot row (#906): tag it "From Spot" and lock the pay pill. */
@@ -99,6 +100,7 @@ export function SwapComposer({
   walletSheet: walletSheetOverride,
   walletActions = true,
   inWallet = false,
+  hidden = false,
   onPreview, chartToken,
   payFromSpot = false,
   sliderRowRef,
@@ -606,7 +608,7 @@ export function SwapComposer({
           >
             {slide?.kind==='done'?'✓ ':''}{slide?.big ?? status ?? (order && c.quoteCurrent ? 'Hold to swap' : 'Enter an amount')}
           </Text>
-          {status==='Enter an amount' && c.inputBalanceAtomic && c.balancesResolved && (
+          {!hidden && status==='Enter an amount' && c.inputBalanceAtomic && c.balancesResolved && (
             <Text style={{color:color.dim,fontSize:12}}>{formatTokenAtomic(c.inputBalanceAtomic,c.inputToken.decimals)} {c.inputToken.symbol} available</Text>
           )}
         </Pressable>
@@ -682,6 +684,8 @@ export function SwapComposer({
       balancesResolved={c.balancesResolved}
       receiveDimmed={factsDimmed}
       fixed={inWallet}
+      hidden={inWallet && hidden}
+      sizingSession={inWallet && active ? surfaceKey : undefined}
       busy={c.interactionBusy}
       payInputRef={payInputSlot}
       inputLocked={c.mode === 'sell' || payFromSpot}
@@ -724,6 +728,7 @@ export function SwapComposer({
         <WalletTokenPicker
           key={c.pickerSide + c.wallet.sessionKey}
           controller={c}
+          hidden={hidden}
           sourcePill={sourcePill}
           onCardBounds={(bounds) => {
             returnFrom.current = bounds;
