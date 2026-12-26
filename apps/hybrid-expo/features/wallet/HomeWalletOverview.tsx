@@ -37,6 +37,7 @@ import { MovePanel } from "@/features/wallet/components/MovePanel";
 import type { MovePrefill } from "@/features/wallet/move-prefill";
 import { PortfolioOverview } from "@/features/wallet/components/PortfolioOverview";
 import { useHoldings } from "@/features/wallet/components/Holdings";
+import { useWalletProfileLauncher } from "@/features/perps/profile/launcher";
 
 import { useWalletRead } from "@/features/wallet/components/WalletRead";
 import { ChainRow } from "@/features/wallet/components/ChainRow";
@@ -113,6 +114,8 @@ export function HomeWalletOverview({
   surfaceVersion,
   chains,
   chainAddress,
+  walletSelected,
+  walletSessionKey,
   chainBalance,
   summaryEvm,
   walletSummary,
@@ -142,6 +145,8 @@ export function HomeWalletOverview({
   onSwapEntry?: (entry: "amount" | "search" | null) => void;
   active: boolean;
   surfaceVersion: number;
+  walletSelected: boolean;
+  walletSessionKey: string;
   chains: readonly Chain[];
   chainAddress: (chain: Chain) => string | null;
   chainBalance: (chain: Chain) => number | null;
@@ -516,24 +521,41 @@ export function HomeWalletOverview({
       compactProgress,
     ],
   );
-  const toggleHoldingsView = useCallback(() => {
-    const nextIsHoldings = !holdingsInView;
-    setHoldingsInView(nextIsHoldings);
-    accountScrollRef.current?.scrollTo({
-      y: nextIsHoldings ? holdingsOffset.value : 0,
-      animated: !reduced,
-    });
-  }, [holdingsInView, holdingsOffset, reduced]);
   const retryWalletData = useCallback(() => {
     walletSummary.retry();
     holdingsRead.retry();
   }, [walletSummary, holdingsRead]);
+  const scrollToHolding = useCallback((offset: number) => {
+    accountScrollRef.current?.scrollTo({ y: Math.max(0, holdingsOffset.value + offset), animated: false });
+  }, [holdingsOffset]);
+  const profile = useWalletProfileLauncher({
+    identity: JSON.stringify([walletId, walletSessionKey, summaryEvm]),
+    active,
+    selected: walletSelected,
+    blocked: covered || tradeBusy || !!openApp || !!prefillMint,
+    hidden,
+    offset: () => portfolioScroll.value - holdingsOffset.value,
+    scrollTo: scrollToHolding,
+  });
+  // Header and accessibility actions can scroll without a touch or drag.
+  const releaseAnchor = profile.release;
+  const jumpTo = useCallback((y: number) => {
+    releaseAnchor();
+    accountScrollRef.current?.scrollTo({ y, animated: !reduced });
+  }, [releaseAnchor, reduced]);
+  const toggleHoldingsView = useCallback(() => {
+    const nextIsHoldings = !holdingsInView;
+    setHoldingsInView(nextIsHoldings);
+    jumpTo(nextIsHoldings ? holdingsOffset.value : 0);
+  }, [holdingsInView, holdingsOffset, jumpTo]);
   const holdingsPanel = useHoldings({
+    profile,
+    active,
     viewport,
     scroll: portfolioScroll,
     headingTop: holdingsOffset,
-    revealRow: (y) => accountScrollRef.current?.scrollTo({ y: holdingsOffset.value + y, animated: !reduced }),
-    reset: !active && !tradeBusy,
+    revealRow: (y) => jumpTo(holdingsOffset.value + y),
+    reset: profile.abandoned || (!active && !tradeBusy && !profile.preserve),
     resolving,
     sources: walletSources,
     solana: solanaAddress,
@@ -572,13 +594,11 @@ export function HomeWalletOverview({
   const showSolana = solanaConnected && chains.includes("solana");
   useEffect(() => {
     if (!scrollToTopRef) return;
-    scrollToTopRef.current = covered
-      ? null
-      : () => accountScrollRef.current?.scrollTo({ y: 0, animated: !reduced });
+    scrollToTopRef.current = !active || covered ? null : () => jumpTo(0);
     return () => {
       scrollToTopRef.current = null;
     };
-  }, [scrollToTopRef, reduced, covered]);
+  }, [scrollToTopRef, active, covered, jumpTo]);
   useEffect(() => {
     const leavingWallet = wasActive.current && !active;
     wasActive.current = active;
@@ -614,6 +634,9 @@ export function HomeWalletOverview({
       >
         <Animated.ScrollView
           ref={accountScrollRef}
+          onTouchStart={profile.release}
+          onScrollBeginDrag={profile.release}
+          onContentSizeChange={profile.restore}
           style={styles.panelScroll}
           onLayout={(e) => setViewport(e.nativeEvent.layout.height)}
           aria-hidden={covered}

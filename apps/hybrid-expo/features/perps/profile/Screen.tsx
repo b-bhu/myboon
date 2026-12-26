@@ -45,7 +45,7 @@ export default function Screen() {
   const wallet = useWallet(),
     router = useRouter(),
     connect = useConnectionSheet('solana');
-  const params = useLocalSearchParams<{ source?: string; marketId?: string }>();
+  const params = useLocalSearchParams<{ source?: string; marketId?: string; tab?: string | string[] }>();
   const c = useSystemPalette(),
     insets = useSafeAreaInsets(),
     focused = useIsFocused();
@@ -93,6 +93,7 @@ export default function Screen() {
           <Profile
             key={JSON.stringify([owner, wallet.sessionKey])}
             owner={owner}
+            initialTab={params.tab === 'orders' ? 1 : 0}
             source={{
               symbol: typeof params.source === 'string' ? params.source : undefined,
               marketId: typeof params.marketId === 'string' ? params.marketId : undefined,
@@ -210,11 +211,13 @@ const accountLifetime = 30000;
 const tabs = ['Positions', 'Open orders', 'History'];
 function Profile({
   owner,
+  initialTab,
   focused,
   source,
   back,
 }: {
   owner: string;
+  initialTab: 0 | 1;
   focused: boolean;
   source: Source;
   back: () => void;
@@ -225,7 +228,7 @@ function Profile({
     insets = useSafeAreaInsets(),
     small = width < 360;
   const [hidden, toggle] = useBalancePrivacy();
-  const [tab, select] = useState(0);
+  const [tab, select] = useState<number>(initialTab);
   const [epoch, set] = useState(0),
     refresh = () => set((n) => n + 1);
   const [now, update] = useState(Date.now);
