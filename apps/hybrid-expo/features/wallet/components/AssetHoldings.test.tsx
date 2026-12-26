@@ -7,13 +7,25 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import type { Holding, WalletMeteoraPosition, WalletSummary } from '@myboon/shared/wallet-summary';
-import { assetOwnership } from '../asset-ownership';
+import * as ownership from '../asset-ownership';
+import * as sources from '../asset-sources';
+import * as positionsView from '../app-view/meteora-positions-view';
+import * as detail from '../app-view/holding-detail';
+import * as market from '../token-history';
+import * as history from '../wallet-history';
+import * as mode from '../wallet-mode';
+import * as spot from '../app-view/spot-token-list';
+import * as phoenix from '../app-view/phoenix-top';
+import type { Venue } from '../asset-sources';
+import type { useAssetTray, AssetSelection } from './AssetTray';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const mint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const skip = { status: 'not_connected', valueUsd: null, summary: null };
 const summary = {
+  solana: 'wallet-a',
+  evm: 'deposit',
   apps: {
     spot: { status: 'ok', valueUsd: 125.28 },
     meteora: {
@@ -24,7 +36,13 @@ const summary = {
     phoenix: {
       status: 'ok',
       valueUsd: 180,
-      summary: { collateralUsd: null, quoteCollateralUsdc: 180, withdrawableUsdc: 2.5, unrealizedPnlUsd: 0, positionCount: 1 },
+      summary: {
+        collateralUsd: null,
+        quoteCollateralUsdc: 180,
+        withdrawableUsdc: 2.5,
+        unrealizedPnlUsd: 0,
+        positionCount: 1,
+      },
     },
     polymarket: skip,
     pacifica: skip,
@@ -48,6 +66,13 @@ const holdings = { items: [wallet], partial: false, asOf: '', gaps: [] };
 const positions = ['position-one', 'position-two'].map((address) => ({
   address,
   poolAddress: 'pool',
+  poolName: 'USDC-SOL',
+  minPrice: 1,
+  maxPrice: 2,
+  lowerBinId: 0,
+  upperBinId: 2,
+  activeBinId: address === 'position-one' ? 0 : 3,
+  activePrice: 1.5,
   balances: { x: { amount: '70', usd: 70 }, y: { amount: '0', usd: 0 } },
 })) as WalletMeteoraPosition[];
 const meta = new Map([
@@ -66,205 +91,505 @@ const meta = new Map([
   ],
 ]);
 
-function load() {
+type Input = {
+  snapshot?: WalletSummary;
+  pools?: typeof meta;
+  items?: Holding[];
+  rows?: WalletMeteoraPosition[];
+  stale?: Venue[];
+  refreshing?: Venue[];
+  owner?: string;
+  hidden?: boolean;
+  active?: boolean;
+  deposit?: string | null;
+};
+
+function load(initial: Input = {}) {
+  const routes: { params: { positionAddress: string; poolAddress: string; action: string } }[] = [];
+  const moves: { from?: string }[] = [];
+  const wallets: Holding[] = [];
+  const swaps: string[] = [];
   const opened: string[] = [];
-  const source = ts.transpileModule(readFileSync(new URL('./AssetHoldings.tsx', import.meta.url), 'utf8'), {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-      jsx: ts.JsxEmit.React,
-    },
-  }).outputText;
-  const exports: { AssetHoldings?: React.ComponentType<Record<string, unknown>> } = {};
-  const routes: Record<string, unknown>[] = [];
-  const moves: Record<string, unknown>[] = [];
-  const walletOpens: Holding[] = [];
-  const native = {
-    View: 'View',
-    Text: 'Text',
-    Pressable: 'Pressable',
-    Modal: ({ visible, children }: { visible: boolean; children: React.ReactNode }) =>
-      visible ? React.createElement('View', null, children) : null,
-  };
-  const Link = ({ children, press, disabled }: { children: string; press: () => void; disabled?: boolean }) =>
-    React.createElement(
-      'Pressable',
-      { onPress: press, disabled },
-      React.createElement('Text', null, children),
-    );
+  const transfers: string[] = [];
+  const markets: string[] = [];
+  const pins: string[] = [];
+  let retries = 0;
   const mocks: Record<string, unknown> = {
     react: React,
-    'react-native': native,
-    'expo-router': { useRouter: () => ({ push: (route: Record<string, unknown>) => routes.push(route) }) },
-    '@/components/ui/ActionTray': {
-      ActionTray: ({ visible, children }: { visible: boolean; children: React.ReactNode }) =>
-        visible ? React.createElement('View', null, children) : null,
+    'react-native': {
+      View: 'View',
+      Pressable: 'Pressable',
+      Text: 'Text',
+      Image: 'Image',
+      StyleSheet: { create: (styles: unknown) => styles },
+      Modal: ({ visible }: { visible: boolean }) => {
+        assert.equal(visible, false);
+        return null;
+      },
     },
-    '@/features/swap/swap.theme': {
-      swapTheme: { card: '#112', border: '#223', gold: '#fc0', positive: '#0f0' },
+    'expo-router': { useRouter: () => ({ push: (target: (typeof routes)[number]) => routes.push(target) }) },
+    '@expo/vector-icons/MaterialIcons': { default: 'Icon' },
+    '@/components/MarketCredit': { MarketCredit: 'Credit' },
+    '@/components/ui/RollingNumber': { default: 'RollingNumber' },
+    '@/components/ui/useTimeScrubber': { useTimeScrubber: () => ({ selectedTime: 15 }) },
+    '@/features/swap/swap.theme': { swapTheme: {} },
+    '@/features/swap/useSwapController': { SOL: { address: market.SOL_ADDRESS }, USDC: { address: mint } },
+    '@/features/wallet/wallet-mode': mode,
+    '../asset-ownership': ownership,
+    '../asset-sources': sources,
+    '../app-view/meteora-positions-view': positionsView,
+    '../token-history': market,
+    '../wallet-history': history,
+    '../app-view/spot-token-list': spot,
+    '../app-view/phoenix-top': phoenix,
+    './holding-detail': detail,
+    './WalletChart': {
+      TokenChart: 'TokenChart',
+      useMarket: (address: string) => {
+        markets.push(address);
+        return { data: [] };
+      },
     },
-    '../asset-ownership': {
-      assetOwnership,
-      units: (raw: string, decimals: number) => (decimals ? (Number(raw) / 10 ** decimals).toString() : raw),
-    },
-    '../app-view/HoldingCards': {
-      Link,
-      h: { row: { flexDirection: 'row' }, label: {}, note: {} },
-      usd: (value: number | null) => (value == null ? '—' : '$' + value.toFixed(2)),
-    },
+    './HoldingUpdates': {},
+    './WalletHistory': {},
+    '@/lib/api': {},
+    '@/lib/api-client-session': {},
   };
-  runInNewContext(`(function(require,exports){${source}\n})`, { React })((id: string) => {
-    if (id in mocks) return mocks[id];
-    throw new Error('Unexpected import ' + id);
-  }, exports);
-  const Component = exports.AssetHoldings!;
-  const render = (hidden = false, stale = new Set<string>(), refreshing = new Set<string>(), snapshot = summary) => {
-    let renderer!: ReactTestRenderer;
-    act(() => {
-      renderer = create(
-        React.createElement(Component, {
-          summary: snapshot,
-          holdings,
-          positions,
-          meta,
-          truncated: false,
-          stale,
-          refreshing,
-          hidden,
-          identity: 'wallet-a',
-          renderTokens: (items: Holding[], open?: (item: Holding) => void) =>
-            React.createElement(
-              'View',
-              null,
-              ...items.map((item) =>
-                React.createElement('Pressable', {
-                  key: item.assetKey,
-                  accessibilityLabel: item.symbol,
-                  onPress: () => open?.(item),
-                }),
-              ),
-            ),
-          onWalletToken: (item: Holding) => walletOpens.push(item),
-          profile: { open: (origin: string) => opened.push(origin) },
-          onOpenMove: (prefill: Record<string, unknown>) => moves.push(prefill),
-          onOpenApp: (app: string) => opened.push('legacy:' + app),
-          onRetry: () => {},
-        }),
-      );
+  function moduleAt(path: string) {
+    const js = ts.transpileModule(readFileSync(new URL(path + '.tsx', import.meta.url), 'utf8'), {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.React,
+      },
+    }).outputText;
+    const exports: Record<string, unknown> = {};
+    runInNewContext(js, {
+      React,
+      exports,
+      URLSearchParams,
+      require: (key: string) => {
+        if (key in mocks) return mocks[key];
+        if (path === '../app-view/HoldingCards') return {};
+        throw new Error('Unexpected import ' + key);
+      },
     });
-    return renderer;
+    mocks[path] = exports;
+    return exports;
+  }
+  const read = { ...moduleAt('./WalletRead'), useWalletRead: () => ({ loading: false }) };
+  mocks['./WalletRead'] = mocks['../components/WalletRead'] = read;
+  moduleAt('../app-view/HoldingCards');
+  moduleAt('./WalletModeSwitch');
+  const { HeldTokens } = (mocks['../components/HeldTokens'] = moduleAt('./HeldTokens'));
+  moduleAt('../app-view/WalletPosition');
+  const { AssetHoldings } = moduleAt('./AssetHoldings');
+  const useTray = moduleAt('./AssetTray').useAssetTray as typeof useAssetTray;
+  let tray: ReturnType<typeof useAssetTray>['tray'] = null;
+  function Harness({
+    snapshot = summary,
+    items = holdings.items,
+    rows = positions,
+    pools = meta,
+    owner = 'wallet-a',
+    hidden = false,
+    active = true,
+    deposit = 'deposit',
+    ...input
+  }: Input) {
+    const stale = new Set(input.stale);
+    const refreshing = new Set(input.refreshing);
+    const data = { ...holdings, items };
+    const model = ownership.assetOwnership(snapshot, data, rows, pools, false, stale);
+    const [selection, select] = React.useState<AssetSelection | null>(null);
+    const panel = useTray({
+      actions: {
+        selection,
+        select,
+        owner,
+        solanaConnected: true,
+        active,
+        rememberLiquidity: () => opened.push('liquidity'),
+        move: (item) => wallets.push(item),
+        swap: (key) => swaps.push(key),
+        transfer: (m) => transfers.push(m),
+      },
+      identity: JSON.stringify([owner, deposit]),
+      assets: model.assets,
+      items,
+      holdings: data,
+      hidden,
+      refreshing,
+      stale,
+      solana: owner,
+      evm: deposit,
+      summary: snapshot,
+      colors: { spot: 'green', meteora: 'purple', phoenix: 'orange', polymarket: 'blue' },
+      openMove: (p) => moves.push(p),
+      retry: () => retries++,
+    });
+    tray = panel.tray;
+    return React.createElement(
+      'View',
+      null,
+      React.createElement(AssetHoldings as React.ComponentType<Record<string, unknown>>, {
+        summary: snapshot,
+        model,
+        profile: { open: (origin: string) => opened.push(origin) },
+        onOpenApp: (app: string) => opened.push('legacy:' + app),
+        hidden,
+        refreshing,
+        onAsset: panel.open,
+        renderTokens: (tokens: Holding[], open: (item: Holding) => void) =>
+          React.createElement(HeldTokens as React.ComponentType<Record<string, unknown>>, {
+            items: tokens,
+            open,
+            hidden,
+            summary: snapshot,
+            allocation: { focus: null, toggle: (k: string) => pins.push(k) },
+          }),
+      }),
+      tray && React.createElement('Tray', { title: tray.title }, tray.body, tray.footer),
+    );
+  }
+  let tree!: ReactTestRenderer;
+  act(() => {
+    tree = create(React.createElement(Harness, initial));
+  });
+  const update = (next: Input) =>
+    act(() => {
+      tree.update(React.createElement(Harness, { ...initial, ...next }));
+    });
+  const buttons = () => tree.root.findAllByType('Pressable' as never);
+  const label = (button: typeof tree.root) =>
+    button.props.accessibilityLabel ??
+    button
+      .findAllByType('Text' as never)
+      .map((node) => [node.props.children].flat().join(''))
+      .join(' ');
+  const find = (text: string) =>
+    buttons()
+      .reverse()
+      .find((b) => label(b) === text || label(b).startsWith(text + ' '));
+  const button = (text: string) => {
+    const result = find(text);
+    assert.ok(result, 'missing ' + text + ' in ' + buttons().map(label));
+    return result;
   };
-  return { render, routes, moves, walletOpens, opened };
+  const press = (text: string) =>
+    act(() => {
+      button(text).props.onPress();
+    });
+  const output = () =>
+    tree.root
+      .findAllByType('Text' as never)
+      .map((node) => [node.props.children].flat().join(''))
+      .join('|');
+  const bar = () => tree.root.findAllByProps({ accessibilityLabel: '3 asset sources' })[0];
+  return {
+    tree,
+    press,
+    button,
+    find,
+    bar,
+    output,
+    update,
+    routes,
+    moves,
+    wallets,
+    swaps,
+    transfers,
+    markets,
+    pins,
+    opened,
+    tray: (): ReturnType<typeof useAssetTray>['tray'] => tray,
+    retries: () => retries,
+  };
 }
+const only = (id: Venue): WalletSummary => {
+  const result = structuredClone(summary);
+  for (const key of ['spot', 'meteora', 'phoenix', 'polymarket'] as const)
+    if (key !== id) result.apps[key] = { status: 'not_connected', summary: null, valueUsd: null };
+  if (id === 'polymarket')
+    result.apps.polymarket = {
+      status: 'ok',
+      valueUsd: 3,
+      summary: {
+        cashUsd: 3,
+        openPositionCount: 0,
+        openPositionsValueUsd: 0,
+        readyToCollectUsd: 0,
+        totalPnlUsd: 0,
+      },
+    };
+  return result;
+};
 
-function press(renderer: ReactTestRenderer, label: string) {
-  const button = renderer.root
-    .findAllByType('Pressable' as never)
-    .find((node) => node.props.accessibilityLabel === label);
-  assert.ok(button, `expected button ${label}`);
-  act(() => button.props.onPress?.());
-}
-function pressText(renderer: ReactTestRenderer, text: string) {
-  const label = renderer.root
-    .findAllByType('Text' as never)
-    .find((node) => String(node.props.children).includes(text));
-  assert.ok(label, `expected text ${text}`);
-  let button = label.parent;
-  while (button && (button.type as unknown) !== 'Pressable') button = button.parent;
-  assert.ok(button);
-  act(() => button.props.onPress?.());
-}
+test('one chooser groups exact units by venue, keeps allocation independent and routes the original holding once', () => {
+  const l = load();
+  act(() => {
+    l.tree.root.findByType('RollingNumber' as never).parent!.props.onPress();
+  });
+  assert.deepEqual(l.pins, [wallet.assetKey]);
+  assert.equal(l.tray(), null);
+  l.press('USDC');
+  assert.match(l.output(), /445.28 USDC.*\$445.28/);
+  assert.equal(l.bar().children.length, 3);
+  assert.equal(l.button('Wallet').props.accessibilityState.selected, true);
+  assert.match(l.output(), /Meteora\|140 USDC\|\$140.00/);
+  assert.equal(l.tray()?.chart?.address, mint);
+  const press = l.button('Move').props.onPress;
+  act(() => {
+    press();
+    press();
+  });
+  assert.deepEqual(l.wallets, [wallet]);
+  assert.equal(l.tray(), null);
+});
+
+test('exact LP legs survive reorder, preserve selection on Back and reject missing routes', () => {
+  const l = load();
+  l.press('USDC');
+  l.press('Meteora');
+  assert.equal(l.tray()?.chart?.address, mint);
+  assert.ok(!l.find('Move'));
+  assert.match(
+    l.output(),
+    /USDC in liquidity.*position-one.*70 USDC.*\$70.00.*In range.*position-two.*Out of range/,
+  );
+  act(() => {
+    l.tray()?.back?.();
+  });
+  assert.equal(l.button('Wallet').props.accessibilityState.selected, true);
+  l.press('Phoenix');
+  l.press('Meteora');
+  act(() => {
+    l.tray()?.back?.();
+  });
+  assert.equal(l.button('Phoenix').props.accessibilityState.selected, true);
+  l.press('Meteora');
+  l.update({ rows: [...positions].reverse() });
+  const exact = l.tree.root.findAllByProps({ accessibilityHint: 'Manage position' })[0].props.onPress;
+  act(() => {
+    exact();
+    exact();
+  });
+  assert.equal(l.routes.length, 1);
+  assert.deepEqual(
+    { ...l.routes[0].params },
+    { poolAddress: 'pool', positionAddress: 'position-two', action: 'manage' },
+  );
+  l.press('USDC');
+  l.press('Meteora');
+  const removed = l.tree.root.findAllByProps({ accessibilityHint: 'Manage position' })[0].props.onPress;
+  l.update({ rows: [] });
+  act(() => {
+    removed();
+  });
+  assert.equal(l.routes.length, 1);
+  assert.deepEqual(l.opened,['liquidity']);
+  assert.ok(!l.find('Move'));
+  assert.match(l.output(), /Select a source/);
+  l.press('Wallet');
+  l.press('Swap');
+  assert.deepEqual(l.swaps, [mint]);
+});
+
+test('Phoenix selection stays across unrelated updates, cannot dispatch during refresh or switch after removal', () => {
+  const l = load();
+  l.press('USDC');
+  l.press('Phoenix');
+  l.update({ refreshing: ['meteora'] });
+  assert.match(l.output(), /Phoenix · Available to move 2.5 USDC/);
+  const old = l.button('Move').props.onPress;
+  l.update({ refreshing: ['phoenix'] });
+  assert.equal(l.button('Move').props.disabled, true);
+  act(() => {
+    old();
+  });
+  l.update({ snapshot: only('spot') });
+  assert.ok(!l.find('Move'));
+  assert.equal(l.button('Wallet').props.accessibilityState.selected, false);
+  assert.equal(l.moves.length, 0);
+  l.press('Wallet');
+  l.press('Send');
+  assert.deepEqual(l.transfers, ['send']);
+});
+
+test('single-source Phoenix separates collateral and Move eligibility', () => {
+  for (const limit of [2.5, 0, null, undefined]) {
+    const snapshot = only('phoenix');
+    snapshot.apps.phoenix.summary!.withdrawableUsdc = limit;
+    const l = load({ items: [], rows: [], snapshot });
+    l.press('USDC');
+    assert.ok(
+      !l.tree.root.findAllByType('Pressable' as never).some((b) => b.props.accessibilityState?.selected),
+    );
+    assert.match(l.output(), /180 USDC.*\$180.00/);
+    assert.ok(l.output().includes('Available to move ' + (limit == null ? '—' : limit + ' USDC')));
+    assert.equal(l.button('Move').props.disabled, !limit);
+    l.press('Move');
+    assert.equal(l.moves.length, limit ? 1 : 0);
+    if (limit) assert.equal(l.moves[0].from, 'phoenix');
+  }
+});
+
+test('Polymarket cash never takes a mint, market, scrub, allocation or transfer shortcut', () => {
+  for (const deposit of ['deposit', 'other', null]) {
+    const l = load({ items: [], rows: [], snapshot: only('polymarket'), deposit });
+    l.press('pUSD');
+    assert.deepEqual(l.markets, []);
+    assert.equal(l.tray()?.chart, null);
+    assert.match(l.output(), /Polymarket.*3 pUSD/);
+    assert.doesNotMatch(l.output(), /pUSD…|Retry chart|Gap|Send|Receive|Swap/);
+    l.press('Move');
+    assert.equal(l.moves.length, deposit === 'deposit' ? 1 : 0);
+    if (l.moves.length) assert.equal(l.moves[0].from, 'polymarket');
+  }
+  const l = load({ snapshot: only('spot'), items: [{ ...wallet, symbol: 'pUSD' }] });
+  l.press('pUSD');
+  assert.equal(l.tray()?.direct, true);
+  assert.ok(l.markets.includes(mint));
+});
+
+test('sole Wallet preserves real detail and guards retained actions when reads fail', () => {
+  const l = load({ snapshot: only('spot'), rows: [] });
+  l.press('USDC');
+  assert.match(l.output(), /Your position.*History/);
+  const old = l.button('Move').props.onPress;
+  l.update({ stale: ['spot'] });
+  act(() => {
+    old();
+  });
+  assert.equal(l.wallets.length, 0);
+  l.press('Retry sources');
+  assert.equal(l.retries(), 1);
+  l.update({});
+  l.press('Receive');
+  assert.deepEqual(l.transfers, ['receive']);
+});
+
+test('sole liquidity starts in management, stale LP stays unsplit, healthy venues remain independent', () => {
+  const l = load({ snapshot: only('meteora'), items: [] });
+  l.press('USDC');
+  assert.equal(l.tray()?.back, undefined);
+  assert.match(l.output(), /USDC in liquidity/);
+  l.update({ stale: ['meteora'] });
+  assert.equal(l.tray(), null);
+  assert.match(l.output(), /token split unavailable/);
+  const other = load({ stale: ['phoenix'], refreshing: ['meteora'] });
+  other.press('USDC');
+  other.press('Move');
+  assert.deepEqual(other.wallets, [wallet]);
+});
+
+test('masking during refresh removes spoken values and proportions, owner or activity change invalidates callbacks', () => {
+  for (const next of [{ owner: 'wallet-b' }, { active: false }, { items: [{ ...wallet, decimals: 5 }] }]) {
+    const l = load();
+    l.press('USDC');
+    l.press('Phoenix');
+    const old = l.button('Move').props.onPress;
+    l.update({ hidden: true, refreshing: ['phoenix'] });
+    assert.ok(!l.bar());
+    assert.doesNotMatch(JSON.stringify(l.tree.toJSON()), /445\.28|125\.28|2\.5 USDC|180\.00/);
+    l.update(next);
+    assert.equal(l.tray(), null);
+    act(() => {
+      old();
+    });
+    assert.equal(l.moves.length, 0);
+  }
+});
 
 test('Phoenix residual goes to Profile even when unavailable and masked', () => {
-  const { render, opened, moves } = load();
-  const absent = structuredClone(summary);
-  absent.apps.phoenix = { status: 'unavailable', valueUsd: null, summary: null };
+  const snapshot = structuredClone(summary);
+  snapshot.apps.phoenix = { status: 'unavailable', valueUsd: null, summary: null };
+  const l = load({ snapshot });
   for (const hidden of [false, true]) {
-    const tree = render(hidden, new Set(), new Set(), absent);
-    press(tree, 'Phoenix positions · Unavailable');
-    act(() => tree.unmount());
+    l.update({ hidden });
+    l.press('Phoenix positions · Unavailable');
   }
-  assert.deepEqual(opened, ['asset', 'asset']);
-  assert.equal(moves.length, 0);
+  assert.deepEqual(l.opened, ['asset', 'asset']);
+  assert.equal(l.moves.length, 0);
 });
 
-test('asset lens opens source breakdown in tray and keeps LP positions distinct', () => {
-  const loaded = load();
-  const renderer = loaded.render();
-  press(renderer, 'USDC');
-  const labels = renderer.root.findAllByType('Text' as never).map((node) => String(node.props.children));
-  assert.ok(labels.join('|').includes('positi,…,-one'), labels.join('|'));
-  assert.ok(labels.join('|').includes('positi,…,-two'), labels.join('|'));
-  pressText(renderer, 'Meteora');
-  pressText(renderer, 'Open exact position');
-  assert.equal(
-    (loaded.routes[0]?.params as Record<string, unknown> | undefined)?.positionAddress,
-    'position-one',
-  );
+test('retry after source loss never reselects even when the same venue recovers', () => {
+  const l = load();
+  l.press('USDC');
+  l.press('Phoenix');
+  const old = l.button('Move').props.onPress;
+  l.update({ stale: ['phoenix'] });
+  assert.match(l.output(), /Phoenix no longer available/);
+  l.press('Retry sources');
+  assert.equal(l.retries(), 1);
+  l.update({});
+  assert.ok(!l.find('Move'));
+  act(() => {
+    old();
+  });
+  assert.equal(l.moves.length, 0);
+  l.press('Phoenix');
+  l.press('Move');
+  assert.equal(l.moves[0].from, 'phoenix');
 });
 
-test('stale Phoenix does not lock the wallet or a verified Meteora position', () => {
-  const loaded = load();
-  const renderer = loaded.render(false, new Set(['phoenix']));
-  press(renderer, 'USDC');
-  pressText(renderer, 'Meteora');
-  pressText(renderer, 'Open exact position');
-  assert.equal(loaded.routes.length, 1);
-  press(renderer, 'USDC');
-  pressText(renderer, 'Wallet');
-  pressText(renderer, 'Open Wallet token actions');
-  assert.equal(loaded.walletOpens[0]?.quantityRaw, '125280000');
+test('unpriced wallet held alongside valued positions does not gain a chart valuation', () => {
+  const snapshot = structuredClone(summary);
+  snapshot.apps.spot.valueUsd = null;
+  const l = load({ snapshot, items: [{ ...wallet, valueUsd: null }] });
+  l.press('USDC');
+  assert.match(l.output(), /\$320.00.*Partial coverage.*Wallet.*Unpriced/);
+  l.press('Move');
+  assert.equal(l.wallets[0].quantityRaw, '125280000');
 });
 
-test('a refreshing Meteora read does not block wallet actions', () => {
-  const loaded = load();
-  const renderer = loaded.render(false, new Set(), new Set(['meteora']));
-  press(renderer, 'USDC');
-  pressText(renderer, 'Wallet');
-  pressText(renderer, 'Open Wallet token actions');
-  assert.equal(loaded.walletOpens[0]?.quantityRaw, '125280000');
-});
+test('direct SOL detail offers Move only for an unambiguous native holding', () => {
+  const wrapped = {
+    ...wallet,
+    mint: market.SOL_ADDRESS,
+    assetKey: 'solana:spl:' + market.SOL_ADDRESS,
+    symbol: 'SOL',
+    decimals: 9,
+  };
+  const native = { ...wrapped, kind: 'native' as const, assetKey: 'solana:native:' + market.SOL_ADDRESS };
+  const snapshot = only('spot');
+  const l = load({ snapshot, items: [wrapped], rows: [] });
+  l.press('Wrapped SOL');
+  assert.equal(l.tray()?.direct, true);
+  assert.ok(!l.find('Move') && !l.find('Swap') && !l.find('Send'));
+  l.press('Receive');
+  assert.deepEqual(l.transfers, ['receive']);
 
-test('single-source wallet opens exact wallet holding, never the aggregate quantity', () => {
-  const loaded = load();
-  const renderer = loaded.render();
-  // This fixture has multiple sources; verify the callback still passes the original wallet holding.
-  press(renderer, 'USDC');
-  pressText(renderer, 'Wallet');
-  pressText(renderer, 'Open Wallet token actions');
-  assert.equal(loaded.walletOpens[0]?.quantityRaw, '125280000');
-});
+  l.update({ items: [native] });
+  l.press('SOL');
+  const retained = l.button('Move').props.onPress;
+  const collision = structuredClone(snapshot);
+  collision.apps.spot.valueUsd = 250.56;
+  l.update({ snapshot: collision, items: [native, wrapped] });
+  assert.ok(!l.find('Move') && !l.find('Send'));
+  act(() => { retained(); });
+  assert.equal(l.wallets.length, 0);
+  l.press('Swap');
+  assert.deepEqual(l.swaps, [market.SOL_ADDRESS]);
+  l.press('Wrapped SOL');
+  assert.ok(!l.find('Move') && !l.find('Swap'));
+  l.press('Receive');
+  assert.deepEqual(l.transfers, ['receive', 'receive']);
 
-test('Phoenix distinguishes owned cash from availability, gates Move and dismisses on selection', () => {
-  for (const limit of [2.5, 0, null, undefined]) {
-    const snapshot = structuredClone(summary);
-    snapshot.apps.phoenix.summary!.withdrawableUsdc = limit;
-    const loaded = load();
-    const renderer = loaded.render(false, new Set(), new Set(), snapshot);
-    press(renderer, 'USDC');
-    pressText(renderer, 'Phoenix');
-    const labels = () => renderer.root.findAllByType('Text' as never).map((node) => String(node.props.children));
-    assert.ok(labels().includes('180 · $180.00'));
-    assert.ok(labels().includes('Available · ' + (limit == null ? '—' : limit + ' USDC')));
-    pressText(renderer, 'Move from Phoenix');
-    assert.equal(loaded.moves.length, limit ? 1 : 0);
-    if (limit) {
-      assert.equal(loaded.moves[0].from, 'phoenix');
-      assert.ok(!labels().includes('Sources'));
-    }
-    act(() => renderer.unmount());
-  }
-});
+  l.update({ items: [native] });
+  l.press('SOL');
+  l.press('Move');
+  assert.deepEqual(l.wallets, [native]);
 
-test('Phoenix collateral is not labelled spendable and privacy hides source proportions', () => {
-  const loaded = load();
-  const renderer = loaded.render(true);
-  press(renderer, 'USDC');
-  const labels = renderer.root.findAllByType('Text' as never).map((node) => String(node.props.children));
-  assert.ok(!labels.includes('Spendable balance checked in Move'));
-  const summaryViews = renderer.root
-    .findAllByType('View' as never)
-    .filter((node) => node.props.accessibilityLabel === '4 asset sources');
-  assert.equal(summaryViews.length, 0);
-  assert.ok(labels.some((value) => value.includes('••••')));
+  const withLp = only('meteora');
+  withLp.apps.spot = snapshot.apps.spot;
+  const pools = new Map([['pool', {
+    ...meta.get('pool')!, base: market.SOL_ADDRESS, baseDecimals: 9, tokenXSymbol: 'SOL',
+  }]]);
+  l.update({ snapshot: withLp, items: [wrapped], rows: positions, pools });
+  l.press('Wrapped SOL');
+  assert.equal(l.tray()?.direct, false);
+  assert.ok(l.find('Meteora') && !l.find('Move') && !l.find('Swap'));
+  l.press('Receive');
+  assert.equal(l.transfers.length, 3);
 });

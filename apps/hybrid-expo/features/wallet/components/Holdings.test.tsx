@@ -53,7 +53,8 @@ type Props = {
 
 function load(reconcile = assetOwnership) {
   let positionRetries = 0;
-  const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; releases: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[]; assetProps: Record<string, unknown>[] } = {
+  const calls: { pages: unknown[]; selected: string[]; tokens: number; opened: string[]; toggled: number; releases: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[]; trayProps: Record<string, unknown>[]; assetProps: Record<string, unknown>[] } = {
+    pages: [],
     selected: [],
     tokens: 0,
     opened: [],
@@ -63,7 +64,7 @@ function load(reconcile = assetOwnership) {
     polymarketProps: [],
     perpProps: [],
     movePrefills: [],
-    assetProps: [],
+    assetProps: [], trayProps: [],
   };
   const native = {
     View: 'View',
@@ -115,6 +116,7 @@ function load(reconcile = assetOwnership) {
         return React.createElement('View', null, ...props.options.map((option) => React.createElement('Pressable', { key: option.key, accessibilityLabel: option.label, onPress: () => props.onValueChange(option.key) }, React.createElement('Text', null, option.label))));
       },
     },
+    './AssetTray': { useAssetTray: (props: Record<string, unknown>) => { calls.trayProps.push(props); return {open: () => {},tray:null}; } },
     './AssetHoldings': {
       AssetHoldings: function AssetHoldingsStub(props: Record<string, unknown>) {
         calls.assetProps.push(props);
@@ -160,6 +162,7 @@ function load(reconcile = assetOwnership) {
 
   function Harness(props: Props) {
     const result = loaded.useHoldings({
+      assetActions: {solanaConnected:true},
       active: props.active ?? true,
       reset: props.reset,
       profile: {
@@ -186,7 +189,8 @@ function load(reconcile = assetOwnership) {
       onSelectApp: (id: string) => calls.opened.push(id),
       onOpenMove: (prefill: Record<string, unknown>) => calls.movePrefills.push(prefill),
       onToggle: () => calls.toggled++,
-      renderTokens: () => {
+      renderTokens: (_items: Holding[], _open:unknown, allocation:unknown) => {
+        if (allocation) calls.pages.push(allocation);
         calls.tokens++;
         return React.createElement('Text', null, 'Token list');
       },
@@ -510,7 +514,7 @@ test('By asset isolates per-venue errors and keeps full summary failures global'
     const { mount, calls } = load();
     const { tree } = mount(input);
     act(() => tree.root.findByProps({ accessibilityLabel: 'By asset' }).props.onPress());
-    assert.deepEqual(Array.from(calls.assetProps.at(-1)?.stale as Set<string>).sort(), expected);
+    assert.deepEqual(Array.from(calls.trayProps.at(-1)?.stale as Set<string>).sort(), expected);
   }
 });
 
@@ -523,8 +527,8 @@ test('By asset keeps protocol total and passes wallet ownership inputs without s
   assert.ok(textNodes(tree).includes('Asset source lens'));
   assert.equal(calls.assetProps.length, 1);
   assert.equal(calls.assetProps[0].truncated, false);
-  assert.equal(calls.assetProps[0].identity, JSON.stringify(['sol', 'evm']));
-  assert.equal(typeof calls.assetProps[0].onWalletToken, 'function');
+  assert.equal(calls.trayProps.at(-1)?.identity, JSON.stringify(['sol', 'evm']));
+  assert.equal(typeof calls.assetProps[0].onAsset, 'function');
   assert.equal(textNodes(tree).includes('Open orders ↗'), false);
 });
 
@@ -597,4 +601,37 @@ test('failed detail readers leave eligible cash available and their retry indepe
   assert.equal(button('Move USDC').props.onPress, undefined);
   assert.equal(button('Move USDC').props.accessibilityState.disabled, true);
   act(() => tree.unmount());
+});
+
+test('summary refresh locks every asset venue, leaving a single ownership read per render', () => {
+  let reads = 0;
+  const { mount, calls } = load((...args) => {
+    reads++;
+    return assetOwnership(...args);
+  });
+  const {tree} = mount({loading:true});
+  act(() => tree.root.findByProps({ accessibilityLabel: 'By asset' }).props.onPress());
+  const state = calls.trayProps.at(-1)!;
+  assert.deepEqual(Array.from(state.refreshing as Set<string>).sort(), ['meteora','phoenix','polymarket','spot']);
+  assert.equal(reads,1);
+  assert.equal((calls.assetProps[0].model as ReturnType<typeof assetOwnership>).assets, state.assets);
+});
+
+test('a managed LP visit keeps expanded dust and pagination through an inactive read gap', () => {
+  const { mount, calls } = load();
+  const { tree, update } = mount();
+  const choose = () => act(() => tree.root.findByProps({accessibilityLabel:'By asset'}).props.onPress());
+  const list = () => {
+    (calls.assetProps.at(-1)!.renderTokens as (items:Holding[])=>void)([]);
+    return calls.pages.at(-1) as import('./HeldTokens').AssetAllocation;
+  };
+  choose();
+  act(()=>list().setPage({dust:true,count:16}));
+  update({active:false,summary:null,holdings:null});
+  update({});
+  assert.deepEqual({...list().page},{dust:true,count:16});
+  update({active:false,reset:true});
+  update({});
+  choose();
+  assert.deepEqual({...list().page},{dust:false,count:6});
 });

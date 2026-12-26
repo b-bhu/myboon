@@ -26,6 +26,7 @@ import { tokens } from "@/theme";
 export type ActionTrayProps = {
   walletDock?: {
     amountForm?: boolean;
+    onBack?: () => void;
     pulledHeight?: number;
     measuredFit?: React.MutableRefObject<number>;
     expanded: boolean;
@@ -178,7 +179,7 @@ export function ActionTray({
         dismissEntry();
         return true;
       }
-      if (!lockedRef.current) dismissRef.current();
+      if (!lockedRef.current) (dock.current?.onBack ?? dismissRef.current)();
       return true;
     });
     return () => subscription.remove();
@@ -368,7 +369,7 @@ export function ActionTray({
                 justifyContent: "space-between",
               }}
             >
-              <Text accessibilityRole="header" style={{ color: "#F5FAFC", fontSize: 18, fontWeight: "600" }}>
+              <Text accessibilityRole="header" style={{ color: "#F5FAFC", fontSize: 18, fontWeight: "600", maxWidth: walletDock?.onBack ? "38%" : undefined }}>
                 {title}
               </Text>
               <View
