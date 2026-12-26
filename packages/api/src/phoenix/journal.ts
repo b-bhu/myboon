@@ -124,7 +124,7 @@ export class Journal {
   }
 }
 export type Pending = {
-  kind: 'order' | 'transfer' | 'standard' | 'referral'
+  kind: 'order' | 'exits' | 'cancel' | 'transfer' | 'standard' | 'referral'
   message: string
   blockhash: string
   signature?: string

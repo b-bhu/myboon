@@ -19,9 +19,9 @@ const now = Date.parse('2026-01-02T00:07:00Z'),
 const open = last - 86400000
 function bucket(at: number, realized: number, mark = 0, funding = 0, maker = 0, taker = 0) {
   return {
-    timestamp: 0,
+    timestamp: at / 1000,
     startTime: (at - quarter) / 1000,
-    endTime: at / 1000,
+    endTime: at / 1000 - 1,
     cumulativePnl: realized,
     unrealizedPnl: mark,
     cumulativeFundingPayment: funding,
@@ -322,7 +322,7 @@ test('7: inception, missing opening, gaps, conflicting buckets, empty window and
     bucket(open + quarter, 10),
     bucket(last, 3),
   ]
-  const conflict = await get('performance?period=1D')
+  const conflict = await get('performance?period=1W')
   assert.ok(conflict.coverage.reasons.includes('conflicting_bucket'))
   assert.ok(conflict.coverage.reasons.includes('bucket_gap_or_overlap'))
   assert.equal(conflict.points.length, 2)
@@ -986,4 +986,25 @@ test('6,7: an open bucket is not an empty account', async (t) => {
   assert.ok(result.coverage.reasons.includes('no_closed_observations'))
   assert.deepEqual(result.points, [])
   assert.equal(result.summary, null)
+})
+
+test('SDK inclusive seconds and a deposit before the first trading interval retain the first gain', async (t) => {
+  const { handlers, get } = rig(t)
+  handlers['collateral-history-v2'] = () =>
+    page([{ ...flow('deposit', 10758881), balanceAfter: 10758881, timestamp: last - 4 * quarter }])
+  handlers.pnl = () => [
+    bucket(last - quarter, -0.0032, 0, 0, 0, 0.003463),
+    bucket(last, 0.0036, 0, 0, 0, 0.017321),
+  ]
+  const chart = await get('performance?period=1D')
+  assert.equal(chart.baseline, 'inception')
+  assert.equal(chart.coverage.status, 'complete')
+  assert.deepEqual(
+    chart.points.map((p: { pnlUsd: string }) => p.pnlUsd),
+    ['0.000000', '-0.006663', '-0.013721'],
+  )
+  handlers['trades-history'] = () => page([fill('earlier', last - 3 * quarter)])
+  const missing = await get('performance?period=1D')
+  assert.equal(missing.baseline, 'first_available')
+  assert.equal(missing.coverage.status, 'partial')
 })

@@ -2,6 +2,7 @@
 const { chromium } = require('@playwright/test');
 const { build } = require(require.resolve('esbuild', { paths: [require.resolve('tsx')] }));
 const assert = require('node:assert/strict');
+const { Buffer } = require('node:buffer');
 const fs = require('node:fs'),
   path = require('node:path');
 const dir = process.env.PROFILE_RENDER_DIR;
@@ -53,7 +54,7 @@ import Profile from './app/markets/phoenix/profile'
 import Discovery from './app/markets/phoenix'
 import {PhoenixMarketDetailScreen} from './features/perps/PhoenixMarketDetailScreen'
 import {authority,other} from './features/perps/trade/fixture'
-import {fixture,precision,midnight,timeline,events} from './features/perps/profile/fixtures'
+import {fixture,precision,events,protectedFixture} from './features/perps/profile/fixtures'
 import {Buffer} from 'buffer'
 window.Buffer=Buffer
 AccessibilityInfo.setAccessibilityFocus=()=>{}
@@ -62,32 +63,28 @@ window.run={}
 const clock=Date.now
 window.shift=0
 Date.now=()=>clock()+window.shift
-window.wallet={connected:true,address:authority,sessionKey:'A',source:'mwa',signAndSendTransaction(){throw Error('Forbidden')}}
+window.wallet={signTransaction(){throw Error('Forbidden')},connected:true,address:authority,sessionKey:'A',source:'mwa',signAndSendTransaction(){throw Error('Forbidden')}}
 const names=['X','Y']
 const markets=names.map(venueSymbol=>({venueSymbol,symbol:venueSymbol+'-PERP',marketId:'phoenix:'+venueSymbol,metadata:{marketPubkey:venueSymbol},precision,latestMark:100,markPrice:130,statsAsOfMs:Date.now(),windows:{'24h':{volumeUsd:120000,changePct:1}}}))
 window.params={}
 window.moves=[]
 window.requests=[]
-window.events=events;window.timeline=timeline
+window.events=events
 window.markets=markets
-window.account=fixture(authority)
+window.account=protectedFixture(authority)
 window.replies=[]
 window.intercept=async(url,options)=>{
- const u=new URL(url),p=u.pathname,period=u.searchParams.get('period')
+ const u=new URL(url),p=u.pathname
  let data,status=200
  if(p.endsWith('/discovery'))data={catalogAsOfMs:Date.now(),seriesStepMs:3600000,comparisonAsOfMs:Date.now(),markets}
  else if(p.includes('/markets/'))data=markets.find(m=>p.endsWith('/'+m.venueSymbol))
+ else if(p.includes('/exit-setup/'))data={account:{authority:wallet.address,traderPdaIndex:0,traderSubaccountIndex:Number(p.split('/').pop())},rentLamports:'0'}
  else if(p.includes('/accounts/')){
  if(options.method!=='GET'||options.cache!=='no-store'||!p.includes('/v2/accounts/'+wallet.address))throw Error('Unexpected private request')
  const suffix=p.split(wallet.address)[1]+u.search
  requests.push(suffix)
  const coverage={status:'partial',reasons:[],flight:{reasons:[]}}
- if(period){
- status=window.chartFail?503:200
- const points=period==='3M'?timeline.map(p=>({...p,pnlUsd:'-4.60'})):timeline
- data={scope:'authority',period,points,summary:points.at(-1),effective:{start:midnight,end:midnight+600000},asOf:midnight+600000,coverage:{...coverage,reasons:window.gap?['bucket_gap_or_overlap']:[],flight:{reasons:['portfolio_0_only']}},...window.chart}
- if(window.hold===period)await new Promise(r=>window.release=r)
- }else if(p.endsWith('/history')){
+ if(p.endsWith('/history')){
  const next=replies.shift()||{}
  status=next.status||200
  data={scope:'portfolio_0',nextCursor:null,coverage,rows:events,...next}
@@ -192,7 +189,7 @@ async function run() {
       const visible = (name) => text(name).waitFor();
       const original = await page.evaluate(() => window.account);
       for (const [state, message] of [
-        ['restricted', 'Account restricted · Read only'],
+        ['restricted', 'This account is read-only'],
         ['unregistered', 'No Phoenix account yet'],
         ['activation_required', 'Activate your Phoenix account'],
         ['ready', 'Your account is ready'],
@@ -238,7 +235,9 @@ async function run() {
               const originalRequest = window.intercept;
               window.restore = () => {
                 window.intercept = originalRequest;
-                delete window.wallet.signTransaction;
+                window.wallet.signTransaction = () => {
+                  throw Error('Forbidden');
+                };
                 delete window.wallet.connection;
               };
               window.posts = [];
@@ -320,6 +319,9 @@ async function run() {
                   triggers: [],
                   orders: mode === 'limit' ? cross.orders : [],
                   depositedUsdc: balance,
+                  initialMarginUsd: 0,
+                  exposureUsd: 0,
+                  margin: { unrealizedPnl: { ui: '0' } },
                   availableMarginUsd: balance,
                 },
               ],
@@ -375,11 +377,15 @@ async function run() {
       await flatProfile('limit');
       await visible('Available to trade');
       await tab('Open orders');
-      await visible('Remaining 1.25');
+      await visible('1.25 X left');
       for (const mode of ['closed', 'withdrawn', 'failed', 'partial', 'truncated']) {
         await flatProfile(mode);
-        await visible('1D');
+        await visible('Account equity');
         assert.equal(await text('Explore markets').count(), 0);
+        if (mode === 'closed') {
+          await visible('$10.76');
+          assert.equal(await text('Margin utilization').count(), 0);
+        }
         if (mode === 'closed' || mode === 'withdrawn')
           assert.ok(await page.evaluate(() => window.requests.includes('/history?limit=30&cursor=older')));
       }
@@ -397,12 +403,39 @@ async function run() {
         continue;
       }
       await shot('overview');
-      for (const p of ['1D', '1W', '1M', '3M', 'All'])
-        assert.ok((await page.getByRole('tab', { name: p, exact: true }).boundingBox()).height >= 44);
+      const expectNoPerformance = async () => {
+        assert.equal(await text('1D').count(), 0);
+        assert.equal(await page.getByLabel('Trading P&L in USD').count(), 0);
+        assert.equal(
+          await page.evaluate(() => window.requests.some((p) => p.includes('/performance'))),
+          false,
+        );
+      };
+      await expectNoPerformance();
       await visible('+$15.00');
       await page.getByLabel('X position details').click();
       await visible('Close position');
       await shot('long');
+      await tap('Edit TP/SL');
+      await visible('Take profit & stop loss');
+      await visible('120');
+      await visible('90');
+      await page.waitForTimeout(350);
+      const tp = await text('Take profit').boundingBox(),
+        sl = await text('Stop loss').boundingBox();
+      assert.ok(tp && sl && tp.x < sl.x && Math.abs(tp.y - sl.y) < 2);
+      await tap('Take profit unit $');
+      await visible('$120');
+      await visible('20');
+      await tap('Take profit unit %');
+      await shot('position-exits');
+      const bounds = await text('Hold to update TP and SL').boundingBox();
+      assert.ok(bounds && bounds.y + bounds.height <= page.viewportSize().height);
+      await tap('Clear take profit');
+      await visible('90');
+      await tap('Clear stop loss');
+      await visible('Hold to remove TP and SL');
+      await tap('Close');
       await tap('Hide balances');
       assert.equal(await page.getByText('Close position').count(), 0);
       assert.equal(await page.getByLabel('Trading P&L in USD').count(), 0);
@@ -412,17 +445,26 @@ async function run() {
       await page.getByLabel('Y position details').click();
       await visible('Close position');
       await shot('short');
+      await tap('Edit TP/SL');
+      await visible('80');
+      await visible('110');
+      await tap('Close');
       await tab('Open orders');
-      await visible('Remaining 1.25');
+      await visible('1.25 X left');
       await shot('orders');
+      await visible('Buy limit');
+      await tap('Cancel order');
+      await visible('Confirm cancel');
+      await tap('Keep order');
+      await visible('Cancel order');
       await tab('History');
-      await visible('X/Y · Shared Flight fee');
+      await visible('X/Y Shared Flight fee');
       await shot('history');
       await tap('Hide balances');
       await shot('private');
       assert.doesNotMatch(await page.locator('body').innerText(), /\$|X-PERP|Flight|25%/);
       await tap('Show balances');
-      await page.getByRole('button', { name: 'Deposit' }).evaluate((el) => {
+      await page.getByRole('button', { name: 'Deposit', exact: true }).evaluate((el) => {
         const other = document.querySelector('[aria-label="Withdraw"]');
         el.click();
         el.click();
@@ -434,52 +476,11 @@ async function run() {
       await page.evaluate(() => (window.fail = true));
       await tap('Dismiss Move');
       assert.deepEqual(await page.evaluate(() => window.moves), [{ to: 'phoenix' }, { from: 'phoenix' }]);
-      await page.getByText(/Stale account/).waitFor();
-      assert.ok(await page.getByRole('button', { name: 'Deposit' }).isDisabled());
+      await page.getByText(/Updated /).waitFor();
+      assert.ok(await page.getByRole('button', { name: 'Deposit', exact: true }).isDisabled());
       await page.evaluate(() => (window.fail = false));
-      await page.getByText(/Stale account/).click();
+      await page.getByText(/Updated /).click();
       await visible('$1,000.00');
-      // Elapsed plot, guide and signed readout at the middle observation.
-      const plot = page.getByLabel('Trading P&L in USD');
-      const svg = plot.locator('svg');
-      await wait();
-      await plot.scrollIntoViewIfNeeded();
-      const bounds = await svg.boundingBox();
-      const x = bounds.x + (bounds.width * 39.2) / 360,
-        y = bounds.y + bounds.height / 2;
-      await page.mouse.move(x + 14, y);
-      await page.mouse.down();
-      await page.mouse.move(x, y, { steps: 3 });
-      await visible('−$2.25');
-      assert.ok((await page.locator('body').innerText()).includes('00:01 UTC'));
-      assert.equal(Number(await svg.locator('line').getAttribute('x1')), 39.2);
-      assert.equal((await svg.boundingBox()).y, bounds.y);
-      await shot('scrub');
-      await page.mouse.up();
-      await visible('+$4.60');
-      await page.evaluate(() => {
-        window.hold = '1W';
-      });
-      await tab('1W');
-      await page.waitForFunction(() => !!window.release);
-      await tab('3M');
-      await page.evaluate(() => window.release());
-      await visible('−$4.60');
-      await shot('loss');
-      await page.evaluate(() => (window.gap = true));
-      await tab('All');
-      await visible('+$4.60');
-      assert.equal(await svg.locator('circle').count(), 4);
-      await tab('1M');
-      await visible('+$4.60');
-      await tab('1D');
-      await visible('+$4.60');
-      assert.ok(
-        await page.evaluate(() =>
-          ['1W', '1M', '3M', 'All', '1D'].every((p) => window.requests.includes('/performance?period=' + p)),
-        ),
-      );
-      // History follows empty pages, preserves server order and retries the exact cursor.
       const history = async (code) => {
         await tab('Positions');
         await page.evaluate(code);
@@ -494,13 +495,14 @@ async function run() {
         ];
       });
       await tap('Load more');
-      await visible('End of available history');
+      await visible('+1.25');
+      assert.equal(await text('Load more').count(), 0);
       assert.deepEqual(await page.evaluate(() => window.requests), [
         '/history?limit=30',
         '/history?limit=30&cursor=c%2B1',
         '/history?limit=30&cursor=c%262',
       ]);
-      assert.equal(await page.getByText('X/Y · Shared Flight fee', { exact: true }).count(), 1);
+      assert.equal(await page.getByText('X/Y Shared Flight fee', { exact: true }).count(), 1);
       await history(() => {
         window.requests = [];
         window.replies = [
@@ -509,8 +511,8 @@ async function run() {
           { rows: [], nextCursor: 'a' },
         ];
       });
-      await visible('Pagination stopped · Restart history');
-      const retry = 'History unavailable · Retry';
+      await visible('Restart history');
+      const retry = 'Retry history';
       await history(() => {
         window.requests = [];
         window.replies = [
@@ -532,9 +534,10 @@ async function run() {
       });
       await tap('Load more');
       await visible(retry);
-      await visible('Realized −$4.00');
+      await visible('−$4.00');
       await tap(retry);
-      await visible('End of available history');
+      await visible('+1.25');
+      assert.equal(await text('Load more').count(), 0);
       assert.ok(
         await page.evaluate(() => window.requests.length === 3 && window.requests[1] === window.requests[2]),
       );
@@ -570,29 +573,40 @@ async function run() {
         ];
       });
       for (const label of [
-        'open short',
-        'increase short',
-        'reduce short',
-        'close short',
-        'Flip short → long',
+        'Opened short',
+        'Increased short',
+        'Reduced short',
+        'Closed short',
+        'Flipped short to long',
         'Trading fee',
         'Trading rebate',
         'Funding',
         'Flight fee',
       ])
-        await visible('X · ' + label);
+        await visible(
+          label === 'Funding'
+            ? 'X funding'
+            : ['Opened short', 'Increased short', 'Reduced short', 'Closed short'].includes(label)
+              ? label
+              : 'X ' + label,
+        );
       for (const label of [
-        'Realized $0.00',
+        '$0.00',
         '−$0.50',
         '+$0.20',
         '+$0.10',
         '−$0.30',
-        '-2 USDC',
-        'Amount unavailable · Excess 200 native units',
-        'Partial history · unpriced cash flow',
+        '−2',
+        'Amount unavailable',
+        'Some transfers have no historical USD value.',
       ])
         await visible(label);
-      assert.equal(await page.getByText('X/Y · Shared Flight fee', { exact: true }).count(), 1);
+      assert.equal(await page.getByText('X/Y Shared Flight fee', { exact: true }).count(), 1);
+      await page.getByRole('button', { name: /Deposit.*From wallet/ }).click();
+      await visible('200 native units');
+      await page.evaluate(() => {
+        for (const m of window.markets) m.statsAsOfMs = Date.now();
+      });
       // Direct fallback, retained discovery state and same-market return.
       await tap('Back');
       await tap('Movers');
@@ -624,7 +638,7 @@ async function run() {
           .allTextContents();
       assert.deepEqual(await instrumentOrder(), ['X-PERP', 'Y-PERP']);
       await tab('Open orders');
-      assert.deepEqual(await instrumentOrder(), ['X-PERP', 'X-PERP', 'X-PERP', 'Y-PERP', 'Y-PERP']);
+      assert.deepEqual(await instrumentOrder(), ['X-PERP', 'Y-PERP']);
       await tab('Positions');
       await page.getByLabel('X position details').click();
       await page.getByLabel('View X market').click();
@@ -697,7 +711,7 @@ async function run() {
       });
       await tab('History');
       await tap('Load more');
-      const anchor = text('EVENT46 · Flip long → short');
+      const anchor = text('EVENT46 Flipped long to short');
       await anchor.evaluate((el) => el.scrollIntoView({ block: 'center' }));
       await wait();
       const before = (await anchor.boundingBox()).y;
@@ -712,8 +726,8 @@ async function run() {
       });
       await wait();
       await page.evaluate(() => window.router.back());
-      await visible('LATEST · Flip long → short');
-      await visible('EVENT59 · Flip long → short');
+      await visible('LATEST Flipped long to short');
+      await visible('EVENT59 Flipped long to short');
       await wait();
       assert.ok(Math.abs((await anchor.boundingBox()).y - before) < 3, 'history offset changed');
       await page.getByLabel('Deposit', { exact: true }).evaluate((el) => el.click());
@@ -728,23 +742,17 @@ async function run() {
           { rows: rows.slice(30, 60), nextCursor: 'p3' },
           { rows: rows.slice(60) },
         ];
-        window.hold = '1D';
-        window.release = null;
         window.requests = [];
       });
       await tap('Dismiss Move');
-      await visible('NEW0 · Flip long → short');
-      await visible('EVENT59 · Flip long → short');
+      await visible('NEW0 Flipped long to short');
+      await visible('EVENT59 Flipped long to short');
       await wait();
       const checkAnchor = async () => {
         const delta = (await anchor.boundingBox()).y - before;
         assert.ok(Math.abs(delta) < 3, 'History drift: ' + delta);
       };
       await checkAnchor();
-      await page.evaluate(() => {
-        window.hold = null;
-        window.release();
-      });
       await shot('history-restore');
       await checkAnchor();
       await tab('Positions');
@@ -761,6 +769,20 @@ async function run() {
       await visible('Close position');
       await page.evaluate(() => {
         window.delay = true;
+        window.shift += 21000;
+        window.releaseAccount = null;
+      });
+      await page.waitForFunction(() => !!window.releaseAccount);
+      await visible('Close position');
+      assert.equal(await text('Refreshing account…').count(), 0);
+      assert.ok(!(await disabled('Deposit')));
+      await page.evaluate(() => {
+        window.delay = false;
+        window.releaseAccount();
+      });
+      await wait();
+      await page.evaluate(() => {
+        window.delay = true;
         window.shift += 31000;
         window.markets[0].statsAsOfMs = Date.now();
         window.releaseAccount = null;
@@ -774,53 +796,6 @@ async function run() {
       });
       await wait();
       assert.ok(!(await disabled('Deposit')));
-      await reload(() => (window.chartFail = true));
-      await visible('P&L unavailable · Retry');
-      await visible('$777.00');
-      await page.evaluate(() => (window.chartFail = false));
-      await tap('P&L unavailable · Retry');
-      await visible('+$4.60');
-      for (const [reason, expected] of [
-        ['no_closed_observations', 'No closed observations yet'],
-        ['no_observations', 'Observations unavailable'],
-        ['insufficient_observations', 'No measurable interval'],
-      ]) {
-        await page.evaluate((reason) => {
-          window.chart = {
-            points: [],
-            summary: null,
-            coverage: { status: 'partial', reasons: [reason], flight: { reasons: [] } },
-          };
-          window.wallet.sessionKey += 'x';
-          window.render();
-        }, reason);
-        await visible(expected);
-        assert.equal(await plot.count(), 0);
-      }
-      for (const [pnlUsd, expected] of [
-        ['4.70', '+$4.70'],
-        ['0', '$0.00'],
-      ]) {
-        await page.evaluate((pnlUsd) => {
-          window.chart = {
-            summary: { pnlUsd, verifiedAdditionalFlightCostUsd: null },
-            baseline: 'first_available',
-            coverage: {
-              status: 'partial',
-              reasons: ['shifted_start', 'stale_end', 'window_limit'],
-              flight: { reasons: ['unverified_execution'] },
-            },
-          };
-          window.wallet.sessionKey += 'x';
-          window.render();
-        }, pnlUsd);
-        await visible(expected);
-        assert.match(
-          await page.locator('body').innerText(),
-          /shifted start.*stale end.*window limit.*First available baseline/,
-        );
-      }
-      await page.evaluate(() => (window.chart = null));
       await reload(() => (window.account.pending = { kind: 'deposit' }));
       assert.ok((await disabled('Deposit')) && (await disabled('Withdraw')));
       await visible('$777.00');
@@ -904,23 +879,8 @@ async function run() {
       assert.ok(await disabled('Withdraw'));
       await reload(() => {
         window.scale = 2;
-        window.chart = {
-          points: window.timeline.map((p, i) => (i === 1 ? { ...p, pnlUsd: '-12345678.123456' } : p)),
-        };
         window.markets[0].statsAsOfMs = Date.now();
       });
-      await plot.evaluate((el) => el.scrollIntoView({ block: 'center' }));
-      await wait();
-      const box = await svg.boundingBox(),
-        cx = box.x + (box.width * 39.2) / 360,
-        cy = box.y + box.height / 2;
-      await page.mouse.move(cx + 14, cy);
-      await page.mouse.down();
-      await page.mouse.move(cx, cy, { steps: 3 });
-      await shot('negative-2x');
-      assert.ok((await page.locator('body').innerText()).includes('−$12,'));
-      assert.equal((await svg.boundingBox()).y, box.y);
-      await page.mouse.up();
       await page.getByLabel('X position details').click();
       await page.waitForTimeout(670);
       await shot('reveal-2x');
@@ -928,7 +888,6 @@ async function run() {
       assert.ok((await text('Entry').boundingBox()).y >= lastTab.y + lastTab.height);
       await reload(() => {
         window.scale = 1;
-        window.chart = null;
         window.run = {};
         window.insets = { top: 23, bottom: 18 };
         window.account.equityUsd = 987654321098.12;
@@ -998,15 +957,9 @@ async function run() {
         window.account.accounts = [
           { ...window.account.accounts[0], positions: [], orders: [], triggers: [], withdrawableUsdc: 0 },
         ];
-        window.chart = {
-          summary: null,
-          points: [],
-          effective: { start: null, end: null },
-          coverage: { status: 'empty', reasons: [], flight: { reasons: [] } },
-        };
       });
       await visible('No open positions');
-      await visible('No trading activity');
+      await expectNoPerformance();
       await shot('empty');
       assert.ok(!(await disabled('Deposit')) && (await disabled('Withdraw')));
       assert.deepEqual(errors, []);

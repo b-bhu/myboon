@@ -9,6 +9,8 @@ import {
   createPhoenixClient,
   PHOENIX_PROGRAM_ADDRESS,
   flight,
+  getCancelOrdersByIdDecoder,
+  getCancelConditionalOrderDecoder,
   getPlaceMarketOrderDecoder,
   getPlaceLimitOrderWithConditionalsDecoder,
   getPlacePositionConditionalOrderDecoder,
@@ -97,6 +99,7 @@ async function fixture(
     timestamp: null as unknown,
     markSlot: 100,
     balance: 50000000,
+    rentBytes: 0,
     slot: 100,
     rows: [row()] as unknown[],
     simulation: null as unknown,
@@ -122,6 +125,7 @@ async function fixture(
         case 'getBalance':
           return { context, value: data.balance }
         case 'getMinimumBalanceForRentExemption':
+          data.rentBytes = Number(params[0])
           return 26000000
         case 'getBlockHeight':
           return data.height
@@ -196,6 +200,7 @@ async function fixture(
   })
   const up = {
     config: { journalPath, rpcUrl },
+    getRawSdkClient: () => client,
     getSdkClient: () => client,
     getProtectionMark: async () => {
       const mark = parseProtectionMark(
@@ -875,6 +880,20 @@ test('PX34 exhaust isolated children', async (t) => {
   f.data.rows = Array.from({ length: 256 }, (_, n) => row(n))
   await rejects(f, { ...base, ...isolate }, 'NO_FREE_SUBACCOUNT')
 })
+test('Rise chooses the conditional account capacity and the rent quote follows the encoded size', async (t) => {
+  const f = await fixture(t)
+  const build = f.client.ixs.buildCreateConditionalOrdersAccount
+  Object.assign(f.client.ixs, {
+    buildCreateConditionalOrdersAccount: async (args: Parameters<typeof build>[0]) => {
+      assert.equal(args.capacity, undefined)
+      // Emulate a different SDK default to catch a hardcoded rent calculation.
+      return build({ ...args, capacity: 16 })
+    },
+  })
+  const result = await f.post(base)
+  assert.equal(f.data.rentBytes, 96 + 112 * 16)
+  assert.equal(result.preview.protection.collectionRentLamports, '26000000')
+})
 test('PX36 reject extra signer, oversized instruction and incomplete simulation before claiming', async (t) => {
   const f = await fixture(t)
   const build = f.client.ixs.buildCreateConditionalOrdersAccount
@@ -883,7 +902,7 @@ test('PX36 reject extra signer, oversized instruction and incomplete simulation 
       buildCreateConditionalOrdersAccount: async (args: Parameters<typeof build>[0]) => {
         const ix = await build(args)
         return oversized
-          ? { ...ix, data: Buffer.alloc(600) }
+          ? { ...ix, data: Buffer.concat([Uint8Array.from(ix.data), Buffer.alloc(600)]) }
           : { ...ix, accounts: [...ix.accounts, { address: key(20), role: 2 }] }
       },
     })
@@ -1293,3 +1312,149 @@ for (const ambiguity of ['history', 'parent', 'first read', 'asset'])
     f.data.account = collection(trader, { updated: 105, sequence: 105, parent: true, fill: 60 })
     assert.equal((await readback(f)).protection.lots, 60)
   })
+
+test('cancel an isolated limit by exact native id and reconcile only the simulated message', async (t) => {
+  const f = await fixture(t)
+  const body = {
+    authority,
+    symbol: 'BTC',
+    subaccountIndex: 7,
+    side: 'bid',
+    orderSequenceNumber: '18446744073709551612',
+    priceTicks: '500001',
+    sizeRemainingLots: '9',
+  }
+  const order = { ...body, status: 'resting' }
+  f.data.rows = [row(), { ...row(7), orders: [{ symbol: 'BTC', orders: [order] }] }]
+  await f.post({ ...body, subaccountIndex: 0 }, 'cancel', 409)
+  await f.post({ ...body, sizeRemainingLots: '10' }, 'cancel', 409)
+  assert.equal(f.sims.length, 0)
+  const built = await f.post(body, 'cancel')
+  assert.deepEqual(built.cancellation, body)
+  assert.deepEqual(f.sims, [built.unsignedTransaction])
+  const tx = getTransactionDecoder().decode(Buffer.from(built.unsignedTransaction, 'base64'))
+  const msg = getCompiledTransactionMessageDecoder().decode(tx.messageBytes)
+  assert.deepEqual(Object.keys(tx.signatures), [authority])
+  assert.equal(msg.version, 0)
+  assert.equal(msg.instructions.length, 1)
+  const ix = msg.instructions[0]
+  assert.equal(msg.staticAccounts[ix.programAddressIndex], PHOENIX_PROGRAM_ADDRESS)
+  const accounts = ix.accountIndices!.map((n) => msg.staticAccounts[n])
+  assert.equal(accounts[3], authority)
+  assert.equal(
+    accounts[4],
+    await f.client.pda.getTraderAddress({ authority, traderPdaIndex: 0, subaccountIndex: 7 }),
+  )
+  assert.equal(accounts.at(-2), btc.marketPubkey)
+  const { orderIds } = getCancelOrdersByIdDecoder().decode(ix.data!)
+  assert.equal(orderIds.length, 1)
+  assert.equal(String(orderIds[0].orderId.orderSequenceNumber), body.orderSequenceNumber)
+  assert.equal(String(orderIds[0].orderId.priceInTicks), body.priceTicks)
+  await f.post(body, 'cancel', 409)
+  assert.equal((await readback(f)).pending.kind, 'cancel')
+  f.data.status = { slot: 100, err: null, confirmationStatus: 'finalized' }
+  f.data.confirmed = built.unsignedTransaction
+  f.data.rows = [row(), row(7)]
+  assert.equal((await readback(f)).pending, null)
+})
+
+for (const subaccountIndex of [0, 7])
+  for (const short of [false, true])
+    for (const change of ['add', 'edit', 'clear TP', 'clear SL', 'remove', 'remove single']) {
+      test(
+        'existing position ' + subaccountIndex + ' ' + (short ? 'short ' : 'long ') + change,
+        async (t) => {
+          const f = await fixture(t),
+            trader = await target(f, subaccountIndex)
+          const position = { ...exposed(short ? -100 : 100), subaccountIndex }
+          f.data.rows = subaccountIndex ? [row(), position] : [position]
+          const both = { tp: short ? '48000' : '52000', sl: short ? '52000' : '48000' }
+          const empty = { tp: null, sl: null }
+          if (change !== 'add')
+            f.data.account = collection(trader, {
+              short,
+              percent: change !== 'edit',
+              tp: change !== 'remove single',
+            })
+          const body = {
+            authority,
+            symbol: 'BTC',
+            subaccountIndex,
+            sequence: '7',
+            positionLots: short ? '-100' : '100',
+            rentLamports: change === 'add' ? '26000000' : '0',
+            before:
+              change === 'add'
+                ? empty
+                : change === 'remove single'
+                  ? { tp: short ? both.tp : null, sl: short ? null : both.sl }
+                  : both,
+            after: change.startsWith('remove')
+              ? empty
+              : change === 'clear SL'
+                ? { ...both, sl: null }
+                : change === 'clear TP'
+                  ? { ...both, tp: null }
+                  : change === 'edit'
+                    ? { ...both, tp: short ? '47000' : '53000' }
+                    : both,
+          }
+          await f.post({ ...body, sequence: '8' }, 'exits', 409)
+          await f.post({ ...body, before: change === 'add' ? both : empty }, 'exits', 409)
+          const quote = await f.app.request('/accounts/' + authority + '/exit-setup/' + subaccountIndex)
+          assert.deepEqual(await quote.json(), {
+            account: { authority, traderPdaIndex: 0, traderSubaccountIndex: subaccountIndex },
+            rentLamports: body.rentLamports,
+          })
+          await f.post({ ...body, rentLamports: '1' }, 'exits', 409)
+          const built = await f.post(body, 'exits')
+          assert.deepEqual(built.exits, body)
+          const ixs = decode(built.unsignedTransaction)
+          assert.equal(f.sims.at(-1), built.unsignedTransaction)
+          assert.equal(ixs.length, change.startsWith('remove') ? 1 : 2)
+          if (change !== 'add') {
+            assert.equal(ixs[0].keys[3], trader)
+            const cancel = getCancelConditionalOrderDecoder().decode(ixs[0].data)
+            assert.equal(cancel.conditionalOrderIndex, 1)
+            assert.ok(cancel.disableFirst && cancel.disableSecond)
+          } else
+            assert.deepEqual(ixs[0].data.subarray(0, 8), disc('global:create_conditional_orders_account'))
+          if (!change.startsWith('remove')) {
+            assert.equal(ixs[1].program, flight.FLIGHT_PROGRAM_ADDRESS)
+            assert.equal(ixs[1].keys[10], trader)
+            const ix = getPlacePositionConditionalOrderDecoder().decode(ixs[1].data.subarray(8))
+            assert.equal(ix.sizePercent, 100)
+            assert.equal(ix.sizeBaseLots, null)
+            const tp = short ? ix.lessTriggerOrder : ix.greaterTriggerOrder,
+              sl = short ? ix.greaterTriggerOrder : ix.lessTriggerOrder
+            assert.equal(sl?.triggerPrice, body.after.sl ? BigInt(body.after.sl) * 10n : undefined)
+            assert.equal(tp?.triggerPrice, body.after.tp ? BigInt(body.after.tp) * 10n : undefined)
+          }
+        },
+      )
+    }
+test('position exits reject stale marks, wrong sides, wrong quantities and attached or partial orders', async (t) => {
+  const f = await fixture(t)
+  f.data.rows = [exposed(100)]
+  const body = {
+    authority,
+    symbol: 'BTC',
+    subaccountIndex: 0,
+    sequence: '7',
+    positionLots: '100',
+    rentLamports: '26000000',
+    before: { tp: null, sl: null },
+    after: { tp: '52000', sl: '48000' },
+  }
+  await f.post({ ...body, positionLots: '99' }, 'exits', 409)
+  for (const o of [{ parent: true }, { size: 200 }, { filled: 10 }]) {
+    f.data.account = collection(await target(f), o)
+    await f.post(body, 'exits', 409)
+  }
+  f.data.account = null
+  f.data.age = 20000
+  await f.post(body, 'exits', 503)
+  f.data.age = 0
+  await f.post({ ...body, after: { tp: '49000', sl: null } }, 'exits', 422)
+  assert.equal(f.sims.length, 0)
+})

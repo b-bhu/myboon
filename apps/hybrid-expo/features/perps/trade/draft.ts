@@ -108,7 +108,7 @@ export function step(value: string, tick: bigint, n: number) {
   const x = units(value) + BigInt(n) * tick;
   return x < tick ? decimal(tick) : snap(x, tick);
 }
-export function trigger(d: Draft, k: Leg, reference: string, tick: bigint) {
+export function trigger(d: Pick<Draft, Leg | 'side'>, k: Leg, reference: string, tick: bigint) {
   const { unit, value } = d[k];
   if (!value || unit === '$') return value;
   const pct = units(value);
@@ -189,5 +189,5 @@ export function net(existing: number, change: number) {
         : existing * change < 0
           ? 'Reduce'
           : 'Add';
-  return action + ' if filled · ' + existing + ' → ' + end + ' signed lots';
+  return action + ' if filled (' + existing + ' → ' + end + ' signed lots)';
 }

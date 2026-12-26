@@ -76,8 +76,7 @@ export function CloseSheet({ p, listing, dismiss }: Props) {
                 Close position
               </Text>
               <Note>
-                {p.symbol}-PERP · {p.long ? 'Long' : 'Short'} · {p.child ? 'Isolated ' + p.child : 'Cross'} ·
-                Market
+                {p.long ? 'Long' : 'Short'} {p.symbol}-PERP ({p.child ? 'Isolated' : 'Cross'}) at market
               </Note>
             </View>
             <Action label="Dismiss" disabled={busy} onPress={leave} />
@@ -85,7 +84,7 @@ export function CloseSheet({ p, listing, dismiss }: Props) {
           {!wallet.address || wallet.isPreparing || !wallet.signTransaction ? (
             <Note>Connect a signing wallet to close.</Note>
           ) : market ? (
-            <CloseTicket p={p} market={market} setBusy={setBusy} wallet={wallet} />
+            <CloseTicket p={p} market={market} setBusy={setBusy} wallet={wallet} dismiss={leave} />
           ) : (
             <Note>{error || 'Loading market…'}</Note>
           )}
@@ -99,7 +98,9 @@ function CloseTicket({
   market,
   setBusy,
   wallet,
+  dismiss,
 }: {
+  dismiss: () => void;
   p: Position;
   market: Market;
   setBusy: (v: boolean) => void;
@@ -120,7 +121,6 @@ function CloseTicket({
   const [, render] = useReducer((n) => n + 1, 0);
   const [active, setActive] = useState(AppState.currentState === 'active');
   const [sliding, slide] = useState(false);
-  const [details, show] = useState(false);
   const count = BigInt(p.positionLots),
     total = count < 0n ? -count : count,
     lot = grid(market)!.lot;
@@ -155,32 +155,60 @@ function CloseTicket({
       stop();
     };
   }, [session, change]);
-  const { draft, stage, quote, final, error, notice, result } = session.state;
+  const { draft, stage, quote, error, notice, outcome, remainingLots } = session.state;
   const locked = stage === 'signing' || stage === 'building';
   useLayoutEffect(() => setBusy(locked), [locked, setBusy]);
-  useEffect(() => {
-    if (!active || !final || final.changed || stage !== 'final') return;
-    let second = 0;
-    const first = requestAnimationFrame(() => {
-      second = requestAnimationFrame(() => session.presented(final));
-    });
-    return () => {
-      cancelAnimationFrame(first);
-      cancelAnimationFrame(second);
-    };
-  }, [final, active, session, stage]);
-  const terms = final?.review ?? quote?.review;
+  const terms = quote;
   const percent = draft.closing?.percent ?? 100;
   const lots = BigInt(draft.closing?.lots ?? 0);
   const estimate = terms
     ? gross({ ...p, quantity: (p.long ? lots : -lots) * lot }, units(terms.reference))
     : null;
-  const eligible = active && !sliding && (stage === 'quoted' || (stage === 'final' && !!final?.changed));
+  const eligible = active && !sliding && stage === 'ready';
   function row(label: string, value: string) {
     return (
       <View style={s.line}>
         <Note>{label}</Note>
         <Text style={{ flexShrink: 1, color: c.text, textAlign: 'right', fontWeight: '600' }}>{value}</Text>
+      </View>
+    );
+  }
+  const pending = outcome === 'sending' || outcome === 'confirming';
+  const progress =
+    outcome === 'sending'
+      ? 'Sending close order…'
+      : outcome === 'confirming'
+        ? 'Checking remaining position…'
+        : stage === 'building'
+          ? 'Preparing market close…'
+          : stage === 'signing'
+            ? 'Confirm in your wallet'
+            : null;
+  if (outcome && !pending) {
+    const remaining = remainingLots === undefined ? null : BigInt(remainingLots);
+    const title =
+      outcome === 'failed'
+        ? 'Close failed'
+        : outcome === 'unknown' || remaining === null
+          ? 'Close not confirmed'
+          : remaining === 0n
+            ? 'Position closed'
+            : remaining === total
+              ? 'Position unchanged'
+              : remaining === total - lots
+                ? 'Position reduced'
+                : 'Partially closed';
+    return (
+      <View style={{ gap: 12 }}>
+        <Text style={[s.bold, { color: c.text, fontSize: 19 }]}>{title}</Text>
+        {remaining !== null &&
+          row(
+            outcome === 'unknown' ? 'Last reported size' : 'Remaining position',
+            decimal(remaining * lot) + ' ' + p.symbol,
+          )}
+        {!!error && <Note>{error}</Note>}
+        {outcome === 'unknown' && <Note>Check Positions and History before trying again.</Note>}
+        <Action label="Done" onPress={dismiss} />
       </View>
     );
   }
@@ -196,7 +224,7 @@ function CloseTicket({
               step={1}
               value={percent}
               formatLabel={(v) => v + '%'}
-              disabled={locked || stage === 'final'}
+              disabled={locked || pending}
               onStart={() => slide(true)}
               onEnd={() => slide(false)}
               onCancel={() => slide(false)}
@@ -208,7 +236,7 @@ function CloseTicket({
                   key={x.value}
                   accessibilityRole="button"
                   accessibilityState={{ selected: percent === x.value }}
-                  disabled={locked || stage === 'final'}
+                  disabled={locked || pending}
                   onPress={() => change(x.value)}
                   style={{
                     flex: 1,
@@ -227,53 +255,30 @@ function CloseTicket({
             </View>
             {row('Close size', decimal(lots * lot) + ' ' + p.symbol)}
             {row('Remaining if filled', decimal((total - lots) * lot) + ' ' + p.symbol)}
-            {terms && (
-              <>
-                {row('Est. gross P&L', usd(estimate, true))}
-                <Note>{terms.rows.Price}</Note>
-                <Note>{terms.rows.Fees}</Note>
-                <Action label={details ? 'Hide details' : 'Order details'} onPress={() => show(!details)} />
-                {details && (
-                  <>
-                    <Note>{terms.rows.Close}</Note>
-                    <Note>Flight collector · {terms.rows['Flight collector']}</Note>
-                    <Note>{terms.rows.Payer}</Note>
-                  </>
-                )}
-              </>
-            )}
-            <Note>
-              Reduce only · Fills can be partial. Check remaining orders and TP/SL after closing. Network fees
-              extra.
-            </Note>
+            {row('Est. gross P&L', usd(estimate, true))}
+            {row('Est. trading fees', usd(terms?.totalFeeUsd ?? null))}
           </>
         )}
-        {notice && <Note>{notice}</Note>}
-        {result?.map((line, i) => (
-          <Note key={i}>{line}</Note>
-        ))}
-        {error && <Note>{error}</Note>}
-        {final?.changed && (
-          <Note>Terms changed. Review the updated price and fees before holding again.</Note>
-        )}
-        {!locked && stage !== 'final' && stage !== 'loading' && stage !== 'pricing' && (
-          <Action label="Refresh" onPress={() => void session.refresh()} />
+        {!pending && !!(notice || error) && <Note>{notice || error}</Note>}
+        {!pending && stage === 'blocked' && (
+          <Action label="Check position" onPress={() => void session.refresh()} />
         )}
       </ScrollView>
       {draft.closing && (
         <HoldToConfirm
-          label={final?.changed ? 'Hold to accept revised close' : 'Hold to close ' + percent + '%'}
+          label={progress || 'Hold to close ' + percent + '%'}
           secondaryText={
-            locked
-              ? 'Processing…'
-              : stage === 'pricing' || stage === 'loading'
-                ? 'Getting quote…'
-                : decimal(lots * lot) + ' ' + p.symbol + ' · Market'
+            progress
+              ? undefined
+              : stage === 'loading'
+                ? 'Checking account…'
+                : decimal(lots * lot) + ' ' + p.symbol + ' at market'
           }
           actionColor={c.loss}
           intentKey={JSON.stringify([session.state.revision, stage, active, sliding])}
           eligible={eligible}
-          alternativeLabel="Confirm market close without holding"
+          holdOnly
+          busy={locked || pending}
           onConfirm={() => {
             if (eligible) void session.hold();
           }}

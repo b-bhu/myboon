@@ -368,28 +368,35 @@ export function review(t: Terms, i: Intent, m: Market, s: Snapshot) {
       ? Number(x!.toPrecision(12)).toLocaleString('en-US', { maximumFractionDigits: 18, useGrouping: false })
       : 'unavailable';
   const rows: Record<string, string> = {
-    Entry: [buy ? 'Long' : 'Short', i.symbol, i.marginMode, i.orderType].join(' · '),
+    Entry:
+      (buy ? 'Long ' : 'Short ') +
+      i.symbol +
+      ' via ' +
+      i.orderType +
+      ' order with ' +
+      i.marginMode +
+      ' margin',
     Size:
       lots +
-      ' lots · ' +
+      ' lots, ' +
       decimal(BigInt(lots) * lot) +
       ' ' +
       i.symbol +
-      ' · $' +
+      ' worth $' +
       decimal((BigInt(lots) * lot * units(reference)) / scale),
     Price: i.limitPrice
-      ? 'Limit $' + bound + (p.settlement === 'pending' ? ' · may rest' : ' · may cross and rest')
-      : 'Reference $' + reference + ' · ' + (buy ? 'max' : 'min') + ' $' + bound + ' · 50 bps',
+      ? 'Limit $' + bound + (p.settlement === 'pending' ? ' may rest' : ' may cross and rest')
+      : 'Reference $' + reference + ', ' + (buy ? 'maximum' : 'minimum') + ' $' + bound + ' (50 bps)',
     Collateral: isolated
       ? (p.create ? 'Register' : 'Reuse') +
         ' child ' +
         p.index +
-        ' · sync and fund ' +
+        ', then sync and fund ' +
         i.marginUsdc +
-        ' USDC · ' +
+        ' USDC at ' +
         i.leverage +
         '×'
-      : 'Shared cross · ' + net(prior, buy ? lots : -lots),
+      : net(prior, buy ? lots : -lots) + ' with shared cross margin',
     'Entry estimate':
       'Exchange $' +
       risk(p.exchangeFeeUsd) +
@@ -399,35 +406,36 @@ export function review(t: Terms, i: Intent, m: Market, s: Snapshot) {
       b.feeBps +
       ' bps) = $' +
       risk(p.totalFeeUsd) +
-      ' · ' +
-      p.settlement.replaceAll('_', ' '),
+      ' (' +
+      p.settlement.replaceAll('_', ' ') +
+      ')',
     'Projected risk':
       'Free USD ' +
       risk(p.projectedFreeMarginUsd) +
-      ' · leverage ' +
+      ', leverage ' +
       risk(p.projectedGrossLeverage) +
-      ' · liquidation USD ' +
+      ', liquidation USD ' +
       risk(p.projectedLiquidationPrice),
     'Flight collector': b.trader,
-    Payer: i.authority + ' · network and any account setup fees extra, amount unavailable',
+    Payer: i.authority + '. Network and setup fees are extra. Amount unavailable.',
   };
   const plan = p.protection;
   if (plan !== 'none') {
     rows.Protection =
       (plan.attachment === 'parent'
-        ? 'Parent linked · partial fills cover only filled lots'
-        : 'Position attached · full fill requested') +
-      ' · ' +
+        ? 'Linked to the parent order. Only filled lots are covered.'
+        : 'Attached to the position. Full fill requested.') +
+      ' Order size is ' +
       lots +
       ' new lots' +
-      (isolated ? '' : ' · shared with ' + prior + ' prior lots, coverage can change');
+      (isolated ? '' : '. Protection is shared with ' + prior + ' prior lots. Coverage can change.');
     for (const leg of plan.legs)
       rows[leg.kind === 'takeProfit' ? 'TP' : 'SL'] =
         'Mark ' +
         (leg.direction === 'greater' ? 'above' : 'below') +
         ' $' +
         leg.triggerUsd +
-        ' · ' +
+        ', ' +
         leg.side +
         ' ' +
         (buy ? 'floor' : 'cap') +
@@ -435,7 +443,7 @@ export function review(t: Terms, i: Intent, m: Market, s: Snapshot) {
         leg.executionUsd;
     rows.Collection =
       (plan.createCollection ? 'Create' : 'Reuse') +
-      ' · estimated rent ' +
+      ' collection with estimated rent of ' +
       plan.collectionRentLamports +
       ' lamports';
     rows.Limits =
@@ -448,8 +456,9 @@ export function review(t: Terms, i: Intent, m: Market, s: Snapshot) {
     delete rows.Protection;
     rows.Fees = rows['Entry estimate'];
     delete rows['Entry estimate'];
-    rows.Close = [buy ? 'Buy' : 'Sell', i.symbol, 'Reduce only', i.marginMode, p.index].join(' · ');
+    rows.Close =
+      (buy ? 'Buy ' : 'Sell ') + i.symbol + ' to reduce only in ' + i.marginMode + ' account ' + p.index;
   }
-  return { backing, rows, reference, lots, index: p.index, plan, flight: b };
+  return { backing, rows, reference, lots, index: p.index, plan, flight: b, totalFeeUsd: p.totalFeeUsd };
 }
 export type Review = ReturnType<typeof review>;

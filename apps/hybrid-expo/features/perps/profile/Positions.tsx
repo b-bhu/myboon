@@ -3,7 +3,7 @@ import { Pressable, View, Text } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { decimal, units } from '../trade/draft';
 import { amount, markAt, gross, type Position, type Markets, type Listing } from './model';
-import { wrapSymbol, Action, Note, Stats, s, tone, usd, usePalette } from './ui';
+import { wrapSymbol, Note, Stats, s, tone, usd, usePalette } from './ui';
 import { Icon } from './Activity';
 
 type Props = {
@@ -15,9 +15,23 @@ type Props = {
   expanded: boolean;
   toggle: () => void;
   reveal: (v: View) => void;
+  edit: () => void;
+  blocked: boolean;
   close: (listing: Listing) => void;
 };
-export function PositionRow({ p, markets, now, stale, view, expanded, toggle, reveal, close }: Props) {
+export function PositionRow({
+  p,
+  markets,
+  now,
+  stale,
+  view,
+  expanded,
+  toggle,
+  reveal,
+  edit,
+  blocked,
+  close,
+}: Props) {
   const c = usePalette(),
     listing = markets.get(p.symbol),
     mark = markAt(listing, now);
@@ -33,10 +47,20 @@ export function PositionRow({ p, markets, now, stale, view, expanded, toggle, re
     /^-?[1-9]\d*$/.test(p.positionLots) &&
     Number.isSafeInteger(Number(p.positionLots)) &&
     /^\d+$/.test(p.sequence);
+  const legacy = p.left.legacy || p.right.legacy;
+  const canEdit =
+    !legacy && canClose && !!p.tick && !!p.quantity && !p.left.ambiguous && !p.right.ambiguous && !blocked;
   const left = amount(p.left.price),
     right = amount(p.right.price);
   const valid =
-    left !== null && right !== null && mark && left <= mark.value && right >= mark.value && right > left;
+    !stale &&
+    mark &&
+    !mark.stale &&
+    (left !== null || right !== null) &&
+    (left === null || left <= mark.value) &&
+    (right === null || right >= mark.value) &&
+    (left === null || right === null || right > left);
+  // A single exit has no opposite bound. Keep its side colored and the unset side neutral.
   const percent =
     valid && left !== null && right !== null && mark ? (100 * (mark.value - left)) / (right - left) : 50;
   const box = useRef<View>(null);
@@ -66,10 +90,12 @@ export function PositionRow({ p, markets, now, stale, view, expanded, toggle, re
           <Icon symbol={p.symbol} markets={markets} />
           <View style={{ flexShrink: 1 }}>
             <Text style={[s.bold, { color: c.text }]}>{wrapSymbol(p.symbol + '-PERP')}</Text>
-            <Note>
-              <Text style={{ color: p.long ? c.gain : c.loss }}>{p.long ? 'Long' : 'Short'}</Text> ·{' '}
-              {p.child ? 'Isolated ' + p.child : 'Cross'}
-            </Note>
+            <View style={[s.row, { flexWrap: 'wrap', gap: 6, marginTop: 3 }]}>
+              <Text style={[s.label, { color: p.long ? c.gain : c.loss, fontWeight: '600' }]}>
+                {p.long ? 'Long' : 'Short'}
+              </Text>
+              <Note>{p.child ? 'Isolated' : 'Cross'}</Note>
+            </View>
           </View>
         </Pressable>
         <Pressable
@@ -91,15 +117,27 @@ export function PositionRow({ p, markets, now, stale, view, expanded, toggle, re
           {edge(p.left)}
           <Text style={[s.label, { fontSize: 11, color: c.text }]}>
             Mark {usd(mark?.value ?? null, false, true)}
-            {mark?.stale ? ' · Stale ' + Math.floor(mark.age / 1000) + 's' : ''}
+            {mark?.stale ? ' (' + Math.floor(mark.age / 1000) + 's ago)' : ''}
           </Text>
           {edge(p.right)}
         </View>
         <View style={[s.track, { height: 4, backgroundColor: c.border }]}>
           {valid && (
             <>
-              <View style={{ height: 4, width: `${percent}%`, backgroundColor: p.long ? c.loss : c.gain }} />
-              <View style={{ height: 4, flex: 1, backgroundColor: p.long ? c.gain : c.loss }} />
+              <View
+                style={{
+                  height: 4,
+                  width: `${percent}%`,
+                  backgroundColor: left === null ? c.border : p.long ? c.loss : c.gain,
+                }}
+              />
+              <View
+                style={{
+                  height: 4,
+                  flex: 1,
+                  backgroundColor: right === null ? c.border : p.long ? c.gain : c.loss,
+                }}
+              />
               <View
                 style={{
                   position: 'absolute',
@@ -125,6 +163,14 @@ export function PositionRow({ p, markets, now, stale, view, expanded, toggle, re
           }}
           style={{ padding: 12, borderRadius: 14, backgroundColor: c.inset, gap: 10 }}
         >
+          <View style={s.line}>
+            <Note>{p.child ? 'Isolated account ' + p.child : 'Cross margin'}</Note>
+            {p.quantity !== null && (
+              <Text style={[s.label, { color: c.text }]}>
+                {decimal(p.quantity < 0n ? -p.quantity : p.quantity)} {wrapSymbol(p.symbol)}
+              </Text>
+            )}
+          </View>
           <Stats
             items={[
               ['Entry', usd(amount(p.entry), false, true)],
@@ -132,22 +178,50 @@ export function PositionRow({ p, markets, now, stale, view, expanded, toggle, re
               ['Est. liq.', usd(p.liq, false, true)],
             ]}
           />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !canClose }}
-            disabled={!canClose}
-            onPress={() => listing && close(listing)}
-            style={{
-              minHeight: 44,
-              justifyContent: 'center',
-              alignItems: 'center',
-              borderWidth: 1,
-              borderColor: canClose ? c.loss : c.border,
-              borderRadius: 12,
-            }}
-          >
-            <Text style={{ fontWeight: '600', color: canClose ? c.loss : c.muted }}>Close position</Text>
-          </Pressable>
+          <View style={[s.row, { gap: 10 }]}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={!canEdit}
+              accessibilityState={{ disabled: !canEdit }}
+              onPress={edit}
+              style={{
+                flex: 1,
+                minHeight: 44,
+                justifyContent: 'center',
+                alignItems: 'center',
+                backgroundColor: c.bg,
+                borderRadius: 12,
+              }}
+            >
+              <Text style={{ fontWeight: '600', color: canEdit ? c.gold : c.muted }}>
+                {p.left.price || p.right.price ? 'Edit TP/SL' : 'Add TP/SL'}
+              </Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !canClose }}
+              disabled={!canClose}
+              onPress={() => listing && close(listing)}
+              style={{
+                flex: 1,
+                minHeight: 44,
+                justifyContent: 'center',
+                alignItems: 'center',
+                borderWidth: 1,
+                borderColor: canClose ? c.loss : c.border,
+                borderRadius: 12,
+              }}
+            >
+              <Text style={{ fontWeight: '600', color: canClose ? c.loss : c.muted }}>Close position</Text>
+            </Pressable>
+          </View>
+          {legacy ? (
+            <Note>This editor doesn’t support legacy exits.</Note>
+          ) : (
+            (p.left.ambiguous || p.right.ambiguous) && (
+              <Note>Check the existing exits in Open orders before editing.</Note>
+            )
+          )}
         </View>
       )}
     </View>

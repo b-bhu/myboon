@@ -7,6 +7,7 @@ import {
   Side,
   baseLots,
   ticks,
+  getCreateConditionalOrdersAccountDecoder,
   getPhoenixConditionalOrdersAddress,
   PHOENIX_PROGRAM_ADDRESS,
   flight,
@@ -426,7 +427,9 @@ export async function order(up: PhoenixUpstream, state: State, i: Intent, loadBu
     evidence = { plan, trader, collection, priorIds }
     createCollection = !c
     if (createCollection) {
-      const capacity = 32
+      const create = await client.ixs.buildCreateConditionalOrdersAccount(account)
+      // Quote rent for the capacity actually selected by Rise.
+      const capacity = getCreateConditionalOrdersAccountDecoder().decode(create.data)
       const [rent, payer] = await Promise.all([
         rpc.getMinimumBalanceForRentExemption(BigInt(collectionBytes(capacity))).send(),
         rpc.getBalance(authority, { commitment: 'confirmed', minContextSlot: BigInt(state.slot) }).send(),
@@ -434,7 +437,7 @@ export async function order(up: PhoenixUpstream, state: State, i: Intent, loadBu
       fresh(Number(payer.context.slot), state.head)
       check(rent > 0n && payer.value > rent, 'INSUFFICIENT_RENT')
       collectionRentLamports = String(rent)
-      instructions.push(await client.ixs.buildCreateConditionalOrdersAccount({ ...account, capacity }))
+      instructions.push(create)
     }
     const triggers = triggerOrders(plan)
     const numBaseLots = baseLots(BigInt(plan.lots)),

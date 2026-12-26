@@ -177,7 +177,7 @@ export function AccountSetup({ data, onClose }: { data: Account; onClose: () => 
                 <HoldToConfirm
                   walletHeight={60}
                   label={waiting ? 'Waiting for confirmation…' : 'Hold to sign and submit'}
-                  secondaryText={'Total · ' + total}
+                  secondaryText={'Total ' + total}
                   eligible={!waiting && wallet.address === owner && !!wallet.signTransaction}
                   intentKey={plan.unsignedTransaction}
                   busy={waiting}

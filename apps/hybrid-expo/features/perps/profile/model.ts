@@ -103,6 +103,8 @@ export type Order = {
   kind: string;
   id: string;
   parent?: string;
+  priceTicks?: string;
+  sizeRemainingLots?: string;
   price: bigint | null;
   remaining: bigint | null;
   state: ReturnType<typeof status>;
@@ -116,6 +118,8 @@ function reported(c: Child, markets: Markets) {
     const old = orders.get(o.key);
     if (old) {
       if (
+        old.priceTicks !== o.priceTicks ||
+        old.sizeRemainingLots !== o.sizeRemainingLots ||
         old.price !== o.price ||
         old.side !== o.side ||
         old.state !== o.state ||
@@ -140,6 +144,8 @@ function reported(c: Child, markets: Markets) {
         symbol,
         child,
         kind: 'Limit',
+        priceTicks: l.priceTicks,
+        sizeRemainingLots: l.sizeRemainingLots,
         id,
         remaining,
         price: scaled(l.priceUsd, l.priceTicks, tick),
@@ -208,7 +214,12 @@ export function rows(children: Child[], markets: Markets, source?: string) {
             leg.price > 0n
               ? leg.price
               : null;
-          return { exit, price, ambiguous: !!legs.length && !price };
+          return {
+            exit,
+            price,
+            ambiguous: !!legs.length && !price,
+            legacy: legs.some((l) => !l.kind.startsWith('Conditional ')),
+          };
         }
         return [
           {

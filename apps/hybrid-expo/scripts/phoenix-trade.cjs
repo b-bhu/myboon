@@ -66,8 +66,6 @@ const input = `
  data=response(intent)
  if(endpoint==='order'){
  state.pending={kind:'order',expiry:1000}
- data.preview.exchangeFeeUsd=0.25
- data.preview.totalFeeUsd=0.25+data.preview.builderFeeUsd
  }else{delete data.unsignedTransaction;delete data.requiredSigners;delete data.expiry}
  }else data=[]
  return new Response(JSON.stringify(data))
@@ -145,7 +143,7 @@ async function run() {
         );
         assert.doesNotMatch(
           await page.locator('body').innerText(),
-          /Inspect ↗|Price · USD|Depth unavailable/,
+          /Inspect ↗|Price \(USD\)|Price · USD|Depth unavailable/,
         );
         await tap('Limit');
         await tap('Cross');
@@ -199,7 +197,7 @@ async function run() {
         await text('Edit ↗');
         await page.getByRole('button', { name: 'Increase one tick' }).scrollIntoViewIfNeeded();
         await page
-          .getByText('Price · USD', { exact: true })
+          .getByText('Price (USD)', { exact: true })
           .evaluate((node) => node.scrollIntoView({ block: 'center' }));
         await shot('limit');
         await tap('Increase one tick');
@@ -230,26 +228,13 @@ async function run() {
           0,
         );
         await hold.click({ delay: 1450 });
-        await page.getByText(/Final terms changed/).waitFor();
-        await shot('review');
-        const fee = await page.getByText(/Entry estimate · was/).boundingBox();
-        assert.ok(fee.y >= 52 && fee.y + fee.height < height);
-        const change = await page.getByText(/Final terms changed/).boundingBox();
-        assert.ok(change.y >= 52 && change.y < height - 150);
-        await page
-          .getByText(/Final terms changed/)
-          .evaluate((node) => node.scrollIntoView({ block: 'center' }));
-        await shot('review-top');
-        assert.equal(await page.evaluate(() => trace.includes('sign')), false);
-        await page
-          .getByRole('button', { name: 'Hold to accept revised Long', exact: true })
-          .click({ delay: 1450 });
         await wait(320);
         await page.getByText('Order placed', { exact: true }).waitFor();
         assert.doesNotMatch(await page.locator('body').innerText(), /Open Phoenix in Wallet|Fill unverified/);
         await shot('result');
         const trace = await page.evaluate(() => window.trace);
         assert.equal(trace.filter((e) => e[0] === 'order').length, 1);
+        assert.equal(trace.filter((e) => e[0] === 'preview').length, 0);
         assert.deepEqual(
           trace.filter((v) => ['sign', 'send', 'reconcile'].includes(v)),
           ['sign', 'send', 'reconcile'],

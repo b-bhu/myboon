@@ -220,7 +220,7 @@ function FullReport({ report, close }: { report: TimelineUpdate; close: () => vo
         <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={close} />
         <View style={[s.sheet, { paddingBottom: Math.max(14, insets.bottom) }]} accessibilityViewIsModal>
           <View style={s.row}>
-            <Text style={[s.title, { flex: 1 }]}>{report.entityName} · Feed</Text>
+            <Text style={[s.title, { flex: 1 }]}>{report.entityName} Feed</Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Close report"
@@ -275,7 +275,7 @@ export function PhoenixReader({ feed }: { feed: Feed }) {
         <>
           <View style={s.row}>
             <Text style={[s.link, { fontSize: 11 }]}>
-              Feed · {index + 1} of {count}
+              Feed  {index + 1} of {count}
             </Text>
             <Text style={s.meta}>{date(item)}</Text>
           </View>

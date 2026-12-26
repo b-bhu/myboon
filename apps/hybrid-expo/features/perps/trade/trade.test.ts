@@ -19,8 +19,17 @@ import {
   type Intent,
 } from './draft';
 import { account, review, fresh, type Plan } from './review';
-import { authorize, decode, readback, type Receipt } from './execution';
-import { Session, type Client } from './session';
+import { SendTransactionError } from '@solana/web3.js';
+import {
+  PreflightRejected,
+  signAndDispatch,
+  finalizedUpdates,
+  authorize,
+  decode,
+  readback,
+  type Receipt,
+} from './execution';
+import { Session, remainingCloseLots, type Client } from './session';
 import { authority, other, L, S, market, response, snapshot, wire } from './fixture';
 
 const tick = grid(market)!.tick;
@@ -114,7 +123,7 @@ test('T05 T10 T11 T12 T15 T16 T28 · readiness, all combinations, lots and net e
     for (const sign of [1, -1])
       assert.equal(
         net(prior * sign, sign * 100),
-        word + ' if filled · ' + prior * sign + ' → ' + after * sign + ' signed lots',
+        word + ' if filled (' + prior * sign + ' → ' + after * sign + ' signed lots)',
       );
   }
   const malformed = snapshot();
@@ -336,10 +345,11 @@ function harness() {
       return structuredClone(state);
     },
     preview: async (i) => {
-      requests.push(i);
+      calls.push('preview');
       return response(i);
     },
     build: async (i) => {
+      requests.push(i);
       calls.push('build');
       state.pending = { kind: 'order', expiry: 1000 };
       return response(i);
@@ -365,7 +375,7 @@ function harness() {
     );
   return { state, calls, requests, api, create };
 }
-test('opening and editing never preview; a completed Short hold quotes and submits once', async () => {
+test('opening and editing never preview; a completed Short hold builds and submits once', async () => {
   const { create, requests, calls } = harness();
   const session = create();
   const stop = session.start(() => {}, true);
@@ -380,10 +390,7 @@ test('opening and editing never preview; a completed Short hold quotes and submi
     await Promise.all([session.hold(), session.hold()]);
     assert.equal(requests.length, 1);
     assert.equal(requests[0].side, 'short');
-    assert.deepEqual(
-      calls.filter((x) => ['build', 'wallet', 'send'].includes(x)),
-      ['build', 'wallet', 'send'],
-    );
+    assert.deepEqual(calls, ['account', 'build', 'wallet', 'send', 'signature']);
   } finally {
     stop();
   }
@@ -433,6 +440,92 @@ for (const marginMode of ['isolated', 'cross'] as const)
           }
         });
       }
+for (const estimate of ['changed', 'unavailable', 'late', 'partial', 'full', 'failed'])
+  test('one hold closes reduce-only with estimate ' + estimate, async () => {
+    const { api, calls, state } = harness();
+    state.accounts[0].positions = [{ symbol: 'BTC', basePositionLots: '100', positionSequenceNumber: '5' }];
+    const close = { lots: 100, sequence: '5', positionLots: '100' };
+    const make = (i: Intent) => {
+      assert.equal(i.reduceOnly, true);
+      assert.deepEqual(i.close, close);
+      const result = response({ ...i, notionalUsd: '500' });
+      Object.assign(result.preview, { close, reduceOnly: true, projectedFreeMarginUsd: null });
+      return result;
+    };
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.preview = async (i) => {
+      if (estimate === 'unavailable') throw Error('Preview offline');
+      if (estimate === 'late') await delayed;
+      return make(i);
+    };
+    api.build = async (i) => {
+      calls.push('build');
+      const result = make(i);
+      result.preview.projectedGrossLeverage = 0;
+      return result;
+    };
+    const session = new Session(
+      market,
+      authority,
+      api,
+      {
+        ...rpc,
+        sendRawTransaction: async () => {
+          calls.push('send');
+          throw Error('ambiguous');
+        },
+      },
+      async (tx) => {
+        calls.push('wallet');
+        tx.signatures[0].fill(4);
+        return tx;
+      },
+      true,
+    );
+    const stop = session.start(() => {});
+    try {
+      await sleep(0);
+      session.edit({
+        ...draft,
+        side: 'short',
+        orderType: 'market',
+        marginMode: 'cross',
+        closing: { ...close, percent: 100, subaccountIndex: 0 },
+      });
+      await sleep(350);
+      assert.equal(session.state.stage, 'ready');
+      assert.equal(!!session.state.quote, !['unavailable', 'late'].includes(estimate));
+      if (['partial', 'full', 'failed'].includes(estimate)) {
+        state.confirmation = estimate === 'failed' ? 'failed' : 'finalized';
+        if (estimate === 'full') state.accounts[0].positions = [];
+        if (estimate === 'partial') state.accounts[0].positions[0].basePositionLots = '25';
+      } else state.confirmation = null;
+      const held = session.hold();
+      release();
+      await held;
+      assert.equal(
+        session.state.outcome,
+        estimate === 'failed'
+          ? 'failed'
+          : estimate === 'full' || estimate === 'partial'
+            ? 'placed'
+            : 'confirming',
+      );
+      assert.equal(session.state.remainingLots, estimate === 'full' ? 0 : estimate === 'partial' ? 25 : 100);
+      assert.equal(session.state.quote, undefined);
+      assert.deepEqual(
+        calls,
+        ['account', 'build', 'wallet', 'send', 'signature'],
+        session.state.notice ?? session.state.error,
+      );
+    } finally {
+      stop();
+    }
+  });
+
 test('unknown and failed sends never display success or resubmit', async () => {
   for (const confirmation of [null, 'failed'] as const) {
     const { state, create, calls } = harness();
@@ -457,79 +550,42 @@ const protectedDraft: Draft = {
   takeProfit: { value: '4', unit: '%' },
   stopLoss: { value: '4', unit: '%' },
 };
-test('T21 T22 T27 T30 T31 T34 T36 T37 · real session ordering, pending recovery and single flight', async () => {
+test('T21–T37 · one build, immutable exits, cancellation, and pending recovery', async () => {
   for (const variant of [
     'unsupported',
-    'stale',
+    'interrupted',
     'unchanged',
     'changed',
     'closed',
     'simulation',
     'mismatch',
-    'missingPreview',
   ]) {
     const { state, api, calls, requests, create } = harness();
     const session = create();
     const stop = session.start(() => {});
     await sleep(0);
-    const build = api.build,
-      preview = api.preview;
-    api.preview = async (i) => {
-      const r = await preview(i);
-      if (i.takeProfit && variant === 'unsupported') throw Error('ATTACHED_EXITS_UNSUPPORTED');
-      if (i.takeProfit && variant === 'missingPreview') r.preview.protection = 'none';
-      if (variant === 'stale' && i.marginUsdc === '100') await sleep(430);
-      return r;
-    };
+    const build = api.build;
     api.build = async (i) => {
-      const r = await build(i);
-      if (variant === 'closed') await sleep(15);
+      if (variant === 'unsupported') throw Error('ATTACHED_EXITS_UNSUPPORTED');
       if (variant === 'simulation') throw Error('SIMULATION_FAILED_REFRESH');
+      const r = await build(i);
       if (variant === 'changed') r.preview.projectedGrossLeverage = 6;
       if (variant === 'mismatch') r.preview.protection = 'none';
       return r;
     };
     session.edit(protectedDraft);
-    await sleep(340);
-    assert.equal(requests.length, 0);
-    assert.equal(session.state.stage, 'ready');
     const first = session.hold();
+    if (variant === 'interrupted') session.interrupt();
+    if (variant === 'closed') stop();
     await session.hold();
-    if (variant === 'stale') {
-      await sleep(5);
-      session.interrupt();
-      session.edit({ ...protectedDraft, isolated: '200' });
-      await first;
-      assert.equal(session.state.quote, undefined);
-      assert.equal(session.state.draft.isolated, '200');
-      assert.ok(!calls.includes('build'));
-      stop();
-      continue;
-    }
-    if (variant === 'closed') {
-      await sleep(2);
-      stop();
-    }
     await first;
-    assert.deepEqual(requests, [L, P]);
-    if (variant === 'unsupported' || variant === 'missingPreview') {
-      assert.ok(session.state.error);
-      assert.ok(!calls.includes('build'));
+    assert.ok(!calls.includes('preview'));
+    if (variant === 'unsupported' || variant === 'simulation') {
+      assert.match(session.state.notice!, /UNSUPPORTED|SIMULATION/);
       assert.equal(session.state.draft.takeProfit.value, '4');
-      stop();
-      continue;
-    }
-    assert.equal(calls.filter((e) => e === 'build').length, 1);
-    if (variant !== 'unchanged') assert.ok(!calls.includes('wallet'));
+    } else assert.deepEqual(requests, [P]);
     if (variant === 'unchanged' || variant === 'changed') {
-      if (variant === 'changed') {
-        assert.ok(!calls.includes('wallet'));
-        await session.hold();
-      }
-      await sleep(8);
-      assert.equal(calls.filter((e) => e === 'wallet').length, 1);
-      assert.equal(calls.filter((e) => e === 'send').length, 1);
-      assert.equal(calls.at(-1), 'signature');
+      assert.deepEqual(calls, ['account', 'build', 'wallet', 'send', 'signature']);
       stop();
       const reopened = create();
       const dismiss = reopened.start(() => {});
@@ -541,8 +597,8 @@ test('T21 T22 T27 T30 T31 T34 T36 T37 · real session ordering, pending recovery
       assert.equal(reopened.state.stage, 'editing');
       dismiss();
     } else {
-      assert.equal(calls.at(-1), 'account');
       assert.ok(!calls.includes('wallet'));
+      assert.ok(!calls.includes('send'));
       stop();
     }
   }
@@ -570,12 +626,12 @@ test('T05 T11 T28 T34 T35 · blocked, recovery, server refusals and unsigned res
     'PROTECTION_EXPOSURE',
     'timeout',
   ]) {
-    api.preview = async () => {
+    api.build = async () => {
       throw Error(reason);
     };
     session.edit(protectedDraft);
     await session.hold();
-    assert.equal(session.state.error, reason);
+    assert.equal(session.state.notice, reason);
     assert.equal(session.state.quote, undefined);
   }
   assert.ok(!calls.includes('build'));
@@ -652,83 +708,42 @@ test('T11 - fresh backing covers the tier and fee reserve, including resting lot
   a.availableMarginUsd = 72;
   review(response(S), S, { ...market, limits }, s);
 });
-test('T28 · final rechecks slot, reservation and cross exposure before wallet and after signing', async () => {
-  for (const variant of [
-    'stale',
-    'position',
-    'reservation',
-    'during',
-    'funds',
-    'duringFunds',
-    'duringSave',
-  ]) {
-    const { state, api, calls } = harness();
-    let head = 810;
-    if (variant === 'duringSave') {
-      const save = api.save;
-      api.save = async (r) => {
-        const undo = await save(r);
-        head = 855;
-        return undo;
-      };
-    }
-    const build = api.build;
-    api.build = async (i) => {
-      const b = await build(i);
-      b.preview.projectedGrossLeverage = 7;
-      return b;
-    };
+test('T28 · a moving slot cannot expire a valid transaction, but blockhash expiry prevents dispatch', async () => {
+  for (const expire of [false, true]) {
+    const { api, calls } = harness();
+    let height = 900;
     const session = new Session(
       market,
       authority,
       api,
       {
         ...rpc,
-        getSlot: async () => head,
+        getBlockHeight: async () => height,
+        getSlot: async () => 99999,
         sendRawTransaction: async () => {
           calls.push('send');
-          throw Error();
+          throw Error('ambiguous');
         },
       },
       async (tx) => {
         calls.push('wallet');
-        tx.signatures[0].fill(3);
-        if (variant === 'duringFunds') state.accounts[0].availableMarginUsd = 0.01;
-        else if (variant !== 'duringSave') head = 855;
+        tx.signatures[0].fill(4);
+        if (expire) height = 1001;
         return tx;
       },
     );
     const stop = session.start(() => {});
-    await sleep(2);
-    state.accounts[0].positions = [{ symbol: 'BTC', basePositionLots: '-100' }];
-    session.edit(
-      ['position', 'funds', 'duringFunds'].includes(variant)
-        ? { ...draft, orderType: 'market', marginMode: 'cross', cross: '100' }
-        : protectedDraft,
-    );
-    await sleep(370);
+    await sleep(0);
+    session.edit(protectedDraft);
     await session.hold();
-    assert.ok(session.state.final?.changed);
-    if (variant === 'stale') {
-      head = 855;
-      state.slot = 855;
-      state.head = 855;
-    }
-    if (variant === 'funds') state.accounts[0].availableMarginUsd = 0.01;
-    if (variant === 'position') state.accounts[0].positions = [];
-    if (variant === 'reservation') state.pending = null;
-    await session.hold();
-    assert.equal(calls.includes('wallet'), variant.startsWith('during'));
-    assert.equal(await api.load(), null);
-    if (variant === 'during' || variant === 'duringSave')
-      assert.deepEqual(session.state.draft, protectedDraft);
-    if (variant.endsWith('unds')) assert.match(session.state.notice!, /Insufficient cross/);
-    assert.ok(!calls.includes('send'));
+    assert.equal(calls.includes('send'), !expire);
+    if (expire) assert.equal(await api.load(), null);
+    else assert.deepEqual(calls, ['account', 'build', 'wallet', 'send', 'signature']);
     stop();
   }
 });
 test('T41 · failed or regressing account on edit hides previous protection and available funds', async () => {
-  for (const stale of ['slot', 'read', 'preview']) {
+  for (const stale of ['slot', 'read', 'build']) {
     const { api, state, create } = harness();
     api.load = async () => ({
       signature: 'a',
@@ -754,11 +769,11 @@ test('T41 · failed or regressing account on edit hides previous protection and 
     assert.equal(session.state.available, 900);
     session.edit({ ...draft, marginMode: 'cross', cross: '' });
     assert.equal(session.state.available, 1250);
+    api.build = async () => {
+      throw Error('STALE_SNAPSHOT');
+    };
     if (stale === 'slot') state.slot--;
-    else if (stale === 'preview')
-      api.preview = async () => {
-        throw Error('STALE_SNAPSHOT');
-      };
+    else if (stale === 'build') state.pending = { kind: 'order', expiry: 1000 };
     else
       api.read = async () => {
         throw Error('Offline');
@@ -811,4 +826,101 @@ test('T37 · legacy protected receipt survives additional attempts and remains s
   session.edit({ ...draft, marginMode: 'cross', cross: '' });
   assert.equal(session.state.available, 1250);
   stop();
+});
+test('Close result requires the exact account and position and reports remaining size', () => {
+  const state = snapshot(),
+    receipt = { signature: 'sig', symbol: 'BTC', lots: 8, index: 0, protected: false };
+  const close = { sequence: '5', lots: 8, positionLots: '8', subaccountIndex: 0, percent: 100 };
+  for (const [size, expected] of [
+    ['8', 8],
+    ['3', 3],
+    ['0', 0],
+    ['-2', undefined],
+    ['9', undefined],
+  ] as const) {
+    state.accounts[0].positions = [{ symbol: 'BTC', basePositionLots: size, positionSequenceNumber: '5' }];
+    assert.equal(remainingCloseLots(state, receipt, close), expected);
+  }
+  state.accounts[0].positions = [{ symbol: 'BTC', basePositionLots: '3', positionSequenceNumber: '6' }];
+  assert.equal(remainingCloseLots(state, receipt, close), undefined);
+  state.accounts[0].positions = [];
+  assert.equal(remainingCloseLots(state, receipt, close), 0);
+  assert.equal(remainingCloseLots(state, { ...receipt, index: 1 }, close), undefined);
+});
+test('Solana retry defaults, explicit rejection rollback and uncertain receipt recovery', async () => {
+  const built = response(P);
+  for (const mode of ['accepted', 'preflight', 'timeout']) {
+    const events: string[] = [];
+    const signature = bs58.encode(new Uint8Array(64).fill(3));
+    const reason =
+      mode === 'preflight'
+        ? new SendTransactionError({
+            action: 'simulate',
+            signature: '',
+            transactionMessage: 'Transaction simulation failed: Blockhash not found',
+          })
+        : new Error('timeout');
+    const send = signAndDispatch(
+      built,
+      authority,
+      {
+        ...rpc,
+        sendRawTransaction: async (_, opts) => {
+          events.push('send');
+          assert.deepEqual(opts, { preflightCommitment: 'confirmed' });
+          if (mode !== 'accepted') throw reason;
+          return signature;
+        },
+      },
+      async (tx) => {
+        tx.signatures[0].fill(3);
+        return tx;
+      },
+      () => true,
+      async () => {
+        events.push('persist');
+        return async () => {
+          events.push('rollback');
+        };
+      },
+      (sig) => {
+        assert.equal(sig, signature);
+        events.push('track');
+      },
+    );
+    if (mode === 'accepted') await send;
+    else
+      await assert.rejects(
+        send,
+        (e) =>
+          e instanceof Error &&
+          e.cause === reason &&
+          e instanceof PreflightRejected === (mode === 'preflight'),
+      );
+    assert.deepEqual(events, ['persist', 'send', mode === 'preflight' ? 'rollback' : 'track']);
+  }
+});
+test('Read signature after blockhash expiry before deciding whether it landed', async () => {
+  for (const confirmation of [null, 'finalized', 'failed']) {
+    const events: string[] = [];
+    for await (const s of finalizedUpdates(
+      {
+        ...rpc,
+        getBlockHeight: async () => {
+          events.push('height');
+          return 1001;
+        },
+      },
+      1000,
+      async () => {
+        events.push('status');
+        return { ...snapshot(), confirmation };
+      },
+      () => true,
+    )) {
+      events.push(String(s.confirmation));
+      break;
+    }
+    assert.deepEqual(events, confirmation ? ['height', 'status', confirmation] : ['height', 'status']);
+  }
 });

@@ -9,6 +9,13 @@ import type { Build, Preview, Snapshot } from './review';
 import type { Client } from './session';
 
 const explanations: Record<string, string> = {
+  POSITION_CHANGED: 'Your position changed. Reopen it to check the size.',
+  EXITS_CHANGED: 'Your exits changed. Reopen the position to see the latest prices.',
+  EXIT_CONFLICT: 'This position has separate or linked exits. Check Open orders.',
+  EXITS_UNCHANGED: 'Change a price or clear an exit.',
+  OFF_TICK: 'Choose a valid trigger price for this market.',
+  MARK_UNAVAILABLE: 'Waiting for a current mark price.',
+  ORDER_CHANGED: 'This order changed. Refresh your orders and review the remaining amount.',
   ATTACHED_EXITS_UNSUPPORTED: 'Attached exits unsupported. No order placed. Your exits are still here.',
   INTENT_PENDING: 'Pending Phoenix request. Wait for account reconciliation.',
   SIMULATION_FAILED_REFRESH: 'Phoenix couldn’t process this order. No order was placed.',
@@ -20,7 +27,7 @@ const explanations: Record<string, string> = {
   INSUFFICIENT_ALLOCATION: 'Check withdrawable USDC and allow for fees. Reduce leverage.',
   LEVERAGE_TIER: 'Reduce leverage or size. Resting orders count toward the tier.',
 };
-async function call<T>(path: string, body?: Intent): Promise<T> {
+export async function call<T>(path: string, body?: Intent | Record<string, unknown>): Promise<T> {
   const response = await fetchWithTimeout(
     resolveApiBaseUrl() + PHOENIX_API_PATH + '/v2/' + path,
     body
@@ -33,9 +40,15 @@ async function call<T>(path: string, body?: Intent): Promise<T> {
   ).catch(() => {
     throw Error('Phoenix offline or timed out. Check account.');
   });
+  if (path.includes('/exit-setup/') && response.status === 404)
+    throw Error('TP/SL is unavailable right now.');
   const data = await response.json();
   if (!response.ok) {
     const code = String(data?.code ?? '');
+    if (path === 'exits' && code === 'INVALID_INPUT')
+      throw Error('Phoenix couldn’t accept this TP/SL request.');
+    if (path === 'exits' && code === 'RENT_CHANGED')
+      throw Error('Setup cost changed. Reopen TP/SL to check the amount.');
     throw Error(
       explanations[code] ??
         (/^[A-Z_]+$/.test(code)

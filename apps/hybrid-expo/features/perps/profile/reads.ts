@@ -4,7 +4,7 @@ import { PHOENIX_API_PATH, fetchPhoenixMarket } from '../phoenix.api';
 import { parseDiscovery } from '../discovery/model';
 import { requestCatalog } from '../discovery/useDiscovery';
 import { verifyListing } from '../detail';
-import type { Account, Performance, Page, Range, EventRow } from './contract';
+import type { Account, Page, EventRow } from './contract';
 import type { Markets } from './model';
 
 class Expired extends Error {}
@@ -41,26 +41,17 @@ export async function account(owner: string, signal: AbortSignal) {
     throw Error();
   return data;
 }
-export async function performanceRead(owner: string, period: Range, signal: AbortSignal) {
-  const data = await read<Performance>(owner, '/performance?period=' + period, signal);
-  if (
-    data.scope !== 'authority' ||
-    data.period !== period ||
-    !Array.isArray(data.points) ||
-    !data.coverage?.flight ||
-    !data.effective
-  )
-    throw Error();
-  return data;
-}
-type Result<T> = { value?: T; failed?: boolean; loading?: boolean; at?: number };
+type Result<T> = { background?: boolean; value?: T; failed?: boolean; loading?: boolean; at?: number };
 export function useRead<T>(enabled: boolean, epoch: number, load: (signal: AbortSignal) => Promise<T>) {
   const [result, set] = useState<Result<T>>({});
   const [attempt, bump] = useState(0);
+  const silent = useRef(false);
   useLayoutEffect(() => {
     if (!enabled) return;
     const ctrl = new AbortController();
-    set((prev) => ({ ...prev, loading: true, failed: false }));
+    const background = silent.current;
+    silent.current = false;
+    set((prev) => ({ ...prev, background, loading: true, failed: false }));
     void load(ctrl.signal).then(
       (value) => {
         if (!ctrl.signal.aborted) set({ value, at: Date.now() });
@@ -71,7 +62,14 @@ export function useRead<T>(enabled: boolean, epoch: number, load: (signal: Abort
     );
     return () => ctrl.abort();
   }, [load, enabled, epoch, attempt]);
-  return { ...result, retry: useCallback(() => bump((n) => n + 1), []) };
+  return {
+    ...result,
+    retry: useCallback(() => bump((n) => n + 1), []),
+    renew: useCallback(() => {
+      silent.current = true;
+      bump((n) => n + 1);
+    }, []),
+  };
 }
 export type Source = { symbol?: string; marketId?: string };
 export function useMarkets(data: Account | undefined, source: Source, enabled: boolean, epoch: number) {
@@ -89,17 +87,30 @@ export function useMarkets(data: Account | undefined, source: Source, enabled: b
   const { symbol, marketId } = source;
   useLayoutEffect(() => {
     if (!enabled) return;
-    set(new Map());
-    if (symbols === '[]') return;
+    if (symbols === '[]') {
+      set(new Map());
+      return;
+    }
     const ctrl = new AbortController(),
       signal = ctrl.signal;
     let timer: ReturnType<typeof setTimeout>;
+    function retainStale(missing: string[], next: Markets) {
+      set((previous) => {
+        const merged = new Map(next);
+        for (const name of missing) {
+          const last = previous.get(name);
+          if (last && last.id === ids.current.get(name)) merged.set(name, { ...last, stale: true });
+        }
+        return merged;
+      });
+    }
     async function load() {
       try {
         const catalog = parseDiscovery(await requestCatalog(signal));
         // A future observation must never mature in memory while config loads.
         const received = Date.now();
         const next: Markets = new Map();
+        const failed: string[] = [];
         await Promise.all(
           (JSON.parse(symbols) as string[]).map(async (name) => {
             const route = name + '-PERP',
@@ -117,15 +128,15 @@ export function useMarkets(data: Account | undefined, source: Source, enabled: b
               ids.current.set(name, listing.id);
               next.set(name, { ...listing, receivedAt: received, precision: market.precision });
             } catch {
-              /* Keep other markets usable. */
+              failed.push(name);
             }
           }),
         );
-        if (!signal.aborted) set(next);
+        if (!signal.aborted) retainStale(failed, next);
       } catch {
-        if (!signal.aborted) set(new Map());
+        if (!signal.aborted) retainStale(JSON.parse(symbols), new Map());
       }
-      if (!signal.aborted) timer = setTimeout(load, 20000);
+      if (!signal.aborted) timer = setTimeout(load, 12000);
     }
     void load();
     return () => {
