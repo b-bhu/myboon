@@ -196,3 +196,34 @@ test('Wallet integrates presets, snaps in the padded travel span and cancels dra
   assert.deepEqual(events, [0, 50, 100, -1]);
   act(() => tree.unmount());
 });
+
+test('integrated privacy removes derived progress but keeps tap, pan and adjustment available', () => {
+  const { default: Slider } = load();
+  const changes: number[] = [];
+  const render = (maskValue: boolean) => React.createElement(Slider, {
+    min: 0, max: 100, step: 1, value: 63, integrated: true, maskValue,
+    formatLabel: () => '63%',
+    onChange: (value: number) => changes.push(value),
+  });
+  let tree!: ReturnType<typeof create>;
+  act(() => { tree = create(render(false)); });
+  const detector = () => tree.root.findByType('GestureDetector' as never);
+  act(() => detector().props.children.props.onLayout({ nativeEvent: { layout: { width: 404 } } }));
+  const width = () => tree.root.findByType('AnimatedView' as never).props.style.at(-1).width;
+  assert.equal(width(), 285);
+  act(() => tree.update(render(true)));
+  assert.equal(width(), 96);
+  assert.doesNotMatch(JSON.stringify(tree.toJSON()), /63%|"now":63/);
+  const adjustable = tree.root.findByProps({ accessibilityRole: 'adjustable' });
+  act(() => adjustable.props.onAccessibilityAction({ nativeEvent: { actionName: 'increment' } }));
+  const [pan, tap] = detector().props.gesture;
+  act(() => tap.onEnd({ x: 106 }, true));
+  act(() => {
+    pan.onStart();
+    pan.onUpdate({ x: 224 });
+    pan.onEnd({}, true);
+    pan.onFinalize({}, true);
+  });
+  assert.deepEqual(changes, [1, 10, 50]);
+  act(() => tree.unmount());
+});

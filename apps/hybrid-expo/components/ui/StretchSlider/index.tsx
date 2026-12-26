@@ -40,6 +40,8 @@ export type StretchSliderProps = {
   onEnd?: (value: number) => void;
   onCancel?: () => void;
   integrated?: boolean;
+  /** Hide derived sizing feedback, keeping explicit integrated shortcuts usable. */
+  maskValue?: boolean;
   compactLabel?: string;
   trailingDecoration?: React.ReactNode;
 };
@@ -56,13 +58,15 @@ export default function StretchSlider({
   onEnd,
   onCancel,
   integrated = false,
+  maskValue = false,
   compactLabel,
   trailingDecoration,
 }: StretchSliderProps) {
   const [width, setWidth] = useState(0);
   const travel = Math.max(0, width - (integrated ? 104 : compactLabel ? 96 : 30));
+  const masked = integrated && maskValue;
   const current = integrated
-    ? Math.max(min, Math.min(max, value))
+    ? Math.max(min, Math.min(max, masked ? min : value))
     : normalizeSliderValue(value, min, max, step);
   const progress = useSharedValue(max > min ? (current - min) / (max - min) : 0);
   const preset = useSharedValue(-1);
@@ -70,13 +74,18 @@ export default function StretchSlider({
   const claimed = useSharedValue(false);
   const haptics = useInteractionHaptics(!disabled);
   useEffect(() => {
+    if (masked) {
+      preset.value = -1;
+      progress.value = 0;
+      return;
+    }
     if (integrated && claimed.value) return;
     if (integrated && Math.abs(preset.value - current) < 0.02) {
       preset.value = -1;
       return;
     }
     progress.value = max > min ? (current - min) / (max - min) : 0;
-  }, [current, max, min, progress, integrated, claimed, preset]);
+  }, [current, max, min, progress, integrated, claimed, preset, masked]);
   const sendChange = useCallback(
     (next: number) => {
       onChange(next);
@@ -235,6 +244,8 @@ export default function StretchSlider({
           style={{ height: 36, borderRadius: 18, backgroundColor: '#031F2C', justifyContent: 'center' }}
         >
           <Animated.View
+            // Detach the previous native animation when switching to a fixed private fill.
+            key={masked ? 'masked' : 'interactive'}
             pointerEvents="none"
             style={[
               styles.fill,
@@ -251,10 +262,10 @@ export default function StretchSlider({
                 paddingLeft: 14,
                 paddingRight: 18,
               },
-              integratedFill,
+              masked ? { width: 96 } : integratedFill,
             ]}
           >
-            <Text style={{ color: '#031F2C', fontWeight: '700' }}>{formatLabel(value)}</Text>
+            <Text style={{ color: '#031F2C', fontWeight: '700' }}>{masked ? '••••' : formatLabel(value)}</Text>
             <View
               style={{
                 width: 4,
@@ -305,7 +316,9 @@ export default function StretchSlider({
             accessible
             accessibilityRole="adjustable"
             accessibilityLabel="Percentage of spendable balance"
-            accessibilityValue={{ min, max, now: current, text: formatLabel(value) }}
+            accessibilityValue={
+              masked ? { text: 'Percentage hidden' } : { min, max, now: current, text: formatLabel(value) }
+            }
             accessibilityActions={accessibilityActions}
             onAccessibilityAction={onAccessibilityAction}
             style={{ width: 76, height: 36 }}
