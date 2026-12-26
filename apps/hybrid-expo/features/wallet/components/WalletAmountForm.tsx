@@ -5,6 +5,8 @@ import { AmountKeypad, type AmountInputHandle } from '@/components/ui/AmountInpu
 // The pair, shortcuts, disclosure, keypad and primary target are siblings. Keep
 // the keypad out of the amount column even when the secondary field is focused.
 export function WalletAmountForm({
+  divider,
+  picker,
   first,
   second,
   sizing,
@@ -13,6 +15,8 @@ export function WalletAmountForm({
   editing,
   primary,
 }: {
+  divider?: ReactNode;
+  picker?: ReactNode;
   first: ReactNode;
   second: ReactNode;
   sizing: ReactNode;
@@ -33,16 +37,39 @@ export function WalletAmountForm({
   };
   return (
     <View>
-      <View style={{ borderRadius: 18, backgroundColor: '#031F2C' }}>
-        <View style={row}>{first}</View>
-        <View style={[row, { borderTopWidth: 1, borderTopColor: '#185A70' }]}>{second}</View>
-      </View>
-      <View style={{ marginTop: short ? 3 : 5 }}>{sizing}</View>
-      {facts}
-      {editing && (
-        <AmountKeypad walletHeight={height} disabled={false} onKey={(key) => editor.current?.pressKey(key)} />
+      {picker ?? (
+        <>
+          <View style={{ borderRadius: 18, backgroundColor: '#031F2C' }}>
+            <View style={row}>{first}</View>
+            <View style={[row, { borderTopWidth: 1, borderTopColor: '#185A70' }]}>{second}</View>
+            {divider && (
+              <View
+                pointerEvents="box-none"
+                style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}
+              >
+                {divider}
+              </View>
+            )}
+          </View>
+          <View style={{ marginTop: short ? 3 : 5 }}>{sizing}</View>
+        </>
       )}
-      {primary(height <= 720 ? 54 : 58)}
+      <View
+        pointerEvents={picker ? 'none' : 'auto'}
+        aria-hidden={!!picker}
+        importantForAccessibility={picker ? 'no-hide-descendants' : 'auto'}
+        style={{ opacity: picker ? 0.3 : 1 }}
+      >
+        {facts}
+        {editing && (
+          <AmountKeypad
+            walletHeight={height}
+            disabled={!!picker}
+            onKey={(key) => editor.current?.pressKey(key)}
+          />
+        )}
+        {primary(height <= 720 ? 54 : 58)}
+      </View>
     </View>
   );
 }
