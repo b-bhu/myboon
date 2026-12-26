@@ -1,25 +1,8 @@
-/**
- * useMeteoraPoolsMeta — fee tier, current price and token symbols per
- * pool for the Meteora positions view (issue #1156).
- *
- * The list counterpart of `useMeteoraPool` (which handles one address for
- * the Manage sheet): wraps `meteoraClient.getPool` and hands the view a
- * Map keyed by pool address, one call per distinct address. Addresses
- * already held or in flight are never asked again, so the same pool is
- * fetched once even as the positions list reloads.
- *
- * A pool whose call is still running — or that failed — is simply absent
- * from the Map: the view shows only the "{n} pos" header line, the bar has
- * no marker and no why line (#1156). No retry control is added; if a later
- * positions load introduces a new pool address, that address is fetched
- * once. Meteora's own data-client cache covers repeats beyond that.
- */
-
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { meteoraClient } from '@/features/meteora/meteora.client';
+import { MeteoraDataApiClient } from '@myboon/shared/meteora/data-api';
 import type { MeteoraPoolDetail } from '@myboon/shared/meteora';
-
 import type { MeteoraPoolMeta } from './meteora-positions-view';
 
 /** The facts the view reads off one pool detail. */
@@ -36,46 +19,92 @@ function toMeteoraPoolMeta(detail: MeteoraPoolDetail): MeteoraPoolMeta {
   };
 }
 
-const EMPTY: ReadonlyMap<string, MeteoraPoolMeta> = new Map();
+export type PoolDetailStatus = { state: 'loading' } | { state: 'failed'; retry: () => void };
 
-export function useMeteoraPoolsMeta(addresses: readonly string[]): ReadonlyMap<string, MeteoraPoolMeta> {
-  const [metas, setMetas] = useState<ReadonlyMap<string, MeteoraPoolMeta>>(EMPTY);
-  const heldRef = useRef<Set<string>>(new Set());
-  const flightRef = useRef<Set<string>>(new Set());
+/** The Positions tab (#1156) omits unavailable markers and has no retry control. */
+export function useMeteoraPoolsMeta(addresses: readonly string[]) {
+  return usePoolDetails(addresses).meta;
+}
 
-  // The effect keys on the address set itself, not on the caller's array
-  // identity — the view rebuilds that array every render, and only a real
-  // change to the set (a pool gained or lost) may start work.
-  const key = addresses.filter((address) => address.length > 0).join('\u0000');
+/** Only the asset split needs strict token identity and an explicit recovery path. */
+export function useMeteoraSplitDetails(addresses: readonly string[], owner: string) {
+  return usePoolDetails(addresses, owner);
+}
+
+function usePoolDetails(addresses: readonly string[], owner?: string) {
+  const strict = owner !== undefined;
+  const key = JSON.stringify([...new Set(addresses.filter(Boolean))].sort());
+  const required = useMemo(() => JSON.parse(key) as string[], [key]);
+  const [meta, setMeta] = useState<ReadonlyMap<string, MeteoraPoolMeta>>(new Map());
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  const pending = useRef(new Map<string, symbol>());
+  const previousOwner = useRef(owner);
+
+  useLayoutEffect(() => {
+    // Successful public facts survive navigation. Failures and pending readers
+    // belong only to the visit that still needs them.
+    const changed = previousOwner.current !== owner;
+    previousOwner.current = owner;
+    for (const address of pending.current.keys()) {
+      if (changed || !required.includes(address)) pending.current.delete(address);
+    }
+    setFailed((prev) => {
+      const remaining = [...prev].filter((address) => !changed && required.includes(address));
+      return remaining.length === prev.size ? prev : new Set(remaining);
+    });
+  }, [owner, required]);
+
+  const read = useCallback(async (address: string, client: MeteoraDataApiClient) => {
+    if (pending.current.has(address)) return;
+    const request = Symbol();
+    pending.current.set(address, request);
+    try {
+      const { data, freshness } = await client.getPool(address, { requireTokenIdentity: strict });
+      if (pending.current.get(address) !== request) return;
+      if (data.address !== address || !data.approvedByMeteora ||
+          (freshness.state !== 'live' && freshness.state !== 'fresh')) {
+        throw new Error('Unusable pool details');
+      }
+      const value = toMeteoraPoolMeta(data);
+      setMeta((prev) => new Map(prev).set(address, value));
+    } catch {
+      if (pending.current.get(address) === request) setFailed((prev) => new Set(prev).add(address));
+    } finally {
+      if (pending.current.get(address) === request) pending.current.delete(address);
+    }
+  }, [strict]);
 
   useEffect(() => {
-    if (key === '') return undefined;
-    for (const address of key.split('\u0000')) {
-      if (heldRef.current.has(address) || flightRef.current.has(address)) continue;
-      flightRef.current.add(address);
-      meteoraClient
-        .getPool(address)
-        .then((result) => {
-          if (result.data.address !== address || result.freshness.state === 'stale') return;
-          // Pool facts are address-keyed global data: a landing that races
-          // a set change is still true for this address, so it always
-          // arrives — a dropped success here would leave that pool's meta
-          // missing with nothing to fill it later.
-          heldRef.current.add(address);
-          setMetas((prev) =>
-            prev.has(address) ? prev : new Map(prev).set(address, toMeteoraPoolMeta(result.data)),
-          );
-        })
-        .catch(() => {
-          // Failure keeps the address absent: "{n} pos" only, no marker,
-          // no why line. No retry control (#1156).
-        })
-        .finally(() => {
-          flightRef.current.delete(address);
-        });
+    for (const address of required) {
+      if (!meta.has(address) && !failed.has(address)) void read(address, meteoraClient);
     }
-    return undefined;
-  }, [key]);
+  }, [owner, required, meta, failed, read]);
 
-  return metas;
+  const missing = required.filter((address) => !meta.has(address));
+  const loading = missing.some((address) => !failed.has(address));
+  const currentRetry = useRef<(() => void) | null>(null);
+  // A retained press must not cross an owner, lens or pool-set change. Consume
+  // the callback immediately so two taps in one frame start only one batch.
+  const retry = useCallback(() => {
+    if (!owner || currentRetry.current !== retry) return;
+    currentRetry.current = null;
+    const client = new MeteoraDataApiClient();
+    const batch = required.filter((address) => failed.has(address));
+    setFailed((prev) => {
+      const remaining = new Set(prev);
+      for (const address of batch) remaining.delete(address);
+      return remaining;
+    });
+    for (const address of batch) void read(address, client);
+  }, [owner, required, failed, read]);
+
+  useLayoutEffect(() => {
+    currentRetry.current = retry;
+    return () => { currentRetry.current = null; };
+  }, [retry]);
+
+  const status: PoolDetailStatus | undefined = loading
+    ? { state: 'loading' }
+    : missing.length ? { state: 'failed', retry } : undefined;
+  return { meta, status };
 }

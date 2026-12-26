@@ -9,7 +9,8 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import { walletSummaryFixture } from '@myboon/shared/wallet-summary';
-import type { Holding, WalletHoldings } from '@myboon/shared/wallet-summary';
+import type { Holding, WalletHoldings, WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
+import { MeteoraDataApiClient } from '@myboon/shared/meteora/data-api';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -51,7 +52,16 @@ type Props = {
   evm?: string | null;
 };
 
-function load(reconcile = assetOwnership) {
+type PoolReads = {
+  fetch: typeof fetch;
+  positions: WalletMeteoraPosition[] | null;
+  hasMore?: boolean;
+  loading?: boolean;
+  error?: string;
+  stale?: boolean;
+};
+
+function load(reconcile = assetOwnership, pools?: PoolReads) {
   let positionRetries = 0;
   const calls: { pages: unknown[]; selected: string[]; tokens: number; opened: string[]; toggled: number; releases: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[]; trayProps: Record<string, unknown>[]; assetProps: Record<string, unknown>[] } = {
     pages: [],
@@ -144,17 +154,43 @@ function load(reconcile = assetOwnership) {
       },
     },
     '../app-view/useMeteoraPositions': {
-      useMeteoraPositions: () => ({
-        positions: [],
+      useMeteoraPositions: (owner: string | null) => ({
+        positions: pools ? owner ? pools.positions : null : [],
         totalPools: 0,
-        hasMore: false,
-        loading: false,
-        error: null,
+        hasMore: pools?.hasMore ?? false,
+        loading: pools?.loading ?? false,
+        error: pools?.error ?? null,
         retry: () => { positionRetries++; },
       }),
     },
-    '../app-view/useMeteoraPoolsMeta': { useMeteoraPoolsMeta: () => new Map() },
+    '../app-view/useMeteoraPoolsMeta': {
+      useMeteoraPoolsMeta: () => new Map(),
+      useMeteoraSplitDetails: () => ({ meta: new Map() }),
+    },
   };
+  if (pools) {
+    // Use the real client and its URL cache for both the shared and retry reads.
+    class Client extends MeteoraDataApiClient {
+      constructor() {
+        super({ fetch: pools!.fetch, maxRetries: 0 });
+      }
+      override async getPool(...args: Parameters<MeteoraDataApiClient['getPool']>) {
+        const result = await super.getPool(...args);
+        if (pools!.stale) result.freshness.state = 'stale';
+        return result;
+      }
+    }
+    mocks['@myboon/shared/meteora/data-api'] = { MeteoraDataApiClient: Client };
+    mocks['@/features/meteora/meteora.client'] = { meteoraClient: new Client() };
+    for (const file of ['../app-view/useMeteoraPoolsMeta.ts', './AssetHoldings.tsx']) {
+      const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+      });
+      const exports = {};
+      runInNewContext(code.outputText, { exports, React, require: (id: string) => mocks[id] });
+      mocks[file.replace(/\.tsx?$/, '')] = exports;
+    }
+  }
   const loaded = {} as {
     useHoldings: (props: Record<string, unknown>) => { header: React.ReactNode; body: React.ReactNode };
   };
@@ -634,4 +670,181 @@ test('a managed LP visit keeps expanded dust and pagination through an inactive 
   update({});
   choose();
   assert.deepEqual({...list().page},{dust:false,count:6});
+});
+
+const poolA = '5rCf1DM8LjKTw4YqhnoLcngyZYeNnQqztScTogYHAS6';
+const poolB = 'EYj9xKw6ZszwpyNibHY7JD5o3QgTVrSdcBp1fMJhrR9o';
+const mint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const rawPool = (address: string) => ({
+  address,
+  token_x: { address: mint, decimals: 6, symbol: 'USDC', is_verified: true },
+  token_y: { address: 'So11111111111111111111111111111111111111112', decimals: 9, symbol: 'SOL', is_verified: true },
+});
+
+function poolFixture(twoPools = false, loading = false) {
+  const requests: { address: string; respond: (reply: Response) => void }[] = [];
+  const positions = ['one', 'two'].map((address, i) => ({
+    address, poolAddress: i && twoPools ? poolB : poolA,
+    balances: { x: { amount: '70', usd: 70 }, y: { amount: '0', usd: 0 }, totalUsd: 70 },
+  })) as WalletMeteoraPosition[];
+  const pools: PoolReads = {
+    loading,
+    positions: loading ? null : positions,
+    fetch: (url) => new Promise((respond) => requests.push({ address: String(url).split('/').at(-1)!, respond })),
+  };
+  const summary = structuredClone(walletSummaryFixture);
+  summary.solana = 'sol';
+  const addresses = twoPools ? [poolA, poolB] : [poolA];
+  const skip = { status: 'not_connected', summary: null, valueUsd: null };
+  Object.assign(summary.apps, {
+    spot: { status: 'ok', valueUsd: 125.28 },
+    phoenix: { status: 'ok', valueUsd: 180, summary: { quoteCollateralUsdc: 180, unrealizedPnlUsd: 0 } },
+    polymarket: skip, pacifica: skip,
+    meteora: { status: 'ok', valueUsd: 140, summary: {
+      totalPools: addresses.length,
+      pools: addresses.map((poolAddress) => ({ poolAddress, valueUsd: 140 / addresses.length })),
+    } },
+  });
+  const item = {
+    ...sampleHolding, assetKey: 'solana:spl:' + mint, mint, symbol: 'USDC',
+    decimals: 6, quantityRaw: '125280000', valueUsd: '125.28',
+  };
+  const props = { summary, holdings: { items: [item], partial: false, gaps: [], asOf: '' } };
+  const { mount, calls, positionRetries } = load(assetOwnership, pools);
+  const { tree, update } = mount(props);
+  const select = (label = 'By asset') =>
+    act(() => tree.root.findByProps({ accessibilityLabel: label }).props.onPress());
+  select();
+  return {
+    requests, pools, positions, summary, select, calls, positionRetries,
+    update: (patch: Props = {}) => update({ ...props, ...patch }),
+    output: () => textNodes(tree).join(''),
+    asset: () => (calls.trayProps.at(-1)!.assets as ReturnType<typeof assetOwnership>['assets'])[0],
+    retry: () => tree.root.findByProps({ accessibilityLabel: 'Retry pool details' }).props.onPress as () => void,
+    reply: async (index: number, body: unknown) => act(async () => {
+      requests[index].respond(body === null ? new Response('', { status: 400 }) : Response.json(body));
+    }),
+    close: () => act(() => tree.unmount()),
+  };
+}
+
+test('delay, wrong cached address and repeated retry retain the aggregate until both positions reconcile', async () => {
+  const l = poolFixture(false, true);
+  assert.equal(l.requests.length, 0);
+  assert.match(l.output(), /Loading Meteora token details… · \$140.00/);
+  assert.doesNotMatch(l.output(), /Unmatched coverage|unavailable|Retry pool/);
+  Object.assign(l.pools, { loading: false, positions: l.positions });
+  l.update();
+  assert.equal(l.asset().item.valueUsd, '305.28');
+  assert.equal(l.requests.length, 1);
+  await l.reply(0, rawPool(poolB));
+  assert.match(l.output(), /Meteora token details unavailable/);
+  const first = l.retry();
+  act(() => { first(); first(); });
+  assert.equal(l.requests.length, 2);
+  assert.match(l.output(), /Loading Meteora token details/);
+  await l.reply(1, null);
+  act(first);
+  assert.equal(l.requests.length, 2);
+  act(l.retry());
+  await l.reply(2, rawPool(poolA));
+  assert.equal(l.asset().item.valueUsd, '445.28');
+  assert.equal(l.asset().item.quantityRaw, '445280000');
+  assert.equal(l.asset().sources[0].availableRaw, '125280000');
+  assert.deepEqual(l.asset().sources.filter((s) => s.position).map((s) => s.availableRaw), [null, null]);
+  assert.doesNotMatch(l.output(), /Meteora token details|Retry pool|Unmatched coverage/);
+  l.pools.loading = true;
+  l.update();
+  assert.equal(l.asset().item.valueUsd, '445.28');
+  assert.deepEqual(l.requests.map((r) => r.address), [poolA, poolA, poolA]);
+  assert.equal(l.calls.retries + l.positionRetries(), 0);
+  l.close();
+});
+
+test('reverse completion and reordering keep the good pool, then a recovered mark mismatch retries once', async () => {
+  const l = poolFixture(true);
+  l.pools.stale = true;
+  await l.reply(1, rawPool(poolB));
+  assert.doesNotMatch(l.output(), /Retry pool/);
+  l.pools.stale = false;
+  l.positions.reverse();
+  l.update({ holdingsError: 'unrelated' });
+  await l.reply(0, rawPool(poolA));
+  assert.match(l.output(), /Retry pool details/);
+  const malformed = rawPool(poolB);
+  malformed.token_x.decimals = 1.5;
+  act(l.retry());
+  await l.reply(2, malformed);
+  l.summary.apps.meteora.valueUsd = 141;
+  l.update();
+  act(l.retry());
+  await l.reply(3, rawPool(poolB));
+  l.update();
+  assert.deepEqual(l.requests.map((r) => r.address), [poolA, poolB, poolB, poolB]);
+  assert.match(l.output(), /token split unavailable/);
+  assert.doesNotMatch(l.output(), /Retry pool/);
+  assert.equal(l.calls.retries, 1);
+  assert.equal(l.positionRetries(), 1);
+  l.close();
+});
+
+test('retained retries cannot start another read after leaving the scope or invalidating positions', async () => {
+  const l = poolFixture();
+  await l.reply(0, null);
+  for (const patch of [{ hidden: true }, { active: false }, { solana: null }, { solana: 'other' }]) {
+    const old = l.retry();
+    const count = l.requests.length;
+    l.update(patch);
+    act(old);
+    assert.equal(l.requests.length, count);
+    assert.doesNotMatch(l.output(), /Retry pool/);
+    l.update();
+    l.select();
+    await l.reply(count, null);
+  }
+  const old = l.retry();
+  const count = l.requests.length;
+  l.select('By protocol');
+  act(old);
+  assert.equal(l.requests.length, count);
+  l.select();
+  await l.reply(count, null);
+  for (const invalid of [
+    { hasMore: true }, { error: 'offline' }, { positions: [] },
+    { positions: [l.positions[0], l.positions[0]] },
+    { positions: [{ ...l.positions[0], balances: undefined }] },
+  ]) {
+    const before = l.retry();
+    const beforeCount = l.requests.length;
+    Object.assign(l.pools, invalid);
+    l.update();
+    act(before);
+    assert.equal(l.requests.length, beforeCount);
+    assert.doesNotMatch(l.output(), /Retry pool/);
+    Object.assign(l.pools, { hasMore: false, error: undefined, positions: l.positions });
+    l.update();
+    await l.reply(beforeCount, null);
+  }
+  const last = l.requests.length;
+  act(l.retry());
+  l.update({ hidden: true });
+  await l.reply(last, rawPool(poolA));
+  assert.doesNotMatch(l.output(), /Retry pool|140\.00|445\.28/);
+  assert.equal(l.requests.length, last + 1);
+  l.close();
+});
+
+test('a late failed retry cannot displace a new owner’s verified split for the same pool', async () => {
+  const l = poolFixture();
+  await l.reply(0, null);
+  act(l.retry());
+  l.summary.solana = 'new';
+  l.update({ solana: 'new' });
+  l.select();
+  await l.reply(2, rawPool(poolA));
+  await l.reply(1, null);
+  assert.equal(l.asset().item.valueUsd, '445.28');
+  assert.doesNotMatch(l.output(), /Retry pool|Meteora token details/);
+  assert.equal(l.requests.length, 3);
+  l.close();
 });

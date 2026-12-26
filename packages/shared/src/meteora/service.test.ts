@@ -715,6 +715,24 @@ async function testPositionLedgerRead() {
   assert.equal(calls, 1)
 }
 await testPositionLedgerRead()
+async function testWalletPoolIdentity() {
+  const read = (token: Partial<typeof pool.token_x> | { decimals: unknown }) =>
+    new MeteoraDataApiClient({ fetch: async () => Response.json({
+      ...pool, token_x: { ...pool.token_x, ...token },
+    }) })
+  const strict = { requireTokenIdentity: true }
+  assert.equal((await read({ decimals: 0 }).getPool(pool.address, strict)).data.tokenX.decimals, 0)
+  for (const token of [
+    { decimals: undefined }, { decimals: null }, { decimals: 1.5 }, { decimals: -1 }, { decimals: 256 },
+    { decimals: '6' }, { address: 'bad' }, { address: pool.token_y.address },
+  ]) {
+    const client = read(token)
+    // A cached display read must still pass the stricter check before attributing units.
+    await client.getPool(pool.address)
+    await assert.rejects(client.getPool(pool.address, strict), MeteoraClientError)
+  }
+}
+await testWalletPoolIdentity()
 await testDefaultFetchKeepsGlobalReceiver()
 await testPoolNormalizationAndCache()
 await testFarmAprApyRideOnPoolDetail()

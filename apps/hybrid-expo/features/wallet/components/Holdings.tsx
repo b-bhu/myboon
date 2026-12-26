@@ -14,7 +14,7 @@ import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { Pressable, Text, View, StyleSheet } from 'react-native';
 import { SOLANA_MARK_SVG } from './ChainMarks';
 import { SvgXml } from 'react-native-svg';
-import type { Holding, WalletHoldings } from '@myboon/shared/wallet-summary';
+import type { Holding, WalletHoldings, WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
 import { swapTheme as c } from '@/features/swap/swap.theme';
 import {
   METEORA_MARK_SVG,
@@ -27,7 +27,7 @@ import type { UseWalletSummaryResult } from '../useWalletSummary';
 import type { MovePrefill } from '../move-prefill';
 import { appSummaryLines } from '../wallet-portfolio.rows';
 import { useMeteoraPositions } from '../app-view/useMeteoraPositions';
-import { useMeteoraPoolsMeta } from '../app-view/useMeteoraPoolsMeta';
+import { useMeteoraPoolsMeta, useMeteoraSplitDetails } from '../app-view/useMeteoraPoolsMeta';
 import { PolymarketAppView } from '../app-view/PolymarketAppView';
 import SegmentedControl from '@/components/ui/SegmentedControl';
 import { useAssetTray, type AssetActions } from './AssetTray';
@@ -131,6 +131,22 @@ function ProtocolPreview({
     </Motion.View>
   );
 }
+// A missing position or valuation cannot be repaired by reloading mint facts.
+// assetOwnership remains responsible for exact amounts and reconciliation.
+function splitPools(positions: WalletMeteoraPosition[], pools: readonly string[]) {
+  const seen = new Set<string>();
+  const required = new Set<string>();
+  for (const { address, poolAddress, balances } of positions) {
+    if (!address || seen.has(address) || !poolAddress || !balances) return [];
+    for (const leg of [balances.x, balances.y]) {
+      if (!leg?.amount || leg.usd == null || !Number.isFinite(leg.usd) || leg.usd < 0) return [];
+    }
+    seen.add(address);
+    required.add(poolAddress);
+  }
+  return required.size === pools.length && pools.every((pool) => required.delete(pool)) ? pools : [];
+}
+
 export function useHoldings(props: Props) {
   const {
     profile,
@@ -161,7 +177,10 @@ export function useHoldings(props: Props) {
     active && !hidden && (expanded === 'meteora' || lens === 'asset') ? solana : null,
     true,
   );
-  const meta = useMeteoraPoolsMeta(lp.positions?.map((position) => position.poolAddress) ?? []);
+  const meta = useMeteoraPoolsMeta(
+    active && !hidden && lens === 'protocol' && expanded === 'meteora'
+      ? (lp.positions ?? []).map((position) => position.poolAddress) : [],
+  );
   const identity = JSON.stringify([solana, evm]);
   useEffect(() => {
     expand(null);
@@ -249,9 +268,19 @@ export function useHoldings(props: Props) {
     retry();
     if (lp.error || lens === 'asset') lp.retry();
   };
+  const venue = apps?.meteora;
+  const overview = venue?.summary;
+  const canSplit = active && !hidden && lens === 'asset' && !!solana && summary?.solana === solana &&
+    venue?.status === 'ok' && !stale.has('meteora') && venue.valueUsd != null && !lp.hasMore &&
+    overview && !overview.hasMore && overview.totalPools === overview.pools.length &&
+    overview.pools.every((pool) => pool.poolAddress && pool.valueUsd != null);
+  const split = useMeteoraSplitDetails(
+    canSplit && lp.positions ? splitPools(lp.positions, overview.pools.map((pool) => pool.poolAddress!)) : [],
+    identity,
+  );
   const model =
     lens === 'asset' && summary
-      ? assetOwnership(summary, holdings, lp.positions, meta, lp.hasMore, stale)
+      ? assetOwnership(summary, holdings, lp.positions, split.meta, lp.hasMore, stale)
       : null;
   const { open, tray: assetTray } = useAssetTray({
     actions: props.assetActions,
@@ -553,6 +582,7 @@ export function useHoldings(props: Props) {
           profile={profile}
           summary={summary}
           model={model}
+          poolDetails={canSplit && lp.loading && !lp.positions ? { state: 'loading' } : split.status}
           focus={focus}
           toggle={toggle}
           truncated={lp.hasMore}
