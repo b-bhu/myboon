@@ -25,6 +25,7 @@ export type HoldToConfirmProps = {
   onConfirm: () => void;
   resetKey?: string | number;
   alternativeLabel?: string;
+  holdOnly?: boolean;
 };
 export default function HoldToConfirm({
   walletHeight,
@@ -38,6 +39,7 @@ export default function HoldToConfirm({
   onConfirm,
   resetKey = 0,
   alternativeLabel = 'Confirm action',
+  holdOnly = false,
 }: HoldToConfirmProps) {
   const [width, setWidth] = useState(0);
   const reduced = useReducedMotion();
@@ -255,7 +257,7 @@ export default function HoldToConfirm({
           </Text>
         ) : null}
       </Pressable>
-      {(!actionColor || eligible) && (
+      {!holdOnly && (!actionColor || eligible) && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={armed ? `Confirm ${label}` : alternativeLabel}

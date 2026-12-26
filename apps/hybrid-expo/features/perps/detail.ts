@@ -89,6 +89,7 @@ export function visibleRange(view: MarketChartViewport | null, duration: number)
   return { from: view.startTimeMs, to: view.endTimeMs + duration };
 }
 
+const REPORT_LIMIT = 10;
 export async function reports(
   slug: string,
   from: number,
@@ -103,6 +104,7 @@ export async function reports(
   const items = new Map<string, TimelineUpdate>();
   const params = new URLSearchParams({
     entitySlug: slug,
+    limit: String(REPORT_LIMIT),
     from: new Date(from).toISOString(),
     to: new Date(to).toISOString(),
   });
@@ -112,7 +114,8 @@ export async function reports(
       const ms = Date.parse(item.publishedAt);
       if (item.entitySlug === slug && ms >= from && ms < to) items.set(item.id, item);
     }
-    if (!nextCursor) break;
+    // Timeline pages are newest first, including ties by ID.
+    if (items.size >= REPORT_LIMIT || !nextCursor) break;
     if (seen.has(nextCursor)) throw Error('Repeated timeline cursor');
     seen.add(nextCursor);
     params.set('cursor', nextCursor);
@@ -121,7 +124,9 @@ export async function reports(
   const micros = (item: TimelineUpdate) =>
     Date.parse(item.publishedAt) * 1000 +
     Number((item.publishedAt.match(/\.(\d+)/)?.[1] ?? '').padEnd(6, '0').slice(3, 6));
-  return [...items.values()].sort((a, b) => micros(b) - micros(a) || b.id.localeCompare(a.id));
+  return [...items.values()]
+    .sort((a, b) => micros(b) - micros(a) || b.id.localeCompare(a.id))
+    .slice(0, REPORT_LIMIT);
 }
 
 export function groupReports(items: TimelineUpdate[], candles: readonly MarketCandle[], duration: number) {

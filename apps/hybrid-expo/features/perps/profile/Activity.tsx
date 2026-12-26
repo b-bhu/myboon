@@ -78,15 +78,60 @@ function describe(row: EventRow) {
 }
 export function History({
   history,
+  compact = false,
   markets,
   record,
 }: {
   record: (id: string, y: number) => void;
+  compact?: boolean;
   history: ReturnType<typeof useHistory>;
   markets: Markets;
 }) {
   const c = usePalette();
   const { rows, reasons, loading, failure, done, next } = history;
+  if (compact)
+    return (
+      <>
+        {!rows.length && <Note>No activity yet</Note>}
+        {rows.map((row) => {
+          if (row.type !== 'deposit' && row.type !== 'withdrawal') return null;
+          const incoming = row.type === 'deposit';
+          const sign = incoming ? '+' : '−';
+          return (
+            <View key={row.id} style={[s.row, s.item, { borderColor: c.border, flexWrap: 'wrap' }]}>
+              <View
+                style={{
+                  backgroundColor: c.inset,
+                  width: 38,
+                  height: 38,
+                  borderRadius: 19,
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                }}
+              >
+                <Text style={{ color: incoming ? c.gain : c.gold, fontSize: 22 }}>
+                  {incoming ? '↓' : '↑'}
+                </Text>
+              </View>
+              <View style={{ flexGrow: 1, gap: 4 }}>
+                <Text style={[s.bold, { color: c.text }]}>
+                  {row.asset} {incoming ? 'deposit' : 'withdrawal'}
+                </Text>
+                <Note>{utc(row.timestamp)}</Note>
+              </View>
+              <View style={{ alignItems: 'flex-end', marginLeft: 'auto', gap: 4, maxWidth: '100%' }}>
+                <Text style={[s.bold, { color: incoming ? c.gain : c.text }]}>
+                  {row.amount == null
+                    ? usd(row.impactUsd, true)
+                    : sign + row.amount.replace(/^[-+]/, '') + ' ' + row.asset}
+                </Text>
+                <Note>Completed</Note>
+              </View>
+            </View>
+          );
+        })}
+      </>
+    );
   return (
     <>
       <Note>Portfolio 0 · All markets{loading && rows.length ? ' · Refreshing previous activity' : ''}</Note>

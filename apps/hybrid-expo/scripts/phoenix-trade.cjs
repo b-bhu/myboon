@@ -128,19 +128,60 @@ async function run() {
       try {
         await tap('Trade');
         await wait(350);
+        const openSize = () => page.getByRole('button', { name: /^Size USDC/ }).click();
+        await page.getByRole('button', { name: 'Size USDC 900', exact: true }).waitFor();
+        await page.getByText('Margin $900.00', { exact: true }).waitFor();
+        assert.doesNotMatch(
+          await page.locator('body').innerText(),
+          /Shared margin|Margin · USDC|BTC \/ USDC/,
+        );
         await shot('empty');
         assert.equal(await page.getByRole('switch', { name: 'Feed' }).count(), 0);
+        await tap('Market');
+        await page.getByText('Mark price', { exact: true }).waitFor();
+        assert.match(
+          await page.getByText('Mark price', { exact: true }).locator('..').innerText(),
+          /\$50,000/,
+        );
+        assert.doesNotMatch(
+          await page.locator('body').innerText(),
+          /Inspect ↗|Price · USD|Depth unavailable/,
+        );
+        await tap('Limit');
         await tap('Cross');
-        await tap('Notional USD');
+        await tap('Switch size to BTC');
+        await page.getByRole('button', { name: /^Size BTC/ }).click();
+        await tap('Decimal point');
+        await tap('0');
+        await tap('1');
+        await tap('Dismiss keypad');
+        await page.getByText('Margin $1,250.00', { exact: true }).waitFor();
+        await tap('Switch size to USDC');
+        await tap('Size USDC 499.999');
+        for (let i = 0; i < 7; i++) await tap('Delete previous digit');
         for (const c of '500') await tap(c);
         await tap('Dismiss keypad');
-        await page.getByText(/Open if filled/).waitFor();
+        assert.doesNotMatch(
+          await page.locator('body').innerText(),
+          /Review ·|Refresh account and quote|without holding/,
+        );
         await shot('cross');
+        const changeLeverage = async (multiple, expected) => {
+          const slider = page.getByLabel('Leverage', { exact: true });
+          await slider.scrollIntoViewIfNeeded();
+          const box = await slider.boundingBox();
+          await slider.click({ position: { x: 76 + ((box.width - 96) * (multiple - 1)) / 9, y: 16 } });
+          await page.getByRole('button', { name: 'Size USDC ' + expected, exact: true }).waitFor();
+        };
+        await changeLeverage(5, 6250);
+        await changeLeverage(1, 1250);
         await tap('Isolated');
-        await tap('Margin USDC');
+        await changeLeverage(5, 4500);
+        await changeLeverage(1, 900);
+        await openSize();
         await tap('Decimal point');
         await tap('Decimal point');
-        await page.getByRole('button', { name: 'Margin USDC 0.', exact: true }).waitFor();
+        await page.getByRole('button', { name: 'Size USDC 0.', exact: true }).waitFor();
         await tap('Delete previous digit');
         await tap('Delete previous digit');
         for (const c of '100') await tap(c);
@@ -148,6 +189,7 @@ async function run() {
         await tap('Dismiss keypad');
         await wait(470);
         await shot('long');
+
         await page.getByRole('button', { name: 'Hold to Long', exact: true }).scrollIntoViewIfNeeded();
         await shot('long-bottom');
         await tap('Short');
@@ -163,12 +205,10 @@ async function run() {
         await tap('Increase one tick');
         await page.getByRole('button', { name: 'Exact limit USD 50000', exact: true }).waitFor();
         await tap('Decrease one tick');
+        assert.doesNotMatch(await page.locator('body').innerText(), /Depth unavailable|Limit · indicative/);
         await tap('Market');
-        await wait(480);
-        await page
-          .getByText('Price · USD', { exact: true })
-          .evaluate((node) => node.scrollIntoView({ block: 'center' }));
-        await shot('inspect');
+        await page.getByText('Mark price', { exact: true }).waitFor();
+        await shot('market');
         await text('Add +');
         await tap('Take profit %');
         await tap('4');
@@ -185,7 +225,10 @@ async function run() {
         const hold = page.getByRole('button', { name: 'Hold to Long', exact: true });
         await hold.click({ delay: 120 });
         await wait(1350);
-        assert.equal(await page.evaluate(() => trace.filter((e) => e[0] === 'order').length), 0);
+        assert.equal(
+          await page.evaluate(() => trace.filter((e) => e[0] === 'order' || e[0] === 'preview').length),
+          0,
+        );
         await hold.click({ delay: 1450 });
         await page.getByText(/Final terms changed/).waitFor();
         await shot('review');
@@ -198,9 +241,12 @@ async function run() {
           .evaluate((node) => node.scrollIntoView({ block: 'center' }));
         await shot('review-top');
         assert.equal(await page.evaluate(() => trace.includes('sign')), false);
-        await tap('Accept revised Long without holding');
-        await tap('Confirm Hold to accept revised Long');
+        await page
+          .getByRole('button', { name: 'Hold to accept revised Long', exact: true })
+          .click({ delay: 1450 });
         await wait(320);
+        await page.getByText('Order placed', { exact: true }).waitFor();
+        assert.doesNotMatch(await page.locator('body').innerText(), /Open Phoenix in Wallet|Fill unverified/);
         await shot('result');
         const trace = await page.evaluate(() => window.trace);
         assert.equal(trace.filter((e) => e[0] === 'order').length, 1);
@@ -208,7 +254,7 @@ async function run() {
           trace.filter((v) => ['sign', 'send', 'reconcile'].includes(v)),
           ['sign', 'send', 'reconcile'],
         );
-        await tap('Close trade');
+        await text('Order placed');
         await page.getByRole('button', { name: 'Trade', exact: true }).waitFor();
         await page.getByRole('switch', { name: 'Feed' }).waitFor();
         await page.getByRole('radio', { name: 'Line chart' }).click();
@@ -266,7 +312,7 @@ async function run() {
         });
         await page.addStyleTag({ content: 'div[dir="auto"]{font-size:21px!important}' });
         await tap('Trade');
-        await tap('Margin USDC');
+        await openSize();
         for (const digit of '12345.123456') await tap(digit === '.' ? 'Decimal point' : digit);
         await wait(220);
         await shot('large');
@@ -274,8 +320,10 @@ async function run() {
         await wait(480);
         await shot('large-review');
         const amount = await page.getByText('12345.123456', { exact: true }).first().boundingBox();
-        const size = await page.getByText('$61,725.61728', { exact: true }).first().boundingBox();
-        assert.ok(amount.y + amount.height <= size.y && size.x >= 0 && size.x + size.width <= width);
+        const size = await page
+          .getByRole('button', { name: 'Size USDC 12345.123456', exact: true })
+          .boundingBox();
+        assert.ok(amount.y >= size.y && size.x >= 0 && size.x + size.width <= width);
         await page.getByRole('button', { name: 'Hold to Long', exact: true, disabled: false }).waitFor();
         await text('Add +');
         await tap('Take profit %');
@@ -312,7 +360,7 @@ async function run() {
         await checkLevels(true);
         await tap('Close trade');
         await tap('Trade');
-        await tap('Margin USDC');
+        await openSize();
         for (const digit of '1' + '0'.repeat(39)) await tap(digit);
         await shot('oversized');
         const done = await page.getByRole('button', { name: 'Dismiss keypad' }).boundingBox();

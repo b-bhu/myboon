@@ -113,7 +113,6 @@ export default function DiscoveryScreen() {
           clear={{ icon: { name: 'cancel', size: 16, color: c.textDim } }}
           style={s.field}
         />
-        <Text style={s.caption}>{rows.length}</Text>
       </View>
       {!!filters.length ? (
         <View style={[s.row, s.summary]}>

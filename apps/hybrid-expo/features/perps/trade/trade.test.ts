@@ -4,6 +4,8 @@ import { Buffer } from 'buffer';
 import bs58 from 'bs58';
 import {
   initial,
+  marginForSize,
+  baseSize,
   grid,
   decimal,
   sizing,
@@ -22,7 +24,23 @@ import { Session, type Client } from './session';
 import { authority, other, L, S, market, response, snapshot, wire } from './fixture';
 
 const tick = grid(market)!.tick;
-const draft: Draft = { ...initial(market), isolated: '100', cross: '500' };
+const draft: Draft = { ...initial(market), isolated: '100', cross: '100', leverage: '5' };
+test('both modes start at 1x and convert editable margin and size without changing collateral type', () => {
+  assert.equal(initial(market).leverage, '1');
+  for (const marginMode of ['isolated', 'cross'] as const) {
+    const d = { ...draft, marginMode };
+    assert.equal(marginForSize('500', '5'), '100');
+    assert.equal(marginForSize('0.01', '5', '50000'), '100');
+    assert.equal(baseSize(target(d), '50000'), '0.01');
+    assert.equal(marginForSize('10', '3'), '3.333333');
+    assert.equal(marginForSize('1', '5', ''), '0');
+    assert.throws(() => sizing({ ...d, leverage: '11' }, market, authority));
+    const i = sizing({ ...d, leverage: '2' }, market, authority);
+    assert.equal(i.notionalUsd, marginMode === 'cross' ? '200' : undefined);
+    assert.equal(i.marginUsdc, marginMode === 'cross' ? undefined : '100');
+    assert.equal(i.leverage, marginMode === 'cross' ? undefined : 2);
+  }
+});
 const P = { ...L, takeProfit: '52000', stopLoss: '48000' };
 test('T02 T07 T08 T09 T13 T14 · draft precision, sizing and passive ticks', () => {
   assert.equal(decimal(tick), '0.1');
@@ -30,7 +48,7 @@ test('T02 T07 T08 T09 T13 T14 · draft precision, sizing and passive ticks', () 
     decimal(grid({ ...market, precision: { ...market.precision, baseLotsDecimals: -2 } })!.tick),
     '0.0000001',
   );
-  assert.equal(initial({ ...market, maxLeverage: 3 }).leverage, '3');
+  assert.equal(initial({ ...market, maxLeverage: 3 }).leverage, '1');
   assert.equal(initial(market).isolated, '');
   assert.equal(draft.long, '49999.9');
   assert.equal(draft.short, '50000');
@@ -77,7 +95,7 @@ test('T05 T10 T11 T12 T15 T16 T28 · readiness, all combinations, lots and net e
         assert.equal(review(response(i), i, market, snapshot()).lots, 100);
       }
   assert.throws(() =>
-    sizing({ ...draft, side: 'short', marginMode: 'cross', cross: '4.99' }, market, authority),
+    sizing({ ...draft, side: 'short', marginMode: 'cross', cross: '4.99', leverage: '1' }, market, authority),
   );
   for (const [amount, count] of [
     ['503', 100],
@@ -347,6 +365,92 @@ function harness() {
     );
   return { state, calls, requests, api, create };
 }
+test('opening and editing never preview; a completed Short hold quotes and submits once', async () => {
+  const { create, requests, calls } = harness();
+  const session = create();
+  const stop = session.start(() => {}, true);
+  try {
+    await sleep(360);
+    assert.equal(session.state.stage, 'ready');
+    assert.equal(requests.length, 0);
+    session.edit({ ...draft, side: 'short', orderType: 'market' });
+    await sleep(360);
+    assert.equal(requests.length, 0);
+    assert.deepEqual(calls, ['account']);
+    await Promise.all([session.hold(), session.hold()]);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].side, 'short');
+    assert.deepEqual(
+      calls.filter((x) => ['build', 'wallet', 'send'].includes(x)),
+      ['build', 'wallet', 'send'],
+    );
+  } finally {
+    stop();
+  }
+});
+for (const marginMode of ['isolated', 'cross'] as const)
+  for (const side of ['long', 'short'] as const)
+    for (const orderType of ['market', 'limit'] as const)
+      for (const exits of ['none', 'TP', 'SL', 'TP+SL']) {
+        test('2x simulated submission ' + [marginMode, side, orderType, exits].join(' '), async () => {
+          const { create, api, calls, state, requests } = harness();
+          const session = create();
+          const stop = session.start(() => {});
+          try {
+            await sleep(0);
+            const read = api.read;
+            api.read = async (signature) => {
+              if (signature) {
+                state.confirmation = 'finalized';
+                state.pending = null;
+              }
+              return read(signature);
+            };
+            session.edit({
+              ...draft,
+              isolated: '10',
+              cross: '10',
+              leverage: '2',
+              marginMode,
+              side,
+              orderType,
+              takeProfit: { unit: '%', value: exits.includes('TP') ? '4' : '' },
+              stopLoss: { unit: '%', value: exits.includes('SL') ? '4' : '' },
+            });
+            assert.equal(requests.length, 0);
+            await session.hold();
+            assert.equal(session.state.outcome, 'placed', session.state.error ?? session.state.notice);
+            assert.equal(session.state.checkExits, exits !== 'none');
+            assert.equal(calls.filter((c) => c === 'send').length, 1);
+            const request = requests.at(-1)!;
+            assert.equal(!!request.takeProfit, exits.includes('TP'));
+            assert.equal(!!request.stopLoss, exits.includes('SL'));
+            assert.equal(request.notionalUsd ?? String(Number(request.marginUsdc) * request.leverage!), '20');
+            await session.hold();
+            assert.equal(calls.filter((c) => c === 'send').length, 1);
+          } finally {
+            stop();
+          }
+        });
+      }
+test('unknown and failed sends never display success or resubmit', async () => {
+  for (const confirmation of [null, 'failed'] as const) {
+    const { state, create, calls } = harness();
+    const session = create();
+    const stop = session.start(() => {});
+    try {
+      await sleep(0);
+      state.confirmation = confirmation;
+      session.edit(draft);
+      await session.hold();
+      assert.equal(session.state.outcome, confirmation ? 'failed' : 'confirming');
+      await session.hold();
+      assert.equal(calls.filter((c) => c === 'send').length, 1);
+    } finally {
+      stop();
+    }
+  }
+});
 const protectedDraft: Draft = {
   ...draft,
   orderType: 'market',
@@ -387,34 +491,37 @@ test('T21 T22 T27 T30 T31 T34 T36 T37 · real session ordering, pending recovery
     };
     session.edit(protectedDraft);
     await sleep(340);
-    if (variant === 'stale') {
-      session.edit({ ...protectedDraft, isolated: '200' });
-      await sleep(480);
-      assert.equal(session.state.quote?.intent.marginUsdc, '200');
-      stop();
-      continue;
-    }
-    assert.deepEqual(requests, [L, P]);
-    if (variant === 'unsupported' || variant === 'missingPreview') {
-      assert.ok(session.state.error);
-      await session.hold();
-      assert.ok(!calls.includes('build'));
-      assert.equal(session.state.draft.takeProfit.value, '4');
-      stop();
-      continue;
-    }
+    assert.equal(requests.length, 0);
+    assert.equal(session.state.stage, 'ready');
     const first = session.hold();
     await session.hold();
+    if (variant === 'stale') {
+      await sleep(5);
+      session.interrupt();
+      session.edit({ ...protectedDraft, isolated: '200' });
+      await first;
+      assert.equal(session.state.quote, undefined);
+      assert.equal(session.state.draft.isolated, '200');
+      assert.ok(!calls.includes('build'));
+      stop();
+      continue;
+    }
     if (variant === 'closed') {
       await sleep(2);
       stop();
     }
     await first;
+    assert.deepEqual(requests, [L, P]);
+    if (variant === 'unsupported' || variant === 'missingPreview') {
+      assert.ok(session.state.error);
+      assert.ok(!calls.includes('build'));
+      assert.equal(session.state.draft.takeProfit.value, '4');
+      stop();
+      continue;
+    }
     assert.equal(calls.filter((e) => e === 'build').length, 1);
-    assert.ok(!calls.includes('wallet'));
+    if (variant !== 'unchanged') assert.ok(!calls.includes('wallet'));
     if (variant === 'unchanged' || variant === 'changed') {
-      const final = session.state.final!;
-      session.presented(final);
       if (variant === 'changed') {
         assert.ok(!calls.includes('wallet'));
         await session.hold();
@@ -467,10 +574,9 @@ test('T05 T11 T28 T34 T35 · blocked, recovery, server refusals and unsigned res
       throw Error(reason);
     };
     session.edit(protectedDraft);
-    await sleep(350);
+    await session.hold();
     assert.equal(session.state.error, reason);
     assert.equal(session.state.quote, undefined);
-    await session.hold();
   }
   assert.ok(!calls.includes('build'));
   stop();
@@ -597,7 +703,7 @@ test('T28 · final rechecks slot, reservation and cross exposure before wallet a
     state.accounts[0].positions = [{ symbol: 'BTC', basePositionLots: '-100' }];
     session.edit(
       ['position', 'funds', 'duringFunds'].includes(variant)
-        ? { ...draft, orderType: 'market', marginMode: 'cross', cross: '500' }
+        ? { ...draft, orderType: 'market', marginMode: 'cross', cross: '100' }
         : protectedDraft,
     );
     await sleep(370);
@@ -658,7 +764,7 @@ test('T41 · failed or regressing account on edit hides previous protection and 
         throw Error('Offline');
       };
     session.edit(draft);
-    await sleep(370);
+    await session.hold();
     assert.equal(session.state.available, undefined);
     assert.match(session.state.result!.join(' '), /unknown/);
     assert.equal(session.state.quote, undefined);

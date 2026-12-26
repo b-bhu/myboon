@@ -2,7 +2,17 @@ import { PanResponder, Pressable, Text, View } from 'react-native';
 import { useMemo } from 'react';
 import { METEORA_COLORS as c } from '../meteora/meteora.theme';
 
-export function SheetHeading({ title, close }: { title: string; close: () => void }) {
+export function SheetHeading({
+  title,
+  close,
+  closeLabel,
+  titleRef,
+}: {
+  title: string;
+  close: () => void;
+  closeLabel?: string;
+  titleRef?: React.Ref<Text>;
+}) {
   const drag = useMemo(
     () =>
       PanResponder.create({
@@ -17,7 +27,14 @@ export function SheetHeading({ title, close }: { title: string; close: () => voi
     <View
       style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}
     >
-      <Text accessibilityRole="header" style={{ fontSize: 18, fontWeight: '700', color: c.text }}>
+      <Text
+        ref={titleRef}
+        accessibilityRole="header"
+        style={[
+          closeLabel ? { maxWidth: '41%', flexShrink: 1 } : null,
+          { fontSize: 18, fontWeight: '700', color: c.text },
+        ]}
+      >
         {title}
       </Text>
       <View
@@ -35,7 +52,7 @@ export function SheetHeading({ title, close }: { title: string; close: () => voi
       </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={'Close ' + title.toLowerCase()}
+        accessibilityLabel={closeLabel ?? 'Close ' + title.toLowerCase()}
         onPress={close}
         style={{ minHeight: 44, minWidth: 60, alignItems: 'flex-end', justifyContent: 'center' }}
       >

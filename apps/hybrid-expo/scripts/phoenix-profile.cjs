@@ -99,7 +99,7 @@ const root=createRoot(document.querySelector('#app'))
 window.Focus=React.createContext(true)
 const stack=['profile']
 window.mount=(name,params={})=>{stack.splice(0,stack.length,name);window.params=params;render()}
-window.router={canGoBack:()=>stack.length>1,back(){stack.pop();render()},push({pathname,params}){window.params=params;stack.push(pathname.endsWith('/profile')?'profile':'detail');render()},replace(){mount('discovery')}}
+window.router={dismissTo(path){window.destination=path},canGoBack:()=>stack.length>1,back(){stack.pop();render()},push({pathname,params}){window.params=params;stack.push(pathname.endsWith('/profile')?'profile':'detail');render()},replace(){mount('discovery')}}
 window.render=()=>root.render(<>{stack.map((name,i)=><Focus.Provider key={name+i} value={stack.length===i+1}><div style={{display:stack.length===i+1?'flex':'none',flex:1,flexDirection:'column',minHeight:0}}>{name==='profile'?<Profile/>:name==='detail'?<PhoenixMarketDetailScreen symbol="X-PERP" marketId="phoenix:X"/>:<Discovery/>}</div></Focus.Provider>)}</>)
 window.switchWallet=()=>{window.wallet={...wallet,address:other,sessionKey:'B'};window.account={...fixture(other),equityUsd:777};render()}
 render()
@@ -201,6 +201,9 @@ async function run() {
           ({ state, original }) => {
             window.account = { ...original, status: state };
             if (state === 'ready') {
+              window.replies = [
+                { rows: [], coverage: { status: 'empty', reasons: [], flight: { reasons: [] } } },
+              ];
               window.account.equityUsd = 0;
               window.account.accounts = [
                 {
@@ -302,6 +305,85 @@ async function run() {
           }
         }
       }
+      async function flatProfile(mode) {
+        await page.evaluate(
+          ({ original, mode }) => {
+            const cross = original.accounts.find((c) => c.subaccountIndex === 0);
+            const balance = mode === 'withdrawn' ? 0 : 10.758881;
+            window.account = {
+              ...original,
+              equityUsd: balance,
+              accounts: [
+                {
+                  ...cross,
+                  positions: [],
+                  triggers: [],
+                  orders: mode === 'limit' ? cross.orders : [],
+                  depositedUsdc: balance,
+                  availableMarginUsd: balance,
+                },
+              ],
+            };
+            const coverage = { status: 'complete', reasons: [], flight: { reasons: [] } };
+            const deposit = {
+              type: 'deposit',
+              asset: 'USDC',
+              amount: '10.758881',
+              impactUsd: '10.758881',
+              id: 'cash',
+              timestamp: Date.now(),
+              subaccountIndex: 0,
+              excessNative: '0',
+            };
+            window.requests = [];
+            window.replies = [{ rows: [deposit], coverage }];
+            if (mode === 'closed' || mode === 'withdrawn') {
+              window.replies[0].nextCursor = 'older';
+              window.replies.push({ coverage, rows: [{ ...window.events[0], action: 'close' }] });
+            }
+            if (mode === 'failed') window.replies = [{ status: 503 }];
+            if (mode === 'truncated')
+              window.replies = [
+                { rows: [deposit], coverage: { ...coverage, status: 'partial', reasons: ['page_limit'] } },
+              ];
+            if (mode === 'partial')
+              window.replies = [
+                { rows: [deposit], coverage: { ...coverage, status: 'partial', reasons: ['unknown_gap'] } },
+              ];
+            window.wallet.sessionKey += 'x';
+            window.render();
+          },
+          { original, mode },
+        );
+      }
+      await flatProfile('funded');
+      await visible('Available to trade');
+      await visible('$10.76');
+      await visible('Explore markets');
+      assert.equal(await text('1D').count(), 0);
+      assert.equal(await text('0').count(), 0);
+      assert.equal(await page.evaluate(() => window.requests.some((r) => r.includes('/performance'))), false);
+      await tap('Deposit received');
+      await visible('+10.758881 USDC');
+      await tap('Hide balances');
+      assert.doesNotMatch(await page.locator('body').innerText(), /10.75|10.76|Deposit received/);
+      await tap('Show balances');
+      await tab('Open orders');
+      await visible('No open orders');
+      await tap('Explore markets');
+      assert.equal(await page.evaluate(() => window.destination), '/markets/phoenix');
+      await flatProfile('limit');
+      await visible('Available to trade');
+      await tab('Open orders');
+      await visible('Remaining 1.25');
+      for (const mode of ['closed', 'withdrawn', 'failed', 'partial', 'truncated']) {
+        await flatProfile(mode);
+        await visible('1D');
+        assert.equal(await text('Explore markets').count(), 0);
+        if (mode === 'closed' || mode === 'withdrawn')
+          assert.ok(await page.evaluate(() => window.requests.includes('/history?limit=30&cursor=older')));
+      }
+      console.log(width, 'funded profile and history passed');
       await page.evaluate((original) => {
         window.account = original;
         window.wallet.sessionKey += 'x';

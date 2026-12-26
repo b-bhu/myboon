@@ -113,6 +113,10 @@ export async function authorize(
     throw Error('Send outcome unknown. Check original signature before any new trade.');
   }
 }
+export function verifiedExits(s: Snapshot, r: Receipt) {
+  const p = s.protection;
+  return !!(r.protected && p && p.status === 'confirmed' && validCoverage(p, r));
+}
 export function readback(s: Snapshot, r: Receipt) {
   const row = s.accounts?.find((a) => a.subaccountIndex === r.index);
   const position = row?.positions?.find((p) => p.symbol === r.symbol);
@@ -131,7 +135,28 @@ export function readback(s: Snapshot, r: Receipt) {
   if (!p) return [...result, 'Protection unknown · missing readback'];
   if (p.status === 'submitted') return [...result, 'Protection submitted · coverage unverified'];
   if (p.status === 'absent') return [...result, 'Protection absent · reason unknown. Check both exits.'];
-  if (
+  if (!p.legs || !validCoverage(p, r))
+    return [...result, 'Protection unknown · refresh. Remaining lots may be unprotected.'];
+  return [
+    ...result,
+    'Protection ' +
+      p.status +
+      ' · ' +
+      p.attachment +
+      ' · ' +
+      p.lots +
+      '/' +
+      r.lots +
+      ' lots · conditional ' +
+      p.conditionalId +
+      (p.parent ? ' · parent ' + p.parent : ''),
+    ...p.legs.map((l) => (l.kind === 'takeProfit' ? 'TP' : 'SL') + ' ' + l.status + ' · ' + l.lots + ' lots'),
+    'Coverage can change. Verify after fills and cancellations.',
+  ];
+}
+
+function validCoverage(p: NonNullable<Snapshot['protection']>, r: Receipt) {
+  return !(
     !['confirmed', 'incomplete'].includes(p.status) ||
     p.trader !== r.trader ||
     p.symbol !== r.symbol ||
@@ -151,22 +176,5 @@ export function readback(s: Snapshot, r: Receipt) {
       l.status === 'confirmed' ? l.lots !== p.lots : l.status !== 'absent' || l.lots !== 0,
     ) ||
     (p.status === 'confirmed' && p.legs.some((l) => l.status !== 'confirmed'))
-  )
-    return [...result, 'Protection unknown · refresh. Remaining lots may be unprotected.'];
-  return [
-    ...result,
-    'Protection ' +
-      p.status +
-      ' · ' +
-      p.attachment +
-      ' · ' +
-      p.lots +
-      '/' +
-      r.lots +
-      ' lots · conditional ' +
-      p.conditionalId +
-      (p.parent ? ' · parent ' + p.parent : ''),
-    ...p.legs.map((l) => (l.kind === 'takeProfit' ? 'TP' : 'SL') + ' ' + l.status + ' · ' + l.lots + ' lots'),
-    'Coverage can change. Verify after fills and cancellations.',
-  ];
+  );
 }
