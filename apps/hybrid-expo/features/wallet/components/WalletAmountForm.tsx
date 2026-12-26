@@ -1,4 +1,5 @@
-import type { ReactNode, RefObject } from 'react';
+import { useLayoutEffect, type ReactNode, type RefObject } from 'react';
+import { KeyboardController, useKeyboardState } from 'react-native-keyboard-controller';
 import { View, useWindowDimensions } from 'react-native';
 import { AmountKeypad, type AmountInputHandle } from '@/components/ui/AmountInput';
 
@@ -27,6 +28,12 @@ export function WalletAmountForm({
 }) {
   const { height } = useWindowDimensions();
   const short = height <= 760;
+  const nativeVisible = useKeyboardState((state) => state.isVisible);
+  // Android can transfer an existing IME to the custom editor even with
+  // showSoftInputOnFocus off. Hide it without blurring the amount field.
+  useLayoutEffect(() => {
+    if (editing && !picker && nativeVisible) void KeyboardController.dismiss({ keepFocus: true });
+  }, [editing, picker, nativeVisible]);
   const row = {
     minHeight: short ? 80 : 93,
     flexDirection: 'row' as const,
@@ -61,7 +68,7 @@ export function WalletAmountForm({
         style={{ opacity: picker ? 0.3 : 1 }}
       >
         {facts}
-        {editing && (
+        {editing && !nativeVisible && (
           <AmountKeypad
             walletHeight={height}
             disabled={!!picker}

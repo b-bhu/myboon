@@ -23,6 +23,18 @@ const compiled = new Map<string, string>();
 export function walletFormFixture(width: number, height: number) {
   const back = new Set<() => boolean>();
   const keyboard: Record<string, () => void> = {};
+  // An Android IME may remain on screen after a native blur. Keep the actual
+  // hide event separate from requesting dismissal to exercise that transition.
+  const observers = new Set<() => void>();
+  const ime = {
+    visible: false,
+    dismissals: [] as boolean[],
+    show(visible: boolean) {
+      ime.visible = visible;
+      observers.forEach((notify) => notify());
+      if (!visible) keyboard.keyboardDidHide?.();
+    },
+  };
   const fake = (v: unknown) => v;
   const noop = () => {};
   const removable = () => ({ remove() {} });
@@ -43,7 +55,7 @@ export function walletFormFixture(width: number, height: number) {
         keyboard[key] = listener;
         return removable();
       },
-      isVisible: () => false,
+      isVisible: () => ime.visible,
       dismiss: noop,
     },
     BackHandler: {
@@ -66,6 +78,24 @@ export function walletFormFixture(width: number, height: number) {
   const mocks: Record<string, unknown> = {
     react: React,
     'react-native': host,
+    'react-native-keyboard-controller': {
+      KeyboardController: {
+        isVisible: () => ime.visible,
+        dismiss: async (options?: { keepFocus?: boolean }) => {
+          ime.dismissals.push(options?.keepFocus === true);
+        },
+      },
+      useKeyboardState: (select: (state: { isVisible: boolean }) => boolean) =>
+        React.useSyncExternalStore(
+          (notify) => {
+            observers.add(notify);
+            return () => {
+              observers.delete(notify);
+            };
+          },
+          () => select({ isVisible: ime.visible }),
+        ),
+    },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 25, bottom: 12 }) },
     'react-native-gesture-handler': { Gesture: chain, GestureDetector: 'GestureDetector' },
     'react-native-reanimated': {
@@ -131,5 +161,5 @@ export function walletFormFixture(width: number, height: number) {
     return (mocks[key] = exports);
   };
 
-  return { host, back, keyboard, mocks, load, noop };
+  return { host, back, keyboard, ime, mocks, load, noop };
 }

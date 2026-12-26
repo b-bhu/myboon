@@ -48,7 +48,7 @@ export function renderSend(width = 390, height = 844) {
   const onBusyChange = (v: boolean) => {
     state.busy = v;
   };
-  const { load, mocks, back, keyboard, noop } = walletFormFixture(width, height);
+  const { load, mocks, back, keyboard, ime, noop } = walletFormFixture(width, height);
   Object.assign(mocks, {
     'expo-clipboard': { getStringAsync: () => state.read() },
     '@/features/swap/useSwapController': { USDC: { address: rules.SEND_USDC_MINT } },
@@ -129,6 +129,7 @@ export function renderSend(width = 390, height = 844) {
     });
   return {
     tree,
+    ime,
     state,
     find,
     press,

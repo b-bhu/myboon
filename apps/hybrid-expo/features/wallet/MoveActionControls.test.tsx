@@ -82,6 +82,8 @@ function renderMovePanel(
     width: number;
     height: number;
     hidden?: boolean;
+    profile?: 'deposit' | 'withdraw';
+    walletToken?: prefill.WalletTokenPrefill;
     balances?: () => Promise<unknown>;
     quoteHook?: unknown;
     collision?: boolean;
@@ -374,7 +376,14 @@ function renderMovePanel(
       onEntryChange: setEntry,
       amountFieldRef: amountRef,
       profileEntry: walletEntry ? undefined : integration,
-      prefill: screen ? undefined : integration && !withdraw ? { to: 'phoenix' } : { from: 'phoenix' },
+      prefill: screen?.walletToken
+        ? { fromWalletToken: screen.walletToken }
+        : screen && !integration
+          ? undefined
+          : integration && !withdraw
+            ? { to: 'phoenix' }
+            : { from: 'phoenix' },
+      holdings: screen?.walletToken && { items: [screen.walletToken] },
       phoenixWithdrawable,
       solanaAddress: wallet.address,
       evmAddress: screen?.poly ? 'poly-a' : null,
@@ -1035,7 +1044,17 @@ test('Move places all 12 keys outside the amount row, fitting one tray through t
 
 type Screen = NonNullable<Parameters<typeof renderMovePanel>[6]>;
 async function assembled(screen: Screen = { width: 390, height: 844 }) {
-  const f = renderMovePanel(undefined, undefined, false, undefined, 2.5, true, screen);
+  const f = screen.profile
+    ? renderMovePanel(
+        2.5,
+        profileHarness([]).integration,
+        screen.profile === 'withdraw',
+        undefined,
+        2.5,
+        false,
+        screen,
+      )
+    : renderMovePanel(undefined, undefined, false, undefined, 2.5, true, screen);
   await act(async () => {});
   const find = (accessibilityLabel: string) => f.renderer.root.findByProps({ accessibilityLabel });
   const press = (label: string) => act(() => find(label).props.onPress());
@@ -1414,4 +1433,120 @@ test('Confirmed empty balances stay masked, including zero', async () => {
   assert.equal(f.find('Move from USDC').props.accessibilityValue.text, '•••• USDC');
   assert.equal(f.find('Move from SOL').props.accessibilityValue.text, '•••• SOL');
   f.close();
+});
+
+test('Profile deposit keeps USDC when changing To before typing, even after a balance refresh', async () => {
+  const f = await assembled({ width: 390, height: 844, profile: 'deposit' });
+  assert.equal(f.available(), 'Available 100 USDC');
+  f.press('Choose to, Phoenix · USDC, prefilled');
+  f.press('Move to SOL');
+  assert.equal(f.available(), 'Available 100 USDC');
+  await act(async () => {
+    f.tick();
+    f.rerender();
+  });
+  assert.equal(f.available(), 'Available 100 USDC');
+  assert.ok(f.find('Choose to, Solana · SOL'));
+  f.press('Choose from, Solana · USDC');
+  assert.equal(f.find('Move from SOL').props.disabled, true);
+  f.press('Close token picker');
+  f.enter('1');
+  assert.ok(f.find('Review route, 1 step · $0.01 fees · ~20 sec'));
+  f.close();
+});
+
+test('Profile keeps the opposite prefilled endpoint on a one-sided change', async () => {
+  const deposit = await assembled({ width: 390, height: 844, profile: 'deposit' });
+  deposit.press('Choose from, Solana · USDC');
+  deposit.press('Move from SOL');
+  assert.ok(deposit.find('Choose to, Phoenix · USDC, prefilled'));
+  assert.equal(deposit.available(), 'Available 0.995 SOL');
+  deposit.close();
+  const withdrawal = await assembled({ width: 390, height: 844, profile: 'withdraw' });
+  withdrawal.press('Choose to, Solana · USDC');
+  withdrawal.press('Move to SOL');
+  assert.ok(withdrawal.find('Choose from, Phoenix · USDC, prefilled'));
+  assert.equal(withdrawal.available(), 'Available 2.5 USDC');
+  withdrawal.close();
+});
+
+test('Explicit To pins the highest-balance default without bypassing an exact wallet-token prefill', async () => {
+  const wallet = await assembled();
+  wallet.press('Choose to, Solana · USDC');
+  wallet.press('Move to Phoenix · USDC');
+  wallet.summary.summary = {
+    ...wallet.summary.summary,
+    apps: {
+      ...wallet.summary.summary.apps,
+      phoenix: {
+        status: 'ok',
+        valueUsd: 300,
+        summary: {
+          ...wallet.summary.summary.apps.phoenix.summary,
+          withdrawableUsdc: 300,
+        },
+      },
+    },
+  };
+  await act(async () => wallet.rerender());
+  assert.equal(wallet.available(), 'Available 0.995 SOL');
+  assert.ok(wallet.find('Choose to, Phoenix · USDC'));
+  wallet.close();
+  const exact = await assembled({
+    width: 390,
+    height: 844,
+    walletToken: {
+      source: 'solana',
+      assetKey: 'native:sol',
+      kind: 'native',
+      mint: wallet.sol.address,
+      quantityRaw: '1000000000',
+      decimals: 9,
+    },
+  });
+  exact.press('Choose to, Solana · USDC');
+  exact.press('Move to Phoenix · USDC');
+  assert.ok(exact.find('Choose from, Solana · SOL, prefilled'));
+  exact.sol.balanceAtomic = '2000000000';
+  await act(async () => {
+    exact.tick();
+    exact.rerender();
+  });
+  assert.equal(exact.available(), 'Available —');
+  assert.ok(exact.find('This token is unavailable · Choose another source'));
+  exact.press('Choose to, Phoenix · USDC');
+  assert.equal(exact.find('Move to SOL').props.disabled, true);
+  exact.close();
+});
+
+test('Move requests native hide while the search is mounted and waits before showing the pad', async () => {
+  for (const side of ['from', 'to', 'cancel']) {
+    const f = await assembled();
+    const ime = f.form.ime;
+    const keypad = () => f.renderer.root.findAllByProps({ accessibilityLabel: 'Amount keypad' });
+    if (side !== 'from') f.press('Enter an amount');
+    f.press(side === 'to' ? 'Choose to, Solana · USDC' : 'Choose from, Solana · SOL');
+    const search = f.find('Search app or token');
+    act(() => {
+      search.props.onFocus();
+      search.props.onChangeText(side === 'to' ? 'pho' : 'sol');
+      ime.show(true);
+    });
+    assert.equal(keypad().length, 0);
+    assert.deepEqual(ime.dismissals, []);
+    f.press(
+      side === 'to' ? 'Move to Phoenix · USDC' : side === 'from' ? 'Move from SOL' : 'Close token picker',
+    );
+    assert.ok(ime.dismissals.length > 0);
+    if (side === 'from') f.press('Enter an amount');
+    assert.equal(keypad().length, 0);
+    assert.equal(ime.dismissals.at(-1), true);
+    act(() => ime.show(false));
+    assert.equal(keypad().length, 1);
+    f.press('1');
+    assert.equal(f.editor().value, '1');
+    f.press('Dismiss keypad');
+    assert.equal(keypad().length, 0);
+    f.close();
+  }
 });

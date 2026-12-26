@@ -21,6 +21,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { KeyboardController } from 'react-native-keyboard-controller';
 import { AmountInput, type AmountInputHandle } from '@/components/ui/AmountInput';
 import HoldToConfirm from '@/components/ui/HoldToConfirm';
 import StretchSlider from '@/components/ui/StretchSlider';
@@ -264,6 +265,8 @@ function MoveComposer({
   }, [interrupt]);
 
   const closePicker = useCallback(() => {
+    // Ask the OS while the focused search field still has its window token.
+    if (KeyboardController.isVisible()) void KeyboardController.dismiss();
     Keyboard.dismiss();
     setSearch(false);
     setPaused(false);
@@ -726,7 +729,13 @@ function MoveComposer({
     const current = side === 'from' ? fromPick : toPick;
     if (!samePlace(current.place, place) || (side === 'from' && missing)) {
       interrupt();
-      setPicks((previous) => ({ ...previous, [side]: { place, prefilled: false } }));
+      const selected = { place, prefilled: false };
+      setPicks((previous) => {
+        if (side === 'from') return { ...previous, from: selected };
+        // A To edit must not re-run the default source selection, even before typing.
+        // Exact wallet prefills deliberately keep a null pick so every read revalidates them.
+        return { from: target ? null : (previous.from ?? fromPick), to: selected };
+      });
       if (side === 'from') {
         sizing.reset();
         setAmount('');
@@ -740,7 +749,9 @@ function MoveComposer({
     const opposite = side === 'from' ? toPick : fromPick;
     const selected = !(missing && side === 'from') && samePlace(current.place, place);
     const balance = option.id === 'phoenix' && verifyPhoenix ? fromBalanceUi : option.balanceUsd;
-    const peer = !reversing && samePlace(place, opposite.place) && (side === 'to' || !!picks.to);
+    // During an exact prefill refresh the temporary placeholder is not its mint.
+    const oppositeId = side === 'to' && target ? target.mint : idOf(opposite.place);
+    const peer = !reversing && option.id === oppositeId && (side === 'to' || !!picks.to);
     const invalid = !identified(place, heldTokens ?? [], walletTokenRead.data);
     const unavailable =
       side === 'from'
