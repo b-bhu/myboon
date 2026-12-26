@@ -1193,3 +1193,25 @@ test('closed grip drag uses the mounted tray and cancellation restores the origi
   assert.equal(typeof ref.current,'function');
   await act(async()=>tree.unmount());
 });
+
+test("Wallet sends current privacy to memoized Swap from the dock, return and mint handoff", async () => {
+  const l = loadOverview();
+  let tree!: ReactTestRenderer;
+  const render = (hidden: boolean, prefillMint?: string) =>
+    React.createElement(l.Overview, overviewProps(1, { hidden, prefillMint }));
+  await act(async () => { tree = create(render(true)); });
+  const select = (mode: string) => tree.root.findAllByType(l.ModeSwitchHost)[0].props.onSelect(mode);
+  await act(async () => { select("swap"); });
+  const latest = () => l.actionRenders.at(-1)!;
+  assert.equal(latest().hidden, true);
+  await act(async () => tree.update(render(false)));
+  assert.equal(latest().hidden, false);
+  await act(async () => { select("move"); });
+  await act(async () => tree.update(render(true)));
+  await act(async () => { select("swap"); });
+  assert.equal(latest().hidden, true);
+  await act(async () => tree.update(render(true, "mint-a")));
+  assert.equal((latest().swapPrefill as { mint: string }).mint, "mint-a");
+  assert.equal(latest().hidden, true);
+  await act(async () => tree.unmount());
+});

@@ -861,6 +861,7 @@ export function HomeWalletOverview({
           />
         ) : (
           <MemoActionPanel
+            hidden={hidden}
             active={active}
             controllerActive={active}
             surfaceKey={`${surfaceVersion}`}

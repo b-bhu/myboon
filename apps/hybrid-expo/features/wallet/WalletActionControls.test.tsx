@@ -6,6 +6,7 @@ import { URL } from 'node:url';
 import React from 'react';
 import { act, create } from 'react-test-renderer';
 import ts from 'typescript';
+import { parseUiAmountToAtomic } from '@/features/swap/swap.math';
 import {
   eligibleSwapBalanceAtomic,
   swapConfirmIntentKey,
@@ -105,13 +106,7 @@ function loadAssetSwap() {
     },
     'expo-image': { Image: host('Image') },
     '@/features/swap/swap.math': {
-      parseUiAmountToAtomic: (draft: string, decimals: number) => {
-        const [whole = '0', fraction = ''] = draft.split('.');
-        return (
-          BigInt(whole || '0') * 10n ** BigInt(decimals) +
-          BigInt((fraction + '0'.repeat(decimals)).slice(0, decimals) || '0')
-        ).toString();
-      },
+      parseUiAmountToAtomic,
       sanitizeAmountInput: (draft: string) => draft,
     },
     '@/features/swap/swap.display': {
@@ -339,4 +334,108 @@ test('Swap connects the custom keypad and sizing slider to the exact controlled 
   });
   assert.ok(renderer.root.findByProps({ accessibilityLabel: 'You receive 0.00 USDC' }));
   await act(async () => renderer.unmount());
+});
+
+test('hidden Wallet balances and slider geometry stay private through edits, reveal and refresh', async () => {
+  const loaded = loadAssetSwap();
+  const props = {
+    hidden: true,
+    sizingSession: 'wallet-1',
+    inputToken: { address: 'sol', symbol: 'SOL', decimals: 9 },
+    outputToken: { address: 'usdc', symbol: 'USDC', decimals: 6 },
+    amount: '0.75',
+    outputAmount: '112.5',
+    inputBalance: '3000000000',
+    eligibleBalanceAtomic: '2995000000',
+    outputBalance: '0',
+    projected: { pay: '750000000', receive: '112500000' },
+    connected: true, balancesResolved: true, busy: false, fixed: true,
+    payInputRef: { current: null },
+    onAmount: (amount: string) => { props.amount = amount; render(); },
+    onBalancePercent: (percent: number) => {
+      props.amount = String(Number(BigInt(props.eligibleBalanceAtomic) * BigInt(percent) / 100n) / 1e9);
+      render();
+    },
+  };
+  let tree!: ReturnType<typeof create>;
+  const render = () => tree.update(<loaded.Component {...props} />);
+  act(() => { tree = create(<loaded.Component {...props} />); });
+  const slider = () => tree.root.findByType(loaded.StretchSlider);
+  const adjustable = () => slider().findByProps({ accessibilityRole: 'adjustable' }).props;
+  const output = () => JSON.stringify(tree.toJSON(), (key, value) => key === 'style' ? undefined : value);
+  const fill = () => slider().findAllByType(loaded.View)
+    .find((v) => v.props.pointerEvents === 'none')!.props.style.flat().at(-1).width;
+  const privateTrack = () => {
+    assert.equal(fill(), 96);
+    assert.match(adjustable().accessibilityValue.text, /hidden/i);
+    assert.equal(adjustable().accessibilityValue.now, undefined);
+    assert.doesNotMatch(output(), /3000000000|6000000000|2250000000|5250000000|112500000|25\.04|12\.51|0 balance|→/);
+  };
+  act(() => slider().findAllByType(loaded.View)[0].props.onLayout({ nativeEvent: { layout: { width: 356 } } }));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 390)); });
+  privateTrack();
+  for (const label of ['Pay balance hidden', 'Receive balance hidden', 'You receive 112.5 USDC']) {
+    assert.ok(tree.root.findByProps({ accessibilityLabel: label }));
+  }
+  assert.equal(tree.root.findByType(loaded.AmountInput).props.value, '0.75');
+  props.hidden = false;
+  act(render);
+  act(render); // the fixture evaluates animated styles on render after the effect
+  assert.match(output(), /3000000000 → 2250000000/);
+  assert.match(output(), /0 → 112500000/);
+  assert.equal(adjustable().accessibilityValue.now, 25.04);
+  assert.ok(fill() > 150);
+  props.hidden = true;
+  act(render);
+  privateTrack();
+  act(() => adjustable().onAccessibilityAction({ nativeEvent: { actionName: 'increment' } }));
+  assert.equal(adjustable().accessibilityValue.now, 1);
+  act(() => adjustable().onAccessibilityAction({ nativeEvent: { actionName: 'increment' } }));
+  assert.equal(adjustable().accessibilityValue.now, 2);
+  assert.equal(props.amount, '0.0599');
+  const half = () => act(() => { slider().findByProps({ accessibilityLabel: '50%' }).props.onPress(); });
+  half();
+  assert.equal(props.amount, '1.4975');
+  props.outputAmount = '223.9';
+  act(render);
+  assert.equal(adjustable().accessibilityValue.now, 50);
+  act(() => slider().props.onStart());
+  act(() => slider().props.onChange(75));
+  act(() => slider().props.onCancel());
+  assert.equal(props.amount, '1.4975');
+  assert.equal(adjustable().accessibilityValue.now, 50);
+  act(() => tree.root.findByType(loaded.AmountInput).props.onChangeText('0.75'));
+  privateTrack();
+  half();
+  props.inputBalance = '6000000000';
+  props.eligibleBalanceAtomic = '5995000000';
+  act(render);
+  privateTrack();
+  props.amount = '0.75';
+  act(render);
+  privateTrack();
+  half();
+  props.amount = '0.75'; // external draft replacement, bypassing the input callback
+  act(render);
+  privateTrack();
+  half();
+  props.sizingSession = 'wallet-2';
+  act(render);
+  privateTrack();
+  half();
+  props.outputToken.address = 'new-asset';
+  act(render);
+  privateTrack();
+  half();
+  props.hidden = false;
+  act(render);
+  props.hidden = true;
+  act(render);
+  privateTrack();
+  props.amount = '0.75';
+  props.hidden = false;
+  act(render);
+  assert.match(output(), /6000000000/);
+  assert.equal(adjustable().accessibilityValue.now, 12.51);
+  act(() => tree.unmount());
 });
