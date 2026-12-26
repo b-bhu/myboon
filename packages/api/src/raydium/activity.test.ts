@@ -905,3 +905,64 @@ test('refreshing optional price preserves active history but changing the pool c
     if (!changed) assert.equal((await response.json() as any).items.length,1)
   }
 })
+
+test('evicting a detail during an active scan is harmless unless a newer lookup revokes it', async () => {
+  for (const revoke of [false, true]) {
+    let release!: () => void
+    let begin!: () => void
+    const wait = new Promise<void>(resolve => { release = resolve })
+    const started = new Promise<void>(resolve => { begin = resolve })
+    let rpcCalls = 0
+    let missing = false
+    const app = createEarnRoutes(async (input,init) => {
+      if (String(input) !== rpc) {
+        const id = new URL(String(input)).searchParams.get('ids')
+        return Response.json({success:true,data:[missing ? null : {...row,id}]})
+      }
+      rpcCalls++
+      const q = JSON.parse(String(init?.body))
+      if (q.method === 'getTransaction') {
+        begin()
+        await wait
+        return Response.json({jsonrpc:'2.0',id:q.id,result:mixed()})
+      }
+      return Response.json({jsonrpc:'2.0',id:q.id,result:[listed(1)]})
+    },()=>now,{activity:{solanaRpcUrl:rpc}})
+    const path = '/raydium/pools/'
+    const pending = app.request(path+pool+'/activity'+swaps)
+    await started
+    for (let i = 0; i < 128; i++) {
+      assert.equal((await app.request(path+key(40+i)+'?window=24h')).status,200)
+    }
+    if (revoke) {
+      missing = true
+      assert.equal((await app.request(path+pool+'?window=24h')).status,404)
+    }
+    release()
+    const response = await pending
+    assert.equal(response.status,revoke ? 503 : 200)
+    if (!revoke) assert.equal((await response.json() as any).items.length,1)
+    assert.equal(rpcCalls,2)
+  }
+})
+
+test('an increasing slot within the signature response cannot establish a continuation boundary', async () => {
+  const { get, s, interval } = sameSlotPages()
+  s.list[18] = listed(19,87)
+  s.tx = async id => mixed(raw(id)[0], id === sig(19) ? 87 : 88)
+  await get(swaps,503)
+  assert.equal(s.rpc.length,1)
+  interval(1)
+  s.list.splice(18,2,listed(20),listed(21))
+  const first = await get()
+  assert.deepEqual(first.items.slice(-2).map((i: any) => i.signature),[sig(20),sig(21)])
+  const cursor = resume(first.nextCursor)
+  s.list = [listed(19,87),listed(22)]
+  const before = s.rpc.length
+  await get(cursor,503)
+  assert.equal(s.rpc.length,before+1)
+  s.list = [listed(22),listed(19,87)]
+  const last = await get(cursor)
+  assert.deepEqual(last.items.map((i: any) => i.signature),[sig(22),sig(19)])
+  assert.equal(last.nextCursor,null)
+})

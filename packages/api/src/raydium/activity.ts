@@ -107,15 +107,19 @@ function scanner(request: typeof fetch, clock: () => number, url?: string) {
         pool.address, { commitment: 'confirmed', limit, before: prior?.before },
       ]))
       const distinct = new Map<string, typeof rows[number]>()
+      // The provider's final signature is the next exclusive boundary.
+      // Sorting a malformed interval locally would make that boundary unsafe.
+      let maximumSlot = prior?.slot ?? Number.MAX_SAFE_INTEGER
       for (const row of rows) {
         const duplicate = distinct.get(row.signature)
-        if (prior?.boundarySignatures?.has(row.signature) || (prior?.slot !== undefined && row.slot > prior.slot) ||
+        if (prior?.boundarySignatures?.has(row.signature) || row.slot > maximumSlot ||
             (duplicate && (duplicate.slot !== row.slot || !!duplicate.err !== !!row.err))) {
           throw Error('Inconsistent interval')
         }
+        maximumSlot = row.slot
         distinct.set(row.signature, row)
       }
-      const candidates = [...distinct.values()].filter(row => !row.err).sort((a, b) => b.slot - a.slot)
+      const candidates = [...distinct.values()].filter(row => !row.err)
       const results = await Promise.allSettled(candidates.map(async ({ signature, slot }) => {
         const detail = await read(signal, () => rpc('getTransaction', [
           signature, { commitment: 'confirmed', encoding: 'json', maxSupportedTransactionVersion: 0 },
@@ -147,7 +151,7 @@ function scanner(request: typeof fetch, clock: () => number, url?: string) {
 
 export function createActivityRoutes(
   request: typeof fetch, clock: () => number,
-  freshPool: (address: string) => Promise<{ pool: RaydiumPool; assertCurrent: () => void } | null>,
+  freshPool: <T>(address: string, read: (pool: RaydiumPool) => Promise<T>) => Promise<T | null>,
   { solanaRpcUrl }: ActivityDependencies = {},
 ) {
   const scan = scanner(request, clock, solanaRpcUrl)
@@ -229,11 +233,8 @@ export function createActivityRoutes(
     }
     try {
       if (!solanaRpcUrl?.trim()) throw Error('Missing RPC')
-      const detail = await freshPool(address)
-      if (!detail) return c.json({ error: 'not_found' }, 404)
-      detail.assertCurrent()
-      const result = await page(detail.pool, kind, cursor, state)
-      detail.assertCurrent()
+      const result = await freshPool(address, pool => page(pool, kind, cursor, state))
+      if (!result) return c.json({ error: 'not_found' }, 404)
       return c.json(result)
     } catch {
       return c.json({ error: 'unavailable' }, 503)
