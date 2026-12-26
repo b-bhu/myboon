@@ -15,6 +15,7 @@ function slotsFor(value: string): Slot[] {
   const after = decimal >= 0 ? value.slice(decimal + 1) : '';
   let integerDigit = 0;
   let fractionDigit = 0;
+  let fractionText = 0;
   const slots: Slot[] = [];
   for (let i = before.length - 1; i >= 0; i -= 1) {
     const char = before[i];
@@ -24,7 +25,7 @@ function slotsFor(value: string): Slot[] {
   if (decimal >= 0) slots.push({ key: 'decimal', value: '.', digit: false });
   for (const char of after) {
     if (/\d/.test(char)) slots.push({ key: `f${fractionDigit++}`, value: char, digit: true });
-    else slots.push({ key: `fs${fractionDigit}`, value: char, digit: false });
+    else slots.push({ key: `fs${fractionText++}`, value: char, digit: false });
   }
   return slots;
 }

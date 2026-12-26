@@ -77,7 +77,7 @@ export function session(request: (signal: AbortSignal) => Promise<unknown>, publ
       if (controller === own) {
         controller = undefined;
         pulling = false;
-        due = Date.now() + (failed ? 15000 : !freshness(data, Date.now()).comparison ? 5000 : 20000);
+        due = Date.now() + 15000;
         update();
       }
     }

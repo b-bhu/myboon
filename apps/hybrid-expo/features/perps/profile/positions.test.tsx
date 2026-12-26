@@ -35,7 +35,7 @@ function load(file: string, mocks: Record<string, unknown>) {
   });
   return exports;
 }
-test('21,23,37: adjustable increments, bounds, signs and stale suppression', () => {
+test('position rows show live P&L, link the market and gate closing on fresh account data', () => {
   const ui = load('ui.tsx', { '@/theme': { tokens } });
   const { PositionRow } = load('Positions.tsx', {
     './ui': ui,
@@ -48,43 +48,29 @@ test('21,23,37: adjustable increments, bounds, signs and stale suppression', () 
     ['X', 'Y'].map((name) => [name, { precision, mark: 100, stats: 1 } as model.Listing]),
   );
   for (const p of model.rows(fixture('A').accounts!, markets).positions) {
-    let tree!: ReactTestRenderer,
-      chosen: bigint | null = null;
-    const render = (now: number) =>
-      React.createElement(PositionRow, {
-        p,
-        markets,
-        now,
-        expanded: true,
-        chosen,
-        choose: (v: bigint) => {
-          chosen = v;
-        },
-      });
+    let tree!: ReactTestRenderer;
+    const listing = markets.get(p.symbol);
+    const view = test.mock.fn();
+    const close = test.mock.fn();
+    const render = (now: number, stale = false) =>
+      React.createElement(PositionRow, { p, markets, now, stale, expanded: true, view, close });
     act(() => {
       tree = create(render(1));
     });
-    const slider = () => tree.root.findByProps({ accessibilityRole: 'adjustable' });
-    assert.equal(slider().props.accessibilityValue.now, 100);
-    const step = (actionName: string) =>
-      act(() => {
-        slider().props.onAccessibilityAction({ nativeEvent: { actionName } });
-        tree.update(render(1));
-      });
-    step('increment');
-    assert.equal(slider().props.accessibilityValue.now, 100.25);
-    assert.ok(slider().props.accessibilityValue.text.includes(p.long ? '+$15.75' : '+$9.50'));
-    for (const [action, bound] of [
-      ['increment', 'max'],
-      ['decrement', 'min'],
-    ]) {
-      chosen = draft.units(String(slider().props.accessibilityValue[bound]));
-      act(() => tree.update(render(1)));
-      step(action);
-      assert.equal(slider().props.accessibilityValue.now, slider().props.accessibilityValue[bound]);
-    }
-    act(() => tree.update(render(30002)));
+    const pnl = p.long ? '+$15.00' : '+$10.00';
+    const closeButton = () => tree.root.findByProps({ children: 'Close position' }).parent!;
+    assert.equal(tree.root.findAllByProps({ children: pnl }).length, 1);
     assert.equal(tree.root.findAllByProps({ accessibilityRole: 'adjustable' }).length, 0);
+    tree.root.findByProps({ accessibilityLabel: 'View ' + p.symbol + ' market' }).props.onPress();
+    assert.equal(view.mock.calls[0].arguments[0], listing);
+    assert.equal(closeButton().props.disabled, false);
+    closeButton().props.onPress();
+    assert.equal(close.mock.calls[0].arguments[0], listing);
+    act(() => tree.update(render(30002)));
+    assert.equal(tree.root.findAllByProps({ children: pnl }).length, 0);
+    act(() => tree.update(render(1, true)));
+    assert.equal(closeButton().props.disabled, true);
+    assert.equal(tree.root.findAllByProps({ children: pnl }).length, 0);
     act(() => tree.unmount());
   }
 });

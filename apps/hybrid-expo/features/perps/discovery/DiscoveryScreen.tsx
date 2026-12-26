@@ -3,7 +3,7 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useProfileLauncher } from '../profile/launcher';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppProfileButton } from '@/components/AppProfileButton';
 import { DiscoverySearchField } from '@/features/discovery/DiscoverySearchField';
@@ -21,7 +21,6 @@ import {
   select,
   summary,
   tabs,
-  windows,
   type Filters,
 } from './model';
 import { Table } from './Table';
@@ -48,9 +47,8 @@ export default function DiscoveryScreen() {
   const { data, failed, pulling, now, saved, toggle, refresh } = useDiscovery();
   const [o, set] = useState(initial);
   const [draft, edit] = useState<Filters | null>(null);
-  const [picker, pick] = useState(false);
   const rows = useMemo(() => select(data, o, saved ?? new Set(), now), [data, o, saved, now]);
-  const { available, comparison, stale } = freshness(data, now);
+  const { available, stale } = freshness(data, now);
   const filters = summary(o.filters);
   const movers = o.tab === 'Movers';
   const searching = !!o.search.trim() || filters.length > 0;
@@ -61,23 +59,13 @@ export default function DiscoveryScreen() {
       : 'Refresh failed · Cached markets'
     : stale
       ? 'Market catalog is stale'
-      : !comparison
-        ? 'Updating market history…'
-        : rows.some((r) => r.stale)
-          ? '◷ Stale quotes'
-          : rows.some((r) => r.partial || r.price === null || r.oi === null)
-            ? 'Some market data is unavailable'
-            : null;
+      : rows.some((r) => r.stale)
+        ? '◷ Stale quotes'
+        : rows.some((r) => r.partial || r.price === null || r.oi === null)
+          ? 'Some market data is unavailable'
+          : null;
   const error = !available && (failed || !!data);
-  const needsHistory = movers || o.filters.minimum > 0 || o.filters.direction !== 'Both';
-  const empty =
-    !comparison && needsHistory
-      ? 'Updating market history…'
-      : searching
-        ? 'No matching markets'
-        : movers
-          ? 'No movers yet'
-          : 'No saved markets yet';
+  const empty = searching ? 'No matching markets' : movers ? 'No movers yet' : 'No saved markets yet';
   const retry = { label: 'Retry', onPress: () => void refresh(true) };
   return (
     <View style={[s.screen, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
@@ -94,19 +82,14 @@ export default function DiscoveryScreen() {
       <View style={[s.row, s.tools]}>
         <View style={[s.row, s.tabs]}>
           {tabs.map((tab) => (
-            <Choice key={tab} label={tab} on={tab === o.tab} press={() => set({ ...o, tab, sort: undefined })} />
+            <Choice
+              key={tab}
+              label={tab}
+              on={tab === o.tab}
+              press={() => set({ ...o, tab, sort: undefined })}
+            />
           ))}
         </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={'Time window ' + o.window}
-          accessibilityState={{ expanded: picker }}
-          style={[s.row, s.control]}
-          onPress={() => pick(!picker)}
-        >
-          <Text style={s.selected}>{o.window}</Text>
-          <MaterialIcons name="expand-more" size={15} color={c.textDim} />
-        </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={'Filters, ' + filters.length + ' active'}
@@ -194,28 +177,6 @@ export default function DiscoveryScreen() {
           }}
         />
       )}
-      {picker && (
-        <Modal transparent visible onRequestClose={() => pick(false)} statusBarTranslucent>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            accessibilityLabel="Dismiss window menu"
-            onPress={() => pick(false)}
-          />
-          <View style={[s.menu, { top: insets.top + 104 }]}>
-            {windows.map((window) => (
-              <Choice
-                key={window}
-                label={window}
-                on={o.window === window}
-                press={() => {
-                  set({ ...o, window });
-                  pick(false);
-                }}
-              />
-            ))}
-          </View>
-        </Modal>
-      )}
       {draft && (
         <DiscoveryBottomSheet
           visible
@@ -252,7 +213,7 @@ export default function DiscoveryScreen() {
                 />
               ))}
             </View>
-            <Text style={s.group}>Minimum volume · {o.window}</Text>
+            <Text style={s.group}>Minimum volume · 24h</Text>
             <View style={s.wrap}>
               {[0, 10000, 100000, 1000000].map((minimum, i) => (
                 <Choice

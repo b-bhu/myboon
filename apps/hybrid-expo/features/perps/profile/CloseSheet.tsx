@@ -6,7 +6,7 @@ import StretchSlider from '@/components/ui/StretchSlider';
 import HoldToConfirm from '@/components/ui/HoldToConfirm';
 import { useWallet } from '@/hooks/useWallet';
 import { fetchPhoenixMarket } from '../phoenix.api';
-import { client } from '../trade/client';
+import { client, tradeConnection } from '../trade/client';
 import { decimal, grid, initial, units, type Market } from '../trade/draft';
 import type { Sign } from '../trade/execution';
 import { Session } from '../trade/session';
@@ -82,7 +82,7 @@ export function CloseSheet({ p, listing, dismiss }: Props) {
             </View>
             <Action label="Dismiss" disabled={busy} onPress={leave} />
           </View>
-          {!wallet.address || !wallet.connection || !wallet.signTransaction ? (
+          {!wallet.address || wallet.isPreparing || !wallet.signTransaction ? (
             <Note>Connect a signing wallet to close.</Note>
           ) : market ? (
             <CloseTicket p={p} market={market} setBusy={setBusy} wallet={wallet} />
@@ -112,7 +112,7 @@ function CloseTicket({
         market,
         wallet.address!,
         client(wallet.address!, p.symbol),
-        wallet.connection!,
+        tradeConnection(wallet.connection),
         wallet.signTransaction as Sign,
         true,
       ),

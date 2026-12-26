@@ -1,10 +1,20 @@
 import { NO_DATA, formatUsdCompact } from '@/lib/format';
 
-export const windows = ['6h', '12h', '24h'] as const;
+export const windows = ['24h'] as const;
 export type Window = (typeof windows)[number];
 export const tabs = ['Markets', 'Movers', 'Saved'] as const;
-export const classes = { all: 'All', crypto: 'Crypto', stocks: 'Stocks', fx: 'FX', commodities: 'Commodities' };
-export type Filters = { asset: keyof typeof classes; direction: 'Both' | 'Gainers' | 'Losers'; minimum: number };
+export const classes = {
+  all: 'All',
+  crypto: 'Crypto',
+  stocks: 'Stocks',
+  fx: 'FX',
+  commodities: 'Commodities',
+};
+export type Filters = {
+  asset: keyof typeof classes;
+  direction: 'Both' | 'Gainers' | 'Losers';
+  minimum: number;
+};
 export const defaults: Filters = { asset: 'all', direction: 'Both', minimum: 0 };
 export type Column = 'market' | 'change' | 'price' | 'volume' | 'oi';
 export type Sort = { key: Column; asc: boolean };
@@ -34,7 +44,8 @@ export function parseDiscovery(input: unknown) {
   const body = obj(input),
     catalog = time(body.catalogAsOfMs),
     comparison = body.seriesStepMs === 3600000 ? time(body.comparisonAsOfMs) : null;
-  if (!catalog || !Array.isArray(body.markets) || !body.markets.length) throw Error('Phoenix catalog unavailable');
+  if (!catalog || !Array.isArray(body.markets) || !body.markets.length)
+    throw Error('Phoenix catalog unavailable');
   const ids = new Set<string>(),
     seen = new Set<string>(),
     ambiguous = new Set<string>();
@@ -67,7 +78,7 @@ export function parseDiscovery(input: unknown) {
       mark: num(r.latestMark),
       oi: num(r.openInterestUsd),
       points: series(r.markSeries),
-      metrics: { '6h': metrics(data['6h']), '12h': metrics(data['12h']), '24h': metrics(data['24h']) },
+      metrics: { '24h': metrics(data['24h']) },
     };
   });
   return {
@@ -110,7 +121,8 @@ export function select(s: Snapshot | null, o: Options, saved: ReadonlySet<string
       ![m.label, m.name, m.symbol].some((t) => normalize(t).includes(q))
     )
       return [];
-    const { change, volume, partial } = comparison ? m.metrics[o.window] : metrics(null);
+    const live = valid(m.stats, 120000, now);
+    const { change, volume, partial } = live && comparison ? m.metrics['24h'] : metrics(null);
     if (
       (o.tab === 'Movers' && change === null) ||
       (f.direction === 'Gainers' && (change === null || change <= 0)) ||
@@ -118,8 +130,7 @@ export function select(s: Snapshot | null, o: Options, saved: ReadonlySet<string
       (f.minimum > 0 && (volume === null || volume < f.minimum))
     )
       return [];
-    const live = valid(m.stats, 120000, now);
-    const points = comparison ? m.points.slice(-1 - parseInt(o.window, 10)) : [];
+    const points = comparison ? m.points : [];
     const price = live ? m.mark : null,
       oi = live ? m.oi : null;
     return [

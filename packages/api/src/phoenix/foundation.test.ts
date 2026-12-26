@@ -9,6 +9,8 @@ import {
   Side,
   flight,
   PHOENIX_PROGRAM_ADDRESS,
+  PHOENIX_GLOBAL_CONFIGURATION_ADDRESS,
+  getPhoenixTraderSubaccountAddress,
 } from '@ellipsis-labs/rise'
 import { sdkAuthority } from './sdk.js'
 import { activationStatus, snapshot } from './accounts.js'
@@ -191,7 +193,77 @@ test('transfer failure and sweep guard', async () => {
   await assert.rejects(funds(up, active, { ...input, action: 'add', amountUsdc: '20' }), /failed transfer/)
   assert.deepEqual(await funds(up, state([row(), row(1, 100)]), input), ['swept'])
 })
-test('standard registration and authenticated referral submit, timeout cannot fall through to a duplicate', async () => {
+test('configured referral uses public permission and wallet-signed activate-tx for both onboarding states', async () => {
+  const onboarder = trader
+  const pda = await getPhoenixTraderSubaccountAddress({
+    authority: sdkAuthority(authority),
+    traderPdaIndex: 0,
+    subaccountIndex: 0,
+  })
+  const exchange = {
+    programId: PHOENIX_PROGRAM_ADDRESS,
+    globalConfig: PHOENIX_GLOBAL_CONFIGURATION_ADDRESS,
+    globalTraderIndex: [address('SysvarRent111111111111111111111111111111111')],
+    activeTraderBuffer: [address('SysvarC1ock11111111111111111111111111111111')],
+  }
+  for (const missing of [true, false]) {
+    const requests: unknown[] = []
+    const up = {
+      config: { referralCode: 'fixture' },
+      getRawSdkClient: () => ({ api: { exchange: () => ({ getSnapshot: async () => ({ exchange }) }) } }),
+      fetchJson: async (path: string, options?: unknown) => {
+        requests.push([path, options])
+        if (path === '/v1/referral/activation-permission')
+          return {
+            trader_onboarder: onboarder,
+            permission_account: 'Sysvar1nstructions1111111111111111111111111',
+          }
+        return { status: 'submitted' }
+      },
+    } as unknown as PhoenixUpstream
+    const built = await buildRegistration(up, authority, pda, missing, life, false, true)
+    assert.equal(built.kind, 'referral')
+    assert.equal(built.code, 'fixture')
+    assert.deepEqual(Object.keys(built.tx.signatures), [authority, onboarder])
+    const pending: Pending = {
+      kind: built.kind,
+      code: built.code,
+      blockhash: life.blockhash,
+      message: message(built.tx),
+    }
+    const j = new Journal(':memory:')
+    try {
+      j.claim(authority, 100, 200, pending)
+      await assert.rejects(submitRegistration(up, j, authority, pending, wire(built.tx)), /SIGNATURE/)
+      const transaction = wire({
+        ...built.tx,
+        signatures: { ...built.tx.signatures, [address(authority)]: new Uint8Array(64).fill(1) },
+      } as typeof built.tx)
+      const receipt = await submitRegistration(up, j, authority, pending, transaction)
+      assert.equal(receipt.status, 'reconcile')
+      assert.deepEqual(requests, [
+        ['/v1/referral/activation-permission', undefined],
+        [
+          '/v1/referral/activate-tx',
+          {
+            method: 'POST',
+            body: {
+              referral_code: 'fixture',
+              trader_authority: authority,
+              trader_pda_index: 0,
+              trader_subaccount_index: 0,
+              recent_blockhash: life.blockhash,
+              transaction,
+            },
+          },
+        ],
+      ])
+    } finally {
+      j.close()
+    }
+  }
+})
+test('standard registration and wallet-signed referral submit, timeout cannot fall through to a duplicate', async () => {
   const ix = {
     programId: life.blockhash,
     keys: [{ pubkey: authority, isSigner: true, isWritable: true }],
@@ -216,6 +288,7 @@ test('standard registration and authenticated referral submit, timeout cannot fa
       },
     }),
     fetchJson: async (path: string) => {
+      if (path === '/v1/referral/activation-permission') throw Error('offline')
       calls++
       assert.equal(j.read(authority)?.payload.signature, expected)
       if (path === '/v1/exchange/send-register-ixs') throw Error('timeout')
@@ -224,28 +297,32 @@ test('standard registration and authenticated referral submit, timeout cannot fa
     },
   } as unknown as PhoenixUpstream
   assert.equal((await buildRegistration(up, authority, trader, true, life, false)).kind, 'standard')
+  await assert.rejects(
+    buildRegistration(up, authority, trader, true, life, false, true),
+    /REFERRAL_UNAVAILABLE/,
+  )
   up.config.referralCode = 'fixture'
-  await assert.rejects(buildRegistration(up, authority, trader, true, life, false), /SESSION_REQUIRED/)
+  await assert.rejects(
+    buildRegistration(up, authority, trader, true, life, true, true),
+    /REFERRAL_UNAVAILABLE/,
+  )
+  await assert.rejects(buildRegistration(up, authority, trader, true, life, false), /REFERRAL_UNAVAILABLE/)
   assert.equal((await buildRegistration(up, authority, trader, true, life, true)).kind, 'standard')
   for (const kind of ['referral', 'standard'] as const) {
     const p = { kind, blockhash: life.blockhash, message: message(tx), code: 'mock' }
     const height = calls * 100
     j.claim(authority, height, height + 80, p)
-    await assert.rejects(submitRegistration(up, j, authority, p, wire(tx), 'Bearer fixture'), /SIGNATURE/)
+    await assert.rejects(submitRegistration(up, j, authority, p, wire(tx)), /SIGNATURE/)
     const signed = wire({
       ...tx,
       signatures: { ...tx.signatures, [address(authority)]: new Uint8Array(64).fill(1) },
     } as typeof tx)
     expected = getSignatureFromTransaction(getTransactionDecoder().decode(Buffer.from(signed, 'base64')))
     if (kind === 'referral')
-      assert.equal(
-        (await submitRegistration(up, j, authority, p, signed, 'Bearer fixture')).signature,
-        expected,
-      )
+      assert.equal((await submitRegistration(up, j, authority, p, signed)).signature, expected)
     else await assert.rejects(submitRegistration(up, j, authority, p, signed), /RECONCILE/)
     assert.equal(
-      (await submitRegistration(up, j, authority, j.read(authority)!.payload, signed, 'Bearer fixture'))
-        .signature,
+      (await submitRegistration(up, j, authority, j.read(authority)!.payload, signed)).signature,
       expected,
     )
     const expired = height + 81

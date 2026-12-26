@@ -187,7 +187,6 @@ export function createPhoenixUpstream(config: PhoenixConfig) {
     const timeout = setTimeout(() => controller.abort(), config.requestTimeoutMs)
     const method = options.method ?? 'GET'
     const headers: Record<string, string> = { Accept: 'application/json' }
-    if (options.authorization) headers.Authorization = options.authorization
     const init: RequestInit = { redirect: 'error', method, signal: controller.signal, headers }
 
     if (options.body !== undefined) {

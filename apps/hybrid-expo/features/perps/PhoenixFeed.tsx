@@ -93,18 +93,13 @@ export function usePhoenixFeed(symbol: string, duration: number, candles: readon
     if (!posts) return;
     select(nextMarkerPost(posts, id).id);
   }
-  const status = !slug
-    ? 'Feed unavailable for this market'
-    : !current
-      ? 'Loading Feed…'
-      : current.failed
-        ? 'Feed unavailable'
-        : gap
-          ? 'Some reports have no matching candle'
-          : !row
-            ? 'No reports in view'
-            : null;
+  const status = current?.failed
+    ? 'Feed unavailable'
+    : gap && row
+      ? 'Some reports have no matching candle'
+      : null;
   return {
+    available: !!slug && (!shown || !!row || !!current?.failed),
     shown,
     toggle,
     setView,

@@ -40,12 +40,6 @@ function market(
     openInterestUsd: 5600,
     markSeries: Array.from({ length: 25 }, (_, i) => i + 1),
     windows: {
-      '6h': {
-        ...metric,
-        volumeUsd: volumeUsd === null ? null : volumeUsd / 2,
-        changePct: changePct === null ? null : -changePct,
-      },
-      '12h': metric,
       '24h': metric,
     },
   };
@@ -88,7 +82,7 @@ test('market, movers, saved, filters, search and header sorts operate on the sam
   const filters = { asset: 'fx', direction: 'Losers', minimum: 100000 } as const;
   assert.equal(summary(filters).length, 3);
   assert.deepEqual(labels({ filters, tab: 'Saved', search: 'usd j.p-y' }), ['USD/JPY']);
-  assert.deepEqual(labels({ window: '6h', filters }), []);
+  assert.deepEqual(Object.keys(s.markets[0].metrics), ['24h']);
   assert.deepEqual(labels({ search: 'bIt coin' }), ['BTC']);
   assert.deepEqual(labels({ search: 'btc' }), ['BTC']);
   assert.deepEqual(labels({ search: 'K-Bonk' }), ['kBONK']);
@@ -106,9 +100,12 @@ test('market, movers, saved, filters, search and header sorts operate on the sam
 });
 
 test('each window ends at T, spark gaps break strokes, zero and FX quotes preserve units', () => {
-  for (const window of ['6h', '12h', '24h'] as const) {
+  for (const window of ['24h'] as const) {
     const r = rows({ window })[0];
-    assert.deepEqual([r.price, r.oi, r.points.length, r.points.at(-1)], [112, 5600, parseInt(window) + 1, 25]);
+    assert.deepEqual(
+      [r.price, r.oi, r.points.length, r.points.at(-1)],
+      [112, 5600, parseInt(window) + 1, 25],
+    );
   }
   assert.equal(spark([1, 1, null, 2, 2]), 'M0 17 L24 17  M72 2 L96 2');
   assert.equal(spark([3, 3]), 'M0 9 L96 9');
@@ -126,7 +123,8 @@ test('freshness expires independently even when no request succeeds', () => {
   assert.equal(rows({}, T + 30001)[0].stale, true);
   assert.equal(rows({}, T + 120000)[0].oi, 5600);
   assert.equal(rows({}, T + 120001)[0].price, null);
-  assert.ok(rows({ tab: 'Movers' }, T + 300000).length);
+  assert.ok(rows({ tab: 'Movers' }, T + 120000).length);
+  assert.equal(rows({ tab: 'Movers' }, T + 120001).length, 0);
   assert.equal(rows({ tab: 'Movers' }, T + 300001).length, 0);
   assert.equal(rows({}, T + 300001)[0].volume, null);
   assert.equal(rows({}, T + 300001)[0].points.length, 0);
@@ -148,7 +146,7 @@ test('cold, focused refresh, pull, coalescing, old requests and background expir
   calls[0].resolve({ ...response, comparisonAsOfMs: null });
   await Promise.resolve();
   assert.equal(latest.data?.comparison, null);
-  t.mock.timers.tick(5000);
+  t.mock.timers.tick(15000);
   assert.equal(calls.length, 2);
   client.setActive(false);
   assert.ok(calls[1].signal.aborted);
@@ -264,20 +262,23 @@ test('PH11, PH13–15: B windows, signed changes, saved intersection and indepen
   };
   const other = { ...bonk, windows: { '6h': m(5, 50000), '12h': m(5, 50000), '24h': m(5, 50000) } };
   const data = parseDiscovery({ ...response, markets: [b, other] });
-  for (const window of ['6h', '12h', '24h'] as const) {
+  for (const window of ['24h'] as const) {
     const read = (o: Partial<Options>) =>
       select(data, { ...initial, window, ...o }, new Set([b.marketId, other.marketId]), T + 42000);
     for (const tab of ['Markets', 'Saved', 'Movers'] as const) {
       const first = read({ tab })[0];
-      assert.equal(first.label, tab === 'Movers' || window === '24h' ? 'BTC' : 'kBONK');
+      assert.equal(first.label, 'BTC');
     }
     const r = read({ tab: 'Movers' })[0];
     assert.deepEqual([r.price, r.oi, r.points.at(-1)], [112, 5600, 88]);
-    assert.deepEqual(r.points, marks.slice({ '6h': 18, '12h': 12, '24h': 0 }[window]));
+    assert.deepEqual(r.points, marks);
     assert.equal(
-      read({ tab: 'Saved', search: 'Bitcoin', filters: { asset: 'crypto', direction: 'Gainers', minimum: 10000 } })
-        .length,
-      window === '12h' ? 1 : 0,
+      read({
+        tab: 'Saved',
+        search: 'Bitcoin',
+        filters: { asset: 'crypto', direction: 'Gainers', minimum: 10000 },
+      }).length,
+      0,
     );
   }
   const partial = parseDiscovery({
@@ -285,13 +286,16 @@ test('PH11, PH13–15: B windows, signed changes, saved intersection and indepen
     markets: [market('A', 'a', 1, null), market('B', 'b', null, 10)],
   });
   assert.equal(select(partial, { ...initial, tab: 'Movers' }, saved, T)[0].label, 'A');
-  assert.equal(select(partial, { ...initial, filters: { ...defaults, minimum: 10 } }, saved, T)[0].label, 'B');
+  assert.equal(
+    select(partial, { ...initial, filters: { ...defaults, minimum: 10 } }, saved, T)[0].label,
+    'B',
+  );
 });
 
 test('PH18–21: staggered clocks, source age limits and failed foreground refresh', () => {
   const now = T + 300001;
   const data = parseDiscovery({ ...response, markets: [{ ...btc, statsAsOfMs: now }], catalogAsOfMs: now });
-  for (const window of ['6h', '12h', '24h'] as const) {
+  for (const window of ['24h'] as const) {
     const selected = select(data, { ...initial, window }, saved, now);
     assert.deepEqual(
       [selected[0].change, selected[0].volume, selected[0].price, selected[0].points.length],
@@ -329,7 +333,12 @@ test('PH05, PH21–23: return invalidates older listing replies, suspended reads
   assert.equal(select(state.data, { ...initial, tab: 'Movers' }, saved, state.now).length, 0);
   assert.equal(freshness(state.data, state.now).stale, true);
   const replacement = { ...btc, marketId: 'phoenix:NEW_KEY', latestMark: 123, statsAsOfMs: Date.now() };
-  trace[2].ok({ ...response, catalogAsOfMs: Date.now(), comparisonAsOfMs: T + 300000, markets: [replacement] });
+  trace[2].ok({
+    ...response,
+    catalogAsOfMs: Date.now(),
+    comparisonAsOfMs: T + 300000,
+    markets: [replacement],
+  });
   await Promise.resolve();
   trace[1].ok(response);
   await Promise.resolve();
