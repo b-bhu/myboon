@@ -10,7 +10,7 @@ import Motion, {
 import { phoenixCash } from '../phoenix-cash';
 import { assetOwnership } from '../asset-ownership';
 import type { WalletProfileLauncher } from '@/features/perps/profile/launcher';
-import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Pressable, Text, View, StyleSheet } from 'react-native';
 import { SOLANA_MARK_SVG } from './ChainMarks';
 import { SvgXml } from 'react-native-svg';
@@ -67,6 +67,12 @@ function assetColor(symbol: string | null, key: string) {
   const hash = [...key].reduce((h, c) => (31 * h + c.charCodeAt(0)) >>> 0, 0);
   return assetColors[symbol ?? ''] ?? ['#f78ead', '#77d6be', '#ebaa62'][hash % 3];
 }
+
+function staleLabel(at: number | null) {
+  const date = typeof at === 'number' && at > 0 ? new Date(at) : null;
+  return date && date.getTime() > 0 ? 'Stale · ' + date.toLocaleString() : 'Stale';
+}
+
 type Props = {
   profile: WalletProfileLauncher;
   active: boolean;
@@ -210,24 +216,29 @@ export function useHoldings(props: Props) {
     return [];
   }
   const reveal = useRef<Id | null>(null);
+  // Describe the scoped summary before sorting the protocol rows by value.
+  // The action locks also include detail failures and can't describe freshness.
+  const notices: string[] = [];
   const rows = WALLET_PROTOCOL_IDS.filter((id) => id !== 'pacifica')
     .map((id) => {
       const app = apps?.[id];
+      const source = props.sources?.[id];
+      const resolving = id === 'polymarket' && props.resolving;
+      const connected = (id === 'polymarket' ? evm : solana) && app?.status !== 'not_connected';
+      let status: string | undefined;
+      if (app && connected && !resolving) {
+        if (source?.status === 'stale') status = staleLabel(source.resolvedAt);
+        else if (source?.status === 'failed' || app.status === 'unavailable') status = 'Unavailable';
+        if (status) notices.push(`${names[id]} ${status[0].toLowerCase()}${status.slice(1)}`);
+      }
       const unknown =
         id === 'spot' && spotCount > 0 && !app?.valueUsd && !holdings?.items.some((i) => i.valueUsd !== null);
       const value = app?.status === 'ok' && !unknown ? app.valueUsd : null;
-      const text =
-        id === 'polymarket' && props.resolving
-          ? 'Resolving…'
-          : props.sources?.[id].status === 'stale'
-            ? 'Stale · ' + new Date(props.sources[id].resolvedAt!).toLocaleString()
-            : app?.status === 'unavailable'
-              ? 'Unavailable'
-              : app?.status === 'not_connected'
-                ? 'Not connected'
-                : id === 'spot'
-                  ? spotCount + ' tokens'
-                  : lines[id];
+      const text = resolving
+        ? 'Resolving…'
+        : !connected
+          ? 'Not connected'
+          : status ?? (id === 'spot' ? spotCount + ' tokens' : lines[id]);
       return { id, value, text, unknown };
     })
     .sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
@@ -240,7 +251,8 @@ export function useHoldings(props: Props) {
   const refreshing = new Set<Id>();
   const cash = phoenixCash(summary);
   const pnl = summary?.apps.phoenix.summary?.unrealizedPnlUsd;
-  if (cash !== null && (!solana || summary?.solana !== solana)) stale.add('phoenix');
+  const wrongAccount = cash !== null && (!solana || summary?.solana !== solana);
+  if (wrongAccount) stale.add('phoenix');
   for (const {id} of rows) if (loading || props.sources?.[id]?.status === 'loading') refreshing.add(id);
   if (props.resolving) refreshing.add('polymarket');
   if (holdingsLoading) refreshing.add('spot');
@@ -271,6 +283,32 @@ export function useHoldings(props: Props) {
   });
   const retriedFor = useRef<string | null>(null);
   const mismatch = model?.meteoraOutOfSync;
+  const fallback =
+    !summary && (error || stale.size)
+      ? 'Could not load holdings · Retry'
+      : error && !notices.length
+        ? 'Incomplete or stale · Retry'
+        : null;
+  if (summary && solana) {
+    if (holdingsError) notices.push('Solana token details unavailable');
+    if (lp.error) notices.push('Meteora position details unavailable');
+    else if (lp.updating) notices.push('Meteora positions updating…');
+    else if (mismatch) notices.push('Meteora valuations differ');
+    if (wrongAccount) notices.push('Phoenix account mismatch');
+  }
+  const retryBusy = loading || holdingsLoading || lp.loading;
+  // Only a current button may retry. Consume it immediately, before the store
+  // can render its loading state or a second press can start another detail read.
+  const currentRetry = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    currentRetry.current = active && !retryBusy && (fallback || notices.length) ? retrySources : null;
+    return () => { currentRetry.current = null; };
+  });
+  const retryHoldings = () => {
+    if (currentRetry.current !== retrySources) return;
+    currentRetry.current = null;
+    retrySources();
+  };
   const retryPositions = lp.retry;
   useEffect(() => {
     // One paired refresh per visit. Persistent differences stay explicitly unsplit.
@@ -536,14 +574,24 @@ export function useHoldings(props: Props) {
       layout={LinearTransition.duration(220).reduceMotion(ReduceMotion.System)}
     >
       {(loading || holdingsLoading) && <Text style={h.note}>Updating holdings…</Text>}
-      {(stale.size > 0 || mismatch || rows.some((r) => r.text === 'Unavailable')) && !(loading || holdingsLoading) && (
-        <Link press={retrySources}>
-          {!summary
-            ? 'Could not load holdings · Retry'
-            : lens === 'asset' && stale.size
-              ? `${Array.from(stale, (id) => names[id]).join(', ')} stale · Retry`
-              : 'Incomplete or stale · Retry'}
-        </Link>
+      {(fallback || notices.length > 0) && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          {notices.length > 0 && (
+            <View style={{ flex: 1, gap: 2 }}>
+              {notices.map((notice) => <Text key={notice} style={h.note}>{notice}</Text>)}
+            </View>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={fallback ?? 'Retry holdings'}
+            accessibilityState={{ disabled: retryBusy }}
+            disabled={retryBusy}
+            onPress={retryHoldings}
+            style={{ minHeight: 44, minWidth: 44, justifyContent: 'center', maxWidth: notices.length ? '40%' : '100%' }}
+          >
+            <Text style={[h.link, retryBusy && { color: c.dim }]}>{fallback ?? 'Retry'}</Text>
+          </Pressable>
+        </View>
       )}
       {!summary && !loading && !holdingsLoading && !error && !holdingsError && (
         <Text style={h.note}>Connect a wallet to view holdings</Text>
