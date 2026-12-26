@@ -28,6 +28,7 @@ export interface PrivyWalletState {
   connected: boolean;
   /** Whether the user is authenticated via Privy (may not have wallet yet) */
   isPrivyUser: boolean;
+  userId: string | null;
   linkedSolanaAddresses: readonly string[];
   /** Privy has finished restoring the session. False until then — do not guess. */
   isReady: boolean;
@@ -144,6 +145,7 @@ export function usePrivyWallet(): PrivyWalletState {
   return {
     connected: authenticated && !!wallet,
     isPrivyUser: authenticated,
+    userId: authenticated ? user.id : null,
     linkedSolanaAddresses: linkedAccounts.flatMap((account) =>
       account.type === 'wallet' && account.chain_type === 'solana' && typeof account.address === 'string'
         ? [account.address] : []),
