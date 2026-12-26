@@ -6,8 +6,28 @@ import { createPolymarketSecureClient } from './polymarket.signing';
 type ApiKeyCreds = SecureClient['credentials'];
 
 let active: { address: string; client: SecureClient } | null = null;
-const pending = new Map<string, Promise<SecureClient>>();
-let desiredAddress: string | null = null;
+// A release invalidates *this* creation, even if a later session uses the same EOA.
+let pending: { address: string; promise: Promise<SecureClient> } | null = null;
+
+// Native writes cannot be cancelled once dispatched. Keep same-address writes
+// ordered across release/reconnect and wait for revocation before reading keys.
+const mutations = new Map<string, Promise<void>>();
+export async function waitForPolymarketStorage(address: string) {
+  await mutations.get(normalizedAddress(address));
+}
+
+export async function updatePolymarketStorage(address: string, write: () => Promise<void>): Promise<void> {
+  const key = normalizedAddress(address);
+  const work = (mutations.get(key) ?? Promise.resolve()).then(write);
+  const done = work.catch(() => {});
+  mutations.set(key, done);
+  try {
+    await work;
+  } finally {
+    if (mutations.get(key) === done) mutations.delete(key);
+  }
+}
+
 const listeners = new Set<(snapshot: { address: string; client: SecureClient } | null) => void>();
 let lifecycleConsumers = 0;
 
@@ -38,9 +58,8 @@ async function readCredentials(address: string): Promise<ApiKeyCreds | undefined
     const parsed: unknown = JSON.parse(raw);
     if (isCredentials(parsed)) return parsed;
   } catch {
-    // Corrupt credentials are discarded below and fresh auth is used.
+    // Ignore corrupt data. Only a current, validated client may replace it.
   }
-  await SecureStore.deleteItemAsync(credentialsKey(address));
   return undefined;
 }
 
@@ -80,53 +99,69 @@ export function retainPolymarketClientLifecycle(): () => void {
 export async function activatePolymarketClient(
   signer: Signer,
   address: string,
+  checkEligibility?: () => void,
 ): Promise<SecureClient> {
   const key = normalizedAddress(address);
-  desiredAddress = key;
   if (active?.address === key) return active.client;
-  const existing = pending.get(key);
-  if (existing) return existing;
-  const previous = active;
-  active = null;
-  if (previous) notifyListeners();
-  if (previous) void closeClient(previous.client);
+  if (pending?.address === key) return pending.promise;
+  if (active) void releasePolymarketClient();
 
-  const creation = (async () => {
-    const credentials = await readCredentials(key);
-    const client = await createPolymarketSecureClient(signer, address, credentials);
-    if (normalizedAddress(client.account.signer) !== key) {
-      await closeClient(client);
-      throw new Error('Polymarket authenticated a different signer. Reconnect and try again.');
-    }
-    // Stable SDK WalletType.DEPOSIT_WALLET is 3. Do not permit an EOA/Safe
-    // account to silently replace the product's required Deposit Wallet.
-    if (client.account.walletType !== 3) {
-      await closeClient(client);
-      throw new Error('Polymarket did not resolve a Deposit Wallet for this signer.');
-    }
-    await storeCredentials(key, client.credentials);
-    if (desiredAddress !== key) {
-      await closeClient(client);
+  function checkCurrent() {
+    if (pending?.promise !== creation) {
       throw new Error('Polymarket wallet changed while the account was connecting.');
+    }
+    checkEligibility?.();
+  }
+  const creation: Promise<SecureClient> = (async () => {
+    await mutations.get(key);
+    checkCurrent();
+    const credentials = await readCredentials(key);
+    checkCurrent();
+    const client = await createPolymarketSecureClient(signer, address, credentials);
+    try {
+      checkCurrent();
+      if (normalizedAddress(client.account.signer) !== key) {
+        throw new Error('Polymarket authenticated a different signer. Reconnect and try again.');
+      }
+      // Stable SDK WalletType.DEPOSIT_WALLET is 3. Never accept an EOA/Safe.
+      if (client.account.walletType !== 3) {
+        throw new Error('Polymarket did not resolve a Deposit Wallet for this signer.');
+      }
+      await updatePolymarketStorage(key, async () => {
+        checkCurrent();
+        await storeCredentials(key, client.credentials);
+        try {
+          checkCurrent();
+        } catch (error) {
+          // An in-flight native write outlived its owner. Undo it before
+          // any later session for this address reads or replaces this key.
+          if (credentials) await storeCredentials(key, credentials);
+          else await SecureStore.deleteItemAsync(credentialsKey(key));
+          throw error;
+        }
+      });
+      checkCurrent();
+    } catch (error) {
+      await closeClient(client);
+      throw error;
     }
     active = { address: key, client };
     notifyListeners();
     return client;
   })();
 
-  pending.set(key, creation);
+  pending = { address: key, promise: creation };
   try {
     return await creation;
   } finally {
-    pending.delete(key);
+    if (pending?.promise === creation) pending = null;
   }
 }
 
 export async function releasePolymarketClient(address?: string | null): Promise<void> {
   const key = address ? normalizedAddress(address) : null;
-  if (!key || desiredAddress === key) desiredAddress = null;
-  if (!active) return;
-  if (key && active.address !== key) return;
+  if (!key || pending?.address === key) pending = null;
+  if (!active || (key && active.address !== key)) return;
   const previous = active;
   active = null;
   notifyListeners();
@@ -136,21 +171,23 @@ export async function releasePolymarketClient(address?: string | null): Promise<
 export async function disablePolymarketClient(
   address: string,
   expectedClient?: SecureClient | null,
+  forget?: () => Promise<void>,
 ): Promise<void> {
   const key = normalizedAddress(address);
-  const client = expectedClient ?? (active?.address === key ? active.client : null);
-  if (!client) {
+  const client = active?.address === key ? active.client : null;
+  if (!client || (expectedClient && expectedClient !== client)) {
     throw new Error('Polymarket is not active, so its API key could not be revoked. Reopen Polymarket and try again.');
   }
 
-  // Explicit disconnect is credential revocation, unlike background release.
-  // Keep the client and SecureStore copy intact when revocation cannot reach
-  // Polymarket so the UI never falsely claims the credential was revoked.
-  await client.endAuthentication();
-  if (active?.client === client) {
-    active = null;
-    desiredAddress = null;
-    notifyListeners();
-  }
-  await SecureStore.deleteItemAsync(credentialsKey(address));
+  await updatePolymarketStorage(key, async () => {
+    // Only explicit disconnect revokes. On failure retain both the usable
+    // client and its credentials. A subsequent session waits for this result.
+    await client.endAuthentication();
+    if (active?.client === client) {
+      active = null;
+      notifyListeners();
+    }
+    await SecureStore.deleteItemAsync(credentialsKey(address));
+    await forget?.();
+  });
 }
