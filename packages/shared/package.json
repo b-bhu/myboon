@@ -21,6 +21,7 @@
       "default": "./src/market-data/index.ts",
       "types": "./src/market-data/index.ts"
     },
+    "./raydium/chart": "./src/raydium/chart.ts",
     "./earn": {
       "import": "./src/earn/index.ts",
       "default": "./src/earn/index.ts",

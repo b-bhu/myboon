@@ -10,6 +10,7 @@ import { activityRoutes, latestActivityEvent, retainedEvent } from '../activity-
 import { discoveryRoutes } from '../coingecko/discovery-routes.js'
 import { sentimentSource } from '../activity-engine/sentiment.js'
 import { createDestinations } from '../latest-updates/destinations.js'
+import { createDepthReader } from '../raydium/depth-reader.js'
 import { createEarnRoutes } from '../earn/routes.js'
 import { createContextRoutes } from '../tokens/context.js'
 import { createTokenActions } from '../tokens/actions.js'
@@ -277,7 +278,9 @@ export function createApp(config: ApiConfig, options: {
 
   // Pool trades and liquidity activity are paused. Remount createMeteoraRoutes
   // together with PoolActivity when the feeds are ready. Wallet reads stay separate.
-  app.route('/', createEarnRoutes())
+  app.route('/', createEarnRoutes(fetch, Date.now, {
+    chart: { coingecko, readDepth: createDepthReader(config.solanaRpcUrl) },
+  }))
   app.route('/tokens', createTokenSafetyRoutes({ coingecko }))
   app.route('/tokens', createContextRoutes(coingecko))
   app.route('/tokens', createTokenActions({ phoenix: phoenixActive }))
