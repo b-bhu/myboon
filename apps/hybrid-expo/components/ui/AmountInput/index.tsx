@@ -20,6 +20,8 @@ export type AmountInputProps = {
   onFocus?: TextInputProps['onFocus'];
   onBlur?: TextInputProps['onBlur'];
   onDismiss?: () => void;
+  /** Opt in to owning the error UI and cancelling any pending confirmation. */
+  onInvalidDraft?: () => void;
   accessibilityLabel?: string;
   inputRef?: RefObject<TextInput | null> | ((node: TextInput | null) => void);
   /** Keeps the native keyboard disabled while focus controls a custom keypad. */
@@ -101,6 +103,7 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
     onFocus,
     onBlur,
     onDismiss,
+    onInvalidDraft,
     accessibilityLabel = 'Amount',
     inputRef,
     customKeypad = false,
@@ -140,7 +143,12 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
       precision,
       inlineSize ? '.' : localeSeparator,
     );
-    if (inlineSize) setInvalid(valid === null || (precision === 0 && valid.includes('.')));
+    if (inlineSize) {
+      const rejected = valid === null || (precision === 0 && valid.includes('.'));
+      if (onInvalidDraft) {
+        if (rejected) onInvalidDraft();
+      } else setInvalid(rejected);
+    }
     if (valid !== null && !(inlineSize && precision === 0 && valid.includes('.')))
       onChangeText(inlineSize && valid.startsWith('.') ? '0' + valid : valid);
   };
@@ -156,6 +164,7 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
     }
     if (key === 'decimal') {
       if (!value.includes('.') || !inlineSize) commit(value.includes('.') ? value : `${value || '0'}.`);
+      else onInvalidDraft?.();
       return;
     }
     commit(`${value}${key}`);

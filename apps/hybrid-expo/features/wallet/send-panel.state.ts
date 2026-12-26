@@ -11,12 +11,7 @@
  */
 
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
-import {
-  formatAtomicAmount,
-  parseUiAmountToAtomic,
-  percentageOfAtomic,
-  sanitizeAmountInput,
-} from '../swap/swap.math';
+import { formatAtomicAmount, parseUiAmountToAtomic, sanitizeAmountInput } from '../swap/swap.math';
 
 export const SEND_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export const SEND_USDC_DECIMALS = 6;
@@ -51,7 +46,9 @@ function floorTokenUnitsToAtomic(units: number): string {
 export function spotUsdcAtomic(summary: WalletSummary | null): string | null {
   const spot = summary?.apps.spot;
   if (!spot || spot.status !== 'ok' || !spot.summary) return null;
-  const usdc = spot.summary.tokens.find((token) => token.mint === SEND_USDC_MINT);
+  const rows = spot.summary.tokens.filter((token) => token.mint === SEND_USDC_MINT);
+  if (rows.length > 1) return null;
+  const usdc = rows[0];
   if (!usdc) return '0';
   const balance = usdc.balance;
   if (balance === null || !Number.isFinite(balance) || balance < 0) return null;
@@ -59,9 +56,10 @@ export function spotUsdcAtomic(summary: WalletSummary | null): string | null {
 }
 
 /** The amount-input text a chip puts in: `percent` of the balance, plain decimal. */
-export function chipAmountText(balanceAtomic: string, percent: SendChipPercent): string {
+export function chipAmountText(balanceAtomic: string, percent: number): string {
+  if (!Number.isInteger(percent) || percent < 0 || percent > 100) throw Error('Invalid percentage');
   return formatAtomicAmount(
-    percentageOfAtomic(balanceAtomic, percent),
+    ((BigInt(balanceAtomic) * BigInt(percent)) / 100n).toString(),
     SEND_USDC_DECIMALS,
     SEND_USDC_DECIMALS,
   );
@@ -99,7 +97,8 @@ export function pickSendBalance(input: {
   latestAtomic: string | null;
 }): string | null {
   if (input.localAtomic === null) return input.latestAtomic;
-  if (input.latestAtomic !== null && !input.staleAtomics.includes(input.latestAtomic)) return input.latestAtomic;
+  if (input.latestAtomic !== null && !input.staleAtomics.includes(input.latestAtomic))
+    return input.latestAtomic;
   return input.localAtomic;
 }
 
@@ -141,65 +140,98 @@ export function sendAmountLabel(amountAtomic: string): string {
   return formatAtomicAmount(amountAtomic, SEND_USDC_DECIMALS, SEND_USDC_DECIMALS);
 }
 
-/** The rent line shown before the swipe and in the receipt. */
-export function rentLineText(rentLamports: number): string {
-  return `Includes ~${(rentLamports / 1e9).toFixed(3)} SOL to create their USDC account`;
+export function rentLineText(lamports: number): string {
+  return (
+    'Estimated rent to create their USDC account · ' + formatAtomicAmount(String(lamports), 9, 9) + ' SOL'
+  );
 }
 
-/** Why the slider is off (issue #1120): the words on its big line. */
-export type SendOffReason = 'no-wallet' | 'incomplete' | 'over-balance' | 'balance-unknown';
+/** Keep sizing exact even for tiny balances. Only the visual fill is a float. */
+export function sendShare(amount: string | null, balance: string | null, sliding: number | null = null) {
+  const exact = !balance || balance === '0' ? 0 : (sliding ?? (100 * Number(amount)) / Number(balance));
+  const value = Math.min(100, exact);
+  const rounded = Math.round(value);
+  if (amount && balance && balance !== '0' && sliding === null && BigInt(amount) > BigInt(balance))
+    return { value: 100, label: 'Over' };
+  if (value > 0 && value < 1) return { value, label: '<1%' };
+  if (
+    rounded === 100 &&
+    (value < 100 || (sliding === null && amount && balance && BigInt(amount) < BigInt(balance)))
+  )
+    return { value, label: '>99%' };
+  return { value, label: (Math.abs(exact - rounded) > 0.000001 ? '≈' : '') + rounded + '%' };
+}
 
-export interface SendOffReasonInput {
-  /** The wallet has a Solana address. */
+export function sendEquivalent(summary: WalletSummary | null, amount: string | null) {
+  const spot = summary?.apps.spot;
+  const price =
+    spot?.status === 'ok' ? spot.summary?.tokens.find((t) => t.mint === SEND_USDC_MINT)?.priceUsd : null;
+  if (!price || !Number.isFinite(price) || price < 0) return '—';
+  const usd = (Number(amount) / 10 ** SEND_USDC_DECIMALS) * price;
+  return Number.isFinite(usd) ? '$' + usd.toFixed(2) : '—';
+}
+
+const SEND_OFF_REASON_COPY = {
+  'no-wallet': 'Connect a Solana wallet',
+  'no-amount': 'Enter an amount',
+  'no-recipient': 'Enter a recipient',
+  'over-balance': 'Insufficient USDC',
+  'balance-unknown': 'Balance unavailable',
+  loading: 'Loading balance…',
+  signer: 'Signing unavailable',
+  sizing: 'Adjusting amount…',
+  paste: 'Reading clipboard…',
+  invalid: 'Check recipient',
+  'invalid-amount': 'Invalid amount',
+};
+
+export function sendOffReason(input: {
   hasWallet: boolean;
-  /** A valid address is typed or pasted. */
   hasAddress: boolean;
   amountAtomic: string | null;
   balanceAtomic: string | null;
-  /** The wallet summary is still being fetched. */
   loading: boolean;
-}
-
-/** The reason the slider is off. Only a wallet, an address and an amount reach the balance rules. */
-export function sendOffReason(input: SendOffReasonInput): SendOffReason {
+  canSign?: boolean;
+  invalid?: boolean;
+  amountError?: boolean;
+  pasting?: boolean;
+  sizing?: boolean;
+}): keyof typeof SEND_OFF_REASON_COPY | null {
   if (!input.hasWallet) return 'no-wallet';
-  if (!input.hasAddress || input.amountAtomic === null) return 'incomplete';
-  if (input.balanceAtomic === null) return input.loading ? 'incomplete' : 'balance-unknown';
-  return BigInt(input.amountAtomic) > BigInt(input.balanceAtomic) ? 'over-balance' : 'incomplete';
+  if (input.sizing) return 'sizing';
+  if (input.amountError) return 'invalid-amount';
+  if (input.amountAtomic === null) return 'no-amount';
+  if (input.loading) return 'loading';
+  if (input.balanceAtomic === null) return 'balance-unknown';
+  if (BigInt(input.amountAtomic) > BigInt(input.balanceAtomic)) return 'over-balance';
+  if (input.pasting) return 'paste';
+  if (input.invalid) return 'invalid';
+  if (!input.hasAddress) return 'no-recipient';
+  if (input.canSign === false) return 'signer';
+  return null;
 }
-
-const SEND_OFF_REASON_COPY: Record<SendOffReason, string> = {
-  'no-wallet': 'Connect a Solana wallet',
-  incomplete: 'Enter an address and amount',
-  'over-balance': 'Not enough USDC',
-  'balance-unknown': 'Balance unavailable',
-};
 
 export interface SendSliderInput {
   stage: SendStage;
-  /** Valid address and an amount within the balance. */
-  ready: boolean;
-  /** Why the slider is off, when not ready. Defaults to "incomplete". */
-  offReason?: SendOffReason;
-  /** Amount as written in copy (see `sendAmountLabel`). */
+  offReason: ReturnType<typeof sendOffReason>;
   amount: string;
   address: string;
+  detail: string;
   tookSeconds?: number;
 }
 
-export interface SendSliderCopy {
-  small: string;
-  strong: string;
-}
-
-export function sendSliderCopy(input: SendSliderInput): SendSliderCopy {
-  const { stage, ready, offReason = 'incomplete', amount, address, tookSeconds = 1 } = input;
-  if (stage === 'pending') return { small: 'Step 1 of 1', strong: 'Sending...' };
-  if (stage === 'checking') return { small: 'Step 1 of 1 · checking', strong: 'Tap to check again' };
+export function sendSliderCopy({ stage, offReason, amount, address, detail, tookSeconds }: SendSliderInput) {
+  if (stage === 'pending') return { small: 'Confirming on Solana', strong: 'Sending…' };
+  if (stage === 'checking') return { small: 'Checking transfer', strong: 'Tap to check again' };
   if (stage === 'done') {
-    return { small: `Done · ~$0.001 fees · took ${tookSeconds}s`, strong: `Sent · ${amount} USDC` };
+    return {
+      small: tookSeconds ? 'Confirmed in ' + tookSeconds + 's' : 'Confirmed',
+      strong: 'Sent · ' + amount + ' USDC',
+    };
   }
-  if (stage === 'failed') return { small: 'Send failed · money is safe', strong: 'Slide to retry' };
-  if (!ready) return { small: 'Swipe to send', strong: SEND_OFF_REASON_COPY[offReason] };
-  return { small: 'Swipe to send', strong: `${amount} USDC to ${shortSendAddress(address)}` };
+  if (offReason) return { small: detail, strong: SEND_OFF_REASON_COPY[offReason] };
+  return {
+    small: amount + ' USDC to ' + shortSendAddress(address),
+    strong: stage === 'failed' ? 'Hold to retry send' : 'Hold to send',
+  };
 }
