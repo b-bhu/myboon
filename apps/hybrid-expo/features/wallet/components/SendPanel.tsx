@@ -1,22 +1,9 @@
-/**
- * SendPanel — the Wallet's Send mode body (issue #822, design wallet.html
- * frames "Send" and "Send · empty"; the dark panel and card look in #1121).
- *
- * One dark panel, like Swap and Move: the amount card (YOU SEND, the USDC pill,
- * Bal · Max in the header), a down arrow, the address card (To, Paste, the
- * valid-address line), the 25 / 50 / 75 / Max chips, the strip and the slider.
- * Launch scope is Solana USDC only. The address is trimmed and format-checked
- * as it is typed or pasted (#823, #1120). The slider (#825, ./SendSlider) runs
- * the #824 transfer on a swipe. The strip (./SendStrip) shows the send's
- * progress and receipt. Pure rules: ../send-panel.state.
- */
-
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Keyboard, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
-import { tokens } from '@/theme';
+import { AmountInput, type AmountInputHandle } from '@/components/ui/AmountInput';
+import StretchSlider from '@/components/ui/StretchSlider';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import { SwapTokenAvatar } from '@/features/swap/components/AssetSwap';
 import { USDC } from '@/features/swap/useSwapController';
@@ -25,7 +12,6 @@ import {
   SEND_CHIPS,
   SEND_SECOND_REFETCH_MS,
   SEND_USDC_DECIMALS,
-  balanceText,
   chipAmountText,
   pickSendBalance,
   sanitizeAmountText,
@@ -33,441 +19,449 @@ import {
   sendInputsLocked,
   sendAmountAtomic,
   sendAmountLabel,
+  sendEquivalent,
   sendOffReason,
+  sendShare,
   spotUsdcAtomic,
-  type SendChipPercent,
 } from '@/features/wallet/send-panel.state';
 import { sendAddressError, trimSendAddress } from '@/features/wallet/send-address';
 import { useSendTransfer } from '@/features/wallet/useSendTransfer';
 import { SendSlider } from '@/features/wallet/components/SendSlider';
 import { SendStrip } from '@/features/wallet/components/SendStrip';
-import { AmountInput } from '@/components/ui/AmountInput';
-import StretchSlider from '@/components/ui/StretchSlider';
-import RollingNumber from '@/components/ui/RollingNumber';
+import { WalletAmountForm } from './WalletAmountForm';
 
-/** The balance the panel holds after a confirmed send (#1132). Only in this panel's state. */
 interface SentBalance {
-  forAddress: string | null;
-  /** Balances shown before confirmed sends (the newest last): the server may still answer with these. */
   staleAtomics: string[];
-  /** The balance after the send, shown at once. */
   localAtomic: string;
-  /** The summary held at the send: the same object again is not a new answer. */
   summaryAtSend: WalletSummary | null;
 }
 
+type Entry = 'amount' | 'recipient' | null;
 interface SendPanelProps {
   solanaAddress: string | null;
-  /** The Polymarket deposit wallet (#1137): Send loads the same address pair
-   *  the Wallet's other surfaces load, so the one shared record serves it. */
   evmAddress: string | null;
-  /** Tells the Wallet a send is pending or being checked, so the mode switch locks (#1122). */
   onBusyChange?: (busy: boolean) => void;
+  active?: boolean;
+  hidden?: boolean;
+  amountFieldRef?: RefObject<TextInput | null>;
+  onEntryChange?: (entry: Entry) => void;
 }
 
-// A new wallet gets fresh fields, status and callbacks, even when a previous
-// account's pending promise resolves after the switch.
+// Each owner gets fresh inputs, timers, callbacks and receipt state.
 export function SendPanel(props: SendPanelProps) {
   return <WalletSendPanel key={props.solanaAddress} {...props} />;
 }
 
-function WalletSendPanel({ solanaAddress, evmAddress, onBusyChange }: SendPanelProps) {
+function WalletSendPanel({
+  solanaAddress,
+  evmAddress,
+  onBusyChange,
+  hidden = false,
+  active = true,
+  amountFieldRef,
+  onEntryChange,
+}: SendPanelProps) {
   const { summary, loading, error, retry } = useWalletSummary(solanaAddress, evmAddress);
-  // Issue #1132: after a confirmed send, Send shows the balance before the send
-  // minus the amount, at once. The server's refetched summary only replaces it
-  // when its balance differs from the balance before the send.
   const [sent, setSent] = useState<SentBalance | null>(null);
-  const activeSent = sent !== null && sent.forAddress === solanaAddress ? sent : null;
-  const refetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  let balanceAtomic: string | null;
-  if (activeSent === null) {
-    balanceAtomic = error === null ? spotUsdcAtomic(summary) : null;
-  } else {
-    balanceAtomic = pickSendBalance({
-      localAtomic: activeSent.localAtomic,
-      staleAtomics: activeSent.staleAtomics,
-      latestAtomic: summary === activeSent.summaryAtSend ? null : spotUsdcAtomic(summary),
-    });
-  }
   const [amount, setAmount] = useState('');
-  const [keypadVisible, setKeypadVisible] = useState(false);
+  const [amountError, setAmountError] = useState(false);
   const [address, setAddress] = useState('');
-  const pasteRequest = useRef(0);
   const [pasteError, setPasteError] = useState('');
+  const [pasting, setPasting] = useState(false);
+  const [entry, setEntry] = useState<Entry>(null);
+  const [revision, setRevision] = useState(0);
+  const [drag, setDrag] = useState<number | null>(null);
+  const [showElapsed, setShowElapsed] = useState(false);
+  const editor = useRef<AmountInputHandle>(null);
+  const recipient = useRef<TextInput>(null);
+  const pasteRequest = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mounted = useRef(false);
   const lockedRef = useRef(false);
-  // Issue #823: derived from the field, so typing and pasting recheck on every
-  // change — empty shows nothing, a fix clears the line.
-  const addressError = sendAddressError(address);
+  const liveIntent = useRef<string | null>(null);
+  const { height, width, fontScale } = useWindowDimensions();
 
-  // Issue #825: the slider is on for a valid address and an amount the wallet
-  // holds. Cards keep their values and lock while a send is pending.
+  // A retained figure is useful on a receipt. Never authorize from a failed or
+  // in-flight read, or from the cached balance preceding this panel's debit.
+  const spot =
+    solanaAddress && summary?.solana === solanaAddress && !loading && error === null
+      ? spotUsdcAtomic(summary)
+      : null;
+  const balance = sent
+    ? pickSendBalance({ ...sent, latestAtomic: summary === sent.summaryAtSend ? null : spot })
+    : spot;
+  const available =
+    sent && (summary === sent.summaryAtSend || (spot !== null && sent.staleAtomics.includes(spot)))
+      ? null
+      : spot;
   const amountAtomic = sendAmountAtomic(amount);
-  const toAddress = address !== '' && !addressError ? address : null;
-  const ready =
-    !pasteError &&
-    toAddress !== null &&
-    amountAtomic !== null &&
-    balanceAtomic !== null &&
-    BigInt(amountAtomic) <= BigInt(balanceAtomic);
+  const addressError = sendAddressError(address);
+  const toAddress = address && !addressError ? address : null;
+  const invalid = !!(addressError || pasteError);
+  const reason = sendOffReason({
+    hasWallet: !!solanaAddress,
+    hasAddress: !!toAddress,
+    amountAtomic,
+    amountError,
+    balanceAtomic: available,
+    loading,
+    pasting,
+    sizing: drag !== null,
+    invalid,
+  });
   const transfer = useSendTransfer({
     fromAddress: solanaAddress,
     toAddress,
     amountAtomic,
-    balanceAtomic,
-    ready,
-    onConfirmed: (recovered) => {
-      // Issue #1132: a confirmed send only. The balance before the send minus the amount.
-      if (!recovered && balanceAtomic !== null && amountAtomic !== null) {
+    balanceAtomic: available,
+    ready: active && !reason,
+    onConfirmed: (wasRecovered) => {
+      if (!mounted.current) return;
+      setShowElapsed(!wasRecovered && transfer.stage !== 'checking');
+      if (!wasRecovered && balance !== null && amountAtomic !== null) {
         setSent({
-          forAddress: solanaAddress,
-          staleAtomics: [...(activeSent?.staleAtomics ?? []), balanceAtomic],
-          localAtomic: sendBalanceAfter(balanceAtomic, amountAtomic),
+          staleAtomics: [...(sent?.staleAtomics ?? []), balance],
+          localAtomic: sendBalanceAfter(balance, amountAtomic),
           summaryAtSend: summary,
         });
       }
       retry();
-      // The server cache is 15 seconds, so a second refetch after 16 brings the real balance (#1132).
-      if (refetchTimerRef.current !== null) clearTimeout(refetchTimerRef.current);
-      refetchTimerRef.current = setTimeout(() => {
-        refetchTimerRef.current = null;
+      if (timer.current !== null) clearTimeout(timer.current);
+      timer.current = setTimeout(() => {
+        timer.current = null;
         retry();
       }, SEND_SECOND_REFETCH_MS);
     },
   });
-  // The second refetch ends with the panel or with the address (#1132).
-  useEffect(() => {
+  const { stage } = transfer;
+  const locked = sendInputsLocked(stage);
+  const offReason = reason ?? (!transfer.canSign || !active ? 'signer' : null);
+  const editable = active && !locked;
+  const canSize = editable && !!available && available !== '0';
+  const eligible = editable && !offReason && stage !== 'done';
+  const intent = JSON.stringify([
+    revision,
+    solanaAddress,
+    evmAddress,
+    USDC.address,
+    amount,
+    address,
+    available,
+    stage,
+    transfer.rentLamports,
+  ]);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
     return () => {
-      if (refetchTimerRef.current !== null) clearTimeout(refetchTimerRef.current);
-      refetchTimerRef.current = null;
+      mounted.current = false;
+      if (timer.current !== null) clearTimeout(timer.current);
+      onEntryChange?.(null);
     };
-  }, [solanaAddress]);
-  const locked = sendInputsLocked(transfer.stage);
-  const resetTransfer = transfer.reset;
-  lockedRef.current = locked;
-  const busy = transfer.stage === 'pending' || transfer.stage === 'checking';
-  useEffect(() => {
-    onBusyChange?.(busy);
-    return () => onBusyChange?.(false);
-  }, [busy, onBusyChange]);
-  const offReason = sendOffReason({
-    hasWallet: solanaAddress !== null,
-    hasAddress: toAddress !== null,
-    amountAtomic,
-    balanceAtomic,
-    loading,
-  });
-
-  // A user edit ends a receipt (#1120): the transfer stage goes back to idle.
-  const handleChip = useCallback(
-    (percent: SendChipPercent) => {
-      if (balanceAtomic === null) return;
-      setAmount(chipAmountText(balanceAtomic, percent));
-      resetTransfer();
-    },
-    [balanceAtomic, resetTransfer],
-  );
-
-  const handleAmount = useCallback(
-    (text: string) => {
-      setAmount(sanitizeAmountText(text));
-      resetTransfer();
-    },
-    [resetTransfer],
-  );
-
-  // Typed and pasted addresses both lose leading and trailing spaces (#1120).
-  const handleAddress = useCallback(
-    (text: string) => {
-      if (lockedRef.current) return;
+  }, [onEntryChange]);
+  useLayoutEffect(() => {
+    lockedRef.current = !editable;
+    liveIntent.current = eligible ? intent : null;
+    if (!editable) {
       pasteRequest.current++;
-      setPasteError('');
-      setAddress(trimSendAddress(text));
-      resetTransfer();
-    },
-    [resetTransfer],
-  );
+      setPasting(false);
+      setEntry(null);
+      editor.current?.dismiss();
+      recipient.current?.blur();
+    }
+    return () => {
+      liveIntent.current = null;
+    };
+  }, [editable, eligible, intent]);
+  useLayoutEffect(() => {
+    onBusyChange?.(locked);
+    return () => onBusyChange?.(false);
+  }, [locked, onBusyChange]);
+  useLayoutEffect(() => onEntryChange?.(entry), [entry, onEntryChange]);
+  useEffect(() => {
+    if (entry !== 'recipient') return;
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      recipient.current?.blur();
+      setEntry((current) => (current === 'recipient' ? null : current));
+    });
+    return () => hide.remove();
+  }, [entry]);
 
-  const handlePaste = useCallback(async () => {
-    const request = ++pasteRequest.current;
+  // A delayed paste cannot overwrite a later manual edit, lock or owner.
+  const handleAddress = (text: string) => {
+    if (lockedRef.current) return;
+    pasteRequest.current++;
+    setPasting(false);
+    setPasteError('');
+    const next = trimSendAddress(text);
+    if (next !== address) {
+      liveIntent.current = null;
+      setAddress(next);
+      transfer.reset();
+    }
+  };
+  async function paste() {
+    if (lockedRef.current) return;
+    liveIntent.current = null;
+    setRevision((v) => v + 1);
+    const id = ++pasteRequest.current;
+    setPasting(true);
     const text = await Clipboard.getStringAsync().catch(() => null);
-    if (request !== pasteRequest.current || lockedRef.current) return;
+    if (id !== pasteRequest.current || lockedRef.current || !mounted.current) return;
     if (!text?.trim()) {
+      setPasting(false);
       setPasteError(text === null ? 'Clipboard unavailable. Type an address.' : 'Clipboard is empty.');
       return;
     }
     handleAddress(text);
-  }, [handleAddress]);
-
-  const chipsDisabled = balanceAtomic === null || balanceAtomic === '0' || locked;
-  // Issue #1121: the typed amount turns the error colour above the balance.
-  const addressValid = toAddress !== null;
-  // The USD line shows the typed amount to two cents (the mock's "≈ $" line).
-  const usdText =
-    amountAtomic === null ? '0.00' : (Number(amountAtomic) / 10 ** SEND_USDC_DECIMALS).toFixed(2);
-  const percentage = amountAtomic === null || balanceAtomic === null || balanceAtomic === '0'
-    ? 0
-    : Math.min(100, Number((BigInt(amountAtomic) * 100n) / BigInt(balanceAtomic)));
-  const projectedAtomic = amountAtomic !== null && balanceAtomic !== null
-    ? sendBalanceAfter(balanceAtomic, amountAtomic)
-    : null;
-  const overBalance = amountAtomic !== null && balanceAtomic !== null && BigInt(amountAtomic) > BigInt(balanceAtomic);
-
+  }
+  function rejectDraft() {
+    if (lockedRef.current) return;
+    liveIntent.current = null;
+    setAmountError(true);
+  }
+  function edit(next: string) {
+    if (lockedRef.current) return;
+    setAmountError(false);
+    if (amount === next) return;
+    liveIntent.current = null;
+    setAmount(next);
+    transfer.reset();
+  }
+  const before = useRef('');
+  const sizing = useRef(false);
+  const restore = useCallback(() => {
+    if (!sizing.current) return;
+    sizing.current = false;
+    setDrag(null);
+    setAmount(before.current);
+  }, []);
+  useEffect(() => {
+    if (!canSize) restore();
+  }, [canSize, restore]);
+  const share = sendShare(amountAtomic, available, drag);
+  const project =
+    !amountError &&
+    !!amountAtomic &&
+    available !== null &&
+    BigInt(amountAtomic) <= BigInt(available) &&
+    drag === null &&
+    stage !== 'done';
+  const [settled, setSettled] = useState<string | null>(null);
+  useEffect(() => {
+    setSettled(null);
+    if (!project) return;
+    const delay = setTimeout(() => setSettled(intent), 360);
+    return () => clearTimeout(delay);
+  }, [project, intent]);
+  const projected = project && settled === intent ? sendBalanceAfter(available, amountAtomic) : null;
+  const shown = balance !== null ? sendAmountLabel(balance) : null;
+  const description = hidden
+    ? '••••'
+    : shown === null
+      ? loading
+        ? 'Loading…'
+        : 'Unavailable'
+      : available === null
+        ? shown + ' last known'
+        : projected !== null
+          ? shown + ' → ' + sendAmountLabel(projected)
+          : shown + ' available';
+  const detail = hidden
+    ? 'Solana only'
+    : reason === 'over-balance' && amountAtomic && available
+      ? sendAmountLabel(sendBalanceAfter(amountAtomic, available)) + ' USDC short'
+      : reason === 'no-amount' && shown !== null && available !== null
+        ? shown + ' USDC available'
+        : 'Solana only';
+  const amountLabel = amountAtomic ? sendAmountLabel(amountAtomic) : '';
+  const small = height <= 760 || width <= 355;
+  const size = amount.length > 9 ? 18 : amount.length > 6 || small ? 23 : 28;
+  const large = fontScale > 1.3;
+  const failure = !!solanaAddress && !loading && available === null;
   return (
-    <View style={styles.panel}>
-      <View style={styles.card}>
-        <View style={styles.top}>
-          <Text style={styles.label}>YOU SEND</Text>
-          <View style={styles.topRight}>
-            {balanceAtomic !== null ? (
-              <View style={styles.balanceLine}>
-                <Text style={styles.label}>Bal </Text>
-                <RollingNumber value={balanceText(balanceAtomic)} textStyle={styles.label} />
-                <Text style={styles.label}> · </Text>
-              </View>
-            ) : null}
-            <Pressable
-              onPress={() => handleChip(100)}
-              disabled={chipsDisabled}
-              accessibilityRole="button"
-              accessibilityLabel="Send the full balance"
-              accessibilityState={{ disabled: chipsDisabled }}
-              hitSlop={8}
-            >
-              <Text style={[styles.maxLabel, chipsDisabled && styles.dimmed]}>Max</Text>
-            </Pressable>
-          </View>
-        </View>
-        <View style={styles.mid}>
-          <View style={styles.pill}>
-            <SwapTokenAvatar token={USDC} size={28} />
-            <Text style={styles.pillLabel}>USDC</Text>
-          </View>
-          <AmountInput
-            value={amount}
-            onChangeText={handleAmount}
-            precision={SEND_USDC_DECIMALS}
-            unit="USDC"
-            customKeypad
-            showKeypad={keypadVisible}
-            disabled={locked}
-            accessibilityLabel="Amount to send in USDC"
-            availableText={balanceAtomic === null ? 'Available balance unavailable' : `Available ${balanceText(balanceAtomic)} USDC`}
-            projectedText={overBalance ? 'Projected balance unavailable · amount exceeds balance' : projectedAtomic === null ? 'Enter an amount to preview the balance' : `After send · ${balanceText(projectedAtomic)} USDC`}
-            onFocus={() => setKeypadVisible(true)}
-            onBlur={() => setKeypadVisible(false)}
-            onDismiss={() => setKeypadVisible(false)}
-          />
-        </View>
-        <View style={styles.bottom}>
-          <Text style={styles.label}>Solana</Text>
-          <Text style={styles.label}>{`≈ $${usdText}`}</Text>
-        </View>
-      </View>
-
-      <View style={styles.arrow}>
-        <MaterialIcons name="arrow-downward" size={16} color={color.dim} />
-      </View>
-
-      <View style={[styles.card, addressValid && styles.cardValid]}>
-        <View style={styles.top}>
-          <Text style={styles.label}>TO</Text>
-          <Pressable
-            onPress={handlePaste}
-            disabled={locked}
-            accessibilityRole="button"
-            accessibilityLabel="Paste address from clipboard"
-            style={({ pressed }) => [styles.mini, pressed && styles.pressed]}
-          >
-            <Text style={styles.miniLabel}>Paste</Text>
-          </Pressable>
-        </View>
-        <TextInput
-          multiline
-          value={address}
-          onChangeText={handleAddress}
-          editable={!locked}
-          placeholder="Paste a Solana address"
-          placeholderTextColor={tokens.colors.textFaint}
-          autoCapitalize="none"
-          autoCorrect={false}
-          accessibilityLabel="Recipient Solana address"
-          style={styles.address}
-        />
-        <View style={styles.bottom}>
-          {pasteError || addressError ? (
-            <Text style={styles.cardError} accessibilityLabel="Address error">
-              {pasteError || addressError}
+    <WalletAmountForm
+      first={
+        <>
+          <View style={styles.field}>
+            <Text style={styles.label}>Send</Text>
+            <AmountInput
+              ref={editor}
+              inputRef={amountFieldRef}
+              value={amount}
+              customKeypad
+              inlineSize={size}
+              onInvalidDraft={rejectDraft}
+              onChangeText={(value) => {
+                if (!/^\d*(?:\.\d{0,6})?$/.test(value) || (/[1-9]/.test(value) && !sendAmountAtomic(value)))
+                  return rejectDraft();
+                edit(sanitizeAmountText(value));
+              }}
+              precision={SEND_USDC_DECIMALS}
+              disabled={!editable}
+              accessibilityLabel="Amount to send in USDC"
+              onFocus={() => setEntry('amount')}
+              onBlur={() => setEntry((current) => (current === 'amount' ? null : current))}
+              onDismiss={() => setEntry((current) => (current === 'amount' ? null : current))}
+            />
+            <Text style={styles.label}>
+              {sendEquivalent(available === null ? null : summary, amountAtomic)}
             </Text>
-          ) : addressValid ? (
-            <View style={styles.validRow}>
-              <MaterialIcons name="check" size={12} color={color.positive} />
-              <Text style={styles.validLabel}>Valid Solana address</Text>
+          </View>
+          <View style={[styles.asset, { maxWidth: large ? '57%' : '48%' }]}>
+            <View style={styles.pill}>
+              <SwapTokenAvatar token={USDC} size={small ? 24 : 28} />
+              <Text style={styles.symbol}>USDC</Text>
             </View>
-          ) : (
-            <Text style={styles.label}>Solana address</Text>
+            <Text style={[styles.label, styles.balance, projected !== null && !hidden && styles.projected]}>
+              {description}
+            </Text>
+          </View>
+        </>
+      }
+      second={
+        <>
+          <View style={styles.field}>
+            <Text style={styles.label}>To</Text>
+            <TextInput
+              ref={recipient}
+              value={address}
+              multiline
+              editable={editable}
+              accessibilityLabel="Recipient Solana address"
+              style={styles.address}
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="Paste a Solana address"
+              placeholderTextColor={color.dim}
+              onChangeText={handleAddress}
+              onFocus={() => setEntry('recipient')}
+              onBlur={() => setEntry((current) => (current === 'recipient' ? null : current))}
+            />
+            {invalid && (
+              <Text style={styles.error} accessibilityRole="alert">
+                {pasteError || addressError}
+              </Text>
+            )}
+          </View>
+          <Pressable
+            accessibilityLabel="Paste address from clipboard"
+            accessibilityRole="button"
+            disabled={!editable}
+            onPress={paste}
+            style={({ pressed }) => [styles.paste, pressed && styles.pressed]}
+          >
+            <Text style={styles.link}>Paste</Text>
+          </Pressable>
+        </>
+      }
+      sizing={
+        <StretchSlider
+          key={hidden ? 'private' : 'public'}
+          integrated
+          min={0}
+          max={100}
+          step={1}
+          value={hidden ? 0 : share.value}
+          disabled={!canSize}
+          formatLabel={() => (hidden ? '••••' : share.label)}
+          shortcuts={SEND_CHIPS.map(({ label, percent }) => ({ label, value: percent }))}
+          onStart={() => {
+            if (!canSize) return;
+            liveIntent.current = null;
+            setRevision((v) => v + 1);
+            before.current = amount;
+            sizing.current = true;
+            setDrag(share.value);
+          }}
+          onChange={(value) => {
+            if (!sizing.current || !canSize || !available) return;
+            setAmount(chipAmountText(available, value));
+            setDrag(value);
+          }}
+          onCancel={restore}
+          onEnd={(value) => {
+            if (!sizing.current || !canSize || !available) return;
+            sizing.current = false;
+            setAmountError(false);
+            setDrag(null);
+            const next = chipAmountText(available, value);
+            setAmount(next);
+            if (next !== before.current) transfer.reset();
+          }}
+        />
+      }
+      facts={
+        <>
+          {failure && (
+            <Pressable accessibilityRole="button" onPress={retry} style={styles.retry}>
+              <Text style={styles.link}>Balance unavailable · Retry</Text>
+            </Pressable>
           )}
-        </View>
-      </View>
-
-      <StretchSlider
-        min={0}
-        max={100}
-        step={1}
-        value={percentage}
-        disabled={chipsDisabled}
-        formatLabel={(value) => `${value}% · ${value === 100 ? 'Max' : 'of available'}`}
-        shortcuts={SEND_CHIPS.map((chip) => ({ label: chip.label, value: chip.percent }))}
-        onChange={(value) => handleChip(value as SendChipPercent)}
-      />
-
-      <SendStrip
-        stage={transfer.stage}
-        amountLabel={amountAtomic ? sendAmountLabel(amountAtomic) : ''}
-        address={address}
-        rentLamports={transfer.rentLamports}
-      />
-      <SendSlider
-        intentKey={JSON.stringify([solanaAddress, USDC.address, amountAtomic, toAddress, balanceAtomic])}
-        input={{
-          stage: transfer.canSign || transfer.stage !== 'idle' ? transfer.stage : 'idle',
-          ready: ready && transfer.canSign,
-          offReason,
-          amount: amountAtomic ? sendAmountLabel(amountAtomic) : '',
-          address,
-          tookSeconds: transfer.tookSeconds,
-        }}
-        onSwipe={() => {
-          pasteRequest.current++;
-          return transfer.send();
-        }}
-        onCheck={transfer.check}
-      />
-    </View>
+          <SendStrip
+            stage={stage}
+            amountLabel={amountLabel}
+            address={address}
+            rentLamports={transfer.rentLamports}
+          />
+        </>
+      }
+      editor={editor}
+      editing={entry === 'amount' && editable}
+      primary={(minHeight) => (
+        <SendSlider
+          minHeight={minHeight}
+          intentKey={intent}
+          input={{
+            stage,
+            offReason,
+            amount: amountLabel,
+            address,
+            detail,
+            tookSeconds: showElapsed ? transfer.tookSeconds : undefined,
+          }}
+          onEnter={() => editor.current?.focus()}
+          onCheck={transfer.check}
+          onConfirm={() => {
+            if (!mounted.current || liveIntent.current !== intent || lockedRef.current) return;
+            liveIntent.current = null;
+            pasteRequest.current++;
+            void transfer.send();
+          }}
+        />
+      )}
+    />
   );
 }
-
 const styles = StyleSheet.create({
-  // The dark action panel, Swap's and Move's shape: the fixed 430px body
-  // (mock `.composer`: 10 top, 12 sides and bottom, 8 gap, 14 radius).
-  panel: {
-    minHeight: 380,
-    borderRadius: color.composerRadius,
-    backgroundColor: color.navy,
-    paddingTop: 10,
-    paddingHorizontal: 12,
-    paddingBottom: 12,
-    gap: 4,
-  },
-  // Mock `.pcard`: a card on the card colour with a hairline edge; the two
-  // cards share the free height.
-  card: {
-    flexGrow: 1,
-    minHeight: 90,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: color.border,
-    backgroundColor: color.card,
-    padding: 8,
-    justifyContent: 'space-between',
-  },
-  // The address card's edge is tinted while the address is valid (mock `.pcard.pre`).
-  cardValid: { borderColor: '#FFD16699' },
-  top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 16 },
-  topRight: { flexDirection: 'row', alignItems: 'center' },
-  label: {
-    fontSize: 11,
-    fontFamily: 'monospace',
-    letterSpacing: 0.6,
-    color: color.dim,
-  },
-  maxLabel: {
-    fontSize: 11,
-    fontFamily: 'monospace',
-    letterSpacing: 0.6,
-    color: color.gold,
-    fontWeight: '600',
-  },
-  dimmed: { opacity: 0.4 },
-  mid: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    minHeight: 44,
-  },
-  // Mock `.pick`: a 40-tall pill with the token icon and name.
+  field: { flex: 1, minWidth: 0, gap: 2 },
+  label: { color: color.dim, fontSize: 12, lineHeight: 16 },
+  asset: { alignItems: 'flex-end', gap: 4 },
+  balance: { textAlign: 'right', fontVariant: ['tabular-nums'] },
+  projected: { fontWeight: '600', color: color.text },
   pill: {
-    height: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    backgroundColor: '#063343',
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#185A70',
     paddingLeft: 6,
     paddingRight: 12,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: color.border,
-    backgroundColor: color.navy,
-  },
-  pillLabel: { fontSize: 15, fontWeight: '600', color: color.text },
-  // Mock `.amtn`: 34px mono, right aligned.
-  balanceLine: { flexDirection: 'row', alignItems: 'center' },
-  bottom: {
-    flexDirection: 'row-reverse',
-    justifyContent: 'space-between',
+    minHeight: 40,
+    flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 16,
+    gap: 7,
   },
-  // Mock `.addrf`: 15px mono.
-  address: {
-    padding: 0,
-    fontSize: 15,
-    fontFamily: 'monospace',
-    color: color.text,
-  },
-  validRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  validLabel: {
-    fontSize: 11,
-    fontFamily: 'monospace',
-    letterSpacing: 0.6,
-    color: color.positive,
-  },
-  // Issue #823: the plain address error, in the card's bottom line while the text is invalid.
-  cardError: {
-    fontSize: 11,
-    fontFamily: 'monospace',
-    letterSpacing: 0.6,
-    color: color.error,
-  },
-  // Mock `.flipb`: the 34px down arrow between the cards, overlapping them.
-  arrow: {
-    alignSelf: 'center',
-    width: 34,
-    height: 34,
-    marginVertical: -21,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: color.border,
-    backgroundColor: color.navy,
-    alignItems: 'center',
-    justifyContent: 'center',
-    zIndex: 2,
-    elevation: 2,
-  },
-  // Mock `.mini`: 28-tall hairline button.
-  mini: {
-    height: 28,
-    paddingHorizontal: 12,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: color.border,
+  symbol: { fontSize: 15, fontWeight: '700', color: color.text, flexShrink: 1 },
+  address: { fontSize: 15, fontWeight: '500', color: color.text, padding: 0, minHeight: 30 },
+  error: { fontSize: 12, color: color.error },
+  paste: {
+    backgroundColor: '#0A4A60',
+    borderRadius: 22,
+    paddingHorizontal: 10,
+    minHeight: 38,
     justifyContent: 'center',
   },
-  miniLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    fontFamily: 'monospace',
-    letterSpacing: 0.5,
-    color: color.text,
-  },
+  link: { color: color.gold, fontSize: 13, fontWeight: '600', textAlign: 'center' },
   pressed: { opacity: 0.7 },
+  retry: { paddingVertical: 10 },
 });

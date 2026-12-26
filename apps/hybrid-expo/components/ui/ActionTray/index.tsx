@@ -25,6 +25,7 @@ import { tokens } from "@/theme";
 
 export type ActionTrayProps = {
   walletDock?: {
+    amountForm?: boolean;
     pulledHeight?: number;
     measuredFit?: React.MutableRefObject<number>;
     expanded: boolean;
@@ -161,15 +162,15 @@ export function ActionTray({
         Keyboard.dismiss();
         return true;
       }
-      if (swap && entering) {
-        dismissEntry?.();
+      if (entering && dismissEntry) {
+        dismissEntry();
         return true;
       }
       if (!lockedRef.current) dismissRef.current();
       return true;
     });
     return () => subscription.remove();
-  }, [visible, swap, entering, dismissEntry]);
+  }, [visible, entering, dismissEntry]);
 
   const [dragHeight, setDragHeight] = useState<number | null>(null);
   const area = useRef(windowHeight);
@@ -313,7 +314,7 @@ export function ActionTray({
             backgroundColor: "#063343",
             borderTopWidth: 1,
             borderColor: "#185A70",
-            paddingHorizontal: walletDock ? 16 : gutter,
+            paddingHorizontal: walletDock && !walletDock.amountForm ? 16 : gutter,
             paddingBottom: entering
               ? Math.max(14, insets.bottom)
               : searching && keyboardTop === null

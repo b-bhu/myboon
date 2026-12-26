@@ -15,6 +15,8 @@ const holdDuration = 1300;
 const rewindDuration = 350;
 export type HoldToConfirmProps = {
   walletHeight?: number;
+  /** Offer two deliberate screen reader activations on the same wallet target. */
+  walletAlternative?: boolean;
   actionColor?: string;
   label: string;
   secondaryText?: string;
@@ -29,6 +31,7 @@ export type HoldToConfirmProps = {
 };
 export default function HoldToConfirm({
   walletHeight,
+  walletAlternative = false,
   actionColor,
   label,
   secondaryText,
@@ -142,15 +145,33 @@ export default function HoldToConfirm({
   if (walletHeight) {
     const copy = (ink: string) => (
       <View style={{ width: width || undefined, paddingHorizontal: 10, alignItems: 'center' }}>
-        <Text style={{ color: ink, fontWeight: '700' }}>{label}</Text>
+        <Text style={{ color: ink, fontWeight: '700' }}>
+          {walletAlternative && armed ? alternativeLabel : label}
+        </Text>
         <Text style={{ color: ink, fontSize: 12, textAlign: 'center' }}>{secondaryText}</Text>
       </View>
     );
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={label}
-        accessibilityHint={secondaryText}
+        accessibilityLabel={walletAlternative && armed ? alternativeLabel : label}
+        accessibilityHint={
+          walletAlternative
+            ? [secondaryText, armed ? 'Activate again to confirm' : 'Hold or activate twice to confirm'].join(
+                '. ',
+              )
+            : secondaryText
+        }
+        accessibilityActions={walletAlternative ? [{ name: 'activate' }] : undefined}
+        onAccessibilityAction={
+          walletAlternative
+            ? ({ nativeEvent }) => {
+                if (nativeEvent.actionName !== 'activate' || !eligible || busy || latched.current) return;
+                if (armed) complete();
+                else setArmed(true);
+              }
+            : undefined
+        }
         disabled={!eligible || busy || latched.current}
         onPressIn={start}
         onPressOut={cancel}
