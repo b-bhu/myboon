@@ -120,21 +120,23 @@ type Flight = { identity: Identity; job: Promise<RaydiumChart> }
 export function createCharts(deps: ChartDependencies = {}, clock: () => number, freshFor: number, deadline: number) {
   const cache = new Map<string, Cached>()
   const flights = new Map<string, Flight>()
-  // The shared client coalesces and caches by URL, returning the same payload
-  // object. Remember its generation without retaining raw responses or keys.
+  // The shared client may still serve the same payload object after chart
+  // eviction. Track its identity separately, without retaining raw data.
   const origins = new WeakMap<object, Identity>()
+  const sources = new Set<Identity>()
 
   // Every confirmed exact lookup can revoke earlier evidence, including an
   // off-route miss followed by a recovery to the same address and mints.
   function reconcile(id: string, current?: RaydiumPool) {
+    function revoke(identity: Identity) {
+      const { pool } = identity
+      if (pool.address !== id || (current && sameIdentity(pool, current))) return false
+      identity.revoked = true
+      return true
+    }
+    for (const identity of sources) if (revoke(identity)) sources.delete(identity)
     for (const entries of [cache, flights]) {
-      for (const [key, { identity }] of entries) {
-        const { pool } = identity
-        if (pool.address === id && (!current || !sameIdentity(pool, current))) {
-          identity.revoked = true
-          entries.delete(key)
-        }
-      }
+      for (const [key, { identity }] of entries) if (revoke(identity)) entries.delete(key)
     }
   }
 
@@ -162,7 +164,17 @@ export function createCharts(deps: ChartDependencies = {}, clock: () => number, 
       if (origin && (origin.revoked || origin.pool.address !== pool.address || !sameIdentity(origin.pool, pool))) {
         throw Error('Revoked history')
       }
+      if (origin) return
       origins.set(data, identity)
+      if (identity.revoked) throw Error('Revoked history')
+      sources.add(identity)
+      // Mirror the shared client's maximum entry count. Even if it retains
+      // an older payload, retiring its identity must fail closed on replay.
+      if (sources.size > 500) {
+        const retired = sources.values().next().value!
+        retired.revoked = true
+        sources.delete(retired)
+      }
     }
     const source = depth ? liquidity(pool, deps.readDepth, clock, deadline)
       : history(pool, series, end, deps.coingecko, clock, verifySource)

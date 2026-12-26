@@ -13,6 +13,7 @@ const ray: EarnToken = { address: '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R'
 
 type Snapshot = {
   key: string
+  generation: symbol
   id?: string
   items: RaydiumPool[]
   fetchedAt: number
@@ -133,6 +134,8 @@ export function createRaydiumRoutes(
       const selected = query.mode === 'list' ? selectPools(items, query, complete) : items
       const snapshot: Snapshot = {
         key, id: query.id, items: selected, complete, interrupted, fetchedAt: clock(),
+        // recordIdentity removes a revoked detail. Refreshes of the same pool keep its generation.
+        generation: latest.get(key)?.generation ?? Symbol(),
         cursors: Array.from({ length: Math.max(0, Math.ceil(selected.length / pageSize) - 1) }, () => randomUUID()),
       }
       if (result !== null) {
@@ -176,7 +179,12 @@ export function createRaydiumRoutes(
     if (typeof query === 'string' || 'empty' in query) throw Error('Invalid address')
     const { snapshot, stale } = await firstPage(JSON.stringify(query), query)
     if (stale) throw Error('Stale pool')
-    return snapshot.items[0] ?? null
+    const pool = snapshot.items[0]
+    if (!pool) return null
+    function assertCurrent() {
+      if (latest.get(snapshot.key)?.generation !== snapshot.generation) throw Error('Superseded pool')
+    }
+    return { pool, assertCurrent }
   }
 
   const app = new Hono()
@@ -219,9 +227,12 @@ export function createRaydiumRoutes(
     const query = chartQuery(address, new URL(c.req.url).searchParams)
     if (!query) return c.json({ error: 'invalid_request' }, 400)
     try {
-      const pool = await freshPool(address)
-      if (!pool) return c.json({ error: 'not_found' }, 404)
-      return c.json(await charts.read(pool, query.series, query.window, started))
+      const detail = await freshPool(address)
+      if (!detail) return c.json({ error: 'not_found' }, 404)
+      detail.assertCurrent()
+      const chart = await charts.read(detail.pool, query.series, query.window, started)
+      detail.assertCurrent()
+      return c.json(chart)
     } catch {
       return c.json({ error: 'unavailable' }, 503)
     }

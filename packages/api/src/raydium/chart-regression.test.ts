@@ -241,6 +241,88 @@ test('a shared upstream client cannot reissue a revoked pending response through
   assert.equal(calls, 2)
 })
 
+test('an exact miss between cold lookup and chart registration revokes the pending detail', async () => {
+  const replies: ((value: Response) => void)[] = []
+  let prices = 0, release!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  const api = createEarnRoutes(() => new Promise<Response>(resolve => { replies.push(resolve) }),
+    () => epoch, { chart: { coingecko: { get: async (): Promise<any> => {
+      prices++
+      await wait
+      return success()
+    } } } })
+  const path = '/raydium/pools/' + id + '/chart?series=price&window=24h'
+  const pending = api.request(path)
+  const miss = api.request('/raydium/pools?q=' + id)
+  assert.equal(replies.length, 2)
+  replies[0](Response.json({ success: true, data: [row] }))
+  replies[1](Response.json({ success: true, data: [null] }))
+  assert.deepEqual((await (await miss).json()).items, [])
+  release()
+  const obsolete = await pending
+  assert.equal(obsolete.status, 503)
+  assert.deepEqual(await obsolete.json(), { error: 'unavailable' })
+  assert.equal(prices, 0)
+  const next = api.request(path)
+  replies[2](Response.json({ success: true, data: [null] }))
+  assert.equal((await next).status, 404)
+})
+
+for (const count of [127, 128]) {
+  test('a miss revokes shared history after ' + count + ' unrelated depth results', async () => {
+    let now = epoch, available = true, calls = 0
+    const coingecko = createCoingeckoClient({
+      apiBase: 'https://example.invalid', apiKey: 'fixture', rpm: 1, now: () => now,
+      fetchImpl: async () => {
+        calls++
+        return Response.json(payload([[last, 3, 10, 1, calls === 1 ? 7 : 9, 2]]))
+      },
+    })
+    const api = createEarnRoutes(async input => {
+      const address = new URL(String(input)).searchParams.get('ids')
+      return Response.json({ success: true, data: [available ? { ...row, id: address } : null] })
+    }, () => now, { chart: { coingecko, readDepth: async () => snapshot() } })
+    const path = '/raydium/pools/' + id + '/chart?series=price&window=24h'
+    assert.equal((await (await api.request(path)).json()).points[23].close, '7')
+    for (let n = 1; n <= count; n++) {
+      const other = getAddressDecoder().decode(new Uint8Array(32).fill(n))
+      const response = await api.request('/raydium/pools/' + other + '/chart?series=liquidity&window=24h')
+      assert.equal(response.status, 200)
+    }
+    now += 1000
+    available = false
+    assert.deepEqual((await (await api.request('/raydium/pools?q=' + id)).json()).items, [])
+    available = true
+    now += 1000
+    const revoked = await api.request(path)
+    assert.equal(revoked.status, 503)
+    assert.deepEqual(await revoked.json(), { error: 'unavailable' })
+    assert.equal(calls, 1)
+    now = epoch + 60000
+    assert.equal((await (await api.request(path)).json()).points[23].close, '9')
+    assert.equal(calls, 2)
+  })
+}
+
+test('an equivalent detail refresh preserves an already running chart', async () => {
+  const { s, get, api } = rig()
+  await get('fees')
+  s.now += 29999
+  let started!: () => void, release!: () => void
+  const entered = new Promise<void>(resolve => { started = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
+  s.source = async () => { started(); await gate; return success() }
+  const pending = get()
+  await entered
+  s.now++
+  s.lookup = () => Response.json({ success: true, data: [{ ...row, tvl: 42 }] })
+  const detail = await api.request('/raydium/pools/' + id + '?window=24h')
+  assert.equal((await detail.json()).items[0].liquidityUsd, 42)
+  release()
+  assert.equal((await pending).points[23].close, '7')
+  assert.deepEqual([s.ids, s.prices], [2, 1])
+})
+
 test('the request hour is fixed even if detail resolves in the next hour', async () => {
   const { s, get } = rig()
   s.now = epoch - 1
