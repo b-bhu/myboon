@@ -70,7 +70,8 @@ function WalletSendPanel({
   const [pasting, setPasting] = useState(false);
   const [entry, setEntry] = useState<Entry>(null);
   const [revision, setRevision] = useState(0);
-  const [drag, setDrag] = useState<number | null>(null);
+  const [drag, setDrag] = useState<{ percent: number | null } | null>(null);
+  const [choice, setChoice] = useState<{ balance: string; percent: number } | null>(null);
   const [showElapsed, setShowElapsed] = useState(false);
   const editor = useRef<AmountInputHandle>(null);
   const recipient = useRef<TextInput>(null);
@@ -221,25 +222,31 @@ function WalletSendPanel({
     setAmountError(true);
   }
   function edit(next: string) {
-    if (lockedRef.current) return;
+    if (lockedRef.current || sizing.current) return;
+    setChoice(null);
     setAmountError(false);
     if (amount === next) return;
     liveIntent.current = null;
     setAmount(next);
     transfer.reset();
   }
-  const before = useRef('');
-  const sizing = useRef(false);
+  // The controller and saved-send lookup always use the committed amount.
+  // A drag is only a preview, including when a prior receipt is on screen.
+  const sizing = useRef<string | null>(null);
   const restore = useCallback(() => {
-    if (!sizing.current) return;
-    sizing.current = false;
+    sizing.current = null;
     setDrag(null);
-    setAmount(before.current);
   }, []);
-  useEffect(() => {
-    if (!canSize) restore();
-  }, [canSize, restore]);
-  const share = sendShare(amountAtomic, available, drag);
+  useLayoutEffect(() => {
+    if (!canSize || sizing.current !== available) restore();
+    if (!canSize || choice?.balance !== available || !hidden) setChoice(null);
+  }, [available, canSize, choice, hidden, restore]);
+  const preview = drag && canSize ? drag.percent : null;
+  const displayAmount = preview !== null && available ? chipAmountText(available, preview) : amount;
+  const displayStage = drag && !locked ? 'idle' : stage;
+  // Only a deliberately selected percentage is public to the user in private mode.
+  const requested = preview ?? (choice && choice.balance === available ? choice.percent : null);
+  const share = sendShare(amountAtomic, available, hidden ? requested : preview);
   const project =
     !amountError &&
     !!amountAtomic &&
@@ -276,7 +283,7 @@ function WalletSendPanel({
         : 'Solana only';
   const amountLabel = amountAtomic ? sendAmountLabel(amountAtomic) : '';
   const small = height <= 760 || width <= 355;
-  const size = amount.length > 9 ? 18 : amount.length > 6 || small ? 23 : 28;
+  const size = displayAmount.length > 9 ? 18 : displayAmount.length > 6 || small ? 23 : 28;
   const large = fontScale > 1.3;
   const failure = !!solanaAddress && !loading && available === null;
   return (
@@ -288,7 +295,7 @@ function WalletSendPanel({
             <AmountInput
               ref={editor}
               inputRef={amountFieldRef}
-              value={amount}
+              value={displayAmount}
               customKeypad
               inlineSize={size}
               onInvalidDraft={rejectDraft}
@@ -305,7 +312,7 @@ function WalletSendPanel({
               onDismiss={() => setEntry((current) => (current === 'amount' ? null : current))}
             />
             <Text style={styles.label}>
-              {sendEquivalent(available === null ? null : summary, amountAtomic)}
+              {sendEquivalent(available === null ? null : summary, sendAmountAtomic(displayAmount))}
             </Text>
           </View>
           <View style={[styles.asset, { maxWidth: large ? '57%' : '48%' }]}>
@@ -362,32 +369,32 @@ function WalletSendPanel({
           min={0}
           max={100}
           step={1}
-          value={hidden ? 0 : share.value}
+          maskValue={hidden && requested === null}
+          value={hidden ? (requested ?? 0) : share.value}
           disabled={!canSize}
-          formatLabel={() => (hidden ? '••••' : share.label)}
+          formatLabel={() => share.label}
           shortcuts={SEND_CHIPS.map(({ label, percent }) => ({ label, value: percent }))}
           onStart={() => {
             if (!canSize) return;
             liveIntent.current = null;
             setRevision((v) => v + 1);
-            before.current = amount;
-            sizing.current = true;
-            setDrag(share.value);
+            sizing.current = available;
+            setDrag({ percent: null });
           }}
           onChange={(value) => {
-            if (!sizing.current || !canSize || !available) return;
-            setAmount(chipAmountText(available, value));
-            setDrag(value);
+            if (sizing.current !== available || !canSize || !available) return;
+            setDrag({ percent: value });
           }}
           onCancel={restore}
           onEnd={(value) => {
-            if (!sizing.current || !canSize || !available) return;
-            sizing.current = false;
+            if (sizing.current !== available || !canSize || !available) return;
+            sizing.current = null;
+            setChoice(hidden ? { balance: available, percent: value } : null);
             setAmountError(false);
             setDrag(null);
             const next = chipAmountText(available, value);
             setAmount(next);
-            if (next !== before.current) transfer.reset();
+            if (next !== amount) transfer.reset();
           }}
         />
       }
@@ -399,10 +406,10 @@ function WalletSendPanel({
             </Pressable>
           )}
           <SendStrip
-            stage={stage}
+            stage={displayStage}
             amountLabel={amountLabel}
             address={address}
-            rentLamports={transfer.rentLamports}
+            rentLamports={drag && !locked ? null : transfer.rentLamports}
           />
         </>
       }
@@ -413,7 +420,7 @@ function WalletSendPanel({
           minHeight={minHeight}
           intentKey={intent}
           input={{
-            stage,
+            stage: displayStage,
             offReason,
             amount: amountLabel,
             address,

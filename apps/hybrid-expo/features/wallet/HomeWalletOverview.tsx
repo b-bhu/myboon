@@ -778,6 +778,7 @@ export function HomeWalletOverview({
         restoreFocusRef={triggerRef.current ? triggerRef : gripRef}
         swap={mode === "swap"}
         entering={entering}
+        recipient={entry === "recipient"}
         searching={searching}
         dismissEntry={() => {
           amountFieldRef.current?.blur();

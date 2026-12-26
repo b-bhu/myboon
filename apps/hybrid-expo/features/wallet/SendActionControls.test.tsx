@@ -140,7 +140,8 @@ test('shortcut, cancelled drag, Max and exact balance retain the USDC draft inde
   const stretch = () => s.tree.root.find((n) => n.props.integrated === true);
   act(() => stretch().props.onStart());
   act(() => stretch().props.onChange(55));
-  assert.equal(s.state.input.amountAtomic, '5500000');
+  assert.equal(s.tree.root.findAllByType('TextInput' as never)[0].props.value, '5.5');
+  assert.equal(s.state.input.amountAtomic, '2500000');
   assert.equal(s.state.input.ready, false);
   act(() => stretch().props.onCancel());
   assert.equal(s.tree.root.findAllByType('TextInput' as never)[0].props.value, '2.500');
@@ -293,9 +294,9 @@ test('retry and accessible confirmation share one target, costs have no fake fee
   activate('Hold to retry send');
   assert.equal(s.state.sent.length, 0);
   s.enter('3');
-  activate('Hold to retry send');
+  activate('Hold to send');
   assert.equal(s.state.sent.length, 0);
-  activate('Confirm retry send');
+  activate('Confirm send');
   assert.equal(s.state.sent.length, 1);
   assert.equal(s.state.sent[0].amountAtomic, '3000000');
   s.close();
@@ -317,5 +318,65 @@ test('a long valid draft survives overflow, account replacement clears fields an
   assert.equal(s.state.input.amountAtomic, null);
   assert.equal(s.state.input.toAddress, null);
   assert.equal(s.tree.root.findAllByProps({ accessibilityLabel: 'Amount keypad' }).length, 0);
+  s.close();
+});
+
+test('drag previews never rewrite a receipt or redirect saved-send recovery', () => {
+  const s = renderSend();
+  s.enter('1');
+  s.to(recipient);
+  const stretch = () => s.tree.root.find((n) => n.props.integrated === true);
+  const draft = () => s.tree.root.findAllByType('TextInput' as never)[0].props.value;
+  const preview = () => {
+    act(() => stretch().props.onStart());
+    act(() => stretch().props.onChange(75));
+    assert.equal(draft(), '93.96');
+    assert.doesNotMatch(s.text(), /Sent|Confirmed/);
+    assert.equal(s.state.input.amountAtomic, '1000000');
+    assert.equal(s.state.input.ready, false);
+  };
+  s.state.stage = 'done';
+  s.refresh();
+  preview();
+  act(() => stretch().props.onCancel());
+  assert.equal(draft(), '1');
+  assert.match(s.text(), /Sent · 1 USDC/);
+  preview();
+  act(() => stretch().props.onEnd(75));
+  assert.equal(s.state.input.amountAtomic, '93960000');
+  assert.doesNotMatch(s.text(), /Sent|Confirmed/);
+  s.enter('1');
+  preview();
+  const staleEnd = stretch().props.onEnd;
+  s.state.stage = 'checking';
+  s.refresh();
+  act(() => staleEnd(75));
+  assert.equal(draft(), '1');
+  s.press('Tap to check again');
+  assert.equal(s.state.checked, '1000000');
+  assert.equal(s.state.sent.length, 0);
+  s.close();
+});
+
+test('hidden sizing adjusts from the explicit shortcut and conceals balance-derived values', () => {
+  const s = renderSend();
+  s.state.hidden = true;
+  s.refresh();
+  const slider = () => s.find('Percentage of spendable balance');
+  const step = (actionName: string) =>
+    act(() => slider().props.onAccessibilityAction({ nativeEvent: { actionName } }));
+  s.press('50%');
+  assert.equal(s.state.input.amountAtomic, '62640000');
+  step('increment');
+  assert.equal(s.state.input.amountAtomic, '63892800');
+  step('increment');
+  assert.equal(s.state.input.amountAtomic, '65145600');
+  step('decrement');
+  assert.equal(s.state.input.amountAtomic, '63892800');
+  assert.doesNotMatch(s.text(), /125\.28|→|short/);
+  s.enter('62.64');
+  assert.equal(slider().props.accessibilityValue.now, undefined);
+  assert.equal(slider().props.accessibilityValue.text, 'Percentage hidden');
+  assert.doesNotMatch(s.text(), /50%/);
   s.close();
 });

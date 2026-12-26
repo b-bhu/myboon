@@ -54,6 +54,7 @@ export function renderSend(width = 390, height = 844) {
     input: {} as SendTransferInputs,
     resets: 0,
     checks: 0,
+    checked: null as string | null,
     retries: 0,
     closes: 0,
     read: async () => '',
@@ -147,9 +148,15 @@ export function renderSend(width = 390, height = 844) {
           canSign: state.canSign,
           rentLamports: state.rent,
           tookSeconds: 2,
-          reset: () => state.resets++,
+          reset: () => {
+            state.resets++;
+            if (state.stage === 'failed' || state.stage === 'done') state.stage = 'idle';
+          },
           send: () => sent.push(input),
-          check: () => state.checks++,
+          check: () => {
+            state.checks++;
+            state.checked = input.amountAtomic;
+          },
         };
       },
     },

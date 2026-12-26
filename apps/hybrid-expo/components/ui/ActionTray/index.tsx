@@ -34,6 +34,7 @@ export type ActionTrayProps = {
   swap?: boolean;
   entering?: boolean;
   searching?: boolean;
+  recipient?: boolean;
   dismissEntry?: () => void;
   visible: boolean;
   title: string;
@@ -57,6 +58,7 @@ export function ActionTray({
   swap,
   entering,
   searching,
+  recipient,
   dismissEntry,
   title,
   onDismiss,
@@ -95,14 +97,24 @@ export function ActionTray({
   const [hostBottom, setBottom] = useState(windowHeight);
   const host = useRef<NativeView>(null);
   useEffect(() => {
-    if (!swap) return;
-    const show = Keyboard.addListener("keyboardDidShow", (e) => setTop(e.endCoordinates.screenY));
+    if (!swap && !walletDock?.amountForm) {
+      setTop(null);
+      return;
+    }
+    const show = Keyboard.addListener("keyboardDidShow", (e) => {
+      const frame = e.endCoordinates;
+      // Floating IMEs leave the bottom gesture area exposed. Only a docked
+      // keyboard substitutes for that inset, even after Home has resized.
+      const docked = frame.height > insets.bottom &&
+        frame.width >= width - 1 && frame.screenY + frame.height >= windowHeight - insets.bottom;
+      setTop(swap || docked ? frame.screenY : null);
+    });
     const hide = Keyboard.addListener("keyboardDidHide", () => setTop(null));
     return () => {
       show.remove();
       hide.remove();
     };
-  }, [swap]);
+  }, [swap, walletDock?.amountForm, width, windowHeight, insets.bottom]);
   const available = Math.max(0, windowHeight - insets.top - keyboardHeight - 12);
   const bound = Math.min(maxHeight ?? available, available);
   const translateY = useRef(new Animated.Value(bound)).current;
@@ -248,7 +260,7 @@ export function ActionTray({
       .easing(Easing.bezier(0.22, 0.86, 0.22, 1))
       .reduceMotion(ReduceMotion.System);
     const gutter = (hostWidth ?? width) <= 355 ? 11 : 17;
-    const lift = searching && keyboardTop !== null ? Math.max(0, hostBottom - keyboardTop) : 0;
+    const lift = (searching || recipient) && keyboardTop !== null ? Math.max(0, hostBottom - keyboardTop) : 0;
     const grip = <View style={{ width: 48, height: 5, borderRadius: 3, backgroundColor: "#6B95A1" }} />;
     return (
       <Host
@@ -286,7 +298,7 @@ export function ActionTray({
               directHeight == null &&
               opened &&
               !entering &&
-              !searching
+              !searching && !recipient
             ) {
               fitted.current = panel.current;
               if (walletDock.measuredFit) walletDock.measuredFit.current = panel.current;
@@ -317,7 +329,7 @@ export function ActionTray({
             paddingHorizontal: walletDock && !walletDock.amountForm ? 16 : gutter,
             paddingBottom: entering
               ? Math.max(14, insets.bottom)
-              : searching && keyboardTop === null
+              : (searching || recipient) && keyboardTop === null
                 ? Math.max(2, insets.bottom)
                 : 2,
           }}
@@ -413,7 +425,7 @@ export function ActionTray({
             <ScrollView
               keyboardShouldPersistTaps="handled"
               onContentSizeChange={(_, height) => {
-                if (walletDock.measuredFit && !entering && !searching)
+                if (walletDock.measuredFit && !entering && !searching && !recipient)
                   walletDock.measuredFit.current = Math.min(
                     area.current,
                     height + 42 + (footer ? 74 : 0) + 3,
