@@ -6,6 +6,7 @@ import {
   type TraderStateSnapshotResponse,
   type TraderStateSubaccountSnapshot,
 } from '@ellipsis-labs/rise'
+import { phoenixWithdrawalMicros } from '@myboon/shared/wallet-summary'
 import type { PhoenixUpstream } from './upstream.js'
 import { sdkAuthority } from './sdk.js'
 
@@ -23,21 +24,27 @@ export function check(value: unknown, code: string, status?: 400 | 409 | 422 | 5
 export function fresh(slot: number, head: number) {
   check(Number.isSafeInteger(slot) && slot > 0 && Math.abs(head - slot) <= 32, 'STALE_SNAPSHOT', 503)
 }
+export function decimal(input?: string) {
+  return typeof input === 'string' && /^-?(?:\d+\.?\d*|\.\d+)$/.test(input) && Number.isFinite(Number(input))
+    ? Number(input)
+    : null
+}
+
 function usd(amount?: { ui: string }) {
   if (amount == null || !amount.ui.trim()) return null
-  const value = Number(amount.ui)
-  check(Number.isFinite(value), 'MALFORMED_AMOUNT', 503)
+  const value = decimal(amount.ui)
+  check(value !== null, 'MALFORMED_AMOUNT', 503)
   return value
 }
 // Wallet needs portfolio values even when optional margin metrics are unusable.
 // Keep the strict parser for Profile and every intent.
 type ReadMode = 'strict' | 'wallet'
 export function normalizeSubaccount(row: TraderStateSubaccountSnapshot, mode: ReadMode = 'strict') {
-  const metric = mode === 'strict' ? usd : (amount?: { ui: string }) => {
-    const text = amount?.ui
-    return typeof text === 'string' && text.trim() && Number.isFinite(Number(text)) ? Number(text) : null
-  }
+  const metric = mode === 'strict' ? usd : (amount?: { ui: string }) => decimal(amount?.ui)
   const m = row.marginError ? undefined : row.margin
+  const withdrawal = metric(m?.withdrawableQuoteCollateral) === null
+    ? null
+    : phoenixWithdrawalMicros(m?.withdrawableQuoteCollateral?.ui)
   const initial = metric(m?.initialMargin)
   const effective = metric(m?.effectiveCollateral)
   const equity = usd(m?.portfolioValue)
@@ -61,7 +68,7 @@ export function normalizeSubaccount(row: TraderStateSubaccountSnapshot, mode: Re
     depositedUsdc: Number(row.collateral) / 1e6,
     exposureUsd: exposure,
     availableMarginUsd: initial !== null && effective !== null ? Math.max(0, effective - initial) : null,
-    withdrawableUsdc: metric(m?.withdrawableQuoteCollateral),
+    withdrawableUsdc: withdrawal === null ? null : Number(withdrawal) / 1e6,
     effectiveCollateralUsd: effective,
     maintenanceMarginUsd: metric(m?.maintenanceMargin),
     initialMarginUsd: initial,

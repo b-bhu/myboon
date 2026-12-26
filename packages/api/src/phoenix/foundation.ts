@@ -1,3 +1,4 @@
+import { phoenixWithdrawalMicros } from '@myboon/shared/wallet-summary'
 import { exitRequest, positionExits, exitSetup } from './position-exits.js'
 import { cancellation, cancelLimit } from './cancel.js'
 import { coverage } from './conditional-state.js'
@@ -46,11 +47,10 @@ function withdrawalAccount(state: Portfolio) {
 
 export function checkWithdrawal(state: Portfolio, amount: bigint) {
   const a = withdrawalAccount(state)
+  const limit = phoenixWithdrawalMicros(a.margin?.withdrawableQuoteCollateral?.ui)
+  const projected = phoenixWithdrawalMicros(String(a.withdrawableUsdc))
   check(
-    amount > 0n &&
-      amount <= BigInt(Number.MAX_SAFE_INTEGER) &&
-      a.withdrawableUsdc !== null &&
-      Number(amount) / 1e6 <= a.withdrawableUsdc,
+    amount > 0n && limit !== null && projected !== null && amount <= limit && amount <= projected,
     'INSUFFICIENT_WITHDRAWABLE',
   )
   checkCooldown(state, a)

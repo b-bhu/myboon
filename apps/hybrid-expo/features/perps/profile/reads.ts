@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState, useRef, useCallback } from 'react';
+import { phoenixWithdrawalMicros } from '@myboon/shared/wallet-summary';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { PHOENIX_API_PATH, fetchPhoenixMarket } from '../phoenix.api';
 import { parseDiscovery } from '../discovery/model';
@@ -39,6 +40,14 @@ export async function account(owner: string, signal: AbortSignal) {
         children.some((c) => !Array.isArray(c.positions) || !Array.isArray(c.orders))))
   )
     throw Error();
+  // Older APIs converted the margin decimal straight to a float. Cap the
+  // displayed limit by its original wire decimal before either Move entry.
+  const cross = children?.find((c) => c.subaccountIndex === 0);
+  if (cross) {
+    const micros = phoenixWithdrawalMicros(cross.margin?.withdrawableQuoteCollateral?.ui);
+    cross.withdrawableUsdc = micros === null || cross.withdrawableUsdc == null || !Number.isFinite(cross.withdrawableUsdc)
+      ? null : Math.min(cross.withdrawableUsdc, Number(micros) / 1e6);
+  }
   return data;
 }
 type Result<T> = { background?: boolean; value?: T; failed?: boolean; loading?: boolean; at?: number };

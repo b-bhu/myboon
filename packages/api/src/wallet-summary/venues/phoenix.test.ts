@@ -141,7 +141,7 @@ test('signed lots, known P&L only, repeated symbols, zero lots and descending ab
 test('only eligible cross cash funds withdrawals, with exact cooldown, floor and safe limits', async () => {
   const { read, cross, state, capabilities } = portfolio()
   for (const [raw, expected] of [['0', 0], ['1.000001', 1.000001], ['2.49999999999999999', 2.499999],
-    ['-1', null], ['9007199254.740992', null], ['NaN', null]] as const) {
+    ['-1', null], ['8589934592.000001', null], ['9007199254.740992', null], ['NaN', null]] as const) {
     cross.margin.withdrawableQuoteCollateral.ui = raw
     assert.equal((await read()).withdrawableUsdc, expected)
   }
@@ -172,6 +172,28 @@ test('only eligible cross cash funds withdrawals, with exact cooldown, floor and
   assert.equal(summary.availableMarginUsd, null)
   assert.equal(summary.quoteCollateralUsdc, null)
   assert.equal(summary.withdrawableUsdc, null)
+})
+
+test('raw decimal, ready account, summary and final approval enforce the same micro limit', async () => {
+  const { read, state, cross } = portfolio()
+  cross.margin.withdrawableQuoteCollateral.ui = '2.49999999999999999'
+  assert.equal(state().accounts.find((a) => a.subaccountIndex === 0)?.withdrawableUsdc, 2.499999)
+  assert.equal((await read()).withdrawableUsdc, 2.499999)
+  checkWithdrawal(state(), 2499999n)
+  assert.throws(() => checkWithdrawal(state(), 2500000n), /INSUFFICIENT_WITHDRAWABLE/)
+  const rounded = state()
+  rounded.accounts.find((a) => a.subaccountIndex === 0)!.withdrawableUsdc = 2.5
+  assert.throws(() => checkWithdrawal(rounded, 2500000n), /INSUFFICIENT_WITHDRAWABLE/)
+  cross.margin.withdrawableQuoteCollateral.ui = '8589934592.000001'
+  assert.equal((await read()).withdrawableUsdc, null)
+  assert.equal(state().accounts.find((a) => a.subaccountIndex === 0)?.withdrawableUsdc, null)
+  assert.throws(() => checkWithdrawal(state(), 8589934592000002n), /INSUFFICIENT_WITHDRAWABLE/)
+  cross.margin.initialMargin.ui = '0xff'
+  cross.margin.withdrawableQuoteCollateral.ui = '0b101'
+  const optional = await read()
+  assert.equal(optional.availableMarginUsd, null)
+  assert.equal(optional.withdrawableUsdc, null)
+  assert.equal(optional.equityUsd, 12)
 })
 
 test('only proven absence yields an empty account, and no address does no work', async () => {
@@ -206,6 +228,7 @@ test('identity, freshness, partial and duplicate valuations fail closed', async 
     ({ child }) => { Object.assign(child, { marginError: 'offline' }) },
     ({ child }) => { Reflect.deleteProperty(child.margin, 'portfolioValue') },
     ({ child }) => { child.margin.portfolioValue.ui = 'NaN' },
+    ({ child }) => { child.margin.portfolioValue.ui = '0xff' },
   ]
   for (const apply of cases) {
     const fixture = portfolio()

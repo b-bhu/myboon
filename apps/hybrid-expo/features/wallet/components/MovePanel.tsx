@@ -36,6 +36,7 @@ import { useCopyAddress } from './useCopyAddress';
 import { walletBalanceClient } from '../wallet.balance-client';
 import {
   moneyLocation,
+  needsNewPhoenixHold,
   moveDestinations,
   moveSourcesFrom,
   planMove,
@@ -515,6 +516,8 @@ export function MovePanel({
       return null;
     }
   }, [amount, fromToken.decimals]);
+  // The run stores a number. Do not let conversion change the amount the user held.
+  const exactAmount = !phoenixSource || uiAmountToAtomicFloor(Number(amount), USDC.decimals) === typedAtomic;
   const projectedAtomic = maxSpendableAtomic !== null && typedAtomic !== null &&
     BigInt(typedAtomic) > 0n && BigInt(typedAtomic) <= BigInt(maxSpendableAtomic)
     ? (() => {
@@ -739,12 +742,12 @@ export function MovePanel({
     if (!claimMoveIntent(moveIntentKey, latestMoveIntent.current, completedMoveIntent.current)) return;
     if (!wallet.connected || run || move.refreshing || move.error || !quotePlan.ok || quote === null || signerGap !== null || missing || dataLoading) return;
     if (verifyPhoenix && !check?.valid()) return;
-    if (!amountIsSpendable(typedAtomic, maxSpendableAtomic)) return;
+    if (!exactAmount || !amountIsSpendable(typedAtomic, maxSpendableAtomic)) return;
     completedMoveIntent.current = moveIntentKey;
     onStartMove?.(quotePlan, quote);
     mover.start(quotePlan, quote, fromPick.place, toPick.place, Number(amount.trim()));
   }, [profileEntry, verifyPhoenix, check, moveIntentKey, run, move.refreshing, move.error, quotePlan, quote, signerGap, missing, dataLoading,
-    typedAtomic, maxSpendableAtomic, onStartMove, mover, fromPick.place, toPick.place, amount, wallet.connected]);
+    exactAmount, typedAtomic, maxSpendableAtomic, onStartMove, mover, fromPick.place, toPick.place, amount, wallet.connected]);
 
   if (profileEntry && mover.profileGate !== 'ready') {
     if (mover.profileGate === 'checking') return <ActivityIndicator accessibilityLabel="Checking previous moves" />;
@@ -795,6 +798,8 @@ export function MovePanel({
           onPress={() => mover.retry()}
         />
       );
+    } else if (needsNewPhoenixHold(run) && (run.failedAt != null || run.cancelledAt != null)) {
+      sliderBody = <MoveSliderOff small="Dismiss and confirm a new withdrawal" strong="Phoenix balance must be checked again" />;
     } else if (run.failedAt != null || run.cancelledAt != null) {
       const index = run.failedAt ?? run.cancelledAt ?? 0;
       sliderBody = (
@@ -821,7 +826,7 @@ export function MovePanel({
     sliderBody = <MoveSliderOff small="Checking Phoenix balance…" strong="" />;
   } else if (quotePlan.ok && signerGap === null) {
     const quoteMatches = quote !== null && !move.refreshing && move.error === null;
-    const holdEligible = quoteMatches && !missing && !dataLoading && typedAtomic !== null && maxSpendableAtomic !== null &&
+    const holdEligible = exactAmount && quoteMatches && !missing && !dataLoading && typedAtomic !== null && maxSpendableAtomic !== null &&
       BigInt(typedAtomic) > 0n && BigInt(typedAtomic) <= BigInt(maxSpendableAtomic);
     sliderBody = (
       <View style={styles.confirmBlock}>

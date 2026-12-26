@@ -1,7 +1,7 @@
 import type { AppSummary, PerpPositionsResponse, PhoenixSummary, PhoenixTraderRecord, WalletPerpPosition, WalletPerpPositionDetail } from '@myboon/shared/wallet-summary'
 import { toNumber, toUsd } from '@myboon/shared/wallet-summary'
 import { getPhoenixTraderState, type PhoenixUpstream } from '../../phoenix/index.js'
-import { check, discover, fresh, type Account } from '../../phoenix/accounts.js'
+import { check, decimal, discover, fresh, type Account } from '../../phoenix/accounts.js'
 import { checkWithdrawalWindow } from '../../phoenix/foundation.js'
 import { asRecord } from '@myboon/shared/guards'
 import { notConnectedApp, type WalletFetchContext, type WalletVenue } from '../service.js'
@@ -109,12 +109,6 @@ export function createPhoenixPositionsReader(upstream: PhoenixUpstream) {
 type Discovery = Awaited<ReturnType<typeof discover>>
 type Portfolio = Extract<Discovery, { accounts: Account[] }>
 
-function decimal(input?: string) {
-  return typeof input === 'string' && /^-?(?:\d+\.?\d*|\.\d+)$/.test(input) && Number.isFinite(Number(input))
-    ? Number(input)
-    : null
-}
-
 function lots(input: string) {
   return typeof input === 'string' && /^-?\d+$/.test(input) ? BigInt(input) : null
 }
@@ -127,15 +121,7 @@ function withdrawable(state: Portfolio, cross: Account) {
   }
   const permission = (cross.capabilities ?? state.capabilities).capabilities.withdrawCollateral
   if (permission?.immediate !== true) return null
-  const raw = cross.margin?.withdrawableQuoteCollateral?.ui
-  if (!raw || decimal(raw) === null || raw.startsWith('-') || cross.withdrawableUsdc === null) return null
-  // Truncate the wire decimal before conversion. Multiplication of a float can
-  // lose one micro-unit (or grant an additional one near a rounding boundary).
-  const [whole, fraction = ''] = raw.split('.')
-  const micros = BigInt(whole || '0') * 1_000_000n + BigInt(fraction.slice(0, 6).padEnd(6, '0'))
-  if (micros > BigInt(Number.MAX_SAFE_INTEGER)) return null
-  const amount = Number(micros) / 1e6
-  return amount <= cross.withdrawableUsdc ? amount : null
+  return cross.withdrawableUsdc
 }
 
 function previews(accounts: Account[]) {

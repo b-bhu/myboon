@@ -290,6 +290,13 @@ export interface MoveMoneyLocation {
   symbol: string;
 }
 
+/** A saved run is never a reusable authorization to start a Phoenix withdrawal.
+ * Unknown signatures are checked separately and settled legs stay settled. */
+export function needsNewPhoenixHold(run: MoveRun) {
+  const first = run.steps[0];
+  return run.completed === 0 && run.unknownAt == null && first?.kind === 'withdraw' && first.app === 'phoenix';
+}
+
 /**
  * Open a run on a planned move. The record starts at the source — the app's
  * name, or `your Solana wallet` for a token source — holding `amountUi` of

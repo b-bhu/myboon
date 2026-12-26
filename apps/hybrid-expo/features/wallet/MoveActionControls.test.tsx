@@ -9,6 +9,7 @@ import ts from 'typescript';
 import * as prefill from './move-prefill';
 import * as planModule from './move/move-plan';
 import * as tokenRows from './move/move-token-rows';
+import { phoenixWithdrawalMicros } from '@myboon/shared/wallet-summary';
 import * as cash from './phoenix-cash';
 import { withdrawal } from '../perps/profile/model';
 import {
@@ -38,6 +39,7 @@ function accountRow(amount = 2.5) {
     capabilities: { capabilities: { withdrawCollateral: { immediate: true } } },
     accounts: [1, 0].map((subaccountIndex) => ({
       subaccountIndex, positions: [], orders: [], withdrawableUsdc: subaccountIndex ? 3 : amount,
+      margin: { withdrawableQuoteCollateral: { ui: String(subaccountIndex ? 3 : amount) } },
       cooldownStatus: { lastDepositSlot: 90, cooldownPeriodInSlots: 10 },
     })),
   };
@@ -61,6 +63,7 @@ function renderMovePanel(
   withdraw = false,
   loadAccount = async () => accountRow(),
   displayed: number | null = 2.5,
+  walletEntry = false,
 ) {
   const code = ts.transpileModule(
     readFileSync(new URL('./components/MovePanel.tsx', import.meta.url), 'utf8'),
@@ -81,6 +84,7 @@ function renderMovePanel(
     },
   };
   const readsModule = loadModule('../perps/profile/reads.ts', {
+    '@myboon/shared/wallet-summary': { phoenixWithdrawalMicros },
     '@/lib/api': {
       resolveApiBaseUrl: () => 'test',
       fetchWithTimeout: async (url: string) => {
@@ -183,7 +187,7 @@ function renderMovePanel(
   const MovePanel = exports.MovePanel as React.ComponentType<Record<string, unknown>>;
   let renderer: ReactTestRenderer;
   const element = () => React.createElement(MovePanel, {
-    profileEntry: integration,
+    profileEntry: walletEntry ? undefined : integration,
     prefill: integration && !withdraw ? { to: 'phoenix' } : { from: 'phoenix' },
     phoenixWithdrawable,
     solanaAddress: wallet.address,
@@ -542,4 +546,69 @@ test('changing the source to wallet USDC allows deposits, returning to Phoenix r
   act(() => oldHold.onConfirm());
   assert.equal(f.moveStarts.length, 0);
   act(() => f.renderer.unmount());
+});
+
+test('a fresh older V2 response cannot round up a lowered raw limit or change the amount held', async () => {
+  let raw = '2.5';
+  const f = renderMovePanel(undefined, undefined, true, async () => {
+    const row = accountRow(Number(raw));
+    row.accounts[1].margin.withdrawableQuoteCollateral.ui = raw;
+    return row;
+  });
+  await act(async () => f.type('2.5'));
+  const old = f.hold();
+  assert.equal(old.eligible, true);
+  raw = '2.49999999999999999';
+  await act(async () => {
+    f.summary.summary = { ...f.summary.summary };
+    f.rerender();
+  });
+  assert.equal(f.input().availableText, 'Available 2.499999 USDC');
+  assert.equal(f.hold(), undefined);
+  act(() => old.onConfirm());
+  assert.equal(f.moveStarts.length, 0);
+  raw = '8589934592.000001';
+  await act(async () => {
+    f.summary.summary = { ...f.summary.summary };
+    f.rerender();
+  });
+  assert.equal(f.slider().disabled, true);
+  assert.equal(f.hold(), undefined);
+  act(() => f.renderer.unmount());
+  const large = renderMovePanel(undefined, undefined, true, async () => accountRow(8589934593), 8589934593);
+  await act(async () => large.type('8589934592.000001'));
+  assert.equal(large.hold()?.eligible === true, false);
+  act(() => large.hold()?.onConfirm());
+  assert.equal(large.moveStarts.length, 0);
+  act(() => large.renderer.unmount());
+});
+
+test('ordinary Wallet requires dismissal and a fresh hold to replace an unsent Phoenix withdrawal', async () => {
+  for (const failedAt of [undefined, 0]) {
+    const h = profileHarness([{
+      id: 'prior', solanaOwner: owner, steps: [{ kind: 'withdraw', app: 'phoenix', name: 'Withdraw' }],
+      stepResults: [''], from: { kind: 'app', app: 'phoenix' }, to: { kind: 'app', app: 'polymarket' },
+      amountUi: 25, heldAmountUi: 25, heldSymbol: 'USDC', completed: 0, failedAt,
+    }]);
+    const f = renderMovePanel(undefined, h.integration, true, async () => ({ ...accountRow(), pending: {} }), null, true);
+    await act(async () => { await Promise.resolve(); });
+    assert.equal(h.store.moveRunSnapshot().phase, 'failed');
+    assert.match(JSON.stringify(f.renderer.toJSON()), /Dismiss and confirm a new withdrawal/);
+    assert.doesNotMatch(JSON.stringify(f.renderer.toJSON()), /Tap to retry step/);
+    assert.deepEqual(h.counts(), [0, 0, 0]);
+    await act(async () => f.renderer.root.findByProps({ accessibilityLabel: 'Dismiss this move' }).props.onPress());
+    assert.equal(h.store.moveRunSnapshot().run, null);
+    assert.equal(f.hold(), undefined);
+    assert.equal(f.slider().disabled, true);
+    await act(async () => {
+      f.summary.summary = { ...f.summary.summary };
+      f.summary.summary.apps.phoenix.summary.withdrawableUsdc = 2.5;
+      f.rerender();
+    });
+    await act(async () => f.type('1'));
+    assert.ok(f.reads() > 0);
+    assert.equal(f.hold(), undefined);
+    assert.equal(h.counts()[0], 0);
+    act(() => f.renderer.unmount());
+  }
 });
