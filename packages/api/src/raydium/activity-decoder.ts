@@ -48,34 +48,31 @@ function movement(token: EarnToken, raw: bigint, direction: 'paid' | 'received')
 
 // Only direct successful ordinary SPL transfers corroborate a principal leg.
 // Match each once, in execution order. No transaction-wide balance deltas.
-function transfers(call: Call, eventIndex?: number) {
-  // Both swap entry points emit before transferring. In a router invocation
-  // another hop may reuse the very same token accounts.
-  const after = eventIndex === undefined ? -1 : call.events[eventIndex].order
-  const before = eventIndex === undefined ? Infinity : call.events[eventIndex + 1]?.order ?? Infinity
+function transfers(call: Call, after: number, before: number, vaults?: string[]) {
   const children = call.children.filter(c =>
-    c.success && (c.program === spl || c.program === token22) && c.order > after && c.order < before)
-  if (eventIndex !== undefined) verify(children.length === 2)
+    c.success && (c.program === spl || c.program === token22) && c.order > after && c.order < before &&
+    (!vaults || c.accounts.some(a => vaults.includes(a))))
   let next = 0
-  return (from: string, to: string, authority: string, token: EarnToken, amount: bigint, checked: boolean) => {
+  function match(from: string, to: string, authority: string, token: EarnToken, amount: bigint, checked: boolean) {
     verify(from && to && from !== to && authority && amount > 0n)
-    while (next < children.length) {
-      const child = children[next++]
-      if (child.accounts[0] !== from) continue
-      const data = bytes(child.data)
-      verify(child.program === spl)
-      if (data[0] === 12) {
-        verify(data.length === 10 && data[9] === token.decimals && child.accounts.length === 4)
-        at(child.accounts, 0, from, token.address, to, authority)
-      } else {
-        verify(!checked && data[0] === 3 && data.length === 9 && child.accounts.length === 3)
-        at(child.accounts, 0, from, to, authority)
-      }
-      verify(data.readBigUInt64LE(1) === amount)
-      return
+    const child = children[next++]
+    verify(child?.program === spl)
+    const data = bytes(child.data)
+    if (data[0] === 12) {
+      verify(data.length === 10 && data[9] === token.decimals && child.accounts.length === 4)
+      at(child.accounts, 0, from, token.address, to, authority)
+    } else {
+      verify(!checked && data[0] === 3 && data.length === 9 && child.accounts.length === 3)
+      at(child.accounts, 0, from, to, authority)
     }
-    throw Error('Missing transfer')
+    verify(data.readBigUInt64LE(1) === amount)
   }
+  return { match, finish: () => verify(next === children.length) }
+}
+
+function verifyAccounts(call: Call, target: string, accounts: string[]) {
+  verify(call.writable.has(target) && accounts.every(a => call.writable.has(a)))
+  verify(new Set([target, ...accounts]).size === accounts.length + 1)
 }
 
 function swapReader(call: Call, pool: RaydiumPool, name: string, ix: Buffer) {
@@ -127,14 +124,17 @@ function swapReader(call: Call, pool: RaydiumPool, name: string, ix: Buffer) {
     }
     if (target !== pool.address) return
     const [paid, received] = forward ? [pool.asset, pool.quote] : [pool.quote, pool.asset]
-    verify(config === pool.config && new Set([source, destination, inVault, outVault]).size === 4)
+    verify(config === pool.config)
+    verifyAccounts(call, target, [source, destination, inVault, outVault])
     if (checked) verify(mintIn === paid.address && mintOut === received.address)
     verify(event.readBigUInt64LE(144) === 0n && event.readBigUInt64LE(160) === 0n)
     const sent = event.readBigUInt64LE(forward ? 136 : 152)
     const got = event.readBigUInt64LE(forward ? 152 : 136)
-    const transfer = transfers(call, eventIndex)
-    transfer(source, inVault, a[0], paid, sent, checked)
-    transfer(outVault, destination, target, received, got, checked)
+    // Swaps emit before transferring. Adjacent hops may reuse the same accounts.
+    const legs = transfers(call, call.events[eventIndex].order, call.events[eventIndex + 1]?.order ?? Infinity)
+    legs.match(source, inVault, a[0], paid, sent, checked)
+    legs.match(outVault, destination, target, received, got, checked)
+    legs.finish()
     return { action: 'swap', amounts: [movement(paid, sent, 'paid'), movement(received, got, 'received')] }
   }
 }
@@ -165,10 +165,11 @@ function liquidityReader(call: Call, pool: RaydiumPool, name: string, ix: Buffer
     if (checked && !remove) variable = baseFlag(ix, 40)
     else verify(ix.length === 40)
   }
-  verify(new Set([a[user], a[user + 1], a[vault], a[vault + 1]]).size === 4)
+  const vaults = [a[vault], a[vault + 1]]
+  verifyAccounts(call, target, [a[user], a[user + 1], ...vaults])
   const requested = u128(ix, open ? 24 : 8)
-  const transfer = transfers(call)
-  return (event: Buffer): Movement | undefined => {
+  let previous = call.order
+  return (event: Buffer, eventIndex: number, calculation?: Buffer): Movement | undefined => {
     if (open) {
       verify(matches(event, 'CreatePersonalPositionEvent') && event.length === 160)
       verify(pubkey(event, 8) === target && pubkey(event, 40) === a[0] && pubkey(event, 72) === a[1])
@@ -177,19 +178,33 @@ function liquidityReader(call: Call, pool: RaydiumPool, name: string, ix: Buffer
       verify(matches(event, remove ? 'DecreaseLiquidityEvent' : 'IncreaseLiquidityEvent'))
       verify(event.length === (remove ? 128 : 88))
     }
+    // Position events follow the principal transfers. Restrict this window
+    // to the two pool vaults, excluding reward vaults and NFT instructions.
+    const order = call.events[eventIndex].order
+    const legs = transfers(call, previous, order, vaults)
+    if (eventIndex === call.events.length - 1) transfers(call, order, Infinity, vaults).finish()
+    previous = order
     const liquidity = u128(event, open ? 112 : 40)
     verify(liquidity === requested || (requested === 0n && variable))
     const amounts: Item['amounts'] = []
     for (const [i, token] of [pool.asset, pool.quote].entries()) {
       verify(event.readBigUInt64LE(event.length - 16 + i * 8) === 0n)
       const principal = event.readBigUInt64LE((open ? 128 : 56) + i * 8)
-      const total = principal + (remove ? event.readBigUInt64LE(72 + i * 8) : 0n)
+      const fees = remove ? event.readBigUInt64LE(72 + i * 8) : 0n
+      if (calculation) {
+        // A combined payout proves the sum, never the principal/fee split.
+        verify(calculation.readBigUInt64LE(44 + i * 8) === principal)
+        verify(calculation.readBigUInt64LE(60 + i * 8) === fees)
+        verify(calculation.readBigUInt64LE(76 + i * 8) === 0n)
+      }
+      const total = principal + fees
       if (total > 0n) {
-        if (remove) transfer(a[vault + i], a[user + i], target, token, total, checked)
-        else transfer(a[user + i], a[vault + i], a[0], token, total, checked)
+        if (remove) legs.match(a[vault + i], a[user + i], target, token, total, checked)
+        else legs.match(a[user + i], a[vault + i], a[0], token, total, checked)
       }
       if (principal > 0n) amounts.push(movement(token, principal, remove ? 'received' : 'paid'))
     }
+    legs.finish()
     if (amounts.length) {
       verify(liquidity > 0n)
       return { action: remove ? 'withdrawal' : 'deposit', amounts }
@@ -224,11 +239,13 @@ export function decodeActivity(
         const read = swap ? swapReader(call, pool, name, ix) : liquidityReader(call, pool, name, ix)
         if (!read) continue
         let records = 0
+        let calculation: Buffer | undefined
         for (const [eventIndex, { order, data }] of call.events.entries()) {
           const event = Buffer.from(data, 'base64')
           verify(event.toString('base64') === data)
           if (matches(event, 'LiquidityCalculateEvent')) {
-            verify(!swap && event.length === 92)
+            verify(!swap && !calculation && event.length === 92)
+            calculation = event
             continue
           }
           if (matches(event, 'LiquidityChangeEvent')) {
@@ -236,14 +253,15 @@ export function decodeActivity(
             continue
           }
           records++
-          const movement = read(event, eventIndex)
+          const movement = read(event, eventIndex, calculation)
+          calculation = undefined
           // The instruction authority need not own the position. This public
           // scan cannot establish continuous ownership across all positions.
           if (movement) ordered.push({ order, item: {
             signature, path: call.path, eventIndex, slot, time: result.time, ...movement, actor: call.accounts[0],
           } })
         }
-        verify(records > 0)
+        verify(records > 0 && !calculation)
         if (name === 'swap_router_base_in') {
           const targets = call.accounts.filter((key, i) => i >= 7 && key === pool.address)
           const observed = call.events.filter(e => pubkey(Buffer.from(e.data, 'base64'), 8) === pool.address)

@@ -375,6 +375,7 @@ test('a one-sided increase omits zeros and cannot borrow proof from the swap', a
   const tx = mixed()
   tx.meta.innerInstructions[1].instructions.shift()
   tx.meta.logMessages.splice(-6,2)
+  tx.meta.logMessages[10] = calculation(0,8)
   tx.meta.logMessages.splice(-2,1,event('IncreaseLiquidityEvent',raw(key(25)),u(77,16),u(0),u(8),u(0),u(0)))
   s.tx = async () => tx
   const page = await get(liquidity)
@@ -721,5 +722,186 @@ test('same-call router evidence cannot cross hop boundaries or hide an omitted h
     const page = await get()
     assert.equal(page.coverage,'partial')
     assert.deepEqual(page.items.map((i: any) => i.eventIndex), omit ? [0] : [])
+  }
+})
+
+function calculation(a: number, b: number, feeA = 0, feeB = 0) {
+  return event('LiquidityCalculateEvent',u(1000,16),u(1n<<64n,16),u(0,4),
+    u(a),u(b),u(feeA),u(feeB),u(0),u(0))
+}
+
+test('review: inconsistent fee split cannot turn fees into principal even with matching payout', async () => {
+  const { get, s } = rig()
+  const tx = removed()
+  tx.meta.logMessages.splice(1,0,calculation(11,0,3,2))
+  tx.meta.logMessages.splice(-2,1,event('DecreaseLiquidityEvent',raw(key(25)),u(9,16),u(14),u(0),u(0),u(2),
+    u(0),u(0),u(0),u(0),u(0)))
+  s.list = [listed(1),listed(2)]
+  s.tx = async id => id === sig(1) ? tx : mixed(2)
+  const page = await get(liquidity)
+  assert.equal(page.coverage, 'partial')
+  assert.deepEqual(page.items.map((i: any) => i.signature), [sig(2)])
+})
+
+test('review: a zero principal leg cannot hide an unmatched vault transfer with or without a calculation', async () => {
+  for (const first of [true,false]) {
+    for (const calc of [true,false]) {
+      const { get, s } = rig()
+      const tx = mixed()
+      const [a,b] = first ? [0,8] : [5,0]
+      tx.meta.logMessages.splice(10,1,...calc ? [calculation(a,b)] : [])
+      tx.meta.logMessages.splice(-2,1,event('IncreaseLiquidityEvent',raw(key(25)),u(77,16),u(a),u(b),u(0),u(0)))
+      s.tx = async () => tx
+      const page = await get(liquidity)
+      assert.equal(page.coverage,'partial')
+      assert.deepEqual(page.items,[])
+      assert.equal((await get()).items.length,1)
+    }
+  }
+})
+
+function sameSlotPages() {
+  const { get, s } = rig()
+  s.tx = async id => mixed(raw(id)[0])
+  function interval(first: number) {
+    s.list = Array.from({length:20}, (_, i) => listed(first+i))
+  }
+  interval(1)
+  return { get, s, interval }
+}
+
+test('review: repeating a full earlier interval within the same slot cannot loop or consume progress', async () => {
+  const { get, s, interval } = sameSlotPages()
+  const first = await get()
+  interval(21)
+  const second = await get(resume(first.nextCursor))
+  interval(1)
+  const before = s.rpc.length
+  await get(resume(second.nextCursor),503)
+  assert.equal(s.rpc.length,before+1)
+  interval(41)
+  const third = await get(resume(second.nextCursor))
+  assert.equal(third.items[0].signature,sig(41))
+  assert.equal(third.coverage,'complete')
+})
+
+test('review: a complete continuation preserves asOf and child token after first page TTL', async () => {
+  const { get, s, interval } = sameSlotPages()
+  const cursor = resume((await get()).nextCursor)
+  interval(21)
+  const complete = await get(cursor)
+  const count = s.rpc.length
+  s.at += 15_000
+  assert.deepEqual(await get(cursor),complete)
+  assert.equal(s.rpc.length,count)
+  s.at += 285_000
+  await get(cursor,400)
+})
+
+test('review: partial continuation is recoverable without advancing the token', async () => {
+  const { get, s, interval } = sameSlotPages()
+  const cursor = resume((await get()).nextCursor)
+  interval(21)
+  const details = s.tx
+  s.tx = async id => id === sig(21) ? null : details(id)
+  const partial = await get(cursor)
+  assert.equal(partial.coverage,'partial')
+  assert.equal(partial.items.length,19)
+  s.tx = details
+  const complete = await get(cursor)
+  assert.equal(complete.coverage,'complete')
+  assert.equal(complete.items.length,20)
+})
+
+test('review: readonly loaded pool cannot prove liquidity or swaps', async () => {
+  const { get, s } = rig()
+  const tx = mixed()
+  const tables = tx.transaction.message.addressTableLookups
+  Object.assign(tables[0],{writableIndexes:[],readonlyIndexes:[2]})
+  tx.meta.loadedAddresses = Object.assign(tx.meta.loadedAddresses,{writable:[],readonly:[pool]})
+  s.tx = async () => tx
+  for (const tab of [liquidity,swaps]) {
+    const page = await get(tab)
+    assert.equal(page.coverage,'partial')
+    assert.deepEqual(page.items,[])
+  }
+})
+
+test('review: a static readonly token vault cannot prove a transfer', async () => {
+  const { get, s } = rig()
+  const tx = mixed()
+  tx.transaction.message.header.numReadonlyUnsignedAccounts = 15 // account 4 starts the readonly region
+  s.tx = async () => tx
+  for (const tab of [liquidity,swaps]) {
+    const page = await get(tab)
+    assert.equal(page.coverage,'partial')
+    assert.deepEqual(page.items,[])
+  }
+})
+
+test('review: newer miss between detail lookup and activity registration invalidates the read', async () => {
+  let release!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  let reads = 0
+  let rpcCalls = 0
+  const app = createEarnRoutes(async (input,init) => {
+    if (String(input) !== rpc) {
+      const first = reads++ === 0
+      await wait
+      return Response.json({success:true,data:[first ? row : null]})
+    }
+    rpcCalls++
+    const q = JSON.parse(String(init?.body))
+    return Response.json({jsonrpc:'2.0',id:q.id,result:q.method === 'getTransaction' ? mixed() : [listed(1)]})
+  },()=>now,{activity:{solanaRpcUrl:rpc}})
+  const pending = app.request('/raydium/pools/'+pool+'/activity'+swaps)
+  const miss = app.request('/raydium/pools?q='+pool)
+  release()
+  assert.deepEqual((await (await miss).json() as any).items,[])
+  const response = await pending
+  assert.equal(response.status,503)
+  assert.deepEqual(await response.json(),{error:'unavailable'})
+  assert.equal(rpcCalls,0)
+})
+
+test('an extra payout after the liquidity event leaves a gap', async () => {
+  const { get, s } = rig()
+  const tx = removed()
+  tx.meta.innerInstructions[0].instructions.push(send(3,17,1,19,1,9,2))
+  tx.meta.logMessages.splice(-1,0,start(token,2),end(token))
+  s.tx = async () => tx
+  const page = await get(liquidity)
+  assert.equal(page.coverage,'partial')
+  assert.deepEqual(page.items,[])
+})
+
+test('refreshing optional price preserves active history but changing the pool config invalidates it', async () => {
+  for (const changed of [false, true]) {
+    let at = now
+    let release!: () => void
+    let begin!: () => void
+    const wait = new Promise<void>(resolve => { release = resolve })
+    const started = new Promise<void>(resolve => { begin = resolve })
+    const app = createEarnRoutes(async (input,init) => {
+      if (String(input) !== rpc) {
+        const config = changed && at !== now ? { ...row.config, id:key(55) } : row.config
+        return Response.json({success:true,data:[{...row,config,price:at === now ? null : 20}]})
+      }
+      const q = JSON.parse(String(init?.body))
+      begin()
+      await wait
+      return Response.json({jsonrpc:'2.0',id:q.id,result:q.method === 'getTransaction' ? mixed() : [listed(1)]})
+    },()=>at,{activity:{solanaRpcUrl:rpc}})
+    const path = '/raydium/pools/'+pool
+    assert.equal((await app.request(path+'?window=24h')).status,200)
+    at += 29_999
+    const activity = app.request(path+'/activity'+swaps)
+    await started
+    at++
+    assert.equal((await app.request(path+'?window=24h')).status,200)
+    release()
+    const response = await activity
+    assert.equal(response.status,changed ? 503 : 200)
+    if (!changed) assert.equal((await response.json() as any).items.length,1)
   }
 })

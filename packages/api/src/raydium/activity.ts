@@ -13,7 +13,7 @@ type Kind = 'swaps' | 'liquidity'
 type Interval = Pick<RaydiumActivity, 'items' | 'coverage' | 'asOf'> & {
   before?: string
   slot?: number
-  boundarySignatures?: string[]
+  boundarySignatures?: Set<string>
 }
 type Continuation = {
   pool: RaydiumPool
@@ -21,6 +21,7 @@ type Continuation = {
   expires: number
   interval: Interval
   offset: number
+  completed?: RaydiumActivity
 }
 const limit = 20
 const deadline = 8_000
@@ -108,7 +109,7 @@ function scanner(request: typeof fetch, clock: () => number, url?: string) {
       const distinct = new Map<string, typeof rows[number]>()
       for (const row of rows) {
         const duplicate = distinct.get(row.signature)
-        if (prior?.boundarySignatures?.includes(row.signature) || (prior?.slot !== undefined && row.slot > prior.slot) ||
+        if (prior?.boundarySignatures?.has(row.signature) || (prior?.slot !== undefined && row.slot > prior.slot) ||
             (duplicate && (duplicate.slot !== row.slot || !!duplicate.err !== !!row.err))) {
           throw Error('Inconsistent interval')
         }
@@ -130,7 +131,12 @@ function scanner(request: typeof fetch, clock: () => number, url?: string) {
       if (rows.length === limit) {
         interval.before = rows.at(-1)!.signature
         interval.slot = rows.at(-1)!.slot
-        interval.boundarySignatures = rows.filter(row => row.slot === interval.slot).map(row => row.signature)
+        // The same slot can span many intervals. Never discard older members
+        // within it to make room for another page, as that can admit a cycle.
+        const seen = new Set(prior?.slot === interval.slot ? prior.boundarySignatures : undefined)
+        for (const row of rows) if (row.slot === interval.slot) seen.add(row.signature)
+        if (seen.size > capacity * limit) throw Error('Boundary slot too large')
+        interval.boundarySignatures = seen
       }
       return interval
     } finally {
@@ -140,7 +146,8 @@ function scanner(request: typeof fetch, clock: () => number, url?: string) {
 }
 
 export function createActivityRoutes(
-  request: typeof fetch, clock: () => number, freshPool: (address: string) => Promise<RaydiumPool | null>,
+  request: typeof fetch, clock: () => number,
+  freshPool: (address: string) => Promise<{ pool: RaydiumPool; assertCurrent: () => void } | null>,
   { solanaRpcUrl }: ActivityDependencies = {},
 ) {
   const scan = scanner(request, clock, solanaRpcUrl)
@@ -165,6 +172,9 @@ export function createActivityRoutes(
   async function page(pool: RaydiumPool, kind: Kind, cursor: string | null, state?: Continuation) {
     if (state && !sameIdentity(state.pool, pool)) throw Error('Changed identity')
     const key = JSON.stringify([pool.address, kind, cursor])
+    // A completed continuation belongs to its cursor's immutable history.
+    // Only the live head is subject to the short freshness window.
+    if (state?.completed) return state.completed
     const cached = pages.get(key)?.result
     if (cached && clock() - cached.asOf < 15_000 && (!cached.nextCursor || valid(cached.nextCursor))) return cached
     const flight = flights.get(key)
@@ -192,7 +202,10 @@ export function createActivityRoutes(
         })
       }
       const result = { items, nextCursor, coverage, asOf }
-      if (coverage === 'complete') retain(pages, key, { pool, result })
+      if (coverage === 'complete') {
+        if (state) state.completed = result
+        else retain(pages, key, { pool, result })
+      }
       return result
     }
     const job: Promise<RaydiumActivity> = Promise.resolve().then(load).finally(() => {
@@ -216,9 +229,12 @@ export function createActivityRoutes(
     }
     try {
       if (!solanaRpcUrl?.trim()) throw Error('Missing RPC')
-      const pool = await freshPool(address)
-      if (!pool) return c.json({ error: 'not_found' }, 404)
-      return c.json(await page(pool, kind, cursor, state))
+      const detail = await freshPool(address)
+      if (!detail) return c.json({ error: 'not_found' }, 404)
+      detail.assertCurrent()
+      const result = await page(detail.pool, kind, cursor, state)
+      detail.assertCurrent()
+      return c.json(result)
     } catch {
       return c.json({ error: 'unavailable' }, 503)
     }

@@ -42,6 +42,7 @@ export type Call = {
   order: number
   program: string
   accounts: string[]
+  writable: ReadonlySet<string>
   data: string
   success?: boolean
   parent?: Call
@@ -71,6 +72,13 @@ export function trace(input: unknown, signature: string, slot: number) {
   verify(keys.length <= 256 && new Set(keys).size === keys.length &&
     signatures.length === header.numRequiredSignatures && header.numReadonlySignedAccounts < signatures.length &&
     msg.accountKeys.length >= signatures.length + header.numReadonlyUnsignedAccounts)
+  // Signed and unsigned static keys each end with their own readonly
+  // suffix. Loaded keys are appended in separate writable/readonly groups.
+  const writableKeys = new Set([
+    ...msg.accountKeys.slice(0, signatures.length - header.numReadonlySignedAccounts),
+    ...msg.accountKeys.slice(signatures.length, msg.accountKeys.length - header.numReadonlyUnsignedAccounts),
+    ...writable,
+  ])
   const groups = new Map(innerInstructions.map(group => [group.index, group.instructions]))
   verify(groups.size === innerInstructions.length && innerInstructions.every(g => g.index < msg.instructions.length))
   const compiled = msg.instructions.flatMap((outer, i) => [
@@ -97,7 +105,7 @@ export function trace(input: unknown, signature: string, slot: number) {
         verify(current ? path.startsWith(current.path.split('.')[0] + '.') : !path.includes('.'))
         const call: Call = {
           path, order, program: start[1], accounts: ix.accounts.map(resolve), data: ix.data,
-          parent: current, children: [], events: [],
+          writable: writableKeys, parent: current, children: [], events: [],
         }
         if (call.program === clmm) {
           if (current) verify(current.accounts.includes(clmm) && call.accounts.every(a => current.accounts.includes(a)))
