@@ -323,6 +323,40 @@ test('an equivalent detail refresh preserves an already running chart', async ()
   assert.deepEqual([s.ids, s.prices], [2, 1])
 })
 
+for (const scenario of ['retained', 'evicted', 'evicted then missing', 'evicted then changed']) {
+  test('a pending chart follows identity when its detail is ' + scenario, async () => {
+    const { s, get, api } = rig()
+    let started!: () => void, release!: () => void
+    const entered = new Promise<void>(resolve => { started = resolve })
+    const gate = new Promise<void>(resolve => { release = resolve })
+    s.source = async () => { started(); await gate; return success() }
+    const revoked = scenario.includes('then')
+    const pending = get('price', revoked ? 503 : 200)
+    await entered
+    const count = scenario === 'retained' ? 127 : 128
+    for (let n = 1; n <= count; n++) {
+      const other = getAddressDecoder().decode(new Uint8Array(32).fill(n))
+      assert.equal((await api.request('/raydium/pools/' + other + '?window=24h')).status, 200)
+    }
+    s.now += 1000
+    if (revoked) {
+      const changed = { ...row, config: { ...row.config, tickSpacing: 20 } }
+      const replacement = scenario.endsWith('missing') ? null : changed
+      s.lookup = () => Response.json({ success: true, data: [replacement] })
+      const search = await api.request('/raydium/pools?q=' + id)
+      assert.equal((await search.json()).items.length, replacement ? 1 : 0)
+    }
+    release()
+    const result = await pending
+    if (!revoked) {
+      assert.equal(result.points[23].close, '7')
+      assert.deepEqual(await get(), result)
+      assert.equal(s.ids, count + 1 + (count === 128 ? 1 : 0))
+    }
+    assert.equal(s.prices, 1)
+  })
+}
+
 test('the request hour is fixed even if detail resolves in the next hour', async () => {
   const { s, get } = rig()
   s.now = epoch - 1

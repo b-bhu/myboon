@@ -45,6 +45,9 @@ export function createRaydiumRoutes(
   const registry = new Map(earnTokens).set(ray.address, ray)
   const flights = new Map<string, Flight>()
   const latest = new Map<string, Snapshot>()
+  // A pending consumer needs the identity even if the detail leaves the LRU.
+  // This guard never supplies a cache hit or extends discovery freshness.
+  const activeDetails = new Map<string, { users: number; snapshot?: Snapshot }>()
   // Retain older generations for cursor replay, without ever promoting them back to latest.
   const history = new Set<Snapshot>()
   let cooldown = 0
@@ -70,6 +73,8 @@ export function createRaydiumRoutes(
       if (!pool) flights.delete(key)
       else flight.newerHit = pool
     }
+    const active = activeDetails.get(id)
+    if (active?.snapshot && (!pool || !sameIdentity(active.snapshot.items[0], pool))) active.snapshot = undefined
     for (const s of history) {
       if (s.id === id && (!pool || (s.items[0] && !sameIdentity(s.items[0], pool)))) remove(s)
     }
@@ -132,13 +137,14 @@ export function createRaydiumRoutes(
       if (query.id) recordIdentity(query.id, flight, result?.items[0])
       const { items, complete, interrupted } = result ?? { items: [], complete: true, interrupted: false }
       const selected = query.mode === 'list' ? selectPools(items, query, complete) : items
+      const active = query.mode === 'detail' && query.id ? activeDetails.get(query.id) : undefined
       const snapshot: Snapshot = {
         key, id: query.id, items: selected, complete, interrupted, fetchedAt: clock(),
-        // recordIdentity removes a revoked detail. Refreshes of the same pool keep its generation.
-        generation: latest.get(key)?.generation ?? Symbol(),
+        generation: active?.snapshot?.generation ?? Symbol(),
         cursors: Array.from({ length: Math.max(0, Math.ceil(selected.length / pageSize) - 1) }, () => randomUUID()),
       }
       if (result !== null) {
+        if (active) active.snapshot = snapshot
         latest.set(key, snapshot)
         touch(snapshot)
       }
@@ -174,17 +180,28 @@ export function createRaydiumRoutes(
     return null
   }
 
-  async function freshPool(address: string) {
+  async function freshPool<T>(address: string, read: (pool: RaydiumPool) => Promise<T>): Promise<T | null> {
     const query = parseQuery(new URLSearchParams({ window: '24h' }), address, registry)
     if (typeof query === 'string' || 'empty' in query) throw Error('Invalid address')
-    const { snapshot, stale } = await firstPage(JSON.stringify(query), query)
-    if (stale) throw Error('Stale pool')
-    const pool = snapshot.items[0]
-    if (!pool) return null
-    function assertCurrent() {
-      if (latest.get(snapshot.key)?.generation !== snapshot.generation) throw Error('Superseded pool')
+    const key = JSON.stringify(query)
+    const active = activeDetails.get(address) ?? { users: 0, snapshot: latest.get(key) }
+    active.users++
+    activeDetails.set(address, active)
+    try {
+      const { snapshot, stale } = await firstPage(key, query)
+      if (stale) throw Error('Stale pool')
+      const pool = snapshot.items[0]
+      if (!pool) return null
+      function assertCurrent() {
+        if (active.snapshot?.generation !== snapshot.generation) throw Error('Superseded pool')
+      }
+      assertCurrent()
+      const result = await read(pool)
+      assertCurrent()
+      return result
+    } finally {
+      if (--active.users === 0) activeDetails.delete(address)
     }
-    return { pool, assertCurrent }
   }
 
   const app = new Hono()
@@ -227,11 +244,8 @@ export function createRaydiumRoutes(
     const query = chartQuery(address, new URL(c.req.url).searchParams)
     if (!query) return c.json({ error: 'invalid_request' }, 400)
     try {
-      const detail = await freshPool(address)
-      if (!detail) return c.json({ error: 'not_found' }, 404)
-      detail.assertCurrent()
-      const chart = await charts.read(detail.pool, query.series, query.window, started)
-      detail.assertCurrent()
+      const chart = await freshPool(address, pool => charts.read(pool, query.series, query.window, started))
+      if (!chart) return c.json({ error: 'not_found' }, 404)
       return c.json(chart)
     } catch {
       return c.json({ error: 'unavailable' }, 503)
