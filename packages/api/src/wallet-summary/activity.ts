@@ -55,6 +55,27 @@ function pagination(p: Row, prior: string | undefined | null, gaps: string[]) {
   }
   return next;
 }
+
+// Helius history returns integer lamports, unlike balanceChanges.amount.
+// Its documented fractional SOL example is valid only down to whole lamports.
+function historyFeeLamports(value: unknown): bigint | null {
+  if (typeof value === 'number') {
+    if (Number.isSafeInteger(value)) return value >= 0 ? BigInt(value) : null;
+    if (!(value >= 1e-9 && value < 1)) return null;
+    // JS stringifies small numbers such as one lamport as 1e-9. Expand
+    // that decimal exactly, without accepting exponents in provider strings.
+    const [digits, exponent] = String(value).split('e-');
+    value = exponent ? '0.' + '0'.repeat(Number(exponent) - 1) + digits.replace('.', '') : digits;
+  }
+  if (typeof value !== 'string' || value.length > 64) return null;
+  if (/^\d+$/.test(value)) {
+    const lamports = BigInt(value);
+    return lamports <= 0xffff_ffff_ffff_ffffn ? lamports : null;
+  }
+  const fraction = /^0+\.(\d{1,9})0*$/.exec(value);
+  return fraction ? BigInt(fraction[1].padEnd(9, '0')) : null;
+}
+
 export function spotEvents(r: Row, wallet: string, transfer: boolean, gaps: string[]): Event[] {
   const tx = id(r.signature);
   if (
@@ -105,8 +126,14 @@ export function spotEvents(r: Row, wallet: string, transfer: boolean, gaps: stri
   }
   if (legs.length) events.push({ ...base, id: tx + ':net', kind: 'unknown', legs });
   else gaps.push('Incomplete balance changes');
-  const fee = r.feePayer === wallet && r.fee > 0 && leg(asset(native), r.fee, 9, true);
-  if (fee) events.push({ ...base, id: tx + ':fee', kind: 'fee', legs: [fee] });
+  if (r.feePayer === wallet) {
+    const lamports = historyFeeLamports(r.fee);
+    if (lamports === null) gaps.push('Network fee unavailable');
+    else if (lamports > 0n) {
+      const fee = { assetKey: asset(native), deltaRaw: String(-lamports), decimals: 9 };
+      events.push({ ...base, id: tx + ':fee', kind: 'fee', legs: [fee] });
+    }
+  }
   return events;
 }
 async function spot(q: Query, pos: Cursor, gaps: string[]) {
