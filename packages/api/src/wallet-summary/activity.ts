@@ -55,7 +55,34 @@ function pagination(p: Row, prior: string | undefined | null, gaps: string[]) {
   }
   return next;
 }
-export function spotEvents(r: Row, wallet: string, transfer: boolean, gaps: string[]): Event[] {
+
+// Helius history returns integer lamports, unlike balanceChanges.amount.
+// Its documented fractional SOL example is valid only down to whole lamports.
+function historyFeeLamports(value: unknown): bigint | null {
+  if (typeof value === 'number') {
+    if (Number.isSafeInteger(value)) return value >= 0 ? BigInt(value) : null;
+    if (!(value >= 1e-9 && value < 1)) return null;
+    // JS stringifies small numbers such as one lamport as 1e-9. Expand
+    // that decimal exactly, without accepting exponents in provider strings.
+    const [digits, exponent] = String(value).split('e-');
+    value = exponent ? '0.' + '0'.repeat(Number(exponent) - 1) + digits.replace('.', '') : digits;
+  }
+  if (typeof value !== 'string' || value.length > 64) return null;
+  if (/^\d+$/.test(value)) {
+    const lamports = BigInt(value);
+    return lamports <= 0xffff_ffff_ffff_ffffn ? lamports : null;
+  }
+  const fraction = /^0+\.(\d{1,9})0*$/.exec(value);
+  return fraction ? BigInt(fraction[1].padEnd(9, '0')) : null;
+}
+
+export function spotEvents(
+  r: Row,
+  wallet: string,
+  transfer: boolean,
+  gaps: string[],
+  feeEvidence?: Map<string, bigint | null>,
+): Event[] {
   const tx = id(r.signature);
   if (
     !tx ||
@@ -105,12 +132,24 @@ export function spotEvents(r: Row, wallet: string, transfer: boolean, gaps: stri
   }
   if (legs.length) events.push({ ...base, id: tx + ':net', kind: 'unknown', legs });
   else gaps.push('Incomplete balance changes');
-  const fee = r.feePayer === wallet && r.fee > 0 && leg(asset(native), r.fee, 9, true);
-  if (fee) events.push({ ...base, id: tx + ':fee', kind: 'fee', legs: [fee] });
+  if (r.feePayer) {
+    const feeId = tx + ':fee';
+    const lamports = r.feePayer === wallet ? historyFeeLamports(r.fee) : 0n;
+    const prior = feeEvidence?.get(feeId);
+    // Once observations disagree, no later duplicate can restore the charge.
+    const agreed = prior === undefined || prior === lamports ? lamports : null;
+    feeEvidence?.set(feeId, agreed);
+    if (agreed === null) gaps.push('Network fee unavailable');
+    else if (agreed > 0n) {
+      const fee = { assetKey: asset(native), deltaRaw: String(-agreed), decimals: 9 };
+      events.push({ ...base, id: feeId, kind: 'fee', legs: [fee] });
+    }
+  }
   return events;
 }
 async function spot(q: Query, pos: Cursor, gaps: string[]) {
   const rows: Event[] = [];
+  const feeEvidence = new Map<string, bigint | null>();
   const next: Cursor = {};
   for (const key of ['history', 'transfers'] as const) {
     const cursor = pos[key];
@@ -123,7 +162,7 @@ async function spot(q: Query, pos: Cursor, gaps: string[]) {
     });
     if (!Array.isArray(data.data)) throw new Error();
     for (const r of data.data) {
-      const parsed = spotEvents(r, q.wallet, key === 'transfers', gaps);
+      const parsed = spotEvents(r, q.wallet, key === 'transfers', gaps, feeEvidence);
       if (!parsed.length) gaps.push('Unverified changes omitted');
       rows.push(...parsed);
     }
@@ -145,7 +184,9 @@ async function spot(q: Query, pos: Cursor, gaps: string[]) {
   const evidence = (ledger?.events ?? []).flatMap((e) =>
     e.tx && (e.kind === 'swap' || e.kind === 'transfer') ? [{ ...e, tx: e.tx, kind: e.kind }] : [],
   );
-  const verified = mergeEvents(rows, evidence).filter((e) => e.status === 'confirmed');
+  const verified = mergeEvents(rows, evidence).filter(
+    (e) => e.status === 'confirmed' && (e.kind !== 'fee' || feeEvidence.get(e.id) !== null),
+  );
   const events = verified.filter(
     (e) =>
       !e.id.endsWith(':net') ||
