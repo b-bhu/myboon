@@ -63,6 +63,7 @@ function harness() {
     create: async (_id: number) => {},
     approve: async () => {},
     revoke: async () => {},
+    shutdown: async () => {},
     walletType: 3,
     signerOverride: '',
   };
@@ -125,13 +126,21 @@ function harness() {
       createPolymarketSecureClient: async (signer: Signer, address: string) => {
         const id = created.push(signer);
         await config.create(id);
+        let ended = false;
         return {
           id,
-          account: { signer: config.signerOverride || address, walletType: config.walletType, wallet: deposit },
+          get account() {
+            if (ended) throw new Error('This client has ended authentication and can no longer be used.');
+            return { signer: config.signerOverride || address, walletType: config.walletType, wallet: deposit };
+          },
           credentials: { key: 'key-' + id, secret: 'fake-secret', passphrase: 'fake-passphrase' },
           closeSubscriptions: async () => { closed.push(id); },
           setupTradingApprovals: async () => { approvals.push(id); await config.approve(); },
-          endAuthentication: async () => { revoked.push(id); await config.revoke(); },
+          endAuthentication: async () => {
+            revoked.push(id);
+            // SDK 0.12.0 ends the lifecycle before awaiting socket shutdown, even on error.
+            try { await config.revoke(); } finally { ended = true; await config.shutdown(); }
+          },
         };
       },
     },
@@ -364,6 +373,9 @@ test('auth, cancellation and unknown errors cannot be retried via a transport wr
   for (const error of [
     new Error('Something unexpected'), { retryable: true },
     { message: 'Network request failed', cause: { response: { status: 401 } } },
+    new Error('Network request failed', { cause: new Error('Authentication failed') }),
+    new Error('Network request failed', { cause: new Error('Invalid API key') }),
+    { code: 'ECONNRESET', cause: { code: 'INVALID_CREDENTIALS' } },
     { code: 'ECONNRESET', cause: { statusCode: 403 } },
     { message: 'fetch failed', cause: { message: 'No valid authorization keys or user signing keys available' } },
     { code: 'ETIMEDOUT', cause: { code: 4001 } },
@@ -465,20 +477,80 @@ test('disable revokes first, retaining credentials on failure and clearing every
   const h = harness();
   h.config.address = A.toLowerCase();
   await h.mount();
+  const shutdown = deferred();
+  const credentials = [...h.credentials];
   h.config.revoke = async () => { throw auth; };
-  await act(async () => { await assert.rejects(h.current.disable(), auth); });
-  assert.equal(h.current.isReady, true);
-  assert.equal(h.credentials.size, 1);
+  h.config.shutdown = () => shutdown.promise;
+  let disable!: Promise<void>;
+  await act(async () => { disable = h.current.disable(); });
+  await h.render(); // The SDK has ended the client but is still closing sockets.
+  assert.equal(h.sdk.getActivePolymarketClient(A), null);
+  assert.equal(h.current.client, null);
+  assert.equal(h.current.isLoading, true);
+  await act(async () => { shutdown.resolve(); await assert.rejects(disable, auth); });
+  assert.equal(h.current.isReady, false);
+  assert.equal(h.current.isLoading, false);
+  assert.equal(h.current.tradingAddress, null);
+  assert.deepEqual([...h.credentials], credentials);
   assert.equal(h.saved.get('polymarket_wallet_mode:' + A), 'deposit_wallet');
+  await h.foreground('background');
+  await h.foreground('active');
+  await h.tick(100_000);
+  assert.equal(h.created.length, 1);
+  await act(async () => h.current.enable());
+  assert.deepEqual(h.approvals, [2]);
+  assert.equal(h.current.isReady, true);
   h.config.revoke = async () => {};
   await act(async () => h.current.disable());
-  assert.deepEqual(h.revoked, [1, 1]);
+  assert.deepEqual(h.revoked, [1, 2]);
   assert.equal(h.current.isReady, false);
   assert.equal(h.credentials.size, 0);
   assert.equal(h.saved.get('polymarket_wallet_mode:' + A), undefined);
   assert.equal(h.saved.get('polymarket_wallet_mode:' + B), 'deposit_wallet');
   await h.foreground('background');
   await h.foreground('active');
+  assert.deepEqual(h.published, [1, 2]);
+  await h.unmount();
+});
+
+test('background releases an activated client during a delayed save, even if resume wins the race', async () => {
+  const h = harness();
+  const save = deferred();
+  h.config.save = () => save.promise;
+  await h.mount();
+  assert.deepEqual(h.published, [1]);
+  assert.equal(h.current.isLoading, true);
+  await h.foreground('background');
+  assert.equal(h.sdk.getActivePolymarketClient(A), null);
+  assert.deepEqual(h.closed, [1]);
+  await h.foreground('active');
+  assert.equal(h.current.client, null);
+  await act(async () => save.resolve());
+  assert.deepEqual(h.published, [1, 2]);
+  assert.deepEqual(h.closed, [1]);
+  assert.equal(h.current.client, h.sdk.getActivePolymarketClient(A));
+  assert.equal(h.current.isReady, true);
+  assert.deepEqual(h.approvals, []);
+  await h.unmount();
+});
+
+test('background during manual approvals releases subscriptions and cannot install the closed client', async () => {
+  const h = harness();
+  h.saved.clear();
+  await h.mount();
+  const approvals = deferred();
+  h.config.approve = () => approvals.promise;
+  let enable!: Promise<void>;
+  await act(async () => { enable = h.current.enable(); });
+  await h.foreground('inactive');
+  assert.equal(h.sdk.getActivePolymarketClient(A), null);
+  assert.deepEqual(h.closed, [1]);
+  await h.foreground('active');
+  await act(async () => { approvals.resolve(); await assert.rejects(enable, /Wallet changed/); });
+  assert.equal(h.current.isReady, false);
+  assert.equal(h.current.isLoading, false);
+  assert.equal(h.saved.size, 0);
+  assert.deepEqual(h.approvals, [1]);
   assert.deepEqual(h.published, [1]);
   await h.unmount();
 });

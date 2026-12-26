@@ -58,7 +58,7 @@ function transient(error: unknown) {
     const entry: Record<string, unknown> = typeof value === 'object' ? value as Record<string, unknown> : { message: value };
     const text = [entry.name, entry.message, entry.code, entry.status, entry.statusCode]
       .filter((field) => typeof field === 'string' || typeof field === 'number').join(' ');
-    if (/\b(401|403|4001)\b|authoriz|forbidden|signing keys?|cancel|aborted|rejected|denied/i.test(text)) return false;
+    if (/\b(401|403|4001)\b|auth|api.?key|credential|forbidden|signing keys?|cancel|aborted|rejected|denied/i.test(text)) return false;
     if (/\b(ECONNRESET|ETIMEDOUT|ENETUNREACH)\b|network request failed|failed to fetch|fetch failed|connection (reset|timed? ?out)/i.test(text)) network = true;
     queue.push(entry.cause, entry.error, entry.response);
   }
@@ -115,7 +115,9 @@ export class PolymarketSession {
     if (eligible === this.eligible) return;
     if (!this.eligible) {
       this.cancelTimer();
-      if (this.client && !this.operation) this.release();
+      // A client may already be active while approvals or storage are
+      // pending. Release that client, but keep an unfulfilled creation joinable.
+      if (getActivePolymarketClient(this.address)) this.release();
       this.publish();
     } else if (this.operation) {
       this.publish();
@@ -184,8 +186,11 @@ export class PolymarketSession {
     const checkEligibility = () => {
       if (!this.eligible) throw interrupted;
     };
+    let activated: SecureClient | undefined;
+    const obsolete = () => generation !== this.generation
+      || (activated !== undefined && getActivePolymarketClient(this.address) !== activated);
     const check = () => {
-      if (generation !== this.generation) throw interrupted;
+      if (obsolete()) throw interrupted;
       checkEligibility();
     };
     this.operation = mode;
@@ -198,6 +203,7 @@ export class PolymarketSession {
         return;
       }
       const client = await activatePolymarketClient(this.sdkSigner, this.address, checkEligibility);
+      activated = client;
       check();
       if (manual) {
         await client.setupTradingApprovals();
@@ -214,7 +220,7 @@ export class PolymarketSession {
         ]);
         // Disconnect/logout may have arrived during the native call. Restore
         // the prior record under the same lock, before the next owner reads it.
-        if (generation !== this.generation) {
+        if (obsolete()) {
           const missing = before.filter(([, value]) => value === null).map(([key]) => key);
           const saved = before.flatMap(([key, value]): [string, string][] => value === null ? [] : [[key, value]]);
           if (missing.length) await AsyncStorage.multiRemove(missing);
@@ -254,6 +260,8 @@ export class PolymarketSession {
     this.stop();
     const client = this.client ?? getActivePolymarketClient(this.address);
     this.operation = 'disable';
+    // The SDK invalidates the client even if revocation fails.
+    this.client = null;
     this.publish();
     try {
       if (!client) {
@@ -264,13 +272,9 @@ export class PolymarketSession {
         const variants = await savedAddresses(this.address);
         await AsyncStorage.multiRemove([...new Set([this.address, ...variants])].flatMap(keys));
       });
-      this.client = null;
     } finally {
       if (!this.disposed) {
         this.operation = null;
-        if (this.client && !getActivePolymarketClient(this.address)) this.client = null;
-        if (this.client) this.stopped = false;
-        if (!this.eligible && this.client) this.release();
         this.publish();
       }
     }

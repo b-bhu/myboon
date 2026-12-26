@@ -17,7 +17,7 @@ import type { SecureClient } from '@polymarket/client';
 import { useChainSigner } from '@/features/chain/useChainSigner';
 import { logChainState } from '@/features/chain/chain.debug';
 import { POLYMARKET_REQUIREMENT, type Signer } from '@/features/chain/chain.contract';
-import { retainPolymarketClientLifecycle } from '@/features/polymarket/polymarket.client';
+import { getActivePolymarketClient, retainPolymarketClientLifecycle } from '@/features/polymarket/polymarket.client';
 import { PolymarketSession, type RestoreView } from './polymarketRestore';
 
 const E2E_POLYGON_ADDRESS = process.env.EXPO_PUBLIC_PREDICT_E2E_POLYGON_ADDRESS
@@ -97,7 +97,9 @@ function usePolymarketWalletController(): PolymarketWallet {
 
   // Don't expose the previous account during the render before effects run.
   const session = view?.session.matches(privyOwner, address) ? view.session : null;
-  const client = session ? view?.client ?? null : null;
+  // A pending React update may still reference a client whose SDK getters
+  // have been invalidated by disconnect. Never dereference a detached client.
+  const client = session && view?.client === getActivePolymarketClient(evmAddress) ? view.client : null;
   const polygonAddress = client ? evmAddress : null;
   const depositWalletAddress = client?.account.wallet ?? null;
   const walletMode = client ? 'deposit_wallet' : null;

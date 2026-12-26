@@ -179,14 +179,12 @@ export async function disablePolymarketClient(
     throw new Error('Polymarket is not active, so its API key could not be revoked. Reopen Polymarket and try again.');
   }
 
+  // The SDK ends authentication in finally, even on a failed revoke. Detach
+  // before its getters become unusable. Only delete credentials on success.
+  active = null;
+  notifyListeners();
   await updatePolymarketStorage(key, async () => {
-    // Only explicit disconnect revokes. On failure retain both the usable
-    // client and its credentials. A subsequent session waits for this result.
     await client.endAuthentication();
-    if (active?.client === client) {
-      active = null;
-      notifyListeners();
-    }
     await SecureStore.deleteItemAsync(credentialsKey(address));
     await forget?.();
   });
