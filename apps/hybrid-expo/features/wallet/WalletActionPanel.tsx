@@ -34,6 +34,7 @@ export function WalletActionPanel({
   onPickerDismiss,
   onChartTokenChange,
   active,
+  hidden = false,
   controllerActive = active,
   surfaceKey,
   onBusyChange,
@@ -49,6 +50,7 @@ export function WalletActionPanel({
   onPickerDismiss?: (dismiss: (() => void) | null) => void;
   onChartTokenChange?: (token: WalletChartSelection | null) => void;
   active: boolean;
+  hidden?: boolean;
   controllerActive?: boolean;
   surfaceKey: string;
   onBusyChange: (busy: boolean) => void;
@@ -173,6 +175,7 @@ export function WalletActionPanel({
   }
   return (
     <SwapComposer
+      hidden={hidden}
       active={active}
       surfaceKey={surfaceKey}
       onBusyChange={onBusyChange}

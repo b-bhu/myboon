@@ -150,6 +150,7 @@ export function InlinePicker({
 
 export function WalletTokenPicker({
   controller: c,
+  hidden = false,
   sourcePill,
   onCardBounds,
   onSearchChange,
@@ -158,6 +159,7 @@ export function WalletTokenPicker({
 }: {
   onSearchChange?: (active: boolean) => void;
   controller: SwapController;
+  hidden?: boolean;
   sourcePill?: PillBounds;
   onCardBounds?: (bounds: PillBounds) => void;
   onPreview?: (token: SwapToken, preview?: boolean) => void;
@@ -376,7 +378,9 @@ export function WalletTokenPicker({
                     {token.balanceAtomic &&
                     /^\d+$/.test(token.balanceAtomic) &&
                     BigInt(token.balanceAtomic) > 0n
-                      ? formatTokenAtomic(token.balanceAtomic, token.decimals)
+                      ? hidden
+                        ? '••••'
+                        : formatTokenAtomic(token.balanceAtomic, token.decimals)
                       : token.name}
                   </Text>
                 </View>
