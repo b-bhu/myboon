@@ -312,6 +312,7 @@ export function useHoldings(props: Props) {
           selectedKey={lens}
           onValueChange={(value) => {
             if (value === 'protocol' || value === 'asset') {
+              profile.release();
               setLens(value);
               pin(null);
               glide(null);
@@ -541,6 +542,7 @@ export function useHoldings(props: Props) {
           const open = expanded === id;
           const previews = open ? [] : previewRows(id);
           const toggleRow = () => {
+            profile.release();
             reveal.current = open ? null : id;
             expand(open ? null : id);
           };

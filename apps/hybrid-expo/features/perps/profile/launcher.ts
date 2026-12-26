@@ -1,4 +1,4 @@
-import { useRef, useEffect, useLayoutEffect, useState } from 'react';
+import { useRef, useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { Platform, AccessibilityInfo, findNodeHandle, type View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
@@ -64,7 +64,10 @@ export function useWalletProfileLauncher({
   const [visit, setVisit] = useState<Visit | null>(null);
   const pending = useRef(false);
   const blurred = useRef(false);
-  const anchor = useRef<number | null>(null);
+  const anchor = useRef<Visit | null>(null);
+  const release = useCallback(() => {
+    anchor.current = null;
+  }, []);
   const valid = selected && !blocked;
   const preserve = valid && visit?.identity === identity;
 
@@ -72,7 +75,7 @@ export function useWalletProfileLauncher({
     if (!preserve) {
       pending.current = false;
       blurred.current = false;
-      if (!valid || visit || !active) anchor.current = null;
+      if (!valid || visit || !active || anchor.current?.identity !== identity) release();
       if (visit) setVisit(null);
       return;
     }
@@ -81,24 +84,24 @@ export function useWalletProfileLauncher({
       return;
     }
     if (!blurred.current) return;
-    anchor.current = visit.offset;
+    anchor.current = visit;
     const frame = requestAnimationFrame(() => {
-      if (anchor.current !== null) {
-        scrollTo(anchor.current);
+      if (anchor.current === visit) {
+        scrollTo(visit.offset);
         const origin = { positions, orders, asset }[visit.origin];
         focusOrigin(origin.current ?? heading.current);
       }
       setVisit(null);
     });
     return () => cancelAnimationFrame(frame);
-  }, [preserve, valid, visit, active, scrollTo]);
+  }, [preserve, valid, visit, active, identity, release, scrollTo]);
 
   // Invalidate previously rendered handlers even if the same account returns.
   const current = useRef<((origin: Origin) => void) | null>(null);
   function open(origin: Origin) {
     if (current.current !== open || pending.current || (hidden && origin !== 'asset')) return;
     pending.current = true;
-    anchor.current = null;
+    release();
     setVisit({ identity, origin, offset: offset() });
     router.push({
       pathname: '/markets/phoenix/profile',
@@ -119,12 +122,10 @@ export function useWalletProfileLauncher({
     open,
     preserve,
     abandoned: !!visit && !preserve,
-    release: () => {
-      anchor.current = null;
-    },
+    release,
     // Late holdings/summary reads can change the scrollable height on return.
     restore: () => {
-      if (valid && active && anchor.current !== null) scrollTo(anchor.current);
+      if (current.current === open && anchor.current?.identity === identity) scrollTo(anchor.current.offset);
     },
   };
 }

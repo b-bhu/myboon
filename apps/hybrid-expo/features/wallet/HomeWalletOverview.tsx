@@ -521,14 +521,6 @@ export function HomeWalletOverview({
       compactProgress,
     ],
   );
-  const toggleHoldingsView = useCallback(() => {
-    const nextIsHoldings = !holdingsInView;
-    setHoldingsInView(nextIsHoldings);
-    accountScrollRef.current?.scrollTo({
-      y: nextIsHoldings ? holdingsOffset.value : 0,
-      animated: !reduced,
-    });
-  }, [holdingsInView, holdingsOffset, reduced]);
   const retryWalletData = useCallback(() => {
     walletSummary.retry();
     holdingsRead.retry();
@@ -545,13 +537,24 @@ export function HomeWalletOverview({
     offset: () => portfolioScroll.value - holdingsOffset.value,
     scrollTo: scrollToHolding,
   });
+  // Header and accessibility actions can scroll without a touch or drag.
+  const releaseAnchor = profile.release;
+  const jumpTo = useCallback((y: number) => {
+    releaseAnchor();
+    accountScrollRef.current?.scrollTo({ y, animated: !reduced });
+  }, [releaseAnchor, reduced]);
+  const toggleHoldingsView = useCallback(() => {
+    const nextIsHoldings = !holdingsInView;
+    setHoldingsInView(nextIsHoldings);
+    jumpTo(nextIsHoldings ? holdingsOffset.value : 0);
+  }, [holdingsInView, holdingsOffset, jumpTo]);
   const holdingsPanel = useHoldings({
     profile,
     active,
     viewport,
     scroll: portfolioScroll,
     headingTop: holdingsOffset,
-    revealRow: (y) => accountScrollRef.current?.scrollTo({ y: holdingsOffset.value + y, animated: !reduced }),
+    revealRow: (y) => jumpTo(holdingsOffset.value + y),
     reset: profile.abandoned || (!active && !tradeBusy && !profile.preserve),
     resolving,
     sources: walletSources,
@@ -591,13 +594,11 @@ export function HomeWalletOverview({
   const showSolana = solanaConnected && chains.includes("solana");
   useEffect(() => {
     if (!scrollToTopRef) return;
-    scrollToTopRef.current = covered
-      ? null
-      : () => accountScrollRef.current?.scrollTo({ y: 0, animated: !reduced });
+    scrollToTopRef.current = !active || covered ? null : () => jumpTo(0);
     return () => {
       scrollToTopRef.current = null;
     };
-  }, [scrollToTopRef, reduced, covered]);
+  }, [scrollToTopRef, active, covered, jumpTo]);
   useEffect(() => {
     const leavingWallet = wasActive.current && !active;
     wasActive.current = active;

@@ -573,6 +573,76 @@ test("Profile is a guarded round trip, preserving only its own Wallet context", 
   act(() => tree.unmount());
 });
 
+test("late layout follows the Profile return until a new scroll intent, handoff or session", () => {
+  const l = loadOverview();
+  const scrollToTopRef = { current: null as (() => void) | null };
+  const render = (changes: RenderProps = {}) =>
+    React.createElement(l.Overview, overviewProps(1, { scrollToTopRef, ...changes }));
+  let tree!: ReactTestRenderer;
+  act(() => { tree = create(render()); });
+  const update = (changes: RenderProps = {}) => act(() => tree.update(render(changes)));
+  const scroll = () => tree.root.findByType(l.AnimatedScrollView).props;
+  const last = () => l.holdingsRenders.at(-1)!;
+  const lastY = () => (l.scrollCalls.at(-1)![0] as { y: number }).y;
+  const trip = (jumpBeforeFrame = false) => {
+    const routes = l.navigation.routes.length;
+    act(() => scroll().onScroll({ nativeEvent: { contentOffset: { y: 0 } } }));
+    act(() => scroll().onScroll({ nativeEvent: { contentOffset: { y: 345 } } }));
+    act(() => (last().profile as { open: (entry: string) => void }).open("orders"));
+    assert.equal(l.navigation.routes.length, routes + 1);
+    update({ active: false });
+    update();
+    if (jumpBeforeFrame) act(() => scrollToTopRef.current!());
+    act(l.flush);
+    assert.equal(lastY(), jumpBeforeFrame ? 0 : 345);
+  };
+  const assertReleased = () => {
+    const count = l.scrollCalls.length;
+    act(() => scroll().onContentSizeChange(390, 1400));
+    assert.equal(l.scrollCalls.length, count);
+  };
+  trip();
+  const oldLayout = scroll().onContentSizeChange;
+  const count = l.scrollCalls.length;
+  act(() => oldLayout(390, 1100));
+  assert.equal(l.scrollCalls.length, count + 1);
+  assert.equal(lastY(), 345);
+  act(() => scrollToTopRef.current!());
+  assertReleased();
+  assert.equal(lastY(), 0);
+  trip();
+  const beforeStale = l.scrollCalls.length;
+  act(() => oldLayout(390, 1600));
+  assert.equal(l.scrollCalls.length, beforeStale, "old layout cannot replay a later visit");
+  act(() => (last().onToggle as () => void)());
+  assertReleased();
+  trip();
+  act(() => (last().revealRow as (y: number) => void)(79));
+  assertReleased();
+  assert.equal(lastY(), 79);
+  for (const action of ["onTouchStart", "onScrollBeginDrag"]) {
+    trip();
+    act(() => scroll()[action]());
+    assertReleased();
+  }
+  trip();
+  update({ walletSessionKey: "session-b" });
+  assertReleased();
+  update();
+  assertReleased();
+  trip();
+  update({ summaryEvm: "new-identity" });
+  assertReleased();
+  update();
+  trip();
+  update({ openApp: "wallet" });
+  update();
+  assertReleased();
+  trip(true);
+  assertReleased();
+  act(() => tree.unmount());
+});
+
 test("Wallet keeps the action switch at rest and opens the selected existing form in ActionTray", async () => {
   const loaded = loadOverview();
   let renderer!: ReactTestRenderer;

@@ -52,11 +52,12 @@ type Props = {
 
 function load(reconcile = assetOwnership) {
   let positionRetries = 0;
-  const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[]; assetProps: Record<string, unknown>[] } = {
+  const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; releases: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[]; assetProps: Record<string, unknown>[] } = {
     selected: [],
     tokens: 0,
     opened: [],
     toggled: 0,
+    releases: 0,
     retries: 0,
     polymarketProps: [],
     perpProps: [],
@@ -159,7 +160,10 @@ function load(reconcile = assetOwnership) {
     const result = loaded.useHoldings({
       active: props.active ?? true,
       reset: props.reset,
-      profile: { open: (origin: string) => calls.opened.push('profile:' + origin) },
+      profile: {
+        open: (origin: string) => calls.opened.push('profile:' + origin),
+        release: () => calls.releases++,
+      },
       holdingsError: props.holdingsError,
       sources: props.stalePhoenix ? Object.fromEntries(
         ['spot', 'meteora', 'phoenix', 'polymarket'].map((id) => [id, {status: id === 'phoenix' ? 'stale' : 'ok', resolvedAt: 1}]),
@@ -287,6 +291,7 @@ test('Profile links survive failed legacy reads and a Wallet blur but clear on d
   const { tree, update, calls } = mount({ summary });
   const open = (label: string) => act(() => tree.root.findByProps({ accessibilityLabel: label }).props.onPress());
   open('Expand Phoenix');
+  assert.equal(calls.releases, 1);
   open('Phoenix positions');
   update({ summary, loading: true });
   open('Phoenix open orders');
@@ -464,6 +469,7 @@ test('Profile return keeps the asset lens and pin until a real departure', () =>
   const last = () => calls.assetProps.at(-1)!;
   act(() => (last().toggle as (id: string) => void)('phoenix'));
   act(() => (last().profile as { open: (source: string) => void }).open('asset'));
+  assert.equal(calls.releases, 1);
   assert.deepEqual(calls.opened, ['profile:asset']);
   update({ active: false });
   assert.ok(!textNodes(tree).includes('Asset source lens'));
