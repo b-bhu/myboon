@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
@@ -222,7 +222,7 @@ function WalletSendPanel({
     setAmountError(true);
   }
   function edit(next: string) {
-    if (lockedRef.current || sizing.current) return;
+    if (lockedRef.current || sizing.current?.active) return;
     setChoice(null);
     setAmountError(false);
     if (amount === next) return;
@@ -232,15 +232,18 @@ function WalletSendPanel({
   }
   // The controller and saved-send lookup always use the committed amount.
   // A drag is only a preview, including when a prior receipt is on screen.
-  const sizing = useRef<string | null>(null);
-  const restore = useCallback(() => {
-    sizing.current = null;
-    setDrag(null);
-  }, []);
+  // Each privacy or balance transition retires the old slider, even if the
+  // original values return before the native gesture finishes.
+  const scope = useMemo(() => ({ hidden, available, canSize }), [hidden, available, canSize]);
+  const sizing = useRef<{ scope: typeof scope; active: boolean } | null>(null);
   useLayoutEffect(() => {
-    if (!canSize || sizing.current !== available) restore();
-    if (!canSize || choice?.balance !== available || !hidden) setChoice(null);
-  }, [available, canSize, choice, hidden, restore]);
+    sizing.current = { scope, active: false };
+    setDrag(null);
+    setChoice(null);
+    return () => {
+      sizing.current = null;
+    };
+  }, [scope]);
   const preview = drag && canSize ? drag.percent : null;
   const displayAmount = preview !== null && available ? chipAmountText(available, preview) : amount;
   const displayStage = drag && !locked ? 'idle' : stage;
@@ -375,20 +378,24 @@ function WalletSendPanel({
           formatLabel={() => share.label}
           shortcuts={SEND_CHIPS.map(({ label, percent }) => ({ label, value: percent }))}
           onStart={() => {
-            if (!canSize) return;
+            if (!canSize || sizing.current?.scope !== scope) return;
             liveIntent.current = null;
             setRevision((v) => v + 1);
-            sizing.current = available;
+            sizing.current.active = true;
             setDrag({ percent: null });
           }}
           onChange={(value) => {
-            if (sizing.current !== available || !canSize || !available) return;
+            if (sizing.current?.scope !== scope || !sizing.current.active || !available) return;
             setDrag({ percent: value });
           }}
-          onCancel={restore}
+          onCancel={() => {
+            if (sizing.current?.scope !== scope) return;
+            sizing.current.active = false;
+            setDrag(null);
+          }}
           onEnd={(value) => {
-            if (sizing.current !== available || !canSize || !available) return;
-            sizing.current = null;
+            if (sizing.current?.scope !== scope || !sizing.current.active || !available) return;
+            sizing.current.active = false;
             setChoice(hidden ? { balance: available, percent: value } : null);
             setAmountError(false);
             setDrag(null);

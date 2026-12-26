@@ -380,3 +380,45 @@ test('hidden sizing adjusts from the explicit shortcut and conceals balance-deri
   assert.doesNotMatch(s.text(), /50%/);
   s.close();
 });
+
+test('changing privacy cancels the preview and retires callbacks even if the original mask returns', () => {
+  for (const hidden of [false, true]) {
+    const s = renderSend();
+    s.state.hidden = hidden;
+    s.refresh();
+    s.enter('1.0');
+    s.to(recipient);
+    const slider = () => s.tree.root.find((n) => n.props.integrated === true).props;
+    const draft = () => s.tree.root.findAllByType('TextInput' as never)[0].props.value;
+    const old = slider();
+    act(() => old.onStart());
+    act(() => old.onChange(75));
+    assert.equal(draft(), '93.96');
+    s.state.hidden = !hidden;
+    s.refresh();
+    assert.equal(draft(), '1.0');
+    assert.doesNotMatch(s.text(), /Adjusting amount/);
+    assert.equal(s.state.input.ready, true);
+    s.enter('2.5');
+    act(() => old.onEnd(75));
+    assert.equal(draft(), '2.5');
+    assert.equal(s.state.input.amountAtomic, '2500000');
+
+    s.state.hidden = hidden;
+    s.refresh();
+    act(() => slider().onStart());
+    act(() => slider().onChange(50));
+    act(() => {
+      old.onStart();
+      old.onChange(75);
+      old.onEnd(75);
+      old.onCancel();
+    });
+    assert.equal(draft(), '62.64');
+    assert.equal(s.state.input.amountAtomic, '2500000');
+    act(() => slider().onEnd(50));
+    assert.equal(s.state.input.amountAtomic, '62640000');
+    assert.equal(s.state.sent.length, 0);
+    s.close();
+  }
+});
