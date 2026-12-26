@@ -2,6 +2,8 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { assertSolanaAddress } from '@myboon/shared/meteora/data-validation'
 import type { EarnListing, EarnResult, EarnToken, EarnVenue } from '@myboon/shared/earn'
+import { createRaydiumRoutes } from '../raydium/discovery.js'
+import { numericListing, parseEarnPools } from '../raydium/pools.js'
 
 // Public discovery only. A listing is never proof of ownership, eligibility or execution terms.
 const tokens = new Map<string, EarnToken>([
@@ -15,7 +17,6 @@ const tokens = new Map<string, EarnToken>([
 const market = '7u3HeHxYDLhnCoErrtycNokbQYbWGzLs6JSDqGAv5PfF'
 const urls = {
   orca: 'https://api.orca.so/v2/solana/pools?size=100&sortBy=tvl&sortDirection=desc',
-  raydium: 'https://api-v3.raydium.io/pools/info/list?poolType=concentrated&poolSortField=liquidity&sortType=desc&pageSize=100&page=1',
   kamino: 'https://api.kamino.finance/kamino-market/' + market + '/reserves/metrics?env=mainnet-beta',
 }
 const address = z.string().min(32).max(44).refine(v => {
@@ -34,15 +35,8 @@ const whirlpool = z.object({
   feeRate: z.number().int().nonnegative().max(1_000_000), tickSpacing: positive.int(), price: decimal,
   tvlUsdc: decimal, stats: z.object({ '24h': z.object({ volume: decimal }) }),
 })
-const clmm = z.object({
-  id: address, type: z.literal('Concentrated'),
-  programId: z.literal('CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK'),
-  mintA: mint, mintB: mint, price: positive, feeRate: z.number().min(0).max(1),
-  tvl: z.number().nonnegative(), day: z.object({ volume: z.number().nonnegative() }),
-  config: z.object({ id: address, tradeFeeRate: z.number().int(), tickSpacing: positive.int() }),
-})
 
-function listing(venue: EarnVenue, input: unknown): EarnListing | null {
+function listing(venue: keyof typeof urls, input: unknown): EarnListing | null {
   if (venue === 'kamino') {
     const r = reserve.safeParse(input).data
     const asset = r && tokens.get(r.liquidityTokenMint)
@@ -50,29 +44,23 @@ function listing(venue: EarnVenue, input: unknown): EarnListing | null {
     return { venue, address: r.reserve, asset, market, supplyApy: Number(r.supplyApy),
       totalSupply: r.totalSupply, totalBorrow: r.totalBorrow }
   }
-  const data = (venue === 'orca' ? whirlpool : clmm).safeParse(input).data
+  const data = whirlpool.safeParse(input).data
   if (!data) return null
-  const a = 'tokenA' in data ? data.tokenA : data.mintA
-  const b = 'tokenB' in data ? data.tokenB : data.mintB
+  const { tokenA: a, tokenB: b } = data
   const asset = tokens.get(a.address)
   const quote = tokens.get(b.address)
   if (!asset || !quote || asset === quote || a.decimals !== asset.decimals || b.decimals !== quote.decimals) return null
-  if ('tokenA' in data) {
-    if (data.tokenMintA !== a.address || data.tokenMintB !== b.address || Number(data.price) <= 0) return null
-    return { venue, address: data.address, asset, quote, config: data.whirlpoolsConfig,
-      price: Number(data.price), feeRate: data.feeRate / 1_000_000, tickSpacing: data.tickSpacing,
-      liquidityUsd: Number(data.tvlUsdc), volume24hUsd: Number(data.stats['24h'].volume) }
-  }
-  if (data.config.tradeFeeRate / 1_000_000 !== data.feeRate) return null
-  return { venue, address: data.id, asset, quote, config: data.config.id, price: data.price,
-    feeRate: data.feeRate, tickSpacing: data.config.tickSpacing, liquidityUsd: data.tvl, volume24hUsd: data.day.volume }
+  if (data.tokenMintA !== a.address || data.tokenMintB !== b.address || Number(data.price) <= 0) return null
+  return { venue, address: data.address, asset, quote, config: data.whirlpoolsConfig,
+    price: Number(data.price), feeRate: data.feeRate / 1_000_000, tickSpacing: data.tickSpacing,
+    liquidityUsd: Number(data.tvlUsdc), volume24hUsd: Number(data.stats['24h'].volume) }
 }
 
 export function parseListings(venue: EarnVenue, payload: unknown): EarnListing[] {
+  if (venue === 'raydium') return parseEarnPools(payload, tokens).map(pool => numericListing(pool)!)
   const rows = z.array(z.unknown())
   const list = venue === 'kamino' ? rows.parse(payload)
-    : venue === 'orca' ? z.object({ data: rows }).parse(payload).data
-    : z.object({ success: z.literal(true), data: z.object({ data: rows }) }).parse(payload).data.data
+    : z.object({ data: rows }).parse(payload).data
   const items = list.map(row => listing(venue, row)).filter((r): r is EarnListing => !!r)
   if (new Set(items.map(r => r.address)).size !== items.length) throw Error('Ambiguous targets')
   return items
@@ -80,9 +68,10 @@ export function parseListings(venue: EarnVenue, payload: unknown): EarnListing[]
 
 export function createEarnRoutes(request: typeof fetch = fetch, clock = Date.now) {
   const app = new Hono()
+  app.route('/', createRaydiumRoutes(request, clock, tokens))
   const cache = new Map<EarnVenue, EarnResult>()
   const flights = new Map<EarnVenue, Promise<EarnResult>>()
-  async function read(venue: EarnVenue): Promise<EarnResult> {
+  async function read(venue: keyof typeof urls): Promise<EarnResult> {
     const cached = cache.get(venue)
     if (cached && clock() - cached.fetchedAt < 30_000) return cached
     const prior = flights.get(venue)
@@ -99,7 +88,7 @@ export function createEarnRoutes(request: typeof fetch = fetch, clock = Date.now
     flights.set(venue, job)
     return job
   }
-  for (const venue of ['orca', 'raydium', 'kamino'] as const) {
+  for (const venue of ['orca', 'kamino'] as const) {
     const path = '/' + venue + (venue === 'kamino' ? '/reserves' : '/pools')
     app.get(path + '/:address?', async c => {
       const target = c.req.param('address')
