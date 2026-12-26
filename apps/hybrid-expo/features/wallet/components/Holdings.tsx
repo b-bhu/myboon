@@ -30,6 +30,7 @@ import { useMeteoraPositions } from '../app-view/useMeteoraPositions';
 import { useMeteoraPoolsMeta } from '../app-view/useMeteoraPoolsMeta';
 import { PolymarketAppView } from '../app-view/PolymarketAppView';
 import SegmentedControl from '@/components/ui/SegmentedControl';
+import { useAssetTray, type AssetActions } from './AssetTray';
 import { AssetHoldings } from './AssetHoldings';
 import { Link, h, usd, LiquidityCards, PerpCards } from '../app-view/HoldingCards';
 
@@ -67,6 +68,7 @@ function assetColor(symbol: string | null, key: string) {
 type Props = {
   profile: WalletProfileLauncher;
   active: boolean;
+  assetActions: AssetActions;
   viewport?: number;
   scroll?: SharedValue<number>;
   headingTop?: SharedValue<number>;
@@ -226,7 +228,7 @@ export function useHoldings(props: Props) {
     .sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
   // A failed summary affects every venue. Detail reads belong only to their own source.
   const stale = new Set<Id>(
-    rows.filter(({ id }) => error || props.sources?.[id]?.status === 'stale').map(({ id }) => id),
+    rows.filter(({ id }) => error || ['stale','failed'].includes(props.sources?.[id]?.status ?? '')).map(({ id }) => id),
   );
   if (holdingsError) stale.add('spot');
   if (lp.error || lp.updating) stale.add('meteora');
@@ -234,7 +236,8 @@ export function useHoldings(props: Props) {
   const cash = phoenixCash(summary);
   const pnl = summary?.apps.phoenix.summary?.unrealizedPnlUsd;
   if (cash !== null && (!solana || summary?.solana !== solana)) stale.add('phoenix');
-  if (loading) refreshing.add('phoenix');
+  for (const {id} of rows) if (loading || props.sources?.[id]?.status === 'loading') refreshing.add(id);
+  if (props.resolving) refreshing.add('polymarket');
   if (holdingsLoading) refreshing.add('spot');
   if (lp.loading) refreshing.add('meteora');
   const retrySources = () => {
@@ -245,6 +248,10 @@ export function useHoldings(props: Props) {
     lens === 'asset' && summary
       ? assetOwnership(summary, holdings, lp.positions, meta, lp.hasMore, stale)
       : null;
+  const {open, tray: assetTray} = useAssetTray({
+    actions:props.assetActions, identity, assets:model?.assets ?? [], summary, holdings, items:holdings?.items ?? [],
+    solana, evm, stale, refreshing, colors, hidden, openMove:onOpenMove, retry:retrySources,
+  });
   const retriedFor = useRef<string | null>(null);
   const mismatch = model?.meteoraOutOfSync;
   const retryPositions = lp.retry;
@@ -530,17 +537,11 @@ export function useHoldings(props: Props) {
           model={model}
           focus={focus}
           toggle={toggle}
-          holdings={holdings}
-          positions={lp.positions}
-          meta={meta}
           truncated={lp.hasMore}
-          stale={stale}
           refreshing={refreshing}
           hidden={hidden}
-          identity={identity}
           renderTokens={(items, open) => renderTokens?.(items, open, { focus, toggle })}
-          onWalletToken={props.onToken}
-          onOpenMove={onOpenMove}
+          onAsset={open}
           onOpenApp={onSelectApp}
           onRetry={retrySources}
         />
@@ -627,7 +628,7 @@ export function useHoldings(props: Props) {
       )}
     </Motion.View>
   );
-  return { header, body, clearPin: pinned && highlight && !hidden ? () => pin(null) : undefined };
+  return { header, body, assetTray, clearPin: pinned && highlight && !hidden ? () => pin(null) : undefined };
 }
 const styles = StyleSheet.create({
   profileLink: { maxWidth: '100%', minHeight: 44, justifyContent: 'center' },

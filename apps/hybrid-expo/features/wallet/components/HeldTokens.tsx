@@ -10,11 +10,12 @@ import { Action, State, Coverage, useWalletRead, s } from './WalletRead';
 import { Trace, TokenChart, useMarket } from './WalletChart';
 import { HoldingUpdates } from './HoldingUpdates';
 import { WalletHistory } from './WalletHistory';
-import { SOL_ADDRESS } from '../token-history';
+import { polymarketCash } from '../asset-sources';
+import { SOL_ADDRESS, tokenInstrument } from '../token-history';
 import { useTimeScrubber } from '@/components/ui/useTimeScrubber';
 import RollingNumber from '@/components/ui/RollingNumber';
 
-function name(h: Holding) {
+export function tokenName(h: Holding) {
   return h.kind === 'native'
     ? 'SOL'
     : h.mint === SOL_ADDRESS
@@ -24,33 +25,44 @@ function name(h: Holding) {
 function mark(h: Holding) {
   return h.valueUsd == null ? 'Unpriced' : usd(Number(h.valueUsd));
 }
-type Common = { rememberTarget?: (node: View | null) => void; allocation?:{focus:string|null;toggle:(id:string)=>void}; hidden: boolean; open: (item: Holding) => void };
-function Token({
+type Common = { rememberTarget?: (node: React.RefObject<View | null>) => void; allocation?:{focus:string|null;toggle:(id:string)=>void}; hidden: boolean; open: (item: Holding) => void };
+function Token(props: TokenProps) {
+  if (polymarketCash(props.item) || !tokenInstrument(props.item.mint, props.item.kind === 'native')) return <TokenRow {...props} />;
+  return <MarketToken {...props} />;
+}
+function MarketToken(props: TokenProps) {
+  const market = useMarket(props.item.mint, props.item.kind === 'native', '1D', props.end);
+  return <TokenRow {...props} market={market} />;
+}
+type TokenProps = Common & {
+  item: Holding;
+  icon?: string | null;
+  selectedTime: number | null;
+  scrubber: ReturnType<typeof useTimeScrubber>;
+  end: number;
+};
+function TokenRow({
   item,
   open,allocation,rememberTarget,
   hidden,
   icon,
   selectedTime,
   scrubber,
-  end,
-}: Common & {
-  item: Holding;
-  icon?: string | null;
-  selectedTime: number | null;
-  scrubber: ReturnType<typeof useTimeScrubber>;
-  end: number;
-}) {
+  market,
+}: TokenProps & {market?: ReturnType<typeof useMarket>}) {
   const trigger=useRef<View>(null);
-  const { data, retry } = useMarket(item.mint, item.kind === 'native', '1D', end);
+  const data = market?.data;
   const point = selectedTime === null ? undefined : data?.find((entry) => entry.time === selectedTime);
   const price = point?.value;
-  const symbol = name(item);
+  const symbol = tokenName(item);
   return (
     <View style={[s.entry, s.row,allocation?.focus===item.assetKey&&{backgroundColor:c.card}, { flexWrap: 'nowrap' }]}>
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={symbol + (polymarketCash(item) ? ' · Polymarket' : item.kind === 'spl' ? ' · ' + item.mint.slice(0, 4) + '…' + item.mint.slice(-4) : '') +
+          (hidden ? '' : ' · ' + quantity(item.quantityRaw, item.decimals))}
         ref={trigger}
-        onPress={() => {rememberTarget?.(trigger.current);open(item)}}
+        onPress={() => {rememberTarget?.(trigger);open(item)}}
         style={[s.row, { flex: 1, flexWrap: 'nowrap' }]}
       >
         {icon ? (
@@ -76,14 +88,14 @@ function Token({
           <Text numberOfLines={1} style={s.note}>
             {hidden ? '••••' : quantity(item.quantityRaw, item.decimals)}
           </Text>
-          {item.kind === 'spl' && (
+          {polymarketCash(item) ? <Text style={s.note}>Polymarket</Text> : item.kind === 'spl' && (
             <Text style={s.note}>
               {item.mint.slice(0, 4)}…{item.mint.slice(-4)}
             </Text>
           )}
         </View>
       </Pressable>
-      {!hidden &&
+      {!hidden && market &&
         (data?.some((p) => p.value !== null) ? (
           <Trace
             label={symbol + ' price'}
@@ -98,7 +110,7 @@ function Token({
             next={scrubber.next}
           />
         ) : data ? (
-          <Pressable onPress={retry} accessibilityRole="button">
+          <Pressable onPress={market.retry} accessibilityRole="button">
             <Text style={s.note}>Retry chart</Text>
           </Pressable>
         ) : (
@@ -106,7 +118,7 @@ function Token({
         ))}
       <Pressable
         accessibilityRole="button"
-        onPress={() => allocation&&!hidden&&Number(item.valueUsd)>0?allocation.toggle(item.assetKey):(rememberTarget?.(trigger.current),open(item))}
+        onPress={() => allocation&&!hidden&&Number(item.valueUsd)>0?allocation.toggle(item.assetKey):(rememberTarget?.(trigger),open(item))}
         style={{ alignItems: 'flex-end', maxWidth: '36%' }}
       >
         <RollingNumber centerGlyphs
@@ -115,7 +127,7 @@ function Token({
           textStyle={s.title}
           accessibilityLabel={hidden ? 'Hidden value' : `${symbol} ${mark(item)}`}
         />
-        {!hidden &&
+        {!hidden && market &&
           (selectedTime !== null ? (
             <Text style={s.note}>{price == null ? 'Gap' : formatSpotPrice(price)}</Text>
           ) : (
@@ -167,7 +179,7 @@ export function HeldTokens({
         <Token
           key={item.assetKey}
           item={item}
-          icon={summary?.apps.spot.summary?.tokens.find((t) => t.mint === item.mint)?.iconUrl}
+          icon={polymarketCash(item) ? null : summary?.apps.spot.summary?.tokens.find((t) => t.mint === item.mint)?.iconUrl}
           {...{ open,allocation,rememberTarget, hidden, selectedTime, scrubber, end }}
         />
       ))}
@@ -176,7 +188,7 @@ export function HeldTokens({
       {(dust || filtered.length < items.length) && (
         <Action label={dust ? 'Hide dust' : 'Show tokens under $1'} onPress={() => show(!dust)} />
       )}
-      {!creditProvided && !!items.length && !hidden && <MarketCredit style={s.note} sources="CoinGecko" />}
+      {!creditProvided && items.some(item => !polymarketCash(item)) && !hidden && <MarketCredit style={s.note} sources="CoinGecko" />}
     </View>
   );
 }
@@ -195,18 +207,18 @@ export function TokenDetail({ item, solana, hidden }: { item: Holding; solana: s
       </Text>
       <View style={s.row}>
         <Text style={s.title}>
-          {hidden ? '••••' : quantity(item.quantityRaw, item.decimals) + ' ' + name(item) + ' · '}
+          {hidden ? '••••' : quantity(item.quantityRaw, item.decimals) + ' ' + tokenName(item) + ' · '}
         </Text>
         <RollingNumber centerGlyphs
           value={hidden?'••••':mark(item)}
           masked={hidden}
           textStyle={s.title}
-          accessibilityLabel={hidden ? 'Hidden value' : `${name(item)} ${mark(item)}`}
+          accessibilityLabel={hidden ? 'Hidden value' : `${tokenName(item)} ${mark(item)}`}
         />
       </View>
       {!hidden && (
         <>
-          <TokenChart address={item.mint} native={item.kind === 'native'} symbol={name(item)} />
+          <TokenChart address={item.mint} native={item.kind === 'native'} symbol={tokenName(item)} />
           <State read={read} />
           {data && (
             <>
