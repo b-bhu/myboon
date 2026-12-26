@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import type { EarnToken, RaydiumDetailResult, RaydiumDiscoveryResult, RaydiumPool } from '@myboon/shared/earn'
 import { capabilities, parseQuery, selectPools, type Query, type Registry } from './query.js'
-import { numericListing, resolvePool, scan } from './pools.js'
+import { numericListing, resolvePool, sameIdentity, scan } from './pools.js'
+import { createActivityRoutes, type ActivityDependencies } from './activity.js'
 
 const freshFor = 30_000
 const maxAge = 300_000
@@ -12,6 +13,7 @@ const ray: EarnToken = { address: '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R'
 
 type Snapshot = {
   key: string
+  generation: symbol
   id?: string
   items: RaydiumPool[]
   fetchedAt: number
@@ -20,7 +22,7 @@ type Snapshot = {
   cursors: string[]
 }
 type Result = { snapshot: Snapshot; stale: boolean }
-type Flight = { id?: string; job: Promise<Result>; newerHit?: boolean }
+type Flight = { id?: string; job: Promise<Result>; newerHit?: RaydiumPool }
 
 function retryAt(header: string | null, now: number) {
   if (header && /^\d+$/.test(header)) {
@@ -34,10 +36,18 @@ function retryAt(header: string | null, now: number) {
   return now + freshFor
 }
 
-export function createRaydiumRoutes(request: typeof fetch, clock: () => number, earnTokens: Registry) {
+export type RaydiumDependencies = { activity?: ActivityDependencies }
+
+export function createRaydiumRoutes(
+  request: typeof fetch, clock: () => number, earnTokens: Registry, dependencies: RaydiumDependencies = {},
+) {
+  const activity = createActivityRoutes(request, clock, freshPool, dependencies.activity)
   const registry = new Map(earnTokens).set(ray.address, ray)
   const flights = new Map<string, Flight>()
   const latest = new Map<string, Snapshot>()
+  // A pending consumer needs the identity even if the detail leaves the LRU.
+  // This guard never supplies a cache hit or extends discovery freshness.
+  const activeDetails = new Map<string, { users: number; snapshot?: Snapshot }>()
   // Retain older generations for cursor replay, without ever promoting them back to latest.
   const history = new Set<Snapshot>()
   let cooldown = 0
@@ -53,17 +63,22 @@ export function createRaydiumRoutes(request: typeof fetch, clock: () => number, 
     if (history.size > 128) remove(history.values().next().value!)
   }
 
-  function recordIdentity(id: string, current: Flight, missing: boolean) {
+  function recordIdentity(id: string, current: Flight, pool?: RaydiumPool) {
     // Flights are inserted in request order, even when the injected clock stands still.
     // A miss can supersede older reads, but cannot erase a newer successful lookup.
-    if (missing && current.newerHit) throw Error('Superseded miss')
+    if (current.newerHit && (!pool || !sameIdentity(current.newerHit, pool))) throw Error('Superseded identity')
     for (const [key, flight] of flights) {
       if (flight === current) break
       if (flight.id !== id) continue
-      if (missing) flights.delete(key)
-      else flight.newerHit = true
+      if (!pool) flights.delete(key)
+      else flight.newerHit = pool
     }
-    if (missing) for (const s of history) if (s.id === id) remove(s)
+    const active = activeDetails.get(id)
+    if (active?.snapshot && (!pool || !sameIdentity(active.snapshot.items[0], pool))) active.snapshot = undefined
+    for (const s of history) {
+      if (s.id === id && (!pool || (s.items[0] && !sameIdentity(s.items[0], pool)))) remove(s)
+    }
+    activity.reconcile(id, pool)
   }
 
   async function load(query: Query) {
@@ -119,14 +134,17 @@ export function createRaydiumRoutes(request: typeof fetch, clock: () => number, 
 
     const job = load(query).then(result => {
       if (flights.get(key) !== flight) throw Error('Obsolete read')
-      if (query.id) recordIdentity(query.id, flight, result === null)
+      if (query.id) recordIdentity(query.id, flight, result?.items[0])
       const { items, complete, interrupted } = result ?? { items: [], complete: true, interrupted: false }
       const selected = query.mode === 'list' ? selectPools(items, query, complete) : items
+      const active = query.mode === 'detail' && query.id ? activeDetails.get(query.id) : undefined
       const snapshot: Snapshot = {
         key, id: query.id, items: selected, complete, interrupted, fetchedAt: clock(),
+        generation: active?.snapshot?.generation ?? Symbol(),
         cursors: Array.from({ length: Math.max(0, Math.ceil(selected.length / pageSize) - 1) }, () => randomUUID()),
       }
       if (result !== null) {
+        if (active) active.snapshot = snapshot
         latest.set(key, snapshot)
         touch(snapshot)
       }
@@ -162,7 +180,32 @@ export function createRaydiumRoutes(request: typeof fetch, clock: () => number, 
     return null
   }
 
+  async function freshPool<T>(address: string, read: (pool: RaydiumPool) => Promise<T>): Promise<T | null> {
+    const query = parseQuery(new URLSearchParams({ window: '24h' }), address, registry)
+    if (typeof query === 'string' || 'empty' in query) throw Error('Invalid address')
+    const key = JSON.stringify(query)
+    const active = activeDetails.get(address) ?? { users: 0, snapshot: latest.get(key) }
+    active.users++
+    activeDetails.set(address, active)
+    try {
+      const { snapshot, stale } = await firstPage(key, query)
+      if (stale) throw Error('Stale pool')
+      const pool = snapshot.items[0]
+      if (!pool) return null
+      function assertCurrent() {
+        if (active.snapshot?.generation !== snapshot.generation) throw Error('Superseded pool')
+      }
+      assertCurrent()
+      const result = await read(pool)
+      assertCurrent()
+      return result
+    } finally {
+      if (--active.users === 0) activeDetails.delete(address)
+    }
+  }
+
   const app = new Hono()
+  app.route('/', activity.app)
   app.get('/raydium/pools/:address?', async c => {
     const params = new URL(c.req.url).searchParams
     const query = parseQuery(params, c.req.param('address'), registry)

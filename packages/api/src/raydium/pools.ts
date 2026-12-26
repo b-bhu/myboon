@@ -84,7 +84,7 @@ export async function resolvePool(id: string, read: Read, registry: Registry): P
   return pool === 'unsupported' ? null : pool
 }
 
-function sameIdentity(a: RaydiumPool, b: RaydiumPool) {
+export function sameIdentity(a: RaydiumPool, b: RaydiumPool) {
   return a.asset.address === b.asset.address && a.quote.address === b.quote.address &&
     a.config === b.config && a.feeRate === b.feeRate && a.tickSpacing === b.tickSpacing
 }
