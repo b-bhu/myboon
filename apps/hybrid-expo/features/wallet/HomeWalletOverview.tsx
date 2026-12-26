@@ -108,7 +108,7 @@ const AccountBody = memo(function AccountBody({
 });
 
 export function HomeWalletOverview({
-  onSwapEntry,
+  onWalletEntry,
   active,
   surfaceVersion,
   chains,
@@ -139,7 +139,7 @@ export function HomeWalletOverview({
   scrollToTopRef,
   onCompactValue,
 }: {
-  onSwapEntry?: (entry: "amount" | "search" | null) => void;
+  onWalletEntry?: (entry: "amount" | "search" | null) => void;
   active: boolean;
   surfaceVersion: number;
   chains: readonly Chain[];
@@ -270,6 +270,9 @@ export function HomeWalletOverview({
 
   const [swapChartSelection, setSwapChartSelection] = useState<WalletChartSelection | null>(null);
   const [swapKeyboardVisible, setSwapKeyboardVisible] = useState(false);
+  const [formEntry, setFormEntry] = useState<"amount" | "recipient" | null>(null);
+  const entry = mode === "send" ? formEntry : mode === "swap" && swapKeyboardVisible ? "amount" : null;
+  const entering = entry === "amount";
   const [dismissPicker, setDismissPicker] = useState<(() => void) | null>(null);
   const registerDismiss = useCallback((close: (() => void) | null) => setDismissPicker(() => close), []);
   const [searching, setSearching] = useState(false);
@@ -277,10 +280,9 @@ export function HomeWalletOverview({
   const wasActive = useRef(active);
   const { sliderRowRef, onSliderRowLayout, amountFieldRef } = useWalletKeyboardLift();
   useEffect(() => {
-    onSwapEntry?.(
-      active && mode === "swap" ? (swapKeyboardVisible ? "amount" : searching ? "search" : null) : null,
-    );
-  }, [active, mode, swapKeyboardVisible, searching, onSwapEntry]);
+    const nativeKeyboard = entry === "recipient" || (mode === "swap" && searching);
+    onWalletEntry?.(!active ? null : entering ? "amount" : nativeKeyboard ? "search" : null);
+  }, [active, mode, entering, entry, searching, onWalletEntry]);
   useEffect(() => {
     const hide = Keyboard.addListener("keyboardDidHide", () => setSearching(false));
     return () => hide.remove();
@@ -381,8 +383,9 @@ export function HomeWalletOverview({
         Keyboard.dismiss();
         return true;
       }
-      if (mode === "swap" && swapKeyboardVisible) {
+      if (entering) {
         amountFieldRef.current?.blur();
+        setFormEntry(null);
         setSwapKeyboardVisible(false);
         return true;
       }
@@ -406,7 +409,7 @@ export function HomeWalletOverview({
     mode,
     tradeBusy,
     selectedHoldingKey,
-    swapKeyboardVisible,
+    entering,
     dismissPicker,
     amountFieldRef,
     selectedSpotMint,
@@ -763,15 +766,23 @@ export function HomeWalletOverview({
       <ActionTray
         walletDock={
           mode
-            ? { expanded, setExpanded, pulledHeight: pull ? 105 + pull : undefined, measuredFit }
+            ? {
+                expanded,
+                setExpanded,
+                amountForm: mode === "send",
+                pulledHeight: pull ? 105 + pull : undefined,
+                measuredFit,
+              }
             : undefined
         }
         restoreFocusRef={triggerRef.current ? triggerRef : gripRef}
         swap={mode === "swap"}
-        entering={swapKeyboardVisible}
+        entering={entering}
+        recipient={entry === "recipient"}
         searching={searching}
         dismissEntry={() => {
           amountFieldRef.current?.blur();
+          setFormEntry(null);
           setSwapKeyboardVisible(false);
         }}
         visible={(mode !== null || selectedHolding !== null) && (active || tradeBusy)}
@@ -801,7 +812,7 @@ export function HomeWalletOverview({
           ) : null
         }
         footer={
-          selectedHolding || swapKeyboardVisible ? undefined : (
+          selectedHolding || entry ? undefined : (
             <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={setMode} />
           )
         }
@@ -833,6 +844,10 @@ export function HomeWalletOverview({
           <WalletNotConnectedPanel onConnect={onConnect} />
         ) : mode === "send" ? (
           <SendPanel
+            hidden={hidden}
+            active={active}
+            amountFieldRef={amountFieldRef}
+            onEntryChange={setFormEntry}
             solanaAddress={chainAddress("solana")}
             evmAddress={summaryEvm}
             onBusyChange={setTradeBusy}

@@ -1,187 +1,117 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { URL } from 'node:url';
-import { runInNewContext } from 'node:vm';
 import test from 'node:test';
-import React from 'react';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import ts from 'typescript';
+import { act } from 'react-test-renderer';
+import { renderSend, recipient } from './send-render.fixture';
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const require = createRequire(import.meta.url);
+const paste = 'Paste address from clipboard';
+const field = 'Recipient Solana address';
 
-function host(name: string) {
-  const Component = React.forwardRef((props: Record<string, unknown>, ref: React.Ref<unknown>) => {
-    React.useImperativeHandle(ref, () => ({}));
-    return React.createElement(name, props, props.children as React.ReactNode);
-  });
-  Component.displayName = name;
-  return Component;
-}
-
-function loadPanel(getStringAsync: () => Promise<string>, getStage: () => string) {
-  const src = ts.transpileModule(
-    readFileSync(new URL('./components/SendPanel.tsx', import.meta.url), 'utf8'),
-    {
-      compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.CommonJS,
-        jsx: ts.JsxEmit.React,
-        esModuleInterop: true,
-      },
-    },
-  ).outputText;
-  const exports: { SendPanel?: React.ComponentType<Record<string, unknown>> } = {};
-  const Text = host('Text'),
-    TextInput = host('TextInput'),
-    Pressable = host('Pressable'),
-    View = host('View');
-  const state = {
-    SEND_CHIPS: [
-      { label: '25%', percent: 25 },
-      { label: 'Max', percent: 100 },
-    ],
-    SEND_SECOND_REFETCH_MS: 16000,
-    SEND_USDC_DECIMALS: 6,
-    balanceText: () => '10',
-    chipAmountText: () => '2.5',
-    pickSendBalance: () => '10000000',
-    sanitizeAmountText: (text: string) => text,
-    sendBalanceAfter: () => '0',
-    sendInputsLocked: (stage: string) => stage === 'pending' || stage === 'checking',
-    sendAmountAtomic: () => null,
-    sendAmountLabel: () => '0',
-    sendOffReason: () => 'incomplete',
-    spotUsdcAtomic: () => '10000000',
-  };
-  const clipboard = { getStringAsync };
-  const mocks: Record<string, unknown> = {
-    react: React,
-    'react-native': { Pressable, StyleSheet: { create: (value: unknown) => value }, Text, TextInput, View },
-    '@expo/vector-icons/MaterialIcons': { __esModule: true, default: host('Icon') },
-    'expo-clipboard': clipboard,
-    '@myboon/shared/wallet-summary': {},
-    '@/theme': { tokens: { colors: { textFaint: '#888' } } },
-    '@/features/swap/swap.theme': {
-      swapTheme: {
-        positive: '#0f0',
-        dim: '#888',
-        navy: '#123',
-        card: '#234',
-        border: '#345',
-        composerRadius: 12,
-        gold: '#f90',
-        error: '#f00',
-        lift: '#456',
-        text: '#fff',
-      },
-    },
-    '@/features/swap/components/AssetSwap': { SwapTokenAvatar: host('Avatar') },
-    '@/features/swap/useSwapController': { USDC: { symbol: 'USDC' } },
-    '@/features/wallet/useWalletSummary': {
-      useWalletSummary: () => ({ summary: null, loading: false, error: null, retry() {} }),
-    },
-    '@/features/wallet/send-panel.state': state,
-    '@/features/wallet/send-address': {
-      sendAddressError: (value: string) => (value ? null : ''),
-      trimSendAddress: (value: string) => value.trim(),
-    },
-    '@/features/wallet/useSendTransfer': {
-      useSendTransfer: () => ({
-        stage: getStage(),
-        canSign: true,
-        rentLamports: 0,
-        tookSeconds: 1,
-        reset() {},
-        send() {},
-        check() {},
-      }),
-    },
-    '@/features/wallet/components/SendSlider': { SendSlider: host('SendSlider') },
-    '@/features/wallet/components/SendStrip': { SendStrip: host('SendStrip') },
-    '@/components/ui/AmountInput': {
-      AmountInput: (props: Record<string, unknown>) => React.createElement('AmountInputHost', props),
-    },
-    '@/components/ui/StretchSlider': { __esModule: true, default: host('StretchSlider') },
-    '@/components/ui/RollingNumber': { __esModule: true, default: host('RollingNumber') },
-  };
-  runInNewContext(
-    src,
-    {
-      exports,
-      React,
-      require: (name: string) => (name in mocks ? mocks[name] : require(name)),
-      setTimeout,
-      clearTimeout,
-    },
-    { filename: 'SendPanel.fixture.js' },
-  );
-  return exports.SendPanel!;
-}
-
-async function settle() {
-  await Promise.resolve();
-  await Promise.resolve();
-}
-
-test('SendPanel reports empty and rejected clipboard reads without changing recipient', async () => {
+test('empty, rejected and invalid reads are recoverable without a send', async () => {
+  const s = renderSend();
+  s.enter('1');
   for (const [read, message] of [
-    [async () => '   ', 'Clipboard is empty.'],
+    [async () => '   ', /Clipboard is empty/],
     [
       async () => {
-        throw new Error('permission denied');
+        throw Error('denied');
       },
-      'Clipboard unavailable. Type an address.',
+      /Clipboard unavailable/,
     ],
+    [async () => 'invalid', /not a Solana address/],
   ] as const) {
-    const Panel = loadPanel(read, () => 'idle');
-    let tree!: ReactTestRenderer;
+    s.state.read = read;
+    await act(async () => s.find(paste).props.onPress());
+    assert.match(s.text(), message);
+    assert.equal(s.state.input.ready, false);
+    assert.equal(s.find(field).props.value, message.source.includes('Solana') ? 'invalid' : '');
+  }
+  s.state.read = async () => ' ' + recipient + ' ';
+  await act(async () => s.find(paste).props.onPress());
+  assert.equal(s.state.input.toAddress, recipient);
+  assert.equal(s.state.input.ready, true);
+  assert.equal(s.state.sent.length, 0);
+  s.close();
+});
+
+test('manual input, superseding paste, lock, close and account replacement retire a clipboard read', async () => {
+  for (const change of ['typing', 'second paste', 'locked', 'closed', 'owner']) {
+    const s = renderSend();
+    s.enter('2');
+    s.to(recipient);
+    let resolve!: (value: string) => void;
+    s.state.read = () =>
+      new Promise((done) => {
+        resolve = done;
+      });
+    s.press(paste);
+    assert.equal(s.state.input.ready, false);
+    if (change === 'typing') s.to(' ' + recipient + ' ');
+    if (change === 'second paste') {
+      s.state.read = async () => recipient;
+      await act(async () => s.find(paste).props.onPress());
+    }
+    if (change === 'locked') {
+      s.state.stage = 'pending';
+      s.refresh();
+      assert.equal(s.find(paste).props.disabled, true);
+      s.state.stage = 'idle';
+      s.refresh();
+    }
+    if (change === 'owner') {
+      s.state.owner = 'owner-b';
+      s.refresh();
+    }
+    if (change === 'closed') s.close();
+    const resets = s.state.resets;
     await act(async () => {
-      tree = create(React.createElement(Panel, { solanaAddress: 'wallet', evmAddress: null }));
+      resolve('invalid');
     });
-    const paste = tree.root.findByProps({ accessibilityLabel: 'Paste address from clipboard' });
-    await act(async () => {
-      paste.props.onPress();
-      await settle();
-    });
-    assert.equal(tree.root.findByProps({ accessibilityLabel: 'Address error' }).props.children, message);
-    assert.equal(tree.root.findByProps({ accessibilityLabel: 'Recipient Solana address' }).props.value, '');
-    await act(async () => tree.unmount());
+    assert.equal(s.state.resets, resets);
+    assert.equal(s.state.sent.length, 0);
+    if (change !== 'closed') {
+      assert.equal(s.find(field).props.value, change === 'owner' ? '' : recipient);
+      s.close();
+    }
   }
 });
 
-test('a paste resolving after Send locks cannot change the recipient', async () => {
-  let resolve!: (value: string) => void;
-  let stage = 'idle';
-  const Panel = loadPanel(
-    () =>
-      new Promise<string>((done) => {
-        resolve = done;
-      }),
-    () => stage,
-  );
-  let tree!: ReactTestRenderer;
-  const props = { solanaAddress: 'wallet', evmAddress: null };
-  await act(async () => {
-    tree = create(React.createElement(Panel, props));
-  });
-  const paste = tree.root.findByProps({ accessibilityLabel: 'Paste address from clipboard' });
-  await act(async () => {
-    paste.props.onPress();
-  });
-  stage = 'pending';
-  await act(async () => {
-    tree.update(React.createElement(Panel, props));
-  });
-  assert.equal(
-    tree.root.findByProps({ accessibilityLabel: 'Paste address from clipboard' }).props.disabled,
-    true,
-  );
-  await act(async () => {
-    resolve('valid-recipient');
-    await settle();
-  });
-  assert.equal(tree.root.findByProps({ accessibilityLabel: 'Recipient Solana address' }).props.value, '');
-  await act(async () => tree.unmount());
+test('checking permits only status checks, confirmation reconciles the debit without double charging recovery', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const recovered of [false, true]) {
+    const s = renderSend();
+    s.enter('1');
+    s.to(recipient);
+    const confirmed = s.state.input.onConfirmed!;
+    s.state.stage = 'checking';
+    s.refresh();
+    assert.equal(s.state.busy, true);
+    assert.equal(s.find(field).props.editable, false);
+    assert.equal(s.find('Max').props.disabled, true);
+    assert.equal(s.find(paste).props.disabled, true);
+    s.press('Tap to check again');
+    assert.equal(s.state.checks, 1);
+    assert.equal(s.state.sent.length, 0);
+    act(() => confirmed(recovered));
+    s.state.stage = 'done';
+    s.refresh();
+    assert.match(s.text(), /Sent · 1 USDC/);
+    if (recovered) assert.doesNotMatch(s.text(), /Confirmed in/);
+    assert.equal(s.state.retries, 1);
+    assert.match(s.text(), recovered ? /125\.28 available/ : /124\.28 last known/);
+    if (!recovered) {
+      s.state.summary = structuredClone(s.state.summary);
+      s.refresh();
+      assert.match(s.text(), /124\.28 last known/);
+      assert.equal(s.state.input.ready, false);
+      assert.equal(s.find('Max').props.disabled, true);
+    }
+    s.state.summary = structuredClone(s.state.summary);
+    s.state.summary.apps.spot.summary!.tokens[0].balance = 123;
+    s.refresh();
+    assert.match(s.text(), /123 available/);
+    assert.match(s.text(), /Sent · 1 USDC/);
+    act(() => t.mock.timers.tick(16000));
+    assert.equal(s.state.retries, 2);
+    s.close();
+  }
 });

@@ -373,7 +373,7 @@ function loadOverview(
     "@/features/wallet/wallet-mode": { WALLET_ACTION_BODY_HEIGHT: 430 },
     "@/features/wallet/components/ChainRow": { ChainRow: () => null },
     "@/features/wallet/components/LegalLinks": { LegalLinks: () => null },
-    "@/features/wallet/components/SendPanel": { SendPanel: () => null },
+    "@/features/wallet/components/SendPanel": { SendPanel: host("SendPanel") },
     "@/features/wallet/components/MovePanel": { MovePanel },
     "@/features/wallet/components/HeldTokens": { HeldTokens: HeldTokensHost },
     "@/features/wallet/app-view/WalletPosition": {
@@ -1127,6 +1127,47 @@ test("Repeated mint handoffs, busy Move and layered Swap Back are independent",a
  assert.equal(l.moveRenders.at(-1)!.prefill,prefill);
  await act(async()=>tree.unmount());
 });
+test("Send releases the dock while editing, then Android Back restores one layer at a time", async () => {
+  const l = loadOverview();
+  let tree!: ReactTestRenderer;
+  const entries: unknown[] = [];
+  await act(async () => {
+    tree = create(
+      React.createElement(l.Overview, {
+        ...overviewProps(),
+        hidden: true,
+        onWalletEntry: (entry: unknown) => entries.push(entry),
+      }),
+    );
+  });
+  const tray = () => tree.root.findByType(l.ActionTrayHost);
+  const send = () => tree.root.findByType("SendPanel" as never);
+  await act(async () => tree.root.findAllByType(l.ModeSwitchHost)[0].props.onSelect("send"));
+  assert.equal(send().props.hidden, true);
+  const original = send();
+  await act(async () => send().props.onEntryChange("amount"));
+  assert.equal(tray().props.entering, true);
+  assert.equal(tray().props.footer, undefined);
+  assert.equal(entries.at(-1), "amount");
+  await act(async () => {
+    l.pressBack();
+  });
+  assert.equal(send(), original);
+  assert.ok(tray().props.footer);
+  assert.equal(entries.at(-1), null);
+  await act(async () => send().props.onEntryChange("recipient"));
+  assert.equal(tray().props.entering, false);
+  assert.equal(tray().props.footer, undefined);
+  assert.equal(entries.at(-1), "search");
+  assert.equal(tray().props.recipient, true);
+  await act(async () => send().props.onEntryChange(null));
+  await act(async () => {
+    l.pressBack();
+  });
+  assert.equal(tree.root.findAllByType("SendPanel" as never).length, 0);
+  await act(async () => tree.unmount());
+});
+
 test("Each action returns to one scroller and the grip remembers the last action",async()=>{
  const l=loadOverview();
  let tree!:ReactTestRenderer;

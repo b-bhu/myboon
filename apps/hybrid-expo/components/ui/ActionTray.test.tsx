@@ -96,7 +96,7 @@ function load(defer?: (() => void)[]) {
     ScrollView: host("ScrollView"),
     Text: host("Text"),
     View: host("View"),
-    useWindowDimensions: () => ({ height: 800 }),
+    useWindowDimensions: () => ({ height: 800, width: 390 }),
   };
   const transition: object = new Proxy({}, { get: () => () => transition });
   const mocks: any = {
@@ -448,5 +448,47 @@ test("Wallet Swap keeps one mounted form through keypad and picker focus and Bac
     act(() => tree.update(render(entering, searching)));
     assert.equal(tree.root.findByType("Draft" as never).props.draft, 1);
   }
+  act(() => tree.unmount());
+});
+
+test("Send To field respects floating keyboard insets without double lifting a docked keyboard", () => {
+  const l = load();
+  let tree!: ReturnType<typeof create>;
+  let bottom = 800;
+  act(() => {
+    tree = create(
+      <l.Component
+        visible
+        recipient
+        title="Send"
+        keyboardHandledByParent
+        walletDock={{ expanded: false, amountForm: true, setExpanded: () => {} }}
+        onDismiss={() => {}}
+      />,
+      {
+        createNodeMock: () => ({
+          measureInWindow: (report: (...args: number[]) => void) => report(0, 80, 390, bottom - 80),
+        }),
+      },
+    );
+  });
+  const panel = () => tree.root.findAllByType("MotionView" as never).at(-1)!;
+  const host = () => tree.root.findByProps({ accessibilityViewIsModal: true });
+  const measure = () =>
+    host().props.onLayout({ nativeEvent: { layout: { width: 390, height: bottom - 80 } } });
+  act(() => measure());
+  assert.equal(panel().props.style.paddingBottom, 10);
+  act(() => l.keyboard.keyboardDidShow({ endCoordinates: { screenY: 550, width: 240, height: 145 } }));
+  assert.equal(host().props.style.paddingBottom, 0);
+  assert.equal(panel().props.style.paddingBottom, 10);
+  act(() => l.keyboard.keyboardDidShow({ endCoordinates: { screenY: 500, width: 390, height: 300 } }));
+  assert.equal(host().props.style.paddingBottom, 300);
+  assert.equal(panel().props.style.paddingBottom, 2);
+  bottom = 500;
+  act(() => measure());
+  assert.equal(host().props.style.paddingBottom, 0);
+  assert.equal(panel().props.style.paddingBottom, 2);
+  act(() => l.keyboard.keyboardDidHide());
+  assert.equal(panel().props.style.paddingBottom, 10);
   act(() => tree.unmount());
 });
