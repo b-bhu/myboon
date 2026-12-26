@@ -17,7 +17,9 @@ const day = 86400000
 const days = { '1D': 1, '1W': 7, '1M': 30, '3M': 90 }
 export type Period = keyof typeof days | 'All'
 const start = (b: Bucket) => timestamp(b.startTime * 1000)
-const end = (b: Bucket) => timestamp(b.endTime * 1000)
+// Phoenix includes the last whole second. Use an exclusive boundary for
+// adjacency, completed intervals and fills with millisecond timestamps.
+const end = (b: Bucket) => timestamp((b.endTime + 1) * 1000)
 
 function components(b: Bucket) {
   return {
@@ -47,7 +49,9 @@ async function observations(
     let lower =
       from === null
         ? Math.max(0, upper - 365 * day)
-        : from - Math.max(2 * 3600000, Math.ceil((now - from) / 30))
+        : inception !== null && inception >= from
+          ? from
+          : from - Math.max(2 * 3600000, Math.ceil((now - from) / 30))
     const previous = lower
     for (;;) {
       if (calls++ >= 12) {
@@ -135,8 +139,9 @@ export async function performance(up: PhoenixUpstream, authority: string, period
     !preceding &&
     inception !== null &&
     inception >= (from ?? 0) &&
-    inception >= start(opening) &&
-    inception < end(opening)
+    inception < end(opening) &&
+    !trades.rows.some((f) => f.timestamp < start(opening)) &&
+    !flows.rows.some((f) => f.traderPdaIndex !== 0 && f.timestamp < start(opening))
   const baseline = atInception ? 'inception' : preceding ? 'preceding' : opening ? 'first_available' : 'none'
   const effectiveStart = opening ? (atInception ? start(opening) : end(opening)) : null
   const asOf = selected.length ? end(selected.at(-1)!) : null
@@ -156,7 +161,14 @@ export async function performance(up: PhoenixUpstream, authority: string, period
   } else {
     if (!preceding && !atInception) reasons.add('incomplete_baseline')
     if (selected.length === 1 && !atInception) reasons.add('insufficient_observations')
-    if (from !== null && effectiveStart !== from) reasons.add('shifted_start')
+    // A rolling window normally starts inside a bucket. Its last closed
+    // predecessor anchors the first interval, unless that interval is missing.
+    if (
+      from !== null &&
+      !atInception &&
+      (!preceding || from - end(preceding) >= end(preceding) - start(preceding))
+    )
+      reasons.add('shifted_start')
     const last = selected.at(-1)!
     if (now - end(last) >= end(last) - start(last)) reasons.add('stale_end')
     for (let i = 1; i < selected.length; i++) {
@@ -171,7 +183,13 @@ export async function performance(up: PhoenixUpstream, authority: string, period
     flows.rows,
     Math.max(trades.frontier, flows.frontier),
   )
-  if (!empty) fees.add('portfolio_0_only')
+  // The collateral ledger covers the authority. Only claim full fee coverage
+  // when the exhausted ledger establishes that all activity is in portfolio 0.
+  if (
+    !empty &&
+    (flows.frontier !== -Infinity || !flows.rows.length || flows.rows.some((f) => f.traderPdaIndex !== 0))
+  )
+    fees.add('portfolio_0_only')
   const base =
     atInception || !opening
       ? { realized: 0n, unrealized: 0n, funding: 0n, maker: 0n, taker: 0n }

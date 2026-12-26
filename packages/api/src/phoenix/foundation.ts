@@ -1,3 +1,5 @@
+import { exitRequest, positionExits, exitSetup } from './position-exits.js'
+import { cancellation, cancelLimit } from './cancel.js'
 import { coverage } from './conditional-state.js'
 import { historyReader } from './history.js'
 import { performance } from './performance.js'
@@ -103,7 +105,7 @@ export async function prepareIntent(
   instructions: RegisterIxInstruction[],
   lifetime: Parameters<typeof compile>[2],
   slot: number,
-  action: 'order' | 'withdraw' | 'transfer',
+  action: 'order' | 'exits' | 'cancel' | 'withdraw' | 'transfer',
 ) {
   function build(ixs: RegisterIxInstruction[]) {
     const tx = compile(authority, ixs, lifetime)
@@ -114,7 +116,7 @@ export async function prepareIntent(
 
   // A single Flight instruction shares its default allowance with all nested calls.
   // Measure the whole order, including setup/exit instructions, with room to run.
-  if (action === 'order') {
+  if (action === 'order' || action === 'exits') {
     const base = instructions.filter((ix) => ix.programId !== computeProgram || ix.data[0] !== 2)
     const probe = build([computeLimit(maxUnits), ...base])
     const used = Number(await simulateIntent(rpc, probe.unsignedTransaction, slot, false))
@@ -254,6 +256,14 @@ export function foundation(
     )
     return c.json(await profileRead(history(authority, Number(limit), market ?? undefined, cursor)))
   })
+  routes.get('/accounts/:authority/exit-setup/:index', async (c) => {
+    const authority = c.req.param('authority')
+    check(isAddress(authority), 'INVALID_INPUT', 400)
+    const index = z.coerce.number().int().min(0).max(255).parse(c.req.param('index'))
+    const state = await discover(up, authority)
+    check(hasAccounts(state), 'ACTIVATION_REQUIRED', 409)
+    return c.json(await profileRead(exitSetup(up, state, index)))
+  })
   routes.get('/accounts/:authority', async (c) => {
     const authority = address(c.req.param('authority'))
     const rpc = createSolanaRpc(up.config.rpcUrl)
@@ -345,7 +355,9 @@ export function foundation(
     })
   })
   routes.post('/:kind', async (c) => {
-    const kind = z.enum(['registration', 'submit', 'order', 'transfer', 'preview']).parse(c.req.param('kind'))
+    const kind = z
+      .enum(['registration', 'submit', 'order', 'cancel', 'exits', 'transfer', 'preview'])
+      .parse(c.req.param('kind'))
     const body = await c.req.json()
     const authority = address(owner.parse(body).authority)
     const rpc = createSolanaRpc(up.config.rpcUrl)
@@ -420,16 +432,23 @@ export function foundation(
       })
     }
     check(hasAccounts(state), 'ACTIVATION_REQUIRED', 409)
-    const result =
-      kind === 'order'
+    const selected = kind === 'cancel' ? cancellation.parse(body) : undefined
+    const exits = kind === 'exits' ? exitRequest.parse(body) : undefined
+    if (exits && (exits.after.tp || exits.after.sl)) await loadBuilder(up)
+    const result = exits
+      ? await positionExits(up, state, exits)
+      : kind === 'order'
         ? await order(up, state, intentSchema.parse(body), loadBuilder)
         : {
             evidence: undefined,
+            cancellation: selected,
             account: { authority, traderPdaIndex: 0, traderSubaccountIndex: body.subaccountIndex },
             ...sdkInstructionBuilderResponse(
-              'transfer',
+              kind,
               'rise',
-              await funds(up, state, transfer.parse(body)),
+              selected
+                ? await cancelLimit(up, state, selected)
+                : await funds(up, state, transfer.parse(body)),
             ),
           }
     const { evidence, ...bundle } = result
@@ -439,7 +458,7 @@ export function foundation(
       bundle.instructions as RegisterIxInstruction[],
       lifetime,
       state.slot,
-      kind === 'order' ? 'order' : body.action === 'withdraw' ? 'withdraw' : 'transfer',
+      kind !== 'transfer' ? kind : body.action === 'withdraw' ? 'withdraw' : 'transfer',
     )
     bundle.instructions = instructions
     bundle.raw = { ...(bundle.raw as Record<string, unknown>), instructionCount: instructions.length }

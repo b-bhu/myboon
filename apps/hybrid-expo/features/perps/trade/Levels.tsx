@@ -167,7 +167,7 @@ export function Ruler({
   return (
     <View style={{ gap: 6, paddingTop: 6 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={s.label}>Price · USD</Text>
+        <Text style={s.label}>Price (USD)</Text>
         {!!mark && <Text style={s.label}>vs mark</Text>}
       </View>
       <GestureDetector gesture={pan}>

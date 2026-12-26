@@ -55,8 +55,8 @@ export default function DiscoveryScreen() {
   const clear = () => set({ ...o, filters: defaults, search: '' });
   const status = failed
     ? stale
-      ? 'Refresh failed · Stale catalog'
-      : 'Refresh failed · Cached markets'
+      ? 'Couldn’t refresh. Markets may be out of date.'
+      : 'Couldn’t refresh. Showing saved market data.'
     : stale
       ? 'Market catalog is stale'
       : rows.some((r) => r.stale)
@@ -116,7 +116,7 @@ export default function DiscoveryScreen() {
       </View>
       {!!filters.length ? (
         <View style={[s.row, s.summary]}>
-          <Text style={[s.caption, { flexShrink: 1 }]}>{filters.join(' · ')}</Text>
+          <Text style={[s.caption, { flexShrink: 1 }]}>{filters.join(', ')}</Text>
           <Pressable accessibilityRole="button" onPress={clear}>
             <Text style={s.link}>Clear</Text>
           </Pressable>
@@ -212,7 +212,7 @@ export default function DiscoveryScreen() {
                 />
               ))}
             </View>
-            <Text style={s.group}>Minimum volume · 24h</Text>
+            <Text style={s.group}>Minimum 24h volume</Text>
             <View style={s.wrap}>
               {[0, 10000, 100000, 1000000].map((minimum, i) => (
                 <Choice

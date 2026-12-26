@@ -120,7 +120,6 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
   const insets = useSafeAreaInsets();
   const scroll = useRef<ScrollView>(null);
   const heading = useRef<Text>(null);
-  const changes = useRef<View>(null);
   const previousPad = useRef<Field | null>(null);
   const positions = useRef<Record<string, number>>({});
   const [sheet, setSheet] = useState(428);
@@ -131,22 +130,20 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
   const [, render] = useReducer((v: number) => v + 1, 0);
   useLayoutEffect(() => session.start(render, true), [session]);
   const st = session.state;
-  const { draft: d, quote, final, stage } = st;
-  const busy = stage === 'pricing' || stage === 'building' || stage === 'signing';
-  const locked = busy || !!final || !!st.outcome || stage === 'blocked';
+  const { draft: d, stage } = st;
+  const busy = stage === 'building' || stage === 'signing';
+  const locked = busy || !!st.outcome || stage === 'blocked';
   const pending = stage === 'blocked' && /pending Phoenix|REFRESH PENDING/i.test(st.error ?? '');
   const progress =
     st.outcome === 'sending'
       ? 'Sending order…'
       : st.outcome === 'confirming'
         ? 'Confirming order…'
-        : stage === 'pricing'
-          ? 'Getting price…'
-          : stage === 'building'
-            ? 'Preparing order…'
-            : stage === 'signing'
-              ? 'Waiting for signature…'
-              : null;
+        : stage === 'building'
+          ? 'Preparing order…'
+          : stage === 'signing'
+            ? 'Waiting for signature…'
+            : null;
   const result =
     st.outcome === 'placed'
       ? 'Order placed'
@@ -154,20 +151,16 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
         ? 'Order failed'
         : st.outcome === 'unknown'
           ? 'Order status unknown'
-          : st.outcome === 'expired'
-            ? 'Order expired'
-            : pending
-              ? 'Previous request pending'
-              : null;
+          : pending
+            ? 'Previous request pending'
+            : null;
   const editing = !!fold || !!pad || sliding;
-  const eligible = active && !editing && (stage === 'ready' || (stage === 'final' && !!final?.changed));
+  const eligible = active && !editing && stage === 'ready';
   const limit = d.orderType === 'limit',
     long = d.side === 'long';
   const side = long ? 'Long' : 'Short';
   const tick = grid(m)?.tick ?? 1n;
-  const entry = limit
-    ? d[d.side]
-    : (final?.review.reference ?? st.reference ?? indicative(m.markPrice, tick));
+  const entry = limit ? d[d.side] : indicative(m.markPrice, tick);
   const amount = d[d.marginMode];
   const [inBase, setInBase] = useState(false);
   const replaceNumber = useRef(false);
@@ -190,17 +183,14 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
         : '$' + st.available.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const padText =
     pad === 'size'
-      ? 'Size · ' + unit + ' ' + sizeInput
+      ? 'Size (' + unit + ') ' + sizeInput
       : pad === 'limit'
         ? 'Limit ' + entry
         : pad
           ? (pad === 'takeProfit' ? 'TP ' : 'SL ') + d[pad].value + d[pad].unit
           : '';
-  const priceOf = (k: Leg) => (final ? (quote?.intent[k] ?? '') : trigger(d, k, entry, tick));
-  const summary = legs
-    .filter((k) => d[k].value)
-    .map((k) => (k === 'takeProfit' ? 'TP ' : 'SL ') + (priceOf(k) ? money(priceOf(k)) : 'check'))
-    .join(' · ');
+  const priceOf = (k: Leg) => trigger(d, k, entry, tick);
+  const summary = legs.filter((k) => d[k].value);
   function edit(patch: Partial<Draft>) {
     session.edit({ ...session.state.draft, ...patch });
   }
@@ -268,15 +258,7 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
     const prior = previousPad.current;
     previousPad.current = pad;
     requestAnimationFrame(() => {
-      if (final?.changed) {
-        const node = changes.current;
-        if (Platform.OS === 'web') node?.focus();
-        else {
-          const tag = findNodeHandle(node);
-          if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
-        }
-        scroll.current?.scrollToEnd({ animated: false });
-      } else if (pad || final || stage === 'blocked' || (st.notice && stage === 'editing' && !amount))
+      if (pad || stage === 'blocked' || (st.notice && stage === 'editing' && !amount))
         scroll.current?.scrollToEnd({ animated: false });
       else if (prior)
         scroll.current?.scrollTo({
@@ -284,7 +266,7 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
           animated: false,
         });
     });
-  }, [pad, final, stage, st.notice, amount, height]);
+  }, [pad, stage, st.notice, amount, height]);
 
   const chartHeight = Math.max(
     fontScale > 1.25 || levels.some((l) => money(l.value).length > 12) ? 224 : 124,
@@ -319,7 +301,7 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
             ? 'Enter size'
             : limit
               ? 'Limit ' + money(entry)
-              : 'Market · 0.5% max slippage';
+              : 'Market order with 0.5% max slippage';
   return (
     <ScrollView
       ref={scroll}
@@ -503,9 +485,29 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
               onPress={() => toggle('exit')}
             >
               <Text style={s.bold}>TP / SL</Text>
-              <Text style={[s.action, { flexShrink: 1 }]}>
-                {fold === 'exit' ? 'Done' : summary || 'Add +'}
-              </Text>
+              {fold === 'exit' || !summary.length ? (
+                <Text style={s.action}>{fold === 'exit' ? 'Done' : 'Add +'}</Text>
+              ) : (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    flexWrap: 'wrap',
+                    justifyContent: 'flex-end',
+                    gap: 10,
+                    flexShrink: 1,
+                  }}
+                >
+                  {summary.map((k) => {
+                    const price = priceOf(k);
+                    return (
+                      <Text key={k} style={s.action}>
+                        {k === 'takeProfit' ? 'TP ' : 'SL '}
+                        {price ? money(price) : 'check'}
+                      </Text>
+                    );
+                  })}
+                </View>
+              )}
             </Pressable>
             {fold === 'exit' && (
               <>
@@ -606,36 +608,6 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
                 {st.error}
               </Text>
             )}
-            {final?.changed && stage === 'final' && (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => void session.refresh('Order canceled.')}
-                style={[s.center, { minHeight: 40 }]}
-              >
-                <Text style={s.action}>Cancel order</Text>
-              </Pressable>
-            )}
-            {stage === 'final' && final?.changed && quote && (
-              <View
-                ref={changes}
-                accessible
-                focusable
-                accessibilityLiveRegion="assertive"
-                style={[s.panel, { paddingVertical: 8 }]}
-              >
-                <Text accessibilityRole="header" style={s.action}>
-                  Final terms changed · review again
-                </Text>
-                {Object.entries(final.review.rows)
-                  .filter(([k, v]) => quote.review.rows[k] !== v)
-                  .map(([k, v]) => (
-                    <Text key={k} style={[s.small, { color: ink }]}>
-                      {k} · was {quote.review.rows[k]}
-                      {'\n'}Now {v}
-                    </Text>
-                  ))}
-              </View>
-            )}
             {result ? (
               <Pressable
                 accessibilityRole="button"
@@ -655,23 +627,18 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
                   {result}
                 </Text>
                 <Text style={[s.small, { textAlign: 'center', color: st.outcome === 'placed' ? dark : ink }]}>
-                  {st.checkExits
-                    ? 'TP/SL unverified · Check positions'
-                    : st.outcome === 'unknown' || pending
-                      ? 'Check activity before trying again'
-                      : 'Tap to close'}
+                  {st.error && (st.outcome === 'unknown' || st.outcome === 'failed')
+                    ? st.error
+                    : st.checkExits
+                      ? 'Check your positions to verify TP/SL'
+                      : st.outcome === 'unknown' || pending
+                        ? 'Check activity before trying again'
+                        : 'Tap to close'}
                 </Text>
               </Pressable>
             ) : (
               <HoldToConfirm
-                label={
-                  progress ??
-                  (stage === 'blocked'
-                    ? 'Trading unavailable'
-                    : final?.changed
-                      ? 'Hold to accept revised ' + side
-                      : 'Hold to ' + side)
-                }
+                label={progress ?? (stage === 'blocked' ? 'Trading unavailable' : 'Hold to ' + side)}
                 busy={!!progress}
                 secondaryText={progress || stage === 'blocked' ? undefined : hint}
                 holdOnly
@@ -679,7 +646,7 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
                 intentKey={JSON.stringify([st.revision, stage, editing, active])}
                 eligible={eligible}
                 onConfirm={() => {
-                  if (eligible) void session.hold();
+                  if (eligible) void session.hold(entry);
                 }}
               />
             )}

@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { fixture, precision } from './fixtures';
+import { protectedFixture as fixture, precision } from './fixtures';
 import * as model from './model';
 import * as draft from '../trade/draft';
 import { tokens } from '../../../theme/tokens';
@@ -51,13 +51,28 @@ test('position rows show live P&L, link the market and gate closing on fresh acc
     let tree!: ReactTestRenderer;
     const listing = markets.get(p.symbol);
     const view = test.mock.fn();
-    const close = test.mock.fn();
+    const close = test.mock.fn(),
+      edit = test.mock.fn();
     const render = (now: number, stale = false) =>
-      React.createElement(PositionRow, { p, markets, now, stale, expanded: true, view, close });
+      React.createElement(PositionRow, {
+        p,
+        markets,
+        now,
+        stale,
+        expanded: true,
+        view,
+        close,
+        edit,
+        blocked: stale,
+      });
     act(() => {
       tree = create(render(1));
     });
     const pnl = p.long ? '+$15.00' : '+$10.00';
+    const editButton = () => tree.root.findByProps({ children: 'Edit TP/SL' }).parent!;
+    assert.equal(editButton().props.disabled, false);
+    editButton().props.onPress();
+    assert.equal(edit.mock.callCount(), 1);
     const closeButton = () => tree.root.findByProps({ children: 'Close position' }).parent!;
     assert.equal(tree.root.findAllByProps({ children: pnl }).length, 1);
     assert.equal(tree.root.findAllByProps({ accessibilityRole: 'adjustable' }).length, 0);
@@ -70,6 +85,7 @@ test('position rows show live P&L, link the market and gate closing on fresh acc
     assert.equal(tree.root.findAllByProps({ children: pnl }).length, 0);
     act(() => tree.update(render(1, true)));
     assert.equal(closeButton().props.disabled, true);
+    assert.equal(editButton().props.disabled, true);
     assert.equal(tree.root.findAllByProps({ children: pnl }).length, 0);
     act(() => tree.unmount());
   }

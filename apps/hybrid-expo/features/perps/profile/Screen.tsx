@@ -1,3 +1,4 @@
+import { useCancelLimit } from './useCancelLimit';
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import {
   AppState,
@@ -25,14 +26,13 @@ import { account, useRead, useMarkets, useHistory, type Source } from './reads';
 import { totals, withdrawal, rows, type Position, type Listing } from './model';
 import { Note, Action, Stats, s, tone, usd, usePalette, mask, Palette, useSystemPalette } from './ui';
 import { History, Orders } from './Activity';
+import { ExitSheet } from './ExitSheet';
 import { CloseSheet } from './CloseSheet';
 import { PositionRow } from './Positions';
 import { FirstTrade } from './FirstTrade';
-import { Trading } from './Trading';
 import { accountAction } from '../accountAction';
 import { AccountSetup } from '../AccountSetup';
 import { Move, useBusy } from './Move';
-import type { Range } from './contract';
 
 function valid(address: string | null) {
   try {
@@ -171,7 +171,7 @@ function Risk({ values, hidden }: { values: ReturnType<typeof totals>; hidden: b
     <View style={{ gap: 8 }}>
       <Stats
         items={[
-          ['Available', hidden ? mask : usd(available)],
+          ['Available (cross)', hidden ? mask : usd(available)],
           ['Margin used', hidden ? mask : usd(margin)],
           ['Leverage', hidden ? mask : leverage === null ? '—' : leverage.toFixed(2) + '×'],
         ]}
@@ -198,7 +198,10 @@ function Risk({ values, hidden }: { values: ReturnType<typeof totals>; hidden: b
           {hidden ? mask : usd(unrealized, true)}
         </Text>
       </View>
-      <Note>Portfolio 0 · Available is cross margin · Gross exposure {hidden ? mask : usd(exposure)}</Note>
+      <View style={s.line}>
+        <Note>Gross exposure</Note>
+        <Text style={[s.bold, { color: hidden ? c.muted : c.text }]}>{hidden ? mask : usd(exposure)}</Text>
+      </View>
     </View>
   );
 }
@@ -222,8 +225,7 @@ function Profile({
     insets = useSafeAreaInsets(),
     small = width < 360;
   const [hidden, toggle] = useBalancePrivacy();
-  const [tab, select] = useState(0),
-    [period, choose] = useState<Range>('1D');
+  const [tab, select] = useState(0);
   const [epoch, set] = useState(0),
     refresh = () => set((n) => n + 1);
   const [now, update] = useState(Date.now);
@@ -235,6 +237,7 @@ function Profile({
     const listener = AppState.addEventListener('change', (state) => setForeground(state === 'active'));
     return () => listener.remove();
   }, []);
+  const [editing, setEditing] = useState<Position | null>(null);
   const [closing, setClosing] = useState<{ p: Position; listing: Listing } | null>(null);
   const [setup, setSetup] = useState(false);
   const enabled = focused && foreground && !move && !closing && !setup;
@@ -278,33 +281,45 @@ function Profile({
     }
   }, [expanded, positions]);
   const expired = read.at !== undefined && (Date.now() - read.at >= accountLifetime || Date.now() < read.at);
-  const retry = read.retry;
+  const { retry, renew } = read;
   const closeMove = useCallback(() => {
     lock.current = false;
     open(null);
   }, []);
   const stickyHeight = useRef(49);
+  // Renew before expiry so a normal background read never blanks a valid snapshot.
+  const due = read.at !== undefined && (now - read.at >= 20000 || expired);
   const previousEnabled = useRef(enabled);
   useEffect(() => {
     // Enabling useRead already starts a request in its layout effect.
     const resumed = enabled && !previousEnabled.current;
     previousEnabled.current = enabled;
-    if (enabled && !resumed && expired && !read.loading && !read.failed) retry();
-  }, [enabled, expired, read.loading, read.failed, retry]);
-  const stale = !!(expired || read.failed || read.loading || !enabled);
-  const blocked = stale || busy || data?.status !== 'ready' || data.pending !== null;
+    if (enabled && !resumed && due && !read.loading && !read.failed) renew();
+  }, [enabled, due, read.loading, read.failed, renew]);
+  const stale = !!(expired || read.failed || (read.loading && !read.background) || !enabled);
+  const cancellation = useCancelLimit(owner, refresh, focused && !hidden && !move && !closing && !setup);
+  const blocked =
+    !!cancellation.running || stale || busy || data?.status !== 'ready' || data.pending !== null;
   const reason = !blocked && data ? withdrawal(data) : null;
   const count = [positions.length, orders.some((o) => o.state === 'unknown') ? '?' : orders.length];
   const values = data && totals(data);
   const funded = flat && history.noTrades && (values?.equity ?? 0) > 0 && values?.available != null;
-  const showPerformance = !funded && !checking;
+  const showRisk = !funded && !checking;
   const available = values?.available;
+  const balanceUsd = funded ? available : values?.equity;
   const balance =
-    funded && available != null
-      ? available > 0 && available < 0.01
+    balanceUsd != null && balanceUsd >= 0
+      ? balanceUsd > 0 && balanceUsd < 0.01
         ? '<$0.01'
-        : '$' + available.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-      : usd(values?.equity ?? null);
+        : '$' + balanceUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : usd(balanceUsd ?? null);
+  const idle =
+    flat &&
+    !orders.length &&
+    values?.margin === 0 &&
+    values.exposure === 0 &&
+    values.available === values.equity &&
+    values.unrealized === 0;
   const depositReceived = funded && history.rows[0]?.type === 'deposit';
   function view(m: Listing) {
     if (!m.route) return;
@@ -367,7 +382,7 @@ function Profile({
     const deposit = action === 'Deposit to trade';
     const pending = action === 'Check registration status';
     const activation = data?.status === 'activation_required';
-    const disabled = !!read.loading || busy || !!move || setup;
+    const disabled = (!!read.loading && (!read.background || expired)) || busy || !!move || setup;
     return (
       <>
         <ScrollView
@@ -527,9 +542,7 @@ function Profile({
           offset.current = e.nativeEvent.contentOffset.y;
         }}
         scrollEventThrottle={16}
-        refreshControl={
-          <RefreshControl refreshing={!!read.loading && !!data} onRefresh={refresh} tintColor={c.text} />
-        }
+        refreshControl={<RefreshControl refreshing={false} onRefresh={refresh} tintColor={c.text} />}
       >
         <View
           onLayout={(e) => {
@@ -618,13 +631,12 @@ function Profile({
             </Pressable>
           )}
           {hidden && <Note>Show balances to use Move</Note>}
-          {read.loading && <Note>Refreshing account…</Note>}
           {read.failed && (
             <Action
               label={
                 data && !hidden
-                  ? 'Stale account · ' + Math.max(0, Math.floor((now - read.at!) / 1000)) + 's old · Retry'
-                  : 'Account unavailable · Retry'
+                  ? 'Updated ' + Math.max(0, Math.floor((now - read.at!) / 1000)) + 's ago. Retry'
+                  : 'Account unavailable. Retry'
               }
               onPress={read.retry}
             />
@@ -633,21 +645,20 @@ function Profile({
             <>
               {data.status === 'restricted' && (
                 <>
-                  <Note>Account restricted · Read only</Note>
+                  <Note>This account is read-only</Note>
                   <Action
                     label="Open Phoenix in Wallet"
                     onPress={() => router.navigate({ pathname: '/', params: { openApp: 'phoenix' } })}
                   />
                 </>
               )}
-              {!!data.pending && <Note>Pending Phoenix request · Refresh to check status</Note>}
+              {!!data.pending && <Note>Refresh to check your pending request</Note>}
               {data.status === 'ready' && data.equityUsd === 0 && <Note>Zero equity</Note>}
               {busy && <Note>Wallet busy</Note>}
               {!!reason && <Note>{reason}</Note>}
             </>
           )}
-          {showPerformance && <Trading key={period} {...{ period, choose, owner, enabled, epoch, hidden }} />}
-          {showPerformance && values && data?.accounts && <Risk {...{ values, hidden }} />}
+          {showRisk && !idle && values && data?.accounts && <Risk {...{ values, hidden }} />}
         </View>
         <View
           onLayout={(e) => {
@@ -742,7 +753,7 @@ function Profile({
             <Note>{read.loading ? 'Loading…' : 'Account data unavailable'}</Note>
           ) : (
             <>
-              {stale && <Note>Last known account · Refresh for current values</Note>}
+              {stale && enabled && !read.loading && <Note>Refresh to see your current balance</Note>}
               {funded && (tab === 0 || !orders.length) ? (
                 <FirstTrade
                   orders={tab === 1}
@@ -750,13 +761,15 @@ function Profile({
                   explore={() => router.dismissTo('/markets/phoenix')}
                 />
               ) : tab === 1 ? (
-                <Orders {...{ orders, markets }} />
+                <Orders {...{ orders, markets, cancellation, blocked }} />
               ) : positions.length ? (
                 positions.map((p) => (
                   <PositionRow
                     key={p.key}
                     {...{ p, markets, now, stale, view, reveal }}
                     expanded={p.key === expanded}
+                    edit={() => setEditing(p)}
+                    blocked={blocked}
                     close={(listing) => setClosing({ p, listing })}
                     toggle={() => {
                       expand(expanded === p.key ? null : p.key);
@@ -770,6 +783,17 @@ function Profile({
           )}
         </View>
       </ScrollView>
+      {editing && focused && !hidden && (
+        <ExitSheet
+          p={editing}
+          current={positions.find((pos) => pos.key === editing.key)}
+          {...{ owner, markets, now, blocked }}
+          dismiss={(submitted) => {
+            setEditing(null);
+            if (submitted) retry();
+          }}
+        />
+      )}
       {closing && focused && !hidden && <CloseSheet {...closing} dismiss={() => setClosing(null)} />}
       {move && (
         <Move

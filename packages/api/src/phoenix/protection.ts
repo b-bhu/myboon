@@ -29,6 +29,29 @@ function safe(n: bigint) {
   check(n > 0n && n <= BigInt(Number.MAX_SAFE_INTEGER), 'PRICE_RANGE')
   return Number(n)
 }
+export function verifiedMark(mark: ProtectionMark | undefined, symbol: string, head: number) {
+  const now = Date.now()
+  const freshTime = (ms: number) => Number.isSafeInteger(ms) && ms <= now && now - ms <= 10000
+  check(
+    mark?.markPrice &&
+      mark.markPrice > 0 &&
+      Number.isFinite(mark.markPrice) &&
+      mark.symbol === symbol &&
+      freshTime(mark.receivedAt) &&
+      freshTime(mark.sourceMs) &&
+      mark.sourceMs <= mark.receivedAt &&
+      Number.isSafeInteger(mark.batchSlot) &&
+      Number.isSafeInteger(mark.markSlot) &&
+      mark.markSlot > 0 &&
+      mark.markSlot <= mark.batchSlot &&
+      mark.batchSlot - mark.markSlot <= 32 &&
+      Math.abs(head - mark.batchSlot) <= 32 &&
+      Math.abs(head - mark.markSlot) <= 32,
+    'MARK_UNAVAILABLE',
+    503,
+  )
+  return mark.markPrice
+}
 export function entry(i: Intent, m: ExchangeMarketSnapshot, top: number) {
   const unit = BigInt(m.tickSize) * 10n ** BigInt(m.baseLotsDecimals + 12)
   function parse(value: string | number) {
@@ -95,27 +118,7 @@ export function entry(i: Intent, m: ExchangeMarketSnapshot, top: number) {
         const beyond = (value: bigint) => (greater ? trigger * unit > value : trigger * unit < value)
         check(beyond((tp ? cap : ref) * unit), 'EXIT_PRICE')
         if (active) {
-          const now = Date.now()
-          const freshTime = (ms: number) => Number.isSafeInteger(ms) && ms <= now && now - ms <= 10000
-          check(
-            mark?.markPrice &&
-              mark.markPrice > 0 &&
-              Number.isFinite(mark.markPrice) &&
-              mark.symbol === i.symbol &&
-              freshTime(mark.receivedAt) &&
-              freshTime(mark.sourceMs) &&
-              mark.sourceMs <= mark.receivedAt &&
-              Number.isSafeInteger(mark.batchSlot) &&
-              Number.isSafeInteger(mark.markSlot) &&
-              mark.markSlot > 0 &&
-              mark.markSlot <= mark.batchSlot &&
-              mark.batchSlot - mark.markSlot <= 32 &&
-              Math.abs(head - mark.batchSlot) <= 32 &&
-              Math.abs(head - mark.markSlot) <= 32,
-            'MARK_UNAVAILABLE',
-            503,
-          )
-          check(beyond(decimal(mark.markPrice)), 'EXIT_MARK')
+          check(beyond(decimal(verifiedMark(mark, i.symbol, head))), 'EXIT_MARK')
         }
         const toleranceBps = tp ? 25 : 1000
         check(!buy || trigger > 1n, 'PRICE_RANGE')

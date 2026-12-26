@@ -1,5 +1,4 @@
 import type { Snapshot } from '../trade/review';
-import type { Period } from '../../wallet/token-history';
 type Capabilities = { capabilities: { withdrawCollateral?: { immediate: boolean } } };
 type Amount = { ui: string };
 type Trigger = {
@@ -64,22 +63,10 @@ export type Account = Pick<Snapshot, 'version' | 'authority' | 'head' | 'traderP
   capabilities?: Capabilities;
   withdrawalsAvailable?: boolean;
 };
-export type Range = Exclude<Period, '1Y'>;
 export type Coverage = {
   status: 'complete' | 'partial' | 'empty';
   reasons: string[];
   flight: { reasons: string[] };
-};
-type Point = { timestamp: number; pnlUsd: string; verifiedAdditionalFlightCostUsd: string | null };
-export type Performance = {
-  period: Range;
-  scope: 'authority';
-  effective: { start: number | null; end: number | null };
-  asOf: number | null;
-  baseline: string;
-  points: Point[];
-  summary: Point | null;
-  coverage: Coverage;
 };
 export type EventRow = {
   id: string;

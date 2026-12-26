@@ -81,7 +81,7 @@
     if(!button)return;
     const d=button.dataset;
     if(d.back!==undefined) return !current||deep?back():markets();
-    if(d.profile!==undefined) return location.href='wallet.html?app=phoenix&pull=1';
+    if(d.profile!==undefined) return location.href='phoenix.mock.html#profile';
     if(d.symbol)current=rows.find(m=>m.symbol===d.symbol);
     else if(d.mode)mode=d.mode;
     else if(d.range)range=d.range;

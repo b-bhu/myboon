@@ -199,7 +199,7 @@ function Detail({
               </Text>
               {inspection ? (
                 <Text style={s.caption}>
-                  Trade · {new Date(inspection.time).toISOString().slice(0, 16).replace('T', ' ')} UTC
+                  Trade at {new Date(inspection.time).toISOString().slice(0, 16).replace('T', ' ')} UTC
                 </Text>
               ) : (
                 <Text

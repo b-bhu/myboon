@@ -39,6 +39,10 @@ Each tab has its own identity and structure; components are shared.
 - **Per-app hint colour:** one theme (ours); one small hint colour per integrated app, taken from the app's own look (the one exception to the tokens-only rule above). Two or three small places per screen — a dot, a mark, the user's own range on charts — never on buttons, never on borders. Meteora's is orange (`METEORA_COLORS.hint`); other apps get theirs later.
 
 ## 2. Typography
+
+**UI copy and metadata**
+Never join fragments with dots or bullets in UI copy, including mockups. Write a short phrase when the words belong together. For separate facts, use spacing, alignment or labeled rows. Keep the position direction and leverage together, show the margin mode separately, and align each order price with its label.
+
 - Text: system font (Roboto on Android). No custom font.
 - Numbers (prices, balances, %): monospace.
 - Small labels and timestamps: monospace, uppercase, 1px letter spacing, `faint`.

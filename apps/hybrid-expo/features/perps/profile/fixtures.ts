@@ -75,11 +75,6 @@ export function fixture(authority: string): Account {
 }
 export const precision = { baseLotsDecimals: 2, rawTickSize: 2500, tickSize: null };
 export const midnight = Date.UTC(2026, 0, 1);
-export const timeline = ['0', '-2.25', '4.60'].map((pnlUsd, i) => ({
-  pnlUsd,
-  timestamp: midnight + [0, 1, 10][i] * 60000,
-  verifiedAdditionalFlightCostUsd: null,
-}));
 export const events: EventRow[] = [
   {
     id: 'a',
@@ -118,3 +113,20 @@ export const events: EventRow[] = [
     subaccountIndex: 0,
   },
 ];
+export function protectedFixture(authority: string) {
+  const account = fixture(authority);
+  for (const child of account.accounts!)
+    for (const group of [...child.positions, ...child.triggers]) {
+      const [tp] = group.takeProfitTriggers,
+        [sl] = group.stopLossTriggers;
+      group.conditionalTakeProfitTriggers = [
+        { status: 'active', conditionalTakeProfitId: '7', trigger: { ...tp.trigger, usePercent: true } },
+      ];
+      group.conditionalStopLossTriggers = [
+        { status: 'active', conditionalStopLossId: '7', trigger: { ...sl.trigger, usePercent: true } },
+      ];
+      group.takeProfitTriggers = [];
+      group.stopLossTriggers = [];
+    }
+  return account;
+}
