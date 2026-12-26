@@ -92,6 +92,7 @@ const meta = new Map([
 ]);
 
 type Input = {
+  poolDetails?: import('../app-view/useMeteoraPoolsMeta').PoolDetailStatus;
   snapshot?: WalletSummary;
   pools?: typeof meta;
   items?: Holding[];
@@ -233,6 +234,8 @@ function load(initial: Input = {}) {
       'View',
       null,
       React.createElement(AssetHoldings as React.ComponentType<Record<string, unknown>>, {
+        poolDetails: input.poolDetails,
+        toggle: (id: string) => pins.push(id),
         summary: snapshot,
         model,
         profile: { open: (origin: string) => opened.push(origin) },
@@ -531,6 +534,23 @@ test('retry after source loss never reselects even when the same venue recovers'
   l.press('Phoenix');
   l.press('Move');
   assert.equal(l.moves[0].from, 'phoenix');
+});
+
+test('pending and failed liquidity keep the aggregate once and separate Retry from pinning', () => {
+  let retries = 0;
+  const l = load({ pools: new Map(), poolDetails: { state: 'loading' } });
+  assert.match(l.output(), /Loading Meteora token details… · \$140.00/);
+  assert.doesNotMatch(l.output(), /Retry pool|Unmatched coverage|token split unavailable/);
+  l.update({ poolDetails: { state: 'failed', retry: () => retries++ } });
+  assert.equal(l.output().match(/\$140\.00/g)?.length, 1);
+  assert.equal(l.button('Retry pool details').props.accessibilityRole, 'button');
+  l.press('Retry pool details');
+  assert.equal(retries, 1);
+  assert.deepEqual(l.pins, []);
+  l.press('Meteora token details unavailable');
+  assert.deepEqual(l.pins, ['meteora']);
+  l.update({ hidden: true, poolDetails: { state: 'failed', retry: () => retries++ } });
+  assert.doesNotMatch(l.output(), /Retry pool|140\.00|305\.28/);
 });
 
 test('unpriced wallet held alongside valued positions does not gain a chart valuation', () => {
