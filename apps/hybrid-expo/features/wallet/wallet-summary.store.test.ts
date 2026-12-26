@@ -7,6 +7,11 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { walletSummaryFixture } from '@myboon/shared/wallet-summary';
+import { mapWalletSummaryApps } from './wallet-summary.mapping';
+import { portfolioScope } from './wallet.totals';
+import { walletSourcesFromSummary } from './wallet-sources-from-summary';
+import { phoenixCash } from './phoenix-cash';
 
 import {
   WALLET_SUMMARY_FRESH_MS,
@@ -131,7 +136,7 @@ test('one request per pair: a screen mounting in flight shares it, and every scr
     assert.ok(h.fetch.calls[0]!.url.includes('evm=EvmB'));
     assert.equal(store.get(key).loading, true);
 
-    h.fetch.calls[0]!.resolve(okResponse({ totals: { totalUsd: 19.3 } }));
+    h.fetch.calls[0]!.resolve(okResponse({ solana: 'SolA', evm: 'EvmB', totals: { totalUsd: 19.3 } }));
     await settle();
 
     const record = store.get(key);
@@ -152,7 +157,7 @@ test('a screen mounting reuses a held answer younger than the cache; older ones 
   try {
     const key = walletSummaryPairKey('SolA', 'EvmB');
     store.request(key, 'SolA', 'EvmB');
-    h.fetch.calls[0]!.resolve(okResponse({ totals: { totalUsd: 19.3 } }));
+    h.fetch.calls[0]!.resolve(okResponse({ solana: 'SolA', evm: 'EvmB', totals: { totalUsd: 19.3 } }));
     await settle();
     assert.equal(h.fetch.calls.length, 1);
 
@@ -166,13 +171,13 @@ test('a screen mounting reuses a held answer younger than the cache; older ones 
     store.request(key, 'SolA', 'EvmB');
     assert.equal(h.fetch.calls.length, 2);
     assert.equal(store.get(key).loading, true);
-    h.fetch.calls[1]!.resolve(okResponse({ totals: { totalUsd: 19.31 } }));
+    h.fetch.calls[1]!.resolve(okResponse({ solana: 'SolA', evm: 'EvmB', totals: { totalUsd: 19.31 } }));
     await settle();
 
     // A retry never reuses freshness, even a second after a good answer.
     store.retry(key, 'SolA', 'EvmB');
     assert.equal(h.fetch.calls.length, 3);
-    h.fetch.calls[2]!.resolve(okResponse({ totals: { totalUsd: 19.32 } }));
+    h.fetch.calls[2]!.resolve(okResponse({ solana: 'SolA', evm: 'EvmB', totals: { totalUsd: 19.32 } }));
     await settle();
     assert.equal(totalUsd(store.get(key)), 19.32);
   } finally {
@@ -186,7 +191,7 @@ test('a different address pair gets its own cleared record; the empty pair never
   try {
     const ab = walletSummaryPairKey('SolA', 'EvmB');
     store.request(ab, 'SolA', 'EvmB');
-    h.fetch.calls[0]!.resolve(okResponse({ totals: { totalUsd: 19.3 } }));
+    h.fetch.calls[0]!.resolve(okResponse({ solana: 'SolA', evm: 'EvmB', totals: { totalUsd: 19.3 } }));
     await settle();
     assert.equal(totalUsd(store.get(ab)), 19.3);
 
@@ -199,7 +204,7 @@ test('a different address pair gets its own cleared record; the empty pair never
     assert.equal(h.fetch.calls.length, 2);
     assert.ok(h.fetch.calls[1]!.url.includes('solana=SolC'));
     assert.ok(!h.fetch.calls[1]!.url.includes('evm='));
-    h.fetch.calls[1]!.resolve(okResponse({ totals: { totalUsd: 4 } }));
+    h.fetch.calls[1]!.resolve(okResponse({ solana: 'SolC', totals: { totalUsd: 4 } }));
     await settle();
     assert.equal(totalUsd(store.get(solOnly)), 4);
 
@@ -223,7 +228,7 @@ test('a failed refetch keeps the held summary; the retried good answer replaces 
   try {
     const key = walletSummaryPairKey('SolA', 'EvmB');
     store.request(key, 'SolA', 'EvmB');
-    h.fetch.calls[0]!.resolve(okResponse({ totals: { totalUsd: 19.3 } }));
+    h.fetch.calls[0]!.resolve(okResponse({ solana: 'SolA', evm: 'EvmB', totals: { totalUsd: 19.3 } }));
     await settle();
     const held = store.get(key).summary;
 
@@ -241,7 +246,7 @@ test('a failed refetch keeps the held summary; the retried good answer replaces 
 
     // A good refetch clears the error and becomes the new held summary.
     store.retry(key, 'SolA', 'EvmB');
-    h.fetch.calls[2]!.resolve(okResponse({ totals: { totalUsd: 19.31 } }));
+    h.fetch.calls[2]!.resolve(okResponse({ solana: 'SolA', evm: 'EvmB', totals: { totalUsd: 19.31 } }));
     await settle();
     const good = store.get(key);
     assert.notEqual(good.summary, held);
@@ -268,7 +273,7 @@ test('a wallet-changed notification refetches at once and once more 16 seconds l
   try {
     const key = walletSummaryPairKey('SolA', 'EvmB');
     store.request(key, 'SolA', 'EvmB');
-    h.fetch.calls[0]!.resolve(okResponse({ totals: { totalUsd: 19.3 } }));
+    h.fetch.calls[0]!.resolve(okResponse({ solana: 'SolA', evm: 'EvmB', totals: { totalUsd: 19.3 } }));
     await settle();
     assert.equal(h.bus.listeners.length, 1, 'the store listens on the wallet-changed bus');
 
@@ -286,7 +291,7 @@ test('a wallet-changed notification refetches at once and once more 16 seconds l
     pending = h.timers.pending();
     assert.equal(pending.length, 1);
 
-    h.fetch.calls[1]!.resolve(okResponse({ totals: { totalUsd: 21.5 } }));
+    h.fetch.calls[1]!.resolve(okResponse({ solana: 'SolA', evm: 'EvmB', totals: { totalUsd: 21.5 } }));
     await settle();
     assert.equal(totalUsd(store.get(key)), 21.5);
 
@@ -295,7 +300,7 @@ test('a wallet-changed notification refetches at once and once more 16 seconds l
     h.timers.fire(h.timers.pending()[0]!);
     assert.equal(h.fetch.calls.length, 3);
     assert.equal(store.get(key).loading, true);
-    h.fetch.calls[2]!.resolve(okResponse({ totals: { totalUsd: 21.6 } }));
+    h.fetch.calls[2]!.resolve(okResponse({ solana: 'SolA', evm: 'EvmB', totals: { totalUsd: 21.6 } }));
     await settle();
     assert.equal(totalUsd(store.get(key)), 21.6);
 
@@ -312,7 +317,7 @@ test('a wallet-changed refetch bypasses a fresh held answer; dispose clears ever
   try {
     const key = walletSummaryPairKey('SolA', 'EvmB');
     store.request(key, 'SolA', 'EvmB');
-    h.fetch.calls[0]!.resolve(okResponse({ totals: { totalUsd: 19.3 } }));
+    h.fetch.calls[0]!.resolve(okResponse({ solana: 'SolA', evm: 'EvmB', totals: { totalUsd: 19.3 } }));
     await settle();
 
     // The answer is seconds old, yet a confirmed mutation refetches at once.
@@ -347,10 +352,67 @@ test('last subscriber leaving retires pending reads and refreshes for an old ide
   store.subscribe(key,()=>{});
   store.request(key,'A',null);
   assert.equal(h.fetch.calls.length,2);
-  h.fetch.calls[1]!.resolve(okResponse({totals:{totalUsd:42}}));
+  h.fetch.calls[1]!.resolve(okResponse({solana:'A',totals:{totalUsd:42}}));
   await settle();
-  h.fetch.calls[0]!.resolve(okResponse({totals:{totalUsd:10}}));
+  h.fetch.calls[0]!.resolve(okResponse({solana:'A',totals:{totalUsd:10}}));
   await settle();
   assert.equal(totalUsd(store.get(key)),42);
   store.dispose();
+});
+
+test('the store publishes only the requested pair and counts signed Phoenix equity once on both wires', async () => {
+  const h = makeHarness();
+  const store = createWalletSummaryStore(h.deps);
+  const snapshot = structuredClone(walletSummaryFixture);
+  const { phoenix, ...others } = snapshot.apps;
+  const otherTotal = (others.spot.valueUsd ?? 0) + (others.meteora.valueUsd ?? 0);
+  const key = walletSummaryPairKey('SolA', null);
+  const read = async (body: Record<string, unknown>) => {
+    store.retry(key, 'SolA', null);
+    h.fetch.calls.at(-1)!.resolve(okResponse(body));
+    await settle();
+    return store.get(key);
+  };
+  const legacy = { ...snapshot, solana: 'SolA', evm: null };
+  try {
+    const first = await read(legacy);
+    assert.equal(first.error, null);
+    assert.equal(phoenixCash(first.summary), null);
+    for (const valueUsd of [12, -4]) {
+      const payload = { ...legacy, evm: undefined };
+      phoenix.valueUsd = valueUsd;
+      Object.assign(phoenix.summary!, {
+        equityUsd: valueUsd, quoteCollateralUsdc: 11, withdrawableUsdc: 2.5,
+        collateralUsd: null, unrealizedPnlUsd: valueUsd - 11, availableMarginUsd: 6,
+      });
+      const record = await read(payload);
+      assert.equal(record.error, null);
+      assert.equal(phoenixCash(record.summary), 2.5);
+      const mapped = mapWalletSummaryApps(record.summary!);
+      const { totals } = portfolioScope('SolA', null, record.summary, walletSourcesFromSummary(mapped, 'loading'), mapped);
+      assert.ok(Math.abs(totals.totalUsd! - (otherTotal + valueUsd)) < 1e-8);
+      for (const wrong of [{ solana: 'SolB' }, { solana: undefined }, { evm: 'other' }]) {
+        const failed = await read({ ...payload, ...wrong });
+        assert.ok(failed.error);
+        assert.equal(failed.summary, record.summary);
+      }
+    }
+    const both = walletSummaryPairKey('SolA', 'EvmB');
+    store.request(both, 'SolA', 'EvmB');
+    h.fetch.calls.at(-1)!.resolve(okResponse(legacy));
+    await settle();
+    assert.equal(store.get(both).summary, null);
+    assert.ok(store.get(both).error);
+    const evmOnly = walletSummaryPairKey(null, 'EvmB');
+    store.request(evmOnly, null, 'EvmB');
+    h.fetch.calls.at(-1)!.resolve(okResponse({
+      ...legacy, solana: null, evm: 'evmb',
+      apps: { ...others, phoenix: { status: 'not_connected', valueUsd: null, summary: null } },
+    }));
+    await settle();
+    assert.equal(store.get(evmOnly).error, null);
+    assert.deepEqual(store.get(evmOnly).summary?.apps.polymarket, others.polymarket);
+  } finally {
+    store.dispose();
+  }
 });

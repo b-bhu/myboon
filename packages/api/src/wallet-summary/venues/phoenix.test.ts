@@ -2,17 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createPhoenixConfig, createPhoenixUpstream } from '../../phoenix/index.js'
 import { createWalletSummaryRoutes } from '../routes.js'
-import { createWalletSummaryService } from '../service.js'
+import { snapshot } from '../../phoenix/accounts.js'
+import { checkWithdrawal } from '../../phoenix/foundation.js'
+import { APP_FAILED_ERROR, createWalletSummaryService } from '../service.js'
 import { createPhoenixPositionsReader, createPhoenixVenue, toPhoenixPositionDetails } from './phoenix.js'
 
-// getPhoenixTraderState (the shared trader-state reader, #727) takes its
-// upstream by option (#831); pin the base so the tests never depend on a
-// developer's environment. The tests stub globalThis.fetch, so no request
-// leaves the process. The legacy trader-state call and the optional v1 call
-// go to distinct paths; the v1 answer below is a 404 every time, which the
-// reader swallows (triggerSource stays 'legacy').
-const phoenixVenue = createPhoenixVenue(createPhoenixUpstream(createPhoenixConfig({ apiBase: 'https://phoenix.test' })))
-
+const upstream = createPhoenixUpstream(createPhoenixConfig({ apiBase: 'https://phoenix.test' }))
 const WALLET = '7iNJ7CLNT8UBPANxkkrsURjzaktbomCVa93N1sKcVo9C'
 const WALLET_EMPTY = 'DjVE6JNiYqPL2QXyCUUh8rNjHrbz9hXHNYt99MQ59qw1'
 const WALLET_DOWN = 'EYj9xKw6ZszwpyNibHY7JD5o3QgTVrSdcBp1fMJhrR9o'
@@ -32,8 +27,7 @@ function stubFetch(handler: (url: URL) => Response): { calls: URL[]; restore: ()
 
 const legacyPath = (address: string) => `/trader/${encodeURIComponent(address)}/state`
 
-// Two traders on the same wallet: portfolioValue, collateralBalance and
-// unrealizedPnl are summed across both, matching what the phone shows.
+// Legacy fixtures belong to the independent detail endpoint only.
 const TRADER_A = {
   traderPdaIndex: 0,
   traderSubaccountIndex: 0,
@@ -59,75 +53,199 @@ const TRADER_B = {
   ],
 }
 
-test('several traders are summed into one slot, with the position list', async () => {
-  const { calls, restore } = stubFetch((url) => {
-    if (url.pathname === legacyPath(WALLET)) {
-      return Response.json({ slot: 100, slotIndex: 1, traders: [TRADER_A, TRADER_B] })
-    }
-    return new Response('not found', { status: 404 })
+function portfolio() {
+  const usd = (n: number) => ({ ui: String(n) })
+  const row = (subaccountIndex: number, cash: number, pnl: number, withdraw: number, im: number) => ({
+    subaccountIndex, collateral: String(cash * 1e6), orders: [], triggers: [], splines: [],
+    cooldownStatus: { lastDepositSlot: 90, cooldownPeriodInSlots: 10 },
+    positions: [] as Array<{ symbol: string; basePositionLots: string; basePositionUnits?: string; virtualQuotePositionLots: string }>,
+    margin: {
+      positions: {} as Record<string, { positionValue: { ui: string } }>,
+      portfolioValue: usd(cash + pnl), unrealizedPnl: usd(pnl),
+      withdrawableQuoteCollateral: usd(withdraw), effectiveCollateral: usd(cash + pnl), initialMargin: usd(im),
+    },
   })
+  const cross = row(0, 8, 1, 2.5, 3)
+  const child = row(1, 3, 0, 3, 0)
+  cross.positions.push({ symbol: 'BTC', basePositionLots: '-10', basePositionUnits: '-0.001', virtualQuotePositionLots: '41000000' })
+  cross.margin.positions.BTC = { positionValue: usd(-40) }
+  const capabilities = { state: 'active', capabilities: { withdrawCollateral: { immediate: true } } }
+  const raw = {
+    authority: WALLET, traderPdaIndex: 0, slot: 100, slotIndex: 1,
+    snapshot: { subaccounts: [child, cross], capabilities },
+  }
+  const state = (mode: 'strict' | 'wallet' = 'strict') => ({
+    ...snapshot(raw as unknown as Parameters<typeof snapshot>[0], WALLET, 100, mode),
+    traderPda: WALLET, withdrawalsAvailable: true,
+  })
+  const venue = createPhoenixVenue(upstream, async (up, authority, mode) => {
+    assert.equal(up, upstream)
+    assert.equal(authority, WALLET)
+    return state(mode)
+  })
+  const read = async () => (await venue.fetch(context(WALLET))).summary!
+  return { raw, cross, child, state, capabilities, venue, read }
+}
 
+test('V2 equity agrees with Profile, independent of order, preview units and legacy availability', async () => {
+  const { raw, cross, state, venue } = portfolio()
+  const { calls, restore } = stubFetch(() => new Response('legacy offline', { status: 502 }))
   try {
-    const slot = await phoenixVenue.fetch(context(WALLET))
-
-    assert.deepEqual(
-      calls.map((url) => url.pathname).sort(),
-      [legacyPath(WALLET), `/v1/trader/state/${WALLET}`].sort(),
-    )
-
-    assert.equal(slot.status, 'ok')
-    assert.equal(slot.error, undefined)
-    assert.equal(slot.valueUsd, 1751)
-    assert.deepEqual(slot.summary, {
-      equityUsd: 1751,
-      collateralUsd: 1250,
-      unrealizedPnlUsd: 10.25,
-      positionCount: 2,
-      positions: [
-        // Sorted by absolute notional, like the phone's position list.
-        { symbol: 'BTC-PERP', size: 0.5, unrealizedPnlUsd: -2.25 },
-        { symbol: 'SOL-PERP', size: 2.5, unrealizedPnlUsd: 12.5 },
-      ],
-    })
+    assert.equal(state().equityUsd, 12)
+    checkWithdrawal(state(), 2500000n)
+    assert.throws(() => checkWithdrawal(state(), 2500001n), /INSUFFICIENT_WITHDRAWABLE/)
+    assert.throws(() => checkWithdrawal(state(), 0n), /INSUFFICIENT_WITHDRAWABLE/)
+    const expected = {
+      equityUsd: 12, collateralUsd: null, quoteCollateralUsdc: 11, availableMarginUsd: 6,
+      withdrawableUsdc: 2.5, unrealizedPnlUsd: 1, positionCount: 1,
+      positions: [{ symbol: 'BTC', size: 0.001, unrealizedPnlUsd: 1 }],
+    }
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(await venue.fetch(context(WALLET)), { status: 'ok', valueUsd: 12, summary: expected })
+      raw.snapshot.subaccounts.reverse()
+    }
+    delete cross.positions[0].basePositionUnits
+    assert.deepEqual((await venue.fetch(context(WALLET))).summary, { ...expected, positions: [] })
+    assert.deepEqual(calls, [])
   } finally {
     restore()
   }
 })
 
-test('a wallet with no trader records is a legitimate $0 ok summary', async () => {
-  const { restore } = stubFetch((url) => {
-    if (url.pathname === legacyPath(WALLET_EMPTY)) {
-      return Response.json({ slot: 101, slotIndex: 2, traders: [] })
-    }
-    return new Response('not found', { status: 404 })
-  })
+test('signed lots, known P&L only, repeated symbols, zero lots and descending absolute notional', async () => {
+  const { read, cross, child } = portfolio()
+  cross.collateral = '6000000'
+  assert.equal((await read()).quoteCollateralUsdc, 9)
+  cross.collateral = '-9007199254740993'
+  child.collateral = '9007199254740992'
+  child.margin.unrealizedPnl.ui = '-123456789'
+  child.margin.portfolioValue.ui = '-123456786'
+  child.positions.push({ ...cross.positions[0], basePositionLots: '20', basePositionUnits: '0.002', virtualQuotePositionLots: '-82000000' })
+  child.positions.push({ ...cross.positions[0], basePositionLots: '0' })
+  child.margin.positions.BTC = { positionValue: { ui: '80' } }
+  const summary = await read()
+  assert.equal(summary.equityUsd, -123456777)
+  assert.equal(summary.unrealizedPnlUsd, -123456788)
+  assert.equal(summary.quoteCollateralUsdc, -0.000001)
+  assert.equal(summary.positionCount, 2)
+  assert.deepEqual(summary.positions, [
+    { symbol: 'BTC', size: 0.002, unrealizedPnlUsd: -2 },
+    { symbol: 'BTC', size: 0.001, unrealizedPnlUsd: 1 },
+  ])
+  Reflect.deleteProperty(child.margin, 'unrealizedPnl')
+  child.positions[0].virtualQuotePositionLots = 'bad'
+  assert.equal((await read()).unrealizedPnlUsd, null)
+  assert.equal((await read()).positions[0].unrealizedPnlUsd, null)
+})
 
-  try {
-    const slot = await phoenixVenue.fetch(context(WALLET_EMPTY))
-    assert.deepEqual(slot, {
-      status: 'ok',
-      valueUsd: 0,
-      summary: { equityUsd: 0, collateralUsd: 0, unrealizedPnlUsd: 0, positionCount: 0, positions: [] },
-    })
-  } finally {
-    restore()
+test('only eligible cross cash funds withdrawals, with exact cooldown, floor and safe limits', async () => {
+  const { read, cross, state, capabilities } = portfolio()
+  for (const [raw, expected] of [['0', 0], ['1.000001', 1.000001], ['2.49999999999999999', 2.499999],
+    ['-1', null], ['8589934592.000001', null], ['9007199254.740992', null], ['NaN', null]] as const) {
+    cross.margin.withdrawableQuoteCollateral.ui = raw
+    assert.equal((await read()).withdrawableUsdc, expected)
+  }
+  assert.throws(() => state(), /MALFORMED_AMOUNT/)
+  cross.margin.withdrawableQuoteCollateral.ui = '2.5'
+  for (const slot of [91, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    cross.cooldownStatus.lastDepositSlot = slot
+    assert.equal((await read()).withdrawableUsdc, null)
+    assert.throws(() => checkWithdrawal(state(), 1n), /COOLDOWN|STATUS_UNAVAILABLE/)
+  }
+  cross.cooldownStatus.lastDepositSlot = 90
+  const paused = createPhoenixVenue(upstream, async () => ({ ...state(), withdrawalsAvailable: false }))
+  assert.equal((await paused.fetch(context(WALLET))).summary?.withdrawableUsdc, null)
+  Object.assign(cross, { capabilities: { capabilities: { withdrawCollateral: { immediate: false } } } })
+  assert.equal((await read()).withdrawableUsdc, null)
+  Reflect.deleteProperty(cross, 'capabilities')
+  for (const status of ['reduceOnly', 'frozen']) {
+    capabilities.state = status
+    assert.equal((await read()).equityUsd, 12)
+    assert.equal((await read()).withdrawableUsdc, null)
+  }
+  capabilities.state = 'active'
+  Reflect.deleteProperty(cross, 'cooldownStatus')
+  cross.collateral = ''
+  cross.margin.initialMargin.ui = 'Infinity'
+  const summary = await read()
+  assert.equal(summary.equityUsd, 12)
+  assert.equal(summary.availableMarginUsd, null)
+  assert.equal(summary.quoteCollateralUsdc, null)
+  assert.equal(summary.withdrawableUsdc, null)
+})
+
+test('raw decimal, ready account, summary and final approval enforce the same micro limit', async () => {
+  const { read, state, cross } = portfolio()
+  cross.margin.withdrawableQuoteCollateral.ui = '2.49999999999999999'
+  assert.equal(state().accounts.find((a) => a.subaccountIndex === 0)?.withdrawableUsdc, 2.499999)
+  assert.equal((await read()).withdrawableUsdc, 2.499999)
+  checkWithdrawal(state(), 2499999n)
+  assert.throws(() => checkWithdrawal(state(), 2500000n), /INSUFFICIENT_WITHDRAWABLE/)
+  const rounded = state()
+  rounded.accounts.find((a) => a.subaccountIndex === 0)!.withdrawableUsdc = 2.5
+  assert.throws(() => checkWithdrawal(rounded, 2500000n), /INSUFFICIENT_WITHDRAWABLE/)
+  cross.margin.withdrawableQuoteCollateral.ui = '8589934592.000001'
+  assert.equal((await read()).withdrawableUsdc, null)
+  assert.equal(state().accounts.find((a) => a.subaccountIndex === 0)?.withdrawableUsdc, null)
+  assert.throws(() => checkWithdrawal(state(), 8589934592000002n), /INSUFFICIENT_WITHDRAWABLE/)
+  cross.margin.initialMargin.ui = '0xff'
+  cross.margin.withdrawableQuoteCollateral.ui = '0b101'
+  const optional = await read()
+  assert.equal(optional.availableMarginUsd, null)
+  assert.equal(optional.withdrawableUsdc, null)
+  assert.equal(optional.equityUsd, 12)
+})
+
+test('only proven absence yields an empty account, and no address does no work', async () => {
+  let reads = 0
+  const base = { version: 1, traderPdaIndex: 0, authority: WALLET, traderPda: WALLET, head: 100 }
+  const absent = createPhoenixVenue(upstream, async () => {
+    reads++
+    return { ...base, status: 'unregistered' }
+  })
+  assert.deepEqual(await absent.fetch(context(null)), { status: 'not_connected', summary: null, valueUsd: null })
+  assert.equal(reads, 0)
+  assert.deepEqual(await absent.fetch(context(WALLET)), {
+    status: 'ok', valueUsd: 0, summary: {
+      equityUsd: 0, collateralUsd: null, quoteCollateralUsdc: 0, availableMarginUsd: 0,
+      withdrawableUsdc: 0, unrealizedPnlUsd: 0, positionCount: 0, positions: [],
+    },
+  })
+  for (const status of ['restricted', 'activation_required'] as const) {
+    const pending = createPhoenixVenue(upstream, async () => ({ ...base, status }))
+    await assert.rejects(pending.fetch(context(WALLET)), /unavailable/)
   }
 })
 
-test('an upstream 429 makes this app unavailable, nothing else', async () => {
-  const { restore } = stubFetch(() => new Response('{"error":"rate limited"}', { status: 429 }))
-
-  try {
-    const service = createWalletSummaryService({ venues: [phoenixVenue] })
-    const summary = await service.getSummary({ solana: WALLET_DOWN, evm: null })
-    assert.equal(summary.apps.phoenix.status, 'unavailable')
-    assert.equal(summary.apps.phoenix.valueUsd, null)
-    assert.equal(summary.apps.phoenix.summary, null)
-    // The other apps keep their own (stub) slots.
-    assert.equal(summary.apps.spot.status, 'unavailable')
-  } finally {
-    restore()
+test('identity, freshness, partial and duplicate valuations fail closed', async () => {
+  const cases: Array<(f: ReturnType<typeof portfolio>) => void> = [
+    ({ raw }) => { raw.slot = 67 },
+    ({ raw }) => { raw.slot = 133 },
+    ({ raw }) => { raw.authority = WALLET_DOWN },
+    ({ raw }) => { raw.traderPdaIndex = 1 },
+    ({ raw }) => { raw.snapshot.subaccounts.pop() },
+    ({ raw, child }) => { raw.snapshot.subaccounts.push(child) },
+    ({ child }) => { Object.assign(child, { marginError: 'offline' }) },
+    ({ child }) => { Reflect.deleteProperty(child.margin, 'portfolioValue') },
+    ({ child }) => { child.margin.portfolioValue.ui = 'NaN' },
+    ({ child }) => { child.margin.portfolioValue.ui = '0xff' },
+  ]
+  for (const apply of cases) {
+    const fixture = portfolio()
+    apply(fixture)
+    await assert.rejects(fixture.read(), /unavailable/)
   }
+})
+
+test('a V2 429 fails only this app and redacts upstream errors', async () => {
+  const venue = createPhoenixVenue(upstream, async () => { throw Error('private upstream 429') })
+  const service = createWalletSummaryService({
+    venues: [venue, { id: 'spot', fetch: async () => ({ status: 'ok', valueUsd: 7, summary: null }) }],
+  })
+  const summary = await service.getSummary({ solana: WALLET_DOWN, evm: null })
+  assert.deepEqual(summary.apps.phoenix, { status: 'unavailable', valueUsd: null, summary: null, error: APP_FAILED_ERROR })
+  assert.equal(summary.apps.spot.valueUsd, 7)
+  await assert.rejects(venue.fetch(context(WALLET)), /^Error: Phoenix account unavailable$/)
 })
 
 // One row per open position across traders (#916): the raw keys the phone's
@@ -520,7 +638,6 @@ test('Wallet reader uses V1 signed value and virtual quote, with same-position l
     assert.equal((await read(WALLET)).positions[0].size, 1)
     rows = [cross, cross]
     assert.equal((await read(WALLET)).status, 'unavailable')
-    await assert.rejects(phoenixVenue.fetch(context(WALLET)), /unavailable/)
     rows = [{ ...cross, subaccountIndex: 1 }]
     assert.equal((await read(WALLET)).status, 'unavailable')
   } finally {

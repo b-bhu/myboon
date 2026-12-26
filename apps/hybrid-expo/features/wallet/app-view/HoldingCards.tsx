@@ -57,7 +57,7 @@ export function Link({
   disabled?: boolean;
 }) {
   return (
-    <Pressable accessibilityRole="button" disabled={disabled} onPress={press}>
+    <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={disabled ? undefined : press}>
       <Text style={[h.link, disabled && { color: c.dim }]}>{children}</Text>
     </Pressable>
   );
@@ -204,10 +204,12 @@ const perpId = (p: WalletPerpPositionDetail) =>
 export function PerpCards({
   solana,
   locked,
+  canMove,
   move,
 }: {
   solana: string | null;
   locked: boolean;
+  canMove: boolean;
   move: () => void;
 }) {
   const { positions, retry, error, loading } = usePerpPositions('phoenix', solana);
@@ -226,7 +228,7 @@ export function PerpCards({
         <Text style={h.note}>
           {loading ? 'Updating…' : positions ? positions.length + ' open' : 'Unavailable'}
         </Text>
-        <Link disabled={disabled} press={move}>
+        <Link disabled={!canMove} press={move}>
           Move USDC
         </Link>
       </View>

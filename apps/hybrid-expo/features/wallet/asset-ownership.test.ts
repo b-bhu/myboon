@@ -25,7 +25,7 @@ const summary = {
       status: 'ok',
       valueUsd: 180,
       summary: {
-        collateralUsd: 180,
+        collateralUsd: null, quoteCollateralUsdc: 180,
         unrealizedPnlUsd: 0,
         positionCount: 1,
         positions: [{ symbol: 'SOL', size: 1e9 }],
@@ -81,6 +81,29 @@ test('exact quantities and source limits, including two positions per pool and a
   assert.equal(units(atomic('123456789101112131415.012300', 6)!, 6), '123456789101112131415.0123');
   assert.equal(atomic('0.0000011', 6), null);
 });
+test('signed account equity reconciles once, with owned quote distinct from the Move limit', () => {
+  const snapshot = structuredClone(summary);
+  const slot = snapshot.apps.phoenix;
+  slot.valueUsd = 12;
+  Object.assign(slot.summary!, { equityUsd: 12, quoteCollateralUsdc: 11, withdrawableUsdc: 2.5, unrealizedPnlUsd: 1 });
+  const owned = () => assetOwnership(snapshot, null, [], new Map());
+  const result = owned();
+  assert.equal(result.assets.length, 1);
+  assert.equal(result.assets[0].item.symbol, 'USDC');
+  assert.equal(result.assets[0].item.quantityRaw, '11000000');
+  assert.equal(result.assets[0].sources[0].availableRaw, '2500000');
+  assert.equal(result.residuals.find((r) => r.id === 'phoenix')?.usd, 1);
+  for (const quote of [null, -1, 12]) {
+    slot.summary!.quoteCollateralUsdc = quote;
+    const { assets, residuals } = owned();
+    assert.equal(assets.length, 0);
+    assert.equal(residuals.find((r) => r.id === 'phoenix')?.usd, 12);
+  }
+  slot.valueUsd = -4;
+  Object.assign(slot.summary!, { quoteCollateralUsdc: 11, unrealizedPnlUsd: -15 });
+  assert.equal(owned().residuals.find((r) => r.id === 'phoenix')?.usd, -4);
+});
+
 test('staleness applies only to the contributing venue, including cached ok summaries', () => {
   for (const id of ['spot', 'meteora', 'phoenix', 'polymarket'] as const) {
     const result = assetOwnership(summary, holdings, positions, meta, false, new Set([id]));
@@ -201,7 +224,7 @@ test('out of sync spot snapshots keep quantities and show the summary once', () 
 test('a loss stays in net equity and missing Spot does not contribute marked values', () => {
   const snapshot = structuredClone(summary);
   snapshot.apps.phoenix.valueUsd=80;
-  Object.assign(snapshot.apps.phoenix.summary!, {collateralUsd:100, unrealizedPnlUsd:-20});
+  Object.assign(snapshot.apps.phoenix.summary!, {quoteCollateralUsdc:100, unrealizedPnlUsd:-20});
   Object.assign(snapshot.apps.spot, {status:'unavailable', valueUsd:null, summary:null});
   const {assets,residuals}=assetOwnership(snapshot,holdings,positions,meta);
   assert.equal(assets[0].item.valueUsd,'140');

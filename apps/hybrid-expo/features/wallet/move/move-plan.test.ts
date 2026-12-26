@@ -140,6 +140,25 @@ function startRun(request: RunRequest): MoveRun {
 
 describe('Move planner routes', () => {
   describe('moveSourcesFrom', () => {
+    it('uses cross withdrawals only and rejects an unknown limit even on a prefilled route', () => {
+      const summary = summaryFixture(1, 2.5, 3);
+      const slot = summary.apps.phoenix;
+      Object.assign(slot.summary!, { collateralUsd: 11, availableMarginUsd: 6, equityUsd: 12 });
+      const source = () => moveSourcesFrom(summary, [])[1];
+      assert.equal(source().balanceUsd, 2.5);
+      const request = (amountUi: number) => planRequest(phoenix, usdc, { fromBalanceUi: source().balanceUsd, amountUi });
+      expectOk(request(2.5));
+      expectReject(request(2.500001));
+      delete slot.summary!.withdrawableUsdc;
+      assert.equal(source().disabled, true);
+      assert.equal(source().balanceUsd, null);
+      expectReject(request(1));
+      slot.summary!.withdrawableUsdc = 2.5;
+      slot.status = 'unavailable';
+      expectReject(request(1));
+      expectOk(planRequest(usdc, phoenix));
+    });
+
     it('lists apps with their cash, then held tokens by USD value', () => {
       const options = moveSourcesFrom(summaryFixture(120, 0, 50), [JUP_TOKEN, SOL_TOKEN, USDC_TOKEN]);
       assert.deepStrictEqual(options, [
@@ -152,13 +171,13 @@ describe('Move planner routes', () => {
       ]);
     });
 
-    it('lists an app with balance 0 and disabled when its summary is missing, unknown or zero', () => {
+    it('keeps unknown Phoenix cash null and disabled, independent of other venues', () => {
       const unknownCash = summaryFixture(null, null, null);
       const unavailable = summaryFixture(120, 0, 50);
       unavailable.apps.pacifica = { status: 'unavailable', valueUsd: 200, summary: null, error: 'upstream failed' };
       for (const summary of [null, unknownCash]) {
         const phoenixOption = moveSourcesFrom(summary, []).find((opt) => opt.id === 'phoenix');
-        assert.deepStrictEqual(phoenixOption, { id: 'phoenix', name: 'Phoenix', place: phoenix, balanceUsd: 0, disabled: true });
+        assert.deepStrictEqual(phoenixOption, { id: 'phoenix', name: 'Phoenix', place: phoenix, balanceUsd: null, disabled: true });
       }
       const pacificaOption = moveSourcesFrom(unavailable, []).find((opt) => opt.id === 'pacifica');
       assert.ok(pacificaOption);
@@ -476,7 +495,7 @@ describe('Move run persistence', () => {
   });
 });
 
-function summaryFixture(polymarketCash: number | null, phoenixCollateral: number | null, pacificaCash: number | null): WalletSummary {
+function summaryFixture(polymarketCash: number | null, phoenixCash: number | null, pacificaCash: number | null): WalletSummary {
   return {
     solana: null,
     evm: null,
@@ -489,8 +508,8 @@ function summaryFixture(polymarketCash: number | null, phoenixCollateral: number
       },
       phoenix: {
         status: 'ok',
-        valueUsd: phoenixCollateral,
-        summary: { equityUsd: null, collateralUsd: phoenixCollateral, unrealizedPnlUsd: null, positionCount: 0, positions: [] },
+        valueUsd: phoenixCash,
+        summary: { equityUsd: null, collateralUsd: null, withdrawableUsdc: phoenixCash, unrealizedPnlUsd: null, positionCount: 0, positions: [] },
       },
       pacifica: {
         status: 'ok',

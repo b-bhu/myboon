@@ -48,6 +48,7 @@ export type Child = Omit<Snapshot['accounts'][number], 'orders' | 'positions'> &
   effectiveCollateralUsd: number | null;
   exposureUsd: number | null;
   margin?: {
+    withdrawableQuoteCollateral?: Amount;
     unrealizedPnl: Amount;
     positions: Record<string, { positionInitialMargin: Amount; liquidationPrice: Amount }>;
   };

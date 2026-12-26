@@ -20,8 +20,7 @@ export function walletVenues(
     // without it this person has no account there. Cash comes from the
     // Polygon RPC (the on-chain pUSD number), positions from Data API v2.
     createPolymarketVenue({ polygonRpcUrl: options.polygonRpcUrl }),
-    // Phoenix perps account: Solana side (#744), read through the same
-    // trader-state reader the Phoenix routes serve.
+    // Profile's read-only V2 account discovery, using the same upstream.
     createPhoenixVenue(options.phoenix ?? createPhoenixUpstream(createPhoenixConfig())),
     // Pacifica perps account: Solana side (#728), read from the same
     // three upstream calls the phone makes.

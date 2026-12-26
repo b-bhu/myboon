@@ -1,3 +1,4 @@
+import { phoenixWithdrawalMicros } from '@myboon/shared/wallet-summary'
 import { exitRequest, positionExits, exitSetup } from './position-exits.js'
 import { cancellation, cancelLimit } from './cancel.js'
 import { coverage } from './conditional-state.js'
@@ -33,7 +34,7 @@ const transfer = owner
   .strict()
 
 type Portfolio = ReturnType<typeof snapshot> & { withdrawalsAvailable?: boolean }
-export function checkWithdrawal(state: Portfolio, amount: bigint) {
+function withdrawalAccount(state: Portfolio) {
   const a = state.accounts.find((x) => x.subaccountIndex === 0)
   check(a && state.status === 'ready', 'TRADER_NOT_READY', 409)
   check(
@@ -41,13 +42,27 @@ export function checkWithdrawal(state: Portfolio, amount: bigint) {
       (a.capabilities ?? state.capabilities).capabilities.withdrawCollateral?.immediate,
     'WITHDRAWALS_PAUSED',
   )
+  return a
+}
+
+export function checkWithdrawal(state: Portfolio, amount: bigint) {
+  const a = withdrawalAccount(state)
+  const limit = phoenixWithdrawalMicros(a.margin?.withdrawableQuoteCollateral?.ui)
+  const projected = phoenixWithdrawalMicros(String(a.withdrawableUsdc))
   check(
-    amount > 0n &&
-      amount <= BigInt(Number.MAX_SAFE_INTEGER) &&
-      a.withdrawableUsdc !== null &&
-      Number(amount) / 1e6 <= a.withdrawableUsdc,
+    amount > 0n && limit !== null && projected !== null && amount <= limit && amount <= projected,
     'INSUFFICIENT_WITHDRAWABLE',
   )
+  checkCooldown(state, a)
+}
+
+// The summary can have a verified zero. A withdrawal intent still requires
+// a positive, bounded amount and checks it before evaluating the cooldown.
+export function checkWithdrawalWindow(state: Portfolio) {
+  checkCooldown(state, withdrawalAccount(state))
+}
+
+function checkCooldown(state: Portfolio, a: Portfolio['accounts'][number]) {
   const cd = a.cooldownStatus
   check(
     cd &&
