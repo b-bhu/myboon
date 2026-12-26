@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import type { EarnToken, RaydiumDetailResult, RaydiumDiscoveryResult, RaydiumPool } from '@myboon/shared/earn'
 import { capabilities, parseQuery, selectPools, type Query, type Registry } from './query.js'
-import { numericListing, resolvePool, scan } from './pools.js'
+import { numericListing, resolvePool, sameIdentity, scan } from './pools.js'
+import { chartQuery, createCharts, type ChartDependencies } from './chart.js'
 
 const freshFor = 30_000
 const maxAge = 300_000
@@ -20,7 +21,7 @@ type Snapshot = {
   cursors: string[]
 }
 type Result = { snapshot: Snapshot; stale: boolean }
-type Flight = { id?: string; job: Promise<Result>; newerHit?: boolean }
+type Flight = { id?: string; job: Promise<Result>; newerHit?: RaydiumPool }
 
 function retryAt(header: string | null, now: number) {
   if (header && /^\d+$/.test(header)) {
@@ -34,7 +35,12 @@ function retryAt(header: string | null, now: number) {
   return now + freshFor
 }
 
-export function createRaydiumRoutes(request: typeof fetch, clock: () => number, earnTokens: Registry) {
+export type RaydiumDependencies = { chart?: ChartDependencies }
+
+export function createRaydiumRoutes(
+  request: typeof fetch, clock: () => number, earnTokens: Registry, dependencies: RaydiumDependencies = {},
+) {
+  const charts = createCharts(dependencies.chart, clock, freshFor, deadline)
   const registry = new Map(earnTokens).set(ray.address, ray)
   const flights = new Map<string, Flight>()
   const latest = new Map<string, Snapshot>()
@@ -53,17 +59,20 @@ export function createRaydiumRoutes(request: typeof fetch, clock: () => number, 
     if (history.size > 128) remove(history.values().next().value!)
   }
 
-  function recordIdentity(id: string, current: Flight, missing: boolean) {
+  function recordIdentity(id: string, current: Flight, pool?: RaydiumPool) {
     // Flights are inserted in request order, even when the injected clock stands still.
     // A miss can supersede older reads, but cannot erase a newer successful lookup.
-    if (missing && current.newerHit) throw Error('Superseded miss')
+    if (current.newerHit && (!pool || !sameIdentity(current.newerHit, pool))) throw Error('Superseded identity')
     for (const [key, flight] of flights) {
       if (flight === current) break
       if (flight.id !== id) continue
-      if (missing) flights.delete(key)
-      else flight.newerHit = true
+      if (!pool) flights.delete(key)
+      else flight.newerHit = pool
     }
-    if (missing) for (const s of history) if (s.id === id) remove(s)
+    for (const s of history) {
+      if (s.id === id && (!pool || (s.items[0] && !sameIdentity(s.items[0], pool)))) remove(s)
+    }
+    charts.reconcile(id, pool)
   }
 
   async function load(query: Query) {
@@ -119,7 +128,7 @@ export function createRaydiumRoutes(request: typeof fetch, clock: () => number, 
 
     const job = load(query).then(result => {
       if (flights.get(key) !== flight) throw Error('Obsolete read')
-      if (query.id) recordIdentity(query.id, flight, result === null)
+      if (query.id) recordIdentity(query.id, flight, result?.items[0])
       const { items, complete, interrupted } = result ?? { items: [], complete: true, interrupted: false }
       const selected = query.mode === 'list' ? selectPools(items, query, complete) : items
       const snapshot: Snapshot = {
@@ -162,6 +171,14 @@ export function createRaydiumRoutes(request: typeof fetch, clock: () => number, 
     return null
   }
 
+  async function freshPool(address: string) {
+    const query = parseQuery(new URLSearchParams({ window: '24h' }), address, registry)
+    if (typeof query === 'string' || 'empty' in query) throw Error('Invalid address')
+    const { snapshot, stale } = await firstPage(JSON.stringify(query), query)
+    if (stale) throw Error('Stale pool')
+    return snapshot.items[0] ?? null
+  }
+
   const app = new Hono()
   app.get('/raydium/pools/:address?', async c => {
     const params = new URL(c.req.url).searchParams
@@ -192,6 +209,19 @@ export function createRaydiumRoutes(request: typeof fetch, clock: () => number, 
         return c.json({ items: [items[0]], fetchedAt, stale } satisfies RaydiumDetailResult)
       }
       return c.json({ items: items.map(numericListing).filter(Boolean), fetchedAt, stale })
+    } catch {
+      return c.json({ error: 'unavailable' }, 503)
+    }
+  })
+  app.get('/raydium/pools/:address/chart', async c => {
+    const started = clock()
+    const address = c.req.param('address')
+    const query = chartQuery(address, new URL(c.req.url).searchParams)
+    if (!query) return c.json({ error: 'invalid_request' }, 400)
+    try {
+      const pool = await freshPool(address)
+      if (!pool) return c.json({ error: 'not_found' }, 404)
+      return c.json(await charts.read(pool, query.series, query.window, started))
     } catch {
       return c.json({ error: 'unavailable' }, 503)
     }
