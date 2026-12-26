@@ -138,6 +138,8 @@ export function useAssetTray(props: Props) {
       else actions.transfer(mode);
     }
   };
+  const walletAction = (mode: WalletActionMode) =>
+    state?.actions.includes(mode) ? () => submit(mode) : undefined;
   const manage = (poolAddress: string, positionAddress: string) => {
     if (
       !selection.liquidity ||
@@ -199,10 +201,10 @@ export function useAssetTray(props: Props) {
           holdings={{ ...holdings, items: [wallet] }}
           hidden={hidden}
           busy={!state?.enabled}
-          onSwap={() => submit('swap')}
-          onMove={() => submit('move')}
-          onSend={() => submit('send')}
-          onReceive={() => submit('receive')}
+          onSwap={walletAction('swap')}
+          onMove={walletAction('move')}
+          onSend={walletAction('send')}
+          onReceive={walletAction('receive')}
         />
         {recovery}
       </>

@@ -56,8 +56,13 @@ export function walletActions(item: Holding, items: Holding[]): WalletActionMode
   )
     return [];
   const actions: WalletActionMode[] = [];
-  if (item.kind === 'native' || item.mint !== SOL_ADDRESS) actions.push('swap');
-  actions.push('move');
+  const wrapped = item.kind === 'spl' && item.mint === SOL_ADDRESS;
+  if (!wrapped) actions.push('swap');
+  // Move resolves a mint-keyed balance feed. A matching holding key alone cannot
+  // distinguish native SOL and its wrapped token in that feed.
+  if (!wrapped && !items.some((h) => h.mint === item.mint && h.assetKey !== item.assetKey)) {
+    actions.push('move');
+  }
   if (item.kind === 'spl' && item.mint === USDC) actions.push('send');
   actions.push('receive');
   return actions;

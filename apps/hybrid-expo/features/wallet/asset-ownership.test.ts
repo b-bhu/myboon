@@ -8,6 +8,7 @@ import type {
 } from '@myboon/shared/wallet-summary';
 import { assetOwnership, atomic, units } from './asset-ownership';
 import { sourceGroups, walletActions } from './asset-sources';
+import { resolveWalletTokenPrefill } from './move-prefill';
 import { SOL_ADDRESS } from './token-history';
 import { triggerBar, probability } from './app-view/holding-bars';
 
@@ -264,8 +265,20 @@ test('wallet actions distinguish wrapped SOL, lookalikes and conflicting mint re
   const wrapped = {...wallet, assetKey:'solana:spl:'+SOL_ADDRESS, mint:SOL_ADDRESS, decimals:9};
   const native = {...wrapped, assetKey:'solana:native:'+SOL_ADDRESS, kind:'native' as const};
   assert.deepEqual(walletActions(wallet,[wallet]), ['swap','move','send','receive']);
-  assert.deepEqual(walletActions(wrapped,[wrapped,native]), ['move','receive']);
-  assert.deepEqual(walletActions(native,[wrapped,native]), ['swap','move','receive']);
+  assert.deepEqual(walletActions(wrapped,[wrapped]), ['receive']);
+  assert.deepEqual(walletActions(wrapped,[wrapped,native]), ['receive']);
+  assert.deepEqual(walletActions(native,[wrapped,native]), ['swap','receive']);
+  assert.deepEqual(walletActions(native,[native]), ['swap','move','receive']);
+  // With a matching balance row, the Move resolver must accept each advertised prefill.
+  for (const items of [[native], [wrapped], [native,wrapped], [wallet]]) {
+    for (const item of items) {
+      const row = {address:item.mint, decimals:item.decimals, balanceAtomic:item.quantityRaw, name:'SOL', symbol:'SOL'};
+      const resolved = resolveWalletTokenPrefill(
+        {...item, source:'solana'}, {...holdings,items}, [row],
+      );
+      assert.equal(walletActions(item,items).includes('move'), resolved === row);
+    }
+  }
   assert.deepEqual(walletActions(wallet,[wallet,wallet]), []);
   assert.deepEqual(walletActions({...wallet,quantityRaw:'0'},[wallet]), []);
   assert.deepEqual(walletActions({...wallet, decimals:5},[wallet]), []);

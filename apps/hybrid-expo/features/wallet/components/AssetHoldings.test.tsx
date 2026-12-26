@@ -93,6 +93,7 @@ const meta = new Map([
 
 type Input = {
   snapshot?: WalletSummary;
+  pools?: typeof meta;
   items?: Holding[];
   rows?: WalletMeteoraPosition[];
   stale?: Venue[];
@@ -189,6 +190,7 @@ function load(initial: Input = {}) {
     snapshot = summary,
     items = holdings.items,
     rows = positions,
+    pools = meta,
     owner = 'wallet-a',
     hidden = false,
     active = true,
@@ -198,7 +200,7 @@ function load(initial: Input = {}) {
     const stale = new Set(input.stale);
     const refreshing = new Set(input.refreshing);
     const data = { ...holdings, items };
-    const model = ownership.assetOwnership(snapshot, data, rows, meta, false, stale);
+    const model = ownership.assetOwnership(snapshot, data, rows, pools, false, stale);
     const [selection, select] = React.useState<AssetSelection | null>(null);
     const panel = useTray({
       actions: {
@@ -539,4 +541,55 @@ test('unpriced wallet held alongside valued positions does not gain a chart valu
   assert.match(l.output(), /\$320.00.*Partial coverage.*Wallet.*Unpriced/);
   l.press('Move');
   assert.equal(l.wallets[0].quantityRaw, '125280000');
+});
+
+test('direct SOL detail offers Move only for an unambiguous native holding', () => {
+  const wrapped = {
+    ...wallet,
+    mint: market.SOL_ADDRESS,
+    assetKey: 'solana:spl:' + market.SOL_ADDRESS,
+    symbol: 'SOL',
+    decimals: 9,
+  };
+  const native = { ...wrapped, kind: 'native' as const, assetKey: 'solana:native:' + market.SOL_ADDRESS };
+  const snapshot = only('spot');
+  const l = load({ snapshot, items: [wrapped], rows: [] });
+  l.press('Wrapped SOL');
+  assert.equal(l.tray()?.direct, true);
+  assert.ok(!l.find('Move') && !l.find('Swap') && !l.find('Send'));
+  l.press('Receive');
+  assert.deepEqual(l.transfers, ['receive']);
+
+  l.update({ items: [native] });
+  l.press('SOL');
+  const retained = l.button('Move').props.onPress;
+  const collision = structuredClone(snapshot);
+  collision.apps.spot.valueUsd = 250.56;
+  l.update({ snapshot: collision, items: [native, wrapped] });
+  assert.ok(!l.find('Move') && !l.find('Send'));
+  act(() => { retained(); });
+  assert.equal(l.wallets.length, 0);
+  l.press('Swap');
+  assert.deepEqual(l.swaps, [market.SOL_ADDRESS]);
+  l.press('Wrapped SOL');
+  assert.ok(!l.find('Move') && !l.find('Swap'));
+  l.press('Receive');
+  assert.deepEqual(l.transfers, ['receive', 'receive']);
+
+  l.update({ items: [native] });
+  l.press('SOL');
+  l.press('Move');
+  assert.deepEqual(l.wallets, [native]);
+
+  const withLp = only('meteora');
+  withLp.apps.spot = snapshot.apps.spot;
+  const pools = new Map([['pool', {
+    ...meta.get('pool')!, base: market.SOL_ADDRESS, baseDecimals: 9, tokenXSymbol: 'SOL',
+  }]]);
+  l.update({ snapshot: withLp, items: [wrapped], rows: positions, pools });
+  l.press('Wrapped SOL');
+  assert.equal(l.tray()?.direct, false);
+  assert.ok(l.find('Meteora') && !l.find('Move') && !l.find('Swap'));
+  l.press('Receive');
+  assert.equal(l.transfers.length, 3);
 });
