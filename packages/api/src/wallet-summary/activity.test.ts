@@ -82,7 +82,7 @@ test('reordered history rows keep one fee per signature, separate from a raw tra
   const history = [
     { ...tx, fee: 5000 },
     { ...tx, signature: 'later', timestamp: timestamp + 1, fee: 0.000005 },
-    { ...tx, fee: 5000 },
+    { ...tx, fee: '0.000005' },
     { ...movement, signature: 'invalid', fee: 'bad' },
     { ...movement, signature: 'missing' },
   ];
@@ -123,6 +123,43 @@ test('reordered history rows keep one fee per signature, separate from a raw tra
   assert.deepEqual(calls, ['history', 'transfers', 'history', 'transfers']);
   assert.equal(spotEvents({ ...transfer, from: 'wrong' }, wallet, true, []).length, 0);
 });
+
+test('conflicting fees are withheld in either order without losing unrelated fees or movements', async () => {
+  const paid = { ...tx, fee: 5000, balanceChanges: [{ mint: native, amount: '-0.1', decimals: 9 }] };
+  const history = [
+    paid,
+    { ...paid, fee: 5111 },
+    { ...paid, fee: 5111 },
+    { ...paid, signature: 'zero' },
+    { ...paid, signature: 'zero', fee: 0 },
+    { ...paid, signature: 'sponsored', feePayer: 'other' },
+    { ...paid, signature: 'sponsored' },
+    { ...paid, signature: 'other' },
+    { ...paid, signature: 'other', fee: 0.000005 },
+  ];
+  const app = createWalletSummaryRoutes({
+    service: {} as never,
+    heliusApiKey: 'stub',
+    sourceFetch: async (path) => Response.json({
+      data: String(path).includes('/history') ? history : [],
+      pagination: { hasMore: false },
+    }),
+  });
+  for (const order of ['forward', 'reverse']) {
+    if (order === 'reverse') history.reverse();
+    const page = (await (await app.request(url)).json()) as WalletActivityPage;
+    assert.deepEqual(page.events.map((e) => [e.id, e.legs[0].deltaRaw]), [
+      ['other:fee', '-5000'],
+      ['other:net', '-100000000'],
+      ['sponsored:net', '-100000000'],
+      ['tx:net', '-100000000'],
+      ['zero:net', '-100000000'],
+    ]);
+    assert.equal(page.coverage, 'partial');
+    assert.equal(page.gaps.filter((g) => g === 'Network fee unavailable').length, 1);
+  }
+});
+
 test('same signature fills, venue-only coordinates, LP and owner evidence', () => {
   const phoenix = { source: 'phoenix', wallet } as Query;
   const base = { timestamp, signature: 'shared', trader: 'key' };

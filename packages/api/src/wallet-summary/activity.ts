@@ -76,7 +76,13 @@ function historyFeeLamports(value: unknown): bigint | null {
   return fraction ? BigInt(fraction[1].padEnd(9, '0')) : null;
 }
 
-export function spotEvents(r: Row, wallet: string, transfer: boolean, gaps: string[]): Event[] {
+export function spotEvents(
+  r: Row,
+  wallet: string,
+  transfer: boolean,
+  gaps: string[],
+  feeEvidence?: Map<string, bigint | null>,
+): Event[] {
   const tx = id(r.signature);
   if (
     !tx ||
@@ -126,18 +132,24 @@ export function spotEvents(r: Row, wallet: string, transfer: boolean, gaps: stri
   }
   if (legs.length) events.push({ ...base, id: tx + ':net', kind: 'unknown', legs });
   else gaps.push('Incomplete balance changes');
-  if (r.feePayer === wallet) {
-    const lamports = historyFeeLamports(r.fee);
-    if (lamports === null) gaps.push('Network fee unavailable');
-    else if (lamports > 0n) {
-      const fee = { assetKey: asset(native), deltaRaw: String(-lamports), decimals: 9 };
-      events.push({ ...base, id: tx + ':fee', kind: 'fee', legs: [fee] });
+  if (r.feePayer) {
+    const feeId = tx + ':fee';
+    const lamports = r.feePayer === wallet ? historyFeeLamports(r.fee) : 0n;
+    const prior = feeEvidence?.get(feeId);
+    // Once observations disagree, no later duplicate can restore the charge.
+    const agreed = prior === undefined || prior === lamports ? lamports : null;
+    feeEvidence?.set(feeId, agreed);
+    if (agreed === null) gaps.push('Network fee unavailable');
+    else if (agreed > 0n) {
+      const fee = { assetKey: asset(native), deltaRaw: String(-agreed), decimals: 9 };
+      events.push({ ...base, id: feeId, kind: 'fee', legs: [fee] });
     }
   }
   return events;
 }
 async function spot(q: Query, pos: Cursor, gaps: string[]) {
   const rows: Event[] = [];
+  const feeEvidence = new Map<string, bigint | null>();
   const next: Cursor = {};
   for (const key of ['history', 'transfers'] as const) {
     const cursor = pos[key];
@@ -150,7 +162,7 @@ async function spot(q: Query, pos: Cursor, gaps: string[]) {
     });
     if (!Array.isArray(data.data)) throw new Error();
     for (const r of data.data) {
-      const parsed = spotEvents(r, q.wallet, key === 'transfers', gaps);
+      const parsed = spotEvents(r, q.wallet, key === 'transfers', gaps, feeEvidence);
       if (!parsed.length) gaps.push('Unverified changes omitted');
       rows.push(...parsed);
     }
@@ -172,7 +184,9 @@ async function spot(q: Query, pos: Cursor, gaps: string[]) {
   const evidence = (ledger?.events ?? []).flatMap((e) =>
     e.tx && (e.kind === 'swap' || e.kind === 'transfer') ? [{ ...e, tx: e.tx, kind: e.kind }] : [],
   );
-  const verified = mergeEvents(rows, evidence).filter((e) => e.status === 'confirmed');
+  const verified = mergeEvents(rows, evidence).filter(
+    (e) => e.status === 'confirmed' && (e.kind !== 'fee' || feeEvidence.get(e.id) !== null),
+  );
   const events = verified.filter(
     (e) =>
       !e.id.endsWith(':net') ||
