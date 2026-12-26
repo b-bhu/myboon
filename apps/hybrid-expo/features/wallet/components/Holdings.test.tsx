@@ -38,6 +38,8 @@ const sampleHolding: Holding = {
 };
 
 type Props = {
+  active?: boolean;
+  reset?: boolean;
   stalePhoenix?: boolean;
   holdingsError?: string;
   summary?: typeof walletSummaryFixture | null;
@@ -51,11 +53,12 @@ type Props = {
 
 function load(reconcile = assetOwnership) {
   let positionRetries = 0;
-  const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[]; assetProps: Record<string, unknown>[] } = {
+  const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; releases: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[]; assetProps: Record<string, unknown>[] } = {
     selected: [],
     tokens: 0,
     opened: [],
     toggled: 0,
+    releases: 0,
     retries: 0,
     polymarketProps: [],
     perpProps: [],
@@ -157,6 +160,12 @@ function load(reconcile = assetOwnership) {
 
   function Harness(props: Props) {
     const result = loaded.useHoldings({
+      active: props.active ?? true,
+      reset: props.reset,
+      profile: {
+        open: (origin: string) => calls.opened.push('profile:' + origin),
+        release: () => calls.releases++,
+      },
       holdingsError: props.holdingsError,
       sources: props.stalePhoenix ? Object.fromEntries(
         ['spot', 'meteora', 'phoenix', 'polymarket'].map((id) => [id, {status: id === 'phoenix' ? 'stale' : 'ok', resolvedAt: 1}]),
@@ -266,14 +275,52 @@ test('value sorting stays aligned with allocation segment identities', () => {
   );
 });
 
+test('the dedicated Profile connection path does not require a Wallet summary', () => {
+  for (const solana of [null, 'wallet']) {
+    const { mount } = load();
+    const { tree, calls } = mount({ solana, summary: null, error: 'offline' });
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Phoenix' }).props.onPress());
+    act(() => tree.root.findByProps({ accessibilityLabel: 'Phoenix positions' }).props.onPress());
+    assert.deepEqual(calls.opened, ['profile:positions']);
+    act(() => tree.unmount());
+  }
+});
+
+test('Profile links survive failed legacy reads and a Wallet blur but clear on departure', () => {
+  const { mount } = load();
+  const summary = structuredClone(walletSummaryFixture);
+  summary.apps.phoenix = { status: 'unavailable', valueUsd: null, summary: null };
+  const { tree, update, calls } = mount({ summary });
+  const open = (label: string) => act(() => tree.root.findByProps({ accessibilityLabel: label }).props.onPress());
+  open('Expand Phoenix');
+  assert.equal(calls.releases, 1);
+  open('Phoenix positions');
+  update({ summary, loading: true });
+  open('Phoenix open orders');
+  const before = calls.perpProps.length;
+  update({ summary, active: false });
+  assert.equal(calls.perpProps.length, before);
+  update({ summary });
+  open('Phoenix open orders');
+  update({ summary, hidden: true });
+  assert.doesNotMatch(textNodes(tree).join('|'), /Positions ↗|Open orders ↗/);
+  update({ summary, active: false, reset: true });
+  update({ summary });
+  assert.doesNotMatch(textNodes(tree).join('|'), /Positions ↗|Open orders ↗/);
+  assert.deepEqual(calls.opened, ['profile:positions', 'profile:orders', 'profile:orders']);
+  assert.equal(calls.movePrefills.length, 0);
+  act(() => tree.unmount());
+});
+
 test('one expansion slot at a time retains protocol navigation, excluding legacy Pacifica', () => {
   const { mount } = load();
   const { tree, calls } = mount();
   act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Phoenix' }).props.onPress());
-  assert.ok(textNodes(tree).includes('Open Phoenix · Orders ↗'));
+  assert.ok(textNodes(tree).includes('Positions ↗'));
+  assert.ok(textNodes(tree).includes('Open orders ↗'));
   assert.ok(!textNodes(tree).includes('Pacifica'));
   act(()=>tree.root.findByProps({accessibilityLabel:'Expand Meteora'}).props.onPress());
-  assert.equal(textNodes(tree).includes('Open Phoenix · Orders ↗'), false);
+  assert.equal(textNodes(tree).includes('Open orders ↗'), false);
   act(() =>
     pressable(
       tree,
@@ -327,7 +374,7 @@ test('identity and hidden-state changes clear expanded and focused content', asy
     update({ solana: 'other' });
     await Promise.resolve();
   });
-  assert.equal(textNodes(tree).includes('Open Phoenix · Orders ↗'), false);
+  assert.equal(textNodes(tree).includes('Open orders ↗'), false);
   const phoenixSegment = tree.root
     .findAllByProps({ accessibilityRole: 'button' })
     .find((node) => String(node.props.accessibilityLabel).startsWith('Phoenix '));
@@ -367,7 +414,7 @@ test('expanded Phoenix shows verified cross cash and passes current wallet, stal
   assert.ok(textNodes(tree).some((value) => value.includes('Available USDC')));
   assert.ok(textNodes(tree).some((value) => value.includes('Unrealized P&L')));
   assert.ok(textNodes(tree).includes('Phoenix positions'));
-  assert.ok(textNodes(tree).includes('Open Phoenix · Orders ↗'));
+  assert.ok(textNodes(tree).includes('Open orders ↗'));
   assert.equal(calls.perpProps.length, 1);
   assert.equal(calls.perpProps[0].solana, 'solana-1');
   assert.equal(calls.perpProps[0].locked, false);
@@ -433,6 +480,27 @@ test('mismatched Meteora marks trigger only one paired retry per asset visit', (
   assert.equal(positionRetries(), 2);
 });
 
+test('Profile return keeps the asset lens and pin until a real departure', () => {
+  const { mount, calls } = load();
+  const { tree, update } = mount();
+  act(() => tree.root.findByProps({ accessibilityLabel: 'By asset' }).props.onPress());
+  const last = () => calls.assetProps.at(-1)!;
+  act(() => (last().toggle as (id: string) => void)('phoenix'));
+  act(() => (last().profile as { open: (source: string) => void }).open('asset'));
+  assert.equal(calls.releases, 1);
+  assert.deepEqual(calls.opened, ['profile:asset']);
+  update({ active: false });
+  assert.ok(!textNodes(tree).includes('Asset source lens'));
+  update({});
+  assert.ok(textNodes(tree).includes('Asset source lens'));
+  assert.equal(last().focus, 'phoenix');
+  update({ active: false, reset: true });
+  update({});
+  assert.ok(!textNodes(tree).includes('Asset source lens'));
+  assert.ok(tree.root.findByProps({ accessibilityLabel: 'Expand Phoenix' }));
+  act(() => tree.unmount());
+});
+
 test('By asset isolates per-venue errors and keeps full summary failures global', () => {
   for (const [input, expected] of [
     [{ stalePhoenix: true }, ['phoenix']],
@@ -457,7 +525,7 @@ test('By asset keeps protocol total and passes wallet ownership inputs without s
   assert.equal(calls.assetProps[0].truncated, false);
   assert.equal(calls.assetProps[0].identity, JSON.stringify(['sol', 'evm']));
   assert.equal(typeof calls.assetProps[0].onWalletToken, 'function');
-  assert.equal(textNodes(tree).includes('Open Phoenix · Orders ↗'), false);
+  assert.equal(textNodes(tree).includes('Open orders ↗'), false);
 });
 
 test('By asset uses the parent connect or retry state before the first summary', () => {

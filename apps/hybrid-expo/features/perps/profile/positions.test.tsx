@@ -6,7 +6,9 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { protectedFixture as fixture, precision } from './fixtures';
+import { protectedFixture as fixture, fixture as accountFixture, precision } from './fixtures';
+import { PublicKey } from '@solana/web3.js';
+import { accountAction } from '../accountAction';
 import * as model from './model';
 import * as draft from '../trade/draft';
 import { tokens } from '../../../theme/tokens';
@@ -23,6 +25,10 @@ function load(file: string, mocks: Record<string, unknown>) {
   }).outputText;
   const native = {
     View: 'View',
+    ScrollView: 'ScrollView',
+    RefreshControl: 'RefreshControl',
+    AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
+    BackHandler: { addEventListener: () => ({ remove() {} }) },
     Text: 'Text',
     Pressable: 'Pressable',
     StyleSheet: { create: (x: unknown) => x },
@@ -31,10 +37,178 @@ function load(file: string, mocks: Record<string, unknown>) {
   runInNewContext(source, {
     React,
     exports,
+    AbortController,
+    setInterval: () => 1,
+    clearInterval: () => {},
     require: (id: string) => (id === 'react' ? React : id === 'react-native' ? native : mocks[id]),
   });
   return exports;
 }
+
+test('Wallet Profile route selects once, survives refresh and isolates late account results', async () => {
+  const owner = '11111111111111111111111111111111';
+  const other = 'So11111111111111111111111111111111111111112';
+  const wallet = { address: owner, connected: true, sessionKey: 'A' };
+  let params: { tab?: unknown } = {},
+    hidden = false,
+    focused = true;
+  let read = async (key: string) => accountFixture(key);
+  const back = test.mock.fn(),
+    navigate = test.mock.fn();
+  const router = {
+    canGoBack: () => true,
+    back,
+    navigate,
+    push: (route: { params: typeof params }) => {
+      params = route.params;
+    },
+  };
+  const routes = {
+    'expo-router': { useLocalSearchParams: () => params, useRouter: () => router },
+    '@react-navigation/native': { useIsFocused: () => focused },
+  };
+  const launcher = load('launcher.ts', routes) as unknown as typeof import('./launcher');
+  let launch!: (origin: 'orders' | 'positions' | 'asset') => void;
+  function Wallet() {
+    launch = launcher.useWalletProfileLauncher({
+      active: true,
+      selected: true,
+      blocked: false,
+      identity: wallet.address,
+      hidden: false,
+      offset: () => 10,
+      scrollTo: () => {},
+    }).open;
+    return null;
+  }
+  const ui = load('ui.tsx', { '@/theme': { tokens } });
+  const markets = new Map(['X', 'Y'].map((symbol) => [symbol, { precision, stats: Date.now(), mark: 100 }]));
+  const activity = load('Activity.tsx', {
+    './ui': ui,
+    '@/components/TokenIcon': { TokenIcon: 'Token' },
+    '../trade/draft': draft,
+  });
+  const { default: Screen } = load('Screen.tsx', {
+    ...routes,
+    './ui': ui,
+    './model': model,
+    './Activity': activity,
+    './Positions': { PositionRow: 'PositionRow' },
+    './useCancelLimit': { useCancelLimit: () => ({ available: true }) },
+    './reads': {
+      useRead: load('reads.ts', {}).useRead,
+      account: (key: string) => read(key),
+      useHistory: () => ({ rows: [] }),
+      useMarkets: () => markets,
+    },
+    './Move': { useBusy: () => false },
+    '../accountAction': { accountAction },
+    '@solana/web3.js': { PublicKey },
+    '@expo/vector-icons/MaterialIcons': { default: 'Icon' },
+    'react-native-svg': { SvgXml: 'Mark' },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
+    '@/features/home/marketBrandAssets': {},
+    '@/hooks/useWallet': { useWallet: () => wallet },
+    '@/features/wallet/components/useConnectionSheet': { useConnectionSheet: () => ({}) },
+    '@/features/wallet/wallet-visibility': { useBalancePrivacy: () => [hidden, () => {}] },
+  });
+  let tree!: ReactTestRenderer;
+  const render = () => React.createElement(Screen);
+  const update = () => act(async () => tree.update(render()));
+  const tabs = () => tree.root.findAllByProps({ accessibilityRole: 'tab' });
+  const chosen = () => tabs().findIndex((n) => n.props.accessibilityState.selected);
+  const text = () =>
+    tree.root
+      .findAllByType('Text' as never)
+      .map((t) => t.children.join(''))
+      .join('|');
+  const open = async (origin: Parameters<typeof launch>[0]) => {
+    await act(async () => {
+      tree = create(React.createElement(Wallet));
+    });
+    act(() => launch(origin));
+    await act(async () => tree.update(render()));
+  };
+  await open('orders');
+  assert.equal(chosen(), 1);
+  assert.equal(tree.root.findByType(activity.Orders).props.orders.length, 5);
+  assert.match(text(), /Cancel order/);
+  act(() => tabs()[0].props.onPress());
+  assert.equal(tree.root.findAllByType('PositionRow' as never).length, 2);
+  hidden = true;
+  focused = false;
+  await update();
+  focused = true;
+  await update();
+  assert.equal(chosen(), 0);
+  assert.doesNotMatch(text(), /X-PERP|Cancel order/);
+  hidden = false;
+  await update();
+  assert.equal(chosen(), 0);
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Back' }).props.onPress());
+  assert.equal(back.mock.callCount(), 1);
+  act(() => tree.unmount());
+
+  for (const tab of ['Orders', ['orders'], 'history', undefined]) {
+    params = { tab };
+    await act(async () => {
+      tree = create(render());
+    });
+    assert.equal(chosen(), 0);
+    act(() => tree.unmount());
+  }
+  read = async () => {
+    throw Error('offline');
+  };
+  await open('orders');
+  assert.match(text(), /Could not check your account/);
+  assert.doesNotMatch(text(), /No open orders/);
+  read = async (key) => {
+    const account = accountFixture(key);
+    for (const child of account.accounts!) {
+      child.orders = [];
+      child.triggers = [];
+      for (const p of child.positions) {
+        p.takeProfitTriggers = [];
+        p.stopLossTriggers = [];
+      }
+    }
+    return account;
+  };
+  await act(async () => tree.root.findByProps({ children: 'Retry account check' }).parent!.props.onPress());
+  assert.equal(chosen(), 1);
+  assert.match(text(), /No open orders/);
+  act(() => tree.unmount());
+
+  let settle!: (value: ReturnType<typeof accountFixture>) => void;
+  read = (key) =>
+    key === owner
+      ? new Promise((resolve) => {
+          settle = resolve;
+        })
+      : Promise.resolve({ ...accountFixture(key), status: 'restricted', equityUsd: 12 });
+  await open('asset');
+  assert.match(text(), /Checking account/);
+  wallet.address = other;
+  await update();
+  await act(async () => settle(accountFixture(owner)));
+  assert.equal(chosen(), 0);
+  assert.match(text(), /read-only/);
+  assert.match(text(), /\$12\.00/);
+  act(() => tree.root.findByProps({ children: 'Open Phoenix in Wallet' }).parent!.props.onPress());
+  assert.equal(navigate.mock.calls[0].arguments[0].params.openApp, 'phoenix');
+  act(() => tabs()[1].props.onPress());
+  assert.equal(tree.root.findByType(activity.Orders).props.blocked, true);
+  wallet.sessionKey = 'B';
+  await update();
+  assert.equal(chosen(), 0);
+  wallet.connected = false;
+  await update();
+  assert.match(text(), /Connect Solana wallet/);
+  assert.equal(tabs().length, 0);
+  act(() => tree.unmount());
+});
+
 test('position rows show live P&L, link the market and gate closing on fresh account data', () => {
   const ui = load('ui.tsx', { '@/theme': { tokens } });
   const { PositionRow } = load('Positions.tsx', {
