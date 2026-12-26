@@ -26,6 +26,7 @@
       "default": "./src/earn/index.ts",
       "types": "./src/earn/index.ts"
     },
+    "./raydium/activity": "./src/raydium/activity.ts",
     ".": {
       "import": "./src/index.ts",
       "default": "./src/index.ts",
