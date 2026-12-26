@@ -11,7 +11,7 @@ import type { Client } from './session';
 const explanations: Record<string, string> = {
   ATTACHED_EXITS_UNSUPPORTED: 'Attached exits unsupported. No order placed. Your exits are still here.',
   INTENT_PENDING: 'Pending Phoenix request. Wait for account reconciliation.',
-  SIMULATION_FAILED_REFRESH: 'Simulation failed. Refresh account and review the order.',
+  SIMULATION_FAILED_REFRESH: 'Phoenix couldn’t process this order. No order was placed.',
   PROTECTION_EXPOSURE: 'Protected orders cannot reduce or flip shared exposure.',
   PROTECTION_CONFLICT: 'Check existing exits and resting orders before attaching protection.',
   EXIT_MARK: 'Trigger crossed the current mark. Adjust the exit.',

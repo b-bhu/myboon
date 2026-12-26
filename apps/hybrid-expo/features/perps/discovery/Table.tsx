@@ -1,8 +1,7 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { memo, useMemo, useRef } from 'react';
+import { memo } from 'react';
 import {
-  Animated,
-  Platform,
+  type DimensionValue,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -17,14 +16,15 @@ import { METEORA_COLORS as c } from '@/features/meteora/meteora.theme';
 import { formatUsdCompact, NO_DATA } from '@/lib/format';
 import { type Row, type Column, type Options, selectedSort, spark, price, delta } from './model';
 
+const percent = (value: number) => (value + '%') as DimensionValue;
 const usd = (v: number | null) => (v === 0 ? '$0' : formatUsdCompact(v));
 const tone = (v: number | null) => (v === null || v === 0 ? c.textDim : v > 0 ? c.positive : c.negative);
 const Chart = memo(function Chart({ row }: { row: Row }) {
   const d = spark(row.points);
   return (
-    <View style={{ height: 19 }}>
+    <View style={{ height: 19, width: '100%', maxWidth: 72 }}>
       {d.includes('L') ? (
-        <Svg width={72} height={18} viewBox="0 0 96 19">
+        <Svg width="100%" height={18} viewBox="0 0 96 19">
           <Path d={d} fill="none" stroke={tone(row.change)} strokeWidth={1.5} />
         </Svg>
       ) : null}
@@ -42,15 +42,14 @@ type Props = {
   pull: () => void;
 };
 export function Table({ rows, options, saved, sort, toggle, open, pulling, pull }: Props) {
-  const x = useRef(new Animated.Value(0)).current;
-  const shift = useMemo(() => Animated.multiply(x, -1), [x]);
   const { width } = useWindowDimensions();
   const narrow = width < 365;
-  const market = (narrow ? 146 : 168) * 0.75,
-    change = (narrow ? 63 : 73) * 0.75;
-  const viewport = width - market - change - StyleSheet.hairlineWidth;
-  const markWidth = Math.min(88, Math.max(78, viewport * 0.5));
-  const metricWidth = Math.max(76, (viewport - markWidth) / 2);
+  const market = 33.5,
+    change = 14,
+    markWidth = 19,
+    volume = 17.5,
+    oi = 16;
+  const metric = (weight: number) => percent((weight * 100) / (100 - market));
   const active = selectedSort(options);
   function heading(key: Column, label: string, w: number) {
     const current = active.key === key;
@@ -62,9 +61,13 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
           'Sort by ' + label + (current ? (active.asc ? ', ascending' : ', descending') : '')
         }
         onPress={() => sort(key)}
-        style={[s.head, { width: w }, key === 'market' && { alignItems: 'flex-start', paddingLeft: 26 }]}
+        style={[
+          s.head,
+          { width: percent(w) },
+          key === 'market' && { alignItems: 'flex-start', paddingLeft: 26 },
+        ]}
       >
-        <Text style={[s.caption, current && { color: c.accent }]}>
+        <Text numberOfLines={1} adjustsFontSizeToFit style={[s.caption, current && { color: c.accent }]}>
           {label}
           {current ? (active.asc ? ' ↑' : ' ↓') : ''}
         </Text>
@@ -76,15 +79,9 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
       <View style={[s.line, s.rule]}>
         {heading('market', 'Market', market)}
         {heading('change', '24h %', change)}
-        <View style={s.clip}>
-          <Animated.View
-            style={[s.line, { width: markWidth + 2 * metricWidth, transform: [{ translateX: shift }] }]}
-          >
-            {heading('price', 'Price', markWidth)}
-            {heading('volume', 'Vol 24h', metricWidth)}
-            {heading('oi', 'OI', metricWidth)}
-          </Animated.View>
-        </View>
+        {heading('price', 'Price', markWidth)}
+        {heading('volume', 'Vol 24h', volume)}
+        {heading('oi', 'OI', oi)}
       </View>
       <ScrollView
         testID="phoenix-vertical"
@@ -93,125 +90,111 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
-        <View style={[s.line, { alignItems: 'flex-start' }]}>
-          <View style={{ width: market + change }}>
-            {rows.map((r) => {
-              const selected = saved?.has(r.id) ?? false;
-              return (
-                <View key={r.id} style={[s.line, s.row]}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={(selected ? 'Unsave ' : 'Save ') + r.label}
-                    accessibilityState={{ selected }}
-                    disabled={!saved}
-                    style={s.star}
-                    onPress={() => toggle(r.id)}
-                  >
-                    <MaterialIcons
-                      name={selected ? 'star' : 'star-border'}
-                      size={18}
-                      color={selected ? c.accent : c.textDim}
-                    />
-                  </Pressable>
-                  <Pressable
-                    style={[s.line, { flex: 1, height: '100%' }]}
-                    accessibilityRole="button"
-                    disabled={!r.route}
-                    accessibilityLabel={[
-                      r.label,
-                      r.name,
-                      r.leverage ? r.leverage + ' times' : '',
-                      options.window +
-                        ' change ' +
-                        (r.change === null
-                          ? 'unavailable'
-                          : (r.change < 0 ? 'down ' : r.change > 0 ? 'up ' : '') +
-                            delta(Math.abs(r.change)).replace('+', '')),
-                      'Price ' + price(r.price, r.asset === 'fx'),
-                      'Volume ' + usd(r.volume),
-                      'Open interest ' + usd(r.oi),
-                      r.stale ? 'Stale quote' : '',
-                      !r.route ? 'Market link unavailable' : '',
-                    ]
-                      .filter(Boolean)
-                      .join(', ')}
-                    onPress={() => r.route && open(r.route, r.id)}
-                  >
-                    <TokenIcon size={narrow ? 17 : 20} identity={{ iconUrl: r.icon }} letter={r.label[0]} />
-                    <View style={{ flex: 1, marginLeft: 2 }}>
-                      <View style={s.line}>
-                        <Text
-                          adjustsFontSizeToFit
-                          numberOfLines={1}
-                          style={[s.symbol, { fontSize: narrow ? 11 : 13 }]}
-                        >
-                          {r.label}
-                        </Text>
-                        <Text style={s.badge}>{r.leverage ? r.leverage + '×' : NO_DATA}</Text>
-                      </View>
-                      <Text style={s.name} numberOfLines={1}>
-                        {r.name}
-                      </Text>
-                    </View>
-                    <Text
-                      adjustsFontSizeToFit
-                      numberOfLines={1}
-                      style={[s.value, { width: change, color: tone(r.change), fontSize: narrow ? 10 : 11 }]}
-                    >
-                      {delta(r.change)}
-                    </Text>
-                  </Pressable>
-                </View>
-              );
-            })}
-          </View>
-          <Animated.ScrollView
-            horizontal
-            style={s.clip}
-            testID="phoenix-horizontal"
-            showsHorizontalScrollIndicator={false}
-            directionalLockEnabled
-            scrollEventThrottle={16}
-            onScroll={Animated.event([{ nativeEvent: { contentOffset: { x } } }], {
-              useNativeDriver: Platform.OS !== 'web',
-            })}
-          >
-            <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>
-              {rows.map((r) => (
+        {rows.map((r) => {
+          const selected = saved?.has(r.id) ?? false;
+          return (
+            <View key={r.id} style={[s.line, s.row]}>
+              <View style={[s.line, { width: percent(market), height: '100%' }]}>
                 <Pressable
-                  accessible={false}
-                  focusable={false}
-                  disabled={!r.route}
-                  key={r.id}
-                  onPress={() => r.route && open(r.route, r.id)}
-                  style={[s.line, s.row]}
+                  accessibilityRole="button"
+                  accessibilityLabel={(selected ? 'Unsave ' : 'Save ') + r.label}
+                  accessibilityState={{ selected }}
+                  disabled={!saved}
+                  style={s.star}
+                  onPress={() => toggle(r.id)}
                 >
-                  <View style={{ width: markWidth, alignItems: 'flex-end', paddingRight: 3.5 }}>
-                    <Text
-                      numberOfLines={1}
-                      adjustsFontSizeToFit
-                      style={[s.value, { paddingRight: 0 }, r.stale && { color: c.warning }]}
-                    >
-                      {r.stale ? '◷ ' : ''}
-                      {price(r.price, r.asset === 'fx')}
+                  <MaterialIcons
+                    name={selected ? 'star' : 'star-border'}
+                    size={18}
+                    color={selected ? c.accent : c.textDim}
+                  />
+                </Pressable>
+                <Pressable
+                  style={[s.line, { flex: 1, height: '100%' }]}
+                  accessibilityRole="button"
+                  disabled={!r.route}
+                  accessibilityLabel={[
+                    r.label,
+                    r.name,
+                    r.leverage ? r.leverage + ' times' : '',
+                    options.window +
+                      ' change ' +
+                      (r.change === null
+                        ? 'unavailable'
+                        : (r.change < 0 ? 'down ' : r.change > 0 ? 'up ' : '') +
+                          delta(Math.abs(r.change)).replace('+', '')),
+                    'Price ' + price(r.price, r.asset === 'fx'),
+                    'Volume ' + usd(r.volume),
+                    'Open interest ' + usd(r.oi),
+                    r.stale ? 'Stale quote' : '',
+                    !r.route ? 'Market link unavailable' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}
+                  onPress={() => r.route && open(r.route, r.id)}
+                >
+                  <TokenIcon size={narrow ? 17 : 20} identity={{ iconUrl: r.icon }} letter={r.label[0]} />
+                  <View style={{ flex: 1, marginLeft: 2 }}>
+                    <View style={s.line}>
+                      <Text
+                        adjustsFontSizeToFit
+                        numberOfLines={1}
+                        style={[s.symbol, { fontSize: narrow ? 11 : 13 }]}
+                      >
+                        {r.label}
+                      </Text>
+                      <Text style={s.badge}>{r.leverage ? r.leverage + '×' : NO_DATA}</Text>
+                    </View>
+                    <Text style={s.name} numberOfLines={1}>
+                      {r.name}
                     </Text>
-                    {r.points.some((v) => v !== null) && <Chart row={r} />}
                   </View>
-                  <Text numberOfLines={1} adjustsFontSizeToFit style={[s.value, { width: metricWidth }]}>
-                    {usd(r.volume)}
-                  </Text>
+                </Pressable>
+              </View>
+              <Pressable
+                importantForAccessibility="no-hide-descendants"
+                aria-hidden
+                accessible={false}
+                focusable={false}
+                disabled={!r.route}
+                onPress={() => r.route && open(r.route, r.id)}
+                style={[s.line, { height: '100%', flex: 1 }]}
+              >
+                <Text
+                  adjustsFontSizeToFit
+                  numberOfLines={1}
+                  style={[
+                    s.value,
+                    { width: metric(change), color: tone(r.change), fontSize: narrow ? 10 : 11 },
+                  ]}
+                >
+                  {delta(r.change)}
+                </Text>
+                <View style={{ width: metric(markWidth), alignItems: 'flex-end', paddingRight: 4 }}>
                   <Text
                     numberOfLines={1}
                     adjustsFontSizeToFit
-                    style={[s.value, { width: metricWidth }, r.stale && { color: c.warning }]}
+                    style={[s.value, { paddingRight: 0 }, r.stale && { color: c.warning }]}
                   >
-                    {usd(r.oi)}
+                    {r.stale ? '◷ ' : ''}
+                    {price(r.price, r.asset === 'fx')}
                   </Text>
-                </Pressable>
-              ))}
+                  {r.points.some((v) => v !== null) && <Chart row={r} />}
+                </View>
+                <Text numberOfLines={1} adjustsFontSizeToFit style={[s.value, { width: metric(volume) }]}>
+                  {usd(r.volume)}
+                </Text>
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  style={[s.value, { width: metric(oi) }, r.stale && { color: c.warning }]}
+                >
+                  {usd(r.oi)}
+                </Text>
+              </Pressable>
             </View>
-          </Animated.ScrollView>
-        </View>
+          );
+        })}
       </ScrollView>
     </View>
   );
@@ -219,7 +202,6 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
 const s = StyleSheet.create({
   line: { flexDirection: 'row', alignItems: 'center' },
   rule: { borderBottomColor: c.border, borderBottomWidth: 1 },
-  clip: { flex: 1, overflow: 'hidden', borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: c.border },
   row: { height: 58, borderBottomColor: c.border, borderBottomWidth: StyleSheet.hairlineWidth },
   star: { width: 26, height: '100%', alignItems: 'center', justifyContent: 'center' },
   symbol: { color: c.text, fontWeight: '700', flexShrink: 1 },

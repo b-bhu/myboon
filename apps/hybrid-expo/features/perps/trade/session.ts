@@ -1,6 +1,26 @@
-import { attach, check, grid, initial, legs, sizing, type Draft, type Intent, type Market } from './draft';
+import {
+  availableBudget,
+  attach,
+  check,
+  grid,
+  initial,
+  legs,
+  sizing,
+  type Draft,
+  type Intent,
+  type Market,
+} from './draft';
 import { account, fresh, review, type Snapshot, type Review, type Build, type Preview } from './review';
-import { authorize, decode, readback, unexpired, type Receipt, type Rpc, type Sign } from './execution';
+import {
+  authorize,
+  decode,
+  readback,
+  verifiedExits,
+  unexpired,
+  type Receipt,
+  type Rpc,
+  type Sign,
+} from './execution';
 
 export type Client = {
   read: (signature?: string) => Promise<Snapshot>;
@@ -15,7 +35,18 @@ type Final = { slot: number; intent: Intent; build: Build; review: Review; chang
 export type State = {
   draft: Draft;
   revision: number;
-  stage: 'loading' | 'blocked' | 'editing' | 'pricing' | 'quoted' | 'building' | 'final' | 'signing';
+  stage:
+    | 'loading'
+    | 'blocked'
+    | 'editing'
+    | 'ready'
+    | 'pricing'
+    | 'quoted'
+    | 'building'
+    | 'final'
+    | 'signing';
+  outcome?: 'sending' | 'confirming' | 'placed' | 'failed' | 'unknown' | 'expired';
+  checkExits?: boolean;
   error?: string;
   notice?: string;
   available?: number;
@@ -57,7 +88,9 @@ export class Session {
     clearTimeout(this.timer);
     return ++this.generation;
   }
-  start(emit: () => void) {
+  start(emit: () => void, useBalance = false) {
+    if (useBalance && !this.closing && this.state.draft.useBalance == null)
+      this.state = { ...this.state, draft: { ...this.state.draft, useBalance: true } };
     this.emit = emit;
     this.stopped = false;
     void this.refresh();
@@ -134,10 +167,14 @@ export class Session {
     }
   }
   edit(draft: Draft) {
+    if (!this.closing && this.state.stage === 'pricing') return;
     if (this.stopped || ['signing', 'building', 'final'].includes(this.state.stage)) return;
     if (['blocked', 'loading'].includes(this.state.stage)) {
       this.update({ draft });
       return;
+    }
+    if (draft.useBalance && !this.closing) {
+      draft = { ...draft, [draft.marginMode]: availableBudget(this.usable(draft)) };
     }
     const id = this.invalidate();
     this.update({
@@ -166,7 +203,14 @@ export class Session {
           slippageBps: 50,
           close: { lots, sequence, positionLots },
         };
-      } else intent = sizing(draft, this.market, this.authority);
+      } else {
+        const base = sizing(draft, this.market, this.authority);
+        if (base.limitPrice) attach(draft, base, base.limitPrice, grid(this.market)!.tick);
+        if (draft.marginMode === 'isolated' && this.state.available != null)
+          check(Number(draft.isolated) <= this.state.available, 'Size exceeds available margin.');
+        this.update({ stage: 'ready' });
+        return;
+      }
       this.update({ stage: 'pricing' });
       this.timer = setTimeout(() => void this.price(id, draft, intent), 300);
     } catch (e) {
@@ -214,7 +258,7 @@ export class Session {
         if (legs.some((k) => d[k].value)) {
           intent = attach(d, base, reference, tick);
           terms = await proposed(intent);
-          check(terms.reference === reference, 'Market moved. Refresh to reprice exits.');
+          check(terms.reference === reference, 'Market moved. Hold again to update TP/SL.');
         }
       } else {
         intent = attach(d, base, reference, tick);
@@ -222,6 +266,10 @@ export class Session {
       }
       if (!this.current(id)) return;
       const quote = { intent, review: terms, until: Date.now() + 10000 };
+      if (!this.closing) {
+        this.update({ quote });
+        return quote;
+      }
       this.update({ stage: 'quoted', quote });
       this.timer = setTimeout(() => this.expire(id), 10000);
     } catch (e) {
@@ -235,7 +283,7 @@ export class Session {
             : undefined,
         });
       }
-      this.update({ stage: 'editing', error: message(e) });
+      this.update({ stage: this.closing ? 'editing' : 'ready', error: message(e), reference: undefined });
       if (this.accountState?.pending || /pending Phoenix|REFRESH PENDING/i.test(message(e)))
         this.update({ stage: 'blocked', available: undefined });
     }
@@ -243,17 +291,34 @@ export class Session {
   private expire(id: number) {
     if (!this.current(id)) return;
     if (this.state.final) {
+      if (!this.closing) {
+        this.update({ stage: 'blocked', outcome: 'expired', final: undefined, quote: undefined });
+        void this.reconcileClosed();
+        return;
+      }
       void this.refresh('Final review expired. Check pending status.');
       return;
     }
     this.update({
-      stage: 'editing',
+      stage: this.closing ? 'editing' : 'ready',
       quote: undefined,
       reference: undefined,
-      error: 'Quote expired. Refresh before confirming.',
+      error: this.closing
+        ? 'Quote expired. Refresh before confirming.'
+        : 'Order expired. Hold again to retry.',
     });
   }
   interrupt() {
+    if (!this.closing && this.state.stage === 'pricing') {
+      this.update({
+        stage: 'ready',
+        revision: this.invalidate(),
+        quote: undefined,
+        reference: undefined,
+        error: 'Order interrupted. Hold again to retry.',
+      });
+      return;
+    }
     if (this.state.stage === 'building') {
       this.invalidate();
       this.update({ stage: 'blocked', quote: undefined, error: 'Review interrupted. Check pending status.' });
@@ -261,9 +326,37 @@ export class Session {
   }
   async hold() {
     const { stage, quote, final } = this.state;
-    if (this.stopped || !quote || busy.has(this.authority)) return;
+    if (this.stopped || busy.has(this.authority)) return;
     if (stage === 'final' && final?.changed) return this.send(final);
-    if (stage !== 'quoted') return;
+    if (this.closing) {
+      if (stage !== 'quoted' || !quote) return;
+      return this.build(quote);
+    }
+    if (stage !== 'ready') return;
+    const id = this.invalidate();
+    const draft = this.state.draft;
+    this.update({
+      stage: 'pricing',
+      revision: id,
+      error: undefined,
+      notice: undefined,
+      quote: undefined,
+      reference: undefined,
+    });
+    const freshQuote = await this.price(id, draft, sizing(draft, this.market, this.authority));
+    if (!this.current(id) || !freshQuote) return;
+    if (busy.has(this.authority)) {
+      this.update({
+        stage: 'ready',
+        quote: undefined,
+        reference: undefined,
+        error: 'Another order is in progress.',
+      });
+      return;
+    }
+    await this.build(freshQuote);
+  }
+  private async build(quote: Quote) {
     if (Date.now() >= quote.until) return this.expire(this.generation);
     busy.add(this.authority);
     const id = this.invalidate();
@@ -321,10 +414,44 @@ export class Session {
         if (!this.current(id)) await this.reconcileClosed();
       }
     }
+    // A completed hold authorizes unchanged terms only. Close has its own review UI.
+    if (!this.closing && this.current(id) && this.state.final && !this.state.final.changed)
+      await this.send(this.state.final);
   }
-  // Called only after final terms have been laid out. Material changes need a new hold.
+  // Close sheet waits for final terms to be laid out.
   presented(final: Final) {
     if (!final.changed && this.state.final === final) void this.send(final);
+  }
+  // Only the receipt dispatched by this sheet can complete this order.
+  // Poll the signed transaction, never the submission endpoint.
+  private async confirmOrder(id: number, receipt: Receipt, attempt = 0) {
+    if (!this.current(id)) return;
+    try {
+      const snapshot = await this.api.read(receipt.signature);
+      if (!this.current(id)) return;
+      this.observe(snapshot);
+      if (snapshot.confirmation === 'failed') {
+        this.update({ outcome: 'failed' });
+        return;
+      }
+      if (snapshot.confirmation === 'finalized' || snapshot.confirmation === 'confirmed') {
+        const result = readback(snapshot, receipt);
+        this.update({
+          outcome: 'placed',
+          result,
+          checkExits: receipt.protected && !verifiedExits(snapshot, receipt),
+        });
+        return;
+      }
+    } catch {
+      // RPC and account indexing can lag submission. Never infer success on timeout.
+    }
+    if (!this.current(id)) return;
+    if (attempt >= 9) {
+      this.update({ outcome: 'unknown' });
+      return;
+    }
+    this.timer = setTimeout(() => void this.confirmOrder(id, receipt, attempt + 1), 2000);
   }
   private async send(f: Final) {
     if (this.stopped || this.state.stage !== 'final' || busy.has(this.authority)) return;
@@ -366,6 +493,7 @@ export class Session {
         (r) => {
           this.receipt = r;
           attempted = true;
+          if (!this.closing) this.update({ outcome: 'sending' });
         },
       );
     } catch (e) {
@@ -373,8 +501,20 @@ export class Session {
     } finally {
       busy.delete(this.authority);
       if (this.current(id)) {
-        this.update({ stage: 'blocked', draft: attempted ? initial(this.market) : this.state.draft });
-        await this.refresh(notice);
+        if (!this.closing && attempted && this.receipt) {
+          this.update({
+            stage: 'blocked',
+            outcome: 'confirming',
+            final: undefined,
+            quote: undefined,
+            notice: undefined,
+            error: undefined,
+          });
+          await this.confirmOrder(id, this.receipt);
+        } else {
+          this.update({ stage: 'blocked', draft: attempted ? initial(this.market) : this.state.draft });
+          await this.refresh(notice);
+        }
       } else await this.reconcileClosed();
     }
   }

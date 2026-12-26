@@ -135,6 +135,9 @@ export function useMarkets(data: Account | undefined, source: Source, enabled: b
   }, [symbols, symbol, marketId, enabled, epoch]);
   return markets;
 }
+// Deposits and withdrawals alone say nothing about prior trading. Read past
+// cash-only pages until an execution is found or the portfolio cursor ends.
+const cashOnly = (rows: EventRow[]) => rows.every((r) => r.type === 'deposit' || r.type === 'withdrawal');
 type History = {
   rows: EventRow[];
   reasons: string[];
@@ -143,7 +146,13 @@ type History = {
   done?: boolean;
 };
 const initial = (): History => ({ rows: [], reasons: [], loading: true });
-export function useHistory(owner: string, enabled: boolean, epoch: number, selected = true) {
+export function useHistory(
+  owner: string,
+  enabled: boolean,
+  epoch: number,
+  selected = true,
+  checkTrades = false,
+) {
   const [state, set] = useState(initial);
   // Only retain depth for a suspend/resume of this session. Tab changes
   // and manual restarts deliberately begin a new history traversal.
@@ -207,6 +216,7 @@ export function useHistory(owner: string, enabled: boolean, epoch: number, selec
             page.scope !== 'portfolio_0' ||
             !Array.isArray(page.rows) ||
             !page.coverage?.flight ||
+            !['complete', 'empty', 'partial'].includes(page.coverage.status) ||
             (page.nextCursor !== null && typeof page.nextCursor !== 'string')
           )
             throw Error();
@@ -227,7 +237,8 @@ export function useHistory(owner: string, enabled: boolean, epoch: number, selec
           const tail = prior[prior.length - 1];
           const more =
             !done &&
-            (!added.length ||
+            ((checkTrades && cashOnly(rows)) ||
+              !added.length ||
               (restoring &&
                 (rows.length < prior.length ||
                   (tail &&
@@ -238,7 +249,7 @@ export function useHistory(owner: string, enabled: boolean, epoch: number, selec
             reasons: [
               ...new Set([
                 ...current.reasons,
-                ...reasons,
+                ...reasons.filter((reason) => reason !== 'page_limit' || cursor === null),
                 ...flight.reasons.map((r) => 'Flight ' + r),
                 ...(status === 'partial' && !reasons.length && !flight.reasons.length
                   ? ['limited coverage']
@@ -263,6 +274,12 @@ export function useHistory(owner: string, enabled: boolean, epoch: number, selec
     };
     void load();
     return () => ctrl.abort();
-  }, [enabled, epoch, owner, reset, selected]);
-  return { ...state, next: useCallback(() => next.current(), []) };
+  }, [enabled, epoch, owner, reset, selected, checkTrades]);
+  const noTrades =
+    state.done === true &&
+    !state.failure &&
+    !state.loading &&
+    cashOnly(state.rows) &&
+    state.reasons.every((reason) => reason === 'unpriced_cash_flow' || reason === 'missing_asset_scale');
+  return { ...state, noTrades, next: useCallback(() => next.current(), []) };
 }

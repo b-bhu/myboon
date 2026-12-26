@@ -12,6 +12,7 @@ export type Draft = {
   marginMode: 'isolated' | 'cross';
   long: string;
   short: string;
+  useBalance?: boolean;
   isolated: string;
   cross: string;
   leverage: string;
@@ -75,7 +76,7 @@ export function initial(m: Market): Draft {
     marginMode: 'isolated',
     isolated: '',
     cross: '',
-    leverage: String(Math.min(5, Math.floor(m.maxLeverage ?? 0))),
+    leverage: '1',
     long: seed(m.bestBid),
     short: seed(m.bestAsk),
     takeProfit: { unit: '%', value: '' },
@@ -84,7 +85,24 @@ export function initial(m: Market): Draft {
 }
 export function target(d: Draft) {
   const n = units(d[d.marginMode]);
-  return d.marginMode === 'cross' ? n : /^\d{1,5}$/.test(d.leverage) ? n * BigInt(d.leverage) : 0n;
+  return /^\d{1,5}$/.test(d.leverage) ? n * BigInt(d.leverage) : 0n;
+}
+// The two draft amounts are sizing budgets. Cross sends only the resulting notional.
+const micro = scale / 1000000n;
+export function availableBudget(available?: number) {
+  if (available == null || !Number.isFinite(available) || available < 0.000001) return '';
+  return decimal((units(String(available)) / micro) * micro);
+}
+export function marginForSize(size: string, leverage: string, basePrice?: string) {
+  if (!size) return '';
+  const notional = basePrice === undefined ? units(size) : (units(size) * units(basePrice)) / scale;
+  // Never round a typed size up to spend more margin.
+  return decimal((notional / BigInt(leverage) / micro) * micro);
+}
+export function baseSize(notional: bigint, price: string) {
+  const p = units(price);
+  if (!p || !notional) return '';
+  return decimal(((notional * scale) / p / 1000000n) * 1000000n);
 }
 export function step(value: string, tick: bigint, n: number) {
   const x = units(value) + BigInt(n) * tick;
@@ -122,9 +140,10 @@ export function sizing(d: Draft, m: Market, authority: string): Intent {
     'Enter a positive amount with up to six decimals',
   );
   check(
-    !isolated || (/^\d+$/.test(d.leverage) && Number(d.leverage) >= 1 && Number(d.leverage) <= m.maxLeverage),
+    /^\d+$/.test(d.leverage) && Number(d.leverage) >= 1 && Number(d.leverage) <= m.maxLeverage,
     'Check leverage',
   );
+  check(isolated || target(d) <= safe * micro, 'Size exceeds maximum');
   const limit = d[d.side];
   if (d.orderType === 'limit') {
     check(aligned(limit, g.tick), 'Limit must be a positive multiple of $' + decimal(g.tick));
@@ -136,7 +155,9 @@ export function sizing(d: Draft, m: Market, authority: string): Intent {
     side: d.side,
     marginMode: d.marginMode,
     orderType: d.orderType,
-    ...(isolated ? { marginUsdc: amount, leverage: Number(d.leverage) } : { notionalUsd: amount }),
+    ...(isolated
+      ? { marginUsdc: amount, leverage: Number(d.leverage) }
+      : { notionalUsd: decimal(target(d)) }),
     ...(d.orderType === 'limit' ? { limitPrice: limit } : { slippageBps: 50 }),
   };
 }

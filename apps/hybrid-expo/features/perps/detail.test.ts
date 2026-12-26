@@ -128,6 +128,27 @@ const posts = dates.map(
       publishedAt: '2026-12-17T' + t + 'Z',
     }) as TimelineUpdate,
 );
+test('Phoenix reader and markers share only the ten newest reports', async () => {
+  const updates = Array.from({ length: 45 }, (_, i) => ({
+    ...posts[1],
+    id: String(i),
+    publishedAt: new Date(start + i * 60000).toISOString(),
+  }));
+  const items = await reports('bitcoin', start, start + hour, new AbortController().signal, async (q) => {
+    assert.equal(q.get('limit'), '10');
+    assert.equal(q.get('cursor'), null);
+    return { updates, nextCursor: 'older' };
+  });
+  const { visible, groups, gap } = groupReports(
+    items,
+    [{ timeMs: start, open: 100, close: 100, high: 100, low: 100 }],
+    hour,
+  );
+  assert.deepEqual(visible.map(({ item }) => item.id), updates.slice(-10).reverse().map((item) => item.id));
+  assert.equal(groups.get(start)?.length, 10);
+  assert.equal(gap, false);
+});
+
 test('PD15–18 exact mapping, half-open UTC ranges, pagination, gaps and microsecond ties', async () => {
   assert.deepEqual(['BTC', 'SOL', 'NVDA', 'NET', 'ANT', 'COIN', 'ETH', 'KBONK', 'USDJPY'].map(subject), [
     'bitcoin',

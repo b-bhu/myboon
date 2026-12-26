@@ -100,6 +100,8 @@ async function fixture(
     slot: 100,
     rows: [row()] as unknown[],
     simulation: null as unknown,
+    units: 216835 as number | undefined,
+    rejectFinal: false,
     account: null as unknown,
     fail: '',
     height: 100,
@@ -130,7 +132,13 @@ async function fixture(
         case 'simulateTransaction':
           sims.push(params[0])
           assert.equal(params[1].sigVerify, false)
-          return { context, value: { err: data.simulation } }
+          return {
+            context,
+            value: {
+              err: data.rejectFinal && sims.length === 2 ? 'AccountInUse' : data.simulation,
+              unitsConsumed: data.units,
+            },
+          }
         case 'getSignatureStatuses':
           return { context, value: [data.status] }
         case 'getTransaction':
@@ -275,7 +283,7 @@ async function fixture(
 }
 
 const disc = (s: string) => createHash('sha256').update(s).digest().subarray(0, 8)
-function decode(b64: string) {
+function decode(b64: string, expectedLimit = 325253) {
   const bytes = Buffer.from(b64, 'base64')
   assert.ok(bytes.length <= 1232)
   const tx = getTransactionDecoder().decode(bytes)
@@ -285,7 +293,12 @@ function decode(b64: string) {
   assert.equal(msg.version, 0)
   assert.equal(msg.staticAccounts[0], authority)
   assert.ok(!msg.addressTableLookups?.length)
-  return msg.instructions.map((ix) => ({
+  const [budget, ...orders] = msg.instructions
+  assert.equal(msg.staticAccounts[budget.programAddressIndex], 'ComputeBudget111111111111111111111111111111')
+  assert.equal(budget.data!.length, 5)
+  assert.equal(budget.data![0], 2)
+  assert.equal(Buffer.from(budget.data!).readUInt32LE(1), expectedLimit)
+  return orders.map((ix) => ({
     program: msg.staticAccounts[ix.programAddressIndex],
     keys: ix.accountIndices!.map((n) => msg.staticAccounts[n]),
     data: Buffer.from(ix.data!),
@@ -293,6 +306,36 @@ function decode(b64: string) {
 }
 const isolate = { marginMode: 'isolated', marginUsdc: '100', leverage: 5, notionalUsd: undefined }
 const limit = { orderType: 'limit', limitPrice: '50000', slippageBps: undefined }
+
+for (const marginMode of ['cross', 'isolated'])
+  for (const orderType of ['market', 'limit'])
+    test('measure unprotected ' + marginMode + ' ' + orderType, async (t) => {
+      const { post, sims } = await fixture(t)
+      const result = await post({
+        ...base,
+        ...(marginMode === 'isolated' ? isolate : {}),
+        ...(orderType === 'limit' ? limit : {}),
+        takeProfit: undefined,
+        stopLoss: undefined,
+      })
+      const probe = decode(sims[0], 1_400_000)
+      assert.deepEqual(decode(result.unsignedTransaction), probe)
+      assert.equal(sims[1], result.unsignedTransaction)
+      assert.equal(result.raw.instructionCount, probe.length + 1)
+      assert.equal(Buffer.from(result.instructions[0].data).readUInt32LE(1), 325253)
+    })
+
+test('do not reserve a failed final simulation or missing estimate and cap the buffer', async (t) => {
+  const { post, data } = await fixture(t)
+  data.rejectFinal = true
+  assert.equal((await post(base, 'order', 422)).code, 'SIMULATION_FAILED_REFRESH')
+  data.rejectFinal = false
+  data.units = undefined
+  assert.equal((await post(base, 'order', 503)).code, 'COMPUTE_ESTIMATE_UNAVAILABLE')
+  data.units = 1_350_000
+  decode((await post()).unsignedTransaction, 1_400_000)
+})
+
 let id = 0
 for (const resting of [false, true])
   for (const child of [false, true])
@@ -315,7 +358,9 @@ for (const resting of [false, true])
           assert.deepEqual((await post(body, 'preview')).preview, proposed)
           assert.equal(sims.length, 0)
           const { unsignedTransaction, preview } = await post(body)
-          assert.deepEqual(sims, [unsignedTransaction])
+          assert.equal(sims.length, 2)
+          decode(sims[0], 1_400_000)
+          assert.equal(sims[1], unsignedTransaction)
           assert.deepEqual(preview, proposed)
           assert.equal(preview.builderFeeUsd, 0.05)
           assert.equal(preview.exchangeFeeUsd, 500 * (resting ? 0.00005 : 0.00035))

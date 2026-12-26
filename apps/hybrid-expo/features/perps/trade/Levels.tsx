@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { useWindowDimensions, Pressable, Text, View, StyleSheet } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { yForPrice, type MarketChartGeometry } from '@/features/charts/market-chart.geometry';
-import { decimal, indicative, step, units } from './draft';
+import { indicative, step, units } from './draft';
 
 export const gold = '#FFD166',
   mint = '#06D6A0',
@@ -36,7 +36,6 @@ function Tag({
   const { name, color, value, set } = level;
   const basis = useRef({ price: 0, ratio: 0 });
   const gesture = Gesture.Pan()
-    .enabled(!!set)
     .runOnJS(true)
     .minDistance(3)
     .onStart(() => {
@@ -151,7 +150,7 @@ export function Ruler({
 }: {
   value: string;
   tick: bigint;
-  set?: (v: string) => void;
+  set: (v: string) => void;
   mark: number | null;
 }) {
   const start = useRef(value);
@@ -162,47 +161,78 @@ export function Ruler({
     .onStart(() => {
       start.current = value;
     })
-    .onUpdate((e) => set?.(step(start.current, tick, Math.round(e.translationY / 12))));
+    .onUpdate((e) => set(step(start.current, tick, Math.round(e.translationY / 12))));
+
+  if (units(value) <= 0n) return null;
   return (
-    <View style={{ gap: 6, paddingVertical: 6 }}>
+    <View style={{ gap: 6, paddingTop: 6 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
         <Text style={s.label}>Price · USD</Text>
-        <Text style={s.label}>vs mark</Text>
+        {!!mark && <Text style={s.label}>vs mark</Text>}
       </View>
       <GestureDetector gesture={pan}>
-        <View style={{ minHeight: 166, justifyContent: 'center' }}>
-          {units(value) > 0n ? (
-            Array.from({ length: 7 }, (_, index) => {
-              const count = 3 - index;
-              const row = step(value, tick, count * 2);
-              const style = [s.label, { color: count === 0 ? gold : dim }];
-              return (
-                <Pressable
-                  key={index}
-                  disabled={!set}
-                  accessibilityRole={set ? 'button' : undefined}
-                  accessibilityLabel={set ? 'Set limit ' + row : row}
-                  onPress={() => set?.(row)}
-                  style={{ minHeight: 23, alignItems: 'center', flexDirection: 'row', gap: 6 }}
-                >
-                  <Text style={style}>{row}</Text>
-                  <View
-                    style={{
+        <View collapsable={false}>
+          {[2, 1, 0, -1, -2].map((offset) => {
+            if (units(value) + BigInt(offset) * tick <= 0n)
+              return <View key={offset} style={{ height: 34 }} />;
+            const row = step(value, tick, offset);
+            const delta = mark ? (Number(row) / mark - 1) * 100 : 0;
+            const selected = offset === 0;
+            const color = selected ? gold : dim;
+            return (
+              <Pressable
+                key={offset}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                accessibilityLabel={'Set limit ' + row}
+                onPress={() => set(row)}
+                style={{
+                  minHeight: 34,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  paddingHorizontal: 8,
+                  borderRadius: 9,
+                  backgroundColor: selected ? '#383B2B' : 'transparent',
+                }}
+              >
+                <Text
+                  style={[
+                    s.label,
+                    {
                       flex: 1,
-                      borderBottomWidth: count === 0 ? 2 : StyleSheet.hairlineWidth,
-                      borderColor: count === 0 ? gold : raised,
-                    }}
-                  />
-                  <Text style={style}>{mark ? ((Number(row) / mark - 1) * 100).toFixed(4) + '%' : '—'}</Text>
-                </Pressable>
-              );
-            })
-          ) : (
-            <Text style={s.label}>Reference unavailable</Text>
-          )}
+                      color: selected ? gold : ink,
+                      fontSize: selected ? 16 : 14,
+                      fontWeight: selected ? '700' : '500',
+                    },
+                  ]}
+                >
+                  {money(row)}
+                </Text>
+                <View style={{ width: 32, alignItems: 'center' }}>
+                  {[-1, 0, 1].map((n) => (
+                    <View
+                      key={n}
+                      style={{
+                        width: n ? 7 : selected ? 32 : 16,
+                        height: n ? 1 : 2,
+                        marginVertical: 3,
+                        backgroundColor: n || !selected ? raised : gold,
+                      }}
+                    />
+                  ))}
+                </View>
+                {!!mark && (
+                  <Text style={[s.label, { color, flex: 1, textAlign: 'right' }]}>
+                    {delta > 0 ? '+' : ''}
+                    {delta.toFixed(4)}%
+                  </Text>
+                )}
+              </Pressable>
+            );
+          })}
         </View>
       </GestureDetector>
-      <Text style={s.label}>Depth unavailable · ${decimal(tick)} tick</Text>
     </View>
   );
 }

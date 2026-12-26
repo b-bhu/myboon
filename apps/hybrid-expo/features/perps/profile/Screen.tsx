@@ -27,6 +27,7 @@ import { Note, Action, Stats, s, tone, usd, usePalette, mask, Palette, useSystem
 import { History, Orders } from './Activity';
 import { CloseSheet } from './CloseSheet';
 import { PositionRow } from './Positions';
+import { FirstTrade } from './FirstTrade';
 import { Trading } from './Trading';
 import { accountAction } from '../accountAction';
 import { AccountSetup } from '../AccountSetup';
@@ -252,9 +253,18 @@ function Profile({
   const read = useRead(enabled, epoch, load),
     data = read.value;
   const action = data && accountAction(data);
-  const onboarding = !!action && action !== 'Trade' && action !== 'Trading restricted';
+  const flat =
+    data?.status === 'ready' &&
+    !!data.accounts?.length &&
+    data.accounts.every((child) => !child.positions.length);
+  const checkHistory = flat || (tab === 2 && !!data?.accounts);
+  const history = useHistory(owner, enabled && checkHistory, epoch, checkHistory, flat);
+  const checking = flat && history.loading && !history.rows.length;
+  const onboarding =
+    action === 'Deposit to trade'
+      ? history.noTrades
+      : !!action && action !== 'Trade' && action !== 'Trading restricted';
   const markets = useMarkets(data, source, enabled && !onboarding, epoch);
-  const history = useHistory(owner, enabled && !onboarding && tab === 2, epoch, tab === 2);
   const active = source.symbol?.replace(/-PERP$/, '');
   const priority =
     active && source.marketId && markets.get(active)?.id === source.marketId ? active : undefined;
@@ -286,6 +296,16 @@ function Profile({
   const reason = !blocked && data ? withdrawal(data) : null;
   const count = [positions.length, orders.some((o) => o.state === 'unknown') ? '?' : orders.length];
   const values = data && totals(data);
+  const funded = flat && history.noTrades && (values?.equity ?? 0) > 0 && values?.available != null;
+  const showPerformance = !funded && !checking;
+  const available = values?.available;
+  const balance =
+    funded && available != null
+      ? available > 0 && available < 0.01
+        ? '<$0.01'
+        : '$' + available.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : usd(values?.equity ?? null);
+  const depositReceived = funded && history.rows[0]?.type === 'deposit';
   function view(m: Listing) {
     if (!m.route) return;
     if (m.route === source.symbol && m.id === source.marketId && router.canGoBack()) back();
@@ -527,10 +547,10 @@ function Profile({
                 onPress={toggle}
                 style={[s.row, { minHeight: 36 }]}
               >
-                <Note>Account equity</Note>
+                <Note>{funded ? 'Available to trade' : 'Account equity'}</Note>
                 <MaterialIcons name={hidden ? 'visibility-off' : 'visibility'} color={c.muted} size={17} />
               </Pressable>
-              <Equity value={hidden ? mask : usd(values?.equity ?? null)} small={small} />
+              <Equity value={hidden ? mask : balance} small={small} />
             </View>
             <View style={[s.row, { gap: small ? 6 : 12 }]}>
               {['Deposit', 'Withdraw'].map((label, i) => {
@@ -581,6 +601,22 @@ function Profile({
               })}
             </View>
           </View>
+          {depositReceived && !hidden && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Deposit received"
+              accessibilityHint="View deposit history"
+              onPress={() => {
+                select(2);
+                expand(null);
+              }}
+              style={[s.row, { minHeight: 36, alignSelf: 'flex-start', gap: 5 }]}
+            >
+              <MaterialIcons name="check-circle-outline" size={16} color={c.gain} />
+              <Text style={{ color: c.gain, fontSize: 13, fontWeight: '500' }}>Deposit received</Text>
+              <MaterialIcons name="chevron-right" size={16} color={c.gain} />
+            </Pressable>
+          )}
           {hidden && <Note>Show balances to use Move</Note>}
           {read.loading && <Note>Refreshing account…</Note>}
           {read.failed && (
@@ -610,8 +646,8 @@ function Profile({
               {!!reason && <Note>{reason}</Note>}
             </>
           )}
-          <Trading key={period} {...{ period, choose, owner, enabled, epoch, hidden }} />
-          {values && data?.accounts && <Risk {...{ values, hidden }} />}
+          {showPerformance && <Trading key={period} {...{ period, choose, owner, enabled, epoch, hidden }} />}
+          {showPerformance && values && data?.accounts && <Risk {...{ values, hidden }} />}
         </View>
         <View
           onLayout={(e) => {
@@ -664,7 +700,7 @@ function Profile({
                 >
                   {label}
                 </Text>
-                {!hidden && data?.accounts && i < 2 && (
+                {!hidden && data?.accounts && i < 2 && count[i] !== 0 && (
                   <Text
                     style={{
                       color: c.text,
@@ -696,6 +732,7 @@ function Profile({
           ) : tab === 2 ? (
             <History
               {...{ history, markets }}
+              compact={funded}
               record={(id, y) => {
                 rowOffsets.current.set(id, y);
                 if (anchor.current?.id === id) restore();
@@ -706,7 +743,13 @@ function Profile({
           ) : (
             <>
               {stale && <Note>Last known account · Refresh for current values</Note>}
-              {tab === 1 ? (
+              {funded && (tab === 0 || !orders.length) ? (
+                <FirstTrade
+                  orders={tab === 1}
+                  hasOrders={orders.length > 0}
+                  explore={() => router.dismissTo('/markets/phoenix')}
+                />
+              ) : tab === 1 ? (
                 <Orders {...{ orders, markets }} />
               ) : positions.length ? (
                 positions.map((p) => (

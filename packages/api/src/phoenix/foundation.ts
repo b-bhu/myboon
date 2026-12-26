@@ -79,10 +79,56 @@ export async function simulateIntent(
       check(err !== undefined, 'WITHDRAWAL_STATUS_UNAVAILABLE', 503)
     }
     check(err === null, 'SIMULATION_FAILED_REFRESH')
+    return simulation.value.unitsConsumed
   } catch (err) {
     if (withdraw && !(err instanceof IntentError)) throw new IntentError('WITHDRAWAL_STATUS_UNAVAILABLE', 503)
     throw err
   }
+}
+
+const computeProgram = 'ComputeBudget111111111111111111111111111111'
+const maxUnits = 1_400_000
+
+function computeLimit(units: number): RegisterIxInstruction {
+  // Solana SetComputeUnitLimit (2 + little-endian u32). No priority price.
+  const data = Buffer.alloc(5)
+  data[0] = 2
+  data.writeUInt32LE(units, 1)
+  return { programId: computeProgram, keys: [], data: Array.from(data) }
+}
+
+export async function prepareIntent(
+  rpc: ReturnType<typeof createSolanaRpc>,
+  authority: string,
+  instructions: RegisterIxInstruction[],
+  lifetime: Parameters<typeof compile>[2],
+  slot: number,
+  action: 'order' | 'withdraw' | 'transfer',
+) {
+  function build(ixs: RegisterIxInstruction[]) {
+    const tx = compile(authority, ixs, lifetime)
+    const signers = Object.keys(tx.signatures)
+    check(signers.length === 1 && signers[0] === authority, 'UNEXPECTED_SIGNER')
+    return { tx, unsignedTransaction: wire(tx), instructions: ixs }
+  }
+
+  // A single Flight instruction shares its default allowance with all nested calls.
+  // Measure the whole order, including setup/exit instructions, with room to run.
+  if (action === 'order') {
+    const base = instructions.filter((ix) => ix.programId !== computeProgram || ix.data[0] !== 2)
+    const probe = build([computeLimit(maxUnits), ...base])
+    const used = Number(await simulateIntent(rpc, probe.unsignedTransaction, slot, false))
+    check(Number.isSafeInteger(used) && used > 0 && used <= maxUnits, 'COMPUTE_ESTIMATE_UNAVAILABLE', 503)
+    // Flight matching work changes between slots. A 10% buffer exhausted
+    // the meter even between the two simulations of a BTC market order.
+    const limit = Math.min(maxUnits, Math.ceil(used * 1.5))
+    instructions = [computeLimit(limit), ...base]
+  }
+
+  // Only the exact message that passed simulation may be reserved and signed.
+  const prepared = build(instructions)
+  await simulateIntent(rpc, prepared.unsignedTransaction, slot, action === 'withdraw')
+  return prepared
 }
 
 export async function funds(
@@ -387,20 +433,16 @@ export function foundation(
             ),
           }
     const { evidence, ...bundle } = result
-    const tx = compile(authority, bundle.instructions as RegisterIxInstruction[], lifetime)
-    const unsignedTransaction = wire(tx)
-    check(
-      Object.keys(tx.signatures).length === 1 && Object.keys(tx.signatures)[0] === authority,
-      'UNEXPECTED_SIGNER',
-    )
-    // The risk preview is conservative. Verify the actual unsigned message
-    // against on-chain margin, capabilities, token/rent and withdrawal rules.
-    await simulateIntent(
+    const { tx, unsignedTransaction, instructions } = await prepareIntent(
       rpc,
-      unsignedTransaction,
+      authority,
+      bundle.instructions as RegisterIxInstruction[],
+      lifetime,
       state.slot,
-      kind === 'transfer' && body.action === 'withdraw',
+      kind === 'order' ? 'order' : body.action === 'withdraw' ? 'withdraw' : 'transfer',
     )
+    bundle.instructions = instructions
+    bundle.raw = { ...(bundle.raw as Record<string, unknown>), instructionCount: instructions.length }
     store.claim(authority, height, expiry, {
       kind,
       evidence,
