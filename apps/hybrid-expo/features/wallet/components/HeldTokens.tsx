@@ -25,7 +25,19 @@ export function tokenName(h: Holding) {
 function mark(h: Holding) {
   return h.valueUsd == null ? 'Unpriced' : usd(Number(h.valueUsd));
 }
-type Common = { rememberTarget?: (node: React.RefObject<View | null>) => void; allocation?:{focus:string|null;toggle:(id:string)=>void}; hidden: boolean; open: (item: Holding) => void };
+export type AssetPage = {dust: boolean; count: number};
+export type AssetAllocation = {
+  focus:string | null;
+  toggle:(id:string) => void;
+  page:AssetPage;
+  setPage:(page:AssetPage) => void;
+};
+type Common = {
+  rememberTarget?: (node: React.RefObject<View | null>) => void;
+  allocation?: AssetAllocation;
+  hidden: boolean;
+  open: (item: Holding) => void;
+};
 function Token(props: TokenProps) {
   if (polymarketCash(props.item) || !tokenInstrument(props.item.mint, props.item.kind === 'native')) return <TokenRow {...props} />;
   return <MarketToken {...props} />;
@@ -149,8 +161,9 @@ export function HeldTokens({
   hidden,
   summary,
 }: Common & { creditProvided?:boolean;items: Holding[]; summary: WalletSummary | null }) {
-  const [dust, show] = useState(false);
-  const [count, more] = useState(6);
+  const [local, setLocal] = useState({dust:false,count:6});
+  const {dust, count} = allocation?.page ?? local;
+  const setPage = allocation?.setPage ?? setLocal;
   const [end] = useState(() => Math.floor(Date.now() / 3600000) * 3600000);
   const timeline = useMemo(
     () =>
@@ -184,9 +197,9 @@ export function HeldTokens({
         />
       ))}
       {!items.length && <Text style={s.note}>No tokens reported</Text>}
-      {filtered.length > count && <Action label="More tokens" onPress={() => more(count + 10)} />}
+      {filtered.length > count && <Action label="More tokens" onPress={() => setPage({dust,count:count + 10})} />}
       {(dust || filtered.length < items.length) && (
-        <Action label={dust ? 'Hide dust' : 'Show tokens under $1'} onPress={() => show(!dust)} />
+        <Action label={dust ? 'Hide dust' : 'Show tokens under $1'} onPress={() => setPage({count,dust: !dust})} />
       )}
       {!creditProvided && items.some(item => !polymarketCash(item)) && !hidden && <MarketCredit style={s.note} sources="CoinGecko" />}
     </View>

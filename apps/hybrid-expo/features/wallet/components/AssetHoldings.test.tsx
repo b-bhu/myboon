@@ -108,7 +108,7 @@ function load(initial: Input = {}) {
   const moves: { from?: string }[] = [];
   const wallets: Holding[] = [];
   const swaps: string[] = [];
-  const opened:string[] = [];
+  const opened: string[] = [];
   const transfers: string[] = [];
   const markets: string[] = [];
   const pins: string[] = [];
@@ -201,9 +201,13 @@ function load(initial: Input = {}) {
     const model = ownership.assetOwnership(snapshot, data, rows, meta, false, stale);
     const [selection, select] = React.useState<AssetSelection | null>(null);
     const panel = useTray({
-      actions: {selection, select,
+      actions: {
+        selection,
+        select,
         owner,
+        solanaConnected: true,
         active,
+        rememberLiquidity: () => opened.push('liquidity'),
         move: (item) => wallets.push(item),
         swap: (key) => swaps.push(key),
         transfer: (m) => transfers.push(m),
@@ -229,8 +233,8 @@ function load(initial: Input = {}) {
       React.createElement(AssetHoldings as React.ComponentType<Record<string, unknown>>, {
         summary: snapshot,
         model,
-        profile:{open:(origin:string)=>opened.push(origin)},
-        onOpenApp:(app:string)=>opened.push('legacy:' + app),
+        profile: { open: (origin: string) => opened.push(origin) },
+        onOpenApp: (app: string) => opened.push('legacy:' + app),
         hidden,
         refreshing,
         onAsset: panel.open,
@@ -330,7 +334,7 @@ test('one chooser groups exact units by venue, keeps allocation independent and 
   assert.match(l.output(), /445.28 USDC.*\$445.28/);
   assert.equal(l.bar().children.length, 3);
   assert.equal(l.button('Wallet').props.accessibilityState.selected, true);
-  assert.match(l.output(), /Meteora\|140\|\$140.00/);
+  assert.match(l.output(), /Meteora\|140 USDC\|\$140.00/);
   assert.equal(l.tray()?.chart?.address, mint);
   const press = l.button('Move').props.onPress;
   act(() => {
@@ -354,7 +358,13 @@ test('exact LP legs survive reorder, preserve selection on Back and reject missi
   act(() => {
     l.tray()?.back?.();
   });
-  assert.equal(l.button('Meteora').props.accessibilityState.selected, true);
+  assert.equal(l.button('Wallet').props.accessibilityState.selected, true);
+  l.press('Phoenix');
+  l.press('Meteora');
+  act(() => {
+    l.tray()?.back?.();
+  });
+  assert.equal(l.button('Phoenix').props.accessibilityState.selected, true);
   l.press('Meteora');
   l.update({ rows: [...positions].reverse() });
   const exact = l.tree.root.findAllByProps({ accessibilityHint: 'Manage position' })[0].props.onPress;
@@ -375,6 +385,7 @@ test('exact LP legs survive reorder, preserve selection on Back and reject missi
     removed();
   });
   assert.equal(l.routes.length, 1);
+  assert.deepEqual(l.opened,['liquidity']);
   assert.ok(!l.find('Move'));
   assert.match(l.output(), /Select a source/);
   l.press('Wallet');
@@ -490,12 +501,42 @@ test('masking during refresh removes spoken values and proportions, owner or act
 
 test('Phoenix residual goes to Profile even when unavailable and masked', () => {
   const snapshot = structuredClone(summary);
-  snapshot.apps.phoenix = {status:'unavailable',valueUsd:null,summary:null};
-  const l=load({snapshot});
-  for(const hidden of [false,true]){
-    l.update({hidden});
+  snapshot.apps.phoenix = { status: 'unavailable', valueUsd: null, summary: null };
+  const l = load({ snapshot });
+  for (const hidden of [false, true]) {
+    l.update({ hidden });
     l.press('Phoenix positions · Unavailable');
   }
-  assert.deepEqual(l.opened,['asset','asset']);
-  assert.equal(l.moves.length,0);
+  assert.deepEqual(l.opened, ['asset', 'asset']);
+  assert.equal(l.moves.length, 0);
+});
+
+test('retry after source loss never reselects even when the same venue recovers', () => {
+  const l = load();
+  l.press('USDC');
+  l.press('Phoenix');
+  const old = l.button('Move').props.onPress;
+  l.update({ stale: ['phoenix'] });
+  assert.match(l.output(), /Phoenix no longer available/);
+  l.press('Retry sources');
+  assert.equal(l.retries(), 1);
+  l.update({});
+  assert.ok(!l.find('Move'));
+  act(() => {
+    old();
+  });
+  assert.equal(l.moves.length, 0);
+  l.press('Phoenix');
+  l.press('Move');
+  assert.equal(l.moves[0].from, 'phoenix');
+});
+
+test('unpriced wallet held alongside valued positions does not gain a chart valuation', () => {
+  const snapshot = structuredClone(summary);
+  snapshot.apps.spot.valueUsd = null;
+  const l = load({ snapshot, items: [{ ...wallet, valueUsd: null }] });
+  l.press('USDC');
+  assert.match(l.output(), /\$320.00.*Partial coverage.*Wallet.*Unpriced/);
+  l.press('Move');
+  assert.equal(l.wallets[0].quantityRaw, '125280000');
 });

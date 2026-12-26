@@ -27,8 +27,10 @@ export type AssetActions = {
   select: (selection: AssetSelection | null) => void;
   active: boolean;
   owner: string;
+  solanaConnected: boolean;
   swap: (mint: string) => void;
   move: (item: Holding) => void;
+  rememberLiquidity: () => void;
   transfer: (mode: 'send' | 'receive') => void;
 };
 type Props = SourceContext & {
@@ -45,6 +47,8 @@ export type AssetSelection = {
   scope: string;
   key: string;
   venue: Venue | null;
+  previous?: Venue | null;
+  removed?: Venue;
   liquidity: boolean;
   chooser: boolean;
   direct: boolean;
@@ -53,7 +57,7 @@ export type AssetSelection = {
 export function useAssetTray(props: Props) {
   const { actions, assets, hidden, retry, holdings } = props;
   const router = useRouter();
-  const {selection, select} = actions;
+  const { selection, select } = actions;
   const scope = JSON.stringify([actions.owner, props.identity]);
   const resolve = (key: string) => assets.find((a) => assetIdentity(a.item) === key);
   const asset = actions.active && selection?.scope === scope ? resolve(selection.key) : null;
@@ -66,8 +70,18 @@ export function useAssetTray(props: Props) {
   useLayoutEffect(() => {
     current.current = frame;
     if (selection && !asset) select(null);
-    else if (selection?.venue && !group)
-      select({ ...selection, venue: null, chooser: true, liquidity: false, direct: false });
+    else if (selection?.venue && !group) {
+      select({
+        ...selection,
+        removed: selection.venue,
+        venue: null,
+        chooser: true,
+        liquidity: false,
+        direct: false,
+      });
+    } else if (selection?.previous && !groups.some((g) => g.id === selection.previous)) {
+      select({ ...selection, previous: null, removed: selection.previous });
+    }
     return () => {
       current.current = null;
     };
@@ -103,9 +117,18 @@ export function useAssetTray(props: Props) {
   const state = group && sourceState(asset, group, props);
   const dismiss = () => change(null);
   const choose = (venue: Venue) =>
-    change({ ...selection, venue, direct: false, liquidity: venue === 'meteora', chooser: true });
+    change({
+      ...selection,
+      venue,
+      previous: venue === 'meteora' ? selection.venue : null,
+      direct: false,
+      liquidity: venue === 'meteora',
+      chooser: true,
+    });
   const back =
-    selection.liquidity && selection.chooser ? () => change({ ...selection, liquidity: false }) : undefined;
+    selection.liquidity && selection.chooser
+      ? () => change({ ...selection, venue: selection.previous ?? null, previous: null, liquidity: false })
+      : undefined;
   const submit = (mode: WalletActionMode) => {
     if (!state?.enabled || !state.actions.includes(mode) || !change(null)) return;
     if (group?.id === 'phoenix' || group?.id === 'polymarket') props.openMove({ from: group.id });
@@ -131,6 +154,7 @@ export function useAssetTray(props: Props) {
       !change(null)
     )
       return;
+    actions.rememberLiquidity();
     router.push({
       pathname: '/markets/meteora/positions',
       params: { poolAddress, positionAddress, action: 'manage' },
@@ -148,7 +172,8 @@ export function useAssetTray(props: Props) {
   const amount = (raw: string) => (hidden ? '••••' : units(raw, item.decimals));
   const value = (mark: number | null) => (hidden ? '••••' : mark === null ? 'Unpriced' : usd(mark));
   const status = !group
-    ? 'Source no longer available · Select a source'
+    ? (selection.removed ? venueLabels[selection.removed] : 'Source') +
+      ' no longer available · Select a source'
     : state?.problem
       ? venueLabels[group.id] + ' · ' + state.problem
       : group.id === 'spot'
@@ -158,8 +183,11 @@ export function useAssetTray(props: Props) {
           : venueLabels[group.id] +
             ' · Available to move ' +
             (hidden ? '••••' : group.availableRaw === null ? '—' : amount(group.availableRaw) + ' ' + symbol);
+  const affected = group?.id ?? selection.removed;
   const recovery =
-    state?.problem && !props.refreshing.has(group!.id) ? <Link press={retry}>Retry sources</Link> : null;
+    affected && !props.refreshing.has(affected) && (state?.problem || props.stale.has(affected)) ? (
+      <Link press={retry}>Retry sources</Link>
+    ) : null;
   const body =
     direct && wallet && holdings ? (
       <>
@@ -201,7 +229,10 @@ export function useAssetTray(props: Props) {
                   style={styles.bar}
                 >
                   {groups.map((g) => (
-                    <View key={g.id} style={{ flex: g.share, backgroundColor: props.colors[g.id] }} />
+                    <View
+                      key={g.id}
+                      style={{ flex: g.share, borderRadius: 4, backgroundColor: props.colors[g.id] }}
+                    />
                   ))}
                 </View>
               )}
@@ -217,16 +248,21 @@ export function useAssetTray(props: Props) {
                   >
                     <View style={[styles.dot, { backgroundColor: props.colors[g.id] }]} />
                     <Text style={h.label}>{venueLabels[g.id]}</Text>
-                    <Text style={[h.note, { marginLeft: 'auto' }]}>{amount(g.quantityRaw)}</Text>
+                    <Text style={[h.note, { marginLeft: 'auto' }]}>
+                      {amount(g.quantityRaw)} {symbol}
+                    </Text>
                     <Text style={h.label}>{value(g.usd)}</Text>
-                    <Text accessible={false} style={h.label}>
-                      ›
+                    <Text accessible={false} style={[h.label, { color: selected ? c.gold : c.dim }]}>
+                      {selected ? '⌄' : '›'}
                     </Text>
                   </Pressable>
                 );
               })}
             </>
           )}
+          <Text accessibilityLiveRegion="polite" style={[h.note, { textAlign: 'center', paddingTop: 7 }]}>
+            {status}
+          </Text>
         </View>
         {liquidity && (
           <View style={[h.grid, { gap: 8 }]}>
@@ -243,7 +279,7 @@ export function useAssetTray(props: Props) {
                     style={[h.card, styles.position]}
                   >
                     <Text style={h.label}>{position.poolName} ↗</Text>
-                    <Text style={h.note}>{shortPosition(position.address)}</Text>
+                    <Text style={h.note}>{hidden ? '••••' : shortPosition(position.address)}</Text>
                     <Text style={h.label}>
                       {amount(quantityRaw)} {symbol}
                     </Text>
@@ -251,15 +287,12 @@ export function useAssetTray(props: Props) {
                     <Text style={h.note}>
                       {hidden ? '••••' : rangeLabel(position.minPrice, position.maxPrice)}
                     </Text>
-                    <Text style={h.note}>{positionFacts(position).status}</Text>
+                    <Text style={h.note}>{hidden ? '••••' : positionFacts(position).status}</Text>
                   </Pressable>
                 ),
             )}
           </View>
         )}
-        <Text accessibilityLiveRegion="polite" style={[h.note, { textAlign: 'center' }]}>
-          {status}
-        </Text>
         {recovery}
       </View>
     );
@@ -274,9 +307,17 @@ export function useAssetTray(props: Props) {
 }
 
 const styles = StyleSheet.create({
-  card: { padding: 14, gap: 4, marginHorizontal: 1, borderRadius: 16 },
-  total: { fontSize: 28, fontWeight: '700' },
-  bar: { flexDirection: 'row', gap: 3, height: 7, borderRadius: 4, overflow: 'hidden', marginVertical: 9 },
+  card: { padding: 14, gap: 0, marginHorizontal: 1, borderRadius: 17, backgroundColor: c.navy },
+  total: { marginTop: 3, fontSize: 27, fontWeight: '700' },
+  bar: {
+    flexDirection: 'row',
+    gap: 3,
+    height: 7,
+    borderRadius: 4,
+    overflow: 'hidden',
+    marginTop: 12,
+    marginBottom: 7,
+  },
   row: { minHeight: 43, paddingHorizontal: 8, borderRadius: 10 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   selected: { backgroundColor: '#FFFFFF12' },

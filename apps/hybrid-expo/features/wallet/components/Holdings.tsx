@@ -31,9 +31,11 @@ import { useMeteoraPoolsMeta } from '../app-view/useMeteoraPoolsMeta';
 import { PolymarketAppView } from '../app-view/PolymarketAppView';
 import SegmentedControl from '@/components/ui/SegmentedControl';
 import { useAssetTray, type AssetActions } from './AssetTray';
+import type { AssetAllocation } from './HeldTokens';
 import { AssetHoldings } from './AssetHoldings';
 import { Link, h, usd, LiquidityCards, PerpCards } from '../app-view/HoldingCards';
 
+const initialPage = { dust: false, count: 6 };
 const names = {
   spot: 'Solana',
   phoenix: 'Phoenix',
@@ -87,7 +89,7 @@ type Props = {
   renderTokens?: (
     items: Holding[],
     open?: (item: Holding) => void,
-    allocation?: { focus: string | null; toggle: (key: string) => void },
+    allocation?: AssetAllocation,
   ) => ReactNode;
   onToken: (item: Holding) => void;
   onFocus?: (id: Id | null) => void;
@@ -149,6 +151,7 @@ export function useHoldings(props: Props) {
   } = props;
   const [expanded, expand] = useState<Id | null>(null);
   const [lens, setLens] = useState<'protocol' | 'asset'>('protocol');
+  const [page, setPage] = useState(initialPage);
   const [pinned, pin] = useState<string | null>(null);
   const [preview, glide] = useState<string | null>(null);
   const focus = hidden ? null : (preview ?? pinned);
@@ -163,6 +166,7 @@ export function useHoldings(props: Props) {
   useEffect(() => {
     expand(null);
     setLens('protocol');
+    setPage(initialPage);
     pin(null);
     glide(null);
   }, [identity]);
@@ -170,6 +174,7 @@ export function useHoldings(props: Props) {
     if (props.reset) {
       expand(null);
       setLens('protocol');
+      setPage(initialPage);
       pin(null);
       glide(null);
     }
@@ -248,9 +253,21 @@ export function useHoldings(props: Props) {
     lens === 'asset' && summary
       ? assetOwnership(summary, holdings, lp.positions, meta, lp.hasMore, stale)
       : null;
-  const {open, tray: assetTray} = useAssetTray({
-    actions:props.assetActions, identity, assets:model?.assets ?? [], summary, holdings, items:holdings?.items ?? [],
-    solana, evm, stale, refreshing, colors, hidden, openMove:onOpenMove, retry:retrySources,
+  const { open, tray: assetTray } = useAssetTray({
+    actions: props.assetActions,
+    identity,
+    assets: model?.assets ?? [],
+    summary,
+    holdings,
+    items: holdings?.items ?? [],
+    solana: props.assetActions.solanaConnected ? solana : null,
+    evm,
+    stale,
+    refreshing,
+    colors,
+    hidden,
+    openMove: onOpenMove,
+    retry: retrySources,
   });
   const retriedFor = useRef<string | null>(null);
   const mismatch = model?.meteoraOutOfSync;
@@ -326,6 +343,7 @@ export function useHoldings(props: Props) {
             if (value === 'protocol' || value === 'asset') {
               profile.release();
               setLens(value);
+              setPage(initialPage);
               pin(null);
               glide(null);
               expand(null);
@@ -540,7 +558,7 @@ export function useHoldings(props: Props) {
           truncated={lp.hasMore}
           refreshing={refreshing}
           hidden={hidden}
-          renderTokens={(items, open) => renderTokens?.(items, open, { focus, toggle })}
+          renderTokens={(items, open) => renderTokens?.(items, open, { focus, toggle, page, setPage })}
           onAsset={open}
           onOpenApp={onSelectApp}
           onRetry={retrySources}

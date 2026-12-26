@@ -31,7 +31,7 @@ export function sourceGroups(asset: Asset) {
         availableRaw: legs.length === 1 ? legs[0].availableRaw : null,
         usd: marked.length ? marked.reduce((sum, value) => sum + value, 0) : null,
         partial: marked.length !== legs.length,
-        share: total > 0n ? Number(raw) / Number(total) : 0,
+        share: total > 0n ? Number((raw * 1_000_000_000_000n) / total) / 1_000_000_000_000 : 0,
       },
     ];
   });

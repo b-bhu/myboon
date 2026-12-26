@@ -1460,3 +1460,39 @@ test("By asset keeps the scroller, replaces the dock and restores the row or Hol
   assert.equal(tree.root.findByType(l.AnimatedScrollView),scroll);
   assert.equal(l.scrollCalls.length,0);
 });
+
+test("LP management preserves the asset anchor only for its originating session", () => {
+  const l = loadOverview();
+  let tree!: ReactTestRenderer;
+  const render = (extra: RenderProps = {}) => React.createElement(l.Overview, overviewProps(1, extra));
+  const update = (changes: RenderProps = {}) => act(() => tree.update(render(changes)));
+  const last = () => l.holdingsRenders.at(-1)!;
+  const actions = () => last().assetActions as {
+    select: (next: object | null) => void;
+    rememberLiquidity: () => void;
+  };
+  act(() => { tree = create(render()); });
+  const visit = () => {
+    act(() => actions().select({venue:'meteora'}));
+    act(() => {
+      actions().select(null);
+      actions().rememberLiquidity();
+    });
+    update({active:false});
+    assert.equal(last().reset,false);
+  };
+  const scroll = tree.root.findByType(l.AnimatedScrollView);
+  act(() => scroll.props.onScroll({nativeEvent:{contentOffset:{y:471}}}));
+  visit();
+  update();
+  act(l.flush);
+  assert.equal((l.scrollCalls.at(-1)![0] as {y:number}).y,471);
+  const before = l.scrollCalls.length;
+  visit();
+  update({active:false,walletSessionKey:"replaced"});
+  assert.equal(last().reset,true);
+  update({walletSessionKey:"replaced"});
+  act(l.flush);
+  assert.equal(l.scrollCalls.length,before);
+  act(() => tree.unmount());
+});

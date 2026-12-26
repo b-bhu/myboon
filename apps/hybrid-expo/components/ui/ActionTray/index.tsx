@@ -369,7 +369,7 @@ export function ActionTray({
                 justifyContent: "space-between",
               }}
             >
-              <Text accessibilityRole="header" style={{ color: "#F5FAFC", fontSize: 18, fontWeight: "600", maxWidth: "38%" }}>
+              <Text accessibilityRole="header" style={{ color: "#F5FAFC", fontSize: 18, fontWeight: "600", maxWidth: walletDock?.onBack ? "38%" : undefined }}>
                 {title}
               </Text>
               <View

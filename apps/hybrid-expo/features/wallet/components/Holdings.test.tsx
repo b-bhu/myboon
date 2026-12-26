@@ -53,7 +53,8 @@ type Props = {
 
 function load(reconcile = assetOwnership) {
   let positionRetries = 0;
-  const calls: { selected: string[]; tokens: number; opened: string[]; toggled: number; releases: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[]; trayProps: Record<string, unknown>[]; assetProps: Record<string, unknown>[] } = {
+  const calls: { pages: unknown[]; selected: string[]; tokens: number; opened: string[]; toggled: number; releases: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[]; trayProps: Record<string, unknown>[]; assetProps: Record<string, unknown>[] } = {
+    pages: [],
     selected: [],
     tokens: 0,
     opened: [],
@@ -161,6 +162,7 @@ function load(reconcile = assetOwnership) {
 
   function Harness(props: Props) {
     const result = loaded.useHoldings({
+      assetActions: {solanaConnected:true},
       active: props.active ?? true,
       reset: props.reset,
       profile: {
@@ -187,7 +189,8 @@ function load(reconcile = assetOwnership) {
       onSelectApp: (id: string) => calls.opened.push(id),
       onOpenMove: (prefill: Record<string, unknown>) => calls.movePrefills.push(prefill),
       onToggle: () => calls.toggled++,
-      renderTokens: () => {
+      renderTokens: (_items: Holding[], _open:unknown, allocation:unknown) => {
+        if (allocation) calls.pages.push(allocation);
         calls.tokens++;
         return React.createElement('Text', null, 'Token list');
       },
@@ -612,4 +615,23 @@ test('summary refresh locks every asset venue, leaving a single ownership read p
   assert.deepEqual(Array.from(state.refreshing as Set<string>).sort(), ['meteora','phoenix','polymarket','spot']);
   assert.equal(reads,1);
   assert.equal((calls.assetProps[0].model as ReturnType<typeof assetOwnership>).assets, state.assets);
+});
+
+test('a managed LP visit keeps expanded dust and pagination through an inactive read gap', () => {
+  const { mount, calls } = load();
+  const { tree, update } = mount();
+  const choose = () => act(() => tree.root.findByProps({accessibilityLabel:'By asset'}).props.onPress());
+  const list = () => {
+    (calls.assetProps.at(-1)!.renderTokens as (items:Holding[])=>void)([]);
+    return calls.pages.at(-1) as import('./HeldTokens').AssetAllocation;
+  };
+  choose();
+  act(()=>list().setPage({dust:true,count:16}));
+  update({active:false,summary:null,holdings:null});
+  update({});
+  assert.deepEqual({...list().page},{dust:true,count:16});
+  update({active:false,reset:true});
+  update({});
+  choose();
+  assert.deepEqual({...list().page},{dust:false,count:6});
 });
