@@ -88,7 +88,6 @@ export interface PhoenixMarketStats {
 }
 
 export interface PhoenixFetchOptions {
-  authorization?: string
   method?: 'GET' | 'POST'
   body?: unknown
 }

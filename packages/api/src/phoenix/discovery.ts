@@ -1,12 +1,8 @@
-import { catalog, emptyRanking, minute, ranking, seriesStepMs, stats, type Listing } from './discovery-data.js'
+import { catalog, seriesStepMs, stats, type Listing } from './discovery-data.js'
 import { discoveryDefaults } from './config.js'
 import { PhoenixUpstreamError, type PhoenixUpstream } from './upstream.js'
 
 const missing = { statsAsOfMs: null, latestMark: null, openInterestUsd: null, funding8hPct: null }
-const parallelism = 4
-const spacing = 400
-type Ranking = ReturnType<typeof ranking>
-type Snapshot = { T: number; values: Map<string, Ranking> }
 type Job = { due: number; failures: number; pending?: Promise<void> }
 const job = (): Job => ({ due: 0, failures: 0 })
 function retryMs(header: string | undefined | null, now: number) {
@@ -22,14 +18,11 @@ export class Discovery {
   private rows: Listing[] = []
   private observed = 0
   private live: ReturnType<typeof stats> = new Map()
-  private snapshot?: Snapshot
   private catalogJob = job()
   private statsJob = job()
-  private sweepJob = job()
   private resumeAt = 0
   private throttleFailures = 0
   private timer?: ReturnType<typeof setInterval>
-  private nextStart = 0
 
   constructor(private readonly up: PhoenixUpstream) {
     for (const k of Object.keys(this.policy) as (keyof typeof discoveryDefaults)[]) {
@@ -82,61 +75,9 @@ export class Discovery {
       const now = Date.now()
       this.rows = catalog(response, now, this.rows)
       this.observed = now
-      this.sweep()
     })
     this.run(this.statsJob, Math.min(15000, policy.statsFreshMs), async () => {
       this.live = stats(await this.fetch('/v1/markets/stats/latest'), Date.now())
-    })
-    this.sweep()
-  }
-
-  private sweep() {
-    if (!this.available) return
-    this.run(this.sweepJob, this.policy.refreshMs, async () => {
-      const T = Math.floor(Date.now() / minute) * minute
-      const rows = this.rows.filter((r) => !r.ambiguous && r.since < T)
-      if (!rows.length) return
-      const values = new Map<string, Ranking>()
-      // A throttle invalidates this entire generation, even if its brief
-      // pause ends while other workers are still waiting for their slots.
-      const initialResumeAt = this.resumeAt
-      const interrupted = () =>
-        this.resumeAt !== initialResumeAt || !this.available || Date.now() - T > this.policy.comparisonMaxMs
-      const queue = rows.map((row) => ({ row, retryAt: 0 }))
-      let cursor = 0
-      const worker = async () => {
-        while (cursor < queue.length && !interrupted()) {
-          const { row, retryAt } = queue[cursor++]
-          const now = Date.now()
-          const wait = Math.max(now, this.nextStart, retryAt) - now
-          this.nextStart = now + wait + spacing
-          if (wait) await new Promise<void>((resolve) => setTimeout(resolve, wait))
-          if (interrupted()) return
-          const params = new URLSearchParams({
-            timeframe: '1m',
-            startTime: String(T - 1441 * minute),
-            endTime: String(T),
-            limit: '1442',
-            enableExternalSource: 'false',
-          })
-          const path = '/v1/candles/' + encodeURIComponent(row.details.venueSymbol) + '?' + params
-          try {
-            const result = ranking(await this.fetch(path), T, row.since)
-            if (result.markSeries.some((x) => x !== null) || result.windows['6h'].volumeUsd !== null)
-              values.set(row.id, result)
-          } catch (error) {
-            if (interrupted()) return
-            // Retry transient failures once at the same T, behind first attempts.
-            const transient =
-              !(error instanceof PhoenixUpstreamError) || error.status >= 500 || error.status === 408
-            if (!retryAt && transient) queue.push({ row, retryAt: Date.now() + this.backoff(0) })
-          }
-        }
-      }
-      await Promise.all(Array.from({ length: parallelism }, worker))
-      if (interrupted() || !values.size) throw Error('No usable comparison')
-      this.throttleFailures = 0
-      this.snapshot = { T, values }
     })
   }
 
@@ -148,13 +89,7 @@ export class Discovery {
     if (!this.available) return null
     const now = Date.now(),
       policy = this.policy
-    const published = this.snapshot
-    const snapshot =
-      published &&
-      now - published.T <= policy.comparisonMaxMs &&
-      this.rows.some((r) => !r.ambiguous && r.since <= published.T && published.values.has(r.id))
-        ? published
-        : undefined
+    let comparisonAsOfMs: number | null = null
     const markets = this.rows.map((row) => {
       const current = row.ambiguous ? undefined : this.live.get(row.ticker)
       const valid =
@@ -166,14 +101,18 @@ export class Discovery {
         : now - valid.statsAsOfMs <= policy.statsFreshMs
           ? 'fresh'
           : 'stale'
-      const ranked =
-        !row.ambiguous && snapshot && row.since <= snapshot.T ? snapshot.values.get(row.id) : undefined
-      return { ...row.details, ...(valid ?? missing), statsFreshness, ...(ranked ?? emptyRanking) }
+      if (valid) comparisonAsOfMs = Math.max(comparisonAsOfMs ?? 0, valid.statsAsOfMs)
+      return {
+        ...row.details,
+        ...(valid ?? missing),
+        statsFreshness,
+        windows: valid?.windows ?? { '24h': { changePct: null, volumeUsd: null, coverage: 'missing' } },
+      }
     })
     return {
       catalogAsOfMs: this.observed,
       catalogFreshness: now - this.observed <= policy.catalogFreshMs ? 'fresh' : 'stale',
-      comparisonAsOfMs: snapshot?.T ?? null,
+      comparisonAsOfMs,
       seriesStepMs,
       markets,
     }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
+  AppState,
   BackHandler,
   Platform,
   findNodeHandle,
@@ -14,11 +15,14 @@ import { useWallet } from '@/hooks/useWallet';
 import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
 import { useConnectionSheet } from '@/features/wallet/components/useConnectionSheet';
 import { METEORA_COLORS as c } from '../meteora/meteora.theme';
-import { getPhoenixExecutionReadiness } from './phoenix.execution';
 import { fetchPhoenixMarket, type PhoenixMarket } from './phoenix.api';
 import type { ChartContext } from './PhoenixPriceChart';
+import { accountAction } from './accountAction';
+import { account, useRead } from './profile/reads';
+import { Move, useBusy } from './profile/Move';
+import { AccountSetup } from './AccountSetup';
 import { Ticket } from './trade/Ticket';
-import { client } from './trade/client';
+import { client, tradeConnection } from './trade/client';
 import type { Sign } from './trade/execution';
 import { Session } from './trade/session';
 
@@ -26,36 +30,72 @@ type Props = {
   market: PhoenixMarket;
   trading: boolean;
   setTrading: (v: boolean) => void;
-  dismiss: React.RefObject<() => void>;
   back: React.RefObject<() => void>;
   context: React.RefObject<ChartContext | null>;
   fx: boolean;
   onMarket: (m: PhoenixMarket) => void;
 };
-export function PhoenixTrade({ market, trading, setTrading, dismiss, back, context, fx, onMarket }: Props) {
+export function PhoenixTrade({ market, trading, setTrading, back, context, fx, onMarket }: Props) {
   const wallet = useWallet();
   const focused = useIsFocused();
   const insets = useSafeAreaInsets();
   const connect = useConnectionSheet('solana');
   const [owner, setOwner] = useState<string | null>(null);
-  const [connected, setConnected] = useState(false);
+  const [panel, setPanel] = useState<'setup' | 'deposit' | null>(null);
+  const [active, setActive] = useState(AppState.currentState !== 'background');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => setActive(s === 'active'));
+    return () => sub.remove();
+  }, []);
+  const busy = useBusy(wallet.address ?? '');
   const attempt = useRef(0);
   const [token, setToken] = useState(0);
   const button = useRef<View>(null);
   const [notice, setNotice] = useState('');
   const session = JSON.stringify([wallet.sessionKey, wallet.address, market.venueSymbol]);
-  const readiness = getPhoenixExecutionReadiness({
-    ...wallet,
-    signAndSendTransaction:
-      typeof wallet.signAndSendTransaction === 'function'
-        ? (wallet.signAndSendTransaction as import('./phoenix.execution').PhoenixSignAndSendTransactionFn)
-        : null,
-  });
-  const readySigner = focused && typeof wallet.signTransaction === 'function';
-  const canTrade = readiness.canTrade && Boolean(wallet.connection) && readySigner;
+  // V2 signs the reviewed versioned transaction and submits it through RPC.
+  const canTrade =
+    focused &&
+    wallet.connected &&
+    !!wallet.address &&
+    !wallet.isPreparing &&
+    typeof wallet.signTransaction === 'function';
+  const address = wallet.address;
+  const load = useCallback((signal: AbortSignal) => account(address!, signal), [address, wallet.sessionKey]);
+  const enabled = canTrade && active && !owner && !panel;
+  const read = useRead(enabled, 0, load);
+  const data = read.value?.authority === address ? read.value : undefined;
+  const { retry, at, failed, loading } = read;
+  useEffect(() => {
+    if (!enabled || !at || failed || loading) return;
+    const timer = setTimeout(retry, Math.max(0, at + (data?.pending ? 5000 : 30000) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [enabled, at, failed, loading, retry, data]);
+  const action = wallet.isPreparing
+    ? 'Restoring wallet…'
+    : !canTrade
+      ? 'Connect wallet'
+      : failed
+        ? 'Retry account check'
+        : loading || !data
+          ? 'Checking account…'
+          : accountAction(data);
+  const disabled =
+    !active ||
+    !market.tradeable ||
+    wallet.isPreparing ||
+    action === 'Checking account…' ||
+    action === 'Trading restricted' ||
+    (busy && canTrade);
   const visible = canTrade && owner === session && market.tradeable;
+  const dismissPanel = useCallback(() => setPanel(null), []);
+  useLayoutEffect(() => {
+    if (!canTrade) dismissPanel();
+  }, [canTrade, dismissPanel]);
+  useLayoutEffect(() => {
+    dismissPanel();
+  }, [session, dismissPanel]);
   const close = useCallback(() => {
-    setConnected(false);
     setOwner(null);
     setTrading(false);
     requestAnimationFrame(() => {
@@ -64,21 +104,10 @@ export function PhoenixTrade({ market, trading, setTrading, dismiss, back, conte
       if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
     });
   }, [setTrading]);
-  dismiss.current = close;
   useLayoutEffect(() => {
     if (owner && !visible) close();
-    else if (visible && !trading) setTrading(true);
+    else if (trading !== visible) setTrading(visible);
   }, [visible, owner, close, setTrading, trading]);
-  useEffect(() => {
-    if (!connected) return;
-    if (canTrade && market.tradeable) {
-      setOwner(session);
-      setConnected(false);
-      return;
-    }
-    const timer = setTimeout(() => setConnected(false), 5000);
-    return () => clearTimeout(timer);
-  }, [canTrade, connected, session, market.tradeable]);
   useEffect(() => {
     if (!visible) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -153,15 +182,26 @@ export function PhoenixTrade({ market, trading, setTrading, dismiss, back, conte
         <Pressable
           ref={button}
           accessibilityRole="button"
-          disabled={!market.tradeable}
-          accessibilityState={{ disabled: !market.tradeable }}
+          disabled={disabled}
+          accessibilityState={{ disabled }}
           onPress={() => {
-            if (!market.tradeable) return;
+            if (disabled) return;
             setNotice('');
-            if (canTrade) setOwner(session);
-            else {
+            if (canTrade) {
+              if (
+                !data ||
+                failed ||
+                !at ||
+                Date.now() - at >= 30000 ||
+                Date.now() < at ||
+                (data.pending && action === 'Check registration status')
+              )
+                return retry();
+              if (action === 'Trade') setOwner(session);
+              else setPanel(action === 'Deposit to trade' ? 'deposit' : 'setup');
+            } else {
               if (wallet.connected)
-                setNotice(readiness.message ?? 'A supported Solana connection is required.');
+                setNotice('This wallet cannot sign the order. Check your Solana connection.');
               setToken(++attempt.current);
               connect.open('solana');
             }
@@ -172,19 +212,33 @@ export function PhoenixTrade({ market, trading, setTrading, dismiss, back, conte
             justifyContent: 'center',
             borderColor: c.accent,
             borderWidth: 1,
-            opacity: market.tradeable ? 1 : 0.5,
+            opacity: disabled ? 0.65 : 1,
           }}
         >
-          <Text style={{ color: c.accent, textAlign: 'center', fontWeight: '600', fontSize: 15 }}>Trade</Text>
+          <Text style={{ color: c.accent, textAlign: 'center', fontWeight: '600', fontSize: 15 }}>
+            {busy && canTrade ? 'Wallet busy' : action}
+          </Text>
         </Pressable>
       </View>
+      {canTrade && data && panel === 'setup' && (
+        <AccountSetup key={session} data={data} onClose={dismissPanel} />
+      )}
+      {canTrade && data && panel === 'deposit' && (
+        <Move
+          owner={data.authority}
+          prefill={{ to: 'phoenix' }}
+          close={dismissPanel}
+          active={active && focused}
+          expires={(at ?? 0) + 30000}
+          withdrawable={0}
+        />
+      )}
       {connect.visible && (
         <ConnectionSheet
-          externalOnly
           visible
           chain={connect.chain}
           onConnected={() => {
-            if (attempt.current === token) setConnected(true);
+            if (attempt.current === token) connect.close();
           }}
           onClose={() => {
             if (attempt.current === token) {
@@ -211,7 +265,7 @@ function Connected({
         market,
         wallet.address!,
         client(wallet.address!, market.venueSymbol),
-        wallet.connection!,
+        tradeConnection(wallet.connection),
         wallet.signTransaction as Sign,
       ),
   );

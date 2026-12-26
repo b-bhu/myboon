@@ -21,7 +21,6 @@ const adapters = {
   '@react-navigation/native':
     'import {useContext} from "react";export const useIsFocused=()=>useContext(window.Focus)',
   'react-native-safe-area-context': 'export const useSafeAreaInsets=()=>window.insets',
-  'react-native-gesture-handler': 'export {View as GestureHandlerRootView} from "react-native"',
   'expo-image': 'export const Image=()=>null',
   '@expo/vector-icons/MaterialIcons': `import React from 'react';export default ({name,color,size})=>React.createElement('span',{style:{fontSize:size,color}},({'arrow-back':'←','arrow-upward':'↑','arrow-downward':'↓',visibility:'◉','visibility-off':'⊘','expand-more':'⌄','expand-less':'⌃','person-outline':'◎'})[name]||'')`,
   '@/features/wallet/components/ConnectionSheet': 'export const ConnectionSheet=()=>null',
@@ -105,6 +104,39 @@ window.render=()=>root.render(<>{stack.map((name,i)=><Focus.Provider key={name+i
 window.switchWallet=()=>{window.wallet={...wallet,address:other,sessionKey:'B'};window.account={...fixture(other),equityUsd:777};render()}
 render()
 `;
+// Build the same unsigned packets as the API, with inert accounts and no RPC.
+async function registrationFixture(owner, missing) {
+  const sdk = require(
+    require.resolve('@ellipsis-labs/rise', { paths: [path.resolve('../../packages/api')] }),
+  );
+  const built = await sdk.buildReferralActivationTransaction({
+    traderAuthority: owner,
+    referralCode: 'fixture',
+    includeRegisterTrader: missing,
+    recentBlockhash: '11111111111111111111111111111111',
+    permission: {
+      trader_onboarder: sdk.EMBER_PROGRAM_ADDRESS,
+      permission_account: sdk.FLAME_PROGRAM_ADDRESS,
+    },
+    exchangeAccounts: {
+      phoenixProgramAddress: sdk.PHOENIX_PROGRAM_ADDRESS,
+      logAuthorityAddress: sdk.PHOENIX_LOG_AUTHORITY_ADDRESS,
+      globalConfigurationAddress: sdk.PHOENIX_GLOBAL_CONFIGURATION_ADDRESS,
+      globalTraderIndex: [sdk.FLICKER_PROGRAM_ADDRESS],
+      activeTraderBuffer: [sdk.HAWKEYE_PROGRAM_ADDRESS],
+    },
+  });
+  return {
+    feePayer: owner,
+    feeLamports: '10000',
+    rentLamports: missing ? '20000' : '0',
+    expiry: 500,
+    kind: 'referral',
+    referralCode: 'fixture',
+    requiredSigners: Object.keys(built.transaction.signatures),
+    unsignedTransaction: built.unsignedTransactionBase64,
+  };
+}
 async function run() {
   const js = await build({
     stdin: { contents: input, resolveDir: process.cwd(), loader: 'tsx' },
@@ -158,6 +190,130 @@ async function run() {
       const text = (name) => page.getByText(name, { exact: true }).filter({ visible: true }).first();
       const tab = (name) => text(name).click();
       const visible = (name) => text(name).waitFor();
+      const original = await page.evaluate(() => window.account);
+      for (const [state, message] of [
+        ['restricted', 'Account restricted · Read only'],
+        ['unregistered', 'No Phoenix account yet'],
+        ['activation_required', 'Activate your Phoenix account'],
+        ['ready', 'Your account is ready'],
+      ]) {
+        await page.evaluate(
+          ({ state, original }) => {
+            window.account = { ...original, status: state };
+            if (state === 'ready') {
+              window.account.equityUsd = 0;
+              window.account.accounts = [
+                {
+                  ...original.accounts[0],
+                  subaccountIndex: 0,
+                  depositedUsdc: 0,
+                  availableMarginUsd: 0,
+                  positions: [],
+                  orders: [],
+                  triggers: [],
+                },
+              ];
+            } else {
+              delete window.account.accounts;
+              delete window.account.equityUsd;
+            }
+            window.wallet.sessionKey += 'x';
+            window.render();
+          },
+          { state, original },
+        );
+        await visible(message);
+        if (state === 'restricted')
+          assert.ok(await page.getByRole('button', { name: 'Deposit', exact: true }).isDisabled());
+        else {
+          assert.equal(await text('Deposit').count(), 0);
+          assert.equal(await text('Positions').count(), 0);
+          if (state === 'ready') await visible('Deposit to trade');
+          else {
+            const plan = await registrationFixture(original.authority, state === 'unregistered');
+            await page.evaluate((plan) => {
+              const originalRequest = window.intercept;
+              window.restore = () => {
+                window.intercept = originalRequest;
+                delete window.wallet.signTransaction;
+                delete window.wallet.connection;
+              };
+              window.posts = [];
+              window.signed = 0;
+              window.wallet.connection = { getBlockHeight: async () => 100 };
+              window.wallet.signTransaction = async (tx) => {
+                window.account.pending = null;
+                window.signed++;
+                tx.signatures[0].fill(1);
+                return tx;
+              };
+              window.intercept = async (url, options) => {
+                if (options.method !== 'POST') return originalRequest(url, options);
+                window.posts.push({
+                  path: new URL(url).pathname,
+                  headers: options.headers,
+                  body: JSON.parse(options.body),
+                });
+                return {
+                  ok: true,
+                  json: async () => (url.endsWith('/registration') ? plan : { status: 'reconcile' }),
+                };
+              };
+              window.render();
+            }, plan);
+            await tap(state === 'unregistered' ? 'Open Phoenix account' : 'Activate Phoenix account');
+            const hold = page.getByRole('button', { name: 'Hold to sign and submit', exact: true });
+            await hold.waitFor();
+            await visible('0.00001 SOL');
+            if (state === 'unregistered') await visible('0.00002 SOL');
+            assert.doesNotMatch(
+              await page.locator('body').innerText(),
+              /Referral code|fixture|lamports|Review registration|Fee payer|Solana · Connected|USDC deposit/,
+            );
+            await hold.click({ delay: 100 });
+            await page.waitForTimeout(1350);
+            assert.equal(await page.evaluate(() => window.signed), 0);
+            await page.evaluate((expiry) => {
+              window.account.pending = { kind: 'referral', expiry };
+            }, plan.expiry);
+            await tap('Close phoenix');
+            await visible(message);
+            await tap(state === 'unregistered' ? 'Open Phoenix account' : 'Activate Phoenix account');
+            await hold.waitFor();
+            assert.equal(await page.evaluate(() => window.posts.length), 1);
+            await hold.click({ delay: 1500 });
+            await page.waitForFunction(() => window.posts.length === 2);
+            const [prepare, submit] = await page.evaluate(() => window.posts);
+            assert.deepEqual(prepare, {
+              path: '/perps/phoenix/v2/registration',
+              headers: { 'Content-Type': 'application/json' },
+              body: { authority: original.authority, requireReferral: true },
+            });
+            assert.equal(submit.path, '/perps/phoenix/v2/submit');
+            assert.deepEqual(submit.headers, prepare.headers);
+            assert.deepEqual(Object.keys(submit.body).sort(), ['authority', 'transaction']);
+            assert.equal(submit.body.authority, original.authority);
+            const expected = Buffer.from(plan.unsignedTransaction, 'base64');
+            expected.fill(1, 1, 65); // change only the first signature, leaving the onboarder slot empty
+            assert.equal(submit.body.transaction, expected.toString('base64'));
+            assert.equal(await page.evaluate(() => window.signed), 1);
+            await page.evaluate(() => window.restore());
+            await visible(message);
+          }
+        }
+      }
+      await page.evaluate((original) => {
+        window.account = original;
+        window.wallet.sessionKey += 'x';
+        window.render();
+      }, original);
+      await visible('Account equity');
+      assert.deepEqual(errors, []);
+      console.log(width, 'profile onboarding passed');
+      if (process.env.PHOENIX_ONBOARDING_ONLY) {
+        await page.close();
+        continue;
+      }
       await shot('overview');
       for (const p of ['1D', '1W', '1M', '3M', 'All'])
         assert.ok((await page.getByRole('tab', { name: p, exact: true }).boundingBox()).height >= 44);
@@ -169,7 +325,7 @@ async function run() {
       assert.equal(await page.getByText('Close position').count(), 0);
       assert.equal(await page.getByLabel('Trading P&L in USD').count(), 0);
       await tap('Show balances');
-      await visible('−$15.00');
+      await visible('+$15.00'); // 3 long at $95 with the fixture mark at $100.
 
       await page.getByLabel('Y position details').click();
       await visible('Close position');
@@ -404,8 +560,8 @@ async function run() {
       await page.evaluate(() => window.mount('profile', { source: 'X-PERP', marketId: 'phoenix:old' }));
       await visible('+$10.00');
       await page.getByLabel('X position details').click();
-      await visible('Market unavailable');
-      // Preparation, unsupported and disconnected sessions do not fetch private reads.
+      assert.ok(await page.getByLabel('View X market').isDisabled());
+      // Preparation and disconnected sessions do not fetch private reads.
       await page.evaluate(() => {
         window.requests = [];
         window.wallet.connected = false;
@@ -416,17 +572,12 @@ async function run() {
         window.wallet.isPreparing = true;
         window.render();
       });
-      await visible('Wallet session is still preparing.');
+      await visible('Restoring your wallet…');
+      assert.equal(await page.evaluate(() => window.requests.length), 0);
       await page.evaluate(() => {
         window.wallet.connected = true;
         window.wallet.signAndSendTransaction = null;
         window.wallet.isPreparing = false;
-        window.render();
-      });
-      await visible('Connect Solana wallet');
-      assert.equal(await page.evaluate(() => window.requests.length), 0);
-      await page.evaluate(() => {
-        window.wallet.signAndSendTransaction = () => {};
         window.delay = true;
         window.render();
       });
@@ -602,10 +753,10 @@ async function run() {
       });
       assert.ok(!(await disabled('Withdraw')));
       await reload(() => (window.account.slot = 77));
-      await visible('Account unavailable · Retry');
+      await visible('Retry account check');
       await shot('error');
       await page.evaluate(() => (window.account.slot = 109));
-      await tap('Account unavailable · Retry');
+      await tap('Retry account check');
       await visible('$777.00');
       await tap('Deposit');
       await visible('Dismiss Move');
@@ -706,7 +857,7 @@ async function run() {
         await page
           .getByLabel('$987,654,321,098.12')
           .evaluate((el) => getComputedStyle(el.firstElementChild).color),
-        'rgb(3, 31, 44)',
+        'rgb(245, 250, 252)', // Phoenix keeps the dark trading palette in light system mode.
       );
 
       await reload(() => {
@@ -751,13 +902,10 @@ async function run() {
           for (const other of boxes.slice(i + 1))
             assert.ok(other.left >= box.right || other.top >= box.bottom);
         }
-        const row = page.getByText(/ASUPE.*PERP/).first();
-        await row.click();
-        const link = page.getByText(/View ASUPE/).first();
+        const link = page.getByLabel(/^View ASUPE/).first();
         await link.scrollIntoViewIfNeeded();
         assert.ok(await link.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
         await shot('long-' + scale);
-        await row.click();
         await sheet.evaluate((el) => el.remove());
         await page.getByLabel('Hide balances').scrollIntoViewIfNeeded();
       }
@@ -779,21 +927,6 @@ async function run() {
       await visible('No trading activity');
       await shot('empty');
       assert.ok(!(await disabled('Deposit')) && (await disabled('Withdraw')));
-      for (const [state, message] of [
-        ['restricted', 'Account restricted · Read only'],
-        ['unregistered', 'Phoenix account not registered'],
-        ['activation_required', 'Activation required'],
-      ]) {
-        await page.evaluate((status) => {
-          window.account.status = status;
-          delete window.account.accounts;
-          delete window.account.equityUsd;
-          window.wallet.sessionKey += 'x';
-          window.render();
-        }, state);
-        await visible(message);
-        assert.ok(await disabled('Deposit'));
-      }
       assert.deepEqual(errors, []);
       console.log(width, 'route passed');
       await page.close();

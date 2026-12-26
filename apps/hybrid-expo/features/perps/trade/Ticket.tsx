@@ -1,3 +1,4 @@
+import { SheetHeading } from '../SheetHeading';
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import {
   AccessibilityInfo,
@@ -315,6 +316,7 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
         }}
         style={[s.sheet, { paddingBottom: Math.max(14, insets.bottom) }]}
       >
+        <SheetHeading title="Trade" close={close} />
         <View style={[s.row, { minHeight: 18, flexWrap: 'wrap' }]}>
           <View
             ref={heading}
@@ -725,7 +727,7 @@ export function Ticket({ market: m, context, fx, back, close, session }: Props) 
 }
 const s = StyleSheet.create({
   sheet: {
-    paddingTop: 14,
+    paddingTop: 2,
     paddingHorizontal: 16,
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,

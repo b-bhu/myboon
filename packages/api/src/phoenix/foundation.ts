@@ -302,7 +302,6 @@ export function foundation(
     const kind = z.enum(['registration', 'submit', 'order', 'transfer', 'preview']).parse(c.req.param('kind'))
     const body = await c.req.json()
     const authority = address(owner.parse(body).authority)
-    const auth = c.req.header('X-Phoenix-Authorization')
     const rpc = createSolanaRpc(up.config.rpcUrl)
     const height = Number(await rpc.getBlockHeight({ commitment: 'finalized' }).send())
     const resolved =
@@ -336,9 +335,7 @@ export function foundation(
           .strict()
           .parse(body)
         check(pending && pending.expiry >= height, 'EXPIRED_REGISTRATION', 409)
-        return c.json(
-          await submitRegistration(up, store, authority, pending.payload, input.transaction, auth),
-        )
+        return c.json(await submitRegistration(up, store, authority, pending.payload, input.transaction))
       }
     }
     check(!pending || pending.expiry < height, 'INTENT_PENDING', 409)
@@ -346,8 +343,8 @@ export function foundation(
     const expiry = Number(lifetime.lastValidBlockHeight)
     check(Number.isSafeInteger(expiry) && expiry >= height, 'EXPIRED_BLOCKHASH', 409)
     if (kind === 'registration') {
-      const { standard } = owner
-        .extend({ standard: z.boolean().default(false) })
+      const { standard, requireReferral } = owner
+        .extend({ standard: z.boolean().default(false), requireReferral: z.boolean().default(false) })
         .strict()
         .parse(body)
       const built = await buildRegistration(
@@ -357,7 +354,7 @@ export function foundation(
         state.status === 'unregistered',
         lifetime,
         standard,
-        auth,
+        requireReferral,
       )
       const fees = await disclosure(up, built.tx, state.status === 'unregistered', state.traderPda)
       store.claim(authority, height, expiry, {

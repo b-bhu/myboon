@@ -61,11 +61,14 @@ export async function buildRegistration(
   missing: boolean,
   lifetime: BlockhashLifetimeConstraint,
   standard: boolean,
-  auth?: string,
+  requireReferral = false,
 ) {
   const api = up.getRawSdkClient().api,
-    code = up.config.referralCode
-  if (code && !standard && auth) {
+    code = up.config.referralCode?.trim()
+  check(!requireReferral || (code && !standard), 'REFERRAL_UNAVAILABLE', 409)
+  // User-funded activation uses the trader's signature and the Phoenix onboarder.
+  // Only the deprecated /v1/referral/activate endpoint used a bearer session.
+  if (code && !standard) {
     try {
       const built = await buildReferralActivationTransaction({
         referralCode: code,
@@ -73,7 +76,7 @@ export async function buildRegistration(
         recentBlockhash: lifetime.blockhash,
         includeRegisterTrader: missing,
         feePayer: authority,
-        permission: await up.fetchJson('/v1/referral/activation-permission', { authorization: auth }),
+        permission: await up.fetchJson('/v1/referral/activation-permission'),
         exchangeAccounts: await referralActivationExchangeAccountsFromSnapshot(
           (await api.exchange().getSnapshot()).exchange,
         ),
@@ -85,10 +88,11 @@ export async function buildRegistration(
       throw new IntentError('REFERRAL_UNAVAILABLE_OFFER_STANDARD', 409)
     }
   }
-  check(!code || standard, 'PHOENIX_SESSION_REQUIRED_OR_CHOOSE_STANDARD', 409)
   const result = await api.exchange().buildRegisterIxs({ traderAuthority: authority, txFeePayer: authority })
   check(
-    result.traderPda === traderPda && result.txFeePayer === authority && result.includeRegisterTrader === missing,
+    result.traderPda === traderPda &&
+      result.txFeePayer === authority &&
+      result.includeRegisterTrader === missing,
     'REFRESH_REGISTRATION',
     409,
   )
@@ -121,11 +125,9 @@ export async function submitRegistration(
   authority: string,
   p: Pending,
   transaction: string,
-  auth?: string,
 ) {
   check(p.kind === 'standard' || p.kind === 'referral', 'REGISTRATION_REQUIRED', 409)
   if (p.submitted) return { status: 'reconcile', signature: p.signature }
-  check(p.kind === 'standard' || auth, 'PHOENIX_SESSION_REQUIRED', 400)
   const tx = getTransactionDecoder().decode(Buffer.from(transaction, 'base64'))
   check(message(tx) === p.message && tx.signatures[address(authority)], 'SIGNATURE_OR_MESSAGE_MISMATCH', 400)
   const submitting = { ...p, submitted: true, signature: getSignatureFromTransaction(tx) }
@@ -136,7 +138,6 @@ export async function submitRegistration(
       p.kind === 'referral'
         ? await up.fetchJson('/v1/referral/activate-tx', {
             method: 'POST',
-            authorization: auth,
             body: {
               referral_code: p.code,
               trader_authority: authority,

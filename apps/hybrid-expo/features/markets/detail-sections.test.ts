@@ -121,10 +121,12 @@ describe('#1125 only Meteora pool detail passes the outline variant', () => {
   });
 });
 
-it('Phoenix gates the bar and order form together and requests an external signer', () => {
+it('Phoenix uses the connected Solana signer and opens the ticket only for a trading account', () => {
   const screen = source('../perps/PhoenixTrade.tsx');
-  assert.match(screen, /const canTrade = readiness\.canTrade && Boolean\(wallet\.connection\)/);
-  assert.match(screen, /if \(canTrade\) setOwner\(session\)/);
+  assert.match(screen, /wallet\.connected &&/);
+  assert.match(screen, /typeof wallet\.signTransaction === 'function'/);
+  assert.match(screen, /if \(action === 'Trade'\) setOwner\(session\)/);
   assert.match(screen, /canTrade && owner === session && market.tradeable/);
-  assert.match(screen, /<ConnectionSheet\s+externalOnly/);
+  assert.match(screen, /tradeConnection\(wallet\.connection\)/);
+  assert.doesNotMatch(screen, /externalOnly/);
 });

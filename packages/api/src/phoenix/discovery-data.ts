@@ -62,7 +62,8 @@ function listing(input: unknown) {
   const name = text(meta.name)
   const logo = text(meta.logoUri)
   const logoUri =
-    logo && /^https:\/\/phoenixcdn\.trade\/logos\/[a-zA-Z0-9_-]{1,48}\/[a-f0-9]{64}\.(svg|png|webp)$/.test(logo)
+    logo &&
+    /^https:\/\/phoenixcdn\.trade\/logos\/[a-zA-Z0-9_-]{1,48}\/[a-f0-9]{64}\.(svg|png|webp)$/.test(logo)
       ? logo
       : null
   const tiers = Array.isArray(m.leverageTiers) ? m.leverageTiers : []
@@ -97,12 +98,36 @@ export function catalog(input: unknown, at: number, previous: Listing[] = []) {
   return rows
 }
 
+function dailyWindow(row: Record<string, unknown>, mark: number | null) {
+  const prev = amount(row.prev_day_mark_price)
+  const change = mark !== null && prev !== null && prev > 0 ? ((mark - prev) * 100) / prev : null
+  const changePct = Number.isFinite(change) ? change : null
+  const volumeUsd = amount(row.day_volume_usd, true)
+  return {
+    '24h': {
+      changePct,
+      volumeUsd,
+      coverage:
+        changePct !== null && volumeUsd !== null
+          ? 'complete'
+          : changePct === null && volumeUsd === null
+            ? 'missing'
+            : 'partial',
+    },
+  }
+}
 export function stats(input: unknown, at: number) {
   const rows = record(input).markets
   if (!Array.isArray(rows) || !rows.length || rows.length > maxMarkets) throw Error('Unusable stats')
   const byTicker = new Map<
     string,
-    { statsAsOfMs: number; latestMark: number | null; openInterestUsd: number | null; funding8hPct: number | null }
+    {
+      windows: { '24h': { changePct: number | null; volumeUsd: number | null; coverage: string } }
+      statsAsOfMs: number
+      latestMark: number | null
+      openInterestUsd: number | null
+      funding8hPct: number | null
+    }
   >()
   const seen = new Set<string>()
   for (const raw of rows) {
@@ -122,6 +147,7 @@ export function stats(input: unknown, at: number) {
     if (latestMark === null && usd === null && number(r.eight_hour_funding_rate) === null) continue
     byTicker.set(ticker, {
       statsAsOfMs,
+      windows: dailyWindow(r, latestMark),
       latestMark,
       openInterestUsd: Number.isFinite(usd) ? usd : null,
       funding8hPct: number(r.eight_hour_funding_rate),
@@ -129,53 +155,3 @@ export function stats(input: unknown, at: number) {
   }
   return byTicker
 }
-
-// index 0 precedes [T-24h,T); index 1440 ends at T. A conflicting
-// duplicate removes only the disputed measurement, independent of row order.
-export function ranking(input: unknown, T: number, since = 0) {
-  if (!Array.isArray(input) || input.length > 3000) throw Error('Unusable history')
-  const samples = new Map<number, { mark: number | null; volume: number | null }>()
-  for (const raw of input) {
-    const r = record(raw)
-    // Phoenix omits externalSource on native candles. Check before deduplication.
-    if ('externalSource' in r) continue
-    const time = number(r.time)
-    if (time === null || time < since || time >= T) continue
-    const i = 1441 + (time - T) / minute
-    if (i < 0 || !Number.isInteger(i)) continue
-    const mark = amount(r.markClose),
-      volume = amount(r.volumeQuote, true)
-    const old = samples.get(i)
-    samples.set(i, {
-      mark: old && old.mark !== mark ? null : mark,
-      volume: old && old.volume !== volume ? null : volume,
-    })
-  }
-  const markSeries = Array.from({ length: 25 }, (_, i) => samples.get(i * 60)?.mark ?? null)
-  function window(hours: number) {
-    const marks = markSeries.slice(-hours - 1)
-    const start = marks[0],
-      end = marks[hours]
-    const pct = start && end ? 100 * ((end - start) / start) : null
-    const changePct = Number.isFinite(pct) ? pct : null
-    let total = 0
-    for (let i = 1441 - 60 * hours; i <= 1440; i++) {
-      const v = samples.get(i)?.volume
-      if (v == null) {
-        total = NaN
-        break
-      }
-      total += v
-    }
-    const volumeUsd = Number.isFinite(total) ? Number(total.toPrecision(15)) : null
-    const coverage =
-      changePct !== null && volumeUsd !== null && marks.every((x) => x !== null)
-        ? 'complete'
-        : volumeUsd === null && marks.every((x) => x === null)
-          ? 'missing'
-          : 'partial'
-    return { changePct, volumeUsd, coverage }
-  }
-  return { markSeries, windows: { '6h': window(6), '12h': window(12), '24h': window(24) } }
-}
-export const emptyRanking = ranking([], 0)

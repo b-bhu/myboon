@@ -389,25 +389,27 @@ export function PhoenixPriceChart({
                   />
                 </Pressable>
               ) : null}
-              <Pressable
-                accessibilityRole="switch"
-                accessibilityLabel="Feed"
-                accessibilityState={{ checked: feed.shown }}
-                aria-checked={feed.shown}
-                hitSlop={{ top: 6, bottom: 6 }}
-                onPress={() => feed.toggle(!feed.shown)}
-                style={[styles.feedButton, feed.shown && styles.feedButtonSelected]}
-              >
-                <IconSparkles
-                  size={14}
-                  color={feed.shown ? tokens.colors.accent : marketChartTheme.colors.secondaryText}
-                />
-                {width >= 370 && !historyError && (
-                  <Text style={[styles.feedButtonLabel, feed.shown && styles.feedButtonLabelSelected]}>
-                    Feed
-                  </Text>
-                )}
-              </Pressable>
+              {feed.available && (
+                <Pressable
+                  accessibilityRole="switch"
+                  accessibilityLabel="Feed"
+                  accessibilityState={{ checked: feed.shown }}
+                  aria-checked={feed.shown}
+                  hitSlop={{ top: 6, bottom: 6 }}
+                  onPress={() => feed.toggle(!feed.shown)}
+                  style={[styles.feedButton, feed.shown && styles.feedButtonSelected]}
+                >
+                  <IconSparkles
+                    size={14}
+                    color={feed.shown ? tokens.colors.accent : marketChartTheme.colors.secondaryText}
+                  />
+                  {width >= 370 && !historyError && (
+                    <Text style={[styles.feedButtonLabel, feed.shown && styles.feedButtonLabelSelected]}>
+                      Feed
+                    </Text>
+                  )}
+                </Pressable>
+              )}
             </>
           )
         }
@@ -450,7 +452,9 @@ export function PhoenixPriceChart({
           onAnnotationSelectionChange={feed.tap}
         />
       </View>
-      {!trading && feed.shown && chartStatus.kind === 'ready' && <PhoenixReader feed={feed} />}
+      {!trading && feed.available && feed.shown && chartStatus.kind === 'ready' && (
+        <PhoenixReader feed={feed} />
+      )}
     </View>
   );
 }

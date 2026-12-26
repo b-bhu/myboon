@@ -24,7 +24,7 @@ const Chart = memo(function Chart({ row }: { row: Row }) {
   return (
     <View style={{ height: 19 }}>
       {d.includes('L') ? (
-        <Svg width={90} height={18} viewBox="0 0 96 19">
+        <Svg width={72} height={18} viewBox="0 0 96 19">
           <Path d={d} fill="none" stroke={tone(row.change)} strokeWidth={1.5} />
         </Svg>
       ) : null}
@@ -46,14 +46,11 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
   const shift = useMemo(() => Animated.multiply(x, -1), [x]);
   const { width } = useWindowDimensions();
   const narrow = width < 365;
-  const market = narrow ? 146 : 168,
-    change = narrow ? 63 : 73;
-  // On the narrowest phones a single full metric fits. Snap to it so the
-  // last stop never shows a cut-off dollar figure beside open interest.
-  const viewport = Math.max(104, width - market - change - StyleSheet.hairlineWidth);
-  const single = viewport < 144;
-  const markWidth = single ? viewport : 104;
-  const metricWidth = single ? viewport : Math.max(viewport / 2, 72);
+  const market = (narrow ? 146 : 168) * 0.75,
+    change = (narrow ? 63 : 73) * 0.75;
+  const viewport = width - market - change - StyleSheet.hairlineWidth;
+  const markWidth = Math.min(88, Math.max(78, viewport * 0.5));
+  const metricWidth = Math.max(76, (viewport - markWidth) / 2);
   const active = selectedSort(options);
   function heading(key: Column, label: string, w: number) {
     const current = active.key === key;
@@ -61,9 +58,11 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
       <Pressable
         key={key}
         accessibilityRole="button"
-        accessibilityLabel={'Sort by ' + label + (current ? (active.asc ? ', ascending' : ', descending') : '')}
+        accessibilityLabel={
+          'Sort by ' + label + (current ? (active.asc ? ', ascending' : ', descending') : '')
+        }
         onPress={() => sort(key)}
-        style={[s.head, { width: w }, key === 'market' && { alignItems: 'flex-start', paddingLeft: 34 }]}
+        style={[s.head, { width: w }, key === 'market' && { alignItems: 'flex-start', paddingLeft: 26 }]}
       >
         <Text style={[s.caption, current && { color: c.accent }]}>
           {label}
@@ -76,13 +75,13 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
     <View style={{ flex: 1 }}>
       <View style={[s.line, s.rule]}>
         {heading('market', 'Market', market)}
-        {heading('change', options.window + ' %', change)}
+        {heading('change', '24h %', change)}
         <View style={s.clip}>
           <Animated.View
             style={[s.line, { width: markWidth + 2 * metricWidth, transform: [{ translateX: shift }] }]}
           >
             {heading('price', 'Price', markWidth)}
-            {heading('volume', 'Vol ' + options.window, metricWidth)}
+            {heading('volume', 'Vol 24h', metricWidth)}
             {heading('oi', 'OI', metricWidth)}
           </Animated.View>
         </View>
@@ -138,8 +137,8 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
                       .join(', ')}
                     onPress={() => r.route && open(r.route, r.id)}
                   >
-                    <TokenIcon size={narrow ? 19 : 23} identity={{ iconUrl: r.icon }} letter={r.label[0]} />
-                    <View style={{ flex: 1, marginLeft: 4 }}>
+                    <TokenIcon size={narrow ? 17 : 20} identity={{ iconUrl: r.icon }} letter={r.label[0]} />
+                    <View style={{ flex: 1, marginLeft: 2 }}>
                       <View style={s.line}>
                         <Text
                           adjustsFontSizeToFit
@@ -157,7 +156,7 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
                     <Text
                       adjustsFontSizeToFit
                       numberOfLines={1}
-                      style={[s.value, { width: change, color: tone(r.change), fontSize: narrow ? 11 : 12 }]}
+                      style={[s.value, { width: change, color: tone(r.change), fontSize: narrow ? 10 : 11 }]}
                     >
                       {delta(r.change)}
                     </Text>
@@ -171,8 +170,6 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
             style={s.clip}
             testID="phoenix-horizontal"
             showsHorizontalScrollIndicator={false}
-            snapToInterval={single ? viewport : undefined}
-            decelerationRate={single ? 'fast' : 'normal'}
             directionalLockEnabled
             scrollEventThrottle={16}
             onScroll={Animated.event([{ nativeEvent: { contentOffset: { x } } }], {
@@ -189,15 +186,25 @@ export function Table({ rows, options, saved, sort, toggle, open, pulling, pull 
                   onPress={() => r.route && open(r.route, r.id)}
                   style={[s.line, s.row]}
                 >
-                  <View style={{ width: markWidth, alignItems: 'flex-end', paddingRight: 7 }}>
-                    <Text style={[s.value, { paddingRight: 0 }, r.stale && { color: c.warning }]}>
+                  <View style={{ width: markWidth, alignItems: 'flex-end', paddingRight: 3.5 }}>
+                    <Text
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      style={[s.value, { paddingRight: 0 }, r.stale && { color: c.warning }]}
+                    >
                       {r.stale ? '◷ ' : ''}
                       {price(r.price, r.asset === 'fx')}
                     </Text>
-                    <Chart row={r} />
+                    {r.points.some((v) => v !== null) && <Chart row={r} />}
                   </View>
-                  <Text style={[s.value, { width: metricWidth }]}>{usd(r.volume)}</Text>
-                  <Text style={[s.value, { width: metricWidth }, r.stale && { color: c.warning }]}>
+                  <Text numberOfLines={1} adjustsFontSizeToFit style={[s.value, { width: metricWidth }]}>
+                    {usd(r.volume)}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    style={[s.value, { width: metricWidth }, r.stale && { color: c.warning }]}
+                  >
                     {usd(r.oi)}
                   </Text>
                 </Pressable>
@@ -214,11 +221,11 @@ const s = StyleSheet.create({
   rule: { borderBottomColor: c.border, borderBottomWidth: 1 },
   clip: { flex: 1, overflow: 'hidden', borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: c.border },
   row: { height: 58, borderBottomColor: c.border, borderBottomWidth: StyleSheet.hairlineWidth },
-  star: { width: 34, height: '100%', alignItems: 'center', justifyContent: 'center' },
+  star: { width: 26, height: '100%', alignItems: 'center', justifyContent: 'center' },
   symbol: { color: c.text, fontWeight: '700', flexShrink: 1 },
   name: { color: c.textDim, fontSize: 10, marginTop: 3 },
   badge: {
-    marginLeft: 3,
+    marginLeft: 1.5,
     fontSize: 9,
     color: c.text,
     backgroundColor: c.surfaceLift,
@@ -232,8 +239,8 @@ const s = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     fontWeight: '600',
     textAlign: 'right',
-    paddingRight: 7,
+    paddingRight: 3.5,
   },
-  head: { height: 38, alignItems: 'flex-end', justifyContent: 'center', paddingRight: 7 },
-  caption: { color: c.textDim, fontWeight: '600', fontSize: 11 },
+  head: { height: 38, alignItems: 'flex-end', justifyContent: 'center', paddingRight: 3.5 },
+  caption: { color: c.textDim, fontWeight: '600', fontSize: 10 },
 });

@@ -21,7 +21,6 @@ import { useWallet } from '@/hooks/useWallet';
 import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
 import { useConnectionSheet } from '@/features/wallet/components/useConnectionSheet';
 import type { MovePrefill } from '@/features/wallet/move-prefill';
-import { getPhoenixExecutionReadiness, type PhoenixSignAndSendTransactionFn } from '../phoenix.execution';
 import { account, useRead, useMarkets, useHistory, type Source } from './reads';
 import { totals, withdrawal, rows, type Position, type Listing } from './model';
 import { Note, Action, Stats, s, tone, usd, usePalette, mask, Palette, useSystemPalette } from './ui';
@@ -29,6 +28,8 @@ import { History, Orders } from './Activity';
 import { CloseSheet } from './CloseSheet';
 import { PositionRow } from './Positions';
 import { Trading } from './Trading';
+import { accountAction } from '../accountAction';
+import { AccountSetup } from '../AccountSetup';
 import { Move, useBusy } from './Move';
 import type { Range } from './contract';
 
@@ -47,10 +48,6 @@ export default function Screen() {
   const c = useSystemPalette(),
     insets = useSafeAreaInsets(),
     focused = useIsFocused();
-  const ready = getPhoenixExecutionReadiness({
-    ...wallet,
-    signAndSendTransaction: wallet.signAndSendTransaction as PhoenixSignAndSendTransactionFn | null,
-  });
   const back = useCallback(
     () => (router.canGoBack() ? router.back() : router.replace('/markets/phoenix')),
     [router],
@@ -63,7 +60,7 @@ export default function Screen() {
     });
     return () => sub.remove();
   }, [focused, router, back]);
-  const owner = ready.canTrade && valid(wallet.address) ? wallet.address : null;
+  const owner = wallet.connected && !wallet.isPreparing && valid(wallet.address) ? wallet.address : null;
   return (
     <Palette.Provider value={c}>
       <View style={{ flex: 1, backgroundColor: c.bg, paddingTop: insets.top }}>
@@ -80,6 +77,16 @@ export default function Screen() {
           <Text accessibilityRole="header" style={[s.bold, { fontSize: 17, color: c.text }]}>
             Phoenix Profile
           </Text>
+          {owner && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Manage Solana wallet"
+              onPress={() => connect.open('solana')}
+              style={{ marginLeft: 'auto', padding: 9, borderRadius: 22, backgroundColor: c.card }}
+            >
+              <MaterialIcons name="account-balance-wallet" size={20} color={c.gold} />
+            </Pressable>
+          )}
         </View>
         {owner ? (
           <Profile
@@ -93,21 +100,44 @@ export default function Screen() {
             back={back}
           />
         ) : (
-          <View style={{ padding: 18 }}>
-            <Note>{ready.canTrade ? 'Unsupported Solana address' : ready.message}</Note>
+          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 16 }}>
+            <View style={{ backgroundColor: c.card, padding: 20, borderRadius: 40 }}>
+              <SvgXml xml={PHOENIX_MARK_SVG} width={36} height={36} />
+            </View>
+            <Text style={[s.bold, { color: c.text, fontSize: 21, textAlign: 'center' }]}>
+              {wallet.isPreparing ? 'Restoring your wallet…' : 'Your Phoenix account'}
+            </Text>
+            <Text style={{ color: c.muted, textAlign: 'center', lineHeight: 21 }}>
+              {wallet.isPreparing
+                ? 'Checking your Solana connection…'
+                : 'Connect your Solana wallet to see your balance, positions, open orders and history.'}
+            </Text>
             {!wallet.isPreparing && (
-              <Action label="Connect Solana wallet" onPress={() => connect.open('solana')} />
-            )}
-            {connect.visible && (
-              <ConnectionSheet
-                visible
-                externalOnly
-                chain={connect.chain}
-                onConnected={connect.close}
-                onClose={connect.close}
-              />
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => connect.open('solana')}
+                style={{
+                  borderWidth: 1,
+                  borderColor: c.gold,
+                  borderRadius: 14,
+                  minHeight: 50,
+                  width: '100%',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Text style={[s.bold, { color: c.gold }]}>Connect Solana wallet</Text>
+              </Pressable>
             )}
           </View>
+        )}
+        {connect.visible && (
+          <ConnectionSheet
+            visible
+            chain={connect.chain}
+            onConnected={connect.close}
+            onClose={connect.close}
+          />
         )}
       </View>
     </Palette.Provider>
@@ -205,7 +235,11 @@ function Profile({
     return () => listener.remove();
   }, []);
   const [closing, setClosing] = useState<{ p: Position; listing: Listing } | null>(null);
-  const enabled = focused && foreground && !move && !closing;
+  const [setup, setSetup] = useState(false);
+  const enabled = focused && foreground && !move && !closing && !setup;
+  useEffect(() => {
+    if (!focused) setSetup(false);
+  }, [focused]);
   const [expanded, expand] = useState<string | null>(null);
   const scroll = useRef<ScrollView>(null);
   useEffect(() => {
@@ -217,8 +251,10 @@ function Profile({
   const load = useCallback((signal: AbortSignal) => account(owner, signal), [owner]);
   const read = useRead(enabled, epoch, load),
     data = read.value;
-  const markets = useMarkets(data, source, enabled, epoch);
-  const history = useHistory(owner, enabled && tab === 2, epoch, tab === 2);
+  const action = data && accountAction(data);
+  const onboarding = !!action && action !== 'Trade' && action !== 'Trading restricted';
+  const markets = useMarkets(data, source, enabled && !onboarding, epoch);
+  const history = useHistory(owner, enabled && !onboarding && tab === 2, epoch, tab === 2);
   const active = source.symbol?.replace(/-PERP$/, '');
   const priority =
     active && source.marketId && markets.get(active)?.id === source.marketId ? active : undefined;
@@ -307,6 +343,152 @@ function Profile({
     anchor.current = null;
   };
 
+  if (!data || onboarding) {
+    const deposit = action === 'Deposit to trade';
+    const pending = action === 'Check registration status';
+    const activation = data?.status === 'activation_required';
+    const disabled = !!read.loading || busy || !!move || setup;
+    return (
+      <>
+        <ScrollView
+          contentContainerStyle={{
+            flexGrow: 1,
+            justifyContent: 'center',
+            alignItems: 'center',
+            padding: 26,
+            paddingBottom: insets.bottom + 42,
+            gap: 14,
+          }}
+          refreshControl={<RefreshControl refreshing={false} onRefresh={refresh} tintColor={c.text} />}
+        >
+          <View
+            style={{
+              width: 128,
+              height: 128,
+              borderRadius: 64,
+              borderWidth: 1,
+              borderColor: c.border,
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: 10,
+            }}
+          >
+            <View
+              style={{
+                width: 94,
+                height: 94,
+                borderRadius: 48,
+                backgroundColor: c.card,
+                borderWidth: 1,
+                borderColor: c.border,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <SvgXml xml={PHOENIX_MARK_SVG} width={49} height={49} />
+            </View>
+            <View
+              style={{
+                position: 'absolute',
+                right: 15,
+                top: 14,
+                width: 9,
+                height: 9,
+                borderRadius: 5,
+                backgroundColor: c.gold,
+              }}
+            />
+            <View
+              style={{
+                position: 'absolute',
+                bottom: 19,
+                left: 12,
+                width: 6,
+                height: 6,
+                borderRadius: 3,
+                backgroundColor: c.gain,
+              }}
+            />
+          </View>
+          <Text
+            accessibilityRole="header"
+            style={[s.bold, { fontSize: 23, color: c.text, textAlign: 'center' }]}
+          >
+            {read.failed
+              ? 'Could not check your account'
+              : !data
+                ? 'Checking account…'
+                : pending
+                  ? 'Registration pending'
+                  : deposit
+                    ? 'Your account is ready'
+                    : activation
+                      ? 'Activate your Phoenix account'
+                      : 'No Phoenix account yet'}
+          </Text>
+          {!!data && !read.failed && (
+            <Text
+              style={{ fontSize: 15, color: c.muted, textAlign: 'center', lineHeight: 22, maxWidth: 310 }}
+            >
+              {pending
+                ? 'Check your account status before trying again.'
+                : deposit
+                  ? 'Deposit USDC from your Solana wallet to place your first trade.'
+                  : activation
+                    ? 'Activate your account to start trading perpetuals.'
+                    : 'Open a Phoenix account to start trading perpetuals.'}
+            </Text>
+          )}
+          {(!!data || read.failed) && (
+            <Pressable
+              accessibilityRole="button"
+              disabled={disabled}
+              style={{
+                width: '100%',
+                maxWidth: 380,
+                borderColor: c.gold,
+                borderWidth: 1,
+                borderRadius: 13,
+                minHeight: 52,
+                alignItems: 'center',
+                justifyContent: 'center',
+                marginTop: 12,
+                opacity: disabled ? 0.6 : 1,
+              }}
+              onPress={() => {
+                if (disabled) return;
+                if (
+                  read.failed ||
+                  pending ||
+                  !read.at ||
+                  Date.now() - read.at >= accountLifetime ||
+                  Date.now() < read.at
+                )
+                  return retry();
+                if (deposit) open({ to: 'phoenix' });
+                else setSetup(true);
+              }}
+            >
+              <Text style={[s.bold, { color: c.gold, fontSize: 16 }]}>
+                {read.failed ? 'Retry account check' : action}
+              </Text>
+            </Pressable>
+          )}
+        </ScrollView>
+        {focused && setup && data && <AccountSetup data={data} onClose={() => setSetup(false)} />}
+        {move && (
+          <Move
+            owner={owner}
+            prefill={move}
+            withdrawable={0}
+            close={closeMove}
+            active={focused && foreground}
+            expires={(read.at ?? 0) + accountLifetime}
+          />
+        )}
+      </>
+    );
+  }
   return (
     <View style={{ flex: 1 }} ref={viewport} collapsable={false}>
       <ScrollView
@@ -413,17 +595,9 @@ function Profile({
           )}
           {!hidden && data && !stale && (
             <>
-              {data.status !== 'ready' && (
+              {data.status === 'restricted' && (
                 <>
-                  <Note>
-                    {
-                      {
-                        unregistered: 'Phoenix account not registered',
-                        activation_required: 'Activation required',
-                        restricted: 'Account restricted · Read only',
-                      }[data.status]
-                    }
-                  </Note>
+                  <Note>Account restricted · Read only</Note>
                   <Action
                     label="Open Phoenix in Wallet"
                     onPress={() => router.navigate({ pathname: '/', params: { openApp: 'phoenix' } })}

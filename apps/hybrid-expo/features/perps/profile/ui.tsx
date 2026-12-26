@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import { Pressable, Text, View, useColorScheme, useWindowDimensions, StyleSheet } from 'react-native';
+import { Pressable, Text, View, useWindowDimensions, StyleSheet } from 'react-native';
 import { tokens } from '@/theme';
 const c = tokens.colors;
 const dark = {
@@ -14,24 +14,12 @@ const dark = {
   loss: '#FF6988',
   gold: c.accent,
 };
-const light = {
-  bg: '#F3F9FB',
-  card: '#FFFFFF',
-  inset: '#E6F1F5',
-  border: '#B8D1DC',
-  text: c.walletCore,
-  muted: '#476571',
-  accent: '#805300',
-  gain: '#007357',
-  loss: '#B32246',
-  gold: c.accent,
-};
-export const Palette = createContext<typeof dark | typeof light>(dark);
+export const Palette = createContext<typeof dark>(dark);
 export function usePalette() {
   return useContext(Palette);
 }
 export function useSystemPalette() {
-  return useColorScheme() === 'light' ? light : dark;
+  return dark;
 }
 export const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },

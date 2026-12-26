@@ -44,6 +44,7 @@ type Limit = {
 export type Child = Omit<Snapshot['accounts'][number], 'orders' | 'positions'> & {
   capabilities?: Capabilities;
   cooldownStatus?: { lastDepositSlot: number; cooldownPeriodInSlots: number };
+  depositedUsdc?: number;
   initialMarginUsd: number | null;
   effectiveCollateralUsd: number | null;
   exposureUsd: number | null;

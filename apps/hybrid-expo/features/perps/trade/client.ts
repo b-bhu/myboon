@@ -1,3 +1,5 @@
+import { Connection } from '@solana/web3.js';
+import { SOLANA_RPC } from '../pacific.config';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
 import { PHOENIX_API_PATH } from '../phoenix.api';
@@ -55,4 +57,9 @@ export function client(authority: string, symbol: string): Client {
     preview: (i) => call<Preview>('preview', i),
     build: (i) => call<Build>('order', i),
   };
+}
+
+// As in Wallet Move, embedded signers use the configured Solana RPC.
+export function tradeConnection(connection?: Connection | null) {
+  return connection ?? new Connection(SOLANA_RPC, { commitment: 'confirmed' });
 }

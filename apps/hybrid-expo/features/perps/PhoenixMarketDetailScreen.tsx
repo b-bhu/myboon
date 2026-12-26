@@ -53,7 +53,6 @@ export function PhoenixMarketDetailScreen({ symbol, marketId }: { symbol: string
   const launcher = useProfileLauncher();
   const router = useRouter();
   const [trading, setTrading] = useState(false);
-  const dismiss = useRef<() => void>(() => {});
   const back = useRef<() => void>(() => {});
   const wallet = useWallet();
   const insets = useSafeAreaInsets();
@@ -101,16 +100,7 @@ export function PhoenixMarketDetailScreen({ symbol, marketId }: { symbol: string
         {!!verified?.market.maxLeverage && verified.market.maxLeverage > 0 && (
           <Text style={s.max}>Max {verified.market.maxLeverage}×</Text>
         )}
-        {trading ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Close trade"
-            style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 }}
-            onPress={() => dismiss.current()}
-          >
-            <Text style={{ color: c.accent, fontWeight: '700' }}>Close</Text>
-          </Pressable>
-        ) : (
+        {!trading && (
           <AppProfileButton
             label="Open Phoenix profile"
             connected={wallet.connected}
@@ -120,7 +110,7 @@ export function PhoenixMarketDetailScreen({ symbol, marketId }: { symbol: string
         )}
       </View>
       {current ? (
-        <Detail setMarket={setMarket} key={symbol} {...current} {...{ trading, setTrading, dismiss, back }} />
+        <Detail setMarket={setMarket} key={symbol} {...current} {...{ trading, setTrading, back }} />
       ) : (
         <View style={s.center}>
           {error ? (
@@ -154,7 +144,6 @@ function Detail({
   listing,
   trading,
   setTrading,
-  dismiss,
   back,
 }: {
   market: PhoenixMarket;
@@ -162,7 +151,6 @@ function Detail({
   listing: Listing;
   trading: boolean;
   setTrading: (value: boolean) => void;
-  dismiss: React.RefObject<() => void>;
   back: React.RefObject<() => void>;
 }) {
   const context = useRef<ChartContext | null>(null);
@@ -246,7 +234,7 @@ function Detail({
           ))}
         </View>
       </ScrollView>
-      <PhoenixTrade {...{ market, trading, setTrading, dismiss, back, context, fx }} onMarket={setMarket} />
+      <PhoenixTrade {...{ market, trading, setTrading, back, context, fx }} onMarket={setMarket} />
     </>
   );
 }

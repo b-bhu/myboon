@@ -102,3 +102,19 @@ test('RollingNumber renders exact formatted strings and masks visible text and a
   assert.equal(wrapper.props.accessibilityLabel, 'Hidden value');
   assert.equal(wrapper.props.accessible, true);
 });
+
+test('deposit quotes keep unique character keys as the amount and currency change', async () => {
+  const { Component } = loadRolling();
+  let renderer!: ReturnType<typeof create>;
+  for (const value of ['7.7135 USDC', '10.5 SOL', '0.0001 USDC']) {
+    await act(async () => {
+      const element = React.createElement(Component, { value });
+      if (renderer) renderer.update(element);
+      else renderer = create(element);
+    });
+    const children: React.ReactElement[] = renderer.root.findByType('View' as never).props.children;
+    assert.equal(new Set(children.map((child) => child.key)).size, children.length);
+    assert.equal(textContent(renderer).replaceAll('0123456789', '#'), value.replace(/\d/g, '#'));
+  }
+  await act(async () => renderer.unmount());
+});

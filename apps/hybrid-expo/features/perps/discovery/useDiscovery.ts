@@ -7,7 +7,10 @@ import { favorites, session, type State } from './session';
 
 const stars = favorites(AsyncStorage);
 export async function requestCatalog(signal: AbortSignal): Promise<unknown> {
-  const response = await fetchWithTimeout(resolveApiBaseUrl() + '/perps/phoenix/discovery', {
+  const endpoint =
+    (__DEV__ && process.env.EXPO_PUBLIC_PHOENIX_DISCOVERY_URL) ||
+    resolveApiBaseUrl() + '/perps/phoenix/discovery';
+  const response = await fetchWithTimeout(endpoint, {
     signal,
     timeoutMs: 12000,
   });

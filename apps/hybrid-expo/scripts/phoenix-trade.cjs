@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const dir = path.resolve('../../docs/modules/phoenix/verification/issue-1508/rendered');
 fs.mkdirSync(dir, { recursive: true });
 const adapters = {
+  './profile/Move': 'export const useBusy=()=>false,Move=()=>null',
   'expo-router': 'export const useRouter=()=>({})',
   '@react-navigation/native': 'export const useIsFocused=()=>true',
   'react-native-safe-area-context': 'export const useSafeAreaInsets=()=>window.insets||({top:0,bottom:0})',
