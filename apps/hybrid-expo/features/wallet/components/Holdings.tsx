@@ -8,6 +8,7 @@ import Motion, {
   useReducedMotion,
 } from 'react-native-reanimated';
 import { assetOwnership } from '../asset-ownership';
+import type { WalletProfileLauncher } from '@/features/perps/profile/launcher';
 import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { Pressable, Text, View, StyleSheet } from 'react-native';
 import { SOLANA_MARK_SVG } from './ChainMarks';
@@ -63,6 +64,8 @@ function assetColor(symbol: string | null, key: string) {
   return assetColors[symbol ?? ''] ?? ['#f78ead', '#77d6be', '#ebaa62'][hash % 3];
 }
 type Props = {
+  profile: WalletProfileLauncher;
+  active: boolean;
   viewport?: number;
   scroll?: SharedValue<number>;
   headingTop?: SharedValue<number>;
@@ -125,6 +128,8 @@ function ProtocolPreview({
 }
 export function useHoldings(props: Props) {
   const {
+    profile,
+    active,
     solana,
     evm,
     summaryState: { summary, loading, error, retry },
@@ -147,7 +152,7 @@ export function useHoldings(props: Props) {
   const longPress = useRef(false);
   const barLayouts = useRef(new Map<string, { x: number; width: number }>());
   const lp = useMeteoraPositions(
-    !hidden && (expanded === 'meteora' || lens === 'asset') ? solana : null,
+    active && !hidden && (expanded === 'meteora' || lens === 'asset') ? solana : null,
     true,
   );
   const meta = useMeteoraPoolsMeta(lp.positions?.map((position) => position.poolAddress) ?? []);
@@ -240,6 +245,7 @@ export function useHoldings(props: Props) {
   const retryPositions = lp.retry;
   useEffect(() => {
     // One paired refresh per visit. Persistent differences stay explicitly unsplit.
+    if (!active) return;
     if (lens !== 'asset' || hidden || !solana) {
       retriedFor.current = null;
     } else if (mismatch && !loading && !lp.loading && retriedFor.current !== identity) {
@@ -247,7 +253,7 @@ export function useHoldings(props: Props) {
       retry();
       retryPositions();
     }
-  }, [lens, hidden, solana, identity, mismatch, loading, lp.loading, retry, retryPositions]);
+  }, [active, lens, hidden, solana, identity, mismatch, loading, lp.loading, retry, retryPositions]);
   const segments = (
     model
       ? [
@@ -277,6 +283,7 @@ export function useHoldings(props: Props) {
     <View style={{ backgroundColor: c.navy }}>
       <View style={h.row}>
         <Pressable
+          ref={profile.heading}
           accessibilityRole="button"
           accessibilityLabel={holdingsInView ? 'Return to portfolio overview' : 'Show holdings list'}
           accessibilityState={{ expanded: holdingsInView }}
@@ -453,7 +460,23 @@ export function useHoldings(props: Props) {
             fees={apps?.meteora.summary?.unclaimedFeesUsd ?? null}
           />
         )}
-        {lens === 'protocol' && !hidden && (
+        {lens === 'protocol' && !hidden && id === 'phoenix' && (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 20 }}>
+            {(['positions', 'orders'] as const).map((entry) => (
+              <Pressable
+                key={entry}
+                ref={profile[entry]}
+                accessibilityRole="button"
+                accessibilityLabel={entry === 'positions' ? 'Phoenix positions' : 'Phoenix open orders'}
+                onPress={() => profile.open(entry)}
+                style={({ pressed }) => [styles.profileLink, pressed && { opacity: 0.6 }]}
+              >
+                <Text style={h.link}>{entry === 'positions' ? 'Positions ↗' : 'Open orders ↗'}</Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
+        {lens === 'protocol' && !hidden && id !== 'phoenix' && (
           <Link press={() => onSelectApp(id)}>
             {'Open ' +
               names[id] +
@@ -489,8 +512,9 @@ export function useHoldings(props: Props) {
       {!summary && !loading && !holdingsLoading && !error && !holdingsError && (
         <Text style={h.note}>Connect a wallet to view holdings</Text>
       )}
-      {lens === 'asset' && !!(solana || evm) && !!summary ? (
+      {!active ? null : lens === 'asset' && !!(solana || evm) && !!summary ? (
         <AssetHoldings
+          profile={profile}
           summary={summary}
           model={model}
           focus={focus}
@@ -510,8 +534,10 @@ export function useHoldings(props: Props) {
           onRetry={retrySources}
         />
       ) : lens === 'asset' ? null : (
-        summary &&
         rows.map(({ id, value, text, unknown }) => {
+          // Profile can establish its own connection and read V2 even when
+          // the entire Wallet summary is unavailable.
+          if (!summary && id !== 'phoenix') return null;
           const open = expanded === id;
           const previews = open ? [] : previewRows(id);
           const toggleRow = () => {
@@ -592,6 +618,7 @@ export function useHoldings(props: Props) {
   return { header, body, clearPin: pinned && highlight && !hidden ? () => pin(null) : undefined };
 }
 const styles = StyleSheet.create({
+  profileLink: { maxWidth: '100%', minHeight: 44, justifyContent: 'center' },
   mark: {
     width: 37,
     height: 37,

@@ -1,7 +1,15 @@
-import { useRef, useEffect } from 'react';
+import { useRef, useEffect, useLayoutEffect, useState } from 'react';
 import { Platform, AccessibilityInfo, findNodeHandle, type View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
+
+function focusOrigin(view: View | null) {
+  if (!view) return;
+  if (Platform.OS === 'web') return view.focus();
+  const node = findNodeHandle(view);
+  if (node) AccessibilityInfo.setAccessibilityFocus(node);
+}
+
 export function useProfileLauncher() {
   const ref = useRef<View>(null),
     opened = useRef(false),
@@ -10,11 +18,7 @@ export function useProfileLauncher() {
   useEffect(() => {
     if (!focused || !opened.current) return;
     opened.current = false;
-    const frame = requestAnimationFrame(() => {
-      if (Platform.OS === 'web') return ref.current?.focus();
-      const node = findNodeHandle(ref.current);
-      if (node) AccessibilityInfo.setAccessibilityFocus(node);
-    });
+    const frame = requestAnimationFrame(() => focusOrigin(ref.current));
     return () => cancelAnimationFrame(frame);
   }, [focused]);
   return {
@@ -29,3 +33,99 @@ export function useProfileLauncher() {
     },
   };
 }
+
+type Origin = 'positions' | 'orders' | 'asset';
+type Visit = { identity: string; origin: Origin; offset: number };
+
+// Wallet stays mounted beneath Profile. Keep only this navigation's visual
+// state while blurred. A new handoff, another tab or identity invalidates it.
+export function useWalletProfileLauncher({
+  identity,
+  active,
+  selected,
+  blocked,
+  hidden,
+  offset,
+  scrollTo,
+}: {
+  identity: string;
+  active: boolean;
+  selected: boolean;
+  blocked: boolean;
+  hidden: boolean;
+  offset: () => number;
+  scrollTo: (offset: number) => void;
+}) {
+  const router = useRouter();
+  const heading = useRef<View>(null);
+  const positions = useRef<View>(null);
+  const orders = useRef<View>(null);
+  const asset = useRef<View>(null);
+  const [visit, setVisit] = useState<Visit | null>(null);
+  const pending = useRef(false);
+  const blurred = useRef(false);
+  const anchor = useRef<number | null>(null);
+  const valid = selected && !blocked;
+  const preserve = valid && visit?.identity === identity;
+
+  useLayoutEffect(() => {
+    if (!preserve) {
+      pending.current = false;
+      blurred.current = false;
+      if (!valid || visit || !active) anchor.current = null;
+      if (visit) setVisit(null);
+      return;
+    }
+    if (!active) {
+      blurred.current = true;
+      return;
+    }
+    if (!blurred.current) return;
+    anchor.current = visit.offset;
+    const frame = requestAnimationFrame(() => {
+      if (anchor.current !== null) {
+        scrollTo(anchor.current);
+        const origin = { positions, orders, asset }[visit.origin];
+        focusOrigin(origin.current ?? heading.current);
+      }
+      setVisit(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [preserve, valid, visit, active, scrollTo]);
+
+  // Invalidate previously rendered handlers even if the same account returns.
+  const current = useRef<((origin: Origin) => void) | null>(null);
+  function open(origin: Origin) {
+    if (current.current !== open || pending.current || (hidden && origin !== 'asset')) return;
+    pending.current = true;
+    anchor.current = null;
+    setVisit({ identity, origin, offset: offset() });
+    router.push({
+      pathname: '/markets/phoenix/profile',
+      params: origin === 'orders' ? { tab: 'orders' } : {},
+    });
+  }
+  useLayoutEffect(() => {
+    current.current = valid && active ? open : null;
+    return () => {
+      current.current = null;
+    };
+  });
+  return {
+    heading,
+    positions,
+    orders,
+    asset,
+    open,
+    preserve,
+    abandoned: !!visit && !preserve,
+    release: () => {
+      anchor.current = null;
+    },
+    // Late holdings/summary reads can change the scrollable height on return.
+    restore: () => {
+      if (valid && active && anchor.current !== null) scrollTo(anchor.current);
+    },
+  };
+}
+export type WalletProfileLauncher = ReturnType<typeof useWalletProfileLauncher>;
