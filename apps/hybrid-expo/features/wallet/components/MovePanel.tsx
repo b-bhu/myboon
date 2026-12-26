@@ -1,297 +1,149 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import {
+  AccessibilityInfo,
   ActivityIndicator,
+  AppState,
+  findNodeHandle,
   Pressable,
   Keyboard,
   StyleSheet,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
-import { AmountInput } from '@/components/ui/AmountInput';
+import { KeyboardController } from 'react-native-keyboard-controller';
+import { AmountInput, type AmountInputHandle } from '@/components/ui/AmountInput';
 import HoldToConfirm from '@/components/ui/HoldToConfirm';
-import RollingNumber from '@/components/ui/RollingNumber';
 import StretchSlider from '@/components/ui/StretchSlider';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { SvgXml } from 'react-native-svg';
 import {
   heldTokensFromBalances,
   SOL,
   SOL_FEE_RESERVE_LAMPORTS,
   USDC,
 } from '@/features/swap/useSwapController';
-import { SwapTokenAvatar } from '@/features/swap/components/AssetSwap';
-import { formatTook } from '@/features/swap/swap.display';
 import { formatUsd, formatTokenNumber } from '@/features/swap/swap.format';
 import { formatAtomicAmount, parseUiAmountToAtomic, sanitizeAmountInput } from '@/features/swap/swap.math';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import type { SwapToken } from '@/features/swap/swap.types';
 import { useWallet } from '@/hooks/useWallet';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
-import { PACIFICA_MARK_SVG, PHOENIX_MARK_SVG, POLYMARKET_MARK_SVG } from '@/features/home/marketBrandAssets';
 import { WalletNotConnectedPanel } from './WalletNotConnectedPanel';
-import { InlinePicker } from './WalletTokenPicker';
-import { truncateAddress } from './ChainRow';
-import { useCopyAddress } from './useCopyAddress';
+import { WalletAmountForm } from './WalletAmountForm';
+import { MoveEndpoint, MoveFacts, MovePicker, currency, type Side, type SidePick } from './MoveFields';
+import { MoveRunSlider, MoveRunStatus, MoveSliderOff } from './MoveRunStatus';
+import { useMoveSizing } from './useMoveSizing';
 import { walletBalanceClient } from '../wallet.balance-client';
 import {
-  moneyLocation,
-  needsNewPhoenixHold,
   moveDestinations,
   moveSourcesFrom,
   planMove,
-  type MoveAppKey,
   type MoveOption,
   type MovePlan,
   type MovePlace,
   type MoveSourceOption,
 } from '../move/move-plan';
-import { moveRunErrorLine, moveSignerGap, NOTHING_TO_CHECK } from '../move/move-run-store';
+import { moveSignerGap } from '../move/move-run-store';
 import { usePhoenixWithdrawal } from '../move/usePhoenixWithdrawal';
 import { phoenixLimit } from '../phoenix-cash';
 import { useMoveRun } from '../move/useMoveRun';
 import { useMoveQuote2 } from '../move/useMoveQuote2';
 import { moveTokenRows, walletSolBalanceUi } from '../move/move-token-rows';
-import { moveNotPossibleLine } from '../move/move-errors';
 import type { MoveQuote, MoveQuoteTokens } from '../move/move-quote';
-import { applyMovePrefill, movePrefillVerb, resolveWalletTokenPrefill, type MovePrefill } from '../move-prefill';
+import {
+  applyMovePrefill,
+  movePrefillVerb,
+  resolveWalletTokenPrefill,
+  type MovePrefill,
+} from '../move-prefill';
 import { useWalletSummary } from '../useWalletSummary';
 import type { WalletHoldings } from '@myboon/shared/wallet-summary';
-import { State, useWalletRead } from './WalletRead';
-import { amountAtPercent, amountIsSpendable, claimMoveIntent, percentOfAvailable, spendableAtomic, uiAmountToAtomicFloor } from '../move/move-amount';
+import { useWalletRead } from './WalletRead';
+import {
+  amountIsSpendable,
+  claimMoveIntent,
+  spendableAtomic,
+  uiAmountToAtomicFloor,
+} from '../move/move-amount';
 
-// The three apps' brand marks, the same SVGs the Portfolio cards draw (#842).
-const APP_MARK_SVG: Record<MoveAppKey, string> = {
-  polymarket: POLYMARKET_MARK_SVG,
-  phoenix: PHOENIX_MARK_SVG,
-  pacifica: PACIFICA_MARK_SVG,
-};
-
-
-/** One side's pick: the place, and whether it is still a prefill. */
-interface SidePick {
-  place: MovePlace;
-  prefilled: boolean;
-}
-
-function currency(place: MovePlace) {
-  return place.kind === 'token' ? place.token.symbol : place.app === 'polymarket' ? 'pUSD' : 'USDC';
-}
-
+const MOVE_DONE_RESET_MS = 3000;
 const idOf = (place: MovePlace): string => (place.kind === 'app' ? place.app : place.token.address);
 const samePlace = (left: MovePlace, right: MovePlace): boolean => {
   if (left.kind !== right.kind) return false;
   if (left.kind === 'app' && right.kind === 'app') return left.app === right.app;
   if (left.kind === 'token' && right.kind === 'token') {
-    return left.token.address === right.token.address && left.token.decimals === right.token.decimals &&
-      left.token.balanceAtomic === right.token.balanceAtomic;
+    return (
+      left.token.address === right.token.address &&
+      left.token.decimals === right.token.decimals &&
+      left.token.symbol === right.token.symbol
+    );
   }
   return false;
 };
 
 /** A held token's balance in UI units, read exactly; null when unknown. */
 function holdingUi(token: SwapToken | null | undefined): number | null {
-  if (token === null || token === undefined || token.balanceAtomic === undefined || !/^\d+$/.test(token.balanceAtomic)) {
+  if (
+    token === null ||
+    token === undefined ||
+    token.balanceAtomic === undefined ||
+    !/^\d+$/.test(token.balanceAtomic)
+  ) {
     return null;
   }
   return Number(BigInt(token.balanceAtomic)) / 10 ** token.decimals;
 }
 
-/** One Move list row: mark, name, small line, gold outline when selected,
- * dimmed and not tappable when off, the gold lock on a prefilled pick. */
-function MoveRow(props: {
-  side: 'from' | 'to';
-  app: MoveAppKey | null;
-  token: SwapToken | null;
-  name: string;
-  small: string;
-  selected: boolean;
-  dim: boolean;
-  locked: boolean;
-  runLocked?: boolean;
-  onSelect: (() => void) | undefined;
-}) {
-  const { side, app, token, name, small, selected, dim, locked, runLocked, onSelect } = props;
-  return (
-    <Pressable
-      disabled={dim || runLocked === true}
-      onPress={onSelect}
-      style={[styles.row, selected && styles.rowSelected, dim && styles.rowDim]}
-      accessibilityRole="button"
-      accessibilityLabel={`${side === 'from' ? 'Move from' : 'Move to'} ${name}`}
-      accessibilityValue={side === 'from' ? { text: small } : undefined}
-      accessibilityState={{ selected, disabled: dim || runLocked === true }}
-    >
-      {app !== null ? (
-        <View style={styles.appMark}>
-          <SvgXml xml={APP_MARK_SVG[app]} width={14} height={14} />
-        </View>
-      ) : token !== null ? (
-        <SwapTokenAvatar token={token} size={24} />
-      ) : null}
-      <View style={styles.rowText}>
-        <Text style={styles.rowName} numberOfLines={1}>
-          {name}
-        </Text>
-        <Text style={styles.rowSmall} numberOfLines={1}>
-          {small}
-        </Text>
-      </View>
-      {locked ? <MaterialIcons name="lock" size={12} color={color.gold} /> : null}
-    </Pressable>
-  );
+// Planner legs identify swaps by symbol. Reject aliases before a ticker can
+// resolve to another mint, including the built-in SOL/USDC quote mappings.
+function identified(place: MovePlace, tokens: SwapToken[], holdings?: WalletHoldings | null) {
+  if (place.kind === 'app') return true;
+  const t = place.token;
+  if (!t.symbol || !Number.isInteger(t.decimals) || t.decimals < 0 || t.decimals > 18) return false;
+  if (tokens.filter((row) => row.address === t.address).length > 1) return false;
+  const matching = holdings?.items.filter((row) => row.mint === t.address) ?? [];
+  if (matching.length > 1 || (matching[0]?.kind === 'spl' && t.address === SOL.address)) return false;
+  for (const asset of [SOL, USDC]) {
+    if (t.symbol === asset.symbol || t.address === asset.address) {
+      return t.symbol === asset.symbol && t.address === asset.address && t.decimals === asset.decimals;
+    }
+  }
+  return tokens.filter((row) => row.symbol === t.symbol).length === 1;
 }
 
-/** The group label over a column's rows (mock .mv-grp: 10px mono uppercase
- * dim with a hairline after). */
-function MoveGroup({ label }: { label: string }) {
-  return (
-    <View style={styles.group}>
-      <Text style={styles.groupText}>{label}</Text>
-      <View style={styles.groupRule} />
-    </View>
-  );
+function atomic(draft: string, decimals: number) {
+  try {
+    return parseUiAmountToAtomic(draft, decimals);
+  } catch {
+    return null;
+  }
 }
 
-/** The off slider: the grey ⊘ tile with the reason pair (mock .swipe.off:
- * the same 54-tall track dimmed, thumb on the card colour, dim slash). */
-function MoveSliderOff({ small, strong, copyAddress }: { small: string; strong: string; copyAddress?: string }) {
-  const { copiedKey, handleCopy } = useCopyAddress();
-  const copied = copiedKey === 'move-fee';
-  return (
-    <View
-      accessible={copyAddress === undefined}
-      accessibilityLabel={small || strong}
-      accessibilityState={{ disabled: true }}
-      style={styles.offSlider}
-    >
-      <View style={styles.offThumb}>
-        <MaterialIcons name="block" size={22} color={color.dim} />
-      </View>
-      <View style={styles.offCopy}>
-        {copyAddress !== undefined ? (
-          // No SOL for fees: the user's next step is to send SOL here, so the
-          // small line is the wallet's address with a copy button.
-          <Pressable
-            onPress={() => void handleCopy('move-fee', copyAddress)}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Copy your Solana wallet address"
-            style={styles.offAddress}
-          >
-            <Text numberOfLines={1} style={styles.offSmall}>
-              {truncateAddress(copyAddress)}
-            </Text>
-            <MaterialIcons name={copied ? 'check' : 'content-copy'} size={11} color={copied ? color.gold : color.dim} />
-          </Pressable>
-        ) : small !== '' ? (
-          <Text numberOfLines={1} style={styles.offSmall}>
-            {small}
-          </Text>
-        ) : null}
-        {strong !== '' ? (
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={styles.offStrong}>
-            {strong}
-          </Text>
-        ) : null}
-      </View>
-    </View>
-  );
+function equivalent(place: MovePlace, value: number, held: SwapToken[] | null) {
+  if (place.kind !== 'token' || !Number.isFinite(value) || value <= 0) return '—';
+  const token = held?.find((row) => row.address === place.token.address);
+  const units = holdingUi(token);
+  return token?.usdValue && units && units > 0 && token.usdValue > 0
+    ? formatUsd((value * token.usdValue) / units)
+    : '—';
 }
 
-/** The time on the quoted small line: "~<minutes> min" (rounded) at 120 s or
- * more, else "~<seconds> sec". */
-function quoteTime(seconds: number): string {
-  return seconds >= 120 ? `~${Math.round(seconds / 60)} min` : `~${seconds} sec`;
-}
-
-/** The one move reset, the same as Swap's done state: "after 3 s". */
-const MOVE_DONE_RESET_MS = 3000;
-
-/** The run slider (mock group 3 "In progress", "Done (receipt)", "Failed";
- * "Checking" — the pending tile with its own tap): the same 54-tall track, 46
- * thumb and copy shapes as Swap's status slider. The spinner tile is the
- * step in flight, the check tile says what was received, and the retry tile
- * carries the failed (or stopped) step; a tappable row is the checking tap
- * or the retry. */
-function MoveRunSlider({ kind, small, strong, onPress }: {
-  kind: 'pending' | 'done' | 'failed';
-  small: string;
-  strong: string;
-  onPress?: () => void;
-}) {
-  const thumb = kind === 'pending' ? (
-    <View style={[styles.runThumb, styles.runThumbBusy]}>
-      <ActivityIndicator size="small" color={color.gold} />
-    </View>
-  ) : kind === 'done' ? (
-    <View style={[styles.runThumb, styles.runThumbDone]}>
-      <MaterialIcons name="check" size={21} color={color.navy} />
-    </View>
-  ) : (
-    <View style={[styles.runThumb, styles.runThumbFailed]}>
-      <MaterialIcons name="refresh" size={20} color={color.error} />
-    </View>
-  );
-  const copy = (
-    <View style={styles.runCopy}>
-      <Text numberOfLines={2} style={styles.runSmall}>{small}</Text>
-      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} style={[styles.runStrong, kind === 'failed' && styles.runStrongError]}>
-        {strong}
-      </Text>
-    </View>
-  );
-  return (
-    <Pressable
-      disabled={onPress == null}
-      onPress={onPress}
-      accessible
-      accessibilityRole="button"
-      accessibilityLabel={`${small} ${strong}`}
-      accessibilityHint={kind === 'failed' ? 'Tries the step again' : kind === 'pending' && onPress != null ? 'Runs the step\'s status check' : undefined}
-      accessibilityState={kind === 'pending' ? { busy: true, disabled: onPress == null } : { disabled: onPress == null }}
-      style={[styles.runSlider, kind === 'failed' && styles.runSliderFailed, kind === 'done' && styles.runSliderDone]}
-    >
-      {copy}
-      {thumb}
-    </Pressable>
-  );
-}
-
-/** The Dismiss text button (#1060): at the right end of the line it sits on
- * (absolutely positioned inside the run's money block), the same font and
- * colour as that line, underlined — the mock does not draw it. */
-function MoveRunDismiss({ onDismiss }: { onDismiss: () => void }) {
-  return (
-    <Pressable
-      hitSlop={6}
-      onPress={onDismiss}
-      accessibilityRole="button"
-      accessibilityLabel="Dismiss this move"
-      style={styles.runDismiss}
-    >
-      <Text style={styles.runDismissText}>Dismiss</Text>
-    </Pressable>
-  );
-}
-
-export function MovePanel({
-  solanaAddress,
-  evmAddress,
-  onConnect,
-  onBusyChange,
-  prefill,
-  phoenixWithdrawable,
-  profileEntry,
-  holdings,
-  holdingsLoading = false,
-  holdingsError,
-  holdingsRetry,
-  sliderRowRef,
-  onSliderRowLayout,
-  amountFieldRef,
-  onStartMove,
-}: {
+interface MoveProps {
+  active?: boolean;
+  hidden?: boolean;
+  onEntryChange?: (entry: 'amount' | 'recipient' | null) => void;
+  onPickerDismiss?: (close: (() => void) | null) => void;
+  onLayerDismiss?: (close: (() => void) | null) => void;
   /** The Solana address Move works on; with a disconnected wallet the whole panel is the not-connected one. */
   solanaAddress: string | null;
   /** The summary call's `evm` — the Polymarket deposit wallet, for the summary call. */
@@ -316,8 +168,38 @@ export function MovePanel({
   amountFieldRef?: RefObject<TextInput | null>;
   /** #1050's move start: called with the confirmed plan and its quote. */
   onStartMove?: (plan: MovePlan, quote: MoveQuote) => void;
-}) {
+}
+
+export function MovePanel(props: MoveProps) {
   const wallet = useWallet();
+  const identity = JSON.stringify([wallet.connected, wallet.address, wallet.sessionKey, props.solanaAddress]);
+  return <MoveComposer key={identity} wallet={wallet} {...props} />;
+}
+
+function MoveComposer({
+  wallet,
+  active = true,
+  hidden = false,
+  onEntryChange,
+  onPickerDismiss,
+  onLayerDismiss,
+  solanaAddress,
+  evmAddress,
+  onConnect,
+  onBusyChange,
+  prefill,
+  phoenixWithdrawable,
+  profileEntry,
+  holdings,
+  holdingsLoading = false,
+  holdingsError,
+  holdingsRetry,
+  sliderRowRef,
+  onSliderRowLayout,
+  amountFieldRef,
+  onStartMove,
+}: MoveProps & { wallet: ReturnType<typeof useWallet> }) {
+  const { width } = useWindowDimensions();
   const poly = usePolymarketWallet();
   const summary = useWalletSummary(solanaAddress, evmAddress);
   const identityRead = useWalletRead<WalletHoldings>(
@@ -326,9 +208,15 @@ export function MovePanel({
       ? `/wallet/holdings?solana=${encodeURIComponent(solanaAddress)}`
       : null,
   );
-  const walletTokenRead = holdings === undefined
-    ? identityRead
-    : { data: holdings ?? undefined, loading: holdingsLoading, error: holdingsError ?? undefined, retry: holdingsRetry ?? identityRead.retry };
+  const walletTokenRead =
+    holdings === undefined
+      ? identityRead
+      : {
+          data: holdings ?? undefined,
+          loading: holdingsLoading,
+          error: holdingsError ?? undefined,
+          retry: holdingsRetry ?? identityRead.retry,
+        };
   // Held tokens: the same balances load Swap uses (`spotClient.getWalletBalances`
   // → `heldTokensFromBalances`, its SOL logo fallback inside); null while it runs.
   const [heldTokens, setHeldTokens] = useState<SwapToken[] | null>(null);
@@ -342,67 +230,171 @@ export function MovePanel({
     return { from: pre.from, to: pre.to };
   });
 
-  // The live move (#1050): the run lives in the module-level store, so leaving
-  // this tab or the Wallet never stops it. While a run is on, the lists and
-  // chips lock, the amount field shows the run's amount, and the slider shows
-  // its step instead of the quote.
+  // The store outlives the editor. A saved or active run replaces the entire form.
   const mover = useMoveRun({ solanaAddress, wallet, poly, newMoveOnly: profileEntry?.valid });
   const run = mover.run;
   const moveHeld = run !== null;
-  const [query, setQuery] = useState('');
-  const [picker,setPicker] = useState<'from'|'to'|null>(null);
-  useEffect(() => { if(run) setPicker(null); },[run]);
+
+  const editor = useRef<AmountInputHandle>(null);
+  const fromButton = useRef<View>(null);
+  const toButton = useRef<View>(null);
+  const restore = useRef<{ side: Side; editing: boolean } | null>(null);
+  const [picker, setPicker] = useState<Side | null>(null);
+  const [search, setSearch] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [route, setRoute] = useState(false);
+  const [foreground, setForeground] = useState(
+    AppState.currentState !== 'background' && AppState.currentState !== 'inactive',
+  );
+  const [revision, bump] = useState(0);
+  const liveIntent = useRef<{ key: string } | null>(null);
+  const interrupt = useCallback(() => {
+    liveIntent.current = null;
+    bump((value) => value + 1);
+  }, []);
+  useEffect(() => {
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') interrupt();
+      setForeground(state === 'active');
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => setSearch(false));
+    return () => {
+      listener.remove();
+      hide.remove();
+    };
+  }, [interrupt]);
+
   const closePicker = useCallback(() => {
+    // Ask the OS while the focused search field still has its window token.
+    if (KeyboardController.isVisible()) void KeyboardController.dismiss();
     Keyboard.dismiss();
+    setSearch(false);
+    setPaused(false);
     setPicker(null);
   }, []);
+  const dismissEditor = useCallback(() => editor.current?.dismiss(), []);
+  // Keep the prior pad inert under the picker until search needs the native keyboard.
+  const editing = active && foreground && !moveHeld && !route && (picker ? paused && !search : amountEditing);
+  const closeLayer = picker ? closePicker : editing ? dismissEditor : null;
+  useLayoutEffect(() => {
+    onPickerDismiss?.(picker ? closePicker : null);
+    onLayerDismiss?.(closeLayer);
+    return () => {
+      onPickerDismiss?.(null);
+      onLayerDismiss?.(null);
+    };
+  }, [picker, closePicker, closeLayer, onPickerDismiss, onLayerDismiss]);
+  useLayoutEffect(() => {
+    onEntryChange?.(editing ? 'amount' : picker && search ? 'recipient' : null);
+    return () => onEntryChange?.(null);
+  }, [editing, picker, search, onEntryChange]);
 
-  // A tap-requote bumps this, giving the held plan a fresh identity so the
-  // quote hook's effect re-runs without changing its content.
-  const [reQuote, setReQuote] = useState(0);
-
-  // Balances load (the swap controller's loadBalances shape): one request per
-  // address/session; a failure leaves the last list, Swap's never-blank rule.
-  useEffect(() => {
-    if (!wallet.connected || !solanaAddress) {
-      setHeldTokens(null);
+  useLayoutEffect(() => {
+    if (!active || !foreground || moveHeld) {
+      restore.current = null;
+      editor.current?.dismiss();
+      setAmountEditing(false);
+      setRoute(false);
+      if (picker) closePicker();
       return;
     }
+    if (picker || route || !restore.current) return;
+    const { side, editing: resume } = restore.current;
+    restore.current = null;
+    const tag = findNodeHandle((side === 'from' ? fromButton : toButton).current);
+    if (tag != null) AccessibilityInfo.setAccessibilityFocus(tag);
+    if (resume) editor.current?.focus();
+  }, [picker, route, active, foreground, moveHeld, closePicker]);
+  function openLayer(side: Side | 'route') {
+    interrupt();
+    restore.current = { side: side === 'route' ? 'from' : side, editing };
+    editor.current?.dismiss();
+    setAmountEditing(false);
+    if (side === 'route') setRoute(true);
+    else {
+      setPaused(editing);
+      setPicker(side);
+    }
+  }
+
+  const [reQuote, setReQuote] = useState(0);
+  const [readError, setReadError] = useState<'stale' | 'failed' | null>(null);
+  const readFailed = readError !== null;
+  const [reload, setReload] = useState(0);
+  const owner =
+    wallet.connected && wallet.sessionKey && wallet.address === solanaAddress ? solanaAddress : null;
+  useLayoutEffect(() => {
+    if (!owner || !active || !foreground) return;
     let cancelled = false;
+    setReadError(null);
     setHeldTokens(null);
     walletBalanceClient
-      .getWalletBalances(solanaAddress)
+      .getWalletBalances(owner)
       .then((result) => {
-        if (!cancelled) {
-          setHeldTokens(heldTokensFromBalances(result.data.tokens, (url) => url ?? undefined));
-        }
+        if (cancelled) return;
+        if (result.freshness.state === 'stale') return setReadError('stale');
+        if (result.data.wallet !== owner) return setReadError('failed');
+        setHeldTokens(heldTokensFromBalances(result.data.tokens, (url) => url ?? undefined));
       })
       .catch(() => {
-        if (!cancelled) setHeldTokens([]);
+        if (!cancelled) setReadError('failed');
       });
     return () => {
       cancelled = true;
     };
-  }, [wallet.connected, wallet.sessionKey, solanaAddress, mover.refreshTick]);
+  }, [owner, mover.refreshTick, reload, active, foreground]);
 
-  // The two lists (#1044), through Move's own token rule (#1063): From lists
-  // SOL, USDC, and held tokens worth $0.01 or more, biggest USD value first;
-  // To lists the three apps plus SOL and USDC only — a move ends in an app, SOL
-  // or USDC. The full `heldTokens` stays for the balances, the quotes and the
-  // picks (Swap's held-token list keeps its behaviour). While the balances
-  // load the lists stay app-only, as shipped.
   const walletTokens = useMemo(() => (heldTokens === null ? [] : moveTokenRows(heldTokens)), [heldTokens]);
-  const owner = wallet.connected && wallet.sessionKey && wallet.address === solanaAddress ? solanaAddress : null;
-  const currentSummary = owner && !summary.loading && !summary.error && summary.summary?.solana === owner
-    ? summary.summary : null;
-  const sources = useMemo(() => {
-    const options = moveSourcesFrom(summary.summary, walletTokens);
-    if (phoenixWithdrawable === undefined && currentSummary) return options;
-    const limit = owner ? phoenixLimit(phoenixWithdrawable) : null;
-    return options.map((option) => option.id === 'phoenix'
-      ? { ...option, balanceUsd: limit, disabled: !limit }
-      : option);
-  }, [summary.summary, walletTokens, phoenixWithdrawable, currentSummary, owner]);
+  const currentSummary =
+    owner && !summary.loading && !summary.error && summary.summary?.solana === owner ? summary.summary : null;
+  const recipient = poly.depositWalletAddress;
+  const polyReady = !!evmAddress && poly.isReady && evmAddress.toLowerCase() === recipient?.toLowerCase();
+  const sources = useMemo(
+    () =>
+      moveSourcesFrom(currentSummary, walletTokens).map((option) => {
+        if (option.place.kind === 'token') {
+          const { token } = option.place;
+          const usable = spendableAtomic(
+            token.balanceAtomic ?? null,
+            token.address === SOL.address ? SOL_FEE_RESERVE_LAMPORTS.toString() : '0',
+          );
+          return {
+            ...option,
+            disabled:
+              !usable || usable === '0' || !identified(option.place, heldTokens ?? [], walletTokenRead.data),
+          };
+        }
+        const app = option.place.app;
+        if (app === 'phoenix' && phoenixWithdrawable !== undefined) {
+          const cap = owner ? phoenixLimit(phoenixWithdrawable) : null;
+          return { ...option, balanceUsd: cap, disabled: !cap };
+        }
+        const slot = currentSummary?.apps[app];
+        const currentCash =
+          app === 'polymarket'
+            ? currentSummary?.apps.polymarket?.summary?.cashUsd
+            : app === 'pacifica'
+              ? currentSummary?.apps.pacifica?.summary?.availableToSpendUsd
+              : option.balanceUsd;
+        const valid =
+          slot?.status === 'ok' &&
+          currentCash != null &&
+          Number.isFinite(currentCash) &&
+          (app !== 'polymarket' ||
+            (polyReady && currentSummary?.evm?.toLowerCase() === evmAddress?.toLowerCase()));
+        return valid ? option : { ...option, balanceUsd: null, disabled: true };
+      }),
+    [
+      currentSummary,
+      walletTokens,
+      heldTokens,
+      walletTokenRead.data,
+      owner,
+      phoenixWithdrawable,
+      polyReady,
+      evmAddress,
+    ],
+  );
   const destinations = useMemo(() => moveDestinations(walletTokens), [walletTokens]);
   // Solana USDC as a place, held or not (the default To and a prefill's other
   // side land on it; the token rule (#1063) lists USDC either way).
@@ -416,6 +408,7 @@ export function MovePanel({
     let best: MoveSourceOption | null = null;
     let bestValue = -1;
     for (const option of sources) {
+      if (option.disabled) continue;
       const value = option.balanceUsd ?? 0;
       if (value > bestValue) {
         best = option;
@@ -425,68 +418,63 @@ export function MovePanel({
     return best;
   }, [sources]);
 
-  // Effective picks. An untouched side falls back to its default, recomputed
-  // whenever the lists change; a picked side (never null again) never moves.
-  // A side that carries a prefill pins the OTHER side's default to Solana
-  // USDC (the issue's prefill rule), ahead of the usual highest-USD pick.
-  const resolvedWalletToken = useMemo(() => {
-    const target = prefill?.fromWalletToken;
-    return target ? resolveWalletTokenPrefill(target, walletTokenRead.data, heldTokens ?? []) : null;
-  }, [prefill?.fromWalletToken, walletTokenRead.data, heldTokens]);
-  const walletTokenPrefillLoading = Boolean(prefill?.fromWalletToken) && (heldTokens === null || walletTokenRead.loading);
-  const walletTokenPrefillUnavailable = Boolean(prefill?.fromWalletToken) && !walletTokenPrefillLoading &&
-    (Boolean(walletTokenRead.error) || resolvedWalletToken === null || !walletTokens.some((token) =>
-      samePlace({ kind: 'token', token }, { kind: 'token', token: resolvedWalletToken }),
-    ));
-  const fromPick = useMemo<SidePick>(
-    () =>
-      run ? {place:run.from,prefilled:false} :
-      prefill?.fromWalletToken && resolvedWalletToken && picks.from === null ? {place:{kind:'token',token:resolvedWalletToken},prefilled:true} :
-      picks.from ??
-      {
-        place: (picks.to?.prefilled ? usdcPlace : defaultFrom === null ? usdcPlace : (defaultFrom.place as MovePlace)),
-        prefilled: false,
-      },
-    [run,picks.from, picks.to, defaultFrom, usdcPlace,prefill?.fromWalletToken,resolvedWalletToken],
+  const target = picks.from === null ? prefill?.fromWalletToken : undefined;
+  const exactToken = useMemo(
+    () => (target ? resolveWalletTokenPrefill(target, walletTokenRead.data, heldTokens ?? []) : null),
+    [target, walletTokenRead.data, heldTokens],
   );
+  const implicitSource = picks.from || target || picks.to?.prefilled ? null : defaultFrom?.place;
+  const fromPick = useMemo<SidePick>(() => {
+    if (run) return { place: run.from, prefilled: false };
+    if (target)
+      return { place: exactToken ? { kind: 'token', token: exactToken } : usdcPlace, prefilled: true };
+    if (picks.from) {
+      const fresh = walletTokens.find((token) => samePlace({ kind: 'token', token }, picks.from!.place));
+      return fresh ? { ...picks.from, place: { kind: 'token', token: fresh } } : picks.from;
+    }
+    return { place: implicitSource ?? usdcPlace, prefilled: false };
+  }, [run, target, exactToken, usdcPlace, picks.from, implicitSource, walletTokens]);
   const toPick = useMemo<SidePick>(() => {
-    if(run) return {place:run.to,prefilled:false};
-    if (picks.to) return picks.to;
-    if (picks.from?.prefilled) return { place: usdcPlace, prefilled: false };
-    // To = Solana USDC, or Phoenix when From is Solana USDC (the issue's
-    // default pair; a prefilled From with an untouched To lands here).
-    const fromIsUsdc = fromPick.place.kind === 'token' && fromPick.place.token.address === USDC.address;
-    return { place: fromIsUsdc ? { kind: 'app', app: 'phoenix' } : usdcPlace, prefilled: false };
-  }, [run,picks.to, picks.from, fromPick, usdcPlace]);
+    if (run) return { place: run.to, prefilled: false };
+    if (picks.to) {
+      const fresh = destinations.find((row) => samePlace(row.place, picks.to!.place));
+      return fresh ? { ...picks.to, place: fresh.place } : picks.to;
+    }
+    return {
+      place: idOf(fromPick.place) === USDC.address ? { kind: 'app', app: 'phoenix' } : usdcPlace,
+      prefilled: false,
+    };
+  }, [run, picks.to, destinations, fromPick, usdcPlace]);
 
-  const missing = !run && walletTokenPrefillUnavailable && picks.from === null;
-  const dataLoading = heldTokens === null || (summary.summary === null && summary.loading) || walletTokenPrefillLoading;
-  // Nothing to move: every From balance is 0 (an app's cash, or a listed
-  // token's balance — #1063 lists only priced tokens, SOL and USDC).
-  const nothingToMove = useMemo(
-    () =>
-      sources.every((option) => {
-        if (option.place.kind === 'app') return (option.balanceUsd ?? 0) === 0;
-        return (holdingUi(option.place.token) ?? 0) === 0;
-      }),
-    [sources],
-  );
-
-  const fromOption = useMemo<MoveSourceOption | null>(
-    () => sources.find((option) => {
-      if (prefill?.fromWalletToken && resolvedWalletToken && picks.from === null) {
-        return option.place.kind === 'token' && samePlace(option.place, fromPick.place);
-      }
-      return samePlace(option.place as MovePlace, fromPick.place);
-    }) ?? null,
-    [sources, fromPick, prefill?.fromWalletToken, resolvedWalletToken, picks.from],
-  );
-  const fromHolding = useMemo<SwapToken | null>(() => {
-    const place = fromPick.place;
-    if (place.kind !== 'token') return null;
-    if (prefill?.fromWalletToken && resolvedWalletToken && picks.from === null) return resolvedWalletToken;
-    return heldTokens?.find((token) => token.address === place.token.address) ?? null;
-  }, [fromPick, heldTokens, prefill?.fromWalletToken, resolvedWalletToken, picks.from]);
+  const fromOption = sources.find((row) => samePlace(row.place, fromPick.place));
+  const toOption = destinations.find((row) => samePlace(row.place, toPick.place));
+  const fromHolding = fromOption?.place.kind === 'token' ? fromOption.place.token : null;
+  const missing =
+    (!!target && (!exactToken || !!walletTokenRead.error || walletTokenRead.loading)) ||
+    !fromOption ||
+    !identified(fromPick.place, heldTokens ?? [], walletTokenRead.data);
+  const appSource =
+    fromPick.place.kind === 'app' && !(fromPick.place.app === 'phoenix' && phoenixWithdrawable !== undefined);
+  const dataLoading =
+    (!readFailed && heldTokens === null) ||
+    (appSource && summary.loading) ||
+    (!!target && walletTokenRead.loading);
+  const failed =
+    readFailed ||
+    !owner ||
+    (!!target && !!walletTokenRead.error) ||
+    (appSource && !summary.loading && (!currentSummary || fromOption?.balanceUsd == null));
+  const toMissing =
+    !toOption ||
+    !identified(toPick.place, heldTokens ?? [], walletTokenRead.data) ||
+    (toPick.place.kind === 'app' && toPick.place.app === 'polymarket' && !polyReady);
+  const nothingToMove =
+    !!currentSummary &&
+    sources.every((option) =>
+      option.place.kind === 'app'
+        ? option.balanceUsd === 0 || currentSummary.apps[option.place.app]?.status === 'not_connected'
+        : (holdingUi(option.place.token) ?? 0) === 0,
+    );
   // The amount's unit (USDC for apps) and the From balance in that unit.
   const fromSymbol = missing ? '' : currency(fromPick.place);
   const fromToken = fromPick.place.kind === 'app' ? USDC : fromPick.place.token;
@@ -494,45 +482,66 @@ export function MovePanel({
   const verifyPhoenix = phoenixSource && !moveHeld && phoenixWithdrawable === undefined;
   const displayed = fromOption?.balanceUsd ?? null;
   const check = usePhoenixWithdrawal(
-    verifyPhoenix ? owner : null, wallet.sessionKey, currentSummary, displayed,
+    verifyPhoenix && !dataLoading && !failed ? owner : null,
+    wallet.sessionKey,
+    currentSummary,
+    displayed,
   );
-  const fromBalanceUi = fromPick.place.kind === 'token' ? holdingUi(fromHolding)
-    : verifyPhoenix && displayed ? check?.cap ?? null : displayed;
+  const fromBalanceUi =
+    failed || missing || dataLoading
+      ? null
+      : fromPick.place.kind === 'token'
+        ? (holdingUi(fromHolding) ?? 0)
+        : verifyPhoenix && displayed
+          ? (check?.cap ?? null)
+          : displayed;
   const maxSpendableAtomic = useMemo(() => {
+    if (fromBalanceUi === null) return null;
     if (fromPick.place.kind === 'app') {
-      return fromBalanceUi === null || (!phoenixSource && fromBalanceUi <= 0)
-        ? null : uiAmountToAtomicFloor(fromBalanceUi, USDC.decimals);
+      return uiAmountToAtomicFloor(fromBalanceUi, USDC.decimals);
     }
-    const balance = fromHolding?.balanceAtomic ?? null;
-    if (balance === null) return null;
-    return spendableAtomic(balance, fromHolding?.address === SOL.address ? SOL_FEE_RESERVE_LAMPORTS.toString() : '0');
-  }, [fromPick, fromBalanceUi, phoenixSource, fromHolding]);
-  const typedAtomic = useMemo(() => {
-    if (!amount.trim()) return null;
-    try {
-      const parsed = parseUiAmountToAtomic(amount, fromToken.decimals);
-      return /^\d+$/.test(parsed) ? parsed : null;
-    } catch {
-      return null;
-    }
-  }, [amount, fromToken.decimals]);
-  // The run stores a number. Do not let conversion change the amount the user held.
-  const exactAmount = !phoenixSource || uiAmountToAtomicFloor(Number(amount), USDC.decimals) === typedAtomic;
-  const projectedAtomic = maxSpendableAtomic !== null && typedAtomic !== null &&
-    BigInt(typedAtomic) > 0n && BigInt(typedAtomic) <= BigInt(maxSpendableAtomic)
-    ? (() => {
-        const fullBalance = fromPick.place.kind === 'token' ? fromHolding?.balanceAtomic : maxSpendableAtomic;
-        return fullBalance && /^\d+$/.test(fullBalance) && BigInt(fullBalance) >= BigInt(typedAtomic)
-          ? (BigInt(fullBalance) - BigInt(typedAtomic)).toString()
-          : null;
-      })()
-    : null;
-  const availableText = maxSpendableAtomic === null
-    ? 'Available —'
-    : `Available ${formatAtomicAmount(maxSpendableAtomic, fromToken.decimals)} ${fromSymbol}`;
-  const projectedText = projectedAtomic === null
-    ? undefined
-    : `Projected ${formatAtomicAmount(projectedAtomic, fromToken.decimals)} ${fromSymbol} remaining`;
+    const balance = fromHolding?.balanceAtomic ?? '0';
+    return spendableAtomic(
+      balance,
+      fromHolding?.address === SOL.address ? SOL_FEE_RESERVE_LAMPORTS.toString() : '0',
+    );
+  }, [fromPick, fromBalanceUi, fromHolding]);
+
+  const decimals = fromToken.decimals;
+  const typedAtomic = atomic(amount, decimals);
+  // The run stores a number. Require an exact round-trip, including 1 lamport.
+  const exactAmount =
+    typedAtomic !== null &&
+    decimals >= 0 &&
+    decimals <= 18 &&
+    (phoenixSource
+      ? uiAmountToAtomicFloor(Number(amount), decimals)
+      : atomic(Number(amount).toFixed(decimals), decimals)) === typedAtomic;
+  const spendable = exactAmount && amountIsSpendable(typedAtomic, maxSpendableAtomic);
+  const commit = (value: string) => {
+    // Pin implicit defaults as soon as a user starts an amount. A later
+    // summary refresh may update balances but must not change the source.
+    if (!target && !picks.from && value) setPicks((current) => ({ ...current, from: fromPick }));
+    setAmount(value);
+  };
+  const sizing = useMoveSizing({
+    source: idOf(fromPick.place),
+    hidden,
+    available: maxSpendableAtomic,
+    decimals,
+    amount,
+    typed: typedAtomic,
+    locked: !active || !foreground || moveHeld || !!picker || route,
+    commit,
+    interrupt,
+  });
+  function onAmount(value: string) {
+    interrupt();
+    sizing.reset();
+    if (value && !/^\d+(?:\.\d*)?$/.test(value)) return;
+    if (value && /[1-9]/.test(value) && !atomic(value, decimals)) return;
+    commit(sanitizeAmountInput(value, decimals));
+  }
 
   // The amount's USD value: the token price applied; unknown when there is no
   // price or no balance to divide it out of (USDC and the apps' cash are $1).
@@ -554,12 +563,12 @@ export function MovePanel({
   const solBalanceUi = useMemo<number | null>(() => walletSolBalanceUi(heldTokens), [heldTokens]);
 
   const plan = useMemo<MovePlan>(() => {
-    if (dataLoading) return { ok: false, reason: { line: 'Enter an amount', strong: '' } };
-    if (missing) return {ok:false,reason:{line:'This token is unavailable',strong:'Choose another source'}};
-    if (nothingToMove) {
-      return { ok: false, reason: { line: 'Not possible · Nothing to move yet', strong: 'Add funds with Receive' } };
+    if (!active || !foreground || moveHeld || dataLoading || failed || missing || toMissing) {
+      return { ok: false, reason: { line: 'Move unavailable', strong: 'Check balances and selections' } };
     }
-    return planMove({
+    if (nothingToMove)
+      return { ok: false, reason: { line: 'Nothing to move yet', strong: 'Add funds with Receive' } };
+    const result = planMove({
       from: fromPick.place,
       to: toPick.place,
       amountUi: amount,
@@ -567,24 +576,36 @@ export function MovePanel({
       fromBalanceUi,
       solBalanceUi,
     });
-  }, [missing,dataLoading, nothingToMove, fromPick, toPick, amount, amountUsd, fromBalanceUi, solBalanceUi]);
+    if (result.ok && !spendable)
+      return { ok: false, reason: { line: 'Amount unavailable', strong: 'Try a smaller amount' } };
+    return result;
+  }, [
+    active,
+    foreground,
+    moveHeld,
+    dataLoading,
+    failed,
+    missing,
+    toMissing,
+    nothingToMove,
+    fromPick,
+    toPick,
+    amount,
+    amountUsd,
+    fromBalanceUi,
+    solBalanceUi,
+    spendable,
+  ]);
 
   // The quote hook keys its effect on the plan's identity; the tap-requote
   // copies the plan (same content, new identity) to ask for a fresh quote.
   const quotePlan = useMemo<MovePlan>(
     () =>
-      reQuote === 0
-        ? plan
-        : plan.ok
-          ? { ok: true, steps: plan.steps }
-          : { ok: false, reason: plan.reason },
+      reQuote === 0 ? plan : plan.ok ? { ok: true, steps: plan.steps } : { ok: false, reason: plan.reason },
     [plan, reQuote],
   );
 
-  // Quote deps (`quoteMove` reads them at quote time; their identity is
-  // free): mint/decimals for the held tokens and the two picks (an "Other
-  // token…" pick can be unheld), plus the move's recipients (the Solana
-  // wallet, and the Polymarket deposit address `tradingAddress ?? polygonAddress`).
+  // Only include the active route's mints. SOL and USDC use the planner's pinned mappings.
   const quoteTokens = useMemo<MoveQuoteTokens>(() => {
     const tokens: MoveQuoteTokens = {};
     const addToken = (token: SwapToken) => {
@@ -592,27 +613,37 @@ export function MovePanel({
         tokens[token.symbol] = { mint: token.address, decimals: token.decimals };
       }
     };
-    (heldTokens ?? []).forEach(addToken);
     for (const pick of [fromPick, toPick]) {
       if (pick.place.kind === 'token') addToken(pick.place.token);
     }
     return tokens;
-  }, [heldTokens, fromPick, toPick]);
+  }, [fromPick, toPick]);
   const walletTokenIdentity = (place: MovePlace) => {
     if (place.kind !== 'token') return null;
-    return walletTokenRead.data?.items.filter((item) => item.mint === place.token.address &&
-      item.quantityRaw === place.token.balanceAtomic && item.decimals === place.token.decimals)
-      .map((item) => `${item.assetKey}:${item.kind}`).sort() ?? [];
+    return (
+      walletTokenRead.data?.items
+        .filter(
+          (item) =>
+            item.mint === place.token.address &&
+            item.quantityRaw === place.token.balanceAtomic &&
+            item.decimals === place.token.decimals,
+        )
+        .map((item) => `${item.assetKey}:${item.kind}`)
+        .sort() ?? []
+    );
   };
   const draftKey = JSON.stringify([
     wallet.sessionKey,
     solanaAddress,
-    poly.tradingAddress ?? poly.polygonAddress,
-    idOf(fromPick.place), fromPick.place.kind === 'token' ? fromPick.place.token.balanceAtomic : null,
+    solBalanceUi,
+    recipient,
+    idOf(fromPick.place),
+    fromPick.place.kind === 'token' ? fromPick.place.token.balanceAtomic : null,
     fromPick.place.kind === 'token' ? fromPick.place.token.decimals : null,
     walletTokenIdentity(fromPick.place),
     prefill?.fromWalletToken && picks.from === null ? prefill.fromWalletToken.assetKey : null,
-    idOf(toPick.place), toPick.place.kind === 'token' ? toPick.place.token.balanceAtomic : null,
+    idOf(toPick.place),
+    toPick.place.kind === 'token' ? toPick.place.token.balanceAtomic : null,
     toPick.place.kind === 'token' ? toPick.place.token.decimals : null,
     amount,
     fromBalanceUi,
@@ -620,26 +651,29 @@ export function MovePanel({
     check?.expires,
     quotePlan.ok ? quotePlan.steps : quotePlan.reason,
   ]);
-  const move = useMoveQuote2(quotePlan, amount, {
-    tokens: quoteTokens,
-    recipients: {
-      solana: solanaAddress ?? undefined,
-      polymarket: poly.tradingAddress ?? poly.polygonAddress ?? undefined,
+  const move = useMoveQuote2(
+    quotePlan,
+    amount,
+    {
+      tokens: quoteTokens,
+      recipients: {
+        solana: solanaAddress ?? undefined,
+        polymarket: recipient ?? undefined,
+      },
     },
-  }, draftKey);
-
-  // A refresh failure keeps the last quote; its numbers stay on the slider
-  // with the retry line until a tap asks for a fresh quote.
-  const refreshFailed = move.quote !== null && move.error !== null && !move.refreshing;
-  const quote = move.quote;
-  const moveIntentKey = JSON.stringify([
     draftKey,
-    quotePlan.ok ? quotePlan.steps : quotePlan.reason,
-    quote ? [quote.receiveUi, quote.receiveSymbol, quote.fees, quote.timeSeconds] : null,
-  ]);
-  const latestMoveIntent = useRef(moveIntentKey);
-  latestMoveIntent.current = moveIntentKey;
+  );
+
+  const quote = quotePlan.ok ? move.quote : null;
+  const quoteReady =
+    !!quote &&
+    !move.refreshing &&
+    !move.error &&
+    quote.receiveUi > 0 &&
+    Number.isFinite(quote.receiveUi) &&
+    quote.receiveSymbol === (toPick.place.kind === 'token' ? currency(toPick.place) : 'USDC');
   const completedMoveIntent = useRef<string | null>(null);
+  const moveIntentKey = JSON.stringify([revision, draftKey, hidden, quote, move.refreshing, move.error]);
   useEffect(() => {
     completedMoveIntent.current = null;
   }, [moveIntentKey]);
@@ -685,46 +719,85 @@ export function MovePanel({
     if (mover.refreshTick > 0) summaryRetry();
   }, [mover.refreshTick, summaryRetry]);
 
-  const pickRow = useCallback((side: 'from' | 'to', place: MovePlace, id: string) => {
-    setPicks((current) => {
-      const selected = current[side];
-      // Re-picking the selected row changes nothing (a prefilled row keeps
-      // its tag until ANOTHER row on that side gets picked).
-      if (selected && samePlace(selected.place, place)) return current;
-      return { ...current, [side]: { place, prefilled: false } };
-    });
-    if (side === 'from') {
-      // The typed amount is in the From unit; match the new unit's decimals
-      // (Swap re-sanitizes the typed amount on a token change the same way).
-      const decimals = place.kind === 'app' ? USDC.decimals : place.token.decimals;
-      setAmount((typed) => sanitizeAmountInput(typed, decimals));
+  function retryBalances() {
+    interrupt();
+    if (readFailed || !owner) setReload((v) => v + 1);
+    if (target) walletTokenRead.retry();
+    summaryRetry();
+  }
+  function pickRow(side: Side, place: MovePlace) {
+    const current = side === 'from' ? fromPick : toPick;
+    if (!samePlace(current.place, place) || (side === 'from' && missing)) {
+      interrupt();
+      const selected = { place, prefilled: false };
+      setPicks((previous) => {
+        if (side === 'from') return { ...previous, from: selected };
+        // A To edit must not re-run the default source selection, even before typing.
+        // Exact wallet prefills deliberately keep a null pick so every read revalidates them.
+        return { from: target ? null : (previous.from ?? fromPick), to: selected };
+      });
+      if (side === 'from') {
+        sizing.reset();
+        setAmount('');
+      }
     }
-  }, []);
-  const onAmount = useCallback(
-    (typed: string) => setAmount(sanitizeAmountInput(typed, fromToken.decimals)),
-    [fromToken.decimals],
-  );
-
-  const fillPercent = useCallback((percent: number) => {
-    const atomic = amountAtPercent(maxSpendableAtomic, percent);
-    if (atomic === null) return;
-    setAmount(sanitizeAmountInput(formatAtomicAmount(atomic, fromToken.decimals, fromToken.decimals), fromToken.decimals));
-  }, [maxSpendableAtomic, fromToken.decimals]);
-
-  const reQuoteTap = useCallback(() => setReQuote((value) => value + 1), []);
+    closePicker();
+  }
+  function choice(side: Side, option: MoveOption, reversing = false) {
+    const place = option.place;
+    const current = side === 'from' ? fromPick : toPick;
+    const opposite = side === 'from' ? toPick : fromPick;
+    const selected = !(missing && side === 'from') && samePlace(current.place, place);
+    const balance = option.id === 'phoenix' && verifyPhoenix ? fromBalanceUi : option.balanceUsd;
+    // During an exact prefill refresh the temporary placeholder is not its mint.
+    const oppositeId = side === 'to' && target ? target.mint : idOf(opposite.place);
+    const peer = !reversing && option.id === oppositeId && (side === 'to' || !!picks.to);
+    const invalid = !identified(place, heldTokens ?? [], walletTokenRead.data);
+    const unavailable =
+      side === 'from'
+        ? (option as MoveSourceOption).disabled || (place.kind === 'app' && !balance)
+        : option.id === 'polymarket' && !polyReady;
+    const disabled = peer || invalid || unavailable || heldTokens === null;
+    let detail = place.kind === 'app' ? 'Deposit' : 'Solana';
+    if (side === 'from') {
+      const amount = place.kind === 'app' ? balance : (holdingUi(place.token) ?? 0);
+      const value = amount == null ? '—' : hidden ? '••••' : formatTokenNumber(amount);
+      detail = value + ' ' + currency(place);
+    }
+    if (invalid) detail = 'Ambiguous token';
+    return { option, selected, prefilled: selected && current.prefilled, disabled, detail };
+  }
+  const reverseSource = sources.find((row) => samePlace(row.place, toPick.place));
+  const reverseDestination = destinations.find((row) => samePlace(row.place, fromPick.place));
+  const reversible =
+    !missing &&
+    !toMissing &&
+    !dataLoading &&
+    !failed &&
+    !sizing.dragging &&
+    !moveHeld &&
+    !picker &&
+    !route &&
+    active &&
+    foreground &&
+    !samePlace(fromPick.place, toPick.place) &&
+    reverseSource &&
+    !choice('from', reverseSource, true).disabled &&
+    reverseDestination &&
+    !choice('to', reverseDestination, true).disabled &&
+    (!verifyPhoenix || !!check?.cap);
+  function reverse() {
+    if (!reversible || !reverseSource || !reverseDestination) return;
+    interrupt();
+    sizing.reset();
+    setPicks({
+      from: { place: reverseSource.place, prefilled: false },
+      to: { place: reverseDestination.place, prefilled: false },
+    });
+    setAmount('');
+  }
 
   const verb = movePrefillVerb(picks);
-  // The slider's lines. Quoted: "<n> step(s) · $<total> fees · ~<time>" over
-  // "Swipe to <verb> <amount> <unit> → ≈<receive> <receiveSymbol>". A refresh
-  // in flight dims the same numbers (`refreshing` → disabled); a refresh
-  // failure swaps the small line for the retry line and keeps the strong one.
-  // No quote and no failure (first load): the steps over the plain verb.
-  const stepsLabel = quotePlan.ok ? `${quotePlan.steps.length} step${quotePlan.steps.length === 1 ? '' : 's'}` : '';
-
-  // The run's own numbers: where the money sits, the receipt's sent and got.
-  const money = moveHeld && run ? moneyLocation(run) : null;
-  const sentUnit = run ? currency(run.from) : fromSymbol;
-
   // The signer gap (#1061): every plan step's signer present, else this
   // wallet cannot run the move — the slider stays off and says so before the
   // swipe (a mid-run guard would leave the user holding unasked-for USDC).
@@ -734,443 +807,310 @@ export function MovePanel({
     signMessage: typeof wallet.signMessage === 'function',
     polymarketClient: poly.client != null,
   });
-  // Hold completion revalidates the full visible intent against this render.
-  // The control binds the hold to intentKey; this second guard covers a
-  // quote/identity change between its timer and this controller callback.
-  const onMoveConfirm = useCallback(() => {
+
+  const eligible =
+    !!owner &&
+    active &&
+    foreground &&
+    !run &&
+    !mover.error &&
+    !picker &&
+    !route &&
+    !sizing.dragging &&
+    !failed &&
+    !dataLoading &&
+    !missing &&
+    !toMissing &&
+    quotePlan.ok &&
+    quoteReady &&
+    !signerGap &&
+    spendable;
+  // A fresh generation prevents callbacks surviving A -> B -> A, a covered
+  // form, or a refresh which returned precisely the same quoted amounts.
+  const generation = useMemo(() => ({ key: moveIntentKey, eligible }), [moveIntentKey, eligible]);
+  useLayoutEffect(() => {
+    liveIntent.current = eligible ? generation : null;
+    return () => {
+      liveIntent.current = null;
+    };
+  }, [generation, eligible]);
+  function onMoveConfirm() {
+    if (!eligible || !quotePlan.ok || !quote || generation !== liveIntent.current) return;
+    if (!claimMoveIntent(moveIntentKey, liveIntent.current.key, completedMoveIntent.current)) return;
     if (profileEntry && (!profileEntry.valid() || mover.profileGate !== 'ready')) return;
-    if (!claimMoveIntent(moveIntentKey, latestMoveIntent.current, completedMoveIntent.current)) return;
-    if (!wallet.connected || run || move.refreshing || move.error || !quotePlan.ok || quote === null || signerGap !== null || missing || dataLoading) return;
     if (verifyPhoenix && !check?.valid()) return;
-    if (!exactAmount || !amountIsSpendable(typedAtomic, maxSpendableAtomic)) return;
     completedMoveIntent.current = moveIntentKey;
+    liveIntent.current = null;
     onStartMove?.(quotePlan, quote);
-    mover.start(quotePlan, quote, fromPick.place, toPick.place, Number(amount.trim()));
-  }, [profileEntry, verifyPhoenix, check, moveIntentKey, run, move.refreshing, move.error, quotePlan, quote, signerGap, missing, dataLoading,
-    exactAmount, typedAtomic, maxSpendableAtomic, onStartMove, mover, fromPick.place, toPick.place, amount, wallet.connected]);
+    mover.start(quotePlan, quote, fromPick.place, toPick.place, Number(amount));
+  }
+
+  const [settled, setSettled] = useState<string | null>(null);
+  const projectionKey = spendable && !sizing.dragging ? draftKey : null;
+  useEffect(() => {
+    setSettled(null);
+    if (!projectionKey) return;
+    const timer = setTimeout(() => setSettled(projectionKey), 360);
+    return () => clearTimeout(timer);
+  }, [projectionKey]);
+  const project = !!settled && settled === projectionKey;
+  const full = fromHolding?.balanceAtomic ?? maxSpendableAtomic;
+  const remainder = project && full && typedAtomic ? String(BigInt(full) - BigInt(typedAtomic)) : null;
+  function available(value: string | null, unit: string, precision: number, prefix: string) {
+    return value === null
+      ? 'Available —'
+      : prefix + ' ' + (hidden ? '••••' : formatAtomicAmount(value, precision, precision)) + ' ' + unit;
+  }
+  const fromBalance =
+    remainder === null
+      ? available(maxSpendableAtomic, fromSymbol, decimals, 'Available')
+      : available(remainder, fromSymbol, decimals, fromPick.place.kind === 'app' ? 'Available →' : '→');
+  const toSource = reverseSource?.place;
+  const toDecimals = toSource?.kind === 'token' ? toSource.token.decimals : USDC.decimals;
+  const toUnits =
+    toSource?.kind === 'token'
+      ? (toSource.token.balanceAtomic ?? '0')
+      : toSource?.app === 'polymarket' && reverseSource?.balanceUsd != null
+        ? uiAmountToAtomicFloor(reverseSource.balanceUsd, toDecimals)
+        : null;
+  const toIncrease =
+    project && quoteReady && quote ? uiAmountToAtomicFloor(quote.receiveUi, toDecimals) : null;
+  const toBalance =
+    toUnits === null || toMissing || !/^\d+$/.test(toUnits)
+      ? '—'
+      : available(
+          toIncrease === null ? toUnits : String(BigInt(toUnits) + BigInt(toIncrease)),
+          currency(toPick.place),
+          toDecimals,
+          toIncrease === null ? 'Available' : '→',
+        );
 
   if (profileEntry && mover.profileGate !== 'ready') {
-    if (mover.profileGate === 'checking') return <ActivityIndicator accessibilityLabel="Checking previous moves" />;
+    if (mover.profileGate === 'checking')
+      return <ActivityIndicator accessibilityLabel="Checking previous moves" />;
     return (
       <View style={{ padding: 16, gap: 12 }}>
-        <Text style={styles.rowSmall}>A new move is unavailable. Open Move in Wallet to review previous activity.</Text>
+        <Text style={styles.label}>
+          A new move is unavailable. Open Move in Wallet to review previous activity.
+        </Text>
         <Pressable accessibilityRole="button" onPress={profileEntry.recover} style={{ minHeight: 44 }}>
-          <Text style={styles.runReceiptValue}>Open Wallet</Text>
+          <Text style={styles.action}>Open Wallet</Text>
         </Pressable>
       </View>
     );
   }
 
-  // The slider body: a run shows its own slider (mock group 3: In progress,
-  // Done (receipt), Failed, Checking); the ready panel shows the quote slider
-  // or — for every off state: a planner rejection, a first quote attempt that
-  // came back unavailable, or a step this wallet cannot sign (the signer gap,
-  // #1061) — the grey ⊘ tile.
-  let sliderBody: ReactNode;
-  if (run === null && mover.error) {
-    sliderBody = <MoveRunSlider kind="failed" small={mover.error} strong="Tap to check again" onPress={mover.restore} />;
-  } else if (run !== null) {
-    const total = Math.max(1, run.steps.length);
-    if (mover.phase === 'done') {
-      const fees = mover.feesUsd != null ? formatUsd(mover.feesUsd) : null;
-      const loc = money ?? { where: '', amountUi: 0, symbol: '' };
-      sliderBody = (
-        <MoveRunSlider
-          kind="done"
-          small={`Done${fees ? ` · ${fees} fees` : ''} · took ${formatTook(mover.ranMs)}`}
-          strong={`+${formatTokenNumber(loc.amountUi)} ${loc.symbol} in ${loc.where}`}
-        />
-      );
-    } else if (run.needsOutputReview) {
-      sliderBody = (
-        <MoveRunSlider
-          kind="done"
-          small={`Step ${run.completed} of ${total} confirmed, move paused`}
-          strong="Review your wallet balance"
-        />
-      );
-    } else if (run.unknownAt != null) {
-      sliderBody = (
-        <MoveRunSlider
-          kind="pending"
-          small={`Step ${run.unknownAt + 1} of ${total} · checking`}
-          strong="Tap to check again"
-          onPress={() => mover.retry()}
-        />
-      );
-    } else if (needsNewPhoenixHold(run) && (run.failedAt != null || run.cancelledAt != null)) {
-      sliderBody = <MoveSliderOff small="Dismiss and confirm a new withdrawal" strong="Phoenix balance must be checked again" />;
-    } else if (run.failedAt != null || run.cancelledAt != null) {
-      const index = run.failedAt ?? run.cancelledAt ?? 0;
-      sliderBody = (
+  if (!wallet.connected) return <WalletNotConnectedPanel onConnect={onConnect ?? (() => undefined)} />;
+  if (run) return <MoveRunStatus mover={mover} hidden={hidden} />;
+  if (mover.error)
+    return (
+      <MoveRunSlider
+        kind="failed"
+        small={hidden ? 'Could not check previous moves' : mover.error}
+        strong="Tap to check again"
+        onPress={mover.restore}
+      />
+    );
+
+  const preview = sizing.displayAmount;
+  const estimate = sizing.dragging ? null : quote;
+  const size = preview.length > 9 ? 18 : preview.length > 6 || width <= 355 ? 23 : 28;
+  const reason = !quotePlan.ok ? quotePlan.reason : null;
+  function primary(minHeight: number): ReactNode {
+    const action = (label: string, onPress: () => void) => (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        disabled={!!picker || route}
+        onPress={onPress}
+        style={[styles.primary, { minHeight }]}
+      >
+        <Text style={styles.action}>{label}</Text>
+      </Pressable>
+    );
+    if (readError === 'stale') return action('Balances out of date · Retry', retryBalances);
+    if (readFailed || !owner || (target && walletTokenRead.error))
+      return action('Balances unavailable · Retry', retryBalances);
+    if (dataLoading) return <MoveSliderOff small="Loading balances…" strong="" />;
+    if (verifyPhoenix && (failed || check?.cap === null))
+      return (
         <MoveRunSlider
           kind="failed"
-          small={`Step ${index + 1} of ${total} ${run.failedAt != null ? 'failed' : 'stopped'} · money is safe`}
-          strong={`Tap to retry step ${index + 1}`}
-          onPress={() => mover.retry()}
+          small="Phoenix withdrawal unavailable"
+          strong="Tap to refresh"
+          onPress={summaryRetry}
         />
       );
-    } else {
-      const index = Math.min(run.runningStep ?? run.completed, total - 1);
-      sliderBody = (
-        <MoveRunSlider
-          kind="pending"
-          small={`Step ${index + 1} of ${total}`}
-          strong={mover.phase === 'confirming' ? 'Confirming' : run.steps[index].name}
-        />
-      );
-    }
-  } else if (verifyPhoenix && (check?.cap === null || summary.error || summary.summary?.apps.phoenix.status === 'unavailable')) {
-    sliderBody = <MoveRunSlider kind="failed" small="Phoenix withdrawal unavailable" strong="Tap to refresh" onPress={summaryRetry} />;
-  } else if (verifyPhoenix && displayed && !check) {
-    sliderBody = <MoveSliderOff small="Checking Phoenix balance…" strong="" />;
-  } else if (quotePlan.ok && signerGap === null) {
-    const quoteMatches = quote !== null && !move.refreshing && move.error === null;
-    const holdEligible = exactAmount && quoteMatches && !missing && !dataLoading && typedAtomic !== null && maxSpendableAtomic !== null &&
-      BigInt(typedAtomic) > 0n && BigInt(typedAtomic) <= BigInt(maxSpendableAtomic);
-    sliderBody = (
-      <View style={styles.confirmBlock}>
-        {quoteMatches ? (
-          <View style={styles.receiveLine} accessibilityLabel={`Estimated receive ${formatTokenNumber(quote.receiveUi)} ${currency(toPick.place)}`}>
-            <Text style={styles.rowSmall}>Estimated receive</Text>
-            <RollingNumber value={`${formatTokenNumber(quote.receiveUi)} ${currency(toPick.place)}`} textStyle={styles.receiveValue} />
-          </View>
-        ) : null}
-        {refreshFailed ? (
-          <Pressable onPress={reQuoteTap} accessibilityRole="button" accessibilityLabel="Retry Move quote" style={styles.retryQuote}>
-            <Text style={styles.retryQuoteText}>Couldn’t refresh quote · Tap to retry</Text>
-          </Pressable>
-        ) : null}
-        <HoldToConfirm
-          label={`Hold to ${verb}`}
-          secondaryText={quoteMatches ? `${stepsLabel} · ${formatUsd(quote.fees.totalUsd)} fees · ${quoteTime(quote.timeSeconds)}` : stepsLabel || 'Getting a quote…'}
-          eligible={holdEligible}
-          intentKey={moveIntentKey}
-          busy={move.refreshing || moveHeld}
-          onConfirm={onMoveConfirm}
-          alternativeLabel={`Confirm ${verb}`}
-        />
-      </View>
-    );
-  } else if (signerGap !== null) {
-    // The wallet cannot sign a step (#1061): the off tile's two lines, before
-    // the swipe (mock "3. Move" > "Not possible", the same tile, new copy).
-    sliderBody = <MoveSliderOff small="Not possible · This wallet can't sign this move" strong="Connect a different wallet" />;
-  } else {
-    const reason = quotePlan.ok ? null : quotePlan.reason;
-    const small = reason !== null ? reason.line : moveNotPossibleLine(move.error);
-    const strong = reason !== null ? reason.strong : 'Try a different amount';
-    // A plan refused for lack of SOL shows the wallet's address with a copy
-    // button where the small line would be.
-    const copyAddress = reason?.needsSol && solanaAddress ? solanaAddress : undefined;
-    sliderBody = <MoveSliderOff small={small} strong={strong} copyAddress={copyAddress} />;
-  }
-
-  // A list's rows for one side: the groups (mock), each row's small line,
-  // gold outline, dim and lock, wired to the pick.
-  const rowsFor = (side: 'from' | 'to', list: MoveOption[]): ReactNode[] =>
-    list.map((option) => {
-      const pick = side === 'from' ? fromPick : toPick;
-      const other = side === 'from' ? toPick : fromPick;
-      const selected = !(missing && side === 'from') && samePlace(pick.place, option.place as MovePlace);
-      const locked = pick.prefilled && selected;
-      const checkedRow = side === 'from' && option.id === 'phoenix' && verifyPhoenix;
-      const balance = checkedRow ? fromBalanceUi : option.balanceUsd;
-      const appAmount = balance == null ? '—' : formatTokenNumber(balance);
-      const dim = (checkedRow && !balance) || idOf(other.place) === option.id && (side === 'to' || !!picks.to) || (
-        side === 'from'
-          ? option.place.kind === 'app'
-            ? (option as MoveSourceOption).disabled
-            : (holdingUi(option.place.kind === 'token' ? option.place.token : null) ?? 0) === 0
-          : false);
-      const small =
-        side === 'from'
-          ? dataLoading
-            ? 'Loading…'
-            : locked
-              ? `Prefilled · ${option.place.kind === 'app' ? `${appAmount} ${USDC.symbol}` : formatTokenNumber(holdingUi(option.place.token) ?? 0)}`
-              : option.place.kind === 'app'
-                ? `${appAmount} ${USDC.symbol}`
-                : formatTokenNumber(holdingUi(option.place.token) ?? 0)
-            : locked
-              ? 'Prefilled'
-              : option.place.kind === 'app'
-                ? 'Deposit'
-                : 'Solana';
+    if (failed) return action('Balance unavailable · Retry', retryBalances);
+    if (missing) return action('This token is unavailable · Choose another source', () => openLayer('from'));
+    if (toMissing) return action('Destination unavailable · Choose another', () => openLayer('to'));
+    if (verifyPhoenix && displayed && !check)
+      return <MoveSliderOff small="Checking Phoenix balance…" strong="" />;
+    if (sizing.dragging) return <MoveSliderOff small="Release to set amount" strong="" />;
+    if ((!maxSpendableAtomic || maxSpendableAtomic === '0') && summary.error)
+      return action('Balance unavailable · Retry', retryBalances);
+    if (nothingToMove) return <MoveSliderOff small="Nothing to move yet" strong="Add funds with Receive" />;
+    if (!amount || !Number(amount)) return action('Enter an amount', () => editor.current?.focus());
+    if (reason)
       return (
-        <MoveRow
-          key={`${side}:${option.id}:${option.place.kind === 'token' ? `${option.place.token.balanceAtomic ?? ''}:${option.place.token.decimals}` : ''}`}
-          side={side}
-          app={option.place.kind === 'app' ? option.place.app : null}
-          token={option.place.kind === 'token' ? option.place.token : null}
-          name={option.place.kind === 'app' ? option.name + ' · ' + currency(option.place) : option.name}
-          small={option.place.kind === 'app' ? small.replace('USDC', currency(option.place)) : small}
-          selected={selected}
-          dim={dim}
-          locked={locked}
-          runLocked={moveHeld}
-          onSelect={dim || moveHeld ? undefined : () => {pickRow(side, option.place as MovePlace, option.id); setPicker(null);}}
+        <MoveSliderOff
+          small={reason.line}
+          strong={reason.strong}
+          copyAddress={reason.needsSol && solanaAddress ? solanaAddress : undefined}
         />
       );
-    });
-
-  if (!wallet.connected) {
-    return <WalletNotConnectedPanel onConnect={onConnect ?? (() => undefined)} />;
-  }
-
-  if (picker && !run) {
-    const search = query.trim().toLowerCase();
-    const list = (picker === 'from' ? sources : destinations).filter(option =>
-      [option.name, option.id, currency(option.place), option.place.kind === 'token' ? 'Solana' : '']
-        .some(value => value.toLowerCase().includes(search))
+    if (signerGap !== null)
+      return (
+        <MoveSliderOff
+          small="Not possible · This wallet can't sign this move"
+          strong="Connect a different wallet"
+        />
+      );
+    if (!move.refreshing && (move.error || (quote && !quoteReady)))
+      return action('Quote unavailable · Retry', () => setReQuote((v) => v + 1));
+    return (
+      <HoldToConfirm
+        label={'Hold to ' + verb}
+        secondaryText={
+          quoteReady ? amount + ' ' + fromSymbol + ' → ' + currency(toPick.place) : 'Getting a quote…'
+        }
+        eligible={eligible}
+        intentKey={moveIntentKey}
+        busy={move.refreshing}
+        onConfirm={onMoveConfirm}
+        alternativeLabel={'Confirm ' + verb}
+        walletHeight={minHeight}
+        walletAlternative
+      />
     );
-    return <InlinePicker title={picker === 'from' ? 'Move from' : 'Move to'} onClose={closePicker}
-      search={<TextInput value={query} onChangeText={setQuery} accessibilityLabel="Search app or token"
-        style={{color:color.text,padding:12,backgroundColor:color.card,borderRadius:16}}
-        placeholder="Search app or token" placeholderTextColor={color.dim}/>}>
-      {!list.length && <Text style={styles.rowSmall}>No matching places</Text>}
-      {!!appRowsOf(list).length && <MoveGroup label="Apps" />}
-      {rowsFor(picker, appRowsOf(list))}
-      {!!heldTokenRows(list).length && <MoveGroup label="Solana" />}
-      {rowsFor(picker, heldTokenRows(list))}
-    </InlinePicker>;
   }
-  const route = run?.steps ?? (quotePlan.ok ? quotePlan.steps : []);
+  const choices =
+    picker && (picker === 'from' ? sources : destinations).map((option) => choice(picker, option));
   return (
-    <View style={styles.panel} testID="move-panel">
-      {prefill?.fromWalletToken && !run ? <State read={walletTokenRead} /> : null}
-      {[fromPick, toPick].map(({place,prefilled}, index) => {
-        const side = index ? 'To' : 'From';
-        const app = place.kind === 'app' ? place.app : null;
-        const name = app ? app.charAt(0).toUpperCase()+app.slice(1) : 'Solana';
-        const unavailable = !index && missing;
-        return <Pressable key={side} accessibilityRole="button" disabled={moveHeld}
-          onPress={() => {Keyboard.dismiss(); setQuery(''); setPicker(index ? 'to' : 'from');}}
-          style={styles.endpoint}>
-          <View style={styles.rowText}>
-            <Text style={styles.rowSmall}>{side}{prefilled ? ' · Prefilled' : ''}</Text>
-            <Text style={styles.rowName}>{unavailable ? (dataLoading ? 'Loading…' : 'Unavailable') : name}</Text>
-          </View>
-          {!unavailable && <>
-            {place.kind === 'app' ? <SvgXml xml={APP_MARK_SVG[place.app]} width={22} height={22}/> : <SwapTokenAvatar token={place.token}/>}
-            <Text style={styles.rowName}>{currency(place)}</Text>
-          </>}
-          {!moveHeld && <MaterialIcons name="expand-more" color={color.dim} size={18}/>}
-        </Pressable>;
-      })}
-      {route.length > 0 && <Text style={styles.rowSmall}>{route.map(step => step.name).join(' → ')}</Text>}
-
-      <View style={styles.amountBlock}>
-        <View style={styles.amountRow}>
-          <AmountInput
-            inputRef={amountFieldRef}
-            value={run != null ? String(run.amountUi) : amount}
-            onChangeText={onAmount}
-            precision={fromToken.decimals}
-            unit={fromSymbol}
-            availableText={run === null ? availableText : undefined}
-            projectedText={run === null ? projectedText : undefined}
-            customKeypad
-            showKeypad={amountEditing}
-            disabled={moveHeld}
-            accessibilityLabel="Move amount"
-            onFocus={() => setAmountEditing(true)}
-            onBlur={() => setAmountEditing(false)}
-            onDismiss={() => { Keyboard.dismiss(); setAmountEditing(false); }}
-          />
-        </View>
-        {run != null && mover.phase === 'done' ? (
-          // The chips become a one-line receipt (mock "Done (receipt)").
-          <Text
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.8}
-            accessibilityLabel={`Receipt: sent ${formatTokenNumber(run.amountUi)} ${sentUnit} · got ${money !== null ? formatTokenNumber(money.amountUi) : '0'} ${money?.symbol ?? ''}`}
-            style={styles.runReceipt}
+    <View testID="move-panel">
+      <WalletAmountForm
+        editor={editor}
+        editing={editing}
+        picker={
+          picker &&
+          choices && (
+            <MovePicker
+              side={picker}
+              choices={choices}
+              failed={failed || !!summary.error}
+              loading={dataLoading || summary.loading}
+              retry={retryBalances}
+              close={closePicker}
+              select={(place) => pickRow(picker, place)}
+              onSearch={setSearch}
+            />
+          )
+        }
+        first={
+          <>
+            <View style={styles.column}>
+              <Text style={styles.label}>From</Text>
+              <AmountInput
+                ref={editor}
+                inputRef={amountFieldRef}
+                value={preview}
+                precision={decimals}
+                customKeypad
+                inlineSize={size}
+                onChangeText={onAmount}
+                onInvalidDraft={() => {
+                  sizing.reset();
+                  interrupt();
+                }}
+                disabled={missing || readFailed || dataLoading || !active || route}
+                accessibilityLabel="Move amount"
+                onFocus={() => setAmountEditing(true)}
+                onBlur={() => setAmountEditing(false)}
+                onDismiss={() => setAmountEditing(false)}
+              />
+              <Text style={styles.label}>{equivalent(fromPick.place, Number(preview), heldTokens)}</Text>
+            </View>
+            <MoveEndpoint
+              side="from"
+              pick={fromPick}
+              unavailable={missing}
+              balance={fromBalance}
+              open={openLayer}
+              button={fromButton}
+            />
+          </>
+        }
+        divider={
+          <Pressable
+            disabled={!reversible}
+            accessibilityRole="button"
+            accessibilityLabel="Reverse move"
+            accessibilityState={{ disabled: !reversible }}
+            onPress={reverse}
+            style={styles.reverse}
           >
-            {'Receipt: sent '}
-            <Text style={styles.runReceiptValue}>{`${formatTokenNumber(run.amountUi)} ${sentUnit}`}</Text>
-            {' · got '}
-            <Text style={styles.runReceiptValue}>{`${money !== null ? formatTokenNumber(money.amountUi) : '0'} ${money?.symbol ?? ''}`}</Text>
-          </Text>
-        ) : run?.needsOutputReview ? (
-          <View style={styles.runMoney}>
-            <Text numberOfLines={2} style={styles.runErrorLine}>Could not verify the amount received. The next step is paused.</Text>
-            <MoveRunDismiss onDismiss={() => mover.dismiss()} />
-          </View>
-        ) : run != null && (run.failedAt != null || run.cancelledAt != null) ? (
-          // The money line from the run record, and above the slider the
-          // stopped line or the step's plain error message — with the Dismiss
-          // text button at its right end (#1060).
-          <View style={styles.runMoney}>
-            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={styles.runMoneyLine}>
-              {'Your '}
-              <Text style={styles.runReceiptValue}>{`${formatTokenNumber(money?.amountUi ?? 0)} ${money?.symbol ?? ''}`}</Text>
-              {' is in '}
-              <Text style={styles.runReceiptValue}>{money?.where ?? ''}</Text>
-            </Text>
-            <Text numberOfLines={2} style={styles.runErrorLine}>{moveRunErrorLine(run)}</Text>
-            <MoveRunDismiss onDismiss={() => mover.dismiss()} />
-          </View>
-        ) : run != null && run.unknownAt != null && run.nothingToCheck === true ? (
-          // The nothing-to-check checking state (#1060): the check tap found
-          // no key any check could use, so the balances are the only answer.
-          // The line replaces the chips; Dismiss clears the dead run and a
-          // new move can start.
-          <View style={styles.runMoney}>
-            <Text numberOfLines={2} style={styles.runErrorLine}>{NOTHING_TO_CHECK}</Text>
-            <MoveRunDismiss onDismiss={() => mover.dismiss()} />
-          </View>
-        ) : (
-          <StretchSlider
-            min={0}
-            max={100}
-            step={1}
-            value={percentOfAvailable(typedAtomic, maxSpendableAtomic)}
-            shortcuts={[{ label: '25%', value: 25 }, { label: '50%', value: 50 }, { label: '75%', value: 75 }, { label: 'Max', value: 100 }]}
-            disabled={moveHeld || maxSpendableAtomic === null || BigInt(maxSpendableAtomic) === 0n}
-            onChange={fillPercent}
-            formatLabel={(value) => `${value}%`}
+            <MaterialIcons name="swap-vert" color={reversible ? color.gold : color.dim} size={21} />
+          </Pressable>
+        }
+        second={
+          <>
+            <View style={[styles.column, { opacity: estimate && !quoteReady ? 0.55 : 1 }]}>
+              <Text style={styles.label}>To</Text>
+              <Text
+                style={[
+                  styles.estimate,
+                  { fontSize: width <= 355 ? 23 : 28, color: estimate ? color.positive : color.dim },
+                ]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.55}
+              >
+                {estimate ? '≈ ' + formatTokenNumber(estimate.receiveUi) : '0.00'}
+              </Text>
+              <Text style={styles.label}>
+                {equivalent(toPick.place, estimate?.receiveUi ?? 0, heldTokens)}
+              </Text>
+            </View>
+            <MoveEndpoint side="to" pick={toPick} balance={toBalance} open={openLayer} button={toButton} />
+          </>
+        }
+        sizing={<StretchSlider key={hidden ? 'hidden' : 'shown'} {...sizing.slider} />}
+        facts={
+          <MoveFacts
+            from={fromPick.place}
+            to={toPick.place}
+            plan={quotePlan}
+            quote={estimate}
+            dim={!quoteReady}
+            open={route}
+            show={() => openLayer('route')}
+            close={() => setRoute(false)}
           />
+        }
+        primary={(height) => (
+          <View ref={sliderRowRef} onLayout={onSliderRowLayout} style={{ minHeight: height }}>
+            {primary(height)}
+          </View>
         )}
-      </View>
-
-      {/* The slider row; the wrapper carries the keyboard lift's measurement
-          (#805, the same ref Swap's slider row takes). */}
-      <View ref={sliderRowRef} onLayout={onSliderRowLayout} style={styles.sliderRow}>
-        {sliderBody}
-      </View>
+      />
     </View>
   );
 }
 
-/** A list's app rows and token rows, for their own groups (the lists arrive
- * app-first, tokens-after, per #1044). */
-function appRowsOf(list: MoveOption[]): MoveOption[] {
-  return list.filter((option) => option.place.kind === 'app');
-}
-function heldTokenRows(list: MoveOption[]): MoveOption[] {
-  return list.filter((option) => option.place.kind === 'token');
-}
-
 const styles = StyleSheet.create({
-  endpoint:{flexDirection:'row',alignItems:'center',gap:10,padding:10,backgroundColor:color.card,borderRadius:14},
-  panel: {
-    minHeight: 380,
-    borderRadius: color.composerRadius,
-    backgroundColor: color.navy,
-    padding: 12,
-    gap: 10,
-  },
-  group: {
-    flexShrink: 0,
-    height: 18,
-    marginTop: 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 6,
-  },
-  groupText: { fontSize: 10, fontFamily: 'monospace', letterSpacing: 0.6, color: color.dim },
-  groupRule: { flex: 1, height: 1, backgroundColor: color.border },
-  row: {
-    height: 38,
-    flexShrink: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 6,
-    borderRadius: 8,
-  },
-  // The selected row (mock .mv-row.on): the gold 1.5 inset ring on #FFD16618.
-  rowSelected: {
-    backgroundColor: `${color.gold}18`,
-    borderWidth: 1.5,
-    borderColor: color.gold,
-  },
-  rowDim: { opacity: 0.35 },
-  // An app's brand mark (mock .mk): a 24 chip on the card colour.
-  appMark: {
-    width: 24,
-    height: 24,
-    borderRadius: 6,
-    backgroundColor: color.card,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rowText: { flex: 1, minWidth: 0, gap: 1 },
-  rowName: { color: color.text, fontSize: 13, fontWeight: '600' },
-  rowSmall: { color: color.dim, fontSize: 10.5, fontFamily: 'monospace' },
-  // The amount block (mock .mv-amt): hairline top around the shared keypad and slider.
-  amountBlock: { marginTop: 2, borderTopWidth: 1, borderTopColor: color.border, paddingTop: 10 },
-  amountRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
-  confirmBlock: { gap: 8 },
-  receiveLine: { minHeight: 32, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  receiveValue: { color: color.text, fontSize: 14, fontWeight: '600', textAlign: 'right' },
-  retryQuote: { alignSelf: 'center', paddingVertical: 4 },
-  retryQuoteText: { color: color.gold, fontSize: 11, textDecorationLine: 'underline' },
-  sliderRow: { marginTop: 4 },
-  // The run slider (mock .swipe.pending/.done/.failed — the same 54-tall
-  // track, 46 thumb and copy shapes as Swap's status slider).
-  runSlider: {
-    height: 54,
+  column: { flex: 1, minWidth: 0, paddingRight: 6, gap: 2 },
+  label: { color: color.dim, fontSize: 12, fontVariant: ['tabular-nums'] },
+  estimate: { fontWeight: '600', fontVariant: ['tabular-nums'] },
+  reverse: {
+    backgroundColor: '#063343',
+    borderColor: '#185A70',
     borderWidth: 1,
-    borderColor: color.border,
-    borderRadius: 12,
-    backgroundColor: color.card,
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 4,
-    gap: 8,
-  },
-  runSliderFailed: { borderColor: color.error },
-  runSliderDone: { borderColor: color.positive },
-  runCopy: { flex: 1, alignItems: 'flex-start', gap: 3, paddingHorizontal: 8 },
-  runSmall: { color: color.dim, fontSize: 10.5, fontWeight: '500', fontFamily: 'monospace', letterSpacing: 0.6, textTransform: 'uppercase' },
-  runStrong: { fontSize: 14, fontWeight: '600', color: color.text },
-  runStrongError: { color: color.error },
-  runThumb: { width: 46, height: 46, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  runThumbBusy: { backgroundColor: color.card, borderWidth: 1.5, borderColor: color.gold },
-  runThumbDone: { backgroundColor: color.positive },
-  runThumbFailed: { backgroundColor: color.card, borderWidth: 1.5, borderColor: color.error },
-  // The receipt line (mock .rcpt in place of the chips; Swap's receipt row).
-  runReceipt: { color: color.dim, fontSize: 11, fontFamily: 'monospace', marginTop: 8, minHeight: 26, lineHeight: 26, textAlign: 'center' },
-  runReceiptValue: { color: color.text, fontWeight: '500' },
-  runMoney: { gap: 2, marginTop: 8 },
-  runMoneyLine: { color: color.dim, fontSize: 11, fontFamily: 'monospace', minHeight: 13, lineHeight: 13, textAlign: 'center' },
-  runErrorLine: { color: color.dim, fontSize: 10.5, fontFamily: 'monospace', textAlign: 'center' },
-  runDismiss: { position: 'absolute', right: 0, bottom: 0 },
-  runDismissText: { color: color.dim, fontSize: 10.5, fontFamily: 'monospace', textDecorationLine: 'underline' },
-  // The off slider (mock .swipe.off): the same 54-tall track dimmed, with the
-  // slashed thumb on the card colour and the reason pair.
-  offSlider: {
-    height: 54,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: color.border,
-    backgroundColor: color.card,
-    opacity: 0.55,
-    overflow: 'hidden',
-  },
-  offThumb: {
-    position: 'absolute',
-    top: 4,
-    left: 4,
-    width: 46,
-    height: 46,
-    borderRadius: 10,
-    backgroundColor: color.card,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  offCopy: {
-    ...StyleSheet.absoluteFillObject,
-    paddingLeft: 62,
-    paddingRight: 12,
-    justifyContent: 'center',
-    gap: 3,
-  },
-  offSmall: { color: color.dim, fontSize: 10.5, fontWeight: '500', fontFamily: 'monospace', letterSpacing: 0.6 },
-  offAddress: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
-  offStrong: { color: color.dim, fontSize: 14, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  primary: { backgroundColor: '#063343', borderRadius: 18, justifyContent: 'center', alignItems: 'center' },
+  action: { color: color.text, fontWeight: '600', fontSize: 15, textAlign: 'center' },
 });

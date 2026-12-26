@@ -1127,6 +1127,53 @@ test("Repeated mint handoffs, busy Move and layered Swap Back are independent",a
  assert.equal(l.moveRenders.at(-1)!.prefill,prefill);
  await act(async()=>tree.unmount());
 });
+test("Move entry reclaims Wallet chrome, picker Back returns to the draft before leaving", async () => {
+  const l = loadOverview();
+  let tree!: ReactTestRenderer;
+  const entries: unknown[] = [];
+  await act(async () => {
+    tree = create(
+      React.createElement(l.Overview, {
+        ...overviewProps(),
+        hidden: true,
+        onWalletEntry: (entry: unknown) => entries.push(entry),
+      }),
+    );
+  });
+  const tray = () => tree.root.findByType(l.ActionTrayHost);
+  const move = () => l.moveRenders.at(-1)!;
+  await act(async () => tree.root.findAllByType(l.ModeSwitchHost)[0].props.onSelect("move"));
+  assert.equal(move().hidden, true);
+  assert.equal(tray().props.walletDock.amountForm, true);
+  const change = move().onEntryChange as (entry: "amount" | "recipient" | null) => void;
+  await act(async () => change("amount"));
+  assert.equal(tray().props.entering, true);
+  assert.equal(tray().props.footer, undefined);
+  assert.equal(entries.at(-1), "amount");
+  await act(async () => { l.pressBack(); });
+  assert.equal(entries.at(-1), null);
+  assert.ok(tray().props.footer);
+  let dismissed = 0;
+  const register = move().onPickerDismiss as (close: (() => void) | null) => void;
+  await act(async () => {
+    register(() => { dismissed++; });
+    change("recipient");
+  });
+  assert.equal(entries.at(-1), "search");
+  assert.equal(tray().props.footer, undefined);
+  await act(async () => change("amount"));
+  await act(async () => { l.pressBack(); });
+  assert.equal(dismissed, 1);
+  assert.equal(tray().props.entering, true);
+  assert.equal(tray().props.title, "Move");
+  await act(async () => register(null));
+  await act(async () => { l.pressBack(); });
+  assert.equal(tray().props.entering, false);
+  await act(async () => { l.pressBack(); });
+  assert.equal(tray().props.visible, false);
+  await act(async () => tree.unmount());
+});
+
 test("Send releases the dock while editing, then Android Back restores one layer at a time", async () => {
   const l = loadOverview();
   let tree!: ReactTestRenderer;

@@ -422,3 +422,27 @@ test('changing privacy cancels the preview and retires callbacks even if the ori
     s.close();
   }
 });
+
+test('Send waits for the recipient keyboard to hide before displaying the amount pad', () => {
+  const s = renderSend();
+  const pad = () => s.tree.root.findAllByProps({ accessibilityLabel: 'Amount keypad' });
+  const recipient = s.find('Recipient Solana address');
+  act(() => {
+    recipient.props.onFocus();
+    s.ime.show(true);
+  });
+  s.to('invalid');
+  assert.deepEqual(s.ime.dismissals, []);
+  s.press('Edit Amount to send in USDC');
+  assert.equal(pad().length, 0);
+  assert.deepEqual(s.ime.dismissals, [true]);
+  act(() => s.ime.show(false));
+  assert.equal(pad().length, 1);
+  s.press('1');
+  assert.equal(s.find('Recipient Solana address').props.value, 'invalid');
+  assert.equal(s.state.input.amountAtomic, '1000000');
+  s.press('Dismiss keypad');
+  assert.equal(pad().length, 0);
+  assert.equal(s.state.closes, 0);
+  s.close();
+});

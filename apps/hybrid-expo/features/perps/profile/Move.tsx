@@ -71,8 +71,11 @@ export function Move({
     if (owned) receipt.current = true;
     else if (receipt.current) close();
   }, [owned, close]);
+  const layer = useRef<(() => void) | null>(null);
+  const registerLayer = useCallback((dismiss: (() => void) | null) => { layer.current = dismiss; }, []);
   function dismiss() {
     if (Keyboard.isVisible()) Keyboard.dismiss();
+    else if (layer.current) layer.current();
     else if (!busy) {
       if (owned && snapshot.phase === 'done') void dismissMoveRun().catch(() => {});
       close();
@@ -82,7 +85,7 @@ export function Move({
     <Modal transparent visible onRequestClose={dismiss}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <ActionTray visible title="Move" locked={busy} onDismiss={dismiss}>
-          <Composer {...{ owner, prefill, withdrawable, set, profileEntry: { valid, recover } }} />
+          <Composer {...{ registerLayer, owner, prefill, withdrawable, set, profileEntry: { valid, recover } }} />
         </ActionTray>
       </GestureHandlerRootView>
     </Modal>
@@ -90,12 +93,14 @@ export function Move({
 }
 
 function Composer({
+  registerLayer,
   owner,
   prefill,
   withdrawable,
   set,
   profileEntry,
 }: {
+  registerLayer: (dismiss: (() => void) | null) => void;
   profileEntry: { valid: () => boolean; recover: () => void };
   owner: string;
   prefill: MovePrefill;
@@ -118,6 +123,7 @@ function Composer({
       solanaAddress={owner}
       evmAddress={address}
       prefill={initial}
+      onLayerDismiss={registerLayer}
       phoenixWithdrawable={withdrawable}
       profileEntry={profileEntry}
       onBusyChange={set}
