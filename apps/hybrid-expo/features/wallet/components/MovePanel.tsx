@@ -46,6 +46,8 @@ import {
   type MoveSourceOption,
 } from '../move/move-plan';
 import { moveRunErrorLine, moveSignerGap, NOTHING_TO_CHECK } from '../move/move-run-store';
+import { usePhoenixWithdrawal } from '../move/usePhoenixWithdrawal';
+import { phoenixLimit } from '../phoenix-cash';
 import { useMoveRun } from '../move/useMoveRun';
 import { useMoveQuote2 } from '../move/useMoveQuote2';
 import { moveTokenRows, walletSolBalanceUi } from '../move/move-token-rows';
@@ -116,6 +118,7 @@ function MoveRow(props: {
       style={[styles.row, selected && styles.rowSelected, dim && styles.rowDim]}
       accessibilityRole="button"
       accessibilityLabel={`${side === 'from' ? 'Move from' : 'Move to'} ${name}`}
+      accessibilityValue={side === 'from' ? { text: small } : undefined}
       accessibilityState={{ selected, disabled: dim || runLocked === true }}
     >
       {app !== null ? (
@@ -388,13 +391,17 @@ export function MovePanel({
   // picks (Swap's held-token list keeps its behaviour). While the balances
   // load the lists stay app-only, as shipped.
   const walletTokens = useMemo(() => (heldTokens === null ? [] : moveTokenRows(heldTokens)), [heldTokens]);
+  const owner = wallet.connected && wallet.sessionKey && wallet.address === solanaAddress ? solanaAddress : null;
+  const currentSummary = owner && !summary.loading && !summary.error && summary.summary?.solana === owner
+    ? summary.summary : null;
   const sources = useMemo(() => {
     const options = moveSourcesFrom(summary.summary, walletTokens);
-    if (phoenixWithdrawable === undefined) return options;
+    if (phoenixWithdrawable === undefined && currentSummary) return options;
+    const limit = owner ? phoenixLimit(phoenixWithdrawable) : null;
     return options.map((option) => option.id === 'phoenix'
-      ? { ...option, balanceUsd: phoenixWithdrawable, disabled: phoenixWithdrawable <= 0 }
+      ? { ...option, balanceUsd: limit, disabled: !limit }
       : option);
-  }, [summary.summary, walletTokens, phoenixWithdrawable]);
+  }, [summary.summary, walletTokens, phoenixWithdrawable, currentSummary, owner]);
   const destinations = useMemo(() => moveDestinations(walletTokens), [walletTokens]);
   // Solana USDC as a place, held or not (the default To and a prefill's other
   // side land on it; the token rule (#1063) lists USDC either way).
@@ -482,19 +489,23 @@ export function MovePanel({
   // The amount's unit (USDC for apps) and the From balance in that unit.
   const fromSymbol = missing ? '' : currency(fromPick.place);
   const fromToken = fromPick.place.kind === 'app' ? USDC : fromPick.place.token;
-  const fromBalanceUi = useMemo<number | null>(() => {
-    if (fromPick.place.kind === 'app') return fromOption?.balanceUsd ?? null;
-    return holdingUi(fromHolding);
-  }, [fromPick, fromOption, fromHolding]);
+  const phoenixSource = fromPick.place.kind === 'app' && fromPick.place.app === 'phoenix';
+  const verifyPhoenix = phoenixSource && !moveHeld && phoenixWithdrawable === undefined;
+  const displayed = fromOption?.balanceUsd ?? null;
+  const check = usePhoenixWithdrawal(
+    verifyPhoenix ? owner : null, wallet.sessionKey, currentSummary, displayed,
+  );
+  const fromBalanceUi = fromPick.place.kind === 'token' ? holdingUi(fromHolding)
+    : verifyPhoenix && displayed ? check?.cap ?? null : displayed;
   const maxSpendableAtomic = useMemo(() => {
     if (fromPick.place.kind === 'app') {
-      const cash = fromOption?.balanceUsd;
-      return cash == null || cash <= 0 ? null : uiAmountToAtomicFloor(cash, USDC.decimals);
+      return fromBalanceUi === null || (!phoenixSource && fromBalanceUi <= 0)
+        ? null : uiAmountToAtomicFloor(fromBalanceUi, USDC.decimals);
     }
     const balance = fromHolding?.balanceAtomic ?? null;
     if (balance === null) return null;
     return spendableAtomic(balance, fromHolding?.address === SOL.address ? SOL_FEE_RESERVE_LAMPORTS.toString() : '0');
-  }, [fromPick, fromOption, fromHolding]);
+  }, [fromPick, fromBalanceUi, phoenixSource, fromHolding]);
   const typedAtomic = useMemo(() => {
     if (!amount.trim()) return null;
     try {
@@ -603,6 +614,7 @@ export function MovePanel({
     amount,
     fromBalanceUi,
     maxSpendableAtomic,
+    check?.expires,
     quotePlan.ok ? quotePlan.steps : quotePlan.reason,
   ]);
   const move = useMoveQuote2(quotePlan, amount, {
@@ -726,11 +738,12 @@ export function MovePanel({
     if (profileEntry && (!profileEntry.valid() || mover.profileGate !== 'ready')) return;
     if (!claimMoveIntent(moveIntentKey, latestMoveIntent.current, completedMoveIntent.current)) return;
     if (!wallet.connected || run || move.refreshing || move.error || !quotePlan.ok || quote === null || signerGap !== null || missing || dataLoading) return;
+    if (verifyPhoenix && !check?.valid()) return;
     if (!amountIsSpendable(typedAtomic, maxSpendableAtomic)) return;
     completedMoveIntent.current = moveIntentKey;
     onStartMove?.(quotePlan, quote);
     mover.start(quotePlan, quote, fromPick.place, toPick.place, Number(amount.trim()));
-  }, [profileEntry, moveIntentKey, run, move.refreshing, move.error, quotePlan, quote, signerGap, missing, dataLoading,
+  }, [profileEntry, verifyPhoenix, check, moveIntentKey, run, move.refreshing, move.error, quotePlan, quote, signerGap, missing, dataLoading,
     typedAtomic, maxSpendableAtomic, onStartMove, mover, fromPick.place, toPick.place, amount, wallet.connected]);
 
   if (profileEntry && mover.profileGate !== 'ready') {
@@ -802,6 +815,10 @@ export function MovePanel({
         />
       );
     }
+  } else if (verifyPhoenix && (check?.cap === null || summary.error || summary.summary?.apps.phoenix.status === 'unavailable')) {
+    sliderBody = <MoveRunSlider kind="failed" small="Phoenix withdrawal unavailable" strong="Tap to refresh" onPress={summaryRetry} />;
+  } else if (verifyPhoenix && displayed && !check) {
+    sliderBody = <MoveSliderOff small="Checking Phoenix balance…" strong="" />;
   } else if (quotePlan.ok && signerGap === null) {
     const quoteMatches = quote !== null && !move.refreshing && move.error === null;
     const holdEligible = quoteMatches && !missing && !dataLoading && typedAtomic !== null && maxSpendableAtomic !== null &&
@@ -852,7 +869,10 @@ export function MovePanel({
       const other = side === 'from' ? toPick : fromPick;
       const selected = !(missing && side === 'from') && samePlace(pick.place, option.place as MovePlace);
       const locked = pick.prefilled && selected;
-      const dim = idOf(other.place) === option.id && (side === 'to' || !!picks.to) || (
+      const checkedRow = side === 'from' && option.id === 'phoenix' && verifyPhoenix;
+      const balance = checkedRow ? fromBalanceUi : option.balanceUsd;
+      const appAmount = balance == null ? '—' : formatTokenNumber(balance);
+      const dim = (checkedRow && !balance) || idOf(other.place) === option.id && (side === 'to' || !!picks.to) || (
         side === 'from'
           ? option.place.kind === 'app'
             ? (option as MoveSourceOption).disabled
@@ -863,9 +883,9 @@ export function MovePanel({
           ? dataLoading
             ? 'Loading…'
             : locked
-              ? `Prefilled · ${option.place.kind === 'app' ? `${formatTokenNumber(option.balanceUsd ?? 0)} ${USDC.symbol}` : formatTokenNumber(holdingUi(option.place.token) ?? 0)}`
+              ? `Prefilled · ${option.place.kind === 'app' ? `${appAmount} ${USDC.symbol}` : formatTokenNumber(holdingUi(option.place.token) ?? 0)}`
               : option.place.kind === 'app'
-                ? `${formatTokenNumber(option.balanceUsd ?? 0)} ${USDC.symbol}`
+                ? `${appAmount} ${USDC.symbol}`
                 : formatTokenNumber(holdingUi(option.place.token) ?? 0)
             : locked
               ? 'Prefilled'

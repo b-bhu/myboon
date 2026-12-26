@@ -1,3 +1,4 @@
+import { phoenixCash } from '../phoenix-cash';
 import {assetOwnership} from '../asset-ownership';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -68,6 +69,7 @@ function load(reconcile = assetOwnership) {
     StyleSheet: { hairlineWidth: 1, create: (value: unknown) => value },
   };
   const mocks: Record<string, unknown> = {
+    '../phoenix-cash': { phoenixCash },
     '../asset-ownership': { assetOwnership: reconcile }, react: React,
     'react-native': native,
     '@expo/vector-icons/MaterialIcons': {default:'MaterialIcon'},
@@ -355,20 +357,36 @@ test('expanded Polymarket protocol mounts the compact portfolio with wallet addr
   assert.equal(typeof calls.polymarketProps[0].onOpenMove, 'function');
 });
 
-test('expanded Phoenix shows available collateral and passes current wallet, stale lock, and Move source', () => {
+test('expanded Phoenix shows verified cross cash and passes current wallet, stale lock, and Move source', () => {
   const { mount, calls } = load();
-  const { tree } = mount({ solana: 'solana-1' });
+  const summary = structuredClone(walletSummaryFixture);
+  summary.solana = 'solana-1';
+  Object.assign(summary.apps.phoenix.summary!, { collateralUsd: 11, withdrawableUsdc: 2.5 });
+  const { tree, update } = mount({ solana: 'solana-1', summary });
   act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Phoenix' }).props.onPress());
-  assert.ok(textNodes(tree).some((value) => value.includes('Cash available')));
+  assert.ok(textNodes(tree).some((value) => value.includes('Available USDC')));
   assert.ok(textNodes(tree).some((value) => value.includes('Unrealized P&L')));
   assert.ok(textNodes(tree).includes('Phoenix positions'));
   assert.ok(textNodes(tree).includes('Open Phoenix · Orders ↗'));
   assert.equal(calls.perpProps.length, 1);
   assert.equal(calls.perpProps[0].solana, 'solana-1');
   assert.equal(calls.perpProps[0].locked, false);
+  assert.equal(calls.perpProps[0].canMove, true);
+  assert.ok(textNodes(tree).includes('$2.50'));
   act(() => (calls.perpProps[0].move as () => void)());
   assert.equal(calls.movePrefills.length, 1);
   assert.equal(calls.movePrefills[0].from, 'phoenix');
+  for (const change of [{ loading: true }, { stalePhoenix: true }, { error: 'offline' }]) {
+    update({ solana: 'solana-1', summary, ...change });
+    assert.equal(calls.perpProps.at(-1)?.canMove, false);
+    assert.ok(textNodes(tree).includes('$2.50'));
+  }
+  for (const amount of [0, null, undefined]) {
+    summary.apps.phoenix.summary!.withdrawableUsdc = amount;
+    update({ solana: 'solana-1', summary });
+    assert.equal(calls.perpProps.at(-1)?.canMove, false);
+    assert.ok(textNodes(tree).includes(amount === 0 ? '$0.00' : '—'));
+  }
 });
 
 test('Phoenix cards follow identity changes, lock stale actions, and disappear while balances are hidden', async () => {
@@ -475,4 +493,40 @@ test('holding a segment previews only, and masking preserves the lens without ex
   await act(async()=>update({hidden:true}));
   assert.ok(textNodes(tree).includes('Asset source lens'));
   act(()=>tree.unmount());
+});
+
+test('failed detail readers leave eligible cash available and their retry independent', () => {
+  const source = ts.transpileModule(readFileSync(new URL('../app-view/HoldingCards.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+  }).outputText;
+  let moves = 0;
+  let retries = 0;
+  const failed = { error: 'offline', positions: null, loading: false, retry: () => { retries++; } };
+  const imports: Record<string, unknown> = {
+    react: React,
+    'react-native': { Text: 'Text', View: 'View', Pressable: 'Pressable', StyleSheet: { create: (v: unknown) => v } },
+    'expo-router': { useRouter: () => ({}) },
+    '@/features/swap/swap.theme': { swapTheme: {} },
+    './usePerpPositions': { usePerpPositions: () => failed },
+    './usePhoenixOrders': { usePhoenixOrders: () => failed },
+    './perp-refresh': { createPerpRefresher: () => ({ dispose: () => {} }) },
+    './PhoenixTpslSheet': { PhoenixTpslSheet: () => null },
+  };
+  const loaded = {} as { PerpCards: React.ComponentType<Record<string, unknown>> };
+  runInNewContext(source, { exports: loaded, React, require: (id: string) => imports[id] ?? {} });
+  const card = (canMove: boolean) => React.createElement(loaded.PerpCards, {
+    canMove, locked: false, solana: 'sol', move: () => { moves++; },
+  });
+  let tree!: ReactTestRenderer;
+  act(() => { tree = create(card(true)); });
+  const button = (text: string) => tree.root.findAllByType('Text' as never)
+    .find((node) => node.props.children === text)!.parent!;
+  act(() => button('Move USDC').props.onPress());
+  act(() => button('Positions may be stale · Retry').props.onPress());
+  assert.equal(moves, 1);
+  assert.equal(retries, 1);
+  act(() => tree.update(card(false)));
+  assert.equal(button('Move USDC').props.onPress, undefined);
+  assert.equal(button('Move USDC').props.accessibilityState.disabled, true);
+  act(() => tree.unmount());
 });

@@ -36,7 +36,7 @@ export function totals(a: Account) {
     utilization: effective && effective > 0 && margin !== null ? (100 * margin) / effective : null,
   };
 }
-export function withdrawal(a: Account) {
+export function withdrawal(a: Account, includeZero = false) {
   const cross = a.accounts?.find((c) => !c.subaccountIndex),
     cd = cross?.cooldownStatus;
   if (
@@ -46,7 +46,8 @@ export function withdrawal(a: Account) {
     )
   )
     return 'Withdrawals unavailable';
-  if (!cross || !(Number(cross.withdrawableUsdc) > 0)) return 'No verified withdrawable USDC';
+  if (!cross || (!(Number(cross.withdrawableUsdc) > 0) && !(includeZero && cross.withdrawableUsdc === 0)))
+    return 'No verified withdrawable USDC';
   if (!cd || ![cd.lastDepositSlot, cd.cooldownPeriodInSlots].every((v) => Number.isSafeInteger(v) && v >= 0))
     return 'Withdrawal cooldown unknown';
   return a.head - cd.lastDepositSlot >= cd.cooldownPeriodInSlots ? null : 'Withdrawal cooldown active';

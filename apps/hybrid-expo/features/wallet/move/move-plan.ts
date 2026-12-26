@@ -16,6 +16,8 @@
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
 import type { SwapToken } from '@/features/swap/swap.types';
 
+import { phoenixCash, phoenixLimit } from '../phoenix-cash';
+
 /** The three apps Move treats as places, in dial order. */
 export type MoveAppKey = 'polymarket' | 'phoenix' | 'pacifica';
 
@@ -48,10 +50,10 @@ const SOL_MINT = 'So11111111111111111111111111111111111111112';
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const USDC_SYMBOL = 'USDC';
 
-/** Movable USD cash: Polymarket cash, Phoenix collateral, Pacifica availableToSpend. */
+/** Movable USD cash: Polymarket cash, eligible Phoenix withdrawals, Pacifica availableToSpend. */
 const APP_CASH: Record<MoveAppKey, (summary: WalletSummary) => number | null> = {
   polymarket: (summary) => summary?.apps?.polymarket?.summary?.cashUsd ?? null,
-  phoenix: (summary) => summary?.apps?.phoenix?.summary?.collateralUsd ?? null,
+  phoenix: phoenixCash,
   pacifica: (summary) => summary?.apps?.pacifica?.summary?.availableToSpendUsd ?? null,
 };
 
@@ -62,7 +64,7 @@ export interface MoveOption {
   /** Row label: 'Polymarket' / 'Phoenix' / 'Pacifica' / token symbol. */
   name: string;
   place: MoveDestination;
-  /** Apps: movable USD cash (0 when missing or zero). Tokens: the balance's USD value (null when unknown). */
+  /** Apps: movable USD cash (null for unknown Phoenix cash). Tokens: the balance's USD value (null when unknown). */
   balanceUsd: number | null;
 }
 
@@ -86,7 +88,7 @@ export function moveSourcesFrom(summary: WalletSummary | null, heldTokens: SwapT
       id: app,
       name: APP_NAMES[app],
       place: { kind: 'app', app },
-      balanceUsd: usable ? (cash as number) : 0,
+      balanceUsd: app === 'phoenix' ? cash : usable ? (cash as number) : 0,
       disabled: !usable,
     };
   });
@@ -179,7 +181,12 @@ export function planMove(input: MovePlanInput): MovePlan {
   if (samePlace(input.from, input.to)) {
     return { ok: false, reason: { line: 'Not possible · Pick two different places', strong: 'Choose another To' } };
   }
-  if (input.fromBalanceUi != null && amount > input.fromBalanceUi) {
+  const phoenix = input.from.kind === 'app' && input.from.app === 'phoenix';
+  const balance = phoenix ? phoenixLimit(input.fromBalanceUi) : input.fromBalanceUi;
+  if (phoenix && balance === null) {
+    return { ok: false, reason: { line: 'Phoenix withdrawal unavailable', strong: 'Refresh or choose another source' } };
+  }
+  if (balance != null && amount > balance) {
     const line =
       input.from.kind === 'app'
         ? `Not possible · Not enough USDC in ${APP_NAMES[input.from.app]}`

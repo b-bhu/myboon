@@ -1,24 +1,8 @@
-/**
- * Phoenix venue (#744): the wallet summary's Phoenix slot. It reads the same
- * trader state the Phoenix routes serve (the reader function extracted in
- * #727) and the phone reads, so the summary matches what the phone shows
- * for the same address.
- *
- * Sums mirror the phone (wallet.sources.ts / phoenix.portfolio.tsx) via the
- * shared helpers (`accountSummary`, `sumPhoenixPortfolioValue`, `toUsd`,
- * `toNumber`) — used, never copied. A successful trader-state lookup that
- * finds no trader records is a legitimate $0, not a failure and not
- * `not_connected` — the same reading the shared `sumPhoenixPortfolioValue`
- * documents and the phone's Wallet row shows. `not_connected` is reserved
- * for a missing `solana` address, exactly like the spot venue. A failed
- * upstream (429 included) is thrown and the
- * summary service maps it to this app's `unavailable` slot while every
- * other app still returns (#725) — the same contract as the Meteora and
- * spot venues.
- */
 import type { AppSummary, PerpPositionsResponse, PhoenixSummary, PhoenixTraderRecord, WalletPerpPosition, WalletPerpPositionDetail } from '@myboon/shared/wallet-summary'
-import { accountSummary, sumPhoenixPortfolioValue, toNumber, toUsd } from '@myboon/shared/wallet-summary'
+import { toNumber, toUsd } from '@myboon/shared/wallet-summary'
 import { getPhoenixTraderState, type PhoenixUpstream } from '../../phoenix/index.js'
+import { check, discover, fresh, type Account } from '../../phoenix/accounts.js'
+import { checkWithdrawalWindow } from '../../phoenix/foundation.js'
 import { asRecord } from '@myboon/shared/guards'
 import { notConnectedApp, type WalletFetchContext, type WalletVenue } from '../service.js'
 
@@ -30,36 +14,10 @@ function asStringTrimmed(input: unknown): string | null {
   return typeof input === 'string' && input.trim().length > 0 ? input.trim() : null
 }
 
-/** The phone's normalizePositions (phoenix.portfolio.tsx): one row per open
- * position, zero-size rows skipped, |notional| descending. */
-function toPositions(traders: PhoenixTraderRecord[]): WalletPerpPosition[] {
-  const rows: Array<WalletPerpPosition & { notional: number }> = []
-
-  for (const trader of traders) {
-    const positions = Array.isArray(trader.positions) ? trader.positions : []
-    for (const item of positions) {
-      const record = asRecord(item)
-      if (!record) continue
-      const symbol = asStringTrimmed(record.symbol)
-      const size = toNumber(record.positionSize)
-      if (!symbol || size === null || size === 0) continue
-      rows.push({
-        symbol,
-        size: Math.abs(size),
-        unrealizedPnlUsd: toUsd(record.unrealizedPnl),
-        notional: Math.abs(toUsd(record.positionValue) ?? 0),
-      })
-    }
-  }
-
-  rows.sort((a, b) => b.notional - a.notional)
-  return rows.map(({ notional: _notional, ...position }) => position)
-}
-
 /**
  * One row per open position with full detail (#916) — the shape the wallet
  * positions route (#899) will serve and the portfolio Positions tab (#849)
- * will render. Reads positions exactly like toPositions (every trader's
+ * will render. Reads the legacy detail data (every trader's
  * `positions` array, each item through `asRecord`; a row with no symbol or a
  * zero/null `positionSize` is skipped) and keeps the same `|valueUsd|`
  * descending sort, null counting as 0. Only the phone's raw keys
@@ -148,54 +106,111 @@ export function createPhoenixPositionsReader(upstream: PhoenixUpstream) {
   }
 }
 
-export function createPhoenixVenue(upstream: PhoenixUpstream) {
+type Discovery = Awaited<ReturnType<typeof discover>>
+type Portfolio = Extract<Discovery, { accounts: Account[] }>
+
+function decimal(input?: string) {
+  return typeof input === 'string' && /^-?(?:\d+\.?\d*|\.\d+)$/.test(input) && Number.isFinite(Number(input))
+    ? Number(input)
+    : null
+}
+
+function lots(input: string) {
+  return typeof input === 'string' && /^-?\d+$/.test(input) ? BigInt(input) : null
+}
+
+function withdrawable(state: Portfolio, cross: Account) {
+  try {
+    checkWithdrawalWindow(state)
+  } catch {
+    return null
+  }
+  const permission = (cross.capabilities ?? state.capabilities).capabilities.withdrawCollateral
+  if (permission?.immediate !== true) return null
+  const raw = cross.margin?.withdrawableQuoteCollateral?.ui
+  if (!raw || decimal(raw) === null || raw.startsWith('-') || cross.withdrawableUsdc === null) return null
+  // Truncate the wire decimal before conversion. Multiplication of a float can
+  // lose one micro-unit (or grant an additional one near a rounding boundary).
+  const [whole, fraction = ''] = raw.split('.')
+  const micros = BigInt(whole || '0') * 1_000_000n + BigInt(fraction.slice(0, 6).padEnd(6, '0'))
+  if (micros > BigInt(Number.MAX_SAFE_INTEGER)) return null
+  const amount = Number(micros) / 1e6
+  return amount <= cross.withdrawableUsdc ? amount : null
+}
+
+function previews(accounts: Account[]) {
+  const rows: Array<WalletPerpPosition & { notional: number }> = []
+  let positionCount = 0
+  for (const account of accounts) {
+    for (const position of account.positions) {
+      const base = lots(position.basePositionLots)
+      if (!base) continue
+      positionCount++
+      const symbol = asStringTrimmed(position.symbol)
+      const units = decimal(position.basePositionUnits)
+      if (!symbol || !units || (units < 0) !== (base < 0n)) continue
+      const value = decimal(account.margin?.positions?.[symbol]?.positionValue?.ui)
+      const notional = Math.abs(value ?? 0)
+      const valueLots = Math.round(Math.sign(units) * notional * 1e6)
+      const quote = lots(position.virtualQuotePositionLots)
+      const pnl = value !== null && Number.isSafeInteger(valueLots) && quote !== null
+        ? Number(BigInt(valueLots) + quote) / 1e6
+        : null
+      rows.push({ symbol, size: Math.abs(units), unrealizedPnlUsd: Number.isFinite(pnl) ? pnl : null, notional })
+    }
+  }
+  rows.sort((a, b) => b.notional - a.notional)
+  return { positionCount, positions: rows.map(({ notional: _, ...position }) => position) }
+}
+
+export function projectPhoenixSummary(state: Discovery, authority: string): PhoenixSummary {
+  check(state.authority === authority && state.traderPdaIndex === 0, 'ACCOUNT_MISMATCH')
+  check(Number.isSafeInteger(state.head) && state.head > 0, 'STALE_SNAPSHOT')
+  if (state.status === 'unregistered') {
+    check(!('accounts' in state), 'INCOMPLETE_ACCOUNTS')
+    return {
+      equityUsd: 0, collateralUsd: null, quoteCollateralUsdc: 0, availableMarginUsd: 0,
+      withdrawableUsdc: 0, unrealizedPnlUsd: 0, positionCount: 0, positions: [],
+    }
+  }
+  check('accounts' in state && (state.status === 'ready' || state.status === 'restricted'), 'INCOMPLETE_ACCOUNTS')
+  fresh(state.slot, state.head)
+  const { accounts, equityUsd } = state
+  const cross = accounts.find((a) => a.subaccountIndex === 0)
+  check(cross && new Set(accounts.map((a) => a.subaccountIndex)).size === accounts.length, 'INCOMPLETE_ACCOUNTS')
+  check(Number.isFinite(equityUsd) && accounts.every((a) => Number.isFinite(a.equityUsd)), 'INCOMPLETE_ACCOUNTS')
+
+  let quote: bigint | null = 0n
+  let pnl: number | null = 0
+  for (const account of accounts) {
+    const balance = lots(account.collateral)
+    quote = quote === null || balance === null ? null : quote + balance
+    const unrealized = decimal(account.margin?.unrealizedPnl?.ui)
+    pnl = pnl === null || unrealized === null ? null : pnl + unrealized
+  }
+  const collateral = quote === null ? null : Number(quote) / 1e6
+  return {
+    equityUsd,
+    collateralUsd: null,
+    quoteCollateralUsdc: Number.isFinite(collateral) ? collateral : null,
+    availableMarginUsd: Number.isFinite(cross.availableMarginUsd) ? cross.availableMarginUsd : null,
+    withdrawableUsdc: withdrawable(state, cross),
+    unrealizedPnlUsd: Number.isFinite(pnl) ? pnl : null,
+    ...previews(accounts),
+  }
+}
+
+export function createPhoenixVenue(upstream: PhoenixUpstream, read = discover) {
   return {
     id: 'phoenix',
-    /** @throws when the upstream trader-state call fails (the service maps it to `unavailable`). */
     async fetch({ solana }: WalletFetchContext): Promise<AppSummary<PhoenixSummary>> {
       if (!solana) return notConnectedApp()
-
-      // The same reader the routes serve; pdaIndex 0 is the primary account,
-      // matching the phone's fetchPhoenixTraderState default.
-      const result = await getPhoenixTraderState(upstream, solana, '0')
-      if (result.status !== 200) {
-        throw new Error(`Phoenix trader state unavailable (${result.status}): ${result.body.error}`)
-      }
-
-      const traders = result.body.traders
-        .map(asRecord)
-        .filter((record): record is PhoenixTraderRecord => record !== null)
-      // A successful lookup with no trader records is a legitimate $0 — the
-      // same reading `sumPhoenixPortfolioValue` documents and the phone's
-      // Wallet row shows. Literal zeros, not `accountSummary([])`'s nulls.
-      if (traders.length === 0) {
-        return {
-          status: 'ok',
-          valueUsd: 0,
-          summary: { equityUsd: 0, collateralUsd: 0, unrealizedPnlUsd: 0, positionCount: 0, positions: [] },
-        }
-      }
-
-      // Same totals the phone sums (portfolioValue, collateralBalance,
-      // effectiveCollateral, unrealizedPnl) via the shared helpers.
-      const summary = accountSummary(traders)
-      const valueUsd = sumPhoenixPortfolioValue(traders)
-      // Traders exist but none reported a parseable portfolioValue: the phone
-      // throws here too, so the service answers `unavailable`.
-      if (valueUsd === null) throw new Error('Phoenix value unavailable')
-
-      const positions = toPositions(traders)
-
-      return {
-        status: 'ok',
-        valueUsd,
-        summary: {
-          equityUsd: valueUsd,
-          collateralUsd: summary.collateralBalance,
-          unrealizedPnlUsd: summary.unrealizedPnl,
-          positionCount: positions.length,
-          positions,
-        },
+      try {
+        const summary = projectPhoenixSummary(await read(upstream, solana, 'wallet'), solana)
+        return { status: 'ok', valueUsd: summary.equityUsd, summary }
+      } catch {
+        // The summary service logs venue errors. Keep SDK payloads and identifiers out.
+        throw new Error('Phoenix account unavailable')
       }
     },
   } satisfies WalletVenue
