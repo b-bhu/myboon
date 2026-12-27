@@ -107,6 +107,7 @@ export const AppView = memo(function AppView({
   selectedSpotMint,
   selectedSpotAssetKey,
   onOpenSpotMint,
+  onSelectSpotHolding,
   onCloseSpotToken,
   onMoveFromSpot,
   onSendFromSpot,
@@ -138,6 +139,7 @@ export const AppView = memo(function AppView({
   selectedSpotMint?: string | null;
   selectedSpotAssetKey?: string | null;
   onOpenSpotMint?: (mint: string) => void;
+  onSelectSpotHolding?: (item: Holding) => void;
   onCloseSpotToken?: () => void;
   onMoveFromSpot?: (holding: Holding) => void;
   onSendFromSpot?: () => void;
@@ -341,6 +343,7 @@ export const AppView = memo(function AppView({
               solana={solana}
               mint={selectedSpotMint}
               assetKey={selectedSpotAssetKey ?? undefined}
+              onSelectHolding={onSelectSpotHolding}
               holdings={holdings}
               holdingsLoading={holdingsLoading}
               hidden={hidden}

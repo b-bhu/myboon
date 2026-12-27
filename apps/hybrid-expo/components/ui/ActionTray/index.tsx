@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AccessibilityInfo,
   Animated,
@@ -23,7 +23,12 @@ import Motion, {
 } from "react-native-reanimated";
 import { tokens } from "@/theme";
 
+// Inline pickers share their containing tray's Back owner.
+export const TrayBackHandledByParent = createContext(false);
+
 export type ActionTrayProps = {
+  backHandledByParent?: boolean;
+  selectionId?: number;
   walletDock?: {
     amountForm?: boolean;
     onBack?: () => void;
@@ -63,7 +68,7 @@ export function ActionTray({
   dismissEntry,
   title,
   onDismiss,
-  children,
+  children: content,
   above,
   footer,
   locked = false,
@@ -72,6 +77,8 @@ export function ActionTray({
   scrollable = true,
   restoreFocusRef,
   keyboardHandledByParent = false,
+  backHandledByParent = false,
+  selectionId,
 }: ActionTrayProps) {
   const insets = useSafeAreaInsets();
   const { height: windowHeight, width } = useWindowDimensions();
@@ -169,7 +176,7 @@ export function ActionTray({
   }, [bound, reduced, restoreFocusRef, translateY, visible]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || backHandledByParent) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (Keyboard.isVisible()) {
         Keyboard.dismiss();
@@ -183,20 +190,22 @@ export function ActionTray({
       return true;
     });
     return () => subscription.remove();
-  }, [visible, entering, dismissEntry]);
+  }, [visible, entering, dismissEntry, backHandledByParent]);
 
   const [dragHeight, setDragHeight] = useState<number | null>(null);
   const area = useRef(windowHeight);
   const panel = useRef(0);
   const fitted = useRef(0);
   const origin = useRef(0);
+  const dragSelection = useRef<number | null>(null);
   const pulling = walletDock?.pulledHeight;
   const directHeight = pulling ?? dragHeight;
   const dock = useRef(walletDock);
   dock.current = walletDock;
   useEffect(() => {
     setDragHeight(null);
-  }, [visible, title, locked]);
+    dragSelection.current = null;
+  }, [visible, title, locked, selectionId]);
   const pan = useMemo(
     () =>
       PanResponder.create({
@@ -207,8 +216,10 @@ export function ActionTray({
           Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
         onPanResponderGrant: () => {
           origin.current = panel.current;
+          dragSelection.current = selectionId ?? null;
         },
         onPanResponderMove: (_, gesture) => {
+          if (selectionId !== undefined && dragSelection.current !== selectionId) return;
           if (dock.current) {
             if (!lockedRef.current)
               setDragHeight(Math.min(area.current, Math.max(104, origin.current - gesture.dy)));
@@ -217,6 +228,8 @@ export function ActionTray({
           if (!locked && !swap) translateY.setValue(Math.max(0, gesture.dy));
         },
         onPanResponderRelease: (_, gesture) => {
+          if (selectionId !== undefined && dragSelection.current !== selectionId) return;
+          dragSelection.current = null;
           if (dock.current) {
             setDragHeight(null);
             if (lockedRef.current) return;
@@ -237,6 +250,7 @@ export function ActionTray({
             }).start();
         },
         onPanResponderTerminate: () => {
+          dragSelection.current = null;
           if (dock.current) {
             setDragHeight(null);
             return;
@@ -247,10 +261,13 @@ export function ActionTray({
           }).start();
         },
       }),
-    [locked, translateY, swap],
+    [locked, translateY, swap, selectionId],
   );
 
   if (!visible) return null;
+  const children = backHandledByParent
+    ? <TrayBackHandledByParent.Provider value>{content}</TrayBackHandledByParent.Provider>
+    : content;
   if (swap || walletDock) {
     const Host = walletDock ? Motion.View : View;
     const exit =

@@ -20,7 +20,7 @@ function load(defer?: (() => void)[]) {
       esModuleInterop: true,
     },
   }).outputText;
-  const exports: { ActionTray?: React.ComponentType<any> } = {};
+  const exports: { ActionTray?: React.ComponentType<any>; TrayBackHandledByParent?: React.Context<boolean> } = {};
   let back: (() => boolean) | undefined;
   let backRegistrations = 0;
   let pan: any;
@@ -66,7 +66,7 @@ function load(defer?: (() => void)[]) {
       addEventListener: (_: string, fn: () => boolean) => {
         backRegistrations += 1;
         back = fn;
-        return { remove() {} };
+        return { remove() { if (back === fn) back = undefined; } };
       },
     },
     Keyboard: {
@@ -137,6 +137,7 @@ function load(defer?: (() => void)[]) {
   return {
     keyboard,
     Component: exports.ActionTray!,
+    backContext: exports.TrayBackHandledByParent!,
     get back() {
       return back;
     },
@@ -236,6 +237,29 @@ test("ActionTray keeps Back registration stable and reads the latest lock and di
   assert.equal(l.backRegistrations, 1);
   await act(async () => r.unmount());
 });
+test("Wallet opts the tray and its inline picker out of Back without changing other trays", () => {
+  const l = load();
+  const handlers: boolean[] = [];
+  function Picker() {
+    handlers.push(React.useContext(l.backContext));
+    return null;
+  }
+  const tray = (handled = false) => React.createElement(l.Component, {
+    visible: true, title: "Move", walletDock: { expanded: false, setExpanded() {} },
+    onDismiss() {}, backHandledByParent: handled,
+  }, React.createElement(Picker));
+  let tree!: ReturnType<typeof create>;
+  act(() => { tree = create(tray(true)); });
+  assert.equal(handlers.at(-1), true);
+  assert.equal(l.backRegistrations, 0);
+  act(() => tree.update(tray()));
+  assert.equal(handlers.at(-1), false);
+  assert.equal(l.back?.(), true);
+  act(() => tree.update(tray(true)));
+  assert.equal(l.back, undefined);
+  act(() => tree.unmount());
+});
+
 test("ActionTray accepts interrupted visibility changes and settles at latest target", async () => {
   const l = load();
   let r: any;
@@ -427,6 +451,34 @@ test("Wallet dock follows the drag, cancels to fit, expands, and respects a mid-
  assert.equal(closed,0);
  assert.equal(panel().props.style.height,undefined);
  act(()=>tree.unmount());
+});
+
+test("a cancelled or superseded Wallet drag cannot dismiss the next selection", () => {
+  const l = load();
+  let closed = 0;
+  let tree!: ReturnType<typeof create>;
+  const render = (selectionId: number) => (
+    <l.Component visible selectionId={selectionId} title="Move" onDismiss={() => closed++}
+      walletDock={{ expanded: false, setExpanded() {} }} />
+  );
+  act(() => { tree = create(render(1)); });
+  const saved = l.pan;
+  const release = () => saved.onPanResponderRelease({}, { dy: 500, vy: 1 });
+  act(() => {
+    saved.onPanResponderGrant();
+    saved.onPanResponderTerminate();
+    release();
+    saved.onPanResponderGrant();
+  });
+  act(() => tree.update(render(2)));
+  act(release);
+  assert.equal(closed, 0);
+  act(() => {
+    l.pan.onPanResponderGrant();
+    l.pan.onPanResponderRelease({}, { dy: 500, vy: 1 });
+  });
+  assert.equal(closed, 1);
+  act(() => tree.unmount());
 });
 
 test("Wallet Swap keeps one mounted form through keypad and picker focus and Back", () => {

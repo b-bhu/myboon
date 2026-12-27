@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { TrayBackHandledByParent } from '@/components/ui/ActionTray';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   BackHandler,
   useWindowDimensions,
@@ -36,14 +37,16 @@ export function InlinePicker({
   search?: ReactNode;
   scrolling?: boolean;
 }) {
+  const backHandled = useContext(TrayBackHandledByParent);
   useEffect(() => {
+    if (backHandled) return;
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
       if (Keyboard.isVisible()) Keyboard.dismiss();
       else onClose();
       return true;
     });
     return () => listener.remove();
-  }, [onClose]);
+  }, [backHandled, onClose]);
   return (
     <Animated.View
       entering={FadeIn.duration(150).reduceMotion(ReduceMotion.System)}

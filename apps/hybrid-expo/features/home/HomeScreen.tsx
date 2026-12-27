@@ -378,7 +378,8 @@ export default function HomeScreen() {
       </View>
 
       <View style={[styles.destination, destination !== 'wallet' && styles.hiddenDestination]}>
-        <HomeWalletOverview key={identity}
+        {/* Keep protected panels mounted while the same owner resolves a deposit account. */}
+        <HomeWalletOverview key={JSON.stringify([walletAddress, evm.address])}
           portfolioSummary={projection.summary}
           legacyFunded={projection.legacyFunded}
           resolving={!summaryEvm && polymarket.isLoading} onWalletEntry={setEntry}

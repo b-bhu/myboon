@@ -24,13 +24,13 @@ import { tokenName } from './HeldTokens';
 
 export type AssetActions = {
   selection: AssetSelection | null;
-  select: (selection: AssetSelection | null) => void;
+  select: (selection: AssetSelection | null) => boolean | void;
   active: boolean;
   owner: string;
   solanaConnected: boolean;
   swap: (mint: string) => void;
   move: (item: Holding) => void;
-  rememberLiquidity: () => void;
+  openLiquidity: (push: () => void) => void;
   transfer: (mode: 'send' | 'receive') => void;
 };
 type Props = SourceContext & {
@@ -86,11 +86,13 @@ export function useAssetTray(props: Props) {
       current.current = null;
     };
   });
-  function change(next: AssetSelection | null) {
+  function claim() {
     if (current.current !== frame) return false;
     current.current = null;
-    select(next);
     return true;
+  }
+  function change(next: AssetSelection | null) {
+    return claim() && select(next) !== false;
   }
   const open = (item: Holding) => {
     if (!actions.active || selection) return;
@@ -130,7 +132,9 @@ export function useAssetTray(props: Props) {
       ? () => change({ ...selection, venue: selection.previous ?? null, previous: null, liquidity: false })
       : undefined;
   const submit = (mode: WalletActionMode) => {
-    if (!state?.enabled || !state.actions.includes(mode) || !change(null)) return;
+    // The destination replaces the asset in one transition. Dismissing first
+    // would retire this handoff before its exact source reaches the panel.
+    if (!state?.enabled || !state.actions.includes(mode) || !claim()) return;
     if (group?.id === 'phoenix' || group?.id === 'polymarket') props.openMove({ from: group.id });
     else if (wallet && group?.id === 'spot') {
       if (mode === 'move') actions.move(wallet);
@@ -156,11 +160,10 @@ export function useAssetTray(props: Props) {
       !change(null)
     )
       return;
-    actions.rememberLiquidity();
-    router.push({
+    actions.openLiquidity(() => router.push({
       pathname: '/markets/meteora/positions',
       params: { poolAddress, positionAddress, action: 'manage' },
-    });
+    }));
   };
 
   const liquidity = selection.liquidity && group?.id === 'meteora';
