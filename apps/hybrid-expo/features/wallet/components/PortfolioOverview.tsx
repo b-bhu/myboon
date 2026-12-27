@@ -142,15 +142,19 @@ export function PortfolioOverview({
     bump((n) => n + 1);
   }
   const { grid = [], latest, delta, incomplete, size, attribution } = market.series ?? {};
-  const times = grid.map((p) => p.time);
+  // A single close still has a full grid of gaps. Removing the scrub targets
+  // resets the shared cursor even if the range and UTC window did not change.
+  const hasChart = (size ?? 0) > 1;
+  const times = hasChart ? grid.map((p) => p.time) : [];
   const scrubber = useTimeScrubber({
     times,
     width: width - 32,
     bounds: { start: times[0] ?? 0, end: times.at(-1) ?? 0 },
     resetKey: period,
   });
-  const point = grid.find((p) => p.time === scrubber.selectedTime) ?? latest;
-  const inspecting = scrubber.selectedTime !== null;
+  const selected = hasChart ? grid.find((p) => p.time === scrubber.selectedTime) : undefined;
+  const inspecting = !!selected;
+  const point = selected ?? latest;
   const baseline = grid[0]?.value;
   const comparison = !inspecting
     ? delta
@@ -309,10 +313,10 @@ export function PortfolioOverview({
         </Animated.View>
       </Animated.View>
       <Animated.View
-        style={[{ height: plotHeight, justifyContent: 'center' }, size && size > 1 ? morph : fade]}
+        style={[{ height: plotHeight, justifyContent: 'center' }, hasChart ? morph : fade]}
         onLayout={(e) => place(e.nativeEvent.layout.y)}
       >
-        {size && size > 1 ? (
+        {hasChart ? (
           <Trace
             label={'SOL price in USD · ' + period + ' · Latest close ' + latestClose}
             data={grid}
@@ -430,7 +434,7 @@ function ActionOverview({
             <Text style={styles.label}>SOL price</Text>
             <Text style={[styles.price, { marginLeft: 'auto' }]}>{usd(latest.value!)}</Text>
           </View>
-          {grid.length > 1 && (
+          {(quote?.size ?? 0) > 1 && (
             <View style={{ flex: 1, maxHeight: Math.min(height * 0.13, 128) }}>
               <Trace data={grid} {...scrub} trend={trend} label="SOL price in USD" />
             </View>

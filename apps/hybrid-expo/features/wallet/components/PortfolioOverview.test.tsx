@@ -119,7 +119,7 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   const text = () => JSON.stringify(tree.toJSON());
   const trace = () => tree.root.findByType('Trace' as never).props;
   const retry = () => tree.root.findByProps({ label: 'Retry' }).props;
-  const checkPreview = async (balance: string, price?: string) => {
+  const checkPreview = async (balance: string, price?: string, chart = !!price) => {
     await act(async () => { if (action) action.update(preview); else action = create(preview); });
     await act(async () => action.root.findByProps({ pointerEvents: 'none' }).props.onLayout({
       nativeEvent: { layout: { height: 180, width: dimensions.width } },
@@ -127,7 +127,7 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
     const labels = action.root.findAllByType('Text' as never).map((n) => n.props.children);
     assert.ok(labels.includes(balance));
     assert.equal(labels.includes('SOL price'), price !== undefined);
-    assert.equal(action.root.findAllByType('Trace' as never).length, price ? 1 : 0);
+    assert.equal(action.root.findAllByType('Trace' as never).length, chart ? 1 : 0);
     if (price) assert.ok(labels.includes(price));
   };
   const choose = async (p: string) =>
@@ -252,6 +252,27 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   Object.assign(dimensions, { width: 390, height: 844, fontScale: 1 });
   const refresh = async (refreshKey: number) => act(async () =>
     tree.update(React.createElement(PortfolioOverview, { ...props, refreshKey })));
+  // A one-close response can retain the full UTC grid but must retire its cursor.
+  const retryWithOneClose = async (series: typeof sample, nextRefresh: number) => {
+    await act(async () => trace().previous());
+    assert.ok(labels().includes('Gap'));
+    const oldSelection = new Date(trace().selectedTime).toLocaleString();
+    await act(async () => retry().onPress());
+    const only = { ...series.points[0], close: 990 };
+    await act(async () => pending.at(-1)!.finish(ok({ ...series, points: [only] })));
+    assert.ok(labels().includes('$990.00'));
+    assert.ok(labels().includes(new Date(only.time).toLocaleString()));
+    assert.ok(!labels().includes(oldSelection));
+    assert.ok(!labels().includes('Gap'));
+    assert.doesNotMatch(text(), /As of|Retry/);
+    assert.equal(tree.root.findAllByType('Trace' as never).length, 0);
+    assert.equal(labels().filter((s) => s === 'Powered by CoinGecko API').length, 1);
+    await checkPreview('Stale · $1470.28', '$990.00', false);
+    await refresh(nextRefresh);
+    await act(async () => pending.at(-1)!.finish(ok(series)));
+    assert.equal(trace().selectedTime, null);
+    assert.ok(labels().includes('$' + series.points.at(-1)!.close.toFixed(2)));
+  };
   await refresh(2);
   await checkPreview('Stale · $1470.28', '$103.00');
   await act(async () => pending.at(-1)!.finish(missing));
@@ -261,12 +282,16 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   await act(async () => trace().end());
   assert.ok(labels().includes('$103.00'));
   await checkPreview('Stale · $1470.28');
+  await retryWithOneClose(sample, 3);
+  assert.ok(labels().includes('+5.00%'));
+  await refresh(4);
+  await act(async () => pending.at(-1)!.finish(missing));
   await act(async () => retry().onPress());
   await act(async () => pending.at(-1)!.finish(ok({ ...sample, points: [] })));
   assert.ok(labels().includes('No SOL prices available'));
-  assert.doesNotMatch(text(), /103.00|As of|Retry/);
+  assert.doesNotMatch(text(), /103.00|105.00|As of|Retry/);
   await checkPreview('Stale · $1470.28');
-  assert.equal(holdingsRetries, 2);
+  assert.equal(holdingsRetries, 4);
   await choose('All');
   await act(async () => pending.at(-1)!.finish(missing));
   assert.ok(labels().includes('Couldn’t load SOL price'));
@@ -293,6 +318,10 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   assert.equal(trace().trend, '#EF476F');
   assert.ok(labels().includes('-33.33%'));
   await checkPreview('Stale · $1470.28', '$100.00');
+  await refresh(5);
+  await act(async () => pending.at(-1)!.finish(missing));
+  await retryWithOneClose(month, 6);
+  assert.ok(labels().includes('-33.33%'));
   await choose('3M');
   await checkPreview('Stale · $1470.28');
   await act(async () =>
