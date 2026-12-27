@@ -180,8 +180,11 @@ export function WalletTokenPicker({
   const current = pay ? c.inputToken : c.outputToken;
   const opposite = (pay ? c.outputToken : c.inputToken).address;
   const query = c.tokenQuery.trim();
-  const failed = pay ? !!c.balancesError : c.tokenError;
-  const loading = pay ? !c.balancesResolved : c.tokenLoading;
+  // Balance retries retain the old error until the request settles. Treat that
+  // interval as loading, then allow another attempt even for the same error.
+  const [balanceRetry, setBalanceRetry] = useState({ pending: false });
+  const failed = pay ? !!c.balancesError && !balanceRetry.pending : c.tokenError;
+  const loading = pay ? !c.balancesResolved || balanceRetry.pending : c.tokenLoading;
   const enabled = c.pickerActive !== false && !c.interactionBusy && !c.tradeInteractionBusy;
   const remote = !pay && !failed && !loading && c.tokenResultsFor === query ? c.tokenResults : null;
   const held = c.heldTokens;
@@ -195,7 +198,11 @@ export function WalletTokenPicker({
   );
   // A result can disappear during a touch, then return with different metadata.
   // Native callbacks must still belong to this exact page and account.
-  const visit = useMemo(() => ({ scope, results, limit, enabled }), [scope, results, limit, enabled]);
+  const visit = useMemo(
+    () => ({ scope, results, limit, enabled, failed, loading, balanceRetry }),
+    [scope, results, limit, enabled, failed, loading, balanceRetry],
+  );
+  const retried = useRef<typeof visit | null>(null);
   const live = useRef<typeof visit | null>(null);
   const changingQuery = useRef(false);
   const valid = () => live.current === visit && visit.enabled && !changingQuery.current;
@@ -255,6 +262,16 @@ export function WalletTokenPicker({
       })?.token ?? null
     );
   }
+  function retry() {
+    if (!valid() || !failed || retried.current === visit) return;
+    retried.current = visit;
+    if (!pay) return c.retryTokenSearch();
+    const attempt = { pending: true };
+    setBalanceRetry(attempt);
+    void c.retryBalances().catch(() => {}).finally(() => {
+      setBalanceRetry(current => current === attempt ? { pending: false } : current);
+    });
+  }
   function measureCard(token: SwapToken) {
     if (!valid()) return;
     const node = nodes.current.get(token.address);
@@ -312,7 +329,7 @@ export function WalletTokenPicker({
       {failed ? (
         <Pressable
           accessibilityRole="button"
-          onPress={() => valid() && (pay ? void c.retryBalances().catch(() => {}) : c.retryTokenSearch())}
+          onPress={retry}
         >
           <Text style={styles.link}>Couldn’t load tokens · Retry</Text>
         </Pressable>

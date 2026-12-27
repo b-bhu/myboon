@@ -147,9 +147,9 @@ function load(handled = false, width = 390, fontScale = 1) {
     tokenQuery: '',
     tokenResults: [B],
     tokenResultsFor: '',
-    tokenError: null,
+    tokenError: false,
     tokenLoading: false,
-    balancesError: null,
+    balancesError: null as string | null,
     balancesResolved: true,
     setTokenQuery: () => {},
     selectToken: (token: SwapToken) => { picked.push(token); selected.push(token.address); },
@@ -586,3 +586,59 @@ test('query change blocks a pending touch immediately and fresh discovery can se
   assert.equal(p.picked[0], B);
   act(() => p.tree().unmount());
 });
+
+for (const side of ['input', 'output']) {
+  test(side + ' retires Retry during loading and accepts one press per failure', async () => {
+    const p = load();
+    const c = p.controller;
+    const pay = side === 'input';
+    const calls: string[] = [];
+    let reject!: () => void;
+    c.pickerSide = side;
+    c.retryBalances = () => new Promise<void>((_, fail) => {
+      calls.push('input');
+      reject = () => fail(new Error('offline'));
+    });
+    c.retryTokenSearch = () => { calls.push('output'); };
+    const fail = () => {
+      c.balancesResolved = !pay;
+      c.balancesError = pay ? 'offline' : null;
+      c.tokenLoading = false;
+      c.tokenError = !pay;
+    };
+    const loading = () => {
+      c.balancesError = null;
+      c.tokenLoading = !pay;
+      c.tokenError = false;
+      p.rerender();
+    };
+    const retry = () => p.tree().root.findAllByType('Pressable' as never)
+      .find(n => n.findAllByType('Text' as never).some(t => t.children.join('').includes('Retry')))!.props.onPress;
+    fail();
+    p.mount();
+    const old = retry();
+    loading();
+    assert.ok(p.visible().includes('Searching…'));
+    act(() => old());
+    assert.deepEqual(calls, []);
+    fail();
+    p.rerender();
+    const current = retry();
+    act(() => { old(); current(); current(); });
+    assert.deepEqual(calls, [side]);
+    if (pay) {
+      assert.ok(p.visible().includes('Searching…'));
+      await act(async () => reject());
+    } else {
+      loading();
+      fail();
+      p.rerender();
+    }
+    act(() => current());
+    assert.deepEqual(calls, [side]);
+    act(() => retry()());
+    assert.deepEqual(calls, [side, side]);
+    if (pay) await act(async () => reject());
+    act(() => p.tree().unmount());
+  });
+}
