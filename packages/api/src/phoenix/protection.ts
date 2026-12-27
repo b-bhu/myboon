@@ -1,3 +1,4 @@
+import { exitSlippageBps } from './sdk.js'
 import type { ProtectionMark } from './upstream.js'
 import {
   Direction,
@@ -120,7 +121,7 @@ export function entry(i: Intent, m: ExchangeMarketSnapshot, top: number) {
         if (active) {
           check(beyond(decimal(verifiedMark(mark, i.symbol, head))), 'EXIT_MARK')
         }
-        const toleranceBps = tp ? 25 : 1000
+        const toleranceBps = tp ? exitSlippageBps.tp : exitSlippageBps.sl
         check(!buy || trigger > 1n, 'PRICE_RANGE')
         const bound = executionPriceFromSlippageBps(ticks(trigger), buy ? Side.Ask : Side.Bid, toleranceBps)
         // Trigger and execution notional must both fit signed quote lots.

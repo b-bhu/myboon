@@ -36,6 +36,7 @@ export type State = {
   stage: 'loading' | 'blocked' | 'editing' | 'ready' | 'building' | 'signing';
   outcome?: 'sending' | 'confirming' | 'placed' | 'failed' | 'unknown';
   remainingLots?: number;
+  closeSnapshot?: Snapshot;
   checkExits?: boolean;
   error?: string;
   notice?: string;
@@ -337,7 +338,7 @@ export class Session {
           !snapshot.pending &&
           (remainingLots !== Math.abs(Number(close.positionLots)) || attempt >= 2)
         ) {
-          this.update({ outcome: 'placed', remainingLots });
+          this.update({ outcome: 'placed', remainingLots, closeSnapshot: snapshot });
           return;
         }
         this.update({ remainingLots });

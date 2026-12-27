@@ -1,14 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useWallet } from '@/hooks/useWallet';
-import { call, client, tradeConnection } from '../trade/client';
-import {
-  DeliveryUnknown,
-  finalizedUpdates,
-  signAndDispatch,
-  type Envelope,
-  type Sign,
-} from '../trade/execution';
-import type { Order } from './model';
+import { call } from '../trade/client';
+import { profileClient } from './actionClient';
+import { profileReceipts, reconcileProfileAction, submitProfileAction } from './profileActions';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import type { Envelope, Sign } from '../trade/execution';
+import type { Order, Markets } from './model';
 
 type Built = Envelope & {
   account: { authority: string; traderPdaIndex: number; traderSubaccountIndex: number };
@@ -25,7 +22,13 @@ function target(o: Order) {
   };
 }
 
-export function useCancelLimit(owner: string, refresh: () => void, visible: boolean) {
+export function useCancelLimit(
+  owner: string,
+  refresh: () => void,
+  visible: boolean,
+  markets: Markets,
+  epoch: number,
+) {
   const wallet = useWallet();
   const [running, setRunning] = useState<string>();
   const [message, report] = useState('');
@@ -39,60 +42,86 @@ export function useCancelLimit(owner: string, refresh: () => void, visible: bool
     };
   }, [available]);
 
+  const [recoveryMessage, notify] = useState('');
+  const [recovering, setRecovering] = useState(false);
+  const latest = useRef({ markets, refresh, connection: wallet.connection });
+  useLayoutEffect(() => {
+    latest.current = { markets, refresh, connection: wallet.connection };
+  });
+  useLayoutEffect(() => {
+    if (!available) return;
+    let current = true;
+    async function resume() {
+      const store = profileReceipts(AsyncStorage, owner);
+      const pending = await store.load();
+      if (!current || !pending || lock.current) return;
+      setRecovering(true);
+      notify(pending.kind === 'cancel' ? 'Checking your cancellation…' : 'Checking TP/SL…');
+      const ctx = profileClient(
+        owner,
+        latest.current.connection,
+        () => current,
+        () => latest.current.markets,
+      );
+      const status = await reconcileProfileAction(ctx, pending);
+      if (!current) return;
+      notify(status);
+      const remaining = await store.load();
+      if (current && !remaining) latest.current.refresh();
+    }
+    void resume()
+      .catch(() => {
+        if (current) notify('Unable to check your last request. Pull to refresh.');
+      })
+      .finally(() => {
+        if (current) setRecovering(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [owner, available, epoch]);
+
   async function cancel(o: Order) {
-    if (!active.current || lock.current || o.exit || o.state !== 'active') return;
+    if (!active.current || recovering || lock.current || o.exit || o.state !== 'active') return;
     lock.current = true;
     setRunning(o.key);
     report('');
-    let signature = '';
+    notify('');
+    let sent = false;
     try {
       const selected = target(o);
-      const built = await call<Built>('cancel', { authority: owner, ...selected });
-      if (
-        built.account?.authority !== owner ||
-        built.account.traderPdaIndex !== 0 ||
-        built.account.traderSubaccountIndex !== o.child ||
-        Object.entries(selected).some(
-          ([key, value]) => built.cancellation?.[key as keyof typeof selected] !== value,
-        )
-      )
-        throw Error('Order details changed. Refresh your orders.');
-      const rpc = tradeConnection(wallet.connection);
-      await signAndDispatch(
-        built,
+      const ctx = profileClient(
         owner,
-        rpc,
-        wallet.signTransaction as Sign,
+        wallet.connection,
         () => active.current,
-        async () => {},
-        (sig) => {
-          signature = sig;
+        () => latest.current.markets,
+      );
+      const message = await submitProfileAction(
+        ctx,
+        { kind: 'cancel', subaccountIndex: o.child, symbol: o.symbol, orderSequenceNumber: o.id },
+        async () => {
+          const built = await call<Built>('cancel', { authority: owner, ...selected });
+          if (
+            built.account?.authority !== owner ||
+            built.account.traderPdaIndex !== 0 ||
+            built.account.traderSubaccountIndex !== o.child ||
+            Object.entries(selected).some(
+              ([key, value]) => built.cancellation?.[key as keyof typeof selected] !== value,
+            )
+          )
+            throw Error('Order details changed. Refresh your orders.');
+          return built;
         },
-      ).catch((error) => {
-        if (!(error instanceof DeliveryUnknown)) throw error;
-      });
-      report('Cancellation submitted. Checking the remaining order…');
-      const api = client(owner, o.symbol);
-      for await (const state of finalizedUpdates(
-        rpc,
-        built.expiry,
-        () => api.read(signature),
-        () => active.current,
-      )) {
-        if (state.authority !== owner || state.traderPdaIndex !== 0) break;
-        if (state.confirmation === 'failed') {
-          report('Cancellation failed. Check the remaining order.');
-          return;
-        }
-        if (state.confirmation === 'finalized' && !state.pending) {
-          report('Cancellation transaction finalized. Check orders and any fills.');
-          return;
-        }
-      }
-      report('Cancellation not confirmed. Check orders and fills.');
+        wallet.signTransaction as Sign,
+        () => {
+          sent = true;
+          report('Cancellation submitted. Checking the remaining order…');
+        },
+      );
+      report(message);
     } catch (error) {
       report(
-        signature
+        sent
           ? 'Cancellation unverified. Check orders and fills before retrying.'
           : error instanceof Error
             ? error.message
@@ -104,5 +133,5 @@ export function useCancelLimit(owner: string, refresh: () => void, visible: bool
       refresh();
     }
   }
-  return { cancel, running, available, message };
+  return { cancel, running, available: available && !recovering, message, recoveryMessage };
 }

@@ -273,7 +273,7 @@ test('Phoenix cards use live position triggers, direction, accessible prices, an
   let moves = 0;
   let renderer!: ReturnType<typeof create>;
   await act(async () => {
-    renderer = create(React.createElement(PerpCards, { solana: 'solana-1', locked: false, move: () => moves++ }));
+    renderer = create(React.createElement(PerpCards, { solana: 'solana-1', locked: false, canMove: true, move: () => moves++ }));
   });
   const ranges = renderer.root.findAllByType('RangeIndicator' as never);
   assert.equal(ranges.length, 7, 'there is no six-position cap');
