@@ -1,4 +1,9 @@
-import { address, createSolanaRpc } from '@solana/kit'
+import {
+  address,
+  createSolanaRpc,
+  isSolanaError,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED as RPC_BEHIND,
+} from '@solana/kit'
 import {
   decodeConditionalOrderCollection,
   PHOENIX_PROGRAM_ADDRESS,
@@ -35,16 +40,23 @@ export type Evidence = {
 
 // Rise 0.16.2 ConditionalOrderCollection codec includes the 8-byte discriminator.
 export const collectionBytes = (capacity: number) => 96 + 112 * capacity
-export async function collectionState(rpc: Rpc, trader: string, key: string, slot: number) {
-  const info = await rpc
-    .getAccountInfo(address(key), {
-      encoding: 'base64',
-      commitment: 'confirmed',
-      minContextSlot: BigInt(slot),
-    })
-    .send()
-  fresh(Number(info.context.slot), slot)
-  check(Number(info.context.slot) >= slot, 'STALE_SNAPSHOT', 503)
+// Only a read-only rent estimate can omit the trader snapshot. All transaction
+// and coverage callers pin the minimum slot, even when retrying a lagging RPC.
+export async function collectionState(rpc: Rpc, trader: string, key: string, slot: number | null) {
+  const read = () => rpc.getAccountInfo(address(key), {
+    encoding: 'base64',
+    commitment: 'confirmed',
+    ...(slot === null ? {} : { minContextSlot: BigInt(slot) }),
+  }).send()
+  const info = await read().catch(async (error) => {
+    if (slot === null || !isSolanaError(error, RPC_BEHIND)) throw error
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    return read()
+  })
+  if (slot !== null) {
+    fresh(Number(info.context.slot), slot)
+    check(Number(info.context.slot) >= slot, 'STALE_SNAPSHOT', 503)
+  }
   if (info.value === null) return null
   check(info.value.owner === PHOENIX_PROGRAM_ADDRESS, 'CONDITIONAL_ACCOUNT_INVALID', 503)
   const bytes = Buffer.from(info.value.data[0], 'base64')

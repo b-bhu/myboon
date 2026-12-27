@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { checkExitSetup } from './exitSetup';
 import assert from 'node:assert/strict';
 import { protectedFixture as fixture, precision } from './fixtures';
 import { rows, type Listing } from './model';
@@ -13,6 +14,7 @@ import {
   request,
   verifyBuild,
   matches,
+  reviewCandidate,
 } from './exits';
 const markets = new Map(['X', 'Y'].map((s) => [s, { precision } as Listing]));
 for (const p of rows(fixture('A').accounts!, markets).positions) {
@@ -43,6 +45,15 @@ for (const p of rows(fixture('A').accounts!, markets).positions) {
       assert.ok(!matches(p, p, fields));
     }
     assert.ok(matches(p, p, before));
+    const next = { ...p, key: p.key + '1', sequence: p.sequence + '1' };
+    assert.equal(matches(p, next, before), false);
+    assert.equal(reviewCandidate(p, [next]), next);
+    assert.equal(reviewCandidate(p, [p, next]), undefined);
+    assert.equal(reviewCandidate(p, [{ ...next, entry: null }]), undefined);
+    assert.equal(reviewCandidate(p, [{ ...next, positionLots: '999' }]), undefined);
+    assert.equal(reviewCandidate(p, [{ ...next, child: 99 }]), undefined);
+    assert.equal(reviewCandidate(p, [{ ...next, long: !p.long }]), undefined);
+    assert.equal(reviewCandidate(p, [{ ...next, left: { ...next.left, price: null } }]), undefined);
     assert.ok(!matches(p, { ...p, positionLots: '999' }, before));
     assert.ok(!matches(p, undefined, before));
   });
@@ -78,4 +89,73 @@ test('TP/SL names only the selected actions and binds setup rent to the trader',
   };
   assert.equal(setupRent(info, 'A', 1), '26000000');
   assert.throws(() => setupRent(info, 'A', 0));
+});
+
+
+test('setup retries transient reads, captures the cause and accepts zero rent', async () => {
+  const logs: object[] = [];
+  const replies = [
+    Response.json({ code: 'RENT_UNAVAILABLE' }, { status: 503 }),
+    Response.json({
+      account: { authority: 'A', traderPdaIndex: 0, traderSubaccountIndex: 1 },
+      rentLamports: '0',
+    }),
+  ];
+  const rent = await checkExitSetup(
+    'A',
+    1,
+    new AbortController().signal,
+    async () => replies.shift()!,
+    (d) => logs.push(d),
+    async () => {},
+  );
+  assert.equal(rent, '0');
+  assert.equal(logs.length, 1);
+  assert.match(JSON.stringify(logs), /RENT_UNAVAILABLE/);
+});
+
+test('setup rejects mismatched accounts and permanent errors without retrying', async () => {
+  for (const reply of [
+    Response.json({ code: 'POSITION_CHANGED' }, { status: 409 }),
+    Response.json({ rentLamports: '0' }),
+  ]) {
+    let count = 0;
+    await assert.rejects(
+      checkExitSetup(
+        'A',
+        1,
+        new AbortController().signal,
+        async () => {
+          count++;
+          return reply;
+        },
+        () => {},
+        async () => {},
+      ),
+    );
+    assert.equal(count, 1);
+  }
+});
+
+test('setup stops on dismiss and bounds network retries', async () => {
+  for (const cancel of [true, false]) {
+    const ctrl = new AbortController();
+    let count = 0;
+    const result = checkExitSetup(
+      'A',
+      1,
+      ctrl.signal,
+      async () => {
+        count++;
+        throw Error();
+      },
+      () => {},
+      async () => {
+        if (cancel) ctrl.abort();
+      },
+    );
+    if (cancel) assert.equal(await result, undefined);
+    else await assert.rejects(result, /connection/);
+    assert.equal(count, cancel ? 1 : 3);
+  }
 });

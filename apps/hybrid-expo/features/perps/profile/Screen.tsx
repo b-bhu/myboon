@@ -1,3 +1,4 @@
+import { clearPositionEditor, walletEditorPosition } from '../../wallet/app-view/phoenix-tpsl';
 import { useCancelLimit } from './useCancelLimit';
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react';
 import {
@@ -22,10 +23,12 @@ import { useWallet } from '@/hooks/useWallet';
 import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
 import { useConnectionSheet } from '@/features/wallet/components/useConnectionSheet';
 import type { MovePrefill } from '@/features/wallet/move-prefill';
+import type { Snapshot } from '../trade/review';
 import { account, useRead, useMarkets, useHistory, type Source } from './reads';
 import { totals, withdrawal, rows, type Position, type Listing } from './model';
 import { Note, Action, Stats, s, tone, usd, usePalette, mask, Palette, useSystemPalette } from './ui';
 import { History, Orders } from './Activity';
+import { reviewCandidate } from './exits';
 import { ExitSheet } from './ExitSheet';
 import { CloseSheet } from './CloseSheet';
 import { PositionRow } from './Positions';
@@ -258,6 +261,8 @@ function Profile({
   const load = useCallback((signal: AbortSignal) => account(owner, signal), [owner]);
   const read = useRead(enabled, epoch, load),
     data = read.value;
+  const { applyClose } = read;
+  const onVerified = useCallback((snapshot: Snapshot) => applyClose(owner, snapshot), [applyClose, owner]);
   const action = data && accountAction(data);
   const flat =
     data?.status === 'ready' &&
@@ -300,9 +305,30 @@ function Profile({
     if (enabled && !resumed && due && !read.loading && !read.failed) renew();
   }, [enabled, due, read.loading, read.failed, renew]);
   const stale = !!(expired || read.failed || (read.loading && !read.background) || !enabled);
-  const cancellation = useCancelLimit(owner, refresh, focused && !hidden && !move && !closing && !setup);
+  const cancellation = useCancelLimit(
+    owner,
+    refresh,
+    focused && !hidden && !move && !closing && !setup,
+    markets,
+    epoch,
+  );
   const blocked =
     !!cancellation.running || stale || busy || data?.status !== 'ready' || data.pending !== null;
+  const candidate = editing && !blocked ? reviewCandidate(editing, positions) : undefined;
+  const { edit } = useLocalSearchParams<{ edit?: string }>();
+  useEffect(() => {
+    if (typeof edit !== 'string' || !edit || !focused || !data || read.loading) return;
+    const target =
+      !blocked && !hidden && !editing && tab === 0 && !expanded
+        ? walletEditorPosition(owner, edit, positions)
+        : undefined;
+    if (target === 'loading') return;
+    clearPositionEditor(edit);
+    if (target) {
+      expand(target.key);
+      setEditing(target);
+    }
+  }, [edit, focused, data, read.loading, blocked, hidden, editing, tab, expanded, owner, positions]);
   const reason = !blocked && data ? withdrawal(data) : null;
   const count = [positions.length, orders.some((o) => o.state === 'unknown') ? '?' : orders.length];
   const values = data && totals(data);
@@ -756,6 +782,7 @@ function Profile({
             <Note>{read.loading ? 'Loading…' : 'Account data unavailable'}</Note>
           ) : (
             <>
+              {tab === 0 && !!cancellation.recoveryMessage && <Note>{cancellation.recoveryMessage}</Note>}
               {stale && enabled && !read.loading && <Note>Refresh to see your current balance</Note>}
               {funded && (tab === 0 || !orders.length) ? (
                 <FirstTrade
@@ -789,6 +816,14 @@ function Profile({
       {editing && focused && !hidden && (
         <ExitSheet
           p={editing}
+          reviewPosition={
+            candidate
+              ? () => {
+                  setEditing(candidate);
+                  expand(candidate.key);
+                }
+              : undefined
+          }
           current={positions.find((pos) => pos.key === editing.key)}
           {...{ owner, markets, now, blocked }}
           dismiss={(submitted) => {
@@ -797,7 +832,9 @@ function Profile({
           }}
         />
       )}
-      {closing && focused && !hidden && <CloseSheet {...closing} dismiss={() => setClosing(null)} />}
+      {closing && focused && !hidden && (
+        <CloseSheet {...closing} onVerified={onVerified} dismiss={() => setClosing(null)} />
+      )}
       {move && (
         <Move
           owner={owner}

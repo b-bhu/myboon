@@ -20,7 +20,7 @@ import type {
   SportOutcomeDetail,
   TrendingMarket,
 } from '@/features/polymarket/polymarket.types';
-import { OrderSide, OrderType, PositionStatus } from '@polymarket/client';
+import { OrderResponseErrorCode, OrderSide, OrderType, PositionStatus } from '@polymarket/client';
 import { fetchBalanceAllowance, fetchTransaction } from '@polymarket/client/actions';
 import type { SecureClient, TransactionHandle } from '@polymarket/client';
 import type { Activity, Position } from '@polymarket/client';
@@ -566,91 +566,13 @@ export async function fetchUpDownHistory(
   };
 }
 
-export interface PolymarketSearchEvent {
-  id: string;
-  slug: string;
-  detailSlug: string;
-  title: string;
-  image: string | null;
-  active: boolean | null;
-  endDate: string | null;
-  volume24h: number | null;
-  marketCount: number;
-  kind: 'sports' | 'prediction';
-  outcomes: Array<{ label: string; price: number | null }>;
-}
-
-export interface PolymarketSearchTag {
-  id: string;
-  slug: string;
-  label: string;
-}
-
-export interface PolymarketSearchTeam {
-  id: string;
-  name: string;
-  league: string | null;
-  logo: string | null;
-  abbreviation: string | null;
-  alias: string | null;
-}
-
-export interface PolymarketSearchResponse {
-  query: string;
-  page: number;
-  hasMore: boolean;
-  events: PolymarketSearchEvent[];
-  tags: PolymarketSearchTag[];
-  teams: PolymarketSearchTeam[];
-}
-
-export async function fetchPolymarketSearch(
-  query: string,
-  signal?: AbortSignal,
-): Promise<PolymarketSearchResponse> {
-  const payload = await getJson(`/polymarket/search?q=${encodeURIComponent(query)}`, signal);
-  if (!payload || typeof payload !== 'object') throw new Error('Invalid search response');
-  const p = payload as PolymarketSearchResponse;
-  const events = Array.isArray(p.events)
-    ? p.events.flatMap((raw): PolymarketSearchEvent[] => {
-        if (!raw || typeof raw !== 'object') return [];
-        const event = raw as unknown as Record<string, unknown>;
-        const id = typeof event.id === 'string' ? event.id : null;
-        const slug = typeof event.slug === 'string' ? event.slug : null;
-        const title = typeof event.title === 'string' ? event.title : null;
-        if (!id || !slug || !title) return [];
-        return [{
-          id,
-          slug,
-          detailSlug: typeof event.detailSlug === 'string' && event.detailSlug ? event.detailSlug : slug,
-          title,
-          image: typeof event.image === 'string' ? event.image : null,
-          active: typeof event.active === 'boolean' ? event.active : null,
-          endDate: typeof event.endDate === 'string' ? event.endDate : null,
-          volume24h: toNumber(event.volume24h),
-          marketCount: toNumber(event.marketCount) ?? 0,
-          kind: event.kind === 'sports' ? 'sports' : 'prediction',
-          outcomes: Array.isArray(event.outcomes)
-            ? event.outcomes.flatMap((rawOutcome): Array<{ label: string; price: number | null }> => {
-                if (!rawOutcome || typeof rawOutcome !== 'object') return [];
-                const outcome = rawOutcome as Record<string, unknown>;
-                return typeof outcome.label === 'string'
-                  ? [{ label: outcome.label, price: toNumber(outcome.price) }]
-                  : [];
-              })
-            : [],
-        }];
-      })
-    : [];
-  return {
-    query: typeof p.query === 'string' ? p.query : query,
-    page: typeof p.page === 'number' ? p.page : 1,
-    hasMore: p.hasMore === true,
-    events,
-    tags: Array.isArray(p.tags) ? p.tags : [],
-    teams: Array.isArray(p.teams) ? p.teams : [],
-  };
-}
+export {
+  fetchPolymarketSearch,
+  type PolymarketSearchEvent,
+  type PolymarketSearchResponse,
+  type PolymarketSearchTag,
+  type PolymarketSearchTeam,
+} from './catalog/search';
 
 export async function fetchCuratedMarketDetail(slug: string): Promise<GeopoliticsMarketDetail> {
   const payload = await getJson(`/polymarket/markets/${encodeURIComponent(slug)}`);
@@ -755,13 +677,13 @@ export async function placeBet(client: SecureClient, params: PlaceBetParams): Pr
     if (isMarket) {
       estimatedPrice = await client.estimateMarketPrice(params.side === 'BUY'
         ? {
-            tokenId: params.tokenID,
+            assetId: params.tokenID,
             side: OrderSide.BUY,
             amount: params.amount ?? (params.size ?? 0) * params.price,
             orderType: params.orderType === 'FOK' ? OrderType.FOK : OrderType.FAK,
           }
         : {
-            tokenId: params.tokenID,
+            assetId: params.tokenID,
             side: OrderSide.SELL,
             shares: params.size ?? 0,
             orderType: params.orderType === 'FOK' ? OrderType.FOK : OrderType.FAK,
@@ -782,7 +704,7 @@ export async function placeBet(client: SecureClient, params: PlaceBetParams): Pr
     const response = isMarket
       ? await client.placeMarketOrder(params.side === 'BUY'
         ? {
-            tokenId: params.tokenID,
+            assetId: params.tokenID,
             side: OrderSide.BUY,
             amount: params.amount ?? (params.size ?? 0) * params.price,
             maxPrice: estimatedPrice ?? params.price,
@@ -791,7 +713,7 @@ export async function placeBet(client: SecureClient, params: PlaceBetParams): Pr
             builderCode: POLYMARKET_BUILDER_CODE,
           }
         : {
-            tokenId: params.tokenID,
+            assetId: params.tokenID,
             side: OrderSide.SELL,
             shares: params.size ?? 0,
             minPrice: estimatedPrice ?? params.price,
@@ -799,7 +721,7 @@ export async function placeBet(client: SecureClient, params: PlaceBetParams): Pr
             builderCode: POLYMARKET_BUILDER_CODE,
           })
       : await client.placeLimitOrder({
-          tokenId: params.tokenID,
+          assetId: params.tokenID,
           side: params.side === 'BUY' ? OrderSide.BUY : OrderSide.SELL,
           size: params.size ?? 0,
           price: params.price,
@@ -808,6 +730,16 @@ export async function placeBet(client: SecureClient, params: PlaceBetParams): Pr
         });
 
     if (!response.ok) {
+      // A venue cancellation at placement leaves no fills or resting order.
+      if (response.code === OrderResponseErrorCode.CANCELED) {
+        return {
+          success: false,
+          status: 'not_filled',
+          code: response.code,
+          error: 'Polymarket cancelled the order before it filled.',
+          estimatedPrice,
+        };
+      }
       const normalized = normalizePolymarketError({ code: response.code, message: response.message });
       return {
         success: false,
@@ -885,8 +817,8 @@ export interface OpenOrder {
   outcome: string;
   created_at: number;
   order_type: string;
-  /** SDK trade IDs already reflected in size_matched (used for idempotent stream updates). */
-  associate_trades?: string[];
+  /** Distinct fills observed on this stream since the last REST snapshot. */
+  streamFills?: ReadonlyMap<string, number>;
 }
 
 type SdkOpenOrder = Awaited<ReturnType<SecureClient['fetchOrder']>>;
@@ -896,7 +828,7 @@ function mapOpenOrder(order: SdkOpenOrder): OpenOrder {
     id: order.id,
     status: order.status,
     market: order.conditionId,
-    asset_id: order.tokenId,
+    asset_id: order.assetId,
     side: order.side,
     original_size: order.originalSize,
     size_matched: order.sizeMatched,
@@ -904,7 +836,6 @@ function mapOpenOrder(order: SdkOpenOrder): OpenOrder {
     outcome: order.outcome,
     created_at: Date.parse(order.createdAt),
     order_type: order.orderType,
-    associate_trades: order.associateTrades,
   };
 }
 
@@ -1288,7 +1219,7 @@ export async function fetchRecentAccountTrades(client: SecureClient): Promise<Re
   return page.items.map((trade) => ({
     id: trade.id,
     conditionId: trade.conditionId,
-    tokenId: trade.tokenId,
+    tokenId: trade.assetId,
     takerOrderId: trade.takerOrderId,
     makerOrderIds: trade.makerOrders.map((order) => order.orderId),
     side: trade.side,
@@ -1320,7 +1251,7 @@ const REDEEMABLE_POSITIONS_CAP = 50;
 const CLOSED_POSITIONS_CAP = 50;
 const ACTIVITY_CAP = 500;
 
-/** SDK timestamps are epoch MILLISECONDS in 0.12; app DTOs keep SECONDS. */
+/** SDK activity timestamps are epoch milliseconds. App DTOs keep seconds. */
 function epochMsToSeconds(ms: number): number {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
 }
@@ -1369,10 +1300,11 @@ function mapSdkActivity(value: Activity): ActivityItem {
       outcome: value.outcome,
     };
   }
-  // Non-CLOB rows (combo trades, SPLIT/MERGE/REDEEM, REWARD/DEPOSIT/...).
+  // Unknown activity types are opaque in the SDK. Preserve their name for
+  // history and allow combo rows to omit market labels.
   return {
     timestamp: epochMsToSeconds(value.timestamp),
-    type: value.type,
+    type: String(value.type),
     side: '',
     size: 0,
     usdcSize: numberOrZero('amount' in value ? value.amount : 0),
@@ -1381,8 +1313,8 @@ function mapSdkActivity(value: Activity): ActivityItem {
     conditionId: 'conditionId' in value ? value.conditionId : undefined,
     eventSlug: 'eventSlug' in value ? value.eventSlug : undefined,
     outcomeIndex: undefined,
-    title: 'title' in value ? value.title : 'Account activity',
-    slug: 'slug' in value ? value.slug : '',
+    title: 'title' in value ? value.title ?? 'Account activity' : 'Account activity',
+    slug: 'slug' in value ? value.slug ?? '' : '',
     outcome: '',
   };
 }
