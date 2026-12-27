@@ -241,9 +241,16 @@ export function HomeWalletOverview({
   const setHoldingsPosition = useCallback((atHoldings: boolean) => {
     setHoldingsInView((current) => (current === atHoldings ? current : atHoldings));
   }, []);
-  const onAccountScroll = useAnimatedScrollHandler(
+  const onAccountScroll = useAnimatedScrollHandler<{ lastTimestamp?: number }>(
     {
-      onScroll: (event) => {
+      onScroll: (event, context) => {
+        // Android can deliver old momentum after the scroll command has landed.
+        // Its uptime timestamp is optional and multiple events can share a tick.
+        const timestamp = "timestamp" in event ? event.timestamp : undefined;
+        if (typeof timestamp === "number" && Number.isFinite(timestamp)) {
+          if (context.lastTimestamp !== undefined && timestamp < context.lastTimestamp) return;
+          context.lastTimestamp = timestamp;
+        }
         // Ignore queued momentum from the old list until native scroll catches up.
         if (aligningHoldings.value) {
           if (Math.abs(event.contentOffset.y - holdingsOffset.value) > 1) return;

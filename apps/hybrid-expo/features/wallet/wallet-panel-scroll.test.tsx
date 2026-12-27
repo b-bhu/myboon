@@ -315,10 +315,10 @@ function loadOverview(
     },
     useReducedMotion:()=>false,
     useAnimatedStyle: (update: () => unknown) => update(),
-    useAnimatedScrollHandler:
-      (handlers: { onScroll: (event: unknown) => void }) =>
-      (event: { nativeEvent: unknown }) =>
-        handlers.onScroll(event.nativeEvent),
+    useAnimatedScrollHandler(handlers: { onScroll: (event: unknown, context: RenderProps) => void }) {
+      const context = React.useRef({});
+      return (event: { nativeEvent: unknown }) => handlers.onScroll(event.nativeEvent, context.current);
+    },
     useAnimatedReaction: (
       prepare: () => boolean,
       react: (value: boolean, previous: boolean | null) => void,
@@ -1083,7 +1083,9 @@ function measuredHoldings() {
   const update = (changes: RenderProps = {}) => act(() => tree.update(render(changes)));
   const scroller = () => tree.root.findByType(l.AnimatedScrollView);
   const scroll = scroller();
-  const move = (y: number) => act(() => scroll.props.onScroll({ nativeEvent: { contentOffset: { y } } }));
+  const move = (y: number, timestamp?: number) => act(() => scroll.props.onScroll({
+    nativeEvent: { contentOffset: { y }, ...(timestamp === undefined ? {} : { timestamp }) },
+  }));
   const heading = () => scroll.props.children[1].props.onLayout;
   const measure = (y: number, layout = heading()) => act(() => layout({ nativeEvent: { layout: { y } } }));
   const button = (label: string) => tree.root.findByProps({ accessibilityLabel: label });
@@ -1145,6 +1147,19 @@ test("switching pinned Holdings discards list depth in both directions, even dur
   act(() => h.scrollToTopRef.current!());
   assert.equal(targets().at(-1)?.y, 0);
   act(() => h.tree.unmount());
+});
+
+test("after native acknowledgement only a strictly older finite scroll is obsolete", () => {
+  for (const timestamp of [110, 130, 160, undefined, -Infinity]) {
+    const h = measuredHoldings();
+    h.move(471, 100);
+    h.press("By asset");
+    h.move(390, 130);
+    h.move(483, timestamp);
+    h.measure(415);
+    assert.equal(h.targets().at(-1)?.y, timestamp === 110 ? 415 : 508, String(timestamp));
+    act(() => h.tree.unmount());
+  }
 });
 
 for (const interaction of ["second switch", "touch without drag"]) {
