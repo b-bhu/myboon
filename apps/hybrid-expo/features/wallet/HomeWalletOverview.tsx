@@ -682,6 +682,9 @@ export function HomeWalletOverview({
           />
         ) : mode === "receive" ? (
           <ReceivePanel
+            key={id}
+            foreground={foreground && !previewing && !controller.routePending}
+            isCurrent={controller.current}
             solanaAddress={chainAddress("solana")}
             evmAddress={chainAddress("evm")}
             chains={chains}
