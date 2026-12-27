@@ -298,6 +298,34 @@ test('constant equity carries its coverage through compact return, action layout
   await render(state(failed));
   assert.match(previewText(), /Partial · \$0.00/);
   assert.match(main(), /Partial balance/);
+  const empty = structuredClone(summary);
+  empty.apps.phoenix = { ...empty.apps.phoenix, valueUsd: 0,
+    summary: { ...empty.apps.phoenix.summary!, positions: [], positionCount: 0 } };
+  const old = { symbol: 'RETIRED', assetKey: 'solana:spl:X', mint: 'X', kind: 'spl',
+    valueUsd: null, decimals: 0, quantityRaw: '20' };
+  const previous = { ...common.holdings, data: { ...holding, items: [old] } };
+  await render({ ...state(empty), holdings: { ...previous, error: 'failed' } });
+  assert.equal(compact.text, '$0.00');
+  assert.equal(compact.cue, 'Partial');
+  assert.match(previewText(), /Partial · \$0.00/);
+  assert.match(main(), /Partial balance/);
+  assert.doesNotMatch(main(), /RETIRED|assets unpriced|Portfolio unavailable/);
+  const x = { ...walletSummaryFixture.apps.spot.summary!.tokens[0], mint: 'X', balance: 5, valueUsd: 10 };
+  empty.apps.spot = { status: 'ok', valueUsd: 10, summary: { tokenCount: 1, tokens: [x] } };
+  const units = (quantityRaw: string | undefined) => ({
+    ...common.holdings, data: { ...holding, items: [{ ...old, quantityRaw, valueUsd: '40' }] },
+  });
+  for (const raw of ['20', undefined]) {
+    await render({ ...state(empty), legacyFunded: false, holdings: units(raw) });
+    assert.equal(compact.text, '$10.00');
+    assert.equal(compact.cue, 'Partial');
+    assert.match(previewText(), /Partial · \$10.00/);
+    assert.match(main(), /Partial balance/);
+    assert.doesNotMatch(main(), /RETIRED/);
+  }
+  await render({ ...state(empty), legacyFunded: false, holdings: units('5') });
+  assert.equal(compact.cue, '');
+  assert.equal(compact.text, '$10.00');
   await render({ ...stale, hidden: true });
   assert.doesNotMatch(previewText() + main() + history.compactBalanceLabel(compact, true), /12\.00|Pacifica|Stale|Partial/);
   assert.match(previewText(), /••••/);

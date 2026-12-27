@@ -163,12 +163,12 @@ describe('scoped portfolio evidence', () => {
   });
   it('distinguishes a zero mark, zero-valued position and wholly unmarked holdings through the real mapper', () => {
     const summary = base();
-    const token = { ...walletSummaryFixture.apps.spot.summary!.tokens[0], valueUsd: null, priceUsd: null };
+    const token = { ...walletSummaryFixture.apps.spot.summary!.tokens[0], balance: 0.5, valueUsd: null, priceUsd: null };
     summary.apps.spot.summary = { tokenCount: 1, tokens: [token] };
     const check = (valueUsd: string | null) => {
       const p = scoped(summary);
       return balanceCoverage(p.totals.totalUsd, p.sources, {
-        ...holdings, items: [{ assetKey: 'key', kind: 'spl', mint: token.mint, symbol: token.symbol,
+        ...holdings, items: [{ assetKey: 'solana:spl:' + token.mint, kind: 'spl', mint: token.mint, symbol: token.symbol,
           decimals: 6, quantityRaw: '500000', valueUsd, priceUsd: valueUsd, move24hPct: null,
           quoteAt: null, freshness: 'stale', source: 'Helius' }],
       }, { summary: p.summary });
@@ -191,6 +191,37 @@ describe('scoped portfolio evidence', () => {
     assert.equal(check('0').partial, true);
     summary.apps.meteora.valueUsd = 12;
     assert.equal(check('0').value, 0);
+  });
+  it('checks one exact quantity per mint, including native and wrapped SOL with the same mint', () => {
+    const summary = base();
+    const x = { ...walletSummaryFixture.apps.spot.summary!.tokens[0], balance: 5, valueUsd: 10 };
+    const native: WalletHoldings['items'][number] = {
+      assetKey: 'solana:native:' + x.mint, kind: 'native', mint: x.mint, symbol: x.symbol,
+      decimals: 9, quantityRaw: '5000000000', valueUsd: '10', priceUsd: '2', move24hPct: null,
+      quoteAt: null, freshness: 'missing', source: 'Helius',
+    };
+    const wrapped = { ...native, assetKey: 'solana:spl:' + x.mint, kind: 'spl' as const, quantityRaw: '1' };
+    const dust = { ...x, balance: 1e-9 };
+    const check = (tokens: typeof x[], ...items: typeof native[]) => {
+      summary.apps.spot = { status: 'ok', valueUsd: 10, summary: { tokenCount: tokens.length, tokens } };
+      const p = scoped(summary);
+      return balanceCoverage(p.totals.totalUsd, p.sources, { ...holdings, items }, { summary: p.summary });
+    };
+    assert.equal(check([x], native).partial, false);
+    assert.equal(check([x, dust], wrapped, native).partial, false);
+    assert.equal(check([x, x], native, { ...wrapped, quantityRaw: native.quantityRaw }).partial, false);
+    assert.equal(check([x, x], native, native).partial, true);
+    assert.equal(check([x], { ...wrapped, quantityRaw: '5', decimals: 0 }).partial, false);
+    assert.equal(check([x, x], native, { ...wrapped, mint: 'Y', assetKey: 'solana:spl:Y' }).partial, true);
+    assert.equal(check([x, x], native, wrapped).partial, true);
+    for (const quantityRaw of ['20', '', '-1', '5.0', ' 5', '5e0', undefined]) {
+      const result = check([x], { ...wrapped, quantityRaw: quantityRaw as string, decimals: 0, valueUsd: '40' });
+      assert.equal(result.partial, true, String(quantityRaw));
+      assert.equal(result.value, 10);
+    }
+    assert.equal(check([{ ...x, balance: 9007199254740992 }], {
+      ...wrapped, decimals: 0, quantityRaw: '9007199254740993',
+    }).partial, true);
   });
   it('dates retained zero only by contributing summary times and omits uncertain timestamps', () => {
     const { sources } = scoped(base());

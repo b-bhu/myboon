@@ -259,8 +259,8 @@ export function PortfolioOverview({
             </Text>
           ))}
         {!hidden &&
-          current.missingMarks.map((item) => (
-            <Text key={item.mint} style={s.note}>
+          current.missingMarks.map((item, index) => (
+            <Text key={item.mint + index} style={s.note}>
               {item.symbol ?? item.mint} · {item.balance ?? 'Unknown'} units · Unpriced
             </Text>
           ))}
