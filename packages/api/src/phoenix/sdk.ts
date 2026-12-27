@@ -1,6 +1,6 @@
 /** Phoenix SDK helpers: instruction serialization, order sides and flags, conditional-order builders (#831). */
 
-import { Direction, OrderFlags, Side, StopLossOrderKind, baseUnitsToBaseLotsWithMarketParams, priceUsdToTicksWithMarketParams } from '@ellipsis-labs/rise'
+import { Direction, OrderFlags, Side, StopLossOrderKind, executionPriceFromSlippageBps, baseUnitsToBaseLotsWithMarketParams, priceUsdToTicksWithMarketParams } from '@ellipsis-labs/rise'
 import type { Authority, BaseLots, Symbol as PhoenixSymbol, TriggerOrderParams } from '@ellipsis-labs/rise'
 import { asRecordLoose, asStringRaw } from './parse.js'
 import type {
@@ -133,6 +133,9 @@ export async function resolvePositionConditionalSize(
   }
 }
 
+// Market TP/SL execution bounds are separate from the user-selected trigger.
+export const exitSlippageBps = { tp: 25, sl: 1000 } as const
+
 export async function positionConditionalTriggers(
   client: PhoenixSdkClient,
   symbol: PhoenixSymbol,
@@ -152,10 +155,9 @@ export async function positionConditionalTriggers(
     baseLotsDecimals: market.baseLotsDecimals,
   }
   const tradeSide = positionSide === 'long' ? Side.Ask : Side.Bid
-  const buildTrigger = (direction: Direction, priceUsd: string): TriggerOrderParams => {
+  const buildTrigger = (direction: Direction, priceUsd: string, kind: keyof typeof exitSlippageBps): TriggerOrderParams => {
     const triggerPrice = priceUsdToTicksWithMarketParams(priceUsd, marketParams)
-    const executionPriceUsd = iocExecutionPriceWithSlippage(priceUsd, tradeSide)
-    const executionPrice = priceUsdToTicksWithMarketParams(executionPriceUsd, marketParams)
+    const executionPrice = executionPriceFromSlippageBps(triggerPrice, tradeSide, exitSlippageBps[kind])
     return {
       triggerDirection: direction,
       tradeSide,
@@ -170,27 +172,21 @@ export async function positionConditionalTriggers(
 
   if (takeProfitPriceUsd !== null) {
     if (positionSide === 'long') {
-      greaterTriggerOrder = buildTrigger(Direction.GreaterThan, takeProfitPriceUsd)
+      greaterTriggerOrder = buildTrigger(Direction.GreaterThan, takeProfitPriceUsd, 'tp')
     } else {
-      lessTriggerOrder = buildTrigger(Direction.LessThan, takeProfitPriceUsd)
+      lessTriggerOrder = buildTrigger(Direction.LessThan, takeProfitPriceUsd, 'tp')
     }
   }
 
   if (stopLossPriceUsd !== null) {
     if (positionSide === 'long') {
-      lessTriggerOrder = buildTrigger(Direction.LessThan, stopLossPriceUsd)
+      lessTriggerOrder = buildTrigger(Direction.LessThan, stopLossPriceUsd, 'sl')
     } else {
-      greaterTriggerOrder = buildTrigger(Direction.GreaterThan, stopLossPriceUsd)
+      greaterTriggerOrder = buildTrigger(Direction.GreaterThan, stopLossPriceUsd, 'sl')
     }
   }
 
   return { greaterTriggerOrder, lessTriggerOrder }
-}
-
-export function iocExecutionPriceWithSlippage(priceUsd: string, tradeSide: Side): string {
-  const price = Number.parseFloat(priceUsd)
-  const buffered = tradeSide === Side.Ask ? price * 0.9 : price * 1.1
-  return buffered.toFixed(8).replace(/\.?0+$/, '')
 }
 
 export async function phoenixAccountExists(client: PhoenixSdkClient, address: string): Promise<boolean | null> {

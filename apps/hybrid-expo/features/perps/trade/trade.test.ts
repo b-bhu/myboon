@@ -514,7 +514,10 @@ for (const estimate of ['changed', 'unavailable', 'late', 'partial', 'full', 'fa
             ? 'placed'
             : 'confirming',
       );
-      assert.deepEqual(session.state.closeSnapshot, ['full', 'partial'].includes(estimate) ? state : undefined);
+      assert.deepEqual(
+        session.state.closeSnapshot,
+        ['full', 'partial'].includes(estimate) ? state : undefined,
+      );
       assert.equal(session.state.remainingLots, estimate === 'full' ? 0 : estimate === 'partial' ? 25 : 100);
       assert.equal(session.state.quote, undefined);
       assert.deepEqual(
@@ -924,4 +927,165 @@ test('Read signature after blockhash expiry before deciding whether it landed', 
     }
     assert.deepEqual(events, confirmation ? ['height', 'status', confirmation] : ['height', 'status']);
   }
+});
+import {
+  effectObserved,
+  profileReceipts,
+  reconcileProfileAction,
+  submitProfileAction,
+} from '../profile/profileActions';
+import { protectedFixture, precision } from '../profile/fixtures';
+import { rows, type Listing } from '../profile/model';
+
+function localStorageForProfile() {
+  const data = new Map<string, string>();
+  return {
+    getItem: async (key: string) => data.get(key) ?? null,
+    setItem: async (key: string, value: string) => {
+      data.set(key, value);
+    },
+    removeItem: async (key: string) => {
+      data.delete(key);
+    },
+  };
+}
+
+test('profile actions persist before broadcast, recover after interruption and never replay a send', async () => {
+  const storage = localStorageForProfile();
+  const store = profileReceipts(storage, authority);
+  const target = { kind: 'cancel' as const, symbol: 'BTC', subaccountIndex: 0, orderSequenceNumber: '9' };
+  const signature = bs58.encode(new Uint8Array(64).fill(3));
+  let sent = 0;
+  let active = true;
+  const ctx = {
+    owner: authority,
+    store,
+    markets: () => new Map(),
+    active: () => active,
+    rpc: {
+      ...rpc,
+      sendRawTransaction: async () => {
+        sent++;
+        assert.equal((await store.load())?.signature, signature);
+        active = false;
+        throw Error('RPC response lost');
+      },
+    },
+    read: async (sig: string) => {
+      assert.equal(sig, signature);
+      return { ...snapshot(), confirmation: 'finalized' };
+    },
+  };
+  const submit = () =>
+    submitProfileAction(
+      ctx,
+      target,
+      async () => response(P),
+      async (tx) => {
+        tx.signatures[0].fill(3);
+        return tx;
+      },
+      () => {},
+    );
+  assert.match(await submit(), /not confirmed/);
+  const restarted = profileReceipts(storage, authority);
+  assert.equal(await profileReceipts(storage, other).load(), null);
+  const saved = (await restarted.load())!;
+  assert.equal(saved.kind, 'cancel');
+  active = true;
+  await assert.rejects(submit(), /last Phoenix request/);
+  assert.equal(sent, 1);
+  await restarted.clear('unrelated');
+  assert.ok(await restarted.load());
+  assert.match(await reconcileProfileAction({ ...ctx, store: restarted }, saved), /no longer open/);
+  assert.equal(await store.load(), null);
+  assert.equal(sent, 1);
+});
+
+test('TP/SL and cancellation verify their own account, order and trigger effects', () => {
+  const markets = new Map(['X', 'Y'].map((s) => [s, { precision } as Listing]));
+  const account = protectedFixture(authority);
+  for (const child of account.accounts!) {
+    for (const group of [...child.positions, ...child.triggers]) {
+      group.conditionalTakeProfitTriggers[0].trigger.percent = 100;
+      group.conditionalStopLossTriggers[0].trigger.percent = 100;
+    }
+  }
+  const x = rows(account.accounts!, markets).positions.find((p) => p.symbol === 'X')!;
+  const target = { owner: authority, signature: 'test', expiry: 10, subaccountIndex: 0, symbol: 'X' };
+  const cancel = { ...target, kind: 'cancel' as const, orderSequenceNumber: '1' };
+  assert.equal(effectObserved(cancel, account, markets), false);
+  assert.equal(effectObserved({ ...cancel, orderSequenceNumber: '9' }, account, markets), true);
+  const edit = {
+    ...target,
+    kind: 'exits' as const,
+    tick: x.tick!.toString(),
+    positionLots: x.positionLots,
+    sequence: x.sequence,
+    after: { tp: '120', sl: '90' },
+  };
+  assert.equal(effectObserved(edit, account, markets), true);
+  assert.equal(effectObserved({ ...edit, after: { tp: '119', sl: '90' } }, account, markets), false);
+  assert.equal(effectObserved({ ...edit, sequence: '99' }, account, markets), false);
+  assert.equal(effectObserved({ ...edit, positionLots: '1' }, account, markets), false);
+  assert.equal(effectObserved({ ...edit, subaccountIndex: 2 }, account, markets), false);
+  account.accounts![1].positions[0].conditionalTakeProfitTriggers[0].trigger.percent = 50;
+  assert.equal(effectObserved(edit, account, markets), false);
+});
+
+test('profile actions release preflight errors, declined signatures and expired receipts', async () => {
+  const storage = localStorageForProfile();
+  const store = profileReceipts(storage, authority);
+  const target = {
+    kind: 'exits' as const,
+    symbol: 'BTC',
+    subaccountIndex: 0,
+    tick: '1',
+    positionLots: '1',
+    sequence: '1',
+    after: { tp: '1', sl: null },
+  };
+  const ctx = {
+    owner: authority,
+    store,
+    rpc: {
+      ...rpc,
+      sendRawTransaction: async () => {
+        throw new SendTransactionError({
+          action: 'simulate',
+          signature: '',
+          transactionMessage: 'Transaction simulation failed',
+        });
+      },
+    },
+    markets: () => new Map(),
+    active: () => true,
+    read: async () => snapshot(),
+  };
+  for (const decline of [true, false]) {
+    await assert.rejects(
+      submitProfileAction(
+        ctx,
+        target,
+        async () => response(P),
+        async (tx) => {
+          if (decline) throw Error('declined');
+          tx.signatures[0].fill(3);
+          return tx;
+        },
+        () => {},
+      ),
+      decline ? /Wallet declined/ : PreflightRejected,
+    );
+    assert.equal(await store.load(), null);
+  }
+  const receipt = {
+    ...target,
+    owner: authority,
+    signature: bs58.encode(new Uint8Array(64).fill(3)),
+    expiry: 899,
+  };
+  await store.save(receipt);
+  assert.match(await reconcileProfileAction(ctx, receipt), /expired/);
+  assert.equal(await store.load(), null);
 });

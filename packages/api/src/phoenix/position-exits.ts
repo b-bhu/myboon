@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { address, createSolanaRpc } from '@solana/kit'
+import { address, createSolanaRpc, isSolanaError } from '@solana/kit'
 import {
   buildCancelConditionalOrderIx,
   Direction,
@@ -12,11 +12,11 @@ import {
   type MarketAddress,
   type TriggerOrderParamsInput,
 } from '@ellipsis-labs/rise'
-import { check, type snapshot } from './accounts.js'
+import { check, IntentError, type snapshot } from './accounts.js'
 import { collectionState, collectionBytes } from './conditional-state.js'
 import { decimal } from './profile-data.js'
 import { verifiedMark } from './protection.js'
-import { sdkAuthority, sdkSymbol, sdkInstructionBuilderResponse } from './sdk.js'
+import { exitSlippageBps, sdkAuthority, sdkSymbol, sdkInstructionBuilderResponse } from './sdk.js'
 import type { PhoenixUpstream } from './upstream.js'
 
 const price = z
@@ -38,33 +38,42 @@ export const exitRequest = z
   })
   .strict()
 
-async function setup(up: PhoenixUpstream, state: ReturnType<typeof snapshot>, subaccountIndex: number) {
-  const client = up.getSdkClient()
-  const authority = sdkAuthority(state.authority)
-  const account = { authority, traderPdaIndex: 0, traderSubaccountIndex: subaccountIndex }
-  const trader = await client.pda.getTraderAddress({ authority, traderPdaIndex: 0, subaccountIndex })
-  const collection = await getPhoenixConditionalOrdersAddress({ traderAccount: trader })
-  const rpc = createSolanaRpc(up.config.rpcUrl)
-  const current = await collectionState(rpc, trader, collection, state.slot)
-  const create = current ? undefined : await client.ixs.buildCreateConditionalOrdersAccount(account)
-  let rentLamports = '0'
-  if (create) {
-    const capacity = getCreateConditionalOrdersAccountDecoder().decode(create.data)
-    const rent = await rpc.getMinimumBalanceForRentExemption(BigInt(collectionBytes(capacity))).send()
-    check(rent > 0n, 'RENT_UNAVAILABLE', 503)
-    rentLamports = String(rent)
+async function setup(up: PhoenixUpstream, owner: string, subaccountIndex: number, slot: number | null) {
+  const start = Date.now()
+  let stage = 'address'
+  try {
+    const client = up.getSdkClient()
+    const authority = sdkAuthority(owner)
+    const account = { authority, traderPdaIndex: 0, traderSubaccountIndex: subaccountIndex }
+    const trader = await client.pda.getTraderAddress({ authority, traderPdaIndex: 0, subaccountIndex })
+    const collection = await getPhoenixConditionalOrdersAddress({ traderAccount: trader })
+    const rpc = createSolanaRpc(up.config.rpcUrl)
+    stage = 'collection'
+    const current = await collectionState(rpc, trader, collection, slot)
+    stage = 'create'
+    const create = current ? undefined : await client.ixs.buildCreateConditionalOrdersAccount(account)
+    let rentLamports = '0'
+    if (create) {
+      const capacity = getCreateConditionalOrdersAccountDecoder().decode(create.data)
+      stage = 'rent'
+      const rent = await rpc.getMinimumBalanceForRentExemption(BigInt(collectionBytes(capacity))).send()
+      check(rent > 0n, 'RENT_UNAVAILABLE', 503)
+      rentLamports = String(rent)
+    }
+    return { account, trader, collection, current, create, rentLamports }
+  } catch (error) {
+    // Never log the wallet, RPC URL, payload, or provider error text.
+    console.warn('[phoenix] exit setup failed', {
+      stage, subaccountIndex, slot, elapsedMs: Date.now() - start,
+      cause: error instanceof IntentError ? error.code : isSolanaError(error) ? error.context.__code : 'UPSTREAM',
+    })
+    if (error instanceof IntentError) throw error
+    throw new IntentError('EXIT_SETUP_' + stage.toUpperCase() + '_UNAVAILABLE', 503)
   }
-  return { account, trader, collection, current, create, rentLamports }
 }
-export async function exitSetup(up: PhoenixUpstream, state: ReturnType<typeof snapshot>, index: number) {
-  check(
-    state.status === 'ready' &&
-      state.traderPdaIndex === 0 &&
-      state.accounts.some((a) => a.subaccountIndex === index),
-    'POSITION_CHANGED',
-    409,
-  )
-  const { rentLamports, account } = await setup(up, state, index)
+
+export async function exitSetup(up: PhoenixUpstream, authority: string, index: number) {
+  const { rentLamports, account } = await setup(up, authority, index, null)
   return { rentLamports, account }
 }
 
@@ -99,8 +108,9 @@ export async function positionExits(
   check(market, 'UNKNOWN_MARKET')
   const { account, trader, collection, current, create, rentLamports } = await setup(
     up,
-    state,
+    authority,
     subaccountIndex,
+    state.slot,
   )
   const active = current?.activeOrderIndices.filter((i) => current.orders[i].assetId === market.assetId) ?? []
   check(active.length <= 1, 'EXIT_CONFLICT', 409)
@@ -162,7 +172,7 @@ export async function positionExits(
     if (!keep) changed = true
     const executionPrice = keep
       ? old.executionPrice
-      : executionPriceFromSlippageBps(triggerPrice, side, kind === 'tp' ? 25 : 1000)
+      : executionPriceFromSlippageBps(triggerPrice, side, exitSlippageBps[kind])
     check(executionPrice > 0n, 'PRICE_RANGE')
     return {
       triggerDirection: direction,

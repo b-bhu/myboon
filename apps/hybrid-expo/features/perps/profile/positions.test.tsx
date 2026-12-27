@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import React from 'react';
+import { phoenixWithdrawalMicros } from '@myboon/shared/wallet-summary';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { protectedFixture as fixture, precision } from './fixtures';
 import * as model from './model';
@@ -93,16 +94,18 @@ test('position rows show live P&L, link the market and gate closing on fresh acc
 });
 
 test('profile applies the verified close before dismissal and ignores an older refresh', async () => {
-  const { useRead } = load('reads.ts', {}) as unknown as typeof import('./reads');
+  const { useRead } = load('reads.ts', { '@myboon/shared/wallet-summary': { phoenixWithdrawalMicros } }) as unknown as typeof import('./reads');
   const old = fixture('A');
   const closed = fixture('A');
   closed.slot = 110;
+  closed.slotIndex = 5;
   const child = closed.accounts![0];
   child.positions = [];
   child.triggers = [];
   child.orders = [];
   const snapshot = { ...closed, confirmation: 'finalized' } as import('../trade/review').Snapshot;
-  const read = async () => old;
+  let next = old;
+  const read = async () => next;
   let state!: ReturnType<typeof useRead>;
   function Probe({ enabled }: { enabled: boolean }) {
     state = useRead(enabled, 0, read);
@@ -121,5 +124,13 @@ test('profile applies the verified close before dismissal and ignores an older r
     root.update(<Probe enabled />);
   });
   assert.equal(state.value, snapshot);
+  next = { ...old, slot: 110, slotIndex: 4 };
+  await act(async () => state.renew());
+  assert.equal(state.value, snapshot);
+  next = { ...old, slot: 111 };
+  await act(async () => state.renew());
+  assert.equal(state.value, next);
+  act(() => state.applyClose('A', snapshot));
+  assert.equal(state.value, next);
   act(() => root.unmount());
 });

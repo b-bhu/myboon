@@ -3,7 +3,7 @@ import {
   normalizeMarketParams,
   buildReallocTraderIx,
   MarginType,
-  OrderFlags,
+  quoteLots,
   Side,
   baseLots,
   ticks,
@@ -193,7 +193,11 @@ export async function fundChild(
   ]
 }
 
-export function preview(
+export function preview(...args: Parameters<typeof priceOrder>) {
+  return priceOrder(...args).preview
+}
+
+function priceOrder(
   state: State,
   i: Intent,
   market: ExchangeMarketSnapshot,
@@ -339,7 +343,7 @@ export function preview(
       : cross.exposureUsd -
         (Math.abs(Number(existing?.basePositionLots ?? 0)) / scale) * reference +
         (Math.abs(Number(existing?.basePositionLots ?? 0) + (buy ? lots : -lots)) / scale) * reference
-  return {
+  const preview = {
     index,
     create: !current,
     quantity,
@@ -370,6 +374,7 @@ export function preview(
     totalFeeUsd: exchangeFeeUsd + builderFeeUsd,
     settlement: limit ? (crossing ? 'direct_then_pending_if_resting' : 'pending') : 'direct',
   }
+  return { preview, lots, priceTicks: pricing.priceTicks }
 }
 
 export async function order(up: PhoenixUpstream, state: State, i: Intent, loadBuilder = registeredBuilder) {
@@ -386,35 +391,14 @@ export async function order(up: PhoenixUpstream, state: State, i: Intent, loadBu
       ? Number(i.limitPrice) >= book.asks[0]?.[0]
       : Number(i.limitPrice) <= book.bids[0]?.[0])
   const mark = (i.takeProfit || i.stopLoss) && active ? await up.getProtectionMark(symbol) : undefined
-  const p = preview(state, i, market, book, builder.feeBps, mark)
+  const { preview: p, lots, priceTicks } = priceOrder(state, i, market, book, builder.feeBps, mark)
   const account = { authority, traderPdaIndex: 0, traderSubaccountIndex: p.index }
-  const instructions = []
-  if (p.create)
-    instructions.push(await client.ixs.buildRegisterTrader({ ...account, marginType: MarginType.Isolated }))
-  if (p.allocation) {
-    instructions.push(
-      await client.ixs.buildSyncParentToChild({
-        traderWallet: authority,
-        traderPdaIndex: 0,
-        traderSubaccountIndex: p.index,
-      }),
-    )
-    instructions.push(...(await fundChild(client, authority, p.index, parseUsdcAmountAtomic(i.marginUsdc!)!)))
-  }
-  const packet = {
-    symbol,
-    baseUnits: p.quantity.toFixed(Math.max(0, market.baseLotsDecimals)),
-    side: i.side === 'long' ? Side.Bid : Side.Ask,
-    orderFlags: i.reduceOnly ? OrderFlags.ReduceOnly : OrderFlags.None,
-  }
-  const input = { ...account, symbol }
-  const price = p.price.toFixed(Math.max(0, 6 - market.baseLotsDecimals))
   const trader = await client.pda.getTraderAddress({ authority, traderPdaIndex: 0, subaccountIndex: p.index })
   const plan = p.protection
   let evidence: Evidence | undefined
   let createCollection = false,
     collectionRentLamports = '0'
-  const orders = []
+  let createIx: Awaited<ReturnType<typeof client.ixs.buildCreateConditionalOrdersAccount>> | undefined
   if (plan !== 'none') {
     const collection = await getPhoenixConditionalOrdersAddress({ traderAccount: trader })
     const rpc = createSolanaRpc(up.config.rpcUrl)
@@ -437,64 +421,76 @@ export async function order(up: PhoenixUpstream, state: State, i: Intent, loadBu
       fresh(Number(payer.context.slot), state.head)
       check(rent > 0n && payer.value > rent, 'INSUFFICIENT_RENT')
       collectionRentLamports = String(rent)
-      instructions.push(create)
+      createIx = create
     }
-    const triggers = triggerOrders(plan)
-    const numBaseLots = baseLots(BigInt(plan.lots)),
-      priceInTicks = ticks(BigInt(plan.entryTicks))
-    if (i.orderType === 'market') {
-      const params = await client.orderPackets.buildMarketOrderPacket({
-        ...packet,
-        priceLimitUsd: plan.entryUsd,
-      })
-      orders.push(
-        await client.ixs.buildPlaceMarketOrder({
-          ...input,
-          orderPacket: { ...params, numBaseLots, priceInTicks, minBaseLotsToFill: numBaseLots },
-        }),
-        await client.ixs.buildPlacePositionConditionalOrder({
-          ...input,
-          ...triggers,
-          sizeBaseLots: numBaseLots,
-        }),
-      )
-    } else {
-      const params = await client.orderPackets.buildLimitOrderPacket({ ...packet, priceUsd: plan.entryUsd })
-      orders.push(
-        await client.ixs.buildPlaceLimitOrderWithConditionals({
-          ...input,
-          ...triggers,
-          orderPacket: { ...params, __kind: 'Limit', numBaseLots, priceInTicks },
-        }),
-      )
-    }
-  } else if (i.close) {
-    const params = await client.orderPackets.buildMarketOrderPacket({ ...packet, priceLimitUsd: price })
-    orders.push(
-      await client.ixs.buildPlaceMarketOrder({
-        ...input,
-        orderPacket: {
-          ...params,
-          numBaseLots: baseLots(BigInt(i.close.lots)),
-          priceInTicks: ticks(BigInt(p.closePriceTicks!)),
-        },
-      }),
-    )
-  } else {
-    orders.push(
-      i.orderType === 'market'
-        ? await client.ixs.buildPlaceMarketOrder({
-            ...input,
-            orderPacket: await client.orderPackets.buildMarketOrderPacket({
-              ...packet,
-              priceLimitUsd: price,
-            }),
+  }
+
+  // Pin the exact account and integer grid reviewed above. Do not let the
+  // SDK auto-allocate an unrelated child or derive a new limit from mid.
+  const params = {
+    authority,
+    pdaIndex: 0,
+    subaccountIndex: p.index,
+    symbol,
+    side: i.side === 'long' ? Side.Bid : Side.Ask,
+    marginType: p.index ? MarginType.Isolated : MarginType.Cross,
+    numBaseLots: baseLots(BigInt(lots)),
+    isReduceOnly: i.reduceOnly,
+    registerIfMissing: p.create,
+    syncParentToChild: !!p.allocation,
+    transferAmount: p.allocation ? parseUsdcAmountAtomic(i.marginUsdc!)! : undefined,
+    skipTransferToParent: !i.reduceOnly,
+  }
+  const priceInTicks = ticks(BigInt(priceTicks))
+  const marketParams = {
+    ...params,
+    priceInTicksLimit: priceInTicks,
+    // Rise's close-and-sweep helper otherwise defaults to zero minimums.
+    // Keep the original IOC floor for the requested portion, including 25% closes.
+    minBaseLotsToFill: params.numBaseLots,
+    minQuoteLotsToFill: quoteLots(1n),
+  }
+  const flow =
+    i.orderType === 'market'
+      ? i.reduceOnly && p.index
+        ? await client.ixs.buildCloseAndSweepIsolatedSubaccount({
+            authority,
+            subaccountIndex: p.index,
+            close: marketParams,
           })
-        : await client.ixs.buildPlaceLimitOrder({
-            ...input,
-            orderPacket: await client.orderPackets.buildLimitOrderPacket({ ...packet, priceUsd: price }),
-          }),
-    )
+        : await client.ixs.buildPlaceMarketOrderFlow(marketParams)
+      : plan === 'none'
+        ? await client.ixs.buildPlaceLimitOrderFlow({ ...params, priceInTicks })
+        : await client.ixs.buildPlaceLimitOrderWithConditionalsFlow({
+            ...params,
+            priceInTicks,
+            ...triggerOrders(plan),
+            // Collection creation is already quoted from its exact encoded capacity.
+            createConditionalOrdersAccount: false,
+          })
+  check(
+    flow.subaccountIndex === p.index &&
+      Boolean('registerTrader' in flow.named && flow.named.registerTrader) === p.create,
+    'POSITION_CHANGED',
+    409,
+  )
+  const instructions = [...flow.instructions]
+  // Rise wraps only the placement. Validate the instructions that actually
+  // go on the wire, independent of the number of native setup/sweep steps.
+  const orders = instructions.filter((ix) => ix.programAddress !== PHOENIX_PROGRAM_ADDRESS)
+  check(orders.length === 1, 'FLIGHT_ATTRIBUTION_UNVERIFIED', 503)
+  if (createIx) instructions.splice(instructions.indexOf(orders[0]), 0, createIx)
+  if (plan !== 'none' && i.orderType === 'market') {
+    // A market entry must fill the whole reviewed size before protection can be
+    // placed. Keep the fixed-size conditional in the same transaction.
+    const exit = await client.ixs.buildPlacePositionConditionalOrder({
+      ...account,
+      symbol,
+      ...triggerOrders(plan),
+      sizeBaseLots: params.numBaseLots,
+    })
+    orders.push(exit)
+    instructions.push(exit)
   }
   // Flight owner proxy prefix (6 accounts) followed by Phoenix inner accounts.
   // Conditional orders append wallet, collection and system program after the spline.
@@ -514,16 +510,7 @@ export async function order(up: PhoenixUpstream, state: State, i: Intent, loadBu
       'FLIGHT_ATTRIBUTION_UNVERIFIED',
       503,
     )
-    instructions.push(ix)
   }
-  if (i.reduceOnly && p.index)
-    instructions.push(
-      await client.ixs.buildTransferCollateralChildToParent({
-        authority,
-        traderPdaIndex: 0,
-        childSubaccountIndex: p.index,
-      }),
-    )
   const details = evidence
     ? {
         ...p,

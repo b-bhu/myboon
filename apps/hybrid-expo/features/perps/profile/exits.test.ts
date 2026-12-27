@@ -14,6 +14,7 @@ import {
   request,
   verifyBuild,
   matches,
+  reviewCandidate,
 } from './exits';
 const markets = new Map(['X', 'Y'].map((s) => [s, { precision } as Listing]));
 for (const p of rows(fixture('A').accounts!, markets).positions) {
@@ -44,6 +45,15 @@ for (const p of rows(fixture('A').accounts!, markets).positions) {
       assert.ok(!matches(p, p, fields));
     }
     assert.ok(matches(p, p, before));
+    const next = { ...p, key: p.key + '1', sequence: p.sequence + '1' };
+    assert.equal(matches(p, next, before), false);
+    assert.equal(reviewCandidate(p, [next]), next);
+    assert.equal(reviewCandidate(p, [p, next]), undefined);
+    assert.equal(reviewCandidate(p, [{ ...next, entry: null }]), undefined);
+    assert.equal(reviewCandidate(p, [{ ...next, positionLots: '999' }]), undefined);
+    assert.equal(reviewCandidate(p, [{ ...next, child: 99 }]), undefined);
+    assert.equal(reviewCandidate(p, [{ ...next, long: !p.long }]), undefined);
+    assert.equal(reviewCandidate(p, [{ ...next, left: { ...next.left, price: null } }]), undefined);
     assert.ok(!matches(p, { ...p, positionLots: '999' }, before));
     assert.ok(!matches(p, undefined, before));
   });
