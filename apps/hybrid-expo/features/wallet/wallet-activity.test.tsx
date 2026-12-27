@@ -657,6 +657,75 @@ test('failed spot reads, explicit gaps, retry and loss of confirmation keep only
   assert.doesNotMatch(ui.text(), /remove-position|−1\.25 SOL/);
 });
 
+test('retry replaces only the refreshed cursor without retaining removed charges or rows', async () => {
+  const send = { ...firstTransfer, tx: charge.tx, sources: ['Helius'] };
+  for (const result of ['covered', 'gap', 'removed', 'failed']) {
+    const late = pendingPage();
+    let attempts = 0;
+    const ui = await mountActivity([], (q) => {
+      if (q.get('source') !== 'spot') return;
+      if (++attempts === 1) return { coverage: 'partial', nextCursor: 'older', events: [secondTransfer] };
+      if (attempts === 2) return { coverage: 'partial', gaps: ['Trade labels unavailable'], events: [send, charge] };
+      return late.promise;
+    });
+    await ui.press('Load more');
+    await ui.press('Retry');
+    await ui.press(label(send));
+    assert.match(ui.receipt(), /−0\.000005 SOL.*History may be incomplete/);
+    await act(async () => {
+      late.resolve({
+        coverage: result === 'failed' ? 'unavailable' : result === 'gap' ? 'partial' : 'complete',
+        gaps: result === 'gap' ? ['Network fee unavailable'] : [],
+        events: result === 'removed' || result === 'failed' ? [] : [send],
+      });
+    });
+    assert.match(ui.text(), /−1\.23456789 SOL/, 'preserves the previous cursor');
+    if (result === 'failed') {
+      assert.match(ui.receipt(), /−0\.000005 SOL.*History may be incomplete/);
+      continue;
+    }
+    assert.doesNotMatch(ui.text(), /−0\.000005 SOL/);
+    if (result === 'removed') {
+      assert.equal(ui.panel(), undefined);
+      assert.equal(ui.focus.length, 0);
+    } else if (result === 'gap') {
+      assert.match(ui.receipt(), /Network fee unavailable.*History may be incomplete/);
+    } else {
+      assert.doesNotMatch(ui.receipt(), /Network fee|History may be incomplete/);
+    }
+  }
+});
+
+test('a conflicting standalone fee dismisses without restoring focus to its removed row', async () => {
+  const late = pendingPage();
+  const ui = await mountActivity([], (q) => {
+    if (q.get('source') !== 'spot') return;
+    if (q.has('cursor')) return late.promise;
+    return { coverage: 'partial', nextCursor: 'more', events: [charge] };
+  });
+  await ui.press('Load more');
+  await ui.press(label(charge));
+  assert.match(ui.receipt(), /−0\.000005 SOL/);
+  await act(async () => {
+    late.resolve({ events: [{ ...charge, legs: [{ ...charge.legs[0], deltaRaw: '-9000' }] }] });
+  });
+  assert.equal(ui.panel(), undefined);
+  assert.equal(ui.focus.length, 0);
+  assert.doesNotMatch(ui.text(), /0\.00000[59] SOL/);
+});
+
+test('privacy can hide the origin row without dismissing the masked receipt or focusing a stale row', async () => {
+  const ui = await mountActivity([firstTransfer]);
+  await ui.press('Search activity');
+  await ui.search('synthetic-alpha');
+  await ui.press(label(firstTransfer));
+  await ui.update('wallet-a', true);
+  assert.equal(ui.transfers(), 0);
+  assert.match(ui.receipt(), /Transaction\|••••/);
+  await ui.back();
+  assert.equal(ui.focus.length, 0);
+});
+
 test('a later cursor cannot resolve an earlier fee gap, a fresh read can', async () => {
   let attempts = 0;
   const ui = await mountActivity([removal], (q) => {

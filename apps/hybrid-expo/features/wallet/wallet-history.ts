@@ -57,7 +57,12 @@ export function activityTitle(e: WalletActivityEvent) {
 }
 // Keep conflicts until the source restarts. A repeated page cannot undo a disagreement.
 type Fees = Map<string, WalletActivityEvent | null>;
-export type ActivityPage = WalletActivityPage & { fees: Fees };
+export type ActivityPage = WalletActivityPage & {
+  cursor?: string;
+  earlier?: { events: WalletActivityEvent[]; fees: Fees };
+  fees: Fees;
+  observed: Fees;
+};
 export const feeUnavailable = 'Network fee unavailable';
 
 function recordFee(fees: Fees, tx: string, event: WalletActivityEvent | null) {
@@ -66,8 +71,19 @@ function recordFee(fees: Fees, tx: string, event: WalletActivityEvent | null) {
   else if (previous?.legs[0].deltaRaw !== event?.legs[0].deltaRaw) fees.set(tx, null);
 }
 
-export function mergeActivityPage(before: ActivityPage | undefined, page: WalletActivityPage): ActivityPage {
-  const fees = new Map(before?.fees);
+export function mergeActivityPage(
+  before: ActivityPage | undefined,
+  page: WalletActivityPage,
+  cursor?: string,
+): ActivityPage {
+  if (before && page.coverage === 'unavailable') {
+    return { ...before, coverage: 'unavailable', gaps: [...new Set([...before.gaps, ...page.gaps])] };
+  }
+  // A retry replaces this cursor's rows. Keep only the prefix so retries don't retain stale details.
+  const earlier = before && before.cursor !== cursor
+    ? { events: before.events, fees: before.fees }
+    : before?.earlier;
+  const fees = new Map(earlier?.fees);
   const changes = page.events.filter((event) => {
     if (page.source !== 'spot') return event.kind !== 'fee';
     const feeId = typeof event.id === 'string' && event.id.endsWith(':fee') ? event.id.slice(0, -4) : undefined;
@@ -86,7 +102,11 @@ export function mergeActivityPage(before: ActivityPage | undefined, page: Wallet
     if (feeId && feeId !== tx) recordFee(fees, feeId, null);
     return false;
   });
-  return { ...page, events: mergeHistory(before?.events ?? [], changes), fees };
+  // Removed charges are no longer shown, but contradictions still matter until restart.
+  const observed = new Map(before?.observed);
+  for (const [tx, fee] of fees) recordFee(observed, tx, fee);
+  for (const [tx, fee] of observed) if (!fee) fees.set(tx, null);
+  return { ...page, events: mergeHistory(earlier?.events ?? [], changes), cursor, earlier, fees, observed };
 }
 
 export function activityHistory(pages: ActivityPage[]) {

@@ -34,7 +34,7 @@ const names = {
   polymarket: 'Polymarket',
 };
 type Window = { source: WalletHistorySource; address: string; from: string; to: string; id: string };
-type OnPage = (key: string, page?: WalletActivityPage) => void;
+type OnPage = (key: string, page?: WalletActivityPage, cursor?: string) => void;
 function Source({
   window: w,
   onPage,
@@ -62,8 +62,10 @@ function Source({
     return priorFeeGap && !current.includes(feeUnavailable) ? [...current, feeUnavailable] : current;
   }, [page, priorFeeGap]);
   useEffect(() => {
-    if (page) onPage(w.id, priorFeeGap ? { ...page, gaps, coverage: 'partial' } : page);
-  }, [page, gaps, priorFeeGap, w.id, onPage]);
+    if (!page) return;
+    const partial = priorFeeGap && page.coverage !== 'unavailable';
+    onPage(w.id, partial ? { ...page, gaps, coverage: 'partial' } : page, cursor);
+  }, [page, gaps, priorFeeGap, cursor, w.id, onPage]);
   const expired = error === 'CURSOR_EXPIRED';
   const unavailable = error || !page || page.coverage === 'unavailable';
   const restart = expired || (priorFeeGap && page?.coverage === 'complete');
@@ -170,7 +172,8 @@ function Timeline({
   search,
   clear,
   hidden,
-  receiptOpen,
+  selected,
+  restoreFocusRef,
   onReceiptOpen,
 }: {
   windows: Window[];
@@ -181,8 +184,9 @@ function Timeline({
   filter: string;
   search: string;
   clear: () => void;
-  receiptOpen: boolean;
-  onReceiptOpen: (id: string, origin: View | null) => void;
+  selected: string | null;
+  restoreFocusRef: React.RefObject<View | null>;
+  onReceiptOpen: (id: string) => void;
 }) {
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   const results = useRef<ScrollView>(null);
@@ -192,6 +196,9 @@ function Timeline({
   }, [filter, search]);
   const rowsById = useRef(new Map<string, View>());
   const days = useMemo(() => activityDays(events, filter, search, hidden), [events, filter, search, hidden]);
+  useLayoutEffect(() => {
+    if (selected) restoreFocusRef.current = rowsById.current.get(selected) ?? null;
+  });
   const today = new Date(),
     yesterday = new Date();
   yesterday.setDate(today.getDate() - 1);
@@ -201,8 +208,8 @@ function Timeline({
         ref={results}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingHorizontal: 17, paddingBottom: 40 }}
-        importantForAccessibility={receiptOpen ? 'no-hide-descendants' : 'auto'}
-        accessibilityElementsHidden={receiptOpen}
+        importantForAccessibility={selected ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={!!selected}
       >
         <Text style={s.note}>
           Search covers loaded records only. {covered ? '' : 'History may be incomplete.'}
@@ -238,9 +245,7 @@ function Timeline({
                   accessibilityLabel={`${activityTitle(e)} · ${e.venue ?? e.sources.join(' · ')} · ${new Date(e.at).toLocaleString()}`}
                   style={[s.row, { minHeight: 68, paddingVertical: 8 }]}
                   onPress={() => {
-                    if (e.status === 'confirmed') {
-                      onReceiptOpen(e.id, rowsById.current.get(e.id) ?? null);
-                    }
+                    if (e.status === 'confirmed') onReceiptOpen(e.id);
                   }}
                 >
                   <View style={{ backgroundColor: color.card, padding: 8, borderRadius: 20 }}>
@@ -318,10 +323,10 @@ function Activity(props: Props) {
     [month, props.solana, props.evm],
   );
   const [pages, setPages] = useState<Record<string, ActivityPage>>({});
-  const onPage = useCallback<OnPage>((key, page) => {
+  const onPage = useCallback<OnPage>((key, page, cursor) => {
     setPages((prev) => {
       const next = { ...prev };
-      if (page) next[key] = mergeActivityPage(prev[key], page);
+      if (page) next[key] = mergeActivityPage(prev[key], page, cursor);
       else delete next[key];
       return next;
     });
@@ -331,7 +336,10 @@ function Activity(props: Props) {
   const covered = windows.length > 0 && windows.every((w) => pages[w.id]?.coverage === 'complete');
   const receipt = activityReceipt(history, selected, windows, pages);
   useLayoutEffect(() => {
-    if (!receipt && selected) select(null);
+    if (!receipt && selected) {
+      restoreFocusRef.current = null;
+      select(null);
+    }
   }, [receipt, selected]);
   const [scrub, preview] = useState(0);
   const touch = useRef<{ start: number; offset: number } | null>(null);
@@ -342,6 +350,7 @@ function Activity(props: Props) {
     touch.current = null;
     preview(0);
     if (offset) {
+      restoreFocusRef.current = null;
       select(null);
       setPages({});
       setMonth(shift(offset));
@@ -466,11 +475,9 @@ function Activity(props: Props) {
             setSearch('');
             setFilter('All');
           }}
-          receiptOpen={!!receipt}
-          onReceiptOpen={(id, origin) => {
-            restoreFocusRef.current = origin;
-            select(id);
-          }}
+          selected={selected}
+          restoreFocusRef={restoreFocusRef}
+          onReceiptOpen={select}
         />
       </View>
       <Receipt
