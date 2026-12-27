@@ -293,7 +293,7 @@ test('a slow or exhausted pool lookup only locks the pending position', async ()
     assert.equal(result.loading, false);
     assert.equal(result.positions?.[1], sibling);
     await act(async () => { release(); });
-    for (const _ of positionRefreshDelays) await act(async () => { timers.shift()!(); });
+    for (let i = 0; i < positionRefreshDelays.length; i++) await act(async () => { timers.shift()!(); });
     assert.equal(timers.length, 0);
     assert.equal(result.delayed, true);
     assert.equal(result.error, null);
@@ -305,7 +305,7 @@ test('a slow or exhausted pool lookup only locks the pending position', async ()
   }
 });
 
-function sharedFeed() {
+function sharedFeed(sync = createPositionSync(), enrich?: (rows: typeof before[]) => typeof before[]) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const { outputText } = ts.transpileModule(readFileSync(
     new URL('../wallet/app-view/useMeteoraPositions.ts', import.meta.url), 'utf8'), {
@@ -321,10 +321,10 @@ function sharedFeed() {
       subscribers.add(listener);
       return () => subscribers.delete(listener);
     } },
-    '@/features/meteora/meteora.position-sync': { meteoraPositionSync: createPositionSync(), positionRefreshDelays },
+    '@/features/meteora/meteora.position-sync': { meteoraPositionSync: sync, positionRefreshDelays },
     '@/features/meteora/meteora.all-positions': { fillPositionDetails: async (rows: typeof before[]) => {
       details++;
-      return rows.map(row => ({ ...row, activeBinId: 1 }));
+      return enrich ? enrich(rows) : rows.map(row => ({ ...row, activeBinId: 1 }));
     } },
     '@/lib/api': { resolveApiBaseUrl: () => 'https://example.invalid',
       fetchWithTimeout: (url: string, { signal }: { signal: AbortSignal }) => new Promise(resolve => {
@@ -454,6 +454,35 @@ test('opening the list during a failed refresh cannot replace a pending retry wi
     await act(async () => requests[2].respond(200, 'new'));
     assert.equal(views.list.positions?.[0].address, 'new');
     assert.equal(views.list.loading, false);
+  } finally {
+    await unmount();
+  }
+});
+
+test('enriching a held wallet summary verifies direct pool rows only, without a second wallet request', async () => {
+  let time = 0;
+  const sync = createPositionSync(() => time);
+  const opened = { ...before, address: 'new' };
+  sync.created({ wallet: 'w', pool: 'p', address: opened.address }, 'pool', reviewed);
+  sync.managed('w', { ...before, balances: undefined }, 'add');
+  const { views, show, requests, unmount } = sharedFeed(sync, rows => [...rows, opened]);
+  await show('w', 'discovery');
+  try {
+    await act(async () => requests[0].respond(200));
+    // A held row does not become a fresh observation when a receipt ages out.
+    time = 120_001;
+    await show('w', 'discovery', 'list');
+    assert.equal(requests.length, 1);
+    assert.equal(views.list.positions?.find(row => row.address === before.address)?.syncing?.action, 'add');
+    assert.equal(views.list.positions?.find(row => row.address === opened.address), opened);
+    await show('w', 'discovery');
+    await act(async () => views.discovery.retry());
+    await act(async () => requests[1].respond(200));
+    // The wallet index still omits the position. A later lagging feed must
+    // retain the actual pool balances instead of reverting to a placeholder.
+    assert.equal(views.discovery.positions?.find(row => row.address === opened.address), opened);
+    time += 120_001;
+    assert.equal(sync.portfolio('w', null, []).visible.find(row => row.address === opened.address)?.syncing?.action, 'opened');
   } finally {
     await unmount();
   }

@@ -5,8 +5,7 @@ import type {
   MeteoraPoolDetail,
   MeteoraExecutionPoolState,
 } from '@myboon/shared/meteora';
-import { METEORA_BETA_MAX_POSITION_BINS, snapRangeToPoolState } from '@myboon/shared/meteora';
-import { meteoraPreparationErrorMessage } from '@myboon/shared/meteora';
+import { METEORA_BETA_MAX_POSITION_BINS, snapRangeToPoolState, meteoraPreparationErrorMessage } from '@myboon/shared/meteora';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
@@ -263,7 +262,7 @@ export function useCreatePositionSheet({
     return () => {
       cancelled = true;
     };
-  }, [adapter, pool]);
+  }, [adapter, pool, executionRunningRef]);
 
   // A successful SDK preview is the authoritative active-bin/price snapshot.
   // Updating it changes local snapping and chart markers without replacing a
@@ -337,7 +336,7 @@ export function useCreatePositionSheet({
       setWalletBalanceNonce((nonce) => nonce + 1);
       if (!executionRunningRef.current) setPreview(null);
     });
-  }, [walletReady, wallet.address]);
+  }, [walletReady, wallet.address, executionRunningRef]);
 
   const costShape = getMeteoraPositionCostShape(
     positionDraft,
@@ -381,7 +380,7 @@ export function useCreatePositionSheet({
     const timeout = setTimeout(() => {
       void adapter.getPositionCostEstimate!({
         signal: controller.signal, pool, poolFreshness: freshness, walletAddress: wallet.address,
-        wallet: meteoraContextWallet(wallet), connection: wallet.connection,
+        wallet: meteoraContextWallet(walletRef.current), connection: wallet.connection,
         getWalletSnapshot: () => meteoraContextWallet(walletRef.current),
       }, {
         minPrice: positionDraft.requestedMinPrice, maxPrice: positionDraft.requestedMaxPrice,
@@ -763,7 +762,7 @@ export function useCreatePositionSheet({
       && !stalePool && !draggingRange && !previewLoading && !previewError && !executionRunningRef.current) {
       setQuoteRenewal(n => n + 1);
     }
-  }, [editing, previewExpired, executionBusy, review, result, stalePool, draggingRange, previewLoading, previewError]);
+  }, [editing, previewExpired, executionBusy, executionRunningRef, review, result, stalePool, draggingRange, previewLoading, previewError]);
 
   function changeAmount(side: 'x' | 'y', value: string) {
     if (!pool || executionBusy) return;
@@ -983,6 +982,13 @@ export function useCreatePositionSheet({
     setPreviewRetryNonce(n => n + 1);
   }
 
+  function dismissOutcome() {
+    if (result?.kind === 'error') {
+      retryDeposit();
+      setResultDismiss(true);
+    } else dismissSuccessResult();
+  }
+
   function checkPosition() {
     dismissSuccessResult();
     router.push('/markets/meteora/positions');
@@ -1063,7 +1069,7 @@ export function useCreatePositionSheet({
           onViewPosition={checkPosition}
           onBackToPool={dismissSuccessResult}
           onRetry={retryDeposit}
-          onClose={() => { retryDeposit(); setResultDismiss(true); }}
+          onClose={dismissOutcome}
           onCloseAndCheck={checkPosition}
         />
       ) : (
@@ -1276,7 +1282,7 @@ export function useCreatePositionSheet({
   return {
     chartCurrentPrice, stalePool, walletBalanceNonce, executionBusy, onRefresh, editorNotice,
     actionSheet: resultDismiss ? null : actionSheet,
-    onSheetDismiss: created ? dismissSuccessResult : showTransaction ? false as const : undefined,
+    onSheetDismiss: created || result ? dismissOutcome : showTransaction ? false as const : undefined,
   };
 }
 function isBusyOperation(state: MeteoraOperationState): boolean {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Pressable, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, Text, View } from 'react-native';
 import { PACIFIC_ENV } from '@/features/perps/pacific.config';
 import { notifyWalletDataChanged } from '@/features/wallet/wallet.refresh';
 import { semantic } from '@/theme';
@@ -29,7 +29,12 @@ function refreshWallet() {
 
 // This is a read-only check on entry, foreground and returning from Manage.
 // Reuse the same wallet-wide execution lock and durable records as pool recovery.
-export function usePositionsRecovery(wallet: string | null, paused: boolean) {
+export function usePositionsRecovery(
+  wallet: string | null, paused: boolean,
+  onResolved?: (record: MeteoraPendingExecution, status: 'complete' | 'expired_before_submit' | 'onchain_failed') => void,
+) {
+  const resolved = useRef(onResolved);
+  resolved.current = onResolved;
   const { visible } = useMeteoraSheet();
   const active = visible && !paused && !!wallet;
   const [result, setResult] = useState<Recovery>();
@@ -71,14 +76,18 @@ export function usePositionsRecovery(wallet: string | null, paused: boolean) {
         assertMeteoraWalletNetwork(PACIFIC_ENV === 'testnet' ? 'devnet' : 'mainnet-beta');
         show({ message: scope.blocked ? 'Checking your last Meteora transaction…' : 'Updating confirmed positions…' });
         const remaining: MeteoraPendingExecution[] = [];
-        let review: MeteoraPendingExecution | undefined;
+        const candidates = new Set<MeteoraPendingExecution>();
         for (const pending of records) {
-          if (cancelled) return;
+          if (cancelled) break;
           const outcome = await controller.recover(pending, {
             walletAddress: address, network: 'mainnet-beta',
             inspectCreate: record => positionSdk.inspectPreparedCreate(record),
             reconcile: context => positionSdk.isExecutionResourceVisible(context),
-          });
+          }).catch(() => null);
+          if (!outcome) {
+            remaining.push(pending);
+            continue;
+          }
           if (outcome.status === 'complete' || outcome.status === 'expired_before_submit' || outcome.status === 'onchain_failed') {
             if (outcome.status === 'complete' && pending.resourceAddress &&
                 ['create_position', 'close_position', 'zap_in'].includes(pending.action)) {
@@ -87,22 +96,36 @@ export function usePositionsRecovery(wallet: string | null, paused: boolean) {
                 state: pending.action === 'close_position' ? 'closed' : 'opened', signature: outcome.signatures.at(-1),
               });
             }
+            // A terminal recovery removes its durable record. The matching
+            // sheet still needs the result if polling paused in the meantime.
+            resolved.current?.(pending, outcome.status);
             continue;
           }
           const retained = outcome.pending ?? pending;
           remaining.push(retained);
-          if (!cancelled && !review && outcome.pending && outcome.error?.code !== 'DUPLICATE_ACTIVE_INTENT'
-              && await controller.canReviewHandoff(retained)) review = retained;
+          if (outcome.pending && outcome.error?.code !== 'DUPLICATE_ACTIVE_INTENT') candidates.add(retained);
         }
         if (remaining.length < records.length) refreshWallet();
         if (cancelled) return;
         scope = locks(remaining);
         if (!remaining.length) return show();
+        // Do not ask the user to clear an older position receipt while an
+        // unresolved submission still holds the whole wallet.
+        let review: MeteoraPendingExecution | undefined;
+        for (const record of candidates) {
+          if (cancelled) return;
+          if (scope.blocked && isPositionSyncOnly(record)) continue;
+          if (await controller.canReviewHandoff(record).catch(() => false)) {
+            review = record;
+            break;
+          }
+        }
+        if (cancelled) return;
         if (review) {
           show({ message: review.status === 'confirmed_syncing'
             ? 'Finalized on Solana. Position details are still unavailable.'
             : 'Check your wallet activity before continuing.', review });
-          if (watching !== review.intentId) return;
+          if (watching !== review.intentId && remaining.length === 1) return;
         } else show({ message: scope.blocked
           ? 'Waiting for the last wallet transaction. Nothing was resent.' : 'Confirmed on Solana. Checking position…' });
       } catch {
@@ -124,24 +147,32 @@ export function usePositionsRecovery(wallet: string | null, paused: boolean) {
     const finalized = record.status === 'confirmed_syncing';
     const count = record.steps.filter(step => step.status === 'confirmed').length;
     const target = record.resourceAddress ?? record.poolAddress;
-    Alert.alert('Review ' + record.action.replace(/_/g, ' '),
-      target + '\n\n' + count + ' of ' + record.totalSteps + ' transactions confirmed here. ' +
+    const title = 'Review ' + record.action.replace(/_/g, ' ');
+    const warning = target + '\n\n' + count + ' of ' + record.totalSteps + ' transactions confirmed here. ' +
       (finalized ? 'Every transaction finalized. Position details could not be verified. ' :
         'The signing window expired. Other steps may have completed. ') +
       'Check wallet history and balances. ' +
-      'Clearing this hold does not undo or resend anything. Repeating the action could move funds twice.',
-      [{ text: 'Keep checking', style: 'cancel', onPress: () => poll.resume(record.intentId) }, {
-        text: 'I checked. Clear hold', onPress: async () => {
-          if (!poll.isCurrent()) return;
-          setResult(previous => previous && { ...previous, notice: { message: finalized ? 'Verifying signatures…' : 'Verifying expiry…' } });
-          try {
-            if (await controller.releaseReviewedHandoff(record, poll.isCurrent)) refreshWallet();
-          } catch {
-            // An unsuccessful verification retains the lock. Re-read it below.
-          }
-          if (poll.isCurrent()) recheck();
-        },
-      }]);
+      'Clearing this hold does not undo or resend anything. Repeating the action could move funds twice.';
+    const resume = () => poll.resume(record.intentId);
+    const release = async () => {
+      if (!poll.isCurrent()) return;
+      setResult(previous => previous && { ...previous, notice: { message: finalized ? 'Verifying signatures…' : 'Verifying expiry…' } });
+      try {
+        if (await controller.releaseReviewedHandoff(record, poll.isCurrent)) refreshWallet();
+      } catch {
+        // Only a successful verification may remove the persisted hold.
+      }
+      if (poll.isCurrent()) recheck();
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm(title + '\n' + warning + '\nI checked my wallet. Clear hold?')) void release();
+      else resume();
+      return;
+    }
+    Alert.alert(title, warning, [
+      { text: 'Keep checking', style: 'cancel', onPress: resume },
+      { text: 'I checked. Clear hold', onPress: release },
+    ]);
   }
   return {
     blocked: active && (state?.blocked ?? true),

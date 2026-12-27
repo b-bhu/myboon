@@ -45,7 +45,7 @@ async function mount(waitForPrices?: Promise<void>, options: {
   const owner = { toBase58: () => 'wallet' };
   const wallet = { connected: true, address: 'wallet' };
   const position = { address: 'position', poolAddress: 'pool', lowerBinId: 1, upperBinId: 1,
-    balances: { totalUsd: 20, x: { amount: '1' }, y: { amount: '2' } }, poolUnclaimedFeesUsd: 99, syncing: false };
+    balances: { totalUsd: 20 }, poolUnclaimedFeesUsd: 99, syncing: false };
   const sibling = { ...position, address: 'sibling', balances: { ...position.balances, totalUsd: 400 } };
   let rows = [sibling, position];
   const loadManageSnapshot = async (_wallet: string, row: typeof position, force: boolean) => {
@@ -130,6 +130,7 @@ async function mount(waitForPrices?: Promise<void>, options: {
   if (options.route === 'portfolio') {
     // Exercise the actual card, screen and recovery hook together. A failed
     // read must block signing while leaving Manage available for inspection.
+    for (const row of rows) Object.assign(row.balances, { x: { amount: '1' }, y: { amount: '2' } });
     Object.assign(mocks['react-native'] as object, {
       FlatList: ({ data, renderItem }: { data: typeof rows; renderItem: (args: { item: typeof position }) => React.ReactNode }) =>
         <>{data.map(item => <React.Fragment key={item.address}>{renderItem({ item })}</React.Fragment>)}</>,

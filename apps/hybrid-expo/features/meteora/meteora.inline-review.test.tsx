@@ -126,6 +126,7 @@ test('create delegates recovery and cannot resend or replace a confirmed receipt
   });
   let blocked = true;
   let paused = false;
+  let resolveReceipt!: (record: object, status: 'complete') => void;
   let calls = 0;
   let published = 0;
   let release!: () => void;
@@ -135,7 +136,8 @@ test('create delegates recovery and cannot resend or replace a confirmed receipt
     './meteora.position-sync': { meteoraPositionSync: { created: () => { published++; } } },
     '@/features/wallet/wallet.refresh': { notifyWalletDataChanged() {} },
     './meteora.wallet-send': { walletCanSend: () => true, meteoraContextWallet: (wallet: unknown) => wallet },
-    './use-positions-recovery': { usePositionsRecovery: (address: string, running: boolean) => {
+    './use-positions-recovery': { usePositionsRecovery: (address: string, running: boolean, onResolved: typeof resolveReceipt) => {
+      resolveReceipt = onResolved;
       assert.equal(address, 'owner');
       paused = running;
       return { blocked };
@@ -156,7 +158,7 @@ test('create delegates recovery and cannot resend or replace a confirmed receipt
   };
   const wallet = { current: { connected: true, address: 'owner' } } as Parameters<Hook>[1];
   const review = {
-    pool: { address: 'pool', pair: 'SOL / USDC' }, walletAddress: 'owner', preview: { kind: 'position' },
+    pool: { address: 'pool', pair: 'SOL / USDC' }, walletAddress: 'owner', preview: { kind: 'position', id: 'quote' },
   } as Parameters<typeof tx.submit>[0];
   const submit = () => tx.submit(review, {} as Parameters<typeof tx.submit>[1], () => assert.fail('unexpected cancellation'));
   function Probe() {
@@ -178,7 +180,18 @@ test('create delegates recovery and cannot resend or replace a confirmed receipt
   await act(() => tx.reset());
   await act(async () => { release(); await pending; });
   assert.equal(paused, false);
-  assert.equal(tx.submission, null);
+  const current = () => tx.submission?.state;
+  assert.equal(current(), undefined);
   assert.equal(calls, 1);
+  adapter.execute = async () => ({ state: 'submitted', message: 'Checking' });
+  await act(async () => { await submit(); });
+  const receipt = { walletAddress: 'owner', poolAddress: 'pool', action: 'create_position', intentId: 'quote' };
+  await act(() => resolveReceipt({ ...receipt, intentId: 'other' }, 'complete'));
+  assert.equal(current(), 'submitted');
+  await act(() => resolveReceipt(receipt, 'complete'));
+  assert.equal(current(), 'success');
+  await act(() => tx.reset());
+  await act(() => resolveReceipt(receipt, 'complete'));
+  assert.equal(current(), undefined);
   await act(() => view.unmount());
 });

@@ -55,20 +55,23 @@ export function useCreateDistribution({
     }
   }, [pool, rangePoolState, positionDraft.requestedMinPrice, positionDraft.requestedMaxPrice]);
 
+  const viewportPool = pool?.address;
+  const minBinId = selectedLiquidityWindow?.minBinId;
+  const maxBinId = selectedLiquidityWindow?.maxBinId;
   // Keep a compact viewport stable as a gesture translates a range. It expands
   // only when a selected endpoint leaves the current window.
   useEffect(() => {
-    if (!pool || !selectedLiquidityWindow) {
+    if (!viewportPool || minBinId == null || maxBinId == null) {
       setChartViewport(null);
       return;
     }
     setChartViewport((previous) => {
-      const prior = previous?.poolAddress === pool.address
+      const prior = previous?.poolAddress === viewportPool
         ? { minBinId: previous.minBinId, maxBinId: previous.maxBinId } : null;
-      const next = nextMeteoraChartBinViewport(selectedLiquidityWindow, prior);
-      return next ? { poolAddress: pool.address, ...next } : null;
+      const next = nextMeteoraChartBinViewport({ minBinId, maxBinId }, prior);
+      return next ? { poolAddress: viewportPool, ...next } : null;
     });
-  }, [pool?.address, selectedLiquidityWindow?.minBinId, selectedLiquidityWindow?.maxBinId]);
+  }, [viewportPool, minBinId, maxBinId]);
 
   const effectiveChartViewport = useMemo(() => {
     if (!selectedLiquidityWindow || !rangePoolState) return null;

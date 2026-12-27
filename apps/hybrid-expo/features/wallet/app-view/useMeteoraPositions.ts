@@ -101,6 +101,13 @@ function createFeed(wallet: string) {
         rows = await fillPositionDetails(rows, wallet, signal,
           row => meteoraPositionSync.needsUpdate(wallet, row), meteoraPositionSync.missingRows(wallet, rows));
         if (signal.aborted) return;
+        if (cached && rows !== cached.positions) {
+          // fillPositionDetails replaces or appends only rows it read from a pool.
+          // Keep those observations across navigation. They prove neither wallet
+          // indexing nor that untouched rows in this cached summary are fresh.
+          const direct = rows.filter((row, index) => row !== cached.positions[index]);
+          if (direct.length) meteoraPositionSync.portfolio(wallet, null, direct, true, []);
+        }
         detailed = true;
       }
       const { visible, pending, updating } = meteoraPositionSync.portfolio(wallet, null, rows, !cached, payload.positions);

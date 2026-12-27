@@ -12,7 +12,12 @@ import type { MeteoraPendingStorage } from './meteora.pending';
  * local testing — myBoon does not ship Meteora execution as a web product
  * feature (see meteora.form-execution.web.ts).
  */
-export * from './meteora.execution.native';
+export * from './meteora.pending';
+export {
+  confirmationPollDelay, createMeteoraExecutionController, getMeteoraWalletReadiness,
+  type MeteoraExecutionConnection, type MeteoraExecutionDependencies,
+  type NativeMeteoraExecutionRequest, type NativeMeteoraExecutionController,
+} from './meteora.execution.native';
 
 export function createWebMeteoraPendingStorage(): MeteoraPendingStorage {
   return {
@@ -25,11 +30,7 @@ export function createWebMeteoraPendingStorage(): MeteoraPendingStorage {
       window.localStorage.setItem(key, value);
     },
     async removeItem(key) {
-      try {
-        window.localStorage.removeItem(key);
-      } catch {
-        // A completed transaction does not need a successful cleanup write.
-      }
+      window.localStorage.removeItem(key);
     },
   };
 }

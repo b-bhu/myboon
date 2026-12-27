@@ -218,7 +218,7 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
     activeRequest.current = ready ? request : null;
     liveSelection.current = visible && !blocked && !verifying ? session : null;
     return () => { activeRequest.current = null; liveSelection.current = null; };
-  }, [ready, request, visible, blocked, session]);
+  }, [ready, request, visible, blocked, verifying, session]);
 
   async function confirm() {
     if (submitting.current || activeRequest.current !== request || !ready || !review || !pool || !freshness) return;

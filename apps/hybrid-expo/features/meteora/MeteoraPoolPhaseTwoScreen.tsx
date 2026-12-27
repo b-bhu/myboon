@@ -90,7 +90,7 @@ export function MeteoraPoolPhaseTwoScreen({
   // screen renders with letter circles and swaps in icons when they land.
   const poolIdentityRefs = useMemo(
     () => (pool ? [mintRef(pool.tokenX.address), mintRef(pool.tokenY.address)] : []),
-    [pool?.tokenX.address, pool?.tokenY.address],
+    [pool],
   );
   const poolIdentities = useTokenIdentities(poolIdentityRefs);
   const tokenXIconUrl = pool

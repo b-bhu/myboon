@@ -30,7 +30,18 @@ export function useCreateTransaction(
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [running, setRunning] = useState(false);
   const runningRef = useRef(false);
-  const recovery = usePositionsRecovery(address, running);
+  const recovery = usePositionsRecovery(address, running, (record, status) => {
+    if (!['create_position', 'zap_in'].includes(record.action) ||
+        record.walletAddress !== address || record.poolAddress !== poolAddress) return;
+    setSubmission(previous => {
+      if (!previous?.outcome || previous.review.preview.id !== record.intentId) return previous;
+      if (status === 'complete') return { review: previous.review, state: 'success' };
+      return { review: previous.review, state: 'error', outcome: {
+        kind: 'error', message: status === 'onchain_failed'
+          ? 'The transaction failed on Solana.' : 'The signing window expired before submission.',
+      } };
+    });
+  });
   useEffect(() => { setSubmission(null); }, [scope]);
 
   async function submit(review: MeteoraPositionReview, freshness: MeteoraFreshness, onCancelled: (message: string) => void) {

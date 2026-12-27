@@ -19,9 +19,12 @@ test('Positions recovers on entry and after Manage without sending or clearing a
   const timers = new Map<number, () => void>();
   const transaction = { intentId: 'id', action: 'claim', resourceAddress: 'position', totalSteps: 1, steps: [] };
   const syncing = { ...transaction, status: 'confirmed_syncing', steps: [{ status: 'confirmed' }] };
+  let mixed = false, background = false, resolved = 0;
+  let finish!: () => void;
+  const inFlight = new Promise(resolve => { finish = () => resolve({ status: 'complete' }); });
   const mocks: Record<string, unknown> = {
     react: React, '@/theme': { semantic: { text: {} } },
-    'react-native': { Text: 'Text', Pressable: 'Button', View: 'View',
+    'react-native': { Platform: { OS: 'android' }, Text: 'Text', Pressable: 'Button', View: 'View',
       Alert: { alert(_title: string, body: string, choices: { onPress: typeof confirm }[]) {
         message = body;
         keepChecking = choices[0].onPress;
@@ -36,23 +39,23 @@ test('Positions recovers on entry and after Manage without sending or clearing a
     './use-meteora-sheet': { useMeteoraSheet: () => ({ visible: true }) },
     './meteora.execution': {
       createMeteoraPendingStorage: () => ({}),
-      createMeteoraPendingStore: () => ({ list: async () => releases ? [] : [transaction] }),
+      createMeteoraPendingStore: () => ({ list: async () => background ? [transaction] : mixed ? [transaction, syncing] : releases ? [] : [transaction] }),
       createMeteoraExecutionController: () => ({
-        recover: async () => ++checks === 1 ? { status: 'complete' } :
+        recover: async (item: unknown) => background ? inFlight : mixed ? { status: 'confirmation_unknown', pending: item } : ++checks === 1 ? { status: 'complete' } :
           checks === 2 ? { status: 'confirmation_unknown', pending: transaction } : { status: 'confirmed_syncing', pending: syncing },
-        canReviewHandoff: async () => true,
+        canReviewHandoff: async (record: unknown) => !mixed || record === syncing,
         releaseReviewedHandoff: async () => { releases++; return true; },
       }),
     },
   };
-  const loaded = {} as { usePositionsRecovery: (wallet: string, manage: boolean) => { blocked: boolean; notice: React.ReactNode } };
+  const loaded = {} as { usePositionsRecovery: (wallet: string, manage: boolean, onResolved: () => void) => { blocked: boolean; notice: React.ReactNode } };
   runInNewContext(outputText, { React, exports: loaded, require: (name: string) => mocks[name],
     setTimeout(run: () => void, delay: number) { timers.set(delay, run); return delay; },
     clearTimeout(delay: number) { timers.delete(delay); },
   });
   let blocked = true;
   function Screen({ manage }: { manage: boolean }) {
-    const state = loaded.usePositionsRecovery('wallet', manage);
+    const state = loaded.usePositionsRecovery('wallet', manage, () => { resolved++; });
     blocked = state.blocked;
     return state.notice;
   }
@@ -84,5 +87,18 @@ test('Positions recovers on entry and after Manage without sending or clearing a
   assert.equal(releases, 1);
   assert.equal(blocked, false);
   assert.equal(updates, 2);
+  mixed = true;
+  await act(() => tree.update(React.createElement(Screen, { manage: true })));
+  await act(async () => tree.update(React.createElement(Screen, { manage: false })));
+  assert.equal(blocked, true);
+  assert.equal(tree.root.findByType('Button' as never).findByType('Text' as never).children.join(''), 'Check again');
+  assert.ok(timers.has(2000), 'a sync-only review cannot interrupt wallet recovery');
+  background = true;
+  await act(() => tree.update(React.createElement(Screen, { manage: true })));
+  await act(async () => tree.update(React.createElement(Screen, { manage: false })));
+  await act(() => tree.update(React.createElement(Screen, { manage: true })));
+  assert.equal(resolved, 1);
+  await act(async () => finish());
+  assert.equal(resolved, 2, 'terminal receipt reaches its sheet even if polling paused before resolution');
   await act(() => tree.unmount());
 });
