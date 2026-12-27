@@ -56,6 +56,8 @@ function load(defer?: (() => void)[], bottomInset = 10) {
     View: host("AnimatedView"),
   };
   const keyboard: Record<string, (event?: unknown) => void> = {};
+  const screen = { height: 800, width: 390 };
+  const ime: { visible: boolean; frame?: { screenY: number; width: number; height: number } } = { visible: false };
   const rn: any = {
     Animated,
     AccessibilityInfo: {
@@ -70,7 +72,8 @@ function load(defer?: (() => void)[], bottomInset = 10) {
       },
     },
     Keyboard: {
-      isVisible: () => false,
+      isVisible: () => ime.visible,
+      metrics: () => ime.frame,
       dismiss() {},
       addListener: (event: string, listener: (event?: unknown) => void) => {
         keyboard[event] = listener;
@@ -96,7 +99,7 @@ function load(defer?: (() => void)[], bottomInset = 10) {
     ScrollView: host("ScrollView"),
     Text: host("Text"),
     View: host("View"),
-    useWindowDimensions: () => ({ height: 800, width: 390 }),
+    useWindowDimensions: () => screen,
   };
   const transition: object = new Proxy({}, { get: () => () => transition });
   const mocks: any = {
@@ -136,6 +139,8 @@ function load(defer?: (() => void)[], bottomInset = 10) {
   );
   return {
     keyboard,
+    screen,
+    ime,
     Component: exports.ActionTray!,
     backContext: exports.TrayBackHandledByParent!,
     get back() {
@@ -504,6 +509,63 @@ test("Wallet Swap keeps one mounted form through keypad and picker focus and Bac
 });
 
 for (const mode of ["Swap", "Send", "Move"]) {
+  function mountEditor() {
+    const l = load(undefined, 24);
+    Object.assign(l.screen, { width: 432, height: 960 });
+    const render = (selectionId: number, active = true) => (
+      <l.Component visible title={mode} swap={mode === "Swap"} selectionId={selectionId}
+        searching={active && mode === "Swap"} recipient={active && mode !== "Swap"}
+        keyboardHandledByParent onDismiss={() => {}}
+        walletDock={{ expanded: false, amountForm: mode !== "Swap", setExpanded: () => {} }} />
+    );
+    let tree!: ReturnType<typeof create>;
+    act(() => { tree = create(render(1, false)); });
+    return {
+      ...l,
+      activate: (id: number) => act(() => tree.update(render(id))),
+      padding: () => {
+        const views = tree.root.findAllByType("MotionView" as never);
+        return [views[0].props.style.paddingBottom, views.at(-1)!.props.style.paddingBottom];
+      },
+      unmount: () => act(() => tree.unmount()),
+    };
+  }
+
+  test(mode + " tolerates Android rounding at the inset boundary without lifting for a real gap", () => {
+    const editor = mountEditor();
+    editor.activate(1);
+    const show = (screenY: number, height: number) => act(() =>
+      editor.keyboard.keyboardDidShow({ endCoordinates: { screenY, width: 432, height } }));
+    // Adjacent 895px and 896px IMEs reported at 2.5x density.
+    show(602, 334);
+    assert.deepEqual(editor.padding(), [358, 2]);
+    show(601.5999755859375, 334.3999938964844);
+    assert.deepEqual(editor.padding(), [358.4000244140625, 2]);
+    show(601.2, 334.4);
+    assert.deepEqual(editor.padding(), [0, 24]);
+    editor.unmount();
+  });
+
+  test(mode + " reads the visible IME on activation without another show event", () => {
+    const editor = mountEditor();
+    editor.ime.visible = true;
+    editor.ime.frame = { screenY: 600, width: 432, height: 336 };
+    editor.activate(1);
+    assert.deepEqual(editor.padding(), [360, 2]);
+    const oldHide = editor.keyboard.keyboardDidHide;
+    editor.activate(2);
+    act(() => oldHide());
+    assert.deepEqual(editor.padding(), [360, 2]);
+    editor.ime.frame.width = 260;
+    editor.activate(3);
+    assert.deepEqual(editor.padding(), [0, 24]);
+    editor.ime.frame.width = 432;
+    editor.ime.visible = false;
+    editor.activate(4);
+    assert.deepEqual(editor.padding(), [0, 24]);
+    editor.unmount();
+  });
+
   test(mode + " respects floating keyboard insets without double lifting a docked keyboard", () => {
     const l = load();
     let tree!: ReturnType<typeof create>;

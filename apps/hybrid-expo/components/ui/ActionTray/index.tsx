@@ -30,6 +30,9 @@ export const TrayBackHandledByParent = createContext(false);
 // Inline Wallet content uses the same measured search height as its tray.
 export const TrayCompactSearch = createContext(false);
 
+// Android converts the IME origin and height to dp separately, with float rounding.
+const keyboardEdgeTolerance = 0.001;
+
 function useDockKeyboard(
   enabled: boolean,
   selectionId: number | undefined,
@@ -44,7 +47,8 @@ function useDockKeyboard(
   const measure = useRef<(() => void) | null>(null);
 
   useLayoutEffect(() => {
-    setFrame(undefined);
+    // Changing editors with the keyboard open need not emit another didShow.
+    setFrame(enabled && Keyboard.isVisible() ? Keyboard.metrics() : undefined);
     if (!enabled) return;
     let current = true;
     const show = Keyboard.addListener("keyboardDidShow", (event) => {
@@ -79,9 +83,10 @@ function useDockKeyboard(
   }, [height, width, enabled, selectionId]);
 
   // A floating keyboard or a thin IME strip leaves the bottom safe area exposed.
-  const docked = enabled && frame && (legacySwap || (
+  const docked = enabled && frame && Number.isFinite(frame.screenY) && (legacySwap || (
+    Number.isFinite(frame.height) && Number.isFinite(frame.width) &&
     frame.height > inset && frame.width >= width - 1 &&
-    frame.screenY + frame.height >= height - inset
+    frame.screenY + frame.height >= height - inset - keyboardEdgeTolerance
   ));
   const top = docked ? frame.screenY : null;
   return {
