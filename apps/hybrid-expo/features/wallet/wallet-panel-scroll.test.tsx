@@ -6,6 +6,7 @@ import { URL } from "node:url";
 import test from "node:test";
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { walletSummaryFixture } from "@myboon/shared/wallet-summary";
 import ts from "typescript";
 
 (
@@ -13,6 +14,19 @@ import ts from "typescript";
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 const require = createRequire(import.meta.url);
+
+const units = {} as { UnpricedHoldings: React.ComponentType<RenderProps> };
+runInNewContext(ts.transpileModule(
+  readFileSync(new URL("./components/PortfolioOverview.tsx", import.meta.url), "utf8"),
+  { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } },
+).outputText, {
+  exports: units, React,
+  require: (name: string) => ({
+    "react-native": { Text: "Text", StyleSheet: { create: (style: unknown) => style } },
+    "@/features/swap/swap.theme": { swapTheme: {} },
+    "./WalletRead": { s: { note: { lineHeight: 18 } } },
+  } as RenderProps)[name],
+});
 
 type RenderProps = Record<string, unknown>;
 
@@ -170,7 +184,7 @@ function loadOverview(
     retry: () => {},
   };
   const HoldingsHeader = host("HoldingsHeader");
-  const sourcePanel: { tray?: RenderProps } = {};
+  const sourcePanel: { tray?: RenderProps; lens?: string } = {};
   function useHoldings(props: RenderProps) {
     holdingsRenders.push(props);
     return {
@@ -184,7 +198,7 @@ function loadOverview(
           : "Show holdings list",
         onToggle: props.onToggle,
       }),
-      body: React.createElement("HoldingsBody"),
+      body: React.createElement("HoldingsBody", { lens: sourcePanel.lens ?? "protocol" }),
     };
   }
   function useWalletRead<T>(scope: string, path: string | null) {
@@ -391,6 +405,7 @@ function loadOverview(
     "@/components/ui/ActionTray": { ActionTray: ActionTrayHost },
     "@/features/wallet/components/PortfolioOverview": {
       PortfolioOverview: PortfolioOverviewHost,
+      UnpricedHoldings: units.UnpricedHoldings,
     },
     "@/features/wallet/components/WalletChart": { TokenChart: TokenChartNode },
     "@/features/wallet/components/Holdings": { useHoldings },
@@ -503,6 +518,7 @@ function overviewProps(
   extra: RenderProps = {},
 ): RenderProps {
   const source = {
+    status: "idle",
     valueUsd: null,
     resolvedAt: null,
     error: null,
@@ -532,6 +548,7 @@ function overviewProps(
       phoenix: source,
       pacifica: source,
       meteora: source,
+      polymarket: source,
     },
     walletRefreshing: false,
     onWalletRefresh: () => {},
@@ -953,6 +970,75 @@ test("the overview shares masking and shows the compact header only after its he
   });
   assert.equal(scrolledPastHeadline, true);
   assert.deepEqual(compactValue, { text: "••••", cue: "", status: "" });
+});
+
+test("unpriced units follow either holdings body outside the sticky header and retire with the account", () => {
+  const l = loadOverview();
+  const summary = structuredClone(walletSummaryFixture);
+  const tokens = Array.from({ length: 50 }, (_, i) => ({
+    ...summary.apps.spot.summary!.tokens[0], symbol: i ? "Token" + i : null,
+    mint: "1".repeat(31) + "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"[i],
+    balance: 1.25, priceUsd: null, valueUsd: null,
+  }));
+  summary.apps.spot.summary = { tokenCount: tokens.length, tokens };
+  l.holdingsState.data.items = tokens.map(({ symbol, mint }) => ({
+    symbol, mint, assetKey: "solana:spl:" + mint, kind: "spl", quantityRaw: "125", decimals: 2, valueUsd: null,
+  }));
+  const render = (extra: RenderProps = {}) => React.createElement(l.Overview, overviewProps(1, {
+    portfolioSummary: summary, chainAddress: () => summary.solana, walletTotals: { totalUsd: 12 }, ...extra,
+  }));
+  let tree!: ReactTestRenderer;
+  act(() => { tree = create(render()); });
+  const scroll = tree.root.findByType(l.AnimatedScrollView);
+  const rows = () => tree.root.findAllByType("Text" as never).filter((node) =>
+    React.Children.toArray(node.props.children).join("").endsWith("units · Unpriced"));
+  for (const lens of ["protocol", "asset"]) {
+    l.sourcePanel.lens = lens;
+    act(() => tree.update(render()));
+    assert.equal(tree.root.findByType(l.AnimatedScrollView), scroll);
+    const section = scroll.findByType(units.UnpricedHoldings);
+    assert.equal(section.props.coverage, l.overviewRenders.at(-1)!.coverage);
+    const body = scroll.findByType("HoldingsBody" as never);
+    assert.equal(body.props.lens, lens);
+    assert.equal(section.parent, body.parent);
+    const nodes = scroll.findAll(() => true);
+    const order = [scroll.findByType("PortfolioOverview" as never), scroll.findByType(l.HoldingsHeader),
+      body, section, scroll.findByProps({ children: "Pacifica exits" })].map((node) => nodes.indexOf(node));
+    assert.ok(order.every((index, i) => index >= 0 && (!i || index > order[i - 1])));
+    assert.deepEqual(rows().map((node) => React.Children.toArray(node.props.children).join("")),
+      tokens.map((t) => (t.symbol ?? t.mint) + " · 1.25 units · Unpriced"));
+    for (const node of rows()) assert.equal(node.props.numberOfLines, undefined);
+  }
+  act(() => tree.update(render({ hidden: true })));
+  assert.equal(rows().length, 0);
+  act(() => tree.update(render()));
+  assert.equal(rows().length, 50);
+  const dock = () => tree.root.findAllByType(l.ModeSwitchHost)[0].props;
+  act(() => dock().onSelect("receive"));
+  assert.equal(scroll.props.accessibilityElementsHidden, true);
+  assert.equal(scroll.props.importantForAccessibility, "no-hide-descendants");
+  act(() => dock().onSelect("receive"));
+  assert.equal(scroll.props.accessibilityElementsHidden, false);
+  assert.equal(rows().length, 50);
+  // The displayed decimal must come from the matched raw quantity, not "1e-9".
+  summary.apps.spot.summary = { tokenCount: 1, tokens: [{
+    ...tokens[0], mint: solMint, symbol: "SOL", balance: 1e-9,
+  }] };
+  l.holdingsState.data.items = [{
+    assetKey: "solana:native:" + solMint, kind: "native", mint: solMint, symbol: "SOL",
+    quantityRaw: "1", decimals: 9, valueUsd: null,
+  }];
+  act(() => tree.update(render()));
+  assert.equal(React.Children.toArray(rows()[0].props.children).join(""), "SOL · 0.000000001 units · Unpriced");
+  // A retained detail read must not provide quantities after a summary change.
+  const token = { ...tokens[0], symbol: "Next", balance: null };
+  summary.apps.spot.summary = { tokens: [token], tokenCount: 1 };
+  act(() => tree.update(render()));
+  assert.equal(rows().length, 1);
+  assert.equal(React.Children.toArray(rows()[0].props.children).join(""), "Next · Unknown units · Unpriced");
+  act(() => tree.update(render({ portfolioSummary: null, chainAddress: () => "replacement" })));
+  assert.equal(rows().length, 0);
+  act(() => tree.unmount());
 });
 
 test("the sticky Holdings header shares one holdings read and toggles the same scroller", async () => {
