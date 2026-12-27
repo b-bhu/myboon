@@ -29,21 +29,21 @@ test('user trade events reconcile partial and complete fills by order ID', () =>
   const partial = applyPolymarketUserEvent([order], {
     topic: 'user',
     type: 'trade',
-    payload: { id: 'trade-1', takerOrderId: 'order-1', size: '4' },
+    payload: { id: 'trade-1', takerOrderId: 'order-1', size: '4', status: 'TRADE_STATUS_MATCHED' },
   });
   assert.equal(partial[0]?.size_matched, '4');
 
   const repeatedStatus = applyPolymarketUserEvent(partial, {
     topic: 'user',
     type: 'trade',
-    payload: { id: 'trade-1', takerOrderId: 'order-1', size: '4', status: 'CONFIRMED' },
+    payload: { id: 'trade-1', takerOrderId: 'order-1', size: '4', status: 'TRADE_STATUS_CONFIRMED' },
   });
   assert.equal(repeatedStatus[0]?.size_matched, '4');
 
   const complete = applyPolymarketUserEvent(repeatedStatus, {
     topic: 'user',
     type: 'trade',
-    payload: { id: 'trade-2', takerOrderId: 'order-1', size: '6' },
+    payload: { id: 'trade-2', takerOrderId: 'order-1', size: '6', status: 'TRADE_STATUS_MINED' },
   });
   assert.deepEqual(complete, []);
 });
@@ -83,12 +83,25 @@ test('cumulative order and REST sizes never add the same trade twice without ass
   assert.deepEqual(applyPolymarketUserEvent(stale, maker), []);
 });
 
-test('failed or unidentifiable fill updates cannot close an order', () => {
-  for (const payload of [{ status: 'FAILED', id: 't1' }, { status: 'MATCHED' }]) {
-    assert.deepEqual(applyPolymarketUserEvent([order], {
-      type: 'trade', payload: { ...payload, size: '10', takerOrderId: order.id },
-    }), [order]);
+test('failed settlements cannot close a maker or taker order in either SDK or wire format', () => {
+  const maker = { ...order, id: 'order-2', side: 'SELL' };
+  const open = [order, maker];
+  for (const status of ['TRADE_STATUS_FAILED', 'FAILED']) {
+    assert.deepEqual(applyPolymarketUserEvent(open, {
+      topic: 'user', type: 'trade',
+      payload: {
+        id: 't1', status, size: '10', takerOrderId: order.id,
+        makerOrders: [{ orderId: maker.id, matchedAmount: '10' }],
+      },
+    }), open);
   }
+});
+
+test('unidentifiable fill updates cannot close an order', () => {
+  assert.deepEqual(applyPolymarketUserEvent([order], {
+    topic: 'user', type: 'trade',
+    payload: { status: 'TRADE_STATUS_MATCHED', size: '10', takerOrderId: order.id },
+  }), [order]);
 });
 
 test('terminal order updates remove a partial and a delayed update cannot put it back', () => {

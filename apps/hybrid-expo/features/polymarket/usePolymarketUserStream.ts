@@ -144,7 +144,8 @@ export function applyPolymarketUserEvent(openOrders: OpenOrder[], rawEvent: unkn
 
   if (event.type === 'trade') {
     const tradeId = typeof payload.id === 'string' ? payload.id : null;
-    if (!tradeId || payload.status === 'FAILED') return openOrders;
+    // The SDK prefixes trade statuses, while the wire payload can omit it.
+    if (!tradeId || payload.status === 'TRADE_STATUS_FAILED' || payload.status === 'FAILED') return openOrders;
     const fills = new Map<string, number>();
     if (typeof payload.takerOrderId === 'string') {
       fills.set(payload.takerOrderId, eventNumber(payload.size));
