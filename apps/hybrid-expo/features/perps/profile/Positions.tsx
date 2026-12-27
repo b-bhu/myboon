@@ -2,7 +2,16 @@ import { useRef } from 'react';
 import { Pressable, View, Text } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { decimal } from '../trade/draft';
-import { amount, estimate, markAt, type Position, type Markets, type Listing } from './model';
+import {
+  amount,
+  canEditPosition,
+  validPosition,
+  markAt,
+  estimate,
+  type Position,
+  type Markets,
+  type Listing,
+} from './model';
 import { wrapSymbol, Note, Stats, s, tone, usd, usePalette } from './ui';
 import { Icon } from './Activity';
 
@@ -37,15 +46,9 @@ export function PositionRow({
     mark = markAt(listing, now);
   const value = estimate(p, mark, stale);
 
-  const canClose =
-    !!listing &&
-    !stale &&
-    /^-?[1-9]\d*$/.test(p.positionLots) &&
-    Number.isSafeInteger(Number(p.positionLots)) &&
-    /^\d+$/.test(p.sequence);
+  const canClose = !!listing && !stale && validPosition(p);
   const legacy = p.left.legacy || p.right.legacy;
-  const canEdit =
-    !legacy && canClose && !!p.tick && !!p.quantity && !p.left.ambiguous && !p.right.ambiguous && !blocked;
+  const canEdit = !!listing && !stale && !blocked && canEditPosition(p);
   const left = amount(p.left.price),
     right = amount(p.right.price);
   const valid =

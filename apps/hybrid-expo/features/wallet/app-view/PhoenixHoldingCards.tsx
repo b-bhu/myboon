@@ -12,7 +12,6 @@ import {
   estimate,
   markAt,
   rows,
-  validatePositions,
   type Position,
   type Listing,
 } from '@/features/perps/profile/model';
@@ -48,7 +47,7 @@ function Snapshot({ solana, epoch, profile, links, canMove, move }: Props) {
   const [attempt, bump] = useState(0);
   const [selected, select] = useState<string | null>(null);
   const [now, tick] = useState(Date.now);
-  const load = useCallback((signal: AbortSignal) => account(solana, signal).then(validatePositions), [solana]);
+  const load = useCallback((signal: AbortSignal) => account(solana, signal), [solana]);
   const read = useRead(true, epoch + attempt, load);
   const { at, value: data, renew, loading, failed } = read;
   const expired = (time: number) => at === undefined || time < at || time - at >= accountLifetime;

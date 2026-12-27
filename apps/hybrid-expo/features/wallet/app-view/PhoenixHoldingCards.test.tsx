@@ -72,6 +72,7 @@ async function harness(make: (key: string) => Account = fixture, fail = false) {
     '@/features/swap/swap.theme': { swapTheme: { positive: 'green', error: 'red', dim: 'muted' } },
     '@/components/TokenIcon': { TokenIcon: 'TokenIcon' },
     '@/features/perps/profile/model': model,
+    './model': model,
     '@/features/perps/trade/draft': draft,
     './meteora-positions-view': {},
     '@/lib/format': {},
@@ -389,6 +390,26 @@ test('cold failure and retry are independent from eligible Move and Profile acce
   await h.press('Retry');
   assert.equal(h.count(), 5);
   assert.equal(h.paths.length, 2);
+  assert.equal(h.action('Move USDC').onPress, undefined);
+  await h.open('Y');
+  await h.press('Manage in Profile ↗');
+  assert.equal(h.pushes.length, 1);
+  assert.equal(h.calls.moves, 1);
+  h.end();
+});
+
+test('a stale summary retires the Move handler without interrupting the current Profile read', async () => {
+  const h = await harness();
+  const prior = h.action('Move USDC').onPress;
+  await h.setMove(false);
+  act(() => prior());
+  assert.equal(h.calls.moves, 0);
+  assert.equal(h.action('Move USDC').onPress, undefined);
+  assert.equal(h.count(), 5);
+  await h.setMove(true);
+  await h.press('Move USDC');
+  assert.equal(h.calls.moves, 1);
+  assert.equal(h.paths.length, 1);
   h.end();
 });
 
@@ -696,7 +717,7 @@ test('contradictory position signs and zeroes reject the snapshot and allow a so
   }
 });
 
-test('only verified positive absolute exit sizes can bound a position', async () => {
+test('only verified whole-position exits can bound a position or enable editing', async () => {
   const a = protectedFixture('A');
   const y = a.accounts![0];
   const h = await harness(() => structuredClone(a));
@@ -705,7 +726,7 @@ test('only verified positive absolute exit sizes can bound a position', async ()
       Object.assign(group.conditionalTakeProfitTriggers[0].trigger, { usePercent: false, fillableSizeLots });
     await h.refresh();
     const card = h.card('Y').props.accessibilityLabel;
-    assert.match(card, fillableSizeLots === '5' ? /TP \$80/ : /TP uncertain/);
+    assert.match(card, /TP uncertain/);
     assert.match(card, /SL \$110/);
   }
   y.triggers[0].conditionalTakeProfitTriggers[0].trigger.fillableSizeLots = '4';
@@ -713,6 +734,7 @@ test('only verified positive absolute exit sizes can bound a position', async ()
   assert.match(h.card('Y').props.accessibilityLabel, /TP uncertain/);
   for (const [maxSizeLots, filledSizeLots] of [
     ['3', '0'],
+    ['5', '0'],
     ['5', '5'],
     ['5', '-1'],
     ['25', '2'],
@@ -725,7 +747,21 @@ test('only verified positive absolute exit sizes can bound a position', async ()
       });
     }
     await h.refresh();
-    assert.match(h.card('Y').props.accessibilityLabel, maxSizeLots === '25' ? /TP \$80/ : /TP uncertain/);
+    assert.match(h.card('Y').props.accessibilityLabel, /TP uncertain/);
+  }
+  const markets = new Map([['Y', { precision } as model.Listing]]);
+  for (const amount of ['5', '200']) {
+    for (const group of [y.positions[0], y.triggers[0]]) {
+      Object.assign(group.conditionalTakeProfitTriggers[0].trigger, {
+        maxSizeLots: amount, fillableSizeLots: amount, filledSizeLots: '0',
+      });
+    }
+    await h.refresh();
+    const full = amount === '200';
+    const position = model.rows([y], markets).positions[0];
+    assert.equal(model.canEditPosition(position), full);
+    assert.match(h.card('Y').props.accessibilityLabel, full ? /TP \$80/ : /TP uncertain/);
+    assert.equal(h.count(), 5);
   }
   h.end();
 });

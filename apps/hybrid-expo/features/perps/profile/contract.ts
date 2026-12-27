@@ -12,6 +12,7 @@ export type Trigger = {
     side: string;
     attachedOrderSequenceNumber?: string;
     usePercent?: boolean;
+    percent?: number;
     maxSizeLots?: string;
     fillableSizeLots?: string;
     filledSizeLots?: string;
@@ -59,6 +60,7 @@ export type Child = Omit<Snapshot['accounts'][number], 'orders' | 'positions'> &
 };
 export type Account = Pick<Snapshot, 'version' | 'authority' | 'head' | 'traderPdaIndex' | 'pending'> & {
   slot?: number;
+  slotIndex?: number;
   status: 'ready' | 'restricted' | 'activation_required' | 'unregistered';
   accounts?: Child[];
   equityUsd?: number | null;

@@ -1,53 +1,61 @@
-/**
- * Pure test for the Phoenix Edit TP/SL sheet helpers (issue #851): P&L at a
- * price for long and short, empty or invalid input, both validation messages.
- *
- * Run: pnpm --filter hybrid-expo exec tsx --test features/wallet/app-view/phoenix-tpsl.test.ts
- */
-
-import { describe, it } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { WalletPerpPositionDetail } from '@myboon/shared/wallet-summary';
+import { protectedFixture, precision } from '../../perps/profile/fixtures';
+import { rows, type Listing } from '../../perps/profile/model';
+import { clearPositionEditor, requestPositionEditor, walletEditorPosition } from './phoenix-tpsl';
 
-import { pnlAtPrice, prefill, validateTpsl, TPSL_EMPTY_MESSAGE, TPSL_INVALID_MESSAGE } from './phoenix-tpsl';
+const markets = new Map(['X', 'Y'].map((symbol) => [symbol, { precision } as Listing]));
+const data = protectedFixture('A');
+const positions = rows(data.accounts!, markets).positions;
 
-const long = { side: 'long' as const, size: 2, entryPriceUsd: 150 };
-const short = { side: 'short' as const, size: 2, entryPriceUsd: 150 };
+for (const side of ['long', 'short'] as const) {
+  test('Wallet opens only the matching current V2 editor for a ' + side, () => {
+    const long = side === 'long';
+    const target = {
+      symbol: long ? 'X' : 'Y-PERP',
+      side,
+      size: long ? 3 : 2,
+      traderPdaIndex: 0,
+      traderSubaccountIndex: long ? 0 : 2,
+    } as WalletPerpPositionDetail;
+    const key = requestPositionEditor('A', target, 'navigation-id');
+    const current = positions.find((p) => p.long === long)!;
+    assert.equal(walletEditorPosition('A', key, positions), current);
+    assert.equal(walletEditorPosition('B', key, positions), undefined);
+    assert.equal(walletEditorPosition('A', 'bad', positions), undefined);
+    assert.equal(walletEditorPosition('A', key, [{ ...current, tick: undefined }]), 'loading');
+    assert.equal(walletEditorPosition('A', key, [{ ...current, quantity: 1n }]), undefined);
+    assert.equal(walletEditorPosition('A', key, [{ ...current, child: 5 }]), undefined);
+    assert.equal(walletEditorPosition('A', key, [{ ...current, long: !long }]), undefined);
+    assert.equal(
+      walletEditorPosition('A', key, [{ ...current, left: { ...current.left, ambiguous: true } }]),
+      undefined,
+    );
+    assert.equal(
+      walletEditorPosition('A', key, [{ ...current, right: { ...current.right, legacy: true } }]),
+      undefined,
+    );
+    clearPositionEditor(key);
+    assert.equal(walletEditorPosition('A', key, positions), undefined);
+  });
+}
 
-describe('pnlAtPrice', () => {
-  it('long: gains above entry, loses below', () => {
-    assert.equal(pnlAtPrice(long, '175'), 50);
-    assert.equal(pnlAtPrice(long, '140'), -20);
-  });
-  it('short: the sign is flipped for the same prices', () => {
-    assert.equal(pnlAtPrice(short, '175'), -50);
-    assert.equal(pnlAtPrice(short, '140'), 20);
-  });
-  it('is null for empty, invalid, non-positive input or an unknown entry', () => {
-    assert.equal(pnlAtPrice(long, ''), null);
-    assert.equal(pnlAtPrice(long, 'abc'), null);
-    assert.equal(pnlAtPrice(long, '0'), null);
-    assert.equal(pnlAtPrice({ ...long, entryPriceUsd: null }, '175'), null);
-  });
-});
-
-describe('validateTpsl', () => {
-  it('both empty gives the enter-a-price message', () => {
-    assert.deepEqual(validateTpsl('', '  '), { ok: false, message: TPSL_EMPTY_MESSAGE });
-  });
-  it('zero or text gives the greater-than-zero message', () => {
-    assert.deepEqual(validateTpsl('0', ''), { ok: false, message: TPSL_INVALID_MESSAGE });
-    assert.deepEqual(validateTpsl('175', 'abc'), { ok: false, message: TPSL_INVALID_MESSAGE });
-    assert.deepEqual(validateTpsl('-3', ''), { ok: false, message: TPSL_INVALID_MESSAGE });
-  });
-  it('returns the trimmed prices; an empty field stays null', () => {
-    assert.deepEqual(validateTpsl(' 175.5 ', ''), { ok: true, takeProfit: '175.5', stopLoss: null });
-    assert.deepEqual(validateTpsl('175', '140'), { ok: true, takeProfit: '175', stopLoss: '140' });
-  });
-});
-
-describe('prefill', () => {
-  it('shows the price, or empty when null', () => {
-    assert.equal(prefill(175), '175');
-    assert.equal(prefill(null), '');
-  });
+test('partial or attached protection stays in Wallet single-order cancellation', () => {
+  for (const leg of [{ percent: 50 }, { attachedOrderSequenceNumber: '123' }]) {
+    const [short] = protectedFixture('A').accounts!;
+    for (const group of [...short.positions, ...short.triggers]) {
+      Object.assign(group.conditionalTakeProfitTriggers[0].trigger, leg);
+    }
+    const current = rows([short], markets).positions;
+    const key = requestPositionEditor('A', {
+      symbol: 'Y',
+      side: 'short',
+      size: 2,
+      traderPdaIndex: 0,
+      traderSubaccountIndex: 2,
+    } as WalletPerpPositionDetail, 'partial-id');
+    assert.equal(walletEditorPosition('A', key, current), undefined);
+    clearPositionEditor(key);
+  }
 });

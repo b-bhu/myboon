@@ -29,21 +29,21 @@ test('user trade events reconcile partial and complete fills by order ID', () =>
   const partial = applyPolymarketUserEvent([order], {
     topic: 'user',
     type: 'trade',
-    payload: { id: 'trade-1', takerOrderId: 'order-1', size: '4' },
+    payload: { id: 'trade-1', takerOrderId: 'order-1', size: '4', status: 'TRADE_STATUS_MATCHED' },
   });
   assert.equal(partial[0]?.size_matched, '4');
 
   const repeatedStatus = applyPolymarketUserEvent(partial, {
     topic: 'user',
     type: 'trade',
-    payload: { id: 'trade-1', takerOrderId: 'order-1', size: '4', status: 'CONFIRMED' },
+    payload: { id: 'trade-1', takerOrderId: 'order-1', size: '4', status: 'TRADE_STATUS_CONFIRMED' },
   });
   assert.equal(repeatedStatus[0]?.size_matched, '4');
 
   const complete = applyPolymarketUserEvent(repeatedStatus, {
     topic: 'user',
     type: 'trade',
-    payload: { id: 'trade-2', takerOrderId: 'order-1', size: '6' },
+    payload: { id: 'trade-2', takerOrderId: 'order-1', size: '6', status: 'TRADE_STATUS_MINED' },
   });
   assert.deepEqual(complete, []);
 });
@@ -54,6 +54,74 @@ test('user cancellation events remove the matching open order', () => {
     type: 'order',
     payload: { id: 'order-1', orderEventType: 'CANCELLATION' },
   }), []);
+});
+
+test('cumulative order and REST sizes never add the same trade twice without associate_trades', () => {
+  const update = {
+    topic: 'user', type: 'order',
+    payload: {
+      id: order.id, assetId: 'position', conditionId: 'market-id',
+      originalSize: '10', sizeMatched: '6', price: '0.52', side: 'BUY',
+    },
+  };
+  const taker = {
+    topic: 'user', type: 'trade',
+    payload: { id: 't1', takerOrderId: order.id, size: '6', status: 'MATCHED' },
+  };
+  const partial = applyPolymarketUserEvent([], update);
+  assert.equal(partial[0]?.asset_id, 'position');
+  assert.equal(partial[0]?.market, 'market-id');
+  assert.equal(applyPolymarketUserEvent(partial, taker)[0]?.size_matched, '6');
+  const restored = applyPolymarketUserEvent([{ ...order, size_matched: '6' }], taker);
+  assert.equal(restored[0]?.size_matched, '6');
+  const stale = applyPolymarketUserEvent(restored, { ...update, payload: { ...update.payload, sizeMatched: '2' } });
+  assert.equal(stale[0]?.size_matched, '6');
+  const maker = {
+    topic: 'user', type: 'trade',
+    payload: { id: 't2', makerOrders: [{ orderId: order.id, matchedAmount: '4' }] },
+  };
+  assert.deepEqual(applyPolymarketUserEvent(stale, maker), []);
+});
+
+test('failed settlements cannot close a maker or taker order in either SDK or wire format', () => {
+  const maker = { ...order, id: 'order-2', side: 'SELL' };
+  const open = [order, maker];
+  for (const status of ['TRADE_STATUS_FAILED', 'FAILED']) {
+    assert.deepEqual(applyPolymarketUserEvent(open, {
+      topic: 'user', type: 'trade',
+      payload: {
+        id: 't1', status, size: '10', takerOrderId: order.id,
+        makerOrders: [{ orderId: maker.id, matchedAmount: '10' }],
+      },
+    }), open);
+  }
+});
+
+test('unidentifiable fill updates cannot close an order', () => {
+  assert.deepEqual(applyPolymarketUserEvent([order], {
+    topic: 'user', type: 'trade',
+    payload: { status: 'TRADE_STATUS_MATCHED', size: '10', takerOrderId: order.id },
+  }), [order]);
+});
+
+test('terminal order updates remove a partial and a delayed update cannot put it back', () => {
+  const payload = {
+    id: order.id, assetId: 'position', conditionId: 'condition',
+    originalSize: '10', sizeMatched: '3', side: 'BUY', price: '0.5',
+  };
+  const live = applyPolymarketUserEvent([], {
+    type: 'order', payload: { ...payload, orderEventType: 'PLACEMENT', status: 'LIVE' },
+  });
+  assert.equal(live.length, 1);
+  for (const status of ['CANCELED', 'CANCELED_MARKET_RESOLVED', 'INVALID', 'MATCHED']) {
+    const closed = applyPolymarketUserEvent(live, {
+      type: 'order', payload: { ...payload, orderEventType: 'UPDATE', status },
+    });
+    assert.deepEqual(closed, []);
+    assert.deepEqual(applyPolymarketUserEvent(closed, {
+      type: 'order', payload: { ...payload, orderEventType: 'UPDATE', status: 'LIVE' },
+    }), []);
+  }
 });
 
 test('user stream retries use capped exponential backoff with jitter', () => {
