@@ -13,6 +13,7 @@ import { HoldingUpdates } from './HoldingUpdates';
 import { WalletHistory } from './WalletHistory';
 import { polymarketCash } from '../asset-sources';
 import { historyWindow, tokenInstrument } from '../token-history';
+import { tokenPrice } from '../token-price';
 import { useTimeScrubber } from '@/components/ui/useTimeScrubber';
 import RollingNumber from '@/components/ui/RollingNumber';
 import {
@@ -45,6 +46,38 @@ function dailyChange(raw: string | null) {
   };
 }
 
+function RowTrace({ begin, move, cancel, end, ...props }: React.ComponentProps<typeof Trace>) {
+  // A refresh can remove the responder before native sends a release or termination.
+  const state = useRef<'idle' | 'dragging' | 'removed'>('idle');
+  useLayoutEffect(() => {
+    state.current = 'idle';
+    return () => {
+      if (state.current === 'dragging') cancel();
+      state.current = 'removed';
+    };
+  }, [cancel]);
+  const finish = (release: () => void) => {
+    if (state.current === 'removed') return;
+    state.current = 'idle';
+    release();
+  };
+  return (
+    <Trace
+      {...props}
+      small
+      tokenRow
+      begin={(x, width) => {
+        if (state.current === 'removed') return;
+        state.current = 'dragging';
+        begin(x, width);
+      }}
+      move={(x, width) => { if (state.current === 'dragging') move(x, width); }}
+      cancel={() => finish(cancel)}
+      end={() => finish(end)}
+    />
+  );
+}
+
 function Token(props: TokenProps) {
   if (polymarketCash(props.item) || !tokenInstrument(props.item.mint, props.item.kind === 'native')) return <TokenRow {...props} />;
   return <MarketToken {...props} />;
@@ -65,6 +98,7 @@ type TokenProps = Common & {
   icon: string | null;
   setChartCount: React.Dispatch<React.SetStateAction<number>>;
   valueWidth: number;
+  fontScale: number;
   scrubber: ReturnType<typeof useTimeScrubber>;
   end: number;
 };
@@ -74,6 +108,7 @@ function TokenRow({
   hidden,
   icon,
   valueWidth,
+  fontScale,
   scrubber,
   market,
   usable,
@@ -83,7 +118,17 @@ function TokenRow({
   const data = market?.data;
   const price = data?.find((point) => point.time === selectedTime)?.value;
   const change = dailyChange(item.move24hPct);
-  const reading = selectedTime === null ? change.text : price == null ? 'Gap' : formatSpotPrice(price);
+  const reading = selectedTime === null ? change.text : price == null ? 'Gap' : tokenPrice(item.mint, price);
+  // Size for the entire session, including changes absent at rest. A longer
+  // close must not push the next chart out from under the user's finger.
+  const longest = useMemo(() => {
+    let length = change.text?.length ?? 0;
+    for (const point of data ?? []) {
+      if (point.value != null) length = Math.max(length, tokenPrice(item.mint, point.value).length);
+    }
+    return length;
+  }, [data, change.text, item.mint]);
+  const lines = Math.max(1, Math.ceil(longest * 8 / valueWidth));
   const symbol = tokenName(item);
   const label = tokenLabel(item);
   const value = hidden ? '••••' : mark(item);
@@ -113,15 +158,13 @@ function TokenRow({
       {!hidden && (
         <View style={{ width: '29%', alignItems: 'center' }}>
           {market && (usable && data ? (
-            <Trace
+            <RowTrace
               label={label + ' price'}
-              small
-              tokenRow
               trend={change.color}
               data={data}
               spokenValue={selectedTime === null
                 ? change.text ? '24h change ' + change.text : 'Latest'
-                : new Date(selectedTime).toLocaleString() + ' · ' + reading}
+                : new Date(selectedTime).toLocaleString() + ' · ' + (price == null ? 'Gap' : tokenPrice(item.mint, price, true))}
               {...scrubber}
             />
           ) : data ? (
@@ -144,16 +187,24 @@ function TokenRow({
         {...(pin || { onPress: showDetails })}
         style={{ alignItems: 'flex-end', justifyContent: 'center', minHeight: 44, width: '28%' }}
       >
-        {value.length * 10 > valueWidth ? (
+        {fontScale > 1.1 || value.length * 10 > valueWidth ? (
           <Text style={[s.title, { textAlign: 'right' }]} accessibilityLabel={valueLabel}>{value}</Text>
         ) : (
           <RollingNumber centerGlyphs value={value} masked={hidden} textStyle={s.title} accessibilityLabel={valueLabel} />
         )}
         {segment && <Text style={[s.note, { color: segment.color }]}>● {segment.share}</Text>}
-        {!hidden && usable && reading && (
-          <Text style={[s.note, { color: selectedTime === null ? change.color : c.gold, textAlign: 'right' }]}>
-            {reading}
-          </Text>
+        {!hidden && market && (
+          <View style={{ minHeight: Math.ceil(18 * fontScale * lines), width: '100%' }}>
+            {(selectedTime === null || usable) && reading && (
+              <Text
+                numberOfLines={lines}
+                adjustsFontSizeToFit
+                style={[s.note, { color: selectedTime === null ? change.color : c.gold, textAlign: 'right', includeFontPadding: false }]}
+              >
+                {reading}
+              </Text>
+            )}
+          </View>
         )}
       </Pressable>
     </View>
@@ -208,7 +259,10 @@ export function HeldTokens({
   const { fontScale, width } = useWindowDimensions();
   const [listWidth, setListWidth] = useState(width);
   // Animated digits do not wrap. Render long values as normal, wrapping text.
-  const valueWidth = fontScale > 1.1 ? 0 : listWidth * 0.28 / fontScale;
+  const valueWidth = Math.max(1, listWidth * 0.28 / fontScale);
+  const guideWidth = 'Market prices · Dec 26, 12:00 PM'.length * 8;
+  const guideLines = Math.ceil(guideWidth * fontScale / Math.max(1, listWidth));
+  const guideHeight = Math.max(32, Math.ceil(guideLines * fontScale * 18) + 2);
   const [window] = useState(() => historyWindow('1D', Date.now()));
   const times = useMemo(
     () => Array.from({ length: window.count }, (_, i) => window.start + window.step * (i + 1)),
@@ -243,14 +297,16 @@ export function HeldTokens({
         />
       )}
       {!hidden && chartCount > 0 && (
-        <View style={[s.row, { minHeight: 32, justifyContent: 'space-between', borderBottomWidth: 1, borderColor: c.border }]}>
+        <View style={[s.row, { minHeight: guideHeight, gap: 0, justifyContent: 'space-between', borderBottomWidth: 1, borderColor: c.border }]}>
           {selectedTime === null ? (
             <>
-              <Text style={s.note}>Drag across a chart</Text>
-              <Text style={s.note}>24h change</Text>
+              <Text style={[s.note, { includeFontPadding: false }]}>Drag across a chart</Text>
+              <Text style={[s.note, { includeFontPadding: false }]}>24h change</Text>
             </>
           ) : (
-            <Text style={[s.note, { color: c.gold }]}>Market prices · {new Date(selectedTime).toLocaleString()}</Text>
+            <Text numberOfLines={guideLines} adjustsFontSizeToFit style={[s.note, { color: c.gold, includeFontPadding: false }]}>
+              Market prices · {new Date(selectedTime).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+            </Text>
           )}
         </View>
       )}
@@ -260,7 +316,7 @@ export function HeldTokens({
           item={item}
           icon={icons.get(item.mint) ?? null}
           end={window.end}
-          {...{ open, allocation, rememberTarget, hidden, scrubber, valueWidth, setChartCount }}
+          {...{ open, allocation, rememberTarget, hidden, scrubber, valueWidth, fontScale, setChartCount }}
         />
       ))}
       {!items.length && <Text style={s.note}>No tokens reported</Text>}

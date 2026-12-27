@@ -1,6 +1,7 @@
 import * as projection from './holding-allocation';
 import * as history from '../wallet-history';
 import * as market from '../token-history';
+import * as tokenPrice from '../token-price';
 import * as sources from '../asset-sources';
 import * as spot from '../app-view/spot-token-list';
 import { phoenixCash } from '../phoenix-cash';
@@ -212,6 +213,7 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
     Object.assign(mocks, {
       '../wallet-history': history,
       '../token-history': market,
+      '../token-price': tokenPrice,
       '../asset-sources': sources,
       '../app-view/spot-token-list': spot,
       '../app-view/phoenix-top': mocks['../app-view/HoldingCards'],

@@ -13,6 +13,7 @@ import * as sources from '../asset-sources';
 import * as positionsView from '../app-view/meteora-positions-view';
 import * as detail from '../app-view/holding-detail';
 import * as market from '../token-history';
+import * as prices from '../token-price';
 import * as timeScrubber from '../../../components/ui/useTimeScrubber';
 import * as history from '../wallet-history';
 import * as mode from '../wallet-mode';
@@ -108,7 +109,7 @@ type Input = {
 };
 
 const endTime = Date.parse('2026-12-26T12:00:00Z');
-function load(initial: Input = {}, protocol = false, withCharts = false) {
+function load(initial: Input = {}, protocol = false, withCharts = false, fontScale = 1) {
   const reads: { instrument: string; finish: (points: (number | null)[] | null) => void; released: boolean }[] = [];
   const routes: { params: { positionAddress: string; poolAddress: string; action: string } }[] = [];
   const moves: { from?: string }[] = [];
@@ -122,7 +123,7 @@ function load(initial: Input = {}, protocol = false, withCharts = false) {
   const mocks: Record<string, unknown> = {
     react: React,
     'react-native': {
-      useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
+      useWindowDimensions: () => ({ width: 390, fontScale }),
       View: 'View',
       Pressable: 'Pressable',
       Text: 'Text',
@@ -175,6 +176,7 @@ function load(initial: Input = {}, protocol = false, withCharts = false) {
     '../asset-sources': sources,
     '../app-view/meteora-positions-view': positionsView,
     '../token-history': market,
+    '../token-price': prices,
     '../wallet-history': history,
     '../app-view/spot-token-list': spot,
     '../app-view/phoenix-top': phoenix,
@@ -738,7 +740,58 @@ test('known marks ignore metadata, other mints require a unique image and retry 
   act(() => h.tree.unmount());
 });
 
+for (const fontScale of [1, 2]) {
+  test('the price slot stays reserved while inspecting precise closes at font scale ' + fontScale, async () => {
+    const h = load({ snapshot: markedSnapshot(), items: [wallet], rows: [] }, false, true, fontScale);
+    const price = 0.9999998765432101;
+    await act(async () => h.reads[0].finish(Array(24).fill(price)));
+    const chart = () => h.tree.root.findByProps({ accessibilityRole: 'adjustable' }).props;
+    const slot = () => h.tree.root.findAllByType('View' as never)
+      .find(node => node.props.style?.width === '100%' && node.props.style?.minHeight);
+    const reserved = slot()?.props.style.minHeight;
+    assert.equal(reserved, fontScale === 1 ? 18 : 72);
+    const guide = h.tree.root.findByProps({ children: '24h change' }).parent!;
+    const height = guide.props.style.at(-1).minHeight;
+    act(() => chart().onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } }));
+    assert.match(h.output(), /\$1\.00000/);
+    assert.doesNotMatch(h.output(), /999999876543/);
+    assert.ok(chart().accessibilityValue.text.endsWith('$' + price));
+    assert.equal(slot()?.props.style.minHeight, reserved);
+    assert.equal(guide.props.style.at(-1).minHeight, height);
+    act(() => h.tree.unmount());
+  });
+}
+
 for (const protocol of [false, true]) {
+  test('daily change survives unavailable history in ' + (protocol ? 'Solana' : 'By asset'), async () => {
+    const h = load({ snapshot: markedSnapshot(100), items: [{ ...sol, move24hPct: '-3.25' }], rows: [] }, protocol, true);
+    assert.match(h.output(), /-3\.25%/);
+    await act(async () => h.reads[0].finish(null));
+    assert.match(h.output(), /Retry chart.*-3\.25%/);
+    h.press('Retry chart for SOL');
+    assert.match(h.output(), /-3\.25%/);
+    await act(async () => h.reads[1].finish([]));
+    assert.match(h.output(), /Retry chart.*-3\.25%/);
+    assert.doesNotMatch(h.output(), /Gap|Drag across a chart/);
+    act(() => h.tree.unmount());
+  });
+
+  test('only removing the dragged chart ends comparison in ' + (protocol ? 'Solana' : 'By asset'), async () => {
+    const h = load({ snapshot: markedSnapshot(230.28), items: [sol, wallet, wrapped], rows: [] }, protocol, true);
+    await act(async () => h.reads.forEach((read) => read.finish(Array(24).fill(1))));
+    const gesture = () => h.tree.root.findByProps({ accessibilityLabel: 'SOL price' }).props;
+    const left = { nativeEvent: { locationX: 0 } };
+    act(() => gesture().onResponderGrant(left));
+    const delayedMove = gesture().onResponderMove;
+    h.update({ snapshot: markedSnapshot(225.28), items: [wallet, sol] });
+    assert.match(h.output(), /Market prices · /);
+    h.update({ snapshot: markedSnapshot(), items: [wallet] });
+    assert.match(h.output(), /Drag across a chart\|24h change/);
+    act(() => delayedMove(left));
+    assert.doesNotMatch(h.output(), /Market prices · /);
+    act(() => h.tree.unmount());
+  });
+
   test('shared 24h comparison in ' + (protocol ? 'Solana' : 'By asset') + ' keeps current values and truthful gaps', async () => {
     const items = [sol, { ...wallet, move24hPct: '-0.004' }, wrapped, lookalike];
     const snapshot = markedSnapshot(230.28);
@@ -766,7 +819,8 @@ for (const protocol of [false, true]) {
     assert.equal(marker('SOL').cx, 356);
     assert.match(h.output(), /-2.40%/);
     assert.match(h.output(), /\|0.00%/);
-    assert.doesNotMatch(h.output(), /-0.00%|\+1.50%/);
+    assert.doesNotMatch(h.output(), /-0\.00%/);
+    assert.match(h.output(), /\+1\.50%/);
     const event = (x: number, y = 0) => ({ nativeEvent: { pageX: x, locationX: x, pageY: y } });
     const gesture = () => chart('SOL').props;
     act(() => gesture().onLayout({ nativeEvent: { layout: { width: 90 } } }));
@@ -781,12 +835,14 @@ for (const protocol of [false, true]) {
     assert.equal(chart('USDC · EPjF').findByType('Line' as never).props.x1, 4);
     assert.equal((h.output().match(/Gap/g) ?? []).length, 1);
     const first = new Date(endTime - 23 * 3600000).toLocaleString();
-    assert.equal(gesture().accessibilityValue.text, first + ' · $120.00');
+    assert.equal(gesture().accessibilityValue.text, first + ' · $120');
+    assert.match(h.output(), /\$120\.00/);
     assert.equal(chart('USDC · EPjF').props.accessibilityValue.text, first + ' · Gap');
-    assert.equal(chart('USDC · aaaa').props.accessibilityValue.text, first + ' · $2.00');
+    assert.equal(chart('USDC · aaaa').props.accessibilityValue.text, first + ' · $2');
     assert.deepEqual(current(), initial);
     await act(async () => read('solana:token:' + wrapped.mint).finish(null));
     assert.equal((h.output().match(/Gap/g) ?? []).length, 1);
+    assert.doesNotMatch(h.output(), /\+1\.50%/);
     h.press('Retry chart for Wrapped SOL');
     assert.equal(h.reads.length, 5);
     assert.doesNotMatch(h.output(), /Retry chart/);
@@ -803,7 +859,7 @@ for (const protocol of [false, true]) {
     }
     assert.equal(path('SOL').stroke, 'red');
     act(() => gesture().onResponderMove(event(90)));
-    assert.match(gesture().accessibilityValue.text, /\$97.00$/);
+    assert.match(gesture().accessibilityValue.text, /\$97$/);
     act(() => gesture().onResponderTerminate());
     assert.match(h.output(), /24h change.*\+1.50%/);
     act(() => gesture().onResponderGrant(event(1)));
@@ -812,7 +868,7 @@ for (const protocol of [false, true]) {
     const step = (actionName: string) => act(() => gesture().onAccessibilityAction({ nativeEvent: { actionName } }));
     step('decrement');
     h.update({ refreshing: ['spot'] });
-    assert.match(gesture().accessibilityValue.text, /\$98.00$/);
+    assert.match(gesture().accessibilityValue.text, /\$98$/);
     step('activate');
     assert.equal(gesture().accessibilityValue.text, '24h change -2.40%');
     step('decrement');
