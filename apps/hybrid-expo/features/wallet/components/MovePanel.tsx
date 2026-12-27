@@ -58,7 +58,7 @@ import { usePhoenixWithdrawal } from '../move/usePhoenixWithdrawal';
 import { phoenixLimit } from '../phoenix-cash';
 import { useMoveRun } from '../move/useMoveRun';
 import { useMoveQuote2 } from '../move/useMoveQuote2';
-import { quoteFailure, usableQuote } from '../move/move-review';
+import { quoteFailure, receiptAtomic, usableQuote } from '../move/move-review';
 import { moveTokenRows, walletSolBalanceUi } from '../move/move-token-rows';
 import type { MoveQuote, MoveQuoteTokens } from '../move/move-quote';
 import {
@@ -680,7 +680,7 @@ function MoveComposer({
   const quoteReady = !!quote && !move.refreshing && move.error === null;
   const failure = !quotePlan.ok || move.refreshing || quoteReady || signerGap
     ? null
-    : quoteFailure(quotePlan, move.error);
+    : quoteFailure(quotePlan, move.error, Number(amount));
   const completedMoveIntent = useRef<string | null>(null);
   const moveIntentKey = JSON.stringify([revision, draftKey, hidden, quote, move.attempt, move.refreshing, failure]);
   useEffect(() => {
@@ -877,7 +877,7 @@ function MoveComposer({
         ? uiAmountToAtomicFloor(reverseSource.balanceUsd, toDecimals)
         : null;
   const toIncrease =
-    project && quoteReady && quote ? uiAmountToAtomicFloor(quote.receiveUi, toDecimals) : null;
+    project && quoteReady && quote ? receiptAtomic(quote) : null;
   const toBalance =
     toUnits === null || toMissing || !/^\d+$/.test(toUnits)
       ? '—'

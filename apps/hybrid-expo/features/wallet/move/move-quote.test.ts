@@ -549,7 +549,7 @@ test('Move never revives an old estimate or error after changing recipients and 
     await h.settle();
     assert.equal(h.current().quote, first);
     assert.ok(h.current().error);
-    assert.equal(quoteFailure(USDC_TO_POLYMARKET, h.current().error), 'Quote unavailable');
+    assert.equal(quoteFailure(USDC_TO_POLYMARKET, h.current().error, 1), 'Quote unavailable');
     await h.update(USDC_TO_POLYMARKET, '10', b, 'b');
     assert.equal(h.current().quote, null);
     assert.equal(h.current().error, null);

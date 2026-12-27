@@ -1335,6 +1335,8 @@ test('Move keeps masked withdrawal refusals and retry consistent through the act
     ['Minimum withdrawal is $02.00 USDC.', 'Quote unavailable'],
     ['Minimum withdrawal is $-2.00 USDC.', 'Quote unavailable'],
     ['Minimum withdrawal is $0.00 USDC.', 'Quote unavailable'],
+    ['Minimum withdrawal is $0.74 USDC.', 'Quote unavailable'],
+    ['Minimum withdrawal is $0.75 USDC.', 'Quote unavailable'],
     [withdrawalImpactError(1, 0.75) + ' address-fake', 'Quote unavailable'],
     ['address-fake 200 pUSD', 'Quote unavailable'],
     ['', 'Quote unavailable'],
@@ -1411,6 +1413,40 @@ test('A Move review reconciles costs, blocks stale work and keeps only a valid p
   assert.ok(f.find('Quote unavailable · Retry'));
   assert.doesNotMatch(f.spoken(), /2.91|\$0.09/);
   f.close();
+});
+
+test('Move requires at least one settlement unit and projects a single lamport or USDC micro-unit', async () => {
+  for (const [receiveSymbol, small, unit, projected] of [
+    ['USDC', 1e-8, 1e-6, '→ 100.000001 USDC'],
+    ['SOL', 9.999e-10, 1e-9, '→ 1.000000001 SOL'],
+  ] as const) {
+    const q = controlledQuotes();
+    const f = await assembled({ width: 390, height: 844, poly: true, quoteHook: q.quoteHook });
+    if (receiveSymbol === 'SOL') {
+      f.press('Choose to, Solana · USDC');
+      f.press('Move to SOL');
+    }
+    f.enter('7');
+    q.request();
+    await act(async () => q.pending[0].resolve({ ...f.quote, receiveUi: small, receiveSymbol }));
+    assert.ok(f.find('Quote unavailable · Retry'));
+    assert.equal(f.hold(), undefined);
+    assert.doesNotMatch(f.spoken(), /≈ |Estimated receipt/);
+    f.press('Quote unavailable · Retry');
+    q.request();
+    await act(async () => q.pending[1].resolve({ ...f.quote, receiveUi: unit, receiveSymbol }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 390)); });
+    assert.equal(f.hold().eligible, true);
+    assert.equal(f.renderer.root.findByProps({ testID: 'move-to-balance' }).props.accessibilityLabel, projected);
+    const stale = f.hold().onConfirm;
+    q.refreshQuote();
+    await act(async () => q.pending[2].resolve({ ...f.quote, receiveUi: small, receiveSymbol }));
+    assert.match(f.spoken(), /Previous estimate/);
+    assert.equal(f.hold(), undefined);
+    act(() => stale());
+    assert.equal(f.moveStarts.length, 0);
+    f.close();
+  }
 });
 
 test('Move review explains the Solana handoff, receipt currency, sub-cent fees and missing signer', async () => {
