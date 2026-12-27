@@ -167,6 +167,7 @@ function loadComposer(access?: { kind: string; label: string }, frame?: ReturnTy
     {
       exports,
       React,
+      Date,
       require: (name: string) => (name in mocks ? mocks[name] : require(name)),
       setTimeout,
       clearTimeout,
@@ -486,6 +487,41 @@ test('Wallet discards delayed accessible confirmations after replacement, interr
     assert.equal(s.calls.swap, 1, reason);
     s.close();
   }
+});
+
+test('Wallet ignores delayed screen reader activation after blur, background and expiration', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const activate = { nativeEvent: { actionName: 'activate' } };
+  const s = mountedWallet();
+  const arm = () => {
+    act(() => s.find('Hold to swap').props.onAccessibilityAction(activate));
+    return s.find('Confirm swap').props.onAccessibilityAction;
+  };
+  const blurred = arm();
+  act(() => s.find('Confirm swap').props.onBlur());
+  assert.ok(s.find('Hold to swap'));
+  act(() => blurred(activate));
+  assert.equal(s.calls.swap, 0);
+
+  const backgrounded = arm();
+  act(() => s.host.AppState.change('background'));
+  act(() => backgrounded(activate));
+  act(() => s.find('Hold to swap').props.onAccessibilityAction(activate));
+  assert.ok(s.find('Hold to swap'));
+  assert.equal(s.calls.swap, 0);
+  act(() => s.host.AppState.change('active'));
+
+  const expired = arm();
+  act(() => { blurred(activate); backgrounded(activate); });
+  assert.equal(s.calls.swap, 0);
+  t.mock.timers.tick(60_000);
+  act(() => expired(activate));
+  assert.equal(s.calls.swap, 0);
+  s.update({ quote: order('fresh') });
+  const current = arm();
+  act(() => { current(activate); current(activate); });
+  assert.equal(s.calls.swap, 1);
+  s.close();
 });
 
 test('Wallet measures the actual rows, keys, disclosures and primary outside the scrolling pair', () => {

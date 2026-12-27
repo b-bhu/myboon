@@ -42,6 +42,18 @@ export function walletFormFixture(width: number, height: number) {
   const chain: object = new Proxy({}, { get: () => () => chain });
   const window = { width, height, fontScale: 1, scale: 3 };
   const insets = { top: 25, bottom: 12 };
+  const appListeners = new Set<(state: string) => void>();
+  const appState = {
+    currentState: 'active',
+    addEventListener(_event: string, listener: (state: string) => void) {
+      appListeners.add(listener);
+      return { remove: () => appListeners.delete(listener) };
+    },
+    change(state: string) {
+      appState.currentState = state;
+      appListeners.forEach((listener) => listener(state));
+    },
+  };
   const host = {
     Platform: { OS: 'android' },
     Modal: 'Modal',
@@ -53,7 +65,7 @@ export function walletFormFixture(width: number, height: number) {
     ScrollView: 'ScrollView',
     useWindowDimensions: () => window,
     StyleSheet: { create: fake },
-    AppState: { currentState: 'active', addEventListener: removable },
+    AppState: appState,
     Keyboard: {
       addListener(key: string, listener: () => void) {
         keyboard[key] = listener;
