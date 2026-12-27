@@ -3,11 +3,12 @@ import type { EarnListing, RaydiumPool } from '@myboon/shared/earn'
 import { z } from 'zod'
 import type { Query, Registry } from './query.js'
 
+export const CLMM_PROGRAM = 'CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK'
 const key = z.string().min(32).max(44).refine(isAddress)
 const mint = z.object({ address: key, decimals: z.number().int().nonnegative() })
 const clmm = z.object({
   id: key, type: z.literal('Concentrated'),
-  programId: z.literal('CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK'),
+  programId: z.literal(CLMM_PROGRAM),
   mintA: mint, mintB: mint, feeRate: z.number().min(0).max(1),
   config: z.object({ id: key, tradeFeeRate: z.number().int(), tickSpacing: z.number().int().positive() }),
   price: z.unknown(), tvl: z.unknown(), hasDynamicFee: z.unknown(), farmOngoingCount: z.unknown(),
@@ -84,7 +85,7 @@ export async function resolvePool(id: string, read: Read, registry: Registry): P
   return pool === 'unsupported' ? null : pool
 }
 
-function sameIdentity(a: RaydiumPool, b: RaydiumPool) {
+export function sameIdentity(a: RaydiumPool, b: RaydiumPool) {
   return a.asset.address === b.asset.address && a.quote.address === b.quote.address &&
     a.config === b.config && a.feeRate === b.feeRate && a.tickSpacing === b.tickSpacing
 }
