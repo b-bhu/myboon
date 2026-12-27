@@ -4,6 +4,7 @@ import type { EarnToken, RaydiumDetailResult, RaydiumDiscoveryResult, RaydiumPoo
 import { capabilities, parseQuery, selectPools, type Query, type Registry } from './query.js'
 import { numericListing, resolvePool, sameIdentity, scan } from './pools.js'
 import { chartQuery, createCharts, type ChartDependencies } from './chart.js'
+import { createActivityRoutes, type ActivityDependencies } from './activity.js'
 
 const freshFor = 30_000
 const maxAge = 300_000
@@ -36,12 +37,16 @@ function retryAt(header: string | null, now: number) {
   return now + freshFor
 }
 
-export type RaydiumDependencies = { chart?: ChartDependencies }
+export type RaydiumDependencies = {
+  chart?: ChartDependencies
+  activity?: ActivityDependencies
+}
 
 export function createRaydiumRoutes(
   request: typeof fetch, clock: () => number, earnTokens: Registry, dependencies: RaydiumDependencies = {},
 ) {
   const charts = createCharts(dependencies.chart, clock, freshFor, deadline)
+  const activity = createActivityRoutes(request, clock, freshPool, dependencies.activity)
   const registry = new Map(earnTokens).set(ray.address, ray)
   const flights = new Map<string, Flight>()
   const latest = new Map<string, Snapshot>()
@@ -79,6 +84,7 @@ export function createRaydiumRoutes(
       if (s.id === id && (!pool || (s.items[0] && !sameIdentity(s.items[0], pool)))) remove(s)
     }
     charts.reconcile(id, pool)
+    activity.reconcile(id, pool)
   }
 
   async function load(query: Query) {
@@ -205,6 +211,7 @@ export function createRaydiumRoutes(
   }
 
   const app = new Hono()
+  app.route('/', activity.app)
   app.get('/raydium/pools/:address?', async c => {
     const params = new URL(c.req.url).searchParams
     const query = parseQuery(params, c.req.param('address'), registry)

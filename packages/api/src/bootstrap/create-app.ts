@@ -280,6 +280,7 @@ export function createApp(config: ApiConfig, options: {
   // together with PoolActivity when the feeds are ready. Wallet reads stay separate.
   app.route('/', createEarnRoutes(fetch, Date.now, {
     chart: { coingecko, readDepth: createDepthReader(config.solanaRpcUrl) },
+    activity: { solanaRpcUrl: config.solanaRpcUrl },
   }))
   app.route('/tokens', createTokenSafetyRoutes({ coingecko }))
   app.route('/tokens', createContextRoutes(coingecko))
