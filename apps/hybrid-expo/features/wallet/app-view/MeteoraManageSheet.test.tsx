@@ -46,7 +46,7 @@ async function mount(waitForPrices?: Promise<void>, options: {
   const wallet = { connected: true, address: 'wallet' };
   const position = { address: 'position', poolAddress: 'pool', lowerBinId: 1, upperBinId: 1,
     balances: { totalUsd: 20, x: { amount: '1' }, y: { amount: '2' } }, poolUnclaimedFeesUsd: 99, syncing: false };
-  const sibling = { ...position, address: 'sibling', balances: { totalUsd: 400 } };
+  const sibling = { ...position, address: 'sibling', balances: { ...position.balances, totalUsd: 400 } };
   let rows = [sibling, position];
   const loadManageSnapshot = async (_wallet: string, row: typeof position, force: boolean) => {
     assert.equal(row.address, position.address);
