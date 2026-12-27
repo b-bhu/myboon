@@ -191,7 +191,7 @@ function controller(overrides: Record<string, unknown> = {}) {
 
 async function renderComposer(
   c: Record<string, unknown>,
-  options: { access?: { kind: string; label: string }; active?: boolean; surfaceKey?: string; walletActions?: boolean; inWallet?: boolean; onAmountEntryChange?: (active: boolean) => void } = {},
+  options: { access?: { kind: string; label: string }; active?: boolean; surfaceKey?: string; walletActions?: boolean; inWallet?: boolean; hidden?: boolean; onAmountEntryChange?: (active: boolean) => void } = {},
 ) {
   const loaded = loadComposer(options.access);
   const composer = loaded.SwapComposer;
@@ -205,6 +205,7 @@ async function renderComposer(
     walletSheet,
     walletActions: options.walletActions ?? false,
     inWallet: options.inWallet,
+    hidden: options.hidden,
     onAmountEntryChange: options.onAmountEntryChange,
   };
   await act(async () => {
@@ -216,9 +217,9 @@ async function renderComposer(
     AssetSwap: loaded.AssetSwap,
     SwipeToConfirm: loaded.SwipeToConfirm,
     HoldToConfirm: loaded.HoldToConfirm,
-    async update(next: Record<string, unknown>) {
+    async update(next: Record<string, unknown>, hidden = options.hidden) {
       await act(async () => {
-        renderer.update(React.createElement(composer, { ...props, controller: next }));
+        renderer.update(React.createElement(composer, { ...props, hidden, controller: next }));
       });
     },
     async settle(ms = 0) {
@@ -549,5 +550,42 @@ test('Wallet entry, error and refresh actions do not submit a trade', async () =
   );
   assert.equal(state.calls.retry, 1);
   assert.equal(state.calls.swap, 0);
+  await h.dispose();
+});
+
+test('Wallet masks empty balance hints, both picker sides and the pair across pending reads', async () => {
+  const state = controller({ amount: '', amountAtomic: null, quote: null, quoteCurrent: false });
+  const h = await renderComposer(state.c, { inWallet: true, hidden: true });
+  const pair = () => h.renderer.root.findByType(h.AssetSwap).props;
+  const visible = () => screenText(h.renderer).replaceAll(' | ', '');
+  assert.equal(pair().hidden, true);
+  assert.doesNotMatch(visible(), /SOL available/);
+  await h.update({ ...state.c, balancesError: 'offline' });
+  assert.match(screenText(h.renderer), /Retry balance/);
+  await h.update({ ...state.c, inputBalanceAtomic: '6000000000' });
+  assert.doesNotMatch(visible(), /SOL available/);
+  await h.update({ ...state.c, inputBalanceAtomic: '6000000000' }, false);
+  assert.match(visible(), /6 SOL available/);
+  for (const pickerSide of ['input', 'output']) {
+    await h.update({ ...state.c, phase: 'picker', pickerSide });
+    assert.equal(h.renderer.root.findByType('InlineTokenPicker' as never).props.hidden, true);
+    assert.doesNotMatch(visible(), /SOL available/);
+  }
+  const valid = controller();
+  await h.update(valid.c);
+  assert.equal(pair().eligibleBalanceAtomic, '2995000000');
+  const intent = () => h.renderer.root.findByType(h.HoldToConfirm).props.intentKey;
+  const before = intent();
+  assert.ok(before);
+  await h.update(valid.c, false);
+  assert.equal(intent(), before);
+  await h.update({ ...valid.c, balanceError: 'Not enough SOL' });
+  assert.match(screenText(h.renderer), /Insufficient SOL/);
+  assert.equal(h.renderer.root.findAllByType(h.HoldToConfirm).length, 0);
+  await h.update({ ...valid.c, quoteCurrent: false, quoteRefreshing: true });
+  assert.equal(pair().hidden, true);
+  assert.equal(pair().receiveDimmed, true);
+  assert.equal(h.renderer.root.findAllByType(h.HoldToConfirm).length, 0);
+  assert.equal(valid.calls.swap + state.calls.swap, 0);
   await h.dispose();
 });

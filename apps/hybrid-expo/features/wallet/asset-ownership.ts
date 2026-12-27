@@ -8,7 +8,7 @@ import { phoenixCash } from './phoenix-cash';
 import type { MeteoraPoolMeta } from './app-view/meteora-positions-view';
 import type { WalletProtocolId } from './wallet.types';
 
-const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+export const USDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export type Contribution = {
   id: WalletProtocolId;
   quantityRaw: string;

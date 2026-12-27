@@ -343,8 +343,10 @@ export default function HomeScreen() {
         <HomeWalletOverview key={identity}
           portfolioSummary={projection.summary}
           legacyFunded={projection.legacyFunded}
-          resolving={!summaryEvm && polymarket.isLoading} onSwapEntry={setEntry}
+          resolving={!summaryEvm && polymarket.isLoading} onWalletEntry={setEntry}
           active={walletSectionVisible}
+          walletSelected={destination === 'wallet' && !activityOpen && !notificationsOpen && !connectSheet.isOpen}
+          walletSessionKey={wallet.sessionKey}
           surfaceVersion={surfaceVersion}
           chains={displayChains}
           chainAddress={chainAddress}
