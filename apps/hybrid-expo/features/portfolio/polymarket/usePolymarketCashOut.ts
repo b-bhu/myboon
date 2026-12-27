@@ -40,6 +40,10 @@ interface UsePolymarketCashOutOptions {
   setActivityFreshness: (update: FreshnessUpdate) => void;
 }
 
+// Compact Holdings can unmount while a collection is still pending. Keep
+// settlement locks across views for the lifetime of this SDK client.
+const collections = new WeakMap<NonNullable<PolymarketWallet['client']>, Set<string>>();
+
 export function usePolymarketCashOut({
   poly,
   loadPortfolio,
@@ -190,7 +194,14 @@ export function usePolymarketCashOut({
     const id = positionKey(position);
     const settlement = position.proxyWallet.toLowerCase() + ':' + position.conditionId;
     if (!eligible(position, redeemablePositions) || !poly.client || selected.current || redeemingId || collecting.current ||
-      redeemed.current.has(settlement) || !(position.currentValue >= 0.01)) return;
+      !(position.currentValue >= 0.01)) return;
+    const claims = collections.get(poly.client) ?? new Set<string>();
+    if (claims.has(settlement) || redeemed.current.has(settlement)) {
+      setRedeemError({ id, message: 'Collection already submitted. Refresh to check status.' });
+      return;
+    }
+    claims.add(settlement);
+    collections.set(poly.client, claims);
     collecting.current = true;
     setRedeemingId(id);
     setRedeemError(null);
@@ -202,6 +213,7 @@ export function usePolymarketCashOut({
       redeemed.current.add(settlement);
       await loadPortfolio();
     } catch (error) {
+      if (!redeemed.current.has(settlement)) claims.delete(settlement);
       logRedeemError('profile-positions-tab', error, position);
       setRedeemError({ id, message: formatRedeemError(error) });
     } finally {

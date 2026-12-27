@@ -26,7 +26,10 @@ export function polymarketView(realPositions = false) {
   const markets: string[] = [];
   const intervals = new Map<number, () => void>();
   const operations: string[] = [];
+  const animations: (() => void)[] = [];
   const data = {
+    bids: [{ price: 0.4, size: 4 }], loadingBid: false,
+    collect: async () => ({ ok: true }),
     client: { account: { wallet: 'deposit' } },
     readPositions: async (): Promise<PortfolioData> => { throw new Error('No fixture'); },
     quoted: [] as string[],
@@ -131,20 +134,36 @@ export function polymarketView(realPositions = false) {
       fetchPortfolio: () => data.readPositions(),
       fetchOpenOrders: async () => data.orders,
       fetchClobBalance: async () => ({ balance: 3 }),
-      redeemPosition: async () => { operations.push('collect'); return { ok: true }; },
+      redeemPosition: async () => { operations.push('collect'); return data.collect(); },
       placeBet: async () => { operations.push('sell'); return { success: true }; },
     };
-    mocks['@/features/polymarket/redeemErrors'] = { logRedeemError: forbidden };
+    mocks['@/features/polymarket/redeemErrors'] = { logRedeemError() {}, formatRedeemError: () => 'Could not collect' };
+    const sell = compile('../../polymarket/positionSellQuotes.ts') as unknown as typeof import('../../polymarket/positionSellQuotes');
     mocks['@/features/polymarket/positionSellQuotes'] = {
+      ...sell,
       usePositionSellQuotes(rows: PortfolioPosition[]) {
         data.quoted = rows.map(row => row.asset);
+        const book = { bids: data.bids, asks: [], minOrderSize: null, lastPrice: null, spread: null };
         const quotes = Object.fromEntries(rows.map(row => [
           [row.conditionId, row.outcomeIndex, row.asset].join(':'),
-          { asset: row.asset, executable: true, bestBid: 0.4, limitPrice: 0.4, estimatedProceeds: 1.6 },
+          sell.buildPositionSellQuote(row, book, row.size, data.loadingBid),
         ]));
-        return { quotes, booksByAsset: {} };
+        const booksByAsset = Object.fromEntries(rows.map(row => [row.asset, { book, loading: data.loadingBid }]));
+        return { quotes, booksByAsset };
       },
     };
+    Object.assign(mocks['react-native'] as Props, {
+      PanResponder: { create: (panHandlers: object) => ({ panHandlers }) },
+      Animated: {
+        View: 'AnimatedView', Value: class { setValue() {} stopAnimation() {} }, add: () => 0,
+        timing: () => ({ start: (done: (state: { finished: boolean }) => void) =>
+          animations.push(() => done({ finished: true })) }),
+      },
+    });
+    mocks['expo-haptics'] = { ImpactFeedbackStyle: {}, impactAsync: async () => {} };
+    mocks['@/theme/tokens'] = { tokens: { colors: {} } };
+    mocks['@/features/markets/action/SwipeToConfirm'] = compile('../../markets/action/SwipeToConfirm.tsx');
+    mocks['@/features/polymarket/components/CashOutConfirmModal'] = compile('../../polymarket/components/CashOutConfirmModal.tsx');
     mocks['@/hooks/useFocusedAppStateInterval'] = {
       useFocusedAppStateInterval: (cb: () => void, ms: number) => intervals.set(ms, cb),
     };
@@ -160,5 +179,6 @@ export function polymarketView(realPositions = false) {
   }
   const venue = compile('./PolymarketAppView.tsx');
   mocks['./PolymarketAppView'] = venue;
-  return { AppView: compile('./AppView.tsx').AppView, PolymarketAppView: venue.PolymarketAppView, data, bars, bodies, markets, intervals, operations };
+  const { CashOutConfirmModal } = mocks['@/features/polymarket/components/CashOutConfirmModal'] as Record<string, Component>;
+  return { CashOutConfirmModal, animations, AppView: compile('./AppView.tsx').AppView, PolymarketAppView: venue.PolymarketAppView, data, bars, bodies, markets, intervals, operations };
 }

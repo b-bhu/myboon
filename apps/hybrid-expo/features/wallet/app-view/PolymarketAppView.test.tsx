@@ -124,7 +124,7 @@ async function outcomes(compact: boolean) {
     .find(node => label.test(String(node.props.accessibilityLabel)))!.props;
   return {
     ...h, tree, render, button,
-    review: () => tree.root.findByType('CashOut' as never).props,
+    review: () => tree.root.findByType(h.CashOutConfirmModal).props,
     text: () => tree.root.findAllByType('Text' as never).map(node => [node.props.children].flat().join('')).join('|'),
     refresh: async (ms = 15000) => act(async () => { h.intervals.get(ms)!(); }),
     close: () => act(() => tree.unmount()),
@@ -218,5 +218,85 @@ test('dismissing a review invalidates the old confirmation even on the same pair
     await Promise.all([submit(4, 0.4), submit(4, 0.4)]);
   });
   assert.deepEqual(h.operations, ['sell']);
+  h.close();
+});
+
+for (const kind of ['tap', 'activate']) {
+  test('cash out rejects delayed ' + kind + ' when the reviewed bid changes', async () => {
+    const h = await outcomes(false);
+    act(() => h.button(/Cash out Live/).onPress());
+    const capture = () => {
+      const props = h.tree.root.find(node => !!node.props.onAccessibilityTap).props;
+      props.onLayout({ nativeEvent: { layout: { width: 300 } } });
+      return kind === 'tap' ? props.onAccessibilityTap
+        : () => props.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } });
+    };
+    const finish = async (action: () => void) => act(async () => {
+      action();
+      h.animations.splice(0).forEach(done => done());
+    });
+    const old = capture();
+    assert.match(h.text(), /You receive\|.*\$1\.60/);
+    h.data.loadingBid = true;
+    await h.render();
+    h.data.bids = [{ price: 0.2, size: 4 }];
+    h.data.loadingBid = false;
+    await h.render();
+    assert.match(h.text(), /You receive\|.*\$0\.80/);
+    await finish(old);
+    assert.deepEqual(h.operations, []);
+
+    // Same best bid and limit, but fewer shares available at the better price.
+    h.data.bids = [{ price: 0.3, size: 2 }, { price: 0.2, size: 4 }];
+    await h.render();
+    const better = capture();
+    h.data.bids[0].size = 1;
+    await h.render();
+    assert.match(h.text(), /You receive\|.*\$0\.90/);
+    await finish(better);
+    assert.deepEqual(h.operations, []);
+
+    const beforeRefresh = capture();
+    h.data.loadingBid = true;
+    await h.render();
+    h.data.loadingBid = false;
+    await h.render();
+    await finish(beforeRefresh);
+    assert.deepEqual(h.operations, []);
+
+    const current = capture();
+    await h.render();
+    await finish(current);
+    assert.deepEqual(h.operations, ['sell']);
+    h.close();
+  });
+}
+
+test('compact collapse and reopen cannot duplicate a pending or successful Collect', async () => {
+  const h = await outcomes(true);
+  let done!: () => void;
+  h.data.collect = () => new Promise(resolve => { done = () => resolve({ ok: true }); });
+  const first = h.button(/Collect.*Won/).onPress;
+  act(() => { first(); });
+  assert.deepEqual(h.operations, ['collect']);
+  act(() => h.tree.update(React.createElement('View')));
+  await h.render();
+  await act(async () => { first(); h.button(/Collect.*Won/).onPress(); });
+  assert.deepEqual(h.operations, ['collect']);
+  assert.match(h.text(), /Collection already submitted/);
+  await act(async () => { done(); });
+  await act(async () => { h.button(/Collect.*Won/).onPress(); });
+  assert.deepEqual(h.operations, ['collect']);
+  h.close();
+});
+
+test('an unsuccessful Collect still permits a retry', async () => {
+  const h = await outcomes(true);
+  h.data.collect = async () => ({ ok: false });
+  await act(async () => { h.button(/Collect.*Won/).onPress(); });
+  assert.match(h.text(), /Could not collect/);
+  h.data.collect = async () => ({ ok: true });
+  await act(async () => { h.button(/Collect.*Won/).onPress(); });
+  assert.deepEqual(h.operations, ['collect', 'collect']);
   h.close();
 });
