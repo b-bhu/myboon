@@ -130,23 +130,38 @@ export function PortfolioOverview({
     }
   }, [refreshKey]);
   const market = useSolPrice(active, period, refresh);
+  const retryable = useRef<Quote | null>(null);
+  useLayoutEffect(() => {
+    retryable.current = active && market.error && !market.loading ? market : null;
+    return () => { retryable.current = null; };
+  }, [active, market]);
+  function retryMarket() {
+    // A double tap or a delayed press must not restart a successor request.
+    if (retryable.current !== market) return;
+    retryable.current = null;
+    bump((n) => n + 1);
+  }
   const { grid = [], latest, delta, incomplete, size, attribution } = market.series ?? {};
-  const times = grid.map((p) => p.time);
+  // A single close still has a full grid of gaps. Removing the scrub targets
+  // resets the shared cursor even if the range and UTC window did not change.
+  const hasChart = (size ?? 0) > 1;
+  const times = hasChart ? grid.map((p) => p.time) : [];
   const scrubber = useTimeScrubber({
     times,
     width: width - 32,
     bounds: { start: times[0] ?? 0, end: times.at(-1) ?? 0 },
     resetKey: period,
   });
-  const point = grid.find((p) => p.time === scrubber.selectedTime) ?? latest;
-  const inspecting = scrubber.selectedTime !== null;
+  const selected = hasChart ? grid.find((p) => p.time === scrubber.selectedTime) : undefined;
+  const inspecting = !!selected;
+  const point = selected ?? latest;
   const baseline = grid[0]?.value;
   const comparison = !inspecting
     ? delta
     : point?.value != null && baseline && delta != null
       ? (point.value / baseline - 1) * 100
       : null;
-  const date = point ? new Date(point.time).toLocaleString() : '';
+  const latestClose = latest ? new Date(latest.time).toLocaleString() : '';
   const stamp =
     inspecting && point
       ? new Date(point.time).toLocaleString(
@@ -193,13 +208,15 @@ export function PortfolioOverview({
     : legacyFunded ? 'Scoped'
     : '';
 
+  // Only the full chart has room to explain a stale market price.
+  const previewQuote = market.error ? undefined : market.series;
   // Publish coverage changes even when the displayed dollars stayed the same.
   // Do this before paint so a newly hidden balance cannot linger above a tray.
   useLayoutEffect(() => {
     const balance = { text: headline, status, cue };
     onCompactValue?.(balance);
-    onPreviewChange?.(<ActionOverview balance={balance} quote={market.series} trend={trend} />);
-  }, [headline, status, cue, market.series, trend, onCompactValue, onPreviewChange]);
+    onPreviewChange?.(<ActionOverview balance={balance} quote={previewQuote} trend={trend} />);
+  }, [headline, status, cue, previewQuote, trend, onCompactValue, onPreviewChange]);
   return (
     <View
       style={{ overflow: 'hidden' }}
@@ -296,14 +313,12 @@ export function PortfolioOverview({
         </Animated.View>
       </Animated.View>
       <Animated.View
-        style={[{ height: plotHeight, justifyContent: 'center' }, size && size > 1 ? morph : fade]}
+        style={[{ height: plotHeight, justifyContent: 'center' }, hasChart ? morph : fade]}
         onLayout={(e) => place(e.nativeEvent.layout.y)}
       >
-        {size && size > 1 ? (
+        {hasChart ? (
           <Trace
-            label={
-              'SOL price in USD · ' + period + ' · Latest close ' + new Date(latest!.time).toLocaleString()
-            }
+            label={'SOL price in USD · ' + period + ' · Latest close ' + latestClose}
             data={grid}
             reduced={reduced}
             key={period}
@@ -315,7 +330,7 @@ export function PortfolioOverview({
         ) : (
           <Text style={s.note}>
             {size === 1
-              ? date
+              ? latestClose
               : market.error
                 ? 'Couldn’t load SOL price'
                 : market.loading
@@ -355,19 +370,18 @@ export function PortfolioOverview({
         {market.error && (
           <View style={s.row}>
             {!!size && <Text style={s.note}>Couldn’t load SOL price · Stale</Text>}
-            <Action label="Retry" onPress={() => bump((n) => n + 1)} />
+            <Action label="Retry" disabled={!active || market.loading} onPress={retryMarket} />
           </View>
         )}
         <View style={{ minHeight: 18 }}>
-          {inspecting && !showStamp ? (
-            <Text style={s.note}>{date}</Text>
-          ) : (
-            <MarketCredit
-              style={s.note}
-              sources={sources}
-              detail={[...gaps, market.error && latest ? 'As of ' + date : ''].filter(Boolean).join(' · ')}
-            />
+          {inspecting && !showStamp && point && (
+            <Text style={s.note}>{new Date(point.time).toLocaleString()}</Text>
           )}
+          <MarketCredit
+            style={s.note}
+            sources={sources}
+            detail={[...gaps, market.error && latest ? 'As of ' + latestClose : ''].filter(Boolean).join(' · ')}
+          />
         </View>
       </Animated.View>
     </View>
@@ -420,7 +434,7 @@ function ActionOverview({
             <Text style={styles.label}>SOL price</Text>
             <Text style={[styles.price, { marginLeft: 'auto' }]}>{usd(latest.value!)}</Text>
           </View>
-          {grid.length > 1 && (
+          {(quote?.size ?? 0) > 1 && (
             <View style={{ flex: 1, maxHeight: Math.min(height * 0.13, 128) }}>
               <Trace data={grid} {...scrub} trend={trend} label="SOL price in USD" />
             </View>
@@ -439,14 +453,18 @@ function useSolPrice(active: boolean, period: Period, refresh: number) {
     const w = solWindow(period, Date.now());
     const request = subscribeHistory(w.path, 'portfolio:' + ++requestId);
     let current = true;
-    const update = (loading: boolean, error: boolean, series?: Quote['series']) => {
-      if (current)
-        set((prev) => ({ ...prev, [period]: { loading, error, series: series ?? prev[period]?.series } }));
-    };
-    update(true, false);
+    // A pending retry is not evidence of recovery. Only a valid response
+    // (including an empty series) replaces this range's last result.
+    set((prev) => ({ ...prev, [period]: { error: false, ...prev[period], loading: true } }));
     void request.promise
-      .then((data) => update(false, false, solSeries(data, w)))
-      .catch(() => update(false, true));
+      .then((data) => {
+        if (!current) return;
+        const series = solSeries(data, w);
+        set((prev) => ({ ...prev, [period]: { loading: false, error: false, series } }));
+      })
+      .catch(() => {
+        if (current) set((prev) => ({ ...prev, [period]: { ...prev[period], loading: false, error: true } }));
+      });
     return () => {
       current = false;
       request.release();
