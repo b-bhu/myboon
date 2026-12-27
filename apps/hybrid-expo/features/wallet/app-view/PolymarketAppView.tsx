@@ -70,6 +70,7 @@ import { semantic } from '@/theme';
 
 export function PolymarketAppView({
   compact = false,
+  suspended = false,
   onCompactLoading,
   initialTab,
   solana,
@@ -77,6 +78,7 @@ export function PolymarketAppView({
   onOpenMove,
 }: {
   compact?: boolean;
+  suspended?: boolean;
   onCompactLoading?: (loading: boolean) => void;
   initialTab?: 'orders';
   solana: string | null;
@@ -114,7 +116,8 @@ export function PolymarketAppView({
   // cash-out hook fills below.
   const clearCashOutPositionRef = useRef<() => void>(() => {});
   const {
-    portfolio,
+    portfolio: snapshot,
+    positionsFresh,
     cashBalance,
     openOrders,
     portfolioLoading,
@@ -128,6 +131,7 @@ export function PolymarketAppView({
   } = usePolymarketPortfolioData({
     poly,
     walletScopedKey,
+    suspended,
     isEnabled,
     onWalletReset: () => clearCashOutPositionRef.current(),
   });
@@ -218,11 +222,17 @@ export function PolymarketAppView({
     router.push(getPolymarketMarketHref(slug));
   }, [router]);
 
+  const [activeTab, setActiveTab] = useState<PortfolioTabKey>(initialTab ?? 'positions');
+  const deposit = poly.tradingAddress?.toLowerCase();
+  const portfolio = deposit && deposit === evm?.toLowerCase() &&
+    deposit === poly.client?.account.wallet.toLowerCase() &&
+    snapshot?.address.toLowerCase() === deposit ? snapshot : null;
   const {
     positions,
     redeemablePositions,
     closedPositions,
     showingLabel,
+    readyToCollect,
     portfolioVisible,
     actionsDisabled,
   } = derivePolymarketTotals({
@@ -232,12 +242,22 @@ export function PolymarketAppView({
     accountState,
   });
   // `refresh` reloads every open quote; the cash-out sheet's Retry uses it (#846).
-  const { quotes: sellQuotes, booksByAsset: sellQuoteBooks, refresh: refreshSellQuotes } = usePositionSellQuotes(compact ? portfolio?.openOutcomes ?? [] : positions);
+  const { quotes: sellQuotes, booksByAsset: sellQuoteBooks, refresh: refreshSellQuotes } = usePositionSellQuotes(positions);
+  const pending = portfolioLoading || activityFreshness.loading || refreshing;
+  const warning = !portfolio ? 'Positions unavailable'
+    : portfolio.summary.totalsPartial ? 'Incomplete positions'
+    : activityFreshness.error ? 'Could not refresh'
+    : !positionsFresh || activityFreshness.stale ? 'Positions may be stale'
+    : null;
+  const locked = suspended || actionsDisabled || pending || !!warning || (!compact && activeTab !== 'positions');
 
   const cashOut = usePolymarketCashOut({
     poly,
     loadPortfolio,
-    actionsDisabled,
+    actionsDisabled: locked,
+    positions,
+    redeemablePositions,
+    sellQuotes,
     setOpenOrders,
     setActivityFreshness,
   });
@@ -269,7 +289,7 @@ export function PolymarketAppView({
     sellQuotes,
     redeemingId: cashOut.redeemingId,
     redeemError: cashOut.redeemError,
-    actionsDisabled,
+    actionsDisabled: locked,
     polyClient: poly.client,
     onCollect: cashOut.collect,
     onCashOut: cashOut.handleCashOut,
@@ -295,8 +315,6 @@ export function PolymarketAppView({
     [reservedTotal],
   );
 
-  const [activeTab, setActiveTab] = useState<PortfolioTabKey>(initialTab ?? 'positions');
-
   const tabs = useMemo(() => {
     const ready = portfolioVisible && !portfolioLoading;
     const build = (rows: VenuePortfolioScreenTab['sections']): VenuePortfolioScreenTab => ({
@@ -312,8 +330,11 @@ export function PolymarketAppView({
         </Text>
       ) : null;
 
+    const unavailable = ready && warning && !redeemableRows.length && !positionRows.length;
     return {
-      positions: {
+      positions: unavailable ? {
+        status: pending ? 'loading' as const : 'failed' as const, sections: [], error: warning, onRetry: onRefresh,
+      } : {
         ...build([
           { key: 'ready', label: 'Ready to collect', rows: redeemableRows },
           { key: 'positions', label: 'Open positions', rows: positionRows },
@@ -324,7 +345,14 @@ export function PolymarketAppView({
               message: openOrders.length > 0 ? 'Your open orders are still waiting to match.' : 'Choose a market and your position will appear here.',
             }
           : null,
-        above: showingLabel ? <Text style={polyStyles.showingNote}>{showingLabel}</Text> : null,
+        above: (
+          <>
+            {warning && <Text style={polyStyles.freshNote} accessibilityRole="button" onPress={onRefresh}>
+              {pending ? 'Refreshing positions…' : warning + ' · Retry'}
+            </Text>}
+            {showingLabel && <Text style={polyStyles.showingNote}>{showingLabel}</Text>}
+          </>
+        ),
         below: freshnessNote(),
       },
       orders: {
@@ -360,24 +388,24 @@ export function PolymarketAppView({
   }, [
     portfolioVisible, portfolioLoading, redeemableRows, positionRows, orderRows,
     closedItems, visibleActivity, openOrders, activityFreshness,
-    realtimeStatus, showingLabel, reservedNote, handleOpenMarket,
+    realtimeStatus, showingLabel, reservedNote, handleOpenMarket, warning, pending, onRefresh,
   ]);
 
   return (
     <View style={compact ? undefined : styles.screen} testID="polymarket-app-view">
       {compact ? (
-        portfolioVisible && portfolio && portfolio.address.toLowerCase() === poly.client?.account.wallet.toLowerCase() ? (
+        portfolioVisible && portfolio ? (
           <OutcomeCards key={walletScopedKey}
-            cash={cashBalance} ready={portfolio.summary.readyToCollect ?? redeemablePositions.reduce((sum,p)=>sum+Math.max(0,p.currentValue??0),0)}
-            positions={portfolio.openOutcomes ?? []} redeemablePositions={redeemablePositions}
+            cash={cashBalance} ready={portfolio.summary.totalsPartial ? null : readyToCollect} showingLabel={showingLabel}
+            positions={positions} redeemablePositions={redeemablePositions}
             sellQuotes={sellQuotes} onCashOut={cashOut.handleCashOut}
             redeemingId={cashOut.redeemingId} redeemError={cashOut.redeemError}
             onCollect={cashOut.collect} polyClient={poly.client}
             move={handleOpenMoveWithdraw} retry={onRefresh}
-            warning={activityFreshness.error ?? (activityFreshness.stale ? 'Positions may be stale' : null)}
-            actionsDisabled={actionsDisabled || portfolioLoading || refreshing}
+            warning={warning}
+            actionsDisabled={locked}
           />
-        ) : <Text style={polyStyles.showingNote} onPress={onRefresh}>{portfolioLoading?'Loading…':'Positions unavailable · Retry'}</Text>
+        ) : <Text style={polyStyles.showingNote} accessibilityRole="button" onPress={onRefresh}>{pending?'Loading…':'Positions unavailable · Retry'}</Text>
       ) : (
       <ScrollView
         contentContainerStyle={styles.content}

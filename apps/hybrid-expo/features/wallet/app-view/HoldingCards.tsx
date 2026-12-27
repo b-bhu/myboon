@@ -44,15 +44,17 @@ export function Link({
   children,
   press,
   buttonRef,
+  accessibilityLabel,
   disabled = false,
 }: {
   children: string;
   press: () => void;
   buttonRef?: Ref<View>;
+  accessibilityLabel?: string;
   disabled?: boolean;
 }) {
   return (
-    <Pressable ref={buttonRef} accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={disabled ? undefined : press}>
+    <Pressable ref={buttonRef} accessibilityLabel={accessibilityLabel} accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={disabled ? undefined : press}>
       <Text style={[h.link, disabled && { color: c.dim }]}>{children}</Text>
     </Pressable>
   );

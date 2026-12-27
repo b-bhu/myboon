@@ -59,7 +59,9 @@ export function buildPolymarketPositionsTab({
           ? 'Retry'
           : `Redeem ${truncateUsd(position.currentValue)}`,
     actionPending: redeemingId === positionKey(position),
-    actionDisabled: actionsDisabled || !polyClient,
+    actionAccessibilityLabel: [redeemError?.id === positionKey(position) ? 'Retry redeem' : 'Redeem',
+      truncateUsd(position.currentValue), position.title, position.outcome].join(' '),
+    actionDisabled: actionsDisabled || !!redeemingId || !polyClient || !(position.currentValue >= 0.01),
     onActionPress: () => void onCollect(position),
     onPress: undefined,
   }));
@@ -78,7 +80,8 @@ export function buildPolymarketPositionsTab({
       subValue: pnl === null ? undefined : `${pnl >= 0 ? '+' : ''}${truncateUsd(pnl)}`,
       subValueTone: (pnl !== null ? (pnl < 0 ? 'neg' : 'pos') : undefined) as 'pos' | 'neg' | undefined,
       actionLabel: quote?.loading ? 'Checking…' : 'Cash out',
-      actionDisabled: Boolean(quote?.loading) || actionsDisabled,
+      actionAccessibilityLabel: ['Cash out', position.title, position.outcome].join(' '),
+      actionDisabled: actionsDisabled || !polyClient || !quote?.executable || !quote.bestBid || quote.loading || !!quote.error,
       onActionPress: () => onCashOut(position),
       onPress: position.slug ? () => onOpenMarket(position.slug) : undefined,
     };

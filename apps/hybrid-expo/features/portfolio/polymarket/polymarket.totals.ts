@@ -1,11 +1,3 @@
-/**
- * Pure totals derivation of the Polymarket portfolio screen (#733), moved
- * verbatim from `polymarket.portfolio.tsx`: the projections the screen renders
- * — the snapshot's positions lists and API summary totals plus the
- * account-state labels. A plain function, not a hook: the sell-quote and
- * redeem state hooks stay in the screen. Pure move — no behaviour change.
- */
-
 import type { OpenOrder, PortfolioData } from '@/features/polymarket/polymarket.api';
 import type { PolymarketProfileAccountState } from '@/features/polymarket/portfolio/profile-state';
 import { formatShowingLabel } from '@/features/polymarket/portfolio/portfolio-totals';
@@ -38,20 +30,36 @@ export interface PolymarketPortfolioTotals {
 
 export function derivePolymarketTotals(input: PolymarketPortfolioTotalsInput): PolymarketPortfolioTotals {
   const { portfolio, openOrders, cashBalance, accountState } = input;
-  const positions = portfolio?.positions ?? EMPTY_PORTFOLIO_POSITIONS;
+  const positions = portfolio?.openOutcomes ?? portfolio?.positions ?? EMPTY_PORTFOLIO_POSITIONS;
   const redeemablePositions = portfolio?.redeemablePositions ?? [];
   const closedPositions = portfolio?.closedPositions ?? [];
   // #447: totals come from the API summary (every page, up to the ceiling),
   // never re-summed over the capped list.
   const portfolioSummary = portfolio?.summary ?? null;
-  const cashOutNow = resolveCashOutNow(portfolio);
-  const showingLabel = formatShowingLabel(portfolioSummary);
+  const heldValue = resolveCashOutNow(portfolio);
+  const current = portfolioSummary?.openValue !== undefined;
+  const cashOutNow = portfolioSummary?.openValue ?? heldValue;
+  const labels: string[] = [];
+  if (portfolioSummary && current) {
+    if (portfolioSummary.openPositions > positions.length) {
+      labels.push(`Showing ${positions.length} of ${portfolioSummary.openPositions} open`);
+    }
+    const winners = portfolioSummary.collectibleCount ?? 0;
+    if (winners > redeemablePositions.length) {
+      labels.push(`Showing ${redeemablePositions.length} of ${winners} ready to collect`);
+    }
+  }
+  const showingLabel = current ? labels.join(' · ') || null : formatShowingLabel(portfolioSummary);
   const readyToCollect = portfolio?.summary.readyToCollect ?? redeemablePositions.reduce((sum, p) => sum + (p.currentValue ?? 0), 0);
   const waitingPickValue = openOrders.reduce((sum, order) => sum + getOrderCost(order), 0);
-  const activePicksValue = cashOutNow === null ? null : cashOutNow + waitingPickValue;
+  // Current SDK snapshots include winners in the held union. Account cash
+  // already includes reserves. Older cached summaries used separate totals.
+  const activePicksValue = current || cashOutNow === null ? cashOutNow : cashOutNow + waitingPickValue;
   const polymarketValue = cashBalance === null || activePicksValue === null
     ? null
-    : cashBalance + activePicksValue + readyToCollect;
+    : current
+      ? heldValue === null || portfolioSummary?.totalsPartial ? null : cashBalance + heldValue
+      : cashBalance + activePicksValue + readyToCollect;
   const portfolioVisible = accountState === 'ready' || accountState === 'session_expired';
   const accountStateLabel = accountState === 'ready'
     ? 'Account protected'

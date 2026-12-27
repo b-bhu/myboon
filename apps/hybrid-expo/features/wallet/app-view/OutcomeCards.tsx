@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { View, Text } from 'react-native';
 import RangeIndicator from '@/components/ui/RangeIndicator';
 import { positionKey } from '@/features/portfolio/polymarket/polymarket.format';
@@ -14,12 +14,14 @@ type Props = Omit<PolymarketPositionsTabProps, 'onOpenMarket'> & {
   retry: () => void;
   warning: string | null;
   ready: number | null;
+  showingLabel?: string | null;
 };
 export function OutcomeCards({
   positions,
   redeemablePositions,
   cash,
   ready,
+  showingLabel,
   sellQuotes,
   onCollect,
   onCashOut,
@@ -31,29 +33,51 @@ export function OutcomeCards({
   warning,
   retry,
 }: Props) {
-  const [selected, select] = useState<string | null>(null);
-  const current = positions.find((p) => positionKey(p) === selected);
+  const [selected, select] = useState<(typeof positions)[number] | null>(null);
+  const current = selected && positions.find(row => positionKey(row) === positionKey(selected)
+    && row.proxyWallet.toLowerCase() === selected.proxyWallet.toLowerCase()) || null;
   const quote = getPositionSellQuote(sellQuotes, current);
   const locked = actionsDisabled || !polyClient || !!warning;
+  const canSell = !locked && !!quote?.executable && !!quote.bestBid && !quote.loading && !quote.error;
+  // Guard late native callbacks as well as disabled controls. A dismissed
+  // tray must not be able to open a review for the same token later.
+  const frame = {};
+  const live = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    live.current = frame;
+    if (selected && !current) select(null);
+    return () => { live.current = null; };
+  });
+  const dismiss = () => {
+    if (live.current !== frame) return;
+    live.current = null;
+    select(null);
+  };
   return (
     <>
       <View style={h.row}>
         <Text style={h.label}>{usd(cash)} pUSD</Text>
-        <Link press={move} disabled={locked || !cash}>
+        <Link press={() => { if (live.current === frame && !locked && cash) move(); }} disabled={locked || !cash}>
           Move
         </Link>
       </View>
       {warning && <Link press={retry}>{warning + ' · Retry'}</Link>}
+      {showingLabel && <Text style={h.note}>{showingLabel}</Text>}
       <Text style={h.note}>Ready to collect · {usd(ready)}</Text>
       {redeemablePositions
-        .filter((p) => p.currentValue > 0)
+        .filter((p) => p.currentValue >= 0.01)
         .map((p) => (
           <View key={positionKey(p)}>
             <Text style={h.label}>
               {p.title} · {p.outcome}
             </Text>
             {redeemError?.id === positionKey(p) && <Text style={h.note}>{redeemError.message}</Text>}
-            <Link disabled={locked || !!redeemingId} press={() => void onCollect(p)}>
+            <Link
+              accessibilityLabel={['Collect', usd(p.currentValue), p.title, p.outcome].join(' ')}
+              disabled={locked || !!redeemingId}
+              press={() => {
+                if (live.current === frame && !locked && !redeemingId) void onCollect(p);
+              }}>
               {redeemingId === positionKey(p) ? 'Collecting…' : 'Collect ' + usd(p.currentValue)}
             </Link>
           </View>
@@ -65,7 +89,7 @@ export function OutcomeCards({
             tick = probability(p.avgPrice);
           const tone = p.outcome.toLowerCase() === 'no' ? c.error : c.positive;
           return (
-            <Card key={positionKey(p)} press={() => select(positionKey(p))}>
+            <Card key={positionKey(p)} press={() => { if (live.current === frame) select(p); }}>
               <Text style={h.label} numberOfLines={2}>
                 {p.title}
               </Text>
@@ -93,16 +117,18 @@ export function OutcomeCards({
         })}
       </View>
       {current && (
-        <Tray title={current.title} close={() => select(null)}>
+        <Tray title={current.title} close={dismiss}>
           <Text style={h.label}>
             {current.size} {current.outcome} shares · Mark {usd(current.currentValue)}
           </Text>
           <Text style={h.note}>If this outcome settles at $1 per share · {usd(current.size)}</Text>
           <Text style={h.label}>Estimated cash out · {usd(quote?.estimatedProceeds)}</Text>
           <Link
-            disabled={locked || !quote?.executable || !quote.bestBid || quote.loading || !!quote.error}
+            accessibilityLabel={['Cash out', current.title, current.outcome].join(' ')}
+            disabled={!canSell}
             press={() => {
-              select(null);
+              if (!canSell || live.current !== frame) return;
+              dismiss();
               onCashOut(current);
             }}
           >
