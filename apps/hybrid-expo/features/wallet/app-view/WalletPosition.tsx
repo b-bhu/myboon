@@ -12,6 +12,7 @@ type Props = {
   assetKey?: string;
   onSelectHolding?: (holding: Holding) => void;
   hidden?: boolean;
+  inTray?: boolean;
   holdings?: WalletHoldings | null;
   displayValues?: ReadonlyMap<Holding, string | null>;
   actionsLocked?: boolean;
@@ -32,7 +33,7 @@ export function WalletPosition(props: Props) {
 }
 
 function Position({
-  solana, mint, assetKey, onSelectHolding, hidden = false, holdings: suppliedHoldings, holdingsLoading,
+  solana, mint, assetKey, onSelectHolding, inTray, hidden = false, holdings: suppliedHoldings, holdingsLoading,
   displayValues, actionsLocked, holdingsError, retry, busy = false, style, onClose, onSwap, onMove, onSend, onReceive,
 }: Props & { solana: string }) {
   // Protocol details share the tray's full holding identity. Standalone
@@ -76,7 +77,7 @@ function Position({
   return (
     <View style={[s.panel, style]}>
       {onClose ? <Action label="Back to tokens" onPress={onClose} disabled={busy} /> : null}
-      <Text style={s.title}>Your position</Text>
+      {!inTray && <Text style={s.title}>Your position</Text>}
       <State read={state} />
       {matches.length > 1 ? (
         <View style={s.row}>
@@ -93,15 +94,16 @@ function Position({
       ) : null}
       {holding ? (
         <>
-          <View style={s.row}>
+          {!inTray && <View style={s.row}>
             {onSwap && !(holding.kind === 'spl' && holding.mint === SOL.address) ? (
               <Action label="Swap" onPress={() => run(() => onSwap(holding.mint))} disabled={locked} />
             ) : null}
             {onMove ? <Action label="Move" onPress={() => run(() => onMove(holding))} disabled={locked} /> : null}
             {holding.mint === USDC.address && onSend ? <Action label="Send" onPress={() => run(onSend)} disabled={locked} /> : null}
             {onReceive ? <Action label="Receive" onPress={() => run(onReceive)} disabled={locked} /> : null}
-          </View>
+          </View>}
           <TokenDetail
+            inTray={inTray}
             key={[solana, holding.assetKey].join(':')}
             item={displayValues ? { ...holding, valueUsd: displayValues.get(holding) ?? null } : holding}
             solana={solana}

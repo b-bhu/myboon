@@ -104,6 +104,8 @@ export type ActionTrayProps = {
   selectionId?: number;
   walletDock?: {
     amountForm?: boolean;
+    /** Reserve the compact public price strip above scrollable token details. */
+    market?: boolean;
     onBack?: () => void;
     pulledHeight?: number;
     measuredFit?: React.MutableRefObject<number>;
@@ -359,7 +361,7 @@ export function ActionTray({
       >
         <Motion.View
           layout={directHeight == null ? transition : undefined}
-          style={{ flex: 1, overflow: "hidden" }}
+          style={{ flex: 1, overflow: "hidden", minHeight: walletDock?.market ? "23%" : undefined }}
         >
           {above}
         </Motion.View>

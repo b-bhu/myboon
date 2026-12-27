@@ -49,7 +49,7 @@ function host(name: string) {
 }
 
 // Render the actual adaptive layout with local history and native drawing stubs.
-function loadChart() {
+function loadChart(subscribe?: (path: string) => { promise: Promise<unknown>; release(): void }) {
   const source = ts.transpileModule(
     readFileSync(
       new URL("./components/WalletChart.tsx", import.meta.url),
@@ -69,7 +69,10 @@ function loadChart() {
   >;
   const mocks: Record<string, unknown> = {
     react: React,
-    "react-native": { View: "View", Text: "Text", Pressable: "Pressable" },
+    "react-native": { View: "View", Text: "Text", Pressable: "Pressable",
+      ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: 1 }) },
+    "./TokenMark": { TokenMark: "TokenMark" },
+    "../token-price": require("./token-price"),
     "react-native-reanimated": {useAnimatedProps:(f:()=>unknown)=>f()},
     "./MarketMarkers": {Guide:"Path",Endpoint:"Circle"},
     "react-native-svg": {
@@ -82,13 +85,13 @@ function loadChart() {
     },
     "@/features/swap/swap.theme": { swapTheme: {} },
     "../../feed/use-replay": {
-      subscribeHistory: () => ({
+      subscribeHistory: subscribe ?? (() => ({
         promise: Promise.resolve([
           { time: 1, value: 10 },
           { time: 2, value: 11 },
         ]),
         release() {},
-      }),
+      })),
     },
     "../token-history": {
       periods: ["1D", "1W"],
@@ -99,10 +102,8 @@ function loadChart() {
     },
     "@/components/MarketCredit": { MarketCredit: "MarketCredit" },
     "../app-view/spot-token-list": { formatSpotPrice: String },
-    "./WalletRead": { s: {} },
-    "@/components/ui/useTimeScrubber": {
-      useTimeScrubber: () => ({ selectedTime: null, end() {} }),
-    },
+    "./WalletRead": { s: {}, Action: "Action" },
+    "@/components/ui/useTimeScrubber": require("../../components/ui/useTimeScrubber"),
     "@/components/ui/SegmentedControl": { default: "SegmentedControl" },
   };
   runInNewContext(source, {
@@ -856,9 +857,9 @@ test("closing the tray preserves the same Portfolio scroller and its position", 
 test("a held token opens in the existing tray and hands its exact identity to Move", async () => {
   const loaded = loadOverview();
   const holding = {
-    assetKey: "spl:mint-a",
+    assetKey: "solana:spl:" + "a".repeat(32),
     kind: "spl",
-    mint: "mint-a",
+    mint: "a".repeat(32),
     symbol: "AAA",
     quantityRaw: "1234",
     decimals: 3,
@@ -878,6 +879,7 @@ test("a held token opens in the existing tray and hands its exact identity to Mo
         overviewProps(1, {
           chainAddress: (chain: string) =>
             chain === "solana" ? "sol-address" : null,
+          walletSummary: { summary: { ...walletSummaryFixture, solana: "sol-address" }, retry() {} },
           hidden: true,
         }),
       ),
@@ -904,14 +906,15 @@ test("a held token opens in the existing tray and hands its exact identity to Mo
     true,
   );
   assert.equal(loaded.appViewRenders.length, 0);
-  let detail = loaded.positionRenders.at(-1)!;
+  const detail = loaded.positionRenders.at(-1)!;
   assert.equal(detail.mint, holding.mint);
   assert.equal(detail.assetKey, holding.assetKey);
   assert.equal(detail.holdings, loaded.holdingsState.data);
   assert.equal(detail.hidden, true);
   assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
 
-  await act(async () => (detail.onClose as () => void)());
+  assert.equal(detail.onClose, undefined);
+  await act(async () => renderer.root.findByType(loaded.ActionTrayHost).props.onDismiss());
   assert.equal(
     renderer.root.findByType(loaded.ActionTrayHost).props.visible,
     false,
@@ -922,10 +925,9 @@ test("a held token opens in the existing tray and hands its exact identity to Mo
       holding,
     ),
   );
-  detail = loaded.positionRenders.at(-1)!;
-  await act(async () =>
-    (detail.onMove as (item: typeof holding) => void)(holding),
-  );
+  const footer = renderer.root.findByType(loaded.ActionTrayHost).props.footer;
+  assert.ok(footer.props.actions.includes("move"));
+  await act(async () => footer.props.onSelect("move"));
   assert.equal(
     renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode,
     "move",
@@ -2458,7 +2460,7 @@ test("one Wallet Back path yields on coverage and blur, then unwinds keyboard, p
 
 test("Spot Back removes one layer, a handoff replaces both and failed refresh keeps an exact row", () => {
   const l = mountWallet({ chainAddress: () => "owner" });
-  const item = { mint: "usdc", assetKey: "spl:usdc", kind: "spl", decimals: 6, quantityRaw: "42" };
+  const item = { mint: "b".repeat(32), assetKey: "solana:spl:" + "b".repeat(32), kind: "spl", decimals: 6, quantityRaw: "42" };
   l.holdingsState.data.items = [item];
   act(() => l.holdings().onSelectApp("spot"));
   const app = () => l.tree.root.findByType(l.AppViewHost).props;
@@ -2482,6 +2484,7 @@ test("Spot Back removes one layer, a handoff replaces both and failed refresh ke
   l.holdingsState.error = "failed read";
   l.update();
   const detail = l.positionRenders.at(-1)!;
+  const retained = l.tray().footer.props.onSelect;
   assert.equal(detail.holdingsError, "failed read");
   act(() => (detail.retry as () => void)());
   assert.equal(retries, 1);
@@ -2490,7 +2493,7 @@ test("Spot Back removes one layer, a handoff replaces both and failed refresh ke
   assert.equal(l.tray().visible, false);
   l.holdingsState.data.items = [item];
   l.update();
-  act(() => (detail.onMove as (item: object) => void)(item));
+  act(() => retained("move"));
   assert.equal(l.tray().visible, false);
   assert.equal(l.tree.root.findByType(l.AnimatedScrollView), scroll);
   l.close();
@@ -2705,7 +2708,9 @@ test("By asset keeps the scroller, replaces the dock and restores the row or Hol
   };
   l.sourcePanel.tray = {
     title: "Meteora",
-    chart: {address: "mint", symbol: "USDC", native: false},
+    chart: {
+      item: { mint: "a".repeat(32), kind: "spl", symbol: "USDC", assetKey: "solana:spl:" + "a".repeat(32) },
+    },
     body: React.createElement("Positions"),
     footer: null,
     dismiss: () => { dismissed++; actions().select(null); },
@@ -2864,7 +2869,9 @@ for (const change of ["removed", "reissued with different decimals"]) {
     act(() => switchToWrapped());
     assert.equal(detail().assetKey, wrapped.assetKey);
     assert.equal(detail().decimals, 9);
-    const move = tree.root.findByProps({ label: "Move" }).props.onPress;
+    const footer = tree.root.findByType(l.ActionTrayHost).props.footer;
+    assert.deepEqual([...footer.props.actions], ["receive"]);
+    const move = () => footer.props.onSelect("move");
     refresh(change === "removed" ? [native] : [native, { ...wrapped, decimals: 6 }]);
     assert.equal(tray(), false);
     refresh([native, wrapped]);
@@ -2874,3 +2881,138 @@ for (const change of ["removed", "reissued with different decimals"]) {
     act(() => tree.unmount());
   });
 }
+
+test("Solana protocol details share one dock and revalidate the entire inventory before handoff", () => {
+  const l = loadOverview(undefined, true);
+  l.mountHoldings();
+  const summary = structuredClone(walletSummaryFixture);
+  const native = { kind: "native", mint: solMint, assetKey: "solana:native:" + solMint,
+    symbol: "SOL", decimals: 9, quantityRaw: "1250000000", valueUsd: "1" };
+  const wrapped = { ...native, kind: "spl", assetKey: "solana:spl:" + solMint, quantityRaw: "2200000000" };
+  const render = (props: RenderProps = {}) => React.createElement(l.Overview, overviewProps(1, {
+    chains: ["solana"], chainAddress: () => summary.solana, walletSummary: { summary, retry() {} }, ...props,
+  }));
+  const setRows = (items: unknown[]) => {
+    l.holdingsState.data.items = items;
+    summary.apps.spot.valueUsd = items.length;
+  };
+  setRows([native]);
+  let tree!: ReactTestRenderer;
+  act(() => { tree = create(render()); });
+  act(() => tree.root.findByProps({ accessibilityLabel: "Expand Solana" }).props.onPress());
+  const open = () => act(() => {
+    const list = tree.root.findByType(l.HeldTokensHost).props;
+    list.open(list.items[0]);
+  });
+  const tray = () => tree.root.findByType(l.ActionTrayHost).props;
+  const footer = () => tray().footer.props;
+  const refresh = (items: unknown[], props?: RenderProps) => {
+    setRows(items);
+    act(() => tree.update(render(props)));
+  };
+  const scroll = tree.root.findByType(l.AnimatedScrollView);
+  open();
+  assert.equal(tray().walletDock.market, true);
+  assert.ok(tray().above.props.native);
+  assert.equal(tray().title, "SOL");
+  assert.deepEqual([...footer().actions], ["swap", "move", "receive"]);
+  assert.equal(footer().locked, false);
+  assert.equal(tree.root.findAllByProps({ label: "Back to tokens" }).length, 0);
+  const old = footer().onSelect;
+  refresh([native, wrapped]);
+  assert.deepEqual([...footer().actions], ["swap", "receive"]);
+  act(() => { old("move"); footer().onSelect("move"); });
+  assert.equal(l.moveRenders.length, 0);
+  act(() => tree.root.findByProps({ label: "Wrapped SOL" }).props.onPress());
+  assert.deepEqual([...footer().actions], ["receive"]);
+  assert.equal(tray().title, "Wrapped SOL");
+  assert.equal(tray().above.props.native, false);
+  const retired = footer().onSelect;
+  refresh([native, wrapped], { walletSelected: false });
+  refresh([native, wrapped]);
+  act(() => retired("receive"));
+  assert.equal(tray().title, "Wrapped SOL");
+  act(() => { assert.ok(l.pressBack()); });
+  assert.equal(tree.root.findByType(l.AnimatedScrollView), scroll);
+  assert.ok(tree.root.findByProps({ accessibilityLabel: "Collapse Solana" }));
+  open();
+  l.holdingsState.loading = true;
+  refresh([native]);
+  assert.equal(footer().locked, true);
+  act(() => footer().onSelect("move"));
+  assert.equal(l.moveRenders.length, 0);
+  l.holdingsState.loading = false;
+  refresh([native]);
+  const launch = footer().onSelect;
+  act(() => { launch("move"); launch("swap"); });
+  assert.deepEqual({ ...(l.moveRenders.at(-1)!.prefill as { fromWalletToken: object }).fromWalletToken },
+    { source: "solana", kind: "native", mint: solMint, assetKey: native.assetKey,
+      decimals: 9, quantityRaw: "1250000000" });
+  assert.equal(l.actionRenders.length, 0);
+  act(() => tree.unmount());
+});
+
+test("detail prices respect mint, precision, gaps, accessibility, compact layout and late results", async () => {
+  const usdc = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const { tokenPrice } = require("./token-price") as typeof import("./token-price");
+  assert.equal(tokenPrice("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", 1), "$1.00000");
+  assert.equal(tokenPrice(solMint, 0.9999998765432101), "$1.00");
+  assert.equal(tokenPrice(solMint, 0.00001599111), "$0.00001599");
+  assert.equal(tokenPrice(solMint, 0.0000000002345), "<$0.00000001");
+  assert.equal(tokenPrice(solMint, 2.345e-10, true), "$0.0000000002345");
+  assert.equal(tokenPrice(solMint, 1.2e21, true), "$1200000000000000000000");
+  const requests: ((samples: unknown) => void)[] = [];
+  const { TokenChart, Periods } = loadChart(() => ({
+    promise: new Promise(resolve => requests.push(resolve)), release() {},
+  }));
+  let tree!: ReactTestRenderer;
+  let note: string | null = null;
+  const read = (value: string | null) => { note = value; };
+  const render = (address: string) => React.createElement(TokenChart, {
+    detail: { mint: address, assetKey: "solana:spl:" + address },
+    adaptive: true, address, native: false, symbol: "USDC", onOverflow: read,
+  });
+  const prices = [{ time: 1, value: 2 }, { time: 2, value: null }, { time: 3, value: 0.9999998765432101 }];
+  await act(async () => { tree = create(render(usdc)); });
+  await act(async () => { requests[0](prices); });
+  const resize = (height: number, width: number) => act(() => tree.root.findByType("ScrollView" as never)
+    .props.onLayout({ nativeEvent: { layout: { height, width } } }));
+  const price = (full = false) => tree.root.findByProps({
+    accessibilityLabel: full ? "Show compact price" : "Show full price",
+  });
+  const graph = () => tree.root.findByProps({ accessibilityRole: "adjustable" });
+  const step = (actionName: string) => act(() => graph().props.onAccessibilityAction({ nativeEvent: { actionName } }));
+  resize(350, 600);
+  assert.equal(price().props.accessibilityValue.text, "$1.00000");
+  act(() => price().props.onPress());
+  assert.equal(price(true).props.accessibilityValue.text, "$0.9999998765432101");
+  assert.equal(note, null);
+  resize(100, 280);
+  assert.match(String(note), /0\.9999998765432101/);
+  assert.ok(tree.root.findByProps({ sources: "CoinGecko" }).props.standalone);
+  step("decrement");
+  assert.match(graph().props.accessibilityValue.text, /Gap$/);
+  assert.equal(note, null);
+  assert.equal(tree.root.findAllByProps({ accessibilityLabel: "Show compact price" }).length, 0);
+  step("decrement");
+  assert.match(graph().props.accessibilityValue.text, /\$2 · \+0\.00%/);
+  step("activate");
+  assert.equal(price(true).props.accessibilityValue.text, "$0.9999998765432101");
+  act(() => graph().props.onLayout({ nativeEvent: { layout: { width: 360 } } }));
+  act(() => graph().props.onResponderGrant({ nativeEvent: { locationX: 4 } }));
+  assert.equal(price(true).props.accessibilityValue.text, "$2");
+  act(() => graph().props.onResponderRelease());
+  assert.equal(price(true).props.accessibilityValue.text, "$0.9999998765432101");
+  act(() => tree.root.findByType(Periods).props.choose("1W"));
+  assert.equal(note, null);
+  await act(async () => { requests[1](prices); });
+  assert.equal(price().props.accessibilityValue.text, "$1.00000");
+  act(() => tree.root.findByType(Periods).props.choose("1D"));
+  act(() => tree.update(render(solMint)));
+  await act(async () => { requests[3]([]); requests[2](prices); });
+  const retry = tree.root.findByProps({ label: "Price history unavailable · Retry" });
+  act(() => retry.props.onPress());
+  await act(async () => { requests[4](prices); });
+  assert.equal(price().props.accessibilityValue.text, "$1.00");
+  act(() => tree.unmount());
+});
