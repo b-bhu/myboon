@@ -9,6 +9,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
@@ -33,6 +34,7 @@ import {
   reportFundedDormantChains,
 } from '@/features/wallet/dormantBalance';
 import { summaryEvmAddress } from '@/features/wallet/wallet-summary-evm';
+import { compactBalanceLabel, type PortfolioBalance } from '@/features/wallet/value-history';
 import { computeSolanaChainTotal, portfolioScope } from '@/features/wallet/wallet.totals';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { useEvmBalance } from '@/features/wallet/useEvmBalance';
@@ -46,6 +48,42 @@ import { useWallet } from '@/hooks/useWallet';
 import { semantic, tokens } from '@/theme';
 
 const HEADER_SCROLL_DISTANCE = 920;
+
+function CompactBalance({
+  balance,
+  hidden,
+  onPress,
+}: {
+  balance: PortfolioBalance | null;
+  hidden: boolean;
+  onPress: () => void;
+}) {
+  const [width, setWidth] = useState(0);
+  const { fontScale } = useWindowDimensions();
+  const cue = !hidden && balance?.cue;
+  const text = hidden ? '••••' : balance?.text ?? '—';
+  // Budget one line for the cue. If the amount cannot fit above it,
+  // the button still reads both and takes the user to the full value.
+  const cueOnly = cue && (text.length * 11 * fontScale > width || fontScale > 1.2);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={compactBalanceLabel(balance, hidden)}
+      onPress={onPress}
+      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+      style={{ minHeight: 44, justifyContent: 'center' }}
+    >
+      {!cueOnly && (
+        <Text adjustsFontSizeToFit numberOfLines={1} style={styles.compactWalletTotalText}>
+          {text}
+        </Text>
+      )}
+      {!!cue && (
+        <Text adjustsFontSizeToFit numberOfLines={1} style={styles.compactCue}>{cue}</Text>
+      )}
+    </Pressable>
+  );
+}
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -71,7 +109,7 @@ export default function HomeScreen() {
   const compactProgress=useSharedValue(0);
   const compactStyle=useAnimatedStyle(()=>({opacity:compactProgress.value,transform:[{translateY:12*(1-compactProgress.value)}]}));
   const [walletScrolled, setWalletScrolled] = useState(false);
-  const [compactPortfolioValue, setCompactPortfolioValue] = useState({identity:'',value:'Loading portfolio…'});
+  const [compactPortfolioValue, setCompactPortfolioValue] = useState<{ identity: string; value: PortfolioBalance } | null>(null);
   const walletScrollToTopRef = useRef<(() => void) | null>(null);
   const [surfaceVersion, setSurfaceVersion] = useState(0);
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -112,7 +150,7 @@ export default function HomeScreen() {
     [walletAddress,summaryEvm,walletSummary.summary,rawSources,mapped]);
   const {sources:walletSources,totals:walletTotals}=projection;
   useEffect(()=>{setWalletScrolled(false);compactProgress.value=0},[identity,compactProgress]);
-  const saveCompact=useCallback((value:string)=>setCompactPortfolioValue({identity,value}),[identity]);
+  const saveCompact = useCallback((value: PortfolioBalance) => setCompactPortfolioValue({ identity, value }), [identity]);
   const walletSectionVisible = focused && destination === 'wallet';
   const [walletRefreshing, setWalletRefreshing] = useState(false);
 
@@ -282,16 +320,11 @@ export default function HomeScreen() {
         />
         {destination === 'wallet' && !walletCovered ? (
           <Motion.View style={[styles.compactWalletTotal, compactStyle]} pointerEvents={walletScrolled?'auto':'none'} aria-hidden={!walletScrolled}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={(hidden ? 'Portfolio balance hidden' : compactPortfolioValue.identity===identity ? compactPortfolioValue.value : 'Portfolio') + '. Return to portfolio overview'}
-            onPress={() => walletScrollToTopRef.current?.()}
-            style={{minHeight:44,justifyContent:'center'}}
-          >
-            <Text adjustsFontSizeToFit numberOfLines={1} minimumFontScale={0.7} style={styles.compactWalletTotalText}>
-              {hidden ? '••••' : compactPortfolioValue.identity===identity?compactPortfolioValue.value:'—'}
-            </Text>
-          </Pressable>
+            <CompactBalance
+              balance={compactPortfolioValue?.identity === identity ? compactPortfolioValue.value : null}
+              hidden={hidden}
+              onPress={() => walletScrollToTopRef.current?.()}
+            />
           </Motion.View>
         ) : null}
         <View style={styles.headerSpacer} />
@@ -447,6 +480,7 @@ const styles = StyleSheet.create({
   headerSpacer: {
     flex: 1,
   },
-  compactWalletTotal: {maxWidth:'36%',flexShrink:1, minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
+  compactCue: { color: semantic.text.dim, fontSize: 12, fontWeight: '600' },
+  compactWalletTotal: {width:'36%',flexShrink:1, minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
   compactWalletTotalText: { color: '#FFFFFF', fontSize: 18, fontWeight: '700', fontVariant: ['tabular-nums'] },
 });

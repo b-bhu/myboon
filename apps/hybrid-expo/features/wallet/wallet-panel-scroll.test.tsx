@@ -897,7 +897,7 @@ test("the standalone Spot view keeps the shared holdings and summary and closes 
 test("the overview shares masking and shows the compact header only after its headline scrolls away", async () => {
   const loaded = loadOverview();
   let scrolledPastHeadline = false;
-  let compactValue = "";
+  let compactValue: unknown;
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(
@@ -908,7 +908,7 @@ test("the overview shares masking and shows the compact header only after its he
           onWalletScroll: (scrolled: boolean) => {
             scrolledPastHeadline = scrolled;
           },
-          onCompactValue: (value: string) => {
+          onCompactValue: (value: unknown) => {
             compactValue = value;
           },
         }),
@@ -919,7 +919,7 @@ test("the overview shares masking and shows the compact header only after its he
   assert.equal(overview.hidden, true);
   await act(async () => {
     (overview.onMainBalanceBottom as (bottom: number) => void)(90);
-    (overview.onCompactValue as (value: string) => void)("••••");
+    (overview.onCompactValue as (value: unknown) => void)({ text: "••••", cue: "", status: "" });
   });
   await act(async () => {
     renderer.root
@@ -927,7 +927,7 @@ test("the overview shares masking and shows the compact header only after its he
       .props.onScroll({ nativeEvent: { contentOffset: { y: 100 } } });
   });
   assert.equal(scrolledPastHeadline, true);
-  assert.equal(compactValue, "••••");
+  assert.deepEqual(compactValue, { text: "••••", cue: "", status: "" });
 });
 
 test("the sticky Holdings header shares one holdings read and toggles the same scroller", async () => {
@@ -1542,4 +1542,33 @@ test("LP management preserves the asset anchor only for its originating session"
   act(l.flush);
   assert.equal(l.scrollCalls.length,before);
   act(() => tree.unmount());
+});
+
+test("Move never reuses an action preview after masking or changing deposit accounts", async () => {
+  const loaded = loadOverview();
+  const render = (summaryEvm: string, hidden = false) => React.createElement(
+    loaded.Overview,
+    overviewProps(1, { summaryEvm, hidden, chainAddress: () => "wallet" }),
+  );
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(render("first")); });
+  const show = () => loaded.overviewRenders.at(-1)!.onPreviewChange as (node: React.ReactNode) => void;
+  const above = () => tree.root.findByType(loaded.ActionTrayHost).props.above;
+  const publish = show();
+  await act(async () => {
+    publish("Stale · $12");
+    tree.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect("move");
+  });
+  assert.equal(above(), "Stale · $12");
+  await act(async () => tree.update(render("first", true)));
+  assert.equal(above(), null);
+  await act(async () => show()("••••"));
+  assert.equal(above(), "••••");
+  await act(async () => tree.update(render("second")));
+  assert.equal(above(), null);
+  await act(async () => publish("Stale · $12"));
+  assert.equal(above(), null);
+  await act(async () => show()("Scoped · $10"));
+  assert.equal(above(), "Scoped · $10");
+  await act(async () => tree.unmount());
 });

@@ -35,6 +35,7 @@ import { WalletNotConnectedPanel } from "@/features/wallet/components/WalletNotC
 import { SendPanel } from "@/features/wallet/components/SendPanel";
 import { MovePanel } from "@/features/wallet/components/MovePanel";
 import type { MovePrefill } from "@/features/wallet/move-prefill";
+import type { PortfolioBalance } from "./value-history";
 import { PortfolioOverview } from "@/features/wallet/components/PortfolioOverview";
 import type { AssetSelection } from "./components/AssetTray";
 import { useHoldings } from "@/features/wallet/components/Holdings";
@@ -181,7 +182,7 @@ export function HomeWalletOverview({
   onCoverChange?: (covered: boolean) => void;
   onWalletScroll?: (scrolledPastBalance: boolean) => void;
   scrollToTopRef?: React.MutableRefObject<(() => void) | null>;
-  onCompactValue?: (value: string) => void;
+  onCompactValue?: (value: PortfolioBalance) => void;
 }) {
   // Ordinary Wallet entry is holdings only. A mode becomes active only from
   // an explicit control or navigation hand-off.
@@ -198,7 +199,6 @@ export function HomeWalletOverview({
   }, []);
   const gesture = useRef({ time: 0, y: 0, speed: 0 });
   const measuredFit = useRef(0);
-  const [preview, setPreview] = useState<ReactNode>(null);
   const [expanded, setExpanded] = useState(false);
   const [pull, setPull] = useState(0);
   const dragging = useRef(false);
@@ -315,6 +315,12 @@ export function HomeWalletOverview({
   // chain addresses this surface already shows. The reducer bails out while
   // the id is unchanged, so repeated syncs never loop or reset.
   const walletId = `${chainAddress("solana") ?? ""}|${chainAddress("evm") ?? ""}`;
+  const previewScope = JSON.stringify([walletId, summaryEvm, hidden]);
+  const [savedPreview, setPreview] = useState<{ scope: string; node: ReactNode } | null>(null);
+  const savePreview = useCallback((node: ReactNode) => {
+    setPreview({ scope: previewScope, node });
+  }, [previewScope]);
+  const preview = savedPreview?.scope === previewScope ? savedPreview.node : null;
   const previousWalletId = useRef(walletId);
   useEffect(() => {
     appViewDispatch({ type: "wallet-change", walletId });
@@ -700,18 +706,17 @@ export function HomeWalletOverview({
             active={active}
             hidden={hidden}
             toggle={onToggleHidden}
-            spot={portfolioSummary?.apps.spot.summary}
+            summary={portfolioSummary}
             scroll={portfolioScroll}
-            note={[legacyFunded ? "Excludes Pacifica" : "", resolving ? "Resolving Polymarket…" : ""]
-              .filter(Boolean)
-              .join(" · ")}
+            legacyFunded={legacyFunded}
+            resolving={resolving}
             totals={walletTotals}
             walletSources={walletSources}
             summaryLoading={walletSummary.loading}
             holdings={holdingsRead}
             refreshKey={walletRefreshing ? 1 : 0}
             clearPin={holdingsPanel.clearPin}
-            onPreviewChange={setPreview}
+            onPreviewChange={savePreview}
             onCompactValue={onCompactValue}
             onMainBalanceBottom={setCompactThreshold}
           />
