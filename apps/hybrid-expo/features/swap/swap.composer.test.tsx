@@ -442,7 +442,50 @@ test('Wallet hold cancels on a new quote and double activation only confirms the
   assert.equal(s.calls.swap, 0);
   activate('Confirm swap');
   assert.equal(s.calls.swap, 1);
+  s.update({ quote: order('ready-again') });
+  act(() => hold().props.onPressIn());
+  act(() => t.mock.timers.tick(1400));
+  assert.equal(s.calls.swap, 2);
   s.close();
+});
+
+test('Wallet discards delayed accessible confirmations after replacement, interruption or unmount', () => {
+  const activate = { nativeEvent: { actionName: 'activate' } };
+  for (const [reason, change] of Object.entries({
+    quote: { quote: order('replaced') },
+    picker: { phase: 'picker' },
+    session: { wallet: { connected: true, address: 'fixture-wallet', sessionKey: 'replacement' } },
+    busy: { interactionBusy: true },
+    unavailable: { balancesResolved: false },
+    refresh: { quoteRefreshing: true },
+    unmount: null,
+  })) {
+    const s = mountedWallet();
+    const original = { ...s.c };
+    const arm = () => {
+      act(() => s.find('Hold to swap').props.onAccessibilityAction(activate));
+      return s.find('Confirm swap').props.onAccessibilityAction;
+    };
+    const delayed = arm();
+    if (change) s.update(change);
+    else s.close();
+    act(() => delayed(activate));
+    assert.equal(s.calls.swap, 0, reason);
+    if (!change) continue;
+
+    // Hold a second event until after the original state has returned. The
+    // first event's latch would otherwise mask an identity-only guard.
+    s.update(original);
+    const interrupted = arm();
+    s.update(change);
+    s.update(original);
+    const current = arm();
+    act(() => interrupted(activate));
+    assert.equal(s.calls.swap, 0, reason);
+    act(() => { current(activate); current(activate); });
+    assert.equal(s.calls.swap, 1, reason);
+    s.close();
+  }
 });
 
 test('Wallet measures the actual rows, keys, disclosures and primary outside the scrolling pair', () => {
@@ -512,7 +555,8 @@ test('Wallet Swap uses reserve-aware sizing and binds HoldToConfirm to the exact
   const refreshed = h.renderer.root.findByType(h.HoldToConfirm);
   assert.notEqual(refreshed.props.intentKey, oldIntent);
   assert.equal(refreshed.props.eligible, true);
-  await act(async () => refreshed.props.onConfirm());
+  const submit = refreshed.props.onConfirm;
+  await act(async () => { submit(); submit(); });
   await h.settle();
   assert.equal(state.calls.swap, 1);
   await h.dispose();

@@ -19,7 +19,7 @@ import {
 } from 'react-native';
 import { AssetSwap, type PillBounds } from '@/features/swap/components/AssetSwap';
 import { SwapTokenPicker } from '@/features/swap/components/SwapTokenPicker';
-import HoldToConfirm from '@/components/ui/HoldToConfirm';
+import HoldToConfirm, { type HoldToConfirmProps } from '@/components/ui/HoldToConfirm';
 import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
 import { formatAtomicAmount, parseUiAmountToAtomic } from '@/features/swap/swap.math';
 import { formatTokenAtomic, formatUsd } from '@/features/swap/swap.format';
@@ -92,6 +92,28 @@ export type SwapComposerProps = {
   onSearchChange?: (value: boolean) => void;
   onAmountEntryChange?: (active: boolean) => void;
 };
+
+// One mounted control per eligible Wallet intent. Native accessibility events
+// can outlive their button, even if the same quote is later shown again.
+function WalletSwapHold({ onConfirm, ...props }: HoldToConfirmProps) {
+  const available = useRef(false);
+  useLayoutEffect(() => {
+    available.current = props.eligible;
+    return () => {
+      available.current = false;
+    };
+  }, [props.eligible]);
+  return (
+    <HoldToConfirm
+      {...props}
+      onConfirm={() => {
+        if (!available.current) return;
+        available.current = false;
+        onConfirm();
+      }}
+    />
+  );
+}
 
 export function SwapComposer({
   active,
@@ -545,8 +567,8 @@ export function SwapComposer({
     >
       {showSwipe && (!inWallet || !pickerOpen || (!!order && c.quoteCurrent)) ? (
         inWallet ? (
-          <HoldToConfirm
-            key={swipeKey}
+          <WalletSwapHold
+            key={canSwipe ? intentKey : 'disabled'}
             walletHeight={primaryHeight}
             walletAlternative
             alternativeLabel="Confirm swap"
@@ -562,7 +584,6 @@ export function SwapComposer({
               if (!canSwipe || !routeReady(order, Date.now())) return;
               cancelGesture();
               Keyboard.dismiss();
-              setSwipeKey((value) => value + 1);
               void c.swap();
             }}
           />
