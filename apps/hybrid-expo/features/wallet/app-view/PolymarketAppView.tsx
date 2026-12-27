@@ -12,9 +12,8 @@
  *
  * #772 adds `PolymarketAppTop` (the three headline figures and the Deposit |
  * Withdraw strip) as the first child of this scroll, above the gear and the
- * tab bar, so all three scroll together. #774 passes the `solana`/`evm`
- * addresses from AppView when it mounts this view; until then it stays
- * unmounted, so the props have no caller yet.
+ * tab bar, so all three scroll together. AppView supplies the addresses.
+ * Only the explicit Orders link supplies an initial tab for this opening.
  *
  * #1065: the strip's Deposit and Withdraw taps no longer open Polymarket's
  * own sheets from here — they hand a Move prefill (`{ to: 'polymarket' }` /
@@ -71,11 +70,13 @@ import { semantic } from '@/theme';
 
 export function PolymarketAppView({
   compact = false,
+  initialTab,
   solana,
   evm,
   onOpenMove,
 }: {
   compact?: boolean;
+  initialTab?: 'orders';
   solana: string | null;
   evm: string | null;
   /** #1065: the strip hands Move the Polymarket prefill; AppView passes the Wallet's open-Move path. */
@@ -289,7 +290,7 @@ export function PolymarketAppView({
     [reservedTotal],
   );
 
-  const [activeTab, setActiveTab] = useState<PortfolioTabKey>('positions');
+  const [activeTab, setActiveTab] = useState<PortfolioTabKey>(initialTab ?? 'positions');
 
   const tabs = useMemo(() => {
     const ready = portfolioVisible && !portfolioLoading;

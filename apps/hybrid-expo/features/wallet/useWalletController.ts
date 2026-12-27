@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { BackHandler, Keyboard, Platform, type TextInput, type View } from 'react-native';
 import type { Holding, WalletHoldings } from '@myboon/shared/wallet-summary';
-import { useWalletProfileLauncher } from '@/features/perps/profile/launcher';
+import { focusOrigin, useWalletProfileLauncher } from '@/features/perps/profile/launcher';
 import { openAppSelect } from '@/features/home/open-app-param';
 import type { AssetSelection } from './components/AssetTray';
 import type { SwapPrefill, WalletChartSelection } from './WalletActionPanel';
@@ -17,7 +17,7 @@ type Surface =
   | { kind: 'action'; mode: 'send' | 'receive' }
   | { kind: 'holding'; key: string }
   | { kind: 'asset'; selection: AssetSelection }
-  | { kind: 'app'; app: string; token?: { mint: string; key?: string } };
+  | { kind: 'app'; app: string; token?: { mint: string; key?: string }; polymarketTab?: 'orders' };
 
 type Entry = 'amount' | 'recipient' | null;
 type Panel = {
@@ -53,6 +53,7 @@ function swap(mint?: string): Surface {
 type Options = {
   owner: string;
   account: string;
+  deposit: string | null;
   active: boolean;
   walletSelected: boolean;
   hidden: boolean;
@@ -67,7 +68,7 @@ type Options = {
 };
 
 export function useWalletController({
-  owner, account, active, walletSelected, holdings, amountFieldRef, hidden, offset, scrollTo,
+  owner, account, deposit, active, walletSelected, holdings, amountFieldRef, hidden, offset, scrollTo,
   prefillMint, openApp, onPrefillHandled, onOpenAppHandled,
 }: Options) {
   // A callback can run before React renders the preceding event. Publish the same
@@ -78,7 +79,14 @@ export function useWalletController({
     live.current = next;
     render(next);
   }, []);
-  const replaced = snapshot.owner !== owner;
+  // A first deposit resolution completes setup. A different resolved account
+  // retires this opening before the new owner can inherit a tab or old rows.
+  const openedPolymarket = useRef<{ id: number; deposit?: string } | null>(null);
+  const inPolymarket = snapshot.surface.kind === 'app' && snapshot.surface.app === 'polymarket';
+  const opening = inPolymarket && openedPolymarket.current?.id === snapshot.id ? openedPolymarket.current : null;
+  const depositKey = deposit?.toLowerCase();
+  const replaced = snapshot.owner !== owner ||
+    (!!opening?.deposit && !!depositKey && opening.deposit !== depositKey);
   const state = replaced ? initial(owner, snapshot.id + 1) : snapshot;
   const { surface, id, busy, lastMode } = state;
   const foreground = active && walletSelected;
@@ -90,6 +98,7 @@ export function useWalletController({
   const mounted = useRef<object | null>(null);
   useLayoutEffect(() => {
     mounted.current = frame;
+    openedPolymarket.current = inPolymarket && !replaced ? { id, deposit: depositKey ?? opening?.deposit } : null;
     if (replaced) publish(state);
     if (priorAccount.current !== account) origin.current = {};
     return () => { mounted.current = null; };
@@ -192,6 +201,10 @@ export function useWalletController({
   function open(next: Surface) {
     return current() && transition(next);
   }
+  function launchApp(app: string, tab?: 'orders') {
+    if (surface.kind !== 'portfolio' || routePending || (tab && (app !== 'polymarket' || hidden))) return false;
+    return open({ kind: 'app', app, polymarketTab: tab });
+  }
   function selectMode(mode: WalletActionMode) {
     if (open(surface.kind === 'action' && surface.mode === mode ? portfolio : { kind: 'action', mode })) {
       Keyboard.dismiss();
@@ -237,9 +250,24 @@ export function useWalletController({
       panel.onEntryChange(null);
     }
   }
+  // The sticky heading is still mounted even when a refresh removed the link.
+  const focusAfterOrders = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (focusAfterOrders.current !== id || !foreground || replaced || routePending) {
+      focusAfterOrders.current = null;
+      return;
+    }
+    const task = requestAnimationFrame(() => {
+      if (live.current.id === id && !profile.isOpening()) focusOrigin(profile.heading.current);
+      focusAfterOrders.current = null;
+    });
+    return () => cancelAnimationFrame(task);
+  }, [id, foreground, replaced, routePending, profile]);
   function pop() {
     if (token && app) open({ kind: 'app', app });
-    else open(portfolio);
+    else if (open(portfolio) && surface.kind === 'app' && surface.polymarketTab) {
+      focusAfterOrders.current = live.current.id;
+    }
   }
   function dismiss(assetClose?: () => void, back = false) {
     if (!currentFrame()) return false;
@@ -268,7 +296,9 @@ export function useWalletController({
     swapPrefill: surface.kind === 'action' && surface.mode === 'swap' ? surface.swap ?? null : null,
     movePrefill: surface.kind === 'action' && surface.mode === 'move' ? surface.move : undefined,
     selectMode, beginPreview, openMove, moveHolding, openHolding, openSpotMint, dismissEntry, dismiss, pop,
-    openApp: (app: string) => open({ kind: 'app', app }),
+    openApp: launchApp,
+    // Re-revealing a masked body must not replay this opening's link.
+    polymarketTab: surface.kind === 'app' && !opening ? surface.polymarketTab : undefined,
     openSwap: (mint: string) => open(swap(mint)),
     selectAsset: (selection: AssetSelection | null) => open(selection ? { kind: 'asset', selection } : portfolio),
     rememberTarget: (node: View | null) => {
