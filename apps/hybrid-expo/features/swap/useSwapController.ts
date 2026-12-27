@@ -255,6 +255,8 @@ export interface SwapController {
   inputToken: SwapToken;
   outputToken: SwapToken;
   selectedToken: SwapToken | null;
+  requestedTokenStatus: 'loading' | 'failed' | 'resolved';
+  retryRequestedToken: () => void;
   amount: string;
   phase: SwapExecutionPhase;
   pickerSide: SwapSide;
@@ -413,7 +415,23 @@ export function useSwapController({
   const rememberedForm =
     remembersForm && formMemory?.current?.walletKey === formWalletKey ? formMemory.current : null;
   const rememberedSlippage = rememberedForm ? rememberedSlippageChoice(rememberedForm) : null;
-  const [selectedToken, setSelectedToken] = useState<SwapToken | null>(null);
+  // A previous lookup (including a miss or error) is never evidence for a new opening.
+  const [attempt, setAttempt] = useState(0);
+  const lookup = useMemo(
+    () => ({ active, mode, requestedMint, formWalletKey, requestSearchTokens, attempt }),
+    [active, mode, requestedMint, formWalletKey, requestSearchTokens, attempt],
+  );
+  const [result, setResult] = useState<{
+    lookup: typeof lookup;
+    token: SwapToken | null;
+    failed: boolean;
+  }>();
+  const knownToken =
+    requestedMint === SOL.address && (walletTray || mode !== 'swap')
+      ? SOL
+      : walletTray && requestedMint === USDC.address ? USDC : null;
+  const current = result?.lookup === lookup ? result : null;
+  const selectedToken = knownToken ?? current?.token ?? null;
   const solPrefill = walletTray && requestedMint === SOL.address;
   const [inputToken, setInputToken] = useState<SwapToken>(
     rememberedForm?.inputToken ?? (walletTray && !solPrefill ? USDC : SOL),
@@ -749,24 +767,24 @@ export function useSwapController({
     stopBalanceWait();
   }, [stopBalanceWait, wallet.address, wallet.sessionKey]);
   useEffect(() => {
-    if (!active) return;
-    if (!requestedMint || (requestedMint === SOL.address && mode !== 'swap')) {
-      setSelectedToken(requestedMint === SOL.address ? SOL : null);
-      return;
-    }
+    const { active, requestedMint, requestSearchTokens } = lookup;
+    if (!active || !requestedMint || knownToken) return;
     let cancelled = false;
     void requestSearchTokens(requestedMint)
       .then((found) => {
-        if (!cancelled)
-          setSelectedToken(found.find((token) => token.address === requestedMint) ?? null);
+        if (cancelled) return;
+        const token = found.find((candidate) => candidate.address === requestedMint) ?? null;
+        setResult({ lookup, token, failed: false });
       })
       .catch((error) => {
-        if (!cancelled) warnSwapError('load requested token', error);
+        if (cancelled) return;
+        warnSwapError('load requested token', error);
+        setResult({ lookup, token: null, failed: true });
       });
     return () => {
       cancelled = true;
     };
-  }, [active, mode, requestedMint, requestSearchTokens]);
+  }, [lookup, knownToken]);
   useEffect(() => {
     if (!selectedToken) return;
     if (mode === 'buy') {
@@ -1165,7 +1183,6 @@ export function useSwapController({
       tokenResultsForRef.current = null;
       setInputToken(solPrefill ? SOL : USDC);
       setOutputToken(solPrefill ? USDC : SOL);
-      setSelectedToken(null);
     }
     quoteSequence.current += 1;
     clearPrepared('compose', true, false);
@@ -2127,6 +2144,11 @@ export function useSwapController({
     inputToken,
     outputToken,
     selectedToken,
+    requestedTokenStatus: current?.failed ? 'failed'
+      : active && requestedMint && !knownToken && !current ? 'loading' : 'resolved',
+    retryRequestedToken: () => {
+      if (current?.failed) setAttempt(attempt + 1);
+    },
     amount,
     phase,
     pickerSide,

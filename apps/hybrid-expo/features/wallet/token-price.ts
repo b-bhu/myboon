@@ -2,6 +2,8 @@ import { USDC } from './asset-ownership';
 
 const USDT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
 
+export { USDT };
+
 // Expand the existing shortest round-trip decimal, without rounding the close again.
 function decimal(price: number) {
   const [mantissa, exponent] = String(price).split('e');
