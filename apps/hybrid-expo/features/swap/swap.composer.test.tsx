@@ -8,7 +8,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import { walletFormFixture } from '../wallet/wallet-form.fixture';
-import { createControllerFixture, deferred, fixtureSol } from './swap.controller.fixture';
+import { createControllerFixture, deferred, fixtureSol, fixtureUsdc } from './swap.controller.fixture';
 import * as math from './swap.math';
 import * as confirmIntent from './swap.confirm-intent';
 
@@ -751,6 +751,179 @@ test('done shows the receipt and stays until the next tap on the amount', async 
   await act(async () => h.renderer.root.findByType(h.AssetSwap).props.onAmountFocus());
   assert.equal(done.calls.invalidate, 1);
   await h.dispose();
+});
+
+async function pendingWallet(t: import('node:test').TestContext) {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const h = await createControllerFixture({ walletTray: true });
+  t.after(() => h.dispose());
+  const f = h.fixture;
+  const tick = (ms: number) => h.run(() => t.mock.timers.tick(ms));
+  await h.run((c) => c.setManualAmount('10'));
+  await tick(350);
+  const s = mountedWallet({ ...h.current });
+  t.after(() => s.close());
+  const render = () => s.update({ ...h.current });
+  assert.equal(s.find('Hold to swap').props.disabled, false);
+  const now = new Date().toISOString();
+  await f.store.save({
+    version: 1, outcome: 'unknown', requestId: 'recover', walletAddress: f.wallet.address!,
+    inputMint: fixtureUsdc, outputMint: fixtureSol, inAmountAtomic: '10000000',
+    minimumOutAmountAtomic: '149250000', lastValidBlockHeight: '1111',
+    signature: 'pending-wallet-swap', createdAt: now, updatedAt: now,
+  });
+  const blocked = () => {
+    render();
+    assert.equal(h.current.pendingReady, false);
+    assert.match(screenText(s.tree), /Checking your swap/);
+    assert.ok(s.tree.root.findAllByProps({ accessibilityLabel: 'Hold to swap' }).every(n => n.props.disabled));
+  };
+  await h.resume();
+  blocked();
+  const receipt = async (got: string) => {
+    render();
+    assert.equal(h.current.phase, 'confirmed');
+    assert.equal(h.current.amount, '');
+    assert.equal(h.current.inputToken.address, fixtureUsdc);
+    assert.equal(h.current.outputToken.address, fixtureSol);
+    assert.equal(f.calls.refresh, 1);
+    assert.equal((await f.store.list()).length, 0);
+    const line = 'Receipt: sent 10 USDC · got ' + got;
+    const visible = (n: import('react-test-renderer').ReactTestInstance | string): string =>
+      typeof n === 'string' ? n : n.children.map(visible).join('');
+    assert.equal(visible(s.find(line)), line);
+    if (got === 'Unavailable') assert.match(screenText(s.tree), /Swap confirmed/);
+    await h.run((c) => c.setManualAmount('2'));
+    render();
+    assert.doesNotMatch(screenText(s.tree), /Receipt: sent/);
+  };
+  t.after(() => {
+    assert.deepEqual([f.calls.orders.length, f.calls.validate, f.calls.sign, f.calls.execute], [0, 0, 0, 0]);
+  });
+  return { h, f, s, render, tick, blocked, receipt };
+}
+
+for (const overlap of [false, true]) {
+  test('Wallet recovery keeps an unavailable receipt ' + (overlap ? 'across resumes' : 'without overlaps'), async (t) => {
+    const { h, f, blocked, receipt } = await pendingWallet(t);
+    const tx = deferred<null>();
+    f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+    f.settledTransaction = () => tx.promise;
+    f.balanceError = new Error('Balance offline');
+    await h.resume();
+    if (overlap) await h.resume();
+    blocked();
+    tx.resolve(null);
+    await h.settle();
+    assert.match(h.current.resultMessage ?? '', /Refresh Wallet/);
+    await h.resume();
+    await receipt('Unavailable');
+  });
+}
+
+test('Wallet recovery shares polls during slow status and balance reads and shows settled SOL', async (t) => {
+  const { h, f, tick, blocked, receipt } = await pendingWallet(t);
+  const status = deferred<{ value: { confirmationStatus: string; err: null }[] }>();
+  const reads = t.mock.method(f.wallet.connection!, 'getSignatureStatuses', () => status.promise);
+  const balance = deferred<typeof f.balances>();
+  f.balanceRequest = () => balance.promise;
+  const owner = f.wallet.address!;
+  const token = (amount: string) => ({ accountIndex: 1, mint: fixtureUsdc, owner, uiTokenAmount: { amount } });
+  f.settledTransaction = () => ({
+    transaction: { message: { accountKeys: [{ toBase58: () => owner }] } },
+    meta: {
+      preBalances: [1_000_000_000], postBalances: [1_162_000_000],
+      preTokenBalances: [token('1000000000')], postTokenBalances: [token('990000000')],
+    },
+  });
+  await tick(5000);
+  await tick(5000);
+  await h.resume();
+  blocked();
+  assert.equal(reads.mock.callCount(), 1);
+  status.resolve({ value: [{ confirmationStatus: 'finalized', err: null }] });
+  await h.settle();
+  assert.equal(f.calls.balance, 2);
+  await tick(5000);
+  blocked();
+  assert.equal((await f.store.list()).length, 1);
+  balance.resolve(f.balances);
+  await h.settle();
+  await receipt('0.162 SOL');
+});
+
+test('Wallet recovery after leaving mid-read belongs to the returning wallet only', async (t) => {
+  const { h, f, receipt, tick } = await pendingWallet(t);
+  const original = f.wallet;
+  const tx = deferred<null>();
+  f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+  f.settledTransaction = () => tx.promise;
+  await h.resume();
+  await h.update({ walletTray: true, active: false });
+  f.wallet = { ...original, address: 'another-owner', sessionKey: 'another-session' };
+  await h.update({ walletTray: true });
+  await h.run((c) => c.setManualAmount('7'));
+  await tick(350);
+  const quote = h.current.quote;
+  tx.resolve(null);
+  await h.settle();
+  assert.equal(h.current.phase, 'compose');
+  assert.equal(h.current.amount, '7');
+  assert.equal(h.current.quote, quote);
+  assert.equal(f.calls.refresh, 0);
+  assert.equal((await f.store.list(original.address!)).length, 1);
+  await h.update({ walletTray: true, active: false });
+  await h.update({ walletTray: true });
+  await tick(350);
+  assert.equal(h.current.amount, '7');
+  assert.ok(h.current.quoteCurrent && h.current.quote !== quote);
+  f.wallet = original;
+  await h.update();
+  await receipt('Unavailable');
+});
+
+test('Wallet recovery survives a rapid same-session return and ignores the abandoned read', async (t) => {
+  const { h, f, receipt, blocked } = await pendingWallet(t);
+  const old = deferred<null>();
+  f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+  f.settledTransaction = () => old.promise;
+  await h.resume();
+  await h.update({ walletTray: true, active: false });
+  assert.equal((await f.store.list()).length, 1);
+  const next = deferred<null>();
+  f.settledTransaction = () => next.promise;
+  await h.update({ walletTray: true });
+  await h.resume();
+  old.resolve(null);
+  await h.settle();
+  blocked();
+  assert.equal(f.calls.refresh, 0);
+  next.resolve(null);
+  await h.settle();
+  await receipt('Unavailable');
+});
+
+test('Wallet recovery keeps unknown work through errors and retries a failure with a fresh quote only', async (t) => {
+  const { h, f, s, render, blocked, tick } = await pendingWallet(t);
+  f.statusError = new Error('Status unavailable');
+  await h.resume();
+  blocked();
+  assert.equal((await f.store.list()).length, 1);
+  f.statusError = null;
+  f.signatureStatus = { confirmationStatus: 'confirmed', err: { InstructionError: [0, 1] } };
+  await tick(5000);
+  render();
+  assert.equal(h.current.phase, 'failed');
+  assert.equal(h.current.amount, '10');
+  assert.equal((await f.store.list()).length, 0);
+  assert.equal(f.calls.refresh, 0);
+  const retry = s.find("This swap couldn't be built. Try a different amount.");
+  const before = f.calls.quotes.length;
+  await h.run(() => retry.props.onPress());
+  await tick(350);
+  render();
+  assert.equal(f.calls.quotes.length, before + 1);
+  assert.equal(s.find('Hold to swap').props.disabled, false);
 });
 
 test('picking a token and the wallet-sheet gate: the slider will not swipe while a surface is open', async () => {

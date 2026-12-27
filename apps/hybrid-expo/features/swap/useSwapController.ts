@@ -3,7 +3,7 @@ import { disclosedNetworkCost, routeReady, termsChanged, validateWalletFees, wal
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
 import { AppState, Platform, type AppStateStatus } from 'react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Connection, VersionedTransaction } from '@solana/web3.js';
 import bs58 from 'bs58';
 import { SpotDataApiClient } from '@myboon/shared/spot';
@@ -104,6 +104,12 @@ export const DONE_RESET_MS = 3_000;
 export const SWAP_BALANCE_POLL_MS = 3_000;
 /** The read-again poll stops this long after the swap confirmed: the receive line then says to pull to refresh. */
 export const SWAP_BALANCE_POLL_LIMIT_MS = 30_000;
+
+interface PendingRecovery {
+  check?: Promise<void>;
+  delivery?: { requestId: string; phase: 'confirmed' | 'failed' };
+}
+
 /** A confirmed swap waiting for the receive token's balance feed to catch up. */
 interface SwapBalanceWaitState {
   /** The received token. */
@@ -516,7 +522,7 @@ export function useSwapController({
   const phaseRef = useRef(phase);
   const tradeBusyRef = useRef(false);
   const balanceRequestRef = useRef(0);
-  const pendingSequenceRef = useRef(0);
+  const recoveryRef = useRef<PendingRecovery>({});
   // Mirrors balanceWait for code that runs outside a render (interval ticks, reads in flight).
   const balanceWaitRef = useRef<SwapBalanceWaitState | null>(null);
   /** The signature watch of the running swap, if the execute call has started. */
@@ -741,7 +747,6 @@ export function useSwapController({
       signatureWatchRef.current?.stop();
       quoteSequence.current += 1;
       balanceRequestRef.current += 1;
-      pendingSequenceRef.current += 1;
     };
   }, []);
   useEffect(() => {
@@ -981,8 +986,13 @@ export function useSwapController({
     };
   }, [walletTray, interruptReview]);
 
-  const reconcilePending = useCallback(async () => {
-    const sequence = ++pendingSequenceRef.current;
+  // One check per opening. A timer or foreground event joins the running check.
+  // A new opening gets its own owner even when the address hasn't changed.
+  useLayoutEffect(() => () => {
+    recoveryRef.current = {};
+  }, [active, mode, requestedMint, swapPendingStore, wallet.address, wallet.sessionKey]);
+
+  const checkPending = useCallback(async (owner: PendingRecovery) => {
     const address = wallet.address;
     const sessionKey = wallet.sessionKey;
     setPendingError(null);
@@ -990,11 +1000,10 @@ export function useSwapController({
       setPendingReady(true);
       return;
     }
-    if (tradeBusyRef.current && phaseRef.current !== 'unknown') return;
     eligibleQuote.current = null;
     setPendingReady(false);
     const isCurrent = () =>
-      sequence === pendingSequenceRef.current &&
+      owner === recoveryRef.current &&
       activeRef.current &&
       walletAddressRef.current === address &&
       walletSessionRef.current === sessionKey &&
@@ -1002,7 +1011,10 @@ export function useSwapController({
     try {
       const pending = await swapPendingStore.list(address);
       if (!isCurrent()) return;
-      if (pending.length) discardReview();
+      if (pending.length) {
+        discardReview();
+        if (walletTray) setPhase('unknown');
+      }
       const currentBlockHeight = await rpc.getBlockHeight('confirmed').catch(() => null);
       if (!isCurrent()) return;
       for (const item of pending) {
@@ -1028,8 +1040,7 @@ export function useSwapController({
           ).value[0];
           if (!isCurrent()) return;
           if (status?.err) {
-            await swapPendingStore.remove(item.requestId);
-            if (!isCurrent()) return;
+            owner.delivery = { requestId: item.requestId, phase: 'failed' };
             setPendingReady(true);
             setTerminalSignature(item.signature);
             setFailure(describeSwapError(new SwapExecutionError('The previous swap failed on Solana.', null), 'send'));
@@ -1043,8 +1054,7 @@ export function useSwapController({
             status?.confirmationStatus === 'confirmed' ||
             status?.confirmationStatus === 'finalized'
           ) {
-            await swapPendingStore.remove(item.requestId);
-            if (!isCurrent()) return;
+            let received: string | null = null;
             if (
               walletTray &&
               item.inputMint === draftRef.current.inputMint &&
@@ -1057,15 +1067,20 @@ export function useSwapController({
               const settled = tx
                 ? settledSwapBalancesFromTransaction(tx as unknown as SwapConfirmedTransactionLike, item)
                 : null;
-              setSentAtomic(item.inAmountAtomic);
-              setReceivedAtomic(settled?.receivedAtomic ?? null);
+              received = settled?.receivedAtomic ?? null;
             }
             spotClient.clearCache();
             const refreshed = await loadBalances(true)
               .then((next) => next !== null)
               .catch(() => false);
             if (!isCurrent()) return;
-            refreshWalletData();
+            if (walletTray) {
+              const matching = item.inputMint === draftRef.current.inputMint &&
+                item.outputMint === draftRef.current.outputMint;
+              setSentAtomic(matching ? item.inAmountAtomic : null);
+              setReceivedAtomic(matching ? received : null);
+            }
+            owner.delivery = { requestId: item.requestId, phase: 'confirmed' };
             setPendingReady(true);
             setTerminalSignature(item.signature);
             setResultMessage(
@@ -1098,7 +1113,7 @@ export function useSwapController({
       }
       if (isCurrent()) {
         setPendingReady(true);
-        if (phaseRef.current === 'unknown') setPhase('compose');
+        if (phaseRef.current === 'unknown' || (walletTray && pending.length)) setPhase('compose');
       }
     } catch (error) {
       if (isCurrent()) {
@@ -1109,7 +1124,6 @@ export function useSwapController({
   }, [
     active,
     loadBalances,
-    refreshWalletData,
     rpc,
     spotClient,
     swapPendingStore,
@@ -1118,6 +1132,36 @@ export function useSwapController({
     wallet.address,
     wallet.sessionKey,
   ]);
+  const reconcilePending = useCallback(async () => {
+    if (!mountedRef.current || active !== activeRef.current ||
+      wallet.address !== walletAddressRef.current || wallet.sessionKey !== walletSessionRef.current) return;
+    const owner = recoveryRef.current;
+    if (owner.check) return owner.check;
+    if (active && wallet.address && tradeBusyRef.current && phaseRef.current !== 'unknown') return;
+    const check = checkPending(owner);
+    owner.check = check;
+    try {
+      await check;
+    } finally {
+      if (owner.check === check && !owner.delivery) owner.check = undefined;
+    }
+  }, [active, checkPending, wallet.address, wallet.sessionKey]);
+
+  // Keep the durable record until this opening commits the terminal state.
+  // Leaving before that commit lets the original wallet recover on return.
+  useLayoutEffect(() => {
+    const owner = recoveryRef.current;
+    const delivery = owner.delivery;
+    if (!delivery || phase !== delivery.phase || !active) return;
+    owner.delivery = undefined;
+    owner.check = swapPendingStore.remove(delivery.requestId).catch((error) => {
+      if (owner !== recoveryRef.current) return;
+      setPendingReady(false);
+      setPendingError(errorMessage(error));
+    }).finally(() => { owner.check = undefined; });
+    if (phase === 'confirmed') refreshWalletData();
+  });
+
   useEffect(() => {
     void reconcilePending().catch((error) => {
       if (activeRef.current) {
@@ -2199,6 +2243,7 @@ export function useSwapController({
     failure,
     unknownRequestId,
     resultMessage,
+    sentAtomic,
     receivedAtomic,
     amountAtomic,
     inputUsd,
