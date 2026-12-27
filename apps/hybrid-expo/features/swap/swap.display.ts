@@ -166,12 +166,23 @@ export function formatBalance(value: string | undefined, decimals: number): stri
   return formatTokenAtomic(value, decimals);
 }
 
-export function providerFee(order: SwapOrderResponse, input: SwapToken, output: SwapToken): string {
+export function providerFee(order: SwapOrderResponse, input: SwapToken, output: SwapToken, exact = false): string {
   const { providerFeeAtomic: fee, providerFeeMint: mint } = order.fees;
   if (fee === null) return 'Unavailable';
-  if (fee === '0') return '0';
+  if (/^0+$/.test(fee)) return '0';
   const asset = [input, output].find((token) => token.address === mint);
   return asset
-    ? `${formatAtomicAmount(fee, asset.decimals, 8)} ${asset.symbol}`
+    ? `${formatAtomicAmount(fee, asset.decimals, exact ? asset.decimals : 8)} ${asset.symbol}`
     : `${fee} atomic units · ${mint ?? 'mint unavailable'}`;
+}
+
+/** The provider amount and rate are separate disclosures, even when only one is known. */
+export function walletProviderFee(order: SwapOrderResponse, input: SwapToken, output: SwapToken): string {
+  const { providerFeeAtomic, providerFeeMint, providerFeeBps } = order.fees;
+  const amount = providerFee(order, input, output, true);
+  const side = input.symbol === output.symbol && BigInt(providerFeeAtomic ?? '0') > 0n
+    ? providerFeeMint === input.address ? ' (Pay)' : providerFeeMint === output.address ? ' (Receive)' : ''
+    : '';
+  const rate = providerFeeBps === null ? '' : ` (${formatAtomicAmount(String(providerFeeBps), 2, 2)}%)`;
+  return amount + side + rate;
 }

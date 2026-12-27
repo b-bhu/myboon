@@ -852,3 +852,83 @@ test('Wallet masks empty balance hints, both picker sides and the pair across pe
   assert.equal(valid.calls.swap + state.calls.swap, 0);
   await h.dispose();
 });
+
+test('Wallet shows exact review terms in the tray, spoken hint and Details, across a repeated quote ID', () => {
+  const q = order('repeated');
+  const notice = 'Fees changed. Review before swapping.';
+  const s = mountedWallet({ quote: q, quoteRevision: 1 });
+  const announcements: string[] = [];
+  Object.assign(s.host.AccessibilityInfo, {
+    announceForAccessibility: (message: string) => announcements.push(message),
+  });
+  const event = { nativeEvent: { actionName: 'activate' } };
+  const hold = () => s.find('Hold to swap');
+  assert.match(hold().props.accessibilityHint, /Estimate .*Provider fee 0 \(0%\)/);
+  act(() => hold().props.onAccessibilityAction(event));
+  const previous = s.find('Confirm swap').props.onAccessibilityAction;
+  const quote = {
+    ...q,
+    minimumOutAmountAtomic: '149250001',
+    fees: { ...q.fees, providerFeeAtomic: '1', providerFeeBps: 1, priorityFeeLamports: '1' },
+  };
+  s.update({ quote, quoteRevision: 2, feeReview: { notice, prepared: true } });
+  s.update();
+  assert.deepEqual(announcements, [notice]);
+  act(() => previous(event));
+  assert.equal(s.calls.swap, 0);
+  const terms = 'Prepared · Min 149.250001 USDC · Network fee 0.000005001 SOL · Provider fee 0.000000001 SOL (0.01%)';
+  assert.ok(hold().props.accessibilityHint.includes(terms));
+  assert.ok(screenText(s.tree).includes(terms));
+  assert.ok(screenText(s.tree).includes(notice));
+  const details = s.tree.root.findAllByType('Pressable' as never)
+    .find((n) => n.props.accessibilityLabel?.includes('Swap details and slippage settings'))!;
+  act(() => details.props.onPress());
+  const sheet = s.tree.root.findByType('WalletSecondarySheet' as never);
+  assert.equal(sheet.props.visible, true);
+  const text = screenText(s.tree);
+  for (const disclosure of ['Provider fee mint', String(sol.address), '0.000000001 SOL (0.01%)',
+    '149.250001 USDC', 'Prepared network fee', '0.000005001 SOL', 'Fixture route 100%']) {
+    assert.ok(text.includes(disclosure), disclosure);
+  }
+  act(() => sheet.props.onClose());
+  assert.equal(s.calls.invalidate, 0);
+  assert.deepEqual(announcements, [notice]);
+  assert.ok(hold().props.accessibilityHint.includes(terms));
+  act(() => hold().props.onAccessibilityAction(event));
+  const preparedActivation = s.find('Confirm swap').props.onAccessibilityAction;
+  s.update({ quoteRevision: 3 });
+  act(() => preparedActivation(event));
+  assert.equal(s.calls.swap, 0);
+  assert.deepEqual(announcements, [notice, notice]);
+  s.close();
+});
+
+test('unknown fees show the reserve limit and each missing component without inventing zero', () => {
+  const quote = order('unavailable');
+  const s = mountedWallet({ quote, quoteRevision: 1 });
+  Object.assign(s.host.AccessibilityInfo, { announceForAccessibility: () => {} });
+  Object.assign(s.window, { width: 320, height: 568, fontScale: 1.6 });
+  act(() => s.pay().props.onFocus());
+  const fees = {
+    ...quote.fees, signatureFeeLamports: null, priorityFeeLamports: null, rentFeeLamports: null,
+    providerFeeAtomic: null, providerFeeBps: 20,
+  };
+  s.update({
+    quote: { ...quote, fees }, quoteRevision: 2,
+    feeReview: { notice: 'Review the fee limit before swapping.', prepared: true },
+  });
+  const hold = s.find('Hold to swap');
+  assert.equal(s.pads(), 1);
+  assert.equal(hold.props.disabled, false);
+  assert.match(hold.props.accessibilityHint, /Network fee unavailable · Limit 0.005 SOL · Provider fee Unavailable \(0.2%\)/);
+  assert.ok(screenText(s.tree).includes('Review the fee limit before swapping.'));
+  act(() => s.pay().props.onBlur());
+  s.update();
+  act(() => s.tree.root.findAllByType('Pressable' as never)
+    .find((n) => n.props.accessibilityLabel?.includes('Swap details and slippage settings'))!.props.onPress());
+  const text = screenText(s.tree);
+  for (const label of ['Signature fee', 'Priority fee', 'Account creation']) {
+    assert.ok(text.includes(label + ' | Unavailable'), label);
+  }
+  s.close();
+});

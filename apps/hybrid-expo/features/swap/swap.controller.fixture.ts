@@ -64,7 +64,11 @@ export async function createControllerFixture(
     },
   };
   const store = pending.createSwapPendingStore(storage);
-  const listeners = new Set<(state: string) => void>();
+  const listeners = {
+    change: new Set<(state: string) => void>(),
+    blur: new Set<(state: string) => void>(),
+    focus: new Set<(state: string) => void>(),
+  };
   const calls = {
     quotes: [] as SwapOrderRequest[],
     orders: [] as SwapOrderRequest[],
@@ -232,10 +236,11 @@ export async function createControllerFixture(
   const mocks: Record<string, unknown> = {
     react: React,
     'react-native': {
+      Platform: { OS: 'android' },
       AppState: {
-        addEventListener: (_: string, listener: (state: string) => void) => {
-          listeners.add(listener);
-          return { remove: () => listeners.delete(listener) };
+        addEventListener: (event: keyof typeof listeners, listener: (state: string) => void) => {
+          listeners[event].add(listener);
+          return { remove: () => listeners[event].delete(listener) };
         },
       },
     },
@@ -353,7 +358,12 @@ export async function createControllerFixture(
     },
     async resume() {
       await act(async () => {
-        for (const listener of listeners) listener('active');
+        for (const listener of listeners.change) listener('active');
+      });
+    },
+    async appState(state: 'background' | 'blur' | 'focus') {
+      await act(async () => {
+        for (const listener of listeners[state === 'background' ? 'change' : state]) listener(state);
       });
     },
     async dispose() {
