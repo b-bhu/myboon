@@ -28,6 +28,7 @@ import { runFullSignOut } from '@/features/wallet/signOut';
 export interface PrivyWalletState {
   connected: boolean;
   isPrivyUser: boolean;
+  userId: string | null;
   isReady: boolean;
   isPreparing: boolean;
   address: string | null;
@@ -191,6 +192,7 @@ export function usePrivyWallet(): PrivyWalletState {
   return {
     connected: authenticated && !!wallet,
     isPrivyUser: authenticated,
+    userId: authenticated ? user.id : null,
     isReady: ready,
     isPreparing,
     address,
