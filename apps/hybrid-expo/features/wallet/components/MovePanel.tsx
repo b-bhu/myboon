@@ -58,6 +58,7 @@ import { usePhoenixWithdrawal } from '../move/usePhoenixWithdrawal';
 import { phoenixLimit } from '../phoenix-cash';
 import { useMoveRun } from '../move/useMoveRun';
 import { useMoveQuote2 } from '../move/useMoveQuote2';
+import { quoteFailure, usableQuote } from '../move/move-review';
 import { moveTokenRows, walletSolBalanceUi } from '../move/move-token-rows';
 import type { MoveQuote, MoveQuoteTokens } from '../move/move-quote';
 import {
@@ -632,7 +633,18 @@ function MoveComposer({
         .sort() ?? []
     );
   };
+  // The signer gap (#1061): every plan step's signer present, else this
+  // wallet cannot run the move — the slider stays off and says so before the
+  // swipe (a mid-run guard would leave the user holding unasked-for USDC).
+  const signerGap = moveSignerGap(quotePlan, {
+    signTransaction: typeof wallet.signTransaction === 'function',
+    signAndSendTransaction: typeof wallet.signAndSendTransaction === 'function',
+    signMessage: typeof wallet.signMessage === 'function',
+    polymarketClient: poly.client != null,
+  });
+
   const draftKey = JSON.stringify([
+    !!signerGap,
     wallet.sessionKey,
     solanaAddress,
     solBalanceUi,
@@ -664,16 +676,13 @@ function MoveComposer({
     draftKey,
   );
 
-  const quote = quotePlan.ok ? move.quote : null;
-  const quoteReady =
-    !!quote &&
-    !move.refreshing &&
-    !move.error &&
-    quote.receiveUi > 0 &&
-    Number.isFinite(quote.receiveUi) &&
-    quote.receiveSymbol === (toPick.place.kind === 'token' ? currency(toPick.place) : 'USDC');
+  const quote = !signerGap && usableQuote(quotePlan, move.quote) ? move.quote : null;
+  const quoteReady = !!quote && !move.refreshing && move.error === null;
+  const failure = !quotePlan.ok || move.refreshing || quoteReady || signerGap
+    ? null
+    : quoteFailure(quotePlan, move.error);
   const completedMoveIntent = useRef<string | null>(null);
-  const moveIntentKey = JSON.stringify([revision, draftKey, hidden, quote, move.refreshing, move.error]);
+  const moveIntentKey = JSON.stringify([revision, draftKey, hidden, quote, move.attempt, move.refreshing, failure]);
   useEffect(() => {
     completedMoveIntent.current = null;
   }, [moveIntentKey]);
@@ -798,16 +807,6 @@ function MoveComposer({
   }
 
   const verb = movePrefillVerb(picks);
-  // The signer gap (#1061): every plan step's signer present, else this
-  // wallet cannot run the move — the slider stays off and says so before the
-  // swipe (a mid-run guard would leave the user holding unasked-for USDC).
-  const signerGap = moveSignerGap(quotePlan, {
-    signTransaction: typeof wallet.signTransaction === 'function',
-    signAndSendTransaction: typeof wallet.signAndSendTransaction === 'function',
-    signMessage: typeof wallet.signMessage === 'function',
-    polymarketClient: poly.client != null,
-  });
-
   const eligible =
     !!owner &&
     active &&
@@ -827,13 +826,17 @@ function MoveComposer({
     spendable;
   // A fresh generation prevents callbacks surviving A -> B -> A, a covered
   // form, or a refresh which returned precisely the same quoted amounts.
-  const generation = useMemo(() => ({ key: moveIntentKey, eligible }), [moveIntentKey, eligible]);
+  const retryable = !!failure && !route && !picker && !sizing.dragging && !mover.error;
+  const generation = useMemo(
+    () => ({ key: moveIntentKey, eligible, retryable }),
+    [moveIntentKey, eligible, retryable],
+  );
   useLayoutEffect(() => {
-    liveIntent.current = eligible ? generation : null;
+    liveIntent.current = generation.eligible || generation.retryable ? generation : null;
     return () => {
       liveIntent.current = null;
     };
-  }, [generation, eligible]);
+  }, [generation]);
   function onMoveConfirm() {
     if (!eligible || !quotePlan.ok || !quote || generation !== liveIntent.current) return;
     if (!claimMoveIntent(moveIntentKey, liveIntent.current.key, completedMoveIntent.current)) return;
@@ -966,8 +969,12 @@ function MoveComposer({
           strong="Connect a different wallet"
         />
       );
-    if (!move.refreshing && (move.error || (quote && !quoteReady)))
-      return action('Quote unavailable · Retry', () => setReQuote((v) => v + 1));
+    if (failure)
+      return action(failure + ' · Retry', () => {
+        if (!retryable || liveIntent.current !== generation) return;
+        liveIntent.current = null;
+        setReQuote((v) => v + 1);
+      });
     return (
       <HoldToConfirm
         label={'Hold to ' + verb}
@@ -1068,7 +1075,7 @@ function MoveComposer({
                 {estimate ? '≈ ' + formatTokenNumber(estimate.receiveUi) : '0.00'}
               </Text>
               <Text style={styles.label}>
-                {equivalent(toPick.place, estimate?.receiveUi ?? 0, heldTokens)}
+                {estimate && !quoteReady ? 'Previous estimate' : equivalent(toPick.place, estimate?.receiveUi ?? 0, heldTokens)}
               </Text>
             </View>
             <MoveEndpoint side="to" pick={toPick} balance={toBalance} open={openLayer} button={toButton} />
@@ -1081,7 +1088,9 @@ function MoveComposer({
             to={toPick.place}
             plan={quotePlan}
             quote={estimate}
-            dim={!quoteReady}
+            pending={!signerGap && move.refreshing}
+            failure={signerGap ? 'This wallet can’t sign this move' : failure}
+            canRetry={!!failure}
             open={route}
             show={() => openLayer('route')}
             close={() => setRoute(false)}

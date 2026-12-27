@@ -11,6 +11,9 @@ import * as sendState from './send-panel.state';
 import * as math from '../swap/swap.math';
 import * as prefill from './move-prefill';
 import * as planModule from './move/move-plan';
+import * as review from './move/move-review';
+import { withdrawalImpactError } from '../polymarket/withdraw-impact';
+import { formatTokenNumber, formatUsd } from '../swap/swap.format';
 import * as tokenRows from './move/move-token-rows';
 import { phoenixWithdrawalMicros } from '@myboon/shared/wallet-summary';
 import * as cash from './phoenix-cash';
@@ -88,6 +91,7 @@ function renderMovePanel(
     quoteHook?: unknown;
     collision?: boolean;
     poly?: boolean;
+    signerMissing?: boolean;
     empty?: boolean;
   },
 ) {
@@ -253,10 +257,8 @@ function renderMovePanel(
     },
     '@/features/swap/components/AssetSwap': { SwapTokenAvatar: host('SwapTokenAvatar') },
     '@/features/swap/swap.display': { formatTook: () => '20 sec' },
-    '@/features/swap/swap.format': {
-      formatUsd: (value: number) => `$${value.toFixed(2)}`,
-      formatTokenNumber: (value: number) => String(value),
-    },
+    '@/features/swap/swap.format': { formatUsd, formatTokenNumber },
+    '../move/move-review': review,
     '@/features/swap/swap.math': math,
     '@/features/swap/swap.theme': {
       swapTheme: {
@@ -303,12 +305,19 @@ function renderMovePanel(
     '../phoenix-cash': cash,
     '../move/move-run-store': {
       moveRunErrorLine: () => '',
-      moveSignerGap: () => null,
+      moveSignerGap: () => screen?.signerMissing ? { kind: 'swap' } : null,
       NOTHING_TO_CHECK: 'Nothing to check',
     },
     '../move/useMoveRun': { useMoveRun: () => moveRun },
     '../move/useMoveQuote2': {
-      useMoveQuote2: screen?.quoteHook ?? (() => ({ quote, refreshing: false, error: null })),
+      useMoveQuote2: screen?.quoteHook ?? ((plan: planModule.MovePlan) => {
+        const last = plan.ok && plan.steps.at(-1);
+        return {
+          quote: last && last.kind === 'swap' ? { ...quote, receiveSymbol: last.toSymbol } : quote,
+          refreshing: false,
+          error: null,
+        };
+      }),
     },
     '../move/move-token-rows': tokenRows,
     '../move/move-errors': { moveNotPossibleLine: () => 'Unavailable' },
@@ -1274,12 +1283,13 @@ test('Balance rejection remains retryable, loading and stale owners cannot autho
   f.close();
 });
 
-test('Real quote hook ignores out-of-order replies, initial and refresh retry require a new hold', async () => {
-  const pending: { resolve: (r: unknown) => void; reject: () => void }[] = [];
+function controlledQuotes() {
+  const pending: { resolve: (r: unknown) => void; reject: (error?: Error) => void }[] = [];
   let request: (() => Promise<void>) | undefined, refresh: (() => Promise<void>) | undefined;
   const quoteHook = loadModule(
     './move/useMoveQuote2.ts',
     {
+      './move-review': review,
       './move-quote': {
         MOVE_QUOTE_REFRESH_MS: 10000,
         MOVE_QUOTE_DEBOUNCE_MS: 300,
@@ -1287,6 +1297,7 @@ test('Real quote hook ignores out-of-order replies, initial and refresh retry re
       },
     },
     {
+      Error,
       setTimeout: (fn: typeof request) => {
         request = fn;
       },
@@ -1301,37 +1312,154 @@ test('Real quote hook ignores out-of-order replies, initial and refresh retry re
       },
     },
   ).useMoveQuote2;
+  return {
+    pending, quoteHook,
+    request: () => act(() => { void request!(); }),
+    refreshQuote: () => act(() => { void refresh!(); }),
+  };
+}
+
+test('Move keeps masked withdrawal refusals and retry consistent through the actual form and route sheet', async () => {
+  const q = controlledQuotes();
+  const f = await assembled({ width: 320, height: 640, hidden: true, poly: true, quoteHook: q.quoteHook });
+  f.form.window.fontScale = 1.5;
+  act(() => f.editor().onFocus());
+  f.enter('0.75');
+  const cases = [
+    ['Minimum withdrawal is $2.00 USDC.', 'Increase to the $2.00 USDC minimum'],
+    ['Minimum withdrawal is $5.25 USDC.', 'Increase to the $5.25 USDC minimum'],
+    [withdrawalImpactError(1, 0.75)!, 'High bridge impact · Try again later'],
+    [withdrawalImpactError(0.5, 100)!, 'High bridge impact · Reduce the amount'],
+    [withdrawalImpactError(NaN, 1)!, 'Bridge impact unknown · Try again later'],
+    ['Minimum withdrawal is $2.00 USDC. address-fake', 'Quote unavailable'],
+    ['Minimum withdrawal is $02.00 USDC.', 'Quote unavailable'],
+    ['Minimum withdrawal is $-2.00 USDC.', 'Quote unavailable'],
+    ['Minimum withdrawal is $0.00 USDC.', 'Quote unavailable'],
+    [withdrawalImpactError(1, 0.75) + ' address-fake', 'Quote unavailable'],
+    ['address-fake 200 pUSD', 'Quote unavailable'],
+    ['', 'Quote unavailable'],
+  ];
+  for (const [message, reason] of cases) {
+    q.request();
+    await act(async () => q.pending.at(-1)!.reject(new Error(message)));
+    assert.equal(f.hold(), undefined);
+    assert.ok(f.find(reason + ' · Retry'));
+    f.press('Review route, 1 step, ' + reason);
+    assert.ok(f.spoken().includes(reason + '. Go back to Move to retry.'));
+    assert.doesNotMatch(f.spoken(), /address-fake|200 pUSD|Waiting|Getting a quote|Estimated receipt|Estimated time|estimated fees/);
+    assert.equal(f.editor().value, '0.75');
+    act(() => f.renderer.root.findByType('Modal' as never).props.onRequestClose());
+    assert.ok(f.find('Amount keypad'));
+    f.press(reason + ' · Retry');
+    assert.match(f.spoken(), /Getting a quote/);
+    assert.equal(f.hold().eligible, false);
+  }
+  assert.equal(f.moveStarts.length, 0);
+  f.close();
+});
+
+test('A Move review reconciles costs, blocks stale work and keeps only a valid previous quote for that draft', async () => {
+  const q = controlledQuotes();
+  const f = await assembled({ width: 390, height: 844, poly: true, quoteHook: q.quoteHook });
+  f.enter('0.75');
+  q.request();
+  await act(async () => q.pending[0].reject(new Error('Minimum withdrawal is $2.00 USDC.')));
+  const oldRetry = f.find('Increase to the $2.00 USDC minimum · Retry').props.onPress;
+  f.enter('3');
+  assert.doesNotMatch(f.spoken(), /minimum/);
+  q.request();
+  const answer = { receiveUi: 2.91, receiveSymbol: 'USDC', timeSeconds: 120,
+    fees: { networkUsd: 0.02, appUsd: 0.07, swapUsd: 0, totalUsd: 0.09 } };
+  await act(async () => q.pending[1].resolve(answer));
+  const stale = f.hold().onConfirm;
+  act(() => oldRetry());
+  assert.equal(f.hold().eligible, true);
+  f.press('Review route, 1 step · $0.09 fees · ~2 min');
+  assert.match(f.spoken(), /Authorize a pUSD transfer with your Polymarket wallet.*Network · \$0.02.*App or bridge · \$0.07.*Total estimated fees · \$0.09.*Estimated receipt · 2.91 USDC/);
+  assert.equal(f.hold().eligible, false);
+  q.refreshQuote();
+  assert.match(f.spoken(), /Refreshing quote.*Previous estimate/);
+  await act(async () => q.pending[2].reject(new Error('address-fake')));
+  assert.match(f.spoken(), /Quote unavailable.*Previous estimate.*2.91 USDC/);
+  assert.doesNotMatch(f.spoken(), /Waiting|Getting a quote|address-fake/);
+  f.press('Back to Move');
+  assert.equal(f.hold(), undefined);
+  f.press('Quote unavailable · Retry');
+  q.request();
+  await act(async () => q.pending[3].resolve({ ...answer, fees: { ...answer.fees, networkUsd: NaN } }));
+  assert.ok(f.find('Quote unavailable · Retry'));
+  assert.match(f.spoken(), /Previous estimate/);
+  assert.doesNotMatch(f.spoken(), /NaN/);
+  f.press('Quote unavailable · Retry');
+  q.request();
+  await act(async () => q.pending[4].resolve(answer));
+  assert.equal(f.hold().eligible, true);
+  assert.doesNotMatch(f.spoken(), /Previous estimate/);
+  act(() => stale());
+  assert.equal(f.moveStarts.length, 0);
+  const beforeRefresh = f.hold().onConfirm;
+  await act(async () => {
+    q.refreshQuote();
+    q.pending[5].resolve(answer);
+  });
+  act(() => beforeRefresh());
+  assert.equal(f.moveStarts.length, 0);
+  f.enter('4');
+  assert.doesNotMatch(f.spoken(), /2.91|\$0.09/);
+  q.request();
+  await act(async () => q.pending[6].resolve({ ...answer, receiveSymbol: 'SOL' }));
+  assert.ok(f.find('Quote unavailable · Retry'));
+  assert.doesNotMatch(f.spoken(), /2.91|\$0.09/);
+  f.close();
+});
+
+test('Move review explains the Solana handoff, receipt currency, sub-cent fees and missing signer', async () => {
+  const f = await assembled({ width: 390, height: 844, poly: true });
+  f.quote.fees = { networkUsd: 0.001, appUsd: 0.008, swapUsd: 0.001, totalUsd: 0.01 };
+  f.press('Choose to, Solana · USDC');
+  f.press('Move to SOL');
+  f.enter('3');
+  f.press('Review route, 2 steps · $0.01 fees · ~20 sec');
+  assert.match(f.spoken(), /Via Solana · USDC.*Authorize a pUSD transfer.*Sign a Solana transaction.*Network · < \$0.01.*Swap · < \$0.01.*0.99 SOL/);
+  f.press('Back to Move');
+  f.press('Reverse move');
+  f.enter('0.5');
+  f.press('Review route, 2 steps · $0.01 fees · ~20 sec');
+  assert.match(f.spoken(), /Swapping SOL → USDC.*Sign a Solana transaction.*Depositing to Polymarket.*Sign a Solana transaction.*0.99 pUSD/);
+  f.press('Back to Move');
+  const stale = f.hold().onConfirm;
+  f.screen.signerMissing = true;
+  f.refresh();
+  assert.equal(f.hold(), undefined);
+  act(() => stale());
+  assert.equal(f.moveStarts.length, 0);
+  assert.match(f.spoken(), /Connect a different wallet/);
+  f.close();
+});
+
+test('Real quote hook ignores out-of-order replies, initial and refresh retry require a new hold', async () => {
+  const { pending, quoteHook, request, refreshQuote } = controlledQuotes();
   const f = await assembled({ width: 390, height: 844, quoteHook });
   f.enter('0.4');
-  act(() => {
-    void request!();
-  });
+  request();
   f.press('Choose from, Solana · SOL');
   f.press('Move from USDC');
   assert.equal(f.editor().value, '');
   f.enter('2.');
-  act(() => {
-    void request!();
-  });
+  request();
   await act(async () => pending[1].reject());
   f.press('Quote unavailable · Retry');
-  act(() => {
-    void request!();
-  });
+  request();
   await act(async () => pending[2].resolve(f.quote));
   await act(async () => pending[0].resolve({ ...f.quote, receiveUi: 99 }));
   assert.match(f.spoken(), /≈ 0.99/);
   assert.doesNotMatch(f.spoken(), /≈ 99/);
   const stale = f.hold().onConfirm;
-  act(() => {
-    void refresh!();
-  });
+  refreshQuote();
   assert.equal(f.hold().eligible, false);
   await act(async () => pending[3].reject());
   f.press('Quote unavailable · Retry');
-  act(() => {
-    void request!();
-  });
+  request();
   await act(async () => pending[4].resolve({ ...f.quote, receiveUi: 1.97 }));
   act(() => stale());
   assert.equal(f.moveStarts.length, 0);
