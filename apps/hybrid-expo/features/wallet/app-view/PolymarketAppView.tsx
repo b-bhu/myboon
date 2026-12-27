@@ -72,6 +72,7 @@ export function PolymarketAppView({
   compact = false,
   suspended = false,
   onCompactLoading,
+  onCompactRetry,
   cashButtonRef,
   initialTab,
   solana,
@@ -81,6 +82,7 @@ export function PolymarketAppView({
   compact?: boolean;
   suspended?: boolean;
   onCompactLoading?: (loading: boolean) => void;
+  onCompactRetry?: () => void;
   cashButtonRef?: Ref<View>;
   initialTab?: 'orders';
   solana: string | null;
@@ -215,10 +217,11 @@ export function PolymarketAppView({
   }, [poly, resetWalletScopedState, settings.closeSettings]);
 
   const onRefresh = useCallback(async () => {
+    if (compact) onCompactRetry?.();
     setRefreshing(true);
     await loadPortfolio();
     setRefreshing(false);
-  }, [loadPortfolio]);
+  }, [compact, loadPortfolio, onCompactRetry]);
 
   const handleOpenMarket = useCallback((slug: string) => {
     router.push(getPolymarketMarketHref(slug));

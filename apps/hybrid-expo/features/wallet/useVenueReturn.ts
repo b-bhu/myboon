@@ -20,12 +20,12 @@ type Visit = {
 // The scroll view and its content stay mounted behind the venue. Measure the
 // actual button in content coordinates, independent of the drawer's height.
 export function useVenueReturn({
-  controller, venue, liquidityExpanded, pending, scroll, heading, viewport, scrollTo,
+  controller, venue, liquidityExpanded, isPending, scroll, heading, viewport, scrollTo,
 }: {
   controller: ReturnType<typeof useWalletController>;
   venue: string | null;
   liquidityExpanded: boolean;
-  pending: boolean;
+  isPending: () => boolean;
   scroll: { value: number };
   heading: { value: number };
   viewport: number;
@@ -94,6 +94,7 @@ export function useVenueReturn({
     }
     const origin = visit.current;
     if (!origin) return;
+    const pending = isPending();
     const returning = controller.surface.kind === 'portfolio';
     const { opening } = origin;
     if (opening.kind === 'cash') {
@@ -117,15 +118,14 @@ export function useVenueReturn({
         return;
       }
       if (openingPosition.current || pending) return;
-      // A failed or missing first result cannot become a later retry's target.
-      if (!origin.link?.current) origin.link = undefined;
     } else if (!controller.foreground || controller.replaced || controller.routePending ||
                (!returning && controller.app !== origin.app)) {
       visit.current = null;
       return;
     }
-    // A disappearing link cannot become the origin again after a retry.
-    if (venue !== origin.app) origin.link = undefined;
+    // Latch the first settled failure before a retry can reattach the ref,
+    // even if that retry finishes before the scheduled frame.
+    if (venue !== origin.app || (opening.kind !== 'venue' && !origin.link?.current)) origin.link = undefined;
     if (!returning || (origin.link && pending)) return;
     let frame: number | undefined;
     let generation = 0;

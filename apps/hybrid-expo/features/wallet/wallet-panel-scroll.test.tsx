@@ -326,6 +326,7 @@ function loadOverview(
   function useHoldings(props: RenderProps) {
     holdingsRenders.push(props);
     return {
+      isVenueLoading: () => false,
       cancelReveal() {},
       spotValues: new Map(),
       assetTray: (props.assetActions as RenderProps).active && (props.assetActions as RenderProps).selection
@@ -1582,6 +1583,71 @@ test("missing, disabled or unmeasurable cash focuses Holdings without a late ret
     h.flush();
     assert.deepEqual(h.targets(), []);
     assert.deepEqual(h.navigation.focus, [9]);
+    h.close();
+  }
+});
+
+test("a disabled cash button at settlement cannot reclaim focus before the first frame", () => {
+  const h = cashVisit();
+  h.launch();
+  h.cashLayout.top = 645;
+  h.poly.data.error = "offline";
+  h.update();
+  h.back();
+  assert.equal(h.cash().disabled, true);
+  h.poly.data.error = null;
+  h.update();
+  h.flush();
+  assert.deepEqual(h.targets(), []);
+  assert.deepEqual(h.navigation.focus, [9]);
+  h.close();
+});
+
+test("a compact refresh starting during dismissal still yields to its first result", () => {
+  const h = cashVisit();
+  h.launch();
+  h.cashLayout.top = 645;
+  h.poly.data.refreshing = true;
+  h.closeMove();
+  assert.deepEqual(h.navigation.focus, []);
+  h.poly.data.refreshing = false;
+  h.update();
+  h.flush();
+  assert.deepEqual(h.targets(), [{ y: 545, animated: false }]);
+  assert.deepEqual(h.navigation.focus, [53]);
+  h.close();
+});
+
+test("accessible retries take priority over a pending cash return even without a touch", async () => {
+  for (const source of ["holdings", "compact"]) {
+    const h = cashVisit();
+    h.launch();
+    h.cashLayout.top = 645;
+    let retries = 0;
+    const summary = structuredClone(walletSummaryFixture);
+    summary.apps.polymarket = { status: "unavailable", summary: null, valueUsd: null, error: "offline" };
+    h.poly.data.refreshing = source === "holdings";
+    h.poly.data.error = source === "compact" ? "offline" : null;
+    h.update({
+      walletRefreshing: source === "compact",
+      walletSummary: { summary, loading: false, retry() { retries++; } },
+    });
+    h.closeMove();
+    if (source === "holdings") {
+      h.press("Retry holdings");
+      assert.equal(retries, 1);
+    } else {
+      const retry = h.tree.root.findAllByType("Pressable" as never)
+        .find(node => node.props.children?.props?.children === "Could not refresh · Retry")!;
+      await act(async () => { await retry.props.onPress(); });
+      assert.equal(h.poly.data.reads, 1);
+    }
+    h.poly.data.refreshing = false;
+    h.poly.data.error = null;
+    h.update();
+    h.flush();
+    assert.deepEqual(h.targets(), [], source);
+    assert.deepEqual(h.navigation.focus, [], source);
     h.close();
   }
 });
