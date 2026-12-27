@@ -3,7 +3,7 @@ import { Platform, AccessibilityInfo, findNodeHandle, type View } from 'react-na
 import { useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 
-function focusOrigin(view: View | null) {
+export function focusOrigin(view: View | null) {
   if (!view) return;
   if (Platform.OS === 'web') return view.focus();
   const node = findNodeHandle(view);
@@ -98,15 +98,22 @@ export function useWalletProfileLauncher({
 
   // Invalidate previously rendered handlers even if the same account returns.
   const current = useRef<((origin: Origin) => void) | null>(null);
-  function open(origin: Origin) {
+  function open(origin: Origin, market?: { route: string; id: string }) {
     if (current.current !== open || pending.current || (hidden && origin !== 'asset')) return;
     pending.current = true;
     release();
     setVisit({ identity, origin, offset: offset() });
-    router.push({
-      pathname: '/markets/phoenix/profile',
-      params: origin === 'orders' ? { tab: 'orders' } : {},
-    });
+    if (market) {
+      router.push({
+        pathname: '/markets/phoenix/[symbol]',
+        params: { symbol: market.route, marketId: market.id },
+      });
+    } else {
+      router.push({
+        pathname: '/markets/phoenix/profile',
+        params: origin === 'orders' ? { tab: 'orders' } : {},
+      });
+    }
   }
   useLayoutEffect(() => {
     current.current = valid && active ? open : null;

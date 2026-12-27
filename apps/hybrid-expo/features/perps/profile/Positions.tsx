@@ -1,8 +1,8 @@
 import { useRef } from 'react';
 import { Pressable, View, Text } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { decimal, units } from '../trade/draft';
-import { amount, markAt, gross, type Position, type Markets, type Listing } from './model';
+import { decimal } from '../trade/draft';
+import { amount, estimate, markAt, type Position, type Markets, type Listing } from './model';
 import { wrapSymbol, Note, Stats, s, tone, usd, usePalette } from './ui';
 import { Icon } from './Activity';
 
@@ -35,11 +35,7 @@ export function PositionRow({
   const c = usePalette(),
     listing = markets.get(p.symbol),
     mark = markAt(listing, now);
-  const px =
-    mark && !mark.stale && !stale
-      ? units(mark.value.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 18 }))
-      : null;
-  const value = px ? gross(p, px) : null;
+  const value = estimate(p, mark, stale);
 
   const canClose =
     !!listing &&

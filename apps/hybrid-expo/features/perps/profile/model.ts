@@ -3,6 +3,10 @@ import type { PhoenixMarket } from '../phoenix.api';
 import type { Snapshot } from '../discovery/model';
 import type { Account, Child } from './contract';
 
+// Both Profile and Wallet renew the V2 account before it expires.
+export const accountLifetime = 30000;
+export const renewAfter = 20000;
+
 export type Listing = Snapshot['markets'][number] & {
   precision: PhoenixMarket['precision'];
   receivedAt?: number;
@@ -248,6 +252,13 @@ export type Position = ReturnType<typeof rows>['positions'][number];
 export const amount = (v: bigint | null) => (v == null ? null : Number(decimal(v)));
 export function gross(p: Position, price: bigint) {
   return p.quantity && p.entry && p.entry > 0n ? amount((p.quantity * (price - p.entry)) / scale) : null;
+}
+export function estimate(p: Position, mark: ReturnType<typeof markAt>, stale: boolean) {
+  const px =
+    mark && !mark.stale && !stale
+      ? units(mark.value.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 18 }))
+      : null;
+  return px ? gross(p, px) : null;
 }
 export function scenario(p: Position, mark: bigint) {
   const { tick, left, right } = p;

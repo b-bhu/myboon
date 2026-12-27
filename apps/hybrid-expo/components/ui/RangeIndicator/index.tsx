@@ -30,6 +30,8 @@ export type RangeIndicatorProps = {
   startColor?: string;
   endColor?: string;
   markLabel?: string;
+  /** A parent button speaks the labels. Color the two sides below the labels. */
+  splitEdge?: boolean;
 };
 export default function RangeIndicator({
   min,
@@ -43,6 +45,7 @@ export default function RangeIndicator({
   startColor = semantic.text.dim,
   endColor = semantic.text.dim,
   markLabel,
+  splitEdge = false,
 }: RangeIndicatorProps) {
   const markPosition = rangePosition(mark, min, max);
   const entryPosition = rangePosition(entryMark, min, max);
@@ -53,12 +56,20 @@ export default function RangeIndicator({
   const width = visibleFill ? Math.abs(fillEnd! - fillStart!) : 0;
   return (
     <View
-      accessible
+      accessible={!splitEdge}
+      accessibilityElementsHidden={splitEdge}
+      importantForAccessibility={splitEdge ? 'no-hide-descendants' : 'auto'}
+      style={splitEdge && { flexDirection: 'column-reverse', gap: 6 }}
       accessibilityRole="summary"
       accessibilityLabel={[description, markLabel].filter(Boolean).join('. ')}
     >
-      <View style={styles.track}>
-        {visibleFill ? (
+      <View style={splitEdge ? [styles.track, { height: 3 }] : styles.track}>
+        {splitEdge && markPosition !== null ? (
+          <View style={{ flexDirection: 'row', flex: 1 }}>
+            <View style={{ width: `${markPosition * 100}%`, backgroundColor: startColor }} />
+            <View style={{ flex: 1, backgroundColor: endColor }} />
+          </View>
+        ) : visibleFill ? (
           <View
             pointerEvents="none"
             style={[
@@ -84,7 +95,17 @@ export default function RangeIndicator({
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
             pointerEvents="none"
-            style={[styles.mark, { left: `${markPosition * 100}%` }]}
+            style={[
+              styles.mark,
+              { left: `${markPosition * 100}%` },
+              splitEdge && {
+                top: -2,
+                width: 7,
+                height: 7,
+                backgroundColor: semantic.text.primary,
+                marginLeft: -3.5 + (0.5 - markPosition) * 7,
+              },
+            ]}
           />
         ) : null}
       </View>
