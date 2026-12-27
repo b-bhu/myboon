@@ -189,6 +189,7 @@ function loadOverview(
   function useHoldings(props: RenderProps) {
     holdingsRenders.push(props);
     return {
+      cancelReveal() {},
       spotValues: new Map(),
       assetTray: (props.assetActions as RenderProps).active && (props.assetActions as RenderProps).selection
         ? sourcePanel.tray : null,
@@ -312,10 +313,10 @@ function loadOverview(
     },
     useReducedMotion:()=>false,
     useAnimatedStyle: (update: () => unknown) => update(),
-    useAnimatedScrollHandler:
-      (handlers: { onScroll: (event: unknown) => void }) =>
-      (event: { nativeEvent: unknown }) =>
-        handlers.onScroll(event.nativeEvent),
+    useAnimatedScrollHandler(handlers: { onScroll: (event: unknown, context: RenderProps) => void }) {
+      const context = React.useRef({});
+      return (event: { nativeEvent: unknown }) => handlers.onScroll(event.nativeEvent, context.current);
+    },
     useAnimatedReaction: (
       prepare: () => boolean,
       react: (value: boolean, previous: boolean | null) => void,
@@ -429,6 +430,47 @@ function loadOverview(
     cancelAnimationFrame: (fn: () => void) => frames.delete(fn),
     require: (name: string) => name in mocks ? mocks[name] : require(name),
   });
+  function mountHoldings() {
+    const dependencies: RenderProps = {
+      ...mocks,
+      "react-native-reanimated": {
+        ...reanimated, ReduceMotion: { System: 0 },
+        FadeIn: { duration: () => ({ reduceMotion: () => null }) },
+        LinearTransition: { duration: () => ({ reduceMotion: () => null }) },
+      },
+      "react-native-svg": { SvgXml: "Mark" },
+      "@expo/vector-icons/MaterialIcons": { default: "Icon" },
+      "@/theme": { semantic: { background: {}, text: {} }, tokens: { radius: {}, spacing: {}, fontSize: {} } },
+      "@/features/home/marketBrandAssets": {},
+      "./holding-allocation": require("./components/holding-allocation"),
+      "./useAllocation": {},
+      "./ChainMarks": {},
+      "../phoenix-cash": require("./phoenix-cash"),
+      "../asset-ownership": require("./asset-ownership"),
+      "../wallet.types": require("./wallet.types"),
+      "../wallet-portfolio.rows": { appSummaryLines: () => ({}) },
+      "../app-view/useMeteoraPositions": { useMeteoraPositions: () => ({ positions: [], retry() {} }) },
+      "../app-view/useMeteoraPoolsMeta": {
+        useMeteoraPoolsMeta: () => ({}), useMeteoraSplitDetails: () => ({ meta: {} }),
+      },
+      "../app-view/HoldingCards": { h: {}, usd: String, Link: "Link" },
+      "./AssetTray": { useAssetTray: () => ({ tray: null }) },
+      "./AssetHoldings": {
+        AssetHoldings: ({ profile }: RenderProps) => React.createElement("LongList", { profile, style: { height: 1400 } }),
+      },
+      "@/components/ui/SegmentedControl": {},
+    };
+    for (const [path, name] of [
+      ["../../components/ui/SegmentedControl/index.tsx", "@/components/ui/SegmentedControl"],
+      ["./components/useAllocation.tsx", "./useAllocation"],
+      ["./components/Holdings.tsx", "@/features/wallet/components/Holdings"],
+    ]) {
+      const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+      }).outputText;
+      runInNewContext(code, { React, exports: dependencies[name], require: (id: string) => dependencies[id] });
+    }
+  }
   if (realPosition) {
     const position = ts.transpileModule(
       readFileSync(new URL("./app-view/WalletPosition.tsx", import.meta.url), "utf8"),
@@ -460,6 +502,7 @@ function loadOverview(
   );
   return {
     Overview: exports.HomeWalletOverview!,
+    mountHoldings,
     navigation,
     flush: () => { for (const fn of frames) fn(); frames.clear(); },
     View,
@@ -1099,6 +1142,194 @@ test("the sticky Holdings header shares one holdings read and toggles the same s
     true,
   );
   assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
+});
+
+function measuredHoldings() {
+  const l = loadOverview();
+  l.mountHoldings();
+  const scrollToTopRef = { current: null as (() => void) | null };
+  const summary = walletSummaryFixture;
+  const render = (changes: RenderProps = {}) => React.createElement(l.Overview, overviewProps(1, {
+    scrollToTopRef, chains: ["solana"], chainAddress: () => summary.solana,
+    walletSummary: { summary, loading: false, retry() {} },
+    ...changes,
+  }));
+  let tree!: ReactTestRenderer;
+  act(() => { tree = create(render()); });
+  const update = (changes: RenderProps = {}) => act(() => tree.update(render(changes)));
+  const scroller = () => tree.root.findByType(l.AnimatedScrollView);
+  const scroll = scroller();
+  const move = (y: number, timestamp?: number) => act(() => scroll.props.onScroll({
+    nativeEvent: { contentOffset: { y }, ...(timestamp === undefined ? {} : { timestamp }) },
+  }));
+  const heading = () => scroll.props.children[1].props.onLayout;
+  const measure = (y: number, layout = heading()) => act(() => layout({ nativeEvent: { layout: { y } } }));
+  const button = (label: string) => tree.root.findByProps({ accessibilityLabel: label });
+  const press = (label: string) => act(() => button(label).props.onPress());
+  const expand = () => {
+    press("Expand Solana");
+    return button("Collapse Solana").parent!.parent!.parent!.props.onLayout;
+  };
+  const targets = () => l.scrollCalls.map(([call]) => ({ ...call as { y: number; animated: boolean } }));
+  act(() => scroll.props.onLayout({ nativeEvent: { layout: { height: 640 } } }));
+  measure(390);
+  return { ...l, tree, scroll, scroller, scrollToTopRef, update, move, measure, heading, button, press, expand, targets };
+}
+
+test("switching pinned Holdings discards list depth in both directions, even during remeasurement", () => {
+  const h = measuredHoldings();
+  const { scroll, press, move, measure, button, targets } = h;
+  assert.equal(scroll.props.contentContainerStyle[1].minHeight, 1030);
+  assert.equal(scroll.props.contentContainerStyle[0].paddingBottom, 24);
+  assert.ok(scroll.parent!.parent!.parent!.children[1] === button("Expand wallet actions").parent!.parent);
+  move(471);
+  const oldHeading = h.heading();
+  const tab = button("By asset");
+  const obsolete = h.expand();
+  press("By asset");
+  assert.ok(h.scroller() === scroll);
+  assert.ok(button("By asset") === tab);
+  assert.equal(tab.props.accessibilityState.selected, true);
+  assert.equal(button("Return to portfolio overview").props.accessibilityState.expanded, true);
+  assert.equal(h.tree.root.findByType("LongList" as never).props.style.height, 1400);
+  assert.deepEqual(targets(), [{ y: 390, animated: false }]);
+  measure(115, obsolete);
+  move(483); // final momentum event before the native scroll command lands
+  measure(415);
+  move(390); // acknowledgement of the superseded target
+  measure(390, oldHeading);
+  assert.deepEqual(targets().slice(1), [{ y: 415, animated: false }]);
+  assert.equal(scroll.props.contentContainerStyle[1].minHeight, 1055);
+  move(415);
+  move(552);
+  press("By asset");
+  h.update({ hidden: true });
+  h.update({ walletRefreshing: true });
+  act(() => scroll.props.onContentSizeChange(390, 1610));
+  assert.equal(targets().length, 2);
+  press("By protocol");
+  assert.deepEqual(targets().slice(2), [{ y: 415, animated: false }]);
+  act(() => scroll.props.onScrollBeginDrag());
+  move(452);
+  measure(400);
+  assert.equal(targets().at(-1)?.y, 437, "a new drag retains its own depth");
+  move(170);
+  press("By asset");
+  press("By protocol");
+  assert.equal(targets().length, 4);
+  press("Show holdings list");
+  assert.equal(targets().at(-1)?.y, 400);
+  move(400);
+  act(() => h.scrollToTopRef.current!());
+  assert.equal(targets().at(-1)?.y, 0);
+  act(() => h.tree.unmount());
+});
+
+test("after native acknowledgement only a strictly older finite scroll is obsolete", () => {
+  for (const timestamp of [110, 130, 160, undefined, -Infinity]) {
+    const h = measuredHoldings();
+    h.move(471, 100);
+    h.press("By asset");
+    h.move(390, 130);
+    h.move(483, timestamp);
+    h.measure(415);
+    assert.equal(h.targets().at(-1)?.y, timestamp === 110 ? 415 : 508, String(timestamp));
+    act(() => h.tree.unmount());
+  }
+});
+
+for (const interaction of ["second switch", "touch without drag"]) {
+  test("pending Holdings alignment survives a " + interaction, () => {
+    const h = measuredHoldings();
+    h.move(471);
+    h.press("By asset");
+    if (interaction === "second switch") h.press("By protocol");
+    else act(() => h.scroll.props.onTouchStart());
+    h.move(483); // old momentum before the native acknowledgement
+    h.measure(415);
+    assert.deepEqual(h.targets().at(-1), { y: 415, animated: false });
+    act(() => h.scroll.props.onScrollBeginDrag());
+    h.move(452);
+    h.measure(400);
+    assert.equal(h.targets().at(-1)?.y, 437, "drag takes over the pending correction");
+    act(() => h.tree.unmount());
+  });
+}
+
+test("obsolete row measurements and selectors cannot move a replacement list", () => {
+  const h = measuredHoldings();
+  const { scroll, press, move, measure, button, targets } = h;
+  move(471);
+  let row = h.expand();
+  act(() => scroll.props.onScrollBeginDrag());
+  move(492);
+  measure(115, row);
+  assert.deepEqual(targets(), []);
+  press("Collapse Solana");
+  row = h.expand();
+  const stale = button("By asset").props.onPress;
+  h.update({ walletSessionKey: "session-b" });
+  const current = h.expand();
+  measure(115, row);
+  act(() => stale());
+  assert.deepEqual(targets(), []);
+  assert.equal(button("By protocol").props.accessibilityState.selected, true);
+  measure(115, current);
+  assert.deepEqual(targets(), [{ y: 505, animated: true }]);
+  const previous = button("By asset").props.onPress;
+  act(() => h.tree.root.findByType(h.ModeSwitchHost).props.onSelect("receive"));
+  act(() => previous());
+  press("Close");
+  h.update({ active: false });
+  act(() => previous());
+  assert.equal(targets().length, 1);
+  act(() => h.tree.unmount());
+});
+
+test("a grouping change releases the Profile anchor, including before its return frame", () => {
+  const h = measuredHoldings();
+  for (const pending of [false, true]) {
+    h.move(0);
+    h.press("By asset");
+    h.move(496);
+    act(() => h.tree.root.findByType("LongList" as never).props.profile.open("asset"));
+    h.update({ active: false });
+    h.measure(415);
+    assert.deepEqual(h.targets(), [], "covered layout only measures");
+    h.update();
+    if (!pending) {
+      act(h.flush);
+      assert.deepEqual(h.targets(), [{ y: 521, animated: false }]);
+    }
+    h.scrollCalls.length = 0;
+    h.press("By protocol");
+    act(h.flush);
+    act(() => h.scroll.props.onContentSizeChange(390, 1700));
+    assert.deepEqual(h.targets(), [{ y: 415, animated: false }]);
+    h.move(415);
+    h.scrollCalls.length = 0;
+  }
+  act(() => h.tree.unmount());
+});
+
+test("new Holdings status and retry content starts below the heading after a switch", () => {
+  const h = measuredHoldings();
+  for (const [summary, message] of [
+    [{ loading: true }, "Updating holdings…"],
+    [{ error: "Offline" }, "Could not load holdings · Retry"],
+    [{}, "Connect a wallet to view holdings"],
+  ] as const) {
+    h.update({ walletSummary: { summary: null, retry() {}, ...summary } });
+    h.move(471);
+    h.press("By asset");
+    assert.ok(h.tree.root.findByProps({ children: message }));
+    assert.deepEqual(h.targets(), [{ y: 390, animated: false }]);
+    h.move(390);
+    h.press("By protocol");
+    h.move(390);
+    h.scrollCalls.length = 0;
+  }
+  act(() => h.tree.unmount());
 });
 
 test("a running Move locks mode changes and cannot be dismissed by Android Back", async () => {
