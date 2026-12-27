@@ -15,13 +15,16 @@
  * restart the effect.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { usableQuote } from './move-review';
 import type { MovePlan } from './move-plan';
 import type { MoveQuote, MoveQuoteDeps } from './move-quote';
 import { MOVE_QUOTE_DEBOUNCE_MS, MOVE_QUOTE_REFRESH_MS, quoteMove } from './move-quote';
 
 export interface UseMoveQuote2 {
-  /** The last quote; stays until a new one replaces it, never blanks. */
+  /** Changes even when the next response repeats all displayed values. */
+  attempt: number;
+  /** Last validated estimate for the current draft. */
   quote: MoveQuote | null;
   /** A new quote is loading; the held quote is stale but still shown. */
   refreshing: boolean;
@@ -37,58 +40,51 @@ const hasAmount = (amount: number | string): boolean => {
 const hasSteps = (plan: MovePlan): boolean => plan.ok && plan.steps.length > 0;
 
 export function useMoveQuote2(plan: MovePlan, amount: number | string, deps: MoveQuoteDeps = {}, draftKey?: string): UseMoveQuote2 {
-  // Refreshes can keep showing an earlier estimate for the same draft only.
-  const [estimate, setEstimate] = useState<{quote: MoveQuote; key?: string} | null>(null);
-  const quote = estimate && estimate.key === draftKey ? estimate.quote : null;
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  // Latest inputs, for the 10 s refresh and the debounced quotes.
-  const inputsRef = useRef({ plan, amount, deps });
-  inputsRef.current = { plan, amount, deps };
-  // A run token handed to each quote run; a run settles only when its token
-  // is still current, so a late answer for old inputs is never shown.
-  const runToken = useRef(0);
-
   const quotable = hasSteps(plan) && hasAmount(amount);
+  // Scope by opening, not by equality. Returning to A after B needs fresh evidence,
+  // while a retry within A keeps only its last validated estimate.
+  const scope = useMemo(() => ({ draftKey, quotable }), [draftKey, quotable]);
+  const request = useMemo(() => ({ scope, plan, amount }), [scope, plan, amount]);
+  const [result, setResult] = useState<(UseMoveQuote2 & { request: typeof request }) | null>(null);
+  const attempt = useRef(0);
+  const latestDeps = useRef(deps);
+  latestDeps.current = deps;
 
   useEffect(() => {
-    if (!quotable) {
-      // Nothing to quote: clean idle, the stale price is cleared.
-      runToken.current += 1;
-      setRefreshing(false);
-      setError(null);
-      setEstimate(null);
-      return;
-    }
-
-    // A new attempt is starting: the held quote is stale but stays visible.
-    setRefreshing(true);
-
-    const run = async (token: number): Promise<void> => {
-      setRefreshing(true);
+    if (!request.scope.quotable) return;
+    let cancelled = false;
+    const run = async () => {
+      if (cancelled) return;
+      const token = ++attempt.current;
+      setResult((previous) => ({
+        request, attempt: token, refreshing: true, error: null,
+        quote: previous?.request.scope === request.scope ? previous.quote : null,
+      }));
       try {
-        const next = await quoteMove(inputsRef.current.plan, inputsRef.current.amount, inputsRef.current.deps);
-        if (token !== runToken.current) return;
-        setEstimate({quote:next,key:draftKey});
-        setError(null);
-        setRefreshing(false);
+        const next = await quoteMove(request.plan, request.amount, latestDeps.current);
+        if (cancelled || token !== attempt.current) return;
+        if (!usableQuote(request.plan, next)) throw new Error('Quote unavailable');
+        setResult({ request, attempt: token, quote: next, refreshing: false, error: null });
       } catch (err) {
-        if (token !== runToken.current) return;
-        // The failure surfaces as `error`; the held quote is never blanked.
-        setError(err instanceof Error ? err.message : 'The quote is unavailable right now. Try again.');
-        setRefreshing(false);
+        if (cancelled || token !== attempt.current) return;
+        const error = err instanceof Error && err.message ? err.message : 'The quote is unavailable right now. Try again.';
+        setResult((previous) => previous?.request === request ? { ...previous, refreshing: false, error } : previous);
       }
     };
-
-    const debounce = setTimeout(() => void run(++runToken.current), MOVE_QUOTE_DEBOUNCE_MS);
-    const refresh = setInterval(() => void run(++runToken.current), MOVE_QUOTE_REFRESH_MS);
+    const debounce = setTimeout(run, MOVE_QUOTE_DEBOUNCE_MS);
+    const refresh = setInterval(run, MOVE_QUOTE_REFRESH_MS);
     return () => {
+      cancelled = true;
       clearTimeout(debounce);
       clearInterval(refresh);
-      runToken.current += 1;
     };
-  }, [quotable, plan, amount, draftKey]);
+  }, [request]);
 
-  return { quote, refreshing, error };
+  const current = result?.request === request ? result : null;
+  return {
+    attempt: current?.attempt ?? 0,
+    quote: quotable && result?.request.scope === scope ? result.quote : null,
+    refreshing: quotable && (!current || current.refreshing),
+    error: current?.error ?? null,
+  };
 }

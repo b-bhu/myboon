@@ -18,6 +18,7 @@ import { PACIFICA_MARK_SVG, PHOENIX_MARK_SVG, POLYMARKET_MARK_SVG } from '@/feat
 import { InlinePicker } from './WalletTokenPicker';
 import type { MoveAppKey, MovePlace, MoveOption, MovePlan } from '../move/move-plan';
 import type { MoveQuote } from '../move/move-quote';
+import { authorization } from '../move/move-review';
 
 const marks: Record<MoveAppKey, string> = {
   polymarket: POLYMARKET_MARK_SVG,
@@ -230,7 +231,9 @@ export function MoveFacts({
   open,
   show,
   close,
-  dim,
+  pending,
+  failure,
+  canRetry,
 }: {
   from: MovePlace;
   to: MovePlace;
@@ -239,7 +242,9 @@ export function MoveFacts({
   open: boolean;
   show: () => void;
   close: () => void;
-  dim: boolean;
+  pending: boolean;
+  failure: string | null;
+  canRetry: boolean;
 }) {
   const steps = plan.ok ? plan.steps : [];
   const count = steps.length + (steps.length === 1 ? ' step' : ' steps');
@@ -248,23 +253,26 @@ export function MoveFacts({
     (quote.timeSeconds >= 120
       ? '~' + Math.round(quote.timeSeconds / 60) + ' min'
       : '~' + quote.timeSeconds + ' sec');
+  const previous = !!quote && (pending || !!failure);
   const facts = quote ? count + ' · ' + formatUsd(quote.fees.totalUsd) + ' fees · ' + time : count;
+  const status = failure ?? (pending ? (quote ? 'Refreshing quote…' : 'Getting a quote…') : null);
+  const caption = previous ? 'Previous estimate · ' + facts : facts;
   return (
     <View testID="move-facts" style={{ minHeight: 39, justifyContent: 'center' }}>
       {!!steps.length && (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={'Review route, ' + facts}
+          accessibilityLabel={'Review route, ' + caption + (status ? ', ' + status : '')}
           onPress={show}
           style={{
             minHeight: 39,
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'center',
-            opacity: dim ? 0.55 : 1,
+            opacity: previous ? 0.65 : 1,
           }}
         >
-          <Text style={[styles.name, { color: color.dim }]}>{facts}</Text>
+          <Text style={[styles.name, { color: color.dim, flexShrink: 1, textAlign: 'center' }]}>{caption}</Text>
           <MaterialIcons name="chevron-right" size={17} color={color.dim} />
         </Pressable>
       )}
@@ -295,25 +303,38 @@ export function MoveFacts({
                 <Text accessibilityRole="header" style={styles.name}>
                   {endpoint(from)} → {endpoint(to)}
                 </Text>
-                {steps[0]?.kind === 'withdraw' && steps[1]?.kind === 'deposit' && (
+                {steps.length > 1 && (
                   <Text style={styles.label}>Via Solana · USDC</Text>
                 )}
                 {steps.map((step, index) => (
-                  <Text key={index} style={styles.name}>
-                    {index + 1}. {step.name}
-                  </Text>
+                  <View key={index} style={{ gap: 4 }}>
+                    <Text style={styles.name}>{index + 1}. {step.name}</Text>
+                    <Text style={styles.label}>{authorization(step)}</Text>
+                  </View>
                 ))}
-                {!steps.length ? (
-                  <Text style={styles.label}>Route unavailable</Text>
-                ) : (
-                  <Text style={styles.name}>{facts}</Text>
+                {!steps.length && <Text style={styles.label}>Route unavailable</Text>}
+                {status && (
+                  <Text accessibilityLiveRegion="polite" style={styles.name}>
+                    {status}{canRetry ? '. Go back to Move to retry.' : ''}
+                  </Text>
                 )}
                 {quote && (
-                  <Text style={styles.label}>
-                    Estimated receipt · {formatTokenNumber(quote.receiveUi)} {currency(to)}
-                  </Text>
+                  <View style={{ gap: 8, opacity: previous ? 0.65 : 1 }}>
+                    <Text style={styles.name}>{previous ? 'Previous estimate' : 'Estimated costs'}</Text>
+                    <Text style={styles.label}>Network · {formatUsd(quote.fees.networkUsd)}</Text>
+                    {(quote.fees.appUsd > 0 || steps.some((step) => step.kind !== 'swap')) && (
+                      <Text style={styles.label}>App or bridge · {formatUsd(quote.fees.appUsd)}</Text>
+                    )}
+                    {(quote.fees.swapUsd > 0 || steps.some((step) => step.kind === 'swap')) && (
+                      <Text style={styles.label}>Swap · {formatUsd(quote.fees.swapUsd)}</Text>
+                    )}
+                    <Text style={styles.name}>Total estimated fees · {formatUsd(quote.fees.totalUsd)}</Text>
+                    <Text style={styles.label}>Estimated time · {time}</Text>
+                    <Text style={styles.name}>
+                      Estimated receipt · {formatTokenNumber(quote.receiveUi)} {currency(to)}
+                    </Text>
+                  </View>
                 )}
-                {dim && <Text style={styles.label}>Waiting for a fresh quote</Text>}
               </ScrollView>
             </View>
           </View>
