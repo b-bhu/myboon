@@ -7,6 +7,7 @@ import test from "node:test";
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import ts from "typescript";
+import { useBalancePrivacy } from "./wallet-visibility";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -1335,6 +1336,86 @@ function mountWallet(extra: RenderProps = {}) {
     close: () => act(() => tree.unmount()),
   };
 }
+
+test("venue reveal respects Wallet privacy through Back, replacement, re-hiding and account changes", () => {
+  const l = loadOverview();
+  function Wallet({ changes }: { changes: RenderProps }) {
+    const [hidden, toggle] = useBalancePrivacy();
+    return React.createElement(l.Overview, overviewProps(1, {
+      chainAddress: () => "owner",
+      ...changes,
+      hidden,
+      onToggleHidden: toggle,
+    }));
+  }
+  let tree!: ReactTestRenderer;
+  act(() => { tree = create(<Wallet changes={{}} />); });
+  const update = (changes: RenderProps) => act(() => tree.update(<Wallet changes={changes} />));
+  const portfolio = () => l.overviewRenders.at(-1)!;
+  const toggle = () => (portfolio().toggle as () => void)();
+  const venue = () => tree.root.findByType(l.AppViewHost).props;
+  const exits = () => tree.root.findAllByType(l.Pressable)
+    .find(node => node.findAll(child => child.children.includes("Pacifica exits")).length)!.props.onPress();
+  try {
+    act(toggle);
+    act(exits);
+    assert.equal(venue().app, "pacifica");
+    assert.equal(venue().hidden, true);
+    const retired = venue().onShowBalances;
+    act(() => { venue().onBack(); retired(); });
+    assert.equal(portfolio().hidden, true);
+    act(exits);
+    act(retired);
+    assert.equal(venue().hidden, true);
+    act(() => { assert.ok(l.pressBack()); });
+    assert.equal(portfolio().hidden, true);
+
+    act(() => (l.holdingsRenders.at(-1)!.onSelectApp as (id: string) => void)("polymarket"));
+    assert.equal(venue().app, "polymarket");
+    assert.equal(venue().hidden, true);
+    const residual = venue().onShowBalances;
+    update({ openApp: "phoenix" });
+    act(residual);
+    assert.equal(venue().app, "phoenix");
+    assert.equal(venue().hidden, true);
+    const stale = venue().onShowBalances;
+    act(() => { toggle(); toggle(); stale(); });
+    assert.equal(venue().hidden, true, "a newer privacy choice wins before React renders");
+    const show = venue().onShowBalances;
+    act(() => { show(); show(); });
+    assert.equal(venue().app, "phoenix");
+    assert.equal(venue().hidden, false);
+    assert.equal(portfolio().hidden, false);
+    act(() => { assert.ok(l.pressBack()); });
+    assert.equal(portfolio().hidden, false);
+
+    act(toggle);
+    act(show);
+    assert.equal(portfolio().hidden, true);
+    update({ openApp: "meteora" });
+    const oldAccount = venue().onShowBalances;
+    update({ summaryEvm: "deposit" });
+    act(oldAccount);
+    assert.equal(venue().hidden, true);
+    const beforeCover = venue().onShowBalances;
+    update({ summaryEvm: "deposit", walletSelected: false });
+    act(() => { beforeCover(); venue().onShowBalances(); });
+    assert.equal(venue().hidden, true);
+    update({ summaryEvm: "deposit" });
+    const oldSession = venue().onShowBalances;
+    update({ walletSessionKey: "session-b" });
+    act(oldSession);
+    assert.equal(portfolio().hidden, true);
+    act(exits);
+    const oldOwner = venue().onShowBalances;
+    update({ walletSessionKey: "session-b", chainAddress: () => "replacement" });
+    act(oldOwner);
+    assert.equal(portfolio().hidden, true);
+  } finally {
+    if (portfolio().hidden) act(toggle);
+    act(() => tree.unmount());
+  }
+});
 
 test("accepted Profile owns navigation until blur, rejected Profile leaves Wallet available", () => {
   for (const batched of [true, false]) {
