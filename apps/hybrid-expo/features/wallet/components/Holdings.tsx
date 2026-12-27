@@ -33,7 +33,8 @@ import SegmentedControl from '@/components/ui/SegmentedControl';
 import { useAssetTray, type AssetActions } from './AssetTray';
 import type { AssetAllocation } from './HeldTokens';
 import { AssetHoldings } from './AssetHoldings';
-import { Link, h, usd, LiquidityCards, PerpCards } from '../app-view/HoldingCards';
+import { Link, h, usd, LiquidityCards } from '../app-view/HoldingCards';
+import { PhoenixHoldingCards } from '../app-view/PhoenixHoldingCards';
 
 const initialPage = { dust: false, count: 6 };
 const names = {
@@ -76,6 +77,7 @@ function staleLabel(at: number | null) {
 type Props = {
   profile: WalletProfileLauncher;
   active: boolean;
+  detailEpoch: number;
   assetActions: AssetActions;
   viewport?: number;
   scroll?: SharedValue<number>;
@@ -497,6 +499,25 @@ export function useHoldings(props: Props) {
       )}
     </View>
   );
+  function profileLinks(orderCount?: number) {
+    const count = orderCount === undefined ? '' : ' (' + orderCount + ')';
+    return (
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 20 }}>
+        {(['positions', 'orders'] as const).map((entry) => (
+          <Pressable
+            key={entry}
+            ref={profile[entry]}
+            accessibilityRole="button"
+            accessibilityLabel={entry === 'positions' ? 'Phoenix positions' : 'Phoenix open orders' + count}
+            onPress={() => profile.open(entry)}
+            style={({ pressed }) => [styles.profileLink, pressed && { opacity: 0.6 }]}
+          >
+            <Text style={h.link}>{entry === 'positions' ? 'Positions ↗' : 'Open orders' + count + ' ↗'}</Text>
+          </Pressable>
+        ))}
+      </View>
+    );
+  }
   function slot(id: Id) {
     const locked = stale.has(id) || apps?.[id]?.status !== 'ok';
     return (
@@ -512,19 +533,25 @@ export function useHoldings(props: Props) {
         {lens === 'protocol' && !hidden && id === 'polymarket' && !!evm && (
           <PolymarketAppView compact solana={solana} evm={evm} onOpenMove={onOpenMove} />
         )}
-        {lens === 'protocol' && !hidden && id === 'phoenix' && !!solana && (
-          <>
-            <Text style={h.note}>
-              Available USDC {usd(cash)} · Unrealized P&amp;L{' '}
-              {pnl != null && pnl > 0 ? '+' : ''}{usd(pnl)}
-            </Text>
-            <PerpCards
-              solana={solana}
-              locked={locked}
-              canMove={!locked && !refreshing.has('phoenix') && cash !== null && cash > 0}
-              move={() => onOpenMove({ from: 'phoenix' })}
-            />
-          </>
+        {lens === 'protocol' && !hidden && id === 'phoenix' && (
+          solana && props.assetActions.solanaConnected ? (
+            <>
+              <Text style={h.note}>
+                Available USDC {usd(cash)} · Unrealized P&amp;L{' '}
+                {pnl != null && pnl > 0 ? '+' : ''}{usd(pnl)}
+              </Text>
+              <PhoenixHoldingCards
+                solana={solana}
+                session={props.assetActions.owner}
+                active={props.assetActions.active && !props.assetActions.selection}
+                epoch={props.detailEpoch}
+                profile={profile}
+                links={profileLinks}
+                canMove={!locked && !refreshing.has('phoenix') && cash !== null && cash > 0}
+                move={() => onOpenMove({ from: 'phoenix' })}
+              />
+            </>
+          ) : profileLinks()
         )}
         {lens === 'protocol' && !hidden && id === 'meteora' && (
           <LiquidityCards
@@ -533,22 +560,6 @@ export function useHoldings(props: Props) {
             locked={locked}
             fees={apps?.meteora.summary?.unclaimedFeesUsd ?? null}
           />
-        )}
-        {lens === 'protocol' && !hidden && id === 'phoenix' && (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 20 }}>
-            {(['positions', 'orders'] as const).map((entry) => (
-              <Pressable
-                key={entry}
-                ref={profile[entry]}
-                accessibilityRole="button"
-                accessibilityLabel={entry === 'positions' ? 'Phoenix positions' : 'Phoenix open orders'}
-                onPress={() => profile.open(entry)}
-                style={({ pressed }) => [styles.profileLink, pressed && { opacity: 0.6 }]}
-              >
-                <Text style={h.link}>{entry === 'positions' ? 'Positions ↗' : 'Open orders ↗'}</Text>
-              </Pressable>
-            ))}
-          </View>
         )}
         {lens === 'protocol' && !hidden && id !== 'phoenix' && (
           <Link press={() => onSelectApp(id)}>

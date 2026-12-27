@@ -1,7 +1,7 @@
 import type { Snapshot } from '../trade/review';
 type Capabilities = { capabilities: { withdrawCollateral?: { immediate: boolean } } };
 type Amount = { ui: string };
-type Trigger = {
+export type Trigger = {
   status: string;
   takeProfitId?: string;
   stopLossId?: string;

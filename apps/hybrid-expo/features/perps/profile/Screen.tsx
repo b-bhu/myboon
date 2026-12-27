@@ -25,7 +25,7 @@ import { useConnectionSheet } from '@/features/wallet/components/useConnectionSh
 import type { MovePrefill } from '@/features/wallet/move-prefill';
 import type { Snapshot } from '../trade/review';
 import { account, useRead, useMarkets, useHistory, type Source } from './reads';
-import { totals, withdrawal, rows, type Position, type Listing } from './model';
+import { accountLifetime, renewAfter, totals, withdrawal, rows, type Position, type Listing } from './model';
 import { Note, Action, Stats, s, tone, usd, usePalette, mask, Palette, useSystemPalette } from './ui';
 import { History, Orders } from './Activity';
 import { reviewCandidate } from './exits';
@@ -209,8 +209,6 @@ function Risk({ values, hidden }: { values: ReturnType<typeof totals>; hidden: b
     </View>
   );
 }
-// Match the fresh mark window. Snapshot slots only bound age at the server.
-const accountLifetime = 30000;
 const tabs = ['Positions', 'Open orders', 'History'];
 function Profile({
   owner,
@@ -296,7 +294,7 @@ function Profile({
   }, []);
   const stickyHeight = useRef(49);
   // Renew before expiry so a normal background read never blanks a valid snapshot.
-  const due = read.at !== undefined && (now - read.at >= 20000 || expired);
+  const due = read.at !== undefined && (now - read.at >= renewAfter || expired);
   const previousEnabled = useRef(enabled);
   useEffect(() => {
     // Enabling useRead already starts a request in its layout effect.

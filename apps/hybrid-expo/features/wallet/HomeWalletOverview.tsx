@@ -536,7 +536,9 @@ export function HomeWalletOverview({
       compactProgress,
     ],
   );
+  const [detailEpoch, refreshDetails] = useState(0);
   const retryWalletData = useCallback(() => {
+    refreshDetails((n) => n + 1);
     walletSummary.retry();
     holdingsRead.retry();
   }, [walletSummary, holdingsRead]);
@@ -569,6 +571,7 @@ export function HomeWalletOverview({
     jumpTo(nextIsHoldings ? holdingsOffset.value : 0);
   }, [holdingsInView, holdingsOffset, jumpTo]);
   const holdingsPanel = useHoldings({
+    detailEpoch,
     profile,
     active,
     viewport,
@@ -693,7 +696,10 @@ export function HomeWalletOverview({
             <RefreshControl
               enabled={refreshAllowed}
               refreshing={walletRefreshing}
-              onRefresh={onWalletRefresh}
+              onRefresh={() => {
+                refreshDetails((n) => n + 1);
+                onWalletRefresh();
+              }}
               tintColor={color.gold}
             />
           }
