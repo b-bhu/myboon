@@ -113,7 +113,7 @@ function loadOverview(
     },
   ).outputText;
   const exports: { HomeWalletOverview?: React.ComponentType<RenderProps> } = {};
-  const navigation = { routes: [] as { pathname: string; params: Record<string, string> }[], focus: [] as number[] };
+  const navigation = { focused: true, routes: [] as { pathname: string; params: Record<string, string> }[], focus: [] as number[] };
   const frames = new Set<() => void>();
   const launcher = {};
   runInNewContext(ts.transpileModule(
@@ -123,6 +123,7 @@ function loadOverview(
     exports: launcher,
     require: (id: string) => ({
       react: React,
+      "@react-navigation/native": { useNavigation: () => ({ isFocused: () => navigation.focused }) },
       "expo-router": { useRouter: () => ({ push: (route: typeof navigation.routes[number]) => navigation.routes.push(route) }) },
       "react-native": {
         Platform: { OS: "android" }, findNodeHandle: (node: number) => node,
@@ -1373,6 +1374,84 @@ test("accepted Profile owns navigation until blur, rejected Profile leaves Walle
   }
 });
 
+for (const origin of ["profile", "liquidity"]) {
+  test(origin + " releases a rejected push and only abandons its own focused, unacknowledged visit", () => {
+    const l = mountWallet();
+    const latest = () => l.holdingsRenders.at(-1)!;
+    const launcher = () => latest().profile as {
+      open: (origin: string) => void; isOpening: () => boolean; preserve: boolean;
+    };
+    const refresh = () => l.tree.root.findByType(l.AnimatedScrollView).props.refreshControl.props.onRefresh;
+    const begin = () => {
+      if (origin === "profile") {
+        act(() => launcher().open("orders"));
+        return;
+      }
+      const asset = () => latest().assetActions as {
+        select: (next: object | null) => void;
+        openLiquidity: (push: () => void) => void;
+      };
+      act(() => asset().select({ venue: "meteora", liquidity: true }));
+      act(() => {
+        asset().select(null);
+        asset().openLiquidity(() => l.navigation.routes.push({ pathname: "/markets/meteora/positions", params: {} }));
+      });
+    };
+
+    const push = l.navigation.routes.push;
+    let attempts = 0;
+    l.navigation.routes.push = () => { attempts++; throw new Error("navigation unavailable"); };
+    begin();
+    assert.equal(attempts, 1);
+    assert.equal(launcher().isOpening(), false);
+    assert.equal(launcher().preserve, false);
+    act(() => l.dock().onSelect("receive"));
+    assert.equal(l.dock().mode, "receive");
+    l.back();
+
+    l.navigation.routes.push = () => { attempts++; return 0; };
+    begin();
+    assert.equal(attempts, 2);
+    assert.equal(launcher().isOpening(), true);
+    const oldRefresh = refresh();
+    act(l.flush);
+    l.update();
+    act(() => l.dock().onSelect("send"));
+    assert.equal(l.dock().mode, null, "a delayed push still owns the transition");
+    l.navigation.focused = false;
+    l.back(false);
+    assert.equal(launcher().isOpening(), true);
+    l.navigation.focused = true;
+    l.back();
+    assert.equal(launcher().isOpening(), false);
+    l.back(false);
+
+    begin();
+    act(oldRefresh);
+    assert.equal(launcher().isOpening(), true, "a retired refresh cannot release a successor");
+    act(refresh());
+    assert.equal(launcher().isOpening(), false);
+    assert.equal(l.navigation.routes.length, 0);
+
+    l.navigation.routes.push = push;
+    begin();
+    assert.equal(l.navigation.routes.length, 1);
+    const lateRefresh = refresh();
+    l.update({ active: false });
+    act(lateRefresh);
+    l.update();
+    act(l.flush);
+    assert.equal(l.scrollCalls.length, 1, "only the successful visit can restore");
+    act(() => l.dock().onSelect("move"));
+    act(() => l.move().onBusyChange(true));
+    act(lateRefresh);
+    l.back();
+    assert.equal(l.dock().locked, true);
+    act(() => l.move().onBusyChange(false));
+    l.close();
+  });
+}
+
 test("hardware Back during a switch consumes the press without closing the successor", () => {
   const l = mountWallet();
   l.back(false);
@@ -1978,14 +2057,14 @@ test("LP management preserves the asset anchor only for its originating session"
   const last = () => l.holdingsRenders.at(-1)!;
   const actions = () => last().assetActions as {
     select: (next: object | null) => void;
-    rememberLiquidity: () => void;
+    openLiquidity: (push: () => void) => void;
   };
   act(() => { tree = create(render()); });
   const visit = () => {
     act(() => actions().select({venue:'meteora'}));
     act(() => {
       actions().select(null);
-      actions().rememberLiquidity();
+      actions().openLiquidity(() => {});
     });
     update({active:false});
     assert.equal(last().reset,false);

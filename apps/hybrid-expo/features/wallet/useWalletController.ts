@@ -242,7 +242,8 @@ export function useWalletController({
     else open(portfolio);
   }
   function dismiss(assetClose?: () => void, back = false) {
-    if (!currentFrame() || live.current.surface.kind === 'portfolio') return false;
+    if (!currentFrame()) return false;
+    if (live.current.surface.kind === 'portfolio') return back && profile.abandonOpening();
     // A replacement has been accepted, but its handlers have not committed.
     // Consume hardware Back without forwarding the retired panel's callbacks.
     if (live.current.id !== id) return back;

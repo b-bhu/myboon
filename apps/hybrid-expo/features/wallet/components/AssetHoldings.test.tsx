@@ -210,7 +210,7 @@ function load(initial: Input = {}, protocol = false) {
         owner,
         solanaConnected: true,
         active,
-        rememberLiquidity: () => opened.push('liquidity'),
+        openLiquidity: (push) => { opened.push('liquidity'); push(); },
         move: (item) => { select(null); wallets.push(item); },
         swap: (key) => { select(null); swaps.push(key); },
         transfer: (m) => { select(null); transfers.push(m); },

@@ -66,7 +66,7 @@ test('Wallet Profile route selects once, survives refresh and isolates late acco
   };
   const routes = {
     'expo-router': { useLocalSearchParams: () => params, useRouter: () => router },
-    '@react-navigation/native': { useIsFocused: () => focused },
+    '@react-navigation/native': { useIsFocused: () => focused, useNavigation: () => ({ isFocused: () => focused }) },
   };
   const launcher = load('launcher.ts', routes) as unknown as typeof import('./launcher');
   let launch!: (origin: 'orders' | 'positions' | 'asset') => void;

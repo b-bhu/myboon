@@ -67,7 +67,7 @@ async function harness(make: (key: string) => Account = fixture, fail = false) {
     'react-native': native,
     '@/theme': { tokens, semantic },
     'expo-router': { useRouter: () => ({ push: (v: unknown) => pushes.push(v) }) },
-    '@react-navigation/native': {},
+    '@react-navigation/native': { useNavigation: () => ({ isFocused: () => active }) },
     '@myboon/shared/wallet-summary': summary,
     '@/features/swap/swap.theme': { swapTheme: { positive: 'green', error: 'red', dim: 'muted' } },
     '@/components/TokenIcon': { TokenIcon: 'TokenIcon' },

@@ -30,7 +30,7 @@ export type AssetActions = {
   solanaConnected: boolean;
   swap: (mint: string) => void;
   move: (item: Holding) => void;
-  rememberLiquidity: () => void;
+  openLiquidity: (push: () => void) => void;
   transfer: (mode: 'send' | 'receive') => void;
 };
 type Props = SourceContext & {
@@ -160,11 +160,10 @@ export function useAssetTray(props: Props) {
       !change(null)
     )
       return;
-    actions.rememberLiquidity();
-    router.push({
+    actions.openLiquidity(() => router.push({
       pathname: '/markets/meteora/positions',
       params: { poolAddress, positionAddress, action: 'manage' },
-    });
+    }));
   };
 
   const liquidity = selection.liquidity && group?.id === 'meteora';

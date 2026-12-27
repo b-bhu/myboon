@@ -333,8 +333,8 @@ export function HomeWalletOverview({
       swap: controller.openSwap,
       move: controller.moveHolding,
       transfer: selectMode,
-      rememberLiquidity: () => {
-        if (asset && controller.currentFrame()) profile.rememberLiquidity();
+      openLiquidity: (push) => {
+        if (asset && controller.currentFrame()) profile.openLiquidity(push);
       },
     },
     renderTokens: (items, open, allocation) => (
@@ -406,6 +406,8 @@ export function HomeWalletOverview({
               enabled={refreshAllowed}
               refreshing={walletRefreshing}
               onRefresh={() => {
+                if (!controller.currentFrame()) return;
+                profile.abandonOpening();
                 refreshDetails((n) => n + 1);
                 onWalletRefresh();
               }}
