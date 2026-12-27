@@ -1335,6 +1335,163 @@ function mountWallet(extra: RenderProps = {}) {
   };
 }
 
+test("accepted Profile owns navigation until blur, rejected Profile leaves Wallet available", () => {
+  for (const batched of [true, false]) {
+    const l = mountWallet();
+    const scroll = l.tree.root.findByType(l.AnimatedScrollView);
+    act(() => scroll.props.onScroll({nativeEvent: {contentOffset: {y: 345}}}));
+    const launch = () => l.holdings().onOpenMove({ from: "phoenix" });
+    const profile = () => l.holdingsRenders.at(-1)!.profile as {
+      open: (kind: string) => void; orders: { current: number | null }; preserve: boolean;
+    };
+    profile().orders.current = 17;
+    act(() => {
+      profile().open("orders");
+      if (batched) launch();
+    });
+    if (!batched) act(launch);
+    assert.equal(l.dock().mode, null);
+    act(() => l.dock().onSelect("receive"));
+    l.update({ openApp: "swap" });
+    assert.equal(l.navigation.routes.length, 1);
+    assert.equal(l.dock().mode, null);
+    assert.equal(profile().preserve, true);
+    l.update({ active: false });
+    l.update();
+    act(l.flush);
+    assert.equal(l.scrollCalls.length, 1);
+    assert.equal((l.scrollCalls[0][0] as { y: number }).y, 345);
+    assert.deepEqual(l.navigation.focus, [17]);
+    l.update({ hidden: true });
+    act(() => {
+      profile().open("orders");
+      launch();
+    });
+    assert.equal(l.navigation.routes.length, 1);
+    assert.equal(l.dock().mode, "move");
+    l.close();
+  }
+});
+
+test("hardware Back during a switch consumes the press without closing the successor", () => {
+  const l = mountWallet();
+  l.back(false);
+  for (const destination of ["move", "swap"]) {
+    act(() => {
+      l.dock().onSelect("receive");
+      assert.equal(l.pressBack(), true);
+    });
+    const stale = l.tray().onDismiss;
+    act(() => {
+      l.dock().onSelect(destination);
+      stale();
+      assert.equal(l.pressBack(), true);
+    });
+    assert.equal(l.dock().mode, destination);
+    l.back();
+    l.back(false);
+  }
+  l.update({ active: false });
+  l.back(false);
+  l.close();
+});
+
+test("Home keeps protected Move across deposit resolution and retires it on owner change", () => {
+  // Mount the actual parent so the React key and the controller both participate.
+  const l = loadOverview();
+  const wallet = { connected: true, address: "solana-a", sessionKey: "session-a" };
+  const evm = { address: "evm-a" };
+  const poly = { isReady: false, polygonAddress: "evm-a", tradingAddress: "deposit-a" };
+  const defaults = overviewProps();
+  const params = { openApp: "wallet" };
+  const deps: RenderProps = {
+    react: React,
+    "react-native": {
+      Animated: { View: "Background", Value: class { interpolate() {} }, event() {} },
+      Platform: {OS: "android"}, View: "Container", Text: "Text", Pressable: "Pressable",
+      StyleSheet: {create: (styles: unknown) => styles}, useWindowDimensions: () => ({fontScale: 1}),
+    },
+    "react-native-reanimated": {
+      __esModule: true, default: { View: "Motion" }, useAnimatedStyle: () => ({}),
+      useSharedValue: (value: number) => React.useRef({ value }).current,
+    },
+    "react-native-keyboard-controller": {KeyboardAvoidingView: "Home"},
+    "@expo/vector-icons/MaterialIcons": "Icon",
+    "expo-router": {
+      useRouter: () => ({setParams: (next: object) => Object.assign(params, next)}),
+      useLocalSearchParams: () => params,
+    },
+    "@react-navigation/native": {useIsFocused: () => true},
+    "expo-status-bar": {StatusBar: "Status"},
+    "react-native-safe-area-context": {useSafeAreaInsets: () => ({top: 0, bottom: 0})},
+    "@/components/AppTopBar": {AppTopBarLogo: "Logo"},
+    "@/components/AvatarTrigger": {AvatarTrigger: "Avatar"},
+    "./components/AppsLanding": {AppsLanding: "Apps"},
+    "@/features/home/components/HomeFeedOverview": {HomeFeedOverview: "Feed"},
+    "@/features/home/components/HomeNavigation": {HomeNavigation: "Navigation"},
+    "@/features/wallet/HomeWalletOverview": { HomeWalletOverview: l.Overview },
+    "@/features/wallet/WalletSecondarySheet": {WalletSecondarySheet: "Sheet"},
+    "@/features/wallet/wallet-visibility": {useBalancePrivacy: () => [false, () => {}]},
+    "@/features/wallet/dormantBalance": {findFundedDormantChains: () => [], observeChains: () => []},
+    "@/features/wallet/wallet-summary-evm": require("./wallet-summary-evm"),
+    "@/features/wallet/value-history": {compactBalanceLabel: () => "Balance"},
+    "@/features/wallet/wallet.totals": {computeSolanaChainTotal: () => null, portfolioScope: () => ({
+      sources: defaults.walletSources, totals: defaults.walletTotals,
+    })},
+    "@/features/wallet/WalletSheetProvider": {useWalletSheet: () => ({isOpen: false})},
+    "@/features/wallet/useEvmBalance": {useEvmBalance: () => ({})},
+    "@/features/wallet/useWalletSourcesFromSummary": {useWalletSourcesFromSummary: () => ({})},
+    "@/features/wallet/useWalletSummary": {useWalletSummary: () => defaults.walletSummary},
+    "@/hooks/usePolymarketWallet": {usePolymarketWallet: () => poly},
+    "@/features/chain/activation": {activeChains: () => ["solana","evm"], useChainActivation: () => ({})},
+    "@/features/chain/usePrivyEvmWallet": {usePrivyEvmWallet: () => evm},
+    "@/hooks/useWallet": {useWallet: () => wallet},
+    "@/theme": {semantic: {text: {}}, tokens: {colors: {}, spacing: {}}},
+  };
+  const home = {} as {default: React.ComponentType};
+  runInNewContext(ts.transpileModule(
+    readFileSync(new URL("../home/HomeScreen.tsx", import.meta.url), "utf8"),
+    {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.React, esModuleInterop: true}},
+  ).outputText, {exports: home, React, require: (name: string) => deps[name]});
+  let tree!: ReactTestRenderer;
+  const update = () => act(() => tree.update(React.createElement(home.default)));
+  act(() => { tree = create(React.createElement(home.default)); });
+  const dock = () => tree.root.findAllByType(l.ModeSwitchHost)[0].props;
+  const move = () => l.moveRenders.at(-1)!;
+  const request = {from: "phoenix"};
+  act(() => (l.holdingsRenders.at(-1)!.onOpenMove as (value: object) => void)(request));
+  const original = move();
+  const preview = l.overviewRenders.at(-1)!.onPreviewChange as (node: string) => void;
+  act(() => preview("Previous balance"));
+  const above = () => tree.root.findByType(l.ActionTrayHost).props.above;
+  assert.equal(above(), "Previous balance");
+  act(() => (original.onBusyChange as (value: boolean) => void)(true));
+  for (const deposit of ["deposit-a", "deposit-b", null]) {
+    poly.isReady = !!deposit;
+    poly.tradingAddress = deposit ?? "";
+    update();
+    act(() => dock().onSelect("send"));
+    assert.equal(dock().mode, "move");
+    assert.equal(dock().locked, true);
+    assert.equal(move().instance, original.instance);
+    assert.equal(move().prefill, request);
+    assert.equal(move().evmAddress, deposit);
+    assert.equal(above(), null);
+    assert.equal(l.holdingsReads.at(-1)![0], "solana-a|" + (deposit ?? ""));
+  }
+  evm.address = "evm-b";
+  update();
+  assert.equal(dock().mode, null);
+  assert.equal(dock().locked, false);
+  act(() => dock().onSelect("receive"));
+  assert.equal(dock().mode, "receive");
+  wallet.address = "solana-b";
+  update();
+  assert.equal(dock().mode, null);
+  act(() => tree.unmount());
+});
+
 test("consumed launch, dock and close cannot replace an active Move, even in a batch", () => {
   for (const batched of [true, false]) {
     const l = mountWallet();

@@ -44,6 +44,7 @@ export function useWalletProfileLauncher({
   active,
   selected,
   blocked,
+  handoff = false,
   hidden,
   offset,
   scrollTo,
@@ -52,6 +53,7 @@ export function useWalletProfileLauncher({
   active: boolean;
   selected: boolean;
   blocked: boolean;
+  handoff?: boolean;
   hidden: boolean;
   offset: () => number;
   scrollTo: (offset: number) => void;
@@ -68,7 +70,9 @@ export function useWalletProfileLauncher({
   const release = useCallback(() => {
     anchor.current = null;
   }, []);
-  const valid = selected && !blocked;
+  // A successful push takes ownership immediately, before navigation blurs Home.
+  const isOpening = () => pending.current && !blurred.current;
+  const valid = selected && !blocked && (!handoff || (active && isOpening()));
   const preserve = valid && visit?.identity === identity;
 
   useLayoutEffect(() => {
@@ -136,6 +140,7 @@ export function useWalletProfileLauncher({
       setVisit({ identity, origin: 'liquidity', offset: offset() });
     },
     preserve,
+    isOpening,
     abandoned: !!visit && !preserve,
     release,
     // Late holdings/summary reads can change the scrollable height on return.

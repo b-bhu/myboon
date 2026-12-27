@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { BackHandler, Keyboard, Platform, type TextInput, type View } from 'react-native';
 import type { Holding, WalletHoldings } from '@myboon/shared/wallet-summary';
+import { useWalletProfileLauncher } from '@/features/perps/profile/launcher';
 import { openAppSelect } from '@/features/home/open-app-param';
 import type { AssetSelection } from './components/AssetTray';
 import type { SwapPrefill, WalletChartSelection } from './WalletActionPanel';
@@ -54,6 +55,9 @@ type Options = {
   account: string;
   active: boolean;
   walletSelected: boolean;
+  hidden: boolean;
+  offset: () => number;
+  scrollTo: (offset: number) => void;
   holdings?: WalletHoldings;
   amountFieldRef: RefObject<TextInput | null>;
   prefillMint?: string;
@@ -63,7 +67,7 @@ type Options = {
 };
 
 export function useWalletController({
-  owner, account, active, walletSelected, holdings, amountFieldRef,
+  owner, account, active, walletSelected, holdings, amountFieldRef, hidden, offset, scrollTo,
   prefillMint, openApp, onPrefillHandled, onOpenAppHandled,
 }: Options) {
   // A callback can run before React renders the preceding event. Publish the same
@@ -137,6 +141,12 @@ export function useWalletController({
   const handled = useRef<{ mint?: string; app?: string }>({});
   const routePending = !!((prefillMint && handled.current.mint !== prefillMint) || (recognized && handled.current.app !== recognized));
 
+  const profile = useWalletProfileLauncher({
+    identity: account, active, selected: walletSelected, hidden, offset, scrollTo,
+    blocked: surface.kind !== 'portfolio',
+    handoff: routePending,
+  });
+
   useLayoutEffect(() => {
     const mint = handled.current.mint !== prefillMint ? prefillMint : undefined;
     const destination = handled.current.app !== recognized ? recognized : undefined;
@@ -147,7 +157,7 @@ export function useWalletController({
       const next = destination === 'wallet' ? portfolio
         : destination && destination !== 'swap' ? { kind: 'app' as const, app: destination }
         : swap(mint);
-      if (transition(next, !active)) origin.current = {};
+      if (!profile.isOpening() && transition(next, !active)) origin.current = {};
       if (mint) onPrefillHandled?.();
       if (destination) onOpenAppHandled?.();
       return;
@@ -177,7 +187,7 @@ export function useWalletController({
     return foreground && mounted.current === frame;
   }
   function current() {
-    return currentFrame() && live.current.id === id;
+    return currentFrame() && live.current.id === id && !profile.isOpening();
   }
   function open(next: Surface) {
     return current() && transition(next);
@@ -232,7 +242,10 @@ export function useWalletController({
     else open(portfolio);
   }
   function dismiss(assetClose?: () => void, back = false) {
-    if (!current()) return false;
+    if (!currentFrame() || live.current.surface.kind === 'portfolio') return false;
+    // A replacement has been accepted, but its handlers have not committed.
+    // Consume hardware Back without forwarding the retired panel's callbacks.
+    if (live.current.id !== id) return back;
     const { picker, entry, busy } = live.current;
     if (Keyboard.isVisible() && (back || picker)) Keyboard.dismiss();
     else if (picker || (back && entry)) dismissEntry();
@@ -244,7 +257,7 @@ export function useWalletController({
   }
 
   return {
-    ...state, app, token, panel, gripRef, current, currentFrame, routePending, replaced, foreground, previewing,
+    ...state, app, token, panel, profile, gripRef, current, currentFrame, routePending, replaced, foreground, previewing,
     mode: surface.kind === 'action' || surface.kind === 'preview' ? surface.mode : null,
     selectedHolding: surface.kind === 'holding' ? holding : null,
     spotAssetKey: token ? holding?.assetKey : null,

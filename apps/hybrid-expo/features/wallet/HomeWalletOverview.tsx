@@ -27,7 +27,6 @@ import { MovePanel } from "@/features/wallet/components/MovePanel";
 import type { PortfolioBalance } from "./value-history";
 import { PortfolioOverview } from "@/features/wallet/components/PortfolioOverview";
 import { useHoldings } from "@/features/wallet/components/Holdings";
-import { useWalletProfileLauncher } from "@/features/perps/profile/launcher";
 
 import { useWalletRead } from "@/features/wallet/components/WalletRead";
 import { ChainRow } from "@/features/wallet/components/ChainRow";
@@ -199,13 +198,17 @@ export function HomeWalletOverview({
 
   const owner = JSON.stringify([solanaAddress, chainAddress("evm"), walletSessionKey]);
   const account = JSON.stringify([owner, summaryEvm]);
+  const scrollToHolding = useCallback((offset: number) => {
+    accountScrollRef.current?.scrollTo({ y: Math.max(0, holdingsOffset.value + offset), animated: false });
+  }, [holdingsOffset]);
   const controller = useWalletController({
+    hidden, offset: () => portfolioScroll.value - holdingsOffset.value, scrollTo: scrollToHolding,
     owner, account, active, walletSelected, holdings: holdingsRead.data, amountFieldRef,
     prefillMint, onPrefillHandled, openApp, onOpenAppHandled,
   });
   const {
     id, mode, previewing, app, asset, panel, entry, searching, busy: tradeBusy,
-    selectedHolding, gripRef, selectMode, openHolding, openMove, foreground,
+    selectedHolding, profile, gripRef, selectMode, openHolding, openMove, foreground,
   } = controller;
   const entering = entry === "amount";
   const actionCovered = !!mode || !!app || !!selectedHolding;
@@ -227,8 +230,8 @@ export function HomeWalletOverview({
     onWalletEntry?.(!foreground ? null : entering ? "amount" : nativeKeyboard ? "search" : null);
   }, [foreground, mode, entering, entry, searching, onWalletEntry]);
 
-  const previewScope = JSON.stringify([account, hidden]);
-  const [savedPreview, setPreview] = useState<{ scope: string; node: ReactNode } | null>(null);
+  const previewScope = useMemo(() => ({ account, hidden }), [account, hidden]);
+  const [savedPreview, setPreview] = useState<{ scope: typeof previewScope; node: ReactNode } | null>(null);
   const savePreview = useCallback((node: ReactNode) => {
     setPreview({ scope: previewScope, node });
   }, [previewScope]);
@@ -270,18 +273,6 @@ export function HomeWalletOverview({
     walletSummary.retry();
     holdingsRead.retry();
   }, [walletSummary, holdingsRead]);
-  const scrollToHolding = useCallback((offset: number) => {
-    accountScrollRef.current?.scrollTo({ y: Math.max(0, holdingsOffset.value + offset), animated: false });
-  }, [holdingsOffset]);
-  const profile = useWalletProfileLauncher({
-    identity: account,
-    active,
-    selected: walletSelected,
-    blocked: actionCovered || !!asset || controller.routePending,
-    hidden,
-    offset: () => portfolioScroll.value - holdingsOffset.value,
-    scrollTo: scrollToHolding,
-  });
   const { heading } = profile;
   const { restoreTarget: focus } = controller;
   const restoreTarget = useMemo(() => ({
@@ -363,7 +354,7 @@ export function HomeWalletOverview({
   const assetTray = holdingsPanel.assetTray;
   const covered = actionCovered || !!assetTray;
   const assetBack = assetTray?.back ?? assetTray?.dismiss;
-  useWalletBack(foreground && covered, () => controller.dismiss(assetBack, true));
+  useWalletBack(foreground, () => controller.dismiss(assetBack, true));
   useEffect(() => {
     onCoverChange?.(covered);
   }, [onCoverChange, covered]);
