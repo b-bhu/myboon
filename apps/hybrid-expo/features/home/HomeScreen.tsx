@@ -80,7 +80,6 @@ export default function HomeScreen() {
   // Restores the single mobile-owned SecureClient for previously enabled
   // accounts, so app restarts do not depend on an API-held trading session.
   const polymarket = usePolymarketWallet();
-  const { balanceUsd: evmBalanceUsd } = useEvmBalance(evm.address, polymarket.client);
   const { activation, activate } = useChainActivation();
   const connectSheet = useWalletSheet();
   const walletAddress = wallet.connected ? wallet.address : null;
@@ -91,8 +90,14 @@ export default function HomeScreen() {
   // until restored/enabled (server then answers Polymarket `not_connected`).
   // The owner address stays on `chainAddress`: chain row, Receive. Move's
   // balances read the summary, so Move takes `summaryEvm` too.
-  const summaryEvm = summaryEvmAddress(polymarket.isReady && evm.address &&
-    polymarket.polygonAddress?.toLowerCase()===evm.address.toLowerCase()?polymarket.tradingAddress:null);
+  const owner = evm.address?.trim().toLowerCase();
+  const summaryEvm = summaryEvmAddress(
+    polymarket.isReady && owner && polymarket.polygonAddress?.trim().toLowerCase() === owner
+      ? polymarket.tradingAddress
+      : null,
+  );
+  const { balanceUsd: evmBalanceUsd, refresh: refreshEvm } =
+    useEvmBalance(evm.address, polymarket.client, summaryEvm);
   // #1013: the one `useWalletSummary` call for Home and the Portfolio — the
   // result feeds the sources mapping below and travels down through
   // HomeWalletOverview to PortfolioSection, so pull-to-refresh and any Retry
@@ -124,10 +129,12 @@ export default function HomeScreen() {
     // The summary is one server call for every app: pull-to-refresh and a
     // per-app retry are the same refetch (#912).
     retryWalletSummary();
+    // The chain row reads collateral directly through the mobile client.
+    refreshEvm();
     // Purely visual — this just gives the pull a brief acknowledgement rather
     // than tracking the summary fetch's settle.
     setTimeout(() => setWalletRefreshing(false), 700);
-  }, [retryWalletSummary]);
+  }, [retryWalletSummary, refreshEvm]);
 
   const handleMarketAppPress = useCallback((route: CatalogEntry['route']) => {
     if (route === 'swap') {
@@ -179,9 +186,7 @@ export default function HomeScreen() {
    * `evm.isProvisioned` are already read above for rendering. Nothing on this
    * path calls `create()`, so checking cannot itself provision a chain.
    *
-   * EVM's balance is null because no client-side EVM balance source exists yet
-   * (#261), so an EVM entry can never qualify today — a fabricated zero would
-   * assert the funded case away rather than detect it. Solana works.
+   * Only a measured balance for the current owner can trigger this notice.
    */
   const fundedDormantChains = useMemo(
     () =>
@@ -345,6 +350,8 @@ export default function HomeScreen() {
           legacyFunded={projection.legacyFunded}
           resolving={!summaryEvm && polymarket.isLoading} onWalletEntry={setEntry}
           active={walletSectionVisible}
+          walletSelected={destination === 'wallet' && !activityOpen && !notificationsOpen && !connectSheet.isOpen}
+          walletSessionKey={wallet.sessionKey}
           surfaceVersion={surfaceVersion}
           chains={displayChains}
           chainAddress={chainAddress}

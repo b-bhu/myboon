@@ -9,6 +9,7 @@ import type {
   WalletSummary,
 } from '@myboon/shared/wallet-summary';
 import type { MovePrefill } from '../move-prefill';
+import type { WalletProfileLauncher } from '@/features/perps/profile/launcher';
 import type { WalletProtocolId } from '../wallet.types';
 import { swapTheme as c } from '@/features/swap/swap.theme';
 import { assetOwnership, units, type Asset, type Contribution } from '../asset-ownership';
@@ -38,6 +39,7 @@ const percent = (part: string, total: string) => {
 };
 
 type Props = {
+  profile: WalletProfileLauncher;
   summary: WalletSummary | null;
   holdings: WalletHoldings | null;
   positions: WalletMeteoraPosition[] | null;
@@ -58,6 +60,7 @@ type Props = {
 };
 
 export function AssetHoldings({
+  profile,
   summary,
   holdings,
   positions,
@@ -312,9 +315,23 @@ export function AssetHoldings({
           <Text style={h.label}>Open positions</Text>
           {positionResiduals.map((residual, index) => (
             <View key={index} style={h.row}>
-              <Link press={() => onOpenApp(residual.id)}>
-                {sourceLabel[residual.id] + ' · ' + residual.reason + ' ↗'}
-              </Link>
+              {residual.id === 'phoenix' ? (
+                <Pressable
+                  ref={profile.asset}
+                  accessibilityRole="button"
+                  accessibilityLabel={'Phoenix positions · ' + residual.reason}
+                  onPress={() => profile.open('asset')}
+                  style={({ pressed }) => ({
+                    minHeight: 44, maxWidth: '100%', justifyContent: 'center', opacity: pressed ? 0.6 : 1,
+                  })}
+                >
+                  <Text style={h.link}>{'Phoenix · ' + residual.reason + ' ↗'}</Text>
+                </Pressable>
+              ) : (
+                <Link press={() => onOpenApp(residual.id)}>
+                  {sourceLabel[residual.id] + ' · ' + residual.reason + ' ↗'}
+                </Link>
+              )}
               <Pressable
                 accessibilityRole="button"
                 disabled={hidden || !residual.usd}

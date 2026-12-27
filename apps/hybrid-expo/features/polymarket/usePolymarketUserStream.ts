@@ -111,27 +111,31 @@ export function applyPolymarketUserEvent(openOrders: OpenOrder[], rawEvent: unkn
   if (event.type === 'order') {
     const id = typeof payload.id === 'string' ? payload.id : null;
     if (!id) return openOrders;
-    if (payload.orderEventType === 'CANCELLATION') {
+    const status = typeof payload.status === 'string' ? payload.status : 'live';
+    if (payload.orderEventType === 'CANCELLATION' || status === 'INVALID' || status === 'MATCHED'
+      || status === 'CANCELED' || status.startsWith('CANCELED_')) {
       return openOrders.filter((order) => order.id !== id);
     }
     const current = openOrders.find((order) => order.id === id);
+    // Delayed updates must not recreate a completed order. Placement events
+    // and the authoritative REST refresh introduce new open rows.
+    if (!current && payload.orderEventType === 'UPDATE') return openOrders;
     const next: OpenOrder = {
       id,
-      status: typeof payload.status === 'string' ? payload.status : 'live',
-      market: typeof payload.market === 'string' ? payload.market : '',
-      asset_id: typeof payload.tokenId === 'string' ? payload.tokenId : '',
+      status,
+      market: typeof payload.conditionId === 'string' ? payload.conditionId : current?.market ?? '',
+      asset_id: typeof payload.assetId === 'string' ? payload.assetId : current?.asset_id ?? '',
       side: typeof payload.side === 'string' ? payload.side : '',
       original_size: String(payload.originalSize ?? '0'),
-      size_matched: String(payload.sizeMatched ?? '0'),
+      size_matched: current && eventNumber(current.size_matched) > eventNumber(payload.sizeMatched)
+        ? current.size_matched : String(payload.sizeMatched ?? '0'),
       price: String(payload.price ?? '0'),
       outcome: typeof payload.outcome === 'string' ? payload.outcome : '',
       created_at: typeof payload.createdAt === 'string'
         ? Date.parse(payload.createdAt)
         : eventNumber(payload.timestamp),
       order_type: typeof payload.orderType === 'string' ? payload.orderType : 'GTC',
-      associate_trades: Array.isArray(payload.associateTrades)
-        ? payload.associateTrades.filter((trade): trade is string => typeof trade === 'string')
-        : current?.associate_trades ?? [],
+      streamFills: current?.streamFills,
     };
     const remaining = eventNumber(next.original_size) - eventNumber(next.size_matched);
     if (remaining <= 0) return openOrders.filter((order) => order.id !== id);
@@ -140,6 +144,8 @@ export function applyPolymarketUserEvent(openOrders: OpenOrder[], rawEvent: unkn
 
   if (event.type === 'trade') {
     const tradeId = typeof payload.id === 'string' ? payload.id : null;
+    // The SDK prefixes trade statuses, while the wire payload can omit it.
+    if (!tradeId || payload.status === 'TRADE_STATUS_FAILED' || payload.status === 'FAILED') return openOrders;
     const fills = new Map<string, number>();
     if (typeof payload.takerOrderId === 'string') {
       fills.set(payload.takerOrderId, eventNumber(payload.size));
@@ -154,14 +160,18 @@ export function applyPolymarketUserEvent(openOrders: OpenOrder[], rawEvent: unkn
     return openOrders
       .map((order) => {
         const fill = fills.get(order.id);
-        if (!fill) return order;
-        if (tradeId && order.associate_trades?.includes(tradeId)) return order;
+        if (!fill || fill < 0 || order.streamFills?.has(tradeId)) return order;
+        // A REST snapshot / order update can already include this fill. With
+        // associate_trades now optional, the two counts are lower bounds, not
+        // additive. The existing trade listeners also refresh REST.
+        const streamFills = new Map(order.streamFills);
+        streamFills.set(tradeId, fill);
+        let observed = 0;
+        for (const size of streamFills.values()) observed += size;
         return {
           ...order,
-          size_matched: String(eventNumber(order.size_matched) + fill),
-          associate_trades: tradeId
-            ? [...(order.associate_trades ?? []), tradeId]
-            : order.associate_trades,
+          size_matched: observed > eventNumber(order.size_matched) ? String(observed) : order.size_matched,
+          streamFills,
         };
       })
       .filter((order) => eventNumber(order.size_matched) < eventNumber(order.original_size));
