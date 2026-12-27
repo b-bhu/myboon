@@ -29,7 +29,7 @@ const B: SwapToken = {
 };
 const OTHER: SwapToken = { address: 'mint-c', symbol: 'CCC', name: 'Gamma Asset', decimals: 6 };
 
-function load() {
+function load(handled = false) {
   const outputText = ts.transpileModule(
     readFileSync(new URL('./WalletTokenPicker.tsx', import.meta.url), 'utf8'),
     {
@@ -71,6 +71,7 @@ function load() {
   const fade: object = new Proxy({}, { get: () => () => fade });
   const mocks: Record<string, unknown> = {
     react: React,
+    '@/components/ui/ActionTray': { TrayBackHandledByParent: React.createContext(handled) },
     'react-native': {
       useWindowDimensions: () => ({ width: 390, height: 844 }),
       BackHandler: {
@@ -237,6 +238,14 @@ test('cancel and release outside restore the prior chart without changing the dr
   assert.deepEqual(picker.selected, []);
   assert.equal(picker.previews.at(-1), A.address);
   assert.equal(picker.scroll().props.scrollEnabled, true);
+});
+
+test('a Wallet-owned picker leaves hardware Back with the controller', () => {
+  const picker = load(true);
+  picker.mount();
+  assert.equal(picker.back(), false);
+  assert.equal(picker.cancelCount(), 0);
+  act(() => picker.tree().unmount());
 });
 
 test('Back dismisses search keyboard first, then closes the picker without changing the draft', () => {

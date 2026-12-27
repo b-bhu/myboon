@@ -211,9 +211,9 @@ function load(initial: Input = {}, protocol = false) {
         solanaConnected: true,
         active,
         rememberLiquidity: () => opened.push('liquidity'),
-        move: (item) => wallets.push(item),
-        swap: (key) => swaps.push(key),
-        transfer: (m) => transfers.push(m),
+        move: (item) => { select(null); wallets.push(item); },
+        swap: (key) => { select(null); swaps.push(key); },
+        transfer: (m) => { select(null); transfers.push(m); },
       },
       identity: JSON.stringify([owner, deposit]),
       assets: model.assets,
@@ -226,7 +226,7 @@ function load(initial: Input = {}, protocol = false) {
       evm: deposit,
       summary: snapshot,
       colors: { spot: 'green', meteora: 'purple', phoenix: 'orange', polymarket: 'blue' },
-      openMove: (p) => moves.push(p),
+      openMove: (p) => { select(null); moves.push(p); },
       retry: () => retries++,
     });
     tray = panel.tray;
