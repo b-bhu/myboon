@@ -23,7 +23,7 @@
  * here (the old profile screen that also mounted it is retired under #1138).
  */
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -70,12 +70,14 @@ import { semantic } from '@/theme';
 
 export function PolymarketAppView({
   compact = false,
+  onCompactLoading,
   initialTab,
   solana,
   evm,
   onOpenMove,
 }: {
   compact?: boolean;
+  onCompactLoading?: (loading: boolean) => void;
   initialTab?: 'orders';
   solana: string | null;
   evm: string | null;
@@ -129,6 +131,9 @@ export function PolymarketAppView({
     isEnabled,
     onWalletReset: () => clearCashOutPositionRef.current(),
   });
+  useLayoutEffect(() => {
+    if (compact) onCompactLoading?.(portfolioLoading || refreshing);
+  }, [compact, onCompactLoading, portfolioLoading, refreshing]);
   const {
     accountState,
     connectSheet,

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { BackHandler, Keyboard, Platform, type TextInput, type View } from 'react-native';
 import type { Holding, WalletHoldings } from '@myboon/shared/wallet-summary';
-import { focusOrigin, useWalletProfileLauncher } from '@/features/perps/profile/launcher';
+import { useWalletProfileLauncher } from '@/features/perps/profile/launcher';
 import { openAppSelect } from '@/features/home/open-app-param';
 import type { AssetSelection } from './components/AssetTray';
 import type { SwapPrefill, WalletChartSelection } from './WalletActionPanel';
@@ -250,24 +250,9 @@ export function useWalletController({
       panel.onEntryChange(null);
     }
   }
-  // The sticky heading is still mounted even when a refresh removed the link.
-  const focusAfterOrders = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    if (focusAfterOrders.current !== id || !foreground || replaced || routePending) {
-      focusAfterOrders.current = null;
-      return;
-    }
-    const task = requestAnimationFrame(() => {
-      if (live.current.id === id && !profile.isOpening()) focusOrigin(profile.heading.current);
-      focusAfterOrders.current = null;
-    });
-    return () => cancelAnimationFrame(task);
-  }, [id, foreground, replaced, routePending, profile]);
   function pop() {
     if (token && app) open({ kind: 'app', app });
-    else if (open(portfolio) && surface.kind === 'app' && surface.polymarketTab) {
-      focusAfterOrders.current = live.current.id;
-    }
+    else open(portfolio);
   }
   function dismiss(assetClose?: () => void, back = false) {
     if (!currentFrame()) return false;

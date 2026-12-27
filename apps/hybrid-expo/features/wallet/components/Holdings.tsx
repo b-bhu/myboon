@@ -10,7 +10,7 @@ import Motion, {
 import { phoenixCash } from '../phoenix-cash';
 import { assetOwnership, spotProjection } from '../asset-ownership';
 import type { WalletProfileLauncher } from '@/features/perps/profile/launcher';
-import { useCallback, useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useState, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { Pressable, Text, View, StyleSheet } from 'react-native';
 import { SOLANA_MARK_SVG } from './ChainMarks';
 import { SvgXml } from 'react-native-svg';
@@ -70,7 +70,7 @@ type Props = {
   summaryState: UseWalletSummaryResult;
   holdings: WalletHoldings | null;
   hidden: boolean;
-  onSelectApp: (id: Id, tab?: 'orders') => void;
+  onSelectApp: (id: Id, tab?: 'orders', link?: RefObject<View | null>) => void;
   onOpenMove: (p: MovePrefill) => void;
   onToggle: () => void;
   renderTokens?: (
@@ -155,6 +155,8 @@ export function useHoldings(props: Props) {
   const identity = JSON.stringify([solana, evm?.toLowerCase()]);
   const [previousIdentity, setPreviousIdentity] = useState(identity);
   const [selected, expand] = useState<Id | null>(null);
+  const venueLink = useRef<View>(null);
+  const [compactLoading, setCompactLoading] = useState(false);
   // A reveal can coincide with replacement. Gate detail reads before the reset effect runs.
   const keepOrders = props.ordersOpen && selected === 'polymarket';
   const expanded = !props.reset && (identity === previousIdentity || keepOrders) ? selected : null;
@@ -438,7 +440,7 @@ export function useHoldings(props: Props) {
             <Text style={h.note}>Token details unavailable</Text>
           ))}
         {id === 'polymarket' && !!evm && (
-          <PolymarketAppView compact solana={solana} evm={evm} onOpenMove={onOpenMove} />
+          <PolymarketAppView compact onCompactLoading={setCompactLoading} solana={solana} evm={evm} onOpenMove={onOpenMove} />
         )}
         {id === 'phoenix' && (
           solana && props.assetActions.solanaConnected ? (
@@ -469,7 +471,7 @@ export function useHoldings(props: Props) {
           />
         )}
         {id !== 'phoenix' && (
-          <Link press={() => id === 'polymarket' ? onSelectApp(id, 'orders') : onSelectApp(id)}>
+          <Link buttonRef={venueLink} press={() => onSelectApp(id, id === 'polymarket' ? 'orders' : undefined, venueLink)}>
             {'Open ' +
               names[id] +
               (id === 'pacifica'
@@ -621,6 +623,9 @@ export function useHoldings(props: Props) {
   );
   return {
     header, body, assetTray, cancelReveal,
+    venue: active && !hidden && summary && lens === 'protocol' ? expanded : null,
+    venueLoading: loading || holdingsLoading || lp.loading || (lp.updating && !lp.delayed) ||
+      (!!expanded && refreshing.has(expanded)) || (expanded === 'polymarket' && !!evm && compactLoading),
     spotValues: spot?.values,
     spotLocked: stale.has('spot') || refreshing.has('spot') || !!spot?.mismatch || apps?.spot.status !== 'ok',
     clearPin,

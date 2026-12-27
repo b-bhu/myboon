@@ -1,5 +1,6 @@
 import { balanceRevealFor } from "./wallet-visibility";
 import { useWalletBack, useWalletController } from "./useWalletController";
+import { useVenueReturn } from "./useVenueReturn";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Pressable,
@@ -317,6 +318,10 @@ export function HomeWalletOverview({
     detailEpoch,
     profile: {
       ...profile,
+      release: () => {
+        profile.release();
+        venueReturn.release();
+      },
       open: (...args) => {
         if (controller.current()) profile.open(...args);
       },
@@ -353,9 +358,12 @@ export function HomeWalletOverview({
     holdingsLoading: holdingsRead.loading,
     holdingsError: holdingsRead.error ?? null,
     hidden,
-    onSelectApp: controller.openApp,
+    onSelectApp: (app, tab, link) => { venueReturn.open(app, tab, link); },
     onOpenMove: openMove,
-    onToggle: toggleHoldingsView,
+    onToggle: () => {
+      venueReturn.release();
+      toggleHoldingsView();
+    },
     onToken: openHolding,
     assetActions: {
       solanaConnected,
@@ -385,9 +393,17 @@ export function HomeWalletOverview({
     holdingsInView,
   });
   const { assetTray, cancelReveal } = holdingsPanel;
+  const venueReturn = useVenueReturn({
+    controller, venue: holdingsPanel.venue,
+    pending: walletRefreshing || holdingsPanel.venueLoading,
+    scroll: portfolioScroll, heading: holdingsOffset, viewport,
+    scrollTo: (y) => accountScrollRef.current?.scrollTo({ y, animated: false }),
+  });
   const covered = actionCovered || !!assetTray;
+  const releaseVenue = venueReturn.release;
   const releaseScroll = (beginDrag: boolean) => {
     if (!controller.currentFrame() || covered) return;
+    releaseVenue();
     releaseAnchor();
     if (beginDrag) aligningHoldings.value = false;
     cancelReveal();
@@ -418,13 +434,14 @@ export function HomeWalletOverview({
     if (!scrollToTopRef) return;
     scrollToTopRef.current = !foreground || covered ? null : () => {
       if (!controller.current()) return;
+      releaseVenue();
       cancelReveal();
       jumpTo(0);
     };
     return () => {
       scrollToTopRef.current = null;
     };
-  }, [scrollToTopRef, foreground, controller, covered, jumpTo, cancelReveal]);
+  }, [scrollToTopRef, foreground, controller, covered, jumpTo, cancelReveal, releaseVenue]);
   return (
     <View
       style={styles.wallet}
@@ -442,9 +459,14 @@ export function HomeWalletOverview({
       >
         <Animated.ScrollView
           ref={accountScrollRef}
+          innerViewRef={venueReturn.content}
           onTouchStart={() => releaseScroll(false)}
           onScrollBeginDrag={() => releaseScroll(true)}
-          onContentSizeChange={profile.restore}
+          onContentSizeChange={(_, height) => {
+            if (layoutFrame.current !== controller) return;
+            venueReturn.layout("height", height);
+            profile.restore();
+          }}
           style={styles.panelScroll}
           onLayout={(e) => {
             if (layoutFrame.current === controller) setViewport(e.nativeEvent.layout.height);
@@ -500,6 +522,7 @@ export function HomeWalletOverview({
             importantForAccessibility={covered ? "no-hide-descendants" : "auto"}
             onLayout={(event) => {
               if (layoutFrame.current !== controller) return;
+              venueReturn.layout("header", event.nativeEvent.layout.height);
               const old = holdingsOffset.value;
               const next = event.nativeEvent.layout.y;
               if (aligningHoldings.value) {
