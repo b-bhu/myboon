@@ -1,25 +1,13 @@
 import { client, protocolVersions } from './client';
+import { competitions, discoveryFilters, leagueTags } from './config';
 import { searchRoots, type CatalogStatus } from './discovery';
 import { collect, fixtures, type Match } from './model';
 import { isCurrentRound } from './rounds';
 
+export { competitions } from './config';
 export * from './model';
 export * from './family';
 export * from './rounds';
-
-// Navigation choices only. Resolve tags, teams and fixtures from the SDK.
-export const competitions = [
-  { code: 'epl', slug: 'premier-league', region: 'England' },
-  { code: 'ucl', slug: 'ucl', region: 'Europe' },
-  { code: 'lal', slug: 'la-liga', region: 'Spain' },
-  { code: 'bun', slug: 'bundesliga', region: 'Germany' },
-  { code: 'sea', slug: 'sea', region: 'Italy' },
-  { code: 'fl1', slug: 'ligue-1', region: 'France' },
-];
-
-const leagueTags = new Map(competitions.map(league => [league.code, league.slug]));
-leagueTags.set('nba', 'nba');
-leagueTags.set('crint', 'international-cricket');
 
 export async function leagues() {
   const all = await client.listSports();
@@ -71,8 +59,8 @@ export async function schedule(
         order: 'endDate',
         ascending: !results,
         pageSize: 100,
-        endDateMin: options.endDateMin ?? new Date(now - (results ? 14 : 1) * day),
-        endDateMax: options.endDateMax ?? new Date(now + (results ? 0 : 14) * day),
+        endDateMin: options.endDateMin ?? new Date(now - (results ? discoveryFilters.windowDays : 1) * day),
+        endDateMax: options.endDateMax ?? new Date(now + (results ? 0 : discoveryFilters.windowDays) * day),
       }, request),
     ),
     collect(client.listTeams({ league: [code], pageSize: 100 }, request)).catch(error => {

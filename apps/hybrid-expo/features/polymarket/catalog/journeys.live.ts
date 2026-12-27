@@ -7,7 +7,16 @@ import {
   type EventFamily, type Fixture, type Market, type Side,
 } from './catalog';
 import { client } from './client';
+import { discoveryFilters } from './config';
+import { fetchCricketDetail } from './cricket';
+import { fetchUpDownHistory, fetchUpDownRounds } from './crypto';
+import { fetchFeaturedMarkets } from './feed';
 import { fetchPolymarketSearch } from './search';
+
+let snapshot: ReturnType<typeof fetchFeaturedMarkets> | undefined;
+function discover() {
+  return snapshot ??= fetchFeaturedMarkets();
+}
 
 function report(family: EventFamily) {
   const ids = [...family.groups.values()].flat().map(m => m.id);
@@ -39,9 +48,17 @@ async function openFixture(row: Fixture | undefined) {
 }
 
 test('Premier League → Liverpool via search and schedule, with distinct Draw, Liverpool Yes and No', async () => {
+  const feed = await discover();
+  assert.deepEqual(new Set(feed.categories), new Set(['Sports', 'Crypto', 'Politics', 'World']));
+  assert.equal(new Set(feed.items.map(item => item.slug)).size, feed.items.length);
+  const tokens = feed.items.flatMap(i => i.outcomes.map(o => o.clobTokenIds?.[0]));
+  assert(tokens.every(Boolean) && tokens.length <= 80);
+  console.log('SDK feed', feed.categories, feed.items.length, 'cards,', tokens.length, 'displayed assets');
   const search = await fetchPolymarketSearch('Liverpool');
   assert(search.teams.some(t => t.league === 'epl' && /Liverpool/i.test(t.name)));
   const row = (await schedule('epl')).find(r => search.events.some(e => e.kind === 'sports' && e.slug === r.slug));
+  const card = feed.items.find(i => i.slug === row?.slug);
+  assert(card?.type === 'match' && card.sport === 'epl');
   const family = await openFixture(row);
   // Draw contains both team names in parentheses. Require the exact team.
   const win = row!.lines.find(m => /^Liverpool(?: FC)?$/i.test(m.groupItemTitle ?? ''));
@@ -54,6 +71,8 @@ test('Premier League → Liverpool via search and schedule, with distinct Draw, 
   assert.equal(tie.marketTitle, 'Draw');
   assert.equal(yes.conditionId, no.conditionId);
   assert.notEqual(tie.conditionId, yes.conditionId);
+  assert.equal(card.outcomes.find(o => o.label === yes.marketTitle)?.clobTokenIds?.[0], yes.assetId);
+  assert.equal(card.outcomes.find(o => o.label === 'Draw')?.clobTokenIds?.[0], tie.assetId);
   assert.equal(new Set([yes.assetId, no.assetId, tie.assetId]).size, 3);
 });
 
@@ -81,25 +100,36 @@ test('Closed Liverpool → corners without game ID, cross-checked against raw Ga
 });
 
 test('NBA → both team sides of one moneyline contract', async () => {
-  const row = (await schedule('nba')).find(r => r.lines.length === 1 && r.start > Date.now());
+  const feed = await discover();
+  const row = (await schedule('nba')).find(r => r.lines.length === 1 && r.start > Date.now()
+    && feed.items.some(i => i.slug === r.slug));
   const family = await openFixture(row);
   const one = await verifyBook(family, row!.lines[0], 'yes');
   const two = await verifyBook(family, row!.lines[0], 'no');
   assert.notEqual(one.assetId, two.assetId);
   assert.notEqual(one.label, two.label);
+  const card = feed.items.find(i => i.slug === row?.slug);
+  assert.deepEqual(card?.outcomes.map(o => [o.label, o.clobTokenIds?.[0]]), [[one.label, one.assetId], [two.label, two.assetId]]);
 });
 
 test('Cricket → three-way international fixture with no required game ID', async () => {
-  const row = (await schedule('crint')).find(r => r.lines.length === 3 && r.lines.every(m => !m.sports.gameId));
+  const feed = await discover();
+  const row = (await schedule('crint')).find(r => r.lines.length === 3 && r.lines.every(m => !m.sports.gameId)
+    && feed.items.some(i => i.slug === r.slug));
   const family = await openFixture(row);
   const draw = row!.lines.find(m => /draw/i.test(m.groupItemTitle ?? ''));
   assert(draw);
-  await verifyBook(family, draw, 'yes');
+  const tie = await verifyBook(family, draw, 'yes');
+  const card = feed.items.find(i => i.slug === row?.slug);
+  const detail = await fetchCricketDetail(row!.slug);
+  assert.equal(detail.outcomes.find(o => o.label === 'Draw')?.clobTokenIds[0], tie.assetId);
+  assert.deepEqual(detail.outcomes.map(o => [o.label, o.conditionId, o.clobTokenIds[0]]),
+    card?.outcomes.map(o => [o.label, o.conditionId, o.clobTokenIds?.[0]]));
 });
 
 test('Bitcoin → current 5-minute round → Up and Down', async () => {
   const now = new Date();
-  const round = await currentRound('btc-up-or-down-5m', now);
+  const round = await currentRound(discoveryFilters.btc5m, now);
   assert(round);
   const start = Date.parse(round.schedule.startTime!);
   const end = Date.parse(round.schedule.endDate!);
@@ -135,4 +165,18 @@ test('Search pagination and closed results', async () => {
   assert(second.events.length && second.events.every(e => !e.state.closed && !seen.has(e.id)));
   const history = await searchCatalog('Liverpool', { closed: true });
   assert(history.events.length && history.events.every(e => e.state.closed));
+});
+
+
+test('Discover BTC hourly uses the active SDK round and its indicative chart', async () => {
+  const [rounds, history] = await Promise.all([fetchUpDownRounds(), fetchUpDownHistory('btc', 'hourly')]);
+  const round = rounds.btc.hourly;
+  assert(round?.startDate && round.endDate);
+  assert(Date.parse(round.startDate) <= Date.now() && Date.now() < Date.parse(round.endDate));
+  assert.equal(history.slug, round.slug);
+  assert.equal(history.priceToBeat, round.priceToBeat);
+  assert.equal(history.source, 'binance');
+  assert.equal(history.symbol, 'BTCUSDT');
+  assert(history.points.length && history.points.every(p => p.p > 0 && p.t <= Date.now()));
+  console.log(round.slug, history.points.length, 'chart points');
 });

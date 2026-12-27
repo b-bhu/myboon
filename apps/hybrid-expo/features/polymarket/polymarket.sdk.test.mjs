@@ -35,10 +35,18 @@ function load(file, mocks = {}) {
 
 const api = load('polymarket.api', {
   './catalog/search': {},
+  './catalog/feed': {},
+  './catalog/crypto': {},
+  './catalog/cricket': { fetchCricketDetail: async slug => ({ slug, sport: 'cricket' }) },
   './polymarket.signing': { POLYMARKET_BUILDER_CODE: '0x' + '0'.repeat(64) },
   './polymarket.errors': load('polymarket.errors'),
   './withdraw-impact': {},
   '@myboon/shared/wallet-summary': {},
+});
+
+test('cricket opens SDK winner contracts instead of a first-market detail', async () => {
+  const slug = 'crint-aus-nzl-2026-12-25';
+  assert.equal((await api.fetchSportMarketDetail('cricket', slug)).slug, slug);
 });
 
 test('Expo secure client restores the existing wallet through builder, relayer and CLOB proxies', async () => {

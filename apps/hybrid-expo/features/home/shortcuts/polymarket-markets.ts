@@ -1,48 +1,32 @@
-import { asRecord, isRecord, toNumber } from '@myboon/shared/guards';
-import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
+import { assetId, open, searchCatalog, type Market } from '@/features/polymarket/catalog/catalog';
+import { client } from '@/features/polymarket/catalog/client';
+import { shortcutFilters } from '@/features/polymarket/catalog/config';
 
-const assets = ['Bitcoin', 'Ethereum', 'Solana'];
-const priceSlug = /^(bitcoin|ethereum|solana)-above-[a-z0-9-]+$/;
-const minimumLead = 4 * 60 * 60 * 1000;
-const maxRestores = 6;
+const assets = shortcutFilters.assets;
+const priceSlug = new RegExp('^(' + assets.join('|').toLowerCase() + ')-above-[a-z0-9-]+$');
+const labelPrefix = new RegExp('^Will the price of (' + assets.join('|') + ') be above ');
 
-async function read(path: string, signal: AbortSignal, timeoutMs?: number): Promise<unknown> {
-  const response = await fetchWithTimeout(resolveApiBaseUrl() + path, { signal, timeoutMs });
-  if (!response.ok) throw new Error('Polymarket unavailable');
-  return response.json();
-}
+function parseMarket(market: Market, now: number) {
+  const { slug, question, metrics, outcomes } = market;
+  if (!open(market) || !slug || !priceSlug.test(slug) || !question?.trim()) return;
+  const end = Date.parse(market.state.endDate ?? '');
+  const volume = Number(metrics.volumeNum ?? metrics.volume);
+  const liquidity = Number(metrics.liquidityNum ?? metrics.liquidity);
+  if (!(end > now && volume > 0 && liquidity > 0)) return;
 
-function asArray(raw: unknown): unknown[] {
-  try {
-    const value = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    return Array.isArray(value) ? value : [];
-  } catch {
-    return [];
-  }
-}
-
-function parseMarket(raw: unknown, now: number) {
-  if (!isRecord(raw) || raw.active !== true || raw.closed !== false || raw.acceptingOrders !== true) return;
-  const { slug, question, endDate } = raw;
-  if (typeof slug !== 'string' || !priceSlug.test(slug) || typeof question !== 'string' || !question.trim()) return;
-  const end = Date.parse(String(endDate));
-  const volume = toNumber(raw.volumeNum ?? raw.volume);
-  const liquidity = toNumber(raw.liquidityNum ?? raw.liquidity);
-  if (!(end > now) || !volume || volume < 0 || !liquidity || liquidity < 0) return;
-  const outcomes = asArray(raw.outcomes);
-  const prices = asArray(raw.outcomePrices);
-  if (outcomes.length !== 2 || prices.length !== 2) return;
-  const tokenIds = asArray(raw.clobTokenIds);
-  const yesIndex = outcomes.indexOf('Yes');
-  const noIndex = outcomes.indexOf('No');
-  const yes = toNumber(prices[yesIndex]);
-  const no = toNumber(prices[noIndex]);
-  if (!yes || yes <= 0 || yes >= 1 || !no || no <= 0 || no >= 1) return;
+  // SDK keys represent array slots. Follow the labels even if No comes first.
+  const yesSide = outcomes.yes.label === 'Yes' ? 'yes' : 'no';
+  const noSide = yesSide === 'yes' ? 'no' : 'yes';
+  if (outcomes[yesSide].label !== 'Yes' || outcomes[noSide].label !== 'No') return;
+  const yes = Number(outcomes[yesSide].price);
+  const no = Number(outcomes[noSide].price);
+  const yesToken = assetId(market, yesSide);
+  const noToken = assetId(market, noSide);
+  if (!(yes > 0 && yes < 1 && no > 0 && no < 1) || !yesToken || !noToken || yesToken === noToken) return;
   return {
-    id: 'polymarket:' + slug, slug, end, yes, no, volume,
-    yesToken: tokenIds[yesIndex], noToken: tokenIds[noIndex],
-    volume24h: toNumber(raw.volume24hr ?? raw.volume24h) ?? 0,
-    label: question.replace(/^Will the price of (Bitcoin|Ethereum|Solana) be above /, '$1 above '),
+    id: 'polymarket:' + slug, slug, end, yes, no, volume, yesToken, noToken,
+    volume24h: Number(metrics.volume24hr ?? 0),
+    label: question.replace(labelPrefix, '$1 above '),
   };
 }
 
@@ -52,20 +36,16 @@ function byInterest(a: Prediction, b: Prediction) {
   return b.volume24h - a.volume24h || b.volume - a.volume || a.slug.localeCompare(b.slug);
 }
 
-export async function loadPredictions(ids: readonly string[], signal: AbortSignal, get = read) {
+export async function loadPredictions(ids: readonly string[], signal: AbortSignal) {
   const now = Date.now();
   const results = await Promise.allSettled(assets.map(async asset => {
-    // Search previews describe a whole event and only price its first threshold.
-    // Read the nearest daily event with time left and use its individual markets.
-    const search = await get('/polymarket/search?q=' + encodeURIComponent(asset + ' above'), signal);
-    const event = asArray(asRecord(search)?.events).filter(isRecord)
-      .filter(row => row.kind === 'prediction' && row.active === true && typeof row.id === 'string'
-        && typeof row.title === 'string' && row.title.startsWith(asset + ' above ') && !row.title.includes(' ET?')
-        && Date.parse(String(row.endDate)) >= now + minimumLead)
-      .sort((a, b) => Date.parse(String(a.endDate)) - Date.parse(String(b.endDate)))[0];
-    if (!event) return [];
-    const detail = await get('/clob/gamma/events/' + encodeURIComponent(String(event.id)), signal);
-    return asArray(asRecord(detail)?.markets)
+    // Full SDK search results already include every threshold in a daily event.
+    const { events } = await searchCatalog(asset + ' above', { signal, pageSize: 10 });
+    const event = events
+      .filter(row => row.title?.startsWith(asset + ' above ') && !row.title.includes(' ET?')
+        && Date.parse(row.schedule.endDate ?? '') >= now + shortcutFilters.minimumLeadMs)
+      .sort((a, b) => Date.parse(a.schedule.endDate!) - Date.parse(b.schedule.endDate!))[0];
+    return (event?.markets ?? [])
       .map(raw => parseMarket(raw, now))
       .filter((row): row is Prediction => !!row && row.slug.startsWith(asset.toLowerCase() + '-'))
       .sort(byInterest);
@@ -83,27 +63,20 @@ export async function loadPredictions(ids: readonly string[], signal: AbortSigna
 
   // An older pin can still trade after the featured event or threshold changes.
   const missing = [...saved].filter(id => !rows.has(id))
-    .map(id => id.slice('polymarket:'.length)).filter(slug => priceSlug.test(slug)).slice(0, maxRestores);
+    .map(id => id.slice('polymarket:'.length)).filter(slug => priceSlug.test(slug)).slice(0, shortcutFilters.maxRestores);
   if (!signal.aborted) await Promise.allSettled(missing.map(async slug => {
-    const row = parseMarket(await get('/polymarket/markets/' + slug, signal), now);
+    const row = parseMarket(await client.fetchMarket({ slug }, { signal }), now);
     if (row?.slug === slug) rows.set(row.id, row);
   }));
 
-  // One batch shares the detail screen's live midpoints. Skip orderbook reads
-  // and keep the event's paired odds if either side of a quote is unavailable.
-  const tokens = [...rows.values()].flatMap(({ yesToken, noToken }) =>
-    typeof yesToken === 'string' && typeof noToken === 'string' && yesToken !== noToken
-      && /^\d+$/.test(yesToken) && /^\d+$/.test(noToken) ? [yesToken, noToken] : []);
-  if (!signal.aborted && tokens.length) {
-    const path = '/polymarket/live-prices?tokenIds=' + encodeURIComponent(tokens.join(','));
-    const live = await get(path, signal, 3000).catch(() => null);
-    const prices = new Map(asArray(asRecord(live)?.prices).filter(isRecord)
-      .filter(row => typeof row.tokenId === 'string' && tokens.includes(row.tokenId))
-      .map(row => [row.tokenId, toNumber(row.price)]));
+  // Use both fresh midpoints together or keep the paired event odds.
+  if (!signal.aborted && rows.size) {
+    const tokens = [...rows.values()].flatMap(row => [{ assetId: row.yesToken }, { assetId: row.noToken }]);
+    const prices = await client.fetchMidpoints(tokens, { signal, timeout: 3000 }).catch(() => null);
     for (const row of rows.values()) {
-      const yes = prices.get(row.yesToken);
-      const no = prices.get(row.noToken);
-      if (yes && yes > 0 && yes < 1 && no && no > 0 && no < 1) {
+      const yes = Number(prices?.[row.yesToken]);
+      const no = Number(prices?.[row.noToken]);
+      if (yes > 0 && yes < 1 && no > 0 && no < 1) {
         row.yes = yes;
         row.no = no;
       }
