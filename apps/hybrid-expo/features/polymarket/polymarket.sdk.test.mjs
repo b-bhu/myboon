@@ -37,7 +37,7 @@ const api = load('polymarket.api', {
   './catalog/search': {},
   './catalog/feed': {},
   './catalog/crypto': {},
-  './catalog/cricket': { fetchCricketDetail: async slug => ({ slug, sport: 'cricket' }) },
+  './catalog/reads': { fetchSportMarketDetail: async (sport, slug) => ({ slug, sport }) },
   './polymarket.signing': { POLYMARKET_BUILDER_CODE: '0x' + '0'.repeat(64) },
   './polymarket.errors': load('polymarket.errors'),
   './withdraw-impact': {},

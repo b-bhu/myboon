@@ -192,6 +192,7 @@ export interface Orderbook {
 
 /** One sub-market of a multi-outcome parent event. */
 export interface EventOutcomeMarket {
+  endDate?: string | null;
   id: string;
   slug: string;
   label: string;

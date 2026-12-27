@@ -1,0 +1,91 @@
+import { OrderSide } from '@polymarket/client';
+import type { Orderbook, PriceHistory } from '../polymarket.types';
+import { client } from './client';
+import { collect } from './model';
+
+export { fetchCuratedMarketDetail } from './details';
+export { fetchSportMarketDetail } from './cricket';
+
+const bucketWidths = { '5m': 300, '1h': 3600, '1d': 86400 } as const;
+
+function price(input: string | null | undefined) {
+  const value = input == null || input.trim() === '' ? NaN : Number(input);
+  return value >= 0 && value <= 1 ? value : null;
+}
+
+export async function fetchPriceHistory(
+  assetId: string, interval: keyof typeof bucketWidths = '1h',
+): Promise<PriceHistory> {
+  // The chart controls sample width within a fixed week, not lookback.
+  const end = Math.floor(Date.now() / 1000);
+  const points = await collect(client.listPriceHistory({
+    assetId, start: end - 7 * 86400, end, bucketSeconds: bucketWidths[interval],
+  }));
+  return { history: points.flatMap(({ timestamp, price: raw }) => {
+    const p = price(raw);
+    const t = Math.floor(timestamp / 1000);
+    return p === null || !(t > 0) ? [] : [{ t, p }];
+  }) };
+}
+
+const distinct = (ids: string[]) => [...new Set(ids.map(id => id.trim()).filter(Boolean))];
+
+export async function fetchLivePrices(tokenIds: string[]): Promise<Record<string, number | null>> {
+  const ids = distinct(tokenIds);
+  if (!ids.length) return {};
+  const quotes: Record<string, string> = await client.fetchMidpoints(ids.map(assetId => ({ assetId })));
+  const prices: Record<string, number | null> = {};
+  for (const id of ids) prices[id] = price(quotes[id]);
+  // A one-sided market may have a buy price but no midpoint. Preserve the
+  // existing display fallback. Execution always requires a fresh book.
+  const missing = ids.filter(id => prices[id] === null);
+  if (missing.length) {
+    const buys: Record<string, Partial<Record<OrderSide, string>>> | null = await client.fetchPrices(missing.map(assetId => ({ assetId, side: OrderSide.BUY }))).catch(() => null);
+    for (const id of missing) prices[id] = price(buys?.[id]?.[OrderSide.BUY]);
+  }
+  return prices;
+}
+
+type Book = {
+  bids: { price: string; size: string }[];
+  asks: { price: string; size: string }[];
+  minOrderSize?: string | null;
+  lastTradePrice?: string | null;
+};
+
+export function mapOrderbook(book: Book): Orderbook {
+  const levels = (rows: Book['bids']) => rows.flatMap(row => {
+    const p = price(row.price);
+    const size = Number(row.size);
+    return p && Number.isFinite(size) && size > 0 ? [{ price: p, size }] : [];
+  });
+  const bids = levels(book.bids);
+  const asks = levels(book.asks);
+  const bestBid = bids.length ? Math.max(...bids.map(b => b.price)) : null;
+  const bestAsk = asks.length ? Math.min(...asks.map(a => a.price)) : null;
+  const minimum = Number(book.minOrderSize);
+  return {
+    bids, asks,
+    spread: bestBid != null && bestAsk != null ? Math.abs(bestAsk - bestBid) : null,
+    minOrderSize: minimum > 0 && Number.isFinite(minimum) ? minimum : null,
+    lastPrice: price(book.lastTradePrice),
+  };
+}
+
+// Deliberately uncached. Order submission requests a fresh snapshot.
+export async function fetchOrderbook(assetId: string): Promise<Orderbook> {
+  const book = await client.fetchOrderBook({ assetId });
+  if (book.assetId !== assetId) throw Error('Order book asset mismatch');
+  return mapOrderbook(book);
+}
+
+export async function fetchOrderbooks(assetIds: string[]): Promise<Record<string, Orderbook>> {
+  const ids = distinct(assetIds);
+  if (!ids.length) return {};
+  const books = await client.fetchOrderBooks(ids.map(assetId => ({ assetId })));
+  const result: Record<string, Orderbook> = {};
+  for (const book of books) {
+    if (ids.includes(book.assetId)) result[book.assetId] = mapOrderbook(book);
+  }
+  return result;
+}
