@@ -258,6 +258,7 @@ export interface SwapController {
   amount: string;
   phase: SwapExecutionPhase;
   pickerSide: SwapSide;
+  pickerActive?: boolean;
   tokenQuery: string;
   /** Remote token rows. They answer `tokenResultsFor`, which may lag the query while a search runs. */
   tokenResults: SwapToken[];
@@ -2130,6 +2131,7 @@ export function useSwapController({
     amount,
     phase,
     pickerSide,
+    pickerActive: active && foreground && phase === 'picker',
     tokenQuery,
     tokenResults,
     tokenResultsFor: tokenResultsFor ?? '',

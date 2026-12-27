@@ -7,7 +7,8 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import type { SwapToken } from '@/features/swap/swap.types';
-import { buildPickerView } from '@/features/swap/swap.picker';
+import { createControllerFixture } from '../../swap/swap.controller.fixture';
+import { walletPickerRows } from '@/features/swap/swap.picker';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -29,7 +30,7 @@ const B: SwapToken = {
 };
 const OTHER: SwapToken = { address: 'mint-c', symbol: 'CCC', name: 'Gamma Asset', decimals: 6 };
 
-function load(handled = false) {
+function load(handled = false, width = 390, fontScale = 1) {
   const outputText = ts.transpileModule(
     readFileSync(new URL('./WalletTokenPicker.tsx', import.meta.url), 'utf8'),
     {
@@ -47,6 +48,10 @@ function load(handled = false) {
   let dismissed = 0;
   const previews: string[] = [];
   const selected: string[] = [];
+  const picked: SwapToken[] = [];
+  const measurements: (() => void)[] = [];
+  const bounds: unknown[] = [];
+  let delay = false;
   let cancelled = 0;
   const presses = (name: string) => {
     const Component = React.forwardRef((props: Record<string, unknown>, ref: React.Ref<unknown>) => {
@@ -54,7 +59,8 @@ function load(handled = false) {
         measureInWindow(callback: (x: number, y: number, width: number, height: number) => void) {
           const label = String(props.accessibilityLabel ?? '');
           const x = label.includes('Beta Asset') ? 100 : label.includes('Alpha Asset') ? 0 : 500;
-          callback(x, 0, 80, 60);
+          if (delay) measurements.push(() => callback(x, 0, 80, 60));
+          else callback(x, 0, 80, 60);
         },
       }));
       return React.createElement(name, props, props.children as React.ReactNode);
@@ -73,7 +79,7 @@ function load(handled = false) {
     react: React,
     '@/components/ui/ActionTray': { TrayBackHandledByParent: React.createContext(handled) },
     'react-native': {
-      useWindowDimensions: () => ({ width: 390, height: 844 }),
+      useWindowDimensions: () => ({ width, fontScale, height: 844 }),
       BackHandler: {
         addEventListener: (_name: string, handler: () => boolean) => {
           backHandlers.add(handler);
@@ -114,7 +120,7 @@ function load(handled = false) {
         composerRadius: 12,
       },
     },
-    '@/features/swap/swap.picker': { buildPickerView },
+    '@/features/swap/swap.picker': { walletPickerRows },
     '@/features/swap/components/AssetSwap': { SwapTokenAvatar: () => null },
     '@/features/swap/swap.format': { formatTokenAtomic: (raw: string) => raw },
   };
@@ -131,6 +137,9 @@ function load(handled = false) {
     clearTimeout: (id: number) => timers.delete(id),
   });
   const controller = {
+    wallet: { address: 'owner', sessionKey: 'session' },
+    interactionBusy: false,
+    pickerActive: true,
     pickerSide: 'output',
     inputToken: OTHER,
     outputToken: A,
@@ -143,7 +152,7 @@ function load(handled = false) {
     balancesError: null,
     balancesResolved: true,
     setTokenQuery: () => {},
-    selectToken: (token: SwapToken) => selected.push(token.address),
+    selectToken: (token: SwapToken) => { picked.push(token); selected.push(token.address); },
     cancelPicker: () => cancelled++,
     retryBalances: async () => {},
     retryTokenSearch: () => {},
@@ -155,6 +164,7 @@ function load(handled = false) {
         React.createElement(loaded.WalletTokenPicker, {
           controller,
           chartToken,
+          onCardBounds: (rect: unknown) => bounds.push(rect),
           onPreview: (token: SwapToken) => previews.push(token.address),
         }),
       );
@@ -166,6 +176,7 @@ function load(handled = false) {
           controller,
           hidden,
           chartToken,
+          onCardBounds: (rect: unknown) => bounds.push(rect),
           onPreview: (token: SwapToken) => previews.push(token.address),
         }),
       );
@@ -183,6 +194,13 @@ function load(handled = false) {
     controller,
     previews,
     selected,
+    picked,
+    bounds,
+    delayMeasures: () => { delay = true; },
+    deliverMeasures: () => measurements.splice(0).forEach((callback) => callback()),
+    buttons: () => tree.root.findAllByType('Pressable' as never)
+      .filter((n) => n.props.accessibilityLabel?.includes(', mint ')),
+    visible: () => tree.root.findAllByType('Text' as never).map(n => n.children.join('')),
     timers,
     advanceTimers,
     cancelCount: () => cancelled,
@@ -333,5 +351,238 @@ test('picker conceals held amounts in both searches and pages, preserving mint i
   p.rerender(A, false);
   assert.match(output(), /7777777/);
   assert.equal(p.tree().root.findByType('TextInput' as never).props.value, 'AAA');
+  act(() => p.tree().unmount());
+});
+
+const copy = (middle: string): SwapToken => ({
+  address: 'B'.repeat(21) + middle + '1'.repeat(21),
+  name: 'just buy 1 usdc',
+  symbol: '1usdc',
+  verified: false,
+  decimals: middle === 'a' ? 8 : 6,
+});
+const first = copy('A');
+const second = copy('a');
+
+test('identical shortened mints display the full case-sensitive addresses before selection', () => {
+  const p = load();
+  const c = p.controller;
+  const owned = { ...second, balanceAtomic: '12345678' };
+  c.heldTokens = [owned, { ...owned }];
+  c.tokenQuery = c.tokenResultsFor = '1USDC';
+  c.tokenResults = [OTHER, first, { ...second, decimals: 1 }, first];
+  p.mount();
+  p.rerender(A, true);
+  assert.equal(p.buttons().length, 2);
+  assert.ok(!p.visible().includes('12345678'));
+  assert.deepEqual(p.buttons().map((button) => button.props.accessibilityLabel),
+    [second, first].map((token) => '1usdc, just buy 1 usdc, mint ' + token.address + ', unverified'));
+  for (const token of [second, first]) {
+    assert.ok(p.visible().includes(token.address));
+    const line = p.tree().root.findAllByType('Text' as never).find(n => n.children.includes(token.address));
+    assert.equal(line?.props.numberOfLines, undefined);
+  }
+  const stale = p.buttons()[1].props.onPress;
+  c.tokenResults = [];
+  p.rerender(A, true);
+  p.showKeyboard();
+  act(() => stale());
+  assert.equal(p.dismissed(), 0);
+  assert.deepEqual(p.picked, []);
+  const pick = p.buttons()[0].props.onPress;
+  act(() => { pick(); pick(); });
+  assert.equal(p.dismissed(), 1);
+  assert.deepEqual(p.picked, [owned]);
+  act(() => p.tree().unmount());
+});
+
+test('full mint narrows both sources exactly, and Pay ignores discovery and zero balances', () => {
+  const p = load();
+  const c = p.controller;
+  c.heldTokens = [{ ...first, balanceAtomic: '11' }, { ...second, balanceAtomic: '0' }];
+  c.tokenResults = [first, second, { ...A, symbol: second.address }];
+  c.tokenQuery = '  ' + second.address + ' ';
+  c.tokenResultsFor = second.address;
+  p.mount();
+  assert.equal(p.buttons().length, 1);
+  assert.ok(p.buttons()[0].props.accessibilityLabel.includes(second.address));
+  c.pickerSide = 'input';
+  p.rerender();
+  assert.deepEqual(p.buttons(), []);
+  c.tokenQuery = first.address.slice(1);
+  p.rerender();
+  assert.equal(p.buttons().length, 0);
+  c.tokenQuery = first.address;
+  p.rerender();
+  assert.equal(p.buttons().length, 1);
+  c.tokenQuery = 'JUST BUY';
+  p.rerender();
+  assert.equal(p.buttons().length, 1);
+  c.balancesResolved = false;
+  p.rerender();
+  assert.equal(p.buttons().length, 0);
+  assert.ok(p.visible().includes('Searching…'));
+  act(() => p.tree().unmount());
+});
+
+test('later pages influence short mint labels and changing the query retires the page', () => {
+  const p = load();
+  const c = p.controller;
+  const later = { ...first, address: 'C'.repeat(43), symbol: '1USDC' };
+  c.heldTokens = [first, A, OTHER];
+  c.tokenResults = [...Array.from({ length: 20 }, (_, i) =>
+    ({ ...OTHER, symbol: 'token' + i, address: 'other-' + i })), later];
+  p.mount();
+  assert.equal(p.buttons().length, 20);
+  assert.equal(p.buttons()[0].props.accessibilityState.selected, true);
+  assert.ok(p.visible().includes('BBBB…1111'));
+  assert.ok(!p.visible().includes('CCCC…CCCC'));
+  const more = p.tree().root.findAllByType('Pressable' as never)
+    .find((n) => n.findAllByType('Text' as never).some((t) => t.children.includes('More tokens')))!;
+  act(() => more.props.onPress());
+  assert.ok(p.visible().includes('CCCC…CCCC'));
+  c.tokenLoading = true;
+  c.tokenQuery = '1us';
+  p.rerender();
+  assert.equal(p.buttons().length, 1);
+  assert.ok(p.visible().includes('Searching…'));
+  c.tokenLoading = false;
+  c.tokenError = true;
+  p.rerender();
+  assert.equal(p.buttons().length, 1);
+  assert.ok(p.visible().some(text => text.includes('Retry')));
+  c.tokenQuery = c.tokenResultsFor = 'new';
+  c.tokenError = false;
+  p.rerender();
+  assert.equal(p.buttons().length, 20);
+  act(() => p.tree().unmount());
+});
+
+test('fractional grid widths fit the pinned search and bounded results at normal and enlarged text', () => {
+  for (const [width, measured, fontScale, count] of [[390, 333.5, 1, 3], [355, 311.5, 1, 2], [390, 326.5, 1.5, 2]]) {
+    const p = load(false, width, fontScale);
+    p.mount();
+    act(() => p.grid().props.onLayout({ nativeEvent: { layout: { width: measured } } }));
+    const cell = p.tree().root.findAllByType('AnimatedView' as never)
+      .find(n => typeof n.props.style?.width === 'number')!.props.style.width;
+    assert.ok(count * cell + (count - 1) * 6 <= measured);
+    assert.ok((count + 1) * cell + count * 6 > measured);
+    assert.equal(p.scroll().findAllByType('TextInput' as never).length, 0);
+    assert.equal(p.scroll().findAllByProps({ accessibilityLabel: 'Close token picker' }).length, 0);
+    act(() => p.tree().unmount());
+  }
+});
+
+for (const boundary of ['query', 'side', 'account', 'session', 'close', 'back', 'busy', 'background', 'unmount']) {
+  test('retired press, glide and measurement cannot change selection after ' + boundary, () => {
+    const p = load();
+    p.mount();
+    const c = p.controller;
+    p.delayMeasures();
+    const old = p.token(A.address).props;
+    const grid = p.grid().props;
+    act(() => { old.onLayout(); old.onLongPress(); });
+    act(() => grid.onTouchMove({ nativeEvent: { pageX: 120, pageY: 25 } }));
+    switch (boundary) {
+      case 'query': c.tokenQuery = 'no matches'; p.rerender(); break;
+      case 'side': c.pickerSide = 'input'; p.rerender(); break;
+      case 'account': c.wallet.address = 'other'; p.rerender(); break;
+      case 'session': c.wallet.sessionKey = 'other'; p.rerender(); break;
+      case 'close': act(() => p.tree().root.findByProps({ accessibilityLabel: 'Close token picker' }).props.onPress()); break;
+      case 'back': act(() => { p.back(); }); break;
+      case 'busy': c.interactionBusy = true; p.rerender(); break;
+      case 'background': c.pickerActive = false; p.rerender(); break;
+      case 'unmount': act(() => p.tree().unmount()); break;
+    }
+    p.showKeyboard();
+    const before = p.previews.length;
+    act(() => {
+      grid.onTouchStart({ nativeEvent: { pageX: 0, pageY: 0 } });
+      old.onLongPress();
+      p.deliverMeasures();
+      grid.onTouchCancel();
+      old.onPress();
+      old.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } });
+    });
+    assert.equal(p.previews.length, before);
+    assert.deepEqual(p.bounds, []);
+    assert.deepEqual(p.selected, []);
+    assert.equal(p.dismissed(), 0);
+    if (boundary === 'unmount') return;
+    if (boundary !== 'close' && boundary !== 'back') {
+      c.tokenQuery = '';
+      c.pickerSide = 'output';
+      c.interactionBusy = false;
+      c.pickerActive = true;
+      p.rerender();
+      act(() => p.token(B.address).props.onPress());
+      assert.deepEqual(p.selected, [B.address]);
+    }
+    act(() => p.tree().unmount());
+  });
+}
+
+test('real Wallet handoff preserves Pay for Receive, resets it for Pay and retires quote approval', async (t) => {
+  const h = await createControllerFixture({ active: false, walletTray: true });
+  t.after(() => h.dispose());
+  const unexpected = async (): Promise<never> => { throw new Error('unexpected transaction'); };
+  h.fixture.orderRequest = unexpected;
+  h.fixture.signRequest = unexpected;
+  h.fixture.executeRequest = unexpected;
+  h.fixture.searchRequest = async () => [first];
+  h.fixture.heldTokens = [{ mint: second.address, symbol: second.symbol, name: second.name,
+    icon: null, decimals: second.decimals, amount: '100000000', uiAmount: 1, priceUsd: 1, valueUsd: 1 }];
+  await h.update({ walletTray: true, active: true });
+  await h.run(c => c.setManualAmount('0.13'));
+  await h.run(c => c.openPicker('output'));
+  await h.settle(40);
+  const p = load();
+  Object.assign(p.controller, h.current);
+  p.mount();
+  await h.appState('blur');
+  assert.equal(h.current.pickerActive, false);
+  await h.appState('focus');
+  assert.equal(h.current.pickerActive, true);
+  Object.assign(p.controller, h.current);
+  p.rerender();
+  await h.run(() => p.buttons().find(n => n.props.accessibilityLabel.includes(first.address))!.props.onPress());
+  assert.equal(h.current.outputToken.address, first.address);
+  assert.equal(h.current.amount, '0.13');
+  assert.equal(h.current.quote, null);
+  await h.run(c => c.openPicker('input'));
+  Object.assign(p.controller, h.current);
+  p.rerender();
+  await h.run(() => p.buttons().find(n => n.props.accessibilityLabel.includes(second.address))!.props.onPress());
+  assert.equal(h.current.inputToken.address, second.address);
+  assert.equal(h.current.amount, '');
+  assert.equal(h.current.quote, null);
+  assert.equal(h.fixture.calls.orders.length + h.fixture.calls.sign + h.fixture.calls.execute, 0);
+  act(() => p.tree().unmount());
+});
+
+test('query change blocks a pending touch immediately and fresh discovery can select a held alias', () => {
+  const p = load();
+  p.mount();
+  const press = p.token(A.address).props.onPress;
+  const search = p.tree().root.findByType('TextInput' as never);
+  const queries: string[] = [];
+  Object.assign(p.controller, { setTokenQuery: (text: string) => queries.push(text) });
+  act(() => {
+    search.props.onChangeText('J');
+    search.props.onChangeText('JUP');
+    press();
+  });
+  assert.deepEqual(queries, ['J', 'JUP']);
+  assert.deepEqual(p.selected, []);
+  p.controller.tokenQuery = 'JUP';
+  p.controller.tokenResultsFor = 'previous';
+  p.controller.tokenResults = [{ ...B, symbol: 'JUP', decimals: 4 }];
+  p.rerender();
+  assert.equal(p.buttons().length, 0);
+  p.controller.tokenResultsFor = 'JUP';
+  p.rerender();
+  const fresh = p.buttons()[0].props;
+  act(() => fresh.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } }));
+  assert.equal(p.picked[0], B);
   act(() => p.tree().unmount());
 });
