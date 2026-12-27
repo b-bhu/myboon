@@ -1,3 +1,4 @@
+import { balanceRevealFor } from "./wallet-visibility";
 import { useWalletBack, useWalletController } from "./useWalletController";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -670,6 +671,7 @@ export function HomeWalletOverview({
           solana={chainAddress("solana")}
           evm={summaryEvm}
           onBack={controller.pop}
+          onShowBalances={balanceRevealFor(controller.current)}
           onSwapFromSpot={controller.openSwap}
           onOpenMove={openMove}
           holdings={holdingsRead.data ?? null}
