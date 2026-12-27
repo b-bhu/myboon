@@ -73,6 +73,7 @@ export const ATLAS_RESOURCES: readonly ResourceSpec[] = [
       { name: 'em_status', kind: 'enum', column: 'em_status', values: ['pending', 'claimed', 'story', 'parked', 'duplicate', 'new_entity', 'none', 'failed'] },
       { name: 'entity', kind: 'targets' },
       { name: 'signal_id', kind: 'eq', column: 'signal_id' },
+      { name: 'q', kind: 'q', searchColumns: ['reason'], maxWindowMs: WEEK_MS },
     ],
   },
   {

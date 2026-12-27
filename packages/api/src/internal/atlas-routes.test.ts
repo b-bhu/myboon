@@ -104,6 +104,121 @@ test('analyst decision=ignore sends only that filter upstream', async () => {
   assert.equal(calls[0].params.get('decision'), 'eq.ignore')
 })
 
+const analystSearch = '/analyst?decision=keep&q=No%20entity%20matched&since=7d'
+const weekStart = 'gte.2026-11-24T03:00:00.000Z'
+const d2 = {
+  id: 'd2', signal_id: 's2', decision: 'keep',
+  reason: 'No entity matched: "Ledger" (organization/product)',
+  created_at: NOW.toISOString(),
+}
+
+test('analyst searches reason alongside decision within the allowed week', async () => {
+  const { app, calls } = setup(() => [d2])
+  const res = await app.request(analystSearch, auth)
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('cache-control'), 'private, no-store, max-age=0')
+  assert.deepEqual(await res.json(), { decisions: [d2], nextCursor: null })
+  assert.equal(calls.length, 1)
+  const { table, params } = calls[0]
+  assert.equal(table, 'decisions')
+  assert.equal(params.get('decision'), 'eq.keep')
+  assert.equal(params.get('reason'), 'ilike.*No entity matched*')
+  assert.equal(params.get('or'), null)
+  assert.deepEqual(params.getAll('created_at'), [weekStart])
+  const over = await app.request(analystSearch.replace('7d', '169h'), auth)
+  assert.equal(over.status, 400)
+  assert.deepEqual(await over.json(), { error: 'q search needs a since window of 7d or less' })
+  assert.equal(calls.length, 1)
+})
+
+test('analyst trims authenticated search and defaults to a week with no other filters', async () => {
+  const { app, calls } = setup()
+  const path = '/analyst?q=%20Ledger%20'
+  const denied = await app.request(path)
+  assert.equal(denied.status, 401)
+  assert.deepEqual(await denied.json(), { error: 'Unauthorized' })
+  assert.equal(calls.length, 0)
+  assert.equal((await app.request(path, auth)).status, 200)
+  assert.equal(calls.length, 1)
+  const filters = [...calls[0].params].filter(([key]) => !['select', 'order', 'limit'].includes(key))
+  assert.deepEqual(filters, [['reason', 'ilike.*Ledger*'], ['created_at', weekStart]])
+})
+
+test('analyst rejects invalid searches before reading', async () => {
+  const invalid = 'Invalid q (2-100 characters, no , ( ) { } * " \\ %)'
+  for (const [query, error] of [
+    ['q=x', invalid], ['q=' + 'a'.repeat(101), invalid], ['q=a%25b', invalid],
+    ['q=ab&q=cd', 'Parameter q given more than once'],
+    ['q=ab&since=8d', 'q search needs a since window of 7d or less'],
+    ['q=ab&since=1d&until=2d', 'since must be before until'],
+  ]) {
+    const { app, calls } = setup()
+    const res = await app.request('/analyst?' + query, auth)
+    assert.equal(res.status, 400, query)
+    assert.deepEqual(await res.json(), { error }, query)
+    assert.equal(calls.length, 0, query)
+  }
+})
+
+test('analyst accepts inclusive search bounds and leaves blank or omitted searches unrestricted', async () => {
+  const monthStart = 'gte.2026-11-01T03:00:00.000Z'
+  for (const [query, reason, bounds] of [
+    ['q=xy', 'ilike.*xy*', [weekStart]],
+    ['q=' + 'a'.repeat(100), 'ilike.*' + 'a'.repeat(100) + '*', [weekStart]],
+    ['q=ab&since=8d&until=1d', 'ilike.*ab*', ['gte.2026-11-23T03:00:00.000Z', 'lte.2026-11-30T03:00:00.000Z']],
+    ['q=%20&since=30d', null, [monthStart]], ['since=30d', null, [monthStart]],
+    ['q=%20', null, []], ['', null, []],
+  ] as const) {
+    const { app, calls } = setup()
+    const res = await app.request('/analyst?' + query, auth)
+    assert.equal(res.status, 200, query)
+    assert.deepEqual(await res.json(), { decisions: [], nextCursor: null })
+    assert.equal(calls.length, 1, query)
+    assert.equal(calls[0].params.get('reason'), reason, query)
+    assert.deepEqual(calls[0].params.getAll('created_at'), bounds, query)
+  }
+})
+
+test('analyst cursor preserves filters and separates identical reasons at the same timestamp', async () => {
+  const d1 = { ...d2, id: 'd1', signal_id: 's1' }
+  const { app, calls } = setup((_table, params) => params.has('or') ? [d1] : [d2, d1])
+  const path = analystSearch + '&limit=1'
+  const res = await app.request(path, auth)
+  assert.equal(res.status, 200)
+  const first = await res.json() as { decisions: Row[]; nextCursor: string }
+  assert.deepEqual(first.decisions, [d2])
+  assert.ok(typeof first.nextCursor === 'string' && first.nextCursor.length > 0)
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const next = await app.request(path + '&cursor=' + first.nextCursor, auth)
+    assert.equal(next.status, 200)
+    assert.deepEqual(await next.json(), { decisions: [d1], nextCursor: null })
+    const { params } = calls[attempt]
+    assert.equal(params.get('order'), 'created_at.desc,id.desc')
+    assert.equal(params.get('decision'), 'eq.keep')
+    assert.equal(params.get('reason'), 'ilike.*No entity matched*')
+    assert.deepEqual(params.getAll('created_at'), [weekStart])
+    assert.equal(params.get('or'), '(created_at.lt.' + d2.created_at + ',and(created_at.eq.' + d2.created_at + ',id.lt.d2))')
+  }
+  assert.equal(calls.length, 3)
+})
+
+test('analyst search sanitizes upstream failures and reads once per explicit attempt', async () => {
+  let failed = false
+  const { app, calls } = setup(() => {
+    if (failed) return []
+    failed = true
+    return new Response('private detail', { status: 500 })
+  })
+  const res = await app.request(analystSearch, auth)
+  assert.equal(res.status, 502)
+  assert.deepEqual(await res.json(), { error: 'Upstream read failed' })
+  assert.equal(calls.length, 1)
+  const retry = await app.request(analystSearch, auth)
+  assert.equal(retry.status, 200)
+  assert.deepEqual(await retry.json(), { decisions: [], nextCursor: null })
+  assert.equal(calls.length, 2)
+})
+
 test('entity-items entity=aave resolves the slug and flattens slug and name', async () => {
   const { app, calls } = setup((table) => table === 'entities'
     ? [{ id: 'aave-id' }]
@@ -199,6 +314,7 @@ test('GET / lists all seven resources with their columns and filters', async () 
   const { app } = setup()
   const body = await (await app.request('/', auth)).json() as { resources: Array<{ name: string; columns: string[]; filters: string[] }> }
   assert.deepEqual(body.resources.map((r) => r.name), RESOURCES)
+  assert.ok(body.resources.find((r) => r.name === 'analyst')?.filters.includes('q'))
   const items = body.resources.find((r) => r.name === 'entity-items')!
   assert.ok(items.columns.includes('entity_slug'))
   assert.ok(items.filters.includes('entity') && items.filters.includes('since'))
