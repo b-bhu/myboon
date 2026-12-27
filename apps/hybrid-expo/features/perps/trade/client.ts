@@ -40,8 +40,6 @@ export async function call<T>(path: string, body?: Intent | Record<string, unkno
   ).catch(() => {
     throw Error('Phoenix offline or timed out. Check account.');
   });
-  if (path.includes('/exit-setup/') && response.status === 404)
-    throw Error('TP/SL is unavailable right now.');
   const data = await response.json();
   if (!response.ok) {
     const code = String(data?.code ?? '');

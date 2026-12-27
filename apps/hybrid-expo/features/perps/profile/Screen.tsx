@@ -22,6 +22,7 @@ import { useWallet } from '@/hooks/useWallet';
 import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
 import { useConnectionSheet } from '@/features/wallet/components/useConnectionSheet';
 import type { MovePrefill } from '@/features/wallet/move-prefill';
+import type { Snapshot } from '../trade/review';
 import { account, useRead, useMarkets, useHistory, type Source } from './reads';
 import { totals, withdrawal, rows, type Position, type Listing } from './model';
 import { Note, Action, Stats, s, tone, usd, usePalette, mask, Palette, useSystemPalette } from './ui';
@@ -255,6 +256,8 @@ function Profile({
   const load = useCallback((signal: AbortSignal) => account(owner, signal), [owner]);
   const read = useRead(enabled, epoch, load),
     data = read.value;
+  const { applyClose } = read;
+  const onVerified = useCallback((snapshot: Snapshot) => applyClose(owner, snapshot), [applyClose, owner]);
   const action = data && accountAction(data);
   const flat =
     data?.status === 'ready' &&
@@ -794,7 +797,7 @@ function Profile({
           }}
         />
       )}
-      {closing && focused && !hidden && <CloseSheet {...closing} dismiss={() => setClosing(null)} />}
+      {closing && focused && !hidden && <CloseSheet {...closing} onVerified={onVerified} dismiss={() => setClosing(null)} />}
       {move && (
         <Move
           owner={owner}

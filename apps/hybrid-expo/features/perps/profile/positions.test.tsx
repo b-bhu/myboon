@@ -30,6 +30,7 @@ function load(file: string, mocks: Record<string, unknown>) {
   };
   runInNewContext(source, {
     React,
+    AbortController,
     exports,
     require: (id: string) => (id === 'react' ? React : id === 'react-native' ? native : mocks[id]),
   });
@@ -89,4 +90,36 @@ test('position rows show live P&L, link the market and gate closing on fresh acc
     assert.equal(tree.root.findAllByProps({ children: pnl }).length, 0);
     act(() => tree.unmount());
   }
+});
+
+test('profile applies the verified close before dismissal and ignores an older refresh', async () => {
+  const { useRead } = load('reads.ts', {}) as unknown as typeof import('./reads');
+  const old = fixture('A');
+  const closed = fixture('A');
+  closed.slot = 110;
+  const child = closed.accounts![0];
+  child.positions = [];
+  child.triggers = [];
+  child.orders = [];
+  const snapshot = { ...closed, confirmation: 'finalized' } as import('../trade/review').Snapshot;
+  const read = async () => old;
+  let state!: ReturnType<typeof useRead>;
+  function Probe({ enabled }: { enabled: boolean }) {
+    state = useRead(enabled, 0, read);
+    return null;
+  }
+  let root!: ReactTestRenderer;
+  await act(async () => {
+    root = create(<Probe enabled />);
+  });
+  act(() => root.update(<Probe enabled={false} />));
+  act(() => state.applyClose('B', snapshot));
+  assert.equal(state.value, old);
+  act(() => state.applyClose('A', snapshot));
+  assert.equal(state.value, snapshot);
+  await act(async () => {
+    root.update(<Probe enabled />);
+  });
+  assert.equal(state.value, snapshot);
+  act(() => root.unmount());
 });

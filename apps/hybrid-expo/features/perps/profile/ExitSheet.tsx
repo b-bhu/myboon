@@ -5,6 +5,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import HoldToConfirm from '@/components/ui/HoldToConfirm';
 import { AmountKeypad } from '@/components/ui/AmountInput';
 import { useWallet } from '@/hooks/useWallet';
+import { checkExitSetup } from './exitSetup';
+import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
+import { PHOENIX_API_PATH } from '../phoenix.api';
 import { call, client, tradeConnection } from '../trade/client';
 import {
   DeliveryUnknown,
@@ -16,7 +19,6 @@ import {
 import { decimal, units, percent, indicative } from '../trade/draft';
 import {
   exitAction,
-  setupRent,
   priceInput,
   switchInput,
   typeInput,
@@ -69,25 +71,35 @@ export function ExitSheet({ p, current, owner, markets, now, blocked, dismiss }:
     };
   }, [owner, signedIn, wallet.sessionKey]);
   const [rent, setRent] = useState<string | null>(null);
-  const [unavailable, report] = useState(false);
+  const [setupError, report] = useState('');
+  const [attempt, retry] = useState(0);
   useLayoutEffect(() => {
-    let watching = true;
-    void call<Parameters<typeof setupRent>[0]>(
-      'accounts/' + encodeURIComponent(owner) + '/exit-setup/' + p.child,
-    )
-      .then((data) => setupRent(data, owner, p.child))
-      .then(
-        (amount) => {
-          if (watching) setRent(amount);
-        },
-        () => {
-          if (watching) report(true);
-        },
-      );
-    return () => {
-      watching = false;
-    };
-  }, [owner, p.child]);
+    const ctrl = new AbortController();
+    const url =
+      resolveApiBaseUrl() +
+      PHOENIX_API_PATH +
+      '/v2/accounts/' +
+      encodeURIComponent(owner) +
+      '/exit-setup/' +
+      p.child;
+    setRent(null);
+    report('');
+    void checkExitSetup(owner, p.child, ctrl.signal, () =>
+      fetchWithTimeout(url, {
+        signal: ctrl.signal,
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-store' },
+      }),
+    ).then(
+      (amount) => {
+        if (!ctrl.signal.aborted && amount !== undefined) setRent(amount);
+      },
+      (error: Error) => {
+        if (!ctrl.signal.aborted) report(error.message);
+      },
+    );
+    return () => ctrl.abort();
+  }, [owner, p.child, attempt]);
   const issue =
     !current?.tick && current
       ? 'Updating market price…'
@@ -101,8 +113,7 @@ export function ExitSheet({ p, current, owner, markets, now, blocked, dismiss }:
               ? 'Enter a valid trigger.'
               : validate(p, fields, price);
   const action = exitAction(existing(p), { tp: inputs.tp.value, sl: inputs.sl.value });
-  const gate =
-    issue || (rent === null ? (unavailable ? 'TP/SL is unavailable right now.' : 'Checking setup…') : '');
+  const gate = issue || (rent === null ? setupError || 'Checking setup…' : '');
   const body = request(owner, p, fields, rent ?? '');
   function change(field: keyof ExitFields, value: string, overwrite = false) {
     if (frozen || value.length > 40) return;
@@ -385,6 +396,7 @@ export function ExitSheet({ p, current, owner, markets, now, blocked, dismiss }:
             </View>
           ) : (
             <>
+              {!!setupError && <Action label="Retry setup" onPress={() => retry((n) => n + 1)} />}
               {!!error && <Text style={[s.label, { color: c.loss }]}>{error}</Text>}
               <HoldToConfirm
                 label={stage || 'Hold to ' + action}

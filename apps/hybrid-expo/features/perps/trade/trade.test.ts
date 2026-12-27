@@ -514,6 +514,7 @@ for (const estimate of ['changed', 'unavailable', 'late', 'partial', 'full', 'fa
             ? 'placed'
             : 'confirming',
       );
+      assert.deepEqual(session.state.closeSnapshot, ['full', 'partial'].includes(estimate) ? state : undefined);
       assert.equal(session.state.remainingLots, estimate === 'full' ? 0 : estimate === 'partial' ? 25 : 100);
       assert.equal(session.state.quote, undefined);
       assert.deepEqual(

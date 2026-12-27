@@ -5,6 +5,7 @@ import { PHOENIX_API_PATH, fetchPhoenixMarket } from '../phoenix.api';
 import { parseDiscovery } from '../discovery/model';
 import { requestCatalog } from '../discovery/useDiscovery';
 import { verifyListing } from '../detail';
+import type { Snapshot } from '../trade/review';
 import type { Account, Page, EventRow } from './contract';
 import type { Markets } from './model';
 
@@ -21,6 +22,10 @@ async function read<T>(owner: string, suffix: string, signal: AbortSignal): Prom
 }
 export async function account(owner: string, signal: AbortSignal) {
   const data = await read<Account>(owner, '', signal);
+  return validateAccount(owner, data);
+}
+function validateAccount(owner: string, raw: unknown) {
+  const data = raw as Account;
   const children = data.accounts;
   if (
     data.authority !== owner ||
@@ -29,7 +34,7 @@ export async function account(owner: string, signal: AbortSignal) {
     !Number.isSafeInteger(data.head) ||
     data.head <= 0 ||
     !['ready', 'restricted', 'activation_required', 'unregistered'].includes(data.status) ||
-    (data.status === 'ready' && !children) ||
+    (data.status === 'ready' && !Array.isArray(children)) ||
     (children &&
       (!Number.isSafeInteger(data.slot) ||
         !data.slot ||
@@ -51,10 +56,23 @@ export async function account(owner: string, signal: AbortSignal) {
   return data;
 }
 type Result<T> = { background?: boolean; value?: T; failed?: boolean; loading?: boolean; at?: number };
-export function useRead<T>(enabled: boolean, epoch: number, load: (signal: AbortSignal) => Promise<T>) {
-  const [result, set] = useState<Result<T>>({});
-  const [attempt, bump] = useState(0);
+export function useRead(enabled: boolean, epoch: number, load: (signal: AbortSignal) => Promise<Account>) {
+  const [result, set] = useState<Result<Account>>({});
+  const confirmedSlot = useRef(0);
   const silent = useRef(false);
+  const applyClose = useCallback((owner: string, snapshot: Snapshot) => {
+    if (snapshot.confirmation !== 'finalized' || snapshot.pending || snapshot.status !== 'ready') return;
+    try {
+      const value = validateAccount(owner, snapshot);
+      if (!value.accounts?.every((child) => Array.isArray(child.triggers))) return;
+      confirmedSlot.current = snapshot.slot;
+      silent.current = true;
+      set({ value, at: Date.now() });
+    } catch {
+      // Resume the normal account read if the confirmation lacks a valid profile.
+    }
+  }, []);
+  const [attempt, bump] = useState(0);
   useLayoutEffect(() => {
     if (!enabled) return;
     const ctrl = new AbortController();
@@ -63,7 +81,12 @@ export function useRead<T>(enabled: boolean, epoch: number, load: (signal: Abort
     set((prev) => ({ ...prev, background, loading: true, failed: false }));
     void load(ctrl.signal).then(
       (value) => {
-        if (!ctrl.signal.aborted) set({ value, at: Date.now() });
+        if (ctrl.signal.aborted) return;
+        if (value.slot !== undefined && value.slot < confirmedSlot.current) {
+          set((prev) => ({ ...prev, loading: false }));
+          return;
+        }
+        set({ value, at: Date.now() });
       },
       () => {
         if (!ctrl.signal.aborted) set((prev) => ({ ...prev, loading: false, failed: true }));
@@ -73,6 +96,7 @@ export function useRead<T>(enabled: boolean, epoch: number, load: (signal: Abort
   }, [load, enabled, epoch, attempt]);
   return {
     ...result,
+    applyClose,
     retry: useCallback(() => bump((n) => n + 1), []),
     renew: useCallback(() => {
       silent.current = true;

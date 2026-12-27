@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { checkExitSetup } from './exitSetup';
 import assert from 'node:assert/strict';
 import { protectedFixture as fixture, precision } from './fixtures';
 import { rows, type Listing } from './model';
@@ -78,4 +79,73 @@ test('TP/SL names only the selected actions and binds setup rent to the trader',
   };
   assert.equal(setupRent(info, 'A', 1), '26000000');
   assert.throws(() => setupRent(info, 'A', 0));
+});
+
+
+test('setup retries transient reads, captures the cause and accepts zero rent', async () => {
+  const logs: object[] = [];
+  const replies = [
+    Response.json({ code: 'RENT_UNAVAILABLE' }, { status: 503 }),
+    Response.json({
+      account: { authority: 'A', traderPdaIndex: 0, traderSubaccountIndex: 1 },
+      rentLamports: '0',
+    }),
+  ];
+  const rent = await checkExitSetup(
+    'A',
+    1,
+    new AbortController().signal,
+    async () => replies.shift()!,
+    (d) => logs.push(d),
+    async () => {},
+  );
+  assert.equal(rent, '0');
+  assert.equal(logs.length, 1);
+  assert.match(JSON.stringify(logs), /RENT_UNAVAILABLE/);
+});
+
+test('setup rejects mismatched accounts and permanent errors without retrying', async () => {
+  for (const reply of [
+    Response.json({ code: 'POSITION_CHANGED' }, { status: 409 }),
+    Response.json({ rentLamports: '0' }),
+  ]) {
+    let count = 0;
+    await assert.rejects(
+      checkExitSetup(
+        'A',
+        1,
+        new AbortController().signal,
+        async () => {
+          count++;
+          return reply;
+        },
+        () => {},
+        async () => {},
+      ),
+    );
+    assert.equal(count, 1);
+  }
+});
+
+test('setup stops on dismiss and bounds network retries', async () => {
+  for (const cancel of [true, false]) {
+    const ctrl = new AbortController();
+    let count = 0;
+    const result = checkExitSetup(
+      'A',
+      1,
+      ctrl.signal,
+      async () => {
+        count++;
+        throw Error();
+      },
+      () => {},
+      async () => {
+        if (cancel) ctrl.abort();
+      },
+    );
+    if (cancel) assert.equal(await result, undefined);
+    else await assert.rejects(result, /connection/);
+    assert.equal(count, cancel ? 1 : 3);
+  }
 });
