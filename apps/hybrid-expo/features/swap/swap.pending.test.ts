@@ -51,3 +51,16 @@ test('only discards an expired pending swap that Solana has never observed', () 
   assert.equal(shouldDiscardExpiredPendingSwap(value, 100, false), false);
   assert.equal(shouldDiscardExpiredPendingSwap(value, null, false), false);
 });
+
+test('a rejected cleanup reports its failure and leaves later reads and writes usable', async () => {
+  const storage = createMemorySwapPendingStorage();
+  const store = createSwapPendingStore(storage);
+  await store.save(pending('one'));
+  const write = storage.setItem;
+  storage.setItem = async () => { throw new Error('Offline'); };
+  await assert.rejects(store.remove('one'), /Offline/);
+  assert.deepEqual(await store.list(), [pending('one')]);
+  storage.setItem = write;
+  await Promise.all([store.save(pending('two')), store.remove('one')]);
+  assert.deepEqual(await store.list(), [pending('two')]);
+});

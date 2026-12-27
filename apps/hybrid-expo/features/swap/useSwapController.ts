@@ -48,6 +48,7 @@ import {
 } from '@/features/swap/swap-signature-watch';
 import {
   createSwapPendingStore,
+  type SwapPendingStore,
   isPendingSwapExpired,
   shouldDiscardExpiredPendingSwap,
 } from '@/features/swap/swap.pending';
@@ -108,6 +109,20 @@ export const SWAP_BALANCE_POLL_LIMIT_MS = 30_000;
 interface PendingRecovery {
   check?: Promise<void>;
   delivery?: { requestId: string; phase: 'confirmed' | 'failed' };
+}
+
+// At most one outstanding cleanup per wallet. Keep it across tray remounts,
+// but forget it as soon as storage acknowledges removal. No receipt data lives here.
+const delivered = new WeakMap<SwapPendingStore, Map<string, string>>();
+
+async function remainingPending(store: SwapPendingStore, address: string) {
+  const cleanup = delivered.get(store);
+  const requestId = cleanup?.get(address);
+  if (cleanup && requestId) {
+    await store.remove(requestId);
+    if (cleanup.get(address) === requestId) cleanup.delete(address);
+  }
+  return store.list(address);
 }
 
 /** A confirmed swap waiting for the receive token's balance feed to catch up. */
@@ -465,6 +480,7 @@ export function useSwapController({
   const [balancesResolved, setBalancesResolved] = useState(false);
   const [balancesError, setBalancesError] = useState<string | null>(null);
   const [pendingReady, setPendingReady] = useState(false);
+  const [waitingForEdit, setWaitingForEdit] = useState(false);
   const [pendingError, setPendingError] = useState<string | null>(null);
   const [quote, setQuote] = useState<SwapOrderResponse | null>(null);
   const [quoteRefreshing, setQuoteRefreshing] = useState(false);
@@ -995,6 +1011,7 @@ export function useSwapController({
   const checkPending = useCallback(async (owner: PendingRecovery) => {
     const address = wallet.address;
     const sessionKey = wallet.sessionKey;
+    setWaitingForEdit(false);
     setPendingError(null);
     if (!active || !address) {
       setPendingReady(true);
@@ -1009,13 +1026,18 @@ export function useSwapController({
       walletSessionRef.current === sessionKey &&
       mountedRef.current;
     try {
-      const pending = await swapPendingStore.list(address);
+      const pending = await remainingPending(swapPendingStore, address);
       if (!isCurrent()) return;
       if (pending.length) {
         discardReview();
+        // Keep the last result visible until editing, without rearming the hold.
+        if (walletTray && (phaseRef.current === 'confirmed' || phaseRef.current === 'failed')) {
+          setWaitingForEdit(true);
+          return;
+        }
         if (walletTray) setPhase('unknown');
       }
-      const currentBlockHeight = await rpc.getBlockHeight('confirmed').catch(() => null);
+      const currentBlockHeight = pending.length ? await rpc.getBlockHeight('confirmed').catch(() => null) : null;
       if (!isCurrent()) return;
       for (const item of pending) {
         if (!isCurrent()) return;
@@ -1041,7 +1063,6 @@ export function useSwapController({
           if (!isCurrent()) return;
           if (status?.err) {
             owner.delivery = { requestId: item.requestId, phase: 'failed' };
-            setPendingReady(true);
             setTerminalSignature(item.signature);
             setFailure(describeSwapError(new SwapExecutionError('The previous swap failed on Solana.', null), 'send'));
             setResultMessage(
@@ -1077,11 +1098,11 @@ export function useSwapController({
             if (walletTray) {
               const matching = item.inputMint === draftRef.current.inputMint &&
                 item.outputMint === draftRef.current.outputMint;
+              if (!matching) setActiveOrder(null);
               setSentAtomic(matching ? item.inAmountAtomic : null);
               setReceivedAtomic(matching ? received : null);
             }
             owner.delivery = { requestId: item.requestId, phase: 'confirmed' };
-            setPendingReady(true);
             setTerminalSignature(item.signature);
             setResultMessage(
               refreshed
@@ -1152,15 +1173,18 @@ export function useSwapController({
   useLayoutEffect(() => {
     const owner = recoveryRef.current;
     const delivery = owner.delivery;
-    if (!delivery || phase !== delivery.phase || !active) return;
+    if (!delivery || phase !== delivery.phase || !active || !wallet.address) return;
     owner.delivery = undefined;
-    owner.check = swapPendingStore.remove(delivery.requestId).catch((error) => {
-      if (owner !== recoveryRef.current) return;
-      setPendingReady(false);
-      setPendingError(errorMessage(error));
-    }).finally(() => { owner.check = undefined; });
+    owner.check = undefined;
+    const cleanup = delivered.get(swapPendingStore) ?? new Map<string, string>();
+    cleanup.set(wallet.address, delivery.requestId);
+    delivered.set(swapPendingStore, cleanup);
+    void reconcilePending();
     if (phase === 'confirmed') refreshWalletData();
   });
+  useEffect(() => {
+    if (waitingForEdit && active && phase !== 'confirmed' && phase !== 'failed') void reconcilePending();
+  }, [waitingForEdit, active, phase, reconcilePending]);
 
   useEffect(() => {
     void reconcilePending().catch((error) => {
@@ -1874,12 +1898,12 @@ export function useSwapController({
     [invalidatePreparedTrade, stopBalanceWait, walletTray],
   );
   useEffect(() => {
-    if (walletTray && phase === 'confirmed') {
+    if (walletTray && phase === 'confirmed' && sentAtomic) {
       reversal.current = null;
       setUsd(undefined);
       setAmount('');
     }
-  }, [phase, walletTray]);
+  }, [phase, walletTray, sentAtomic]);
   // Done stays on screen for DONE_RESET_MS, then the form starts fresh. Any edit
   // before that starts fresh at once (the edit paths above). Balances are read
   // again here because the balance feed often lags the confirmation by seconds.

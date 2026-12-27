@@ -753,13 +753,14 @@ test('done shows the receipt and stays until the next tap on the amount', async 
   await h.dispose();
 });
 
-async function pendingWallet(t: import('node:test').TestContext) {
+async function pendingWallet(t: import('node:test').TestContext, reverse = false) {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const h = await createControllerFixture({ walletTray: true });
   t.after(() => h.dispose());
   const f = h.fixture;
   const tick = (ms: number) => h.run(() => t.mock.timers.tick(ms));
-  await h.run((c) => c.setManualAmount('10'));
+  if (reverse) await h.run((c) => c.reversePair());
+  await h.run((c) => c.setManualAmount(reverse ? '1.5' : '10'));
   await tick(350);
   const s = mountedWallet({ ...h.current });
   t.after(() => s.close());
@@ -901,6 +902,75 @@ test('Wallet recovery survives a rapid same-session return and ignores the aband
   next.resolve(null);
   await h.settle();
   await receipt('Unavailable');
+});
+
+test('Wallet recovery retries durable cleanup without replaying the receipt or clearing the next draft', async (t) => {
+  const { h, f, s, render, tick } = await pendingWallet(t);
+  const write = deferred<void>();
+  f.storageWriteRequest = () => write.promise;
+  f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+  await h.resume();
+  render();
+  assert.equal(h.current.pendingReady, false);
+  assert.match(screenText(s.tree), /Receipt: sent 10 USDC/);
+  await h.resume();
+  write.reject(new Error('Cleanup offline'));
+  await h.settle();
+  render();
+  assert.equal(s.find('Retry pending status check').props.disabled, false);
+  assert.equal(f.calls.refresh, 1);
+  assert.equal((await f.store.list()).length, 1);
+  await h.run((c) => c.setManualAmount('2'));
+  await tick(350);
+  render();
+  assert.equal(h.current.pendingReady, false);
+  assert.equal(s.tree.root.findAllByProps({ accessibilityLabel: 'Hold to swap' }).length, 0);
+  f.storageWriteRequest = null;
+  await h.run(() => s.find('Retry pending status check').props.onPress());
+  render();
+  assert.equal(h.current.phase, 'compose');
+  assert.equal(h.current.amount, '2');
+  assert.equal(f.calls.refresh, 1);
+  assert.equal((await f.store.list()).length, 0);
+  assert.equal(s.find('Hold to swap').props.disabled, false);
+});
+
+test('Wallet recovery reports another pair without borrowing or clearing the current draft', async (t) => {
+  const { h, f, s, render } = await pendingWallet(t, true);
+  f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+  await h.resume();
+  render();
+  assert.equal(h.current.amount, '1.5');
+  assert.equal(h.current.inputToken.address, fixtureSol);
+  assert.equal(h.current.outputToken.address, fixtureUsdc);
+  assert.equal(f.calls.refresh, 1);
+  assert.equal((await f.store.list()).length, 0);
+  assert.doesNotMatch(screenText(s.tree), /Receipt: sent/);
+  assert.ok(s.find('The previous swap is confirmed. Balances have been refreshed.'));
+});
+
+test('Wallet recovery keeps the next draft blocked until every pending row is resolved', async (t) => {
+  const { h, f, s, render, blocked, tick } = await pendingWallet(t);
+  const [first] = await f.store.list();
+  await f.store.save({ ...first, requestId: 'older', updatedAt: '2020-01-01T00:00:00Z', signature: null });
+  f.signatureStatus = { confirmationStatus: 'confirmed', err: null };
+  await h.resume();
+  render();
+  assert.match(screenText(s.tree), /Receipt: sent 10 USDC/);
+  assert.equal(h.current.pendingReady, false);
+  assert.equal((await f.store.list())[0].requestId, 'older');
+  await h.run((c) => c.setManualAmount('1'));
+  await tick(350);
+  blocked();
+  assert.equal(h.current.unknownRequestId, 'older');
+  f.blockHeight = 1112;
+  await tick(5000);
+  await tick(350);
+  render();
+  assert.equal(h.current.amount, '1');
+  assert.equal(f.calls.refresh, 1);
+  assert.equal((await f.store.list()).length, 0);
+  assert.equal(s.find('Hold to swap').props.disabled, false);
 });
 
 test('Wallet recovery keeps unknown work through errors and retries a failure with a fresh quote only', async (t) => {
