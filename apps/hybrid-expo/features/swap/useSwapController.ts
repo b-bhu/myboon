@@ -461,6 +461,13 @@ export function useSwapController({
   const usd = solPay ? savedUsd : undefined;
   const frozen = !!usd && !!priceIssue;
   const amount = usd?.typed && solPrice ? dollarsToSol(usd.text, solPrice) : savedAmount;
+  const amountAtomic = useMemo(() => {
+    try {
+      return parseUiAmountToAtomic(amount, inputToken.decimals);
+    } catch {
+      return null;
+    }
+  }, [amount, inputToken.decimals]);
   const dollars = usd && !usd.typed && solPrice
     ? (amount ? (Number(amount) * solPrice).toFixed(2) : '') : usd?.text;
   useEffect(() => {
@@ -528,7 +535,7 @@ export function useSwapController({
     inputMint: inputToken.address,
     outputMint: outputToken.address,
     amount,
-    inputDecimals: inputToken.decimals,
+    amountAtomic,
   });
   const pendingReadyRef = useRef(pendingReady);
   const pendingErrorRef = useRef(pendingError);
@@ -575,7 +582,7 @@ export function useSwapController({
     inputMint: inputToken.address,
     outputMint: outputToken.address,
     amount,
-    inputDecimals: inputToken.decimals,
+    amountAtomic,
   };
   pendingReadyRef.current = pendingReady;
   pendingErrorRef.current = pendingError;
@@ -914,13 +921,6 @@ export function useSwapController({
     slippageBps,
   ]);
 
-  const amountAtomic = useMemo(() => {
-    try {
-      return parseUiAmountToAtomic(amount, inputToken.decimals);
-    } catch {
-      return null;
-    }
-  }, [amount, inputToken.decimals]);
   const quoteCurrent =
     !frozen &&
     (!walletTray || (foreground && Date.now() - quoteAtRef.current < QUOTE_STALE_MS)) &&
@@ -1098,7 +1098,17 @@ export function useSwapController({
             if (walletTray) {
               const matching = item.inputMint === draftRef.current.inputMint &&
                 item.outputMint === draftRef.current.outputMint;
-              if (!matching) setActiveOrder(null);
+              // A matching pair can show the receipt, but only the exact spend
+              // belongs to this draft. An edit may have exposed an older row.
+              reversal.current = null;
+              setQuote(null);
+              setQuoteError(null);
+              setQuoteRefreshing(false);
+              setActiveOrder((order) => matching && order?.requestId === item.requestId ? order : null);
+              if (matching && draftRef.current.amountAtomic === item.inAmountAtomic) {
+                setUsd(undefined);
+                setAmount('');
+              }
               setSentAtomic(matching ? item.inAmountAtomic : null);
               setReceivedAtomic(matching ? received : null);
             }
@@ -1465,6 +1475,11 @@ export function useSwapController({
       await Promise.resolve(notifySuccess()).catch(() => null);
       if (!guard()) return;
       setPendingReady(true);
+      if (walletTray) {
+        reversal.current = null;
+        setUsd(undefined);
+        setAmount('');
+      }
       movePhase('confirmed');
     };
     /** Fails on screen from the chain's own verdict, with its existing copy. */
@@ -1897,13 +1912,6 @@ export function useSwapController({
     },
     [invalidatePreparedTrade, stopBalanceWait, walletTray],
   );
-  useEffect(() => {
-    if (walletTray && phase === 'confirmed' && sentAtomic) {
-      reversal.current = null;
-      setUsd(undefined);
-      setAmount('');
-    }
-  }, [phase, walletTray, sentAtomic]);
   // Done stays on screen for DONE_RESET_MS, then the form starts fresh. Any edit
   // before that starts fresh at once (the edit paths above). Balances are read
   // again here because the balance feed often lags the confirmation by seconds.

@@ -170,10 +170,15 @@ export function SwapComposer({
   // #810: what the done state shows. Taken from the controller's own values at
   // the moment the swap confirms; cleared as soon as the phase leaves it.
   const swipedAt = useRef<number | null>(null);
-  const [receipt, setReceipt] = useState<{
-    sent: string; got: string; took: number | null; fees: string;
+  // Back-to-back recoveries can arrive without an intermediate compose render.
+  const receiptKey = inWallet
+    ? JSON.stringify([c.inputToken.address, c.outputToken.address, c.sentAtomic, c.receivedAtomic])
+    : '';
+  const [captured, setReceipt] = useState<{
+    key: string; sent: string; got: string; took: number | null; fees: string;
   } | null>(null);
 
+  const receipt = captured?.key === receiptKey ? captured : null;
   const cancelGesture = useCallback(() => gesture.current?.cancel(), []);
   const openActions = useCallback(() => {
     const state = latest.current;
@@ -319,7 +324,8 @@ export function SwapComposer({
     if (phase !== 'confirmed' || previousPair) { setReceipt(null); return; }
     setReceipt(
       (current) =>
-        current ?? {
+        current?.key === receiptKey ? current : {
+          key: receiptKey,
           sent:
             inWallet && !c.sentAtomic && !c.activeOrder
               ? 'Unavailable'
@@ -332,7 +338,7 @@ export function SwapComposer({
           fees: feeCopy,
         },
     );
-  }, [phase,previousPair,inWallet,c.sentAtomic, c.activeOrder, c.amountAtomic, c.receivedAtomic, c.outputUi, c.inputToken.decimals, c.inputToken.symbol, c.outputToken.decimals, c.outputToken.symbol, feeCopy, startedAtRef]);
+  }, [phase,previousPair,receiptKey,inWallet,c.sentAtomic, c.activeOrder, c.amountAtomic, c.receivedAtomic, c.outputUi, c.inputToken.decimals, c.inputToken.symbol, c.outputToken.decimals, c.outputToken.symbol, feeCopy, startedAtRef]);
   const minimum = inWallet && order
     ? formatAtomicAmount(order.minimumOutAmountAtomic, c.outputToken.decimals, c.outputToken.decimals)
     : minimumReceivedLabel(order, c.outputToken.decimals);
