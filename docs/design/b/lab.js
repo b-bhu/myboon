@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 const groups = ['On the wall','New','Trading'];
 // Each demo owns its gestures and styles. The gallery owns browsing and review.
 const entries = [
+  ['Market chart',2,'Hold to inspect a value or pinch to zoom.','Switch between price, liquidity and prediction data. Use the compass to draw or open the standalone chart to try the optional resizable panel.','Standalone market chart','chart.html'],
   ['Direction Ticket',2,'Edit the entry or add TP / SL.','Depth percentages compare each price to the $150 midpoint. Take profit and stop loss use percentage moves from your entry, with estimated triggers rounded to $0.05. Clear a field to remove that exit.'],
   ['Morphing Form',2,'Edit a price or inspect market depth.','Tap or glide over a limit level, or type a price. Market shows estimated fills for each direction. Both holds simulate an order.'],
   ['Depth Ruler',2,'Drag vertically. Move right for faster steps.','The yellow tick selects a price. Each tick is $0.05. Coral bars show asks, mint bars show bids. The synthetic book stays still while you drag.'],
@@ -52,7 +53,7 @@ const cards = new Map();
 const key = 'myboon.lab.bookmarks.v1';
 let saved = new Set();
 try { saved = new Set(JSON.parse(localStorage.getItem(key) || '[]').filter(n=>entries.some(([name])=>name===n))); } catch {}
-let group = location.search === '?trading' && (!location.hash || location.hash==='#grid') ? 2 : 0, current = '', showingSaved = false;
+let group = location.search === '?trading' && (!location.hash || location.hash==='#grid' || location.hash==='#Market%20chart') ? 2 : 0, current = '', showingSaved = false;
 const dialog = document.querySelector('dialog');
 function mount(name) {
   const demo = document.createElement('div');
