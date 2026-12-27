@@ -185,6 +185,7 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Edit ${accessibilityLabel}`}
+              accessibilityState={{ disabled: !editable }}
               disabled={!editable}
               onPress={() => input.current?.focus()}
             >
@@ -217,6 +218,8 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
             showSoftInputOnFocus={!(customKeypad || showKeypad)}
             value={value}
             editable={editable}
+            caretHidden={readOnly}
+            contextMenuHidden={readOnly}
             onChangeText={commit}
             onFocus={(event) => {
               setFocused(true);

@@ -1110,6 +1110,7 @@ test('USD expiry freezes the focused keypad, cancels the hold and resumes the sa
   assert.equal(s.pay().props.value, '1.2');
   assert.equal(s.pay().props.accessibilityLabel, 'You pay amount in USD');
   assert.equal(h.current.amount, '0.008');
+  const focused = s.pay();
   const oldKey = s.find('7').props.onPress;
   const oldPaste = s.pay().props.onChangeText;
   await h.run(() => advance(14649));
@@ -1122,6 +1123,13 @@ test('USD expiry freezes the focused keypad, cancels the hold and resumes the sa
   assert.equal(s.pay().props.value, '1.2');
   assert.equal(s.pay().props.accessibilityLabel, 'You pay amount in USD');
   assert.equal(s.find('7').props.disabled, true);
+  assert.equal(s.pay(), focused);
+  assert.equal(s.pay().props.editable, false);
+  assert.equal(s.pay().props.caretHidden, true);
+  assert.equal(s.pay().props.contextMenuHidden, true);
+  assert.equal(s.pay().props.accessibilityState.disabled, true);
+  assert.equal(s.pay().props.accessibilityElementsHidden, false);
+  assert.equal(s.entry.at(-1), true);
   assert.match(screenText(s.tree), /SOL price expired/);
   assert.doesNotMatch(screenText(s.tree), /Hold to swap|Confirm swap|→/);
   assert.equal(h.current.quote, null);
@@ -1129,6 +1137,7 @@ test('USD expiry freezes the focused keypad, cancels the hold and resumes the sa
   await h.run(() => {
     oldKey();
     oldPaste('99');
+    s.pay().props.onChangeText('45');
     s.find('7').props.onPress();
     s.find('Delete previous digit').props.onPressIn();
     advance(1600);
@@ -1138,6 +1147,10 @@ test('USD expiry freezes the focused keypad, cancels the hold and resumes the sa
   await h.run(() => s.find('Refresh price').props.onPress());
   update();
   assert.equal(s.find('7').props.disabled, false);
+  assert.equal(s.pay(), focused);
+  assert.equal(s.pads(), 1);
+  assert.equal(s.pay().props.editable, true);
+  assert.equal(s.pay().props.accessibilityState.disabled, false);
   await h.run(() => { oldKey(); oldPaste('50'); });
   assert.equal(h.current.solDollars, '1.2');
   await h.run(() => s.find('7').props.onPress());
@@ -1150,7 +1163,10 @@ test('USD expiry freezes the focused keypad, cancels the hold and resumes the sa
   update();
   await h.run(() => s.find('Use SOL').props.onPress());
   update();
+  assert.equal(s.pay(), focused);
   assert.equal(s.pay().props.accessibilityLabel, 'You pay amount in SOL');
+  assert.equal(s.pay().props.editable, true);
+  assert.equal(s.pay().props.accessibilityState.disabled, false);
   assert.equal(s.pay().props.value, '0.008466666');
   assert.equal(s.pads(), 1);
   assert.equal(s.find('Refresh price').props.disabled, false);
@@ -1324,4 +1340,31 @@ test('USD expiry stops repeating deletion and keeps ordinary SOL quoting indepen
   assert.equal(h.current.inputUsd, null);
   assert.equal(h.current.quoteCurrent, true);
   assert.equal(h.fixture.calls.orders.length, 0);
+});
+
+test('USD expiry locks the unfocused edit button until retry or an explicit return to SOL', async (t) => {
+  const advance = priceClock(t);
+  const h = await createControllerFixture({ walletTray: true, requestedMint: fixtureSol });
+  t.after(() => h.dispose());
+  await h.run((c) => c.toggleDollars!());
+  const s = mountedWallet({ ...h.current });
+  t.after(() => s.close());
+  const check = (unit: string, disabled: boolean) => {
+    const button = s.find('Edit You pay amount in ' + unit);
+    assert.equal(button.props.disabled, disabled);
+    assert.equal(button.props.accessibilityState.disabled, disabled);
+    assert.equal(s.pay().props.editable, !disabled);
+    assert.equal(s.pay().props.caretHidden, disabled);
+    assert.equal(s.pay().props.contextMenuHidden, disabled);
+    assert.equal(s.pads(), 0);
+  };
+  check('USD', false);
+  for (const recovery of ['Refresh price', 'Use SOL']) {
+    await h.run(() => advance(15000));
+    s.update({ ...h.current });
+    check('USD', true);
+    await h.run(() => s.find(recovery).props.onPress());
+    s.update({ ...h.current });
+    check(recovery === 'Use SOL' ? 'SOL' : 'USD', false);
+  }
 });

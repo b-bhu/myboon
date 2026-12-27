@@ -365,6 +365,7 @@ export function AssetSwap({
                 precision={dollars === undefined ? token.decimals : 2}
                 customKeypad
                 disabled={busy}
+                readOnly={frozen}
                 accessibilityLabel={'You pay amount in ' + (dollars === undefined ? token.symbol : 'USD')}
                 onChangeText={(next) => {
                   if (frozen || current.current !== session) return;
