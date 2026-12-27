@@ -18,6 +18,7 @@ const modules: Record<string, string> = {
   './useMoveSizing': './components/useMoveSizing.ts',
   Send: './components/SendPanel.tsx',
   Swap: '../swap/components/AssetSwap.tsx',
+  WalletActionPanel: './WalletActionPanel.tsx',
 };
 const compiled = new Map<string, string>();
 

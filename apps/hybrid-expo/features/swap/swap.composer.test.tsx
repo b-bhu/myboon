@@ -768,6 +768,45 @@ test('Swap waits during restore and offers chain-specific recovery for signed-in
   }
 });
 
+test('Wallet search uses one keyboard frame through the tray, panel and actual Swap composer', () => {
+  const frame = walletFormFixture(390, 844);
+  const state = controller({ phase: 'picker' });
+  const composer = loadComposer();
+  Object.assign(frame.mocks, {
+    '@/features/swap/useSwapController': { SOL: sol, USDC: usdc, useSwapController: () => state.c },
+    '@/features/swap/components/SwapComposer': composer,
+    '@/features/wallet/swap-prefill': require('../wallet/swap-prefill'),
+  });
+  const { ActionTray } = frame.load('@/components/ui/ActionTray') as typeof import('@/components/ui/ActionTray');
+  const { WalletActionPanel } = frame.load('WalletActionPanel') as typeof import('@/features/wallet/WalletActionPanel');
+  let tree!: ReactTestRenderer;
+  act(() => {
+    tree = create(
+      <ActionTray visible swap searching title="Swap" onDismiss={frame.noop} keyboardHandledByParent
+        walletDock={{ expanded: false, setExpanded: frame.noop }}>
+        <WalletActionPanel active searching surfaceKey="draft" onBusyChange={frame.noop} />
+      </ActionTray>,
+    );
+  });
+  const show = frame.keyboard.keyboardDidShow as (event: unknown) => void;
+  const holds = () => tree.root.findAllByType(composer.HoldToConfirm);
+  const picker = tree.root.findByType('InlineTokenPicker' as never);
+  const compact = () => tree.root.findByType(composer.SwapComposer).props.compactSearch;
+  act(() => show({ endCoordinates: { screenY: 310, width: 210, height: 250 } }));
+  assert.equal(compact(), false);
+  assert.equal(holds().length, 1);
+  assert.equal(holds()[0].props.eligible, false);
+  act(() => show({ endCoordinates: { screenY: 310, width: 390, height: 534 } }));
+  assert.equal(compact(), true);
+  assert.equal(holds().length, 0);
+  act(() => frame.keyboard.keyboardDidHide());
+  assert.equal(compact(), false);
+  assert.equal(holds().length, 1);
+  assert.equal(picker, tree.root.findByType('InlineTokenPicker' as never));
+  assert.equal(state.calls.swap, 0);
+  act(() => tree.unmount());
+});
+
 test('Wallet picker replaces the pair in place while Spot keeps its sheet', async () => {
   const state = controller({ phase: 'picker', pickerSide: 'input' });
   const tray = await renderComposer(state.c, {inWallet:true});

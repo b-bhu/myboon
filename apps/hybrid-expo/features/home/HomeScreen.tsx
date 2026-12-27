@@ -22,6 +22,7 @@ import { AppTopBarLogo } from '@/components/AppTopBar';
 import { AvatarTrigger } from '@/components/AvatarTrigger';
 import { AlertSettings } from '@/features/feed/components/feed-notifications';
 import { useBalancePrivacy } from '@/features/wallet/wallet-visibility';
+import { homeRows, type WalletEntry } from '@/features/wallet/wallet-layout';
 import { HomeWalletOverview } from '@/features/wallet/HomeWalletOverview';
 import { WalletActivity } from '@/features/wallet/components/WalletActivity';
 import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
@@ -103,8 +104,8 @@ export default function HomeScreen() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [hidden, togglePrivacy] = useBalancePrivacy();
-  const [entry, setEntry] = useState<'amount' | 'search' | null>(null);
-  const walletEntry = destination === 'wallet' ? entry : null;
+  const [entry, setEntry] = useState<WalletEntry>(null);
+  const rows = homeRows(focused && destination === 'wallet' ? entry : null);
   const [walletCovered,setWalletCovered]=useState(false);
   const compactProgress=useSharedValue(0);
   const compactStyle=useAnimatedStyle(()=>({opacity:compactProgress.value,transform:[{translateY:12*(1-compactProgress.value)}]}));
@@ -297,6 +298,7 @@ export default function HomeScreen() {
     <KeyboardAvoidingView
       style={styles.screen}
       behavior="padding"
+      enabled={rows.avoidKeyboard}
     >
       {focused ? <StatusBar style="light" /> : null}
       <Animated.View
@@ -307,7 +309,7 @@ export default function HomeScreen() {
           },
         ]}
       />
-      {walletEntry!=='amount' && <View
+      {rows.header && <View
         style={[
           styles.header,
           { paddingTop: insets.top + 4 },
@@ -423,7 +425,7 @@ export default function HomeScreen() {
           ))}
         />
       </View>
-      {!walletEntry && <HomeNavigation
+      {rows.tabs && <HomeNavigation
         selected={destination}
         bottomInset={insets.bottom}
         onSelect={(next) => {

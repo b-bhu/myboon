@@ -4,6 +4,7 @@ import {
   Pressable,
   RefreshControl,
   StyleSheet,
+  type TextInput,
   Text,
   View,
 } from "react-native";
@@ -18,7 +19,7 @@ import { swapTheme as color } from "@/features/swap/swap.theme";
 import { WalletModeSwitch } from "@/features/wallet/components/WalletModeSwitch";
 import { ActionTray } from "@/components/ui/ActionTray";
 import { WalletActionPanel } from "@/features/wallet/WalletActionPanel";
-import { useWalletKeyboardLift } from "@/features/wallet/useWalletKeyboardLift";
+import { walletLayout, type WalletEntry } from "./wallet-layout";
 import { AppView } from "@/features/wallet/app-view/AppView";
 import { ReceivePanel } from "@/features/wallet/components/ReceivePanel";
 import { WalletNotConnectedPanel } from "@/features/wallet/components/WalletNotConnectedPanel";
@@ -131,7 +132,7 @@ export function HomeWalletOverview({
   scrollToTopRef,
   onCompactValue,
 }: {
-  onWalletEntry?: (entry: "amount" | "search" | null) => void;
+  onWalletEntry?: (entry: WalletEntry) => void;
   active: boolean;
   surfaceVersion: number;
   walletSelected: boolean;
@@ -189,7 +190,8 @@ export function HomeWalletOverview({
   const [holdingsInView, setHoldingsInView] = useState(false);
 
   const [compactThreshold, setCompactThreshold] = useState(Infinity);
-  const { sliderRowRef, onSliderRowLayout, amountFieldRef } = useWalletKeyboardLift();
+  const sliderRowRef = useRef<View>(null);
+  const amountFieldRef = useRef<TextInput>(null);
   const solanaAddress = chainAddress("solana");
   const holdingsRead = useWalletRead<WalletHoldings>(
     `${solanaAddress ?? ""}|${summaryEvm ?? ""}`,
@@ -210,7 +212,7 @@ export function HomeWalletOverview({
     id, mode, previewing, app, asset, panel, entry, searching, busy: tradeBusy,
     selectedHolding, profile, gripRef, selectMode, openHolding, openMove, foreground,
   } = controller;
-  const entering = entry === "amount";
+  const layout = walletLayout({ foreground, mode, entry, searching });
   const actionCovered = !!mode || !!app || !!selectedHolding;
   const finishPreview = useRef<ReturnType<typeof controller.beginPreview>>(undefined);
   const measuredMode = useRef(mode);
@@ -225,10 +227,9 @@ export function HomeWalletOverview({
       measuredFit.current = 0;
     }
   }, [previewing, mode, asset, pull, expanded]);
-  useEffect(() => {
-    const nativeKeyboard = entry === "recipient" || (mode === "swap" && searching);
-    onWalletEntry?.(!foreground ? null : entering ? "amount" : nativeKeyboard ? "search" : null);
-  }, [foreground, mode, entering, entry, searching, onWalletEntry]);
+  useLayoutEffect(() => {
+    onWalletEntry?.(layout.homeEntry);
+  }, [layout.homeEntry, onWalletEntry]);
 
   const previewScope = useMemo(() => ({ account, hidden }), [account, hidden]);
   const [savedPreview, setPreview] = useState<{ scope: typeof previewScope; node: ReactNode } | null>(null);
@@ -481,11 +482,9 @@ export function HomeWalletOverview({
       <View
         collapsable={false}
         style={[styles.actionDock, !active && styles.actionDockInactive, covered && { opacity: 0 }]}
-        pointerEvents={previewing || !covered ? "auto" : "none"}
-        accessibilityElementsHidden={covered}
-        importantForAccessibility={
-          covered ? "no-hide-descendants" : "auto"
-        }
+        pointerEvents={foreground && (previewing || !covered) ? "auto" : "none"}
+        accessibilityElementsHidden={covered || !foreground}
+        importantForAccessibility={covered || !foreground ? "no-hide-descendants" : "auto"}
       >
         <Pressable
           ref={gripRef}
@@ -539,7 +538,7 @@ export function HomeWalletOverview({
           <View style={{ width: 48, height: 5, borderRadius: 4, backgroundColor: "#6B95A1" }} />
         </Pressable>
 
-        <MemoModeSwitch rememberTarget={controller.rememberTarget} mode={mode} locked={tradeBusy} onSelect={selectMode} />
+        <MemoModeSwitch rememberTarget={controller.rememberTarget} mode={mode} locked={tradeBusy || previewing} onSelect={selectMode} />
       </View>
       <ActionTray
         backHandledByParent
@@ -561,9 +560,8 @@ export function HomeWalletOverview({
         }
         restoreFocusRef={restoreTarget}
         swap={mode === "swap"}
-        entering={entering}
-        recipient={entry === "recipient"}
-        searching={searching}
+        foreground={foreground}
+        {...layout.tray}
         dismissEntry={controller.dismissEntry}
         visible={(mode !== null || selectedHolding !== null || !!assetTray) && (active || tradeBusy)}
         title={
@@ -584,7 +582,7 @@ export function HomeWalletOverview({
           ) : null
         }
         footer={
-          assetTray ? assetTray.footer : selectedHolding || entry ? undefined : (
+          assetTray ? assetTray.footer : selectedHolding || !layout.showActions ? undefined : (
             <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={selectMode} />
           )
         }
@@ -645,7 +643,6 @@ export function HomeWalletOverview({
             holdingsError={holdingsRead.error ?? null}
             holdingsRetry={holdingsRead.retry}
             sliderRowRef={sliderRowRef}
-            onSliderRowLayout={onSliderRowLayout}
             amountFieldRef={amountFieldRef}
           />
         ) : (
@@ -658,12 +655,11 @@ export function HomeWalletOverview({
             onBusyChange={panel.onBusyChange}
             onPickerDismiss={panel.onPickerDismiss}
             onChartTokenChange={panel.onChartTokenChange}
-            searching={searching}
+            searching={layout.tray.searching}
             onSearchChange={panel.onSearchChange}
             onAmountEntryChange={panel.onAmountEntryChange}
             swapPrefill={controller.swapPrefill}
             sliderRowRef={sliderRowRef}
-            onSliderRowLayout={onSliderRowLayout}
             amountFieldRef={amountFieldRef}
           />
         )}
