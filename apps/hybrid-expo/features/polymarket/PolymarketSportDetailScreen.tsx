@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import {
@@ -16,10 +16,12 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppTopBar, AppTopBarCashPill, AppTopBarIconButton, AppTopBarTitle } from '@/components/AppTopBar';
-import { cancelOrder, fetchClobBalance, fetchLivePrices, fetchMarketPositions, fetchOpenOrders, fetchOrderbook, fetchPortfolio, fetchPriceHistory, fetchSportMarketDetail, placeBet } from '@/features/polymarket/polymarket.api';
+import { cancelOrder, fetchClobBalance, fetchMarketPositions, fetchOpenOrders, fetchOrderbook, fetchPortfolio, fetchSportMarketDetail, placeBet } from '@/features/polymarket/polymarket.api';
 import type { ActivityItem, ClosedPortfolioPosition, OpenOrder, PortfolioPosition } from '@/features/polymarket/polymarket.api';
-import type { FeedTeam, PricePoint, SportMarketDetail, SportOutcomeDetail, Orderbook } from '@/features/polymarket/polymarket.types';
-import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
+import { outcomeIndex } from './catalog/selection';
+import type { FeedTeam, SportMarketDetail, SportOutcomeDetail } from '@/features/polymarket/polymarket.types';
+import { usePolymarketMarketStream } from './usePolymarketMarketStream';
+import { useActiveSelection, useSelectionHistory } from './catalog/selectionHistory';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { usePrivyWallet } from '@/hooks/usePrivyWallet';
 import { planPolymarketEntry, POLYMARKET_PROVISION_ERROR } from '@/features/polymarket/polymarketConnect';
@@ -104,11 +106,6 @@ function labelBinaryTeamOutcomes(outcomes: SportOutcomeDetail[], teams: FeedTeam
   });
 }
 
-function formatPositionOutcome(outcome: string | null | undefined): string {
-  if (!outcome) return '';
-  return outcome.toLowerCase().includes('draw') ? 'Draw' : outcome;
-}
-
 function DisplayTab({
   label,
   active,
@@ -140,25 +137,20 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
   const insets = useSafeAreaInsets();
 
   // Market data
-  const [detail, setDetail] = useState<SportMarketDetail | null>(null);
+  const [loaded, setDetail] = useState<SportMarketDetail | null>(null);
+  const detail = loaded?.slug === slug && loaded.sport === sport ? loaded : null;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [liveTokenPrices, setLiveTokenPrices] = useState<Record<string, number | null>>({});
 
   // Chart data
   const [interval, setInterval] = useState<Interval>('1h');
-  const [seriesData, setSeriesData] = useState<PricePoint[][]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
   const [activeView, setActiveView] = useState<ActiveView>('chart');
-  const [orderbook, setOrderbook] = useState<Orderbook | null>(null);
-  const [orderbookLoading, setOrderbookLoading] = useState(false);
-  const [buyBooks, setBuyBooks] = useState<Record<string, Orderbook | null>>({});
-  const [obOutcomeIdx, setObOutcomeIdx] = useState(0);
+  const [bookAsset, setBookAsset] = useState<string | null>(null);
 
   // Numpad state
   const [numpadOpen, setNumpadOpen] = useState(false);
-  const [selectedOutcomeIdx, setSelectedOutcomeIdx] = useState<number | null>(null);
+  const [selectedAsset, setSelectedAsset] = useState<string | null>(null);
   const [selectedQuotePrice, setSelectedQuotePrice] = useState<number | null>(null);
   const [numpadAmount, setNumpadAmount] = useState('10');
   const [submitting, setSubmitting] = useState(false);
@@ -206,7 +198,7 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
   const softZoneAnim = useRef(new Animated.Value(SOFT_COLLAPSED)).current;
   const reconcileTimeouts = useRef<ReturnType<typeof setTimeout>[]>([]);
   const submitInFlightRef = useRef(false);
-  const buyBookRefreshInFlight = useRef(false);
+  const detailRequest = useRef<symbol | null>(null);
   const connectionCompletedRef = useRef(false);
   // Polymarket settles on Polygon, so its cache scope is the EVM signer — never the
   // Solana wallet. Keying on Solana meant an email/EVM user read as disconnected
@@ -232,6 +224,17 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
     () => (detail ? labelBinaryTeamOutcomes(sortSportOutcomes(detail.outcomes), detail.teams) : []),
     [detail],
   );
+  const assetIds = baseSortedOutcomes.map(o => o.clobTokenIds[0]);
+  const stream = usePolymarketMarketStream(assetIds, {
+    enabled: detail?.active === true && detail.status !== 'closed',
+  });
+  const { books: buyBooks, prices: liveTokenPrices } = stream;
+  const selectedOutcomeIdx = outcomeIndex(baseSortedOutcomes, selectedAsset);
+  const obOutcomeIdx = outcomeIndex(baseSortedOutcomes, bookAsset) ?? 0;
+  const setObOutcomeIdx = (index: number) => setBookAsset(assetIds[index] ?? null);
+  const orderbook = buyBooks[assetIds[obOutcomeIdx]] ?? null;
+  const orderbookLoading = !orderbook && stream.status === 'connecting';
+  const { lines: seriesData, loading: historyLoading } = useSelectionHistory(assetIds, interval, liveTokenPrices);
   const sortedOutcomes = useMemo(
     () =>
       baseSortedOutcomes.map((outcome) => {
@@ -244,54 +247,23 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
     [baseSortedOutcomes, buyBooks, liveTokenPrices],
   );
   const leadPrice = sortedOutcomes[0]?.price ?? null;
-  const liveTokenKey = detail?.outcomes
-    .map((outcome) => outcome.clobTokenIds[0])
-    .filter(Boolean)
-    .join(',') ?? '';
 
-  async function loadDetail(silent = false) {
+  const loadDetail = useCallback(async (silent = false) => {
+    const request = Symbol();
+    detailRequest.current = request;
     if (!silent) setLoading(true);
     setErrorMessage(null);
     try {
-      setDetail(await fetchSportMarketDetail(sport, slug));
+      const next = await fetchSportMarketDetail(sport, slug);
+      if (request === detailRequest.current) setDetail(next);
     } catch (error) {
+      if (request !== detailRequest.current) return;
       setErrorMessage(error instanceof Error ? error.message : 'Unable to load fixture');
       setDetail(null);
     } finally {
-      if (!silent) setLoading(false);
+      if (request === detailRequest.current) setLoading(false);
     }
-  }
-
-  async function loadHistory(outcomes: SportOutcomeDetail[], iv: Interval) {
-    setHistoryLoading(true);
-    try {
-      const results = await Promise.all(
-        outcomes.map((o) => {
-          const tokenId = o.clobTokenIds[0];
-          if (!tokenId) return Promise.resolve({ history: [] });
-          return fetchPriceHistory(tokenId, iv);
-        })
-      );
-      setSeriesData(results.map((r) => r.history));
-    } catch {
-      setSeriesData([]);
-    } finally {
-      setHistoryLoading(false);
-    }
-  }
-
-  async function loadOrderbook(outcomeIdx: number) {
-    const tokenId = sortedOutcomes[outcomeIdx]?.clobTokenIds[0];
-    if (!tokenId) return;
-    setOrderbookLoading(true);
-    try {
-      setOrderbook(await fetchOrderbook(tokenId));
-    } catch {
-      setOrderbook(null);
-    } finally {
-      setOrderbookLoading(false);
-    }
-  }
+  }, [slug, sport]);
 
   async function loadCashBalance() {
     const requestKey = walletScopedKeyRef.current;
@@ -402,7 +374,6 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
         loadDetail(true),
         loadPicks(),
         loadCashBalance(),
-        activeView === 'orderbook' ? loadOrderbook(obOutcomeIdx) : Promise.resolve(),
       ]);
     } finally {
       setRefreshing(false);
@@ -425,7 +396,12 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
     reconcileTimeouts.current.push(timeout);
   }
 
-  useEffect(() => { void loadDetail(); }, [slug, sport]);
+  useEffect(() => {
+    setBookAsset(null);
+    collapseNumpad();
+    void loadDetail();
+    return () => { detailRequest.current = null; };
+  }, [loadDetail]);
 
   useEffect(() => {
     return () => {
@@ -451,47 +427,6 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
     setSetupAfterConnect(false);
     setPicksFreshness({ lastUpdatedAt: null, loading: false, stale: false, error: null });
   }, [walletScopedKey]);
-
-  useFocusedAppStateInterval(async (isCurrent) => {
-    const tokenIds = liveTokenKey.split(',').filter(Boolean);
-    if (tokenIds.length === 0) return;
-    try {
-      const prices = await fetchLivePrices(tokenIds);
-      if (isCurrent()) setLiveTokenPrices((prev) => ({ ...prev, ...prices }));
-    } catch { /* silent */ }
-  }, 30_000, {
-    enabled: liveTokenKey.length > 0,
-    runImmediately: true,
-    resetKey: liveTokenKey,
-  });
-
-  useFocusedAppStateInterval(async (isCurrent) => {
-    const tokenIds = liveTokenKey.split(',').filter(Boolean);
-    if (tokenIds.length === 0 || buyBookRefreshInFlight.current) return;
-    buyBookRefreshInFlight.current = true;
-    try {
-      const entries = await Promise.all(
-        tokenIds.map(async (tokenId) => [tokenId, await fetchOrderbook(tokenId).catch(() => null)] as const),
-      );
-      if (isCurrent()) {
-        setBuyBooks((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
-      }
-    } finally {
-      buyBookRefreshInFlight.current = false;
-    }
-  }, 10_000, {
-    enabled: liveTokenKey.length > 0,
-    runImmediately: true,
-    resetKey: liveTokenKey,
-  });
-
-  useEffect(() => {
-    if (sortedOutcomes.length > 0) void loadHistory(sortedOutcomes, interval);
-  }, [detail, interval]);
-
-  useEffect(() => {
-    if (activeView === 'orderbook' && sortedOutcomes.length > 0) void loadOrderbook(obOutcomeIdx);
-  }, [activeView, detail, obOutcomeIdx]);
 
   useEffect(() => {
     void loadPicks();
@@ -546,12 +481,14 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
 
   function tapOdd(outcomeIdx: number) {
     if (submitInFlightRef.current || submitting) return;
+    if (marketClosed || !assetIds[outcomeIdx]) return;
     if (numpadOpen && selectedOutcomeIdx === outcomeIdx) {
       setNumpadOpen(false);
-      setSelectedOutcomeIdx(null);
+      setSelectedAsset(null);
       return;
     }
-    setSelectedOutcomeIdx(outcomeIdx);
+    setSelectedAsset(assetIds[outcomeIdx]);
+    setObOutcomeIdx(outcomeIdx);
     setSelectedQuotePrice(sortedOutcomes[outcomeIdx]?.price ?? null);
     setNumpadAmount('10');
     setNumpadOpen(true);
@@ -563,20 +500,13 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
       router.push(getPolymarketMarketHref(position.slug));
       return;
     }
-    const byOutcome = sortedOutcomes.findIndex((outcome) =>
-      sportOutcomeLabel(outcome).toLowerCase() === formatPositionOutcome(position.outcome).toLowerCase()
-    );
-    if (byOutcome >= 0) {
-      tapOdd(byOutcome);
-      return;
-    }
-    const byIndex = sortedOutcomes.findIndex((outcome) => outcome.conditionId === position.conditionId);
-    tapOdd(byIndex >= 0 ? byIndex : 0);
+    const index = outcomeIndex(sortedOutcomes, position.asset);
+    if (index !== null) tapOdd(index);
   }
 
   function collapseNumpad() {
     setNumpadOpen(false);
-    setSelectedOutcomeIdx(null);
+    setSelectedAsset(null);
     setSelectedQuotePrice(null);
     setComposerOpen(false);
     setComposerParams(null);
@@ -601,7 +531,7 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
       Alert.alert('Error', 'Invalid price');
       return;
     }
-    const marketActive = detail.active !== false && detail.status !== 'closed';
+    const marketActive = !marketClosed;
     const guardrail = getPolymarketOrderGuardrail({
       amount,
       availableCash: cashBalance,
@@ -628,6 +558,8 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
       if (!poly.client) throw new Error('Wallet session not ready');
 
       const freshBook = await fetchOrderbook(tokenID).catch(() => null);
+      if (activeSelection.current !== tokenID) return;
+      if (!freshBook) throw new Error('Could not verify the order book. Refresh the market and try again.');
       const quote = buildExecutableBuyQuote(freshBook, amount);
       // Limit mode: rest a GTC order at the user's chosen price instead of
       // executing at the book average. Size = spend / chosen price. Client-side
@@ -688,7 +620,6 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
         await Promise.allSettled([
           loadPicks(),
           fetchClobBalance(poly.client).then((b) => setCashBalance(b?.balance ?? null)),
-          activeView === 'orderbook' ? loadOrderbook(obOutcomeIdx) : Promise.resolve(),
         ]);
         scheduleFollowUpReconcile();
         return;
@@ -724,7 +655,6 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
       await Promise.allSettled([
         loadPicks(),
         fetchClobBalance(poly.client).then((balance) => setCashBalance(balance?.balance ?? null)),
-        activeView === 'orderbook' ? loadOrderbook(obOutcomeIdx) : Promise.resolve(),
       ]);
       scheduleFollowUpReconcile();
     } catch (err: any) {
@@ -796,7 +726,8 @@ export function PolymarketSportDetailScreen({ sport, slug }: PolymarketSportDeta
   const marketConditionIds = sortedOutcomes.map((outcome) => outcome.conditionId).filter((id): id is string => !!id);
   const visibleOpenOrders = mergeOpenOrders(pendingOpenOrders, openOrders);
   const amountNum = parseFloat(numpadAmount) || 0;
-  const marketClosed = detail ? detail.active === false || detail.status === 'closed' : false;
+  const marketClosed = detail?.active === false || detail?.status === 'closed' || stream.closed.length > 0;
+  const activeSelection = useActiveSelection(marketClosed ? null : selectedOutcomeTokenId);
 
   async function runPolymarketSetup() {
     if (setupSubmitting) return;

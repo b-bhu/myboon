@@ -26,7 +26,6 @@ import { DiscoveryStateCard } from '@/features/discovery/DiscoveryStateCard';
 import { DiscoverySearchField } from '@/features/discovery/DiscoverySearchField';
 import {
   fetchFeaturedMarkets,
-  fetchLivePrices,
   fetchPolymarketSearch,
   fetchUpDownHistory,
   fetchUpDownRounds,
@@ -36,6 +35,7 @@ import {
   type UpDownRound,
 } from '@/features/polymarket/polymarket.api';
 import { getPolymarketMarketHref } from '@/features/polymarket/polymarket.navigation';
+import { usePolymarketMarketStream } from './usePolymarketMarketStream';
 import type {
   FeedItem,
   FeedItemBinary,
@@ -656,9 +656,8 @@ export default function PolymarketDiscoverScreen() {
   const { width } = useWindowDimensions();
   const { signer } = useChainSigner(POLYMARKET_REQUIREMENT);
   const [feed, setFeed] = useState<FeedResponse | null>(null);
-  const [round, setRound] = useState<UpDownRound | null>(null);
-  const [history, setHistory] = useState<UpDownHistory | null>(null);
-  const [livePrices, setLivePrices] = useState<LivePriceMap>({});
+  const [hourly, setRound] = useState<UpDownRound | null>(null);
+  const [chart, setHistory] = useState<UpDownHistory | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
@@ -739,18 +738,30 @@ export default function PolymarketDiscoverScreen() {
     if (a.status !== 'live' && b.status === 'live') return 1;
     return b.volume - a.volume;
   }).slice(0, 3), [allItems]);
-  const tokenIds = useMemo(() => collectTokenIds(visibleItems), [visibleItems]);
-  const tokenKey = tokenIds.join(',');
-
-  useFocusedAppStateInterval(async (isCurrent) => {
-    if (!tokenKey) return;
-    try {
-      const prices = await fetchLivePrices(tokenKey.split(','));
-      if (isCurrent()) setLivePrices((current) => ({ ...current, ...prices }));
-    } catch {
-      // Cached collection probabilities remain visible when a live-price poll misses.
-    }
-  }, 30_000, { enabled: Boolean(tokenKey), runImmediately: true, resetKey: tokenKey });
+  // Subscribe to the cards mounted in each rail, not the entire catalog.
+  const current = hourly?.endDate && !hourly.closed && Date.parse(hourly.endDate) > now ? hourly : null;
+  const tokenIds = collectTokenIds([
+    ...featuredItems, ...movers,
+    ...(showAllLive ? liveMatches : liveMatches.slice(0, 6)),
+    ...(showAllUpcoming ? upcomingMatches : upcomingMatches.slice(0, 8)),
+  ]);
+  const { prices: livePrices, closed } = usePolymarketMarketStream(
+    [...tokenIds, ...(current?.clobTokenIds ?? [])], { books: false },
+  );
+  const round = current && !current.clobTokenIds.some(id => closed.includes(id)) ? {
+    ...current,
+    upPrice: livePrices[current.clobTokenIds[0]] ?? current.upPrice,
+    downPrice: livePrices[current.clobTokenIds[1]] ?? current.downPrice,
+  } : null;
+  const history = chart?.slug === round?.slug ? chart : null;
+  useEffect(() => {
+    if (!closed.length) return;
+    setFeed(previous => previous && ({
+      ...previous,
+      items: previous.items.filter(item => !collectTokenIds([item]).some(id => closed.includes(id))),
+    }));
+    setRound(previous => previous?.clobTokenIds.some(id => closed.includes(id)) ? null : previous);
+  }, [closed]);
 
   const leagues = useMemo(() => {
     const grouped = new Map<string, number>();

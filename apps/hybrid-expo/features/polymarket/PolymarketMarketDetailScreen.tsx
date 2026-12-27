@@ -9,7 +9,7 @@
  * The picks/stats panel is Polymarket's venue position section (positionsBody).
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   ActivityIndicator,
@@ -22,10 +22,12 @@ import {
   View,
 } from 'react-native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { cancelOrder, fetchClobBalance, fetchCuratedMarketDetail, fetchLivePrices, fetchMarketPositions, fetchOpenOrders, fetchOrderbook, fetchPortfolio, fetchPriceHistory, placeBet } from '@/features/polymarket/polymarket.api';
+import { cancelOrder, fetchClobBalance, fetchCuratedMarketDetail, fetchMarketPositions, fetchOpenOrders, fetchOrderbook, fetchPortfolio, placeBet } from '@/features/polymarket/polymarket.api';
 import type { ActivityItem, ClosedPortfolioPosition, OpenOrder, PortfolioPosition } from '@/features/polymarket/polymarket.api';
-import type { GeopoliticsMarketDetail, Orderbook, PricePoint } from '@/features/polymarket/polymarket.types';
-import { useFocusedAppStateInterval } from '@/hooks/useFocusedAppStateInterval';
+import { eventSelection } from './catalog/selection';
+import type { GeopoliticsMarketDetail } from '@/features/polymarket/polymarket.types';
+import { usePolymarketMarketStream } from './usePolymarketMarketStream';
+import { useActiveSelection, useSelectionHistory } from './catalog/selectionHistory';
 import { usePolymarketWallet } from '@/hooks/usePolymarketWallet';
 import { usePrivyWallet } from '@/hooks/usePrivyWallet';
 import { planPolymarketEntry, POLYMARKET_PROVISION_ERROR } from '@/features/polymarket/polymarketConnect';
@@ -169,21 +171,15 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
   const { width: screenWidth } = useWindowDimensions();
 
   // Market data
-  const [detail, setDetail] = useState<GeopoliticsMarketDetail | null>(null);
+  const [loaded, setDetail] = useState<GeopoliticsMarketDetail | null>(null);
+  const detail = loaded?.slug === slug ? loaded : null;
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [liveTokenPrices, setLiveTokenPrices] = useState<Record<string, number | null>>({});
 
   // Chart data
   const [interval, setInterval] = useState<Interval>('1h');
   const [rulesOpen, setRulesOpen] = useState(false);
-  const [yesHistory, setYesHistory] = useState<PricePoint[]>([]);
-  const [noHistory, setNoHistory] = useState<PricePoint[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
   const [activeView, setActiveView] = useState<ActiveView>('chart');
-  const [orderbook, setOrderbook] = useState<Orderbook | null>(null);
-  const [orderbookLoading, setOrderbookLoading] = useState(false);
-  const [buyBooks, setBuyBooks] = useState<Record<string, Orderbook | null>>({});
   const [binaryBookSide, setBinaryBookSide] = useState<'yes' | 'no'>('yes');
 
   // Numpad state
@@ -234,11 +230,11 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
   // odds format for the ladder; which event outcome's book the Book view shows.
   const [eventOutcomeId, setEventOutcomeId] = useState<string | null>(null);
   const [eventOddsFormat, setEventOddsFormat] = useState<EventOddsFormat>('probability');
-  const [eventBookIdx, setEventBookIdx] = useState(0);
+  const [eventBookId, setEventBookId] = useState<string | null>(null);
 
   const reconcileTimeouts = useRef<ReturnType<typeof setTimeout>[]>([]);
   const submitInFlightRef = useRef(false);
-  const buyBookRefreshInFlight = useRef(false);
+  const detailRequest = useRef<symbol | null>(null);
   const connectionCompletedRef = useRef(false);
   // Polymarket settles on Polygon, so its cache scope is the EVM signer — never the
   // Solana wallet. Keying on Solana meant an email/EVM user read as disconnected
@@ -246,55 +242,22 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
   const walletScopedKey = poly.signer ? `${poly.signer.descriptor.address.toLowerCase()}:${poly.polygonAddress ?? ''}:${poly.tradingAddress ?? ''}` : 'disconnected';
   const walletScopedKeyRef = useRef(walletScopedKey);
 
-  async function loadMarket(silent = false) {
+  const loadMarket = useCallback(async (silent = false) => {
+    const request = Symbol();
+    detailRequest.current = request;
     if (!silent) setLoading(true);
     setErrorMessage(null);
     try {
-      setDetail(await fetchCuratedMarketDetail(slug));
+      const next = await fetchCuratedMarketDetail(slug);
+      if (request === detailRequest.current) setDetail(next);
     } catch (error) {
+      if (request !== detailRequest.current) return;
       setErrorMessage(error instanceof Error ? error.message : 'Unable to load market');
       setDetail(null);
     } finally {
-      if (!silent) setLoading(false);
+      if (request === detailRequest.current) setLoading(false);
     }
-  }
-
-  async function loadHistory(iv: Interval) {
-    if (!detail) return;
-    const yesId = detail.clobTokenIds[0];
-    const noId = detail.clobTokenIds[1];
-    if (!yesId) return;
-    setHistoryLoading(true);
-    try {
-      const results = await Promise.all([
-        fetchPriceHistory(yesId, iv),
-        noId ? fetchPriceHistory(noId, iv) : Promise.resolve({ history: [] }),
-      ]);
-      setYesHistory(results[0].history);
-      setNoHistory(results[1].history);
-    } catch {
-      setYesHistory([]);
-      setNoHistory([]);
-    } finally {
-      setHistoryLoading(false);
-    }
-  }
-
-  async function loadOrderbook() {
-    // Event mode follows its ladder tab; binary mode follows the Yes/No tab.
-    const tokenId = isEventMode
-      ? (event?.outcomes[eventBookIdx]?.clobTokenIds[0] ?? null)
-      : (detail?.clobTokenIds[binaryBookSide === 'yes' ? 0 : 1] ?? null);
-    if (!tokenId) return;
-    setOrderbookLoading(true);
-    try {
-      setOrderbook(await fetchOrderbook(tokenId));
-    } catch {
-      setOrderbook(null);
-    } finally {
-      setOrderbookLoading(false);
-    }
-  }
+  }, [slug]);
 
   async function loadCashBalance() {
     const requestKey = walletScopedKeyRef.current;
@@ -414,9 +377,29 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
     reconcileTimeouts.current.push(timeout);
   }
 
-  const liveTokenKey = detail?.clobTokenIds.filter(Boolean).join(',') ?? '';
+  const event = detail?.event ?? null;
+  const isEventMode = event !== null;
+  const { tab, tabIndex: eventBookIdx, pick: selectedEventOutcome, watched } =
+    eventSelection(event, slug, eventBookId, eventOutcomeId);
+  const setEventBookIdx = (index: number) => setEventBookId(event?.outcomes[index]?.id ?? null);
+  const chartIds = tab?.clobTokenIds ?? detail?.clobTokenIds ?? [];
+  const stream = usePolymarketMarketStream(event ? watched : chartIds, {
+    enabled: (event?.active ?? detail?.active) === true,
+  });
+  const { books: buyBooks, prices: liveTokenPrices } = stream;
+  const bookAsset = chartIds[isEventMode || binaryBookSide === 'yes' ? 0 : 1];
+  const orderbook = buyBooks[bookAsset] ?? null;
+  const orderbookLoading = !orderbook && stream.status === 'connecting';
+  const { lines: [yesHistory = [], noHistory = []], loading: historyLoading } =
+    useSelectionHistory(chartIds, interval, liveTokenPrices);
 
-  useEffect(() => { void loadMarket(); }, [slug]);
+  useEffect(() => {
+    setEventBookId(null);
+    setBinaryBookSide('yes');
+    collapseNumpad();
+    void loadMarket();
+    return () => { detailRequest.current = null; };
+  }, [loadMarket]);
 
   useEffect(() => {
     return () => {
@@ -442,48 +425,6 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
     setSetupAfterConnect(false);
     setPicksFreshness({ lastUpdatedAt: null, loading: false, stale: false, error: null });
   }, [walletScopedKey]);
-
-  useEffect(() => {
-    if (detail) void loadHistory(interval);
-  }, [detail, interval]);
-
-  useFocusedAppStateInterval(async (isCurrent) => {
-    const tokenIds = liveTokenKey.split(',').filter(Boolean);
-    if (tokenIds.length === 0) return;
-    try {
-      const prices = await fetchLivePrices(tokenIds);
-      if (isCurrent()) setLiveTokenPrices((prev) => ({ ...prev, ...prices }));
-    } catch { /* silent */ }
-  }, 30_000, {
-    enabled: liveTokenKey.length > 0,
-    runImmediately: true,
-    resetKey: liveTokenKey,
-  });
-
-  useFocusedAppStateInterval(async (isCurrent) => {
-    const tokenIds = liveTokenKey.split(',').filter(Boolean);
-    if (tokenIds.length === 0 || buyBookRefreshInFlight.current) return;
-    buyBookRefreshInFlight.current = true;
-    try {
-      const entries = await Promise.all(
-        tokenIds.map(async (tokenId) => [tokenId, await fetchOrderbook(tokenId).catch(() => null)] as const),
-      );
-      if (isCurrent()) {
-        setBuyBooks((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
-      }
-    } finally {
-      buyBookRefreshInFlight.current = false;
-    }
-  }, 10_000, {
-    enabled: liveTokenKey.length > 0,
-    runImmediately: true,
-    resetKey: liveTokenKey,
-  });
-
-  // Load orderbook when switching to orderbook view (or ladder tab in event mode)
-  useEffect(() => {
-    if (activeView === 'orderbook' && detail) void loadOrderbook();
-  }, [activeView, detail, eventBookIdx, binaryBookSide]);
 
   useEffect(() => {
     void loadPicks();
@@ -513,11 +454,8 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
   const visibleOpenOrders = mergeOpenOrders(pendingOpenOrders, openOrders);
 
   // ── Multi-outcome event mode (PRD §5) — derived data ──
-  // The detail endpoint attaches an `event` block when this market is one leg
-  // of a parent event. Its ladder replaces the Yes/No buttons; every outcome's
-  // tokens join the live-price/book polling so rung prices stay current.
-  const event = detail?.event ?? null;
-  const isEventMode = event !== null;
+  // Keep the initial snapshot for the rest of the ladder. Only the selected
+  // candidate and any separate book tab need live market depth.
   const eventOutcomePrices = useMemo(() => {
     if (!event) return {} as Record<string, number | null>;
     const map: Record<string, number | null> = {};
@@ -529,10 +467,6 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
     }
     return map;
   }, [event, buyBooks, liveTokenPrices]);
-  const selectedEventOutcome = useMemo(
-    () => (event && eventOutcomeId ? event.outcomes.find((o) => o.id === eventOutcomeId) ?? null : null),
-    [event, eventOutcomeId],
-  );
   const selectedEventPrice = selectedEventOutcome
     ? eventOutcomePrices[selectedEventOutcome.id] ?? null
     : null;
@@ -609,6 +543,12 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
 
   function tapOdd(side: 'yes' | 'no') {
     if (submitInFlightRef.current || submitting) return;
+    if (marketClosed) return;
+    if (event) {
+      const candidate = event.outcomes.find(o => o.slug === slug);
+      if (candidate && side === 'yes') tapEventOutcome(candidate.id);
+      return;
+    }
     if (numpadOpen && selectedSide === side) {
       // same tap — collapse
       setNumpadOpen(false);
@@ -616,6 +556,7 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
       return;
     }
     setSelectedSide(side);
+    setBinaryBookSide(side);
     setSelectedQuotePrice(side === 'yes' ? (yesPrice ?? detail?.outcomePrices[0] ?? null) : (noPrice ?? detail?.outcomePrices[1] ?? null));
     setNumpadAmount('10');
     setNumpadOpen(true);
@@ -629,13 +570,15 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
     if (submitInFlightRef.current || submitting) return;
     if (!event) return;
     const outcome = event.outcomes.find((o) => o.id === outcomeId);
-    if (!outcome || outcome.closed || marketClosed) return;
+    if (!outcome || outcome.closed || event.active === false ||
+      outcome.clobTokenIds.some(id => stream.closed.includes(id))) return;
     if (composerOpen && eventOutcomeId === outcomeId && numpadOpen) {
       collapseNumpad();
       return;
     }
     setSelectedSide(null);
     setEventOutcomeId(outcomeId);
+    setEventBookId(outcomeId);
     setSelectedQuotePrice(eventOutcomePrices[outcomeId] ?? outcome.price ?? null);
     setNumpadAmount('10');
     setNumpadOpen(true);
@@ -654,7 +597,7 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
 
   async function submitOrder(paramsOverride?: { mode: ComposerMode; limitPriceCents: number } | null) {
     if (!detail || submitting || submitInFlightRef.current) return;
-    if (!selectedSide && !selectedEventOutcome) return;
+    if (marketClosed || (isEventMode ? !selectedEventOutcome : !selectedSide)) return;
     const amount = parseFloat(numpadAmount);
     if (!amount || amount <= 0) return;
 
@@ -687,7 +630,7 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
       availableCash: cashBalance,
       selectedPrice: selectedQuotePrice,
       latestPrice: price,
-      marketActive: detail.active,
+      marketActive: !marketClosed,
       submitting,
     });
     if (guardrail?.blocking) {
@@ -708,6 +651,8 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
       if (!poly.client) throw new Error('Wallet session not ready');
 
       const freshBook = await fetchOrderbook(tokenID).catch(() => null);
+      if (activeSelection.current !== tokenID) return;
+      if (!freshBook) throw new Error('Could not verify the order book. Refresh the market and try again.');
       const quote = buildExecutableBuyQuote(freshBook, amount);
       // Composer v2 limit mode: rest at the user's chosen price instead of
       // executing at the book average. Size = spend / chosen price.
@@ -738,7 +683,10 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
       if (effectiveLimitCents !== null) {
         const limitPrice = effectiveLimitCents / 100;
         const limitShares = amount / limitPrice;
-        const expirationMs = Date.parse(detail.endDate ?? '');
+        const deadline = selectedEventOutcome
+          ? selectedEventOutcome.endDate ?? event?.endDate
+          : detail.endDate;
+        const expirationMs = Date.parse(deadline ?? '');
         if (!Number.isFinite(expirationMs) || expirationMs <= Date.now() + 60_000) {
           throw new Error('This market has no future deadline for a limit order. Use a market order instead.');
         }
@@ -767,7 +715,6 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
         await Promise.allSettled([
           loadPicks(),
           fetchClobBalance(poly.client).then((b) => setCashBalance(b?.balance ?? null)),
-          activeView === 'orderbook' ? loadOrderbook() : Promise.resolve(),
         ]);
         scheduleFollowUpReconcile();
         return;
@@ -803,7 +750,6 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
       await Promise.allSettled([
         loadPicks(),
         fetchClobBalance(poly.client).then((balance) => setCashBalance(balance?.balance ?? null)),
-        activeView === 'orderbook' ? loadOrderbook() : Promise.resolve(),
       ]);
       scheduleFollowUpReconcile();
     } catch (err: any) {
@@ -878,17 +824,24 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
   const selectedNumpadPrice = activeExecutableQuote.averagePrice
     ?? (isEventMode ? selectedEventPrice ?? latestSelectedPrice : latestSelectedPrice)
     ?? 0.5;
+  const marketClosed = event
+    ? event.active === false || selectedEventOutcome?.closed === true
+      || !!selectedEventOutcome?.clobTokenIds.some(id => stream.closed.includes(id))
+    : detail?.active === false || stream.closed.length > 0;
+  const selectedAsset = isEventMode
+    ? selectedEventOutcome?.clobTokenIds[0]
+    : selectedSide === 'yes' ? yesTokenId : selectedSide === 'no' ? noTokenId : null;
+  const activeSelection = useActiveSelection(marketClosed ? null : selectedAsset ?? null);
   const orderGuardrail = (selectedSide || selectedEventOutcome)
     ? getPolymarketOrderGuardrail({
         amount: amountNum,
         availableCash: cashBalance,
         selectedPrice: selectedQuotePrice,
         latestPrice: isEventMode ? selectedEventPrice ?? latestSelectedPrice : latestSelectedPrice,
-        marketActive: detail?.active ?? null,
+        marketActive: !marketClosed,
         submitting,
       })
     : null;
-  const marketClosed = detail?.active === false;
   const submitLabel =
     submitStatus === 'wallet'
       ? 'Confirming wallet...'
@@ -905,7 +858,7 @@ export function PolymarketMarketDetailScreen({ slug }: PolymarketMarketDetailScr
   // Headline price: the outcome the user would buy. Binary = Yes price in
   // cents; event mode = the selected ladder rung (or the first outcome).
   const headlinePrice = isEventMode
-    ? (selectedEventPrice ?? event?.outcomes[0]?.price ?? null)
+    ? (selectedEventPrice ?? (tab ? eventOutcomePrices[tab.id] : null) ?? null)
     : yesPrice;
 
   const chartBody = (
