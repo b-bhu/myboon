@@ -61,7 +61,7 @@ function order(requestId: string, kind: 'quote' | 'signable' = 'quote') {
   };
 }
 
-function loadComposer(access?: { kind: string; label: string }) {
+function loadComposer(access?: { kind: string; label: string }, frame?: ReturnType<typeof walletFormFixture>) {
   const source = ts.transpileModule(
     readFileSync(new URL('./components/SwapComposer.tsx', import.meta.url), 'utf8'),
     {
@@ -147,11 +147,27 @@ function loadComposer(access?: { kind: string; label: string }) {
       createReverseGesture: () => ({ handleTap: () => {}, cancel: () => {}, dispose: () => {}, update: () => {} }),
     },
   };
+  const form = frame ?? walletFormFixture(390, 844);
+  const layout = form.load('./WalletAmountForm');
+  mocks['@/features/wallet/components/WalletAmountForm'] = layout;
+  if (frame) {
+    for (const name of ['swap.format', 'swap.motion', 'swap.math', 'swap.display', 'swap.theme']) {
+      frame.mocks['@/features/swap/' + name] = mocks['@/features/swap/' + name];
+    }
+    frame.mocks['@/features/swap/swap.picker'] = require('./swap.picker');
+    frame.mocks['@/features/wallet/components/WalletAmountForm'] = layout;
+    mocks['react-native'] = frame.host;
+    mocks['@/features/swap/components/AssetSwap'] = frame.mocks['@/features/swap/components/AssetSwap'] =
+      frame.load('Swap');
+    mocks['@/features/wallet/components/WalletTokenPicker'] = frame.load('./WalletTokenPicker');
+    mocks['@/components/ui/HoldToConfirm'] = frame.load('@/components/ui/HoldToConfirm');
+  }
   runInNewContext(
     source,
     {
       exports,
       React,
+      Date,
       require: (name: string) => (name in mocks ? mocks[name] : require(name)),
       setTimeout,
       clearTimeout,
@@ -306,6 +322,251 @@ test('the Wallet panel is the fixed layout and a failure adds no row', async () 
   await h.dispose();
 });
 
+// Run the real picker, pair, keypad and hold in their actual Wallet parents.
+function mountedWallet(overrides: Record<string, unknown> = {}) {
+  const frame = walletFormFixture(390, 844);
+  const { SwapComposer } = loadComposer(undefined, frame);
+  const { ActionTray } = frame.load('@/components/ui/ActionTray') as typeof import('@/components/ui/ActionTray');
+  const { default: StretchSlider } = frame.load('@/components/ui/StretchSlider') as typeof import('@/components/ui/StretchSlider');
+  const { c, calls } = controller(overrides);
+  const entry: boolean[] = [];
+  const report = (value: boolean) => entry.push(value);
+  let tree!: ReactTestRenderer;
+  function update(props: Record<string, unknown> = {}) {
+    Object.assign(c, props);
+    const node = (
+      <ActionTray swap visible entering={entry.at(-1)} title="Swap" onDismiss={() => {}}>
+        <SwapComposer active inWallet surfaceKey="swap" controller={{ ...c }}
+          onBusyChange={() => {}} onAmountEntryChange={report} />
+      </ActionTray>
+    );
+    act(() => {
+      if (tree) tree.update(node);
+      else tree = create(node);
+    });
+  }
+  update();
+  const find = (accessibilityLabel: string) => tree.root.findByProps({ accessibilityLabel });
+  const pay = () => tree.root.findAllByType('TextInput' as never)
+    .find((node) => node.props.accessibilityLabel.startsWith('You pay amount'))!;
+  const pads = () => tree.root.findAllByProps({ accessibilityLabel: 'Amount keypad' }).length;
+  const track = () => tree.root.findByType(StretchSlider);
+  return { ...frame, c, calls, tree, entry, update, pay, find, pads, track, close: () => act(() => tree.unmount()) };
+}
+
+test('Wallet search keeps its native editor, then Pay waits for hide and survives quote refresh only', () => {
+  const drafts: string[] = [];
+  const s = mountedWallet({
+    phase: 'picker', pickerSide: 'output', amount: '1.00',
+    selectToken: () => s.update({ phase: 'compose' }),
+    setManualAmount: (amount: string) => drafts.push(amount),
+  });
+  const search = () => s.find('Search tokens by name, symbol or mint');
+  act(() => { search().props.onFocus(); s.ime.show(true); });
+  assert.deepEqual(s.ime.dismissals, []);
+  assert.equal(s.pads(), 0);
+  const covered = s.tree.root.findAllByType('View' as never).filter(n =>
+    n.props.pointerEvents === 'none' && n.props.importantForAccessibility === 'no-hide-descendants');
+  assert.equal(covered.length, 2);
+  assert.equal(s.find('Hold to swap').props.disabled, true);
+  act(() => s.find('USDC, USD Coin, mint ' + usdc.address).props.onPress());
+  assert.equal(s.pads(), 0);
+  act(() => s.pay().props.onFocus());
+  assert.deepEqual(s.ime.dismissals, [true]);
+  assert.equal(s.pads(), 0);
+  s.update({ quote: order('refreshed') });
+  assert.deepEqual(s.entry, [true]);
+  assert.equal(s.pay().props.value, '1.00');
+  act(() => s.ime.show(false));
+  assert.equal(s.pads(), 1);
+  act(() => s.find('2').props.onPress());
+  assert.deepEqual(drafts, ['1.002']);
+  act(() => s.ime.show(true));
+  s.update({ wallet: { connected: true, address: 'other', sessionKey: 'new-session' } });
+  act(() => s.ime.show(false));
+  assert.equal(s.pads(), 0);
+  assert.equal(s.entry.at(-1), false);
+  act(() => { s.ime.show(true); s.pay().props.onFocus(); });
+  act(() => s.find('Choose Receive asset, USDC').props.onPress());
+  s.update({ phase: 'picker' });
+  act(() => s.ime.show(false));
+  assert.ok(search());
+  s.update({ phase: 'compose' });
+  assert.equal(s.pads(), 0);
+  assert.equal(s.calls.swap, 0);
+  s.close();
+});
+
+test('Wallet amount keys replace the reverse draft once and respect busy, unavailable and USD edits', () => {
+  const drafts: string[] = [];
+  const dollars: string[] = [];
+  const s = mountedWallet({
+    setManualAmount: (amount: string) => drafts.push(amount),
+    editDollars: (amount: string) => dollars.push(amount),
+  });
+  act(() => s.pay().props.onFocus());
+  act(() => s.find('Reverse pair').props.onPress());
+  assert.equal(s.calls.reverse, 1);
+  s.update({ inputToken: usdc, outputToken: sol, amount: '150' });
+  act(() => s.find('2').props.onPress());
+  s.update({ amount: '2' });
+  act(() => s.find('3').props.onPress());
+  assert.deepEqual(drafts, ['2', '23']);
+  s.update({ interactionBusy: true });
+  assert.equal(s.find('2').props.disabled, true);
+  assert.equal(s.track().props.disabled, true);
+  s.update({ interactionBusy: false, inputBalanceAtomic: undefined, balancesResolved: false });
+  assert.equal(s.track().props.disabled, true);
+  assert.equal(s.find('Checking balance…').props.disabled, true);
+  s.update({ inputToken: sol, outputToken: usdc, toggleDollars: () => s.update({ solDollars: '1.0', amount: '0.006666666' }) });
+  act(() => s.find('Change Pay currency').props.onPress());
+  act(() => s.find('7').props.onPress());
+  assert.deepEqual(dollars, ['1.07']);
+  assert.equal(s.calls.swap, 0);
+  s.close();
+});
+
+test('Wallet hold cancels on a new quote and double activation only confirms the current intent once', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = mountedWallet();
+  const hold = () => s.find('Hold to swap');
+  const activate = (label: string) => act(() =>
+    s.find(label).props.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } }));
+  act(() => hold().props.onPressIn());
+  s.update({ quote: order('replacement') });
+  act(() => t.mock.timers.tick(1400));
+  assert.equal(s.calls.swap, 0);
+  activate('Hold to swap');
+  assert.ok(s.find('Confirm swap'));
+  s.update({ quote: order('newer') });
+  activate('Hold to swap');
+  assert.equal(s.calls.swap, 0);
+  activate('Confirm swap');
+  assert.equal(s.calls.swap, 1);
+  s.update({ quote: order('ready-again') });
+  act(() => hold().props.onPressIn());
+  act(() => t.mock.timers.tick(1400));
+  assert.equal(s.calls.swap, 2);
+  s.close();
+});
+
+test('Wallet discards delayed accessible confirmations after replacement, interruption or unmount', () => {
+  const activate = { nativeEvent: { actionName: 'activate' } };
+  for (const [reason, change] of Object.entries({
+    quote: { quote: order('replaced') },
+    picker: { phase: 'picker' },
+    session: { wallet: { connected: true, address: 'fixture-wallet', sessionKey: 'replacement' } },
+    busy: { interactionBusy: true },
+    unavailable: { balancesResolved: false },
+    refresh: { quoteRefreshing: true },
+    unmount: null,
+  })) {
+    const s = mountedWallet();
+    const original = { ...s.c };
+    const arm = () => {
+      act(() => s.find('Hold to swap').props.onAccessibilityAction(activate));
+      return s.find('Confirm swap').props.onAccessibilityAction;
+    };
+    const delayed = arm();
+    if (change) s.update(change);
+    else s.close();
+    act(() => delayed(activate));
+    assert.equal(s.calls.swap, 0, reason);
+    if (!change) continue;
+
+    // Hold a second event until after the original state has returned. The
+    // first event's latch would otherwise mask an identity-only guard.
+    s.update(original);
+    const interrupted = arm();
+    s.update(change);
+    s.update(original);
+    const current = arm();
+    act(() => interrupted(activate));
+    assert.equal(s.calls.swap, 0, reason);
+    act(() => { current(activate); current(activate); });
+    assert.equal(s.calls.swap, 1, reason);
+    s.close();
+  }
+});
+
+test('Wallet ignores delayed screen reader activation after blur, background and expiration', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const activate = { nativeEvent: { actionName: 'activate' } };
+  const s = mountedWallet();
+  const arm = () => {
+    act(() => s.find('Hold to swap').props.onAccessibilityAction(activate));
+    return s.find('Confirm swap').props.onAccessibilityAction;
+  };
+  const blurred = arm();
+  act(() => s.find('Confirm swap').props.onBlur());
+  assert.ok(s.find('Hold to swap'));
+  act(() => blurred(activate));
+  assert.equal(s.calls.swap, 0);
+
+  const backgrounded = arm();
+  act(() => s.host.AppState.change('background'));
+  act(() => backgrounded(activate));
+  act(() => s.find('Hold to swap').props.onAccessibilityAction(activate));
+  assert.ok(s.find('Hold to swap'));
+  assert.equal(s.calls.swap, 0);
+  act(() => s.host.AppState.change('active'));
+
+  const expired = arm();
+  act(() => { blurred(activate); backgrounded(activate); });
+  assert.equal(s.calls.swap, 0);
+  t.mock.timers.tick(60_000);
+  act(() => expired(activate));
+  assert.equal(s.calls.swap, 0);
+  s.update({ quote: order('fresh') });
+  const current = arm();
+  act(() => { current(activate); current(activate); });
+  assert.equal(s.calls.swap, 1);
+  s.close();
+});
+
+test('Wallet measures the actual rows, keys, disclosures and primary outside the scrolling pair', () => {
+  const s = mountedWallet();
+  const tray = () => s.tree.root.findAllByType('MotionView' as never)
+    .find((n) => n.props.style?.borderTopLeftRadius === 25)!.props.style;
+  const payTop = () => {
+    const rows = s.tree.root.findAllByType('View' as never).filter(n => n.props.style?.gap === 12);
+    assert.equal(rows.length, 2);
+    const facts = s.tree.root.findAllByType('Pressable' as never)
+      .find(n => n.props.accessibilityLabel?.includes('Swap details and slippage settings'));
+    const pad = s.pads() ? s.find('Amount keypad') : null;
+    const keys = pad?.findAllByType('Pressable' as never);
+    if (keys) assert.equal(keys.length, 12);
+    const keypad = pad && keys ? 4 * keys[0].props.style({ pressed: false }).at(-1).minHeight +
+      3 * pad.props.style.gap + pad.props.style.paddingBottom : 0;
+    const primary = s.find('Hold to swap').props.style.minHeight;
+    const scroll = s.tree.root.findByType('ScrollView' as never);
+    assert.equal(scroll.findAllByProps({ accessibilityLabel: 'Hold to swap' }).length, 0);
+    assert.equal(scroll.props.keyboardShouldPersistTaps, 'handled');
+    assert.equal(primary, s.window.height <= 720 ? 54 : 58);
+    const track = s.track();
+    return s.window.height - tray().paddingBottom - primary - keypad -
+      (facts?.props.style.minHeight ?? 0) - track.findAllByType('View' as never)[0].props.style.height -
+      track.parent!.props.style.marginTop - rows.reduce((n, row) => n + row.props.style.minHeight, 0);
+  };
+  // Measured Home tabs at zero bottom inset (63) and Wallet dock (74 + 8 gap).
+  assert.equal(payTop() - 63 - 82, 373);
+  act(() => s.pay().props.onFocus());
+  for (const [width, height, scale, fontScale, bottom, expected] of [
+    [390, 844, 3, 1, 14, 321], [360, 640, 2, 1, 14, 196], [320, 568, 2, 1, 18],
+    [382, 790, 1, 1, 24], [430, 932, 3, 1, 34], [390, 844, 1, 1, 14, 321], [390, 730, 2, 1.6, 22],
+  ]) {
+    Object.assign(s.window, { width, height, scale, fontScale });
+    s.insets.bottom = bottom;
+    s.update();
+    assert.equal(s.pads(), 1);
+    const y = payTop();
+    assert.ok(y > s.insets.top + s.find('Dismiss keypad').props.style.minHeight);
+    assert.equal(width - 2 * tray().paddingHorizontal, width - (width <= 355 ? 22 : 34));
+    if (expected) assert.ok(Math.abs(expected - y) < 1);
+  }
+  s.close();
+});
+
 test('Wallet Swap uses reserve-aware sizing and binds HoldToConfirm to the exact quote', async () => {
   const state = controller();
   const entry: boolean[] = [];
@@ -330,7 +591,8 @@ test('Wallet Swap uses reserve-aware sizing and binds HoldToConfirm to the exact
   const refreshed = h.renderer.root.findByType(h.HoldToConfirm);
   assert.notEqual(refreshed.props.intentKey, oldIntent);
   assert.equal(refreshed.props.eligible, true);
-  await act(async () => refreshed.props.onConfirm());
+  const submit = refreshed.props.onConfirm;
+  await act(async () => { submit(); submit(); });
   await h.settle();
   assert.equal(state.calls.swap, 1);
   await h.dispose();

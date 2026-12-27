@@ -155,6 +155,11 @@ test('background cancels a hold and accessible confirmation uses the same single
   await act(async () => {
     renderer.root.findByProps({ accessibilityLabel: 'Confirm action' }).props.onPress();
   });
+  assert.ok(renderer.root.findByProps({ accessibilityLabel: 'Confirm action' }));
+  await act(async () => background('active'));
+  await act(async () => {
+    renderer.root.findByProps({ accessibilityLabel: 'Confirm action' }).props.onPress();
+  });
   await act(async () => {
     renderer.root.findByProps({ accessibilityLabel: 'Confirm Send' }).props.onPress();
   });
@@ -194,4 +199,78 @@ test('Wallet requires continuous hold, cancels on lost eligibility and latches a
   });
   assert.equal(calls, 1);
   await act(async () => tree.unmount());
+});
+
+test('cancelled accessible actions stay cancelled after rearming the same intent', () => {
+  for (const wallet of [true, false]) {
+    const { Component, background } = load();
+    let calls = 0;
+    let tree!: ReturnType<typeof create>;
+    const props = {
+      label: 'Move', eligible: true, intentKey: 'same', onConfirm: () => calls++,
+      walletHeight: wallet ? 58 : undefined, walletAlternative: wallet, alternativeLabel: 'Activate',
+    };
+    act(() => { tree = create(<Component {...props} />); });
+    const find = (accessibilityLabel: string) => tree.root.findByProps({ accessibilityLabel }).props;
+    const activate = { nativeEvent: { actionName: 'activate' } };
+    const action = (armed: boolean) => wallet
+      ? find(armed ? 'Activate' : 'Move').onAccessibilityAction
+      : find(armed ? 'Confirm Move' : 'Activate').onPress;
+    const arm = () => {
+      act(() => action(false)(activate));
+      return action(true);
+    };
+    for (const cancel of [
+      () => find(wallet ? 'Activate' : 'Move').onBlur(),
+      () => background('background'),
+      () => tree.update(<Component {...props} busy />),
+      () => tree.update(<Component {...props} resetKey="reset" />),
+    ]) {
+      const delayed = arm();
+      act(cancel);
+      act(() => delayed(activate));
+      assert.equal(calls, 0);
+      act(() => background('active'));
+      act(() => tree.update(<Component {...props} />));
+      const old = arm();
+      act(cancel);
+      act(() => background('active'));
+      act(() => tree.update(<Component {...props} />));
+      arm();
+      act(() => old(activate));
+      assert.equal(calls, 0);
+      act(() => find(wallet ? 'Activate' : 'Move').onBlur());
+    }
+    const current = arm();
+    act(() => { current(activate); current(activate); });
+    assert.equal(calls, 1);
+    act(() => tree.unmount());
+  }
+});
+
+test('trading hold-only controls still require a fresh continuous press after interruption', () => {
+  const { Component, jobs, background } = load();
+  let confirmed = 0;
+  let tree!: ReturnType<typeof create>;
+  act(() => {
+    tree = create(
+      <Component label="Hold to close" intentKey="order" eligible holdOnly actionColor="#FFF"
+        onConfirm={() => confirmed++} />,
+    );
+  });
+  const target = () => tree.root.findByProps({ accessibilityLabel: 'Hold to close' }).props;
+  assert.equal(tree.root.findAllByType('Pressable' as never).length, 1);
+  assert.equal(target().onAccessibilityAction, undefined);
+  act(() => target().onPressIn());
+  const interrupted = jobs.at(-1)!;
+  act(() => background('background'));
+  act(() => target().onPressIn());
+  assert.equal(jobs.length, 1);
+  act(() => background('active'));
+  act(() => target().onPressIn());
+  act(() => interrupted.callback());
+  assert.equal(confirmed, 0);
+  act(() => jobs.at(-1)!.callback());
+  assert.equal(confirmed, 1);
+  act(() => tree.unmount());
 });

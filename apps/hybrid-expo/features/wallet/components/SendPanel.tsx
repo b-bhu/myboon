@@ -420,7 +420,7 @@ function WalletSendPanel({
           />
         </>
       }
-      editor={editor}
+      onKey={(key) => editor.current?.pressKey(key)}
       editing={entry === 'amount' && editable}
       primary={(minHeight) => (
         <SendSlider
