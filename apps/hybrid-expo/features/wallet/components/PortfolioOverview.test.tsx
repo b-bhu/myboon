@@ -39,7 +39,7 @@ function load(path: string, mocks: Record<string, unknown>) {
   });
   return exports;
 }
-function loadPortfolio(feed: unknown) {
+function loadPortfolio(feed: unknown, dimensions = { width: 390, height: 844, fontScale: 1 }) {
   return load('./PortfolioOverview.tsx', {
     '../../feed/use-replay': feed,
     '@/components/MarketCredit': load('../../../components/MarketCredit.tsx',{'react-native':{Text:'Text',View:'View'}}),
@@ -52,7 +52,7 @@ function loadPortfolio(feed: unknown) {
       View: 'View',
       Pressable: 'Pressable',
       StyleSheet: { create: (s: unknown) => s },
-      useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
+      useWindowDimensions: () => dimensions,
     },
     'react-native-reanimated': {
       default: { View: 'View' },
@@ -78,8 +78,12 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
         new Promise((finish) => pending.push({ url, signal, finish })),
     },
   });
-  const PortfolioOverview = loadPortfolio(feed);
+  const dimensions = { width: 390, height: 844, fontScale: 1 };
+  const PortfolioOverview = loadPortfolio(feed, dimensions);
   let tree!: ReactTestRenderer;
+  let preview!: React.ReactElement;
+  let action!: ReactTestRenderer;
+  let holdingsRetries = 0;
   let compact!: history.PortfolioBalance;
   const props = {
     active: true,
@@ -87,6 +91,7 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
     refreshKey: 0,
     scroll: { value: 0 },
     totals: { totalUsd: 1470.28 },
+    onPreviewChange: (node: React.ReactElement) => { preview = node; },
     onCompactValue: (s: history.PortfolioBalance) => {
       compact = s;
     },
@@ -99,7 +104,7 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
       ]),
     ),
     holdings: {
-      retry: () => {},
+      retry: () => holdingsRetries++,
       data: {
         asOf: new Date(now).toISOString(),
         attribution:'Powered by CoinGecko API',
@@ -113,6 +118,18 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   });
   const text = () => JSON.stringify(tree.toJSON());
   const trace = () => tree.root.findByType('Trace' as never).props;
+  const retry = () => tree.root.findByProps({ label: 'Retry' }).props;
+  const checkPreview = async (balance: string, price?: string) => {
+    await act(async () => { if (action) action.update(preview); else action = create(preview); });
+    await act(async () => action.root.findByProps({ pointerEvents: 'none' }).props.onLayout({
+      nativeEvent: { layout: { height: 180, width: dimensions.width } },
+    }));
+    const labels = action.root.findAllByType('Text' as never).map((n) => n.props.children);
+    assert.ok(labels.includes(balance));
+    assert.equal(labels.includes('SOL price'), price !== undefined);
+    assert.equal(action.root.findAllByType('Trace' as never).length, price ? 1 : 0);
+    if (price) assert.ok(labels.includes(price));
+  };
   const choose = async (p: string) =>
     act(async () => {
       tree.root.findByProps({ children: p }).parent!.props.onPress();
@@ -161,6 +178,7 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   assert.equal(compact.status, '');
   assert.equal(compact.cue, '');
   assert.doesNotMatch(text(), /1470|123.45/);
+  await checkPreview('••••', '$105.00');
   let decoded = false;
   const missing = {
     ok: false,
@@ -174,11 +192,88 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   assert.equal(decoded, false);
   assert.match(text(), /Couldn’t load SOL price · Stale/);
   assert.ok(labels().includes('$105.00'));
+  const actual = new Date('2026-12-22T15:00Z').toLocaleString();
+  const assertStale = (close = actual) => {
+    assert.ok(labels().includes('Couldn’t load SOL price · Stale'));
+    assert.ok(labels().includes('Incomplete coverage · As of ' + close));
+    assert.equal(labels().filter((s) => s === 'Powered by CoinGecko API').length, 1);
+    assert.equal(trace().label, 'SOL price in USD · 1D · Latest close ' + close);
+  };
+  for (const size of [dimensions, { width: 320, height: 640, fontScale: 1.3 }]) {
+    Object.assign(dimensions, size);
+    await act(async () => trace().begin(0, 100));
+    assert.ok(labels().includes('$100.00'));
+    assertStale();
+    await act(async () => trace().move(50, 100));
+    assert.ok(labels().includes('Gap'));
+    assert.equal(trace().selectedTime, Date.parse('2026-12-22T03:00Z'));
+    if (size.width === 320) assert.ok(labels().includes(new Date('2026-12-22T03:00Z').toLocaleString()));
+    assertStale();
+    await act(async () => trace().end());
+    assert.ok(labels().includes('+5.00%'));
+    await act(async () => trace().previous());
+    assert.ok(labels().includes('Gap'));
+    assertStale();
+    await act(async () => trace().cancel());
+    assert.ok(labels().includes('$105.00'));
+  }
+  await checkPreview('••••');
+  assert.equal(pending.length, 2);
+  const firstRetry = retry().onPress;
+  await act(async () => { firstRetry(); firstRetry(); });
+  assertStale();
+  assert.equal(retry().disabled, true);
+  await act(async () => firstRetry());
+  assert.equal(pending.length, 3);
+  await checkPreview('••••');
+  await act(async () => pending.at(-1)!.finish(missing));
+  assert.equal(retry().disabled, false);
+  assertStale();
+  await act(async () => retry().onPress());
+  const abandoned = pending.at(-1)!;
+  await choose('1W');
+  assert.equal(abandoned.signal.aborted, true);
+  assert.doesNotMatch(text(), /105.00|As of/);
+  await choose('1D');
+  assertStale();
+  assert.equal(retry().disabled, true);
+  await checkPreview('••••');
+  const earlier = { ...sample, points: [sample.points[0], { time: '2026-12-22T13:00Z', close: 103 }] };
+  await act(async () => pending.at(-1)!.finish(ok(earlier)));
+  await act(async () => abandoned.finish(ok(sample)));
+  assert.doesNotMatch(text(), /Stale|105.00|Retry/);
+  assert.ok(labels().includes('$103.00'));
+  assert.ok(!labels().some((s) => s.includes('%')));
+  await checkPreview('••••', '$103.00');
+  assert.equal(holdingsRetries, 1);
+  const completed = pending.length;
+  await act(async () => firstRetry());
+  assert.equal(pending.length, completed);
+  Object.assign(dimensions, { width: 390, height: 844, fontScale: 1 });
+  const refresh = async (refreshKey: number) => act(async () =>
+    tree.update(React.createElement(PortfolioOverview, { ...props, refreshKey })));
+  await refresh(2);
+  await checkPreview('Stale · $1470.28', '$103.00');
+  await act(async () => pending.at(-1)!.finish(missing));
+  await act(async () => trace().begin(100, 100));
+  assert.ok(labels().includes('Gap'));
+  assertStale(new Date('2026-12-22T13:00Z').toLocaleString());
+  await act(async () => trace().end());
+  assert.ok(labels().includes('$103.00'));
+  await checkPreview('Stale · $1470.28');
+  await act(async () => retry().onPress());
+  await act(async () => pending.at(-1)!.finish(ok({ ...sample, points: [] })));
+  assert.ok(labels().includes('No SOL prices available'));
+  assert.doesNotMatch(text(), /103.00|As of|Retry/);
+  await checkPreview('Stale · $1470.28');
+  assert.equal(holdingsRetries, 2);
   await choose('All');
   await act(async () => pending.at(-1)!.finish(missing));
   assert.ok(labels().includes('Couldn’t load SOL price'));
   assert.doesNotMatch(text(), /105.00/);
   await act(async () => tree.root.findByProps({ label: 'Retry' }).props.onPress());
+  assert.equal(retry().disabled, true);
+  assert.ok(labels().includes('Couldn’t load SOL price'));
   const late = pending.at(-1)!;
   await choose('1W');
   assert.equal(late.signal.aborted, true);
@@ -197,7 +292,9 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   await act(async () => pending.at(-1)!.finish(ok(month)));
   assert.equal(trace().trend, '#EF476F');
   assert.ok(labels().includes('-33.33%'));
+  await checkPreview('Stale · $1470.28', '$100.00');
   await choose('3M');
+  await checkPreview('Stale · $1470.28');
   await act(async () =>
     pending.at(-1)!.finish(
       ok({
@@ -215,7 +312,7 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   await choose('1Y');
   await act(async () => pending.at(-1)!.finish(ok({ ...sample, points: 'bad data' })));
   assert.ok(labels().includes('Couldn’t load SOL price'));
-  await act(async () => tree.unmount());
+  await act(async () => { action.unmount(); tree.unmount(); });
 });
 
 test('constant equity carries its coverage through compact return, action layout, masking and recovery', async () => {
