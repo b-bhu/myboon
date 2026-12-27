@@ -27,8 +27,10 @@ function chart(o){
   o=o||{};const H=o.h||260,mode=o.mode||'candles',vol=o.volume!==false,g=geo(H,vol),cs=o.candles || SAMPLE,slots=cs.length+3;
   const price=o.formatPrice || (v=>v.toFixed(2)), time=o.formatTime || fmtT;
   const slot=(g.right-g.left)/slots, cw=Math.min(10,Math.max(1.2,(g.right-g.left)/slots*.7));
-  const lo0=Math.min(...cs.map(c=>c.l)),hi0=Math.max(...cs.map(c=>c.h)),pad=(hi0-lo0)*.06,lo=lo0-pad,hi=hi0+pad;
+  const included=o.includePrices||[];
+  const lo0=Math.min(...cs.map(c=>c.l),...included),hi0=Math.max(...cs.map(c=>c.h),...included),pad=(hi0-lo0)*.06,lo=lo0-pad,hi=hi0+pad;
   const y=v=>g.top+(hi-v)/(hi-lo)*(g.priceBottom-g.top), x=i=>g.left+(i+.5)*slot;
+  o.onPriceScale?.(y);
   const maxV=Math.max(...cs.map(c=>c.v));
   const last=cs[cs.length-1], lc=last.c>=last.o?'var(--up)':'var(--down)';
   let s='';
