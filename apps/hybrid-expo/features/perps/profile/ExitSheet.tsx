@@ -5,18 +5,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import HoldToConfirm from '@/components/ui/HoldToConfirm';
 import { AmountKeypad } from '@/components/ui/AmountInput';
 import { useWallet } from '@/hooks/useWallet';
-import { call, client, tradeConnection } from '../trade/client';
-import {
-  DeliveryUnknown,
-  finalizedUpdates,
-  signAndDispatch,
-  type Envelope,
-  type Sign,
-} from '../trade/execution';
+import { checkExitSetup } from './exitSetup';
+import { fetchWithTimeout, resolveApiBaseUrl } from '@/lib/api';
+import { PHOENIX_API_PATH } from '../phoenix.api';
+import { call } from '../trade/client';
+import { profileClient } from './actionClient';
+import { submitProfileAction } from './profileActions';
+import type { Envelope, Sign } from '../trade/execution';
 import { decimal, units, percent, indicative } from '../trade/draft';
 import {
   exitAction,
-  setupRent,
   priceInput,
   switchInput,
   typeInput,
@@ -27,20 +25,20 @@ import {
   matches,
   type ExitFields,
 } from './exits';
-import { gross, rows, markAt, type Position, type Markets } from './model';
-import type { Account } from './contract';
+import { gross, markAt, type Position, type Markets } from './model';
 import { Action, Note, s, usd, usePalette } from './ui';
 
 type Props = {
   p: Position;
   current?: Position;
+  reviewPosition?: () => void;
   owner: string;
   markets: Markets;
   now: number;
   blocked: boolean;
   dismiss: (submitted: boolean) => void;
 };
-export function ExitSheet({ p, current, owner, markets, now, blocked, dismiss }: Props) {
+export function ExitSheet({ p, current, owner, markets, now, blocked, dismiss, reviewPosition }: Props) {
   const c = usePalette(),
     wallet = useWallet(),
     insets = useSafeAreaInsets(),
@@ -69,30 +67,42 @@ export function ExitSheet({ p, current, owner, markets, now, blocked, dismiss }:
     };
   }, [owner, signedIn, wallet.sessionKey]);
   const [rent, setRent] = useState<string | null>(null);
-  const [unavailable, report] = useState(false);
+  const [setupError, report] = useState('');
+  const [attempt, retry] = useState(0);
   useLayoutEffect(() => {
-    let watching = true;
-    void call<Parameters<typeof setupRent>[0]>(
-      'accounts/' + encodeURIComponent(owner) + '/exit-setup/' + p.child,
-    )
-      .then((data) => setupRent(data, owner, p.child))
-      .then(
-        (amount) => {
-          if (watching) setRent(amount);
-        },
-        () => {
-          if (watching) report(true);
-        },
-      );
-    return () => {
-      watching = false;
-    };
-  }, [owner, p.child]);
+    const ctrl = new AbortController();
+    const url =
+      resolveApiBaseUrl() +
+      PHOENIX_API_PATH +
+      '/v2/accounts/' +
+      encodeURIComponent(owner) +
+      '/exit-setup/' +
+      p.child;
+    setRent(null);
+    report('');
+    void checkExitSetup(owner, p.child, ctrl.signal, () =>
+      fetchWithTimeout(url, {
+        signal: ctrl.signal,
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-store' },
+      }),
+    ).then(
+      (amount) => {
+        if (!ctrl.signal.aborted && amount !== undefined) setRent(amount);
+      },
+      (error: Error) => {
+        if (!ctrl.signal.aborted) report(error.message);
+      },
+    );
+    return () => ctrl.abort();
+  }, [owner, p.child, attempt]);
   const issue =
     !current?.tick && current
       ? 'Updating market price…'
       : !matches(p, current, existing(p))
-        ? 'Position changed. Close and refresh.'
+        ? reviewPosition
+          ? 'Position updated. Check it before placing TP/SL.'
+          : 'Position changed. Close and refresh.'
         : !signedIn
           ? 'Connect your signing wallet.'
           : blocked || wallet.isPreparing
@@ -101,8 +111,7 @@ export function ExitSheet({ p, current, owner, markets, now, blocked, dismiss }:
               ? 'Enter a valid trigger.'
               : validate(p, fields, price);
   const action = exitAction(existing(p), { tp: inputs.tp.value, sl: inputs.sl.value });
-  const gate =
-    issue || (rent === null ? (unavailable ? 'TP/SL is unavailable right now.' : 'Checking setup…') : '');
+  const gate = issue || (rent === null ? setupError || 'Checking setup…' : '');
   const body = request(owner, p, fields, rent ?? '');
   function change(field: keyof ExitFields, value: string, overwrite = false) {
     if (frozen || value.length > 40) return;
@@ -121,55 +130,50 @@ export function ExitSheet({ p, current, owner, markets, now, blocked, dismiss }:
       overwrite,
     );
   }
+  const currentPosition = useRef(current);
+  useLayoutEffect(() => {
+    currentPosition.current = current;
+  }, [current]);
   async function save() {
     if (locked.current || gate || frozen || !active.current) return;
     locked.current = true;
     focus(null);
     fail('');
     progress('Preparing TP/SL…');
-    let signature = '';
+    let sent = false;
     try {
-      const built = await call<Envelope & Parameters<typeof verifyBuild>[1]>('exits', body);
-      verifyBuild(body, built);
-      progress('Confirm in your wallet');
-      const rpc = tradeConnection(wallet.connection);
-      await signAndDispatch(
-        built,
+      const ctx = profileClient(
         owner,
-        rpc,
+        wallet.connection,
+        () => active.current && (sent || matches(p, currentPosition.current, existing(p))),
+        () => markets,
+      );
+      const message = await submitProfileAction(
+        ctx,
+        {
+          kind: 'exits',
+          symbol: p.symbol,
+          subaccountIndex: p.child,
+          tick: tick.toString(),
+          positionLots: p.positionLots,
+          sequence: p.sequence,
+          after: body.after,
+        },
+        async () => {
+          const built = await call<Envelope & Parameters<typeof verifyBuild>[1]>('exits', body);
+          verifyBuild(body, built);
+          progress('Confirm in your wallet');
+          return built;
+        },
         wallet.signTransaction as Sign,
-        () => active.current,
-        async () => {},
-        (sig) => {
-          signature = sig;
+        () => {
+          sent = true;
           progress('Checking TP/SL…');
         },
-      ).catch((error) => {
-        if (!(error instanceof DeliveryUnknown)) throw error;
-      });
-      const api = client(owner, p.symbol);
-      for await (const state of finalizedUpdates(
-        rpc,
-        built.expiry,
-        () => api.read(signature),
-        () => active.current,
-      )) {
-        if (state.authority !== owner || state.traderPdaIndex !== 0) break;
-        if (state.confirmation === 'failed') {
-          finish('Update failed. Close and check your position.');
-          return;
-        }
-        if (state.confirmation !== 'finalized' || state.pending) continue;
-        const account = state as unknown as Account;
-        const updated = rows(account.accounts ?? [], markets).positions.find((row) => row.key === p.key);
-        if (matches(p, updated, fields)) {
-          finish('TP/SL updated');
-          return;
-        }
-      }
-      finish('TP/SL not confirmed. Check your position before trying again.');
+      );
+      finish(message);
     } catch (e) {
-      if (signature) finish('Confirmation unavailable. Check your position before trying again.');
+      if (sent) finish('Confirmation unavailable. Check your position before trying again.');
       else fail(e instanceof Error ? e.message : 'Unable to update TP/SL.');
     } finally {
       locked.current = false;
@@ -363,6 +367,15 @@ export function ExitSheet({ p, current, owner, markets, now, blocked, dismiss }:
               </>
             )}
           </ScrollView>
+          {!!reviewPosition && !frozen && (
+            <Action
+              label="Review updated position"
+              onPress={() => {
+                fail('');
+                reviewPosition();
+              }}
+            />
+          )}
           {pad ? (
             <>
               <View style={s.line}>
@@ -385,6 +398,7 @@ export function ExitSheet({ p, current, owner, markets, now, blocked, dismiss }:
             </View>
           ) : (
             <>
+              {!!setupError && <Action label="Retry setup" onPress={() => retry((n) => n + 1)} />}
               {!!error && <Text style={[s.label, { color: c.loss }]}>{error}</Text>}
               <HoldToConfirm
                 label={stage || 'Hold to ' + action}
