@@ -1,11 +1,17 @@
-import type { WalletEvent, WalletActivityEvent } from '@myboon/shared/wallet-summary';
+import type {
+  WalletEvent,
+  WalletActivityEvent,
+  WalletActivityPage,
+  WalletHistorySource,
+} from '@myboon/shared/wallet-summary';
 
 export function walletWindow(days: number, now = Date.now()) {
   const end = Math.floor(now / 3600000) * 3600000;
   return { from: new Date(end - days * 86400000).toISOString(), to: new Date(end).toISOString() };
 }
 export function quantity(raw: string, decimals: number, signed = false) {
-  if (!/^-?\d+$/.test(raw) || !Number.isInteger(decimals) || decimals < 0 || decimals > 255) return '—';
+  if (typeof raw !== 'string' || !/^-?\d+$/.test(raw)) return '—';
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 255) return '—';
   const value = raw.replace('-', '').padStart(decimals + 1, '0');
   const tail = decimals ? value.slice(-decimals).replace(/0+$/, '') : '';
   return (
@@ -14,7 +20,7 @@ export function quantity(raw: string, decimals: number, signed = false) {
     (tail ? '.' + tail : '')
   );
 }
-export function mergeHistory(before: WalletEvent[], page: WalletEvent[]) {
+export function mergeHistory<T extends WalletEvent>(before: T[], page: T[]) {
   return [...new Map([...before, ...page].map((e) => [e.id, e])).values()].sort(
     (a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id),
   );
@@ -30,8 +36,9 @@ export function monthWindows(month: Date, now = Date.now()) {
   }
   return windows;
 }
+const nativeSol = 'solana:native:So11111111111111111111111111111111111111112';
 export function assetName(key: string) {
-  if (key === 'solana:native:So11111111111111111111111111111111111111112') return 'SOL';
+  if (key === nativeSol) return 'SOL';
   if (key === 'solana:spl:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v') return 'USDC';
   return key.replace(/^solana:spl:/, '');
 }
@@ -48,11 +55,74 @@ export function activityTitle(e: WalletActivityEvent) {
     }[e.kind]
   );
 }
-export function matchingFee(event: WalletActivityEvent, events: WalletActivityEvent[]) {
-  if (!event.tx || event.kind === 'fee' || event.status !== 'confirmed') return undefined;
-  return events.find(
-    (fee) => fee.status === 'confirmed' && fee.kind === 'fee' && fee.tx === event.tx && fee.id !== event.id,
+// Keep conflicts until the source restarts. A repeated page cannot undo a disagreement.
+type Fees = Map<string, WalletActivityEvent | null>;
+export type ActivityPage = WalletActivityPage & { fees: Fees };
+export const feeUnavailable = 'Network fee unavailable';
+
+function recordFee(fees: Fees, tx: string, event: WalletActivityEvent | null) {
+  const previous = fees.get(tx);
+  if (previous === undefined) fees.set(tx, event);
+  else if (previous?.legs[0].deltaRaw !== event?.legs[0].deltaRaw) fees.set(tx, null);
+}
+
+export function mergeActivityPage(before: ActivityPage | undefined, page: WalletActivityPage): ActivityPage {
+  const fees = new Map(before?.fees);
+  const changes = page.events.filter((event) => {
+    if (page.source !== 'spot') return event.kind !== 'fee';
+    const feeId = typeof event.id === 'string' && event.id.endsWith(':fee') ? event.id.slice(0, -4) : undefined;
+    if (event.kind !== 'fee' && !feeId) return true;
+    const { tx, legs } = event;
+    const leg = Array.isArray(legs) && legs.length === 1 ? legs[0] : undefined;
+    const valid =
+      event.kind === 'fee' &&
+      event.status === 'confirmed' &&
+      feeId === tx &&
+      Array.isArray(event.sources) && event.sources.includes('Helius') &&
+      leg?.assetKey === nativeSol &&
+      leg.decimals === 9 &&
+      typeof leg.deltaRaw === 'string' && /^-0*[1-9]\d*$/.test(leg.deltaRaw);
+    if (typeof tx === 'string' && tx.trim()) recordFee(fees, tx, valid ? event : null);
+    if (feeId && feeId !== tx) recordFee(fees, feeId, null);
+    return false;
+  });
+  return { ...page, events: mergeHistory(before?.events ?? [], changes), fees };
+}
+
+export function activityHistory(pages: ActivityPage[]) {
+  const rows = new Map<string, { event: WalletActivityEvent; source: WalletHistorySource }>();
+  const fees: Fees = new Map();
+  for (const page of pages) {
+    for (const event of page.events) rows.set(event.id, { event, source: page.source });
+    for (const [tx, fee] of page.fees) recordFee(fees, tx, fee);
+  }
+  for (const fee of fees.values()) {
+    if (fee) rows.set(fee.id, { event: fee, source: 'spot' });
+  }
+  return { rows, fees };
+}
+
+export function activityReceipt(
+  history: ReturnType<typeof activityHistory>,
+  id: string | null,
+  windows: { source: WalletHistorySource; id: string }[],
+  pages: Record<string, ActivityPage>,
+) {
+  const row = id ? history.rows.get(id) : undefined;
+  if (!row || row.event.status !== 'confirmed') return;
+  const { event, source } = row;
+  const signature = source !== 'polymarket' && event.kind !== 'fee' && event.tx?.trim() ? event.tx : undefined;
+  const fee = signature ? history.fees.get(signature) : undefined;
+  const incomplete = windows.some((w) =>
+    (w.source === source || (signature && w.source === 'spot')) && pages[w.id]?.coverage !== 'complete',
   );
+  const at = Date.parse(event.at);
+  const feeGap = !!signature && windows.some((w) => {
+    const page = pages[w.id];
+    return w.source === 'spot' && page?.gaps.includes(feeUnavailable) &&
+      Date.parse(page.from) <= at && at < Date.parse(page.to);
+  });
+  return { event, fee, unavailable: fee === null || (!fee && feeGap), incomplete };
 }
 export function activityQuery(search: string) {
   return [...new Set(search.toLowerCase().trim().split(/\s+/))].sort().join(' ');
@@ -67,7 +137,7 @@ export function activityDays(events: WalletActivityEvent[], filter: string, sear
   const months = new Map<number, string>();
   const query = activityQuery(search);
   const words = query ? query.split(' ') : [];
-  for (const e of mergeHistory([], events) as WalletActivityEvent[]) {
+  for (const e of mergeHistory([], events)) {
     const trade = e.trade || e.kind === 'swap';
     const transfer = e.kind === 'transfer';
     if (e.status !== 'confirmed' || (filter === 'Trades' && !trade) || (filter === 'Transfers' && !transfer))

@@ -50,8 +50,8 @@ const row = (id: string, at: string, tx: string): WalletActivityEvent => ({
     },
   ],
 });
-function compile(component: string) {
-  const source = readFileSync(new URL(`./components/${component}.tsx`, import.meta.url), 'utf8');
+function compile(path: string) {
+  const source = readFileSync(new URL(path, import.meta.url), 'utf8');
   return ts.transpileModule(source, {
     compilerOptions: {
       target: ts.ScriptTarget.ES2022,
@@ -61,16 +61,29 @@ function compile(component: string) {
     },
   }).outputText;
 }
-const activityCode = compile('WalletActivity');
-const readerCode = compile('WalletRead');
+const activityCode = compile('./components/WalletActivity.tsx');
+const readerCode = compile('./components/WalletRead.tsx');
+const trayCode = compile('../../components/ui/ActionTray/index.tsx');
 type FakePage = Partial<WalletActivityPage>;
 type Read = (query: URLSearchParams) => FakePage | Promise<FakePage> | undefined;
 
-function loadActivity(read?: Read) {
+function loadActivity(read?: Read, width = 390) {
   const requests: string[] = [];
   const trayProps: Record<string, unknown>[] = [];
+  const focus: string[] = [];
   const eventsByAddress = new Map<string, WalletActivityEvent[]>();
   const native = {
+    useWindowDimensions: () => ({ width, height: 800, fontScale: 2 }),
+    Keyboard: { addListener: () => ({ remove() {} }) },
+    BackHandler: { addEventListener: () => ({ remove() {} }) },
+    PanResponder: { create: () => ({ panHandlers: {} }) },
+    findNodeHandle: (node: { label: string } | null) => node?.label,
+    AccessibilityInfo: { setAccessibilityFocus: (label: string) => focus.push(label) },
+    Animated: {
+      View: host('TrayPanel'),
+      Value: class { stopAnimation() {} },
+      timing: () => ({ start() {}, stop() {} }),
+    },
     StyleSheet: { create: (styles: unknown) => styles },
     Modal: host('Modal'),
     Pressable: host('Pressable'),
@@ -100,7 +113,7 @@ function loadActivity(read?: Read) {
       source,
       events: (eventsByAddress.get(address) ?? []).filter(
         (event) =>
-          event.sources.some((name) => name.toLowerCase() === source) &&
+          event.sources.some((name) => (name === 'Helius' ? 'spot' : name.toLowerCase()) === source) &&
           Date.parse(event.at) >= Date.parse(from) &&
           Date.parse(event.at) < Date.parse(to),
       ),
@@ -115,14 +128,6 @@ function loadActivity(read?: Read) {
     };
     return { ok: true, json: async () => page };
   };
-  const actionTray = {
-    ActionTray: ({ children, visible, ...props }: Record<string, unknown>) => {
-      trayProps.push({ ...props, visible });
-      return visible
-        ? React.createElement('ActionTray', { ...props, visible }, children as React.ReactNode)
-        : null;
-    },
-  };
   const vectorIcons = { __esModule: true, default: host('Icon') };
   const mocks: Record<string, unknown> = {
     react: React,
@@ -130,7 +135,8 @@ function loadActivity(read?: Read) {
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
     '@expo/vector-icons/MaterialIcons': vectorIcons,
     '@/features/swap/swap.theme': theme,
-    '@/components/ui/ActionTray': actionTray,
+    'react-native-reanimated': { useReducedMotion: () => true },
+    '@/theme': { tokens: { colors: { walletCore: '#031F2C' } } },
     '@/lib/api': { fetchWithTimeout, resolveApiBaseUrl: () => '' },
     '@/lib/api-client-session': { apiClientSessionHeaders: () => ({}) },
     '../wallet-history': {
@@ -142,10 +148,18 @@ function loadActivity(read?: Read) {
     const exports: Record<string, unknown> = {};
     runInNewContext(code, {
       exports, React, URLSearchParams, AbortController, Date: FixtureDate,
+      requestAnimationFrame: (run: () => void) => run(),
       require: (name: string) => mocks[name],
     });
     return exports;
   }
+  const Tray = run(trayCode).ActionTray as React.ComponentType<Record<string, unknown>>;
+  mocks['@/components/ui/ActionTray'] = {
+    ActionTray: (props: Record<string, unknown>) => {
+      trayProps.push(props);
+      return React.createElement(Tray, props);
+    },
+  };
   mocks['./WalletRead'] = run(readerCode);
   const exports = run(activityCode);
   return {
@@ -158,6 +172,7 @@ function loadActivity(read?: Read) {
     requests,
     eventsByAddress,
     trayProps,
+    focus,
   };
 }
 function textNodes(renderer: ReturnType<typeof create>) {
@@ -284,7 +299,9 @@ test('receipt tray shows only verified event evidence, fee once, and back closes
     executionId: 'action-b',
   };
   const fee: WalletActivityEvent = {
-    ...row('network-fee', now.toISOString(), 'shared-signature'),
+    ...row('shared-signature:fee', now.toISOString(), 'shared-signature'),
+    sources: ['Helius'],
+    venue: 'Solana',
     kind: 'fee',
     action: 'Network fee',
     trade: false,
@@ -324,9 +341,8 @@ test('receipt tray shows only verified event evidence, fee once, and back closes
   await act(async () => {
     firstRow.props.onPress();
   });
-  let tray = renderer.root.findByType('ActionTray' as never);
-  assert.equal(tray.props.visible, true);
-  const restoreFocusRef = tray.props.restoreFocusRef;
+  assert.equal(trayProps.at(-1)?.visible, true);
+  const restoreFocusRef = trayProps.at(-1)?.restoreFocusRef;
   assert.ok(restoreFocusRef, 'receipt keeps a stable origin ref for focus restoration');
   assert.match(textNodes(renderer), /confirmed.*Phoenix/);
   assert.match(textNodes(renderer), /Network fee/);
@@ -354,7 +370,7 @@ test('receipt tray shows only verified event evidence, fee once, and back closes
   await act(async () => {
     modal.props.onRequestClose();
   });
-  assert.equal(renderer.root.findAllByType('ActionTray' as never).length, 0);
+  assert.equal(renderer.root.findAllByType('TrayPanel' as never).length, 0);
   assert.equal(
     trayProps.at(-1)?.restoreFocusRef,
     restoreFocusRef,
@@ -379,7 +395,7 @@ test('receipt tray shows only verified event evidence, fee once, and back closes
   await act(async () => {
     secondRow.props.onPress();
   });
-  tray = renderer.root.findByType('ActionTray' as never);
+  assert.ok(renderer.root.findByType('TrayPanel' as never));
   assert.match(textNodes(renderer), /action-b/);
   await act(async () => {
     renderer.update(
@@ -393,7 +409,7 @@ test('receipt tray shows only verified event evidence, fee once, and back closes
       }),
     );
   });
-  assert.equal(renderer.root.findAllByType('ActionTray' as never).length, 0);
+  assert.equal(renderer.root.findAllByType('TrayPanel' as never).length, 0);
   await act(async () => {
     renderer.root.findByType('Modal' as never).props.onRequestClose();
   });
@@ -427,8 +443,8 @@ function transfer(id: string, offset: number, deltaRaw: string): WalletActivityE
 const firstTransfer = transfer('alpha', -1, '2345678901');
 const secondTransfer = transfer('beta', -2, '-1234567890');
 
-async function mountActivity(events: WalletActivityEvent[], read?: Read) {
-  const { Component, requests, eventsByAddress } = loadActivity(read);
+async function mountActivity(events: WalletActivityEvent[], read?: Read, width?: number) {
+  const { Component, requests, eventsByAddress, focus } = loadActivity(read, width);
   eventsByAddress.set('wallet-a', events);
   const scrolls: number[] = [];
   const screen = (solana: string, hidden = false) =>
@@ -438,7 +454,7 @@ async function mountActivity(events: WalletActivityEvent[], read?: Read) {
     renderer = create(screen('wallet-a'), {
       createNodeMock: (element) => element.type === 'ScrollView'
         ? { scrollTo: (options: { y: number }) => scrolls.push(options.y) }
-        : null,
+        : { label: (element.props as { accessibilityLabel?: string }).accessibilityLabel },
     });
   });
   const buttons = () => renderer.root.findAllByType('Pressable' as never);
@@ -452,7 +468,11 @@ async function mountActivity(events: WalletActivityEvent[], read?: Read) {
   };
   const input = () => renderer.root.findByType('TextInput' as never).props;
   return {
-    requests, eventsByAddress, scrolls,
+    requests, eventsByAddress, scrolls, focus,
+    panel: () => renderer.root.findAllByType('TrayPanel' as never)[0],
+    receipt: () => renderer.root.findByType('TrayPanel' as never)
+      .findAllByType('Text' as never).map((node) => node.children.join('')).join('|'),
+    background: () => renderer.root.findAllByType('ScrollView' as never)[0].props,
     text: () => textNodes(renderer),
     button,
     input,
@@ -517,6 +537,193 @@ function pendingPage() {
   const promise = new Promise<FakePage>((done) => { resolve = done; });
   return { promise, resolve };
 }
+
+const removal: WalletActivityEvent = {
+  ...row('remove', day(-1), 'same-signature'),
+  kind: 'unknown', trade: false, action: 'Liquidity · remove', executionId: 'remove-position',
+  sources: ['meteora'], venue: 'meteora',
+};
+const claim: WalletActivityEvent = {
+  ...removal, id: 'claim', action: 'Claim LP fees', executionId: 'claim-position', legs: [],
+};
+const charge: WalletActivityEvent = {
+  id: 'same-signature:fee', tx: removal.tx, at: removal.at, status: 'confirmed', kind: 'fee',
+  venue: 'Solana', sources: ['Helius'], legs: [{ ...removal.legs[0], deltaRaw: '-5000' }],
+};
+const label = (event: WalletActivityEvent) =>
+  `${event.action ?? 'Network fee'} · ${event.venue} · ${new Date(event.at).toLocaleString()}`;
+
+test('late filtered-out fees update the selected LP action in place, with private updates masked', async () => {
+  for (const hide of [false, true]) {
+    const late = pendingPage();
+    const ui = await mountActivity([removal, claim], (q) => q.get('source') === 'spot' ? late.promise : undefined);
+    await ui.press('Search activity');
+    await ui.search('meteora');
+    await ui.press(label(removal));
+    assert.match(ui.receipt(), /Changes\|−1\.25 SOL.*remove-position.*History may be incomplete/);
+    assert.doesNotMatch(ui.receipt(), /Network fee|claim-position/);
+    assert.equal(ui.background().importantForAccessibility, 'no-hide-descendants');
+    if (hide) await ui.update('wallet-a', true);
+    await act(async () => { late.resolve({ events: [charge, { ...charge }] }); });
+    if (hide) {
+      assert.match(ui.receipt(), /Changes\|•••• SOL\|Network fee\|•••• SOL\|Transaction\|••••\|Event\|••••/);
+      assert.doesNotMatch(ui.text() + ui.spoken(), /1\.25|0\.000005|same-signature|remove-position/);
+      assert.equal(ui.panel().findAllByProps({ selectable: true }).length, 0);
+      await ui.update('wallet-a');
+    }
+    assert.match(ui.receipt(), /Changes\|−1\.25 SOL\|Network fee\|−0\.000005 SOL\|Transaction\|same-signature/);
+    assert.doesNotMatch(ui.receipt(), /History may be incomplete|claim-position/);
+    assert.deepEqual(ui.panel().findAllByType('Text' as never).filter((t) => t.props.selectable)
+      .map((t) => t.children.join('')), ['same-signature', 'remove-position']);
+    await ui.press('Done');
+    assert.equal(ui.focus.at(-1), label(removal));
+    assert.equal(ui.background().accessibilityElementsHidden, false);
+    assert.equal(ui.input().value, 'meteora');
+    await ui.press(label(claim));
+    assert.match(ui.receipt(), /Exact changes unavailable\|Network fee\|−0\.000005 SOL.*claim-position/);
+    assert.doesNotMatch(ui.receipt(), /remove-position|1\.25 SOL/);
+    await ui.press('Close'); // backdrop is the first close control in the native tray
+    assert.equal(ui.focus.at(-1), label(claim));
+    await ui.search('');
+    await ui.press(label(charge));
+    assert.equal(ui.receipt().split('−0.000005 SOL').length, 2);
+    assert.doesNotMatch(ui.receipt(), /\|Network fee\|/);
+    await ui.back();
+    assert.equal(ui.focus.at(-1), label(charge));
+    assert.equal(ui.requests.length, 4);
+  }
+});
+
+test('overlapping charges stay suppressed through replay until restart, in either arrival order', async () => {
+  const other = { ...charge, legs: [{ ...charge.legs[0], deltaRaw: '-9000' }] };
+  for (const [first, second] of [[charge, other], [other, charge]]) {
+    const late = pendingPage();
+    let attempts = 0;
+    const ui = await mountActivity([removal], (q) => {
+      if (q.get('source') !== 'spot') return;
+      attempts++;
+      if (attempts === 1) return { events: [first], coverage: 'partial', nextCursor: 'second' };
+      if (attempts === 2) return late.promise;
+      if (attempts === 3) return { events: [first], coverage: 'partial', nextCursor: 'expired' };
+      if (attempts === 4) throw new Error('CURSOR_EXPIRED');
+      return { events: [charge] };
+    });
+    await ui.press('Load more');
+    await ui.press(label(removal));
+    assert.match(ui.receipt(), /Network fee\|−0\.00000[59] SOL.*History may be incomplete/);
+    await act(async () => { late.resolve({ events: [second], coverage: 'partial', nextCursor: 'replay' }); });
+    assert.match(ui.receipt(), /Network fee unavailable/);
+    assert.doesNotMatch(ui.text(), /0\.00000[59] SOL/);
+    await ui.press('Done');
+    await ui.press('Load more');
+    await ui.press('Load more');
+    await ui.press(label(removal));
+    assert.match(ui.receipt(), /Network fee unavailable.*History may be incomplete/);
+    assert.doesNotMatch(ui.receipt(), /0\.00000[59] SOL/);
+    await ui.back();
+    await ui.press('Restart history');
+    await ui.press(label(removal));
+    assert.match(ui.receipt(), /Network fee\|−0\.000005 SOL/);
+    assert.doesNotMatch(ui.receipt(), /History may be incomplete/);
+  }
+});
+
+test('failed spot reads, explicit gaps, retry and loss of confirmation keep only verified detail', async () => {
+  let attempts = 0;
+  const late = pendingPage();
+  const ui = await mountActivity([removal], (q) => {
+    if (q.get('source') === 'meteora') {
+      return q.has('cursor') ? late.promise : { coverage: 'partial', nextCursor: 'more' };
+    }
+    if (q.get('source') !== 'spot') return;
+    if (++attempts === 1) throw new Error('offline');
+    if (attempts === 2) return { coverage: 'partial', gaps: ['Network fee unavailable'] };
+    return { events: [charge] };
+  });
+  await ui.press(label(removal));
+  assert.match(ui.receipt(), /−1\.25 SOL.*History may be incomplete/);
+  assert.doesNotMatch(ui.receipt(), /Network fee/);
+  await ui.back();
+  await ui.press('Retry');
+  await ui.press(label(removal));
+  assert.match(ui.receipt(), /Network fee unavailable/);
+  await ui.back();
+  await ui.press('Retry');
+  await ui.press('Load more');
+  await ui.press(label(removal));
+  assert.match(ui.receipt(), /−1\.25 SOL.*−0\.000005 SOL.*History may be incomplete/);
+  await act(async () => { late.resolve({ events: [{ ...removal, status: 'unverified' }] }); });
+  assert.equal(ui.panel(), undefined);
+  assert.doesNotMatch(ui.text(), /remove-position|−1\.25 SOL/);
+});
+
+test('a later cursor cannot resolve an earlier fee gap, a fresh read can', async () => {
+  let attempts = 0;
+  const ui = await mountActivity([removal], (q) => {
+    if (q.get('source') !== 'spot') return;
+    if (++attempts === 1) return { coverage: 'partial', nextCursor: 'more', gaps: ['Network fee unavailable'] };
+    return { events: attempts === 2 ? [] : [charge] };
+  });
+  await ui.press('Load more');
+  await ui.press(label(removal));
+  assert.match(ui.receipt(), /Network fee unavailable.*History may be incomplete/);
+  await ui.back();
+  assert.match(ui.text(), /Network fee unavailable/);
+  await ui.press('Restart history');
+  await ui.press(label(removal));
+  assert.match(ui.receipt(), /Network fee\|−0\.000005 SOL/);
+  assert.doesNotMatch(ui.receipt(), /History may be incomplete|Network fee unavailable/);
+});
+
+test('source restart removes selection, and a prior month response cannot repopulate a receipt', async () => {
+  const late = pendingPage();
+  const ui = await mountActivity([firstTransfer], (q) => {
+    if (q.get('source') === 'meteora' && q.get('to') === new Date(noon).toISOString()) return late.promise;
+    if (q.get('source') !== 'spot') return;
+    if (q.has('cursor')) throw new Error('CURSOR_EXPIRED');
+    return { coverage: 'partial', nextCursor: 'more' };
+  });
+  await ui.press('Load more');
+  await ui.press(label(firstTransfer));
+  assert.match(ui.receipt(), /History may be incomplete/);
+  await ui.press('Restart history');
+  assert.equal(ui.panel(), undefined);
+  await ui.press(label(firstTransfer));
+  await ui.press('Previous month');
+  await act(async () => { late.resolve({ events: [removal] }); });
+  assert.equal(ui.panel(), undefined);
+  assert.doesNotMatch(ui.text(), /Liquidity|synthetic-alpha/);
+});
+
+test('distinct Move legs keep exact changes and readable compact tray gutters at both widths', async () => {
+  const send = { ...firstTransfer, action: 'Sent SOL', tx: 'sent-' + 'x'.repeat(88),
+    legs: [{ ...firstTransfer.legs[0], deltaRaw: '-100000000000000000001' }] };
+  const receive = { ...secondTransfer, action: 'Received', legs: [
+    { ...secondTransfer.legs[0], assetKey: 'solana:spl:unknown-1', deltaRaw: '1' },
+    { ...secondTransfer.legs[0], assetKey: 'solana:spl:unknown-2', deltaRaw: 'invalid' },
+  ] };
+  const fee = { ...charge, tx: send.tx, id: send.tx + ':fee' };
+  for (const width of [320, 390]) {
+    const ui = await mountActivity([send, receive, fee], undefined, width);
+    await ui.press('Transfers');
+    await ui.press(label(send));
+    assert.match(ui.receipt(), /−100000000000\.000000001 SOL.*−0\.000005 SOL/);
+    assert.ok(ui.receipt().includes(send.tx));
+    assert.doesNotMatch(ui.receipt(), /synthetic-beta|unknown-/);
+    const panel = ui.panel();
+    const header = panel.findAllByType('View' as never).find((v) => v.props.style?.paddingHorizontal);
+    const scroll = panel.findByType('ScrollView' as never);
+    const body = scroll.findAllByType('View' as never)[0];
+    assert.ok(header && header.props.style.paddingHorizontal > 0);
+    assert.equal(Object.assign({}, ...body.props.style).paddingHorizontal, header.props.style.paddingHorizontal);
+    assert.ok(body.findAllByType('Text' as never).some((t) => t.props.children === 'Done'));
+    assert.ok(body.findAllByType('Text' as never).every((t) => !t.props.numberOfLines));
+    await ui.back();
+    await ui.press(label(receive));
+    assert.match(ui.receipt(), /\+0\.000000001 unknown-1\n— unknown-2/);
+    assert.doesNotMatch(ui.receipt(), /Network fee|sent-|100000000000/);
+  }
+});
 
 test('month preview stays local, cancel preserves disclosure, release and arrows commit scoped results', async () => {
   const late = pendingPage();
