@@ -1,7 +1,8 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
+  BackHandler,
   findNodeHandle,
   Modal,
   Platform,
@@ -15,6 +16,47 @@ import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 
+// An Android Modal takes focus from the activity. Keep Wallet Swap details in
+// the Home window so an external blur can still cancel an unsigned proposal.
+type PresentDialog = (node: ReactNode) => void;
+const DialogHost = createContext<PresentDialog | null>(null);
+
+export function WalletDialogHost({ children }: { children: ReactNode }) {
+  const [dialog, present] = useState<ReactNode>(null);
+  if (Platform.OS !== 'android') return <>{children}</>;
+  return (
+    <DialogHost.Provider value={present}>
+      <View
+        style={{ flex: 1 }}
+        pointerEvents={dialog ? 'none' : 'auto'}
+        importantForAccessibility={dialog ? 'no-hide-descendants' : 'auto'}
+      >
+        {children}
+      </View>
+      {dialog}
+    </DialogHost.Provider>
+  );
+}
+
+function InWindowDialog({ present, children, close }: {
+  present: PresentDialog;
+  children: ReactNode;
+  close: () => void;
+}) {
+  useLayoutEffect(() => {
+    present(<View style={StyleSheet.absoluteFill} accessibilityViewIsModal>{children}</View>);
+    return () => present(null);
+  }, [children, present]);
+  useLayoutEffect(() => {
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      close();
+      return true;
+    });
+    return () => back.remove();
+  }, [close]);
+  return null;
+}
+
 export function WalletSecondarySheet({
   visible,
   title,
@@ -22,6 +64,7 @@ export function WalletSecondarySheet({
   children,
   busy = false,
   presentation = 'sheet',
+  inWindow = false,
 }: {
   visible: boolean;
   title: string;
@@ -29,11 +72,14 @@ export function WalletSecondarySheet({
   children: ReactNode;
   busy?: boolean;
   presentation?: 'sheet' | 'dialog';
+  inWindow?: boolean;
 }) {
   const insets = useSafeAreaInsets();
   const [reducedMotion, setReducedMotion] = useState(true);
   const headingRef = useRef<Text>(null);
   const dialog = presentation === 'dialog';
+  const present = useContext(DialogHost);
+  const inline = dialog && inWindow && present;
   useEffect(() => {
     let mounted = true;
     void AccessibilityInfo.isReduceMotionEnabled().then((value) => {
@@ -51,21 +97,12 @@ export function WalletSecondarySheet({
   const close = () => {
     if (!busy) onClose();
   };
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType={reducedMotion ? 'none' : dialog ? 'fade' : 'slide'}
-      onRequestClose={close}
-      statusBarTranslucent
-      navigationBarTranslucent
-      onShow={() => {
-        // findNodeHandle is native-only; web skips the accessibility-focus move.
-        if (!dialog || Platform.OS === 'web') return;
-        const heading = findNodeHandle(headingRef.current);
-        if (heading !== null) AccessibilityInfo.setAccessibilityFocus(heading);
-      }}
-    >
+  const focusHeading = () => {
+    if (!dialog || Platform.OS === 'web') return;
+    const heading = findNodeHandle(headingRef.current);
+    if (heading !== null) AccessibilityInfo.setAccessibilityFocus(heading);
+  };
+  const content = (
       <KeyboardAvoidingView
         style={[styles.overlay, dialog && styles.dialogOverlay]}
         behavior="padding"
@@ -89,7 +126,7 @@ export function WalletSecondarySheet({
           accessibilityViewIsModal
         >
           <View style={styles.heading}>
-            <Text ref={headingRef} accessibilityRole="header" style={styles.title}>
+            <Text ref={headingRef} onLayout={inline ? focusHeading : undefined} accessibilityRole="header" style={styles.title}>
               {title}
             </Text>
             <Pressable
@@ -113,6 +150,21 @@ export function WalletSecondarySheet({
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
+  );
+  if (inline) {
+    return visible ? <InWindowDialog present={inline} close={close}>{content}</InWindowDialog> : null;
+  }
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType={reducedMotion ? 'none' : dialog ? 'fade' : 'slide'}
+      onRequestClose={close}
+      statusBarTranslucent
+      navigationBarTranslucent
+      onShow={focusHeading}
+    >
+      {content}
     </Modal>
   );
 }

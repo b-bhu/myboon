@@ -8,6 +8,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import { walletFormFixture } from '../wallet/wallet-form.fixture';
+import { createControllerFixture } from './swap.controller.fixture';
 import * as math from './swap.math';
 import * as confirmIntent from './swap.confirm-intent';
 
@@ -157,6 +158,8 @@ function loadComposer(access?: { kind: string; label: string }, frame?: ReturnTy
     frame.mocks['@/features/swap/swap.picker'] = require('./swap.picker');
     frame.mocks['@/features/wallet/components/WalletAmountForm'] = layout;
     mocks['react-native'] = frame.host;
+    const sheet = frame.mocks['@/features/wallet/WalletSecondarySheet'];
+    if (sheet) mocks['@/features/wallet/WalletSecondarySheet'] = sheet;
     mocks['@/features/swap/components/AssetSwap'] = frame.mocks['@/features/swap/components/AssetSwap'] =
       frame.load('Swap');
     mocks['@/features/wallet/components/WalletTokenPicker'] = frame.load('./WalletTokenPicker');
@@ -890,4 +893,187 @@ test('Wallet masks empty balance hints, both picker sides and the pair across pe
   assert.equal(h.renderer.root.findAllByType(h.HoldToConfirm).length, 0);
   assert.equal(valid.calls.swap + state.calls.swap, 0);
   await h.dispose();
+});
+
+test('Wallet shows exact review terms in the tray, spoken hint and Details, across a repeated quote ID', () => {
+  const q = order('repeated');
+  const notice = 'Fees changed. Review before swapping.';
+  const s = mountedWallet({ quote: q, quoteRevision: 1 });
+  const announcements: string[] = [];
+  Object.assign(s.host.AccessibilityInfo, {
+    announceForAccessibility: (message: string) => announcements.push(message),
+  });
+  const event = { nativeEvent: { actionName: 'activate' } };
+  const hold = () => s.find('Hold to swap');
+  assert.match(hold().props.accessibilityHint, /Estimate .*Provider fee 0 \(0%\)/);
+  act(() => hold().props.onAccessibilityAction(event));
+  const previous = s.find('Confirm swap').props.onAccessibilityAction;
+  const quote = {
+    ...q,
+    minimumOutAmountAtomic: '149250001',
+    fees: { ...q.fees, providerFeeAtomic: '1', providerFeeBps: 1, priorityFeeLamports: '1' },
+  };
+  s.update({ quote, quoteRevision: 2, feeReview: { notice, prepared: true } });
+  s.update();
+  assert.deepEqual(announcements, [notice]);
+  act(() => previous(event));
+  assert.equal(s.calls.swap, 0);
+  const terms = 'Prepared · Min 149.250001 USDC · Network fee 0.000005001 SOL · Provider fee 0.000000001 SOL (0.01%)';
+  assert.ok(hold().props.accessibilityHint.includes(terms));
+  assert.ok(screenText(s.tree).includes(terms));
+  assert.ok(screenText(s.tree).includes(notice));
+  const details = s.tree.root.findAllByType('Pressable' as never)
+    .find((n) => n.props.accessibilityLabel?.includes('Swap details and slippage settings'))!;
+  act(() => details.props.onPress());
+  const sheet = s.tree.root.findByType('WalletSecondarySheet' as never);
+  assert.equal(sheet.props.visible, true);
+  const text = screenText(s.tree);
+  for (const disclosure of ['Provider fee mint', String(sol.address), '0.000000001 SOL (0.01%)',
+    '149.250001 USDC', 'Prepared network fee', '0.000005001 SOL', 'Fixture route 100%']) {
+    assert.ok(text.includes(disclosure), disclosure);
+  }
+  act(() => sheet.props.onClose());
+  assert.equal(s.calls.invalidate, 0);
+  assert.deepEqual(announcements, [notice]);
+  assert.ok(hold().props.accessibilityHint.includes(terms));
+  act(() => hold().props.onAccessibilityAction(event));
+  const preparedActivation = s.find('Confirm swap').props.onAccessibilityAction;
+  s.update({ quoteRevision: 3 });
+  act(() => preparedActivation(event));
+  assert.equal(s.calls.swap, 0);
+  assert.deepEqual(announcements, [notice, notice]);
+  s.close();
+});
+
+test('unknown fees show the reserve limit and each missing component without inventing zero', () => {
+  const quote = order('unavailable');
+  const s = mountedWallet({ quote, quoteRevision: 1 });
+  Object.assign(s.host.AccessibilityInfo, { announceForAccessibility: () => {} });
+  Object.assign(s.window, { width: 320, height: 568, fontScale: 1.6 });
+  act(() => s.pay().props.onFocus());
+  const fees = {
+    ...quote.fees, signatureFeeLamports: null, priorityFeeLamports: null, rentFeeLamports: null,
+    providerFeeAtomic: null, providerFeeBps: 20,
+  };
+  s.update({
+    quote: { ...quote, fees }, quoteRevision: 2,
+    feeReview: { notice: 'Review the fee limit before swapping.', prepared: true },
+  });
+  const hold = s.find('Hold to swap');
+  assert.equal(s.pads(), 1);
+  assert.equal(hold.props.disabled, false);
+  assert.match(hold.props.accessibilityHint, /Network fee unavailable · Limit 0.005 SOL · Provider fee Unavailable \(0.2%\)/);
+  assert.ok(screenText(s.tree).includes('Review the fee limit before swapping.'));
+  act(() => s.pay().props.onBlur());
+  s.update();
+  act(() => s.tree.root.findAllByType('Pressable' as never)
+    .find((n) => n.props.accessibilityLabel?.includes('Swap details and slippage settings'))!.props.onPress());
+  const text = screenText(s.tree);
+  for (const label of ['Signature fee', 'Priority fee', 'Account creation']) {
+    assert.ok(text.includes(label + ' | Unavailable'), label);
+  }
+  s.close();
+});
+
+test('Android Wallet Details stays in the activity window, restores focus and reuses the prepared order', async (t) => {
+  const h = await createControllerFixture({ walletTray: true });
+  t.after(() => h.dispose());
+  const f = h.fixture;
+  f.signError = Error('User rejected the request.');
+  f.orderRequest = async (request) => {
+    const order = h.baseOrder(request);
+    return { ...order, fees: { ...order.fees, priorityFeeLamports: String(f.calls.orders.length) } };
+  };
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(350);
+
+  const frame = walletFormFixture(360, 640);
+  const focus: number[] = [];
+  Object.assign(frame.host.AccessibilityInfo, {
+    announceForAccessibility: () => {}, isReduceMotionEnabled: async () => true,
+    setAccessibilityFocus: (id: number) => focus.push(id),
+    addEventListener: () => ({ remove: () => {} }),
+  });
+  Object.assign(frame.host, { findNodeHandle: (node: { tag: number } | null) => node?.tag ?? null });
+  Object.assign(frame.mocks['react-native-keyboard-controller'] as object, { KeyboardAvoidingView: 'Overlay' });
+  const { WalletDialogHost } = frame.load('@/features/wallet/WalletSecondarySheet') as typeof import('../wallet/WalletSecondarySheet');
+  const { SwapComposer } = loadComposer(undefined, frame);
+  const { ActionTray } = frame.load('@/components/ui/ActionTray') as typeof import('@/components/ui/ActionTray');
+  let tree!: ReactTestRenderer;
+  const render = async (active = true) => {
+    const screen = (
+      <WalletDialogHost>
+        <ActionTray visible swap backHandledByParent title="Swap" onDismiss={() => {}}>
+          <SwapComposer inWallet active={active} surfaceKey="swap" controller={h.current} onBusyChange={() => {}} />
+        </ActionTray>
+      </WalletDialogHost>
+    );
+    await act(async () => {
+      if (tree) tree.update(screen);
+      else tree = create(screen, { createNodeMock: ({ props }) => {
+        const p = props as Record<string, string>;
+        if (p.children === 'Swap details') return { tag: 1 };
+        if (p.accessibilityLabel?.includes('Swap details and slippage settings')) return { tag: 2 };
+        return null;
+      } });
+    });
+  };
+  await render();
+  t.after(() => act(async () => tree.unmount()));
+  const button = (accessibilityLabel: string) => tree.root.findByProps({ accessibilityLabel });
+  const activate = async (label: string) => act(async () => {
+    button(label).props.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } });
+  });
+  const open = async () => {
+    const details = tree.root.findAllByType('Pressable' as never)
+      .find((node) => node.props.accessibilityLabel?.includes('Swap details and slippage settings'))!;
+    await act(async () => details.props.onPress());
+    // A focusable native Modal would trigger host blur and invalidate this review.
+    assert.equal(tree.root.findAllByType('Modal' as never).filter((n) => n.props.visible).length, 0);
+    const dialog = tree.root.findByType('Overlay' as never);
+    assert.ok(dialog.findByType('ScrollView' as never));
+    dialog.findByProps({ accessibilityRole: 'header' }).props.onLayout();
+    assert.equal(button('Hold to swap').props.disabled, true);
+    assert.ok(tree.root.findAllByProps({ pointerEvents: 'none', importantForAccessibility: 'no-hide-descendants' }).length);
+  };
+  await activate('Hold to swap');
+  await activate('Confirm swap');
+  await render();
+  assert.equal(h.current.feeReview?.prepared, true);
+  assert.equal(f.calls.sign, 0);
+  const original = h.current.quote;
+  const backCount = frame.back.size;
+  await open();
+  assert.ok(screenText(tree).includes('Prepared network fee'));
+  assert.equal(frame.back.size, backCount + 1);
+  await act(async () => {
+    assert.equal([...frame.back].at(-1)!(), true);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+  assert.deepEqual(focus, [1, 2]);
+  assert.equal(frame.back.size, backCount);
+  assert.equal(button('Hold to swap').props.disabled, false);
+  await open();
+  await act(async () => button('Close Swap details').props.onPress());
+  await h.settle(340);
+  assert.equal(h.current.quote, original);
+  assert.equal(f.calls.quotes.length, 1);
+  await activate('Hold to swap');
+  await activate('Confirm swap');
+  assert.equal(f.calls.orders.length, 1);
+  assert.equal(f.calls.sign, 1);
+  assert.equal(f.calls.execute, 0);
+
+  await h.run((c) => c.retry());
+  await h.settle(50);
+  await h.run((c) => c.swap());
+  await render();
+  await open();
+  await h.appState('blur');
+  await render();
+  assert.equal(h.current.feeReview, undefined);
+  assert.equal(h.current.quoteCurrent, false);
+  assert.ok(!screenText(tree).includes('Prepared network fee'));
+  await render(false);
+  assert.equal(frame.back.size, backCount);
 });

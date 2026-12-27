@@ -1930,7 +1930,7 @@ function mountHomeWallet() {
     "@/features/home/components/HomeNavigation": {HomeNavigation: "Navigation"},
     "@/features/wallet/HomeWalletOverview": { HomeWalletOverview: l.Overview },
     "@/features/wallet/wallet-layout": require("./wallet-layout"),
-    "@/features/wallet/WalletSecondarySheet": {WalletSecondarySheet: "Sheet"},
+    "@/features/wallet/WalletSecondarySheet": {WalletDialogHost: React.Fragment, WalletSecondarySheet: "Sheet"},
     "@/features/wallet/wallet-visibility": {useBalancePrivacy: () => [false, () => {}]},
     "@/features/wallet/dormantBalance": {findFundedDormantChains: () => [], observeChains: () => []},
     "@/features/wallet/wallet-summary-evm": require("./wallet-summary-evm"),

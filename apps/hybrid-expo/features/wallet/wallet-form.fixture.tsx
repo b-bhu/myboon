@@ -11,6 +11,7 @@ const modules: Record<string, string> = {
   '@/components/ui/HoldToConfirm': '../../components/ui/HoldToConfirm/index.tsx',
   '@/features/wallet/components/SendStrip': './components/SendStrip.tsx',
   '@/features/wallet/components/SendSlider': './components/SendSlider.tsx',
+  '@/features/wallet/WalletSecondarySheet': './WalletSecondarySheet.tsx',
   './WalletAmountForm': './components/WalletAmountForm.tsx',
   './WalletTokenPicker': './components/WalletTokenPicker.tsx',
   './MoveFields': './components/MoveFields.tsx',

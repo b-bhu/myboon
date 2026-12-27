@@ -1,5 +1,5 @@
 import { SwapChecks } from '@/features/swap/components/SwapChecks';
-import { impactLabel, routeReady } from '@/features/swap/swap.checks';
+import { disclosedNetworkCost, impactLabel, routeReady } from '@/features/swap/swap.checks';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { RefObject } from 'react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -23,13 +23,13 @@ import HoldToConfirm, { type HoldToConfirmProps } from '@/components/ui/HoldToCo
 import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
 import { formatAtomicAmount, parseUiAmountToAtomic } from '@/features/swap/swap.math';
 import { formatTokenAtomic, formatUsd } from '@/features/swap/swap.format';
-import { exchangeRate, formatTook, minimumReceivedLabel, providerFee, swapReceiptLine, swapSliderCopy } from '@/features/swap/swap.display';
+import { exchangeRate, formatTook, minimumReceivedLabel, providerFee, walletProviderFee, swapReceiptLine, swapSliderCopy } from '@/features/swap/swap.display';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import { eligibleSwapBalanceAtomic, swapConfirmIntentKey } from '@/features/swap/swap.confirm-intent';
 import { walletPrimaryHeight } from '@/features/wallet/components/WalletAmountForm';
 import { WalletTokenPicker } from '@/features/wallet/components/WalletTokenPicker';
 import type { SwapToken, SwapSide } from '@/features/swap/swap.types';
-import { SOL, SOL_FEE_RESERVE_LAMPORTS, sumAtomicStrings, type SwapController } from '@/features/swap/useSwapController';
+import { SOL, SOL_FEE_RESERVE_LAMPORTS, type SwapController } from '@/features/swap/useSwapController';
 import { useWalletSheet } from '@/features/wallet/WalletSheetProvider';
 import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
 import {
@@ -161,6 +161,7 @@ export function SwapComposer({
     };
   }, [inWallet, active, surfaceKey, c.wallet.sessionKey, c.wallet.address, onAmountEntryChange, onSearchChange]);
   const actionHeadingRef = useRef<View>(null);
+  const rateRef = useRef<View>(null);
   const restorePayFocus = useRef(false);
   const gesture = useRef<ReverseGestureController | null>(null);
   const { phase } = c;
@@ -234,7 +235,7 @@ export function SwapComposer({
       if (restorePayFocus.current) payInputRef.current?.focus();
       // findNodeHandle is native-only; web has no accessibility-focus API to call.
       else if (Platform.OS !== 'web') {
-        const handle = findNodeHandle(actionHeadingRef.current);
+        const handle = findNodeHandle(inWallet ? rateRef.current : actionHeadingRef.current);
         if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
       }
       restorePayFocus.current = false;
@@ -284,10 +285,23 @@ export function SwapComposer({
   const pickerOpen = c.phase === 'picker';
   const order = c.quote;
   const feeOrder = c.activeOrder ?? (inWallet || order?.kind === 'signable' ? order : null);
-  const networkLamports = feeOrder && [feeOrder.fees.signatureFeeLamports, feeOrder.fees.priorityFeeLamports, feeOrder.fees.rentFeeLamports].some((fee) => fee !== null)
-    ? sumAtomicStrings(feeOrder.fees.signatureFeeLamports, feeOrder.fees.priorityFeeLamports, feeOrder.fees.rentFeeLamports) : null;
+  const networkLamports = feeOrder ? disclosedNetworkCost(feeOrder.fees)?.toString() ?? null : null;
   const networkFees = networkLamports === null ? 'Unavailable' : `${formatAtomicAmount(networkLamports, 9, 9)} SOL`;
-  const quotedProviderFee = feeOrder ? providerFee(feeOrder, c.inputToken, c.outputToken) : 'Unavailable';
+  const quotedProviderFee = feeOrder
+    ? (inWallet ? walletProviderFee : providerFee)(feeOrder, c.inputToken, c.outputToken)
+    : 'Unavailable';
+  const feeSource = c.feeReview?.prepared ? 'Prepared' : 'Estimate';
+  const networkTerms = networkLamports === null
+    ? 'unavailable · Limit ' + formatAtomicAmount(SOL_FEE_RESERVE_LAMPORTS.toString(), 9, 9) + ' SOL'
+    : networkFees;
+  const notice = inWallet && active && c.quoteCurrent && c.phase === 'compose' ? c.feeReview?.notice : undefined;
+  const announced = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (notice && (c.quoteRevision == null || c.quoteRevision !== announced.current)) {
+      announced.current = c.quoteRevision;
+      AccessibilityInfo.announceForAccessibility(notice);
+    }
+  }, [notice, c.quoteRevision]);
   const feeSummary = feeOrder
     ? `Network ${networkFees}${quotedProviderFee === 'Unavailable' ? '' : ` · Provider ${quotedProviderFee}`}`
     : 'Fees update with quote';
@@ -317,12 +331,15 @@ export function SwapComposer({
         },
     );
   }, [phase,inWallet,c.sentAtomic, c.activeOrder, c.amountAtomic, c.receivedAtomic, c.outputUi, c.inputToken.decimals, c.inputToken.symbol, c.outputToken.decimals, c.outputToken.symbol, feeCopy, startedAtRef]);
-  const minimum = minimumReceivedLabel(order, c.outputToken.decimals);
+  const minimum = inWallet && order
+    ? formatAtomicAmount(order.minimumOutAmountAtomic, c.outputToken.decimals, c.outputToken.decimals)
+    : minimumReceivedLabel(order, c.outputToken.decimals);
   const rateText = (() => { const text = exchangeRate(order, c.inputToken, c.outputToken); return text === 'Unavailable' ? '—' : text; })();
   // A number from an older quote stays visible, dimmed, until the new quote lands.
   const factsDimmed = !!order && !c.quoteCurrent;
   const canSwipe =
-    (!inWallet || (!sizing && !c.quoteRefreshing && !c.quoteError)) &&
+    (!inWallet || (!sizing && !c.quoteRefreshing && !c.quoteError && !c.wallet.isPreparing &&
+      c.balancesResolved && !c.balancesError)) &&
     active &&
     surface === null &&
     !walletSheet.isOpen &&
@@ -360,6 +377,7 @@ export function SwapComposer({
   else if (c.phase === 'preparing') slide = stepCopy('Preparing…', 1);
   else if (c.phase === 'awaiting_signature') slide = stepCopy('Confirming', 2);
   else if (c.phase === 'executing') slide = stepCopy('Swapping…', 3);
+  else if (inWallet && c.wallet.isPreparing) { status = 'Checking wallet…'; loading = true; }
   else if (!c.wallet.connected || runtimeWalletSheet.access?.kind === 'restoring') {
     status = runtimeWalletSheet.access?.label || 'Connect wallet';
     if (runtimeWalletSheet.access?.kind !== 'restoring') statusAction = () => walletSheet.open('solana');
@@ -423,7 +441,10 @@ export function SwapComposer({
     inputMint: c.inputToken.address,
     outputMint: c.outputToken.address,
     amount: c.amountAtomic,
-    draft: inWallet ? JSON.stringify([c.amount, c.solDollars, typing, surfaceKey, order?.fees]) : c.amount,
+    draft: inWallet ? JSON.stringify([
+      c.amount, c.solDollars, typing, surfaceKey, c.quoteRevision, c.slippageMode, order?.slippageBps,
+      order?.fees, feeSource,
+    ]) : c.amount,
     quoteId: order?.requestId ?? null,
     quotedInput: order?.inAmountAtomic ?? null,
     quotedOutput: order?.outAmountAtomic ?? null,
@@ -446,6 +467,7 @@ export function SwapComposer({
       >
         <Pressable
           accessibilityRole="button"
+          ref={rateRef}
           accessibilityLabel={(c.quoteCurrent && order ? rateText : 'Rate unavailable') + ' · Swap details and slippage settings'}
           disabled={c.interactionBusy}
           style={{ flex:1, minHeight:height<=760?32:39,alignItems:'center',justifyContent:'center' }}
@@ -546,6 +568,7 @@ export function SwapComposer({
       onLayout={onSliderRowLayout}
       style={inWallet ? { minHeight: primaryHeight } : styles.sliderRow}
     >
+      {!!notice && <Text style={[styles.warning, { textAlign: 'center', paddingBottom: 4 }]}>{notice}</Text>}
       {showSwipe && (!inWallet || !pickerOpen || (!!order && c.quoteCurrent)) ? (
         inWallet ? (
           <WalletSwapHold
@@ -555,7 +578,8 @@ export function SwapComposer({
             alternativeLabel="Confirm swap"
             label="Hold to swap"
             secondaryText={
-              'Min ' + (minimum === '—' ? 'Unavailable' : minimum + ' ' + c.outputToken.symbol) + ' · Network fee ' + networkFees
+              feeSource + ' · Min ' + (minimum === '—' ? 'Unavailable' : minimum + ' ' + c.outputToken.symbol) +
+              ' · Network fee ' + networkTerms + ' · Provider fee ' + quotedProviderFee
             }
             eligible={canSwipe}
             intentKey={intentKey}
@@ -790,6 +814,7 @@ export function SwapComposer({
       {c.phase === 'confirmed' && c.resultMessage ? <Text accessibilityLiveRegion="polite" style={styles.srStatus}>{c.resultMessage}</Text> : null}
       {comingSoon ? <Text accessibilityLiveRegion="polite" style={styles.feedback}>{comingSoon}</Text> : null}
       <WalletSecondarySheet
+        inWindow={inWallet && surface === 'details'}
         visible={active && (surface !== null || (!inWallet && pickerOpen))}
         title={
           pickerOpen
@@ -851,7 +876,10 @@ export function SwapComposer({
           <FeeDetail label="Slippage tolerance"  value={order ? `${order.slippageBps / 100}%` : 'Unavailable'} />
           {inWallet&&<FeeDetail label="Minimum received" value={minimum==="—"?"Unavailable":minimum+" "+c.outputToken.symbol}/>}
           <FeeDetail label="Price impact" value={impactLabel(order, c.quoteCurrent, Date.now())} />
-          <FeeDetail label="Provider fee" value={feeOrder ? providerFee(feeOrder, c.inputToken, c.outputToken) : 'Unavailable'} />
+          {inWallet && order && <FeeDetail label={feeSource + ' network fee'} value={networkTerms} />}
+          <FeeDetail label="Provider fee" value={quotedProviderFee} />
+          {inWallet && feeOrder && BigInt(feeOrder.fees.providerFeeAtomic ?? '0') > 0n &&
+            <FeeDetail label="Provider fee mint" value={feeOrder.fees.providerFeeMint ?? 'Unavailable'} />}
           <FeeDetail label="Signature fee" value={feeOrder?.fees.signatureFeeLamports == null ? 'Unavailable' : `${formatAtomicAmount(feeOrder.fees.signatureFeeLamports, 9, 9)} SOL`} />
           <FeeDetail label="Priority fee" value={feeOrder?.fees.priorityFeeLamports == null ? 'Unavailable' : `${formatAtomicAmount(feeOrder.fees.priorityFeeLamports, 9, 9)} SOL`} />
           <FeeDetail label="Account creation" value={feeOrder?.fees.rentFeeLamports == null ? 'Unavailable' : `${formatAtomicAmount(feeOrder.fees.rentFeeLamports, 9, 9)} SOL`} />
