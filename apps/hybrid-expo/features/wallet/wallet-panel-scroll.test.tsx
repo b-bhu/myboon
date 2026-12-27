@@ -53,7 +53,10 @@ function host(name: string) {
 }
 
 // Render the actual adaptive layout with local history and native drawing stubs.
-function loadChart(subscribe?: (path: string) => { promise: Promise<unknown>; release(): void }) {
+function loadChart(
+  subscribe?: (path: string) => { promise: Promise<unknown>; release(): void },
+  now?: number,
+) {
   const source = ts.transpileModule(
     readFileSync(
       new URL("./components/WalletChart.tsx", import.meta.url),
@@ -87,7 +90,7 @@ function loadChart(subscribe?: (path: string) => { promise: Promise<unknown>; re
       LinearGradient: "LinearGradient",
       Stop: "Stop",
     },
-    "@/features/swap/swap.theme": { swapTheme: {} },
+    "@/features/swap/swap.theme": { swapTheme: { dim: "neutral", error: "down", positive: "up" } },
     "../../feed/use-replay": {
       subscribeHistory: subscribe ?? (() => ({
         promise: Promise.resolve([
@@ -97,7 +100,9 @@ function loadChart(subscribe?: (path: string) => { promise: Promise<unknown>; re
         release() {},
       })),
     },
-    "../token-history": {
+    "../token-history": now != null ? require("./token-history") : {
+      ...require("./token-history"),
+      comparisonWindow: (period: string) => period,
       periods: ["1D", "1W"],
       tokenInstrument: (address: string) => address,
       historyWindow: (period: string) => period,
@@ -105,17 +110,133 @@ function loadChart(subscribe?: (path: string) => { promise: Promise<unknown>; re
       marketGrid: (samples: unknown) => samples,
     },
     "@/components/MarketCredit": { MarketCredit: "MarketCredit" },
-    "../app-view/spot-token-list": { formatSpotPrice: String },
+    "../app-view/spot-token-list": require("./app-view/spot-token-list"),
     "./WalletRead": { s: {}, Action: "Action" },
     "@/components/ui/useTimeScrubber": require("../../components/ui/useTimeScrubber"),
     "@/components/ui/SegmentedControl": { default: "SegmentedControl" },
   };
   runInNewContext(source, {
+    Date: now == null ? Date : class extends Date { static now = () => now!; },
     React,
     exports,
     require: (name: string) => mocks[name],
   });
   return exports;
+}
+
+for (const surface of ["Swap", "detail"]) {
+  test(surface + " compares exact close boundaries and retires stale prices", async () => {
+    const now = Date.parse("2026-12-27T06:42Z");
+    const start = Date.parse("2026-12-26T06:00Z");
+    const hour = 3_600_000;
+    const end = start + 24 * hour;
+    const mint = "So11111111111111111111111111111111111111112";
+    const requests: { query: URLSearchParams; respond: (points: number[][]) => void; released: boolean }[] = [];
+    const { TokenChart, Periods } = loadChart((path) => {
+      const query = new URL(path, "https://market.example").searchParams;
+      const from = Date.parse(query.get("from")!);
+      const to = Date.parse(query.get("to")!);
+      let complete!: (data: unknown) => void;
+      const promise = new Promise(resolve => { complete = resolve; });
+      const request = {
+        query, released: false,
+        respond(points: number[][]) {
+          complete({
+            instrument: query.get("instrument"), interval: query.get("interval"), currency: "USD",
+            points: points.filter(([at]) => at > from && at <= to)
+              .map(([at, close]) => ({ time: new Date(at).toISOString(), close })),
+          });
+        },
+      };
+      requests.push(request);
+      return { promise, release: () => { request.released = true; } };
+    }, now);
+    const render = (native = true, preview = false) => React.createElement(TokenChart, {
+      address: mint, native, symbol: native ? "SOL" : "Wrapped SOL", adaptive: true, preview,
+      detail: surface === "detail" ? { mint, assetKey: native ? "native" : "spl" } : undefined,
+    });
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(render()); });
+    const resize = (height: number) => act(() => tree.root
+      .find(node => typeof node.props.onLayout === "function" && !node.props.accessible)
+      .props.onLayout({ nativeEvent: { layout: { height, width: 400 } } }));
+    resize(360);
+    const graph = () => tree.root.findByProps({ accessibilityRole: "adjustable" });
+    const spoken = (): string => graph().props.accessibilityValue.text;
+    const action = (actionName: string) => act(() => graph().props.onAccessibilityAction({ nativeEvent: { actionName } }));
+    const labels = () => tree.root.findAllByType("Text" as never).map(t => t.children.join(""));
+    const endpoint = () => graph().findAllByType("Circle" as never).filter(n => n.props.animatedProps);
+    const trend = () => graph().findByProps({ fill: "none" }).props.stroke;
+    const respond = async (points: number[][], request = requests.at(-1)!) =>
+      act(async () => { request.respond(points); });
+    const choose = (period: string) => act(() => tree.root.findByType(Periods).props.choose(period));
+    const example = [[start, 100], [start + hour, 110], [end, 105]];
+    await respond(example);
+    assert.ok(labels().includes("+5.00%"), labels().join(" "));
+    assert.equal(requests[0].query.get("instrument"), "coin:solana");
+    assert.equal(requests[0].query.get("from"), "2026-12-26T05:00:00.000Z");
+    assert.equal(requests[0].query.get("to"), "2026-12-27T06:00:00.000Z");
+    assert.equal(spoken(), new Date(end).toLocaleString() + " · $105.00 · +5.00%");
+    assert.equal(trend(), "up");
+    assert.equal(endpoint()[0].props.cx, 356);
+    assert.match(graph().findByProps({ fill: "none" }).props.d, /^M[^M]+L[^M]+M356 /);
+    action("decrement");
+    assert.match(spoken(), /Gap$/);
+    assert.equal(endpoint().length, 0);
+    assert.equal(trend(), "neutral");
+    action("increment");
+    assert.match(spoken(), /\+5\.00%$/);
+    act(() => graph().props.onLayout({ nativeEvent: { layout: { width: 360 } } }));
+    act(() => graph().props.onResponderGrant({ nativeEvent: { locationX: 19 } }));
+    assert.equal(spoken(), new Date(start + hour).toLocaleString() + " · $110.00 · +10.00%");
+    assert.equal(endpoint()[0].props.cx, 4 + 352 / 24);
+    act(() => graph().props.onResponderTerminate());
+    assert.match(spoken(), /\+5\.00%$/);
+    resize(84);
+    assert.match(spoken(), /\+5\.00%$/);
+    resize(360);
+    assert.equal(requests.length, 1);
+
+    // Native and wrapped SOL share an address. A late preview must not replace the latest selection.
+    action("decrement");
+    await act(async () => tree.update(render(false, true)));
+    assert.equal(requests[1].query.get("instrument"), "solana:token:" + mint);
+    assert.equal(requests[0].released, true);
+    await act(async () => tree.update(render()));
+    assert.equal(requests[1].released, true);
+    await respond(example.slice(1));
+    await respond([[start, 50], [end, 300]], requests[1]);
+    assert.equal(spoken(), new Date(end).toLocaleString() + " · $105.00");
+    assert.equal(trend(), "neutral");
+    assert.ok(!labels().some(text => text.includes("%")));
+
+    choose("1W");
+    const week = start - 6 * 24 * hour;
+    await respond([[week, 120], [end, 90]]);
+    assert.match(spoken(), /-25\.00%$/);
+    assert.equal(trend(), "down");
+    choose("1D");
+    await respond([[start, 100], [end, 100]]);
+    assert.match(spoken(), /\+0\.00%$/);
+    assert.equal(trend(), "neutral");
+    choose("1W");
+    await respond([[week, 120]]);
+    assert.match(spoken(), /Gap$/);
+    assert.equal(endpoint().length, 0);
+    act(() => graph().props.onLayout({ nativeEvent: { layout: { width: 360 } } }));
+    act(() => graph().props.onResponderGrant({ nativeEvent: { locationX: 4 } }));
+    assert.equal(spoken(), new Date(week).toLocaleString() + " · $120.00");
+    act(() => graph().props.onResponderRelease());
+    assert.match(spoken(), /Gap$/);
+    choose("1D");
+    await respond([]);
+    act(() => tree.root.findByProps({ label: "Price history unavailable · Retry" }).props.onPress());
+    await respond(example);
+    action("decrement");
+    action("activate");
+    assert.match(spoken(), /\+5\.00%$/);
+    await act(async () => tree.unmount());
+  });
 }
 
 function loadOverview(
