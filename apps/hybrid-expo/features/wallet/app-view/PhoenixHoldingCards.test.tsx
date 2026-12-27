@@ -668,3 +668,78 @@ test('one catalog per manual refresh with no position cap', async () => {
   assert.equal(h.dots().length, 7);
   h.end();
 });
+
+test('contradictory position signs and zeroes reject the snapshot and allow a sound retry', async () => {
+  for (const [lots, units] of [
+    ['-200', '2'],
+    ['-200', '0'],
+    ['0', '-2'],
+    ['200', '-2'],
+  ]) {
+    const a = fixture('A');
+    Object.assign(a.accounts![0].positions[0], { basePositionLots: lots, basePositionUnits: units });
+    a.accounts![1].positions[0].basePositionUnits = '0';
+    const h = await harness(() => a);
+    assert.match(h.text(), /Positions unavailable/);
+    assert.doesNotMatch(h.text(), /No open positions|Long|Short/);
+    assert.equal(h.calls.catalogs, 0);
+    h.source(async (key) => {
+      const valid = fixture(key);
+      valid.accounts![0].positions[0].basePositionUnits = 'malformed';
+      valid.accounts![1].positions[0].basePositionUnits = '3';
+      return valid;
+    });
+    await h.press('Retry');
+    assert.match(h.card('Y').props.accessibilityLabel, /Short.*\+\$10.00/);
+    assert.match(h.card('X').props.accessibilityLabel, /Long.*\+\$15.00/);
+    h.end();
+  }
+});
+
+test('only verified positive absolute exit sizes can bound a position', async () => {
+  const a = protectedFixture('A');
+  const y = a.accounts![0];
+  const h = await harness(() => structuredClone(a));
+  for (const fillableSizeLots of ['-1', 'abc', '0', undefined, '1.5', '5']) {
+    for (const group of [y.positions[0], y.triggers[0]])
+      Object.assign(group.conditionalTakeProfitTriggers[0].trigger, { usePercent: false, fillableSizeLots });
+    await h.refresh();
+    const card = h.card('Y').props.accessibilityLabel;
+    assert.match(card, fillableSizeLots === '5' ? /TP \$80/ : /TP uncertain/);
+    assert.match(card, /SL \$110/);
+  }
+  y.triggers[0].conditionalTakeProfitTriggers[0].trigger.fillableSizeLots = '4';
+  await h.refresh();
+  assert.match(h.card('Y').props.accessibilityLabel, /TP uncertain/);
+  for (const [maxSizeLots, filledSizeLots] of [
+    ['3', '0'],
+    ['5', '5'],
+    ['5', '-1'],
+    ['25', '2'],
+  ]) {
+    for (const group of [y.positions[0], y.triggers[0]]) {
+      Object.assign(group.conditionalTakeProfitTriggers[0].trigger, {
+        fillableSizeLots: '5',
+        maxSizeLots,
+        filledSizeLots,
+      });
+    }
+    await h.refresh();
+    assert.match(h.card('Y').props.accessibilityLabel, maxSizeLots === '25' ? /TP \$80/ : /TP uncertain/);
+  }
+  h.end();
+});
+
+test('zero remaining lots never contribute to the count, even before precision is available', async () => {
+  const a = fixture('A');
+  a.accounts![1].orders[0].orders[0].sizeRemainingLots = '0';
+  const h = await harness(() => structuredClone(a));
+  assert.equal(h.count(), 4);
+  h.market(100, 0, undefined, true);
+  await h.poll();
+  assert.equal(h.count(), 4);
+  a.accounts![1].orders[0].orders[0].sizeRemainingLots = '1';
+  await h.refresh();
+  assert.equal(h.count(), 5);
+  h.end();
+});

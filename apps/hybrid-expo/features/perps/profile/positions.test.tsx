@@ -157,6 +157,35 @@ test('Wallet Profile route selects once, survives refresh and isolates late acco
     assert.equal(chosen(), 0);
     act(() => tree.unmount());
   }
+  read = async (key) => {
+    const invalid = accountFixture(key);
+    invalid.accounts![0].positions[0].basePositionUnits = '2';
+    return invalid;
+  };
+  await open('positions');
+  assert.match(text(), /Could not check your account/);
+  assert.doesNotMatch(text(), /No open positions/);
+  read = async (key) => {
+    const recovered = fixture(key);
+    const [y, x] = recovered.accounts!;
+    for (const group of [y.positions[0], y.triggers[0]]) {
+      Object.assign(group.conditionalTakeProfitTriggers[0].trigger, {
+        usePercent: false,
+        fillableSizeLots: '-1',
+      });
+    }
+    x.orders[0].orders[0].sizeRemainingLots = '0';
+    return recovered;
+  };
+  markets.delete('X');
+  await act(async () => tree.root.findByProps({ children: 'Retry account check' }).parent!.props.onPress());
+  const short = tree.root.findAllByType('PositionRow' as never).find((node) => node.props.p.symbol === 'Y')!;
+  assert.equal(short.props.p.left.ambiguous, true);
+  assert.equal(short.props.p.left.price, null);
+  assert.equal(short.props.p.long, false);
+  act(() => tabs()[1].props.onPress());
+  assert.equal(tree.root.findByType(activity.Orders).props.orders.length, 4);
+  act(() => tree.unmount());
   read = async () => {
     throw Error('offline');
   };

@@ -23,7 +23,7 @@ import { ConnectionSheet } from '@/features/wallet/components/ConnectionSheet';
 import { useConnectionSheet } from '@/features/wallet/components/useConnectionSheet';
 import type { MovePrefill } from '@/features/wallet/move-prefill';
 import { account, useRead, useMarkets, useHistory, type Source } from './reads';
-import { accountLifetime, renewAfter, totals, withdrawal, rows, type Position, type Listing } from './model';
+import { accountLifetime, renewAfter, totals, withdrawal, rows, validatePositions, type Position, type Listing } from './model';
 import { Note, Action, Stats, s, tone, usd, usePalette, mask, Palette, useSystemPalette } from './ui';
 import { History, Orders } from './Activity';
 import { ExitSheet } from './ExitSheet';
@@ -253,7 +253,7 @@ function Profile({
     const timer = setInterval(() => update(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [enabled]);
-  const load = useCallback((signal: AbortSignal) => account(owner, signal), [owner]);
+  const load = useCallback((signal: AbortSignal) => account(owner, signal).then(validatePositions), [owner]);
   const read = useRead(enabled, epoch, load),
     data = read.value;
   const action = data && accountAction(data);

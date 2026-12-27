@@ -1,7 +1,7 @@
 import { decimal, scale, units } from '../trade/draft';
 import type { PhoenixMarket } from '../phoenix.api';
 import type { Snapshot } from '../discovery/model';
-import type { Account, Child } from './contract';
+import type { Account, Child, Trigger } from './contract';
 
 // Both Profile and Wallet renew the V2 account before it expires.
 export const accountLifetime = 30000;
@@ -76,10 +76,41 @@ function grid(m?: Listing) {
     tick: t > 0 && Number.isSafeInteger(t) ? BigInt(t) * 10n ** BigInt(12 + d) : undefined,
   };
 }
+function lots(raw?: string) {
+  return typeof raw === 'string' && /^-?\d+$/.test(raw) ? BigInt(raw) : null;
+}
 function scaled(explicit: string | undefined, raw: string | undefined, factor?: bigint) {
-  if (explicit != null && /^-?\d+(?:\.\d{1,18})?$/.test(explicit))
+  if (typeof explicit === 'string' && explicit.length <= 40 && /^-?\d+(?:\.\d{1,18})?$/.test(explicit))
     return (explicit.startsWith('-') ? -1n : 1n) * units(explicit.replace(/^-/, ''));
-  return raw && /^-?\d+$/.test(raw) && factor ? BigInt(raw) * factor : null;
+  const value = lots(raw);
+  return value !== null && factor ? value * factor : null;
+}
+function positionSize(p: Child['positions'][number], lot?: bigint) {
+  const raw = lots(p.basePositionLots);
+  const explicit = scaled(p.basePositionUnits, undefined);
+  // The verified lot scale can be absent, but direction and flatness are
+  // independently knowable. Never infer a side from contradictory reports.
+  if (raw !== null && explicit !== null && (raw < 0n !== explicit < 0n || (raw === 0n) !== (explicit === 0n)))
+    throw Error('Inconsistent Phoenix position');
+  const sign = explicit ?? raw;
+  if (sign === null) throw Error('Missing Phoenix position size');
+  return { sign, quantity: explicit ?? (raw !== null && lot ? raw * lot : null) };
+}
+
+// Validate before publishing either screen's snapshot so useRead can retain
+// the same owner's stale rows and offer a retry. Move reads only cash.
+export function validatePositions(data: Account) {
+  const seen = new Set<string>();
+  for (const child of data.accounts ?? []) {
+    if (!Number.isSafeInteger(child.subaccountIndex) || child.subaccountIndex < 0) throw Error();
+    for (const p of child.positions) {
+      const key = child.subaccountIndex + ':' + p.symbol + ':' + p.positionSequenceNumber;
+      if (!p.symbol?.trim() || !/^\d+$/.test(p.positionSequenceNumber) || seen.has(key)) throw Error();
+      positionSize(p);
+      seen.add(key);
+    }
+  }
+  return data;
 }
 function status(s: string) {
   switch (s?.toLowerCase().replace(/[_ -]/g, '')) {
@@ -116,6 +147,17 @@ export type Order = {
   exit?: 'TP' | 'SL';
 };
 const types = ['takeProfit', 'stopLoss', 'conditionalTakeProfit', 'conditionalStopLoss'] as const;
+function absoluteSize(t: Trigger['trigger']) {
+  const size = lots(t.fillableSizeLots);
+  if (size === null || size <= 0n) return null;
+  const filled = t.filledSizeLots === undefined ? 0n : lots(t.filledSizeLots);
+  if (filled === null || filled < 0n) return null;
+  if (t.maxSizeLots !== undefined) {
+    const max = lots(t.maxSizeLots);
+    if (max === null || size > max || filled >= max) return null;
+  }
+  return size;
+}
 function reported(c: Child, markets: Markets) {
   const orders = new Map<string, Order>();
   const child = c.subaccountIndex;
@@ -155,7 +197,10 @@ function reported(c: Child, markets: Markets) {
         remaining,
         price: scaled(l.priceUsd, l.priceTicks, tick),
         side: l.side,
-        state: l.change === 'closed' || remaining === 0n ? 'closed' : status(l.status),
+        state:
+          l.change === 'closed' || remaining === 0n || lots(l.sizeRemainingLots) === 0n
+            ? 'closed'
+            : status(l.status),
       });
     }
   }
@@ -171,6 +216,12 @@ function reported(c: Child, markets: Markets) {
           (type.startsWith('conditional') ? 'Conditional ' : '') +
           (exit === 'TP' ? 'Take profit' : 'Stop loss');
         const key = [child, symbol, type, id ?? 'unknown' + orders.size].join(':');
+        const absolute = t.usePercent === false;
+        const size = absolute ? absoluteSize(t) : null;
+        const state = id ? status(leg.status) : 'unknown';
+        const invalidSize =
+          (type.startsWith('conditional') && typeof t.usePercent !== 'boolean') ||
+          (absolute && size === null);
         add({
           key,
           id: id ?? '?',
@@ -180,9 +231,10 @@ function reported(c: Child, markets: Markets) {
           exit,
           price: scaled(undefined, t.triggerPriceTicks, tick),
           side: t.side,
-          state: id ? status(leg.status) : 'unknown',
+          state: state === 'active' && invalidSize ? 'unknown' : state,
           parent: t.attachedOrderSequenceNumber ?? undefined,
-          remaining: t.usePercent === false ? scaled(undefined, t.fillableSizeLots, lot) : null,
+          sizeRemainingLots: size?.toString(),
+          remaining: size !== null && lot ? size * lot : null,
         });
       }
   }
@@ -198,8 +250,7 @@ export function rows(children: Child[], markets: Markets, source?: string) {
         const { symbol } = p,
           child = c.subaccountIndex,
           { lot, tick } = grid(markets.get(symbol)),
-          quantity = scaled(p.basePositionUnits, p.basePositionLots, lot);
-        const sign = quantity ?? scaled(undefined, p.basePositionLots, 1n);
+          { sign, quantity } = positionSize(p, lot);
         if (!sign) return [];
         const long = sign > 0n,
           margin = c.margin?.positions?.[symbol],

@@ -12,6 +12,7 @@ import {
   estimate,
   markAt,
   rows,
+  validatePositions,
   type Position,
   type Listing,
 } from '@/features/perps/profile/model';
@@ -43,32 +44,11 @@ export function PhoenixHoldingCards(props: Props) {
   ) : null;
 }
 
-async function loadSnapshot(owner: string, signal: AbortSignal) {
-  const data = await account(owner, signal);
-  // Do not let an unusable position become a false empty state or an unstable tray key.
-  const seen = new Set<string>();
-  for (const child of data.accounts ?? []) {
-    if (!Number.isSafeInteger(child.subaccountIndex) || child.subaccountIndex < 0) throw Error();
-    for (const p of child.positions) {
-      const key = child.subaccountIndex + ':' + p.symbol + ':' + p.positionSequenceNumber;
-      if (
-        !p.symbol?.trim() ||
-        !/^\d+$/.test(p.positionSequenceNumber) ||
-        seen.has(key) ||
-        (!/^-?\d+$/.test(p.basePositionLots) && !/^-?\d+(\.\d{1,18})?$/.test(p.basePositionUnits ?? ''))
-      )
-        throw Error();
-      seen.add(key);
-    }
-  }
-  return data;
-}
-
 function Snapshot({ solana, epoch, profile, links, canMove, move }: Props) {
   const [attempt, bump] = useState(0);
   const [selected, select] = useState<string | null>(null);
   const [now, tick] = useState(Date.now);
-  const load = useCallback((signal: AbortSignal) => loadSnapshot(solana, signal), [solana]);
+  const load = useCallback((signal: AbortSignal) => account(solana, signal).then(validatePositions), [solana]);
   const read = useRead(true, epoch + attempt, load);
   const { at, value: data, renew, loading, failed } = read;
   const expired = (time: number) => at === undefined || time < at || time - at >= accountLifetime;
