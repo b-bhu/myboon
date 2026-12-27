@@ -627,6 +627,7 @@ export function useHoldings(props: Props) {
     venueLoading: loading || holdingsLoading || lp.loading || poolLoading || (lp.updating && !lp.delayed) ||
       (!!expanded && refreshing.has(expanded)) || (expanded === 'polymarket' && !!evm && compactLoading),
     spotValues: spot?.values,
+    spotRefreshing: refreshing.has('spot'),
     spotLocked: stale.has('spot') || refreshing.has('spot') || !!spot?.mismatch || apps?.spot.status !== 'ok',
     clearPin,
   };

@@ -60,7 +60,11 @@ export function useAssetTray(props: Props) {
   const { selection, select } = actions;
   const scope = JSON.stringify([actions.owner, props.identity]);
   const resolve = (key: string) => assets.find((a) => assetIdentity(a.item) === key);
-  const asset = actions.active && selection?.scope === scope ? resolve(selection.key) : null;
+  const candidate = actions.active && selection?.scope === scope ? resolve(selection.key) : null;
+  // A direct Wallet detail cannot become a different source with the same mint.
+  const asset = selection?.direct && (!candidate?.wallet ||
+    props.items.filter((item) => item.assetKey === candidate.item.assetKey).length !== 1)
+    ? null : candidate;
   const groups = asset ? sourceGroups(asset) : [];
   const group = groups.find((g) => g.id === selection?.venue);
   // Only the committed view can dispatch. Invalidate it synchronously on selection
@@ -109,7 +113,7 @@ export function useAssetTray(props: Props) {
       venue: preferred.id,
       chooser,
       liquidity: !chooser && preferred.id === 'meteora',
-      direct: !chooser && preferred.id === 'spot' && sourceState(candidate, preferred, props).enabled,
+      direct: !chooser && preferred.id === 'spot' && !!candidate.wallet,
     });
   };
   if (!asset || !selection) return { open, tray: null };
@@ -142,8 +146,6 @@ export function useAssetTray(props: Props) {
       else actions.transfer(mode);
     }
   };
-  const walletAction = (mode: WalletActionMode) =>
-    state?.actions.includes(mode) ? () => submit(mode) : undefined;
   const manage = (poolAddress: string, positionAddress: string) => {
     if (
       !selection.liquidity ||
@@ -170,8 +172,8 @@ export function useAssetTray(props: Props) {
   const direct = selection.direct && groups.length === 1 && group?.id === 'spot';
   const native = item.kind === 'native';
   const chart =
-    !direct && !polymarketCash(item) && tokenInstrument(item.mint, native)
-      ? { address: item.mint, native, symbol }
+    !polymarketCash(item) && tokenInstrument(item.mint, native)
+      ? { address: item.mint, native, symbol, item }
       : null;
   const sourcesVisible = selection.chooser || groups.length > 1 || !group;
   const amount = (raw: string) => (hidden ? '••••' : units(raw, item.decimals));
@@ -204,11 +206,7 @@ export function useAssetTray(props: Props) {
           holdings={{ ...holdings, items: [wallet] }}
           displayValues={new Map([[wallet, item.valueUsd]])}
           hidden={hidden}
-          busy={!state?.enabled}
-          onSwap={walletAction('swap')}
-          onMove={walletAction('move')}
-          onSend={walletAction('send')}
-          onReceive={walletAction('receive')}
+          inTray
         />
         {recovery}
       </>
@@ -303,7 +301,7 @@ export function useAssetTray(props: Props) {
       </View>
     );
   const footer =
-    !direct && state?.actions.length ? (
+    state?.actions.length ? (
       <WalletModeSwitch mode={null} actions={state.actions} locked={!state.enabled} onSelect={submit} />
     ) : null;
   return {
