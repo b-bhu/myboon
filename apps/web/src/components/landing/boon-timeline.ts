@@ -12,7 +12,7 @@ const chapters = [
   { at: .42, frame: 38 },    // First sleepy glance
   { at: .78, frame: 68 },    // Shoulders settle
   // In each pair the clipping flies in, then stays readable while
-  // Boon reacts. Keep the longest pause for the correction.
+  // Boon reacts. Keep the longest pause for the timestamp question.
   { at: 1.65, frame: 195 },
   { at: 2, frame: 214 },     // BTC +7%
   { at: 2.35, frame: 221 },
@@ -20,12 +20,12 @@ const chapters = [
   { at: 3, frame: 244 },
   { at: 3.29, frame: 258 },  // Chat question
   { at: 3.62, frame: 264 },
-  { at: 3.97, frame: 282 },  // MyBoon's reply
+  { at: 3.97, frame: 282 },  // MyBoon suggests checking the timestamps
   { at: 4.49, frame: 302 },
-  { at: 5.02, frame: 340 },  // Compare the timestamps
-  { at: 5.7, frame: 397 },   // Three complete rows
+  { at: 5.02, frame: 340 },  // Headline pinned on Replay
+  { at: 5.7, frame: 397 },   // Full gap and conclusion
   { at: 5.98, frame: 425 },
-  { at: 6.28, frame: 471 },  // Why it matters and the Fed decision
+  { at: 6.28, frame: 471 },  // Event timeline and next Fed decision
   { at: 6.58, frame: 518 },
   { at: 7.01, frame: 548 },  // Paper returns to the phone
   // The outer columns settle in turn. Let Boon look at Phoenix before
@@ -93,7 +93,8 @@ export function stillAt(frame: number) {
   if (frame < 231) return 'price'
   if (frame < 253) return 'headline'
   if (frame < 275) return 'chat'
-  if (frame < 365) return 'noise'
+  if (frame < 330) return 'noise'
+  if (frame < 381) return 'replay'
   if (frame < 462) return 'story'
   if (frame < 525) return 'why'
   if (frame < 573) return 'apps-left'
@@ -102,16 +103,18 @@ export function stillAt(frame: number) {
   if (frame < 633) return 'phoenix'
   if (frame < 668) return 'market'
   if (frame < 702) return 'mug'
-  if (frame < 736) return 'sip'
+  if (frame < 739) return 'sip'
+  if (frame < 771) return 'steam'
   return 'coffee'
 }
 
 export function stillSrc(view: View, name: string) {
   const src = '/boon/' + view + '-' + name + '.webp'
-  if (name === 'wake' || name === 'coffee') return src
+  if (name === 'wake') return src
   if (name === 'action') return src + '?v=5'
-  if (name === 'noise' || name === 'market') return src + '?v=4'
-  return src + '?v=3'
+  if (name === 'market') return src + '?v=4'
+  if (name === 'apps-left' || name === 'apps-outer' || name === 'phoenix') return src + '?v=3'
+  return src + '?v=6'
 }
 
 export function lowData(network?: { saveData?: boolean; effectiveType?: string }) {
@@ -150,7 +153,7 @@ export function overlayAt(frame: number, still: boolean) {
   // A fallback image can stay on screen for many scroll events. Match its
   // lettering to the pose even when the user scrolls back through the ending.
   const pose = still ? stillAt(frame) : null
-  const sipping = pose === 'sip' || pose === 'coffee'
+  const sipping = pose === 'sip' || pose === 'steam' || pose === 'coffee'
   const download = still ? Number(sipping) : reveal(frame, 700, 720)
   return {
     sleep: 1 - reveal(frame, 4, 36),

@@ -1,6 +1,6 @@
 import { clipAt, cuts, openingClip, type View } from './boon-timeline'
 
-const revisions: Record<string, string> = { [openingClip]: '?v=3', 2: '?v=4', 3: '?v=3', 4: '?v=5' }
+const revisions: Record<string, string> = { [openingClip]: '?v=6', 2: '?v=6', 3: '?v=6', 4: '?v=5', 5: '?v=6' }
 
 // Only the visible clip seeks. Warm one neighbour once the current clip is
 // usable, and release distant decoders on jumps and direction changes.

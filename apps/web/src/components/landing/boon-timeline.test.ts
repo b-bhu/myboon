@@ -12,7 +12,7 @@ test('even a small scroll leaves the opening, clamped at both ends', () => {
   assert.equal(frameAt(10, 0), 1)
 })
 
-test('scrolling lands exactly on the V2 story beats and the last frame', () => {
+test('V3 keeps the V2 scroll positions and duration in both directions', () => {
   const points = [0, .42, .78, 1.65, 2, 2.64, 3.29, 3.97, 5.02, 5.7, 6.58, 7.29, 7.76,
     8.25, 8.86, 9.16, 9.82, 10.5, 10.78, 11.14, 11.46, 11.8, 12.12, 12.6]
   const expected = [1, 38, 68, 195, 214, 236, 258, 282, 340, 397, 518, 561, 580,
@@ -88,6 +88,26 @@ test('each new card is readable before the next one moves, including on video fa
   }
 })
 
+test('Replay pins the headline before revealing the earlier jump, even without video', () => {
+  // The time cursor runs backward inside the clip, never in page scroll.
+  const moments = [[282,302,'noise'], [340,370,'replay'], [392,425,'story'], [474,518,'why']] as const
+  for (const [first, last, scene] of moments) {
+    assert.ok(screensBetween(first, last) >= .25, scene)
+    for (let f = first; f <= last; f++) assert.equal(stillAt(f), scene)
+  }
+  for (const height of [568, 844, 1228]) {
+    for (const step of [120, -120]) {
+      const seen = new Set<string>()
+      for (let y = (step > 0 ? 4 : 6.5)*height; y >= 4*height && y <= 6.5*height; y += step) {
+        const f = frameAt(y, height*travelScreens)
+        for (const [first, last, scene] of moments) if (first <= f && f <= last) seen.add(scene)
+      }
+      const expected = moments.map(m => m[2])
+      assert.deepEqual([...seen], step > 0 ? expected : expected.reverse())
+    }
+  }
+})
+
 test('the recap uses about 30% of its old span, leaving room for the fold and the apps', () => {
   const recap = screensBetween(397, 518) / (7.12 - 4.19)
   assert.ok(recap >= .29 && recap <= .31)
@@ -136,7 +156,8 @@ test('the chart settles before the phone lowers, mug rises and Boon takes a sip'
 
 test('a stalled video keeps the chart, lift, sip and smile in order with matching text', () => {
   for (const [frame, image, title, action] of [
-    [650, 'market', 0, 0], [684, 'mug', 1, 0], [720, 'sip', 1, 1], [776, 'coffee', 1, 1],
+    [650, 'market', 0, 0], [682, 'mug', 1, 0], [720, 'sip', 1, 1],
+    [754, 'steam', 1, 1], [786, 'coffee', 1, 1],
   ] as const) {
     assert.equal(stillAt(frame), image)
     assert.equal(overlayAt(frame, true).outro, title)

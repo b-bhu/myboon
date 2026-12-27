@@ -1,34 +1,35 @@
-// Canvas artwork for the Dec 7 MyBoon post. Frame references are on the 24 fps
-// Blender timeline. The chart is an illustration of the reported range.
+// Illustrated example based on the Dec 7 story. The candles show the
+// reported range, not exchange ticks. Frames refer to the 24 fps rig.
 // https://x.com/myboonapp/status/2129752886628520022
 
-function chart(x,y,w,h,t,base=ink,small=false,blend=small?1:0){
- const tint=(a,b)=>'rgb('+a.map((v,i)=>round(mix(v,b[i],blend))).join(',')+')'
- const positive=tint([56,231,175],[4,136,113]),negative=tint([255,106,112],[213,72,84])
- const pathY=[.15,.23,.16,.24,.3,.25,.17,.21,.32,.28,.25,.31,.28,.26,.36,.32,.38,.54,.74,.91,.84,.88,.82,.79,.83,.8,.8]
- start(x,y);const n=pathY.length-1,bw=w/n
- for(let i=0;i<=4;i++)line(0,h*i/4,w,h*i/4,small?'#08506b2b':'#50829777',1)
- for(let i=0;i<7;i++)line(w*i/6,0,w*i/6,h,small?'#08506b19':'#50829755',1)
+const prices=[.15,.23,.16,.24,.3,.25,.17,.21,.32,.28,.25,.31,.28,.26,.36,.32,.38,.54,.74,.91,.84,.88,.82,.79,.83,.8,.8]
+const later=[.84,.87,.79,.83,.8,.86,.82,.87,.85,.8,.83,.78,.84,.81,.86,.81,.85,.82,.76,.82,.86,.8,.85,.79,.84,.8,.82,.86,.83,.85]
+function chart(x,y,w,h,t,zoom=0){
+ const n=prices.length-1+later.length*zoom,bw=w/n
+ const pathY=zoom?[...prices,...later]:prices
+ start(x,y)
+ for(let i=0;i<=4;i++)line(0,h*i/4,w,h*i/4,'#50829777',1)
+ for(let i=0;i<7;i++)line(w*i/6,0,w*i/6,h,'#50829755',1)
  let last
  for(let i=0;i<n;i++){
   const done=clamp(t*n-i)
   if(!done)break
   const open=pathY[i],close=mix(open,pathY[i+1],done),x=(i+.5)*bw,up=close>=open
-  const col=up?positive:negative
+  const col=up?mint:red
   const high=h*(1-max(open,close)),low=h*(1-min(open,close))
-  line(x,high-h*(.035+.036*sin(i*3)**2),x,low+h*.048,col,small?1.6:2.1)
+  line(x,high-h*(.035+.036*sin(i*3)**2),x,low+h*.048,col,2.1)
   box(x-bw*.355,high,bw*.71,max(2,low-high),col,.5)
-  if(blend<1){start(0,0,1,0,.5*(1-blend));box(x-bw*.355,h+23,bw*.71,-4-abs(close-open)*68-6*sin(i*3.2)**2,col);end()}
+  if(zoom<1){start(0,0,1,0,.5*(1-zoom));box(x-bw*.355,h+23,bw*.71,-4-abs(close-open)*68-6*sin(i*3.2)**2,col);end()}
   last=[x,h*(1-close)]
  }
- if(last&&blend<1){start(0,0,1,0,1-blend);c.setLineDash([5,5]);line(...last,w+23,last[1],mint,1.5);c.setLineDash([]);circle(...last,4,mint);end()}
+ if(last&&zoom<1){start(0,0,1,0,1-zoom);c.setLineDash([5,5]);line(...last,w+23,last[1],mint,1.5);c.setLineDash([]);circle(...last,4,mint);end()}
  end()
 }
 
-function candles(attached=true){
+function candles(){
  shadow(426,269,ink);box(-211,-132,422,260,light,13)
  box(-207,-127,414,250,'#042939',10)
- if(attached)coin(-174,-94,22)
+ coin(-174,-94,22)
  text('BTC / USD',-140,-86,24,snow)
  text('24h',3,-87,20,ice,'Mono')
  // Let the reader see the green run before the percentage locks in.
@@ -37,18 +38,17 @@ function candles(attached=true){
  text('+7%',0,0,42,mint,'Title','right')
  end()
  line(-191,-61,191,-61,'#376178',1.5)
- if(attached)chart(-187,-41,320,118,.44+.56*e(202,214))
  for(const [i,v] of ['47K','45K','43K'].entries())text(v,190,-30+53*i,17,'#b7d2cf','Mono','right')
  box(-206,-129,412,256,grain,12)
 }
 
-function article(attached=true){
+function article(){
  start(8,9);cut(416,258,ink);end();cut(416,258,paper)
  box(-199,-120,398,41,red)
  text('BREAKING NEWS',-185,-90,24,ink)
  text('US',181,-92,19,ink,'Mono','right')
  line(-185,-68,185,-68,ink,2)
- if(attached)bank(128,-7,1)
+ bank(128,-7,1)
  text('White House',-185,-23,40,ink,'Title','left',240)
  text('calls for a rate cut',-185,21,33,ink,'Title','left',246)
  line(-185,45,185,45,ink,2)
@@ -56,13 +56,7 @@ function article(attached=true){
  circle(0,0,19,null,ink,3)
  line(0,0,0,-12,ink,3);line(0,0,10,4,ink,3)
  end()
- const reveal=e(304,315)
- start(-122,94,1,0,1-reveal)
- text('Fed in focus',0,0,29,deep)
- end()
- start(-123,96,1,-1.6,attached?reveal:0)
- text('About 3h later',0,0,32,ink)
- end()
+ text('Fed in focus',-122,94,29,deep)
  box(-204,-123,408,246,grain)
  tape(-48,-134,-5)
 }
@@ -88,68 +82,24 @@ function telegram(){
  box(-199,-106,398,212,grain,12)
 }
 
-function storyAvatar(){
- circle(0,0,29,sky,ice,2);circle(0,0,26,ink)
- c.drawImage(logo,-29,-16,58,30)
-}
-
-function xpost(attached=true){
+function promptCard(){
  shadow(424,244,'#061820')
- if(attached){start(-166,-77);storyAvatar();end()}
+ circle(-166,-77,29,sky,ice,2);circle(-166,-77,26,ink)
+ c.drawImage(logo,-195,-93,58,30)
  text('MyBoon',-123,-79,25,snow)
- text('@myboonapp',-123,-54,21,ice,'Sans')
- text('Dec 7',112,-72,17,ice,'Mono','right')
- start(166,-78,1.04)
- path('M-17 -17H-7L17 17H7Z',null,snow,3)
- line(15,-17,1,-1,snow,3);line(-2,2,-16,17,snow,3)
- end()
+ text('Story replay',-123,-54,21,ice,'Sans')
+ path('M176 -96L148 -78L176 -60Z M146 -96L118 -78L146 -60Z',gold)
  line(-184,-35,184,-35,'#315361',1.6)
- text('The jump came before',-185,6,29,snow,'Title','left',365)
- text('the White House weighed in,',-185,42,28,snow,'Title','left',367)
- const answer=e(275,282)
- start(-185,81+6*(1-answer),1,0,answer)
- text('not after.',0,0,31,gold)
- end()
- start(161,77)
- path('M-8 -10H8V12L0 6L-8 12Z',null,ice,2.2)
+ text('Wait.',-185,21,49,snow)
+ const reveal=e(275,282)
+ start(-185,74+6*(1-reveal),1,0,reveal)
+ text('Check the timestamps.',0,0,33,gold,'Title','left',373)
  end()
  box(-207,-117,414,234,grain,12)
 }
 
-function tracer(arr){
- const [price,news,,post]=arr
- start(0,0,1,0,1-e(340,354))
- inkRoute(news.x,news.y,post.x,post.y,mobile?-46:-96,e(313,331))
- inkRoute(post.x,post.y,price.x,price.y,mobile?-61:278,e(327,348))
- end()
-}
-
-function markup(i){
- if(i===2){
-  const n=e(302,315)
-  start(-170,23,1,0,n)
-  line(0,0,n*258,-7,red,6);line(0,3,n*244,1,red,2)
-  line(0,36,n*150,30,red,5)
-  end();return
- }
- const n=i===0?e(336,347):i===1?e(311,322):e(321,332)
- if(!n)return
- let x,y,r,h
- if(i===3){
-  c.font='29px Title'
-  const k=min(1,365/c.measureText('The jump came before').width)
-  const width=c.measureText('before').width*k
-  x=-185+c.measureText('The jump came ').width*k+width/2
-  y=-4;r=width/2+11;h=20
- }else{
-  [x,y,r,h]=i===0?[22,-94,36,22]:[-11,82,133,30]
- }
- c.beginPath();c.ellipse(x,y,r,h,-.068,-.35,n*6.59-.35)
- fill(null,i===1?'#d03545':gold,4)
-}
-
 function storyLine(){
- const t=e(359,386)
+ const t=e(324,340)
  if(!t)return
  const size=mobile?66:61
  start(mobile?405:365,(mobile?153:154)+23*(1-t),1,0,t)
@@ -159,179 +109,134 @@ function storyLine(){
  const split=left+c.measureText(a).width
  text(a,left,0,size,snow)
  text(b,split,0,size,gold)
- const len=e(375,394)*c.measureText(b).width
+ const len=e(330,347)*c.measureText(b).width
  if(len>8)path('M'+split+' 13 q'+len*.45+' -10 '+len+' -6 l-8 5 q'+(-len*.55)+' -2 '+(8-len)+' 6Z',gold)
  end()
 }
 
+// Only the paper inside the masthead scrolls. Keep the completed rewind in
+// view during the character's smile, then expose the source timeline.
 function storyScroll(){
- // Initial thumb drag, then a short inertial glide. The masthead sits
- // outside sheetWindow, so the same paper stays pinned throughout.
- const t=ramp(f,411,446)
- return 264*t*t*(3-2*t)+6*sin(Math.PI*t)**2
+ return 460*e(411,446)
+}
+
+function storyDetails(){
+ start(0,460)
+ const rows=[
+  ['Bitcoin security demo','Quantum-resistant signature in <30s'],
+  ['Within an hour','Bitcoin climbs from $45K to over $47K.'],
+  ['About 3 hours later','White House calls for a rate cut.'],
+ ]
+ line(-225,-151,-225,78,ink,4)
+ for(const [i,[title,detail]] of rows.entries()){
+  start(-225,-149+i*112)
+  if(i===0){
+   circle(0,0,33,'#a7e9ee',ink,3)
+   path('M0 -22L18 -16V-2Q18 12 0 22Q-18 12 -18 -2V-16Z',mint,ink,3)
+   path('M-10 -1L-2 7L10 -8',null,ink,4)
+  }else if(i===1)coin(0,0,33)
+  else{circle(0,0,33,gold,ink,3);bank(0,0,.49)}
+  text(title,53,-6,32,ink,'Title','left',425)
+  text(detail,53,30,26,deep,'Sans','left',427)
+  if(i<2)line(53,56,478,56,'#9baea1',1.6)
+  end()
+ }
+ line(-255,142,254,142,'#879d91',2)
+ start(-222,200,.98,-5+4*e(443,457))
+ box(-25,-23,50,49,snow,6,ink,3)
+ box(-25,-22,50,15,sky,4,ink,2.5)
+ for(const x of [-12,12])line(x,-28,x,-15,ink,4)
+ for(const x of [-12,0,12])for(const z of [3,15])circle(x,z,3,z===15&&x===0?'#D0384A':ink)
+ end()
+ const pen=e(438,452)
+ if(pen)path('M-65 195 l'+(291*pen)+' -4 l-5 26 H-68Z',gold)
+ text('Next up',-182,210,25,deep)
+ text('Fed rate decision',-60,210,32,ink,'Title','left',306)
+ end()
+}
+
+// The same progress drives the window reflection. Looking backward removes
+// the future candles but leaves the published headline pinned in place.
+function rewind(){return e(352,380)}
+function replay(){
+ const press=e(335,344),back=rewind(),gap=e(372,382)
+ const rally=-240+480*18.5/56,news=151,pen=mix(239,news,press)+(rally-news)*back
+ start(0,0,1,0,e(328,334))
+ box(-265,-190,530,258,ink,11)
+ coin(-225,-154,20)
+ text('BTC / USD',-192,-145,27,snow)
+ text('24h',-22,-146,22,ice,'Mono')
+ text('+7%',240,-140,39,mint,'Title','right')
+ chart(-240,-79,480,128,1,1)
+ // A ghost of the future makes the effect of reversing the scroll clear.
+ box(pen,-80,242-pen,132,'#021e29bf')
+ start(0,0,1,0,press)
+ c.setLineDash([5,6]);line(news,-79,news,41,paper,2);c.setLineDash([])
+ text('Headline',news,-92,24,paper,'Title','center')
+ start(news,-58,1,45);box(-7,-7,14,14,paper);end()
+ end()
+ start(0,0,1,0,e(363,376))
+ text('Rally',rally,-92,24,gold,'Title','center')
+ end()
+ line(pen,-77,pen,46,gold,3)
+ start(pen,-79)
+ path('M-10 0H10L0 12Z',gold)
+ end()
+ if(gap){
+  start((news+rally)/2,18,1,0,gap)
+  line(-115,0,115,0,gold,2.5)
+  line(115,-6,115,6,gold,2.5)
+  box(-74,-17,148,35,ink)
+  text('~3 hours',0,9,29,gold,'Title','center')
+  end()
+ }
+ end()
+ // The verdict replaces the red label while the old headline recedes.
+ // Clear each line before using its space, even at a mid-scroll stop.
+ if(f<383){
+  start(-250,116,1,0,e(332,339))
+  start(0,0,1,0,1-e(373,378))
+  box(0,-26,237,34,red,2)
+  text('BREAKING NEWS',12,0,24,ink)
+  end()
+  start(0,11*e(373,381),1,0,1-e(376,383))
+  text('White House calls',0,59,44,ink,'Title','left',374)
+  text('for a rate cut',0,108,44,ink)
+  bank(437,64,.81)
+  end();end()
+ }
+ const result=e(378,385)
+ if(result){
+  start(-250,124+13*result,1,0,result)
+  const stroke=121*e(384,398)
+  if(stroke)path('M371 -22l'+stroke+' -5l-6 35L370 10Z',gold)
+  text('Bitcoin moved first.',0,0,52,ink,'Title','left',503)
+  const details=e(383,391)
+  start(0,9*(1-details),1,0,details)
+  text('The White House called for',0,54,32,deep,'Sans','left',500)
+  text('a rate cut about 3 hours later.',0,93,32,deep,'Sans','left',502)
+  end();end()
+ }
 }
 
 function paperBase(){
  start(12,14);cut(590,566,ink);end()
  cut(590,566,paper)
- start(0,-251)
- box(-272,-16,544,46,ink,3)
- circle(-247,7,7,mint)
- text('MYBOON FEED',-226,16,24,gold)
- text('3 UPDATES',248,15,19,ice,'Mono','right')
- end()
+ box(-272,-267,544,46,ink,3)
+ circle(-247,-244,7,mint)
+ text('MYBOON',-226,-235,25,gold)
+ text('REPLAY',248,-234,24,ice,'Mono','right')
+ path('M117 -255L99 -244L117 -233Z M137 -255L119 -244L137 -233Z',gold)
  sheetWindow()
- start(0,8*(1-e(357,376)),1,0,e(357,376))
- text('Bitcoin moved',-262,-151,53,ink,'Title','left',391)
- text('before the news',-262,-93,53,ink,'Title','left',405)
- start(211,-133,.88,13)
- for(let i=0;i<14;i++){start(0,0,1,360*i/14);path('M-8 -34L0 -69L8 -34Z',i%2?sky:ink);end()}
- coin(0,0,44);end()
- path('M-256 -78 Q-177 -87 -94 -75 Q-173 -79 -256 -70Z','#e28a37')
- end()
- for(let k=0;k<2;k++){
-  const t=e(365+13*k,380+13*k)
-  if(t)line(-225,-1+k*108,-225,-1+k*108+106*t,ink,4)
- }
- if(f>411){
-  line(-258,274,256,274,'#879d91',2)
-  const lead=e(424,440)
-  start(-256,325,1,-1.4)
-  if(lead){
-   // The marker edge travels with the swipe. A second, thinner pass
-   // trails the broad brush and settles into the final printed highlight.
-   const w=228*lead
-   path('M-2 -17L'+w+' -20l-7 27L0 10Z',gold)
-   const tail=211*e(427,442)
-   path('M2 9Q'+tail/2+' 10 '+tail+' 6l-5 5Q'+tail/2+' 12 2 10Z','#e9a135')
-  }
-  text('Why it matters',0,3,29,ink);end()
-  text('The rally was already underway',-256,371,28,deep,'Sans','left',510)
-  text('when the headline broke.',-256,406,28,deep,'Sans','left',511)
-  start(-229,472,.94,-5+4*e(443,457))
-  box(-25,-23,50,49,snow,6,ink,3)
-  box(-25,-22,50,15,sky,4,ink,2.5)
-  for(const x of [-12,12])line(x,-28,x,-15,ink,4)
-  for(const x of [-12,0,12])for(const z of [3,15])circle(x,z,3,z===15&&x===0?'#D0384A':ink)
-  end()
-  text('Next up',-186,482,25,deep)
-  text('Fed rate decision',-69,482,29,ink,'Title','left',308)
-  const pen=e(438,452)
-  if(pen){
-   const x=-67+237*pen
-   c.beginPath();c.moveTo(-67,495)
-   c.quadraticCurveTo(mix(-67,x,.48),495-5*pen, x,495-2*pen)
-   fill(null,'#d99320',4)
-  }
- }
+ if(f<446)replay()
+ if(f>411)storyDetails()
  end()
  box(-287,-276,574,553,grain)
  tape(-70,-289,-4,144)
 }
 
-function rowBadge(i,blend=1){
- if(i===0){
-  circle(0,0,33,'#a7e9ee',ink,3)
-  path('M0 -22L18 -16V-2Q18 12 0 22Q-18 12 -18 -2V-16Z',mint,ink,3)
-  path('M-10 -1L-2 7L10 -8',null,ink,4)
- }else if(i===1){
-  coin(0,0,33)
- }else{
-  start(0,0,1,0,blend)
-  circle(0,0,33,gold,ink,3)
-  end()
-  bank(0,0,mix(1,.49,blend))
- }
-}
-
-function rowSymbols(i){
-  start(-225,0);rowBadge(i);end()
-  if(i===1)chart(119,-30,133,65,1,paper,true)
-  if(i===2)text('About 3 hours later',-172,-19,29,ink)
-}
-
-function update(i){
- if(i===0){
-  text('Bitcoin security demo',-172,-5,30,ink,'Title','left',419)
-  text('Quantum-resistant signature in <30s',-172,28,24,deep,'Sans','left',422)
- }else if(i===1){
-  text('Within an hour',-172,-9,26,deep)
-  text('$45K to over $47K',-172,30,31,'#006652','Title','left',275)
- }else{
-  text('White House calls for a rate cut.',-172,14,24,deep,'Sans','left',422)
-  text('Bitcoin barely moves.',-172,44,24,deep,'Sans')
- }
- if(i<2)line(-173,54,254,54,'#a6b2a0',1.35)
-}
-
-// The flying icon and type start at their exact local coordinates in the
-// card. Both targets are in the sheet's coordinate system, including its
-// tilt and scale. This avoids jumping between a floating icon and its row.
-function transfer(row,p,move,sheet){
- const y=-4+row*108
- const turn=-sheet.tilt*Math.PI/180
- const angle=p.a-sheet.tilt,rad=angle*Math.PI/180
- const dx=p.x-sheet.x,dy=p.y-sheet.y,s=p.s/sheet.scale
- const px=(dx*cos(turn)-dy*sin(turn))/sheet.scale
- const py=(dx*sin(turn)+dy*cos(turn))/sheet.scale
- const bend=sin(move*Math.PI)
- const lift=mobile?[12,104,60][row]:[103,110,255][row]
- const sx=mix(px,0,move)+bend*(mobile?[36,-50,74]:[36,-50,220])[row]
- const sy=mix(py,y,move)+bend*lift
- const width=s*(1-.5*move)
- const r=rad*(1-move),swivel=angle*(1-move)
- const peel=ease(ramp(move,.08,1))
- const face=ease(ramp(move,.32,.82))
- function follow(x0,y0,x1,y1,restScale=1){
-  const x=sx+width*(x0*cos(r)-y0*sin(r))
-  const h=sy+width*(x0*sin(r)+y0*cos(r))
-  start(mix(x,x1,peel),mix(h,y+y1,peel),mix(width,restScale,peel),swivel*(1-peel))
- }
- const card=1-ease(ramp(move,.06,!mobile && row===2 ? .39 : .57))
- if(card>0){
-  start(sx,sy,width,swivel,card)
-  const drawCard=[xpost,candles,article][row]
-  drawCard(false)
-  start(0,0,1,0,1-ease(ramp(move,0,.20)))
-  markup([3,0,1][row])
-  end();end()
- }
- if(row===0){
-  follow(-166,-77,-225,0)
-  start(0,0,1,0,face);rowBadge(0);end()
-  start(0,0,1,0,1-face);storyAvatar();end()
-  end()
- }else if(row===1){
-  follow(-174,-94,-225,0)
-  coin(0,0,mix(22,33,peel))
-  end()
-  // Retain every candle while the plot tucks into the price row.
-  follow(-27,18,185.5,2.5)
-  const w=mix(320,133,peel),h=mix(118,65,peel)
-  start(0,0,1,0,(1-card)*(1-face))
-  box(-w/2-9,-h/2-9,w+18,h+18,ink,7)
-  end()
-  chart(-w/2,-h/2,w,h,1,paper,face>.5,face)
-  end()
- }else{
-  follow(128,-7,-225,0)
-  rowBadge(2,face)
-  end()
-  // Let the seal lead past the clock before its type reappears in the row.
-  start(0,0,1,0,1-ease(ramp(move,.20,.36))+ease(ramp(move,.71,.92)))
-  follow(-123,96,-172,-19)
-  start(0,0,1,-1.6*(1-peel))
-  start(0,0,1,0,(1-card)*(1-peel))
-  box(-7,-32,264,42,paper,6)
-  end()
-  start(0,0,1,0,1-face);text('About 3h later',0,0,32,ink);end()
-  start(0,0,1,0,face);text('About 3 hours later',0,0,29,ink);end()
-  end();end();end()
- }
-}
-
 // The eyes lead each clipping. Leave room after each landing for the
-// candles, question mark and correction to finish before the next glance.
+// candles, question mark and prompt to finish before the next glance.
 const arrivals=[195,221,244,264]
 const landings=[211,236,257,279]
 function panelPose(i){
@@ -354,14 +259,13 @@ function panelPose(i){
  const x=across-side*pull*(mobile?7:20)
  const lift=cross?(i===0?197:104):mobile?56:44
  const y=mix(py,ty,fly)+arc*lift+pull*(i<2?-7:12)
- const bump=e([336,309,300,321][i],[344,316,306,330][i])*(1-e([348,326,310,332][i],[358,333,317,338][i]))
- const lose=i===2?e(308,337):0
+ const bump=e([300,296,300,290][i],[308,301,306,295][i])*(1-e(308,316))
  const unfold=cross?ease(ramp(fly,.24,1)):fly
- const scale=size*(.18+.82*unfold+.058*bump)*(1-.37*lose)*(1+(mobile ? .008 : .046)*pull)
+ const scale=size*(.18+.82*unfold+.058*bump)*(1+(mobile ? .008 : .046)*pull)
  const angle=tilt+side*(1-fly)*15
  return {
-  x:x+sin(f/20+i)*4-lose*200, y:y+cos(f/16+3*i)*5+lose*72,
-  s:scale,a:angle+sin(f/20+i)*1.3-lose*20,alpha:ease(ramp(t,0,.48))*(1-lose)
+  x:x+sin(f/20+i)*4, y:y+cos(f/16+3*i)*5,
+  s:scale,a:angle+sin(f/20+i)*1.3,alpha:ease(ramp(t,0,.48))
  }
 }
 
@@ -385,17 +289,51 @@ function accent(i,p){
  end()
 }
 
+// Preserve the chart's position and scale on the flight into Replay.
+// The news follows below Boon's chin while the chat recedes.
+function fileCards(){
+ const cards=[candles,article,telegram,promptCard]
+ const sheetX=mobile?405:371,sheetY=mobile?493:516,scale=mobile?1.034:1.045
+ for(const i of [2,3,1,0]){
+  const p=panelPose(i)
+  const t=[e(313,334),e(307,333),e(303,317),e(302,314)][i]
+  if(!p.alpha||t===1)continue
+  if(!t)accent(i,p)
+  const bend=sin(t*Math.PI)
+  if(i>1){
+   const side=i===2?-1:1
+   start(p.x+side*125*t,p.y+104*t,p.s*(1-.39*t),p.a+side*17*t,p.alpha*(1-t))
+   cards[i]()
+   end()
+   continue
+  }
+  // Drop below the eyes before crossing the viewport. In portrait,
+  // leave the top row before the price chart widens into its space.
+  const x=mix(p.x,sheetX+(i?0:40.5)*scale,i?e(316,334):t)
+  const y=mix(p.y,sheetY+(i?166:-42.5)*scale,i?e(307,321):t)+bend*(i?(mobile?0:53):-13)
+  const size=mix(p.s,scale*(i?.83:1.5),t)-(i?.16*bend:0)
+  const fade=i?e(326,333):ease(ramp(t,.17,.65))
+  start(x,y,size,mix(p.a,-1.3,t),p.alpha)
+  start(0,0,1,0,1-fade)
+  cards[i]()
+  end()
+  if(i===0){
+   const zoom=ease(ramp(t,.22,1))
+   start(-27,18,1,0,1-e(331,334))
+   const h=mix(118,85.3,zoom)
+   if(fade)box(-166,-h/2-5,332,h+10,ink,5)
+   chart(-160,-h/2,320,h,.44+.56*e(202,214),zoom)
+   end()
+  }
+  end()
+ }
+}
+
 function story(){
- const poses=arrivals.map((_,i)=>panelPose(i))
- const defs=[candles,article,telegram,xpost]
- const rise=e(342,366),keep=e(367,395)
- const sheet={x:mobile?405:371,y:mobile?493:516,scale:(mobile?1.034:1.045),tilt:-2.1+keep*1.4}
- const {x,y,scale,tilt}=sheet
- const moves=[e(340,369),e(350,381),e(360,392)]
- tracer(poses)
- if(rise>0){
+ const rise=e(314,335)
+ if(rise){
   const burst=sin(rise*Math.PI)
-  start(x,y,scale*(.6+.4*rise),tilt-4*(1-rise),rise)
+  start(mobile?405:371,mobile?493:516,(mobile?1.034:1.045)*(.8+.2*rise),-2.1+1.4*e(330,360)-4*(1-rise),rise)
   for(let k=0;k<26;k++){
    start(0,0,1,k*360/26)
    path('M231 -14 L'+(304+burst*(28+k%5*9))+' 0 L231 19Z',k%2?gold:mint,ink,2)
@@ -404,33 +342,6 @@ function story(){
   paperBase()
   if(!mobile){star(320,-201,1.44,gold);star(349,-225,.68,paper);star(-315,146,.81,mint)}
   end()
-  start(x,y,scale,tilt)
-  sheetWindow()
-  for(let row=0;row<3;row++){
-   const t=e([362,374,385][row],[374,386,397][row])
-   if(!t)continue
-   start(0,-4+row*108)
-   // Only the print reveals. The travelling mark keeps its opacity.
-   if(moves[row]===1)rowSymbols(row)
-   start(12*(1-t),0,1,0,t)
-   update(row)
-   end();end()
-  }
-  end();end()
  }
- // Telegram drifts away. The surviving clippings file in chronological order.
- for(const i of [2,1,0,3]){
-  const p=poses[i],row=[1,2,-1,0][i],move=i===2?0:moves[row]
-  if(!p.alpha||move===1)continue
-  if(move<.12)accent(i,{...p,alpha:p.alpha*(1-ease(move/.12))})
-  if(!move){
-   start(p.x,p.y,p.s,p.a,p.alpha)
-   defs[i]();markup(i)
-   end()
-  }else{
-   start(x,y,scale,tilt)
-   transfer(row,p,move,sheet)
-   end()
-  }
- }
+ if(f<340)fileCards()
 }

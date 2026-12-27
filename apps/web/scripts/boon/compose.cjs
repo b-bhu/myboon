@@ -30,14 +30,17 @@ const layer = [
   before('function bank(', 'function article('),
   before('function plane(', 'function telegram('),
   before('function backdrop(', ' if(intro>0){')
-    .replace('land=e(342,404)', 'land=e(337,386)')
+    .replace('land=e(342,404)', 'land=e(305,346)')
+    .replace('f>347&&f<498','f>310&&f<498')
+    .replace('e(347,381)','e(310,337)')
+    .replace('const pulse=pull*(1-land)', 'city(x,y,h,mag);const pulse=pull*(1-land)')
     // Frame the reclining pose clear of the live heading and portrait crop.
     .replace('w=h*1.26', 'x+=(mobile?48:68)*(1-e(14,72));w=h*1.26'),
   before(' return [x+h*', 'function panelPose('),
-  before('function inkRoute(', 'function tracer('),
   'let origin',
   before('function sheetWindow(', 'function paperBase('),
   read('story.js'),
+  read('city.js'),
   before('// Five app marks', 'function seal('),
   read('action.js'),
   before('function steam(', 'function payoff('),
@@ -46,7 +49,8 @@ const layer = [
 
 async function compose() {
   const opening = samples.includes('--opening')
-  const range = samples.includes('--cards') ? [193,360] :
+  const range = samples.includes('--coffee') ? [661,792] :
+    samples.includes('--cards') ? [193,360] :
     samples.includes('--feed') ? [361,528] : samples.includes('--apps') ? [529,660] : null
   const times = opening ? Array.from({length: 120}, (_, i) => i + 1)
     : JSON.parse(fs.readFileSync(join(input, 'times.json')))
@@ -68,10 +72,10 @@ async function compose() {
         if (frame < Number(samples[0].slice(7))) continue
       } else if (!range && !opening && samples.length && !samples.includes('--middle') && !samples.includes(String(frame))) continue
       const files = ['wide', 'tall'].map(view => join(out, view + '-' + output + '.png'))
-      // The seal moves from left to overhead on phones, so the app shot
-      // uses its own portrait performance. Other shots share a single render.
+      // On phones the Replay cursor and app seals move overhead. Use their
+      // portrait performances, and share one render everywhere else.
       const sources = [id]
-      if (frame > 499 && frame < 560) sources.push('portrait-' + id)
+      if ((frame > 319 && frame < 420) || (frame > 499 && frame < 560)) sources.push('portrait-' + id)
       const images = await Promise.all(sources.map(readRender))
       const pair = await page.evaluate(async ({images, frame}) => {
         const renders = await Promise.all(images.map(async image => {

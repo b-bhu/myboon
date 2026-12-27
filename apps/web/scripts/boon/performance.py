@@ -1,7 +1,7 @@
 """Rehearse Boon's wake-up, discovery and action on the Seeker rig, then render.
 
 blender -b Boon-Seeker.blend -t 4 -P performance.py -- /path/to/frames
-Render individual sequences with --opening, --cards, --feed or --apps.
+Render individual sequences with --opening, --cards, --feed, --apps or --coffee.
 Source frames at 24fps. The compositing pass adds the reading time.
 """
 from pathlib import Path
@@ -76,18 +76,19 @@ if '--opening' in sys.argv:
     screen.user_remap(replacement)
 
 # A glance leads the head turn. Positive local X looks left on camera.
-# Watch the chart and headline, doubt the chat, then read the correction.
+# Question the chat, check the price twice, then follow Replay back in time.
 glances = [
     (192, -.065, -.162), (195, -.058, -.158), (201, .188, .115),
     (214, .18, .122), (218, .164, .112), (225, -.177, .127),
     (240, -.147, .13), (242, -.116, .084), (249, .169, -.04),
     (259, .162, -.023), (262, .142, -.047), (269, -.176, -.04),
-    (285, -.164, -.033), (288, -.119, -.025), (294, .175, .115),
-    (299, .17, .113), (305, -.174, .113), (313, .016, -.13),
-    (319, -.153, -.062), (326, -.149, -.026), (333, .166, .091),
-    (340, .158, .11), (346, -.14, .107), (352, -.163, .114),
-    (359, .114, .043), (372, .162, .021), (385, .171, .04),
-    (397, .143, .056), (404, .101, .025), (413, .131, -.068),
+    (284, -.164, -.033), (287, -.156, -.021), (291, .18, .126),
+    (295, .173, .113), (299, -.178, .123), (303, -.17, .117),
+    (308, .181, .118), (314, .166, .097), (319, .044, -.122),
+    (325, .151, .062), (338, .126, .028), (343, .081, -.048),
+    (350, .124, .031), (356, .124, .035), (375, .188, .04),
+    (384, .187, .04), (391, .156, -.049), (400, .141, -.052),
+    (406, .111, -.066), (413, .131, -.068),
     (420, -.022, -.132), (426, -.085, -.158), (435, -.039, -.132),
     (443, .133, .046), (452, .089, -.034), (459, .146, -.048),
     (467, .089, -.051), (480, .112, -.05),
@@ -99,28 +100,29 @@ for axis, col in [(0, 1), (2, 2)]:
 for side in ['L', 'R']:
     expression('Eye.' + side, [
         (192, .695), (194, .69), (197, .04), (201, .94), (215, .95),
-        (225, .88), (233, .99), (246, .93), (255, .58), (262, .53),
-        (270, .85), (281, 1), (295, .97), (305, .99), (310, 0),
-        (314, 0), (319, .61), (329, .89), (344, .93), (360, .87),
-        (372, .73), (375, .03), (379, .81), (391, .92), (405, .86),
+        (225, .88), (233, .99), (246, .93), (255, .77 if side == 'R' else .52),
+        (262, .71 if side == 'R' else .45), (270, .85), (281, 1),
+        (295, .93), (301, .86), (308, 1), (314, .94), (317, 0),
+        (320, .62), (329, .89), (344, .93), (360, .81),
+        (372, .8), (380, .98), (391, .93), (405, .86),
         (415, .79), (421, .02), (425, .79), (442, .84), (449, 1), (456, .76),
         (463, .8), (480, .82), (508, .85), (524, .87), (529, .73),
         (535, .97), (542, 1), (547, .91), (552, .81), (563, .89),
     ])
 expression('Brow.R', [
     (192, -.05), (205, .18), (220, .29), (235, .98), (246, .73),
-    (258, .58), (268, -.19), (281, .94), (302, .78), (312, -.29),
-    (325, .24), (345, .66), (365, .39), (382, .16), (405, .63),
+    (256, 1), (262, .97), (269, -.19), (281, .94), (302, .78), (312, -.29),
+    (325, .24), (345, .66), (365, .39), (380, .89), (405, .38),
     (423, .04), (441, .18), (448, .92), (458, .34), (477, .16)])
 expression('Brow.L', [
     (192, .51), (203, .28), (215, .81), (237, .62), (248, .33),
-    (259, -.34), (269, .69), (286, .83), (301, .92), (312, -.31),
+    (257, -.65), (263, -.54), (269, .69), (286, .83), (301, .92), (312, -.31),
     (323, .59), (339, .21), (365, .14), (382, .41), (407, .12),
     (427, .05), (441, .39), (455, .74), (477, .64)])
 expression('Smile', [
     (192, 1), (209, .48), (223, .11), (240, -.08), (257, -.34),
     (266, -.42), (278, -.23), (292, -.48), (305, -.72), (314, -.42),
-    (331, -.06), (354, .03), (375, .19), (397, .29), (423, .37),
+    (331, -.06), (354, -.09), (375, .04), (388, .76), (397, .94), (410, .7), (423, .37),
     (441, .33), (450, .68), (457, 1), (466, 1), (480, .89)])
 expression('Yawn', [
     (192, 0), (222, 0), (235, .077), (250, 0), (271, .018),
@@ -141,8 +143,10 @@ poses = []
 for frame, pitch, yaw, tilt in [
     (192, 0, 0, 0), (210, -1, 0, .5), (221, -1.4, 0, .8),
     (235, -1, 0, -1), (252, .3, 0, -.4), (262, .8, 1, -5.2),
-    (280, -2.3, 0, 3.2), (295, -1.5, 0, .4), (309, 1, 0, -1),
-    (320, 0, 0, 0), (375, .6, 0, .5), (395, -.6, 0, -.7),
+    (280, -2.3, 0, 3.2), (287, -.3, 0, 1.7), (295, -2, -6, -2),
+    (303, -1.5, 6, 1.8), (313, -2, -5, -1.5), (320, 0, 0, 0),
+    (354, -.5, 0, .5), (376, -2, -5, -.8), (386, 2, -4, -1),
+    (395, -.6, -2, -.7),
     (412, 0, 0, 0), (438, 0, 0, 0), (449, -2.2, 0, -1.4),
     (456, 4.25, 0, 0), (464, -.82, 0, 0), (475, 0, 0, 0),
     (530, 0, 0, 0), (541, -1.1, 0, 0), (547, 2.3, 0, -.5),
@@ -161,6 +165,17 @@ for frame in range(192, 565):
     samples.append((frame, result))
 for i, curve in enumerate(head):
     replace(curve, [(frame, v[i]) for frame, v in samples])
+
+# Meet the viewer's eyes just above the rising mug, then look back down
+# before contact. Keep the original lip, wrist and cup animation intact.
+for axis, values in [(0, [.02, .016]), (2, [.024, .019])]:
+    curve = curves.find('pose.bones["Look"].location', index=axis)
+    replace(curve, [(600, curve.evaluate(600)), (606, values[0]), (615, values[1]),
+                    (622, curve.evaluate(622))])
+for name, peak in [('Eye.L', .91), ('Eye.R', .91), ('Brow.R', .86), ('Smile', .81)]:
+    curve = curves.find('["' + name + '"]')
+    replace(curve, [(600, curve.evaluate(600)), (608, peak), (613, peak * .96),
+                    (622, curve.evaluate(622))])
 
 # Phoenix sits to the left of Boon's face in landscape and directly
 # overhead in portrait. Let the pupils lead the turn, stay on the seal
@@ -189,6 +204,27 @@ def app_gaze(portrait):
     for i, curve in enumerate(head):
         keys = []
         for frame, pitch, yaw, tilt in [*offsets, (560, 0, 0, 0)]:
+            delta = Euler(tuple(map(math.radians, (pitch, yaw, tilt)))).to_quaternion()
+            keys.append((frame, (samples[frame - 192][1] @ delta)[i]))
+        replace(curve, keys)
+
+
+def replay_gaze():
+    # The headline sits high and to the right in portrait. Track it to
+    # the rally on the left. Land back at the shared blink above the feed.
+    looks = [(319, .044, -.122), (327, -.081, .16), (338, -.103, .21),
+             (348, -.108, .226), (354, -.108, .222), (367, -.015, .222),
+             (378, .083, .213), (384, .083, .21), (391, .04, .145),
+             (403, .016, .127), (410, .025, .113), (420, -.022, -.132)]
+    for axis, col in [(0, 1), (2, 2)]:
+        replace(curves.find('pose.bones["Look"].location', index=axis),
+                [(row[0], row[col]) for row in looks])
+    offsets = [(319, 0, 0, 0), (332, -11, 5, 2), (348, -16, 7, 1),
+               (357, -16, 7, 1), (380, -15, -4, -1), (391, -10, -3, 0),
+               (406, -9, 0, 0), (420, 0, 0, 0)]
+    for i, curve in enumerate(head):
+        keys = []
+        for frame, pitch, yaw, tilt in offsets:
             delta = Euler(tuple(map(math.radians, (pitch, yaw, tilt)))).to_quaternion()
             keys.append((frame, (samples[frame - 192][1] @ delta)[i]))
         replace(curve, keys)
@@ -243,6 +279,10 @@ if '--odd' not in sys.argv:
 queue = [193, 214, 258, 295, 314, 349, 379, 410, 449, 457, 525, 560, *times]
 if '--opening' in sys.argv:
     queue = [1, 23, 37, 50, 64, 100, 120, *range(1, 121)]
+elif '--replay' in sys.argv:
+    queue = [350, 378, 397, *[f for f in times if 319 < f < 420]]
+elif '--coffee' in sys.argv:
+    queue = times[661 - 193:]
 elif '--cards' in sys.argv:
     queue = [204, 214, 227, 238, 251, 260, 272, 285, 298, 334, 350, *times[:361 - 193]]
 elif '--feed' in sys.argv:
@@ -254,8 +294,10 @@ for portrait in (False, True):
     if ('--portrait' in sys.argv and not portrait) or ('--wide' in sys.argv and portrait):
         continue
     app_gaze(portrait)
+    if portrait:
+        replay_gaze()
     for frame in dict.fromkeys(queue):
-        if portrait and not 499 < frame < 560:
+        if portrait and not (319 < frame < 420 or 499 < frame < 560):
             continue
         if '--middle' in sys.argv and frame > 588:
             continue

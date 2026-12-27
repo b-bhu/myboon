@@ -7,12 +7,12 @@ const [frames, dest, ...only] = process.argv.slice(2)
 mkdirSync(dest, {recursive: true})
 const clips = [
   { id: 'sol', first: 1, count: 120, stills: { sol: 1, 'grip-sol': 96 } },
-  { id: 2, first: 193, count: 168, stills: { price: 216, headline: 238, chat: 260, noise: 298 } },
-  { id: 3, first: 361, count: 168, stills: { story: 425, why: 493 } },
+  { id: 2, first: 193, count: 168, stills: { price: 216, headline: 238, chat: 260, noise: 298, replay: 349 } },
+  { id: 3, first: 361, count: 168, stills: { story: 412, why: 493 } },
   { id: 4, first: 529, count: 132, stills: {
     'apps-left': 564, 'apps-outer': 582, action: 608, phoenix: 617, market: 646,
   } },
-  { id: 5, first: 661, count: 132, stills: { mug: 684, sip: 720, coffee: 776 } },
+  { id: 5, first: 661, count: 132, stills: { mug: 682, sip: 720, steam: 754, coffee: 786 } },
 ]
 function ffmpeg(args, file) {
   execFileSync('ffmpeg', ['-y','-v','error',...args, file], {stdio: 'inherit'})

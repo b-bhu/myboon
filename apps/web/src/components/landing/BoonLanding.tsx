@@ -48,16 +48,17 @@ export default function BoonLanding({ qrSvg }: { qrSvg: string }) {
                 </header>
               </div>
               <div className={s.stills}>
-                <Panel scene="noise" alt="Bitcoin jumped 7%. The headline and the group chat point to a rate-cut call." />
-                <Panel scene="story" alt="The MyBoon Feed puts the developments in order. Bitcoin rose before the headline." />
-                <Panel scene="why" alt="The rate-cut call came about three hours later. Watch the upcoming Fed decision." />
+                <Panel scene="noise" alt="Bitcoin jumped 7%. The group chat wonders if a call for a rate cut explains it. MyBoon suggests checking the timestamps." />
+                <Panel scene="replay" alt="What came first? MyBoon Replay marks when the White House called for a rate cut on the Bitcoin chart." />
+                <Panel scene="story" alt="Rewind about three hours and the rally is already on the chart. Bitcoin moved first." />
+                <Panel scene="why" alt="The timeline shows a Bitcoin security demo, the rally and the later rate-cut call. The next event is the Fed rate decision." />
                 <Panel scene="market" alt="Boon opens the Bitcoin market in Phoenix from MyBoon." />
               </div>
               <p className="sr-only">
-                Boon wakes up and picks up his Seeker. The MyBoon Feed brings a Bitcoin chart,
-                headlines and social posts into one developing story. In this example,
-                the rally started before the White House called for a rate cut. Boon opens Phoenix
-                from MyBoon, then settles back with his coffee.
+                Boon wakes up and checks his Seeker. In this example, MyBoon Replay marks
+                a White House call for a rate cut on a Bitcoin chart. Rewinding reveals that
+                Bitcoin rallied about three hours earlier. Boon opens Phoenix from MyBoon,
+                then smiles as the steam from his coffee curls into three sleepy Zs.
               </p>
               <div className={s.ending}>
                 <div className={s.coffee}><Panel scene="coffee" alt="" /></div>

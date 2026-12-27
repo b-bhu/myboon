@@ -13,14 +13,44 @@ function render(n, img, portrait = false) {
 
   if (f >= 195 && f <= 471) story()
   if (f > 471 && f < 500) foldStory()
-  if (f > 360 && f < 491) {
+  if (f > 317 && f < 491) {
     start(0, -19 * e(472, 491), 1, 0, 1 - e(472, 491))
     storyLine()
     end()
   }
   if (f >= 495 && f < 591) act()
-  if (f > 584) steam()
+  if (f > 584) {
+    steam()
+    sleepySteam()
+  }
   byline()
+}
+
+// The mug's rim is tracked on the original rig. Let each stroke uncurl
+// into the next small sleep mark, then dissipate before the closing pose.
+function sleepySteam() {
+  if (f <= 659 || f >= 718) return
+  const [nx, ny] = vapor[round(f)-1]
+  const h = mobile ? 837 : 900
+  start((mobile ? 405 : 996) + (nx - .5)*h*1.26, H-h+h*ny, h/900)
+  for (let i=0;i<3;i++) {
+    const t = ramp(f, 659+i*5, 706+i*6)
+    if (t<=0 || t>=1) continue
+    const curl = ease(ramp(t,0,.33))*(1-ease(ramp(t,.68,1)))
+    const a = 1-curl
+    start(-46-50*i-57*t, -25-36*i-57*t, (.6+.26*i)*(.76+.24*curl),
+      -12+14*i-9*t, .92*ease(ramp(t,0,.24))*(1-ease(ramp(t,.59,1))))
+    c.scale(-1,1)
+    c.beginPath()
+    c.moveTo(-12*curl,12)
+    c.bezierCurveTo(0,12+4*a,9,12,12*curl,12-4*a)
+    c.bezierCurveTo(4+11*a,4,-4-10*a,-4,-12*curl,-12+3*a)
+    c.bezierCurveTo(-7,-12,7,-12,12*curl,-12-13*a)
+    fill(null,'#03253591',9)
+    fill(null,i===1?gold:paper,5.8)
+    end()
+  }
+  end()
 }
 
 // Retain the actual ink on the two leaves. Each rotates about a fixed
