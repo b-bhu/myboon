@@ -74,6 +74,7 @@ export function Trace({
   elapsed = false,
   spokenValue,
   small = false,
+  tokenRow = false,
   previousGrid,
   collapse,
   reduced = false,
@@ -91,6 +92,7 @@ export function Trace({
   elapsed?: boolean;
   spokenValue?: string;
   small?: boolean;
+  tokenRow?: boolean;
   previousGrid?: Sample[];
   collapse?: { scroll: SharedValue<number>; distance: number };
   reduced?: boolean;
@@ -194,7 +196,7 @@ export function Trace({
       onResponderMove={(e) => move(scrubX(e.nativeEvent.locationX), plotWidth)}
       onResponderTerminate={cancel}
       onResponderRelease={end}
-      style={small ? { width: 76, height: 42 } : { flex: 1, minHeight: 26 }}
+      style={small ? { width: tokenRow ? '100%' : 76, height: 42 } : { flex: 1, minHeight: 26 }}
     >
       <Svg pointerEvents="none" width="100%" height="100%" viewBox="0 0 360 100" preserveAspectRatio="none">
         <Defs>
@@ -211,7 +213,7 @@ export function Trace({
             strokeDasharray="2 5"
           />
         )}
-        {!!fill && <Path d={fill} fill="url(#fade)" />}
+        {!!fill && !tokenRow && <Path d={fill} fill="url(#fade)" />}
         {!!line && (
           <Path
             d={line}
@@ -220,7 +222,7 @@ export function Trace({
             strokeLinecap="round"
             strokeLinejoin="round"
             vectorEffect={trend ? 'non-scaling-stroke' : undefined}
-            strokeWidth={trend ? 2.4 : small ? 5 : 2.4}
+            strokeWidth={tokenRow ? 1.65 : trend ? 2.4 : small ? 5 : 2.4}
           />
         )}
         {trend && endpoint >= 0 && (
@@ -229,11 +231,11 @@ export function Trace({
             cx={x(endpoint)}
             cy={ordinate(endpoint)}
             r={small ? 6 : 4}
-            fill={trend}
+            fill={tokenRow && index !== null ? c.gold : trend}
             stroke={c.navy}
           />
         )}
-        {singles.map((i) => (
+        {singles.filter((i) => !tokenRow || i !== endpoint).map((i) => (
           <Circle key={i} cx={x(i)} cy={y(data[i]!.value!)} r={small ? 6 : 3} fill={trend ?? c.positive} />
         ))}
         {index !== null && index >= 0 && (
