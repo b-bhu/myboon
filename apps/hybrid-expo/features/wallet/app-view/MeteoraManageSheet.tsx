@@ -426,7 +426,9 @@ export function MeteoraManageSheet({ walletAddress, position, stale, onClose, on
                 : 'Amounts updated. Review before swiping.'}
             </Text>}
             {costs}
-            <SwipeToConfirm consentKey={consentKey}
+            {/* Retire native accessibility handlers with the consent they were issued for.
+                The shared control otherwise forwards delayed taps to its latest callback. */}
+            <SwipeToConfirm key={ready ? consentKey : 'disabled'} consentKey={consentKey}
               label={swipeLabel} accent="accent" disabled={!ready} onComplete={() => void confirm()} />
           </View>
         </KeyboardAvoidingView>

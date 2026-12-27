@@ -17,6 +17,7 @@ const compile = (path: string) => ts.transpileModule(readFileSync(new URL(path, 
 }).outputText;
 const outputText = compile('./MeteoraManageSheet.tsx');
 const routeText = compile('../../../app/markets/meteora/positions.tsx');
+const swipeText = compile('../../markets/action/SwipeToConfirm.tsx');
 
 async function mount(waitForPrices?: Promise<void>, options: {
   activeBinId?: number; shares?: number; count?: number; rent?: string;
@@ -81,16 +82,27 @@ async function mount(waitForPrices?: Promise<void>, options: {
       },
     } };
   };
+  const animations: (() => void)[] = [];
+  const swipe = {} as typeof import('../../markets/action/SwipeToConfirm');
   const mocks: Record<string, unknown> = {
     react: React,
+    '@expo/vector-icons/MaterialIcons': { default: 'Icon' },
+    'expo-haptics': { ImpactFeedbackStyle: {}, impactAsync: async () => {} },
+    '@/theme/tokens': { tokens: { colors: {} } },
     'react-native': { View: 'View', Text: 'Text', FlatList: 'List', TextInput: 'Input', Pressable: 'Button', Modal: 'Modal', ScrollView: 'Scroll',
+      PanResponder: { create: (panHandlers: object) => ({ panHandlers }) },
+      Animated: {
+        View: 'AnimatedView', Value: class { setValue() {} stopAnimation() {} }, add: () => 0,
+        // Deliver native completion even after cancellation to exercise the actual component guard.
+        timing: () => ({ start: (done: (state: { finished: boolean }) => void) => animations.push(() => done({ finished: true })) }),
+      },
       KeyboardAvoidingView: 'Keyboard', ActivityIndicator: 'Spinner', Platform: {}, StyleSheet: { create: (s: unknown) => s } },
     'react-native-safe-area-context': { SafeAreaView: 'Safe' },
     '@/theme': { tokens: { colors: {} }, semantic: { background: {}, sentiment: {}, text: {} } },
     '@/hooks/useWallet': { useWallet: () => wallet },
     '@/features/meteora/components/MeteoraBack': { MeteoraBack: 'Back' },
     '@/features/meteora/components/position-icons': { PairIcons: 'Pair', PositionTokenIcon: 'Icon' },
-    '@/features/markets/action/SwipeToConfirm': { SwipeToConfirm: 'Swipe' },
+    '@/features/markets/action/SwipeToConfirm': swipe,
     '@/features/meteora/components/MeteoraTransactionProgress': { MeteoraTransactionProgress: 'Progress' },
     '@/features/meteora/meteora.form-execution': { meteoraPhaseTwoAdapter: {} },
     '@/features/meteora/meteora.position-actions': { meteoraPositionActionsAdapter: {} },
@@ -114,6 +126,7 @@ async function mount(waitForPrices?: Promise<void>, options: {
     './meteora-manage': { ...manage, buildMeteoraPrepareContext: () => ({}), reviewForSwipe },
   };
   const loaded = {} as typeof import('./MeteoraManageSheet');
+  runInNewContext(swipeText, { React, exports: swipe, require: (id: string) => mocks[id] });
   runInNewContext(outputText, { React, exports: loaded, require: (id: string) => mocks[id],
     Date: class extends Date { static now() { return now; } },
     setTimeout(callback: () => void, ms: number) { timers.set(ms, callback); return ms; },
@@ -160,7 +173,14 @@ async function mount(waitForPrices?: Promise<void>, options: {
     offline: (value = true) => { offline = value; },
     finish: (state = 'confirmed') => finish({ state, message: 'Check position.' }),
     counts: () => ({ reads, sent, changed, checks, invalidated }),
-    swipe: () => tree.root.findByType('Swipe' as never),
+    swipe: () => tree.root.findByType(swipe.SwipeToConfirm),
+    activation: (kind: 'tap' | 'action') => {
+      const props = tree.root.find(node => !!node.props.onAccessibilityTap).props;
+      props.onLayout({ nativeEvent: { layout: { width: 300 } } });
+      return kind === 'tap' ? props.onAccessibilityTap :
+        () => props.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } });
+    },
+    finishAnimation: () => act(async () => { animations.splice(0).forEach(done => done()); }),
     press: (label: string) => act(() => tree.root.findAllByType('Button' as never)
       .find(node => node.findByType('Text' as never).children.join('') === label)!.props.onPress()),
     text: () => tree.root.findAllByType('Text' as never).map(node => node.children.join('')).join(' '),
@@ -256,6 +276,47 @@ test('an equal payout with a different split cancels consent, equivalent rows an
   await act(() => ui.tree.unmount());
 });
 
+for (const kind of ['tap', 'action'] as const) {
+  test('an old accessibility ' + kind + ' cannot approve a new split or survive blur', async () => {
+    const ui = await mount(undefined, {
+      route: 'manage', reserveX: n => n === 1 ? 40 : 30, feeX: n => n === 1 ? 10 : 20,
+    });
+    const old = ui.activation(kind);
+    await ui.next();
+    old();
+    await ui.finishAnimation();
+    assert.equal(ui.counts().checks, 0);
+    const beforeBlur = ui.activation(kind);
+    await ui.focus(false);
+    await ui.focus(true);
+    beforeBlur();
+    await ui.finishAnimation();
+    assert.equal(ui.counts().checks, 0);
+    const current = ui.activation(kind);
+    await ui.next();
+    current();
+    await ui.finishAnimation();
+    assert.equal(ui.counts().checks, 1);
+    assert.equal(ui.counts().sent, 0);
+    await act(() => ui.tree.unmount());
+  });
+}
+
+test('an in-flight swipe completes through an equivalent read but never through a changed split', async () => {
+  for (const changed of [true, false]) {
+    const ui = await mount(undefined, {
+      route: 'manage', reserveX: n => changed && n > 1 ? 30 : 40, feeX: n => changed && n > 1 ? 20 : 10,
+    });
+    ui.activation('tap')();
+    await ui.refresh({ ...ui.position }, { ...ui.sibling });
+    await ui.next();
+    await ui.finishAnimation();
+    assert.equal(ui.counts().checks, changed ? 0 : 1);
+    assert.equal(ui.counts().sent, 0);
+    await act(() => ui.tree.unmount());
+  }
+});
+
 test('same-mint rewards and a second token reconcile once, including zero fees', async () => {
   const ui = await mount(undefined, { reserveY: 30, reward: 'A', feeX: () => 0 });
   assert.match(ui.text(), /Liquidity \$26.00 4 A\n3 B Unclaimed fees \$0.00 0 A\n0 B Rewards \$2.50 0.5 A/);
@@ -303,12 +364,10 @@ test('Close displays exact SOL rent, every tab and input uses the same snapshot 
 
 test('silent refresh runs only in foreground, resumes immediately, and invalidates old swipes', async () => {
   const ui = await mount();
-  const swipe = ui.swipe();
-  const staleComplete = swipe.props.onComplete;
+  const staleComplete = ui.swipe().props.onComplete;
   assert.ok(ui.timers.has(30_000));
   await ui.next();
-  assert.equal(ui.swipe(), swipe);
-  assert.equal(swipe.props.disabled, false);
+  assert.equal(ui.swipe().props.disabled, false);
   assert.match(ui.text(), /9 A/);
   await act(async () => staleComplete());
   await ui.focus(false);
@@ -373,15 +432,15 @@ test('expiry also blocks a delayed snapshot with no read error until it returns'
 
 test('a changed review requires another swipe and uses only its own freshly prepared execution', async () => {
   const ui = await mount();
-  const swipe = ui.swipe();
-  await act(async () => swipe.props.onComplete());
+  await act(async () => ui.swipe().props.onComplete());
   assert.ok(ui.labels().includes('Position liquidity, $22.50'));
   assert.match(ui.text(), /Liquidity \$22.50 4.5 A Unclaimed fees \$7.50 1.5 A YOU RECEIVE 6 A/);
   assert.match(ui.text(), /Amounts updated.*Fee 0.01 SOL.*≈ \$31.00/);
   assert.equal(ui.counts().sent, 0);
-  await act(async () => { swipe.props.onComplete(); swipe.props.onComplete(); });
+  const confirm = ui.swipe().props.onComplete;
+  await act(async () => { confirm(); confirm(); });
   assert.equal(ui.tree.root.findByType('Progress' as never).props.completed, false);
-  assert.equal(ui.swipe(), swipe);
+  assert.equal(ui.swipe().props.disabled, true);
   assert.match(ui.text(), /6 A/);
   await act(async () => ui.confirmed());
   assert.equal(ui.counts().changed, 1);
