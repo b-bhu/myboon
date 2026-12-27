@@ -1,0 +1,88 @@
+.inTitle,.mast .inOpts,.inboxView :is(.brand,.search,footer),.inboxView:has(.stash[aria-pressed=true]) .stash,.inboxView:has(.stash[aria-pressed=false]) .bell{display:none}
+.inboxView .inTitle{display:block;flex:1;font-size:17px;font-weight:650}
+.inboxView .mast .inOpts{display:flex}
+#app.inboxView .mast{height:56px}
+#app.inboxView .mast .balance:after{content:none}
+#app.inboxView .mast .balance svg{width:25px;height:25px}
+.wlPage{padding:14px 0 30px}
+.wlTools,.wlTools button,.wlHead,.wlHead button,.wlLine,.wlQuote,.wlPreview,.wlAlert,.inRow,.inCopy small,.inFoot,.inSummary,.wlPair,.wlPreview>.leadOdds,.inSwitch{display:flex;align-items:center;gap:8px}
+.wlTools,.wlHead,.wlQuote,.wlPreview,.inCopy small,.inSummary{justify-content:space-between}
+.wlTools{color:var(--dim);font-size:13px;min-height:48px}
+.wlTools button,.inFoot{min-height:44px;font-size:14px;font-weight:600;gap:4px}
+.wlTools button:last-child,.inFoot,.wlFlag,.watchFlag[aria-pressed=true],.wlAlert,.inSummary b{color:var(--accent)}
+.wlTools svg,.wlHead button:first-child>span:last-child>svg,.wlPreview svg,.inFoot svg{width:15px;height:15px}
+.wlGroup{border-top:1px solid var(--border);padding:14px 0 12px}
+.wlFlag svg,.watchFlag[aria-pressed=true] svg{fill:currentColor}
+.wlHead{padding-bottom:4px}
+.wlHead button:first-child{flex:1;font-size:16px;font-weight:650;text-align:left;line-height:1.3;gap:10px;overflow-wrap:anywhere}
+.wlHead button:first-child>span:last-child{flex:1}
+.wlHead button:first-child>span:last-child>svg{display:inline-block;vertical-align:middle;margin-left:3px;color:var(--dim)}
+.wlHead small,.wlQuote small,.inCopy small,.inEarlier,.watchOption small,.inSummary small{font-weight:450;font-size:13px;color:var(--dim);line-height:1.45;display:block;margin-top:3px}
+.wlHead small span{margin-left:10px}
+.wlHead small [data-count]{margin:0;color:var(--accent);font-family:var(--mono)}
+.wlHead small>span:has([data-count]){white-space:nowrap}
+.wlArt,.wlArt>*{display:grid;width:36px;height:36px;place-items:center;flex:none}
+.wlArt img{max-width:100%;max-height:100%;object-fit:contain}
+.wlArt>.wlPair{display:flex;gap:0}
+.wlPair .crest{width:23px;height:26px;flex:none}
+.wlPair .crest:last-child{margin-left:-9px;margin-top:10px}
+.wlPair .crest:first-child{margin-top:-8px}
+.wlLine,.wlPreview{margin-left:46px}
+.wlLine+.wlLine{border-top:1px solid var(--border)}
+.wlLine .wlMenu,.wlHead .wlFlag{margin-right:-10px;color:var(--dim)}
+.wlHead .wlFlag{color:var(--accent)}
+.wlQuote{flex:1;text-align:left;font-weight:550;min-height:60px;padding:7px 0;line-height:1.3}
+.wlQuote strong{font:600 17px var(--mono);text-align:right;flex:none;max-width:44%;overflow-wrap:anywhere}
+.wlQuote strong small{font:600 12px var(--mono)}
+.wlQuote .up{color:var(--positive)}
+.wlQuote .fall{color:var(--negative)}
+.wlQuote .wlAlert{color:var(--accent);display:flex;gap:4px}
+.wlAlert svg{width:13px;height:13px}
+.wlPreview{min-height:40px;font-weight:550;font-size:14px}
+.wlPreview:has(.leadOdds){width:calc(100% - 46px)}
+.wlPreview>.leadOdds{flex:1;width:100%}
+.watchOption{text-align:left;line-height:1.35;padding-block:12px}
+.watchOption>span{flex:1}
+.inRow{width:100%;text-align:left;gap:10px;min-height:88px;border-top:1px solid var(--border);padding:14px 0}
+.inCopy{flex:1;font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+.inCopy strong{display:block;font-weight:650;font-size:16px;margin-bottom:3px}
+.inRow{position:relative}
+.inRow.unread:before{content:'';position:absolute;left:calc(6px - var(--pad));width:3px;height:26px;background:var(--accent);border-radius:2px}
+.wlPage .pfEmpty button,.wlChoose{display:flex;align-items:center;gap:3px}
+.wlChoose{margin-left:46px;min-height:44px;color:var(--accent);font-size:14px;font-weight:600}
+.wlChoose svg{width:15px;height:15px}
+.wlLine strong{font-family:inherit;font-size:16px}
+.wlLine strong small{font-family:var(--mono)}
+.inRow>svg{width:16px;height:16px;color:var(--dim)}
+.inCopy small{display:flex;margin-top:6px;flex-wrap:wrap;gap:3px 6px}
+.inCopy time{margin-left:auto;white-space:nowrap;font-size:12px}
+.inEarlier{font:600 11px var(--mono);letter-spacing:1px;text-transform:uppercase;padding:12px 0}
+.inSummary{padding:14px 0;font-weight:600;border-bottom:1px solid var(--border)}
+.inSummary b,.homeActivity .returnLine b{text-align:right;font-size:14px}
+.inSwitch span{background:var(--border);border-radius:16px;width:40px;height:24px;padding:3px;flex:none}
+.inSwitch span:after{content:'';display:block;background:var(--ink);width:18px;height:18px;border-radius:50%}
+.inSwitch[aria-checked=true] span{background:var(--positive)}
+.inSwitch[aria-checked=true] span:after{transform:translateX(16px);background:var(--wallet)}
+#sheet .wlTabs,#sheet .pfTabs{position:static}
+.watchPreview{position:relative}
+.watchFlag{position:absolute;right:0;top:0;color:var(--dim);z-index:1}
+.watchFlag svg{width:18px;height:18px}
+.featureTrack>.watchPreview{display:flex;flex:0 0 100%;scroll-snap-align:start;scroll-snap-stop:always}
+.watchPreview>.highlight{scroll-snap-align:none}
+.watchPreview .leadTitle,.watchPreview .highlightMeta,.watchPreview .worldIntro{padding-right:32px}
+.watchPolitics .civicPreview{padding-right:44px}
+.watchFixture+.watchFixture{border-top:1px solid var(--border)}
+.watchFixture .watchFlag{right:1px;top:0}
+.watchFixture .discoverTeams{padding-right:30px}
+@media(max-width:355px){
+ .watchPreview .leadTitle{font-size:14px;gap:5px}
+ .wlHead button:first-child{font-size:15px}
+ .wlTools button{font-size:13px}
+ .wlTabs button{gap:3px}
+ .inboxView .mast .icon{width:40px}
+ .wlQuote,.inCopy{font-size:13px}
+ .wlQuote strong{font-size:15px}
+ .wlLine{margin-left:24px}
+}
+.wlSearch{width:100%;background:var(--wallet);font-size:16px;min-height:44px;border-radius:8px;padding:0 12px;position:sticky;top:0;z-index:1}
+.wlPage .pfEmpty button{justify-content:center}

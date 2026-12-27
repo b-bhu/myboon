@@ -1,0 +1,70 @@
+nav{overflow:hidden;gap:6px;padding-right:9px}
+.navStrip{position:relative;flex:1;display:flex;overflow-x:auto;scrollbar-width:none;gap:4px}
+.navStrip::-webkit-scrollbar{display:none}
+nav>.tab{padding:0 10px}
+nav:has(.navStrip>.tab:nth-child(5):last-child){padding-inline:7px;gap:2px}
+.navStrip:has(>.tab:nth-child(5):last-child){justify-content:space-between;gap:0}
+nav:has(.navStrip>.tab:nth-child(5):last-child) .tab{padding-inline:clamp(4px,1.45vw,8px);font-size:clamp(12px,3.4vw,14px)}
+.mFind,.mWhen,.mDirectory,.mDirLink,.mPin,.mHero,.mSub,.mEventHead strong,.mEventTop,.mEventTop .more,.mChoice{display:flex;align-items:center;gap:10px}
+.mFind{width:100%;border:1px solid var(--border);background:var(--ground);border-radius:12px;height:46px;margin:16px 0 9px;padding:0 14px;font-size:14px;color:var(--dim)}
+.mFind svg{width:18px;color:var(--accent)}
+.mWhen{gap:7px}
+.mWhen button{display:flex;align-items:center;justify-content:center;flex:auto;gap:4px;border-radius:9px;color:var(--ink);font-size:13px;font-weight:600;min-height:41px;background:var(--lift)}
+.mWhen svg{width:15px;height:15px;color:var(--accent)}
+.mHint,.mEventHead p,.mReading,.mEvidence p{font-size:14px;color:var(--dim);line-height:1.5;margin:8px 0}
+.section+.mHint{margin-top:-5px;font-size:13px}
+.mDirectory{min-height:70px;border-bottom:1px solid var(--border)}
+.mDirectory>strong,.mDirLink,.mDirLink span{flex:1}
+.mDirLink{text-align:left;font-size:16px;font-weight:650;line-height:1.32;padding:10px 0;gap:12px}
+.mDirLink small{display:block;font-size:12px;font-weight:450;color:var(--dim);margin-top:4px}
+.mDirLink>svg:last-child,.mEventHead strong svg,.mChoice svg{width:15px;height:15px;color:var(--dim)}
+.mPin{justify-content:center;width:44px;height:44px;margin-right:-6px;color:var(--dim);flex:none}
+.mPin svg{width:19px;height:19px}
+.mPin[aria-pressed=true]{color:var(--accent)}
+.mPin[aria-pressed=true] svg{fill:currentColor}
+.mPin.long{width:auto;gap:5px;font-size:13px;font-weight:650;color:var(--accent)}
+.mHero,.mSub,.mEventHead strong,.mEventTop{justify-content:space-between}
+.mHero{padding:16px 0 5px}
+.mHero h1{font-size:25px;line-height:1.12;letter-spacing:-.95px;margin-top:6px}
+
+.mSub{color:var(--dim);font-size:13px;min-height:52px;gap:6px}
+.mEvent{padding:14px 14px 0;background:var(--ground);border:1px solid var(--border);border-radius:14px;margin:0 0 12px}
+.mEventHead{width:100%;text-align:left}
+.mEventHead small{color:var(--dim);font-size:12px;display:block}
+.mEventHead strong{font-size:19px;line-height:1.25;letter-spacing:-.45px;margin-top:5px}
+.mEventHead p{font-size:13px;margin:5px 0 12px}
+.mEvent .civicLine{border-top:1px solid var(--border);min-height:44px}
+.mEventTop{margin:12px 0 0}
+.mEventTop .thumb,.mEventTop .categoryArt{width:30px;height:30px}
+.mEventTop .more{gap:6px;text-align:left}
+.mEventTop .track{max-width:50%;font-size:12px}
+.mReading{border-left:2px solid var(--accent);padding-left:10px;margin:14px 0;color:var(--ink)}
+.mEvidence{padding:12px 0;font-size:14px}
+.mEvidence .pair{gap:8px;font-size:12px}
+.mEvidence .pair strong{text-align:right}
+.mChoices{margin-bottom:6px}
+.mChoice{width:100%;padding:0 10px;min-height:50px;text-align:left;border-bottom:1px solid var(--border)}
+.mChoice.chosen{background:var(--lift);border-radius:10px}
+.mChoice span:first-child{flex:1;font-weight:650}
+.mChoice b{font:700 18px var(--mono)}
+.mChoice .change{width:58px;justify-content:flex-end}
+.mChoice.chosen svg{color:var(--accent)}
+.mPlot{padding:14px;background:var(--ground);border-radius:12px}
+.mPlot small{color:var(--dim)}
+.mPlot svg{width:100%;height:auto;overflow:visible}
+.mPlot path{stroke:var(--border);stroke-width:1;stroke-dasharray:2 4}
+.mPlot .mTarget{stroke:var(--accent)}
+.mPlot polyline{stroke:var(--positive);stroke-width:2.5}
+.mPlot circle{stroke:var(--ground);fill:var(--positive)}
+.mPlot text{font:12px var(--mono);fill:var(--dim);stroke:none}
+@media(max-width:370px){
+ .mWhen button,.mSub{font-size:12px}
+ .mDirectory{gap:3px}
+ .mDirLink{font-size:15px;gap:8px}
+ .mDirLink small{font-size:11px}
+ .mHero h1{font-size:22px}
+
+ .mEventTop .track{font-size:11px}
+ .mEvidence .pair{font-size:11px}
+ .mChoice{gap:6px}
+}

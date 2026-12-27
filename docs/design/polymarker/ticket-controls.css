@@ -1,0 +1,89 @@
+/* Depth Ruler, Execution Preview and BStretch in the shared order sheet. */
+.ptTicket :is(.tcDepth,.tcExecution){font-size:13px}
+.ptTicket :is(.tcDepth,.tcExecution) summary{
+  min-height:38px;
+  padding:0 3px;
+  display:flex;
+  align-items:center;
+  gap:7px;
+  color:var(--accent);
+  font-weight:600;
+  list-style:none;
+  cursor:pointer;
+}
+.ptTicket :is(.tcDepth,.tcExecution) summary::-webkit-details-marker{display:none}
+.ptTicket :is(.tcDepth,.tcExecution) summary span{margin-left:auto;font:12px var(--mono);white-space:pre;color:var(--dim)}
+.ptTicket :is(.tcDepth,.tcExecution) summary svg{width:16px;height:16px}
+.ptTicket :is(.tcDepth,.tcExecution)[open] summary svg{transform:rotate(180deg)}
+.tcRuler{
+  display:block;
+  position:relative;
+  height:144px;
+  overflow:hidden;
+  border-radius:12px;
+  background:var(--wallet);
+  touch-action:none;
+  user-select:none;
+  cursor:ns-resize;
+}
+.tcTick{
+  position:absolute;
+  inset-inline:0;
+  padding-right:10px;
+  display:grid;
+  grid-template-columns:14px 31px 1fr 91px;
+  align-items:center;
+  gap:5px;
+  font:12px var(--mono);
+  color:var(--dim);
+  height:20px;
+  transform:translateY(-50%);
+}
+.tcTick:before{content:'';height:1px;width:8px;background:currentColor}
+.tcTick b i,.tcLevel i{display:block;height:9px;border-radius:2px 5px 5px 2px;background:var(--positive)}
+.tcTick.tcAsk b i{background:var(--negative)}
+.tcTick span:last-child{text-align:right}
+.tcTick.tcCenter{color:var(--accent);background:var(--lift);font-weight:700}
+.tcTick.tcCenter:before{width:14px;height:3px}
+.tcDepthActions{display:flex;gap:6px;margin:5px 0 9px}
+.tcDepthActions button{flex:1;min-height:38px;border-radius:9px;background:var(--surface);color:var(--ink)}
+.tcDepthActions button:disabled{color:var(--dim)}
+.tcLevels{padding:10px 12px;background:var(--wallet);border-radius:12px;margin-bottom:8px}
+.tcLevelHeading,.tcMetric,.tcLevel{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:25px;color:var(--dim)}
+.tcLevel,.tcMetric b{font:600 12px var(--mono);color:var(--ink)}
+.tcLevelHeading{font-size:12px}
+.tcLevel>i{flex:auto;background:var(--lift);border-radius:5px;overflow:hidden}
+.tcLevel>i i{background:var(--accent)}
+.tcLevel span{min-width:110px;text-align:right}
+.tcMetric{font-size:12px}
+.tcLevel+.tcMetric{margin-top:6px}
+.tcStretch{
+  position:relative;
+  height:46px;
+  padding:4px;
+  border-radius:25px;
+  background:var(--wallet);
+  margin-top:5px;
+  touch-action:pan-y;
+  cursor:ew-resize;
+  user-select:none;
+}
+.tcStretch span{position:absolute;inset:0 14px 0 auto;display:flex;align-items:center;font-size:12px;color:var(--dim)}
+.tcStretch b{
+  position:relative;
+  display:flex;
+  align-items:center;
+  height:100%;
+  padding:0 0 0 12px;
+  border-radius:20px;
+  width:calc(68px + (100% - 68px)*var(--portion));
+  background:var(--accent);
+  color:var(--wallet);
+  font:700 14px var(--mono);
+  transition:width .25s cubic-bezier(.22,1.2,.36,1);
+}
+.tcStretch b:after{content:'';position:absolute;right:11px;width:4px;height:14px;border-radius:3px;background:var(--wallet);opacity:.65}
+.tcStretch.tcDragging b{transition:none}
+.tcStretch.tcDragging b:after{height:20px;opacity:1}
+@media(prefers-reduced-motion:reduce){.tcStretch b{transition:none}}
+@media(max-height:700px){.ptTicket :is(.tcDepth,.tcExecution) summary{min-height:34px}}

@@ -1,0 +1,85 @@
+.searchView footer{display:none}
+.searchView .searchbar{padding:0 5px;height:58px;gap:3px}
+.searchView .searchbar input{background:var(--ground);padding:0 10px;border-radius:8px;font-size:16px}
+.searchbar input::placeholder{color:var(--dim);font-size:14px}
+.searchView .searchbar input:focus-visible{outline:none;box-shadow:inset 0 0 0 1px var(--cyan)}
+.searchView .searchbar input::-webkit-search-cancel-button{cursor:pointer}
+.qsSettings{color:var(--accent)}
+.qsPage{padding-bottom:24px}
+.qsFilters,.qsFilters button,.qsTools,.qsTools button,.qsCategories,.qsCategories button,.qsRecent,.qsRecent button,.qsLink,.qsPopular,.qsPopular>button:first-child,.qsEventHead,.qsEventHead>button:first-child,.qsLine,.qsMore{display:flex;align-items:center;gap:8px}
+.qsFilters{position:sticky;top:calc(58px + env(safe-area-inset-top));background:var(--screen);z-index:2;padding:7px var(--pad);margin:0 calc(-1 * var(--pad));border-bottom:1px solid var(--border)}
+.qsFilters{gap:2px;justify-content:space-between;flex-wrap:wrap}
+.qsAppliedRow{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.qsAppliedRow button{display:flex;align-items:center;gap:5px;background:var(--lift);min-height:36px;padding:0 9px;border-radius:7px;font-size:13px}
+.qsAppliedRow svg{width:14px;height:14px}
+.qsFilters button{font-size:13px;min-height:38px;padding:0 10px;flex:none;font-weight:600;color:var(--dim);gap:4px;border-radius:7px}
+.qsFilters>button:first-child{color:var(--ink);padding-left:0}
+.qsFilters button[aria-pressed=true],.qsFilters .qsApplied{background:var(--lift);color:var(--ink);padding-left:10px}
+.qsFilters svg,.qsTools svg,.qsMore svg,.qsLine>svg,.qsLink>svg:last-child{width:15px;height:15px}
+.qsPage .section{margin:14px 0 4px;min-height:38px}
+.qsPage .section h2{font-size:17px;line-height:1.3}
+.qsPage .section .more{min-height:40px;font-size:13px}
+.qsCategories{gap:6px;margin:8px 0 20px}
+.qsCategories button{flex:1;flex-direction:column;align-items:center;font-size:13px;font-weight:600;padding:10px 0;background:var(--ground);border-radius:8px}
+.qsCategories button>span{height:28px;display:grid;place-items:center}
+.qsCategories button>span>*{width:26px;height:26px}
+.qsCategories .coinIcon{border-radius:50%;overflow:hidden}
+.qsCategories .coinIcon img{width:100%;height:100%;object-fit:cover}
+.qsCategories .ballot,.qsCategories .wGlobe{color:var(--accent)}
+.qsRecent,.qsPopular,.qsLink,.qsEvent{border-bottom:1px solid var(--border)}
+.qsRecent button:first-child,.qsLink,.qsPopular>button:first-child,.qsEventHead>button:first-child,.qsLine{text-align:left;min-height:46px;flex:1;gap:10px}
+.qsLink{width:100%;padding:9px 0;font-weight:600}
+.qsLink>span:not(.wlArt),.qsRecent span,.qsPopular button>span:nth-child(2),.qsEventHead button>span:nth-child(2),.qsLine>span:first-child{flex:1;overflow-wrap:anywhere}
+.qsRecent svg,.qsLink>svg,.qsLine>svg,.qsSave{color:var(--dim)}
+.qsRecent svg,.qsLink>svg,.qsSave svg{width:18px;height:18px}
+.qsRecent .icon,.qsSave{margin-right:-10px}
+.qsSave[aria-pressed=true] svg,.qsSaveQuery.selected svg{fill:var(--accent);color:var(--accent)}
+.qsTools{min-height:52px;justify-content:space-between;color:var(--dim);font-size:13px}
+.qsTools button,.qsMore{min-height:44px;font-size:13px;font-weight:600;gap:4px}
+.qsTools .qsSort{color:var(--ink)}
+.qsSaveQuery,.qsMore,.qsEmpty button strong{color:var(--accent)}
+.qsTools .qsSaveQuery svg{width:17px;height:17px}
+.qsPopular,.qsEventHead{gap:2px}
+.qsPopular>button:first-child{padding:15px 0;font-weight:600;line-height:1.35}
+.qsTools>span small{display:block;font-size:11px}
+.qsPair{margin-left:46px;display:flex;gap:10px;padding:4px 0}
+.qsPair button{display:flex;align-items:center;justify-content:center;gap:5px;flex:1;min-height:44px;font-size:14px;background:var(--ground);border-radius:8px}
+.qsPair svg{width:13px;height:13px;color:var(--dim)}
+.qsPair b{color:var(--positive);font:600 15px var(--mono)}
+.qsPair button+button b{color:var(--negative)}
+.qsPopular strong{font:650 17px var(--mono);text-align:right;max-width:30%;overflow-wrap:anywhere}
+.qsPopular small,.qsEventHead small,.qsLink small{display:block;color:var(--dim);font:450 12px/1.42 system-ui,sans-serif;margin-top:3px;overflow-wrap:anywhere}
+.qsEvent{padding:14px 0 7px}
+.qsEventHead strong{font-size:16px;font-weight:650;line-height:1.3}
+.qsEventHead small span{margin-left:8px}
+.qsEventHead .qsLive{color:var(--accent)}
+.qsLive [data-count]{margin:0;font:600 12px var(--mono)}
+.qsEvent .qsLine,.qsEvent .qsMore{margin-left:46px;width:calc(100% - 46px)}
+.qsLine{width:100%;font-size:14px;font-weight:500;line-height:1.32;padding:8px 0;gap:7px}
+.qsLine+.qsLine,.qsEvent .qsMore{border-top:1px solid var(--border)}
+.qsLine strong{font:600 15px var(--mono);overflow-wrap:anywhere;max-width:42%}
+.qsShift{text-align:right}
+.qsShift small{color:var(--dim);font-size:11px}
+.qsLine .change{font:600 12px var(--mono);text-align:right;justify-content:flex-end;min-width:48px;white-space:nowrap}
+.qsLine>svg{width:14px}
+.qsEmpty{padding:36px 0;text-align:center}
+.qsEmpty h2{font-size:18px;margin-bottom:8px}
+.qsEmpty p{font-size:14px;color:var(--dim)}
+.qsEmpty button{display:flex;align-items:center;justify-content:center;gap:4px;min-height:44px;margin:auto}
+.qsMatches{padding-bottom:12px}
+.findDates input{font-size:15px;background:var(--lift);color:var(--ink);border:0;padding:8px;border-radius:7px}
+#sheet .finderControls summary{font-weight:600;cursor:pointer;padding:14px 0;color:var(--accent)}
+#sheet .finderApply .primary{background:var(--lift);color:var(--ink)}
+#sheet .finderApply{padding-top:8px}
+.finderApply button:disabled{opacity:.55}
+#sheet .finderControls select{border:0}
+@media(max-width:360px){
+ .qsTools,.qsTools button{font-size:12px;gap:3px}
+ .qsLine{font-size:13px;gap:5px}
+ .qsEvent .qsLine,.qsEvent .qsMore{margin-left:20px;width:calc(100% - 20px)}
+  .qsFilters button{font-size:12px;padding-inline:5px}
+ .qsFilters>button{padding-left:0}
+ .qsPopular,.qsEventHead strong{font-size:14px}
+ .qsPage .section h2{font-size:16px}
+ .qsCategories button{font-size:12px}
+}

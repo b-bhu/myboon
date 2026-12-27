@@ -1,0 +1,42 @@
+.fastPlot{
+  --fp-axis:84px; --fp-h:178px; --fp-progress:0%;
+  font:12px/1.35 var(--mono); color:var(--ink); text-align:left;
+  cursor:crosshair; touch-action:pan-y; user-select:none; -webkit-user-select:none;
+  padding:0 var(--fp-axis) 0 2px;
+}
+.fastPlot.fp-compact{--fp-h:76px}
+.fastPlot:focus-visible{outline:1px solid var(--accent);outline-offset:2px}
+.fastPlot[aria-disabled=true]{cursor:default;--fp-axis:2px}
+.fp-field,.fp-caption{position:relative;pointer-events:none}
+.fp-field{height:var(--fp-h)}
+.fp-field>svg{width:100%;height:100%;display:block;stroke-width:2;fill:none;overflow:visible}
+.fp-field .fp-grid{stroke:var(--border);stroke-width:1;stroke-dasharray:2 5}
+.fp-field .fp-target{stroke:var(--accent);stroke-dasharray:5 5;opacity:.9}
+.fp-field .fp-entry{stroke-dasharray:4 5;opacity:.7}
+.fp-field .fp-positive{stroke:var(--positive)}
+.fp-field .fp-negative{stroke:var(--negative)}
+.fp-now,.fp-cursor>i:first-child{position:absolute;top:0;bottom:0;border-left:1px dotted var(--dim);opacity:.5}
+.fp-cursor>i:first-child{border-left:1px solid var(--ink);opacity:.8}
+.fp-dot{position:absolute;width:8px;height:8px;transform:translate(-50%,-50%);border-radius:50%;background:currentColor;box-shadow:0 0 0 1.5px var(--screen)}
+.fp-live::after{content:'';position:absolute;inset:-5px;background:currentColor;opacity:.18;border-radius:50%}
+.fp-value{font-size:11px;letter-spacing:-.25px;position:absolute;left:calc(100% + 12px);width:calc(var(--fp-axis) - 12px);transform:translateY(-50%);white-space:nowrap;text-align:right}
+.fp-value b{font-size:12px;letter-spacing:-.35px}
+.fp-value small{display:block;font:500 11px system-ui,sans-serif;color:inherit}
+.fastPlot[data-view=odds] .fp-value{font-size:12px}
+.fastPlot[data-view=odds] .fp-value b{font-size:15px}
+.fastPlot[data-view=odds] .fp-value small{color:var(--dim)}
+.fp-caption{height:26px;font-size:11px;color:var(--dim);border-top:1px solid var(--border)}
+.fp-compact .fp-caption{height:24px}
+.fp-caption::before{content:'';position:absolute;top:-1px;left:0;height:1px;background:var(--dim);width:var(--fp-progress)}
+.fp-caption span{position:absolute;top:6px;transform:translateX(-50%);white-space:nowrap}
+.fp-caption span:first-child{transform:none}
+.fp-caption span:last-child{transform:translateX(-100%)}
+.fp-caption .fp-future{opacity:.72}
+.fp-caption strong{position:absolute;inset:5px calc(-1 * var(--fp-axis)) auto 0;text-align:center;color:var(--ink);font-weight:500}
+.fp-wait{display:grid;place-items:center;height:100%;color:var(--dim)}
+.fastPlot[aria-disabled=true] .fp-caption::before{display:none}
+@media(max-width:350px){
+  .fastPlot{--fp-axis:80px}
+  .fp-value b{font-size:11px}
+  .fp-caption{font-size:10px}
+}

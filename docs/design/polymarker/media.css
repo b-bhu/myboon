@@ -1,0 +1,36 @@
+.mDirLink>.mediaTile,.sportsLink>.mediaTile,.directory>.mediaTile,.wStrip>.mediaTile:not(.wCodes),.sportsLink>.mediaPair{flex:none;text-align:center}
+.mediaTile{display:inline-grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;flex:none;vertical-align:middle;overflow:hidden;isolation:isolate}
+.mediaTile>span{text-align:center}
+.mediaTile>img,.mediaTile>span{grid-area:1/1;display:block;width:100%;height:100%;min-height:0}
+.mediaTile>img{object-fit:contain;max-width:100%;max-height:100%}
+.mediaTile>span{display:grid;place-items:center;color:var(--ink);background:var(--lift);font:700 12px/1 var(--mono);letter-spacing:0;border-radius:5px}
+.mediaTile>img+span{display:none}
+.mediaTile.crest{width:28px;height:28px}
+.mediaTile.coinIcon{border-radius:50%}
+.mediaTile.coinIcon>span{border-radius:50%;font-size:11px}
+.assetMenu .coinIcon>span{font-size:10px}
+.mediaTile.clubBadge:has(img){background:var(--ink);border-radius:50%}
+.mediaTile.clubBadge img{padding:1px}
+.teams .mediaTile.clubBadge img{padding:3px}
+.mediaTile.leagueIcon>img{object-fit:cover;transform:scale(1.16)}
+.mediaTile.thumb,.mediaTile.leagueIcon{padding:0;border-radius:8px;background:transparent}
+.mediaTile.leagueIcon{border-radius:50%}
+.mediaPair{display:flex;align-items:center;flex:none;gap:4px}
+.mediaPair .crest{width:26px;height:26px}
+.mediaTile.leagueIcon>span{font-size:11px}
+.mediaTile.crest>span{font-size:11px}
+.teams .mediaTile.crest>span{font-size:18px}
+.sportLine .mediaTile.crest,.sportLine .mediaTile.crest>span{width:26px;height:26px}
+.mediaTile.storyImage{width:80px;height:80px;border-radius:8px}
+.mediaTile.storyImage>span{font-size:20px}
+.mediaTile.storyImage img,.mediaTile.thumb img{border-radius:8px}
+.storyIntro{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.storyPreview .leadOdds .chanceSplit{height:5px}
+.storyPreview .leadOdds{gap:8px}
+.highlight.storyPreview{justify-content:space-between;padding:16px}
+.storyPreview .storyTitle{font-weight:650;font-size:20px;line-height:1.25}
+.stadiumPreview .teams .crest,.teams .mediaTile.crest{filter:none}
+@media(max-width:350px){
+ .storyIntro{gap:8px}
+ .mediaTile.storyImage{height:64px;width:64px}
+}

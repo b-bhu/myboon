@@ -1,0 +1,58 @@
+.rcDetail .pfMain{display:flex;gap:12px;align-items:center;margin:12px 0 6px}
+.rcDetail>small{color:var(--dim);display:block}
+/* BReceipt's animated fold inside the existing bottom sheet. */
+.rcDetail .rcTotal{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:16px 0 0;background:var(--wallet);color:var(--ink);border-radius:12px;padding:12px 16px;width:100%;text-align:left}
+.rcTotal strong{font:700 24px/1.3 var(--mono);display:block}
+.rcTotal small{font-weight:500;font-size:13px;color:var(--dim)}
+.rcTotal[aria-expanded=true]{border-radius:12px 12px 0 0}
+.rcTotal svg{width:32px;height:32px;padding:7px;border-radius:50%;background:var(--lift);color:var(--accent);transition:transform .35s}
+.rcTotal[aria-expanded=true] svg{transform:rotate(180deg)}
+#rcParts{display:grid;grid-template-rows:1fr;transition:grid-template-rows .35s;perspective:600px}
+#rcParts[inert]{grid-template-rows:0fr}
+#rcParts>div{min-height:0;overflow:hidden}
+#rcParts article{padding:12px 16px;background:var(--wallet);color:var(--ink);border-radius:0 0 12px 12px;transform-origin:top;transition:transform .35s}
+#rcParts article:before{content:"";display:block;margin:-12px 0 8px;border-top:1px solid var(--border)}
+#rcParts[inert] article{transform:rotateX(-87deg)}
+#rcParts :is(.pair,span,strong,small,b,p){font-size:13px}
+#rcParts :is(span,small,p){color:var(--dim)}
+#rcParts .pair strong{color:var(--ink)}
+#rcParts small{display:block;font:500 12px var(--mono);padding-top:8px}
+.rcProgress{display:flex;gap:6px;margin:14px 0}
+.rcProgress i{height:5px;border-radius:6px;flex:1;background:var(--lift)}
+.rcProgress .passed{background:var(--positive)}
+.rcProgress .current{flex:3;background:var(--accent)}
+@media(prefers-reduced-motion:reduce){#rcParts,#rcParts article,.rcTotal svg{transition:none}}
+.rcDetail .pair{padding:6px 0;gap:16px}
+.rcDetail .pair strong{text-align:right;overflow-wrap:anywhere}
+.rcDetail .option:first-of-type{margin-top:10px}
+.rcLine span{flex:1;text-align:left}
+.rcLine b{font:600 14px var(--mono)}
+.leadMissing{display:block;font-size:17px;font-weight:650}
+.leadMissing small{display:block;margin-top:6px;color:var(--dim)}
+#feedStatus{position:sticky;top:0;z-index:4;background:var(--wallet);padding:10px var(--pad);display:flex;align-items:center;justify-content:space-between;gap:12px}
+#feedStatus small{display:block;color:var(--dim)}
+#feedStatus button{color:var(--accent);min-height:44px;font-weight:650;flex:none}
+.feedPaused header{position:relative}
+.feedPaused #dock [data-action^="pick:"],.feedPaused #list [data-action^="pick:"]{opacity:.65}
+#sheet :is([data-action^="demoSelect:"],[data-action^="demoSet:"],[data-action^="splitMatch:"]) small{flex:1;text-align:right;color:var(--dim)}
+#sheet .rcDetail .option{color:var(--ink)}
+#sheet .rcDetail [data-action^="afClaim:"],#sheet .rcDetail [data-action^="receipt:"]{color:var(--accent)}
+
+/* BTimeline adapted to the receipt tray. Each stage reveals one breakdown. */
+.rcTimeline{margin:14px 0 8px}
+.rcTimeline h3{margin:0 0 6px;font-size:15px}
+.rcTimeline article{position:relative}
+.rcTimeline article:not(:last-of-type)::before{content:"";position:absolute;left:59px;top:25px;bottom:-25px;width:1px;background:var(--border);pointer-events:none}
+.rcTimeline article>button{position:relative;width:100%;display:grid;grid-template-columns:48px 7px 1fr 16px;align-items:center;gap:8px;min-height:50px;text-align:left;font-weight:600;font-size:14px}
+.rcTimeline time,.rcTimeline small{font:500 11px/1.3 var(--mono);color:var(--dim)}
+.rcTimeline i{height:7px;background:var(--dim);border-radius:2px}
+.rcTimeline svg{width:16px;height:16px;color:var(--accent);transition:transform .22s}
+.rcTimeline [aria-expanded=true] i{background:var(--accent)}
+.rcTimeline [aria-expanded=true] svg{transform:rotate(180deg)}
+.rcTimeline article>div{display:grid;grid-template-rows:1fr;transition:grid-template-rows .26s ease}
+.rcTimeline article>div[inert]{grid-template-rows:0fr}
+.rcTimeline article>div>div{overflow:hidden;min-height:0;margin-left:71px}
+.rcTimeline article p{font-size:13px;margin:0 0 4px}
+.rcTimeline .rcJump{display:flex;align-items:center;gap:4px;min-height:44px;font-size:13px;font-weight:600}
+.rcTimeline small{display:block;text-align:right}
+@media(prefers-reduced-motion:reduce){.rcTimeline article>div,.rcTimeline svg{transition:none}}

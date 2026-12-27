@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#073B4C">
+  <title>Discover · MyBoon Polymarket</title>
+  <link rel="stylesheet" href="discover.css">
+  <link rel="stylesheet" href="odds.css">
+  <link rel="stylesheet" href="trade.css">
+  <link rel="stylesheet" href="fast-chart.css">
+  <link rel="stylesheet" href="crypto.css">
+  <link rel="stylesheet" href="political-chart.css">
+  <link rel="stylesheet" href="politics.css">
+  <link rel="stylesheet" href="world-map.css">
+  <link rel="stylesheet" href="world.css">
+  <link rel="stylesheet" href="category-art.css">
+  <link rel="stylesheet" href="market-finder.css">
+  <link rel="stylesheet" href="more.css">
+  <script defer src="media/snapshot.js"></script>
+  <script defer src="media.js"></script>
+  <script defer src="markets.js"></script>
+  <script defer src="football.js"></script>
+  <script defer src="discover.js"></script>
+  <script defer src="rounds.js"></script>
+  <script defer src="ledger.js"></script>
+  <script defer src="odds.js"></script>
+  <script defer src="trade.js"></script>
+  <script defer src="fast-chart.js"></script>
+  <script defer src="crypto.js"></script>
+  <script defer src="political-events.js"></script>
+  <script defer src="political-chart.js"></script>
+  <script defer src="politics.js"></script>
+  <script defer src="world-events.js"></script>
+  <script defer src="world-geography.js"></script>
+  <script defer src="world-map.js"></script>
+  <script defer src="world.js"></script>
+  <script defer src="category-art.js"></script>
+  <script defer src="more-events.js"></script>
+  <script defer src="market-finder.js"></script>
+  <script defer src="more.js"></script>
+  <link rel="stylesheet" href="account.css">
+  <script defer src="account.js"></script>
+  <script defer src="updates.js"></script>
+  <script defer src="research.js"></script>
+  <link rel="stylesheet" href="sports.css">
+  <script defer src="sports.js"></script>
+  <link rel="stylesheet" href="media.css">
+  <script defer src="featured.js"></script>
+  <link rel="stylesheet" href="pitch.css">
+  <link rel="stylesheet" href="pitch-ticket.css">
+  <link rel="stylesheet" href="ticket-controls.css">
+  <script defer src="../b/confirm.js"></script>
+  <script defer src="hold.js"></script>
+  <script defer src="ticket-controls.js"></script>
+  <script defer src="pitch-ticket.js"></script>
+  <script defer src="pitch.js"></script>
+  <link rel="stylesheet" href="details.css">
+  <script defer src="details.js"></script>
+  <link rel="stylesheet" href="watch.css">
+  <script defer src="watch.js"></script>
+  <link rel="stylesheet" href="search.css">
+  <script defer src="search-match.js"></script>
+  <script defer src="search.js"></script>
+  <link rel="stylesheet" href="activity.css">
+  <script defer src="account-flow.js"></script>
+  <script defer src="activity.js"></script>
+  <link rel="stylesheet" href="values-ui.css">
+  <link rel="stylesheet" href="hold.css">
+  <script defer src="values-ui.js"></script>
+  <script defer src="browse.js"></script>
+</head>
+<body>
+  <svg aria-hidden="true" width="0" height="0" style="position:absolute">
+    <defs>
+      <symbol id="qsHistory" viewBox="0 0 24 24"><path d="M3 4v6h6M3.4 10a9 9 0 1 1 2 8M12 7v5l3 2"/></symbol>
+      <symbol id="wlMore" viewBox="0 0 24 24"><path stroke-width="3.5" d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
+      <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+      <symbol viewBox="0 0 24 24" id="pfArrow"><path d="M12 3v13m-5-5 5 5 5-5M4 20h16"/></symbol>
+      <symbol viewBox="0 0 24 24" id="search"><circle cx="10.7" cy="10.7" r="7.6"/><path d="m16.5 16.5 5 5"/></symbol>
+      <symbol viewBox="0 0 24 24" id="save"><path d="M6.75 3.25h10.5A1.75 1.75 0 0 1 19 5v16l-7-4.5L5 21V5a1.75 1.75 0 0 1 1.75-1.75Z"/></symbol>
+      <symbol viewBox="0 0 24 24" id="down"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol viewBox="0 0 24 24" id="next"><path d="m9 5 7 7-7 7"/></symbol>
+      <symbol viewBox="0 0 24 24" id="x"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+      <symbol viewBox="0 0 24 24" id="check"><path d="m4 12 5 5L20 6"/></symbol>
+      <symbol viewBox="0 0 24 24" id="order"><path d="M8 20V4L4 8m4-4 4 4m4-4v16l-4-4m4 4 4-4"/></symbol>
+      <symbol viewBox="0 0 24 24" id="back"><path d="M21 12H3m8-8-8 8 8 8"/></symbol>
+      <symbol viewBox="0 0 24 24" id="time"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="profile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="9.5" r="3.3"/><path d="M5.5 19a7 5 0 0 1 13 0"/></symbol>
+      <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2Z"/></symbol>
+      <symbol id="bell" viewBox="0 0 24 24"><path d="M5 10a7 7 0 1 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7m5 10q2 2 4 0"/></symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+      <symbol id="calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4M17 3v4M3 11h18m-13 5h1m5 0h1"/></symbol>
+      <symbol id="star" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M10 2Q11 11 20 12Q11 13 10 22Q9 13 0 12Q9 11 10 2M20 0Q20 4 24 4Q20 4 20 8Q20 4 16 4Q20 4 20 0"/></symbol>
+    </defs>
+  </svg>
+  <main id="app">
+    <header>
+      <div id="eventBar" hidden></div>
+      <div class="mast">
+        <button data-action="back" class="icon back" aria-label="Go back" hidden><svg><use href="#back"/></svg></button>
+        <h1 class="inTitle"></h1>
+        <button class="icon inOpts"><svg><use href="#sliders"/></svg></button>
+        <h1 class="accountTitle">Profile</h1>
+        <button class="accountDemo" data-action="demo" aria-label="Demo account settings">Demo <svg><use href="#down"/></svg></button>
+        <button data-action="all" class="brand" aria-label="MyBoon home"><img src="../../../apps/web/public/branding/myboon-wordmark-header.png" alt="MyBoon"><span>Polymarket</span></button>
+        <button class="icon search" data-action="search" aria-label="Search markets"><svg><use href="#search"/></svg></button>
+        <button class="icon stash" data-action="saved" aria-label="Watchlist and saved markets"><svg><use href="#save"/></svg></button>
+        <button class="icon bell" data-action="go:updates" aria-label="Updates"><svg><use href="#bell"/></svg><span></span></button>
+        <button class="balance" data-action="go:profile" aria-label="Portfolio and demo funds"></button>
+      </div>
+      <div class="searchbar" hidden>
+        <button class="icon" aria-label="Exit search" data-action="exit"><svg><use href="#back"/></svg></button>
+        <input id="query" type="search" aria-label="Search markets" placeholder="Search markets, teams, places" maxlength="100" enterkeyhint="search" autocomplete="off">
+        <button class="icon qsSettings" aria-label="Search filters" data-action="findFilters"><svg><use href="#sliders"/></svg></button>
+      </div>
+      <nav aria-label="Destinations"></nav>
+    </header>
+    <div id="feedStatus" role="status" hidden></div>
+    <div id="storage-alert" role="status" hidden>Storage unavailable. Changes last until this page reloads.</div>
+    <div id="list"></div>
+    <footer>
+      <span id="clock"></span>
+      <button data-action="demo">Visit simulator <svg><use href="#next"/></svg></button>
+    </footer>
+    <div id="dock"></div>
+    <dialog aria-labelledby="sheet-title" id="sheet"></dialog>
+    <div id="toast" role="status" hidden></div>
+  </main>
+</body>
+</html>

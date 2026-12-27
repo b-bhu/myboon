@@ -1,0 +1,27 @@
+.oddsHistory{--caption:76px;--plot-height:174px;color:var(--ink);font:12px var(--mono);font-variant-numeric:tabular-nums;text-align:left}
+.oddsPlot{cursor:crosshair;touch-action:pan-y;user-select:none;padding:0 var(--caption) 24px 2px}
+.oddsPlot:focus-visible{outline:1px solid var(--accent);outline-offset:2px}
+.oh-field{position:relative;height:var(--plot-height);pointer-events:none}
+.oh-field>svg{width:100%;height:100%;display:block;overflow:visible;stroke-width:1.8;fill:none}
+.oh-grid{stroke:var(--border);stroke-width:1;stroke-dasharray:2 5}
+.oh-point{position:absolute;left:var(--at);transform:translate(-50%,-50%);border:1px solid var(--screen);background:currentColor;width:8px;height:8px;border-radius:50%}
+.oh-label{position:absolute;left:calc(100% + 10px);width:calc(var(--caption) - 10px);transform:translateY(-50%);display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;line-height:1.25}
+.oh-label span{font:600 12px system-ui,sans-serif}
+.oh-label b{font-size:15px;letter-spacing:-.6px}
+.oh-label small{font-size:11px;display:block;width:100%;text-align:right}
+.oh-axis,.oh-field time{position:absolute;top:calc(100% + 4px);display:flex;width:100%;justify-content:space-between;color:var(--dim);font-size:11px}
+.oh-field time,.oh-cursor,.oh-reading .oh-axis{display:none}
+.oh-reading .oh-cursor{position:absolute;display:block;inset:0 0 0 var(--at);border-left:1px solid var(--ink);background:var(--screen);opacity:.68}
+.oh-reading time{display:block;text-align:center;color:var(--ink)}
+.oddsWindows{display:flex;align-items:center}
+.oddsWindows button{flex:1;min-height:44px;font-size:13px;color:var(--dim);position:relative;isolation:isolate}
+.oddsWindows button[aria-pressed=true]{color:var(--ink);font-weight:700}
+.oddsWindows button[aria-pressed=true]::before{position:absolute;inset:6px 2px;content:'';z-index:-1;background:var(--lift);border-radius:6px}
+.oddsHistory.smallPlot{--plot-height:84px;--caption:88px}
+.oddsHistory.wideCaption{--caption:106px}
+.smallPlot .oddsPlot{padding-bottom:0}
+.smallPlot .oh-axis{display:none}
+.smallPlot .oh-field time{top:0;background:var(--ground);width:fit-content}
+.smallPlot .oh-label b{font-size:13px}
+.smallPlot .oh-point{width:6px;height:6px}
+.smallPlot .oddsWindows button{min-height:40px}

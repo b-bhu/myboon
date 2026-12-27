@@ -1,0 +1,121 @@
+.payoffs{margin:14px 0;padding:14px;background:var(--ground);border:1px solid var(--border);border-radius:14px}
+.resultRow summary,.accountHead,.accountAmounts,.pfInfo,.pfLinks,.pfMain,.pfActions,.pfTabs,.pfActions button,.pfTabs button,.pfPage button:has(>svg),.accountHead small{display:flex;align-items:center;gap:8px}
+.resultRow summary,.accountHead,.accountAmounts,.pfInfo,.pfLinks{justify-content:space-between}
+.accountTitle,.accountDemo{display:none}
+.accountView .accountDemo{display:flex;align-items:center;gap:3px;min-height:44px;color:var(--dim);font-weight:600;font-size:13px;padding:0 8px}
+.accountDemo svg{width:14px;height:14px}
+.accountView .mast{padding:0 6px;height:56px}
+.accountView .accountTitle{display:block;font-size:16px;font-weight:650;flex:1;margin-left:4px}
+#app.accountView :is(.balance,.brand,footer,.search){display:none}
+.accountView .mast .icon{width:44px}
+.pfPage{padding:20px 0 14px}
+.statement{display:block;text-align:left;width:100%}
+.accountHead{align-items:end}
+.accountHead small,.accountAmounts,.roundReceipt details,.payoffs small,.pfInfo,.pfName small,.pfValue small{font:500 13px/1.5 system-ui,sans-serif;color:var(--dim)}
+.accountHead small{gap:1px}
+.accountHead small svg,.pfLinks svg,.pfEmpty svg{width:15px;height:15px}
+.accountHead strong,.accountHead b,.accountAmounts b,.pfName strong,.pfName small,.pfValue b,.pfValue small{display:block}
+.accountHead strong{font:700 clamp(26px,8.2vw,34px)/1.2 var(--mono);letter-spacing:-1.2px}
+.accountHead>span:last-child,.accountAmounts span:last-child,.pfValue{text-align:right}
+.accountHead strong,.accountAmounts b{overflow-wrap:anywhere}
+.accountHead>span:last-child{flex:none;padding-bottom:2px}
+.accountHead>span:last-child small{justify-content:end}
+.accountHead b{font:650 18px/1.45 var(--mono)}
+.accountBar{display:flex;background:var(--lift);height:4px;border-radius:4px;gap:0;overflow:hidden;margin:16px 0 10px}
+.accountBar i{background:var(--cyan)}
+.accountBar i:first-child{background:var(--accent)}
+.accountBar i:last-child{background:var(--positive)}
+.accountAmounts b{color:var(--ink);font:600 15px/1.55 var(--mono)}
+.accountAmounts span:first-child b{color:var(--accent)}
+.pfActions{margin:18px 0 22px}
+.pfActions button,.pfTabs button,.cashForm div button{flex:1;justify-content:center;font-weight:650;min-height:44px;border-radius:9px;background:var(--lift)}
+.pfActions button:first-child{color:var(--wallet);background:var(--accent)}
+.pfActions button:last-child svg{transform:rotate(180deg)}
+.pfActions button:disabled,.cashForm button:disabled{opacity:.48}
+.pfActions svg{width:18px;height:18px}
+.pfTabs{background:var(--ground);padding:3px;border-radius:10px;gap:2px;position:sticky;top:calc(56px + env(safe-area-inset-top));z-index:2}
+.pfTabs button{background:none;min-height:40px;color:var(--dim);font-size:14px;gap:6px}
+.pfTabs small{font:600 12px var(--mono)}
+.pfTabs button[aria-pressed=true]{background:var(--lift);color:var(--ink);border-radius:7px}
+.pfTabs button[aria-pressed=true] small,.pfLinks button:last-child,.pfEmpty button{color:var(--accent)}
+.pfActivity{display:block;width:100%;padding:14px 0;text-align:left}
+.pfActivity .pfInfo small{display:block}
+.pfRow,.pfTransfer,.pfActivity{border-bottom:1px solid var(--border)}
+.pfRow{padding:16px 0 2px}
+.pfMain{width:100%;text-align:left;gap:10px}
+.pfArt,.pfArt>*{width:36px;height:36px;flex:none;display:grid;place-items:center}
+.pfArt img{max-width:100%;max-height:100%;object-fit:contain}
+.pfName{flex:1}
+.pfName strong{font-size:15px;line-height:1.28;overflow-wrap:anywhere}
+.pfName small{margin-top:3px;color:var(--ink)}
+.pfValue{flex:none;font:650 16px/1.5 var(--mono)}
+.pfValue b{font-size:13px}
+.pfInfo{padding-top:9px}
+.pfPage .pfLinks button,.pfPage .pfEmpty button{font-size:14px;font-weight:600;min-height:44px;gap:2px}
+.pfLinks span{color:var(--dim);font-size:13px}
+.pfTransfer{padding:16px 0}
+.pfEmpty{padding:40px 0 28px;text-align:center}
+.pfEmpty h2{font-size:18px}
+.pfEmpty p{max-width:27ch;margin:6px auto;color:var(--dim);font-size:14px}
+.pfEmpty button{margin:4px auto}
+.cashForm label{display:block;font-size:14px;margin:16px 0 4px}
+.cashForm input{width:100%;font:600 30px var(--mono);background:var(--wallet);padding:12px 16px;border-radius:8px}
+.cashForm>div:first-of-type{display:flex;gap:6px;margin:10px 0 20px}
+.cashForm output{display:block;min-height:28px;color:var(--accent);font-size:14px}
+.roundReceipt summary{cursor:pointer;padding:10px 0}
+.resultRow summary{cursor:pointer;padding:14px 0;border-bottom:1px solid var(--border)}
+.resultRow summary b{margin-left:auto;flex:none}
+.resultRow[open] summary svg{transform:rotate(180deg)}
+.payoffs{border-left:3px solid var(--accent);padding:12px}
+.payoffs>b{display:block;margin-bottom:10px}
+.payoffs small{display:block;margin-top:8px}
+.payoffs .pair strong,.roundReceipt .pair strong{flex-shrink:0;text-align:right}
+@media(max-width:360px){.pfTabs button{font-size:12px}.accountAmounts b,.accountHead b{font-size:13px}.pfArt,.pfArt>*{width:30px;height:30px}.pfName strong,.pfValue{font-size:14px}}
+.bell{position:relative}
+.bell span:not(:empty){position:absolute;right:0;top:2px;font:700 11px/16px var(--mono);min-width:16px;border-radius:9px;background:var(--accent);color:var(--wallet)}
+.mast .icon{width:40px}
+.mast:has(.back:not([hidden])) .brand span{display:none}
+@media(max-width:404px){.mast .brand span{display:none}}
+@media(max-width:355px){.mast .icon{width:36px}.mast .brand img{width:72px}.mast{padding-left:8px}.mast .balance{font-size:12px}}
+.returnLine,.watchTools,.alertRow,.savedAlert,.digest>div{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.returnLine{background:var(--ground);border-block:1px solid var(--border);margin:14px calc(var(--pad)*-1) 0;padding:13px var(--pad);width:calc(100% + 2*var(--pad));font-weight:600;text-align:left}
+.returnLine>svg:first-child,.alertLink b,.returnLine span:first-of-type{color:var(--accent)}
+.returnLine span{flex:1}
+.returnLine small,.alertLink small{display:block;font-size:13px;color:var(--dim);font-weight:400}
+.returnLine small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.watchTools{min-height:42px}
+.savedAlert{margin:0 0 8px 40px}
+.alertRow{border-bottom:1px solid var(--border);padding:12px 0}
+.alertLink{flex:1;text-align:left}
+.digest{border-bottom:1px solid var(--border);padding:8px 0 14px}
+.digest small{color:var(--dim)}
+.digest>b{display:block;font:700 26px/1.5 var(--mono)}
+.lineHit b{flex:none;text-align:right;max-width:36%;font-size:13px}
+.matchPanel,.matchMetric,.playList article{display:flex;gap:8px;align-items:center}
+.matchPanel{justify-content:space-between;border-block:1px solid var(--border);margin:8px 0;font-size:12px;color:var(--dim)}
+.matchPanel button{flex:none}
+.matchReport{padding:14px;background:var(--ground);border-radius:10px;margin:10px 0}
+.matchReport small,.playList p{font-size:13px;color:var(--dim);margin:4px 0}
+.matchMetric{justify-content:space-between;flex-wrap:wrap;gap:4px;font-size:13px;margin:9px 0}
+.matchMetric div{width:100%;background:var(--cyan);height:4px;border-radius:2px;overflow:hidden}
+.matchMetric i{display:block;height:100%;background:var(--accent)}
+.playList article{align-items:baseline;padding:10px 0;border-bottom:1px solid var(--border);font-size:14px}
+.playList time{font:600 14px var(--mono);flex:0 0 34px;color:var(--accent)}
+.evidenceLink{min-height:42px}
+.sourceFile h3{margin:8px 0 16px}
+.sourceFile h4{margin:20px 0 6px;color:var(--accent)}
+.sourceFile small{color:var(--dim)}
+.statement .demoNote{display:block;font-size:12px;margin-top:10px}
+@media(max-width:404px){
+ .mast:has(.back[hidden]) .brand{display:flex;align-items:flex-start;flex-direction:column;gap:0}
+ #app .mast:has(.back[hidden]) .brand span{display:block;border:0;font-size:10px;letter-spacing:1px;padding:0}
+}
+.accountBar i:nth-child(3){background:var(--positive)}
+.accountBar i:nth-child(4){background:var(--dim)}
+.afNotice{width:100%;padding:0 2px 12px;min-height:46px;text-align:left;font-weight:600;font-size:14px}
+.afNotice span,.afAward span{flex:1}
+.afNotice strong{color:var(--accent);font-weight:600}
+.afNotice svg,.afAward svg,.pfTransfer svg{width:16px;height:16px;color:var(--dim)}
+.afAward small{display:block;margin-top:3px;color:var(--dim);font-size:13px}
+.afAward b{flex:none}
+.cashForm input{min-width:0;box-sizing:border-box}

@@ -1,0 +1,78 @@
+.wGlobe{width:32px;height:32px;color:var(--accent);stroke-width:1.6}
+.wFlag,.wTop,.wExplore,.wFeatureLink h2,.wRow,.wQuick,.wBottom,.wItemTitle h3,.wStrip,.wPlace,.wLatest span,.wBreadcrumb,.wContract,.wTools,.wStoryTitle,.wCountryNav,.wCountry,.wReport span{display:flex;align-items:center;gap:8px}
+.wFlag,.wTop,.wFeatureLink h2,.wBottom,.wItemTitle h3,.wPlace,.wBreadcrumb,.wContract,.wTools,.wStoryTitle,.wReport span{justify-content:space-between}
+.wTop{min-height:54px;gap:6px}
+.wExplore,.wCountry{font-size:14px;font-weight:650;min-height:44px}
+.wTop .wGlobe{width:22px;height:22px}
+.wBreadcrumb .wGlobe,.wCountry svg,.wStrip>svg,.wLatest svg,.wReport svg,.wFeature h2 svg,.wRow>svg,.wItemTitle h3 svg{width:16px;height:16px}
+.wFeature,.wVerdict,.wExposure{background:var(--ground);padding:0 14px;border:1px solid var(--border);border-radius:16px}
+.wTag,.wCodes{font:700 11px var(--mono);letter-spacing:1px;text-transform:uppercase;color:var(--accent)}
+.wSave{margin-right:-9px;color:var(--dim)}
+.wSave[aria-pressed=true] svg{fill:var(--accent);color:var(--accent)}
+.wFeatureLink,.wItemTitle,.wLatest,.wReport,.wStrip,.wRow{width:100%;text-align:left}
+.wFeatureLink h2,.wStoryTitle h1,.wQuestion{font-size:24px;letter-spacing:-.8px;line-height:1.16}
+.wFeatureLink h2{margin:-4px 0 12px}
+.wm-mini{border-radius:9px}
+.wStoryText,.wItemTitle p,.wLatest p,.wReport span{font-size:14px;line-height:1.45;margin:10px 0;display:block}
+.wRow,.wStrip{padding:13px 0;border-bottom:1px solid var(--border);font-weight:600;font-size:15px;line-height:1.35;gap:10px}
+.wFeature .wRow{border-top:1px solid var(--border);border-bottom:0}
+.wQ,.wStrip>span:not(.wCodes){flex:1}
+.wOdds{text-align:right;flex:none;display:flex;flex-direction:column;gap:3px;align-items:flex-end}
+.wOdds b{font:700 20px var(--mono);letter-spacing:-.7px}
+.wRow small,.wStrip small,.wFlag small,.wItemTitle small,.wReport small,.wLatest small,.wMeta,.wVerdict small{display:block;color:var(--dim);font-size:12px;font-weight:450;margin-top:4px}
+.wRow>svg,.wStrip>svg,.wItemTitle h3 svg,.wFeatureLink h2 svg{color:var(--dim)}
+.wBuy{flex:1;min-height:45px;border-radius:9px;background:var(--lift);font-weight:650;display:flex;align-items:center;justify-content:center;gap:6px}
+.wBuy svg{width:14px;height:14px;color:var(--dim)}
+.wBuy b{color:var(--trade);font:700 16px var(--mono);margin-left:6px}
+.wBuy.yes{--trade:var(--accent)}.wBuy.no{--trade:var(--positive)}
+.wBottom{min-height:45px;color:var(--dim);font-size:12px}
+.wHint{font-size:13px;line-height:1.5;color:var(--dim);margin:11px 0}
+.wItem{padding-bottom:8px}
+.wItemTitle h3,.wLatest strong{font-size:19px;letter-spacing:-.45px;line-height:1.2}
+.wItemTitle p,.wLatest p{color:var(--dim);margin:7px 0 0}
+.wStrip b,.wPlace b{font:600 14px var(--mono);color:var(--accent)}
+.wCodes{flex:0 0 60px;letter-spacing:0;line-height:1.5;font-size:12px}
+.wCountries{display:grid;grid-template-columns:1fr 1fr;column-gap:16px}
+.wPlace{min-height:46px;border-bottom:1px solid var(--border);font-size:14px;text-align:left}
+.wm-atlas{margin-top:10px}
+.wLatest{border-bottom:1px solid var(--border);padding:13px 0}
+.wLatest small{margin-bottom:6px}
+.wLatest span{font-size:13px;color:var(--accent);margin-top:8px}
+.wBreadcrumb{height:47px;color:var(--dim);font-size:12px}
+.wDetail .civicRail button{height:40px}
+.wContract,.wStoryTitle{margin-top:10px;min-height:42px}
+.wContract .more:first-child{text-align:left}
+.wContract .more:last-child{flex:none}
+.wDetail .wMeta{margin:0 0 12px}
+.wQuestion{margin:12px 0}
+.wContract+.wQuestion{margin:3px 0;font-size:22px}
+.wCountryNav{gap:16px;flex-wrap:wrap}
+.wCountry{color:var(--accent);gap:4px}
+.wReport{border-left:2px solid var(--accent);padding-left:12px;margin:6px 0}
+.wReport small{margin:0}
+.wReport span{display:flex;margin:5px 0 0}
+.wDetail .wFlag{margin-bottom:6px;min-height:38px}
+.wTools{min-height:47px;border-bottom:1px solid var(--border)}
+.wCondition,.wVerdict p{font-size:14px;line-height:1.5;margin:10px 0;color:var(--dim)}
+.wDetail .wRules{border-bottom:1px solid var(--border)}
+.wExposure,.wVerdict{padding:12px;margin:12px 0}
+.wVerdict h2{font-size:20px;line-height:1.25;margin:8px 0}
+.wDetail .roundReceipt>.pair{gap:12px}
+.wDetail .roundReceipt>.pair strong{flex:none}
+@media(max-width:360px){
+ .wFeature{padding:0 11px}
+ .wFeatureLink h2,.wStoryTitle h1,.wQuestion{font-size:21px}
+ .wRow,.wStrip,.wCountry,.wExplore{font-size:14px}
+ .wTop .more,.wTools .more,.wBreadcrumb .more,.wContract .more{font-size:12px;gap:2px}
+ .wDetail .civicRail{gap:15px}
+ .wBreadcrumb .wTag{font-size:10px;letter-spacing:0}
+ .wCodes{flex-basis:48px}
+}
+.holding .pair strong:has(.track){display:flex;align-items:center;gap:6px}
+.holding .pair:has(.track){flex-wrap:wrap}
+.wFill{border-left:2px solid var(--accent);margin:12px 0;padding-left:10px;font-size:13px;color:var(--dim)}
+.wFill b{display:block;color:var(--ink);margin-bottom:3px}
+.wStrip>b{text-align:right}
+.wStrip>b small{font:11px system-ui}
+.wCodes{flex-basis:66px;letter-spacing:.25px}
+@media (max-width:360px){.wCodes{flex-basis:58px;font-size:11px}}
