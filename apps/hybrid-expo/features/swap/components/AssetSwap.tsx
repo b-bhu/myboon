@@ -376,7 +376,14 @@ export function AssetSwap({
         : null;
     const balanceLoading =
       connected && balance === undefined && (!balancesResolved || receiveWait === 'polling');
-    const canMax = hasBalance && balance !== undefined && /^\d+$/.test(balance) && BigInt(balance) > 0n;
+    const available = isPay && known && eligibleBalanceAtomic !== undefined
+      ? formatBalance(eligibleBalanceAtomic, token.decimals)
+      : balanceText;
+    const projectedText = after !== null && after >= 0n
+      ? balanceText + ' → ' + formatBalance(after.toString(), token.decimals)
+      : null;
+    const canMax = known && hasBalance && eligibleBalanceAtomic !== undefined &&
+      /^\d+$/.test(eligibleBalanceAtomic) && BigInt(eligibleBalanceAtomic) > 0n;
     const fiatText = formatUsd(isPay ? (amount === '' ? null : usd) : receiveEmpty ? null : usd);
     const disabledPick = busy || locked;
     if (fixed) {
@@ -385,10 +392,7 @@ export function AssetSwap({
       const value = isPay ? (dollars ?? amount) : receiveEmpty ? '0.00' : receiveShown;
       const size = value.length > 9 ? 17 : short ? 22 : Math.max(23, Math.min(29, 0.07 * width));
       const maskBalance = hidden && hasBalance && !receiveWait;
-      const projectedBalance =
-        after !== null && after >= 0n
-          ? balanceText + ' → ' + formatBalance(after.toString(), token.decimals)
-          : balanceText && balanceText + (isPay ? ' available' : ' balance');
+      const projectedBalance = projectedText ?? (available && available + (isPay ? ' available' : ' balance'));
       const refresh = isPay && !!priceIssue && !usdMode;
       const exchange = isPay && !frozen && (refresh ? onRefreshPrice : onCurrency);
       const equivalent = isPay && priceIssue
@@ -610,11 +614,11 @@ export function AssetSwap({
                     selectable
                     numberOfLines={1}
                     style={styles.balanceText}
-                    accessibilityLabel={`${isPay ? 'Pay' : 'Receive'} balance ${balanceText} ${token.symbol}`}
+                    accessibilityLabel={`${isPay ? 'Pay available' : 'Receive balance'} ${available} ${token.symbol}`}
                   >
                     {after !== null && after >= 0n
                       ? `${balanceText} → ≈${formatBalance(after.toString(), token.decimals)} ${token.symbol}`
-                      : `${balanceText} ${token.symbol}`}
+                      : `${available} ${token.symbol}`}
                   </Text>
                 ) : null}
               </>

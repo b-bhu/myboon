@@ -94,6 +94,23 @@ export const USDC: SwapToken = {
   logoURI: `${resolveApiBaseUrl()}/tokens/icon/usdc`,
 };
 export const SOL_FEE_RESERVE_LAMPORTS = 5_000_000n;
+const EMPTY_BALANCES: Record<string, string> = {};
+
+function spendableBalance(balance: string | undefined, mint: string) {
+  return eligibleSwapBalanceAtomic(balance, mint, SOL.address, SOL_FEE_RESERVE_LAMPORTS);
+}
+
+function precisionConflict(
+  held: SwapToken[],
+  pair: { inputMint: string; inputDecimals: number; outputMint: string; outputDecimals: number },
+) {
+  return held.some((row) =>
+    (row.address === pair.inputMint && row.decimals !== pair.inputDecimals) ||
+    (row.address === pair.outputMint && row.decimals !== pair.outputDecimals));
+}
+
+const PRECISION_ERROR = 'Swap balance precision unavailable';
+
 /** Quotes follow typing after this pause. */
 export const QUOTE_DEBOUNCE_MS = 300;
 /** An idle screen with a valid amount re-quotes this often. */
@@ -221,7 +238,7 @@ export interface SwapControllerOptions {
 
 function spendError(token: SwapToken, balance: string | undefined, amount: string) {
   if (!isAtomicAmountAtLeast(balance, amount)) return `Not enough ${token.symbol}`;
-  if (token.address === SOL.address && BigInt(balance ?? '0') - BigInt(amount) < SOL_FEE_RESERVE_LAMPORTS)
+  if (!isAtomicAmountAtLeast(spendableBalance(balance, token.address), amount))
     return 'Keep 0.005 SOL for fees';
   return null;
 }
@@ -514,10 +531,59 @@ export function useSwapController({
   const [tokenLoading, setTokenLoading] = useState(false);
   const [tokenError, setTokenError] = useState(false);
   const [tokenRetryKey, setTokenRetryKey] = useState(0);
-  const [heldTokens, setHeldTokens] = useState<SwapToken[]>([]);
-  const [balances, setBalances] = useState<Record<string, string>>({});
-  const [balancesResolved, setBalancesResolved] = useState(false);
-  const [balancesError, setBalancesError] = useState<string | null>(null);
+  // A reopened tray, even for the same address, must not inherit a previous
+  // session's picker, amount map or error for a render before the effect runs.
+  const balanceScope = useMemo(
+    () => ({ active, address: wallet.address, sessionKey: wallet.sessionKey, connected: wallet.connected }),
+    [active, wallet.address, wallet.connected, wallet.sessionKey],
+  );
+  const scopeRef = useRef(balanceScope);
+  scopeRef.current = balanceScope;
+  const [read, setRead] = useState<{
+    scope: typeof balanceScope;
+    balances: Record<string, string>;
+    held: SwapToken[];
+    error: string | null;
+  } | null>(null);
+  const draft = {
+    inputMint: inputToken.address,
+    outputMint: outputToken.address,
+    amount,
+    amountAtomic,
+    inputDecimals: inputToken.decimals,
+    outputDecimals: outputToken.decimals,
+  };
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  // Search and saved pairs can arrive after the balance. Check both sides
+  // before displaying any units, including on selection and reversal.
+  const currentRead = read?.scope === balanceScope ? read : null;
+  const balancesError = currentRead && precisionConflict(currentRead.held, draft)
+    ? PRECISION_ERROR
+    : currentRead?.error ?? null;
+  const snapshot = balancesError ? null : currentRead;
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const balances = snapshot?.balances ?? EMPTY_BALANCES;
+  const balancesResolved = !!snapshot;
+  const heldTokens = useMemo(() => {
+    // A confirmed transaction can supersede lagging units in the DAS feed.
+    if (!snapshot) return [];
+    const rows = snapshot.held.slice();
+    if (!getWalletBalances) {
+      for (const token of [inputToken, outputToken]) {
+        if (snapshot.balances[token.address] && !rows.some((row) => row.address === token.address)) {
+          rows.push({ ...token, usdValue: null });
+        }
+      }
+    }
+    return rows.flatMap((token) => {
+      const amount = snapshot.balances[token.address];
+      if (!amount || amount === '0') return [];
+      return token.balanceAtomic === amount ? [token] : [{ ...token, balanceAtomic: amount, usdValue: null }];
+    });
+  }, [getWalletBalances, inputToken, outputToken, snapshot]);
   const [pendingReady, setPendingReady] = useState(false);
   const [waitingForEdit, setWaitingForEdit] = useState(false);
   const [pendingError, setPendingError] = useState<string | null>(null);
@@ -568,12 +634,6 @@ export function useSwapController({
   const immediateQuoteRef = useRef(false);
   const tokenResultsForRef = useRef<string | null>(null);
   const pairTouchedRef = useRef(false);
-  const draftRef = useRef({
-    inputMint: inputToken.address,
-    outputMint: outputToken.address,
-    amount,
-    amountAtomic,
-  });
   const pendingReadyRef = useRef(pendingReady);
   const pendingErrorRef = useRef(pendingError);
   const quoteSequence = useRef(0);
@@ -615,12 +675,6 @@ export function useSwapController({
   walletSessionRef.current = wallet.sessionKey;
   phaseRef.current = phase;
   quoteRef.current = quote;
-  draftRef.current = {
-    inputMint: inputToken.address,
-    outputMint: outputToken.address,
-    amount,
-    amountAtomic,
-  };
   pendingReadyRef.current = pendingReady;
   pendingErrorRef.current = pendingError;
   tradeBusyRef.current =
@@ -721,82 +775,62 @@ export function useSwapController({
 
   const loadBalances = useCallback(
     async (force = false) => {
+      const { active, connected, address } = balanceScope;
+      if (!active || !mountedRef.current || scopeRef.current !== balanceScope) return null;
       const request = ++balanceRequestRef.current;
-      const address = wallet.address;
-      const sessionKey = wallet.sessionKey;
-      if (!wallet.connected || !address) {
-        setBalances({});
-        setHeldTokens([]);
-        setBalancesResolved(false);
-        setBalancesError(null);
+      const current = () =>
+        mountedRef.current && scopeRef.current === balanceScope && request === balanceRequestRef.current;
+      if (!connected || !address) {
+        setRead(null);
         return null;
       }
       if (force) spotClient.clearCache();
       try {
         let next: Record<string, string>;
-        let held: SwapToken[] | null = null;
+        let held: SwapToken[] = [];
         if (getWalletBalances) next = await getWalletBalances(address);
         else {
-          const loaded = (await spotClient.getWalletBalances(address)).data.tokens;
-          next = Object.fromEntries(loaded.map((token) => [token.mint, token.amount]));
-          // Held tokens use the balance feed's own logo link, as the Spot screen does;
-          // the same-origin rule would drop every one and leave letter placeholders.
-          held = heldTokensFromBalances(loaded, (url) => url ?? undefined);
-        }
-        if (
-          mountedRef.current &&
-          activeRef.current &&
-          request === balanceRequestRef.current &&
-          walletAddressRef.current === address &&
-          walletSessionRef.current === sessionKey
-        ) {
-          // While a settled confirm's catch-up runs, a feed read that has not
-          // reached the confirmed transaction's balances yet does not lower the
-          // cards back to the stale values; once it does, the feed is fresh.
-          const wait = balanceWaitRef.current;
-          if (wait?.settled) {
-            const settledAfter = wait.settled[wait.mint];
-            const feedAfter = next[wait.mint];
-            const caughtUp =
-              settledAfter !== undefined &&
-              feedAfter !== undefined &&
-              /^\d+$/.test(settledAfter) &&
-              /^\d+$/.test(feedAfter) &&
-              BigInt(feedAfter) >= BigInt(settledAfter);
-            if (caughtUp) {
-              stopBalanceWait();
-              refreshWalletData();
-            } else {
-              next = { ...next, ...wait.settled };
-            }
+          const result = await spotClient.getSwapBalances(address);
+          if (!['live', 'fresh'].includes(result.freshness.state) || result.data.wallet !== address) {
+            throw new Error('Swap balances unavailable');
           }
-          setBalances(next);
-          if (held) setHeldTokens(held);
-          setBalancesResolved(true);
-          setBalancesError(null);
+          const loaded = result.data.tokens;
+          held = heldTokensFromBalances(loaded, (url) => url ?? undefined);
+          // A forced pre-order check must reject a conflict before returning
+          // spendable units to the caller, even before the next React render.
+          if (precisionConflict(held, draftRef.current)) throw new Error(PRECISION_ERROR);
+          next = Object.fromEntries(loaded.map((token) => [token.mint, token.amount]));
         }
-        if (
-          request !== balanceRequestRef.current ||
-          walletAddressRef.current !== address ||
-          walletSessionRef.current !== sessionKey
-        )
-          return null;
+        if (!current()) return null;
+        // While a settled confirm's catch-up runs, a feed read that has not
+        // reached the confirmed transaction's balances yet does not lower the
+        // cards back to the stale values; once it does, the feed is fresh.
+        const wait = balanceWaitRef.current;
+        if (wait?.settled) {
+          const settledAfter = wait.settled[wait.mint];
+          const feedAfter = next[wait.mint];
+          const caughtUp =
+            settledAfter !== undefined &&
+            feedAfter !== undefined &&
+            /^\d+$/.test(settledAfter) &&
+            /^\d+$/.test(feedAfter) &&
+            BigInt(feedAfter) >= BigInt(settledAfter);
+          if (caughtUp) {
+            stopBalanceWait();
+            refreshWalletData();
+          } else {
+            next = { ...next, ...wait.settled };
+          }
+        }
+        setRead({ scope: balanceScope, balances: next, held, error: null });
         return next;
       } catch (error) {
-        if (
-          mountedRef.current &&
-          request === balanceRequestRef.current &&
-          walletAddressRef.current === address &&
-          walletSessionRef.current === sessionKey
-        ) {
-          setBalances({});
-          setBalancesResolved(false);
-          setBalancesError(errorMessage(error));
-        }
+        if (!current()) return null;
+        setRead({ scope: balanceScope, balances: {}, held: [], error: errorMessage(error) || 'Balance unavailable' });
         throw error;
       }
     },
-    [getWalletBalances, refreshWalletData, spotClient, stopBalanceWait, wallet.address, wallet.connected, wallet.sessionKey],
+    [balanceScope, getWalletBalances, refreshWalletData, spotClient, stopBalanceWait],
   );
 
   useEffect(() => {
@@ -811,10 +845,8 @@ export function useSwapController({
     };
   }, []);
   useEffect(() => {
-    if (!active) return;
-    setBalancesResolved(false);
-    setBalancesError(null);
-    void loadBalances().catch(() => null);
+    setRead(null);
+    if (active) void loadBalances(true).catch(() => null);
   }, [active, loadBalances]);
   // The balance catch-up ends when any balance read shows the received token above its
   // recorded pre-swap balance: the same read also tells the Wallet surfaces to re-read
@@ -1371,6 +1403,7 @@ export function useSwapController({
       walletSheet.open('solana');
       return;
     }
+    if (!snapshot || snapshotRef.current !== snapshot || scopeRef.current !== balanceScope) return;
     if (!pendingReady || pendingError || phaseRef.current !== 'compose' || tradeBusyRef.current) return;
     if (preparingReviewRef.current || tradeInteractionBusy()) return;
     if (
@@ -1497,7 +1530,9 @@ export function useSwapController({
       await swapPendingStore.remove(confirmedOrder.requestId).catch(() => null);
       if (!guard()) return;
       spotClient.clearCache();
-      if (settled) setBalances((current) => ({ ...current, ...settled.balances }));
+      if (settled) setRead((current) =>
+        current?.scope === balanceScope ? { ...current, balances: { ...current.balances, ...settled.balances } } : current,
+      );
       startBalanceWait(confirmedOrder.outputMint, receivedBalanceBefore, settled?.balances ?? null);
       const refreshed = await loadBalances(true)
         .then((next) => next !== null)
@@ -1896,6 +1931,8 @@ export function useSwapController({
   }, [
     active,
     amount,
+    balanceScope,
+    snapshot,
     customSlippageState.error,
     extremeConfirmation,
     inputToken,
@@ -2015,8 +2052,10 @@ export function useSwapController({
         pickerSide === 'output' ? token : token.address === outputToken.address ? inputToken : outputToken;
       pairTouchedRef.current = true;
       if (nextInput.address !== inputToken.address) setUsd(undefined);
-      setInputToken(nextInput);
-      setOutputToken(nextOutput);
+      // Remember token identity only. A retained quantity could reappear in the
+      // Receive picker when a later read has no such holding.
+      setInputToken({ ...nextInput, balanceAtomic: undefined, usdValue: undefined });
+      setOutputToken({ ...nextOutput, balanceAtomic: undefined, usdValue: undefined });
       reversal.current = null;
       setAmount((typed) =>
         walletTray
@@ -2219,9 +2258,7 @@ export function useSwapController({
   const sameForm = () => mountedRef.current && active && foreground && phase !== 'picker' &&
     liveEditor.current.sizingScope === sizingScope;
   const canEdit = () => sameForm() && liveEditor.current === editor;
-  const spendable = eligibleSwapBalanceAtomic(
-    inputBalanceAtomic, inputToken.address, SOL.address, SOL_FEE_RESERVE_LAMPORTS,
-  );
+  const spendable = spendableBalance(inputBalanceAtomic, inputToken.address);
   const available = active && foreground && walletAvailable && !walletSheet.isOpen &&
     balancesResolved && !balancesError && pendingReady && !pendingError && !frozen &&
     !!spendable && BigInt(spendable) > 0n && !tradeInteractionBusy() && phase !== 'picker';
@@ -2277,6 +2314,7 @@ export function useSwapController({
     };
   };
   const balancePercent = (percent: number) => {
+    if (!walletTray && (snapshotRef.current !== snapshot || draftRef.current.inputMint !== inputToken.address)) return;
     if (!walletTray || canStart()) applyPercent(percent);
   };
   const exitDollars = () => {
@@ -2384,7 +2422,7 @@ export function useSwapController({
     reversePair,
     retry,
     retryBalances: async () => {
-      await loadBalances(true);
+      if ((await loadBalances(true)) && phase === 'failed' && balancesError) retry();
     },
     reconcilePending,
     setSlippageMode,

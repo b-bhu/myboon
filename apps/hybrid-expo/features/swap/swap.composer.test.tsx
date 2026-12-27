@@ -1396,6 +1396,25 @@ test('Wallet entry, error and refresh actions do not submit a trade', async () =
   await h.dispose();
 });
 
+test('Wallet presents spendable SOL, keeps gross projection inputs and prioritizes Retry balance', async (t) => {
+  let retries = 0;
+  const state = controller({ amount: '', amountAtomic: null, quote: null, quoteCurrent: false,
+    inputBalanceAtomic: '1000000000' });
+  const h = await renderComposer(state.c, { inWallet: true });
+  t.after(() => h.dispose());
+  const props = h.renderer.root.findByType(h.AssetSwap).props;
+  assert.equal(props.inputBalance, '1000000000');
+  assert.equal(props.eligibleBalanceAtomic, '995000000');
+  assert.match(screenText(h.renderer), /0\.995.*SOL.*available/);
+  const failed = controller({ phase: 'failed', failure: plain('Failure', 'Retry', true),
+    retryBalances: async () => { retries++; }, balancesResolved: false, balancesError: 'Unavailable' });
+  await h.update(failed.c);
+  const action = h.renderer.root.findByProps({ accessibilityLabel: 'Retry balance' });
+  await act(async () => action.props.onPress());
+  assert.equal(retries, 1);
+  assert.equal(h.renderer.root.findAllByType(h.HoldToConfirm).length, 0);
+});
+
 test('Wallet masks empty balance hints, both picker sides and the pair across pending reads', async () => {
   const state = controller({ amount: '', amountAtomic: null, quote: null, quoteCurrent: false });
   const h = await renderComposer(state.c, { inWallet: true, hidden: true });
@@ -1408,7 +1427,7 @@ test('Wallet masks empty balance hints, both picker sides and the pair across pe
   await h.update({ ...state.c, inputBalanceAtomic: '6000000000' });
   assert.doesNotMatch(visible(), /SOL available/);
   await h.update({ ...state.c, inputBalanceAtomic: '6000000000' }, false);
-  assert.match(visible(), /6 SOL available/);
+  assert.match(visible(), /5\.995 SOL available/);
   for (const pickerSide of ['input', 'output']) {
     await h.update({ ...state.c, phase: 'picker', pickerSide });
     assert.equal(h.renderer.root.findByType('InlineTokenPicker' as never).props.hidden, true);

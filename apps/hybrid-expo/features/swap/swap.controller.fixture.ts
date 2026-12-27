@@ -7,6 +7,8 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import { Keypair, TransactionMessage, VersionedTransaction } from '@solana/web3.js';
+import { SpotDataApiClient as LiveSpotClient } from '@myboon/shared/spot';
+import * as confirmIntent from './swap.confirm-intent';
 import * as math from './swap.math';
 import * as pending from './swap.pending';
 import * as core from './swap.controller.core';
@@ -94,6 +96,9 @@ export async function createControllerFixture(
     storageWriteRequest: null as null | (() => Promise<void>),
     balances: { [fixtureSol]: '3000000000', [fixtureUsdc]: '1000000000' } as Record<string, string>,
     balanceError: null as Error | null,
+    /** Set to simulate the transport under the real shared client. */
+    swapFetch: null as typeof fetch | null,
+    balanceState: 'live' as 'live' | 'fresh' | 'stale',
     /** Full balance rows (symbol, decimals, USD value); defaults to mint and amount only. */
     heldTokens: null as null | Record<string, unknown>[],
     balanceRequest: null as null | (() => Promise<Record<string, string>>),
@@ -222,14 +227,20 @@ export async function createControllerFixture(
     }),
   };
   class SpotDataApiClient {
-    clearCache() {}
-    async getWalletBalances() {
+    private client = new LiveSpotClient({ fetch: (...args) => fixture.swapFetch!(...args), maxRetries: 0 });
+    clearCache() { this.client.clearCache(); }
+    async getSwapBalances(wallet: string) {
       calls.balance++;
+      if (fixture.swapFetch) return this.client.getSwapBalances(wallet);
       if (fixture.balanceError) throw fixture.balanceError;
       const values = fixture.balanceRequest ? await fixture.balanceRequest() : fixture.balances;
       return {
+        freshness: { state: fixture.balanceState },
         data: {
-          tokens: fixture.heldTokens ?? Object.entries(values).map(([mint, amount]) => ({ mint, amount })),
+          wallet,
+          tokens: fixture.heldTokens ?? Object.entries(values).map(([mint, amount]) => ({
+            mint, amount, ...tokens.find((token) => token.address === mint),
+          })),
         },
       };
     }
@@ -252,6 +263,7 @@ export async function createControllerFixture(
     },
     '@myboon/shared/spot': { SpotDataApiClient },
     '@/features/swap/swap.api': api,
+    '@/features/swap/swap.confirm-intent': confirmIntent,
     '@/features/swap/swap.math': math,
     '@/features/swap/swap.pending': pending,
     '@/features/swap/swap.controller.core': core,

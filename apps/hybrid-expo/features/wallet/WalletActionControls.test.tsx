@@ -188,7 +188,7 @@ test('hidden Wallet balances and slider geometry stay private through edits, rev
     assert.equal(fill(), 96);
     assert.match(adjustable().accessibilityValue.text, /hidden/i);
     assert.equal(adjustable().accessibilityValue.now, undefined);
-    assert.doesNotMatch(output(), /3000000000|6000000000|2250000000|5250000000|112500000|25\.04|12\.51|0 balance|→/);
+    assert.doesNotMatch(output(), /3000000000|6000000000|2995000000|5995000000|2250000000|5250000000|112500000|25\.04|12\.51|0 balance|→/);
   };
   act(() => slider().findAllByType('View' as never)[0].props.onLayout({ nativeEvent: { layout: { width: 356 } } }));
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 390)); });
@@ -254,7 +254,11 @@ test('hidden Wallet balances and slider geometry stay private through edits, rev
   props.amount = '0.75';
   props.hidden = false;
   act(render);
-  assert.match(output(), /6000000000/);
+  // The Pay hint reserves SOL for fees. The settled projection still starts from gross ownership.
+  assert.match(output(), /5995000000 available/);
+  assert.doesNotMatch(output(), /6000000000 available/);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 390)); });
+  assert.match(output(), /6000000000 → 5250000000/);
   assert.equal(adjustable().accessibilityValue.now, 12.51);
   act(() => tree.unmount());
 });
