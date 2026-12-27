@@ -36,6 +36,8 @@ import type {
 } from '@/features/chain/chain.contract';
 
 export interface ChainSignerResult {
+  /** Undefined until Privy finishes hydration, null after logout. */
+  privyOwner: string | null | undefined;
   signer: Signer | null;
   status: ChainSignerStatus;
   reason: string | null;
@@ -171,6 +173,7 @@ export function useChainSigner(requirement: ChainRequirement): ChainSignerResult
   }, [resolution.status, isSolana, evm, solana, activate]);
 
   return {
+    privyOwner: privy.isReady ? privy.userId : undefined,
     signer,
     status: resolution.status,
     reason: resolution.reason,

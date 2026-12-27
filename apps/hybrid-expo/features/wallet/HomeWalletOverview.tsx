@@ -37,6 +37,7 @@ import { MovePanel } from "@/features/wallet/components/MovePanel";
 import type { MovePrefill } from "@/features/wallet/move-prefill";
 import type { PortfolioBalance } from "./value-history";
 import { PortfolioOverview } from "@/features/wallet/components/PortfolioOverview";
+import type { AssetSelection } from "./components/AssetTray";
 import { useHoldings } from "@/features/wallet/components/Holdings";
 import { useWalletProfileLauncher } from "@/features/perps/profile/launcher";
 
@@ -189,7 +190,11 @@ export function HomeWalletOverview({
   const lastMode = useRef<WalletActionMode>("swap");
   const gripRef = useRef<View>(null);
   const triggerRef = useRef<View | null>(null);
+  const [assetExpanded, setAssetExpanded] = useState(false);
+  const [assetSelection, selectAsset] = useState<AssetSelection | null>(null);
+  const rowTarget = useRef<React.RefObject<View | null> | null>(null);
   const rememberTarget = useCallback((node: View | null) => {
+    rowTarget.current = null;
     triggerRef.current = node;
   }, []);
   const gesture = useRef({ time: 0, y: 0, speed: 0 });
@@ -276,7 +281,7 @@ export function HomeWalletOverview({
   const [swapChartSelection, setSwapChartSelection] = useState<WalletChartSelection | null>(null);
   const [swapKeyboardVisible, setSwapKeyboardVisible] = useState(false);
   const [formEntry, setFormEntry] = useState<"amount" | "recipient" | null>(null);
-  const entry = mode === "send" ? formEntry : mode === "swap" && swapKeyboardVisible ? "amount" : null;
+  const entry = mode === "send" || mode === "move" ? formEntry : mode === "swap" && swapKeyboardVisible ? "amount" : null;
   const entering = entry === "amount";
   const [dismissPicker, setDismissPicker] = useState<(() => void) | null>(null);
   const registerDismiss = useCallback((close: (() => void) | null) => setDismissPicker(() => close), []);
@@ -394,6 +399,10 @@ export function HomeWalletOverview({
         Keyboard.dismiss();
         return true;
       }
+      if (mode === "move" && dismissPicker) {
+        dismissPicker();
+        return true;
+      }
       if (entering) {
         amountFieldRef.current?.blur();
         setFormEntry(null);
@@ -495,10 +504,7 @@ export function HomeWalletOverview({
   const tokenDetailOpen =
     selectedHolding !== null || (appView.selectedApp === "spot" && selectedSpotMint !== null);
 
-  const covered = !!mode || !!appView.selectedApp || tokenDetailOpen;
-  useEffect(() => {
-    onCoverChange?.(covered);
-  }, [onCoverChange, covered]);
+  const actionCovered = !!mode || !!appView.selectedApp || tokenDetailOpen;
   const setRefreshAtTop = useCallback((atTop: boolean) => setRefreshAllowed(atTop), []);
   const setHoldingsPosition = useCallback((atHoldings: boolean) => {
     setHoldingsInView((current) => (current === atHoldings ? current : atHoldings));
@@ -541,10 +547,15 @@ export function HomeWalletOverview({
     identity: JSON.stringify([walletId, walletSessionKey, summaryEvm]),
     active,
     selected: walletSelected,
-    blocked: covered || tradeBusy || !!openApp || !!prefillMint,
+    blocked: actionCovered || !!assetSelection || tradeBusy || !!openApp || !!prefillMint,
     hidden,
     offset: () => portfolioScroll.value - holdingsOffset.value,
     scrollTo: scrollToHolding,
+  });
+  const restoreTarget = useRef({
+    get current() {
+      return rowTarget.current ? rowTarget.current.current ?? profile.heading.current : triggerRef.current ?? gripRef.current;
+    },
   });
   // Header and accessibility actions can scroll without a touch or drag.
   const releaseAnchor = profile.release;
@@ -586,9 +597,23 @@ export function HomeWalletOverview({
     onOpenMove: openMoveWithPrefill,
     onToggle: toggleHoldingsView,
     onToken: openHolding,
+    assetActions: {
+      solanaConnected,
+      selection: assetSelection,
+      select: (next) => {
+        if (!next) setAssetExpanded(false);
+        selectAsset(next);
+      },
+      active: active && walletSelected && !actionCovered && !tradeBusy && !openApp && !prefillMint,
+      owner: JSON.stringify([walletId, walletSessionKey]),
+      swap: setSwapFromSpot,
+      move: openMoveFromHolding,
+      transfer: runSpotAction,
+      rememberLiquidity: profile.rememberLiquidity,
+    },
     renderTokens: (items, open, allocation) => (
       <HeldTokens
-        rememberTarget={rememberTarget}
+        rememberTarget={(ref) => { rowTarget.current = ref; }}
         creditProvided={/coingecko/i.test(holdingsRead.data?.attribution ?? '')}
         allocation={allocation}
         items={items}
@@ -600,6 +625,11 @@ export function HomeWalletOverview({
 
     holdingsInView,
   });
+  const assetTray = holdingsPanel.assetTray;
+  const covered = actionCovered || !!assetTray;
+  useEffect(() => {
+    onCoverChange?.(covered);
+  }, [onCoverChange, covered]);
   const showSolana = solanaConnected && chains.includes("solana");
   useEffect(() => {
     if (!scrollToTopRef) return;
@@ -652,9 +682,9 @@ export function HomeWalletOverview({
           scrollEnabled={active && !tradeBusy && !covered}
           stickyHeaderIndices={[1]}
           pointerEvents={covered ? "none" : "auto"}
-          accessibilityElementsHidden={mode !== null || !!appView.selectedApp || tokenDetailOpen}
+          accessibilityElementsHidden={covered}
           importantForAccessibility={
-            mode !== null || !!appView.selectedApp || tokenDetailOpen ? "no-hide-descendants" : "auto"
+            covered ? "no-hide-descendants" : "auto"
           }
           showsVerticalScrollIndicator={false}
           scrollEventThrottle={16}
@@ -737,9 +767,9 @@ export function HomeWalletOverview({
         collapsable={false}
         style={[styles.actionDock, !active && styles.actionDockInactive, covered && { opacity: 0 }]}
         pointerEvents={pull || !covered ? "auto" : "none"}
-        accessibilityElementsHidden={mode !== null || !!appView.selectedApp || tokenDetailOpen}
+        accessibilityElementsHidden={covered}
         importantForAccessibility={
-          mode !== null || !!appView.selectedApp || tokenDetailOpen ? "no-hide-descendants" : "auto"
+          covered ? "no-hide-descendants" : "auto"
         }
       >
         <Pressable
@@ -793,45 +823,53 @@ export function HomeWalletOverview({
       </View>
       <ActionTray
         walletDock={
-          mode
+          assetTray ? {
+            expanded: assetExpanded,
+            setExpanded: setAssetExpanded,
+            onBack: assetTray.back ?? assetTray.dismiss,
+          } : mode
             ? {
                 expanded,
                 setExpanded,
-                amountForm: mode === "send",
+                amountForm: mode === "send" || mode === "move",
                 pulledHeight: pull ? 105 + pull : undefined,
                 measuredFit,
               }
             : undefined
         }
-        restoreFocusRef={triggerRef.current ? triggerRef : gripRef}
+        restoreFocusRef={restoreTarget.current}
         swap={mode === "swap"}
         entering={entering}
         recipient={entry === "recipient"}
         searching={searching}
         dismissEntry={() => {
+          if (mode === "move" && dismissPicker) return dismissPicker();
           amountFieldRef.current?.blur();
           setFormEntry(null);
           setSwapKeyboardVisible(false);
         }}
-        visible={(mode !== null || selectedHolding !== null) && (active || tradeBusy)}
+        visible={(mode !== null || selectedHolding !== null || !!assetTray) && (active || tradeBusy)}
         title={
-          mode ? `${mode[0].toUpperCase()}${mode.slice(1)}` : (selectedHolding?.symbol ?? "Wallet actions")
+          assetTray ? assetTray.title : mode ? `${mode[0].toUpperCase()}${mode.slice(1)}` : (selectedHolding?.symbol ?? "Wallet actions")
         }
         onDismiss={() => {
-          if (mode === "swap" && dismissPicker) {
+          if ((mode === "swap" || mode === "move") && dismissPicker) {
             if (Keyboard.isVisible()) Keyboard.dismiss();
             else dismissPicker();
             return;
           }
+          if (assetTray) return assetTray.dismiss();
           if (!tradeBusy) {
             setModeState(null);
             setSelectedHoldingKey(null);
           }
         }}
-        locked={tradeBusy && !(mode === "swap" && dismissPicker)}
+        locked={tradeBusy && !((mode === "swap" || mode === "move") && dismissPicker)}
         keyboardHandledByParent
         above={
-          mode === "swap" ? (
+          assetTray ? (
+            assetTray.chart ? <TokenChart adaptive {...assetTray.chart} /> : assetTray.direct ? null : preview
+          ) : mode === "swap" ? (
             swapChartSelection ? (
               <TokenChart adaptive {...swapChartSelection} />
             ) : null
@@ -840,12 +878,12 @@ export function HomeWalletOverview({
           ) : null
         }
         footer={
-          selectedHolding || entry ? undefined : (
+          assetTray ? assetTray.footer : selectedHolding || entry ? undefined : (
             <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={setMode} />
           )
         }
       >
-        {selectedHolding && mode === null ? (
+        {assetTray ? assetTray.body : selectedHolding && mode === null ? (
           <WalletPosition
             solana={solanaAddress}
             mint={selectedHolding.mint}
@@ -889,6 +927,10 @@ export function HomeWalletOverview({
         ) : mode === "move" ? (
           <MovePanel
             key={moveHandoff}
+            active={active}
+            hidden={hidden}
+            onEntryChange={setFormEntry}
+            onPickerDismiss={registerDismiss}
             solanaAddress={chainAddress("solana")}
             evmAddress={summaryEvm}
             onConnect={onConnect}

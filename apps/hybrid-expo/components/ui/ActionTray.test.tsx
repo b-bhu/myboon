@@ -492,3 +492,29 @@ test("Send To field respects floating keyboard insets without double lifting a d
   assert.equal(panel().props.style.paddingBottom, 10);
   act(() => tree.unmount());
 });
+
+test("Asset Back pops liquidity once while a swipe dismisses the entire dock", () => {
+  const l = load();
+  let closed = 0;
+  let popped = 0;
+  let tree!: ReturnType<typeof create>;
+  const render = (detail: boolean) => (
+    <l.Component visible title={detail ? "Meteora" : "USDC"} onDismiss={() => closed++}
+      walletDock={{ expanded: false, setExpanded: () => {}, onBack: detail ? () => popped++ : undefined }} />
+  );
+  act(() => { tree = create(render(true)); });
+  act(() => { l.back?.(); });
+  assert.equal(popped, 1);
+  assert.equal(closed, 0);
+  act(() => { tree.update(render(false)); });
+  act(() => { l.back?.(); });
+  assert.equal(closed, 1);
+  act(() => { tree.update(render(true)); });
+  act(() => {
+    l.pan.onPanResponderGrant();
+    l.pan.onPanResponderRelease({}, { dy: 500, vy: 1 });
+  });
+  assert.equal(closed, 2);
+  assert.equal(popped, 1);
+  act(() => tree.unmount());
+});

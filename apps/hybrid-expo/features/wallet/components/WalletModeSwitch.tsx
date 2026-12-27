@@ -35,11 +35,12 @@ const TOOLTIP_WIDTH = 104;
 export function WalletModeSwitch({
   mode,
   locked = false,
-  onSelect, rememberTarget,
+  onSelect, rememberTarget, actions,
 }: {
   mode: WalletActionMode | null;
   /** A pending composer locks the switch ("locked while pending"). */
   locked?: boolean;
+  actions?: readonly WalletActionMode[];
   rememberTarget?: (node: View | null) => void;
   onSelect: (mode: WalletActionMode) => void;
 }) {
@@ -97,16 +98,16 @@ export function WalletModeSwitch({
 
   return (
     <View collapsable={false} style={styles.track}>
-      {WALLET_ACTION_MODES.map((option) => (
+      {WALLET_ACTION_MODES.filter(({ id }) => !actions || actions.includes(id)).map((option) => (
         <Pressable
           key={option.id}
           ref={(node) => { segmentRefs.current[option.id] = node; }}
           onPress={() => handlePress(option.id)}
-          accessibilityRole="tab"
+          accessibilityRole={actions ? "button" : "tab"}
           accessibilityLabel={option.label}
           disabled={locked} accessibilityState={{ disabled:locked, selected: mode === option.id }}
-          accessibilityHint={option.enabled ? mode === option.id ? 'Dismiss this action' : 'Switch to this mode' : 'Coming soon'}
-          style={styles.segment}
+          accessibilityHint={actions ? undefined : option.enabled ? mode === option.id ? 'Dismiss this action' : 'Switch to this mode' : 'Coming soon'}
+          style={[styles.segment, locked && { opacity: 0.55 }]}
         >
           <View style={[styles.icon, mode === option.id && styles.segmentOn]}>
             <MaterialIcons name={MODE_ICONS[option.id]} size={22} color={mode === option.id ? color.navy : color.gold} />
