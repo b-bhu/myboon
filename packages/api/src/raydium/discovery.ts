@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import type { EarnToken, RaydiumDetailResult, RaydiumDiscoveryResult, RaydiumPool } from '@myboon/shared/earn'
 import { capabilities, parseQuery, selectPools, type Query, type Registry } from './query.js'
 import { numericListing, resolvePool, sameIdentity, scan } from './pools.js'
+import { chartQuery, createCharts, type ChartDependencies } from './chart.js'
 import { createActivityRoutes, type ActivityDependencies } from './activity.js'
 
 const freshFor = 30_000
@@ -36,11 +37,15 @@ function retryAt(header: string | null, now: number) {
   return now + freshFor
 }
 
-export type RaydiumDependencies = { activity?: ActivityDependencies }
+export type RaydiumDependencies = {
+  chart?: ChartDependencies
+  activity?: ActivityDependencies
+}
 
 export function createRaydiumRoutes(
   request: typeof fetch, clock: () => number, earnTokens: Registry, dependencies: RaydiumDependencies = {},
 ) {
+  const charts = createCharts(dependencies.chart, clock, freshFor, deadline)
   const activity = createActivityRoutes(request, clock, freshPool, dependencies.activity)
   const registry = new Map(earnTokens).set(ray.address, ray)
   const flights = new Map<string, Flight>()
@@ -78,6 +83,7 @@ export function createRaydiumRoutes(
     for (const s of history) {
       if (s.id === id && (!pool || (s.items[0] && !sameIdentity(s.items[0], pool)))) remove(s)
     }
+    charts.reconcile(id, pool)
     activity.reconcile(id, pool)
   }
 
@@ -235,6 +241,19 @@ export function createRaydiumRoutes(
         return c.json({ items: [items[0]], fetchedAt, stale } satisfies RaydiumDetailResult)
       }
       return c.json({ items: items.map(numericListing).filter(Boolean), fetchedAt, stale })
+    } catch {
+      return c.json({ error: 'unavailable' }, 503)
+    }
+  })
+  app.get('/raydium/pools/:address/chart', async c => {
+    const started = clock()
+    const address = c.req.param('address')
+    const query = chartQuery(address, new URL(c.req.url).searchParams)
+    if (!query) return c.json({ error: 'invalid_request' }, 400)
+    try {
+      const chart = await freshPool(address, pool => charts.read(pool, query.series, query.window, started))
+      if (!chart) return c.json({ error: 'not_found' }, 404)
+      return c.json(chart)
     } catch {
       return c.json({ error: 'unavailable' }, 503)
     }
