@@ -1,5 +1,5 @@
 import { phoenixCash } from '../phoenix-cash';
-import {assetOwnership} from '../asset-ownership';
+import {assetOwnership, spotProjection} from '../asset-ownership';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -71,6 +71,9 @@ type PoolReads = {
 
 function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = false) {
   let positionRetries = 0;
+  let tokenRows: Holding[] = [];
+  let values: ReadonlyMap<Holding, string | null> | undefined;
+  let locked = false;
   const calls: { pages: unknown[]; selected: string[]; tokens: number; opened: string[]; toggled: number; releases: number; retries: number; polymarketProps: Record<string, unknown>[]; perpProps: Record<string, unknown>[]; movePrefills: Record<string, unknown>[]; trayProps: Record<string, unknown>[]; assetProps: Record<string, unknown>[] } = {
     pages: [],
     selected: [],
@@ -93,7 +96,7 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
   };
   const mocks: Record<string, unknown> = {
     '../phoenix-cash': { phoenixCash },
-    '../asset-ownership': { assetOwnership: reconcile }, react: React,
+    '../asset-ownership': { assetOwnership: reconcile, spotProjection }, react: React,
     'react-native': native,
     '@expo/vector-icons/MaterialIcons': {default:'MaterialIcon'},
     'react-native-reanimated':{default:{View:'View'},ReduceMotion:{System:0},...Object.fromEntries(['FadeIn','LinearTransition'].map(name=>[name,{duration:()=>({reduceMotion:()=>null})}]))},
@@ -211,7 +214,10 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
     mocks['./AssetHoldings'] = list;
   }
   const loaded = {} as {
-    useHoldings: (props: Record<string, unknown>) => { header: React.ReactNode; body: React.ReactNode };
+    useHoldings: (props: Record<string, unknown>) => {
+      header: React.ReactNode; body: React.ReactNode;
+      spotValues?: ReadonlyMap<Holding, string | null>; spotLocked: boolean;
+    };
   };
   runInNewContext(outputText, { exports: loaded, React, require: (id: string) => mocks[id] });
 
@@ -247,7 +253,8 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
       onSelectApp: (id: string) => calls.opened.push(id),
       onOpenMove: (prefill: Record<string, unknown>) => calls.movePrefills.push(prefill),
       onToggle: () => calls.toggled++,
-      renderTokens: (_items: Holding[], _open:unknown, allocation:unknown) => {
+      renderTokens: (items: Holding[], _open:unknown, allocation:unknown) => {
+        tokenRows = items;
         if (allocation) calls.pages.push(allocation);
         calls.tokens++;
         return React.createElement('Text', null, 'Token list');
@@ -255,6 +262,8 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
       onToken: () => {},
       onFocus: (id: string | null) => calls.selected.push(id ?? ''),
     });
+    values = result.spotValues;
+    locked = result.spotLocked;
     return React.createElement('View', null, result.header, result.body);
   }
 
@@ -266,7 +275,7 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
     const update = (next: Props) => act(() => tree.update(React.createElement(Harness, next)));
     return { tree, update, calls };
   }
-  return { mount, calls, positionRetries: () => positionRetries };
+  return { mount, calls, positionRetries: () => positionRetries, spot: () => ({ tokenRows, values, locked }) };
 }
 
 function textNodes(tree: ReactTestRenderer) {
@@ -980,4 +989,53 @@ test('a late failed retry cannot displace a new owner’s verified split for the
   assert.doesNotMatch(l.output(), /Retry pool|Meteora token details/);
   assert.equal(l.requests.length, 3);
   l.close();
+});
+
+test('expanded Solana and direct detail use the current summary mark in either refresh order', () => {
+  const { mount, spot } = load();
+  const summary = structuredClone(walletSummaryFixture);
+  const mint = 'test-mint';
+  const item = { ...sampleHolding, assetKey: 'solana:spl:' + mint, mint, symbol: 'SAME', valueUsd: '1.01' };
+  const holdings = { asOf: '', gaps: [], partial: false, items: [item] };
+  const token = { mint, balance: 1, symbol: 'SAME', iconUrl: null, priceUsd: 0.99, valueUsd: 0.99 };
+  summary.apps.spot = { status: 'ok', valueUsd: 0.99, summary: { tokenCount: 1, tokens: [token] } };
+  const { tree, update, calls } = mount({ summary, holdings });
+  act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Solana' }).props.onPress());
+  const check = (current: Holding, mark: string | null, disabled = false) => {
+    assert.equal(spot().tokenRows.length, 1);
+    assert.equal(spot().tokenRows[0].valueUsd, mark);
+    assert.equal(spot().values?.get(current), mark);
+    assert.equal(spot().locked, disabled);
+  };
+  check(item, '0.99');
+  update({ summary, holdings, holdingsError: 'offline' });
+  check(item, '0.99', true);
+  assert.ok(textNodes(tree).includes('Solana token details unavailable'));
+  const retry = tree.root.findByProps({ accessibilityLabel: 'Retry holdings' });
+  assert.equal(retry.props.accessibilityRole, 'button');
+  assert.equal(retry.props.accessibilityState.disabled, false);
+  assert.equal(retry.props.disabled, false);
+  act(() => retry.props.onPress());
+  assert.equal(calls.retries, 1);
+  update({ summary, holdings, holdingsLoading: true });
+  check(item, '0.99', true);
+  const newer = { ...item, quantityRaw: '200', valueUsd: '1.98' };
+  const refreshed = { ...holdings, items: [newer] };
+  update({ summary, holdings: refreshed });
+  check(newer, null, true);
+  Object.assign(token, { balance: 2, valueUsd: 2.02 });
+  summary.apps.spot.valueUsd = 2.02;
+  update({ summary, holdings: refreshed });
+  check(newer, '2.02');
+  update({ summary, holdings });
+  check(item, null, true);
+  Object.assign(token, { balance: 1, priceUsd: 0, valueUsd: 0 });
+  summary.apps.spot.valueUsd = 0;
+  update({ summary, holdings });
+  check(item, '0');
+  Object.assign(token, { priceUsd: null, valueUsd: null });
+  update({ summary, holdings });
+  check(item, null);
+  assert.equal(item.valueUsd, '1.01');
+  act(() => tree.unmount());
 });

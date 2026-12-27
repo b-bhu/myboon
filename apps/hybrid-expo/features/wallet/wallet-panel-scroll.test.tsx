@@ -99,6 +99,7 @@ function loadChart() {
 function loadOverview(
   lift: { keyboardLiftPx?: number } = {},
   TokenChartNode: React.ElementType = host("TokenChart"),
+  realPosition = false,
 ) {
   const source = ts.transpileModule(
     readFileSync(new URL("./HomeWalletOverview.tsx", import.meta.url), "utf8"),
@@ -172,6 +173,7 @@ function loadOverview(
   function useHoldings(props: RenderProps) {
     holdingsRenders.push(props);
     return {
+      spotValues: new Map(),
       assetTray: (props.assetActions as RenderProps).active ? sourcePanel.tray : null,
       header: React.createElement(HoldingsHeader, {
         accessibilityRole: "button",
@@ -424,6 +426,25 @@ function loadOverview(
     "@/features/chain/chain.contract": {},
     "@/features/wallet/wallet.types": {},
   };
+  if (realPosition) {
+    const position = ts.transpileModule(
+      readFileSync(new URL("./app-view/WalletPosition.tsx", import.meta.url), "utf8"),
+      { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } },
+    ).outputText;
+    const positionMocks: Record<string, unknown> = {
+      react: React,
+      "react-native": { View, Text },
+      "@/features/swap/useSwapController": { SOL: { address: solMint }, USDC: { address: "USDC" } },
+      "./holding-detail": require("./app-view/holding-detail"),
+      "../components/WalletRead": { Action: "Action", State: () => null, s: {}, useWalletRead: () => ({}) },
+      "../components/HeldTokens": { TokenDetail: "TokenDetail" },
+    };
+    runInNewContext(position, {
+      React,
+      exports: mocks["@/features/wallet/app-view/WalletPosition"],
+      require: (name: string) => positionMocks[name],
+    });
+  }
   runInNewContext(
     source,
     {
@@ -1572,3 +1593,71 @@ test("Move never reuses an action preview after masking or changing deposit acco
   assert.equal(above(), "Scoped · $10");
   await act(async () => tree.unmount());
 });
+
+test("a protocol holding stays selected across repricing but retires on identity loss", () => {
+  const l = loadOverview();
+  const holding = { assetKey: "solana:spl:mint-a", kind: "spl", mint: "mint-a",
+    symbol: "AAA", quantityRaw: "1234", decimals: 3, valueUsd: "1.23" };
+  const render = (extra: RenderProps = {}) => React.createElement(
+    l.Overview, overviewProps(1, { chainAddress: () => "wallet-a", ...extra }),
+  );
+  let tree!: ReactTestRenderer;
+  l.holdingsState.data.items = [holding];
+  act(() => { tree = create(render()); });
+  const visible = () => tree.root.findByType(l.ActionTrayHost).props.visible;
+  const update = (extra: RenderProps = {}) => act(() => tree.update(render(extra)));
+  for (const invalidate of [
+    () => update({ walletSessionKey: "other" }),
+    () => update({ chainAddress: () => "wallet-b" }),
+    () => update({ chainAddress: () => null }),
+    () => { l.holdingsState.data.items = []; update(); },
+    () => { l.holdingsState.data.items = [{ ...holding, decimals: 6 }]; update(); },
+  ]) {
+    act(() => { (l.holdingsRenders.at(-1)!.onToken as (item: object) => void)(holding); });
+    assert.equal(visible(), true);
+    l.holdingsState.data.items = [{ ...holding, valueUsd: "1.25" }];
+    update();
+    assert.equal(visible(), true);
+    invalidate();
+    assert.equal(visible(), false);
+    l.holdingsState.data.items = [holding];
+    update();
+    assert.equal(visible(), false);
+  }
+  act(() => tree.unmount());
+});
+
+const solMint = "So11111111111111111111111111111111111111112";
+
+for (const change of ["removed", "reissued with different decimals"]) {
+  test("protocol detail closes when switched Wrapped SOL is " + change, () => {
+    const l = loadOverview({}, undefined, true);
+    const native = { assetKey: "solana:native", kind: "native", mint: solMint, symbol: "SOL",
+      quantityRaw: "1000000000", decimals: 9 };
+    const wrapped = { ...native, assetKey: "solana:spl:" + solMint, kind: "spl", quantityRaw: "2000000000" };
+    const render = () => React.createElement(l.Overview, overviewProps(1, { chainAddress: () => "owner" }));
+    let tree!: ReactTestRenderer;
+    l.holdingsState.data.items = [native, wrapped];
+    act(() => { tree = create(render()); });
+    const tray = () => tree.root.findByType(l.ActionTrayHost).props.visible;
+    const refresh = (items: unknown[]) => {
+      l.holdingsState.data.items = items;
+      act(() => tree.update(render()));
+    };
+    act(() => { (l.holdingsRenders.at(-1)!.onToken as (item: object) => void)(native); });
+    const detail = () => tree.root.findByType("TokenDetail" as React.ElementType).props.item;
+    assert.equal(detail().assetKey, native.assetKey);
+    const switchToWrapped = tree.root.findByProps({ label: "Wrapped SOL" }).props.onPress;
+    act(() => switchToWrapped());
+    assert.equal(detail().assetKey, wrapped.assetKey);
+    assert.equal(detail().decimals, 9);
+    const move = tree.root.findByProps({ label: "Move" }).props.onPress;
+    refresh(change === "removed" ? [native] : [native, { ...wrapped, decimals: 6 }]);
+    assert.equal(tray(), false);
+    refresh([native, wrapped]);
+    act(() => { switchToWrapped(); move(); });
+    assert.equal(tray(), false);
+    assert.equal(l.moveRenders.length, 0);
+    act(() => tree.unmount());
+  });
+}

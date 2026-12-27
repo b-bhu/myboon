@@ -8,7 +8,7 @@ import Motion, {
   useReducedMotion,
 } from 'react-native-reanimated';
 import { phoenixCash } from '../phoenix-cash';
-import { assetOwnership } from '../asset-ownership';
+import { assetOwnership, spotProjection } from '../asset-ownership';
 import type { WalletProfileLauncher } from '@/features/perps/profile/launcher';
 import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Pressable, Text, View, StyleSheet } from 'react-native';
@@ -213,6 +213,8 @@ export function useHoldings(props: Props) {
   }, [focus, lens]);
   const apps = summary?.apps;
   const lines = summary ? appSummaryLines(summary) : {};
+  const spot = lens === 'protocol' ? spotProjection(apps?.spot, holdings) : null;
+  const tokens = spot && Array.from(spot.values, ([item, valueUsd]) => ({ ...item, valueUsd }));
   const spotCount = holdings?.items.length ?? apps?.spot.summary?.tokenCount ?? 0;
   const previewCount = (props.viewport ?? 0) >= 586 ? 2 : (props.viewport ?? 0) >= 482 ? 1 : 0;
   function previewRows(id: Id): Preview[] {
@@ -253,7 +255,7 @@ export function useHoldings(props: Props) {
         if (status) notices.push(`${names[id]} ${status[0].toLowerCase()}${status.slice(1)}`);
       }
       const unknown =
-        id === 'spot' && spotCount > 0 && !app?.valueUsd && !holdings?.items.some((i) => i.valueUsd !== null);
+        id === 'spot' && spotCount > 0 && !app?.valueUsd && !(tokens ?? holdings?.items)?.some((i) => i.valueUsd !== null);
       const value = app?.status === 'ok' && !unknown ? app.valueUsd : null;
       const text = resolving
         ? 'Resolving…'
@@ -555,7 +557,7 @@ export function useHoldings(props: Props) {
           !hidden &&
           id === 'spot' &&
           (holdings && renderTokens ? (
-            renderTokens(holdings.items, props.onToken)
+            renderTokens(tokens ?? [], props.onToken)
           ) : (
             <Text style={h.note}>Token details unavailable</Text>
           ))}
@@ -735,7 +737,12 @@ export function useHoldings(props: Props) {
       )}
     </Motion.View>
   );
-  return { header, body, assetTray, clearPin: pinned && highlight && !hidden ? () => pin(null) : undefined };
+  return {
+    header, body, assetTray,
+    spotValues: spot?.values,
+    spotLocked: stale.has('spot') || refreshing.has('spot') || !!spot?.mismatch || apps?.spot.status !== 'ok',
+    clearPin: pinned && highlight && !hidden ? () => pin(null) : undefined,
+  };
 }
 const styles = StyleSheet.create({
   profileLink: { maxWidth: '100%', minHeight: 44, justifyContent: 'center' },

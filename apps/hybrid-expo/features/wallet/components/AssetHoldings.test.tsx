@@ -105,7 +105,7 @@ type Input = {
   deposit?: string | null;
 };
 
-function load(initial: Input = {}) {
+function load(initial: Input = {}, protocol = false) {
   const routes: { params: { positionAddress: string; poolAddress: string; action: string } }[] = [];
   const moves: { from?: string }[] = [];
   const wallets: Holding[] = [];
@@ -183,7 +183,7 @@ function load(initial: Input = {}) {
   moduleAt('../app-view/HoldingCards');
   moduleAt('./WalletModeSwitch');
   const { HeldTokens } = (mocks['../components/HeldTokens'] = moduleAt('./HeldTokens'));
-  moduleAt('../app-view/WalletPosition');
+  const { WalletPosition } = moduleAt('../app-view/WalletPosition');
   const { AssetHoldings } = moduleAt('./AssetHoldings');
   const useTray = moduleAt('./AssetTray').useAssetTray as typeof useAssetTray;
   let tray: ReturnType<typeof useAssetTray>['tray'] = null;
@@ -230,6 +230,22 @@ function load(initial: Input = {}) {
       retry: () => retries++,
     });
     tray = panel.tray;
+    if (protocol) {
+      const { values, mismatch } = ownership.spotProjection(snapshot.apps.spot, data);
+      return React.createElement(
+        'View',
+        null,
+        React.createElement(HeldTokens as React.ComponentType<Record<string, unknown>>, {
+          items: Array.from(values, ([item, valueUsd]) => ({ ...item, valueUsd })),
+          open: () => {}, hidden, summary: snapshot,
+        }),
+        React.createElement(WalletPosition as React.ComponentType<Record<string, unknown>>, {
+          solana: owner, mint, assetKey: wallet.assetKey, holdings: data,
+          hidden, displayValues: values, actionsLocked: mismatch || stale.has('spot'),
+          onMove: (item: Holding) => wallets.push(item),
+        }),
+      );
+    }
     return React.createElement(
       'View',
       null,
@@ -612,4 +628,77 @@ test('direct SOL detail offers Move only for an unambiguous native holding', () 
   assert.ok(l.find('Meteora') && !l.find('Move') && !l.find('Swap'));
   l.press('Receive');
   assert.equal(l.transfers.length, 3);
+});
+
+function markedSnapshot(mark: number | null = 125.28) {
+  const snapshot = only('spot');
+  snapshot.apps.spot.valueUsd = mark;
+  snapshot.apps.spot.summary = {tokenCount: 1, tokens: [
+    {mint, symbol: 'USDC', balance: 125.28, priceUsd: mark === null ? null : 1, valueUsd: mark, iconUrl: null},
+  ]};
+  return snapshot;
+}
+
+test('one current Wallet mark survives detail and refresh', () => {
+  const h = load({snapshot: markedSnapshot(), items: [{...wallet, valueUsd: '125.26'}]});
+  h.press('USDC');
+  const values = () => h.tree.root.findAllByType('RollingNumber' as never)
+    .map(n => [n.props.value, n.props.accessibilityLabel]);
+  const both = (mark: string) => [[mark, 'USDC '+mark], [mark, 'USDC '+mark]];
+  assert.deepEqual(values(), both('$125.28'));
+  h.update({snapshot: markedSnapshot(null)});
+  assert.deepEqual(values(), both('Unpriced'));
+  act(() => h.tree.unmount());
+});
+
+test('expanded Solana filters and sorts by reconciled price and hands the untouched holding to Move', () => {
+  const item = { ...wallet, valueUsd: '0.62' };
+  const h = load({ snapshot: markedSnapshot(), items: [item] }, true);
+  const values = () => h.tree.root.findAllByType('RollingNumber' as never)
+    .map(n => [n.props.value, n.props.accessibilityLabel]);
+  const both = (mark: string) => [[mark, 'USDC ' + mark], [mark, 'USDC ' + mark]];
+  assert.deepEqual(values(), both('$125.28'));
+  const old = h.button('Move').props.onPress;
+  const second = { ...item, mint: 'other', assetKey: 'solana:spl:other', symbol: 'SECOND', valueUsd: '300' };
+  const snapshot = markedSnapshot();
+  snapshot.apps.spot.valueUsd = 127.28;
+  snapshot.apps.spot.summary!.tokenCount = 2;
+  snapshot.apps.spot.summary!.tokens.unshift({
+    mint: second.mint, symbol: second.symbol, balance: 125.28, priceUsd: 0.016, valueUsd: 2, iconUrl: null,
+  });
+  h.update({ snapshot, items: [second, item] });
+  assert.deepEqual(values().map(v => v[1]), ['USDC $125.28', 'SECOND $2.00', 'USDC $125.28']);
+  h.update({ snapshot: markedSnapshot(0) });
+  assert.deepEqual(values(), [['$0.00', 'USDC $0.00']]);
+  h.press('Show tokens under $1');
+  assert.deepEqual(values(), both('$0.00'));
+  h.update({ snapshot: markedSnapshot(null) });
+  assert.deepEqual(values(), both('Unpriced'));
+  h.update({ hidden: true });
+  assert.deepEqual(values(), Array(2).fill(['••••', 'Hidden value']));
+  h.update({ stale: ['spot'] });
+  act(() => { old(); h.button('Move').props.onPress(); });
+  assert.equal(h.wallets.length, 0);
+  h.update({});
+  h.press('Move');
+  assert.equal(h.wallets[0], item);
+  assert.equal(item.valueUsd, '0.62');
+  act(() => h.tree.unmount());
+});
+
+test('a grouped token keeps its Wallet mark and raw prefill separate from the whole asset', () => {
+  const snapshot = structuredClone(summary);
+  snapshot.apps.spot = markedSnapshot().apps.spot;
+  const item = { ...wallet, valueUsd: '125.26' };
+  const h = load({snapshot, items: [item]});
+  h.press('USDC');
+  assert.match(h.output(), /445.28 USDC.*\$445.28.*Wallet.*125.28 USDC.*\$125.28/);
+  const old = h.button('Move').props.onPress;
+  h.update({ items: [{ ...item, valueUsd: '125.24' }] });
+  act(() => old());
+  assert.equal(h.wallets.length, 0);
+  h.update({});
+  h.press('Move');
+  assert.equal(h.wallets[0], item);
+  act(() => h.tree.unmount());
 });

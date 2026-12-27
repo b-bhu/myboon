@@ -199,6 +199,7 @@ export function useAssetTray(props: Props) {
           mint={wallet.mint}
           assetKey={wallet.assetKey}
           holdings={{ ...holdings, items: [wallet] }}
+          displayValues={new Map([[wallet, item.valueUsd]])}
           hidden={hidden}
           busy={!state?.enabled}
           onSwap={walletAction('swap')}
