@@ -79,8 +79,6 @@ describe('findFundedDormantChains — the detection branch table', () => {
   });
 
   it('treats a null balance as unknown, not as funds', () => {
-    // Null means no balance source resolved. Prompting on an unknown would fire
-    // on every EVM-dormant user until a client-side EVM balance source lands.
     assert.deepEqual(findFundedDormantChains([fundedDormant({ balanceUsd: null })]), []);
   });
 
@@ -164,9 +162,7 @@ describe('the invariant: normal deferred provisioning never fires the check', ()
     assert.deepEqual(findFundedDormantChains(after), []);
   });
 
-  it('cannot flag EVM today — no client-side EVM balance source exists (#261)', () => {
-    // Even fully provisioned and dormant, EVM's balance is null, so it is
-    // reported as unknown rather than as a fabricated zero or a false positive.
+  it('leaves a provisioned dormant EVM wallet alone until its cash resolves', () => {
     const observations = observeChains({
       activation: EMPTY_ACTIVATION,
       provisioned: { solana: false, evm: true },
@@ -240,6 +236,10 @@ describe('reportFundedDormantChains — observability', () => {
         { chain: 'evm', address: EVM_ADDRESS, balanceUsd: 2 },
       ]);
       assert.equal(warn.mock.callCount(), 2);
+      const [, evm] = warn.mock.calls[1].arguments as [string, Record<string, unknown>];
+      assert.equal(evm.chain, 'evm');
+      assert.ok(!('balanceUsd' in evm));
+      assert.ok(!('address' in evm));
     } finally {
       warn.mock.restore();
     }

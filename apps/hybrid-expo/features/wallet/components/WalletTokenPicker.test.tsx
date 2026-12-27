@@ -158,11 +158,12 @@ function load() {
         }),
       );
     });
-  const rerender = (chartToken: SwapToken = A) =>
+  const rerender = (chartToken: SwapToken = A, hidden = false) =>
     act(() => {
       tree.update(
         React.createElement(loaded.WalletTokenPicker, {
           controller,
+          hidden,
           chartToken,
           onPreview: (token: SwapToken) => previews.push(token.address),
         }),
@@ -289,4 +290,39 @@ test('Pay and Receive pills expose their own eligible sets', () => {
     picker.tree().root.findAllByProps({ accessibilityLabel: 'CCC, Gamma Asset, mint mint-c' }).length,
     0,
   );
+});
+
+test('picker conceals held amounts in both searches and pages, preserving mint identity and flags', () => {
+  const p = load();
+  const c = p.controller;
+  const output = () => JSON.stringify(p.tree().toJSON());
+  p.mount();
+  assert.match(output(), /2000000000/);
+  c.tokenQuery = c.tokenResultsFor = 'AAA';
+  p.rerender(A, true);
+  assert.doesNotMatch(output(), /1000000|2000000000/);
+  assert.match(output(), /••••/);
+  assert.match(output(), /⚠/);
+  assert.ok(p.token(A.address));
+  assert.ok(p.token(B.address));
+  c.tokenResults = [{ ...B, address: 'remote', name: 'Public name', balanceAtomic: undefined }];
+  p.rerender(A, true);
+  assert.match(output(), /Public name/);
+  assert.doesNotMatch(output(), /1000000|2000000000/);
+  c.pickerSide = 'input';
+  c.inputToken = A;
+  c.outputToken = OTHER;
+  c.heldTokens = [...c.heldTokens, ...Array.from({ length: 22 }, (_, i) =>
+    ({ ...A, address: 'more-' + i, balanceAtomic: '7777777' }))];
+  p.rerender(A, true);
+  const more = p.tree().root.findAllByType('Pressable' as never)
+    .find((n) => n.findAllByType('Text' as never).some((t) => t.children.includes('More tokens')));
+  assert.ok(more);
+  act(() => more.props.onPress());
+  assert.match(output(), /more-21/);
+  assert.doesNotMatch(output(), /1000000|2000000000|7777777/);
+  p.rerender(A, false);
+  assert.match(output(), /7777777/);
+  assert.equal(p.tree().root.findByType('TextInput' as never).props.value, 'AAA');
+  act(() => p.tree().unmount());
 });
