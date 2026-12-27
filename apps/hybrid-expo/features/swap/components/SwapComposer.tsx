@@ -337,7 +337,10 @@ export function SwapComposer({
   const rateText = (() => { const text = exchangeRate(order, c.inputToken, c.outputToken); return text === 'Unavailable' ? '—' : text; })();
   // A number from an older quote stays visible, dimmed, until the new quote lands.
   const factsDimmed = !!order && !c.quoteCurrent;
+  const frozen = inWallet && c.solDollars !== undefined && !!c.priceIssue;
+  const recoverPrice = frozen && !c.interactionBusy && phase !== 'confirmed';
   const canSwipe =
+    !frozen &&
     (!inWallet || (!sizing && !c.quoteRefreshing && !c.quoteError && !c.wallet.isPreparing &&
       c.balancesResolved && !c.balancesError)) &&
     active &&
@@ -569,7 +572,34 @@ export function SwapComposer({
       style={inWallet ? { minHeight: primaryHeight } : styles.sliderRow}
     >
       {!!notice && <Text style={[styles.warning, { textAlign: 'center', paddingBottom: 4 }]}>{notice}</Text>}
-      {showSwipe && (!inWallet || !pickerOpen || (!!order && c.quoteCurrent)) ? (
+      {recoverPrice ? (
+        <View style={{ gap: 2 }}>
+          <Text accessibilityLiveRegion="polite" style={{ textAlign: 'center', color: color.text }}>
+            {c.priceIssue === 'loading' ? 'Refreshing SOL price…' :
+              c.priceIssue === 'expired' ? 'SOL price expired' : 'SOL price unavailable'}
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {[
+              { label: 'Refresh price', action: c.refreshPrice },
+              { label: 'Use SOL', action: c.toggleDollars },
+            ].map(({ label, action }) => (
+              <Pressable
+                key={label}
+                accessibilityRole="button"
+                accessibilityLabel={label}
+                accessibilityState={{ disabled: !action }}
+                disabled={!action}
+                onPress={action}
+                style={{ flex: 1, minHeight: 44, justifyContent: 'center', backgroundColor: '#0A4A60', borderRadius: 22 }}
+              >
+                <Text style={{ textAlign: 'center', fontWeight: '600', color: action ? color.gold : color.dim }}>
+                  {label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : showSwipe && (!inWallet || !pickerOpen || (!!order && c.quoteCurrent)) ? (
         inWallet ? (
           <WalletSwapHold
             key={canSwipe ? intentKey : 'disabled'}
@@ -687,6 +717,9 @@ export function SwapComposer({
       returnFrom={returnFrom.current}
       onRestoreSizing={c.restoreSizing}
       dollars={c.solDollars}
+      usdTyped={c.usdTyped}
+      priceIssue={c.priceIssue}
+      onRefreshPrice={c.refreshPrice}
       onCurrency={c.toggleDollars}
       onSizing={setSizing}
       inputToken={c.inputToken}
@@ -744,7 +777,7 @@ export function SwapComposer({
       }}
       footer={inWallet ? null : slider}
     >
-      {(!inWallet || !hideSecondary || noRoute) && facts}
+      {!recoverPrice && (!inWallet || !hideSecondary || noRoute) && facts}
       {detailsToggle}
     </AssetSwap>
   );
