@@ -440,7 +440,7 @@ export function useHoldings(props: Props) {
             <Text style={h.note}>Token details unavailable</Text>
           ))}
         {id === 'polymarket' && !!evm && (
-          <PolymarketAppView compact onCompactLoading={setCompactLoading} solana={solana} evm={evm} onOpenMove={onOpenMove} />
+          <PolymarketAppView compact suspended={props.ordersOpen} onCompactLoading={setCompactLoading} solana={solana} evm={evm} onOpenMove={onOpenMove} />
         )}
         {id === 'phoenix' && (
           solana && props.assetActions.solanaConnected ? (

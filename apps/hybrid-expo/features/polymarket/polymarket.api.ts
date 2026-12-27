@@ -7,7 +7,6 @@ import { POLYMARKET_BUILDER_CODE } from './polymarket.signing';
 import { withdrawalImpactError } from './withdraw-impact';
 import {
   mapSdkPosition,
-  mergeHeldPositions,
   sumReadyToCollect,
   summarizeHeldPositions,
   walkAllPages,
@@ -639,6 +638,9 @@ export interface PortfolioData {
   } | null;
   summary: {
     openPositions: number;
+    /** Present on snapshots with separately verified live and settled lists. */
+    openValue?: number;
+    collectibleCount?: number;
     totalPnl: number;
     cashOutNow?: number;
     readyToCollect?: number;
@@ -799,7 +801,69 @@ export async function fetchActivity(client: SecureClient): Promise<ActivityItem[
   return activities.map(mapSdkActivity);
 }
 
+// The SDK's OPEN filter is inclusive. The row, not the page, identifies a
+// winner. Reject inconsistent reads before the legacy mapper can turn a
+// missing number into zero or a duplicate can hide a conflicting row.
+function verifiedHoldings(wallet: string, open: Position[], redeemable: Position[]) {
+  const byAsset = new Map<string, Position>();
+  const invalid = () => new Error('Could not verify Polymarket positions');
+  const decimal = (value: unknown) =>
+    typeof value === 'string' && /^-?(?:\d+\.?\d*|\.\d+)$/.test(value) && Number.isFinite(Number(value));
+  const price = (value: unknown) => decimal(value) && Number(value) >= 0 && Number(value) <= 1;
+  function include(row: Position, winnersOnly: boolean) {
+    const settled = row.status === PositionStatus.Redeemable && row.redeemable === true;
+    const live = row.status === PositionStatus.Open && row.redeemable === false;
+    if ((!settled && (!live || winnersOnly)) ||
+      !wallet || row.wallet?.toLowerCase() !== wallet.toLowerCase() ||
+      !row.assetId?.trim() || !row.conditionId?.trim() ||
+      !decimal(row.currentSize) || Number(row.currentSize) <= 0 ||
+      !decimal(row.currentValue) || Number(row.currentValue) < 0 ||
+      !price(row.currentPrice) || !price(row.avgPrice) ||
+      !decimal(row.unrealizedPnl) || !decimal(row.percentPnl)) throw invalid();
+
+    const previous = byAsset.get(row.assetId);
+    if (!previous) {
+      byAsset.set(row.assetId, row);
+      return;
+    }
+    if (previous.conditionId !== row.conditionId || previous.status !== row.status ||
+      previous.negativeRisk !== row.negativeRisk ||
+      (previous.outcome != null && row.outcome != null && previous.outcome !== row.outcome) ||
+      (previous.outcomeIndex != null && row.outcomeIndex != null && previous.outcomeIndex !== row.outcomeIndex) ||
+      Number(previous.currentSize) !== Number(row.currentSize) ||
+      Number(previous.currentPrice) !== Number(row.currentPrice) ||
+      Number(previous.avgPrice) !== Number(row.avgPrice) ||
+      Number(previous.currentValue) !== Number(row.currentValue) ||
+      Number(previous.unrealizedPnl) !== Number(row.unrealizedPnl) ||
+      Number(previous.percentPnl) !== Number(row.percentPnl)) throw invalid();
+    // Metadata is optional on either walk. Retain it for display and for
+    // comparing later copies, even when the first page omitted the outcome.
+    byAsset.set(row.assetId, {
+      ...previous,
+      title: previous.title ?? row.title,
+      slug: previous.slug ?? row.slug,
+      eventSlug: previous.eventSlug ?? row.eventSlug,
+      outcome: previous.outcome ?? row.outcome,
+      outcomeIndex: previous.outcomeIndex ?? row.outcomeIndex,
+    });
+  }
+  open.forEach(row => include(row, false));
+  redeemable.forEach(row => include(row, true));
+
+  const held: PortfolioPosition[] = [];
+  const live: PortfolioPosition[] = [];
+  const winners: PortfolioPosition[] = [];
+  for (const row of byAsset.values()) {
+    const position = mapSdkPosition(row);
+    held.push(position);
+    if (row.status === PositionStatus.Open) live.push(position);
+    else if (position.currentValue >= 0.01) winners.push(position);
+  }
+  return { held, live, winners };
+}
+
 export async function fetchPortfolio(client: SecureClient): Promise<PortfolioData> {
+  const wallet = client.account.wallet;
   const [openPage, redeemablePage, sdkClosed, value, activities, profile, recentTrades] = await Promise.all([
     walkAllPages(client.listPositions({ status: PositionStatus.Open })),
     walkAllPages(client.listPositions({ status: PositionStatus.Redeemable })),
@@ -809,27 +873,18 @@ export async function fetchPortfolio(client: SecureClient): Promise<PortfolioDat
     client.fetchPublicProfile({ address: client.account.wallet }),
     fetchRecentAccountTrades(client),
   ]);
-  // Old v1 GET /positions returned every held position (redeemable rows
-  // included); v2 needs the OPEN + REDEEMABLE union, deduped by assetId (#426).
-  // Summary totals are computed over every walked page (bounded by a 20-page
-  // ceiling per status, flagged totalsPartial when hit), while the returned
-  // lists stay capped (#445).
-  const merged = mergeHeldPositions(openPage.items, redeemablePage.items).map(mapSdkPosition);
-  const positions = merged.slice(0, HELD_POSITIONS_CAP);
-  const settled = new Set(redeemablePage.items.map(position => position.assetId));
-  const openOutcomes = openPage.items.filter(position => !settled.has(position.assetId))
-    .slice(0, HELD_POSITIONS_CAP).map(mapSdkPosition);
-  const redeemablePositions = redeemablePage.items
-    .slice(0, REDEEMABLE_POSITIONS_CAP)
-    .map(mapSdkPosition)
-    .filter((position) => position.currentValue >= 0.01);
+  if (client.account.wallet !== wallet) throw new Error('Polymarket account changed');
+  const { held, live, winners } = verifiedHoldings(wallet, openPage.items, redeemablePage.items);
+  const positions = held.slice(0, HELD_POSITIONS_CAP);
+  const openOutcomes = live.slice(0, HELD_POSITIONS_CAP);
+  const redeemablePositions = winners.slice(0, REDEEMABLE_POSITIONS_CAP);
   const closedPositions = sdkClosed.map(mapSdkClosedPosition);
   const activity = activities.map(mapSdkActivity);
   // Old v1 summary formulas, applied to the deduped held-position union.
-  const heldSummary = summarizeHeldPositions(merged, openPage.partial || redeemablePage.partial);
+  const heldSummary = summarizeHeldPositions(held, openPage.partial || redeemablePage.partial);
   // Summed over every walked redeemable page, not just the first 50 rows kept
   // in redeemablePositions; rows below $0.01 are excluded either way (#445).
-  const readyToCollect = sumReadyToCollect(redeemablePage.items.map(mapSdkPosition));
+  const readyToCollect = sumReadyToCollect(winners);
   const totalRealizedPnl = closedPositions.reduce((sum, position) => sum + position.realizedPnl, 0);
   const totalCollected = activity
     .filter((entry) => entry.type === 'REDEEM')
@@ -837,7 +892,7 @@ export async function fetchPortfolio(client: SecureClient): Promise<PortfolioDat
 
   return {
     address: client.account.wallet,
-    portfolioValue: numberOrZero(value.value),
+    portfolioValue: toNumber(value.value),
     positions,
     openOutcomes,
     redeemablePositions,
@@ -851,7 +906,9 @@ export async function fetchPortfolio(client: SecureClient): Promise<PortfolioDat
       xUsername: profile.xUsername ?? null,
     } : null,
     summary: {
-      openPositions: heldSummary.openPositions,
+      openPositions: live.length,
+      openValue: live.reduce((sum, position) => sum + position.currentValue, 0),
+      collectibleCount: winners.length,
       totalPnl: heldSummary.totalPnl,
       cashOutNow: heldSummary.cashOutNow,
       readyToCollect,
@@ -861,7 +918,7 @@ export async function fetchPortfolio(client: SecureClient): Promise<PortfolioDat
       closedPickCount: closedPositions.length,
       activityCount: activity.length,
       hasActivity: activity.length > 0,
-      hasAnyPicks: merged.length + closedPositions.length > 0,
+      hasAnyPicks: held.length + closedPositions.length > 0,
       totalCollected,
       totalRealizedPnl,
     },

@@ -5,7 +5,7 @@ import { URL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import React from 'react';
 import ts from 'typescript';
-import type { OpenOrder } from '@/features/polymarket/polymarket.api';
+import type { OpenOrder, PortfolioPosition, PortfolioData } from '@/features/polymarket/polymarket.api';
 
 const require = createRequire(import.meta.url);
 type Props = Record<string, unknown>;
@@ -20,11 +20,16 @@ const waiting: OpenOrder = {
 
 // Mount the shell, venue, tab builders and accessible tab controls together.
 // Stub account reads, native hosts and all operations that require a wallet.
-export function polymarketView() {
+export function polymarketView(realPositions = false) {
   const bars: string[] = [];
   const bodies: string[] = [];
   const markets: string[] = [];
+  const intervals = new Map<number, () => void>();
+  const operations: string[] = [];
   const data = {
+    client: { account: { wallet: 'deposit' } },
+    readPositions: async (): Promise<PortfolioData> => { throw new Error('No fixture'); },
+    quoted: [] as string[],
     account: 'ready', orders: [waiting], loading: false, error: null as string | null, reads: 0,
     deposit: 'deposit', settings: false, refreshing: false,
   };
@@ -33,11 +38,12 @@ export function polymarketView() {
   const mocks: Props = {
     react: React,
     'react-native': {
+      useWindowDimensions: () => ({ width: 360, fontScale: 1 }), Modal: 'Modal',
       Text: 'Text', View: 'View', Pressable: 'Pressable', ScrollView: 'ScrollView',
       RefreshControl: 'RefreshControl', ActivityIndicator: 'Spinner', StyleSheet: { create: (v: unknown) => v },
     },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0 }) },
-    'expo-router': { useRouter: () => ({ push: (href: string) => markets.push(href) }) },
+    'expo-router': { useFocusEffect() {}, useRouter: () => ({ push: (href: string) => markets.push(href) }) },
     '@expo/vector-icons/MaterialIcons': { default: 'Icon' },
     '@/components/AppTopBar': { AppTopBarIconButton: 'Gear' },
     '@/theme': { semantic: { background: {}, text: {}, border: {}, sentiment: {} }, tokens: { colors: {} } },
@@ -54,8 +60,8 @@ export function polymarketView() {
     '@/hooks/usePolymarketWallet': {
       usePolymarketWallet: () => ({
         signer: { descriptor: { address: 'owner' } }, isReady: data.account === 'ready',
-        polygonAddress: 'owner', tradingAddress: data.deposit, client: { account: { wallet: data.deposit } },
-        disable: forbidden,
+        polygonAddress: 'owner', tradingAddress: data.deposit, client: realPositions ? data.client : { account: { wallet: data.deposit } },
+        canSignLocally: true, disable: forbidden, enable: forbidden,
       }),
     },
     '@/features/portfolio/polymarket/usePolymarketAccountSetup': {
@@ -63,7 +69,7 @@ export function polymarketView() {
     },
     '@/features/portfolio/polymarket/usePolymarketPortfolioData': {
       usePolymarketPortfolioData: () => ({
-        portfolioLoading: data.loading, cashBalance: 100, openOrders: data.orders,
+        positionsFresh: !data.error, portfolioLoading: data.loading, cashBalance: 100, openOrders: data.orders,
         activityFreshness: { loading: data.refreshing, stale: !!data.error || data.refreshing, error: data.error },
         loadPortfolio: async () => { data.reads++; },
         portfolio: {
@@ -120,7 +126,39 @@ export function polymarketView() {
       return React.createElement(tabs.PortfolioTabBody, props);
     },
   };
+  if (realPositions) {
+    mocks['@/features/polymarket/polymarket.api'] = {
+      fetchPortfolio: () => data.readPositions(),
+      fetchOpenOrders: async () => data.orders,
+      fetchClobBalance: async () => ({ balance: 3 }),
+      redeemPosition: async () => { operations.push('collect'); return { ok: true }; },
+      placeBet: async () => { operations.push('sell'); return { success: true }; },
+    };
+    mocks['@/features/polymarket/redeemErrors'] = { logRedeemError: forbidden };
+    mocks['@/features/polymarket/positionSellQuotes'] = {
+      usePositionSellQuotes(rows: PortfolioPosition[]) {
+        data.quoted = rows.map(row => row.asset);
+        const quotes = Object.fromEntries(rows.map(row => [
+          [row.conditionId, row.outcomeIndex, row.asset].join(':'),
+          { asset: row.asset, executable: true, bestBid: 0.4, limitPrice: 0.4, estimatedProceeds: 1.6 },
+        ]));
+        return { quotes, booksByAsset: {} };
+      },
+    };
+    mocks['@/hooks/useFocusedAppStateInterval'] = {
+      useFocusedAppStateInterval: (cb: () => void, ms: number) => intervals.set(ms, cb),
+    };
+    mocks['@/features/polymarket/usePolymarketUserStream'] = { usePolymarketUserStream: empty };
+    mocks['@/features/polymarket/portfolio/profile-store'] = compile('../../polymarket/portfolio/profile-store.ts');
+    for (const hook of ['usePolymarketPortfolioData', 'usePolymarketCashOut']) {
+      mocks['@/features/portfolio/polymarket/' + hook] = compile('../../portfolio/polymarket/' + hook + '.ts');
+    }
+    mocks['@/components/ui/RangeIndicator'] = { default: 'Range' };
+    mocks['./holding-bars'] = require('./holding-bars');
+    mocks['./HoldingCards'] = compile('./HoldingCards.tsx');
+    mocks['./OutcomeCards'] = compile('./OutcomeCards.tsx');
+  }
   const venue = compile('./PolymarketAppView.tsx');
   mocks['./PolymarketAppView'] = venue;
-  return { AppView: compile('./AppView.tsx').AppView, PolymarketAppView: venue.PolymarketAppView, data, bars, bodies, markets };
+  return { AppView: compile('./AppView.tsx').AppView, PolymarketAppView: venue.PolymarketAppView, data, bars, bodies, markets, intervals, operations };
 }
