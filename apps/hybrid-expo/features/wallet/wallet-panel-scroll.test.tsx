@@ -454,6 +454,7 @@ function loadOverview(
         useMeteoraPoolsMeta: () => ({}), useMeteoraSplitDetails: () => ({ meta: {} }),
       },
       "../app-view/HoldingCards": { h: {}, usd: String, Link: "Link" },
+      "../app-view/PolymarketAppView": { PolymarketAppView: "CompactPolymarket" },
       "./AssetTray": { useAssetTray: () => ({ tray: null }) },
       "./AssetHoldings": {
         AssetHoldings: ({ profile }: RenderProps) => React.createElement("LongList", { profile, style: { height: 1400 } }),
@@ -1640,6 +1641,49 @@ function mountWallet(extra: RenderProps = {}) {
     close: () => act(() => tree.unmount()),
   };
 }
+
+test("Polymarket Orders restores the expanded protocol across deposit setup but not account replacement", () => {
+  const l = loadOverview();
+  l.mountHoldings();
+  const poly = polymarketView();
+  l.venue.AppView = poly.AppView;
+  let tree!: ReactTestRenderer;
+  const render = (summaryEvm: string | null, walletSessionKey = "session-a") => React.createElement(
+    l.Overview, overviewProps(1, {
+      chainAddress: (chain: string) => chain === "solana" ? walletSummaryFixture.solana : "owner",
+      walletSummary: { summary: walletSummaryFixture, loading: false, retry() {} },
+      summaryEvm, walletSessionKey,
+    }),
+  );
+  const button = (verb: string) => tree.root.findByProps({ accessibilityLabel: verb + " Polymarket" });
+  const open = () => act(() => tree.root.findByProps({ children: "Open Polymarket · Orders ↗" }).props.press());
+  const back = () => act(() => { assert.ok(l.pressBack()); });
+  const verifyExpanded = () => {
+    assert.ok(button("Collapse"));
+    assert.equal(tree.root.findByType("CompactPolymarket" as never).props.compact, true);
+  };
+  act(() => { tree = create(render(null)); });
+  act(() => button("Expand").props.onPress());
+  open();
+  act(() => tree.update(render("deposit")));
+  assert.equal(poly.bodies.at(-1), "orders");
+  back();
+  verifyExpanded();
+  open();
+  act(() => tree.update(render("DEPOSIT")));
+  act(() => tree.root.findByProps({ accessibilityLabel: "Back to Portfolio" }).props.onPress());
+  verifyExpanded();
+  open();
+  act(() => tree.update(render("new-deposit")));
+  assert.ok(button("Expand"));
+  assert.equal(tree.root.findAllByProps({ testID: "polymarket-app-view" }).length, 0);
+  act(() => button("Expand").props.onPress());
+  open();
+  act(() => tree.update(render("new-deposit", "session-b")));
+  assert.ok(button("Expand"));
+  assert.equal(tree.root.findAllByProps({ testID: "polymarket-app-view" }).length, 0);
+  act(() => tree.unmount());
+});
 
 test("Polymarket Orders intent survives setup and applies once per opening through the actual venue", () => {
   const l = loadOverview();

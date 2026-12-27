@@ -62,6 +62,7 @@ type Props = {
   onLensChange?: () => void;
   revealRow?: (top: number) => void;
   reset?: boolean;
+  ordersOpen?: boolean;
   resolving?: boolean;
   sources?: import('../wallet.types').WalletSourcesState;
   solana: string | null;
@@ -162,12 +163,17 @@ export function useHoldings(props: Props) {
     active && !hidden && lens === 'protocol' && expanded === 'meteora'
       ? (lp.positions ?? []).map((position) => position.poolAddress) : [],
   );
-  const identity = JSON.stringify([solana, evm]);
+  const identity = JSON.stringify([solana, evm?.toLowerCase()]);
+  const previousIdentity = useRef(identity);
   useEffect(() => {
-    expand(null);
+    if (identity === previousIdentity.current) return;
+    previousIdentity.current = identity;
+    // The controller keeps this visit alive through deposit setup and retires
+    // it on owner, session or resolved wallet replacement.
+    expand(row => props.ordersOpen && row === 'polymarket' ? row : null);
     setLens('protocol');
     setPage(initialPage);
-  }, [identity]);
+  }, [identity, props.ordersOpen]);
   useEffect(() => {
     if (props.reset) {
       expand(null);

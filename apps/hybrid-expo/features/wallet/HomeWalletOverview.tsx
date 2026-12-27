@@ -337,6 +337,7 @@ export function HomeWalletOverview({
     },
     revealRow: (y) => jumpTo(holdingsOffset.value + y),
     reset: controller.replaced || profile.abandoned || (!active && !tradeBusy && !profile.preserve),
+    ordersOpen: controller.surface.kind === "app" && controller.surface.polymarketTab === "orders",
     resolving,
     sources: walletSources,
     solana: solanaAddress,
