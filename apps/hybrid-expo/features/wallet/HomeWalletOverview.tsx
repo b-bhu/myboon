@@ -26,8 +26,8 @@ import { ReceivePanel } from "@/features/wallet/components/ReceivePanel";
 import { WalletNotConnectedPanel } from "@/features/wallet/components/WalletNotConnectedPanel";
 import { SendPanel } from "@/features/wallet/components/SendPanel";
 import { MovePanel } from "@/features/wallet/components/MovePanel";
-import type { PortfolioBalance } from "./value-history";
-import { PortfolioOverview } from "@/features/wallet/components/PortfolioOverview";
+import { balanceCoverage, type PortfolioBalance } from "./value-history";
+import { PortfolioOverview, UnpricedHoldings } from "@/features/wallet/components/PortfolioOverview";
 import { useHoldings } from "@/features/wallet/components/Holdings";
 
 import { useWalletRead } from "@/features/wallet/components/WalletRead";
@@ -198,6 +198,10 @@ export function HomeWalletOverview({
     `${solanaAddress ?? ""}|${summaryEvm ?? ""}`,
     active && solanaAddress ? "/wallet/holdings?" + new URLSearchParams({ solana: solanaAddress }) : null,
   );
+  const coverage = balanceCoverage(walletTotals.totalUsd, walletSources, holdingsRead.data, {
+    summary: portfolioSummary,
+    detailError: holdingsRead.error,
+  });
 
   const owner = JSON.stringify([solanaAddress, chainAddress("evm"), walletSessionKey]);
   const account = JSON.stringify([owner, summaryEvm]);
@@ -425,11 +429,10 @@ export function HomeWalletOverview({
             active={active}
             hidden={hidden}
             toggle={onToggleHidden}
-            summary={portfolioSummary}
+            coverage={coverage}
             scroll={portfolioScroll}
             legacyFunded={legacyFunded}
             resolving={resolving}
-            totals={walletTotals}
             walletSources={walletSources}
             summaryLoading={walletSummary.loading}
             holdings={holdingsRead}
@@ -459,6 +462,7 @@ export function HomeWalletOverview({
           </View>
           <View aria-hidden={covered} style={{ paddingBottom: 16 }}>
             {holdingsPanel.body}
+            {!hidden && coverage.hasUnpriced && <UnpricedHoldings coverage={coverage} />}
           </View>
           {chainAddress("solana") ? (
             <Pressable
