@@ -989,7 +989,7 @@ function MoveComposer({
   return (
     <View testID="move-panel">
       <WalletAmountForm
-        editor={editor}
+        onKey={(key) => editor.current?.pressKey(key)}
         editing={editing}
         picker={
           picker &&
