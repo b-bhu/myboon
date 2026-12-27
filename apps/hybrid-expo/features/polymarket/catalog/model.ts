@@ -83,6 +83,22 @@ export type Fixture = {
   volume: number;
 };
 
+// A refreshed SDK response can reorder markets. Keep team and draw selection
+// indices consistent between the feed and the corresponding detail.
+export function sortMoneylines(lines: Market[], title: string) {
+  const draw = lines.find(m => label(m) === 'Draw');
+  // Titles may include a prefix such as "Test Match: Australia vs New Zealand".
+  const position = (m: Market) => {
+    const index = title.indexOf(label(m));
+    return index < 0 ? Infinity : index;
+  };
+  lines.sort((a, b) => position(a) - position(b) || a.id.localeCompare(b.id));
+  if (draw && lines.length === 3) {
+    lines.splice(lines.indexOf(draw), 1);
+    lines.splice(1, 0, draw);
+  }
+}
+
 export function fixtures(markets: Market[], teams: Team[]): Fixture[] {
   const result = new Map<string, Fixture>();
   for (const m of markets) {
@@ -106,10 +122,7 @@ export function fixtures(markets: Market[], teams: Team[]): Fixture[] {
       row.volume += Number(m.metrics.volume ?? 0);
     }
   }
-  for (const row of result.values()) {
-    const order = (m: Market) => (label(m) === 'Draw' ? 1 : row.title.startsWith(label(m)) ? 0 : 2);
-    row.lines.sort((a, b) => order(a) - order(b));
-  }
+  for (const row of result.values()) sortMoneylines(row.lines, row.title);
   return Array.from(result.values()).sort((a, b) => a.start - b.start);
 }
 

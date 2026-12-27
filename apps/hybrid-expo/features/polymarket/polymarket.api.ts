@@ -1,30 +1,20 @@
 import type {
   EventContext,
   EventOutcomeMarket,
-  FeedItem,
-  FeedItemBinary,
-  FeedItemMatch,
   FeedItemStatus,
   FeedTeam,
-  FeedOutcome,
-  FeedResponse,
-  GeopoliticsMarket,
   GeopoliticsMarketDetail,
   LivePrice,
-  PolymarketSport,
   PriceHistory,
   PricePoint,
-  SportMarket,
   SportMarketDetail,
-  SportOutcome,
   SportOutcomeDetail,
-  TrendingMarket,
 } from '@/features/polymarket/polymarket.types';
 import { OrderResponseErrorCode, OrderSide, OrderType, PositionStatus } from '@polymarket/client';
 import { fetchBalanceAllowance, fetchTransaction } from '@polymarket/client/actions';
-import type { SecureClient, TransactionHandle } from '@polymarket/client';
-import type { Activity, Position } from '@polymarket/client';
+import type { Activity, Position, SecureClient, TransactionHandle } from '@polymarket/client';
 import { resolveApiBaseUrl, fetchWithTimeout } from '@/lib/api';
+import { fetchCricketDetail } from './catalog/cricket';
 import { normalizePolymarketError } from './polymarket.errors';
 import { POLYMARKET_BUILDER_CODE } from './polymarket.signing';
 import { withdrawalImpactError } from './withdraw-impact';
@@ -74,71 +64,6 @@ export interface PolymarketOperationMeta {
   status?: PolymarketOperationStatus;
   userMessage?: string;
   code?: string;
-}
-
-function mapGeopoliticsMarket(row: unknown): GeopoliticsMarket | null {
-  if (!row || typeof row !== 'object') return null;
-  const market = row as Record<string, unknown>;
-
-  const slug = typeof market.slug === 'string' ? market.slug : null;
-  const question = typeof market.question === 'string' ? market.question : null;
-  if (!slug || !question) return null;
-
-  return {
-    slug,
-    question,
-    category: 'geopolitics',
-    conditionId: typeof market.conditionId === 'string' ? market.conditionId : null,
-    clobTokenIds: toStringArray(market.clobTokenIds),
-    yesPrice: toNumber(market.yesPrice),
-    noPrice: toNumber(market.noPrice),
-    volume24h: toNumber(market.volume24h),
-    liquidity: toNumber(market.liquidityNum ?? market.liquidity),
-    endDate: typeof market.endDate === 'string' ? market.endDate : null,
-    active: typeof market.active === 'boolean' ? market.active : null,
-    image: typeof market.image === 'string' ? market.image : null,
-  };
-}
-
-function mapSportOutcome(row: unknown): SportOutcome | null {
-  if (!row || typeof row !== 'object') return null;
-  const outcome = row as Record<string, unknown>;
-  const label = typeof outcome.label === 'string' ? outcome.label : null;
-  if (!label) return null;
-
-  return {
-    label,
-    price: toNumber(outcome.price),
-    conditionId: typeof outcome.conditionId === 'string' ? outcome.conditionId : null,
-    clobTokenIds: toStringArray(outcome.clobTokenIds),
-  };
-}
-
-function mapSportMarket(row: unknown): SportMarket | null {
-  if (!row || typeof row !== 'object') return null;
-  const market = row as Record<string, unknown>;
-
-  const slug = typeof market.slug === 'string' ? market.slug : null;
-  const title = typeof market.title === 'string' ? market.title : null;
-  const sport = market.sport === 'epl' || market.sport === 'ucl' ? market.sport : null;
-  if (!slug || !title || !sport) return null;
-
-  const outcomesRaw = Array.isArray(market.outcomes) ? market.outcomes : [];
-  const outcomes = outcomesRaw.map(mapSportOutcome).filter((outcome): outcome is SportOutcome => outcome !== null);
-
-  return {
-    slug,
-    title,
-    sport,
-    startDate: typeof market.startDate === 'string' ? market.startDate : null,
-    endDate: typeof market.endDate === 'string' ? market.endDate : null,
-    image: typeof market.image === 'string' ? market.image : null,
-    active: typeof market.active === 'boolean' ? market.active : null,
-    volume24h: toNumber(market.volume24h),
-    liquidity: toNumber(market.liquidity),
-    negRisk: market.negRisk === true,
-    outcomes,
-  };
 }
 
 function mapEventOutcome(row: unknown): EventOutcomeMarket | null {
@@ -309,54 +234,6 @@ async function getJson(path: string, signal?: AbortSignal): Promise<unknown> {
   return response.json();
 }
 
-/**
- * @deprecated Use fetchFeaturedMarkets() instead. This endpoint returns the old per-category
- * curated markets list and will be removed once all screens migrate to the unified feed.
- */
-export async function fetchCuratedMarkets(): Promise<GeopoliticsMarket[]> {
-  const payload = await getJson('/polymarket/markets');
-  if (!Array.isArray(payload)) throw new Error('Invalid markets response');
-
-  return payload
-    .map(mapGeopoliticsMarket)
-    .filter((market): market is GeopoliticsMarket => market !== null);
-}
-
-/**
- * @deprecated Use fetchFeaturedMarkets() instead. This endpoint returns sport-specific markets
- * and will be removed once all screens migrate to the unified feed.
- */
-export async function fetchSportsMarkets(sport: PolymarketSport): Promise<SportMarket[]> {
-  const payload = await getJson(`/polymarket/sports/${sport}`);
-  if (!Array.isArray(payload)) throw new Error('Invalid sports response');
-
-  return payload
-    .map(mapSportMarket)
-    .filter((market): market is SportMarket => market !== null);
-}
-
-const SLUG_BLOCKLIST = ['halftime', 'exact-score'];
-
-function isBlockedSlug(slug: string): boolean {
-  return SLUG_BLOCKLIST.some((term) => slug.includes(term));
-}
-
-function mapFeedOutcome(raw: unknown): FeedOutcome | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const o = raw as Record<string, unknown>;
-  const label = typeof o.label === 'string' ? o.label : null;
-  const price = toNumber(o.price);
-  if (!label || price === null) return null;
-  return {
-    label,
-    price,
-    conditionId: typeof o.conditionId === 'string' ? o.conditionId : undefined,
-    clobTokenIds: Array.isArray(o.clobTokenIds)
-      ? (o.clobTokenIds as unknown[]).filter((t): t is string => typeof t === 'string')
-      : undefined,
-  };
-}
-
 function mapFeedTeam(raw: unknown): FeedTeam | null {
   if (!raw || typeof raw !== 'object') return null;
   const team = raw as Record<string, unknown>;
@@ -370,97 +247,6 @@ function mapFeedTeam(raw: unknown): FeedTeam | null {
     color: typeof team.color === 'string' ? team.color : null,
     ordering: typeof team.ordering === 'string' ? team.ordering : null,
   };
-}
-
-function mapFeedItem(raw: unknown): FeedItem | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const item = raw as Record<string, unknown>;
-
-  const type = item.type;
-  const slug = typeof item.slug === 'string' ? item.slug : null;
-  if (!slug || isBlockedSlug(slug)) return null;
-
-  const title = typeof item.title === 'string' ? item.title : typeof item.question === 'string' ? item.question : null;
-  if (!title) return null;
-
-  const category = typeof item.category === 'string' ? item.category : 'other';
-  const tags = Array.isArray(item.tags)
-    ? (item.tags as unknown[]).filter((t): t is string => typeof t === 'string')
-    : [];
-  const status = typeof item.status === 'string' ? (item.status as FeedItemMatch['status']) : 'n/a';
-  const image = typeof item.image === 'string' ? item.image : null;
-  const active = item.active === true;
-  const volume = toNumber(item.volume) ?? 0;
-  const endDate = typeof item.endDate === 'string' ? item.endDate : null;
-
-  const outcomesRaw = Array.isArray(item.outcomes) ? item.outcomes : [];
-  const outcomes = outcomesRaw.map(mapFeedOutcome).filter((o): o is FeedOutcome => o !== null);
-  const teamsRaw = Array.isArray(item.teams) ? item.teams : [];
-  const teams = teamsRaw.map(mapFeedTeam).filter((team): team is FeedTeam => team !== null);
-
-  if (type === 'match') {
-    const sport = typeof item.sport === 'string' ? item.sport : null;
-    if (!sport) return null;
-    const result: FeedItemMatch = {
-      type: 'match',
-      slug,
-      title,
-      category,
-      sport,
-      tags,
-      status,
-      gameStartTime: typeof item.gameStartTime === 'string' && item.gameStartTime !== '' ? item.gameStartTime : null,
-      startDate: typeof item.startDate === 'string' && item.startDate !== '' ? item.startDate : null,
-      endDate,
-      image,
-      active,
-      volume,
-      teams,
-      outcomes,
-    };
-    return result;
-  }
-
-  if (type === 'binary') {
-    const price = toNumber(item.price) ?? toNumber(item.yesPrice) ?? 0;
-    const clobTokenIds = Array.isArray(item.clobTokenIds)
-      ? (item.clobTokenIds as unknown[]).filter((t): t is string => typeof t === 'string')
-      : undefined;
-    const result: FeedItemBinary = {
-      type: 'binary',
-      slug,
-      title,
-      category,
-      tags,
-      status,
-      image,
-      active,
-      volume,
-      price,
-      endDate,
-      outcomes,
-      clobTokenIds,
-    };
-    return result;
-  }
-
-  return null;
-}
-
-/** Fetch the published, dashboard-controlled Polymarket collection. */
-export async function fetchFeaturedMarkets(): Promise<FeedResponse> {
-  const payload = await getJson('/polymarket/collections/featured');
-  if (!payload || typeof payload !== 'object') throw new Error('Invalid feed response');
-  const p = payload as Record<string, unknown>;
-
-  const rawItems = Array.isArray(p.items) ? p.items : [];
-  const items = rawItems.map(mapFeedItem).filter((item): item is FeedItem => item !== null);
-
-  const categories = Array.isArray(p.categories)
-    ? (p.categories as unknown[]).filter((c): c is string => typeof c === 'string')
-    : [];
-
-  return { items, categories };
 }
 
 // --- One Tap Up/Down (Polymarket redesign PRD §2) ---
@@ -505,17 +291,6 @@ export interface UpDownRounds {
   eth: { hourly: UpDownRound | null; daily: UpDownRound | null };
 }
 
-export async function fetchUpDownRounds(): Promise<UpDownRounds> {
-  const payload = await getJson('/polymarket/updown');
-  if (!payload || typeof payload !== 'object') throw new Error('Invalid updown response');
-  const p = payload as Record<string, unknown>;
-  function bucket(row: unknown): UpDownRounds['btc'] {
-    const r = (row ?? {}) as Record<string, unknown>;
-    return { hourly: (r.hourly as UpDownRound | null) ?? null, daily: (r.daily as UpDownRound | null) ?? null };
-  }
-  return { btc: bucket(p.btc), eth: bucket(p.eth) };
-}
-
 export interface UpDownHistoryPoint {
   t: number;
   p: number;
@@ -535,37 +310,8 @@ export interface UpDownHistory {
   currentPrice: number | null;
 }
 
-export async function fetchUpDownHistory(
-  asset: UpDownRound['asset'],
-  duration: UpDownRound['duration'],
-): Promise<UpDownHistory> {
-  const payload = await getJson(`/polymarket/updown/${asset}/${duration}/history`);
-  if (!payload || typeof payload !== 'object') throw new Error('Invalid updown history response');
-  const p = payload as Record<string, unknown>;
-  const points = Array.isArray(p.points)
-    ? p.points.flatMap((row): UpDownHistoryPoint[] => {
-        if (!row || typeof row !== 'object') return [];
-        const point = row as Record<string, unknown>;
-        const t = toNumber(point.t);
-        const price = toNumber(point.p);
-        return t !== null && price !== null ? [{ t, p: price }] : [];
-      })
-    : [];
-  return {
-    source: typeof p.source === 'string' ? p.source : '',
-    symbol: typeof p.symbol === 'string' ? p.symbol : '',
-    interval: typeof p.interval === 'string' ? p.interval : '',
-    points,
-    asset,
-    duration,
-    slug: typeof p.slug === 'string' ? p.slug : '',
-    startDate: typeof p.startDate === 'string' ? p.startDate : '',
-    endDate: typeof p.endDate === 'string' ? p.endDate : '',
-    priceToBeat: toNumber(p.priceToBeat),
-    currentPrice: toNumber(p.currentPrice),
-  };
-}
-
+export { fetchFeaturedMarkets } from './catalog/feed';
+export { fetchUpDownRounds, fetchUpDownHistory } from './catalog/crypto';
 export {
   fetchPolymarketSearch,
   type PolymarketSearchEvent,
@@ -582,35 +328,11 @@ export async function fetchCuratedMarketDetail(slug: string): Promise<Geopolitic
 }
 
 export async function fetchSportMarketDetail(sport: string, slug: string): Promise<SportMarketDetail> {
+  if (sport === 'cricket') return fetchCricketDetail(slug);
   const payload = await getJson(`/polymarket/sports/${sport}/${encodeURIComponent(slug)}`);
   const detail = mapSportMarketDetail(payload);
   if (!detail) throw new Error('Invalid sport detail response');
   return detail;
-}
-
-function mapTrendingMarket(row: unknown): TrendingMarket | null {
-  if (!row || typeof row !== 'object') return null;
-  const m = row as Record<string, unknown>;
-  const slug = typeof m.slug === 'string' ? m.slug : null;
-  const question = typeof m.question === 'string' ? m.question : null;
-  if (!slug || !question) return null;
-  return {
-    slug,
-    question,
-    category: typeof m.category === 'string' ? m.category : 'geopolitics',
-    yesPrice: toNumber(m.yesPrice),
-    noPrice: toNumber(m.noPrice),
-    volume24h: toNumber(m.volume24h),
-    endDate: typeof m.endDate === 'string' ? m.endDate : null,
-    active: typeof m.active === 'boolean' ? m.active : null,
-    image: typeof m.image === 'string' ? m.image : null,
-  };
-}
-
-export async function fetchTrendingMarkets(limit = 10): Promise<TrendingMarket[]> {
-  const payload = await getJson(`/polymarket/trending?limit=${limit}`);
-  if (!Array.isArray(payload)) throw new Error('Invalid trending response');
-  return payload.map(mapTrendingMarket).filter((m): m is TrendingMarket => m !== null);
 }
 
 export async function fetchMarketPrice(slug: string): Promise<LivePrice> {
