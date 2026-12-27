@@ -6,10 +6,8 @@ import { amount, canEditPosition } from '../../perps/profile/model';
 // subaccount out of URLs. A deep link cannot supply an order or its prices.
 type Target = { owner: string; key: string; position: WalletPerpPositionDetail };
 let pending: Target | undefined;
-let nextKey = 0;
 
-export function requestPositionEditor(owner: string, position: WalletPerpPositionDetail) {
-  const key = String(++nextKey);
+export function requestPositionEditor(owner: string, position: WalletPerpPositionDetail, key: string) {
   pending = { owner, key, position };
   return key;
 }

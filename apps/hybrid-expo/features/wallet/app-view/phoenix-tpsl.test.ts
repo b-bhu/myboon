@@ -19,7 +19,7 @@ for (const side of ['long', 'short'] as const) {
       traderPdaIndex: 0,
       traderSubaccountIndex: long ? 0 : 2,
     } as WalletPerpPositionDetail;
-    const key = requestPositionEditor('A', target);
+    const key = requestPositionEditor('A', target, 'navigation-id');
     const current = positions.find((p) => p.long === long)!;
     assert.equal(walletEditorPosition('A', key, positions), current);
     assert.equal(walletEditorPosition('B', key, positions), undefined);
@@ -54,7 +54,7 @@ test('partial or attached protection stays in Wallet single-order cancellation',
       size: 2,
       traderPdaIndex: 0,
       traderSubaccountIndex: 2,
-    } as WalletPerpPositionDetail);
+    } as WalletPerpPositionDetail, 'partial-id');
     assert.equal(walletEditorPosition('A', key, current), undefined);
     clearPositionEditor(key);
   }

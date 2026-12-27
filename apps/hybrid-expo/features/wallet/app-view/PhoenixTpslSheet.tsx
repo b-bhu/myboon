@@ -1,3 +1,4 @@
+import { randomUUID } from 'expo-crypto';
 import { useEffect, useRef } from 'react';
 import { useIsFocused } from '@react-navigation/native';
 import { useRouter } from 'expo-router';
@@ -36,7 +37,7 @@ export function PhoenixTpslSheet({
     }
     if (!position || opened.current) return;
     left.current = false;
-    const edit = address ? requestPositionEditor(address, position) : '';
+    const edit = address ? requestPositionEditor(address, position, randomUUID()) : '';
     opened.current = edit || 'profile';
     router.push({ pathname: '/markets/phoenix/profile', params: { edit } });
   }, [focused, position, address, router, onClose, onUpdated]);
