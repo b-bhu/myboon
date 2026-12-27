@@ -12,7 +12,7 @@ import {
   View,
   type TextStyle,
 } from 'react-native';
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { AmountInput, WalletDigits, type AmountInputHandle } from '@/components/ui/AmountInput';
 import Motion, {
@@ -32,6 +32,7 @@ import { amountFontSize, formatBalance } from '@/features/swap/swap.display';
 import { formatUsd } from '@/features/swap/swap.format';
 import { useSwapValueAnimation } from '@/features/swap/swap.motion';
 import { swapTheme as color } from '@/features/swap/swap.theme';
+import type { SwapController, SwapSizing } from '@/features/swap/useSwapController';
 import type { SwapSide, SwapToken } from '@/features/swap/swap.types';
 
 // Chrome draws its own focus ring for `outline-style: auto` whatever the width;
@@ -99,7 +100,8 @@ export function AssetSwap({
   onRefreshPrice,
   onCurrency,
   onSizing,
-  onRestoreSizing,
+  sizing,
+  sizingDisabled = false,
   inputToken,
   outputToken,
   amount,
@@ -142,7 +144,8 @@ export function AssetSwap({
   priceIssue?: 'expired' | 'loading' | 'unavailable';
   onRefreshPrice?: () => void;
   onCurrency?: () => void;
-  onRestoreSizing?: (text: string, usd?: string, typed?: boolean) => void;
+  sizing?: SwapController['sizing'];
+  sizingDisabled?: boolean;
   onSizing?: (drag: boolean) => void;
   inputToken: SwapToken;
   outputToken: SwapToken;
@@ -194,10 +197,6 @@ export function AssetSwap({
   // disclose the available balance even when both projected balances are hidden.
   type Choice = { scope: string; percent: number };
   const [choice, setChoice] = useState<Choice | null>(null);
-  const before = useRef<{ amount: string; dollars?: string; typed?: boolean; choice: Choice | null }>({
-    amount: '',
-    choice: null,
-  });
   const scope = JSON.stringify([sizingSession, inputToken.address, outputToken.address, eligibleBalanceAtomic]);
   const usdMode = dollars !== undefined;
   const frozen = usdMode && !!priceIssue;
@@ -247,7 +246,53 @@ export function AssetSwap({
   }, [inputToken.address, outputToken.address, fixed, rowHeight, rotation, offset, amountFocused]);
 
   const [settled, setSettled] = useState('');
-  const [drag, setDrag] = useState(false);
+  const disabled = sizingDisabled || sizing?.available === false || busy || frozen || !connected || !balancesResolved ||
+    !eligibleBalanceAtomic || !/^\d+$/.test(eligibleBalanceAtomic) || BigInt(eligibleBalanceAtomic) === 0n;
+  const owner = useMemo(() => ({ scope, hidden, disabled }), [scope, hidden, disabled]);
+  // Keep the original callbacks live across their own previews, including
+  // the switch from USD to tokens. Every new gesture gets a fresh identity.
+  const [generation, nextGesture] = useState(0);
+  const revision = sizing?.revision;
+  const idle = useMemo(() => ({ owner, amount, dollars, usdTyped, generation, revision }),
+    [owner, amount, dollars, usdTyped, generation, revision]);
+  const active = useRef<{
+    token: typeof idle;
+    controller?: SwapSizing;
+    choice: Choice | null;
+    replaceOnKey: boolean;
+    preview?: string;
+  } | null>(null);
+  const gesture = active.current;
+  const drag = !!gesture && gesture.token.owner === owner && (gesture.controller?.current() ?? true);
+  const token = drag ? gesture.token : idle;
+  const live = useRef<typeof idle | null>(null);
+  useLayoutEffect(() => {
+    live.current = token;
+    if (!drag && active.current) {
+      active.current.controller?.finish();
+      active.current = null;
+      onSizing?.(false);
+    }
+    return () => { live.current = null; };
+  }, [token, drag, onSizing]);
+  useLayoutEffect(() => () => {
+    if (!active.current) return;
+    active.current.controller?.finish();
+    onSizing?.(false);
+  }, [onSizing]);
+  function validSizing(dragging: boolean) {
+    if (disabled || live.current !== token) return false;
+    const run = active.current;
+    if (dragging) return run?.token === token && (run.controller?.current() ?? true);
+    return !run && (sizing?.canStart() ?? true);
+  }
+  function finishSizing() {
+    active.current?.controller?.finish();
+    live.current = null;
+    active.current = null;
+    nextGesture((n) => n + 1);
+    onSizing?.(false);
+  }
   const draft = [inputToken.address, outputToken.address, amount].join('|');
   useEffect(() => {
     if (!fixed || drag) return;
@@ -322,7 +367,7 @@ export function AssetSwap({
     const hasBalance = balanceText !== '' && balanceText !== '—';
     const delta =
       !drag &&
-      (settled === draft || settled === 'slider') &&
+      settled === draft &&
       projected &&
       (isPay ? projected.pay : projected.receive);
     const after =
@@ -643,33 +688,43 @@ export function AssetSwap({
             max={100}
             step={1}
             value={sizePercent}
-            disabled={busy || !balancesResolved || !eligibleBalanceAtomic || eligibleBalanceAtomic === '0'}
+            disabled={disabled}
+            swapSizing={validSizing}
             formatLabel={() => sizeLabel}
             shortcuts={[25, 50, 75, 100].map((value) => ({
               label: value === 100 ? 'Max' : value + '%',
               value,
             }))}
             onStart={() => {
-              replaceOnKey.current = false;
-              before.current = { amount, dollars, typed: usdTyped, choice: requested };
-              setDrag(true);
+              if (!validSizing(false)) return;
+              active.current = {
+                token, controller: sizing?.begin(), choice: requested, replaceOnKey: replaceOnKey.current,
+              };
+              nextGesture((n) => n + 1);
               onSizing?.(true);
             }}
             onChange={(percent) => {
+              const run = active.current;
+              if (!validSizing(!!run) || !Number.isInteger(percent) || percent < 0 || percent > 100) return;
+              replaceOnKey.current = false;
+              if (run?.controller) run.preview = run.controller.preview(percent);
+              else onBalancePercent(percent);
               if (hidden) setChoice({ scope, percent });
-              onBalancePercent(percent);
             }}
             onEnd={() => {
-              setSettled('slider');
-              setDrag(false);
-              onSizing?.(false);
+              if (!validSizing(true)) return;
+              const preview = active.current?.preview;
+              if (preview !== undefined) setSettled([inputToken.address, outputToken.address, preview].join('|'));
+              finishSizing();
             }}
             onCancel={() => {
-              setDrag(false);
-              onSizing?.(false);
-              setChoice(before.current.choice);
-              if (onRestoreSizing) onRestoreSizing(before.current.amount, before.current.dollars, before.current.typed);
-              else onAmount(before.current.amount);
+              const run = active.current;
+              if (!run || !validSizing(true)) return;
+              replaceOnKey.current = run.replaceOnKey;
+              setChoice(run.choice);
+              if (!run.controller) onAmount(run.token.amount);
+              else if (run.preview !== undefined) run.controller.restore();
+              finishSizing();
             }}
           />
         }

@@ -27,6 +27,7 @@ import {
   autoSlippageFloorBps,
   shouldRetrySwapBlock,
 } from '@/features/swap/swap.slippage';
+import { eligibleSwapBalanceAtomic } from '@/features/swap/swap.confirm-intent';
 import { formatTokenAtomic } from '@/features/swap/swap.format';
 import {
   formatAtomicAmount,
@@ -249,6 +250,13 @@ function snapshotOrder<T extends SwapOrderResponse>(order: T): T {
   return { ...order, fees: { ...order.fees }, route: order.route.map((step) => ({ ...step })) };
 }
 
+export interface SwapSizing {
+  current: () => boolean;
+  finish: () => void;
+  preview: (percent: number) => string | undefined;
+  restore: () => void;
+}
+
 export interface SwapController {
   mode: SwapEntryMode;
   wallet: ReturnType<typeof useWallet>;
@@ -287,6 +295,12 @@ export interface SwapController {
   usdTyped?: boolean;
   priceIssue?: PriceIssue;
   refreshPrice?: () => void;
+  sizing?: {
+    available: boolean;
+    revision: number;
+    canStart: () => boolean;
+    begin: () => SwapSizing;
+  };
   restoreSizing?: (amount: string, dollars?: string, typed?: boolean) => void;
   toggleDollars?: () => void;
   editDollars?: (value: string) => void;
@@ -501,6 +515,11 @@ export function useSwapController({
   const [pairReady, setPairReady] = useState(false);
   const preparingReviewRef = useRef(false);
   const preparationSequenceRef = useRef(0);
+  // Even an edit to the same text must retire the previous sizing handlers.
+  const [, refreshSizing] = useState(0);
+  const liveSizing = useRef<object | null>(null);
+  const sizingTurn = useRef<{ owner?: object; revision?: number }>({});
+  const focusEpoch = useRef(0);
   const sessionRef = useRef(createSwapSession());
   const preparedWalletRef = useRef<{ address: string; sessionKey?: string } | null>(null);
   const quoteRef = useRef<SwapOrderResponse | null>(null);
@@ -599,6 +618,7 @@ export function useSwapController({
       if (eligibleQuote.current && !reviewRef.current) setQuoteRefreshKey((n) => n + 1);
       discardReview();
       preparationSequenceRef.current += 1;
+      if (walletTray) refreshSizing((n) => n + 1);
       sessionRef.current = invalidatePreparedSession(sessionRef.current);
       preparedWalletRef.current = null;
       if (forceBoundary) preparingReviewRef.current = false;
@@ -651,7 +671,7 @@ export function useSwapController({
       if (nextPhase && phase !== 'picker') setPhase(nextPhase);
       return true;
     },
-    [discardReview, phase, tradeInteractionBusy],
+    [discardReview, phase, tradeInteractionBusy, walletTray],
   );
 
   const setBalanceWaitCurrent = useCallback((next: SwapBalanceWaitState | null) => {
@@ -983,6 +1003,8 @@ export function useSwapController({
   useEffect(() => {
     if (!walletTray) return;
     const blur = () => {
+      liveSizing.current = null;
+      focusEpoch.current += 1;
       quoteSequence.current += 1;
       setQuoteRefreshKey((n) => n + 1);
       setForeground(false);
@@ -2017,28 +2039,6 @@ export function useSwapController({
     },
     [invalidatePreparedTrade],
   );
-  const balancePercent = useCallback(
-    (percent: number) => {
-      const inputBalanceAtomic = balances[inputToken.address];
-      if (!inputBalanceAtomic) return;
-      const balance = BigInt(inputBalanceAtomic);
-      const spendable =
-        inputToken.address === SOL.address
-          ? balance > SOL_FEE_RESERVE_LAMPORTS
-            ? balance - SOL_FEE_RESERVE_LAMPORTS
-            : 0n
-          : balance;
-      // Max (100) fills the exact spendable balance, so no dust is left behind.
-      setManualAmount(
-        formatAtomicAmount(
-          ((spendable * BigInt(percent)) / 100n).toString(),
-          inputToken.decimals,
-          inputToken.decimals,
-        ),
-      );
-    },
-    [balances, inputToken.address, inputToken.decimals, setManualAmount],
-  );
   // Token search (spec 3.4): the empty query is the Popular list, fetched once;
   // a typed query follows after a short pause. Rows are never cleared, only replaced.
   useEffect(() => {
@@ -2143,6 +2143,66 @@ export function useSwapController({
   const sameForm = () => mountedRef.current && active && foreground && phase !== 'picker' &&
     liveEditor.current.sizingScope === sizingScope;
   const canEdit = () => sameForm() && liveEditor.current === editor;
+  const spendable = eligibleSwapBalanceAtomic(
+    inputBalanceAtomic, inputToken.address, SOL.address, SOL_FEE_RESERVE_LAMPORTS,
+  );
+  const available = active && foreground && walletAvailable && !walletSheet.isOpen &&
+    balancesResolved && !balancesError && pendingReady && !pendingError && !frozen &&
+    !!spendable && BigInt(spendable) > 0n && !tradeInteractionBusy() && phase !== 'picker';
+  // Quotes may refresh during a drag. A change of balance, owner, pair or
+  // availability retires the gesture even if the old values later return.
+  const sizingKey = JSON.stringify([
+    available, focusEpoch.current, formWalletKey, mode, requestedMint, inputToken.address, inputToken.decimals,
+    outputToken.address, outputToken.decimals, spendable,
+  ]);
+  const sizingOwner = useMemo(() => ({ sizingKey }), [sizingKey]);
+  liveSizing.current = sizingOwner;
+  const applyPercent = (percent: number) => {
+    if (!spendable || !Number.isInteger(percent) || percent < 0 || percent > 100) return;
+    const atomic = (BigInt(spendable) * BigInt(percent)) / 100n;
+    const text = formatAtomicAmount(atomic.toString(), inputToken.decimals, inputToken.decimals);
+    setManualAmount(text);
+    return text;
+  };
+  const sizingCurrent = (revision: number) => available && mountedRef.current &&
+    liveSizing.current === sizingOwner && revision === preparationSequenceRef.current &&
+    !tradeInteractionBusy() && !preparingReviewRef.current;
+  // Claim this draft synchronously, before any preview. Releasing an
+  // untouched drag must not revive the callbacks from before it started.
+  const turn = sizingTurn.current;
+  const claimed = turn.owner === sizingOwner && turn.revision === draftRevision;
+  const canStart = () => !claimed && sizingTurn.current === turn &&
+    sizingCurrent(draftRevision) && canEdit() && (!usd || fresh());
+  const begin = (): SwapSizing => {
+    const claim = { owner: sizingOwner, revision: draftRevision };
+    if (canStart()) sizingTurn.current = claim;
+    const current = () => sizingTurn.current === claim && sizingCurrent(claim.revision);
+    const before = reversal.current;
+    return {
+      current,
+      finish: () => {
+        if (!current()) return;
+        sizingTurn.current = {};
+        refreshSizing((n) => n + 1);
+      },
+      preview: (percent) => {
+        if (!current()) return;
+        const text = applyPercent(percent);
+        // Only previews from this gesture may advance its accepted revision.
+        claim.revision = preparationSequenceRef.current;
+        return text;
+      },
+      restore: () => {
+        if (!current()) return;
+        setManualAmount(amount);
+        setUsd(usd);
+        reversal.current = before;
+      },
+    };
+  };
+  const balancePercent = (percent: number) => {
+    if (!walletTray || canStart()) applyPercent(percent);
+  };
   const exitDollars = () => {
     if (!canEdit() || !invalidatePreparedTrade()) return;
     setUsd(undefined);
@@ -2178,10 +2238,9 @@ export function useSwapController({
     balancesError,
     pendingReady,
     pendingError,
+    sizing: walletTray ? { available, revision: draftRevision, canStart, begin } : undefined,
     restoreSizing: (text, value, typed = true) => {
-      // The gesture may retain its original callback while its previews switch
-      // to token units. Restore only within the same owner and pair.
-      if (!sameForm() || !invalidatePreparedTrade()) return;
+      if (walletTray ? !canStart() : !sameForm()) return;
       setManualAmount(text);
       if (solPay && value !== undefined) setUsd({ text: value, typed });
     },

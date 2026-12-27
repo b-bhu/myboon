@@ -715,7 +715,10 @@ export function SwapComposer({
       key={inWallet ? JSON.stringify([active, surfaceKey, c.wallet.sessionKey, c.wallet.address]) : undefined}
       returningSide={returningSide}
       returnFrom={returnFrom.current}
-      onRestoreSizing={c.restoreSizing}
+      sizing={inWallet ? c.sizing : undefined}
+      sizingDisabled={inWallet && (!active || pickerOpen || surface !== null || walletSheet.isOpen ||
+        !c.pendingReady || !!c.pendingError || !!c.balancesError ||
+        c.wallet.isPreparing || c.tradeInteractionBusy)}
       dollars={c.solDollars}
       usdTyped={c.usdTyped}
       priceIssue={c.priceIssue}
