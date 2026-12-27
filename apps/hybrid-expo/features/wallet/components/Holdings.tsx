@@ -91,7 +91,7 @@ type Props = {
   summaryState: UseWalletSummaryResult;
   holdings: WalletHoldings | null;
   hidden: boolean;
-  onSelectApp: (id: Id) => void;
+  onSelectApp: (id: Id, tab?: 'orders') => void;
   onOpenMove: (p: MovePrefill) => void;
   onToggle: () => void;
   renderTokens?: (
@@ -593,7 +593,7 @@ export function useHoldings(props: Props) {
           />
         )}
         {lens === 'protocol' && !hidden && id !== 'phoenix' && (
-          <Link press={() => onSelectApp(id)}>
+          <Link press={() => id === 'polymarket' ? onSelectApp(id, 'orders') : onSelectApp(id)}>
             {'Open ' +
               names[id] +
               (id === 'pacifica'

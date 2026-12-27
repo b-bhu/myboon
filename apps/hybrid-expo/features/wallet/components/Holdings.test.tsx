@@ -250,7 +250,7 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
           ? { asOf: new Date(0).toISOString(), gaps: [], partial: false, items: [] }
           : props.holdings,
       hidden: props.hidden ?? false,
-      onSelectApp: (id: string) => calls.opened.push(id),
+      onSelectApp: (id: string, tab?: string) => calls.opened.push(tab ? id + ':' + tab : id),
       onOpenMove: (prefill: Record<string, unknown>) => calls.movePrefills.push(prefill),
       onToggle: () => calls.toggled++,
       renderTokens: (items: Holding[], _open:unknown, allocation:unknown) => {
@@ -610,15 +610,22 @@ test('identity and hidden-state changes clear expanded and focused content', asy
 
 test('expanded Polymarket protocol mounts the compact portfolio with wallet addresses', () => {
   const { mount, calls } = load();
-  const { tree } = mount({ solana: 'solana-1', evm: 'evm-1' });
+  const { tree, update } = mount({ solana: 'solana-1', evm: 'evm-1' });
   act(() => tree.root.findByProps({ accessibilityLabel: 'Expand Polymarket' }).props.onPress());
   assert.ok(textNodes(tree).includes('Polymarket compact'));
   assert.ok(textNodes(tree).includes('Open Polymarket · Orders ↗'));
+  const link = tree.root.findByProps({ children: 'Open Polymarket · Orders ↗' });
+  act(() => link.props.press());
+  assert.deepEqual(calls.opened, ['polymarket:orders']);
   assert.equal(calls.polymarketProps.length, 1);
   assert.equal(calls.polymarketProps[0].compact, true);
   assert.equal(calls.polymarketProps[0].solana, 'solana-1');
   assert.equal(calls.polymarketProps[0].evm, 'evm-1');
   assert.equal(typeof calls.polymarketProps[0].onOpenMove, 'function');
+  update({ solana: 'solana-1', evm: 'evm-1', hidden: true });
+  assert.ok(!textNodes(tree).includes('Open Polymarket · Orders ↗'));
+  assert.ok(!textNodes(tree).includes('Polymarket compact'));
+  act(() => tree.unmount());
 });
 
 test('expanded Phoenix shows verified cross cash and passes current wallet, stale lock, and Move source', () => {

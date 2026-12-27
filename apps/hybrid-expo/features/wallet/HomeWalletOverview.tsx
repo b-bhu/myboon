@@ -210,7 +210,7 @@ export function HomeWalletOverview({
   }, [holdingsOffset]);
   const controller = useWalletController({
     hidden, offset: () => portfolioScroll.value - holdingsOffset.value, scrollTo: scrollToHolding,
-    owner, account, active, walletSelected, holdings: holdingsRead.data, amountFieldRef,
+    owner, account, deposit: summaryEvm, active, walletSelected, holdings: holdingsRead.data, amountFieldRef,
     prefillMint, onPrefillHandled, openApp, onOpenAppHandled,
   });
   const {
@@ -671,7 +671,9 @@ export function HomeWalletOverview({
       </ActionTray>
       {app && active ? (
         <AppView
+          key={app === "polymarket" ? id : undefined}
           app={app}
+          polymarketTab={controller.polymarketTab}
           solana={chainAddress("solana")}
           evm={summaryEvm}
           onBack={controller.pop}

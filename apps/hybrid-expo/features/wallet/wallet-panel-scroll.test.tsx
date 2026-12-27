@@ -9,6 +9,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { walletSummaryFixture } from "@myboon/shared/wallet-summary";
 import ts from "typescript";
 import { useBalancePrivacy } from "./wallet-visibility";
+import { polymarketView } from "./app-view/polymarket-view.fixture";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
@@ -260,6 +261,7 @@ function loadOverview(
     appViewRenders.push(props);
     return React.createElement("AppView", props);
   }
+  const venue: { AppView: React.ComponentType<RenderProps> } = { AppView: AppViewHost };
   function WalletPositionHost(props: RenderProps) {
     positionRenders.push(props);
     return React.createElement("WalletPosition", props);
@@ -401,8 +403,8 @@ function loadOverview(
       WalletInsights: () => null,
     },
     "@/features/wallet/wallet-mode": { WALLET_ACTION_BODY_HEIGHT: 430 },
-    "@/features/wallet/components/ChainRow": { ChainRow: () => null },
-    "@/features/wallet/components/LegalLinks": { LegalLinks: () => null },
+    "@/features/wallet/components/ChainRow": { ChainRow: host("ChainRow") },
+    "@/features/wallet/components/LegalLinks": { LegalLinks: host("LegalLinks") },
     "@/features/wallet/components/SendPanel": { SendPanel: host("SendPanel") },
     "@/features/wallet/components/MovePanel": { MovePanel },
     "@/features/wallet/components/HeldTokens": { HeldTokens: HeldTokensHost },
@@ -412,7 +414,7 @@ function loadOverview(
     "@/features/wallet/components/PortfolioSection": {
       PortfolioSection: () => null,
     },
-    "@/features/wallet/app-view/AppView": { AppView: AppViewHost },
+    "@/features/wallet/app-view/AppView": venue,
     "@/features/home/open-app-param": require("../home/open-app-param"),
     "./useWalletController": {},
     "@/features/chain/chain.contract": {},
@@ -423,6 +425,8 @@ function loadOverview(
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
   ).outputText, {
     exports: mocks["./useWalletController"],
+    requestAnimationFrame: (fn: () => void) => { frames.add(fn); return fn; },
+    cancelAnimationFrame: (fn: () => void) => frames.delete(fn),
     require: (name: string) => name in mocks ? mocks[name] : require(name),
   });
   if (realPosition) {
@@ -469,6 +473,7 @@ function loadOverview(
     ActionTrayBody,
     TokenChartNode,
     AppViewHost,
+    venue,
     HeldTokensHost,
     overviewRenders,
     sourcePanel,
@@ -1404,6 +1409,109 @@ function mountWallet(extra: RenderProps = {}) {
     close: () => act(() => tree.unmount()),
   };
 }
+
+test("Polymarket Orders intent survives setup and applies once per opening through the actual venue", () => {
+  const l = loadOverview();
+  const poly = polymarketView();
+  l.venue.AppView = poly.AppView;
+  let tree!: ReactTestRenderer;
+  const render = (changes: RenderProps = {}) => React.createElement(l.Overview, overviewProps(1, {
+    chainAddress: (chain: string) => chain === "solana" ? "solana" : "owner",
+    summaryEvm: "deposit", ...changes,
+  }));
+  act(() => { tree = create(render({ summaryEvm: null })); });
+  const update = (changes: RenderProps = {}) => act(() => tree.update(render(changes)));
+  const holdings = () => l.holdingsRenders.at(-1)!;
+  const launch = () => holdings().onSelectApp as (app: string, tab?: "orders") => void;
+  const orders = () => launch()("polymarket", "orders");
+  const active = () => tree.root.findAllByProps({ accessibilityRole: "tab" })
+    .filter(t => t.props.accessibilityState.selected).map(t => t.findAllByType("Text" as never)[0].props.children);
+  const headerBack = () => tree.root.findByProps({ accessibilityLabel: "Back to Portfolio" }).props.onPress();
+  const back = () => act(() => { assert.ok(l.pressBack()); });
+  const retired = launch();
+  poly.data.loading = true;
+  act(() => { orders(); retired("polymarket"); });
+  assert.equal(poly.bars[0], "orders");
+  assert.equal(poly.bodies[0], "orders");
+  act(() => tree.root.findAllByProps({ accessibilityRole: "tab" })[2].props.onPress());
+  poly.data.loading = false;
+  update();
+  update({ summaryEvm: "DEPOSIT" });
+  act(() => { orders(); retired("polymarket", "orders"); });
+  assert.deepEqual(active(), ["History"]);
+  (holdings().profile as { heading: { current: number } }).heading.current = 37;
+  back();
+  l.flush();
+  assert.deepEqual(l.navigation.focus, [37]);
+  act(() => retired("polymarket", "orders"));
+  assert.deepEqual(active(), []);
+  act(orders);
+  assert.deepEqual(active(), ["Orders"]);
+  assert.ok(tree.root.findAllByType("Text" as never).some(node => String(node.props.children).includes("$15.20 reserved")));
+  act(headerBack);
+  l.flush();
+  assert.deepEqual(l.navigation.focus, [37, 37]);
+  act(() => launch()("polymarket"));
+  assert.deepEqual(active(), ["Positions"]);
+  back();
+  act(orders);
+  update({ openApp: "polymarket" });
+  assert.deepEqual(active(), ["Positions"]);
+  back();
+  update({ hidden: true });
+  act(orders);
+  assert.deepEqual(active(), []);
+  assert.equal(tree.root.findAllByProps({ accessibilityLabel: "Back to Portfolio" }).length, 0);
+  update();
+  act(orders);
+  update({ hidden: true });
+  assert.deepEqual(active(), []);
+  update();
+  assert.deepEqual(active(), ["Positions"]);
+  back();
+  act(orders);
+  const beforeReplacement = poly.bodies.length;
+  update({ summaryEvm: "replacement" });
+  assert.equal(poly.bodies.length, beforeReplacement);
+  assert.deepEqual(active(), []);
+  update();
+  act(orders);
+  update({ walletSessionKey: "new-session" });
+  assert.deepEqual(active(), []);
+  update({ active: false });
+  act(orders);
+  update();
+  assert.deepEqual(active(), []);
+  act(() => (holdings().onOpenMove as (prefill: object) => void)({ to: "polymarket" }));
+  act(() => (l.moveRenders.at(-1)!.onBusyChange as (busy: boolean) => void)(true));
+  act(orders);
+  assert.deepEqual(active(), []);
+  assert.equal(tree.root.findByType(l.ActionTrayHost).props.visible, true);
+  act(() => tree.unmount());
+});
+
+test("Pacifica, chain controls and legal links stay reachable without a summary", () => {
+  const disconnect: string[] = [];
+  let connect = 0;
+  const l = mountWallet({
+    chains: ["solana", "evm"], chainAddress: (chain: string) => chain + "-owner",
+    onDisconnectChain: (chain: string) => disconnect.push(chain), onConnect: () => { connect++; },
+  });
+  const rows = l.tree.root.findAllByType("ChainRow" as never);
+  assert.deepEqual(rows.map(r => r.props.address), ["solana-owner", "evm-owner"]);
+  for (const row of rows) row.props.onDisconnect(row.props.chain);
+  assert.deepEqual(disconnect, ["solana", "evm"]);
+  assert.ok(l.tree.root.findByType("LegalLinks" as never));
+  act(() => l.tree.root.findAllByType(l.Pressable)
+    .find(node => node.findAll(child => child.children.includes("Pacifica exits")).length)!.props.onPress());
+  assert.equal(l.tree.root.findByType(l.AppViewHost).props.app, "pacifica");
+  l.back();
+  l.update({ solanaConnected: false, chains: ["evm"], chainAddress: (chain: string) => chain === "evm" ? "evm-owner" : null });
+  act(() => l.tree.root.findByProps({ accessibilityLabel: "Connect Solana wallet" }).props.onPress());
+  assert.equal(connect, 1);
+  assert.equal(l.tree.root.findAllByProps({ children: "Pacifica exits" }).length, 0);
+  l.close();
+});
 
 test("venue reveal respects Wallet privacy through Back, replacement, re-hiding and account changes", () => {
   const l = loadOverview();
