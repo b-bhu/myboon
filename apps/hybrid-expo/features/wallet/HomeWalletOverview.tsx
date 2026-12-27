@@ -363,6 +363,7 @@ export function HomeWalletOverview({
     hidden,
     onSelectApp: (app, tab, link) => { venueReturn.open(app, tab, link); },
     onLiquidity: (link, push) => venueReturn.openLiquidity(link, push),
+    onCashMove: (move, link) => venueReturn.openCashMove(move, link),
     onOpenMove: openMove,
     onToggle: () => {
       venueReturn.release();
@@ -400,7 +401,7 @@ export function HomeWalletOverview({
   const venueReturn = useVenueReturn({
     controller, venue: holdingsPanel.venue,
     liquidityExpanded: holdingsPanel.liquidityExpanded,
-    pending: walletRefreshing || holdingsPanel.venueLoading,
+    isPending: () => walletRefreshing || holdingsPanel.isVenueLoading(),
     scroll: portfolioScroll, heading: holdingsOffset, viewport,
     scrollTo: (y) => accountScrollRef.current?.scrollTo({ y, animated: false }),
   });
@@ -513,6 +514,7 @@ export function HomeWalletOverview({
               refreshing={walletRefreshing}
               onRefresh={() => {
                 if (!controller.currentFrame()) return;
+                if (!covered) releaseVenue();
                 profile.abandonOpening();
                 refreshDetails((n) => n + 1);
                 onWalletRefresh();

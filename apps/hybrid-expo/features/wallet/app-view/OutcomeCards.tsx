@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { View, Text } from 'react-native';
 import RangeIndicator from '@/components/ui/RangeIndicator';
 import { positionKey } from '@/features/portfolio/polymarket/polymarket.format';
@@ -10,6 +10,7 @@ import { probability } from './holding-bars';
 
 type Props = Omit<PolymarketPositionsTabProps, 'onOpenMarket'> & {
   cash: number | null;
+  cashButtonRef?: Ref<View>;
   move: () => void;
   retry: () => void;
   warning: string | null;
@@ -20,6 +21,7 @@ export function OutcomeCards({
   positions,
   redeemablePositions,
   cash,
+  cashButtonRef,
   ready,
   showingLabel,
   sellQuotes,
@@ -57,7 +59,10 @@ export function OutcomeCards({
     <>
       <View style={h.row}>
         <Text style={h.label}>{usd(cash)} pUSD</Text>
-        <Link press={() => { if (live.current === frame && !locked && cash) move(); }} disabled={locked || !cash}>
+        <Link
+          buttonRef={locked || !cash ? undefined : cashButtonRef}
+          press={() => { if (live.current === frame && !locked && cash) move(); }}
+          disabled={locked || !cash}>
           Move
         </Link>
       </View>

@@ -1,26 +1,31 @@
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 import type { View } from 'react-native';
 import { focusOrigin } from '@/features/perps/profile/launcher';
+import type { MovePrefill } from './move-prefill';
 import type { useWalletController } from './useWalletController';
+
+type Opening =
+  | { kind: 'venue' }
+  | { kind: 'position'; id: number }
+  | { kind: 'cash'; openingId: number; deposit: string };
 
 type Visit = {
   app: string;
   link?: RefObject<View | null>;
   pinned: boolean;
   distance?: number;
-  // External position routes leave Portfolio selected while Home is blurred.
-  positionId?: number;
+  opening: Opening;
 };
 
 // The scroll view and its content stay mounted behind the venue. Measure the
 // actual button in content coordinates, independent of the drawer's height.
 export function useVenueReturn({
-  controller, venue, liquidityExpanded, pending, scroll, heading, viewport, scrollTo,
+  controller, venue, liquidityExpanded, isPending, scroll, heading, viewport, scrollTo,
 }: {
   controller: ReturnType<typeof useWalletController>;
   venue: string | null;
   liquidityExpanded: boolean;
-  pending: boolean;
+  isPending: () => boolean;
   scroll: { value: number };
   heading: { value: number };
   viewport: number;
@@ -45,14 +50,20 @@ export function useVenueReturn({
     controller.profile.openLiquidity(() => {
       push(); // A rejected push must not install a return target.
       openingPosition.current = true;
-      rememberOrigin('meteora', link, controller.id);
+      rememberOrigin('meteora', link, { kind: 'position', id: controller.id });
     });
   }
 
-  function rememberOrigin(app: string, link?: Visit['link'], positionId?: number) {
+  function openCashMove(move: MovePrefill, link: RefObject<View | null>) {
+    if (venue !== 'polymarket') return;
+    const opening = controller.openCashMove(move);
+    if (opening) rememberOrigin(venue, link, { kind: 'cash', ...opening });
+  }
+
+  function rememberOrigin(app: string, link?: Visit['link'], opening: Opening = { kind: 'venue' }) {
     const offset = scroll.value;
     const pinned = offset >= heading.value - 1;
-    const origin: Visit = { app, pinned, link, positionId };
+    const origin: Visit = { app, pinned, link, opening };
     visit.current = origin;
     const top = offset + (pinned ? geometry.current.header : 0);
     const button = link?.current;
@@ -83,24 +94,38 @@ export function useVenueReturn({
     }
     const origin = visit.current;
     if (!origin) return;
+    const pending = isPending();
     const returning = controller.surface.kind === 'portfolio';
-    if (origin.positionId !== undefined) {
-      if (!liquidityExpanded || controller.id !== origin.positionId || !returning ||
+    const { opening } = origin;
+    if (opening.kind === 'cash') {
+      // Picker, entry and protected work stay on the original Move id. Only
+      // the very next transition to Portfolio is this button's dismissal.
+      const inMove = controller.id === opening.openingId && controller.surface.kind === 'action' &&
+        controller.surface.mode === 'move';
+      const closed = returning && controller.id === opening.openingId + 1;
+      if (!foreground || controller.replaced || controller.routePending || profile.isOpening() ||
+          controller.cashDeposit !== opening.deposit || !(inMove || closed)) {
+        visit.current = null;
+        return;
+      }
+      if (inMove || pending) return;
+    } else if (opening.kind === 'position') {
+      // External position routes leave Portfolio selected while Home is blurred.
+      if (!liquidityExpanded || controller.id !== opening.id || !returning ||
           (!foreground && !openingPosition.current) ||
           controller.routePending || controller.replaced || profile.abandoned) {
         visit.current = null;
         return;
       }
       if (openingPosition.current || pending) return;
-      // A failed or missing first result cannot become a later retry's target.
-      if (!origin.link?.current) origin.link = undefined;
     } else if (!controller.foreground || controller.replaced || controller.routePending ||
                (!returning && controller.app !== origin.app)) {
       visit.current = null;
       return;
     }
-    // A disappearing link cannot become the origin again after a retry.
-    if (venue !== origin.app) origin.link = undefined;
+    // Latch the first settled failure before a retry can reattach the ref,
+    // even if that retry finishes before the scheduled frame.
+    if (venue !== origin.app || (opening.kind !== 'venue' && !origin.link?.current)) origin.link = undefined;
     if (!returning || (origin.link && pending)) return;
     let frame: number | undefined;
     let generation = 0;
@@ -113,18 +138,24 @@ export function useVenueReturn({
         function finish(node: View | null) {
           if (!current()) return;
           visit.current = null;
+          if (opening.kind === 'cash' && node !== origin.link?.current) node = null;
           focusOrigin(node ?? controller.profile.heading.current);
         }
         const button = origin.link?.current;
         if (!button?.measureLayout || !content.current) return finish(null);
         const { header, height } = geometry.current;
         const distance = origin.distance;
-        if (distance === undefined || !height || !header || !viewport) {
-          if (origin.positionId !== undefined) finish(null);
+        const measured = !!height && !!header && !!viewport;
+        if (distance === undefined || !measured) {
+          if (opening.kind === 'position' || (opening.kind === 'cash' && !measured)) finish(null);
           return;
         }
         button.measureLayout(content.current, (_, y, _width, h) => {
-          if (!current() || button !== origin.link?.current) return;
+          if (!current()) return;
+          if (button !== origin.link?.current) {
+            if (opening.kind === 'cash') finish(null);
+            return;
+          }
           if (![y, h, header, height, viewport, scroll.value].every(Number.isFinite) ||
               y < 0 || h <= 0 || header >= viewport) return finish(null);
           // Leave space for the sticky controls and dock. For a tall control
@@ -149,8 +180,8 @@ export function useVenueReturn({
   });
 
   return {
-    content, open, openLiquidity,
-    restoringPosition: () => visit.current?.positionId !== undefined,
+    content, open, openLiquidity, openCashMove,
+    restoringPosition: () => !!visit.current && visit.current.opening.kind !== 'venue',
     release: useCallback(() => { visit.current = null; }, []),
     layout: (key: 'header' | 'height', size: number) => {
       if (!Number.isFinite(size) || size <= 0) return;

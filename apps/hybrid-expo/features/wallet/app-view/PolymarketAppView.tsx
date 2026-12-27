@@ -23,7 +23,7 @@
  * here (the old profile screen that also mounted it is retired under #1138).
  */
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Alert, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -72,6 +72,8 @@ export function PolymarketAppView({
   compact = false,
   suspended = false,
   onCompactLoading,
+  onCompactRetry,
+  cashButtonRef,
   initialTab,
   solana,
   evm,
@@ -80,6 +82,8 @@ export function PolymarketAppView({
   compact?: boolean;
   suspended?: boolean;
   onCompactLoading?: (loading: boolean) => void;
+  onCompactRetry?: () => void;
+  cashButtonRef?: Ref<View>;
   initialTab?: 'orders';
   solana: string | null;
   evm: string | null;
@@ -213,10 +217,11 @@ export function PolymarketAppView({
   }, [poly, resetWalletScopedState, settings.closeSettings]);
 
   const onRefresh = useCallback(async () => {
+    if (compact) onCompactRetry?.();
     setRefreshing(true);
     await loadPortfolio();
     setRefreshing(false);
-  }, [loadPortfolio]);
+  }, [compact, loadPortfolio, onCompactRetry]);
 
   const handleOpenMarket = useCallback((slug: string) => {
     router.push(getPolymarketMarketHref(slug));
@@ -401,7 +406,7 @@ export function PolymarketAppView({
             sellQuotes={sellQuotes} onCashOut={cashOut.handleCashOut}
             redeemingId={cashOut.redeemingId} redeemError={cashOut.redeemError}
             onCollect={cashOut.collect} polyClient={poly.client}
-            move={handleOpenMoveWithdraw} retry={onRefresh}
+            move={handleOpenMoveWithdraw} cashButtonRef={cashButtonRef} retry={onRefresh}
             warning={warning}
             actionsDisabled={locked}
           />

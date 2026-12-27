@@ -20,7 +20,7 @@ const waiting: OpenOrder = {
 
 // Mount the shell, venue, tab builders and accessible tab controls together.
 // Stub account reads, native hosts and all operations that require a wallet.
-export function polymarketView(realPositions = false) {
+export function polymarketView(realPositions = false, realCards = false) {
   const bars: string[] = [];
   const bodies: string[] = [];
   const markets: string[] = [];
@@ -172,6 +172,8 @@ export function polymarketView(realPositions = false) {
     for (const hook of ['usePolymarketPortfolioData', 'usePolymarketCashOut']) {
       mocks['@/features/portfolio/polymarket/' + hook] = compile('../../portfolio/polymarket/' + hook + '.ts');
     }
+  }
+  if (realPositions || realCards) {
     mocks['@/components/ui/RangeIndicator'] = { default: 'Range' };
     mocks['./holding-bars'] = require('./holding-bars');
     mocks['./HoldingCards'] = compile('./HoldingCards.tsx');

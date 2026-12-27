@@ -72,6 +72,7 @@ type Props = {
   hidden: boolean;
   onSelectApp: (id: Id, tab?: 'orders', link?: RefObject<View | null>) => void;
   onLiquidity: (link: RefObject<View | null>, push: () => void) => void;
+  onCashMove: (move: MovePrefill, link: RefObject<View | null>) => void;
   onOpenMove: (p: MovePrefill) => void;
   onToggle: () => void;
   renderTokens?: (
@@ -157,9 +158,17 @@ export function useHoldings(props: Props) {
   const [previousIdentity, setPreviousIdentity] = useState(identity);
   const [selected, expand] = useState<Id | null>(null);
   const venueLink = useRef<View>(null);
+  const cashButton = useRef<View>(null);
   // Keep the lookup alive while the position read and its buttons unmount on blur.
   const liquidityCards = useRef(new Map<string, View>()).current;
-  const [compactLoading, setCompactLoading] = useState(false);
+  // The child can start a read in the same commit as Move closes. Publish
+  // that before Wallet's layout effect, and rerender on later changes.
+  const compactLoading = useRef(false);
+  const [, setCompactLoading] = useState(false);
+  const reportCompactLoading = useCallback((pending: boolean) => {
+    compactLoading.current = pending;
+    setCompactLoading(pending);
+  }, []);
   // A reveal can coincide with replacement. Gate detail reads before the reset effect runs.
   const keepOrders = props.ordersOpen && selected === 'polymarket';
   const expanded = !props.reset && (identity === previousIdentity || keepOrders) ? selected : null;
@@ -319,8 +328,9 @@ export function useHoldings(props: Props) {
     return () => { currentRetry.current = null; };
   });
   const retryHoldings = () => {
-    if (currentRetry.current !== retrySources) return;
+    if (currentRetry.current !== retrySources || !canInteract()) return;
     currentRetry.current = null;
+    profile.release();
     retrySources();
   };
   const retryPositions = lp.retry;
@@ -443,7 +453,16 @@ export function useHoldings(props: Props) {
             <Text style={h.note}>Token details unavailable</Text>
           ))}
         {id === 'polymarket' && !!evm && (
-          <PolymarketAppView compact suspended={props.ordersOpen} onCompactLoading={setCompactLoading} solana={solana} evm={evm} onOpenMove={onOpenMove} />
+          <PolymarketAppView
+            compact suspended={props.ordersOpen} onCompactLoading={reportCompactLoading}
+            onCompactRetry={() => { if (canInteract()) profile.release(); }}
+            solana={solana} evm={evm} cashButtonRef={cashButton}
+            onOpenMove={(move) => {
+              if (!canInteract()) return;
+              cancelReveal();
+              props.onCashMove(move, cashButton);
+            }}
+          />
         )}
         {id === 'phoenix' && (
           solana && props.assetActions.solanaConnected ? (
@@ -635,8 +654,8 @@ export function useHoldings(props: Props) {
     header, body, assetTray, cancelReveal,
     liquidityExpanded: !hidden && lens === 'protocol' && expanded === 'meteora',
     venue: active && !hidden && summary && lens === 'protocol' ? expanded : null,
-    venueLoading: loading || holdingsLoading || lp.loading || poolLoading || (lp.updating && !lp.delayed) ||
-      (!!expanded && refreshing.has(expanded)) || (expanded === 'polymarket' && !!evm && compactLoading),
+    isVenueLoading: () => loading || holdingsLoading || lp.loading || poolLoading || (lp.updating && !lp.delayed) ||
+      (!!expanded && refreshing.has(expanded)) || (expanded === 'polymarket' && !!summary && !!evm && compactLoading.current),
     spotValues: spot?.values,
     spotRefreshing: refreshing.has('spot'),
     spotLocked: stale.has('spot') || refreshing.has('spot') || !!spot?.mismatch || apps?.spot.status !== 'ok',
