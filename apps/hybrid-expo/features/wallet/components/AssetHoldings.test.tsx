@@ -13,6 +13,8 @@ import * as sources from '../asset-sources';
 import * as positionsView from '../app-view/meteora-positions-view';
 import * as detail from '../app-view/holding-detail';
 import * as market from '../token-history';
+import * as prices from '../token-price';
+import * as timeScrubber from '../../../components/ui/useTimeScrubber';
 import * as history from '../wallet-history';
 import * as mode from '../wallet-mode';
 import * as spot from '../app-view/spot-token-list';
@@ -106,7 +108,9 @@ type Input = {
   deposit?: string | null;
 };
 
-function load(initial: Input = {}, protocol = false) {
+const endTime = Date.parse('2026-12-26T12:00:00Z');
+function load(initial: Input = {}, protocol = false, withCharts = false, fontScale = 1) {
+  const reads: { instrument: string; finish: (points: (number | null)[] | null) => void; released: boolean }[] = [];
   const routes: { params: { positionAddress: string; poolAddress: string; action: string } }[] = [];
   const moves: { from?: string }[] = [];
   const wallets: Holding[] = [];
@@ -119,6 +123,7 @@ function load(initial: Input = {}, protocol = false) {
   const mocks: Record<string, unknown> = {
     react: React,
     'react-native': {
+      useWindowDimensions: () => ({ width: 390, fontScale }),
       View: 'View',
       Pressable: 'Pressable',
       Text: 'Text',
@@ -133,8 +138,37 @@ function load(initial: Input = {}, protocol = false) {
     '@expo/vector-icons/MaterialIcons': { default: 'Icon' },
     '@/components/MarketCredit': { MarketCredit: 'Credit' },
     '@/components/ui/RollingNumber': { default: 'RollingNumber' },
-    '@/components/ui/useTimeScrubber': { useTimeScrubber: () => ({ selectedTime: 15 }) },
-    '@/features/swap/swap.theme': { swapTheme: {} },
+    '@/components/ui/useTimeScrubber': timeScrubber,
+    '@/features/swap/swap.theme': { swapTheme: { error: 'red', positive: 'green', dim: 'gray', gold: 'gold' } },
+    '@/features/home/marketBrandAssets': { POLYMARKET_MARK_SVG: 'polymarket' },
+    './ChainMarks': { SOLANA_MARK_SVG: 'solana' },
+    '@/components/TokenIcon': { TokenIcon: 'TokenIcon' },
+    'react-native-svg': {
+      default: 'Svg', SvgXml: 'SvgXml', Line: 'Line', Circle: 'Circle', Path: 'Path',
+      Defs: 'Defs', LinearGradient: 'LinearGradient', Stop: 'Stop',
+    },
+    './MarketMarkers': { Guide: 'Guide', Endpoint: 'Endpoint' },
+    'react-native-reanimated': { useAnimatedProps: () => ({}) },
+    '@/components/ui/SegmentedControl': { default: 'SegmentedControl' },
+    '../../feed/use-replay': {
+      subscribeHistory: (path: string) => {
+        const instrument = new URL(path, 'https://example.invalid').searchParams.get('instrument')!;
+        const { promise, resolve, reject } = Promise.withResolvers<unknown>();
+        const read = {
+          instrument,
+          released: false,
+          finish(values: (number | null)[] | null) {
+            if (!values) return reject(new Error('offline failure'));
+            const points = values.flatMap((close, index) => close == null ? [] : [
+              { time: new Date(endTime - (23 - index) * 3600000).toISOString(), close },
+            ]);
+            resolve({ instrument, interval: '1h', currency: 'USD', points });
+          },
+        };
+        reads.push(read);
+        return { promise, release: () => { read.released = true; } };
+      },
+    },
     '@/features/swap/useSwapController': { SOL: { address: market.SOL_ADDRESS }, USDC: { address: mint } },
     '@/features/wallet/wallet-mode': mode,
     './holding-allocation': projection,
@@ -142,6 +176,7 @@ function load(initial: Input = {}, protocol = false) {
     '../asset-sources': sources,
     '../app-view/meteora-positions-view': positionsView,
     '../token-history': market,
+    '../token-price': prices,
     '../wallet-history': history,
     '../app-view/spot-token-list': spot,
     '../app-view/phoenix-top': phoenix,
@@ -158,8 +193,8 @@ function load(initial: Input = {}, protocol = false) {
     '@/lib/api': {},
     '@/lib/api-client-session': {},
   };
-  function moduleAt(path: string) {
-    const js = ts.transpileModule(readFileSync(new URL(path + '.tsx', import.meta.url), 'utf8'), {
+  function moduleAt(path: string, ext = '.tsx') {
+    const js = ts.transpileModule(readFileSync(new URL(path + ext, import.meta.url), 'utf8'), {
       compilerOptions: {
         module: ts.ModuleKind.CommonJS,
         target: ts.ScriptTarget.ES2022,
@@ -169,6 +204,7 @@ function load(initial: Input = {}, protocol = false) {
     const exports: Record<string, unknown> = {};
     runInNewContext(js, {
       React,
+      Date: class extends Date { static now() { return endTime; } },
       exports,
       URLSearchParams,
       require: (key: string) => {
@@ -186,6 +222,19 @@ function load(initial: Input = {}, protocol = false) {
     return { loading: false, data: path ? analytics.result : undefined };
   } };
   mocks['./WalletRead'] = mocks['../components/WalletRead'] = read;
+  if (withCharts) {
+    Object.assign(mocks, {
+      'expo-image': { Image: 'RemoteImage' },
+      '@/theme': { semantic: { background: {}, text: {} }, tokens: { fontSize: {} } },
+      '@/lib/api': { resolveApiBaseUrl: () => 'https://api.invalid' },
+      '@/lib/token-identity.core': {},
+      '@/lib/token-identity.store': { TokenIdentityStore: class {} },
+    });
+    mocks['@/lib/token-identity'] = moduleAt('../../../lib/token-identity', '.ts');
+    mocks['@/components/TokenIcon'] = moduleAt('../../../components/TokenIcon');
+  }
+  moduleAt('./TokenMark');
+  if (withCharts) moduleAt('./WalletChart');
   moduleAt('../app-view/HoldingCards');
   moduleAt('./WalletModeSwitch');
   const { HeldTokens } = (mocks['../components/HeldTokens'] = moduleAt('./HeldTokens'));
@@ -253,7 +302,7 @@ function load(initial: Input = {}, protocol = false) {
           items: Array.from(values, ([item, valueUsd]) => ({ ...item, valueUsd })),
           open: () => {}, hidden, summary: snapshot,
         }),
-        React.createElement(WalletPosition as React.ComponentType<Record<string, unknown>>, {
+        !withCharts && React.createElement(WalletPosition as React.ComponentType<Record<string, unknown>>, {
           solana: owner, mint, assetKey: wallet.assetKey, holdings: data,
           hidden, displayValues: values, actionsLocked: mismatch || stale.has('spot'),
           onMove: (item: Holding) => wallets.push(item),
@@ -334,6 +383,7 @@ function load(initial: Input = {}, protocol = false) {
     swaps,
     transfers,
     markets,
+    reads,
     pins,
     opened,
     tray: (): ReturnType<typeof useAssetTray>['tray'] => tray,
@@ -471,6 +521,8 @@ test('single-source Phoenix separates collateral and Move eligibility', () => {
 test('Polymarket cash never takes a mint, market, scrub, allocation or transfer shortcut', () => {
   for (const deposit of ['deposit', 'other', null]) {
     const l = load({ items: [], rows: [], snapshot: only('polymarket'), deposit });
+    assert.equal(l.tree.root.findByType('SvgXml' as never).props.xml, 'polymarket');
+    assert.doesNotMatch(l.output(), /Drag across|24h change/);
     l.press('pUSD');
     assert.deepEqual(l.markets, []);
     assert.equal(l.tray()?.chart, null);
@@ -657,6 +709,203 @@ function markedSnapshot(mark: number | null = 125.28) {
   ]};
   return snapshot;
 }
+
+const sol: Holding = {
+  ...wallet, assetKey: 'solana:native:' + market.SOL_ADDRESS, kind: 'native', mint: market.SOL_ADDRESS,
+  symbol: 'SOL', valueUsd: '100', move24hPct: '-2.4',
+};
+const wrapped: Holding = {
+  ...sol, assetKey: 'solana:spl:' + sol.mint, kind: 'spl', valueUsd: '5', move24hPct: '1.5',
+};
+const lookalike: Holding = {
+  ...wallet, assetKey: 'solana:spl:' + 'a'.repeat(32), mint: 'a'.repeat(32), valueUsd: null,
+};
+
+test('known marks ignore metadata, other mints require a unique image and retry on URL change', () => {
+  const snapshot = markedSnapshot();
+  const entries = snapshot.apps.spot.summary!.tokens;
+  entries[0].iconUrl = '/wrong';
+  entries.push({ ...entries[0], mint: sol.mint }, { ...entries[0], mint: lookalike.mint, iconUrl: '/one' });
+  const h = load({ snapshot, items: [sol, wrapped, wallet, lookalike], rows: [] }, false, true);
+  const images = () => h.tree.root.findAllByType('RemoteImage' as never);
+  assert.deepEqual(h.tree.root.findAllByType('SvgXml' as never).map(n => n.props.xml), ['solana', 'solana']);
+  assert.match(h.output(), /Wrapped SOL.*So11…1112/);
+  assert.equal(h.tree.root.findByProps({ children: '$' }).parent!.props.style.backgroundColor, '#2775ca');
+  assert.equal(images().length, 1);
+  assert.equal(images()[0].props.source.uri, 'https://api.invalid/one');
+  const fail = images()[0].props.onError;
+  act(() => fail());
+  assert.equal(images().length, 0);
+  assert.match(h.output(), /\bU\b/);
+  const next = structuredClone(snapshot);
+  next.apps.spot.summary!.tokens[2].iconUrl = '/two';
+  h.update({ snapshot: next });
+  act(() => fail());
+  assert.equal(images()[0].props.source.uri, 'https://api.invalid/two');
+  const ambiguous = structuredClone(next);
+  ambiguous.apps.spot.summary!.tokens.push({ ...entries[2] });
+  h.update({ snapshot: ambiguous });
+  assert.equal(images().length, 0);
+  act(() => h.tree.unmount());
+});
+
+for (const fontScale of [1, 2]) {
+  test('the price slot stays reserved while inspecting precise closes at font scale ' + fontScale, async () => {
+    const h = load({ snapshot: markedSnapshot(), items: [wallet], rows: [] }, false, true, fontScale);
+    const price = 0.9999998765432101;
+    await act(async () => h.reads[0].finish(Array(24).fill(price)));
+    const chart = () => h.tree.root.findByProps({ accessibilityRole: 'adjustable' }).props;
+    const slot = () => h.tree.root.findAllByType('View' as never)
+      .find(node => node.props.style?.width === '100%' && node.props.style?.minHeight);
+    const reserved = slot()?.props.style.minHeight;
+    assert.equal(reserved, fontScale === 1 ? 18 : 72);
+    const guide = h.tree.root.findByProps({ children: '24h change' }).parent!;
+    const height = guide.props.style.at(-1).minHeight;
+    act(() => chart().onAccessibilityAction({ nativeEvent: { actionName: 'decrement' } }));
+    assert.match(h.output(), /\$1\.00000/);
+    assert.doesNotMatch(h.output(), /999999876543/);
+    assert.ok(chart().accessibilityValue.text.endsWith('$' + price));
+    assert.equal(slot()?.props.style.minHeight, reserved);
+    assert.equal(guide.props.style.at(-1).minHeight, height);
+    act(() => h.tree.unmount());
+  });
+}
+
+for (const protocol of [false, true]) {
+  test('daily change survives unavailable history in ' + (protocol ? 'Solana' : 'By asset'), async () => {
+    const h = load({ snapshot: markedSnapshot(100), items: [{ ...sol, move24hPct: '-3.25' }], rows: [] }, protocol, true);
+    assert.match(h.output(), /-3\.25%/);
+    await act(async () => h.reads[0].finish(null));
+    assert.match(h.output(), /Retry chart.*-3\.25%/);
+    h.press('Retry chart for SOL');
+    assert.match(h.output(), /-3\.25%/);
+    await act(async () => h.reads[1].finish([]));
+    assert.match(h.output(), /Retry chart.*-3\.25%/);
+    assert.doesNotMatch(h.output(), /Gap|Drag across a chart/);
+    act(() => h.tree.unmount());
+  });
+
+  test('only removing the dragged chart ends comparison in ' + (protocol ? 'Solana' : 'By asset'), async () => {
+    const h = load({ snapshot: markedSnapshot(230.28), items: [sol, wallet, wrapped], rows: [] }, protocol, true);
+    await act(async () => h.reads.forEach((read) => read.finish(Array(24).fill(1))));
+    const gesture = () => h.tree.root.findByProps({ accessibilityLabel: 'SOL price' }).props;
+    const left = { nativeEvent: { locationX: 0 } };
+    act(() => gesture().onResponderGrant(left));
+    const delayedMove = gesture().onResponderMove;
+    h.update({ snapshot: markedSnapshot(225.28), items: [wallet, sol] });
+    assert.match(h.output(), /Market prices · /);
+    h.update({ snapshot: markedSnapshot(), items: [wallet] });
+    assert.match(h.output(), /Drag across a chart\|24h change/);
+    act(() => delayedMove(left));
+    assert.doesNotMatch(h.output(), /Market prices · /);
+    act(() => h.tree.unmount());
+  });
+
+  test('shared 24h comparison in ' + (protocol ? 'Solana' : 'By asset') + ' keeps current values and truthful gaps', async () => {
+    const items = [sol, { ...wallet, move24hPct: '-0.004' }, wrapped, lookalike];
+    const snapshot = markedSnapshot(230.28);
+    const h = load({ snapshot, items, rows: [] }, protocol, true);
+    const charts = () => h.tree.root.findAllByProps({ accessibilityRole: 'adjustable' });
+    const chart = (name: string) => charts().find(n => n.props.accessibilityLabel.startsWith(name))!;
+    const path = (name: string) => chart(name).findByType('Path' as never).props;
+    const marker = (name: string) => chart(name).findAllByType('Endpoint' as never)[0]?.props;
+    const current = () => h.tree.root.findAllByType('RollingNumber' as never).map(n => n.props.value);
+    const initial = current();
+    assert.deepEqual(initial, ['$125.28', '$100.00', '$5.00', 'Unpriced']);
+    const read = (instrument: string) => h.reads.find(r => r.instrument === instrument)!;
+    assert.equal(h.reads.length, 4);
+    assert.doesNotMatch(h.output(), /24h change|Gap|Retry chart/);
+    await act(async () => {
+      read('coin:solana').finish(Array.from({ length: 24 }, (_, i) => 120 - i));
+      read('solana:token:' + wallet.mint).finish([null, ...Array(23).fill(1)]);
+      read('solana:token:' + lookalike.mint).finish(Array(24).fill(2));
+    });
+    assert.equal(charts().length, 3);
+    assert.match(h.output(), /Drag across a chart\|24h change/);
+    assert.equal(path('SOL').stroke, 'red');
+    assert.equal(path('USDC · EPjF').stroke, 'gray');
+    assert.equal(path('USDC · aaaa').stroke, 'gray');
+    assert.equal(marker('SOL').cx, 356);
+    assert.match(h.output(), /-2.40%/);
+    assert.match(h.output(), /\|0.00%/);
+    assert.doesNotMatch(h.output(), /-0\.00%/);
+    assert.match(h.output(), /\+1\.50%/);
+    const event = (x: number, y = 0) => ({ nativeEvent: { pageX: x, locationX: x, pageY: y } });
+    const gesture = () => chart('SOL').props;
+    act(() => gesture().onLayout({ nativeEvent: { layout: { width: 90 } } }));
+    assert.equal(gesture().onStartShouldSetResponder(event(20)), false);
+    assert.equal(gesture().onMoveShouldSetResponder(event(21, 20)), false);
+    assert.equal(gesture().onMoveShouldSetResponder(event(0, 1)), true);
+    act(() => gesture().onResponderGrant(event(0)));
+    assert.match(h.output(), /Market prices · /);
+    assert.equal(marker('SOL').cx, 4);
+    assert.equal(marker('SOL').fill, 'gold');
+    assert.equal(marker('USDC · EPjF'), undefined);
+    assert.equal(chart('USDC · EPjF').findByType('Line' as never).props.x1, 4);
+    assert.equal((h.output().match(/Gap/g) ?? []).length, 1);
+    const first = new Date(endTime - 23 * 3600000).toLocaleString();
+    assert.equal(gesture().accessibilityValue.text, first + ' · $120');
+    assert.match(h.output(), /\$120\.00/);
+    assert.equal(chart('USDC · EPjF').props.accessibilityValue.text, first + ' · Gap');
+    assert.equal(chart('USDC · aaaa').props.accessibilityValue.text, first + ' · $2');
+    assert.deepEqual(current(), initial);
+    await act(async () => read('solana:token:' + wrapped.mint).finish(null));
+    assert.equal((h.output().match(/Gap/g) ?? []).length, 1);
+    assert.doesNotMatch(h.output(), /\+1\.50%/);
+    h.press('Retry chart for Wrapped SOL');
+    assert.equal(h.reads.length, 5);
+    assert.doesNotMatch(h.output(), /Retry chart/);
+    await act(async () => h.reads.at(-1)!.finish([]));
+    h.press('Retry chart for Wrapped SOL');
+    await act(async () => h.reads.at(-1)!.finish(Array(24).fill(90)));
+    assert.equal(path('Wrapped SOL').stroke, 'green');
+    assert.equal(marker('Wrapped SOL').cx, 4);
+    act(() => gesture().onResponderMove(event(45.5)));
+    const interior = 4 + 352 * 12 / 23;
+    for (const node of charts()) {
+      assert.equal(node.findByType('Endpoint' as never).props.cx, interior);
+      assert.equal(node.findByType('Line' as never).props.x1, interior);
+    }
+    assert.equal(path('SOL').stroke, 'red');
+    act(() => gesture().onResponderMove(event(90)));
+    assert.match(gesture().accessibilityValue.text, /\$97$/);
+    act(() => gesture().onResponderTerminate());
+    assert.match(h.output(), /24h change.*\+1.50%/);
+    act(() => gesture().onResponderGrant(event(1)));
+    act(() => gesture().onResponderRelease());
+    assert.match(h.output(), /24h change/);
+    const step = (actionName: string) => act(() => gesture().onAccessibilityAction({ nativeEvent: { actionName } }));
+    step('decrement');
+    h.update({ refreshing: ['spot'] });
+    assert.match(gesture().accessibilityValue.text, /\$98$/);
+    step('activate');
+    assert.equal(gesture().accessibilityValue.text, '24h change -2.40%');
+    step('decrement');
+    h.update({ hidden: true });
+    assert.equal(charts().length, 0);
+    assert.doesNotMatch(h.output(), /Market prices|24h change|%|Gap|\$98/);
+    h.update({});
+    assert.equal(gesture().accessibilityValue.text, '24h change -2.40%');
+    assert.deepEqual(current(), initial);
+    assert.equal(h.reads.length, 6);
+    step('decrement');
+    h.update({ snapshot: { ...snapshot, solana: 'new owner' } });
+    assert.equal(gesture().accessibilityValue.text, '24h change -2.40%');
+    act(() => h.tree.unmount());
+  });
+}
+
+test('a replaced instrument cannot contribute a chart or guide through a late history', async () => {
+  const h = load({ snapshot: markedSnapshot(), items: [sol], rows: [] }, false, true);
+  h.update({ items: [wallet] });
+  assert.ok(h.reads[0].released);
+  await act(async () => h.reads[0].finish([120]));
+  assert.doesNotMatch(h.output(), /Drag across|24h change|120/);
+  await act(async () => h.reads[1].finish([]));
+  assert.match(h.output(), /Retry chart/);
+  assert.doesNotMatch(h.output(), /24h change|Gap/);
+  act(() => h.tree.unmount());
+});
 
 test('one current Wallet mark survives detail and refresh', () => {
   const h = load({snapshot: markedSnapshot(), items: [{...wallet, valueUsd: '125.26'}]});

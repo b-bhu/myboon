@@ -1,6 +1,7 @@
 import * as projection from './holding-allocation';
 import * as history from '../wallet-history';
 import * as market from '../token-history';
+import * as tokenPrice from '../token-price';
 import * as sources from '../asset-sources';
 import * as spot from '../app-view/spot-token-list';
 import { phoenixCash } from '../phoenix-cash';
@@ -98,6 +99,7 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
   };
   let orderCount: number | undefined;
   const native = {
+    useWindowDimensions: () => ({ width: 390, fontScale: 1 }),
     View: 'View',
     Text: 'Text',
     Pressable: 'Pressable',
@@ -211,6 +213,7 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
     Object.assign(mocks, {
       '../wallet-history': history,
       '../token-history': market,
+      '../token-price': tokenPrice,
       '../asset-sources': sources,
       '../app-view/spot-token-list': spot,
       '../app-view/phoenix-top': mocks['../app-view/HoldingCards'],
@@ -218,6 +221,7 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
       '@/components/ui/useTimeScrubber': { useTimeScrubber: () => ({ selectedTime: null }) },
       '@/components/ui/RollingNumber': { default: 'RollingNumber' },
       './WalletChart': { useMarket: () => ({}) },
+      './TokenMark': { TokenMark: 'TokenMark' },
     });
     localComponent('./WalletRead');
     HeldTokens = localComponent('./HeldTokens').HeldTokens as typeof HeldTokens;
@@ -713,7 +717,7 @@ function inventory(values: number[]) {
     const mint = 'mint-' + String(i).padStart(4, '0');
     return { ...sampleHolding, assetKey: 'solana:spl:' + mint, mint, symbol: 'SAME', valueUsd: String(value) };
   });
-  const summary = allocationFixture(100, 0);
+  const summary = allocationFixture(values.reduce((sum, value) => sum + value, 0), 0);
   summary.apps.phoenix = { status: 'not_connected', valueUsd: null, summary: null };
   summary.apps.spot.summary = {
     tokenCount: items.length,
@@ -738,7 +742,12 @@ test('allocation counts the 41 token page once, with small and unpaged values pi
   assert.equal(a.selected().length, 2);
   assert.equal(a.selected()[1].props.accessibilityLabel, 'Explore Tokens under $1, 20.0% of known value');
   assert.equal(a.labels().length, 2);
+  const toggle = tree.root.findByProps({ children: 'Show tokens under $1' }).parent!;
+  assert.equal(toggle.props.accessibilityState.expanded, false);
   reveal('Show tokens under $1');
+  assert.equal(tree.root.findByProps({ children: 'Hide tokens under $1' }).parent, toggle);
+  assert.equal(toggle.props.accessibilityState.expanded, true);
+  assert.ok(textNodes(tree).indexOf('Hide tokens under $1') < textNodes(tree).indexOf('SAME'));
   assert.equal(clear(), undefined);
   assert.equal(a.labels().length, 7);
   assert.equal(a.labels().at(-1), 'More tokens 17.5% of known value');
@@ -785,7 +794,7 @@ test('allocation counts the 41 token page once, with small and unpaged values pi
   update({ ...data, holdingsLoading: true, holdings: null });
   update(data);
   assert.equal(a.selected()[1].props.accessibilityLabel, last);
-  reveal('Hide dust');
+  reveal('Hide tokens under $1');
   act(() => small.onLongPress());
   assert.equal(clear(), undefined);
   assert.equal(a.selected().length, 0);
@@ -797,6 +806,26 @@ test('allocation counts the 41 token page once, with small and unpaged values pi
   assert.equal(a.selected().length, 0);
   assert.equal(a.segments().length, 0);
   assert.doesNotMatch(textNodes(tree).join('|'), /%|\$/);
+  reveal('Hide small tokens');
+  reveal('Show small tokens');
+  update(inventory([1, 1, 1, 1, 1, 1, 1, 1, 1]));
+  assert.doesNotMatch(textNodes(tree).join('|'), /tokens under|small tokens/);
+  act(() => tree.unmount());
+});
+
+test('a projected sub-dollar mark enables the toggle past the first page without bypassing More', () => {
+  const { tree, update } = load(assetOwnership, undefined, true).mount(inventory([5, 4, 3, 2, 1, 1, 0.999]));
+  const a = controls(tree);
+  a.press('By asset');
+  const press = (label: string) => act(() => tree.root.findByProps({ children: label }).parent!.props.onPress());
+  press('Show tokens under $1');
+  assert.equal(tree.root.findAllByType('RollingNumber' as never).length, 6);
+  press('More tokens');
+  assert.equal(tree.root.findAllByType('RollingNumber' as never).length, 7);
+  update(inventory([1]));
+  assert.doesNotMatch(textNodes(tree).join('|'), /tokens under/);
+  update(inventory([]));
+  assert.doesNotMatch(textNodes(tree).join('|'), /tokens under/);
   act(() => tree.unmount());
 });
 
