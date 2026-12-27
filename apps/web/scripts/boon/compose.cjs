@@ -15,7 +15,7 @@ if (digest !== 'de28694adb4c2be930b68eda39321f5faef366f8c2bd5d2442e3193d7b686c05
 }
 
 // Keep the common ink, background and camera functions. Load the new artwork
-// in place of the original story and seals. The website owns the sample label.
+// in place of the original story and seals. Leave the header clear for HTML.
 const before = (a, b) => {
   const start = base.indexOf(a)
   const end = base.indexOf(b, start)
@@ -29,12 +29,14 @@ const layer = [
   before('const vapor=', 'function chart('),
   before('function bank(', 'function article('),
   before('function plane(', 'function telegram('),
-  before('function backdrop(', ' if(intro>0){').replace('land=e(342,404)', 'land=e(337,386)'),
-  before(' return [x+h*', 'function tracer('),
-  before('function accent(', 'function markup('),
+  before('function backdrop(', ' if(intro>0){')
+    .replace('land=e(342,404)', 'land=e(337,386)')
+    // Frame the reclining pose clear of the live heading and portrait crop.
+    .replace('w=h*1.26', 'x+=(mobile?48:68)*(1-e(14,72));w=h*1.26'),
+  before(' return [x+h*', 'function panelPose('),
+  before('function inkRoute(', 'function tracer('),
   'let origin',
   before('function sheetWindow(', 'function paperBase('),
-  before('function storyLine(', 'function update('),
   read('story.js'),
   before('// Five app marks', 'function seal('),
   read('action.js'),
@@ -43,8 +45,12 @@ const layer = [
 ].join('\n').split('\n').filter(line => !line.includes("'SAMPLE STORY'") && !line.includes('box(W-201,35')).join('\n')
 
 async function compose() {
-  const times = JSON.parse(fs.readFileSync(join(input, 'times.json')))
-  if (times.length !== 600) throw new Error('Expected frames 193–792')
+  const opening = samples.includes('--opening')
+  const range = samples.includes('--cards') ? [193,360] :
+    samples.includes('--feed') ? [361,528] : samples.includes('--apps') ? [529,660] : null
+  const times = opening ? Array.from({length: 120}, (_, i) => i + 1)
+    : JSON.parse(fs.readFileSync(join(input, 'times.json')))
+  if (!opening && times.length !== 600) throw new Error('Expected frames 193–792')
   fs.mkdirSync(out, {recursive: true})
   const browser = await chromium.launch({channel: 'chrome', headless: true})
   try {
@@ -54,39 +60,52 @@ async function compose() {
     await page.addScriptTag({content: layer})
     await page.evaluate(() => window.ready.then(() => true))
     for (const [i, frame] of times.entries()) {
+      const output = i + (opening ? 1 : 193)
+      if (range && (output < range[0] || output > range[1])) continue
       const id = String(frame).padStart(frame % 1 ? 6 : 4, '0')
+      if (samples.includes('--middle') && frame > 588) break
       if (samples[0]?.startsWith('--from=')) {
         if (frame < Number(samples[0].slice(7))) continue
-      } else if (samples.length && !samples.includes(String(frame))) continue
-      const output = i + 193
+      } else if (!range && !opening && samples.length && !samples.includes('--middle') && !samples.includes(String(frame))) continue
       const files = ['wide', 'tall'].map(view => join(out, view + '-' + output + '.png'))
-      const file = join(input, id + '.png')
-      // Composition can run while Cycles is still working on later shots.
-      if (process.env.WAIT_FOR_CYCLES) {
-        const deadline = Date.now() + 120000
-        while (!fs.existsSync(file) && Date.now() < deadline) {
-          await new Promise(resolve => setTimeout(resolve, 500))
-        }
-        if (Date.now() - fs.statSync(file).mtimeMs < 500) {
-          await new Promise(resolve => setTimeout(resolve, 500))
-        }
-      }
-      const image = fs.readFileSync(file).toString('base64')
-      const pair = await page.evaluate(async ({image, frame}) => {
-        const img = new Image()
-        img.src = 'data:image/png;base64,' + image
-        await img.decode()
+      // The seal moves from left to overhead on phones, so the app shot
+      // uses its own portrait performance. Other shots share a single render.
+      const sources = [id]
+      if (frame > 499 && frame < 560) sources.push('portrait-' + id)
+      const images = await Promise.all(sources.map(readRender))
+      const pair = await page.evaluate(async ({images, frame}) => {
+        const renders = await Promise.all(images.map(async image => {
+          const img = new Image()
+          img.src = 'data:image/png;base64,' + image
+          await img.decode()
+          return img
+        }))
         return [false, true].map(portrait => {
-          render(frame, img, portrait)
+          render(frame, portrait && renders[1] ? renders[1] : renders[0], portrait)
           return canvas.toDataURL().split(',')[1]
         })
-      }, {image, frame})
+      }, {images, frame})
       files.forEach((file, n) => fs.writeFileSync(file, Buffer.from(pair[n], 'base64')))
       if (samples.length || output % 24 === 0) console.log(frame, '->', output)
     }
   } finally {
     await browser.close()
   }
+}
+
+async function readRender(id) {
+  const file = join(input, id + '.png')
+  if (!process.env.WAIT_FOR_CYCLES) return fs.readFileSync(file, 'base64')
+  // Windows can expose a new file before the encoder closes it.
+  const deadline = Date.now() + 120000
+  while (Date.now() < deadline) {
+    if (fs.existsSync(file)) {
+      const png = fs.readFileSync(file)
+      if (png.toString('ascii', png.length - 8, png.length - 4) === 'IEND') return png.toString('base64')
+    }
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
+  throw new Error('Missing or incomplete render: ' + file)
 }
 
 compose().catch(error => { console.error(error); process.exitCode = 1 })

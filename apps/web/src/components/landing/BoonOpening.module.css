@@ -1,4 +1,4 @@
-/* The first two clips and the matching stills have lettering printed into
+/* The turn and its matching still have lettering printed into
    the frame. Keep this layer independent of the live heading's fade. */
 .cover {
   position: absolute;

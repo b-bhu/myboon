@@ -1,17 +1,23 @@
-import { clipAt, cuts, type Screen, type View } from './boon-timeline'
+import { clipAt, cuts, openingClip, type View } from './boon-timeline'
+
+const revisions: Record<string, string> = { [openingClip]: '?v=3', 2: '?v=4', 3: '?v=3', 4: '?v=5' }
 
 // Only the visible clip seeks. Warm one neighbour once the current clip is
 // usable, and release distant decoders on jumps and direction changes.
 export function createClips(view: View, paint: (source: HTMLVideoElement, frame: number) => void, fail: () => void) {
   const clips = new Map<string, HTMLVideoElement>()
-  let request: { frame: number; screen: Screen } | undefined
+  const downloads = new WeakMap<HTMLVideoElement, AbortController>()
+  let request: number | undefined
   let backwards = false
-  let prefetch = true
+  let compact = false
+  let fast = false
   const decoded = new WeakMap<HTMLVideoElement, number>()
 
   function discard(name: string, video: HTMLVideoElement) {
     clips.delete(name)
     video.onloadeddata = video.onseeked = video.onerror = null
+    downloads.get(video)?.abort()
+    if (video.src.startsWith('blob:')) URL.revokeObjectURL(video.src)
     video.removeAttribute('src')
     video.load()
   }
@@ -24,29 +30,53 @@ export function createClips(view: View, paint: (source: HTMLVideoElement, frame:
     video.muted = true
     video.playsInline = true
     video.preload = 'auto'
-    video.onerror = () => {
-      if (request && clipAt(request.frame, request.screen).name === name) fail()
+    const onError = () => {
+      if (clips.get(name) !== video) return
+      if (request && clipAt(request).name === name) fail()
+      else discard(name, video)
     }
+    video.onerror = onError
     video.onloadeddata = () => {
-      if (request && clipAt(request.frame, request.screen).name === name) render()
+      if (request && clipAt(request).name === name) render()
     }
     video.onseeked = () => {
-      if (!request || clipAt(request.frame, request.screen).name !== name) return
+      if (!request || clipAt(request).name !== name) return
       const frame = decoded.get(video)
       // Present intermediate seeks during continuous swipes, but skip stale
       // requests when a fling lands much farther down the page.
-      if (frame && Math.abs(frame - request.frame) < 20 && frame !== request.frame) paint(video, frame)
+      if (frame && Math.abs(frame - request) < 20 && frame !== request) paint(video, frame)
       render()
     }
-    video.src = '/boon/' + view + '-' + name + '.mp4'
-    video.load()
+    const folder = compact ? '/boon/compact/' : '/boon/'
+    const src = folder + view + '-' + name + '.mp4' + (revisions[name] ?? '')
+    // Browsers can suspend offscreen videos after the first range, then
+    // start over on a seek. Buffer the small later chapters in one request.
+    // Use native progressive decoding during the fast opening cuts.
+    if (compact && Number(name) >= 3) {
+      const controller = new AbortController()
+      downloads.set(video, controller)
+      fetch(src, { signal: controller.signal })
+        .then(response => {
+          if (!response.ok) throw new Error('Clip unavailable')
+          return response.blob()
+        })
+        .then(blob => {
+          if (controller.signal.aborted) return
+          video.src = URL.createObjectURL(blob)
+          video.load()
+        })
+        .catch(onError)
+    } else {
+      video.src = src
+      video.load()
+    }
     return video
   }
 
   function render() {
     if (!request) return
-    const { frame, screen } = request
-    const { name, index, time, fraction } = clipAt(frame, screen)
+    const frame = request
+    const { name, index, time, fraction } = clipAt(frame)
     const video = get(name)
     for (const [key, clip] of clips) {
       const distance = Math.abs(index - (Number(key) || 0))
@@ -54,23 +84,28 @@ export function createClips(view: View, paint: (source: HTMLVideoElement, frame:
     }
     if (video.error) return fail()
     if (video.seeking || video.readyState < 2) return
-    if (decoded.get(video) !== frame) {
+    const previous = decoded.get(video)
+    const sameSample = compact && previous && Math.ceil(previous / 2) === Math.ceil(frame / 2)
+    if (previous !== frame && !sameSample) {
       decoded.set(video, frame)
       video.currentTime = time
       return
     }
     paint(video, frame)
     const next = index + (backwards ? -1 : 1)
-    if (prefetch && next >= 0 && next < cuts.length - 1 && (backwards ? fraction < .55 : fraction > .45)) {
-      get(next === 0 ? screen : String(next))
+    const threshold = fast || compact ? .18 : .4
+    if (next >= 0 && next < cuts.length - 1 && (backwards ? 1 - fraction : fraction) > threshold) {
+      get(next === 0 ? openingClip : String(next))
     }
   }
 
   return {
-    setPrefetch(enabled: boolean) { prefetch = enabled },
-    show(frame: number, screen: Screen) {
-      if (request && request.frame !== frame) backwards = frame < request.frame
-      request = { frame, screen }
+    warmOpening() { get(openingClip) },
+    setCompact(enabled: boolean) { compact = enabled },
+    setFast(enabled: boolean) { fast = enabled },
+    show(frame: number) {
+      if (request && request !== frame) backwards = frame < request
+      request = frame
       render()
     },
     clear() {

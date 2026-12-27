@@ -31,9 +31,13 @@ function candles(attached=true){
  if(attached)coin(-174,-94,22)
  text('BTC / USD',-140,-86,24,snow)
  text('24h',3,-87,20,ice,'Mono')
- text('+7%',179,-80,42,mint,'Title','right')
+ // Let the reader see the green run before the percentage locks in.
+ const gain=e(207,213)
+ start(179,-80,1+.07*sin(Math.PI*gain),0,gain)
+ text('+7%',0,0,42,mint,'Title','right')
+ end()
  line(-191,-61,191,-61,'#376178',1.5)
- if(attached)chart(-187,-41,320,118,.38+.62*e(206,246))
+ if(attached)chart(-187,-41,320,118,.44+.56*e(202,214))
  for(const [i,v] of ['47K','45K','43K'].entries())text(v,190,-30+53*i,17,'#b7d2cf','Mono','right')
  box(-206,-129,412,256,grain,12)
 }
@@ -74,7 +78,7 @@ function telegram(){
  text('Mira',-165,-1,19,'#007395')
  text('That’s why BTC',-165,34,32,ink)
  text('pumped?',-165,69,32,ink)
- const bubble=e(274,282)
+ const bubble=e(252,258)
  start(137,56,bubble,6,bubble)
  if(bubble>0){
   circle(0,0,34,gold,ink,3)
@@ -102,7 +106,10 @@ function xpost(attached=true){
  line(-184,-35,184,-35,'#315361',1.6)
  text('The jump came before',-185,6,29,snow,'Title','left',365)
  text('the White House weighed in,',-185,42,28,snow,'Title','left',367)
- text('not after.',-185,81,31,gold)
+ const answer=e(275,282)
+ start(-185,81+6*(1-answer),1,0,answer)
+ text('not after.',0,0,31,gold)
+ end()
  start(161,77)
  path('M-8 -10H8V12L0 6L-8 12Z',null,ice,2.2)
  end()
@@ -141,6 +148,22 @@ function markup(i){
  fill(null,i===1?'#d03545':gold,4)
 }
 
+function storyLine(){
+ const t=e(359,386)
+ if(!t)return
+ const size=mobile?66:61
+ start(mobile?405:365,(mobile?153:154)+23*(1-t),1,0,t)
+ c.font=size+'px Title'
+ const a='What came ',b='first?'
+ const left=-c.measureText(a+b).width/2
+ const split=left+c.measureText(a).width
+ text(a,left,0,size,snow)
+ text(b,split,0,size,gold)
+ const len=e(375,394)*c.measureText(b).width
+ if(len>8)path('M'+split+' 13 q'+len*.45+' -10 '+len+' -6 l-8 5 q'+(-len*.55)+' -2 '+(8-len)+' 6Z',gold)
+ end()
+}
+
 function storyScroll(){
  // Initial thumb drag, then a short inertial glide. The masthead sits
  // outside sheetWindow, so the same paper stays pinned throughout.
@@ -154,13 +177,13 @@ function paperBase(){
  start(0,-251)
  box(-272,-16,544,46,ink,3)
  circle(-247,7,7,mint)
- text('DEVELOPING STORY',-226,16,24,gold)
+ text('MYBOON FEED',-226,16,24,gold)
  text('3 UPDATES',248,15,19,ice,'Mono','right')
  end()
  sheetWindow()
  start(0,8*(1-e(357,376)),1,0,e(357,376))
- text('Bitcoin jumped',-262,-151,53,ink,'Title','left',391)
- text('before the post',-262,-93,53,ink,'Title','left',405)
+ text('Bitcoin moved',-262,-151,53,ink,'Title','left',391)
+ text('before the news',-262,-93,53,ink,'Title','left',405)
  start(211,-133,.88,13)
  for(let i=0;i<14;i++){start(0,0,1,360*i/14);path('M-8 -34L0 -69L8 -34Z',i%2?sky:ink);end()}
  coin(0,0,44);end()
@@ -183,8 +206,8 @@ function paperBase(){
    path('M2 9Q'+tail/2+' 10 '+tail+' 6l-5 5Q'+tail/2+' 12 2 10Z','#e9a135')
   }
   text('Why it matters',0,3,29,ink);end()
-  text('The rate-cut call can’t explain a rally',-256,371,26,deep,'Sans','left',510)
-  text('that was already underway.',-256,406,26,deep,'Sans','left',511)
+  text('The rally was already underway',-256,371,28,deep,'Sans','left',510)
+  text('when the headline broke.',-256,406,28,deep,'Sans','left',511)
   start(-229,472,.94,-5+4*e(443,457))
   box(-25,-23,50,49,snow,6,ink,3)
   box(-25,-22,50,15,sky,4,ink,2.5)
@@ -307,11 +330,66 @@ function transfer(row,p,move,sheet){
  }
 }
 
+// The eyes lead each clipping. Leave room after each landing for the
+// candles, question mark and correction to finish before the next glance.
+const arrivals=[195,221,244,264]
+const landings=[211,236,257,279]
+function panelPose(i){
+ const [tx,ty,size,tilt]=mobile?
+  [[211,258,.87,-6],[601,251,.867,5],[217,545,.889,4],[598,561,.895,-4]][i]:
+  [[277,279,1.06,-7],[1169,273,1.035,6],[264,615,1.04,5],[1174,601,1.055,-5]][i]
+ const t=ramp(f,arrivals[i],landings[i])
+ const fly=ease(t),arc=sin(Math.PI*fly),side=i%2?1:-1
+ const [px,py]=origin
+ // Lead with horizontal travel so paper goes round Boon's eyes. The
+ // lower pair is closer to the camera and drifts further as it settles.
+ const depth=[.5,.35,1,.86][i]
+ const pull=e(245,285)*(1-e(305,343))*depth
+ const bend=mobile?(i<2?72:62):24
+ const cross=mobile&&side<0
+ // On portrait the phone is to the right of both eyes. Take the small
+ // clipping across below the chin before unfolding it at the left edge.
+ const across=cross?mix(px,107,1-(1-ramp(fly,0,.42))**2)+(tx-107)*ease(ramp(fly,.35,1)):
+  mix(px,tx,1-(1-fly)**2)+side*bend*arc
+ const x=across-side*pull*(mobile?7:20)
+ const lift=cross?(i===0?197:104):mobile?56:44
+ const y=mix(py,ty,fly)+arc*lift+pull*(i<2?-7:12)
+ const bump=e([336,309,300,321][i],[344,316,306,330][i])*(1-e([348,326,310,332][i],[358,333,317,338][i]))
+ const lose=i===2?e(308,337):0
+ const unfold=cross?ease(ramp(fly,.24,1)):fly
+ const scale=size*(.18+.82*unfold+.058*bump)*(1-.37*lose)*(1+(mobile ? .008 : .046)*pull)
+ const angle=tilt+side*(1-fly)*15
+ return {
+  x:x+sin(f/20+i)*4-lose*200, y:y+cos(f/16+3*i)*5+lose*72,
+  s:scale,a:angle+sin(f/20+i)*1.3-lose*20,alpha:ease(ramp(t,0,.48))*(1-lose)
+ }
+}
+
+function accent(i,p){
+ const [w,h]=dims[i],side=i%2?-1:1
+ const focus=e(landings[i]-6,landings[i])*(1-e(landings[i]+2,arrivals[i+1]??297))
+ start(p.x,p.y,p.s,p.a,p.alpha)
+ // Keep the glint beside the latest card. Leave the logo clear above BTC.
+ if(!mobile){
+  start(side*(w/2+17),-h*.26,1,0,1-e(347,354))
+  star(0,0,.71+.48*focus,gold)
+  star(side*40,-21,.42,paper)
+  end()
+ }
+ if(i===3)lightning(-side*(w/2-48),-h*.63,.88,19*side)
+ if(focus){
+  start(-side*(w/2-47),h*.49,focus,0,focus)
+  star(0,0,1.36,gold);star(side*21,17,.55,paper)
+  end()
+ }
+ end()
+}
+
 function story(){
- const poses=[0,1,2,3].map(panelPose)
+ const poses=arrivals.map((_,i)=>panelPose(i))
  const defs=[candles,article,telegram,xpost]
- const rise=e(342,366),keep=e(385,433)
- const sheet={x:mobile?405:371,y:mobile?493:516,scale:(mobile?1.002:1.025)*(1+.022*keep),tilt:-2.1+keep*.9}
+ const rise=e(342,366),keep=e(367,395)
+ const sheet={x:mobile?405:371,y:mobile?493:516,scale:(mobile?1.034:1.045),tilt:-2.1+keep*1.4}
  const {x,y,scale,tilt}=sheet
  const moves=[e(340,369),e(350,381),e(360,392)]
  tracer(poses)

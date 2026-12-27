@@ -22,25 +22,22 @@
   outline-offset: 3px;
 }
 
-.skip {
-  position: fixed;
-  z-index: 5;
-  left: 12px;
-  top: 12px;
-  transform: translateY(-180%);
-  background: var(--c-walletCore);
-  padding: 12px 20px;
+.track[data-motion='full'] { height: calc(var(--screens) * 100svh + 100dvh); }
+
+.progress {
+  position: absolute;
+  bottom: 0;
+  width: 100%;
+  height: 3px;
+  background: var(--c-accent);
+  transform-origin: left;
+  transform: scaleX(var(--progress, 0));
 }
 
-.skip:focus { transform: none; }
-
-/* Subtracting the sticky viewport leaves 13 screens of travel, even as
-   mobile browser controls expand or collapse. */
-.track[data-motion='direct'], .track[data-motion='full'] { height: calc(1300svh + 100dvh); }
-.track[data-motion='lite'] { height: 560svh; }
-
 .viewport {
-  --stage-width: min(100vw, 178dvh);
+  --controls: max(3.5dvh, env(safe-area-inset-bottom));
+  /* Leave the last timeline row and the paper edge clear of the fold. */
+  --stage-width: min(100vw, 172dvh);
   --stage-height: calc(var(--stage-width) * .625);
   position: sticky;
   top: 0;
@@ -55,13 +52,43 @@
   );
 }
 
+.opening { position: relative; height: var(--stage-height); }
+.stills, .coffee { display: none; }
+.stills img, .coffee img { display: block; width: 100%; height: var(--stage-height); }
+
+/* The Zs lift and dissolve with the sleeper. No time-driven loop. */
+.sleep, .dawn { display: none; pointer-events: none; position: absolute; }
+.track[data-motion='full'] :is(.sleep, .dawn) { display: block; opacity: var(--sleep, 1); }
+.sleep {
+  top: 32%;
+  left: 46%;
+  color: var(--c-accent);
+  transform: translateY(calc((var(--sleep, 1) - 1) * 5cqw));
+}
+.sleep i {
+  position: absolute;
+  font: 400 2.3cqw/1 BoonTitle, sans-serif;
+  text-shadow: 0 .07em 0 var(--c-walletCore);
+  transform: rotate(-12deg) scale(.58);
+}
+.sleep i:nth-child(2) { transform: translate(-.7em, -.92em) rotate(4deg) scale(.8); }
+.sleep i:nth-child(3) { transform: translate(-1.3em, -2em) rotate(16deg); }
+.dawn {
+  right: 0;
+  top: 9%;
+  width: 20%;
+  height: 49%;
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--c-accent) 24%, transparent), transparent 69%);
+}
+
 .stage {
   position: relative;
   container-type: inline-size;
   margin-inline: auto;
   width: var(--stage-width);
   height: var(--stage-height);
-  top: max(env(safe-area-inset-top) - var(--trim), (100dvh - var(--stage-height)) * var(--stage-shift));
+  --top: max(env(safe-area-inset-top) - var(--trim), (100dvh - var(--stage-height)) * var(--stage-shift));
+  top: var(--top);
 }
 
 /* Soften the edges where the viewport extends beyond the illustrated frame. */
@@ -79,13 +106,20 @@
 
 .intro {
   position: absolute;
-  top: 45%;
+  top: 48%;
   left: 5.14%;
   transform: translateY(-50%);
   opacity: var(--intro, 1);
   font: 400 4.7cqw/1.05 BoonTitle, var(--font-headline), sans-serif;
   white-space: nowrap;
   pointer-events: none;
+}
+
+.intro p {
+  margin-top: 2.1cqw;
+  font: 400 1.68cqw/1.4 BoonSans, var(--font-body), sans-serif;
+  color: color-mix(in srgb, var(--c-bone) 85%, var(--c-textDim));
+  letter-spacing: -.012em;
 }
 
 .intro span {
@@ -99,7 +133,7 @@
 .header {
   display: flex;
   position: absolute;
-  opacity: calc(1 - var(--outro, 0));
+  opacity: calc(1 - var(--action, 0));
   z-index: 2;
   top: 5.8%;
   right: max(2.4%, env(safe-area-inset-right));
@@ -108,7 +142,7 @@
   align-items: center;
 }
 
-.install, .hint, .sample {
+.install, .hint {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -130,16 +164,6 @@
 .install:hover { background: var(--c-bone); }
 .install svg { width: 1em; height: 1em; }
 
-.sample {
-  visibility: hidden;
-  padding: .7em 1em;
-  font: 500 clamp(10px, 1cqw, 18px)/1 var(--font-mono), monospace;
-  text-transform: uppercase;
-  background: var(--c-walletCore);
-}
-
-.track[data-sample='true'] .sample { visibility: visible; }
-
 .track[data-payoff='true'] .header { visibility: hidden; }
 
 .payoff {
@@ -159,6 +183,7 @@
 
 .payoff h2 span {
   display: block;
+  opacity: var(--action, 1);
   margin-top: .25em;
   color: var(--c-bone);
   font-size: 4.05cqw;
@@ -169,7 +194,17 @@
   align-items: center;
   gap: 2cqw;
   margin-top: 3.5cqw;
-  opacity: clamp(0, (var(--outro, 0) - .76) / .24, 1);
+  opacity: var(--download, 0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Let the closing copy rise with the mug, then settle before the sip. */
+  .track[data-motion='full'] .payoff h2 {
+    transform: translateY(calc((1 - var(--outro, 0)) * 1.1cqw));
+  }
+  .track[data-motion='full'] .payoff h2 span {
+    transform: translateY(calc((1 - var(--action, 0)) * .75cqw));
+  }
 }
 
 .qr {
@@ -181,7 +216,8 @@
 
 .qr svg { display: block; width: 100%; }
 
-.scan {
+.platform { display: none; }
+.scan, .platform {
   margin-top: .8em;
   text-align: center;
   font-size: clamp(14px, 1.3cqw, 25px);
@@ -209,11 +245,11 @@
 .hint {
   position: absolute;
   left: 50%;
-  bottom: max(3.5dvh, env(safe-area-inset-bottom));
+  bottom: var(--controls);
   transform: translateX(-50%);
   gap: 7px;
   color: var(--c-bone);
-  text-shadow: 0 1px 5px var(--c-walletCore), 0 0 12px var(--c-walletCore);
+  text-shadow: 0 1px 2px var(--c-walletCore), 0 0 5px var(--c-walletCore), 0 0 12px var(--c-walletCore);
   font-size: clamp(13px, 1vw, 17px);
   min-height: 44px;
 }
@@ -221,22 +257,12 @@
 .hint > svg { color: var(--c-accent); width: 1em; }
 .hint span { opacity: .92; }
 
-.toggle {
-  position: absolute;
-  left: 100%;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  filter: drop-shadow(0 1px 3px var(--c-walletCore));
-  opacity: .8;
-}
-
-.toggle:hover, .toggle:focus-visible { color: var(--c-accent); opacity: 1; }
-.track[data-motion='lite'] .toggle,
-.track:not([data-motion]) .hint,
+.track:not([data-motion='full']) .hint,
 .track[data-at-top='false'] .hint { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sleep { transform: none; }
+}
 
 .footer {
   width: min(90%, 1360px);
@@ -258,6 +284,7 @@
 
 @media (max-aspect-ratio: 1/1) {
   .viewport {
+    --controls: max(clamp(6px, (100dvh - var(--stage-height)) * .18, 5dvh), env(safe-area-inset-bottom));
     --stage-width: min(100vw, 56.25dvh);
     --stage-shift: .35;
     --dot: color-mix(in srgb, var(--c-bone) 21%, transparent);
@@ -282,31 +309,34 @@
   }
 
   .intro {
-    top: 21%;
+    top: 23.2%;
     left: 0;
     width: 100%;
     text-align: center;
-    font-size: 11.48cqw;
+    font-size: 10.8cqw;
   }
 
-  .intro span { margin: 0 0 4.8cqw; font-size: 22cqw; }
+  .intro span { margin: 0 0 3.2cqw; font-size: 20cqw; }
+  .intro p { font-size: 4.1cqw; margin-top: 3.4cqw; }
+  .sleep { top: 59%; left: 17%; }
+  .sleep i { font-size: 5.3cqw; }
+  .dawn { top: 44%; width: 30%; height: 23%; }
 
-  .header { top: 3.5%; right: 3.1%; gap: 5px; }
+  .header { top: max(20px, 3.5%); right: 3.1%; }
   .header .install {
     position: relative;
     font-size: clamp(13px, 3.25cqw, 20px);
-    min-height: max(36px, 8.75cqw);
+    min-height: max(32px, 9cqw);
     min-width: 30cqw;
     padding: 0 1em;
   }
 
-  .header .install::after { content: ''; position: absolute; inset: -4px 0; }
-  .sample { font-size: clamp(9px, 2.3cqw, 14px); padding: .55em; }
+  .header .install::after { content: ''; position: absolute; inset: -6px 0; }
 
   .payoff {
     width: 100%;
     left: 0;
-    top: 22.7%;
+    top: 24.1%;
     text-align: center;
   }
 
@@ -315,13 +345,11 @@
   .download { margin-top: 6.3cqw; justify-content: center; }
   .download .install { font-size: 5cqw; min-height: max(44px, 12cqw); }
 
-  .hint {
-    bottom: max(clamp(4px, (100dvh - var(--stage-height)) * .18, 5dvh), env(safe-area-inset-bottom));
-  }
 }
 
 @media (max-aspect-ratio: 1/1), (max-width: 900px), (hover: none) and (pointer: coarse) {
   .qr, .scan { display: none; }
+  .platform { display: block; }
 }
 
 @media (max-height: 540px) and (orientation: landscape) {
@@ -329,8 +357,19 @@
   .hint { font-size: 12px; bottom: 2dvh; }
 }
 
-@media (scripting: none) {
-  .intro, .header { display: none; }
-  .payoff, .download { opacity: 1; pointer-events: auto; }
-  .download .install { visibility: visible; }
+/* An unpinned print version also works before hydration or without JS. */
+.track:not([data-motion='full']) .viewport { position: relative; height: auto; }
+.track:not([data-motion='full']) .stage { top: 0; height: auto; }
+.track:not([data-motion='full']) :is(.stills, .coffee) { display: block; }
+.track:not([data-motion='full']) .ending { position: relative; }
+.track:not([data-motion='full']) :is(.payoff, .download) { opacity: 1; pointer-events: auto; }
+.track:not([data-motion='full']) .download .install { visibility: visible; }
+.track:not([data-motion='full']) .progress { display: none; }
+
+/* Hold the opening exactly in place while JS starts. The browser mustn't
+   request the print panels unless it will actually display them. */
+@media (scripting: enabled) {
+  .track:not([data-motion]) .viewport { height: 100dvh; }
+  .track:not([data-motion]) .stage { top: var(--top); }
+  .track:not([data-motion]) :is(.stills, .ending) { display: none; }
 }

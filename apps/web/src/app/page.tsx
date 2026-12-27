@@ -5,7 +5,7 @@ import BoonLanding from '@/components/landing/BoonLanding'
 import { colors } from '@/lib/tokens'
 
 const title = 'MyBoon · Understand why markets move. Act in the same app.'
-const description = 'Catch up on the stories behind crypto price moves, follow new developments and open Solana apps from the same place.'
+const description = 'MyBoon puts crypto headlines and price moves on one timeline. Understand why markets move. Act in the same app.'
 const images = [{ url: '/boon/share.jpg', width: 1280, height: 800, alt: 'gm. What’d I miss? A Solana story in the MyBoon Feed.' }]
 
 export const metadata: Metadata = {

@@ -16,10 +16,10 @@ export default function BoonMotion({ track }: { track: RefObject<HTMLDivElement 
   return (
     <>
       <picture>
-        <source media="(max-aspect-ratio: 1/1)" srcSet="/boon/tall-sol.webp" />
+        <source media="(max-aspect-ratio: 1/1)" srcSet="/boon/tall-sol.webp?v=3" />
         {/* A native picture selects exactly one pre-sized asset before hydration. */}
-        <img ref={poster} className="absolute inset-0 h-full w-full" src="/boon/wide-sol.webp"
-          alt="Boon sleeps behind a Seeker showing a Solana headline and its price chart in MyBoon."
+        <img ref={poster} className="absolute inset-0 h-full w-full" src="/boon/wide-sol.webp?v=3"
+          alt="Boon sleeps against a pillow behind a Seeker showing a rate-cut story in MyBoon."
           width="1664" height="1040" fetchPriority="high" />
       </picture>
       <canvas ref={canvas} className="absolute inset-0 h-full w-full" aria-hidden="true" />
