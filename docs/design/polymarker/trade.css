@@ -1,0 +1,185 @@
+/* The fixture header, plot and trade strip share the same outcome order. */
+.balance{min-height:44px;color:var(--accent);font:bold 15px var(--mono);display:grid;align-content:center;text-align:right;margin:0 10px 0 6px}
+.balance small,.cash small,.reviewSum small{color:var(--dim);font:11px/1.4 var(--mono);text-transform:uppercase;letter-spacing:1px}
+.balance small{font-size:10px}
+.mast{gap:0}
+.detail .mast{height:56px}
+.detail header{background:var(--screen)}
+#app{--gold:var(--accent)}
+#app .brand span{font-size:11px;letter-spacing:1px}
+header .stash{margin-left:-4px}
+.arena .teams{padding:6px 0 12px}
+.arena .heroLink{padding-bottom:0}
+.arena .buyBar{padding:0 12px}
+.expandGame{padding:0 12px}
+.arenaFoot{min-height:40px;padding:0}
+.buyBar{display:flex;gap:8px}
+.buySide{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:13px;line-height:1.18;font-weight:600;border-radius:8px;padding:10px 4px;background:var(--lift);color:var(--ink)}
+.tint0{--tone:var(--accent)}
+.tint1{--tone:var(--dim)}
+.tint2{--tone:var(--positive)}
+.buySide b{font:700 15px var(--mono);color:var(--tone)}
+.arena .buySide{padding:8px 3px 10px;min-height:54px;background:var(--ground)}
+.arena .buySide b{font-size:14px}
+#app .fixture{border-radius:10px;padding:0 12px}
+.fixture .matchButton{padding:0;text-align:left;align-items:stretch}
+.fixtureTop{justify-content:flex-start;gap:7px;height:40px;padding-right:26px;font:500 12px system-ui,sans-serif;letter-spacing:0}
+.fixtureTop .leagueIcon{width:19px;height:19px;padding:2px}
+.fixtureTop>span{margin-left:auto;font:11px var(--mono)}
+.fixtureName{display:flex;align-items:center;gap:10px;padding:0 0 9px;font-size:18px;font-weight:650;letter-spacing:-.6px}
+.fixtureName b{font:bold 18px var(--mono);letter-spacing:-1px}
+.fixtureName span{font-weight:500;font-size:14px;color:var(--dim)}
+.line,.lineTeam,.seeMatch,.seeMatch>span,.matchTitle,.pair,.ticketName,.ticketTools,.amountBox>div,.holdingFoot,.cash,.activity,.limitLine,.orderType{display:flex;align-items:center;justify-content:space-between}
+.line{gap:12px}
+.lineTeam{min-height:46px;flex:1;gap:10px}
+.lineTeam b{font-weight:550;margin-right:auto}
+.lineTeam small,.seeMatch{color:var(--dim);font:12px var(--mono)}
+.linePrice{min-height:44px;min-width:74px;font:700 16px var(--mono);color:var(--tone);padding:4px 8px;position:relative;isolation:isolate}
+.linePrice:before{content:"";background:var(--lift);position:absolute;inset:4px 0;z-index:-1;border-radius:7px}
+.lineTeam .crest,.tieMark,.chooseSaved .crest{width:26px;height:26px;object-fit:contain}
+.tieMark{display:inline-grid;place-items:center;background:var(--lift);color:var(--dim);font:600 18px var(--mono);border-radius:50%}
+.seeMatch{width:100%;min-height:40px}
+.seeMatch>span:last-child{color:var(--accent);gap:4px;font:600 12px system-ui,sans-serif}
+.seeMatch svg{width:14px;height:14px}
+.matchLive{font:600 12px var(--mono);color:var(--ink);letter-spacing:0}
+.matchLive:before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--negative);margin-right:5px;vertical-align:2px}
+.matchTitle .toLeague{height:44px;font-size:13px;gap:8px;color:var(--dim)}
+.matchTitle .leagueIcon{width:21px;height:21px;padding:2px}
+.scoreboard{text-align:center;padding:6px 0 0}
+.scoreboard .teams{padding:0}
+.scoreboard .crest{width:49px;height:49px;filter:none}
+.scoreboard .team{font-size:17px;gap:4px}
+.scoreboard .kick b{font-size:28px;letter-spacing:-1.2px}
+.scoreboard>span:last-child{display:block;color:var(--dim);font-size:12px;margin-top:7px}
+.matchTabs{margin-top:14px;margin-bottom:10px}
+.matchTabs button{font-size:13px;letter-spacing:-.25px}
+.goalLines{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--dim);margin-bottom:12px}
+.goalLines button{font:600 14px var(--mono);padding:10px 13px;border-radius:6px}
+.goalLines button:first-child{margin-left:auto}
+.goalLines button.selected{color:var(--accent);background:var(--lift)}
+.playerProp{margin:14px 0;font-size:16px}
+.underChart{display:flex;align-items:center;justify-content:space-between;color:var(--dim);font-size:12px;min-height:44px}
+.disclosure,.otherMarket,.activity{border-top:1px solid var(--border)}
+.disclosure summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;list-style:none;min-height:50px;font-size:14px;font-weight:600}
+.disclosure summary::-webkit-details-marker{display:none}
+.disclosure summary svg{width:16px;height:16px;color:var(--dim)}
+.disclosure[open] summary svg{transform:rotate(180deg)}
+.disclosure p,.resolution p{font-size:14px;line-height:1.5;color:var(--dim);margin:6px 0}
+.disclosure>small{display:block;margin:8px 0 14px;color:var(--dim)}
+.otherMarket{padding-bottom:14px}
+.otherMarket>div{display:flex;gap:8px}
+.otherMarket>div button{flex:1;min-height:44px;padding:6px;background:var(--lift);border-radius:6px;font-size:13px}
+.otherMarket>div button b{color:var(--accent);font-family:var(--mono)}
+.topicTitle{display:flex;align-items:center;gap:12px;margin:20px 0}
+.topicTitle div{flex:1}
+.topicTitle h1{font-size:19px;line-height:1.25}
+.topicTitle small{color:var(--dim)}
+.resolution{padding:22px 0}
+.resolution strong{color:var(--accent);font-size:19px}
+#dock{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(100%,480px);padding:8px var(--pad) max(14px,env(safe-area-inset-bottom));background:var(--wallet);border-top:1px solid var(--border);z-index:3}
+#dock:empty{display:none}
+.dockLabel{display:flex;justify-content:space-between;color:var(--dim);font:11px var(--mono);margin-bottom:7px}
+.dockLabel span:first-child{color:var(--ink);font-weight:600}
+.docked{padding-bottom:125px}
+.docked #toast{bottom:130px}
+.chooseSaved .thumb{width:28px;height:28px}
+.chooseSaved span:not(.tieMark){margin-right:auto}
+.chooseSaved b{color:var(--accent)}
+/* Trade and review */
+#sheet{border:1px solid var(--border);max-height:94dvh}
+#sheet .status{z-index:2}
+.trade .status{padding:4px 0}
+.ticketName{justify-content:flex-start;gap:12px;text-align:left}
+.ticketName .crest,.ticketName .tieMark,.ticketName .thumb,.ticketName .leagueIcon{width:40px;height:40px;object-fit:contain}
+.ticketName strong{font-size:19px;letter-spacing:-.5px;line-height:1.2}
+.ticketName small,.activity small{display:block;font-size:12px;color:var(--dim);margin-top:3px}
+.ticketName>div{flex:1}
+.pickSides{margin:14px 0 4px;gap:2px}
+.pickSides button{font-size:13px;flex:1;line-height:1.25;padding:6px 2px}
+.pickSides small{font:600 13px var(--mono);display:block;margin-top:2px}
+.pickSides .on{color:var(--accent)}
+.ticketTools{font-size:12px;min-height:44px;color:var(--dim)}
+.ticketTools .more{font-size:12px}
+.amountBox{padding:14px 16px;background:var(--wallet);border-radius:10px}
+.amountBox>div:first-child{color:var(--dim);font-size:13px}
+.amountBox .entry{justify-content:flex-start;color:var(--ink);font:600 32px var(--mono);margin-top:6px;gap:4px}
+.entry input{flex:1;width:100%;outline:none}
+.entry input::placeholder{color:var(--dim)}
+.amountBox:focus-within{box-shadow:inset 0 0 0 1px var(--accent)}
+.quickAmounts{display:flex;gap:6px;margin:10px 0 12px}
+.quickAmounts button{flex:1;min-height:42px;font-weight:600;font-size:14px;background:var(--lift);border-radius:7px}
+.limitLine{font-size:14px;padding:6px 0 14px}
+.limitLine input{width:54px;text-align:center;background:var(--lift);padding:8px;border-radius:6px;font:16px var(--mono)}
+.pair{min-height:34px;color:var(--dim);font-size:14px;gap:8px}
+.pair strong{font:600 15px var(--mono);color:var(--ink)}
+#estimate .pair:first-of-type strong{font-size:19px}
+#estimate .pair:last-child,#estimate .pair:last-child strong{font-size:12px}
+#sheet .notice{font-size:13px;color:var(--accent);margin:4px 0 8px}
+#sheet .primary{background:var(--accent);color:var(--wallet);font-weight:700;border:0;border-radius:9px;min-height:50px}
+#sheet button:disabled{opacity:.5;cursor:default}
+.ticketAction{position:sticky;bottom:0;background:var(--ground);padding-bottom:10px;z-index:1}
+.ticketMore summary{font-size:13px;color:var(--dim);min-height:40px}
+.reviewSum{text-align:center;margin:20px 0;padding:16px 0;border-block:1px solid var(--border)}
+.reviewSum strong,.cash b{font:bold 30px var(--mono);display:block}
+.depth{margin:16px 0;display:grid;grid-template-columns:repeat(4,1fr);text-align:center;font:14px var(--mono);gap:10px 2px}
+.depth small{color:var(--dim)}
+.depth b:nth-child(4n+2){color:var(--positive)}
+.depth b:nth-child(4n+3){color:var(--accent)}
+.receipt{text-align:center;margin-bottom:18px}
+.receipt svg{width:44px;height:44px;padding:9px;border:2px solid var(--positive);color:var(--positive);border-radius:50%;margin:auto}
+.receipt h3{margin-top:8px}
+.holding{margin:12px 0;background:var(--ground);border:1px solid var(--border);padding:14px;border-radius:10px}
+.holdingTitle{width:100%;text-align:left}
+.holdingTitle .ticketName strong{font-size:16px}
+.holdingFoot{font-size:14px;margin-top:8px}
+.holdingFoot .track{padding:10px 24px}
+.positionStats{display:flex;justify-content:space-between;margin:16px 0 8px;border-bottom:1px solid var(--border);padding-bottom:12px;font-size:12px;color:var(--dim)}
+.positionStats b{display:block;font:600 15px var(--mono);color:var(--ink);margin-top:3px}
+.holding .pair strong{font-size:14px}
+.cash{padding:12px 0}
+.activity{width:100%;text-align:left;padding:14px 0;gap:8px}
+.activity span:last-child{text-align:right;font:600 15px var(--mono);white-space:nowrap;flex:none}
+@media(max-width:380px){
+ #app .brand span{font-size:10px;padding-left:6px;letter-spacing:.3px}
+ .balance{font-size:14px;margin-left:0}
+ .matchTabs button{font-size:12px}
+ .fixtureTop{font-size:11px}
+ .fixtureName{font-size:16px}
+ .lineTeam{gap:7px}
+ .buySide{font-size:12px}
+ .buyBar{gap:5px}
+ .buySide b{font-size:13px}
+}
+@media(max-height:680px){
+ #sheet.trade{padding-bottom:6px}
+ .pickSides{margin:6px 0 0}
+ .trade .ticketTools{min-height:36px}
+ .trade .pair{min-height:28px}
+ .amountBox{padding:8px 12px}
+ .quickAmounts{margin:7px 0}
+}
+@media(min-width:540px){
+ #dock{bottom:0}
+ .detail{overflow:clip}
+}
+
+.line{width:100%}
+.multiple{color:var(--dim);font:13px var(--mono)}
+.fills,.exitNote{display:block;font-size:12px;color:var(--dim);line-height:1.45;padding:4px 0 6px}
+.fills{border-top:1px solid var(--border);margin-top:4px}
+.linePrice{display:grid;place-items:center}
+.line:active .linePrice::before{background:var(--cyan)}
+
+.ticketAction{position:static}
+@media(max-height:535px){
+  #sheet.trade{max-height:100dvh}
+  .trade .pickSides,.trade .quickAmounts{display:none}
+  .trade .status{min-height:42px}
+  .trade .ticketName strong{font-size:16px}
+  .trade .ticketName small{font-size:11px}
+  .trade .amountBox{display:flex;justify-content:space-between;align-items:center}
+  .trade .amountBox>div:first-child{flex-direction:column;align-items:flex-start;flex:none}
+  .trade .entry{margin-top:0;font-size:23px;margin-left:16px}
+  .trade .ticketAction{padding-bottom:0}
+  .trade #estimate{margin-top:8px}
+}

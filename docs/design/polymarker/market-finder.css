@@ -1,0 +1,57 @@
+.finderBar,.finderBar label,.finderFilter,.finderCount,.finderTags,.finderTags button,.finderSaved>div,.finderLoad,.finderApply,.finderControls label{display:flex;align-items:center;gap:8px}
+.finderBar{margin:14px 0 7px}
+.finderBar label,.finderFilter{min-height:44px;background:var(--ground);border:1px solid var(--border);border-radius:10px;padding:0 12px}
+.finderBar label{flex:1}
+.finderBar label:focus-within{border-color:var(--accent)}
+.finderBar input{flex:1;font-size:16px;height:42px;width:100%}
+.finderBar input:focus-visible{outline:0}
+.finderBar input::placeholder{color:var(--dim);font-size:14px}
+.finderBar svg,.finderLoad svg,.finderTags svg{height:17px;width:17px;color:var(--accent)}
+.finderFilter{background:var(--lift);font-size:13px;font-weight:650}
+.finderTimes{margin:0 calc(-1 * var(--pad));padding:12px var(--pad) 0;gap:7px}
+.finderTimes button{flex:none;background:var(--ground);font-size:13px;color:var(--dim);font-weight:600;border-radius:8px;min-height:38px;padding:0 10px}
+.finderTimes .on{color:var(--ink);background:var(--cyan)}
+.finderTags{gap:4px;flex-wrap:wrap}
+.finderTags button{min-height:32px;gap:4px;padding:0 8px;font-size:12px;border-radius:6px;background:var(--lift)}
+.finderTags button:last-child{color:var(--accent);background:none}
+.finderTags svg{width:13px;height:13px}
+.finderCount{justify-content:space-between;min-height:46px}
+.finderCount strong{font-size:16px}
+.finderCount small,.finderCaption{font-size:12px;color:var(--dim)}
+.finderCaption{margin:0 0 7px}
+.finderCount .more,.finderCount .sort{font-size:13px}
+.finderRow{display:grid;grid-template-columns:1fr auto;gap:4px 8px;width:100%;padding:13px 0;text-align:left;border-bottom:1px solid var(--border)}
+.finderTitle{font-size:15px;font-weight:650;line-height:1.34}
+.finderMeta,.finderLiquidity,.finderOdds small,.finderAgenda summary span,.finderLoad small{display:block;font-size:12px;color:var(--dim)}
+.finderLiquidity{grid-column:1/-1;line-height:1.45}
+.finderOdds{grid-area:1 / 2 / 3;align-self:center;text-align:right;max-width:104px}
+.finderOdds b,.finderMeta strong,.finderAgenda summary strong{font:700 18px var(--mono)}
+.finderMeta strong,.finderAgenda summary strong{font-size:14px;color:var(--accent);margin-right:4px}
+.finderAgenda h3{font-size:17px;font-weight:650;margin:13px 0 0;padding:0 0 8px;border-bottom:1px solid var(--border)}
+.finderAgenda details{border-bottom:1px solid var(--border)}
+.finderAgenda summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 12px;padding:13px 0}
+.finderAgenda summary::-webkit-details-marker{display:none}
+.finderAgenda summary svg{grid-area:1 / 2 / 3;color:var(--dim)}
+.finderAgenda details[open] summary svg{transform:rotate(180deg)}
+.finderAgenda details .finderRow{padding:10px 10px 10px 12px;border-left:2px solid var(--cyan);background:var(--ground)}
+.finderMore{margin-top:18px;width:100%}
+.finderControls label{font-size:14px;justify-content:space-between;border-bottom:1px solid var(--border);min-height:49px}
+.finderControls select,.finderName input{background:var(--lift);border:1px solid var(--border);color:var(--ink);font:inherit;border-radius:7px;padding:7px}
+.finderControls select{max-width:60%;height:40px;text-overflow:ellipsis}
+.finderName input{display:block;font-size:16px;width:100%;margin:5px 0 10px;min-height:44px}
+.finderControls select:disabled{opacity:.55}
+.finderApply{position:sticky;bottom:0;background:var(--ground);padding-bottom:7px}
+.finderApply .text{flex:0 0 64px}
+.finderSaved>div{border-bottom:1px solid var(--border)}
+.finderLoad{flex:1;min-height:58px;gap:10px;text-align:left;font-weight:600;overflow-wrap:anywhere;padding:10px 0}
+.finderLoad small{font-weight:450;margin-top:2px}
+.finderSaved .icon{color:var(--dim)}
+@media(max-width:360px){
+ .finderBar label,.finderFilter{padding:0 8px;gap:6px}
+ .finderOdds{max-width:84px}
+ .finderCount strong,.finderTitle{font-size:14px}
+ .finderCount .more,.finderCount .sort{font-size:12px;gap:2px}
+ .finderCount{gap:4px;flex-wrap:wrap}
+ .finderCount .more svg,.finderCount .sort svg{width:14px}
+ .finderMeta,.finderLiquidity{font-size:11px}
+}

@@ -1,0 +1,23 @@
+/* Wallet confirmation sweep in the original prediction tray. */
+#sheet button.pmHold{
+  --fill:0%;
+  position:relative;isolation:isolate;overflow:hidden;touch-action:none;
+  user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+  background:var(--wallet);color:var(--accent);min-height:50px;
+  font-weight:700;line-height:1.35;opacity:1;
+  padding:9px 12px;border:0
+}
+#sheet .pmHold::before,#sheet .pmHold::after{
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:-1
+}
+#sheet .pmHold::before{
+  background:linear-gradient(100deg,transparent 30%,color-mix(in srgb,var(--accent) 16%,transparent),transparent 70%);
+  animation:pmShine 3.2s infinite
+}
+#sheet .pmHold::after{
+  content:attr(aria-label);z-index:1;display:grid;place-content:center;
+  background:var(--accent);color:var(--wallet);padding:inherit;
+  clip-path:inset(0 calc(100% - var(--fill)) 0 0)
+}
+@keyframes pmShine{from{transform:translateX(-100%)}65%,to{transform:translateX(100%)}}
+@media(prefers-reduced-motion:reduce){#sheet .pmHold::before{animation:none;background:none}}

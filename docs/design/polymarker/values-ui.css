@@ -1,0 +1,15 @@
+/* Keep the amount's normal text metrics, including its symbol and decimals. */
+.uiNumber,.uiNumber i{display:inline-block;vertical-align:top;font:inherit;letter-spacing:inherit}
+.uiNumber{white-space:nowrap;overflow:hidden}
+.uiNumber i{position:relative;animation:uiRoll 320ms cubic-bezier(.24,.78,.21,1);--roll-start:100%}
+.uiNumber[data-direction=down] i{--roll-start:-100%}
+.uiNumber i:before{content:attr(data-previous);position:absolute;left:0;top:calc(-1 * var(--roll-start))}
+@keyframes uiRoll{from{transform:translateY(var(--roll-start))}to{transform:translateY(0)}}
+/* BSegment's traveling selection uses the existing pressed state and tokens. */
+#list .uiSegment{padding:3px;gap:2px;background:var(--wallet);border-radius:10px;overflow:hidden;isolation:isolate}
+#list .uiSegment button{position:relative;min-height:44px;background:transparent;transition:color .22s}
+#list .uiSegment button>i{position:absolute;inset:0;background:var(--lift);border-radius:7px;z-index:-1;transform-origin:left center;pointer-events:none}
+@media(prefers-reduced-motion:reduce){
+  .uiNumber i{animation:none}
+  #list .uiSegment button{transition:none}
+}
