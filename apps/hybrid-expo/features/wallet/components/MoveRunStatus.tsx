@@ -273,6 +273,9 @@ export function MoveRunStatus({ mover, hidden }: { mover: ReturnType<typeof useM
           </Text>
         </View>
       ) : null}
+      {run.unknownAt != null && mover.error && (
+        <Text accessibilityLiveRegion="polite" style={styles.runErrorLine}>{mover.error}</Text>
+      )}
       {(mover.dismissal || run.needsOutputReview || run.nothingToCheck ||
         (run.unknownAt == null && (run.failedAt != null || run.cancelledAt != null))) && (
         <MoveRunDismiss mover={mover} />

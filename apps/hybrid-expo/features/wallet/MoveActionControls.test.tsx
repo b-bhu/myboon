@@ -603,31 +603,58 @@ test('Wallet Back retains stopped work, failed dismissal recovers and stale cont
   act(() => f.renderer.unmount());
 });
 
-test('Wallet binds status checks and the done reset to their displayed outcomes', async () => {
+test('Wallet stays check-only after a rejected status write and binds checks and reset to the displayed outcome', async () => {
   for (const outcome of ['failed', 'confirmed']) {
     let checks = 0;
+    let reject = true;
     let timer: (() => void) | undefined;
     const h = profileHarness([{
       ...stoppedMove(), cancelledAt: null, unknownAt: 1, stepResults: ['swap', 'deposit'],
       steps: [{ kind: 'swap', name: 'Swap' }, { kind: 'deposit', app: 'polymarket', name: 'Deposit' }],
       to: { kind: 'app', app: 'polymarket' },
-    }], { check: async () => ++checks === 1 ? 'pending' : outcome });
+    }], {
+      check: async () => ++checks === 1 ? 'pending' : outcome,
+      beforeWrite: async () => {
+        if (reject) throw Error('private disk message');
+      },
+    });
     const busy: boolean[] = [];
     const f = renderMovePanel(undefined, {
       ...h.integration, onBusyChange: value => busy.push(value), timer: callback => { timer = callback; },
     }, false, undefined, 2.5, true);
     await act(async () => {});
-    const check = f.renderer.root.findByProps({ accessibilityLabel: 'Step 2 of 2 · checking Tap to check again' }).props.onPress;
+    const displayedCheck = () => f.renderer.root.findByProps({
+      accessibilityLabel: 'Step 2 of 2 · checking Tap to check again',
+    }).props.onPress;
+    const check = displayedCheck();
     assert.equal(busy.at(-1), true);
     await act(async () => { check(); check(); });
     assert.equal(checks, 1);
     assert.doesNotMatch(JSON.stringify(f.renderer.toJSON()), /Dismiss this move|Tap to retry/);
     await act(async () => check());
+    const text = JSON.stringify(f.renderer.toJSON());
+    assert.match(text, /Could not save the status/);
+    assert.doesNotMatch(text, /private disk message|Dismiss this move|Tap to retry/);
+    assert.equal(busy.at(-1), true);
+    assert.equal(h.store.moveRunSnapshot().run?.unknownAt, 1);
+    assert.equal(h.store.moveRunSnapshot().run?.completed, 1);
+    assert.equal(h.store.moveRunSnapshot().refreshTick, 0);
+    assert.equal(h.records()[0].unknownAt, 1);
+    assert.equal(Boolean(timer), false);
+    reject = false;
+    await act(async () => check());
+    assert.equal(checks, 2);
+    assert.deepEqual(h.counts(), [0, 1, 0]);
+    const fresh = displayedCheck();
+    await act(async () => fresh());
+    assert.doesNotMatch(JSON.stringify(f.renderer.toJSON()), /Could not save the status/);
     assert.equal(busy.at(-1), false);
     const phase = outcome === 'failed' ? 'failed' : 'done';
     assert.equal(h.store.moveRunSnapshot().phase, phase);
-    await act(async () => check());
-    assert.equal(checks, 2);
+    await act(async () => { fresh(); check(); });
+    assert.equal(checks, 3);
+    assert.deepEqual(h.counts(), [0, 2, 0]);
+    assert.equal(h.store.moveRunSnapshot().refreshTick, 1);
     assert.equal(h.store.moveRunSnapshot().phase, phase);
     if (outcome === 'confirmed') {
       assert.ok(timer);

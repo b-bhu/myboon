@@ -897,6 +897,23 @@ async function beforeBalances(run: MoveRun, index: number, context: MoveRunConte
 
 // ---- the checking tap ------------------------------------------------------
 
+// A failed write must leave the displayed record check-only. Publishing a fresh
+// snapshot also retires any tap retained from before the storage failure.
+async function saveCheck(run: MoveRun, deps: ResolvedMoveRunDependencies) {
+  try {
+    await deps.save(run);
+  } catch {
+    publish({ error: 'Could not save the status. Check device storage and tap to check again.' });
+    return false;
+  }
+  return true;
+}
+
+async function showNothingToCheck(run: MoveRun, deps: ResolvedMoveRunDependencies) {
+  run.nothingToCheck = true;
+  if (await saveCheck(run, deps)) publish({ run, error: null });
+}
+
 /**
  * One status check for the unknown step: Polymarket asks its status feeds,
  * a Solana step reads its saved signature's status (`getSignatureStatuses`,
@@ -908,9 +925,12 @@ async function beforeBalances(run: MoveRun, index: number, context: MoveRunConte
  * record to nothingToCheck (the NOTHING_TO_CHECK line + Dismiss in the
  * panel).
  */
-async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, deps: ResolvedMoveRunDependencies): Promise<void> {
-  const index = run.unknownAt;
+async function checkUnknownStep(current: MoveRun, context: MoveRunContext | null, deps: ResolvedMoveRunDependencies): Promise<void> {
+  const index = current.unknownAt;
   if (index == null) return;
+  // completeStep writes into stepResults. Stage both until storage succeeds.
+  const run = { ...current, stepResults: [...current.stepResults] };
+  if (restored.has(current)) restored.add(run);
   const step = run.steps[index];
   const tracked = run.stepResults[index] ?? '';
   const pacifica = step.kind === 'withdraw' && step.app === 'pacifica';
@@ -921,11 +941,7 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
   // A signature without a baseline cannot establish the output to spend.
   // A bridge deposit without a signature cannot be matched by amount alone.
   if (!pacifica && !tracked) {
-    if (!run.nothingToCheck) {
-      run.nothingToCheck = true;
-      await deps.save(run);
-      publish({ run });
-    }
+    if (!run.nothingToCheck) await showNothingToCheck(run, deps);
     return;
   }
   let outcome: PolymarketCheckOutcome | 'confirmed' | 'failed';
@@ -964,9 +980,7 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
     // Pacifica has no chain signature for the request. Never credit a pre-existing
     // wallet balance, another owner's funds, or a smaller unrelated transfer.
     if (run.pacificaBaseline == null || !run.pacificaOwner) {
-      run.nothingToCheck = true;
-      await deps.save(run);
-      publish({ run });
+      await showNothingToCheck(run, deps);
       return;
     }
     if (!context || context.solanaAddress !== run.pacificaOwner) return;
@@ -1022,17 +1036,15 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
     failStep(run);
     run.failedMessage = CHECK_FAILED_MESSAGE;
     run.runningStep = null;
-    await deps.save(run);
-    bumpRefresh();
-    publish({ phase: 'failed', error: CHECK_FAILED_MESSAGE });
+    if (await saveCheck(run, deps)) {
+      publish({ run, phase: 'failed', error: CHECK_FAILED_MESSAGE, refreshTick: state.refreshTick + 1 });
+    }
     return;
   }
   if (step.kind !== 'deposit' && !arrival && index + 1 === run.steps.length) {
     // Only a settled receipt can be dismissed when its exact output is
     // unavailable. A missing status never grants permission to move again.
-    run.nothingToCheck = true;
-    await deps.save(run);
-    publish({ run });
+    await showNothingToCheck(run, deps);
     return;
   }
   // A confirmed result completes the step and the run continues.
@@ -1040,12 +1052,14 @@ async function checkUnknownStep(run: MoveRun, context: MoveRunContext | null, de
   if (run.runningStep == null) run.runningStep = index;
   restored.add(run);
   completeStep(run, tracked, arrival ?? undefined);
-  await deps.save(run);
-  bumpRefresh();
+  if (!await saveCheck(run, deps)) return;
+  const refreshTick = state.refreshTick + 1;
   if (run.completed >= run.steps.length) {
-    publish({ phase: 'done', error: null, doneAt: deps.now(), ranMs: Math.max(0, deps.now() - run.createdAt) });
+    const doneAt = deps.now();
+    publish({ run, phase: 'done', error: null, doneAt, ranMs: Math.max(0, doneAt - run.createdAt), refreshTick });
     return;
   }
+  publish({ run, phase: 'running', error: null, refreshTick });
   void driveRun(run, context, deps);
 }
 
