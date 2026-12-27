@@ -39,7 +39,6 @@ function load(file: string, mocks: Record<string, unknown>) {
     React,
     AbortController,
     exports,
-    AbortController,
     setInterval: () => 1,
     clearInterval: () => {},
     require: (id: string) => (id === 'react' ? React : id === 'react-native' ? native : mocks[id]),
