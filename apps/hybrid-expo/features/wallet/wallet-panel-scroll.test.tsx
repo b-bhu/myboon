@@ -35,6 +35,11 @@ type RenderProps = Record<string, unknown>;
 type DrawerReads = {
   polymarket?: ReturnType<typeof polymarketView>;
   getPool?: (address: string) => Promise<unknown>;
+  liquidity?: {
+    read: (owner: string | null) => RenderProps;
+    node: (label?: string) => unknown;
+    reject: boolean;
+  };
 };
 
 function host(name: string) {
@@ -592,16 +597,41 @@ function loadOverview(
       },
       "@/components/ui/SegmentedControl": {},
     };
+    const lp = reads.liquidity;
+    if (lp) {
+      const Button = React.forwardRef((props: RenderProps, ref: React.Ref<unknown>) => {
+        React.useImperativeHandle(ref, () => lp.node(props.accessibilityLabel as string));
+        return React.createElement("Pressable", props, props.children as React.ReactNode);
+      });
+      Button.displayName = "PositionButton";
+      dependencies["react-native"] = { ...mocks["react-native"] as object, Pressable: Button, Modal: "Modal" };
+      dependencies["expo-router"] = { useRouter: () => ({ push: (route: typeof navigation.routes[number]) => {
+        if (lp.reject) throw new Error("rejected push");
+        navigation.routes.push(route);
+      } }) };
+      dependencies["@/components/ui/RangeIndicator"] = { default: "Range" };
+      dependencies["./meteora-positions-view"] = {
+        rangeLabel: (min: number, max: number) => min + "–" + max,
+        shortPosition: String, poolMetaLine: () => "0.04%",
+      };
+      dependencies["../app-view/useMeteoraPositions"] = { useMeteoraPositions: lp.read };
+      dependencies["../app-view/HoldingCards"] = {};
+    }
     for (const [path, name] of [
       ["../../components/ui/SegmentedControl/index.tsx", "@/components/ui/SegmentedControl"],
       ["./components/useAllocation.tsx", "./useAllocation"],
       ["./app-view/useMeteoraPoolsMeta.ts", "../app-view/useMeteoraPoolsMeta"],
+      ...(lp ? [["./app-view/HoldingCards.tsx", "../app-view/HoldingCards"]] : []),
       ["./components/Holdings.tsx", "@/features/wallet/components/Holdings"],
     ]) {
       const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
       }).outputText;
       runInNewContext(code, { React, exports: dependencies[name], require: (id: string) => dependencies[id] });
+      if (lp && name === "../app-view/useMeteoraPoolsMeta") {
+        // The metadata read has dedicated venue coverage. Control the position read independently.
+        Object.assign(dependencies[name] as object, { useMeteoraDrawerMeta: () => ({ meta: new Map(), loading: false }) });
+      }
     }
   }
   if (realPosition) {
@@ -1384,6 +1414,152 @@ function venueVisit(name = "Polymarket", offset = 714, deposit: string | null = 
   const close = () => act(() => h.tree.unmount());
   return { ...h, layout, queue, header, resize, app, open, back, flush, close };
 }
+
+function positionVisit() {
+  const a = {
+    poolAddress: "pool", poolName: "SOL / USDC", address: "A",
+    lowerBinId: 1, upperBinId: 8, minPrice: 134, maxPrice: 166, outOfRange: false,
+  };
+  const b = { ...a, address: "B", lowerBinId: 7, upperBinId: 11, minPrice: 163, maxPrice: 180 };
+  const read = { positions: [a, b], loading: false, error: null as string | null };
+  const layout = { y: 814, height: 134, defer: false };
+  const queue: (() => void)[] = [];
+  const content = {};
+  const selected = {
+    tag: 52,
+    measureLayout(parent: unknown, callback: (...values: number[]) => void) {
+      assert.equal(parent, content);
+      const { y, height } = layout;
+      const send = () => callback(0, y, 180, height);
+      if (layout.defer) queue.push(send);
+      else send();
+    },
+  };
+  const liquidity = {
+    read: (owner: string | null) => owner ? read : { positions: null },
+    node: (label?: string) => label?.includes(", B,") ? selected : { tag: label?.includes(", A,") ? 51 : 9 },
+    reject: false,
+  };
+  const h = measuredHoldings({ summaryEvm: "deposit" }, { liquidity });
+  h.scroll.props.innerViewRef.current = content;
+  act(() => h.heading()({ nativeEvent: { layout: { y: 390, height: 90 } } }));
+  const resize = (height: number) => act(() => h.scroll.props.onContentSizeChange(390, height));
+  resize(1680);
+  h.move(714);
+  h.press("Expand Meteora");
+  const buttons = () => h.tree.root.findAllByType("Pressable" as never);
+  const select = () => act(() => buttons().find(n => n.props.accessibilityLabel?.includes("163–180, B,"))!.props.onPress());
+  const action = (name: "manage" | "add" = "manage") => buttons()
+    .find(n => n.props.children?.props?.children === (name === "manage" ? "Manage position ↗" : "Add liquidity ↗"))!.props.onPress;
+  const launch = () => { select(); act(action()); };
+  const blur = () => h.update({ active: false });
+  const flush = () => act(h.flush);
+  const close = () => act(() => h.tree.unmount());
+  return { ...h, a, b, layout, queue, liquidity, read, select, action, launch, blur, flush, resize, close };
+}
+
+test("Manage and Add keep the same sibling visible across the external positions route", () => {
+  for (const action of ["manage", "add"] as const) {
+    const h = positionVisit();
+    h.select();
+    const start = h.action(action);
+    const competing = h.action(action === "manage" ? "add" : "manage");
+    const browse = h.tree.root.findAllByType("Pressable" as never)
+      .find(n => n.props.children?.props?.children === "Browse pools ↗")!.props.onPress;
+    act(() => { start(); competing(); start(); browse(); });
+    assert.equal(h.tree.root.findAllByType("Modal" as never).length, 0);
+    h.flush();
+    h.blur();
+    h.read.loading = true;
+    h.read.positions = [];
+    h.update();
+    h.flush();
+    assert.ok(h.button("Collapse Meteora"));
+    assert.deepEqual(h.navigation.focus, []);
+    assert.deepEqual(h.targets(), []);
+    h.read.positions = [h.b, h.a];
+    h.layout.y = 934;
+    h.read.loading = false;
+    h.update();
+    h.flush();
+    act(start);
+    h.layout.y = 800;
+    h.resize(1800);
+    h.flush();
+    assert.deepEqual(h.targets(), [{ y: 834, animated: false }]);
+    assert.deepEqual(h.navigation.focus, [52]);
+    assert.deepEqual(JSON.parse(JSON.stringify(h.navigation.routes)), [{
+      pathname: "/markets/meteora/positions",
+      params: { poolAddress: "pool", positionAddress: "B", action },
+    }]);
+    h.close();
+  }
+});
+
+test("position return clamps to content, keeps unchanged geometry and falls back once on lost evidence", () => {
+  for (const mode of ["unchanged", "limited", "missing", "failed", "invalid", "changed"]) {
+    const h = positionVisit();
+    h.launch();
+    h.blur();
+    if (mode === "missing") h.read.positions = [h.a];
+    if (mode === "failed") h.read.error = "offline";
+    if (mode === "changed") h.read.positions = [{ ...h.b, upperBinId: 12 }];
+    if (mode === "invalid") h.layout.y = NaN;
+    if (mode === "limited") { h.layout.y = 1040; h.resize(1500); }
+    h.update();
+    h.flush();
+    h.layout.y = 908;
+    h.read.error = null;
+    h.read.positions = [h.a, h.b];
+    h.update();
+    h.flush();
+    assert.deepEqual(h.targets(), mode === "limited" ? [{ y: 860, animated: false }] : [], mode);
+    assert.deepEqual(h.navigation.focus, [mode === "unchanged" || mode === "limited" ? 52 : 9], mode);
+    h.close();
+  }
+});
+
+test("new intent, privacy or changed identity retires a pending position return", () => {
+  for (const change of [
+    { hidden: true }, { walletSessionKey: "next" }, { summaryEvm: "other" }, { walletSelected: false }, {},
+  ]) {
+    const h = positionVisit();
+    h.launch();
+    h.blur();
+    h.layout.y = 980;
+    h.layout.defer = true;
+    h.update(change);
+    h.flush();
+    if (!Object.keys(change).length) {
+      assert.ok(h.queue.length);
+      act(() => h.scroll.props.onScrollBeginDrag());
+    }
+    h.update();
+    h.queue.forEach(fn => fn());
+    h.flush();
+    assert.deepEqual(h.targets(), []);
+    assert.deepEqual(h.navigation.focus, []);
+    h.close();
+  }
+});
+
+test("a rejected push is released and Back or refresh recovers an ignored position route", () => {
+  const h = positionVisit();
+  h.liquidity.reject = true;
+  h.launch();
+  assert.equal(h.navigation.routes.length, 0);
+  h.liquidity.reject = false;
+  h.launch();
+  h.flush();
+  assert.equal(h.navigation.routes.length, 1);
+  act(() => { assert.equal(h.pressBack(), true); });
+  h.launch();
+  assert.equal(h.navigation.routes.length, 2);
+  act(() => h.scroll.props.refreshControl.props.onRefresh());
+  h.launch();
+  assert.equal(h.navigation.routes.length, 3);
+  h.close();
+});
 
 test("venue Back restores the link itself after a warning disappears or content moves within the same height", () => {
   for (const [name, id] of [["Polymarket", "polymarket"], ["Meteora", "meteora"], ["Solana", "spot"]]) {

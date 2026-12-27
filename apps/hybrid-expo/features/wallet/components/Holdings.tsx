@@ -71,6 +71,7 @@ type Props = {
   holdings: WalletHoldings | null;
   hidden: boolean;
   onSelectApp: (id: Id, tab?: 'orders', link?: RefObject<View | null>) => void;
+  onLiquidity: (link: RefObject<View | null>, push: () => void) => void;
   onOpenMove: (p: MovePrefill) => void;
   onToggle: () => void;
   renderTokens?: (
@@ -156,6 +157,8 @@ export function useHoldings(props: Props) {
   const [previousIdentity, setPreviousIdentity] = useState(identity);
   const [selected, expand] = useState<Id | null>(null);
   const venueLink = useRef<View>(null);
+  // Keep the lookup alive while the position read and its buttons unmount on blur.
+  const liquidityCards = useRef(new Map<string, View>()).current;
   const [compactLoading, setCompactLoading] = useState(false);
   // A reveal can coincide with replacement. Gate detail reads before the reset effect runs.
   const keepOrders = props.ordersOpen && selected === 'polymarket';
@@ -464,9 +467,16 @@ export function useHoldings(props: Props) {
         )}
         {id === 'meteora' && (
           <LiquidityCards
+            key={props.assetActions.owner}
             read={lp}
             meta={meta}
-            locked={locked}
+            locked={locked || refreshing.has(id) || !solana || summary?.solana !== solana || !props.assetActions.solanaConnected}
+            cards={liquidityCards}
+            canInteract={canInteract}
+            onSelect={profile.release}
+            onLaunch={(key, push) => props.onLiquidity({
+              get current() { return liquidityCards.get(key) ?? null; },
+            }, push)}
             fees={apps?.meteora.summary?.unclaimedFeesUsd ?? null}
           />
         )}
@@ -623,6 +633,7 @@ export function useHoldings(props: Props) {
   );
   return {
     header, body, assetTray, cancelReveal,
+    liquidityExpanded: !hidden && lens === 'protocol' && expanded === 'meteora',
     venue: active && !hidden && summary && lens === 'protocol' ? expanded : null,
     venueLoading: loading || holdingsLoading || lp.loading || poolLoading || (lp.updating && !lp.delayed) ||
       (!!expanded && refreshing.has(expanded)) || (expanded === 'polymarket' && !!evm && compactLoading),

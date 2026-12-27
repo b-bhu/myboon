@@ -85,7 +85,15 @@ function loadCards() {
     './meteora-positions-view': view,
   };
   runInNewContext(code, { exports, React, require: (name: string) => modules[name] ?? {} }, { filename: 'HoldingCards.fixture.js' });
-  return { LiquidityCards: exports.LiquidityCards as React.ComponentType<Record<string, unknown>>, pushes };
+  const Cards = exports.LiquidityCards as React.ComponentType<Record<string, unknown>>;
+  const cards = new Map();
+  const LiquidityCards = (props: Record<string, unknown>) =>
+    React.createElement(Cards, {
+      cards, canInteract: () => true, onSelect: () => {},
+      onLaunch: (_key: string, push: () => void) => push(),
+      ...props,
+    });
+  return { LiquidityCards, pushes };
 }
 const read = (positions: WalletMeteoraPosition[], extra: Record<string, unknown> = {}) => ({
   positions,
@@ -184,7 +192,58 @@ test('removed selection closes the detail tray and missing position evidence sta
   });
   assert.equal(renderer.root.findAllByType('Modal' as never).length, 0);
   assert.doesNotMatch(text(renderer), /Manage position/);
+  await act(async () => {
+    renderer.update(React.createElement(LiquidityCards, { read: read(rows), meta: new Map(), locked: false, fees: 99 }));
+  });
+  assert.equal(renderer.root.findAllByType('Modal' as never).length, 0);
   assert.deepEqual(pushes, []);
+});
+
+test('a retired tray cannot manage a replacement or a repeated range after a retry', () => {
+  const { LiquidityCards, pushes } = loadCards();
+  const a = position('A');
+  const b = position('B');
+  const view = (rows = [a, b], extra = {}) => React.createElement(LiquidityCards, {
+    read: read(rows, extra), meta: new Map(), locked: false, fees: null,
+  });
+  let renderer!: ReturnType<typeof create>;
+  act(() => { renderer = create(view()); });
+  const tapB = () => act(() => renderer.root.findAllByType('Pressable' as never)
+    .find(node => node.props.accessibilityLabel?.includes(', B,'))!.props.onPress());
+  const action = (label: string) => renderer.root.findAllByType('Pressable' as never)
+    .find(node => node.props.children?.props?.children === label)?.props.onPress;
+  const manage = () => action('Manage position ↗');
+  for (const rows of [[a], [a, b, b], [a, { ...b, poolAddress: 'other' }], [a, { ...b, lowerBinId: 3 }]]) {
+    tapB();
+    const stale = manage();
+    act(() => renderer.update(view(rows)));
+    assert.equal(manage(), undefined);
+    act(() => renderer.update(view()));
+    act(stale);
+    assert.equal(manage(), undefined);
+  }
+  tapB();
+  for (const extra of [{ loading: true }, { updating: true }, { error: 'offline' }, { hasMore: true }]) {
+    const stale = manage();
+    act(() => renderer.update(view([a, b], extra)));
+    assert.equal(manage(), undefined);
+    act(() => renderer.update(view()));
+    act(stale);
+  }
+  const stale = manage();
+  act(action('Done'));
+  tapB();
+  act(stale);
+  assert.equal(pushes.length, 0);
+  act(() => renderer.update(view([{ ...b, activePrice: 115 }, a])));
+  const add = action('Add liquidity ↗');
+  const other = manage();
+  act(() => { add(); other(); add(); });
+  assert.deepEqual(JSON.parse(JSON.stringify(pushes)), [{
+    pathname: '/markets/meteora/positions',
+    params: { poolAddress: 'shared-pool', positionAddress: 'B', action: 'add' },
+  }]);
+  act(() => renderer.unmount());
 });
 
 test('failed or pending refresh disables actions while browse and retry remain available', async () => {

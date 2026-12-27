@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type Ref } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Modal, Pressable, View, Text, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import RangeIndicator from '@/components/ui/RangeIndicator';
@@ -82,10 +82,17 @@ export function Tray({ title, close, children }: { title: string; close: () => v
     </Modal>
   );
 }
-export function Card({ press, children }: { press: () => void; children: ReactNode }) {
+export function Card({ press, children, buttonRef, label }: {
+  press: () => void;
+  children: ReactNode;
+  buttonRef?: Ref<View>;
+  label?: string;
+}) {
   const { width, fontScale } = useWindowDimensions();
   return (
     <Pressable
+      ref={buttonRef}
+      accessibilityLabel={label}
       accessibilityRole="button"
       onPress={press}
       style={[h.card, { width: width / fontScale < 330 ? '100%' : '49%' }]}
@@ -99,20 +106,50 @@ type LPProps = {
   meta: ReadonlyMap<string, MeteoraPoolMeta>;
   locked: boolean;
   fees: number | null;
+  cards: Map<string, View>;
+  canInteract: () => boolean;
+  onSelect: () => void;
+  onLaunch: (key: string, push: () => void) => void;
 };
-export function LiquidityCards({ read, meta, locked, fees }: LPProps) {
+function cardKey(p: WalletMeteoraPosition) {
+  return JSON.stringify([p.poolAddress, p.address, p.lowerBinId, p.upperBinId]);
+}
+
+export function LiquidityCards({ read, meta, locked, fees, cards, canInteract, onSelect, onLaunch }: LPProps) {
   const [selected, select] = useState<string | null>(null);
   const router = useRouter();
   const rows = read.positions ?? [];
-  const current = rows.find((p) => p.address === selected);
-  const disabled = locked || !!read.error || read.loading || read.updating;
-  const open = (p: WalletMeteoraPosition, action: 'add' | 'manage') => {
-    if (disabled) return;
-    select(null);
-    router.push({
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const row of rows) {
+    if (seen.has(row.address)) duplicates.add(row.address);
+    seen.add(row.address);
+  }
+  const valid = (p: WalletMeteoraPosition) => p.poolAddress && p.address && !duplicates.has(p.address) &&
+    Number.isSafeInteger(p.lowerBinId) && Number.isSafeInteger(p.upperBinId) && p.lowerBinId <= p.upperBinId;
+  const current = rows.find((p) => cardKey(p) === selected && valid(p));
+  const disabled = locked || !!read.error || read.loading || read.updating || read.hasMore || !!current?.syncing;
+  // A handler can outlive the tray, including across a retry of the same range.
+  const live = useRef<object | null>(null);
+  const frame = {};
+  useLayoutEffect(() => {
+    live.current = frame;
+    if (selected && !current) select(null);
+    return () => { live.current = null; };
+  });
+  const choose = (key: string | null) => {
+    if (live.current !== frame || !canInteract()) return false;
+    live.current = null;
+    onSelect();
+    select(key);
+    return true;
+  };
+  const open = (action: 'add' | 'manage') => {
+    if (!selected || !current || disabled || !choose(null)) return;
+    onLaunch(selected, () => router.push({
       pathname: '/markets/meteora/positions',
-      params: { poolAddress: p.poolAddress, positionAddress: p.address, action },
-    });
+      params: { poolAddress: current.poolAddress, positionAddress: current.address, action },
+    }));
   };
   return (
     <>
@@ -126,15 +163,28 @@ export function LiquidityCards({ read, meta, locked, fees }: LPProps) {
       </Text>
       {read.error && <Link press={read.retry}>Positions may be stale · Retry</Link>}
       {read.hasMore && (
-        <Link press={() => router.push('/markets/meteora/positions')}>Partial list · View positions ↗</Link>
+        <Link press={() => {
+          if (live.current === frame && !selected && canInteract()) router.push('/markets/meteora/positions');
+        }}>Partial list · View positions ↗</Link>
       )}
       <View style={h.grid}>
-        {rows.map((p) => {
+        {rows.map((p, index) => {
+          const key = cardKey(p);
+          const unique = valid(p);
           const m = meta.get(p.poolAddress);
           const price = p.activePrice ?? (m?.currentPrice ? Number(m.currentPrice) : null);
           const tone = p.outOfRange == null ? c.dim : p.outOfRange ? c.error : c.positive;
           return (
-            <Card key={p.address} press={() => select(p.address)}>
+            <Card
+              key={unique ? key : index}
+              label={[p.poolName, rangeLabel(p.minPrice, p.maxPrice), shortPosition(p.address),
+                usd(p.balances?.totalUsd), p.outOfRange == null ? '—' : p.outOfRange ? 'Out of range' : 'In range'].join(', ')}
+              buttonRef={unique && !disabled && !p.syncing ? (node) => {
+                if (node) cards.set(key, node);
+                else cards.delete(key);
+              } : undefined}
+              press={() => { if (!selected && unique) choose(key); }}
+            >
               <Text style={h.label}>{p.poolName}</Text>
               <Text style={h.label}>{usd(p.balances?.totalUsd)}</Text>
               <Text style={h.note}>
@@ -174,19 +224,21 @@ export function LiquidityCards({ read, meta, locked, fees }: LPProps) {
           );
         })}
       </View>
-      <Link press={() => router.push('/markets/meteora')}>Browse pools ↗</Link>
+      <Link press={() => {
+        if (live.current === frame && !selected && canInteract()) router.push('/markets/meteora');
+      }}>Browse pools ↗</Link>
       {current && (
-        <Tray title={current.poolName} close={() => select(null)}>
+        <Tray title={current.poolName} close={() => choose(null)}>
           <Text style={h.note}>
             {shortPosition(current.address)} · {rangeLabel(current.minPrice, current.maxPrice)}
           </Text>
           <Text style={h.label}>
             {usd(current.balances?.totalUsd)} · {usd(current.unclaimedFees?.totalUsd)} unclaimed
           </Text>
-          <Link disabled={disabled} press={() => open(current, 'manage')}>
+          <Link disabled={disabled} press={() => open('manage')}>
             Manage position ↗
           </Link>
-          <Link disabled={disabled} press={() => open(current, 'add')}>
+          <Link disabled={disabled} press={() => open('add')}>
             Add liquidity ↗
           </Link>
         </Tray>
