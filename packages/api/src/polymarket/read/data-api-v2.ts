@@ -18,15 +18,41 @@ const decimal = z.union([
     .refine((s) => Number(s) !== 0 || !/[1-9]/.test(s)).transform(Number),
 ]).pipe(z.number().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER))
 const nonnegative = decimal.pipe(z.number().nonnegative())
+// Token IDs can exceed Number precision. Only decimal IDs have padding
+// aliases. In particular, never trim bytes from a hex condition ID.
+const tokenId = z.string().regex(/^\S+$/).transform((id) =>
+  /^\d+$/.test(id) ? id.replace(/^0+(?=\d)/, '') : id,
+)
+const conditionId = z.string().regex(/^\S+$/).transform((id) =>
+  /^0x[0-9a-f]+$/i.test(id) ? id.toLowerCase() : id,
+)
+
+// Public PositionSchema (@polymarket/bindings 0.22.0). Pre-module rows
+// can omit this block. A directional position may omit its instrument.
+const modules = ['v1_ctf', 'binary', 'neg_risk', 'combo', 'directional'] as const
+const instrument = z.object({
+  kind: z.enum(['threshold', 'bucket', 'void']),
+  index: z.int().min(0).max(65535),
+  bucket_count: z.int().min(0).max(65535),
+})
+const metadata = z.object({
+  module: z.enum(modules),
+  module_id: z.int(),
+  instrument: instrument.optional(),
+}).refine((m) => modules[m.module_id] === m.module && (!m.instrument || m.module === 'directional'))
+
 const position = z.object({
   proxy_wallet: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
-  token_id: z.string().regex(/^\S+$/),
-  condition_id: z.string().regex(/^\S+$/),
+  token_id: tokenId,
+  condition_id: conditionId,
+  opposite_token_id: z.preprocess((id) => id === '' ? undefined : id, tokenId.nullish()),
+  metadata: metadata.nullish(),
+  negative_risk: z.boolean().optional(),
   current_size: decimal.pipe(z.number().positive()),
   current_value: nonnegative,
   current_price: nonnegative,
   unrealized_pnl: decimal.nullish().catch(null),
-  outcome_index: z.number().int().nonnegative().nullish(),
+  outcome_index: z.preprocess((n) => n === 999 ? undefined : n, z.int().nonnegative().nullish()),
   status: z.string().toUpperCase().pipe(z.enum(['OPEN', 'REDEEMABLE'])).optional(),
   redeemable: z.boolean().optional(),
 })
@@ -88,8 +114,15 @@ function classify(row: Position, fromRedeemable: boolean): boolean | undefined {
   return fromRedeemable ? true : ready
 }
 
+// Carry known evidence forward even if an intervening copy omits it.
+function agree<T>(a: T | null | undefined, b: T | null | undefined): T | undefined {
+  if (a != null && b != null && a !== b) throw new Error('Conflicting position')
+  return a ?? b ?? undefined
+}
+
 function addPosition(held: Map<string, Position>, row: Position, fromRedeemable: boolean, owner: string) {
   if (row.proxy_wallet.toLowerCase() !== owner) throw new Error('Unexpected position owner')
+  if (row.opposite_token_id === row.token_id) throw new Error('Conflicting opposite token')
   const ready = classify(row, fromRedeemable)
   const previous = held.get(row.token_id)
   if (!previous) {
@@ -101,14 +134,24 @@ function addPosition(held: Map<string, Position>, row: Position, fromRedeemable:
     previous.condition_id !== row.condition_id ||
     previous.current_size !== row.current_size ||
     previous.current_value !== row.current_value ||
-    previous.current_price !== row.current_price ||
-    (previous.outcome_index != null && row.outcome_index != null && previous.outcome_index !== row.outcome_index) ||
-    (previous.redeemable !== undefined && ready !== undefined && previous.redeemable !== ready)
+    previous.current_price !== row.current_price
   ) {
     throw new Error('Conflicting position')
   }
-  previous.redeemable ??= ready
-  previous.outcome_index ??= row.outcome_index
+  previous.redeemable = agree(previous.redeemable, ready)
+  previous.outcome_index = agree(previous.outcome_index, row.outcome_index)
+  previous.opposite_token_id = agree(previous.opposite_token_id, row.opposite_token_id)
+  previous.negative_risk = agree(previous.negative_risk, row.negative_risk)
+  const meta = previous.metadata ??= row.metadata
+  if (meta && row.metadata) {
+    agree(meta.module, row.metadata.module)
+    const prior = meta.instrument ??= row.metadata.instrument
+    if (prior && row.metadata.instrument) {
+      agree(prior.kind, row.metadata.instrument.kind)
+      agree(prior.index, row.metadata.instrument.index)
+      agree(prior.bucket_count, row.metadata.instrument.bucket_count)
+    }
+  }
   // A missing or inconsistent P&L never changes the verified mark.
   if (previous.unrealized_pnl !== row.unrealized_pnl) previous.unrealized_pnl = null
 }

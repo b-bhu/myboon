@@ -338,6 +338,56 @@ test('a matching winner belongs to only one bucket, including across pages and l
   }
 })
 
+test('wire aliases and unknown metadata preserve one winner in either order', async () => {
+  const winner = row({
+    token_id: '2', condition_id: '0x' + 'Ab'.repeat(32), opposite_token_id: '3',
+    status: 'REDEEMABLE', redeemable: true, metadata: { module: 'binary', module_id: 1 },
+  })
+  for (const patch of [
+    { token_id: '02' }, { condition_id: '0x' + 'ab'.repeat(32) }, { opposite_token_id: '03' },
+    { outcome_index: 999 }, { opposite_token_id: '' }, { metadata: undefined },
+  ]) {
+    const other = { ...winner, ...patch }
+    for (const slot of [await held([winner], [other]), await held([other], [winner])]) {
+      assert.equal(slot.valueUsd, 7)
+      assert.equal(ok(slot).readyToCollectUsd, 4)
+      assert.equal(ok(slot).totalPnlUsd, 0.5)
+    }
+  }
+  const ids = ['9007199254740992', '9007199254740993', '0A2', 'A2', 'a2']
+  const distinct = ids.map((token_id) => row({ token_id }))
+  assert.equal(ok(await held([...distinct, { ...distinct[1], token_id: '09007199254740993' }])).openPositionCount, 5)
+})
+
+test('explicit identity conflicts cannot be hidden by a duplicate with missing metadata', async () => {
+  const common = row({ token_id: '2', condition_id: '0x' + 'ab'.repeat(32), outcome_index: 999 })
+  const directional = { module: 'directional', module_id: 4 }
+  const instrument = { kind: 'bucket', index: 1, bucket_count: 5 }
+  const withInstrument = (patch = {}) => ({ metadata: { ...directional, instrument: { ...instrument, ...patch } } })
+  const known = withInstrument()
+  const binary = { module: 'binary', module_id: 1 }
+  for (const [a, b] of [
+    [{ opposite_token_id: '3' }, { opposite_token_id: '4' }],
+    [{ condition_id: '0x' + 'ab'.repeat(31) }, {}],
+    [{ outcome_index: 0 }, { outcome_index: 1 }],
+    [{ metadata: binary }, { metadata: { module: 'v1_ctf', module_id: 0 } }],
+    [known, withInstrument({ index: 2 })],
+    [known, withInstrument({ kind: 'threshold' })],
+    [known, withInstrument({ bucket_count: 6 })],
+  ]) {
+    const left = { ...common, ...a }
+    const right = { ...common, ...b }
+    for (const rows of [[common, left, right], [right, common, left]]) {
+      assert.equal((await held(rows)).status, 'unavailable')
+    }
+  }
+  for (const patch of [
+    { metadata: { module: 'binary', module_id: 0 } }, { metadata: { ...binary, instrument } },
+    { opposite_token_id: '002' },
+  ]) assert.equal((await held([{ ...common, ...patch }])).status, 'unavailable')
+  assert.equal(ok(await held([{ ...common, metadata: directional }, { ...common, ...known }])).openPositionCount, 1)
+})
+
 test('keeps opposing tokens, zero marks, and exact threshold while leaving incomplete P&L unknown', async () => {
   const a = row({ current_value: '0', current_size: '2.5', unrealized_pnl: '-2' })
   const b = row({ condition_id: a.condition_id, outcome_index: 1, outcome: 'No', current_value: '0.5' })
