@@ -345,6 +345,8 @@ export default function HomeScreen() {
           legacyFunded={projection.legacyFunded}
           resolving={!summaryEvm && polymarket.isLoading} onSwapEntry={setEntry}
           active={walletSectionVisible}
+          walletSelected={destination === 'wallet' && !activityOpen && !notificationsOpen && !connectSheet.isOpen}
+          walletSessionKey={wallet.sessionKey}
           surfaceVersion={surfaceVersion}
           chains={displayChains}
           chainAddress={chainAddress}

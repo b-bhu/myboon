@@ -67,6 +67,7 @@ const meta = new Map([
 ]);
 
 function load() {
+  const opened: string[] = [];
   const source = ts.transpileModule(readFileSync(new URL('./AssetHoldings.tsx', import.meta.url), 'utf8'), {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -144,15 +145,16 @@ function load() {
               ),
             ),
           onWalletToken: (item: Holding) => walletOpens.push(item),
+          profile: { open: (origin: string) => opened.push(origin) },
           onOpenMove: (prefill: Record<string, unknown>) => moves.push(prefill),
-          onOpenApp: () => {},
+          onOpenApp: (app: string) => opened.push('legacy:' + app),
           onRetry: () => {},
         }),
       );
     });
     return renderer;
   };
-  return { render, routes, moves, walletOpens };
+  return { render, routes, moves, walletOpens, opened };
 }
 
 function press(renderer: ReactTestRenderer, label: string) {
@@ -172,6 +174,19 @@ function pressText(renderer: ReactTestRenderer, text: string) {
   assert.ok(button);
   act(() => button.props.onPress?.());
 }
+
+test('Phoenix residual goes to Profile even when unavailable and masked', () => {
+  const { render, opened, moves } = load();
+  const absent = structuredClone(summary);
+  absent.apps.phoenix = { status: 'unavailable', valueUsd: null, summary: null };
+  for (const hidden of [false, true]) {
+    const tree = render(hidden, new Set(), new Set(), absent);
+    press(tree, 'Phoenix positions · Unavailable');
+    act(() => tree.unmount());
+  }
+  assert.deepEqual(opened, ['asset', 'asset']);
+  assert.equal(moves.length, 0);
+});
 
 test('asset lens opens source breakdown in tray and keeps LP positions distinct', () => {
   const loaded = load();
