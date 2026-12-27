@@ -20,7 +20,7 @@ import type {
   SportOutcomeDetail,
   TrendingMarket,
 } from '@/features/polymarket/polymarket.types';
-import { OrderSide, OrderType, PositionStatus } from '@polymarket/client';
+import { OrderResponseErrorCode, OrderSide, OrderType, PositionStatus } from '@polymarket/client';
 import { fetchBalanceAllowance, fetchTransaction } from '@polymarket/client/actions';
 import type { SecureClient, TransactionHandle } from '@polymarket/client';
 import type { Activity, Position } from '@polymarket/client';
@@ -808,6 +808,16 @@ export async function placeBet(client: SecureClient, params: PlaceBetParams): Pr
         });
 
     if (!response.ok) {
+      // A venue cancellation at placement leaves no fills or resting order.
+      if (response.code === OrderResponseErrorCode.CANCELED) {
+        return {
+          success: false,
+          status: 'not_filled',
+          code: response.code,
+          error: 'Polymarket cancelled the order before it filled.',
+          estimatedPrice,
+        };
+      }
       const normalized = normalizePolymarketError({ code: response.code, message: response.message });
       return {
         success: false,

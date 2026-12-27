@@ -116,6 +116,22 @@ test('order estimate, placement, open orders and account trades all use the same
   assert.equal((await api.fetchRecentAccountTrades(client))[0].tokenId, '123');
 });
 
+test('cancellation at placement is a definitive no-fill without a resting order', async () => {
+  const client = {
+    placeLimitOrder: async () => ({
+      ok: false, code: sdk.OrderResponseErrorCode.CANCELED, message: 'Order canceled at placement',
+    }),
+  };
+  const result = await api.placeBet(client, {
+    tokenID: '123', price: 0.5, size: 10, orderType: 'GTC', side: 'SELL',
+  });
+  assert.equal(result.success, false);
+  assert.equal(result.status, 'not_filled');
+  assert.equal(result.code, 'canceled');
+  assert.equal(result.orderID, undefined);
+  assert.match(result.error, /cancelled/);
+});
+
 test('unknown and unlabeled combo activities remain visible without fabricating a market', async () => {
   const client = {
     async *listActivity() {
