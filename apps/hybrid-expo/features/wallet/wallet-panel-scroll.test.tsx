@@ -438,6 +438,8 @@ function loadOverview(
       "@expo/vector-icons/MaterialIcons": { default: "Icon" },
       "@/theme": { semantic: { background: {}, text: {} }, tokens: { radius: {}, spacing: {}, fontSize: {} } },
       "@/features/home/marketBrandAssets": {},
+      "./holding-allocation": require("./components/holding-allocation"),
+      "./useAllocation": {},
       "./ChainMarks": {},
       "../phoenix-cash": require("./phoenix-cash"),
       "../asset-ownership": require("./asset-ownership"),
@@ -456,6 +458,7 @@ function loadOverview(
     };
     for (const [path, name] of [
       ["../../components/ui/SegmentedControl/index.tsx", "@/components/ui/SegmentedControl"],
+      ["./components/useAllocation.tsx", "./useAllocation"],
       ["./components/Holdings.tsx", "@/features/wallet/components/Holdings"],
     ]) {
       const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
