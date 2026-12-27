@@ -326,6 +326,33 @@ test('constant equity carries its coverage through compact return, action layout
   await render({ ...state(empty), legacyFunded: false, holdings: units('5') });
   assert.equal(compact.cue, '');
   assert.equal(compact.text, '$10.00');
+
+  // A later DAS read can reverse the price order for equal SOL and wSOL balances.
+  const sol = { ...walletSummaryFixture.apps.spot.summary!.tokens[0], symbol: 'SOL', balance: 1, priceUsd: 2, valueUsd: 2 };
+  const wrapped = { ...sol, symbol: 'wSOL' };
+  const details = (token: typeof sol, price: string) => {
+    const kind = token.symbol === 'SOL' ? 'native' : 'spl';
+    return { kind, symbol: token.symbol, mint: token.mint, assetKey: 'solana:' + kind + ':' + token.mint,
+      quantityRaw: '1000000000', decimals: 9, valueUsd: price, priceUsd: price };
+  };
+  const unpricedRows = () => tree.root.findAllByType('Text' as never)
+    .map((n) => React.Children.toArray(n.props.children).join('')).filter((row) => row.endsWith('units · Unpriced'));
+  for (const [priced, unpriced] of [[sol, wrapped], [wrapped, sol]]) {
+    const items = [details(unpriced, '2.01'), details(priced, '2')];
+    const holdings = { ...common.holdings, data: { ...holding, items } };
+    const tokens = [priced, { ...unpriced, priceUsd: null, valueUsd: null }];
+    empty.apps.spot = { status: 'ok', valueUsd: 2, summary: { tokenCount: 2, tokens } };
+    await render({ ...state(empty), legacyFunded: false, holdings });
+    assert.deepEqual(unpricedRows(), [unpriced.symbol + ' · 1 units · Unpriced']);
+    assert.equal(compact.text, '$2.00');
+    assert.equal(compact.cue, 'Partial');
+
+    empty.apps.spot = { status: 'ok', valueUsd: 4, summary: { tokenCount: 2, tokens: [priced, unpriced] } };
+    await render({ ...state(empty), legacyFunded: false, holdings });
+    assert.deepEqual(unpricedRows(), []);
+    assert.equal(compact.text, '$4.00');
+    assert.equal(compact.cue, '');
+  }
   await render({ ...stale, hidden: true });
   assert.doesNotMatch(previewText() + main() + history.compactBalanceLabel(compact, true), /12\.00|Pacifica|Stale|Partial/);
   assert.match(previewText(), /••••/);

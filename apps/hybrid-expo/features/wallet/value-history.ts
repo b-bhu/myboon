@@ -27,7 +27,9 @@ function sameQuantity(balance: number | null, item: Holding) {
   return atomic(digits, item.decimals + Number(exponent)) === item.quantityRaw;
 }
 
-function matchInventory(items: Holding[], spot: SpotSummary): Holding[] | null {
+type MatchedUnits = Pick<Holding, 'mint' | 'symbol' | 'quantityRaw' | 'decimals'>;
+
+function matchInventory(items: Holding[], spot: SpotSummary): MatchedUnits[] | null {
   if (spot.tokenCount !== spot.tokens.length || spot.tokenCount !== items.length) return null;
   const keys = new Set<string>();
   const byMint = new Map<string, Holding[]>();
@@ -40,14 +42,16 @@ function matchInventory(items: Holding[], spot: SpotSummary): Holding[] | null {
     bucket.push(item);
     byMint.set(item.mint, bucket);
   }
-  // Consume each match once. Native and wrapped SOL share a mint.
-  const matched: Holding[] = [];
+  // Equal native and wrapped SOL can trade places between reads. Only the
+  // summary knows which label goes with its mark. Detail supplies units.
+  const matched: MatchedUnits[] = [];
   for (const token of spot.tokens) {
     const bucket = byMint.get(token.mint);
     if (!bucket) return null;
     const index = bucket.findIndex((item) => sameQuantity(token.balance, item));
     if (index === -1) return null;
-    matched.push(...bucket.splice(index, 1));
+    const [{ quantityRaw, decimals }] = bucket.splice(index, 1);
+    matched.push({ mint: token.mint, symbol: token.symbol, quantityRaw, decimals });
   }
   return matched;
 }

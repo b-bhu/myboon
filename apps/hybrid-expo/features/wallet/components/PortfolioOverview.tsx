@@ -253,8 +253,8 @@ export function PortfolioOverview({
       </Animated.View>
       <Animated.View style={fade}>
         {!hidden &&
-          current.unpricedItems.map((item) => (
-            <Text key={item.assetKey} style={s.note}>
+          current.unpricedItems.map((item, index) => (
+            <Text key={item.mint + index} style={s.note}>
               {item.symbol ?? item.mint} · {holdingQuantity(item.quantityRaw, item.decimals)} units · Unpriced
             </Text>
           ))}
