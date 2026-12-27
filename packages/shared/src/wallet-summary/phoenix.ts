@@ -14,6 +14,21 @@
 
 import { asRecord, asString } from '../guards.js';
 
+function truncateMicros(ui: string): bigint | null {
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(ui)) return null;
+  const [whole, fraction = ''] = ui.split('.');
+  return BigInt(whole || '0') * 1_000_000n + BigInt(fraction.slice(0, 6).padEnd(6, '0'));
+}
+
+/** Truncate the original decimal before converting it to the numeric API wire.
+ * Even a safe integer can lose a micro when scaled down and serialized. */
+export function phoenixWithdrawalMicros(ui: unknown): bigint | null {
+  if (typeof ui !== 'string') return null;
+  const micros = truncateMicros(ui);
+  if (micros === null || micros > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return truncateMicros(String(Number(micros) / 1e6)) === micros ? micros : null;
+}
+
 export type PhoenixTraderRecord = Record<string, unknown>;
 
 export interface PhoenixAccountSummary {
