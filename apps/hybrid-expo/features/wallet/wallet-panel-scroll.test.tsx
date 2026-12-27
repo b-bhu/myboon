@@ -32,6 +32,10 @@ runInNewContext(ts.transpileModule(
 });
 
 type RenderProps = Record<string, unknown>;
+type DrawerReads = {
+  polymarket?: ReturnType<typeof polymarketView>;
+  getPool?: (address: string) => Promise<unknown>;
+};
 
 function host(name: string) {
   const Component = React.forwardRef(
@@ -143,7 +147,7 @@ function loadOverview(
       "@react-navigation/native": { useNavigation: () => ({ isFocused: () => navigation.focused }) },
       "expo-router": { useRouter: () => ({ push: (route: typeof navigation.routes[number]) => navigation.routes.push(route) }) },
       "react-native": {
-        Platform: { OS: "android" }, findNodeHandle: (node: number) => node,
+        Platform: { OS: "android" }, findNodeHandle: (node: { tag?: number }) => node.tag ?? node,
         AccessibilityInfo: { setAccessibilityFocus: (node: number) => navigation.focus.push(node) },
       },
     } as RenderProps)[id],
@@ -420,19 +424,20 @@ function loadOverview(
     "@/features/wallet/app-view/AppView": venue,
     "@/features/home/open-app-param": require("../home/open-app-param"),
     "./useWalletController": {},
+    "./useVenueReturn": {},
     "@/features/chain/chain.contract": {},
     "@/features/wallet/wallet.types": {},
   };
-  runInNewContext(ts.transpileModule(
-    readFileSync(new URL("./useWalletController.ts", import.meta.url), "utf8"),
+  for (const file of ["./useWalletController", "./useVenueReturn"]) runInNewContext(ts.transpileModule(
+    readFileSync(new URL(file + ".ts", import.meta.url), "utf8"),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
   ).outputText, {
-    exports: mocks["./useWalletController"],
+    exports: mocks[file],
     requestAnimationFrame: (fn: () => void) => { frames.add(fn); return fn; },
     cancelAnimationFrame: (fn: () => void) => frames.delete(fn),
     require: (name: string) => name in mocks ? mocks[name] : require(name),
   });
-  function mountHoldings() {
+  function mountHoldings(reads: DrawerReads = {}) {
     const dependencies: RenderProps = {
       ...mocks,
       "react-native-reanimated": {
@@ -451,12 +456,14 @@ function loadOverview(
       "../asset-ownership": require("./asset-ownership"),
       "../wallet.types": require("./wallet.types"),
       "../wallet-portfolio.rows": { appSummaryLines: () => ({}) },
-      "../app-view/useMeteoraPositions": { useMeteoraPositions: () => ({ positions: [], retry() {} }) },
-      "../app-view/useMeteoraPoolsMeta": {
-        useMeteoraPoolsMeta: () => ({}), useMeteoraSplitDetails: () => ({ meta: {} }),
+      "../app-view/useMeteoraPositions": {
+        useMeteoraPositions: () => ({ positions: reads.getPool ? [{ poolAddress: "pool" }] : [], retry() {} }),
       },
-      "../app-view/HoldingCards": { h: {}, usd: String, Link: "Link" },
-      "../app-view/PolymarketAppView": { PolymarketAppView: "CompactPolymarket" },
+      "../app-view/useMeteoraPoolsMeta": {},
+      "@/features/meteora/meteora.client": { meteoraClient: { getPool: reads.getPool } },
+      "@myboon/shared/meteora/data-api": {},
+      "../app-view/HoldingCards": { h: {}, usd: String, Link: "Link", LiquidityCards: "LiquidityCards" },
+      "../app-view/PolymarketAppView": { PolymarketAppView: reads.polymarket?.PolymarketAppView ?? "CompactPolymarket" },
       "./AssetTray": { useAssetTray: () => ({ tray: null }) },
       "./AssetHoldings": {
         AssetHoldings: ({ profile }: RenderProps) => React.createElement("LongList", { profile, style: { height: 1400 } }),
@@ -466,6 +473,7 @@ function loadOverview(
     for (const [path, name] of [
       ["../../components/ui/SegmentedControl/index.tsx", "@/components/ui/SegmentedControl"],
       ["./components/useAllocation.tsx", "./useAllocation"],
+      ["./app-view/useMeteoraPoolsMeta.ts", "../app-view/useMeteoraPoolsMeta"],
       ["./components/Holdings.tsx", "@/features/wallet/components/Holdings"],
     ]) {
       const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
@@ -1190,14 +1198,15 @@ test("the sticky Holdings header shares one holdings read and toggles the same s
   assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
 });
 
-function measuredHoldings() {
+function measuredHoldings(initial: RenderProps = {}, reads?: DrawerReads) {
   const l = loadOverview();
-  l.mountHoldings();
+  l.mountHoldings(reads);
   const scrollToTopRef = { current: null as (() => void) | null };
   const summary = walletSummaryFixture;
   const render = (changes: RenderProps = {}) => React.createElement(l.Overview, overviewProps(1, {
     scrollToTopRef, chains: ["solana"], chainAddress: () => summary.solana,
     walletSummary: { summary, loading: false, retry() {} },
+    ...initial,
     ...changes,
   }));
   let tree!: ReactTestRenderer;
@@ -1221,6 +1230,279 @@ function measuredHoldings() {
   measure(390);
   return { ...l, tree, scroll, scroller, scrollToTopRef, update, move, measure, heading, button, press, expand, targets };
 }
+
+function venueVisit(name = "Polymarket", offset = 714, deposit: string | null = "deposit", reads?: DrawerReads) {
+  const h = measuredHoldings({ summaryEvm: deposit }, reads);
+  const content = {};
+  h.scroll.props.innerViewRef.current = content;
+  const header = (height: number) => act(() => h.heading()({ nativeEvent: { layout: { y: 390, height } } }));
+  const resize = (height: number) => act(() => h.scroll.props.onContentSizeChange(390, height));
+  header(90);
+  resize(1680);
+  h.move(offset);
+  h.press("Expand " + name);
+  const link = () => h.tree.root.findByType("Link" as never).props;
+  const layout = { top: 814, height: 44, defer: false };
+  const queue: (() => void)[] = [];
+  link().buttonRef.current = {
+    tag: 51,
+    measureLayout(parent: unknown, callback: (...values: number[]) => void) {
+      assert.equal(parent, content);
+      const { top, height } = layout;
+      const send = () => callback(0, top, 240, height);
+      if (layout.defer) queue.push(send);
+      else send();
+    },
+  };
+  const app = () => h.tree.root.findByType(h.AppViewHost).props;
+  const back = () => act(() => { assert.ok(h.pressBack()); });
+  const open = () => act(() => link().press());
+  const flush = () => act(h.flush);
+  const close = () => act(() => h.tree.unmount());
+  return { ...h, layout, queue, header, resize, app, open, back, flush, close };
+}
+
+test("venue Back restores the link itself after a warning disappears or content moves within the same height", () => {
+  for (const [name, id] of [["Polymarket", "polymarket"], ["Meteora", "meteora"], ["Solana", "spot"]]) {
+    const h = venueVisit(name);
+    h.open();
+    assert.equal(h.app().app, id);
+    h.layout.top = 768;
+    h.resize(1634);
+    assert.deepEqual(h.targets(), []);
+    h.back();
+    h.flush();
+    assert.deepEqual(h.targets(), [{ y: 668, animated: false }]);
+    assert.deepEqual(h.navigation.focus, [51]);
+    assert.ok(h.button("Collapse " + name));
+    h.move(668);
+    h.open();
+    h.layout.top = 905;
+    h.header(120);
+    act(() => h.app().onBack());
+    h.flush();
+    assert.equal(h.targets().at(-1)?.y, 775); // still ten below the new pinned controls
+    h.move(775);
+    h.open();
+    h.back();
+    h.flush();
+    h.layout.top = 822;
+    h.resize(1700);
+    h.flush();
+    assert.equal(h.targets().length, 2, "stable return and unrelated later read never scroll");
+    assert.deepEqual(h.navigation.focus, [51, 51, 51]);
+    h.close();
+  }
+});
+
+test("venue return respects viewport, content limits and an unpinned opening", () => {
+  const h = venueVisit("Solana", 280);
+  h.open();
+  h.layout.top = 762;
+  h.back();
+  h.flush();
+  assert.equal(h.targets().at(-1)?.y, 228); // retain the original screen y of 534
+  h.move(228);
+  h.open();
+  h.layout.height = 160;
+  h.back();
+  h.flush();
+  assert.equal(h.targets().at(-1)?.y, 282); // 480 + 160 fits above the dock
+  h.move(282);
+  h.open();
+  h.layout.height = 620;
+  h.back();
+  h.flush();
+  assert.equal(h.targets().at(-1)?.y, 672); // prioritize the start
+  h.move(672);
+  h.open();
+  h.layout.height = 44;
+  h.resize(1030);
+  h.back();
+  h.flush();
+  assert.equal(h.targets().at(-1)?.y, 390);
+  h.close();
+});
+
+test("hydrated Orders waits for the real compact warning to settle before restoring its link", () => {
+  const poly = polymarketView();
+  poly.data.error = "Could not refresh";
+  const h = venueVisit("Polymarket", 714, "deposit", { polymarket: poly });
+  h.venue.AppView = poly.AppView;
+  const warning = () => h.tree.root.findByType("Compact" as never).props.warning;
+  assert.equal(warning(), "Could not refresh");
+  h.open();
+  poly.data.error = null;
+  poly.data.refreshing = true; // Shared read. The first-load flag stays false.
+  h.update();
+  h.back();
+  h.flush();
+  assert.equal(warning(), "Positions may be stale");
+  assert.deepEqual(h.navigation.focus, []);
+  h.layout.top = 768;
+  poly.data.refreshing = false;
+  h.update();
+  h.flush();
+  assert.equal(warning(), null);
+  assert.deepEqual(h.targets(), [{ y: 668, animated: false }]);
+  assert.deepEqual(h.navigation.focus, [51]);
+  h.close();
+});
+
+test("Meteora waits for the drawer's existing pool read, including failure, after positions settle", async () => {
+  for (const valid of [true, false]) {
+    let finish!: (data: unknown) => void;
+    const calls: string[] = [];
+    const h = venueVisit("Meteora", 714, "deposit", {
+      getPool: (address) => {
+        calls.push(address);
+        return new Promise(resolve => { finish = resolve; });
+      },
+    });
+    h.open();
+    h.back();
+    h.flush();
+    assert.deepEqual(h.navigation.focus, []);
+    if (valid) h.layout.top = 836;
+    await act(async () => finish({
+      data: { address: "pool", approvedByMeteora: valid, tokenX: { address: "A" }, tokenY: { address: "B" } },
+      freshness: { state: "live" },
+    }));
+    h.flush();
+    const cards = h.tree.root.findByType("LiquidityCards" as never);
+    assert.equal(cards.props.meta.has("pool"), valid);
+    assert.deepEqual(calls, ["pool"]);
+    assert.deepEqual(h.targets(), valid ? [{ y: 736, animated: false }] : []);
+    assert.deepEqual(h.navigation.focus, [51]);
+    h.close();
+  }
+});
+
+test("pending venue data can fail and settle once, with only the last measurement allowed to restore", () => {
+  const h = venueVisit();
+  const compact = () => h.tree.root.findByType("CompactPolymarket" as never).props;
+  h.open();
+  act(() => compact().onCompactLoading(true));
+  h.back();
+  h.flush();
+  assert.deepEqual(h.navigation.focus, []);
+  h.layout.defer = true;
+  act(() => compact().onCompactLoading(false));
+  h.flush();
+  h.layout.top = 860;
+  h.resize(1726);
+  h.flush();
+  assert.equal(h.queue.length, 2);
+  h.queue.pop()!();
+  h.queue.pop()!();
+  h.flush();
+  assert.deepEqual(h.targets(), [{ y: 760, animated: false }]);
+  assert.deepEqual(h.navigation.focus, [51]);
+  h.layout.defer = false;
+  h.move(760);
+  h.open();
+  h.update({ walletSummary: { summary: walletSummaryFixture, loading: true } });
+  h.back();
+  h.flush();
+  h.layout.top = 765;
+  h.update({ walletSummary: { summary: walletSummaryFixture, loading: false, error: "offline" } });
+  h.flush();
+  assert.equal(h.targets().at(-1)?.y, 665);
+  assert.deepEqual(h.navigation.focus, [51, 51]);
+  h.close();
+});
+
+test("a delayed measurement cannot steal focus after a drag, later visit or grouping switch", () => {
+  const h = venueVisit();
+  h.open();
+  h.layout.defer = true;
+  h.back();
+  h.flush();
+  act(() => h.scroll.props.onScrollBeginDrag());
+  h.queue.pop()!();
+  h.flush();
+  h.layout.defer = false;
+  h.open();
+  h.layout.defer = true;
+  h.back();
+  h.flush();
+  h.layout.defer = false;
+  h.open();
+  h.queue.pop()!();
+  h.flush();
+  h.back();
+  h.press("By asset");
+  h.flush();
+  assert.deepEqual(h.targets(), [{ y: 390, animated: false }]);
+  assert.deepEqual(h.navigation.focus, []);
+  h.close();
+});
+
+test("an unresolved deposit can complete setup before a late anchor measurement", () => {
+  const h = venueVisit("Polymarket", 714, null);
+  h.layout.defer = true;
+  h.open();
+  h.update({ summaryEvm: "deposit" });
+  h.back();
+  h.flush();
+  assert.equal(h.queue.length, 1);
+  h.layout.top = 878;
+  h.layout.defer = false;
+  h.queue.pop()!();
+  h.flush();
+  assert.deepEqual(h.targets(), [{ y: 778, animated: false }]);
+  assert.deepEqual(h.navigation.focus, [51]);
+  h.close();
+});
+
+test("Spot waits for the final pop and relinquishes a handoff or a direct venue launch", () => {
+  const h = venueVisit("Solana");
+  const item = { mint: "usdc", assetKey: "spl:usdc", kind: "spl", decimals: 6, quantityRaw: "42" };
+  h.holdingsState.data.items = [item];
+  h.open();
+  act(() => h.app().onOpenSpotMint(item.mint));
+  h.layout.top = 768;
+  h.back();
+  h.flush();
+  assert.deepEqual(h.targets(), []);
+  assert.deepEqual(h.navigation.focus, []);
+  assert.equal(h.app().selectedSpotMint, undefined);
+  h.back();
+  h.flush();
+  assert.equal(h.targets().at(-1)?.y, 668);
+  h.move(668);
+  h.open();
+  h.layout.top = 880;
+  act(() => h.app().onMoveFromSpot(item));
+  h.back();
+  h.flush();
+  h.update({ openApp: "spot" });
+  h.back();
+  h.flush();
+  assert.equal(h.targets().length, 1);
+  assert.deepEqual(h.navigation.focus, [51]);
+  h.close();
+});
+
+test("a lost link, invalid measurement, privacy or account change cannot restore a private target", () => {
+  for (const changes of [
+    { hidden: true }, { walletSummary: { summary: null, loading: false } },
+    { summaryEvm: "replacement" }, { walletSessionKey: "next" }, {},
+  ]) {
+    const h = venueVisit();
+    h.open();
+    h.layout.top = Object.keys(changes).length ? 700 : NaN;
+    h.update(changes);
+    if (h.tree.root.findAllByType(h.AppViewHost).length) {
+      h.update();
+      h.back();
+    }
+    h.flush();
+    assert.deepEqual(h.targets(), []);
+    assert.ok(!h.navigation.focus.includes(51));
+    h.close();
+  }
+});
 
 test("switching pinned Holdings discards list depth in both directions, even during remeasurement", () => {
   const h = measuredHoldings();
