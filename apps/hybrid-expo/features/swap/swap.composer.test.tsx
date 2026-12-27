@@ -551,3 +551,22 @@ test('Wallet entry, error and refresh actions do not submit a trade', async () =
   assert.equal(state.calls.swap, 0);
   await h.dispose();
 });
+
+test('Wallet presents spendable SOL, keeps gross projection inputs and prioritizes Retry balance', async (t) => {
+  let retries = 0;
+  const state = controller({ amount: '', amountAtomic: null, quote: null, quoteCurrent: false,
+    inputBalanceAtomic: '1000000000' });
+  const h = await renderComposer(state.c, { inWallet: true });
+  t.after(() => h.dispose());
+  const props = h.renderer.root.findByType(h.AssetSwap).props;
+  assert.equal(props.inputBalance, '1000000000');
+  assert.equal(props.eligibleBalanceAtomic, '995000000');
+  assert.match(screenText(h.renderer), /0\.995.*SOL.*available/);
+  const failed = controller({ phase: 'failed', failure: plain('Failure', 'Retry', true),
+    retryBalances: async () => { retries++; }, balancesResolved: false, balancesError: 'Unavailable' });
+  await h.update(failed.c);
+  const action = h.renderer.root.findByProps({ accessibilityLabel: 'Retry balance' });
+  await act(async () => action.props.onPress());
+  assert.equal(retries, 1);
+  assert.equal(h.renderer.root.findAllByType(h.HoldToConfirm).length, 0);
+});

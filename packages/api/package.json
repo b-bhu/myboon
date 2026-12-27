@@ -15,7 +15,7 @@
     "calendar:releases": "tsx src/calendar/run-releases.ts",
     "calendar:backfill": "tsx src/calendar/run-releases.ts --backfill",
     "test:wallet-move": "tsx --test src/wallet-move/*.test.ts",
-    "test:wallet-summary": "tsx --test src/wallet-summary/*.test.ts src/wallet-summary/venues/*.test.ts",
+    "test:wallet-summary": "tsx --test src/wallet-summary/*.test.ts src/wallet-summary/venues/*.test.ts src/spot/routes.test.ts",
     "test:phoenix": "tsx --test src/phoenix/*.test.ts",
     "test:coingecko": "tsx --test src/coingecko/*.test.ts",
     "test:coingecko:live": "tsx src/coingecko/live-smoke.ts",

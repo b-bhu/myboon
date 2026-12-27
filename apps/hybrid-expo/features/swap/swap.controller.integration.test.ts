@@ -985,6 +985,8 @@ test('the chain settles an unknown server answer, and the cards and receipt come
   assert.equal(h.current.phase, 'confirmed');
   // The receipt shows what the chain received, not the server's number.
   assert.equal(h.current.receivedAtomic, '149000000');
+  assert.equal(h.current.heldTokens.find((row) => row.address === fixtureUsdc)?.balanceAtomic, '1149000000');
+  assert.equal(h.current.heldTokens.find((row) => row.address === fixtureSol)?.balanceAtomic, '2000000000');
   // The cards hold the transaction's balances at once, before any 3 second poll.
   assert.equal(h.current.inputBalanceAtomic, '2000000000');
   assert.equal(h.current.outputBalanceAtomic, '1149000000');
@@ -1136,4 +1138,86 @@ test('Wallet SOL prefill never conflicts with the default Receive', async (t) =>
   t.after(() => h.dispose());
   assert.equal(h.current.inputToken.address, fixtureSol);
   assert.equal(h.current.outputToken.address, fixtureUsdc);
+});
+
+test('invalid forced balance reads clear the picker and cannot create orders or reach signing', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  assert.ok(h.current.heldTokens.length);
+  const wallet = h.fixture.wallet.address;
+  const sol = { mint: fixtureSol, kind: 'native', decimals: 9, amount: '3000000000', uiAmount: 3,
+    valueUsd: null, priceUsd: null, symbol: 'SOL', name: 'Solana', icon: null };
+  h.fixture.swapFetch = async () => Response.json({ wallet: fixtureUsdc, tokens: [sol] });
+  await h.run((c) => c.swap());
+  assert.equal(h.current.balancesResolved, false);
+  assert.equal(h.current.heldTokens.length, 0);
+  assert.equal(h.current.inputBalanceAtomic, undefined);
+  assert.ok(h.current.balancesError);
+  h.fixture.swapFetch = async () => Response.json({ wallet, tokens: [sol, sol] });
+  await h.run((c) => c.retryBalances().catch(() => {}));
+  assert.equal(h.current.balancesResolved, false);
+  h.fixture.swapFetch = async () => Response.json({ wallet, tokens: [sol] });
+  await h.run((c) => c.retryBalances());
+  assert.equal(h.current.balancesResolved, true);
+  assert.equal(h.current.phase, 'compose');
+  assert.equal(h.current.amount, '1');
+  assert.equal(h.current.heldTokens.length, 1);
+  h.fixture.swapFetch = null;
+  h.fixture.balanceState = 'stale';
+  await h.run((c) => c.retryBalances().catch(() => {}));
+  assert.equal(h.current.heldTokens.length, 0);
+  assert.ok(h.current.balancesError);
+  await h.run((c) => c.swap());
+  assert.equal(h.fixture.calls.orders.length, 0);
+  assert.equal(h.fixture.calls.sign + h.fixture.calls.execute, 0);
+});
+
+test('superseded, dismissed and prior-session reads never replace the current map or picker', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  const old = deferred<Record<string, string>>();
+  h.fixture.balanceRequest = () => old.promise;
+  let pending!: Promise<void>;
+  await h.run((c) => { pending = c.retryBalances(); });
+  h.fixture.balanceRequest = null;
+  h.fixture.balances = { [fixtureSol]: '55555555' };
+  await h.run((c) => c.retryBalances());
+  old.resolve({ [fixtureSol]: '1' });
+  await h.run(() => pending);
+  assert.equal(h.current.heldTokens[0].balanceAtomic, '55555555');
+  const previous = deferred<Record<string, string>>();
+  h.fixture.balanceRequest = () => previous.promise;
+  h.fixture.wallet = { ...h.fixture.wallet, sessionKey: 'new-session' };
+  await h.update();
+  assert.equal(h.current.inputBalanceAtomic, undefined);
+  assert.equal(h.current.heldTokens.length, 0);
+  await h.update({ active: false });
+  previous.reject(new Error('dismissed'));
+  await h.settle();
+  assert.equal(h.current.balancesError, null);
+  assert.equal(h.current.heldTokens.length, 0);
+  h.fixture.balanceRequest = null;
+  h.fixture.balances = { [fixtureUsdc]: '11' };
+  await h.update({ active: true });
+  assert.equal(h.current.outputBalanceAtomic, '11');
+  assert.equal(h.current.heldTokens[0].address, fixtureUsdc);
+});
+
+test('a forced read with valid but conflicting input precision cannot authorize an order', async (t) => {
+  const h = await createControllerFixture({ walletTray: true });
+  t.after(() => h.dispose());
+  assert.equal(h.current.inputToken.address, fixtureUsdc);
+  await h.run((c) => c.setManualAmount('1'));
+  await h.settle(PAST_DEBOUNCE);
+  const wallet = h.fixture.wallet.address;
+  h.fixture.swapFetch = async () => Response.json({ wallet, tokens: [{
+    mint: fixtureUsdc, kind: 'spl', decimals: 9, amount: '1000000000', uiAmount: 1,
+    valueUsd: null, priceUsd: null, symbol: 'USDC', name: null, icon: null,
+  }] });
+  await h.run((c) => c.swap());
+  assert.ok(h.current.balancesError);
+  assert.equal(h.current.heldTokens.length, 0);
+  assert.equal(h.fixture.calls.orders.length, 0);
 });

@@ -314,6 +314,12 @@ export function SwapComposer({
   const rateText = (() => { const text = exchangeRate(order, c.inputToken, c.outputToken); return text === 'Unavailable' ? '—' : text; })();
   // A number from an older quote stays visible, dimmed, until the new quote lands.
   const factsDimmed = !!order && !c.quoteCurrent;
+  const available = eligibleSwapBalanceAtomic(
+    c.inputBalanceAtomic,
+    c.inputToken.address,
+    SOL.address,
+    SOL_FEE_RESERVE_LAMPORTS,
+  );
   const canSwipe =
     (!inWallet || (!sizing && !c.quoteRefreshing && !c.quoteError)) &&
     active &&
@@ -324,6 +330,8 @@ export function SwapComposer({
     c.wallet.connected &&
     c.pendingReady &&
     !c.pendingError &&
+    c.balancesResolved &&
+    !c.balancesError &&
     !c.interactionBusy &&
     !!order &&
     c.quoteCurrent &&
@@ -359,11 +367,11 @@ export function SwapComposer({
   }
   else if (c.pendingError) { status = 'Retry pending status check'; statusAction = () => void c.reconcilePending(); }
   else if (!c.pendingReady) { status = 'Checking previous swap…'; loading = true; }
+  else if (c.balancesError) { status = 'Retry balance'; statusAction = () => void c.retryBalances().catch(() => {}); }
   else if (c.phase === 'failed' && c.failure) slide = failureSlide(c.failure.reason, c.failure.action, c.failure.retryable);
   else if (c.quoteError?.kind === 'no-route') { noRoute = true; slide = failureSlide(c.quoteError.reason, c.quoteError.action, false); }
   else if (c.quoteError) slide = failureSlide(c.quoteError.reason, c.quoteError.action, c.quoteError.retryable);
   else if (order && !routeReady(order, Date.now())) { status = 'Refresh route'; statusAction = c.retry; }
-  else if (c.balancesError) { status = 'Retry balance'; statusAction = () => void c.retryBalances().catch(() => {}); }
   else if (!c.amountAtomic) status = amountError ?? 'Enter an amount';
   else if (!c.balancesResolved) { status = 'Checking balance…'; loading = true; }
   else if (c.balanceError || c.customSlippageError) status = c.balanceError ?? c.customSlippageError;
@@ -606,8 +614,8 @@ export function SwapComposer({
           >
             {slide?.kind==='done'?'✓ ':''}{slide?.big ?? status ?? (order && c.quoteCurrent ? 'Hold to swap' : 'Enter an amount')}
           </Text>
-          {status==='Enter an amount' && c.inputBalanceAtomic && c.balancesResolved && (
-            <Text style={{color:color.dim,fontSize:12}}>{formatTokenAtomic(c.inputBalanceAtomic,c.inputToken.decimals)} {c.inputToken.symbol} available</Text>
+          {status === 'Enter an amount' && available && c.balancesResolved && (
+            <Text style={{color:color.dim,fontSize:12}}>{formatTokenAtomic(available, c.inputToken.decimals)} {c.inputToken.symbol} available</Text>
           )}
         </Pressable>
       ) : slide ? (
@@ -666,12 +674,7 @@ export function SwapComposer({
       outputUsd={c.outputUsd}
       inputBalance={c.inputBalanceAtomic}
       outputBalance={c.outputBalanceAtomic}
-      eligibleBalanceAtomic={eligibleSwapBalanceAtomic(
-        c.inputBalanceAtomic,
-        c.inputToken.address,
-        SOL.address,
-        SOL_FEE_RESERVE_LAMPORTS,
-      )}
+      eligibleBalanceAtomic={available}
       outputBalanceWait={c.outputBalanceWait}
       projected={
         inWallet && order && c.quoteCurrent && !c.balanceError && !c.quoteRefreshing && c.phase === 'compose'

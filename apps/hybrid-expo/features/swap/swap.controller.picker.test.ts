@@ -147,3 +147,64 @@ test('picking a new pay token keeps the amount and drops the old quote', async (
   assert.equal(h.current.amount, '1');
   assert.equal(h.current.quote, null);
 });
+
+test('Wallet uses the same verified snapshot for the picker, reversal, sizing and exact Max', async (t) => {
+  const h = await createControllerFixture({ active: false, walletTray: true });
+  t.after(() => h.dispose());
+  const large = '11111111111111111111111111111111';
+  const rows = [
+    { ...held[1], amount: '1000000000', uiAmount: 1, kind: 'native', priceUsd: 100, valueUsd: 100 },
+    { ...held[2], mint: large, symbol: 'SOL', decimals: 6, amount: '9007199254740993',
+      uiAmount: 9007199254.740992, kind: 'spl' },
+    { ...held[0], valueUsd: 0, priceUsd: 0, kind: 'spl' },
+  ];
+  const wallet = h.fixture.wallet.address;
+  h.fixture.swapFetch = async (url) => {
+    assert.ok(String(url).endsWith('/spot/' + wallet + '/swap-balances'));
+    return Response.json({ wallet, tokens: rows });
+  };
+  await h.update({ active: true, walletTray: true });
+  assert.equal(h.current.balancesResolved, true);
+  assert.deepEqual(Array.from(h.current.heldTokens, (row) => [row.address, row.usdValue]),
+    [[fixtureSol, 100], [fixtureUsdc, 0], [large, null]]);
+  await h.run((c) => c.reversePair());
+  assert.equal(h.current.inputBalanceAtomic, '1000000000');
+  await h.run((c) => c.setBalancePercent(50));
+  assert.equal(h.current.amount, '0.4975');
+  await h.run((c) => c.setBalancePercent(100));
+  assert.equal(h.current.amount, '0.995');
+  assert.equal(h.current.balanceError, null);
+  await h.run((c) => c.setManualAmount('0.995000001'));
+  assert.match(h.current.balanceError ?? '', /fees/);
+  await h.run((c) => c.openPicker('input'));
+  await h.run((c) => c.selectToken(c.heldTokens.find((token) => token.address === large)!));
+  await h.run((c) => c.setBalancePercent(100));
+  assert.equal(h.current.amount, '9007199254.740993');
+  assert.equal(h.current.amountAtomic, '9007199254740993');
+  assert.equal(h.fixture.calls.balance, 1);
+  rows.reverse();
+  await h.run((c) => c.retryBalances());
+  assert.equal(h.current.inputBalanceAtomic, '9007199254740993');
+  assert.equal(h.current.balances[fixtureSol], '1000000000');
+  assert.equal(h.fixture.calls.balance, 2);
+});
+
+test('native spendable floors at zero while SPL Max includes every unit', async (t) => {
+  const h = await createControllerFixture();
+  t.after(() => h.dispose());
+  for (const [gross, expected] of [['4999999', '0'], ['5000000', '0'], ['5000001', '0.000000001']]) {
+    h.fixture.balances = { [fixtureSol]: gross, [fixtureUsdc]: '1' };
+    await h.run((c) => c.retryBalances());
+    await h.run((c) => c.balancePercent(100));
+    assert.equal(h.current.amount, expected);
+    assert.equal(h.current.inputBalanceAtomic, gross);
+  }
+  await h.run((c) => c.reversePair());
+  await h.run((c) => c.balancePercent(100));
+  assert.equal(h.current.amount, '0.000001');
+  h.fixture.balances = {};
+  await h.run((c) => c.retryBalances());
+  assert.equal(h.current.balancesResolved, true);
+  assert.equal(h.current.heldTokens.length, 0);
+  assert.match(h.current.balanceError ?? '', /Not enough/);
+});
