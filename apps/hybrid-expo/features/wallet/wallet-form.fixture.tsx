@@ -17,6 +17,7 @@ const modules: Record<string, string> = {
   './MoveRunStatus': './components/MoveRunStatus.tsx',
   './useMoveSizing': './components/useMoveSizing.ts',
   Send: './components/SendPanel.tsx',
+  Swap: '../swap/components/AssetSwap.tsx',
 };
 const compiled = new Map<string, string>();
 
@@ -39,7 +40,22 @@ export function walletFormFixture(width: number, height: number) {
   const noop = () => {};
   const removable = () => ({ remove() {} });
   const chain: object = new Proxy({}, { get: () => () => chain });
+  const window = { width, height, fontScale: 1, scale: 3 };
+  const insets = { top: 25, bottom: 12 };
+  const appListeners = new Set<(state: string) => void>();
+  const appState = {
+    currentState: 'active',
+    addEventListener(_event: string, listener: (state: string) => void) {
+      appListeners.add(listener);
+      return { remove: () => appListeners.delete(listener) };
+    },
+    change(state: string) {
+      appState.currentState = state;
+      appListeners.forEach((listener) => listener(state));
+    },
+  };
   const host = {
+    Platform: { OS: 'android' },
     Modal: 'Modal',
     View: 'View',
     ActivityIndicator: 'ActivityIndicator',
@@ -47,9 +63,9 @@ export function walletFormFixture(width: number, height: number) {
     Pressable: 'Pressable',
     TextInput: 'TextInput',
     ScrollView: 'ScrollView',
-    useWindowDimensions: () => ({ width, height, fontScale: 1 }),
+    useWindowDimensions: () => window,
     StyleSheet: { create: fake },
-    AppState: { currentState: 'active', addEventListener: removable },
+    AppState: appState,
     Keyboard: {
       addListener(key: string, listener: () => void) {
         keyboard[key] = listener;
@@ -78,6 +94,7 @@ export function walletFormFixture(width: number, height: number) {
   const mocks: Record<string, unknown> = {
     react: React,
     'react-native': host,
+    'expo-image': { Image: 'Image' },
     'react-native-keyboard-controller': {
       KeyboardController: {
         isVisible: () => ime.visible,
@@ -96,7 +113,7 @@ export function walletFormFixture(width: number, height: number) {
           () => select({ isVisible: ime.visible }),
         ),
     },
-    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 25, bottom: 12 }) },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => insets },
     'react-native-gesture-handler': { Gesture: chain, GestureDetector: 'GestureDetector' },
     'react-native-reanimated': {
       __esModule: true,
@@ -161,5 +178,5 @@ export function walletFormFixture(width: number, height: number) {
     return (mocks[key] = exports);
   };
 
-  return { host, back, keyboard, ime, mocks, load, noop };
+  return { host, back, keyboard, ime, mocks, load, noop, window, insets };
 }

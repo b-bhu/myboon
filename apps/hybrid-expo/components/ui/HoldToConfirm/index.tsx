@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
@@ -66,10 +66,12 @@ export default function HoldToConfirm({
   const latched = useRef(false);
   const currentIntent = useRef(intentKey);
   currentIntent.current = intentKey;
-  const [armed, setArmed] = useState(false);
+  const foreground = useRef(false);
+  const [armedGeneration, setArmedGeneration] = useState<number | null>(null);
+  const armed = armedGeneration !== null;
 
   const complete = useCallback(() => {
-    if (!eligible || busy || latched.current) return;
+    if (!eligible || busy || latched.current || !foreground.current) return;
     latched.current = true;
     setHolding(false);
     progress.value = 1;
@@ -82,7 +84,7 @@ export default function HoldToConfirm({
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     setHolding(false);
-    setArmed(false);
+    setArmedGeneration(null);
     if (latched.current) return;
     progress.value = walletHeight
       ? withTiming(0, {
@@ -95,9 +97,9 @@ export default function HoldToConfirm({
         : withTiming(0, { duration: rewindDuration });
   }, [progress, reduced, walletHeight]);
   const start = useCallback(() => {
-    if (!eligible || busy || latched.current) return;
+    if (!eligible || busy || latched.current || !foreground.current) return;
     if (timer.current) clearTimeout(timer.current);
-    setArmed(false);
+    setArmedGeneration(null);
     setHolding(true);
     if (walletHeight) progress.value = 0;
     progress.value = walletHeight
@@ -114,13 +116,13 @@ export default function HoldToConfirm({
       completeRef.current();
     }, holdDuration);
   }, [busy, eligible, intentKey, progress, reduced, walletHeight]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     generation.current += 1;
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     latched.current = false;
     setHolding(false);
-    setArmed(false);
+    setArmedGeneration(null);
     progress.value = walletHeight
       ? withTiming(0, {
           duration: rewindDuration * progress.value,
@@ -129,18 +131,33 @@ export default function HoldToConfirm({
         })
       : 0;
   }, [intentKey, resetKey, progress, walletHeight]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!eligible || busy) cancel();
   }, [eligible, busy, cancel]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    foreground.current = AppState.currentState == null || AppState.currentState === 'active';
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') cancel();
+      foreground.current = state === 'active';
+      if (!foreground.current) cancel();
     });
     return () => {
+      foreground.current = false;
       subscription.remove();
       cancel();
     };
   }, [cancel]);
+
+  // A delayed second activation must belong to this exact arm, even when
+  // focus returns to the same intent and the user arms it again.
+  function activate() {
+    if (!eligible || busy || latched.current || !foreground.current || currentIntent.current !== intentKey) return;
+    if (armedGeneration !== null) {
+      if (armedGeneration === generation.current) completeRef.current();
+      return;
+    }
+    cancel();
+    setArmedGeneration(generation.current);
+  }
   const fill = useAnimatedStyle(() => ({ width: `${Math.max(0, Math.min(1, progress.value)) * 100}%` }));
   if (walletHeight) {
     const copy = (ink: string) => (
@@ -166,9 +183,7 @@ export default function HoldToConfirm({
         onAccessibilityAction={
           walletAlternative
             ? ({ nativeEvent }) => {
-                if (nativeEvent.actionName !== 'activate' || !eligible || busy || latched.current) return;
-                if (armed) complete();
-                else setArmed(true);
+                if (nativeEvent.actionName === 'activate') activate();
               }
             : undefined
         }
@@ -284,10 +299,7 @@ export default function HoldToConfirm({
           accessibilityLabel={armed ? `Confirm ${label}` : alternativeLabel}
           accessibilityState={{ disabled: !eligible || busy || latched.current }}
           disabled={!eligible || busy || latched.current}
-          onPress={() => {
-            if (armed) complete();
-            else setArmed(true);
-          }}
+          onPress={activate}
           style={styles.alternative}
         >
           <Text style={styles.secondary}>{armed ? `Tap again to confirm ${label}` : alternativeLabel}</Text>

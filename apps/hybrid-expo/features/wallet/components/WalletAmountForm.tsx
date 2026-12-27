@@ -1,7 +1,15 @@
-import { useLayoutEffect, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, type ReactNode } from 'react';
 import { KeyboardController, useKeyboardState } from 'react-native-keyboard-controller';
-import { View, useWindowDimensions } from 'react-native';
-import { AmountKeypad, type AmountInputHandle } from '@/components/ui/AmountInput';
+import { View, useWindowDimensions, type LayoutChangeEvent, type ViewStyle } from 'react-native';
+import { AmountKeypad } from '@/components/ui/AmountInput';
+
+export function walletPrimaryHeight(height: number) {
+  return height <= 720 ? 54 : 58;
+}
+
+export function walletRowHeight(height: number, compact = false) {
+  return compact && height <= 610 ? 74 : height <= 760 ? 80 : 93;
+}
 
 // The pair, shortcuts, disclosure, keypad and primary target are siblings. Keep
 // the keypad out of the amount column even when the secondary field is focused.
@@ -12,7 +20,10 @@ export function WalletAmountForm({
   second,
   sizing,
   facts,
-  editor,
+  onPairLayout,
+  rowStyle,
+  onKey,
+  disabled = false,
   editing,
   primary,
 }: {
@@ -22,9 +33,13 @@ export function WalletAmountForm({
   second: ReactNode;
   sizing: ReactNode;
   facts: ReactNode;
-  editor: RefObject<AmountInputHandle | null>;
+  onPairLayout?: (event: LayoutChangeEvent) => void;
+  rowStyle?: ViewStyle;
+  onKey: (key: string) => void;
+  disabled?: boolean;
   editing: boolean;
-  primary: (minHeight: number) => ReactNode;
+  // Swap keeps the measured primary outside its scrolling content.
+  primary?: (minHeight: number) => ReactNode;
 }) {
   const { height } = useWindowDimensions();
   const short = height <= 760;
@@ -35,20 +50,21 @@ export function WalletAmountForm({
     if (editing && !picker && nativeVisible) void KeyboardController.dismiss({ keepFocus: true });
   }, [editing, picker, nativeVisible]);
   const row = {
-    minHeight: short ? 80 : 93,
+    minHeight: walletRowHeight(height),
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
     gap: 8,
     paddingHorizontal: short ? 12 : 15,
     paddingVertical: short ? 5 : 8,
+    ...rowStyle,
   };
   return (
     <View>
       {picker ?? (
         <>
-          <View style={{ borderRadius: 18, backgroundColor: '#031F2C' }}>
+          <View onLayout={onPairLayout} style={{ borderRadius: 18, backgroundColor: '#031F2C' }}>
             <View style={row}>{first}</View>
-            <View style={[row, { borderTopWidth: 1, borderTopColor: '#185A70' }]}>{second}</View>
+            <View style={{ ...row, borderTopWidth: 1, borderTopColor: '#185A70' }}>{second}</View>
             {divider && (
               <View
                 pointerEvents="box-none"
@@ -71,11 +87,11 @@ export function WalletAmountForm({
         {editing && !nativeVisible && (
           <AmountKeypad
             walletHeight={height}
-            disabled={!!picker}
-            onKey={(key) => editor.current?.pressKey(key)}
+            disabled={disabled || !!picker}
+            onKey={onKey}
           />
         )}
-        {primary(height <= 720 ? 54 : 58)}
+        {primary?.(walletPrimaryHeight(height))}
       </View>
     </View>
   );

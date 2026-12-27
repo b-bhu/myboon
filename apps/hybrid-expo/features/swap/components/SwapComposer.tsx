@@ -19,13 +19,14 @@ import {
 } from 'react-native';
 import { AssetSwap, type PillBounds } from '@/features/swap/components/AssetSwap';
 import { SwapTokenPicker } from '@/features/swap/components/SwapTokenPicker';
-import HoldToConfirm from '@/components/ui/HoldToConfirm';
+import HoldToConfirm, { type HoldToConfirmProps } from '@/components/ui/HoldToConfirm';
 import { SwipeToConfirm } from '@/features/swap/components/SwipeToConfirm';
 import { formatAtomicAmount, parseUiAmountToAtomic } from '@/features/swap/swap.math';
 import { formatTokenAtomic, formatUsd } from '@/features/swap/swap.format';
 import { exchangeRate, formatTook, minimumReceivedLabel, providerFee, swapReceiptLine, swapSliderCopy } from '@/features/swap/swap.display';
 import { swapTheme as color } from '@/features/swap/swap.theme';
 import { eligibleSwapBalanceAtomic, swapConfirmIntentKey } from '@/features/swap/swap.confirm-intent';
+import { walletPrimaryHeight } from '@/features/wallet/components/WalletAmountForm';
 import { WalletTokenPicker } from '@/features/wallet/components/WalletTokenPicker';
 import type { SwapToken, SwapSide } from '@/features/swap/swap.types';
 import { SOL, SOL_FEE_RESERVE_LAMPORTS, sumAtomicStrings, type SwapController } from '@/features/swap/useSwapController';
@@ -92,6 +93,28 @@ export type SwapComposerProps = {
   onAmountEntryChange?: (active: boolean) => void;
 };
 
+// One mounted control per eligible Wallet intent. Native accessibility events
+// can outlive their button, even if the same quote is later shown again.
+function WalletSwapHold({ onConfirm, ...props }: HoldToConfirmProps) {
+  const available = useRef(false);
+  useLayoutEffect(() => {
+    available.current = props.eligible;
+    return () => {
+      available.current = false;
+    };
+  }, [props.eligible]);
+  return (
+    <HoldToConfirm
+      {...props}
+      onConfirm={() => {
+        if (!available.current) return;
+        available.current = false;
+        onConfirm();
+      }}
+    />
+  );
+}
+
 export function SwapComposer({
   active,
   surfaceKey,
@@ -114,7 +137,7 @@ export function SwapComposer({
   const [returningSide, setReturningSide] = useState<SwapSide>();
   const [typing, setTyping] = useState(false);
   const [sizing, setSizing] = useState(false);
-  const primaryHeight = height <= 720 ? 54 : 58;
+  const primaryHeight = walletPrimaryHeight(height);
   const [keyboardTop, setKeyboardTop] = useState<number>();
   useEffect(() => {
     if (!searching) {
@@ -154,7 +177,7 @@ export function SwapComposer({
       onAmountEntryChange?.(false);
       onSearchChange?.(false);
     };
-  }, [inWallet, active, c.wallet.sessionKey, c.wallet.address, onAmountEntryChange, onSearchChange]);
+  }, [inWallet, active, surfaceKey, c.wallet.sessionKey, c.wallet.address, onAmountEntryChange, onSearchChange]);
   const actionHeadingRef = useRef<View>(null);
   const restorePayFocus = useRef(false);
   const gesture = useRef<ReverseGestureController | null>(null);
@@ -544,9 +567,11 @@ export function SwapComposer({
     >
       {showSwipe && (!inWallet || !pickerOpen || (!!order && c.quoteCurrent)) ? (
         inWallet ? (
-          <HoldToConfirm
-            key={swipeKey}
+          <WalletSwapHold
+            key={canSwipe ? intentKey : 'disabled'}
             walletHeight={primaryHeight}
+            walletAlternative
+            alternativeLabel="Confirm swap"
             label="Hold to swap"
             secondaryText={
               'Min ' + (minimum === '—' ? 'Unavailable' : minimum + ' ' + c.outputToken.symbol) + ' · Network fee ' + networkFees
@@ -559,7 +584,6 @@ export function SwapComposer({
               if (!canSwipe || !routeReady(order, Date.now())) return;
               cancelGesture();
               Keyboard.dismiss();
-              setSwipeKey((value) => value + 1);
               void c.swap();
             }}
           />
@@ -653,7 +677,7 @@ export function SwapComposer({
   );
   const pair = (
     <AssetSwap
-      key={inWallet ? JSON.stringify([c.wallet.sessionKey, c.wallet.address]) : undefined}
+      key={inWallet ? JSON.stringify([active, surfaceKey, c.wallet.sessionKey, c.wallet.address]) : undefined}
       returningSide={returningSide}
       returnFrom={returnFrom.current}
       onRestoreSizing={c.restoreSizing}
