@@ -35,9 +35,9 @@ export function useProfileLauncher() {
 }
 
 type Origin = 'positions' | 'orders' | 'asset';
-type Visit = { identity: string; origin: Origin; offset: number };
+type Visit = { identity: string; origin: Origin | 'liquidity'; offset: number };
 
-// Wallet stays mounted beneath Profile. Keep only this navigation's visual
+// Wallet stays mounted beneath Profile and LP management. Keep the visit’s visual
 // state while blurred. A new handoff, another tab or identity invalidates it.
 export function useWalletProfileLauncher({
   identity,
@@ -88,7 +88,7 @@ export function useWalletProfileLauncher({
     const frame = requestAnimationFrame(() => {
       if (anchor.current === visit) {
         scrollTo(visit.offset);
-        const origin = { positions, orders, asset }[visit.origin];
+        const origin = { positions, orders, asset, liquidity: heading }[visit.origin];
         focusOrigin(origin.current ?? heading.current);
       }
       setVisit(null);
@@ -120,6 +120,14 @@ export function useWalletProfileLauncher({
     orders,
     asset,
     open,
+    // The asset tray validates the exact position and dismisses in the same
+    // update. This visit restores list context only, never the spending intent.
+    rememberLiquidity: () => {
+      if (!active || !selected || pending.current) return;
+      pending.current = true;
+      release();
+      setVisit({ identity, origin: 'liquidity', offset: offset() });
+    },
     preserve,
     abandoned: !!visit && !preserve,
     release,
