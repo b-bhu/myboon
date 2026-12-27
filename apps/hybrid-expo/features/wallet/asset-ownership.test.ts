@@ -6,7 +6,10 @@ import type {
   WalletMeteoraPosition,
   WalletPerpPositionDetail,
 } from '@myboon/shared/wallet-summary';
-import { assetOwnership, atomic, units } from './asset-ownership';
+import { assetOwnership, atomic, spotProjection, units } from './asset-ownership';
+import { sourceGroups, walletActions } from './asset-sources';
+import { resolveWalletTokenPrefill } from './move-prefill';
+import { SOL_ADDRESS } from './token-history';
 import { triggerBar, probability } from './app-view/holding-bars';
 
 const mint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -239,9 +242,72 @@ test('different quote instants reconcile only when summary token identity and un
   const newer={...holdings,items:[{...wallet,valueUsd:'125.26'}]};
   const joined=assetOwnership(snapshot,newer,positions,meta);
   assert.equal(joined.assets[0].item.valueUsd,'445.28');
+  assert.equal(joined.assets[0].wallet, newer.items[0]);
+  assert.equal(joined.assets[0].wallet?.valueUsd, '125.26');
+  assert.deepEqual(sourceGroups(joined.assets[0]).map(g => g.usd), [125.28, 140, 180]);
+  assert.equal(spotProjection(snapshot.apps.spot, newer).values.get(newer.items[0]), '125.28');
   assert.equal(joined.residuals.some(r=>r.id==='spot'),false);
   newer.items[0].quantityRaw='125270000';
   const mismatch=assetOwnership(snapshot,newer,positions,meta);
   assert.equal(mismatch.residuals.find(r=>r.id==='spot')?.usd,125.28);
   assert.equal(mismatch.assets[0].item.valueUsd,'320');
+});
+
+test('source venues reconcile raw units above Number precision and retain unpriced legs', () => {
+  const {item, ...asset} = assetOwnership(summary, holdings, positions, meta).assets[0];
+  const grouped = sourceGroups({ ...asset, item: {...item, quantityRaw: '9007199560020993'}, sources: asset.sources.map((s, index) =>
+    index === 1 ? {...s, quantityRaw: '9007199184740993', usd:null} : s) });
+  assert.deepEqual(grouped.map(g => g.id), ['spot','meteora','phoenix']);
+  assert.equal(grouped[1].quantityRaw, '9007199254740993');
+  assert.equal(grouped[1].usd, 70);
+  assert.equal(grouped[1].partial, true);
+  assert.ok(grouped[1].share > 0.99);
+  assert.equal(grouped[1].legs.length,2);
+});
+
+test('wallet actions distinguish wrapped SOL, lookalikes and conflicting mint records', () => {
+  const wrapped = {...wallet, assetKey:'solana:spl:'+SOL_ADDRESS, mint:SOL_ADDRESS, decimals:9};
+  const native = {...wrapped, assetKey:'solana:native:'+SOL_ADDRESS, kind:'native' as const};
+  assert.deepEqual(walletActions(wallet,[wallet]), ['swap','move','send','receive']);
+  assert.deepEqual(walletActions(wrapped,[wrapped]), ['receive']);
+  assert.deepEqual(walletActions(wrapped,[wrapped,native]), ['receive']);
+  assert.deepEqual(walletActions(native,[wrapped,native]), ['swap','receive']);
+  assert.deepEqual(walletActions(native,[native]), ['swap','move','receive']);
+  // With a matching balance row, the Move resolver must accept each advertised prefill.
+  for (const items of [[native], [wrapped], [native,wrapped], [wallet]]) {
+    for (const item of items) {
+      const row = {address:item.mint, decimals:item.decimals, balanceAtomic:item.quantityRaw, name:'SOL', symbol:'SOL'};
+      const resolved = resolveWalletTokenPrefill(
+        {...item, source:'solana'}, {...holdings,items}, [row],
+      );
+      assert.equal(walletActions(item,items).includes('move'), resolved === row);
+    }
+  }
+  assert.deepEqual(walletActions(wallet,[wallet,wallet]), []);
+  assert.deepEqual(walletActions({...wallet,quantityRaw:'0'},[wallet]), []);
+  assert.deepEqual(walletActions({...wallet, decimals:5},[wallet]), []);
+  const other = {...wallet, mint:'A'.repeat(32), assetKey:'solana:spl:'+'A'.repeat(32)};
+  assert.deepEqual(walletActions(other,[other]), ['swap','move','receive']);
+});
+
+test('the display projection retains exact native, wrapped and lookalike rows without borrowing prices', () => {
+  const native = { ...wallet, symbol: 'SOL', mint: SOL_ADDRESS, kind: 'native' as const,
+    assetKey: 'solana:native:' + SOL_ADDRESS, quantityRaw: '3000000000', decimals: 9, valueUsd: '3' };
+  const wrapped = { ...native, kind: 'spl' as const, assetKey: 'solana:spl:' + SOL_ADDRESS,
+    quantityRaw: '1000000000', valueUsd: '1' };
+  const other = { ...wallet, mint: 'other', assetKey: 'solana:spl:other', symbol: 'SOL', valueUsd: null };
+  const items = [wrapped, other, native];
+  const original = structuredClone(items);
+  const data = { ...holdings, items };
+  const snapshot = structuredClone(summary);
+  snapshot.apps.spot.valueUsd = 4;
+  const marks = spotProjection(snapshot.apps.spot, data);
+  assert.deepEqual(Array.from(marks.values.values()), ['1', null, '3']);
+  const assets = assetOwnership(snapshot, data, [], new Map()).assets;
+  for (const item of items) {
+    const row = assets.find(a => a.wallet === item)!;
+    assert.equal(row.item.valueUsd, marks.values.get(item));
+    assert.equal(row.item.quantityRaw, item.quantityRaw);
+  }
+  assert.deepEqual(items, original);
 });

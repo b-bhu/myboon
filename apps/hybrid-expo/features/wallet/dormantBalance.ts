@@ -31,10 +31,7 @@ import type { ActivationState } from '@/features/chain/activation';
  *
  * `balanceUsd` is deliberately `number | null` and never defaulted to zero. Null
  * means "no balance source resolved for this chain", which is not the same as
- * "this chain holds nothing" — see `ChainRow`'s identical contract. Today EVM is
- * always null because there is no client-side EVM balance source in this app
- * (tracked in #261); fabricating a zero there would silently assert the funded
- * case cannot happen, which is exactly what this check exists to disprove.
+ * "this chain holds nothing" — see `ChainRow`'s identical contract.
  */
 export interface DormantChainObservation {
   chain: Chain;
@@ -64,9 +61,7 @@ export interface FundedDormantChain {
  *  - provisioned with a real address (nothing to conceal without one)
  *  - a balance that resolved to a non-zero number (null is unknown, not zero)
  *
- * A dormant chain with an unresolved balance is not reported. We cannot claim
- * funds we did not measure, and prompting on an unknown would fire on every
- * EVM-dormant user until #261 lands.
+ * A dormant chain with an unresolved balance is not reported.
  */
 export function findFundedDormantChains(
   observations: readonly DormantChainObservation[],
@@ -134,8 +129,7 @@ function redactAddress(address: string): string {
  *
  * Uses `console.warn` with a bracketed module tag, matching the convention
  * already used across the app (`features/polymarket/redeemErrors.ts`,
- * `features/perps/phoenix.execution.ts`). No key material is logged — only the
- * public address, truncated.
+ * `features/perps/phoenix.execution.ts`). EVM warnings identify the chain only.
  */
 export function reportFundedDormantChains(
   funded: readonly FundedDormantChain[],
@@ -145,8 +139,10 @@ export function reportFundedDormantChains(
       '[wallet][dormancy] PROVISIONING BUG: dormant chain holds a balance.',
       {
         chain: entry.chain,
-        address: redactAddress(entry.address),
-        balanceUsd: entry.balanceUsd,
+        ...(entry.chain === 'solana' && {
+          address: redactAddress(entry.address),
+          balanceUsd: entry.balanceUsd,
+        }),
         expected:
           'Deferred creation means a dormant chain has no wallet and no address. '
           + 'A funded dormant chain means create() fired without user intent — '

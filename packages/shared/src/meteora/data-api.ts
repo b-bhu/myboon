@@ -537,13 +537,31 @@ export class MeteoraDataApiClient {
     }
   }
 
-  async getPool(poolAddress: string): Promise<MeteoraResult<MeteoraPoolDetail>> {
+  async getPool(
+    poolAddress: string,
+    options?: { requireTokenIdentity?: boolean },
+  ): Promise<MeteoraResult<MeteoraPoolDetail>> {
     assertSolanaAddress(poolAddress, 'poolAddress')
     const result = await this.request<RawPool>(
       `/pools/${encodeURIComponent(poolAddress)}`,
       {},
       METEORA_CACHE_POLICY.pool,
     )
+    // Wallet attributes exact units. Check raw values even on cache hits, before
+    // display normalization makes a missing precision look like genuine zero.
+    if (options?.requireTokenIdentity) {
+      const { token_x: x, token_y: y } = result.data
+      for (const token of [x, y]) {
+        assertSolanaAddress(token?.address ?? '', 'token.address')
+        const decimals = token?.decimals
+        if (decimals == null || !Number.isInteger(decimals) || decimals < 0 || decimals > 255) {
+          throw new MeteoraClientError('UPSTREAM_RESPONSE_INVALID', 'Invalid pool token decimals')
+        }
+      }
+      if (x.address === y.address) {
+        throw new MeteoraClientError('UPSTREAM_RESPONSE_INVALID', 'Pool tokens must be distinct')
+      }
+    }
     const pool = normalizePool(result.data)
     if (!pool.approvedByMeteora) {
       throw new MeteoraClientError('POOL_NOT_APPROVED', 'This pool is not an approved Meteora pool')

@@ -1,61 +1,63 @@
 /**
- * useEvmBalance — USDC collateral held at a Polygon address.
+ * useEvmBalance — Polymarket collateral held at the current deposit wallet.
  *
  * Reads through the active mobile-owned Polymarket SecureClient. When Polymarket
  * has not been restored in this process there is deliberately no server-side
  * session fallback, so the value remains unknown.
  *
- * Returns `null` while loading and on failure — never `0`. A zero we did not
- * measure is a lie about the user's money, which is the trust rule the wallet
- * surface has held since the beta work.
- *
- * Model: docs/modules/wallet/specs/wallet_connectivity.md ("The Wallet surface")
+ * Unknown amounts stay null. Only a measured zero displays as zero.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { SecureClient } from '@polymarket/client';
 import { fetchClobBalance } from '@/features/polymarket/polymarket.api';
-import { getActivePolymarketClient } from '@/features/polymarket/polymarket.client';
 
-export function useEvmBalance(address: string | null, secureClient: SecureClient | null = null): {
+function normalized(address: string | null | undefined) {
+  return address?.trim().toLowerCase();
+}
+
+export function useEvmBalance(
+  ownerAddress: string | null,
+  secureClient: SecureClient | null,
+  tradingAddress: string | null,
+): {
   balanceUsd: number | null;
   refresh: () => void;
 } {
-  const [balanceUsd, setBalanceUsd] = useState<number | null>(null);
+  const owner = normalized(ownerAddress);
+  const deposit = normalized(tradingAddress);
+  const account = secureClient?.account;
+  const client = owner && deposit && owner !== deposit && account?.walletType === 3 &&
+    normalized(account.signer) === owner && normalized(account.wallet) === deposit
+    ? secureClient
+    : null;
   const [nonce, setNonce] = useState(0);
-
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
 
+  // A new key hides the previous result during render, before effect cleanup.
+  // Compare by identity so reconnecting the very same client starts empty too.
+  const request = useMemo(
+    () => client && { client, key: { owner, deposit, nonce } },
+    [client, owner, deposit, nonce],
+  );
+  const [result, setResult] = useState<{ key: object; balanceUsd: number } | null>(null);
+
   useEffect(() => {
-    if (!address) {
-      setBalanceUsd(null);
-      return;
-    }
-
+    setResult(null);
+    if (!request) return;
     let cancelled = false;
-    // Clear before fetching so a stale figure from a previous address is never
-    // shown against the current one.
-    setBalanceUsd(null);
-
-    const client = secureClient ?? getActivePolymarketClient(address);
-    if (!client) {
-      setBalanceUsd(null);
-      return;
-    }
-
-    fetchClobBalance(client)
-      .then((result) => {
-        if (cancelled) return;
-        setBalanceUsd(result ? result.balance : null);
-      })
-      .catch(() => {
-        if (!cancelled) setBalanceUsd(null);
+    fetchClobBalance(request.client)
+      .catch(() => null)
+      .then((cash) => {
+        if (!cancelled && cash && Number.isFinite(cash.balance)) {
+          setResult({ key: request.key, balanceUsd: cash.balance });
+        }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [address, nonce, secureClient]);
+  }, [request]);
 
-  return { balanceUsd, refresh };
+  return { balanceUsd: result && result.key === request?.key ? result.balanceUsd : null, refresh };
 }

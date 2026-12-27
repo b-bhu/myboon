@@ -115,6 +115,8 @@ export function AssetSwap({
   busy,
   receiveDimmed = false,
   fixed = false,
+  hidden = false,
+  sizingSession,
   onAmount,
   onAmountFocus,
   onAmountBlur,
@@ -156,6 +158,8 @@ export function AssetSwap({
   receiveDimmed?: boolean;
   /** Wallet-only amount-first pair and percentage shortcuts. */
   fixed?: boolean;
+  hidden?: boolean;
+  sizingSession?: string;
   onAmount: (amount: string) => void;
   onAmountFocus: () => void;
   onAmountBlur: () => void;
@@ -179,7 +183,15 @@ export function AssetSwap({
   const width = containerWidth ?? windowWidth;
   const replaceOnKey = useRef(false);
   const editor = useRef<AmountInputHandle>(null);
-  const before = useRef<{ amount: string; dollars?: string }>({ amount: '' });
+  // A requested percentage is user input. Inferring it from a typed amount would
+  // disclose the available balance even when both projected balances are hidden.
+  type Choice = { scope: string; percent: number };
+  const [choice, setChoice] = useState<Choice | null>(null);
+  const before = useRef<{ amount: string; dollars?: string; choice: Choice | null }>({
+    amount: '',
+    choice: null,
+  });
+  const scope = JSON.stringify([sizingSession, inputToken.address, outputToken.address, eligibleBalanceAtomic]);
   const rotation = useSharedValue(0);
   const offset = useSharedValue(0);
   const rowHeight = amountFocused && height <= 610 ? 74 : height <= 760 ? 80 : 93;
@@ -230,11 +242,23 @@ export function AssetSwap({
   }, [draft, fixed, drag]);
   let sizeLabel = '0%';
   let sizePercent = 0;
+  let requested: Choice | null = null;
   try {
     const available =
       eligibleBalanceAtomic && /^\d+$/.test(eligibleBalanceAtomic) ? BigInt(eligibleBalanceAtomic) : 0n;
-    const entered = BigInt(parseUiAmountToAtomic(amount || '0', inputToken.decimals));
-    if (available > 0n) {
+    const entered = hidden && amount === '0' ? 0n : BigInt(parseUiAmountToAtomic(amount || '0', inputToken.decimals));
+    if (hidden) {
+      if (
+        choice?.scope === scope &&
+        dollars === undefined &&
+        available > 0n &&
+        entered === (available * BigInt(choice.percent)) / 100n
+      ) {
+        requested = choice;
+        sizePercent = choice.percent;
+        sizeLabel = choice.percent + '%';
+      }
+    } else if (available > 0n) {
       sizePercent = Number((entered * 10000n) / available) / 100;
       sizeLabel =
         entered > available
@@ -250,6 +274,9 @@ export function AssetSwap({
   } catch {
     sizePercent = 0;
   }
+  useEffect(() => {
+    if (choice && !requested) setChoice(null);
+  }, [choice, requested]);
   const payMotion = useSwapValueAnimation(amount);
   const receiveMotion = useSwapValueAnimation(outputAmount);
 
@@ -298,6 +325,7 @@ export function AssetSwap({
       const narrow = width <= 355;
       const value = isPay ? (dollars ?? amount) : receiveEmpty ? '0.00' : receiveShown;
       const size = value.length > 9 ? 17 : short ? 22 : Math.max(23, Math.min(29, 0.07 * width));
+      const maskBalance = hidden && hasBalance && !receiveWait;
       const projectedBalance =
         after !== null && after >= 0n
           ? balanceText + ' → ' + formatBalance(after.toString(), token.decimals)
@@ -333,6 +361,7 @@ export function AssetSwap({
                 onChangeText={(next) => {
                   replaceOnKey.current = false;
                   setSettled('');
+                  setChoice(null);
                   onAmount(next);
                 }}
                 onFocus={() => {
@@ -363,6 +392,7 @@ export function AssetSwap({
               accessibilityRole={isPay && onCurrency ? 'button' : undefined}
               onPress={() => {
                 replaceOnKey.current = false;
+                setChoice(null);
                 onCurrency?.();
                 editor.current?.focus();
               }}
@@ -430,13 +460,14 @@ export function AssetSwap({
               </Pressable>
             </Motion.View>
             <Text
+              accessibilityLabel={maskBalance ? (isPay ? 'Pay balance hidden' : 'Receive balance hidden') : undefined}
               style={{
                 fontSize: narrow ? 11 : 12,
                 lineHeight: 16,
-                color: after !== null ? color.text : color.dim,
+                color: !hidden && after !== null ? color.text : color.dim,
               }}
             >
-              {receiveWait ? 'Balance updating' : projectedBalance || '—'}
+              {receiveWait ? 'Balance updating' : maskBalance ? '••••' : projectedBalance || '—'}
             </Text>
           </View>
         </View>
@@ -598,6 +629,7 @@ export function AssetSwap({
         <View style={{ marginTop: height <= 760 ? 3 : 5 }}>
           <StretchSlider
             integrated
+            maskValue={hidden && !requested}
             min={0}
             max={100}
             step={1}
@@ -610,11 +642,14 @@ export function AssetSwap({
             }))}
             onStart={() => {
               replaceOnKey.current = false;
-              before.current = { amount, dollars };
+              before.current = { amount, dollars, choice: requested };
               setDrag(true);
               onSizing?.(true);
             }}
-            onChange={onBalancePercent}
+            onChange={(percent) => {
+              if (hidden) setChoice({ scope, percent });
+              onBalancePercent(percent);
+            }}
             onEnd={() => {
               setSettled('slider');
               setDrag(false);
@@ -623,6 +658,7 @@ export function AssetSwap({
             onCancel={() => {
               setDrag(false);
               onSizing?.(false);
+              setChoice(before.current.choice);
               if (onRestoreSizing) onRestoreSizing(before.current.amount, before.current.dollars);
               else onAmount(before.current.amount);
             }}
@@ -637,6 +673,7 @@ export function AssetSwap({
               if (!replaceOnKey.current) return editor.current?.pressKey(key);
               replaceOnKey.current = false;
               setSettled('');
+              setChoice(null);
               onAmount(key === 'backspace' ? '' : key === 'decimal' ? (inputToken.decimals ? '0.' : '') : key);
             }}
           />

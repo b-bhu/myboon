@@ -99,6 +99,7 @@ function loadChart() {
 function loadOverview(
   lift: { keyboardLiftPx?: number } = {},
   TokenChartNode: React.ElementType = host("TokenChart"),
+  realPosition = false,
 ) {
   const source = ts.transpileModule(
     readFileSync(new URL("./HomeWalletOverview.tsx", import.meta.url), "utf8"),
@@ -112,6 +113,25 @@ function loadOverview(
     },
   ).outputText;
   const exports: { HomeWalletOverview?: React.ComponentType<RenderProps> } = {};
+  const navigation = { routes: [] as { pathname: string; params: Record<string, string> }[], focus: [] as number[] };
+  const frames = new Set<() => void>();
+  const launcher = {};
+  runInNewContext(ts.transpileModule(
+    readFileSync(new URL("../perps/profile/launcher.ts", import.meta.url), "utf8"),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } },
+  ).outputText, {
+    exports: launcher,
+    require: (id: string) => ({
+      react: React,
+      "expo-router": { useRouter: () => ({ push: (route: typeof navigation.routes[number]) => navigation.routes.push(route) }) },
+      "react-native": {
+        Platform: { OS: "android" }, findNodeHandle: (node: number) => node,
+        AccessibilityInfo: { setAccessibilityFocus: (node: number) => navigation.focus.push(node) },
+      },
+    } as RenderProps)[id],
+    requestAnimationFrame: (fn: () => void) => { frames.add(fn); return fn; },
+    cancelAnimationFrame: (fn: () => void) => frames.delete(fn),
+  });
   const View = host("View");
   const ActionTrayBody = host("ActionTrayBody");
   const ActionTrayAbove = host("ActionTrayAbove");
@@ -149,9 +169,12 @@ function loadOverview(
     retry: () => {},
   };
   const HoldingsHeader = host("HoldingsHeader");
+  const sourcePanel: { tray?: RenderProps } = {};
   function useHoldings(props: RenderProps) {
     holdingsRenders.push(props);
     return {
+      spotValues: new Map(),
+      assetTray: (props.assetActions as RenderProps).active ? sourcePanel.tray : null,
       header: React.createElement(HoldingsHeader, {
         accessibilityRole: "button",
         accessibilityLabel: props.holdingsInView
@@ -363,6 +386,7 @@ function loadOverview(
     },
     "@/features/wallet/components/WalletChart": { TokenChart: TokenChartNode },
     "@/features/wallet/components/Holdings": { useHoldings },
+    "@/features/perps/profile/launcher": launcher,
     "@/features/wallet/components/WalletRead": {
       useWalletRead,
       Action: () => null,
@@ -373,7 +397,7 @@ function loadOverview(
     "@/features/wallet/wallet-mode": { WALLET_ACTION_BODY_HEIGHT: 430 },
     "@/features/wallet/components/ChainRow": { ChainRow: () => null },
     "@/features/wallet/components/LegalLinks": { LegalLinks: () => null },
-    "@/features/wallet/components/SendPanel": { SendPanel: () => null },
+    "@/features/wallet/components/SendPanel": { SendPanel: host("SendPanel") },
     "@/features/wallet/components/MovePanel": { MovePanel },
     "@/features/wallet/components/HeldTokens": { HeldTokens: HeldTokensHost },
     "@/features/wallet/app-view/WalletPosition": {
@@ -402,6 +426,25 @@ function loadOverview(
     "@/features/chain/chain.contract": {},
     "@/features/wallet/wallet.types": {},
   };
+  if (realPosition) {
+    const position = ts.transpileModule(
+      readFileSync(new URL("./app-view/WalletPosition.tsx", import.meta.url), "utf8"),
+      { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React } },
+    ).outputText;
+    const positionMocks: Record<string, unknown> = {
+      react: React,
+      "react-native": { View, Text },
+      "@/features/swap/useSwapController": { SOL: { address: solMint }, USDC: { address: "USDC" } },
+      "./holding-detail": require("./app-view/holding-detail"),
+      "../components/WalletRead": { Action: "Action", State: () => null, s: {}, useWalletRead: () => ({}) },
+      "../components/HeldTokens": { TokenDetail: "TokenDetail" },
+    };
+    runInNewContext(position, {
+      React,
+      exports: mocks["@/features/wallet/app-view/WalletPosition"],
+      require: (name: string) => positionMocks[name],
+    });
+  }
   runInNewContext(
     source,
     {
@@ -414,6 +457,8 @@ function loadOverview(
   );
   return {
     Overview: exports.HomeWalletOverview!,
+    navigation,
+    flush: () => { for (const fn of frames) fn(); frames.clear(); },
     View,
     ScrollView,
     AnimatedScrollView,
@@ -427,6 +472,7 @@ function loadOverview(
     AppViewHost,
     HeldTokensHost,
     overviewRenders,
+    sourcePanel,
     holdingsRenders,
     holdingsReads,
     holdingsState,
@@ -460,6 +506,8 @@ function overviewProps(
   };
   return {
     active: true,
+    walletSelected: true,
+    walletSessionKey: "session-a",
     surfaceVersion,
     chains: [],
     chainAddress: () => null,
@@ -488,6 +536,136 @@ function overviewProps(
     ...extra,
   };
 }
+
+test("Profile is a guarded round trip, preserving only its own Wallet context", () => {
+  const l = loadOverview();
+  let tree!: ReactTestRenderer;
+  const render = (overrides: RenderProps = {}) => React.createElement(l.Overview, overviewProps(1, overrides));
+  const update = (changes: RenderProps = {}) => act(() => tree.update(render(changes)));
+  const last = () => l.holdingsRenders.at(-1)!;
+  const launcher = () => last().profile as {
+    open: (kind: string) => void; orders: { current: number | null }; heading: { current: number };
+  };
+  act(() => { tree = create(render()); });
+  const scroll = () => tree.root.findByType(l.AnimatedScrollView);
+  act(() => scroll().props.onScroll({ nativeEvent: { contentOffset: { y: 345 } } }));
+  const prior = launcher().open;
+  act(() => { prior("orders"); prior("asset"); });
+  assert.equal(l.navigation.routes.length, 1);
+  assert.equal(l.navigation.routes[0].pathname, "/markets/phoenix/profile");
+  assert.deepEqual({ ...l.navigation.routes[0].params }, { tab: "orders" });
+  assert.equal(l.appViewRenders.length, 0);
+  update({ active: false });
+  assert.equal(last().reset, false);
+  assert.equal(last().active, false);
+  act(() => launcher().open("positions"));
+  update();
+  launcher().orders.current = 17;
+  act(l.flush);
+  assert.deepEqual(l.navigation.focus, [17]);
+  assert.equal((l.scrollCalls.at(-1)![0] as { y: number }).y, 345);
+  act(() => prior("positions"));
+  assert.equal(l.navigation.routes.length, 1);
+  act(() => launcher().open("orders"));
+  update({ active: false });
+  update({ hidden: true });
+  launcher().orders.current = null;
+  launcher().heading.current = 19;
+  act(l.flush);
+  assert.deepEqual(l.navigation.focus, [17, 19]);
+  act(() => launcher().open("asset"));
+  assert.deepEqual({ ...l.navigation.routes[2].params }, {});
+  update({ active: false });
+  update({ active: false, walletSelected: false });
+  assert.equal(last().reset, true);
+  update();
+  act(() => launcher().open("positions"));
+  update({ active: false });
+  update({ active: false, walletSessionKey: "session-b" });
+  assert.equal(last().reset, true);
+  update();
+  act(l.flush);
+  assert.deepEqual(l.navigation.focus, [17, 19]);
+  act(() => launcher().open("positions"));
+  update({ active: false });
+  update({ openApp: "phoenix" });
+  act(l.flush);
+  assert.deepEqual(l.navigation.focus, [17, 19]);
+  assert.ok(l.appViewRenders.length);
+  act(() => launcher().open("asset"));
+  assert.equal(l.navigation.routes.length, 5);
+  act(() => tree.unmount());
+});
+
+test("late layout follows the Profile return until a new scroll intent, handoff or session", () => {
+  const l = loadOverview();
+  const scrollToTopRef = { current: null as (() => void) | null };
+  const render = (changes: RenderProps = {}) =>
+    React.createElement(l.Overview, overviewProps(1, { scrollToTopRef, ...changes }));
+  let tree!: ReactTestRenderer;
+  act(() => { tree = create(render()); });
+  const update = (changes: RenderProps = {}) => act(() => tree.update(render(changes)));
+  const scroll = () => tree.root.findByType(l.AnimatedScrollView).props;
+  const last = () => l.holdingsRenders.at(-1)!;
+  const lastY = () => (l.scrollCalls.at(-1)![0] as { y: number }).y;
+  const trip = (jumpBeforeFrame = false) => {
+    const routes = l.navigation.routes.length;
+    act(() => scroll().onScroll({ nativeEvent: { contentOffset: { y: 0 } } }));
+    act(() => scroll().onScroll({ nativeEvent: { contentOffset: { y: 345 } } }));
+    act(() => (last().profile as { open: (entry: string) => void }).open("orders"));
+    assert.equal(l.navigation.routes.length, routes + 1);
+    update({ active: false });
+    update();
+    if (jumpBeforeFrame) act(() => scrollToTopRef.current!());
+    act(l.flush);
+    assert.equal(lastY(), jumpBeforeFrame ? 0 : 345);
+  };
+  const assertReleased = () => {
+    const count = l.scrollCalls.length;
+    act(() => scroll().onContentSizeChange(390, 1400));
+    assert.equal(l.scrollCalls.length, count);
+  };
+  trip();
+  const oldLayout = scroll().onContentSizeChange;
+  const count = l.scrollCalls.length;
+  act(() => oldLayout(390, 1100));
+  assert.equal(l.scrollCalls.length, count + 1);
+  assert.equal(lastY(), 345);
+  act(() => scrollToTopRef.current!());
+  assertReleased();
+  assert.equal(lastY(), 0);
+  trip();
+  const beforeStale = l.scrollCalls.length;
+  act(() => oldLayout(390, 1600));
+  assert.equal(l.scrollCalls.length, beforeStale, "old layout cannot replay a later visit");
+  act(() => (last().onToggle as () => void)());
+  assertReleased();
+  trip();
+  act(() => (last().revealRow as (y: number) => void)(79));
+  assertReleased();
+  assert.equal(lastY(), 79);
+  for (const action of ["onTouchStart", "onScrollBeginDrag"]) {
+    trip();
+    act(() => scroll()[action]());
+    assertReleased();
+  }
+  trip();
+  update({ walletSessionKey: "session-b" });
+  assertReleased();
+  update();
+  assertReleased();
+  trip();
+  update({ summaryEvm: "new-identity" });
+  assertReleased();
+  update();
+  trip();
+  update({ openApp: "wallet" });
+  update();
+  assertReleased();
+  trip(true);
+  assertReleased();
+  act(() => tree.unmount());
+});
 
 test("Wallet keeps the action switch at rest and opens the selected existing form in ActionTray", async () => {
   const loaded = loadOverview();
@@ -740,7 +918,7 @@ test("the standalone Spot view keeps the shared holdings and summary and closes 
 test("the overview shares masking and shows the compact header only after its headline scrolls away", async () => {
   const loaded = loadOverview();
   let scrolledPastHeadline = false;
-  let compactValue = "";
+  let compactValue: unknown;
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(
@@ -751,7 +929,7 @@ test("the overview shares masking and shows the compact header only after its he
           onWalletScroll: (scrolled: boolean) => {
             scrolledPastHeadline = scrolled;
           },
-          onCompactValue: (value: string) => {
+          onCompactValue: (value: unknown) => {
             compactValue = value;
           },
         }),
@@ -762,7 +940,7 @@ test("the overview shares masking and shows the compact header only after its he
   assert.equal(overview.hidden, true);
   await act(async () => {
     (overview.onMainBalanceBottom as (bottom: number) => void)(90);
-    (overview.onCompactValue as (value: string) => void)("••••");
+    (overview.onCompactValue as (value: unknown) => void)({ text: "••••", cue: "", status: "" });
   });
   await act(async () => {
     renderer.root
@@ -770,7 +948,7 @@ test("the overview shares masking and shows the compact header only after its he
       .props.onScroll({ nativeEvent: { contentOffset: { y: 100 } } });
   });
   assert.equal(scrolledPastHeadline, true);
-  assert.equal(compactValue, "••••");
+  assert.deepEqual(compactValue, { text: "••••", cue: "", status: "" });
 });
 
 test("the sticky Holdings header shares one holdings read and toggles the same scroller", async () => {
@@ -1121,12 +1299,102 @@ test("Repeated mint handoffs, busy Move and layered Swap Back are independent",a
  await act(async()=>{(l.holdingsRenders.at(-1)!.onOpenMove as (p:object)=>void)({from:"polymarket"})});
  const prefill=l.moveRenders.at(-1)!.prefill;
  await act(async()=>{(l.moveRenders.at(-1)!.onBusyChange as (v:boolean)=>void)(true)});
+ await act(async()=>{(l.holdingsRenders.at(-1)!.profile as {open:(v:string)=>void}).open("orders")});
+ assert.equal(l.navigation.routes.length,0);
  await act(async()=>tree.update(render("mint")));
  await act(async()=>{(l.holdingsRenders.at(-1)!.onOpenMove as (p:object)=>void)({to:"polymarket"})});
  assert.equal(mode(),"move");
  assert.equal(l.moveRenders.at(-1)!.prefill,prefill);
  await act(async()=>tree.unmount());
 });
+test("Move entry reclaims Wallet chrome, picker Back returns to the draft before leaving", async () => {
+  const l = loadOverview();
+  let tree!: ReactTestRenderer;
+  const entries: unknown[] = [];
+  await act(async () => {
+    tree = create(
+      React.createElement(l.Overview, {
+        ...overviewProps(),
+        hidden: true,
+        onWalletEntry: (entry: unknown) => entries.push(entry),
+      }),
+    );
+  });
+  const tray = () => tree.root.findByType(l.ActionTrayHost);
+  const move = () => l.moveRenders.at(-1)!;
+  await act(async () => tree.root.findAllByType(l.ModeSwitchHost)[0].props.onSelect("move"));
+  assert.equal(move().hidden, true);
+  assert.equal(tray().props.walletDock.amountForm, true);
+  const change = move().onEntryChange as (entry: "amount" | "recipient" | null) => void;
+  await act(async () => change("amount"));
+  assert.equal(tray().props.entering, true);
+  assert.equal(tray().props.footer, undefined);
+  assert.equal(entries.at(-1), "amount");
+  await act(async () => { l.pressBack(); });
+  assert.equal(entries.at(-1), null);
+  assert.ok(tray().props.footer);
+  let dismissed = 0;
+  const register = move().onPickerDismiss as (close: (() => void) | null) => void;
+  await act(async () => {
+    register(() => { dismissed++; });
+    change("recipient");
+  });
+  assert.equal(entries.at(-1), "search");
+  assert.equal(tray().props.footer, undefined);
+  await act(async () => change("amount"));
+  await act(async () => { l.pressBack(); });
+  assert.equal(dismissed, 1);
+  assert.equal(tray().props.entering, true);
+  assert.equal(tray().props.title, "Move");
+  await act(async () => register(null));
+  await act(async () => { l.pressBack(); });
+  assert.equal(tray().props.entering, false);
+  await act(async () => { l.pressBack(); });
+  assert.equal(tray().props.visible, false);
+  await act(async () => tree.unmount());
+});
+
+test("Send releases the dock while editing, then Android Back restores one layer at a time", async () => {
+  const l = loadOverview();
+  let tree!: ReactTestRenderer;
+  const entries: unknown[] = [];
+  await act(async () => {
+    tree = create(
+      React.createElement(l.Overview, {
+        ...overviewProps(),
+        hidden: true,
+        onWalletEntry: (entry: unknown) => entries.push(entry),
+      }),
+    );
+  });
+  const tray = () => tree.root.findByType(l.ActionTrayHost);
+  const send = () => tree.root.findByType("SendPanel" as never);
+  await act(async () => tree.root.findAllByType(l.ModeSwitchHost)[0].props.onSelect("send"));
+  assert.equal(send().props.hidden, true);
+  const original = send();
+  await act(async () => send().props.onEntryChange("amount"));
+  assert.equal(tray().props.entering, true);
+  assert.equal(tray().props.footer, undefined);
+  assert.equal(entries.at(-1), "amount");
+  await act(async () => {
+    l.pressBack();
+  });
+  assert.equal(send(), original);
+  assert.ok(tray().props.footer);
+  assert.equal(entries.at(-1), null);
+  await act(async () => send().props.onEntryChange("recipient"));
+  assert.equal(tray().props.entering, false);
+  assert.equal(tray().props.footer, undefined);
+  assert.equal(entries.at(-1), "search");
+  assert.equal(tray().props.recipient, true);
+  await act(async () => send().props.onEntryChange(null));
+  await act(async () => {
+    l.pressBack();
+  });
+  assert.equal(tree.root.findAllByType("SendPanel" as never).length, 0);
+  await act(async () => tree.unmount());
+});
+
 test("Each action returns to one scroller and the grip remembers the last action",async()=>{
  const l=loadOverview();
  let tree!:ReactTestRenderer;
@@ -1193,3 +1461,203 @@ test('closed grip drag uses the mounted tray and cancellation restores the origi
   assert.equal(typeof ref.current,'function');
   await act(async()=>tree.unmount());
 });
+
+test("Wallet sends current privacy to memoized Swap from the dock, return and mint handoff", async () => {
+  const l = loadOverview();
+  let tree!: ReactTestRenderer;
+  const render = (hidden: boolean, prefillMint?: string) =>
+    React.createElement(l.Overview, overviewProps(1, { hidden, prefillMint }));
+  await act(async () => { tree = create(render(true)); });
+  const select = (mode: string) => tree.root.findAllByType(l.ModeSwitchHost)[0].props.onSelect(mode);
+  await act(async () => { select("swap"); });
+  const latest = () => l.actionRenders.at(-1)!;
+  assert.equal(latest().hidden, true);
+  await act(async () => tree.update(render(false)));
+  assert.equal(latest().hidden, false);
+  await act(async () => { select("move"); });
+  await act(async () => tree.update(render(true)));
+  await act(async () => { select("swap"); });
+  assert.equal(latest().hidden, true);
+  await act(async () => tree.update(render(true, "mint-a")));
+  assert.equal((latest().swapPrefill as { mint: string }).mint, "mint-a");
+  assert.equal(latest().hidden, true);
+  await act(async () => tree.unmount());
+});
+
+test("By asset keeps the scroller, replaces the dock and restores the row or Holdings", async () => {
+  const l = loadOverview();
+  let tree!: ReactTestRenderer;
+  let dismissed = 0;
+  let popped = 0;
+  const render = () => React.createElement(l.Overview, overviewProps(1, {chainAddress: () => 'owner'}));
+  await act(async () => { tree = create(render()); });
+  const scroll = tree.root.findByType(l.AnimatedScrollView);
+  const props = l.holdingsRenders.at(-1)!;
+  const row = {current: {} as object | null};
+  const slot = (props.renderTokens as (items: never[]) => React.ReactElement<{rememberTarget:(ref:unknown)=>void}>)([]);
+  slot.props.rememberTarget(row);
+  const heading = (props.profile as {heading: {current: object | null}}).heading;
+  heading.current = {};
+  l.sourcePanel.tray = {
+    title: "Meteora",
+    chart: {address: "mint", symbol: "USDC", native: false},
+    body: React.createElement("Positions"),
+    footer: null,
+    dismiss: () => dismissed++,
+    back: () => popped++,
+  };
+  await act(async () => {tree.update(render());});
+  const dock = () => tree.root.findByType(l.ActionTrayHost).props;
+  assert.equal(dock().visible,true);
+  assert.equal(scroll.props.scrollEnabled,false);
+  assert.equal(scroll.props.accessibilityElementsHidden,true);
+  assert.equal(tree.root.findByType(l.TokenChartNode).props.adaptive,true);
+  assert.equal(dock().restoreFocusRef.current,row.current);
+  row.current = null;
+  assert.equal(dock().restoreFocusRef.current,heading.current);
+  await act(async () => {dock().walletDock.onBack();});
+  assert.equal(popped,1);
+  assert.equal(dismissed,0);
+  await act(async () => {dock().onDismiss();});
+  assert.equal(dismissed,1);
+  const actions = props.assetActions as {move:(item:unknown)=>void};
+  const item = {assetKey:"solana:spl:mint",kind:"spl",mint:"mint",decimals:6,quantityRaw:"125280000"};
+  await act(async () => {actions.move(item);});
+  assert.equal(dock().title,"Move");
+  assert.deepEqual({...((l.moveRenders.at(-1)!.prefill as RenderProps).fromWalletToken as RenderProps)},{...item,source:"solana"});
+  assert.equal(tree.root.findByType(l.AnimatedScrollView),scroll);
+  assert.equal(l.scrollCalls.length,0);
+});
+
+test("LP management preserves the asset anchor only for its originating session", () => {
+  const l = loadOverview();
+  let tree!: ReactTestRenderer;
+  const render = (extra: RenderProps = {}) => React.createElement(l.Overview, overviewProps(1, extra));
+  const update = (changes: RenderProps = {}) => act(() => tree.update(render(changes)));
+  const last = () => l.holdingsRenders.at(-1)!;
+  const actions = () => last().assetActions as {
+    select: (next: object | null) => void;
+    rememberLiquidity: () => void;
+  };
+  act(() => { tree = create(render()); });
+  const visit = () => {
+    act(() => actions().select({venue:'meteora'}));
+    act(() => {
+      actions().select(null);
+      actions().rememberLiquidity();
+    });
+    update({active:false});
+    assert.equal(last().reset,false);
+  };
+  const scroll = tree.root.findByType(l.AnimatedScrollView);
+  act(() => scroll.props.onScroll({nativeEvent:{contentOffset:{y:471}}}));
+  visit();
+  update();
+  act(l.flush);
+  assert.equal((l.scrollCalls.at(-1)![0] as {y:number}).y,471);
+  const before = l.scrollCalls.length;
+  visit();
+  update({active:false,walletSessionKey:"replaced"});
+  assert.equal(last().reset,true);
+  update({walletSessionKey:"replaced"});
+  act(l.flush);
+  assert.equal(l.scrollCalls.length,before);
+  act(() => tree.unmount());
+});
+
+test("Move never reuses an action preview after masking or changing deposit accounts", async () => {
+  const loaded = loadOverview();
+  const render = (summaryEvm: string, hidden = false) => React.createElement(
+    loaded.Overview,
+    overviewProps(1, { summaryEvm, hidden, chainAddress: () => "wallet" }),
+  );
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(render("first")); });
+  const show = () => loaded.overviewRenders.at(-1)!.onPreviewChange as (node: React.ReactNode) => void;
+  const above = () => tree.root.findByType(loaded.ActionTrayHost).props.above;
+  const publish = show();
+  await act(async () => {
+    publish("Stale · $12");
+    tree.root.findAllByType(loaded.ModeSwitchHost)[0].props.onSelect("move");
+  });
+  assert.equal(above(), "Stale · $12");
+  await act(async () => tree.update(render("first", true)));
+  assert.equal(above(), null);
+  await act(async () => show()("••••"));
+  assert.equal(above(), "••••");
+  await act(async () => tree.update(render("second")));
+  assert.equal(above(), null);
+  await act(async () => publish("Stale · $12"));
+  assert.equal(above(), null);
+  await act(async () => show()("Scoped · $10"));
+  assert.equal(above(), "Scoped · $10");
+  await act(async () => tree.unmount());
+});
+
+test("a protocol holding stays selected across repricing but retires on identity loss", () => {
+  const l = loadOverview();
+  const holding = { assetKey: "solana:spl:mint-a", kind: "spl", mint: "mint-a",
+    symbol: "AAA", quantityRaw: "1234", decimals: 3, valueUsd: "1.23" };
+  const render = (extra: RenderProps = {}) => React.createElement(
+    l.Overview, overviewProps(1, { chainAddress: () => "wallet-a", ...extra }),
+  );
+  let tree!: ReactTestRenderer;
+  l.holdingsState.data.items = [holding];
+  act(() => { tree = create(render()); });
+  const visible = () => tree.root.findByType(l.ActionTrayHost).props.visible;
+  const update = (extra: RenderProps = {}) => act(() => tree.update(render(extra)));
+  for (const invalidate of [
+    () => update({ walletSessionKey: "other" }),
+    () => update({ chainAddress: () => "wallet-b" }),
+    () => update({ chainAddress: () => null }),
+    () => { l.holdingsState.data.items = []; update(); },
+    () => { l.holdingsState.data.items = [{ ...holding, decimals: 6 }]; update(); },
+  ]) {
+    act(() => { (l.holdingsRenders.at(-1)!.onToken as (item: object) => void)(holding); });
+    assert.equal(visible(), true);
+    l.holdingsState.data.items = [{ ...holding, valueUsd: "1.25" }];
+    update();
+    assert.equal(visible(), true);
+    invalidate();
+    assert.equal(visible(), false);
+    l.holdingsState.data.items = [holding];
+    update();
+    assert.equal(visible(), false);
+  }
+  act(() => tree.unmount());
+});
+
+const solMint = "So11111111111111111111111111111111111111112";
+
+for (const change of ["removed", "reissued with different decimals"]) {
+  test("protocol detail closes when switched Wrapped SOL is " + change, () => {
+    const l = loadOverview({}, undefined, true);
+    const native = { assetKey: "solana:native", kind: "native", mint: solMint, symbol: "SOL",
+      quantityRaw: "1000000000", decimals: 9 };
+    const wrapped = { ...native, assetKey: "solana:spl:" + solMint, kind: "spl", quantityRaw: "2000000000" };
+    const render = () => React.createElement(l.Overview, overviewProps(1, { chainAddress: () => "owner" }));
+    let tree!: ReactTestRenderer;
+    l.holdingsState.data.items = [native, wrapped];
+    act(() => { tree = create(render()); });
+    const tray = () => tree.root.findByType(l.ActionTrayHost).props.visible;
+    const refresh = (items: unknown[]) => {
+      l.holdingsState.data.items = items;
+      act(() => tree.update(render()));
+    };
+    act(() => { (l.holdingsRenders.at(-1)!.onToken as (item: object) => void)(native); });
+    const detail = () => tree.root.findByType("TokenDetail" as React.ElementType).props.item;
+    assert.equal(detail().assetKey, native.assetKey);
+    const switchToWrapped = tree.root.findByProps({ label: "Wrapped SOL" }).props.onPress;
+    act(() => switchToWrapped());
+    assert.equal(detail().assetKey, wrapped.assetKey);
+    assert.equal(detail().decimals, 9);
+    const move = tree.root.findByProps({ label: "Move" }).props.onPress;
+    refresh(change === "removed" ? [native] : [native, { ...wrapped, decimals: 6 }]);
+    assert.equal(tray(), false);
+    refresh([native, wrapped]);
+    act(() => { switchToWrapped(); move(); });
+    assert.equal(tray(), false);
+    assert.equal(l.moveRenders.length, 0);
+    act(() => tree.unmount());
+  });
+}

@@ -8,12 +8,13 @@ import Motion, {
   useReducedMotion,
 } from 'react-native-reanimated';
 import { phoenixCash } from '../phoenix-cash';
-import { assetOwnership } from '../asset-ownership';
-import { useState, useEffect, useRef, type ReactNode } from 'react';
+import { assetOwnership, spotProjection } from '../asset-ownership';
+import type { WalletProfileLauncher } from '@/features/perps/profile/launcher';
+import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Pressable, Text, View, StyleSheet } from 'react-native';
 import { SOLANA_MARK_SVG } from './ChainMarks';
 import { SvgXml } from 'react-native-svg';
-import type { Holding, WalletHoldings } from '@myboon/shared/wallet-summary';
+import type { Holding, WalletHoldings, WalletMeteoraPosition } from '@myboon/shared/wallet-summary';
 import { swapTheme as c } from '@/features/swap/swap.theme';
 import {
   METEORA_MARK_SVG,
@@ -26,12 +27,16 @@ import type { UseWalletSummaryResult } from '../useWalletSummary';
 import type { MovePrefill } from '../move-prefill';
 import { appSummaryLines } from '../wallet-portfolio.rows';
 import { useMeteoraPositions } from '../app-view/useMeteoraPositions';
-import { useMeteoraPoolsMeta } from '../app-view/useMeteoraPoolsMeta';
+import { useMeteoraPoolsMeta, useMeteoraSplitDetails } from '../app-view/useMeteoraPoolsMeta';
 import { PolymarketAppView } from '../app-view/PolymarketAppView';
 import SegmentedControl from '@/components/ui/SegmentedControl';
+import { useAssetTray, type AssetActions } from './AssetTray';
+import type { AssetAllocation } from './HeldTokens';
 import { AssetHoldings } from './AssetHoldings';
-import { Link, h, usd, LiquidityCards, PerpCards } from '../app-view/HoldingCards';
+import { Link, h, usd, LiquidityCards } from '../app-view/HoldingCards';
+import { PhoenixHoldingCards } from '../app-view/PhoenixHoldingCards';
 
+const initialPage = { dust: false, count: 6 };
 const names = {
   spot: 'Solana',
   phoenix: 'Phoenix',
@@ -63,7 +68,17 @@ function assetColor(symbol: string | null, key: string) {
   const hash = [...key].reduce((h, c) => (31 * h + c.charCodeAt(0)) >>> 0, 0);
   return assetColors[symbol ?? ''] ?? ['#f78ead', '#77d6be', '#ebaa62'][hash % 3];
 }
+
+function staleLabel(at: number | null) {
+  const date = typeof at === 'number' && at > 0 ? new Date(at) : null;
+  return date && date.getTime() > 0 ? 'Stale · ' + date.toLocaleString() : 'Stale';
+}
+
 type Props = {
+  profile: WalletProfileLauncher;
+  active: boolean;
+  detailEpoch: number;
+  assetActions: AssetActions;
   viewport?: number;
   scroll?: SharedValue<number>;
   headingTop?: SharedValue<number>;
@@ -82,7 +97,7 @@ type Props = {
   renderTokens?: (
     items: Holding[],
     open?: (item: Holding) => void,
-    allocation?: { focus: string | null; toggle: (key: string) => void },
+    allocation?: AssetAllocation,
   ) => ReactNode;
   onToken: (item: Holding) => void;
   onFocus?: (id: Id | null) => void;
@@ -124,8 +139,26 @@ function ProtocolPreview({
     </Motion.View>
   );
 }
+// A missing position or valuation cannot be repaired by reloading mint facts.
+// assetOwnership remains responsible for exact amounts and reconciliation.
+function splitPools(positions: WalletMeteoraPosition[], pools: readonly string[]) {
+  const seen = new Set<string>();
+  const required = new Set<string>();
+  for (const { address, poolAddress, balances } of positions) {
+    if (!address || seen.has(address) || !poolAddress || !balances) return [];
+    for (const leg of [balances.x, balances.y]) {
+      if (!leg?.amount || leg.usd == null || !Number.isFinite(leg.usd) || leg.usd < 0) return [];
+    }
+    seen.add(address);
+    required.add(poolAddress);
+  }
+  return required.size === pools.length && pools.every((pool) => required.delete(pool)) ? pools : [];
+}
+
 export function useHoldings(props: Props) {
   const {
+    profile,
+    active,
     solana,
     evm,
     summaryState: { summary, loading, error, retry },
@@ -142,20 +175,25 @@ export function useHoldings(props: Props) {
   } = props;
   const [expanded, expand] = useState<Id | null>(null);
   const [lens, setLens] = useState<'protocol' | 'asset'>('protocol');
+  const [page, setPage] = useState(initialPage);
   const [pinned, pin] = useState<string | null>(null);
   const [preview, glide] = useState<string | null>(null);
   const focus = hidden ? null : (preview ?? pinned);
   const longPress = useRef(false);
   const barLayouts = useRef(new Map<string, { x: number; width: number }>());
   const lp = useMeteoraPositions(
-    !hidden && (expanded === 'meteora' || lens === 'asset') ? solana : null,
+    active && !hidden && (expanded === 'meteora' || lens === 'asset') ? solana : null,
     true,
   );
-  const meta = useMeteoraPoolsMeta(lp.positions?.map((position) => position.poolAddress) ?? []);
+  const meta = useMeteoraPoolsMeta(
+    active && !hidden && lens === 'protocol' && expanded === 'meteora'
+      ? (lp.positions ?? []).map((position) => position.poolAddress) : [],
+  );
   const identity = JSON.stringify([solana, evm]);
   useEffect(() => {
     expand(null);
     setLens('protocol');
+    setPage(initialPage);
     pin(null);
     glide(null);
   }, [identity]);
@@ -163,6 +201,7 @@ export function useHoldings(props: Props) {
     if (props.reset) {
       expand(null);
       setLens('protocol');
+      setPage(initialPage);
       pin(null);
       glide(null);
     }
@@ -174,6 +213,8 @@ export function useHoldings(props: Props) {
   }, [focus, lens]);
   const apps = summary?.apps;
   const lines = summary ? appSummaryLines(summary) : {};
+  const spot = lens === 'protocol' ? spotProjection(apps?.spot, holdings) : null;
+  const tokens = spot && Array.from(spot.values, ([item, valueUsd]) => ({ ...item, valueUsd }));
   const spotCount = holdings?.items.length ?? apps?.spot.summary?.tokenCount ?? 0;
   const previewCount = (props.viewport ?? 0) >= 586 ? 2 : (props.viewport ?? 0) >= 482 ? 1 : 0;
   function previewRows(id: Id): Preview[] {
@@ -198,53 +239,113 @@ export function useHoldings(props: Props) {
     return [];
   }
   const reveal = useRef<Id | null>(null);
+  // Describe the scoped summary before sorting the protocol rows by value.
+  // The action locks also include detail failures and can't describe freshness.
+  const notices: string[] = [];
   const rows = WALLET_PROTOCOL_IDS.filter((id) => id !== 'pacifica')
     .map((id) => {
       const app = apps?.[id];
+      const source = props.sources?.[id];
+      const resolving = id === 'polymarket' && props.resolving;
+      const connected = (id === 'polymarket' ? evm : solana) && app?.status !== 'not_connected';
+      let status: string | undefined;
+      if (app && connected && !resolving) {
+        if (source?.status === 'stale') status = staleLabel(source.resolvedAt);
+        else if (source?.status === 'failed' || app.status === 'unavailable') status = 'Unavailable';
+        if (status) notices.push(`${names[id]} ${status[0].toLowerCase()}${status.slice(1)}`);
+      }
       const unknown =
-        id === 'spot' && spotCount > 0 && !app?.valueUsd && !holdings?.items.some((i) => i.valueUsd !== null);
+        id === 'spot' && spotCount > 0 && !app?.valueUsd && !(tokens ?? holdings?.items)?.some((i) => i.valueUsd !== null);
       const value = app?.status === 'ok' && !unknown ? app.valueUsd : null;
-      const text =
-        id === 'polymarket' && props.resolving
-          ? 'Resolving…'
-          : props.sources?.[id].status === 'stale'
-            ? 'Stale · ' + new Date(props.sources[id].resolvedAt!).toLocaleString()
-            : app?.status === 'unavailable'
-              ? 'Unavailable'
-              : app?.status === 'not_connected'
-                ? 'Not connected'
-                : id === 'spot'
-                  ? spotCount + ' tokens'
-                  : lines[id];
+      const text = resolving
+        ? 'Resolving…'
+        : !connected
+          ? 'Not connected'
+          : status ?? (id === 'spot' ? spotCount + ' tokens' : lines[id]);
       return { id, value, text, unknown };
     })
     .sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
   // A failed summary affects every venue. Detail reads belong only to their own source.
   const stale = new Set<Id>(
-    rows.filter(({ id }) => error || props.sources?.[id]?.status === 'stale').map(({ id }) => id),
+    rows.filter(({ id }) => error || ['stale','failed'].includes(props.sources?.[id]?.status ?? '')).map(({ id }) => id),
   );
   if (holdingsError) stale.add('spot');
   if (lp.error || lp.updating) stale.add('meteora');
   const refreshing = new Set<Id>();
   const cash = phoenixCash(summary);
   const pnl = summary?.apps.phoenix.summary?.unrealizedPnlUsd;
-  if (cash !== null && (!solana || summary?.solana !== solana)) stale.add('phoenix');
-  if (loading) refreshing.add('phoenix');
+  const wrongAccount = cash !== null && (!solana || summary?.solana !== solana);
+  if (wrongAccount) stale.add('phoenix');
+  for (const {id} of rows) if (loading || props.sources?.[id]?.status === 'loading') refreshing.add(id);
+  if (props.resolving) refreshing.add('polymarket');
   if (holdingsLoading) refreshing.add('spot');
   if (lp.loading) refreshing.add('meteora');
   const retrySources = () => {
     retry();
     if (lp.error || lens === 'asset') lp.retry();
   };
+  const venue = apps?.meteora;
+  const overview = venue?.summary;
+  const canSplit = active && !hidden && lens === 'asset' && !!solana && summary?.solana === solana &&
+    venue?.status === 'ok' && !stale.has('meteora') && venue.valueUsd != null && !lp.hasMore &&
+    overview && !overview.hasMore && overview.totalPools === overview.pools.length &&
+    overview.pools.every((pool) => pool.poolAddress && pool.valueUsd != null);
+  const split = useMeteoraSplitDetails(
+    canSplit && lp.positions ? splitPools(lp.positions, overview.pools.map((pool) => pool.poolAddress!)) : [],
+    identity,
+  );
   const model =
     lens === 'asset' && summary
-      ? assetOwnership(summary, holdings, lp.positions, meta, lp.hasMore, stale)
+      ? assetOwnership(summary, holdings, lp.positions, split.meta, lp.hasMore, stale)
       : null;
+  const { open, tray: assetTray } = useAssetTray({
+    actions: props.assetActions,
+    identity,
+    assets: model?.assets ?? [],
+    summary,
+    holdings,
+    items: holdings?.items ?? [],
+    solana: props.assetActions.solanaConnected ? solana : null,
+    evm,
+    stale,
+    refreshing,
+    colors,
+    hidden,
+    openMove: onOpenMove,
+    retry: retrySources,
+  });
   const retriedFor = useRef<string | null>(null);
   const mismatch = model?.meteoraOutOfSync;
+  const fallback =
+    !summary && (error || stale.size)
+      ? 'Could not load holdings · Retry'
+      : error && !notices.length
+        ? 'Incomplete or stale · Retry'
+        : null;
+  if (summary && solana) {
+    if (holdingsError) notices.push('Solana token details unavailable');
+    if (lp.error) notices.push('Meteora position details unavailable');
+    else if (lp.updating) notices.push('Meteora positions updating…');
+    else if (mismatch) notices.push('Meteora valuations differ');
+    if (wrongAccount) notices.push('Phoenix account mismatch');
+  }
+  const retryBusy = loading || holdingsLoading || lp.loading;
+  // Only a current button may retry. Consume it immediately, before the store
+  // can render its loading state or a second press can start another detail read.
+  const currentRetry = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    currentRetry.current = active && !retryBusy && (fallback || notices.length) ? retrySources : null;
+    return () => { currentRetry.current = null; };
+  });
+  const retryHoldings = () => {
+    if (currentRetry.current !== retrySources) return;
+    currentRetry.current = null;
+    retrySources();
+  };
   const retryPositions = lp.retry;
   useEffect(() => {
     // One paired refresh per visit. Persistent differences stay explicitly unsplit.
+    if (!active) return;
     if (lens !== 'asset' || hidden || !solana) {
       retriedFor.current = null;
     } else if (mismatch && !loading && !lp.loading && retriedFor.current !== identity) {
@@ -252,7 +353,7 @@ export function useHoldings(props: Props) {
       retry();
       retryPositions();
     }
-  }, [lens, hidden, solana, identity, mismatch, loading, lp.loading, retry, retryPositions]);
+  }, [active, lens, hidden, solana, identity, mismatch, loading, lp.loading, retry, retryPositions]);
   const segments = (
     model
       ? [
@@ -282,6 +383,7 @@ export function useHoldings(props: Props) {
     <View style={{ backgroundColor: c.navy }}>
       <View style={h.row}>
         <Pressable
+          ref={profile.heading}
           accessibilityRole="button"
           accessibilityLabel={holdingsInView ? 'Return to portfolio overview' : 'Show holdings list'}
           accessibilityState={{ expanded: holdingsInView }}
@@ -310,7 +412,9 @@ export function useHoldings(props: Props) {
           selectedKey={lens}
           onValueChange={(value) => {
             if (value === 'protocol' || value === 'asset') {
+              profile.release();
               setLens(value);
+              setPage(initialPage);
               pin(null);
               glide(null);
               expand(null);
@@ -426,6 +530,25 @@ export function useHoldings(props: Props) {
       )}
     </View>
   );
+  function profileLinks(orderCount?: number) {
+    const count = orderCount === undefined ? '' : ' (' + orderCount + ')';
+    return (
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 20 }}>
+        {(['positions', 'orders'] as const).map((entry) => (
+          <Pressable
+            key={entry}
+            ref={profile[entry]}
+            accessibilityRole="button"
+            accessibilityLabel={entry === 'positions' ? 'Phoenix positions' : 'Phoenix open orders' + count}
+            onPress={() => profile.open(entry)}
+            style={({ pressed }) => [styles.profileLink, pressed && { opacity: 0.6 }]}
+          >
+            <Text style={h.link}>{entry === 'positions' ? 'Positions ↗' : 'Open orders' + count + ' ↗'}</Text>
+          </Pressable>
+        ))}
+      </View>
+    );
+  }
   function slot(id: Id) {
     const locked = stale.has(id) || apps?.[id]?.status !== 'ok';
     return (
@@ -434,26 +557,32 @@ export function useHoldings(props: Props) {
           !hidden &&
           id === 'spot' &&
           (holdings && renderTokens ? (
-            renderTokens(holdings.items, props.onToken)
+            renderTokens(tokens ?? [], props.onToken)
           ) : (
             <Text style={h.note}>Token details unavailable</Text>
           ))}
         {lens === 'protocol' && !hidden && id === 'polymarket' && !!evm && (
           <PolymarketAppView compact solana={solana} evm={evm} onOpenMove={onOpenMove} />
         )}
-        {lens === 'protocol' && !hidden && id === 'phoenix' && !!solana && (
-          <>
-            <Text style={h.note}>
-              Available USDC {usd(cash)} · Unrealized P&amp;L{' '}
-              {pnl != null && pnl > 0 ? '+' : ''}{usd(pnl)}
-            </Text>
-            <PerpCards
-              solana={solana}
-              locked={locked}
-              canMove={!locked && !refreshing.has('phoenix') && cash !== null && cash > 0}
-              move={() => onOpenMove({ from: 'phoenix' })}
-            />
-          </>
+        {lens === 'protocol' && !hidden && id === 'phoenix' && (
+          solana && props.assetActions.solanaConnected ? (
+            <>
+              <Text style={h.note}>
+                Available USDC {usd(cash)} · Unrealized P&amp;L{' '}
+                {pnl != null && pnl > 0 ? '+' : ''}{usd(pnl)}
+              </Text>
+              <PhoenixHoldingCards
+                solana={solana}
+                session={props.assetActions.owner}
+                active={props.assetActions.active && !props.assetActions.selection}
+                epoch={props.detailEpoch}
+                profile={profile}
+                links={profileLinks}
+                canMove={!locked && !refreshing.has('phoenix') && cash !== null && cash > 0}
+                move={() => onOpenMove({ from: 'phoenix' })}
+              />
+            </>
+          ) : profileLinks()
         )}
         {lens === 'protocol' && !hidden && id === 'meteora' && (
           <LiquidityCards
@@ -463,7 +592,7 @@ export function useHoldings(props: Props) {
             fees={apps?.meteora.summary?.unclaimedFeesUsd ?? null}
           />
         )}
-        {lens === 'protocol' && !hidden && (
+        {lens === 'protocol' && !hidden && id !== 'phoenix' && (
           <Link press={() => onSelectApp(id)}>
             {'Open ' +
               names[id] +
@@ -487,44 +616,53 @@ export function useHoldings(props: Props) {
       layout={LinearTransition.duration(220).reduceMotion(ReduceMotion.System)}
     >
       {(loading || holdingsLoading) && <Text style={h.note}>Updating holdings…</Text>}
-      {(stale.size > 0 || mismatch || rows.some((r) => r.text === 'Unavailable')) && !(loading || holdingsLoading) && (
-        <Link press={retrySources}>
-          {!summary
-            ? 'Could not load holdings · Retry'
-            : lens === 'asset' && stale.size
-              ? `${Array.from(stale, (id) => names[id]).join(', ')} stale · Retry`
-              : 'Incomplete or stale · Retry'}
-        </Link>
+      {(fallback || notices.length > 0) && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          {notices.length > 0 && (
+            <View style={{ flex: 1, gap: 2 }}>
+              {notices.map((notice) => <Text key={notice} style={h.note}>{notice}</Text>)}
+            </View>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={fallback ?? 'Retry holdings'}
+            accessibilityState={{ disabled: retryBusy }}
+            disabled={retryBusy}
+            onPress={retryHoldings}
+            style={{ minHeight: 44, minWidth: 44, justifyContent: 'center', maxWidth: notices.length ? '40%' : '100%' }}
+          >
+            <Text style={[h.link, retryBusy && { color: c.dim }]}>{fallback ?? 'Retry'}</Text>
+          </Pressable>
+        </View>
       )}
       {!summary && !loading && !holdingsLoading && !error && !holdingsError && (
         <Text style={h.note}>Connect a wallet to view holdings</Text>
       )}
-      {lens === 'asset' && !!(solana || evm) && !!summary ? (
+      {!active ? null : lens === 'asset' && !!(solana || evm) && !!summary ? (
         <AssetHoldings
+          profile={profile}
           summary={summary}
           model={model}
+          poolDetails={canSplit && lp.loading && !lp.positions ? { state: 'loading' } : split.status}
           focus={focus}
           toggle={toggle}
-          holdings={holdings}
-          positions={lp.positions}
-          meta={meta}
           truncated={lp.hasMore}
-          stale={stale}
           refreshing={refreshing}
           hidden={hidden}
-          identity={identity}
-          renderTokens={(items, open) => renderTokens?.(items, open, { focus, toggle })}
-          onWalletToken={props.onToken}
-          onOpenMove={onOpenMove}
+          renderTokens={(items, open) => renderTokens?.(items, open, { focus, toggle, page, setPage })}
+          onAsset={open}
           onOpenApp={onSelectApp}
           onRetry={retrySources}
         />
       ) : lens === 'asset' ? null : (
-        summary &&
         rows.map(({ id, value, text, unknown }) => {
+          // Profile can establish its own connection and read V2 even when
+          // the entire Wallet summary is unavailable.
+          if (!summary && id !== 'phoenix') return null;
           const open = expanded === id;
           const previews = open ? [] : previewRows(id);
           const toggleRow = () => {
+            profile.release();
             reveal.current = open ? null : id;
             expand(open ? null : id);
           };
@@ -599,9 +737,15 @@ export function useHoldings(props: Props) {
       )}
     </Motion.View>
   );
-  return { header, body, clearPin: pinned && highlight && !hidden ? () => pin(null) : undefined };
+  return {
+    header, body, assetTray,
+    spotValues: spot?.values,
+    spotLocked: stale.has('spot') || refreshing.has('spot') || !!spot?.mismatch || apps?.spot.status !== 'ok',
+    clearPin: pinned && highlight && !hidden ? () => pin(null) : undefined,
+  };
 }
 const styles = StyleSheet.create({
+  profileLink: { maxWidth: '100%', minHeight: 44, justifyContent: 'center' },
   mark: {
     width: 37,
     height: 37,
