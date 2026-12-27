@@ -54,24 +54,44 @@ export function matchingFee(event: WalletActivityEvent, events: WalletActivityEv
     (fee) => fee.status === 'confirmed' && fee.kind === 'fee' && fee.tx === event.tx && fee.id !== event.id,
   );
 }
+export function activityQuery(search: string) {
+  return [...new Set(search.toLowerCase().trim().split(/\s+/))].sort().join(' ');
+}
+
+export function activityMonth(date: Date) {
+  return date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+}
+
 export function activityDays(events: WalletActivityEvent[], filter: string, search: string, hidden = false) {
   const days = new Map<string, WalletActivityEvent[]>();
+  const months = new Map<number, string>();
+  const query = activityQuery(search);
+  const words = query ? query.split(' ') : [];
   for (const e of mergeHistory([], events) as WalletActivityEvent[]) {
-    if (
-      e.status !== 'confirmed' ||
-      (filter === 'Trades' && !e.trade && e.kind !== 'swap') ||
-      (filter === 'Transfers' && e.kind !== 'transfer')
-    )
+    const trade = e.trade || e.kind === 'swap';
+    const transfer = e.kind === 'transfer';
+    if (e.status !== 'confirmed' || (filter === 'Trades' && !trade) || (filter === 'Transfers' && !transfer))
       continue;
-    const fields = [
-      activityTitle(e),
-      e.venue,
-      ...e.sources,
-      ...e.legs.map((l) => assetName(l.assetKey)),
-      ...(hidden ? [] : [e.executionId, e.tx, ...e.legs.map((l) => quantity(l.deltaRaw, l.decimals, true))]),
-    ];
-    if (!fields.join(' ').toLowerCase().includes(search.trim().toLowerCase())) continue;
-    const day = new Date(e.at).toDateString();
+
+    const date = new Date(e.at);
+    if (words.length) {
+      const month = date.getFullYear() * 12 + date.getMonth();
+      if (!months.has(month)) months.set(month, activityMonth(date));
+      const fields = [
+        activityTitle(e),
+        e.kind,
+        trade ? 'Trades' : '',
+        transfer ? 'Transfers' : '',
+        e.venue,
+        ...e.sources,
+        months.get(month),
+        ...e.legs.map((l) => assetName(l.assetKey)),
+      ];
+      if (!hidden) fields.push(e.executionId, e.tx, ...e.legs.map((l) => quantity(l.deltaRaw, l.decimals, true)));
+      const text = fields.join(' ').toLowerCase();
+      if (!words.every((word) => text.includes(word))) continue;
+    }
+    const day = date.toDateString();
     if (!days.has(day)) days.set(day, []);
     days.get(day)!.push(e);
   }

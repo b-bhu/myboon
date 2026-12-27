@@ -1,5 +1,5 @@
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type {
@@ -11,6 +11,8 @@ import { swapTheme as color } from '@/features/swap/swap.theme';
 import { ActionTray } from '@/components/ui/ActionTray';
 import {
   activityDays,
+  activityMonth,
+  activityQuery,
   assetName,
   activityTitle,
   matchingFee,
@@ -176,6 +178,11 @@ function Timeline({
   );
   const [pages, setPages] = useState<Record<string, WalletActivityPage>>({});
   const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const results = useRef<ScrollView>(null);
+  useLayoutEffect(() => {
+    setClosed((old) => (Object.keys(old).length ? {} : old));
+    results.current?.scrollTo({ y: 0, animated: false });
+  }, [filter, search]);
   const rowsById = useRef(new Map<string, View>());
   const receiptOrigin = useRef<View | null>(null);
   const onPage = useMemo(
@@ -197,6 +204,7 @@ function Timeline({
   return (
     <>
       <ScrollView
+        ref={results}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ paddingHorizontal: 17, paddingBottom: 40 }}
         importantForAccessibility={receiptOpen ? 'no-hide-descendants' : 'auto'}
@@ -314,10 +322,15 @@ function Activity(props: Props) {
   const [filter, setFilter] = useState('All');
   const [month, setMonth] = useState(() => new Date());
   const [scrub, preview] = useState(0);
-  const touch = useRef(0);
+  const touch = useRef<{ start: number; offset: number } | null>(null);
   const now = new Date();
   const forward = (now.getFullYear() - month.getFullYear()) * 12 + now.getMonth() - month.getMonth();
   const shift = (n: number) => new Date(month.getFullYear(), month.getMonth() + Math.min(n, forward), 1);
+  const selectMonth = (offset: number) => {
+    touch.current = null;
+    preview(0);
+    if (offset) setMonth(shift(offset));
+  };
   return (
     <Modal
       visible
@@ -363,7 +376,7 @@ function Activity(props: Props) {
             accessibilityLabel="Search loaded activity"
             value={search}
             onChangeText={setSearch}
-            placeholder="Search tokens, apps or addresses"
+            placeholder="Search tokens, apps or months"
             placeholderTextColor={color.dim}
             style={[s.body, s.action, { padding: 10, marginHorizontal: 16, borderRadius: 14 }]}
           />
@@ -391,7 +404,7 @@ function Activity(props: Props) {
           <Pressable
             accessibilityLabel="Previous month"
             accessibilityRole="button"
-            onPress={() => setMonth(shift(-1))}
+            onPress={() => selectMonth(-1)}
             style={{ padding: 10 }}
           >
             <MaterialIcons name="chevron-left" size={22} color={color.gold} />
@@ -400,26 +413,25 @@ function Activity(props: Props) {
             style={{ flex: 1, paddingVertical: 10 }}
             onStartShouldSetResponder={() => true}
             onResponderGrant={(e) => {
-              touch.current = e.nativeEvent.pageX;
+              touch.current = { start: e.nativeEvent.pageX, offset: 0 };
             }}
-            onResponderMove={(e) =>
-              preview(Math.min(forward, Math.round((touch.current - e.nativeEvent.pageX) / 50)))
-            }
-            onResponderTerminate={() => preview(0)}
-            onResponderRelease={() => {
-              if (scrub) setMonth(shift(scrub));
-              preview(0);
+            onResponderMove={(e) => {
+              if (!touch.current) return;
+              touch.current.offset = Math.min(forward, Math.round((touch.current.start - e.nativeEvent.pageX) / 50));
+              preview(touch.current.offset);
             }}
+            onResponderTerminate={() => selectMonth(0)}
+            onResponderRelease={() => selectMonth(touch.current?.offset ?? 0)}
           >
             <Text style={[s.title, { textAlign: 'center' }]}>
-              {shift(scrub).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+              {activityMonth(shift(scrub))}
             </Text>
           </View>
           <Pressable
             disabled={!forward}
             accessibilityLabel="Next month"
             accessibilityRole="button"
-            onPress={() => setMonth(shift(1))}
+            onPress={() => selectMonth(1)}
             style={{ padding: 10 }}
           >
             <MaterialIcons name="chevron-right" size={22} color={forward ? color.gold : color.dim} />
@@ -429,7 +441,7 @@ function Activity(props: Props) {
           {...props}
           key={`${props.solana}|${props.evm}|${month.getTime()}`}
           month={month}
-          search={search}
+          search={activityQuery(search)}
           filter={filter}
           clear={() => {
             setSearch('');
