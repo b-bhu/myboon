@@ -123,9 +123,8 @@ export function AssetHoldings({
     if (blocked(source.id)) return false;
     if (source.id === 'spot') return !!asset.wallet && source.availableRaw !== null;
     if (source.usd === null) return false;
-    // The planner owns Phoenix's spendable balance check. Collateral is only a
-    // valuation component here, so never present it as an available amount.
-    if (source.id === 'phoenix') return summary?.apps.phoenix.status === 'ok';
+    if (source.id === 'phoenix')
+      return summary?.apps.phoenix.status === 'ok' && source.availableRaw !== null && BigInt(source.availableRaw) > 0n;
     if (source.id === 'polymarket')
       return summary?.apps.polymarket.status === 'ok' && source.availableRaw !== null;
     return false;
@@ -277,8 +276,8 @@ export function AssetHoldings({
                   <Text style={h.note}>
                     {selectedContribution.id === 'meteora'
                       ? `In position · ${hidden ? '••••' : sourceAmount(selectedContribution, selected.item.decimals)}`
-                      : selectedContribution.id === 'phoenix' && canUseSource(selected, selectedContribution)
-                        ? 'Spendable balance checked in Move'
+                      : selectedContribution.id === 'phoenix'
+                        ? `Available · ${hidden ? '••••' : selectedContribution.availableRaw === null ? '—' : units(selectedContribution.availableRaw, 6) + ' USDC'}`
                         : canUseSource(selected, selectedContribution)
                           ? `Available · ${hidden ? '••••' : selectedContribution.id === 'spot' ? sourceAmount(selectedContribution, selected.item.decimals) : usd(selectedContribution.usd)}`
                           : 'Available amount unavailable'}
@@ -290,8 +289,11 @@ export function AssetHoldings({
                     >
                       Open exact position ↗
                     </Link>
-                  ) : canUseSource(selected, selectedContribution) ? (
-                    <Link press={() => openSource(selected, selectedContribution)}>
+                  ) : selectedContribution.id === 'phoenix' || canUseSource(selected, selectedContribution) ? (
+                    <Link
+                      disabled={!canUseSource(selected, selectedContribution)}
+                      press={() => openSource(selected, selectedContribution)}
+                    >
                       {selectedContribution.id === 'spot'
                         ? 'Open Wallet token actions'
                         : `Move from ${sourceLabel[selectedContribution.id]}`}

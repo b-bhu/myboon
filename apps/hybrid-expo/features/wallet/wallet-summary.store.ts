@@ -215,7 +215,14 @@ export function createWalletSummaryStore(deps: WalletSummaryStoreDeps = {}): Wal
           // (#780): only 404 may enable the sample-data fallback.
           throw new WalletSummaryHttpError(message, response.status);
         }
-        return payload as WalletSummary;
+        const summary = payload as WalletSummary;
+        // The cache key isolates requests. Also verify the response before
+        // publishing it, so a misrouted payload cannot replace held values.
+        if ((summary.solana ?? null) !== solana ||
+            (summary.evm?.toLowerCase() ?? null) !== (evm?.toLowerCase() ?? null)) {
+          throw new Error('Wallet summary belongs to another account.');
+        }
+        return summary;
       })
       .then((summary) => {
         if (controller.signal.aborted) return;

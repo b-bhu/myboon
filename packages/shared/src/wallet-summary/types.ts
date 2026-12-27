@@ -59,7 +59,14 @@ export interface WalletPerpPosition {
 /** Phoenix (perps DEX) account totals. */
 export interface PhoenixSummary {
   equityUsd: number | null
+  /** Legacy clients used this as cash. V2 always emits null. */
   collateralUsd: number | null
+  /** Current signed quote collateral, across cross and isolated accounts. */
+  quoteCollateralUsdc?: number | null
+  /** Cross trading margin, independent of withdrawability. */
+  availableMarginUsd?: number | null
+  /** Eligible cross cash estimate. Recheck V2 before requesting a withdrawal. */
+  withdrawableUsdc?: number | null
   unrealizedPnlUsd: number | null
   positionCount: number
   positions: WalletPerpPosition[]

@@ -36,7 +36,7 @@ export function totals(a: Account) {
     utilization: effective && effective > 0 && margin !== null ? (100 * margin) / effective : null,
   };
 }
-export function withdrawal(a: Account) {
+export function withdrawal(a: Account, includeZero = false) {
   const cross = a.accounts?.find((c) => !c.subaccountIndex),
     cd = cross?.cooldownStatus;
   if (
@@ -46,7 +46,8 @@ export function withdrawal(a: Account) {
     )
   )
     return 'Withdrawals unavailable';
-  if (!cross || !(Number(cross.withdrawableUsdc) > 0)) return 'No verified withdrawable USDC';
+  if (!cross || (!(Number(cross.withdrawableUsdc) > 0) && !(includeZero && cross.withdrawableUsdc === 0)))
+    return 'No verified withdrawable USDC';
   if (!cd || ![cd.lastDepositSlot, cd.cooldownPeriodInSlots].every((v) => Number.isSafeInteger(v) && v >= 0))
     return 'Withdrawal cooldown unknown';
   return a.head - cd.lastDepositSlot >= cd.cooldownPeriodInSlots ? null : 'Withdrawal cooldown active';
@@ -103,6 +104,7 @@ export type Order = {
   kind: string;
   id: string;
   parent?: string;
+  partial?: boolean;
   priceTicks?: string;
   sizeRemainingLots?: string;
   price: bigint | null;
@@ -124,6 +126,7 @@ function reported(c: Child, markets: Markets) {
         old.side !== o.side ||
         old.state !== o.state ||
         old.parent !== o.parent ||
+        old.partial !== o.partial ||
         old.remaining !== o.remaining
       ) {
         old.state = 'unknown';
@@ -157,6 +160,7 @@ function reported(c: Child, markets: Markets) {
   for (const group of [...c.positions, ...(c.triggers ?? [])]) {
     const { symbol } = group,
       { tick, lot } = grid(markets.get(symbol));
+    const lots = String(c.positions.find((p) => p.symbol === symbol)?.basePositionLots ?? '').replace(/^-/, '');
     for (const type of types)
       for (const leg of group[`${type}Triggers`] ?? []) {
         const id = leg[`${type}Id`],
@@ -177,6 +181,13 @@ function reported(c: Child, markets: Markets) {
           side: t.side,
           state: id ? status(leg.status) : 'unknown',
           parent: t.attachedOrderSequenceNumber ?? undefined,
+          // A single-leg cancel is still available from Wallet. Never edit a
+          // partial bracket as though it covered the entire current position.
+          partial:
+            type.startsWith('conditional') &&
+            (t.usePercent
+              ? t.percent !== 100
+              : !lots || t.maxSizeLots !== lots || t.fillableSizeLots !== lots || t.filledSizeLots !== '0'),
           remaining: t.usePercent === false ? scaled(undefined, t.fillableSizeLots, lot) : null,
         });
       }
@@ -208,6 +219,7 @@ export function rows(children: Child[], markets: Markets, source?: string) {
             // Attached legs belong to their parent order. They may not cover
             // any of the current position, even on the same side and market.
             leg.parent == null &&
+            !leg.partial &&
             leg.remaining !== 0n &&
             leg.side === (long ? 'ask' : 'bid') &&
             leg.price &&
@@ -244,6 +256,26 @@ export function rows(children: Child[], markets: Markets, source?: string) {
   return { positions, orders };
 }
 export type Position = ReturnType<typeof rows>['positions'][number];
+export function validPosition(p: Position) {
+  return (
+    /^-?[1-9]\d*$/.test(p.positionLots) &&
+    Number.isSafeInteger(Number(p.positionLots)) &&
+    /^\d+$/.test(p.sequence)
+  );
+}
+
+export function canEditPosition(p: Position) {
+  return (
+    validPosition(p) &&
+    !!p.tick &&
+    !!p.quantity &&
+    !p.left.legacy &&
+    !p.right.legacy &&
+    !p.left.ambiguous &&
+    !p.right.ambiguous
+  );
+}
+
 export const amount = (v: bigint | null) => (v == null ? null : Number(decimal(v)));
 export function gross(p: Position, price: bigint) {
   return p.quantity && p.entry && p.entry > 0n ? amount((p.quantity * (price - p.entry)) / scale) : null;

@@ -5,22 +5,18 @@ import {
   type TraderStateSnapshotResponse,
   type ExchangeMarketSnapshot,
   type OrderbookView,
-  OrderFlags,
-  Side,
-  flight,
   PHOENIX_PROGRAM_ADDRESS,
   PHOENIX_GLOBAL_CONFIGURATION_ADDRESS,
   getPhoenixTraderSubaccountAddress,
 } from '@ellipsis-labs/rise'
-import { sdkAuthority } from './sdk.js'
+import { sdkAuthority, sdkSymbol, positionConditionalTriggers } from './sdk.js'
 import { activationStatus, snapshot } from './accounts.js'
-import { leverageAt, intentSchema, order, preview, selectAccount, type Intent } from './orders.js'
+import { leverageAt, intentSchema, preview, selectAccount, type Intent } from './orders.js'
 import { Journal, type Pending } from './journal.js'
 import { checkProtection } from './routes.js'
-import { serializeSdkInstruction } from './sdk.js'
 import { buildReallocTraderIx } from '@ellipsis-labs/rise'
 import { parsePositionConditionalOrderBody } from './request.js'
-import { funds, checkWithdrawal, simulateIntent, reconcileRegistration } from './foundation.js'
+import { funds, crossFunds, checkWithdrawal, simulateIntent, reconcileRegistration } from './foundation.js'
 import { compile, wire, submitRegistration, message, buildRegistration } from './onboarding.js'
 import { mergePhoenixTraderState } from './triggers.js'
 import { parseSdkOrderBuilderBody } from './request.js'
@@ -386,130 +382,22 @@ test('standard registration and wallet-signed referral submit, timeout cannot fa
   assert.equal(calls, 2)
   j.close()
 })
-test('both directions and order types route via Flight, isolated close sweeps only its own account', async () => {
-  type Args = Record<string, unknown>
-  const calls: Args[] = []
-  const packet = (args: Args) => {
-    calls.push(args)
-    return args
-  }
-  const ix = (key: string) => ({ programAddress: key, accounts: [], data: [1] })
-  const place = (args: Args) => {
-    calls.push(args)
-    return {
-      ...ix(flight.FLIGHT_PROGRAM_ADDRESS),
-      accounts: [
-        authority,
-        PHOENIX_PROGRAM_ADDRESS,
-        authority,
-        trader,
-        authority,
-        authority,
-        authority,
-        authority,
-        authority,
-        authority,
-        authority,
-      ].map((address) => ({ address, role: 1 })),
-    }
-  }
-  const capture = (args: Args) => {
-    calls.push(args)
-    const stage = 'marginType' in args ? 1 : 'traderWallet' in args ? 2 : 'dstSubaccountIndex' in args ? 3 : 4
-    return { ...ix(life.blockhash), data: [stage] }
-  }
-  const up = {
-    getSdkClient: () => ({
-      exchange: { ready: async () => {}, market: () => m },
-      api: { orderbook: () => ({ getOrderbook: () => book }) },
-      pda: { getTraderAddress: () => authority },
-      orderPackets: { buildMarketOrderPacket: packet, buildLimitOrderPacket: packet },
-      ixs: {
-        buildRegisterTrader: capture,
-        buildSyncParentToChild: capture,
-        buildTransferCollateral: capture,
-        buildPlaceMarketOrder: place,
-        buildPlaceLimitOrder: place,
-        buildTransferCollateralChildToParent: capture,
-      },
-    }),
-  } as unknown as PhoenixUpstream
-  const builder = async () => ({
-    authority: sdkAuthority(authority),
-    trader: trader as Awaited<ReturnType<typeof import('./accounts.js').registeredBuilder>>['trader'],
-    feeBps: 1,
-  })
+test('both sides and both order types preview the reviewed price cap and account', () => {
   for (const start of [base, cross])
     for (const side of ['long', 'short'] as const)
       for (const orderType of ['market', 'limit'] as const) {
-        calls.length = 0
-        const i = {
+        const p = preview(state(), {
           ...start,
           side,
           orderType,
           ...(orderType === 'limit' ? { limitPrice: '45095', slippageBps: undefined } : {}),
-        }
-        const result = await order(up, state(), i, builder)
-        assert.equal(result.preview.quantity, 0.011)
-        assert.equal(result.preview.protection, 'none')
-        assert.equal(result.account.traderSubaccountIndex, start === base ? 1 : 0)
-        if (start === base) {
-          assert.equal(calls[2].amount, 100000000n)
-          assert.equal(result.instructions.length, 5)
-          const ixs = result.instructions as { data: number[] }[]
-          assert.deepEqual([ixs[0].data, ixs[1].data, ixs[3].data], [[1], [2], [3]])
-          assert.deepEqual(
-            result.instructions[2],
-            serializeSdkInstruction(
-              buildReallocTraderIx({
-                payer: sdkAuthority(authority),
-                trader: sdkAuthority(authority),
-                traderAccount: authority as never,
-              }),
-            ),
-          )
-          assert.equal((result.instructions[3] as { programId: string }).programId, life.blockhash)
-          assert.equal(
-            (result.instructions[4] as { programId: string }).programId,
-            flight.FLIGHT_PROGRAM_ADDRESS,
-          )
-        }
-        const args = calls.at(-2)!
-        assert.equal(args.side, side === 'long' ? Side.Bid : Side.Ask)
-        assert.equal(args.orderFlags, OrderFlags.None)
-        if (orderType === 'market')
-          assert.equal(args.priceLimitUsd, side === 'long' ? '45325.00' : '44865.00')
-        else assert.equal(args.priceUsd, '45095.00')
-        assert.equal(calls.at(-1)?.traderSubaccountIndex, result.preview.index)
-        assert.equal(result.preview.settlement, orderType === 'market' ? 'direct' : 'pending')
+        }, m, book, 1)
+        assert.equal(p.quantity, 0.011)
+        assert.equal(p.protection, 'none')
+        assert.equal(p.index, start === base ? 1 : 0)
+        assert.equal(p.price, orderType === 'limit' ? 45095 : side === 'long' ? 45325 : 44865)
+        assert.equal(p.settlement, orderType === 'market' ? 'direct' : 'pending')
       }
-  const active = state([
-    { ...row(), positions: [position] },
-    { ...row(1, 100), positions: [position] },
-  ])
-  const close = await order(
-    up,
-    active,
-    {
-      ...base,
-      marginUsdc: undefined,
-      leverage: undefined,
-      reduceOnly: true,
-      side: 'short',
-      subaccountIndex: 1,
-    },
-    builder,
-  )
-  assert.equal(calls.at(-3)?.orderFlags, OrderFlags.ReduceOnly)
-  assert.equal(calls.at(-1)?.childSubaccountIndex, 1)
-  assert.equal(close.instructions.length, 2)
-  await assert.rejects(
-    order(up, state(), cross, async () => ({
-      ...(await builder()),
-      trader: life.blockhash as unknown as Awaited<ReturnType<typeof builder>>['trader'],
-    })),
-    /FLIGHT_ATTRIBUTION/,
-  )
 })
 
 test('V1 margin error cannot inherit a legacy balance, stale stop, or cancelled order', () => {
@@ -619,6 +507,50 @@ test('add collateral expands the destination before transferring', async () => {
     }),
     transfer,
   ])
+})
+
+test('legacy Wallet and V2 transfers use the same exact native instructions and withdrawal policy', async () => {
+  const account = {
+    ...state([{ ...row(), cooldownStatus: { lastDepositSlot: 90, cooldownPeriodInSlots: 10 } }]),
+    withdrawalsAvailable: true,
+  }
+  account.capabilities.capabilities.withdrawCollateral = { immediate: true, viaColdActivation: false }
+  const up = {
+    getRawSdkClient: () => ({
+      ixs: {
+        buildDepositIxs: async (params: unknown) => ['deposit', params],
+        buildWithdrawIxs: async (params: unknown) => ['withdraw', params],
+      },
+    }),
+  } as unknown as PhoenixUpstream
+  for (const action of ['deposit', 'withdraw'] as const) {
+    const legacy = await crossFunds(up, account, action, 1000001n)
+    const v2 = await funds(up, account, { authority, action, subaccountIndex: 0, amountUsdc: '1.000001' })
+    assert.deepEqual(v2, legacy)
+    assert.deepEqual(legacy, [action, { authority, traderPdaIndex: 0, traderSubaccountIndex: 0, amount: 1000001n }])
+  }
+  const options = { feePayer: trader, permissionAddress: authority }
+  assert.deepEqual(await crossFunds(up, account, 'deposit', 1n, options), [
+    'deposit',
+    { authority, traderPdaIndex: 0, traderSubaccountIndex: 0, amount: 1n, ...options },
+  ])
+  assert.throws(() => crossFunds(up, account, 'withdraw', 1000000001n), /INSUFFICIENT_WITHDRAWABLE/)
+  assert.throws(() => crossFunds(up, { ...account, head: 99 }, 'withdraw', 1n), /COOLDOWN/)
+  assert.throws(() => crossFunds(up, account, 'deposit', 0n), /INVALID_AMOUNT/)
+})
+
+test('legacy TP/SL uses SDK integer ticks with 25 bps profit and 1000 bps loss bounds in both directions', async () => {
+  const client = {
+    exchange: { ready: async () => {}, market: () => m },
+  } as unknown as Parameters<typeof positionConditionalTriggers>[0]
+  const long = await positionConditionalTriggers(client, sdkSymbol('BTC'), 'long', '50000', '48000')
+  assert.equal(long.greaterTriggerOrder?.triggerPrice, 50000n)
+  assert.equal(long.greaterTriggerOrder?.executionPrice, 49875n)
+  assert.equal(long.lessTriggerOrder?.executionPrice, 43200n)
+  const short = await positionConditionalTriggers(client, sdkSymbol('BTC'), 'short', '48000', '50000')
+  assert.equal(short.lessTriggerOrder?.triggerPrice, 48000n)
+  assert.equal(short.lessTriggerOrder?.executionPrice, 48120n)
+  assert.equal(short.greaterTriggerOrder?.executionPrice, 55000n)
 })
 
 test('withdrawal ignores escrow, enforces cooldown and requires affirmative program simulation', async () => {

@@ -571,6 +571,60 @@ describe('the app reload', () => {
     stepResults: ['sig', ''], heldAmountUi: 2, heldSymbol: 'SOL',
   });
 
+  function savedPhoenix(): MoveRun {
+    return {
+      ...interrupted(), from: phoenixPlace, to: solPlace, heldSymbol: 'USDC',
+      steps: [
+        { kind: 'withdraw', app: 'phoenix', name: 'Withdrawal' },
+        { kind: 'swap', fromSymbol: 'USDC', toSymbol: 'SOL', name: 'Swap' },
+      ],
+    };
+  }
+
+  it('restored unsigned, failed and cancelled Phoenix withdrawals never retry with a previous hold', async () => {
+    let calls = 0;
+    const deps = { withdrawFromPhoenix: async () => { calls++; return { signature: 'unexpected' }; } };
+    for (const mark of [{}, { failedAt: 0 }, { cancelledAt: 0 }]) {
+      resetMoveRunStateForTests();
+      disk.set(RUNS_STORE, JSON.stringify([{ ...savedPhoenix(), runningStep: null, stepResults: ['', ''], ...mark }]));
+      await ensureMoveRunsLoaded(context(), deps);
+      await retryMoveRun(context(), deps);
+      await ensureMoveRunsLoaded(context(), deps);
+      assert.equal(moveRunSnapshot().phase, 'failed');
+      assert.equal(calls, 0);
+      await dismissMoveRun();
+      assert.equal(moveRunSnapshot().run, null);
+    }
+  });
+
+  it('checks a saved Phoenix signature and spends only its settled output on the remaining step', async () => {
+    const ctx = context();
+    let checks = 0, withdrawals = 0;
+    const inputs: string[] = [];
+    ctx.connection.getParsedTransaction = async signature => usdcReceipt(signature, 2);
+    ctx.connection.getSignatureStatuses = async () => ({
+      context: { slot: 1 }, value: [++checks === 1 ? null :
+        { slot: 1, confirmations: 1, confirmationStatus: 'confirmed', err: null }],
+    });
+    const deps: MoveRunDependencies = {
+      withdrawFromPhoenix: async () => { withdrawals++; return { signature: 'unexpected' }; },
+      runSwapStep: async (input) => {
+        inputs.push(input.amountAtomic);
+        return { signature: 'swap', outputAmountAtomic: '1200000' };
+      },
+    };
+    disk.set(RUNS_STORE, JSON.stringify([savedPhoenix()]));
+    await ensureMoveRunsLoaded(ctx, deps);
+    await retryMoveRun(ctx, deps);
+    assert.equal(moveRunSnapshot().run?.unknownAt, 0);
+    assert.deepEqual(inputs, []);
+    await retryMoveRun(ctx, deps);
+    await waitFor(() => moveRunSnapshot().phase === 'done', 'swap settled');
+    assert.equal(checks, 2);
+    assert.equal(withdrawals, 0);
+    assert.deepEqual(inputs, ['2000000']);
+  });
+
   it('quarantines ownerless boundaries and failures instead of signing for a different wallet', async () => {
     const legacy = { ...interrupted(), solanaOwner: undefined, completed: 1, runningStep: null };
     disk.set(RUNS_STORE, JSON.stringify([legacy, { ...legacy, id: 'failure', failedAt: 1 }]));

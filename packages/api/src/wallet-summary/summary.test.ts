@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createPhoenixUpstream, createPhoenixConfig } from '../phoenix/index.js'
+import { createPhoenixVenue } from './venues/phoenix.js'
 import { Hono } from 'hono'
 import type { WalletSummary } from '@myboon/shared/wallet-summary'
 import { APP_FAILED_ERROR, APP_TIMED_OUT_ERROR, notConnectedApp, type WalletVenue } from './service.js'
@@ -275,4 +277,34 @@ test('a slow app becomes unavailable and the others return', async () => {
   } finally {
     console.error = originalConsoleError
   }
+})
+
+test('V2 timeout is isolated for 3s, a late failure cannot overwrite the healthy retry', async () => {
+  let now = 0, calls = 0
+  let reject!: (error: Error) => void
+  const phoenix = createPhoenixVenue(createPhoenixUpstream(createPhoenixConfig()), async (_, authority) => {
+    if (++calls === 1) return new Promise<never>((_, fail) => { reject = fail })
+    return { status: 'unregistered', version: 1, traderPda: SOL, authority, traderPdaIndex: 0, head: 100 }
+  })
+  const service = createWalletSummaryService({
+    venues: [...notConnectedVenues.filter((v) => v.id !== 'phoenix'), phoenix, { id: 'spot', fetch: async () => ok }],
+    timeoutMs: 20, now: () => new Date(now),
+  })
+  const read = async () => {
+    const response = await app(service).request('/wallet/summary?solana=' + SOL)
+    assert.equal(response.status, 200)
+    const data = await response.json() as WalletSummary
+    assert.equal(data.apps.spot.valueUsd, 42)
+    return data.apps.phoenix
+  }
+  assert.deepEqual(await read(), appTimedOut)
+  now = 2999
+  assert.deepEqual(await read(), appTimedOut)
+  now = 3000
+  assert.equal((await read()).valueUsd, 0)
+  reject(Error('private failure'))
+  await new Promise((resolve) => setImmediate(resolve))
+  now = 17999
+  assert.equal((await read()).valueUsd, 0)
+  assert.equal(calls, 2)
 })

@@ -40,6 +40,7 @@ export function Orders({
   }
   return (
     <>
+      {!!cancellation.recoveryMessage && <Note>{cancellation.recoveryMessage}</Note>}
       {!!cancellation.message && <Note>{cancellation.message}</Note>}
       {!orders.length && <Note>No open orders</Note>}
       {[...groups].map(([key, group]) => {

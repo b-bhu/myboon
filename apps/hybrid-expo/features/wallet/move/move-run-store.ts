@@ -54,6 +54,7 @@ import {
   completeStep,
   failStep,
   markUnknown,
+  needsNewPhoenixHold,
   retryRun,
   startMoveRun,
   type MovePlan,
@@ -341,7 +342,7 @@ export async function retryMoveRun(context: MoveRunContext | null, deps: MoveRun
     try { await checkUnknownStep(run, context, resolved); } finally { checking = false; resumePendingLoad(); }
     return;
   }
-  if (run.failedAt == null && run.cancelledAt == null) return;
+  if (needsNewPhoenixHold(run) || (run.failedAt == null && run.cancelledAt == null)) return;
   retryRun(run);
   run.failedMessage = undefined;
   publish({ phase: 'running', error: null });
@@ -433,13 +434,23 @@ export async function ensureMoveRunsLoaded(context: MoveRunContext | null, deps:
     loadedOwner = context.solanaAddress;
     if (!state.run && !saved && state.error) publish({ phase: 'ready', error: null });
     if (state.run === null && saved) {
+      if (needsNewPhoenixHold(saved) && saved.failedAt == null && saved.cancelledAt == null) {
+        if (saved.stepResults[0]) saved.unknownAt = 0;
+        else {
+          saved.failedAt = 0;
+          saved.failedMessage = 'This withdrawal was interrupted before confirmation.';
+        }
+      }
       restored.add(saved);
-      publish({ run: saved, phase: saved.needsOutputReview ? 'failed' : 'running', error: null, feesUsd: null });
+      const paused = saved.needsOutputReview || needsNewPhoenixHold(saved);
+      publish({ run: saved, phase: paused ? 'failed' : 'running', error: null, feesUsd: null });
     }
   }
   const run = state.run;
   if (run?.needsOutputReview || !run?.solanaOwner || run.solanaOwner !== context.solanaAddress) return;
-  // A run at a step boundary (nothing in flight, no outcome) continues.
+  // Only a new confirmation can enter the first Phoenix withdrawal step.
+  if (needsNewPhoenixHold(run)) return;
+  // Other step boundaries (nothing in flight, no outcome) continue.
   if (run && run.unknownAt == null && run.failedAt == null && run.cancelledAt == null && run.runningStep == null && drivingRunId !== run.id) {
     void driveRun(run, context, resolved);
   }
