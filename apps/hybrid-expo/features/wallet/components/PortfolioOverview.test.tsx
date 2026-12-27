@@ -57,7 +57,7 @@ function loadPortfolio(feed: unknown, dimensions = { width: 390, height: 844, fo
     'react-native-reanimated': {
       default: { View: 'View' },
       useAnimatedStyle: (fn: () => unknown) => fn(),
-      useReducedMotion: () => false,
+      useReducedMotion: () => 'reducedMotion' in dimensions && dimensions.reducedMotion,
     },
     'react-native-svg': { SvgXml: 'Mark' },
     './ChainMarks': {},
@@ -78,7 +78,7 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
         new Promise((finish) => pending.push({ url, signal, finish })),
     },
   });
-  const dimensions = { width: 390, height: 844, fontScale: 1 };
+  const dimensions = { width: 390, height: 844, fontScale: 1, reducedMotion: false };
   const PortfolioOverview = loadPortfolio(feed, dimensions);
   let tree!: ReactTestRenderer;
   let preview!: React.ReactElement;
@@ -162,6 +162,29 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
     tree.root.findAllByType('Text' as never).map((n) => React.Children.toArray(n.props.children).join(''));
   assert.ok(labels().includes('+5.00%'));
   assert.equal(labels().filter(l=>l==='Powered by CoinGecko API').length,1);
+  // Sample the same mounted plot in both directions through the measured overview.
+  const plot = async (y: number) => {
+    props.scroll.value = y;
+    await act(async () => tree.update(React.createElement(PortfolioOverview, props)));
+    const { opacity, transform } = tree.root.findByType('Trace' as never).parent!.props.style[1];
+    return { opacity, ...Object.assign({}, ...transform) };
+  };
+  await act(async () => tree.root.findAllByType('View' as never)[0].props.onLayout({
+    nativeEvent: { layout: { y: 0, height: 390 } },
+  }));
+  const start = await plot(0);
+  const halfway = await plot(117);
+  const sparkline = await plot(234);
+  assert.ok(start.translateX === 0 && halfway.translateX > 0 && sparkline.translateX > halfway.translateX);
+  assert.ok(start.scaleX === 1 && halfway.scaleX < 1 && sparkline.scaleX === 0.4);
+  assert.ok(halfway.scaleY > sparkline.scaleY);
+  assert.ok(Math.abs((await plot(390)).opacity) <= Number.EPSILON);
+  assert.deepEqual(await plot(117), halfway);
+  assert.deepEqual(await plot(0), start);
+  dimensions.reducedMotion = true;
+  assert.deepEqual(await plot(234), start);
+  dimensions.reducedMotion = false;
+  await plot(0);
   await act(async () => trace().begin(50, 100));
   assert.ok(labels().includes('Gap'));
   assert.ok(!labels().some(l=>l.includes('%')));

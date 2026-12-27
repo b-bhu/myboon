@@ -183,6 +183,7 @@ export function HomeWalletOverview({
   const accountScrollRef = useRef<Animated.ScrollView>(null);
   const portfolioScroll = useSharedValue(0);
   const holdingsOffset = useSharedValue(0);
+  const aligningHoldings = useSharedValue(false);
   const [viewport, setViewport] = useState(0);
   const [overviewHeight, setOverviewHeight] = useState(0);
   const [contracted, setContracted] = useState(false);
@@ -240,9 +241,21 @@ export function HomeWalletOverview({
   const setHoldingsPosition = useCallback((atHoldings: boolean) => {
     setHoldingsInView((current) => (current === atHoldings ? current : atHoldings));
   }, []);
-  const onAccountScroll = useAnimatedScrollHandler(
+  const onAccountScroll = useAnimatedScrollHandler<{ lastTimestamp?: number }>(
     {
-      onScroll: (event) => {
+      onScroll: (event, context) => {
+        // Android can deliver old momentum after the scroll command has landed.
+        // Its uptime timestamp is optional and multiple events can share a tick.
+        const timestamp = "timestamp" in event ? event.timestamp : undefined;
+        if (typeof timestamp === "number" && Number.isFinite(timestamp)) {
+          if (context.lastTimestamp !== undefined && timestamp < context.lastTimestamp) return;
+          context.lastTimestamp = timestamp;
+        }
+        // Ignore queued momentum from the old list until native scroll catches up.
+        if (aligningHoldings.value) {
+          if (Math.abs(event.contentOffset.y - holdingsOffset.value) > 1) return;
+          aligningHoldings.value = false;
+        }
         portfolioScroll.value = event.contentOffset.y;
         if (compactProgress)
           compactProgress.value = reduced
@@ -260,6 +273,8 @@ export function HomeWalletOverview({
     [
       setRefreshAtTop,
       setHoldingsPosition,
+      aligningHoldings,
+      holdingsOffset,
       portfolioScroll,
       onWalletScroll,
       compactThreshold,
@@ -284,8 +299,9 @@ export function HomeWalletOverview({
   const releaseAnchor = profile.release;
   const jumpTo = useCallback((y: number) => {
     releaseAnchor();
+    aligningHoldings.value = false;
     accountScrollRef.current?.scrollTo({ y, animated: !reduced });
-  }, [releaseAnchor, reduced]);
+  }, [releaseAnchor, aligningHoldings, reduced]);
   const toggleHoldingsView = useCallback(() => {
     const nextIsHoldings = !holdingsInView;
     setHoldingsInView(nextIsHoldings);
@@ -303,6 +319,16 @@ export function HomeWalletOverview({
     viewport,
     scroll: portfolioScroll,
     headingTop: holdingsOffset,
+    isCurrent: () => controller.current() && !controller.routePending && !actionCovered && !asset,
+    onLensChange: () => {
+      const top = holdingsOffset.value;
+      if (top <= 0 || portfolioScroll.value < top - 1) return;
+      // A second switch may already see the optimistic offset. Only the
+      // native scroll event can confirm the first correction has arrived.
+      if (Math.abs(portfolioScroll.value - top) > 1) aligningHoldings.value = true;
+      portfolioScroll.value = top;
+      scrollToHolding(0);
+    },
     revealRow: (y) => jumpTo(holdingsOffset.value + y),
     reset: controller.replaced || profile.abandoned || (!active && !tradeBusy && !profile.preserve),
     resolving,
@@ -351,8 +377,30 @@ export function HomeWalletOverview({
 
     holdingsInView,
   });
-  const assetTray = holdingsPanel.assetTray;
+  const { assetTray, cancelReveal } = holdingsPanel;
   const covered = actionCovered || !!assetTray;
+  const releaseScroll = (beginDrag: boolean) => {
+    if (!controller.currentFrame() || covered) return;
+    releaseAnchor();
+    if (beginDrag) aligningHoldings.value = false;
+    cancelReveal();
+  };
+  useLayoutEffect(() => () => {
+    aligningHoldings.value = false;
+    cancelReveal();
+  }, [account, foreground, id, covered, aligningHoldings, cancelReveal]);
+  // Profile can cover Wallet during a resize. Record the new geometry for
+  // return, but reject layout callbacks captured by an earlier render.
+  const layoutFrame = useRef<typeof controller | null>(null);
+  useLayoutEffect(() => {
+    layoutFrame.current = controller;
+    return () => { layoutFrame.current = null; };
+  }, [controller]);
+  // A short destination can only reach a taller heading after the minimum
+  // content height has been committed. Never follow ordinary row updates.
+  useLayoutEffect(() => {
+    if (aligningHoldings.value) scrollToHolding(0);
+  }, [overviewHeight, viewport, aligningHoldings, scrollToHolding]);
   const assetBack = assetTray?.back ?? assetTray?.dismiss;
   useWalletBack(foreground, () => controller.dismiss(assetBack, true));
   useEffect(() => {
@@ -362,12 +410,14 @@ export function HomeWalletOverview({
   useEffect(() => {
     if (!scrollToTopRef) return;
     scrollToTopRef.current = !foreground || covered ? null : () => {
-      if (controller.current()) jumpTo(0);
+      if (!controller.current()) return;
+      cancelReveal();
+      jumpTo(0);
     };
     return () => {
       scrollToTopRef.current = null;
     };
-  }, [scrollToTopRef, foreground, controller, covered, jumpTo]);
+  }, [scrollToTopRef, foreground, controller, covered, jumpTo, cancelReveal]);
   return (
     <View
       style={styles.wallet}
@@ -385,11 +435,13 @@ export function HomeWalletOverview({
       >
         <Animated.ScrollView
           ref={accountScrollRef}
-          onTouchStart={profile.release}
-          onScrollBeginDrag={profile.release}
+          onTouchStart={() => releaseScroll(false)}
+          onScrollBeginDrag={() => releaseScroll(true)}
           onContentSizeChange={profile.restore}
           style={styles.panelScroll}
-          onLayout={(e) => setViewport(e.nativeEvent.layout.height)}
+          onLayout={(e) => {
+            if (layoutFrame.current === controller) setViewport(e.nativeEvent.layout.height);
+          }}
           aria-hidden={covered}
           scrollEnabled={active && !tradeBusy && !covered}
           stickyHeaderIndices={[1]}
@@ -441,9 +493,12 @@ export function HomeWalletOverview({
             aria-hidden={covered}
             importantForAccessibility={covered ? "no-hide-descendants" : "auto"}
             onLayout={(event) => {
+              if (layoutFrame.current !== controller) return;
               const old = holdingsOffset.value;
               const next = event.nativeEvent.layout.y;
-              if (old > 0 && old !== next && portfolioScroll.value >= old - 1) {
+              if (aligningHoldings.value) {
+                portfolioScroll.value = next;
+              } else if (foreground && old > 0 && old !== next && portfolioScroll.value >= old - 1) {
                 accountScrollRef.current?.scrollTo({
                   y: portfolioScroll.value + next - old,
                   animated: false,
