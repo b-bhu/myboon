@@ -159,6 +159,7 @@ export async function* finalizedUpdates(
   expiry: number,
   read: () => Promise<Snapshot>,
   active: () => boolean,
+  onExpired?: () => void,
 ) {
   let expired = false;
   for (let n = 0; n < 75 && active(); n++) {
@@ -167,7 +168,10 @@ export async function* finalizedUpdates(
     const state = await read().catch(() => null);
     if (!active()) return;
     if (state) {
-      if (expired && !state.confirmation) return;
+      if (expired && !state.confirmation && !state.pending) {
+        onExpired?.();
+        return;
+      }
       if (state.confirmation === 'failed' || (state.confirmation === 'finalized' && !state.pending))
         yield state;
     }

@@ -8,6 +8,10 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import * as prefill from './move-prefill';
 import * as planModule from './move/move-plan';
+import * as tokenRows from './move/move-token-rows';
+import { phoenixWithdrawalMicros } from '@myboon/shared/wallet-summary';
+import * as cash from './phoenix-cash';
+import { withdrawal } from '../perps/profile/model';
 import {
   amountAtPercent,
   amountIsSpendable,
@@ -27,10 +31,39 @@ function host(name: string) {
   return Host;
 }
 
+const owner = 'sol-wallet-a';
+function accountRow(amount = 2.5) {
+  return {
+    version: 1, authority: owner, traderPdaIndex: 0, head: 100, slot: 100, status: 'ready',
+    pending: null as unknown, withdrawalsAvailable: true,
+    capabilities: { capabilities: { withdrawCollateral: { immediate: true } } },
+    accounts: [1, 0].map((subaccountIndex) => ({
+      subaccountIndex, positions: [], orders: [], withdrawableUsdc: subaccountIndex ? 3 : amount,
+      margin: { withdrawableQuoteCollateral: { ui: String(subaccountIndex ? 3 : amount) } },
+      cooldownStatus: { lastDepositSlot: 90, cooldownPeriodInSlots: 10 },
+    })),
+  };
+}
+
+function loadModule(file: string, imports: Record<string, unknown>, globals = {}) {
+  const exports: Record<string, unknown> = {};
+  const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  runInNewContext(code, {
+    exports, AbortController, ...globals,
+    require: (id: string) => id === 'react' ? React : imports[id] ?? {},
+  });
+  return exports;
+}
+
 function renderMovePanel(
   phoenixWithdrawable?: number,
   integration?: { hook: unknown; store: unknown; recover: () => void; valid: () => boolean },
   withdraw = false,
+  loadAccount = async () => accountRow(),
+  displayed: number | null = 2.5,
+  walletEntry = false,
 ) {
   const code = ts.transpileModule(
     readFileSync(new URL('./components/MovePanel.tsx', import.meta.url), 'utf8'),
@@ -39,8 +72,39 @@ function renderMovePanel(
   const exports: Record<string, unknown> = {};
   const moveStarts: unknown[][] = [];
   const quote = { receiveUi: 0.99, receiveSymbol: 'USDC', fees: { networkUsd: 0.01, appUsd: 0, swapUsd: 0, totalUsd: 0.01 }, timeSeconds: 20 };
-  const step = { name: 'Phoenix to USDC' };
-  const plan = { ok: true, steps: [step] };
+  let now = 1000;
+  let reads = 0;
+  let expire: (() => void) | undefined;
+  let change: ((state: string) => void) | undefined;
+  const AppState = {
+    currentState: 'active',
+    addEventListener: (_: string, listener: typeof change) => {
+      change = listener;
+      return { remove: () => { change = undefined; } };
+    },
+  };
+  const readsModule = loadModule('../perps/profile/reads.ts', {
+    '@myboon/shared/wallet-summary': { phoenixWithdrawalMicros },
+    '@/lib/api': {
+      resolveApiBaseUrl: () => 'test',
+      fetchWithTimeout: async (url: string) => {
+        reads++;
+        assert.ok(url.includes('/perps/phoenix/v2/accounts/'));
+        return { ok: true, status: 200, json: loadAccount };
+      },
+    },
+    '../phoenix.api': { PHOENIX_API_PATH: '/perps/phoenix' },
+  });
+  const gate = loadModule('./move/usePhoenixWithdrawal.ts', {
+    'react-native': { AppState },
+    '@/features/perps/profile/reads': readsModule,
+    '@/features/perps/profile/model': { withdrawal },
+    '../phoenix-cash': cash,
+  }, {
+    Date: { now: () => now },
+    setTimeout: (callback: () => void) => { expire = callback; },
+    clearTimeout: () => { expire = undefined; },
+  });
   let moveRun = {
     run: null,
     phase: 'ready',
@@ -68,8 +132,15 @@ function renderMovePanel(
     StyleSheet: { create: (value: unknown) => value, absoluteFillObject: {} }, Text: host('Text'),
     TextInput: host('TextInput'), View: host('View'),
   };
-  const token = { address: 'usdc', symbol: 'USDC', name: 'USD Coin', decimals: 6, balanceAtomic: '100000000' };
-  const summary = { loading: false, summary: {}, retry: () => {} };
+  const token = { address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', symbol: 'USDC', name: 'USD Coin', decimals: 6, balanceAtomic: '100000000' };
+  const sol = { address: 'So11111111111111111111111111111111111111112', symbol: 'SOL', name: 'Solana', decimals: 9, balanceAtomic: '50000000' };
+  const summary = {
+    loading: false, error: null as string | null, retry: () => {},
+    summary: { solana: owner, apps: { phoenix: {
+      status: 'ok', valueUsd: 12,
+      summary: { equityUsd: 12, collateralUsd: 11, availableMarginUsd: 6, withdrawableUsdc: displayed as number | null | undefined },
+    } } },
+  };
   const wallet = { address: 'sol-wallet-a', connection: {}, connected: true, sessionKey: 'wallet-session-a', signTransaction: () => {}, signAndSendTransaction: () => {}, signMessage: () => {} };
   const modules: Record<string, unknown> = {
     react: React,
@@ -80,7 +151,7 @@ function renderMovePanel(
     '@/components/ui/HoldToConfirm': { __esModule: true, default: capture('HoldToConfirm') },
     '@/components/ui/RollingNumber': { __esModule: true, default: capture('RollingNumber') },
     '@/components/ui/StretchSlider': { __esModule: true, default: capture('StretchSlider') },
-    '@/features/swap/useSwapController': { heldTokensFromBalances: () => [], SOL: { address: 'sol', symbol: 'SOL', name: 'Solana', decimals: 9 }, SOL_FEE_RESERVE_LAMPORTS: 5000000n, USDC: token },
+    '@/features/swap/useSwapController': { heldTokensFromBalances: () => [token, sol], SOL: sol, SOL_FEE_RESERVE_LAMPORTS: 5000000n, USDC: token },
     '@/features/swap/components/AssetSwap': { SwapTokenAvatar: host('SwapTokenAvatar') },
     '@/features/swap/swap.display': { formatTook: () => '20 sec' },
     '@/features/swap/swap.format': { formatUsd: (value: number) => `$${value.toFixed(2)}`, formatTokenNumber: (value: number) => String(value) },
@@ -94,14 +165,16 @@ function renderMovePanel(
     './ChainRow': { truncateAddress: (value: string) => value },
     './useCopyAddress': { useCopyAddress: () => ({ copiedKey: null, handleCopy: () => {} }) },
     '../wallet.balance-client': { walletBalanceClient: { getWalletBalances: async () => ({ data: { tokens: [] } }) } },
-    '../move/move-plan': { moneyLocation: () => null, moveDestinations: () => [], moveSourcesFrom: () => [{ id: 'phoenix', name: 'Phoenix', place: { kind: 'app', app: 'phoenix' }, balanceUsd: 100, disabled: false }], planMove: () => plan },
+    '../move/move-plan': planModule,
+    '../move/usePhoenixWithdrawal': gate,
+    '../phoenix-cash': cash,
     '../move/move-run-store': { moveRunErrorLine: () => '', moveSignerGap: () => null, NOTHING_TO_CHECK: 'Nothing to check' },
     '../move/useMoveRun': { useMoveRun: () => moveRun },
     '../move/useMoveQuote2': { useMoveQuote2: () => ({ quote, refreshing: false, error: null }) },
-    '../move/move-token-rows': { moveTokenRows: () => [], walletSolBalanceUi: () => 1 },
+    '../move/move-token-rows': tokenRows,
     '../move/move-errors': { moveNotPossibleLine: () => 'Unavailable' },
     '../move/move-quote': {},
-    '../move-prefill': { applyMovePrefill: () => ({ from: null, to: null }), movePrefillVerb: () => 'Move', resolveWalletTokenPrefill: () => null },
+    '../move-prefill': prefill,
     '../useWalletSummary': { useWalletSummary: () => summary },
     './WalletRead': { State: host('WalletReadState'), useWalletRead: () => ({ loading: false, error: undefined, data: undefined, retry: () => {} }) },
     '../move/move-amount': { amountAtPercent, amountIsSpendable, claimMoveIntent, percentOfAvailable, spendableAtomic, uiAmountToAtomicFloor },
@@ -109,25 +182,31 @@ function renderMovePanel(
   if (integration) {
     modules['../move/useMoveRun'] = integration.hook;
     modules['../move/move-run-store'] = integration.store;
-    modules['../move-prefill'] = prefill;
   }
   runInNewContext(code, { exports, React, require: (id: string) => modules[id] }, { filename: 'MovePanel.fixture.js' });
   const MovePanel = exports.MovePanel as React.ComponentType<Record<string, unknown>>;
   let renderer: ReactTestRenderer;
-  act(() => {
-    renderer = create(React.createElement(MovePanel, {
-      profileEntry: integration,
-      prefill: integration ? (withdraw ? { from: 'phoenix' } : { to: 'phoenix' }) : undefined,
-      phoenixWithdrawable,
-      solanaAddress: 'sol-wallet-a',
-      evmAddress: null,
-      onStartMove: () => {},
-    }));
+  const element = () => React.createElement(MovePanel, {
+    profileEntry: walletEntry ? undefined : integration,
+    prefill: integration && !withdraw ? { to: 'phoenix' } : { from: 'phoenix' },
+    phoenixWithdrawable,
+    solanaAddress: wallet.address,
+    evmAddress: null,
   });
+  act(() => { renderer = create(element()); });
   return {
     renderer: renderer!,
     captured,
     moveStarts,
+    wallet, summary, reads: () => reads,
+    rerender: () => renderer.update(element()),
+    advance: (ms: number) => { now += ms; },
+    expire: () => expire?.(),
+    visibility: (state: string) => { AppState.currentState = state; change?.(state); },
+    input: () => captured.components.AmountInput.at(-1)!,
+    type: (value: string) => (captured.components.AmountInput.at(-1)!.onChangeText as (v: string) => void)(value),
+    hold: () => renderer.root.findAll((node) => String(node.type) === 'HoldToConfirm')[0]?.props,
+    slider: () => captured.components.StretchSlider.at(-1)!,
     setMoveRun(next: typeof moveRun) { moveRun = next; },
   };
 }
@@ -262,7 +341,7 @@ test('Profile withdrawal caps Move at verified cross USDC, independent of summar
   assert.equal(last('AmountInput')?.availableText, 'Available 25 USDC');
   for (const value of ['25.01', '25']) {
     await act(async () => { (last('AmountInput')?.onChangeText as (v: string) => void)(value); });
-    assert.equal(last('HoldToConfirm')?.eligible, value === '25');
+    assert.equal(fixture.hold()?.eligible === true, value === '25');
   }
   assert.equal(fixture.moveStarts.length, 0);
   await act(async () => { fixture.renderer.unmount(); });
@@ -307,11 +386,15 @@ test('MovePanel wires typed amount and a fresh hold to one controller start, rej
   const last = (name: string) => fixture.captured.components[name]?.at(-1);
   const amount = last('AmountInput');
   assert.ok(amount);
-  assert.equal(amount.availableText, 'Available 100 USDC');
-  assert.equal(last('HoldToConfirm')?.eligible, false);
-
-  const staleConfirm = last('HoldToConfirm')?.onConfirm as (() => void) | undefined;
-  await act(async () => { (last('AmountInput')?.onChangeText as (value: string) => void)('1'); });
+  assert.equal(amount.availableText, 'Available 2.5 USDC');
+  assert.equal(fixture.hold(), undefined);
+  await act(async () => fixture.type('2.500001'));
+  assert.equal(fixture.hold(), undefined);
+  await act(async () => (fixture.slider().onChange as (percent: number) => void)(100));
+  assert.equal(fixture.input().value, '2.5');
+  const staleConfirm = fixture.hold().onConfirm;
+  await act(async () => fixture.type('1'));
+  assert.equal(fixture.reads(), 1);
   assert.equal(last('HoldToConfirm')?.eligible, true);
   await act(async () => { staleConfirm?.(); });
   assert.equal(fixture.moveStarts.length, 0);
@@ -320,4 +403,212 @@ test('MovePanel wires typed amount and a fresh hold to one controller start, rej
   await act(async () => { confirm?.(); confirm?.(); });
   assert.equal(fixture.moveStarts.length, 1);
   await act(async () => { fixture.renderer.unmount(); });
+});
+
+test('Wallet blocks a missing, conflicting or ineligible V2 result, including prefilled Max', async () => {
+  for (const change of [
+    { authority: 'other' }, { traderPdaIndex: 1 }, { status: 'restricted' }, { pending: {} },
+    { pending: undefined }, { withdrawalsAvailable: false }, { slot: 67 }, { head: -1 },
+    { accounts: [accountRow().accounts[0]] }, { accounts: [accountRow().accounts[1], accountRow().accounts[1]] },
+    { accounts: [{ ...accountRow().accounts[1], cooldownStatus: undefined }] },
+    { accounts: [{ ...accountRow().accounts[1], capabilities: { capabilities: {} } }] },
+    { accounts: [{ ...accountRow().accounts[1], cooldownStatus: { lastDepositSlot: 91, cooldownPeriodInSlots: 10 } }] },
+    { accounts: accountRow(Infinity).accounts },
+  ]) {
+    const f = renderMovePanel(undefined, undefined, true, async () => Object.assign(accountRow(), change));
+    await act(async () => f.type('1'));
+    assert.equal(f.input().availableText, 'Available —');
+    assert.equal(f.slider().disabled, true);
+    assert.equal(f.hold(), undefined);
+    assert.equal(f.reads(), 1);
+    act(() => f.renderer.unmount());
+  }
+});
+
+test('fresh and displayed amounts both cap Max, expiry and changed sessions invalidate captured holds', async () => {
+  let amount = 3;
+  const f = renderMovePanel(undefined, undefined, true, async () => accountRow(amount));
+  await act(async () => f.type('1'));
+  assert.equal(f.input().availableText, 'Available 2.5 USDC');
+  const prior = f.hold();
+  assert.equal(prior.eligible, true);
+  await act(async () => f.rerender());
+  assert.equal(f.hold().intentKey, prior.intentKey);
+  assert.equal(f.reads(), 1);
+  amount = 1.0000019;
+  await act(async () => {
+    f.summary.summary = { ...f.summary.summary };
+    f.rerender();
+  });
+  assert.equal(f.input().availableText, 'Available 1.000001 USDC');
+  act(() => prior.onConfirm());
+  const current = f.hold();
+  f.advance(-1);
+  act(() => current.onConfirm());
+  assert.equal(f.moveStarts.length, 0);
+  f.advance(30001);
+  act(() => current.onConfirm());
+  assert.equal(f.moveStarts.length, 0);
+  act(() => f.expire());
+  assert.equal(f.hold(), undefined);
+  assert.equal(f.slider().disabled, true);
+  await act(async () => f.visibility('active'));
+  const resumed = f.hold();
+  act(() => f.visibility('background'));
+  act(() => resumed.onConfirm());
+  assert.equal(f.hold(), undefined);
+  await act(async () => f.visibility('active'));
+  const oldOwner = f.hold();
+  await act(async () => {
+    f.wallet.address = 'sol-wallet-b';
+    f.wallet.sessionKey = 'new-session';
+    f.rerender();
+  });
+  act(() => oldOwner.onConfirm());
+  assert.equal(f.moveStarts.length, 0);
+  assert.equal(f.hold(), undefined);
+  assert.equal(f.input().availableText, 'Available —');
+  act(() => f.renderer.unmount());
+});
+
+test('a failed read retries on refresh and a reversed response cannot restore the older limit', async () => {
+  let attempts = 0;
+  let resolve!: (v: ReturnType<typeof accountRow>) => void;
+  const f = renderMovePanel(undefined, undefined, true, async () => {
+    attempts++;
+    if (attempts === 1) throw Error('offline');
+    if (attempts === 2) return new Promise((done) => { resolve = done; });
+    return accountRow(0.25);
+  });
+  await act(async () => f.type('1'));
+  assert.equal(f.hold(), undefined);
+  assert.match(JSON.stringify(f.renderer.toJSON()), /Tap to refresh/);
+  for (let i = 0; i < 2; i++) {
+    await act(async () => {
+      f.summary.summary = { ...f.summary.summary };
+      f.rerender();
+    });
+  }
+  await act(async () => resolve(accountRow(2)));
+  assert.equal(attempts, 3);
+  assert.equal(f.hold(), undefined);
+  assert.equal(f.input().availableText, 'Available 0.25 USDC');
+  await act(async () => f.type('0.25'));
+  const prior = f.hold();
+  assert.equal(prior.eligible, true);
+  await act(async () => {
+    f.summary.error = 'offline';
+    f.rerender();
+  });
+  act(() => prior.onConfirm());
+  assert.equal(f.moveStarts.length, 0);
+  assert.equal(f.hold(), undefined);
+  act(() => f.renderer.unmount());
+});
+
+test('legacy, zero and Profile-zero cash are disabled in the picker and on the prefilled route', async () => {
+  for (const [override, amount, label] of [
+    [undefined, null, '—'], [undefined, 0, '0'], [0, 2.5, '0'],
+  ] as const) {
+    const f = renderMovePanel(override, undefined, true, undefined, amount);
+    if (amount === null) delete f.summary.summary.apps.phoenix.summary.withdrawableUsdc;
+    await act(async () => f.type('0.1'));
+    assert.equal(f.reads(), 0);
+    assert.equal(f.slider().disabled, true);
+    assert.equal(f.hold(), undefined);
+    assert.equal(f.input().availableText, label === '—' ? 'Available —' : 'Available 0 USDC');
+    act(() => f.renderer.root.findAll((n) => String(n.type) === 'Pressable')[0].props.onPress());
+    const row = f.renderer.root.findByProps({ accessibilityLabel: 'Move from Phoenix · USDC' });
+    assert.equal(row.props.accessibilityState.disabled, true);
+    assert.equal(row.props.onPress, undefined);
+    assert.equal(row.props.accessibilityValue.text, 'Prefilled · ' + label + ' USDC');
+    act(() => f.renderer.unmount());
+  }
+});
+
+test('changing the source to wallet USDC allows deposits, returning to Phoenix requires another read', async () => {
+  const f = renderMovePanel();
+  await act(async () => f.type('1'));
+  const oldHold = f.hold();
+  const select = async (label: string) => {
+    act(() => f.renderer.root.findAll((n) => String(n.type) === 'Pressable')[0].props.onPress());
+    await act(async () => f.renderer.root.findByProps({ accessibilityLabel: 'Move from ' + label }).props.onPress());
+  };
+  await select('USDC');
+  assert.equal(f.hold().eligible, true);
+  assert.match(JSON.stringify(f.renderer.toJSON()), /Depositing to Phoenix/);
+  act(() => oldHold.onConfirm());
+  assert.equal(f.moveStarts.length, 0);
+  assert.equal(f.reads(), 1);
+  await select('Phoenix · USDC');
+  assert.equal(f.reads(), 2);
+  assert.equal(f.hold().eligible, true);
+  act(() => oldHold.onConfirm());
+  assert.equal(f.moveStarts.length, 0);
+  act(() => f.renderer.unmount());
+});
+
+test('a fresh older V2 response cannot round up a lowered raw limit or change the amount held', async () => {
+  let raw = '2.5';
+  const f = renderMovePanel(undefined, undefined, true, async () => {
+    const row = accountRow(Number(raw));
+    row.accounts[1].margin.withdrawableQuoteCollateral.ui = raw;
+    return row;
+  });
+  await act(async () => f.type('2.5'));
+  const old = f.hold();
+  assert.equal(old.eligible, true);
+  raw = '2.49999999999999999';
+  await act(async () => {
+    f.summary.summary = { ...f.summary.summary };
+    f.rerender();
+  });
+  assert.equal(f.input().availableText, 'Available 2.499999 USDC');
+  assert.equal(f.hold(), undefined);
+  act(() => old.onConfirm());
+  assert.equal(f.moveStarts.length, 0);
+  raw = '8589934592.000001';
+  await act(async () => {
+    f.summary.summary = { ...f.summary.summary };
+    f.rerender();
+  });
+  assert.equal(f.slider().disabled, true);
+  assert.equal(f.hold(), undefined);
+  act(() => f.renderer.unmount());
+  const large = renderMovePanel(undefined, undefined, true, async () => accountRow(8589934593), 8589934593);
+  await act(async () => large.type('8589934592.000001'));
+  assert.equal(large.hold()?.eligible === true, false);
+  act(() => large.hold()?.onConfirm());
+  assert.equal(large.moveStarts.length, 0);
+  act(() => large.renderer.unmount());
+});
+
+test('ordinary Wallet requires dismissal and a fresh hold to replace an unsent Phoenix withdrawal', async () => {
+  for (const failedAt of [undefined, 0]) {
+    const h = profileHarness([{
+      id: 'prior', solanaOwner: owner, steps: [{ kind: 'withdraw', app: 'phoenix', name: 'Withdraw' }],
+      stepResults: [''], from: { kind: 'app', app: 'phoenix' }, to: { kind: 'app', app: 'polymarket' },
+      amountUi: 25, heldAmountUi: 25, heldSymbol: 'USDC', completed: 0, failedAt,
+    }]);
+    const f = renderMovePanel(undefined, h.integration, true, async () => ({ ...accountRow(), pending: {} }), null, true);
+    await act(async () => { await Promise.resolve(); });
+    assert.equal(h.store.moveRunSnapshot().phase, 'failed');
+    assert.match(JSON.stringify(f.renderer.toJSON()), /Dismiss and confirm a new withdrawal/);
+    assert.doesNotMatch(JSON.stringify(f.renderer.toJSON()), /Tap to retry step/);
+    assert.deepEqual(h.counts(), [0, 0, 0]);
+    await act(async () => f.renderer.root.findByProps({ accessibilityLabel: 'Dismiss this move' }).props.onPress());
+    assert.equal(h.store.moveRunSnapshot().run, null);
+    assert.equal(f.hold(), undefined);
+    assert.equal(f.slider().disabled, true);
+    await act(async () => {
+      f.summary.summary = { ...f.summary.summary };
+      f.summary.summary.apps.phoenix.summary.withdrawableUsdc = 2.5;
+      f.rerender();
+    });
+    await act(async () => f.type('1'));
+    assert.ok(f.reads() > 0);
+    assert.equal(f.hold(), undefined);
+    assert.equal(h.counts()[0], 0);
+    act(() => f.renderer.unmount());
+  }
 });

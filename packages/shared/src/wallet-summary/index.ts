@@ -39,6 +39,7 @@ export type { HeldPositionSummary, PortfolioPosition, SdkPosition } from './poly
 export { resolveCashOutNow } from './portfolio-totals.js';
 export {
   accountSummary,
+  phoenixWithdrawalMicros,
   sumPhoenixPortfolioValue,
   sumUsd,
   toNumber,

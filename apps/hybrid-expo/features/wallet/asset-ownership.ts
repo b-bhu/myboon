@@ -4,6 +4,7 @@ import type {
   WalletSummary,
   WalletMeteoraPosition,
 } from '@myboon/shared/wallet-summary';
+import { phoenixCash } from './phoenix-cash';
 import type { MeteoraPoolMeta } from './app-view/meteora-positions-view';
 import type { WalletProtocolId } from './wallet.types';
 
@@ -202,7 +203,7 @@ export function assetOwnership(
     const app = apps[id];
     if (app.status !== 'ok') continue;
     const phoenix = id === 'phoenix';
-    const cash = phoenix ? apps.phoenix.summary?.collateralUsd : apps.polymarket.summary?.cashUsd;
+    const cash = phoenix ? apps.phoenix.summary?.quoteCollateralUsdc : apps.polymarket.summary?.cashUsd;
     const amount = cash != null && cash > 0 ? atomic(String(cash), 6) : null;
     const remainder = phoenix
       ? apps.phoenix.summary?.unrealizedPnlUsd
@@ -222,7 +223,7 @@ export function assetOwnership(
       add(synthetic(phoenix ? USDC : 'pUSD', phoenix ? 'USDC' : 'pUSD', 6), {
         id,
         quantityRaw: amount,
-        availableRaw: phoenix ? null : amount,
+        availableRaw: phoenix ? atomic(String(phoenixCash(summary)), 6) : amount,
         usd: cash,
       })
     ) {

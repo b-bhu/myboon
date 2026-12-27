@@ -7,6 +7,7 @@ import Motion, {
   useAnimatedStyle,
   useReducedMotion,
 } from 'react-native-reanimated';
+import { phoenixCash } from '../phoenix-cash';
 import { assetOwnership } from '../asset-ownership';
 import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { Pressable, Text, View, StyleSheet } from 'react-native';
@@ -225,6 +226,10 @@ export function useHoldings(props: Props) {
   if (holdingsError) stale.add('spot');
   if (lp.error || lp.updating) stale.add('meteora');
   const refreshing = new Set<Id>();
+  const cash = phoenixCash(summary);
+  const pnl = summary?.apps.phoenix.summary?.unrealizedPnlUsd;
+  if (cash !== null && (!solana || summary?.solana !== solana)) stale.add('phoenix');
+  if (loading) refreshing.add('phoenix');
   if (holdingsLoading) refreshing.add('spot');
   if (lp.loading) refreshing.add('meteora');
   const retrySources = () => {
@@ -439,10 +444,15 @@ export function useHoldings(props: Props) {
         {lens === 'protocol' && !hidden && id === 'phoenix' && !!solana && (
           <>
             <Text style={h.note}>
-              Cash available {usd(apps?.phoenix.summary?.collateralUsd)} · Unrealized P&amp;L{' '}
-              {usd(apps?.phoenix.summary?.unrealizedPnlUsd)}
+              Available USDC {usd(cash)} · Unrealized P&amp;L{' '}
+              {pnl != null && pnl > 0 ? '+' : ''}{usd(pnl)}
             </Text>
-            <PerpCards solana={solana} locked={locked} move={() => onOpenMove({ from: 'phoenix' })} />
+            <PerpCards
+              solana={solana}
+              locked={locked}
+              canMove={!locked && !refreshing.has('phoenix') && cash !== null && cash > 0}
+              move={() => onOpenMove({ from: 'phoenix' })}
+            />
           </>
         )}
         {lens === 'protocol' && !hidden && id === 'meteora' && (

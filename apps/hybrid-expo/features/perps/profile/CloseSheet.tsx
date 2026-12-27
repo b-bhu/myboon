@@ -9,14 +9,15 @@ import { fetchPhoenixMarket } from '../phoenix.api';
 import { client, tradeConnection } from '../trade/client';
 import { decimal, grid, initial, units, type Market } from '../trade/draft';
 import type { Sign } from '../trade/execution';
+import type { Snapshot } from '../trade/review';
 import { Session } from '../trade/session';
 import { gross, type Listing, type Position } from './model';
 import { Action, Note, s, usd, usePalette } from './ui';
 
-type Props = { p: Position; listing: Listing; dismiss: () => void };
+type Props = { p: Position; listing: Listing; onVerified: (snapshot: Snapshot) => void; dismiss: () => void };
 const shortcuts = [25, 50, 75, 100].map((value) => ({ value, label: value + '%' }));
 
-export function CloseSheet({ p, listing, dismiss }: Props) {
+export function CloseSheet({ p, listing, dismiss, onVerified }: Props) {
   const wallet = useWallet(),
     c = usePalette(),
     insets = useSafeAreaInsets();
@@ -84,7 +85,14 @@ export function CloseSheet({ p, listing, dismiss }: Props) {
           {!wallet.address || wallet.isPreparing || !wallet.signTransaction ? (
             <Note>Connect a signing wallet to close.</Note>
           ) : market ? (
-            <CloseTicket p={p} market={market} setBusy={setBusy} wallet={wallet} dismiss={leave} />
+            <CloseTicket
+              onVerified={onVerified}
+              p={p}
+              market={market}
+              setBusy={setBusy}
+              wallet={wallet}
+              dismiss={leave}
+            />
           ) : (
             <Note>{error || 'Loading market…'}</Note>
           )}
@@ -99,7 +107,9 @@ function CloseTicket({
   setBusy,
   wallet,
   dismiss,
+  onVerified,
 }: {
+  onVerified: Props['onVerified'];
   dismiss: () => void;
   p: Position;
   market: Market;
@@ -156,6 +166,10 @@ function CloseTicket({
     };
   }, [session, change]);
   const { draft, stage, quote, error, notice, outcome, remainingLots } = session.state;
+  const verified = session.state.closeSnapshot;
+  useLayoutEffect(() => {
+    if (verified) onVerified(verified);
+  }, [verified, onVerified]);
   const locked = stage === 'signing' || stage === 'building';
   useLayoutEffect(() => setBusy(locked), [locked, setBusy]);
   const terms = quote;
