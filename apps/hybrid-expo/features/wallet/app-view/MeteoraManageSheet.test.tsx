@@ -21,8 +21,8 @@ const swipeText = compile('../../markets/action/SwipeToConfirm.tsx');
 
 async function mount(waitForPrices?: Promise<void>, options: {
   activeBinId?: number; shares?: number; count?: number; rent?: string;
-  route?: 'manage' | 'add'; reserveX?: (read: number) => number; feeX?: (read: number) => number;
-  reserveY?: number; reward?: string;
+  route?: 'manage' | 'add' | 'portfolio'; reserveX?: (read: number) => number; feeX?: (read: number) => number;
+  verification?: { blocked: boolean; syncingPositions: string[] }; reserveY?: number; reward?: string;
 } = {}) {
   const timers = new Map<number, () => void>();
   const pool = { address: 'pool', pair: 'A/B', approvedByMeteora: true,
@@ -46,7 +46,7 @@ async function mount(waitForPrices?: Promise<void>, options: {
   const wallet = { connected: true, address: 'wallet' };
   const position = { address: 'position', poolAddress: 'pool', lowerBinId: 1, upperBinId: 1,
     balances: { totalUsd: 20 }, poolUnclaimedFeesUsd: 99, syncing: false };
-  const sibling = { ...position, address: 'sibling', balances: { totalUsd: 400 } };
+  const sibling = { ...position, address: 'sibling', balances: { ...position.balances, totalUsd: 400 } };
   let rows = [sibling, position];
   const loadManageSnapshot = async (_wallet: string, row: typeof position, force: boolean) => {
     assert.equal(row.address, position.address);
@@ -86,6 +86,7 @@ async function mount(waitForPrices?: Promise<void>, options: {
   const swipe = {} as typeof import('../../markets/action/SwipeToConfirm');
   const mocks: Record<string, unknown> = {
     react: React,
+    '@/features/meteora/use-positions-recovery': { usePositionsRecovery: () => options.verification ?? { blocked: false, syncingPositions: [] } },
     '@expo/vector-icons/MaterialIcons': { default: 'Icon' },
     'expo-haptics': { ImpactFeedbackStyle: {}, impactAsync: async () => {} },
     '@/theme/tokens': { tokens: { colors: {} } },
@@ -125,6 +126,38 @@ async function mount(waitForPrices?: Promise<void>, options: {
     './useMeteoraPool': { useMeteoraPool: () => ({ pool, freshness }) },
     './meteora-manage': { ...manage, buildMeteoraPrepareContext: () => ({}), reviewForSwipe },
   };
+  let storageOffline = true;
+  if (options.route === 'portfolio') {
+    // Exercise the actual card, screen and recovery hook together. A failed
+    // read must block signing while leaving Manage available for inspection.
+    for (const row of rows) Object.assign(row.balances, { x: { amount: '1' }, y: { amount: '2' } });
+    Object.assign(mocks['react-native'] as object, {
+      FlatList: ({ data, renderItem }: { data: typeof rows; renderItem: (args: { item: typeof position }) => React.ReactNode }) =>
+        <>{data.map(item => <React.Fragment key={item.address}>{renderItem({ item })}</React.Fragment>)}</>,
+    });
+    Object.assign(mocks, {
+      './meteora.pending': { isPositionSyncOnly: () => false },
+      './meteora.execution': {
+        createMeteoraPendingStorage: () => ({}),
+        createMeteoraPendingStore: () => ({ list: async () => { if (storageOffline) throw Error('Storage unavailable'); return []; } }),
+        createMeteoraExecutionController: () => ({}),
+      },
+      './use-meteora-sheet': mocks['@/features/meteora/use-meteora-sheet'],
+      './meteora.position-sdk.native': { positionSdk: {} },
+      '@/features/meteora/meteora.all-positions': { needsPositionDetails: () => false },
+      './meteora-top': { usd: String },
+    });
+    Object.assign(mocks['./meteora-positions-view'] as object, { positionFacts: () => ({ status: 'In range' }) });
+    const recovery = {};
+    runInNewContext(compile('../../meteora/use-positions-recovery.tsx'), {
+      React, exports: recovery, require: (id: string) => mocks[id],
+      setTimeout: () => 1, clearTimeout() {},
+    });
+    mocks['@/features/meteora/use-positions-recovery'] = recovery;
+    runInNewContext(compile('./MeteoraPositionDetail.tsx'), {
+      React, exports: mocks['./MeteoraPositionDetail'], require: (id: string) => mocks[id],
+    });
+  }
   const loaded = {} as typeof import('./MeteoraManageSheet');
   runInNewContext(swipeText, { React, exports: swipe, require: (id: string) => mocks[id] });
   runInNewContext(outputText, { React, exports: loaded, require: (id: string) => mocks[id],
@@ -141,7 +174,6 @@ async function mount(waitForPrices?: Promise<void>, options: {
       'expo-router': { useRouter: () => ({}), useLocalSearchParams: () => ({
         positionAddress: position.address, poolAddress: position.poolAddress, action: options.route,
       }) },
-      '@/features/meteora/use-positions-recovery': { usePositionsRecovery: () => ({ blocked: false }) },
       '@/features/meteora/meteora.position-focus': { positionFocus },
       '@/features/wallet/app-view/MeteoraManageSheet': loaded,
       '@/features/wallet/app-view/useMeteoraPositions': { useMeteoraPositions: () => ({ positions: wallet.connected ? rows : [] }) },
@@ -159,7 +191,7 @@ async function mount(waitForPrices?: Promise<void>, options: {
     timers.delete(ms);
     fire();
   });
-  return { tree, next, timers, props, Sheet: loaded.MeteoraManageSheet,
+  return { restoreStorage: () => { storageOffline = false; }, tree, next, timers, props, Sheet: loaded.MeteoraManageSheet,
     focus: (active: boolean) => act(() => { visible = active; tree.update(screen()); }),
     position, sibling, wallet,
     refresh: (...nextRows: typeof rows) => act(() => { rows = nextRows; tree.update(screen()); }),
@@ -512,5 +544,40 @@ test('one-sided Add shows the eligible token and labels returned rent by net dir
   await act(async () => ui.swipe().props.onComplete());
   assert.match(ui.text(), /To your wallet.*≈ \$0.50.*0.02 SOL returned/);
   assert.doesNotMatch(ui.text(), /You pay/);
+  await act(() => ui.tree.unmount());
+});
+
+test('Manage opens read-only during verification and allows an unrelated position to proceed', async () => {
+  const verification = { blocked: true, syncingPositions: [] as string[] };
+  const ui = await mount(undefined, { route: 'manage', verification });
+  assert.match(ui.text(), /Manage position/);
+  assert.equal(ui.swipe().props.disabled, true);
+  verification.blocked = false;
+  verification.syncingPositions = ['position'];
+  await ui.refresh(ui.position);
+  assert.equal(ui.swipe().props.disabled, true);
+  verification.syncingPositions = ['sibling'];
+  await ui.refresh(ui.position);
+  assert.equal(ui.swipe().props.disabled, false);
+  assert.equal(ui.counts().sent, 0);
+  await act(() => ui.tree.unmount());
+});
+
+test('a verification exception leaves the card actionable and the real recovery notice controls the swipe', async () => {
+  const ui = await mount(undefined, { route: 'portfolio' });
+  assert.match(ui.text(), /Could not verify/);
+  assert.doesNotMatch(ui.text(), /Refresh position/);
+  const manage = ui.tree.root.findAllByType('Button' as never).find(node =>
+    node.findAllByType('Text' as never).some(label => label.children.join('') === 'Manage position'))!;
+  assert.equal(manage.props.disabled, false);
+  await act(async () => manage.props.onPress());
+  assert.equal(ui.swipe().props.disabled, true);
+  ui.restoreStorage();
+  const retry = ui.tree.root.findAllByType('Button' as never).find(node =>
+    node.findAllByType('Text' as never).some(label => label.children.join('') === 'Check again'))!;
+  await act(async () => retry.props.onPress());
+  assert.doesNotMatch(ui.text(), /Could not verify/);
+  assert.equal(ui.swipe().props.disabled, false);
+  assert.equal(ui.counts().sent, 0);
   await act(() => ui.tree.unmount());
 });

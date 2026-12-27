@@ -22,7 +22,7 @@
  * fetches. The popover's open/close is local UI state; the CHOSEN window is
  * the screen's (`window`), and choosing one goes through onWindowChoose.
  * The open-position count is the badge's only data, from
- * useMeteoraPositionCount (null = unreadable → no badge).
+ * the shared wallet positions summary (null hides the badge).
  */
 
 import { MeteoraBack } from './MeteoraBack';

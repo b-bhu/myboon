@@ -206,10 +206,6 @@ export interface MeteoraPhaseTwoAdapter {
     },
   ): Promise<MeteoraPositionCostEstimate>;
   getNativeBalance?(walletAddress: string): Promise<string>;
-  recoverPending?(
-    context: MeteoraPrepareContext,
-    onProgress?: (update: MeteoraExecutionUpdate) => void,
-  ): Promise<MeteoraExecuteResult | null>;
   preparePosition(
     context: MeteoraPrepareContext,
     draft: MeteoraPositionDraft,

@@ -293,7 +293,7 @@ test('a slow or exhausted pool lookup only locks the pending position', async ()
     assert.equal(result.loading, false);
     assert.equal(result.positions?.[1], sibling);
     await act(async () => { release(); });
-    for (const _ of positionRefreshDelays) await act(async () => { timers.shift()!(); });
+    for (let i = 0; i < positionRefreshDelays.length; i++) await act(async () => { timers.shift()!(); });
     assert.equal(timers.length, 0);
     assert.equal(result.delayed, true);
     assert.equal(result.error, null);
@@ -302,5 +302,188 @@ test('a slow or exhausted pool lookup only locks the pending position', async ()
     assert.equal(result.positions?.[1], sibling);
   } finally {
     await act(async () => tree.unmount());
+  }
+});
+
+function sharedFeed(sync = createPositionSync(), enrich?: (rows: typeof before[]) => typeof before[]) {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const { outputText } = ts.transpileModule(readFileSync(
+    new URL('../wallet/app-view/useMeteoraPositions.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const requests: { wallet: string; signal: AbortSignal; respond: (status: number, address?: string) => void }[] = [];
+  const subscribers = new Set<() => void>();
+  const timers = new Map<number, () => void>();
+  let details = 0;
+  const dependencies: Record<string, unknown> = {
+    react: React, './meteora-positions': positions,
+    '@/features/wallet/wallet.refresh': { subscribeWalletDataChanged(listener: () => void) {
+      subscribers.add(listener);
+      return () => subscribers.delete(listener);
+    } },
+    '@/features/meteora/meteora.position-sync': { meteoraPositionSync: sync, positionRefreshDelays },
+    '@/features/meteora/meteora.all-positions': { fillPositionDetails: async (rows: typeof before[]) => {
+      details++;
+      return enrich ? enrich(rows) : rows.map(row => ({ ...row, activeBinId: 1 }));
+    } },
+    '@/lib/api': { resolveApiBaseUrl: () => 'https://example.invalid',
+      fetchWithTimeout: (url: string, { signal }: { signal: AbortSignal }) => new Promise(resolve => {
+        requests.push({ wallet: new URL(url).searchParams.get('solana')!, signal, respond(status, address = 'a') {
+          resolve({ ok: status === 200, status, json: async () => status === 200
+            ? { status: 'ok', positions: [{ ...before, address }], totalPools: 1, hasMore: false }
+            : { error: 'Gateway unavailable' } });
+        } });
+      }) },
+    '@/lib/api-client-session': { apiClientSessionHeaders: () => ({}) },
+  };
+  const hook = {} as { useMeteoraPositions: (wallet: string | null, details: boolean) => UseMeteoraPositionsResult };
+  runInNewContext(outputText, {
+    exports: hook, require: (name: string) => dependencies[name], AbortController,
+    setTimeout: (fn: () => void, ms: number) => { timers.set(ms, fn); return ms; },
+    clearTimeout: (ms: number) => timers.delete(ms),
+  });
+  const views: Record<string, UseMeteoraPositionsResult> = {};
+  function Probe({ wallet, name }: { wallet: string | null; name: string }) {
+    views[name] = hook.useMeteoraPositions(wallet, name === 'list');
+    return null;
+  }
+  let tree: ReactTestRenderer;
+  async function show(wallet: string | null, ...names: string[]) {
+    const scene = React.createElement(React.Fragment, {}, ...names.map(name =>
+      React.createElement(Probe, { key: name, wallet, name })));
+    await act(async () => { if (tree) tree.update(scene); else tree = create(scene); });
+  }
+  return { views, show, requests, subscribers, timers, details: () => details,
+    unmount: () => act(async () => tree.unmount()) };
+}
+
+test('discovery, pool and list share one summary, enrich on demand, and release the last subscription', async () => {
+  const { views, show, requests, subscribers, details, unmount } = sharedFeed();
+  await show('w', 'discovery', 'pool');
+  try {
+    assert.equal(subscribers.size, 1);
+    assert.equal(requests.length, 1);
+    await act(async () => requests[0].respond(200));
+    assert.equal(details(), 0);
+    await show('w', 'discovery', 'pool', 'list');
+    assert.equal(requests.length, 1);
+    assert.equal(details(), 1);
+    assert.equal(views.list.positions?.[0].activeBinId, 1);
+    await act(async () => { for (const notify of subscribers) notify(); });
+    assert.equal(requests.length, 2);
+    await act(async () => requests[1].respond(200, 'confirmed'));
+    for (const result of Object.values(views)) assert.equal(result.positions?.[0].address, 'confirmed');
+    await show('w', 'pool');
+    await act(async () => { views.pool.retry(); views.pool.retry(); });
+    assert.equal(requests.length, 3);
+    await act(async () => requests[2].respond(200));
+    assert.equal(details(), 2);
+    await show('w');
+    assert.equal(subscribers.size, 0);
+    await show('w', 'pool');
+    assert.equal(views.pool.positions?.length, undefined);
+    assert.equal(requests.length, 4);
+  } finally {
+    await unmount();
+  }
+  assert.equal(requests[3].signal.aborted, true);
+});
+
+test('wallet switches isolate held data and ignore late replies, disconnect drops subscriptions', async () => {
+  const { views, show, requests, subscribers, unmount } = sharedFeed();
+  await show('first', 'pool');
+  try {
+    await act(async () => requests[0].respond(200, 'old'));
+    await act(async () => views.pool.retry());
+    await show('second', 'pool');
+    assert.equal(views.pool.positions?.length, undefined);
+    assert.equal(requests[1].signal.aborted, true);
+    assert.equal(requests[2].wallet, 'second');
+    await act(async () => requests[2].respond(200, 'new'));
+    await act(async () => requests[1].respond(200, 'late'));
+    assert.equal(views.pool.positions?.[0].address, 'new');
+    await show(null, 'pool');
+    assert.equal(views.pool.positions?.length, undefined);
+    assert.equal(views.pool.loading, false);
+    assert.equal(subscribers.size, 0);
+  } finally {
+    await unmount();
+  }
+});
+
+test('an initial 502 stays loading through one shared retry, then succeeds or shows failure', async () => {
+  for (const status of [200, 502]) {
+    const { views, show, requests, timers, unmount } = sharedFeed();
+    await show('w', 'discovery');
+    try {
+      await act(async () => requests[0].respond(502));
+      await show('w', 'discovery', 'list');
+      assert.equal(views.list.loading, true);
+      assert.equal(views.list.positions?.length, undefined);
+      assert.equal(views.list.error, null);
+      assert.equal(requests.length, 1);
+      const fire = timers.get(positionRefreshDelays[0])!;
+      timers.clear();
+      await act(async () => fire());
+      assert.equal(views.list.loading, true);
+      await act(async () => requests[1].respond(status));
+      assert.equal(views.list.loading, false);
+      assert.equal(views.list.positions?.length, status === 200 ? 1 : undefined);
+      assert.equal(views.list.error, status === 200 ? null : 'Gateway unavailable');
+      assert.equal(requests.length, 2);
+      assert.equal(timers.size, 0);
+    } finally {
+      await unmount();
+    }
+  }
+});
+
+test('opening the list during a failed refresh cannot replace a pending retry with cached rows', async () => {
+  const { views, show, requests, timers, unmount } = sharedFeed();
+  await show('w', 'discovery');
+  try {
+    await act(async () => requests[0].respond(200, 'old'));
+    await act(async () => views.discovery.retry());
+    await act(async () => requests[1].respond(502));
+    await show('w', 'discovery', 'list');
+    assert.equal(views.list.positions?.[0].address, 'old');
+    assert.equal(views.list.loading, true);
+    const fire = timers.get(positionRefreshDelays[0])!;
+    timers.clear();
+    await act(async () => fire());
+    await act(async () => requests[2].respond(200, 'new'));
+    assert.equal(views.list.positions?.[0].address, 'new');
+    assert.equal(views.list.loading, false);
+  } finally {
+    await unmount();
+  }
+});
+
+test('enriching a held wallet summary verifies direct pool rows only, without a second wallet request', async () => {
+  let time = 0;
+  const sync = createPositionSync(() => time);
+  const opened = { ...before, address: 'new' };
+  sync.created({ wallet: 'w', pool: 'p', address: opened.address }, 'pool', reviewed);
+  sync.managed('w', { ...before, balances: undefined }, 'add');
+  const { views, show, requests, unmount } = sharedFeed(sync, rows => [...rows, opened]);
+  await show('w', 'discovery');
+  try {
+    await act(async () => requests[0].respond(200));
+    // A held row does not become a fresh observation when a receipt ages out.
+    time = 120_001;
+    await show('w', 'discovery', 'list');
+    assert.equal(requests.length, 1);
+    assert.equal(views.list.positions?.find(row => row.address === before.address)?.syncing?.action, 'add');
+    assert.equal(views.list.positions?.find(row => row.address === opened.address), opened);
+    await show('w', 'discovery');
+    await act(async () => views.discovery.retry());
+    await act(async () => requests[1].respond(200));
+    // The wallet index still omits the position. A later lagging feed must
+    // retain the actual pool balances instead of reverting to a placeholder.
+    assert.equal(views.discovery.positions?.find(row => row.address === opened.address), opened);
+    time += 120_001;
+    assert.equal(sync.portfolio('w', null, []).visible.find(row => row.address === opened.address)?.syncing?.action, 'opened');
+  } finally {
+    await unmount();
   }
 });

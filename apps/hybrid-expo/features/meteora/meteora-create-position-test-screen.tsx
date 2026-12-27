@@ -98,6 +98,12 @@ function fixtureAdapter(scenario: Scenario, counter: () => void, movement: Meteo
           amountXAtomic: fixtureDecimalToAtomic(requiredAmountX, context.pool.tokenX.decimals),
           amountYAtomic: fixtureDecimalToAtomic(requiredAmountY, context.pool.tokenY.decimals), strategy: draft.strategy,
         }),
+        liquiditySlippageBps: 50,
+        reviewedCosts: scenario === 'cost-error' ? undefined : {
+          complete: true, transactionCount: 1, positionRentLamports: '57406080',
+          positionReallocRentLamports: '0', binArrayRentLamports: '0', bitmapExtensionRentLamports: '0',
+          tokenAccountRentLamports: '0', maximumNetworkFeeLamports: '50000',
+        },
         costs: scenario === 'cost-error'
           ? [{ label: 'Native cost estimate', value: 'Unavailable' }]
           : [...FIXTURE_COSTS],

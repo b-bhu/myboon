@@ -58,11 +58,13 @@ export interface MeteoraPendingStorage {
   removeItem(key: string): Promise<void>;
 }
 
+type PendingKey = Pick<MeteoraPendingExecution, 'intentId' | 'walletAddress' | 'network'>;
+
 export interface MeteoraPendingStore {
-  get(intentId: string): Promise<MeteoraPendingExecution | null>;
-  list(): Promise<MeteoraPendingExecution[]>;
+  get(key: PendingKey): Promise<MeteoraPendingExecution | null>;
+  list(walletAddress: string, network: MeteoraExecutionNetwork): Promise<MeteoraPendingExecution[]>;
   save(pending: MeteoraPendingExecution): Promise<void>;
-  remove(intentId: string): Promise<void>;
+  remove(key: PendingKey): Promise<void>;
   findActive(
     walletAddress: string,
     network: MeteoraExecutionNetwork,
@@ -387,75 +389,111 @@ export function createMemoryMeteoraPendingStorage(): MeteoraPendingStorage {
   };
 }
 
-// Native create and management controllers share this index across stores.
+// Only a complete receipt tied to one resource can narrow the wallet lock.
+// Prepared, unknown, partial, and unidentifiable transactions stay wallet-wide.
+export function isPositionSyncOnly(entry: MeteoraPendingExecution): boolean {
+  return entry.status === 'confirmed_syncing' && !!entry.resourceAddress?.trim()
+    && entry.steps.length === entry.totalSteps && entry.totalSteps > 0
+    && entry.steps.every(step => step.status === 'confirmed' && !!step.signature.trim())
+    && new Set(entry.steps.map(step => step.signature)).size === entry.totalSteps;
+}
+
+// AsyncStorage doesn't provide a read-modify-write primitive. Serialize the
+// short storage operations across controllers, never the RPCs or wallet calls.
 let writes = Promise.resolve();
-function serializeWrite(operation: () => Promise<void>) {
+function serialize<T>(operation: () => Promise<T>) {
   const next = writes.then(operation);
-  writes = next.catch(() => {});
+  writes = next.then(() => {}, () => {});
   return next;
+}
+
+function scopeKey(walletAddress: string, network: MeteoraExecutionNetwork) {
+  return '@myboon/meteora/pending/v2/' + network + '/' + walletAddress.trim();
 }
 
 export function createMeteoraPendingStore(
   storage: MeteoraPendingStorage = createMemoryMeteoraPendingStorage(),
 ): MeteoraPendingStore {
-  async function readIndex(): Promise<string[]> {
-    return parseIndex(await storage.getItem(INDEX_KEY));
+  const unreadable = () => new Error('Cannot read a pending Meteora transaction. Check wallet activity.');
+
+  async function read(key: string): Promise<MeteoraPendingExecution[]> {
+    const raw = await storage.getItem(key);
+    if (raw === null) return [];
+    try {
+      const entries: unknown = JSON.parse(raw);
+      if (!Array.isArray(entries)) throw unreadable();
+      const ids = new Set<string>();
+      return entries.map(value => {
+        const entry = parseMeteoraPendingExecution(value);
+        if (!entry || scopeKey(entry.walletAddress, entry.network) !== key || ids.has(entry.intentId)) throw unreadable();
+        ids.add(entry.intentId);
+        return entry;
+      });
+    } catch { throw unreadable(); }
   }
 
-  async function writeIndex(intentIds: string[]): Promise<void> {
-    await storage.setItem(INDEX_KEY, JSON.stringify([...new Set(intentIds)]));
+  async function write(key: string, entries: MeteoraPendingExecution[]) {
+    if (entries.length) await storage.setItem(key, JSON.stringify(entries));
+    else await storage.removeItem(key);
+  }
+
+  async function migrate() {
+    const ids = parseIndex(await storage.getItem(INDEX_KEY));
+    for (const id of ids) {
+      const raw = await storage.getItem(itemKey(id));
+      if (raw === null) continue; // A completed v1 item may have been removed before its index update.
+      let entry: MeteoraPendingExecution | null;
+      try { entry = parseMeteoraPendingExecution(JSON.parse(raw)); } catch { throw unreadable(); }
+      // An unreadable legacy record has no trustworthy wallet scope. Fail closed.
+      if (!entry || entry.intentId !== id) throw unreadable();
+      if (ACTIVE_PENDING_STATUSES.has(entry.status)) {
+        const key = scopeKey(entry.walletAddress, entry.network);
+        const entries = await read(key);
+        if (!entries.some(item => item.intentId === id)) await write(key, [...entries, entry]);
+      }
+      // Copy first. An interruption before or after deletion can be retried safely.
+      await storage.removeItem(itemKey(id));
+    }
+    if (ids.length) await storage.removeItem(INDEX_KEY);
   }
 
   return {
-    async get(intentId) {
-      const raw = await storage.getItem(itemKey(intentId));
-      // Earlier versions removed completed items before updating the index.
-      if (raw === null) return null;
-      try {
-        const entry = parseMeteoraPendingExecution(JSON.parse(raw));
-        if (entry?.intentId === intentId) return entry;
-      } catch { /* Fail closed below. */ }
-      throw new Error('Cannot read a pending Meteora transaction. Check wallet activity.');
+    async get({ intentId, walletAddress, network }) {
+      return (await this.list(walletAddress, network)).find(item => item.intentId === intentId) ?? null;
     },
 
-    async list() {
-      const intentIds = await readIndex();
-      const entries = await Promise.all(intentIds.map(intentId => this.get(intentId)));
-      return entries
-        .filter((entry): entry is MeteoraPendingExecution => entry !== null)
-        .sort((left, right) => right.updatedAt - left.updatedAt);
+    async list(walletAddress, network) {
+      return serialize(async () => {
+        await migrate();
+        const entries = await read(scopeKey(walletAddress, network));
+        return entries.sort((a, b) => Number(isPositionSyncOnly(a)) - Number(isPositionSyncOnly(b))
+          || b.updatedAt - a.updatedAt);
+      });
     },
 
     async save(pending) {
       const safe = parseMeteoraPendingExecution(pending);
       if (!safe) throw new Error('Refused to persist invalid Meteora pending metadata');
-      return serializeWrite(async () => {
-        await storage.setItem(itemKey(safe.intentId), JSON.stringify(safe));
-        const intentIds = await readIndex();
-        if (!intentIds.includes(safe.intentId)) {
-          await writeIndex([...intentIds, safe.intentId]);
-        }
+      if (!ACTIVE_PENDING_STATUSES.has(safe.status)) return this.remove(safe);
+      return serialize(async () => {
+        await migrate();
+        const key = scopeKey(safe.walletAddress, safe.network);
+        const entries = await read(key);
+        await write(key, [...entries.filter(item => item.intentId !== safe.intentId), safe]);
       });
     },
 
-    async remove(intentId) {
-      return serializeWrite(async () => {
-        await storage.removeItem(itemKey(intentId));
-        const intentIds = await readIndex();
-        if (intentIds.includes(intentId)) {
-          await writeIndex(intentIds.filter((entry) => entry !== intentId));
-        }
+    async remove({ intentId, walletAddress, network }) {
+      return serialize(async () => {
+        await migrate();
+        const key = scopeKey(walletAddress, network);
+        const entries = await read(key);
+        await write(key, entries.filter(item => item.intentId !== intentId));
       });
     },
 
     async findActive(walletAddress, network) {
-      const normalizedWallet = walletAddress.trim();
-      const entries = await this.list();
-      return entries.find((entry) => (
-        entry.network === network
-        && entry.walletAddress === normalizedWallet
-        && ACTIVE_PENDING_STATUSES.has(entry.status)
-      )) ?? null;
+      return (await this.list(walletAddress, network))[0] ?? null;
     },
   };
 }

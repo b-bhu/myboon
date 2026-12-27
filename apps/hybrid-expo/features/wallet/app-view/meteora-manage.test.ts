@@ -407,6 +407,21 @@ describe('address-bound manage estimate', () => {
     fees: { [wrappedSol]: '4000', usdc: '1000012' },
     networkLamports: '5000', rentRequiredLamports: '0', temporaryRentLamports: '100', rentReturnedLamports: '0',
   };
+  it('rejects an unquoted or display-only native Add before any wallet or API access', async () => {
+    const { meteoraPositionActionsAdapter: actions } = await import('@/features/meteora/meteora.position-actions.native');
+    const deposit = {
+      positionAddress: position.address, walletAddress: SOL, poolAddress: position.poolAddress,
+      strategy: 'spot' as const, transactionCount: 1, tokenXAtomic: '1', tokenYAtomic: '0',
+    };
+    // No valid context is required to reject a missing execution estimate.
+    const empty = {} as typeof context;
+    for (const adapter of [actions, actions.forSwipe!()]) {
+      await assert.rejects(adapter.executeAdd(empty, deposit), /Review the deposit again/);
+      await assert.rejects(adapter.executeAdd(empty, {
+        ...deposit, estimate: { ...estimate, displayOnly: true },
+      }), /Review the deposit again/);
+    }
+  });
   it('reviews both deposit sides at exact precision and binds Spot to the original range', async () => {
     const depositContext = { ...context, pool: {
       ...POOL, approvedByMeteora: true,
@@ -423,7 +438,7 @@ describe('address-bound manage estimate', () => {
     let calls = 0;
     const adapter = { prepareAdd: async (_context: unknown, _position: unknown, amounts: unknown) => {
       calls++;
-      assert.deepEqual(amounts, { tokenXAtomic: '1', tokenYAtomic: '1230000', quoteCosts: true });
+      assert.deepEqual(amounts, { tokenXAtomic: '1', tokenYAtomic: '1230000' });
       return prepared;
     } };
     for (const invalid of ['0.0000000001', '-1', '1e3']) {
