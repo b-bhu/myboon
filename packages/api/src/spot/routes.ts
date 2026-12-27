@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
-import { createSpotBalances, type SpotBalances } from './balances.js'
+import { assertSolanaAddress } from '@myboon/shared/spot'
+import { createSpotBalances, swapBalances, type SpotBalances } from './balances.js'
 
 const SOLANA_ADDRESS_PATTERN = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/
 
@@ -17,6 +18,23 @@ export interface SpotRoutesOptions {
 export function createSpotRoutes(options: SpotRoutesOptions = {}): Hono {
   const balancesService = options.balances ?? createSpotBalances({ heliusRpcUrl: options.heliusRpcUrl })
   const routes = new Hono()
+
+  routes.get('/:wallet/swap-balances', async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    const wallet = c.req.param('wallet')
+    try {
+      if (!isPlausibleSolanaAddress(wallet)) throw new Error('Invalid wallet')
+      assertSolanaAddress(wallet, 'wallet')
+    } catch {
+      return c.json({ error: 'Invalid wallet address', code: 'INVALID_ADDRESS' }, 400)
+    }
+
+    try {
+      return c.json(swapBalances(wallet, await balancesService.fetchWalletBalances(wallet)))
+    } catch {
+      return c.json({ error: 'Spot balances unavailable' }, 502)
+    }
+  })
 
   // GET /spot/:wallet/balances — all token balances for the wallet, priced in USD.
   routes.get('/:wallet/balances', async (c) => {
