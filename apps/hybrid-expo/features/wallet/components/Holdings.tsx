@@ -10,7 +10,7 @@ import Motion, {
 import { phoenixCash } from '../phoenix-cash';
 import { assetOwnership, spotProjection } from '../asset-ownership';
 import type { WalletProfileLauncher } from '@/features/perps/profile/launcher';
-import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Pressable, Text, View, StyleSheet } from 'react-native';
 import { SOLANA_MARK_SVG } from './ChainMarks';
 import { SvgXml } from 'react-native-svg';
@@ -82,6 +82,8 @@ type Props = {
   viewport?: number;
   scroll?: SharedValue<number>;
   headingTop?: SharedValue<number>;
+  isCurrent?: () => boolean;
+  onLensChange?: () => void;
   revealRow?: (top: number) => void;
   reset?: boolean;
   resolving?: boolean;
@@ -239,6 +241,8 @@ export function useHoldings(props: Props) {
     return [];
   }
   const reveal = useRef<Id | null>(null);
+  const cancelReveal = useCallback(() => { reveal.current = null; }, []);
+  const canInteract = () => active && props.isCurrent?.() !== false;
   // Describe the scoped summary before sorting the protocol rows by value.
   // The action locks also include detail failures and can't describe freshness.
   const notices: string[] = [];
@@ -388,7 +392,11 @@ export function useHoldings(props: Props) {
           accessibilityLabel={holdingsInView ? 'Return to portfolio overview' : 'Show holdings list'}
           accessibilityState={{ expanded: holdingsInView }}
           style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
-          onPress={onToggle}
+          onPress={() => {
+            if (!canInteract()) return;
+            cancelReveal();
+            onToggle();
+          }}
         >
           <Text
             style={[
@@ -411,8 +419,10 @@ export function useHoldings(props: Props) {
           variant="compact"
           selectedKey={lens}
           onValueChange={(value) => {
-            if (value === 'protocol' || value === 'asset') {
+            if ((value === 'protocol' || value === 'asset') && value !== lens && canInteract()) {
+              cancelReveal();
               profile.release();
+              props.onLensChange?.();
               setLens(value);
               setPage(initialPage);
               pin(null);
@@ -662,6 +672,7 @@ export function useHoldings(props: Props) {
           const open = expanded === id;
           const previews = open ? [] : previewRows(id);
           const toggleRow = () => {
+            if (!canInteract()) return;
             profile.release();
             reveal.current = open ? null : id;
             expand(open ? null : id);
@@ -670,7 +681,7 @@ export function useHoldings(props: Props) {
             <View
               key={id}
               onLayout={(e) => {
-                if (reveal.current === id && open) {
+                if (reveal.current === id && open && canInteract()) {
                   reveal.current = null;
                   props.revealRow?.(e.nativeEvent.layout.y);
                 }
@@ -738,7 +749,7 @@ export function useHoldings(props: Props) {
     </Motion.View>
   );
   return {
-    header, body, assetTray,
+    header, body, assetTray, cancelReveal,
     spotValues: spot?.values,
     spotLocked: stale.has('spot') || refreshing.has('spot') || !!spot?.mismatch || apps?.spot.status !== 'ok',
     clearPin: pinned && highlight && !hidden ? () => pin(null) : undefined,
