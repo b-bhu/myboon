@@ -102,13 +102,10 @@ export function MoveRunSlider({
     );
   const copy = (
     <View style={styles.runCopy}>
-      <Text numberOfLines={2} style={styles.runSmall}>
+      <Text style={styles.runSmall}>
         {small}
       </Text>
       <Text
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.82}
         style={[styles.runStrong, kind === 'failed' && styles.runStrongError]}
       >
         {strong}
@@ -138,17 +135,27 @@ export function MoveRunSlider({
   );
 }
 
-function MoveRunDismiss({ onDismiss }: { onDismiss: () => void }) {
+function MoveRunDismiss({ mover }: { mover: ReturnType<typeof useMoveRun> }) {
+  if (mover.dismissal === 'pending') {
+    return <Text accessibilityLiveRegion="polite" style={styles.runErrorLine}>Dismissing…</Text>;
+  }
   return (
-    <Pressable
-      hitSlop={6}
-      onPress={onDismiss}
-      accessibilityRole="button"
-      accessibilityLabel="Dismiss this move"
-      style={styles.runDismiss}
-    >
-      <Text style={styles.runDismissText}>Dismiss</Text>
-    </Pressable>
+    <>
+      {mover.dismissal === 'failed' && (
+        <Text accessibilityLiveRegion="polite" style={styles.runErrorLine}>
+          Could not dismiss this move. Check device storage and try Dismiss again.
+        </Text>
+      )}
+      <Pressable
+        hitSlop={6}
+        onPress={mover.dismiss}
+        accessibilityRole="button"
+        accessibilityLabel="Dismiss this move"
+        style={styles.runDismiss}
+      >
+        <Text style={styles.runDismissText}>Dismiss</Text>
+      </Pressable>
+    </>
   );
 }
 
@@ -157,6 +164,7 @@ export function MoveRunStatus({ mover, hidden }: { mover: ReturnType<typeof useM
   if (!run) return null;
   const money = moneyLocation(run);
   const sentUnit = currency(run.from);
+  const retry = mover.dismissal === 'pending' ? undefined : mover.retry;
   const failure = run.failedAt != null || run.cancelledAt != null ? moveRunErrorLine(run) : '';
   let sliderBody: ReactNode;
   const total = Math.max(1, run.steps.length);
@@ -183,7 +191,7 @@ export function MoveRunStatus({ mover, hidden }: { mover: ReturnType<typeof useM
         kind="pending"
         small={`Step ${run.unknownAt + 1} of ${total} · checking`}
         strong="Tap to check again"
-        onPress={() => mover.retry()}
+        onPress={retry}
       />
     );
   } else if (needsNewPhoenixHold(run) && (run.failedAt != null || run.cancelledAt != null)) {
@@ -200,7 +208,7 @@ export function MoveRunStatus({ mover, hidden }: { mover: ReturnType<typeof useM
         kind="failed"
         small={`Step ${index + 1} of ${total} ${run.failedAt != null ? 'failed' : 'stopped'}`}
         strong={`Tap to retry step ${index + 1}`}
-        onPress={() => mover.retry()}
+        onPress={retry}
       />
     );
   } else {
@@ -233,17 +241,16 @@ export function MoveRunStatus({ mover, hidden }: { mover: ReturnType<typeof useM
         </Text>
       ) : run.needsOutputReview ? (
         <View style={styles.runMoney}>
-          <Text numberOfLines={2} style={styles.runErrorLine}>
-            Could not verify the amount received. The next step is paused.
+          <Text style={styles.runErrorLine}>
+            Could not verify the amount received. Check {money.where} before moving again.
           </Text>
-          <MoveRunDismiss onDismiss={() => mover.dismiss()} />
         </View>
       ) : run.unknownAt == null && (run.failedAt != null || run.cancelledAt != null) ? (
         // The money line from the run record, and above the slider the
         // stopped line or the step's plain error message — with the Dismiss
         // text button at its right end (#1060).
         <View style={styles.runMoney}>
-          <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={styles.runMoneyLine}>
+          <Text style={styles.runMoneyLine}>
             {'Your '}
             <Text
               style={styles.runReceiptValue}
@@ -251,10 +258,9 @@ export function MoveRunStatus({ mover, hidden }: { mover: ReturnType<typeof useM
             {' is in '}
             <Text style={styles.runReceiptValue}>{money.where}</Text>
           </Text>
-          <Text numberOfLines={2} style={styles.runErrorLine}>
+          <Text style={styles.runErrorLine}>
             {hidden && /\d/.test(failure) ? 'Move paused. Check the affected balance.' : failure}
           </Text>
-          <MoveRunDismiss onDismiss={() => mover.dismiss()} />
         </View>
       ) : run.unknownAt != null && run.nothingToCheck === true ? (
         // The nothing-to-check checking state (#1060): the check tap found
@@ -262,12 +268,18 @@ export function MoveRunStatus({ mover, hidden }: { mover: ReturnType<typeof useM
         // The line replaces the chips; Dismiss clears the dead run and a
         // new move can start.
         <View style={styles.runMoney}>
-          <Text numberOfLines={2} style={styles.runErrorLine}>
+          <Text style={styles.runErrorLine}>
             {NOTHING_TO_CHECK}
           </Text>
-          <MoveRunDismiss onDismiss={() => mover.dismiss()} />
         </View>
       ) : null}
+      {run.unknownAt != null && mover.error && (
+        <Text accessibilityLiveRegion="polite" style={styles.runErrorLine}>{mover.error}</Text>
+      )}
+      {(mover.dismissal || run.needsOutputReview || run.nothingToCheck ||
+        (run.unknownAt == null && (run.failedAt != null || run.cancelledAt != null))) && (
+        <MoveRunDismiss mover={mover} />
+      )}
       {sliderBody}
     </View>
   );
@@ -275,7 +287,7 @@ export function MoveRunStatus({ mover, hidden }: { mover: ReturnType<typeof useM
 
 const styles = StyleSheet.create({
   runSlider: {
-    height: 54,
+    minHeight: 54,
     borderWidth: 1,
     borderColor: color.border,
     borderRadius: 12,

@@ -10,7 +10,7 @@
  * step and on the done reset, which refreshes the wallet summary and balances.
  */
 
-import { useCallback, useState, useEffect, useMemo, useSyncExternalStore, useRef } from 'react';
+import { useCallback, useState, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, useRef } from 'react';
 import { Connection } from '@solana/web3.js';
 import { SOLANA_RPC } from '@/features/perps/pacific.config';
 import { walletBalanceClient } from '@/features/wallet/wallet.balance-client';
@@ -55,8 +55,10 @@ export function useMoveRun({
   solanaAddress,
   wallet,
   poly,
+  canRecover,
   newMoveOnly,
 }: {
+  canRecover: () => boolean;
   newMoveOnly?: () => boolean;
   solanaAddress: string | null;
   wallet: MoveRunWallet;
@@ -154,20 +156,34 @@ export function useMoveRun({
     });
   }, [newMoveOnly, gate, currentSession]);
 
+  // A run is mutable. Each publication gets a new snapshot, even when a
+  // check turns into a retry on the same step. Retire handlers on blur too.
+  const controls = useMemo(() => ({
+    snapshot, currentSession, canRecover, solanaAddress, deposit: poly.depositWalletAddress, newMoveOnly,
+  }), [snapshot, currentSession, canRecover, solanaAddress, poly.depositWalletAddress, newMoveOnly]);
+  const liveControls = useRef<typeof controls | null>(null);
+  useLayoutEffect(() => {
+    if (controls.currentSession) liveControls.current = controls;
+    return () => { liveControls.current = null; };
+  }, [controls]);
+
+  const current = useCallback(() => (
+    liveControls.current === controls && moveRunSnapshot() === controls.snapshot && controls.canRecover()
+  ), [controls]);
   const retry = useCallback(() => {
-    if (newMoveOnly) return;
+    if (newMoveOnly || !current()) return;
     void retryMoveRun(contextRef.current).catch((error) => {
       console.warn('[move][run] failed to retry:', error);
     });
-  }, [newMoveOnly]);
+  }, [current, newMoveOnly]);
 
-  // The Dismiss tap (#1060) and the done reset: the store clears the run and
-  // removes its saved record; a failure to remove lands in the console only.
+  // A timer and an explicit Dismiss both belong to the displayed receipt.
   const dismiss = useCallback(() => {
-    void dismissMoveRun().catch((error) => {
-      console.warn('[move][run] failed to dismiss:', error);
-    });
-  }, []);
+    if (!current()) return;
+    if (controls.snapshot.run?.solanaOwner !== controls.solanaAddress) return;
+    if (controls.newMoveOnly && controls.snapshot.phase !== 'done') return;
+    void dismissMoveRun();
+  }, [controls, current]);
 
   const state = snapshotForWallet(snapshot, context?.solanaAddress ?? null);
   const recovery = state.run && (
@@ -178,13 +194,14 @@ export function useMoveRun({
     profileGate: newMoveOnly && recovery ? 'blocked' : gate,
     run: state.run,
     phase: state.phase as MoveRunPhase,
+    dismissal: state.dismissal,
     error: state.error,
     feesUsd: state.feesUsd,
     ranMs: state.ranMs,
     doneAt: state.doneAt,
     refreshTick: state.refreshTick,
     start,
-    restore,
+    restore: () => { if (current()) restore(); },
     retry,
     dismiss,
   };

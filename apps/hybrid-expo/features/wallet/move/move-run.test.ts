@@ -837,6 +837,80 @@ describe('the app reload', () => {
     // The reopened run shows the leg's message, not the generic fallback.
     assert.equal(moveRunErrorLine(run), 'Deposit failed');
   });
+
+  for (const outcome of ['failedAt', 'cancelledAt'] as const) {
+    it(`restores ${outcome} after a withdrawal as paused and dismisses only the displayed run`, async () => {
+      for (const runningStep of [1, null]) {
+        resetMoveRunStateForTests();
+        const run: MoveRun = {
+          ...interrupted(), from: polyPlace, to: solPlace, amountUi: 10, completed: 1,
+          steps: [
+            { kind: 'withdraw', app: 'polymarket', name: 'Withdraw' },
+            { kind: 'swap', fromSymbol: 'USDC', toSymbol: 'SOL', name: 'Swap' },
+          ],
+          stepResults: ['tx', ''], heldAmountUi: 9.9, heldSymbol: 'USDC', runningStep,
+          [outcome]: 1, failedMessage: outcome === 'failedAt' ? 'Swap failed' : undefined,
+        };
+        const other = { ...run, solanaOwner: 'B', id: 'other' };
+        disk.set(RUNS_STORE, JSON.stringify([run, other]));
+        const wallet = context(async () => assert.fail('unexpected balance read'));
+        await ensureMoveRunsLoaded(wallet);
+        const snapshot = moveRunSnapshot();
+        assert.equal(snapshot.phase, 'failed');
+        assert.ok(snapshot.run);
+        assert.equal(snapshot.run[outcome], 1);
+        assert.deepEqual(snapshot.run.stepResults, ['tx', '']);
+        assert.deepEqual(moneyLocation(snapshot.run), { where: 'your Solana wallet', amountUi: 9.9, symbol: 'USDC' });
+        assert.match(moveRunErrorLine(snapshot.run), outcome === 'failedAt' ? /Swap failed/ : /cancelled/);
+        await Promise.all([dismissMoveRun(), dismissMoveRun()]);
+        assert.equal(moveRunSnapshot().refreshTick, 1);
+        assert.equal(moveRunSnapshot().phase, 'ready');
+        assert.deepEqual(JSON.parse(disk.get(RUNS_STORE)!), [JSON.parse(JSON.stringify(other))]);
+        resetMoveRunStateForTests();
+        await ensureMoveRunsLoaded(wallet);
+        assert.equal(moveRunSnapshot().run, null);
+      }
+    });
+  }
+
+  it('retries only the deposit using the verified USDC delta or retains output review through reload', async () => {
+    for (const matches of [true, false]) {
+      resetMoveRunStateForTests();
+      const run = interrupted();
+      run.to = polyPlace;
+      run.steps[1] = { kind: 'deposit', app: 'polymarket', name: 'Deposit' };
+      Object.assign(run, { completed: 1, runningStep: 1, failedAt: 1, heldAmountUi: 44, heldSymbol: 'USDC' });
+      disk.set(RUNS_STORE, JSON.stringify([run]));
+      const wallet = context(async () => new Map([[USDC_MINT, 999]]));
+      wallet.connection.getParsedTransaction = async () => usdcReceipt(matches ? 'sig' : 'wrong', 4.125);
+      const amounts: string[] = [];
+      const deps: MoveRunDependencies = {
+        runSwapStep: async () => assert.fail('must not repeat the swap'),
+        depositSolanaToPolymarket: async input => {
+          amounts.push(input.amountAtomic);
+          return { signature: 'settled' };
+        },
+      };
+      await ensureMoveRunsLoaded(wallet, deps);
+      await Promise.all([retryMoveRun(wallet, deps), retryMoveRun(wallet, deps)]);
+      await waitFor(() => moveRunSnapshot().phase === (matches ? 'done' : 'failed'), 'receipt decision');
+      assert.deepEqual(amounts, matches ? ['4125000'] : []);
+      if (matches) {
+        await ensureMoveRunsLoaded(wallet, deps);
+        await dismissMoveRun();
+        assert.equal(moveRunSnapshot().phase, 'ready');
+      } else {
+        resetMoveRunStateForTests();
+        await ensureMoveRunsLoaded(wallet, deps);
+        assert.equal(moveRunSnapshot().run?.needsOutputReview, true);
+        assert.equal(moveRunSnapshot().run?.unknownAt, null);
+        await retryMoveRun(wallet, deps);
+        await dismissMoveRun();
+        assert.equal(moveRunSnapshot().run, null);
+        assert.deepEqual(amounts, []);
+      }
+    }
+  });
 });
 
 describe('real balance reads (#1059)', () => {
