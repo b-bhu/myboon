@@ -85,7 +85,7 @@ export const PhoenixPositionsTab = memo(function PhoenixPositionsTab({
       <View style={styles.legend}>
         <View style={styles.legendItem}>
           <View style={styles.legendBox} />
-          <Text style={styles.legendText}>Happens here</Text>
+          <Text style={styles.legendText}>{venue === 'phoenix' ? 'Opens Profile' : 'Happens here'}</Text>
         </View>
         <View style={styles.legendItem}>
           <Text style={styles.legendArrow}>{'↗'}</Text>
@@ -161,13 +161,13 @@ function PerpPositionCard({
         </View>
       )}
 
-      {/* Mock ".pc-f": Edit TP/SL (opens the sheet, #851) and the leave row. */}
+      {/* Mock ".pc-f": Edit TP/SL (opens Profile) and the leave row. */}
       <View style={styles.footer}>
         {venue === 'phoenix' ? (
           <Pressable
             onPress={onEdit}
             accessibilityRole="button"
-            accessibilityLabel="Edit TP/SL"
+            accessibilityLabel="Edit TP/SL in Phoenix Profile"
             style={({ pressed }) => [styles.action, pressed && styles.pressed]}
           >
             <Text style={styles.actionText}>{'Edit TP/SL'}</Text>

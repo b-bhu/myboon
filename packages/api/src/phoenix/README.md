@@ -29,6 +29,16 @@ See [Profile reads](./PROFILE.md) for the V2 dollar P&L and unified history endp
 6. For orders and transfers the client signs and sends the exact compiled transaction directly. Do not replace blockhash or reassemble an expired bundle. GET /accounts/{authority}?signature={signature} to reconcile. A finalized matching message clears its reservation after a sufficiently recent snapshot. On timeout, cancellation or restart, consult pending and the last known signature. If no signature exists, wait for expiry and re-read state before building again. An expired draft does not prove execution failed.
 7. A fresh child is registered, synced, funded and traded atomically. A failed transaction rolls back those instructions. After a partial fill or cancel, refresh positions, exits, orders and collateral. Keep the child while exposure remains. A full reduce-only close appends the conditional child sweep. If funds remain after the last order is canceled, wait for the crank or request sweep after checking idle status. Do not repeat a completed transfer.
 
+## SDK execution and TP/SL recovery
+
+V2 uses Rise 0.16.2 order flows with the reviewed subaccount, lots, limit ticks and minimum fill. A protected market entry adds the fixed-size conditional in the same transaction. A protected limit uses the linked order flow. An isolated market close uses the close-and-sweep flow. A sweep can leave collateral behind while the account is still in use. Wallet Move and V2 share cross collateral builders and withdrawal checks, while Wallet retains its own signing workflow.
+
+GET /accounts/{authority}/exit-setup/{index} is a read-only rent estimate for the derived conditional collection. It neither asserts an active position nor reserves an intent. When the collection is missing, the SDK creation instruction determines the rent size. Setup failures log the stage, elapsed time, subaccount index, minimum slot when present, and sanitized cause. EXIT_SETUP_COLLECTION_UNAVAILABLE indicates a failed collection read or decode. EXIT_SETUP_RENT_UNAVAILABLE indicates a rent RPC failure. A failed estimate must never be treated as zero rent.
+
+POST /exits still checks the latest trader snapshot, position sequence, signed lots, active legs and exact rent before preparing a transaction. A minimum-context-slot error gets one read retry at the same slot floor. A changed sequence requires a new user decision even when direction, size, entry and existing triggers match. An edit replaces validated whole-position protection atomically. Partial or linked exits require their own cancellation path.
+
+The mobile profile stores the signature and expected outcome before broadcasting an exit or cancellation. On return it checks that signature and the actual position or order. A confirmed transaction alone does not establish active protection. Reconciliation never rebroadcasts.
+
 ## Risk and execution semantics
 
 - All quote metrics are USD except labeled USDC amounts. Gross leverage is absolute mark exposure divided by equity. Margin utilization is initial margin divided by effective collateral. Available trading margin is positive remaining effective collateral after initial margin. Withdrawal uses the venue’s separate withdrawableQuoteCollateral. Missing values stay null. Aggregated equity sums account portfolio values once.

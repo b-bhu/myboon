@@ -3,7 +3,7 @@ import { createSolanaRpc } from '@solana/kit'
 import type { RegisterIxInstruction } from '@ellipsis-labs/rise'
 import { compile, wire } from './onboarding.js'
 import { check, IntentError, discover, registeredBuilder } from './accounts.js'
-import { foundation, checkWithdrawal, simulateIntent } from './foundation.js'
+import { foundation, crossFunds, simulateIntent } from './foundation.js'
 import { Hono } from 'hono'
 import { OrderFlags } from '@ellipsis-labs/rise'
 import {
@@ -555,64 +555,44 @@ export function createPhoenixRoutes(options: PhoenixRoutesOptions): Hono {
     }
   })
 
-  // POST /perps/phoenix/tx/deposit
-  phoenixRoutes.post('/tx/deposit', async (c) => {
-    const parsed = await readJsonRecord(c)
-    if ('response' in parsed) return parsed.response
-
-    const builder = parseTransferBuilderInput(parsed.body)
-    if (builder.response) return builder.response
-
-    try {
-      if (builder.input.traderPdaIndex || builder.input.traderSubaccountIndex)
+  // Legacy Wallet Move still signs a bundle locally. Share preparation with V2
+  // and retain the withdrawal queue probe before handing off the instructions.
+  for (const action of ['deposit', 'withdraw'] as const) {
+    const endpoint = '/tx/' + action
+    phoenixRoutes.post(endpoint, async (c) => {
+      const parsed = await readJsonRecord(c)
+      if ('response' in parsed) return parsed.response
+      const { input, response } = parseTransferBuilderInput(parsed.body)
+      if (response) return response
+      if (input.traderPdaIndex || input.traderSubaccountIndex)
         return c.json({ code: 'USE_V2_TRANSFER' }, 422)
-      const state = await discover(upstream, String(builder.input.authority))
-      const cross = 'accounts' in state ? state.accounts.find((a) => a.subaccountIndex === 0) : null
-      if (!cross || state.status !== 'ready') return c.json({ code: 'TRADER_NOT_READY' }, 409)
-      const raw = await upstream.getSdkClient().ixs.buildDepositIxs(builder.input as never)
-      return c.json(sdkInstructionBuilderResponse('deposit', '/tx/deposit', raw))
-    } catch (err) {
-      console.error('[api] Phoenix deposit builder unavailable:', err instanceof Error ? err.message : err)
-      return c.json(upstreamErrorPayload(err, 'Phoenix deposit builder unavailable'), upstreamProxyStatusCode(err))
-    }
-  })
-
-  // POST /perps/phoenix/tx/withdraw
-  phoenixRoutes.post('/tx/withdraw', async (c) => {
-    const parsed = await readJsonRecord(c)
-    if ('response' in parsed) return parsed.response
-
-    const builder = parseTransferBuilderInput(parsed.body)
-    if (builder.response) return builder.response
-
-    try {
-      if (builder.input.traderPdaIndex || builder.input.traderSubaccountIndex)
-        return c.json({ code: 'USE_V2_TRANSFER' }, 422)
-      const state = await discover(upstream, String(builder.input.authority))
-      const cross = 'accounts' in state ? state.accounts.find((a) => a.subaccountIndex === 0) : null
-      if (!cross || state.status !== 'ready') return c.json({ code: 'TRADER_NOT_READY' }, 409)
-      check('accounts' in state, 'TRADER_NOT_READY', 409)
-      checkWithdrawal(state, builder.input.amount as bigint)
-      const raw = await upstream.getSdkClient().ixs.buildWithdrawIxs(builder.input as never)
-      const bundle = sdkInstructionBuilderResponse('withdraw', '/tx/withdraw', raw)
-      const rpc = createSolanaRpc(upstream.config.rpcUrl)
-      const lifetime = (await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send()).value
-      await simulateIntent(
-        rpc,
-        wire(compile(state.authority, bundle.instructions as RegisterIxInstruction[], lifetime)),
-        state.slot,
-        true,
-      )
-      return c.json(bundle)
-    } catch (err) {
-      if (err instanceof IntentError) return c.json({ code: err.code }, err.status)
-      console.error('[api] Phoenix withdraw builder unavailable:', err instanceof Error ? err.message : err)
-      return c.json(
-        upstreamErrorPayload(err, 'Phoenix withdraw builder unavailable'),
-        upstreamProxyStatusCode(err),
-      )
-    }
-  })
+      try {
+        const state = await discover(upstream, String(input.authority))
+        check('accounts' in state, 'TRADER_NOT_READY', 409)
+        const raw = await crossFunds(upstream, state, action, input.amount as bigint, {
+          feePayer: asNonEmptyString(input.feePayer) ?? undefined,
+          permissionAddress: asNonEmptyString(input.permissionAddress) ?? undefined,
+        })
+        const bundle = sdkInstructionBuilderResponse(action, endpoint, raw)
+        if (action === 'withdraw') {
+          const rpc = createSolanaRpc(upstream.config.rpcUrl)
+          const lifetime = (await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send()).value
+          await simulateIntent(
+            rpc,
+            wire(compile(state.authority, bundle.instructions as RegisterIxInstruction[], lifetime)),
+            state.slot,
+            true,
+          )
+        }
+        return c.json(bundle)
+      } catch (err) {
+        if (err instanceof IntentError) return c.json({ code: err.code }, err.status)
+        const message = 'Phoenix ' + action + ' builder unavailable'
+        console.error('[api]', message, err instanceof Error ? err.message : err)
+        return c.json(upstreamErrorPayload(err, message), upstreamProxyStatusCode(err))
+      }
+    })
+  }
 
   // GET /perps/phoenix/candles?symbol=&interval=&count=&startTime=&endTime=
   phoenixRoutes.get('/candles', async (c) => {
