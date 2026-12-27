@@ -24,7 +24,7 @@ import { AlertSettings } from '@/features/feed/components/feed-notifications';
 import { useBalancePrivacy } from '@/features/wallet/wallet-visibility';
 import { HomeWalletOverview } from '@/features/wallet/HomeWalletOverview';
 import { WalletActivity } from '@/features/wallet/components/WalletActivity';
-import { WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
+import { WalletDialogHost, WalletSecondarySheet } from '@/features/wallet/WalletSecondarySheet';
 import { HomeFeedOverview } from '@/features/home/components/HomeFeedOverview';
 import { HomeNavigation, type HomeDestination } from '@/features/home/components/HomeNavigation';
 import { DormantChainNotice } from '@/features/wallet/components/DormantChainNotice';
@@ -86,6 +86,10 @@ function CompactBalance({
 }
 
 export default function HomeScreen() {
+  return <WalletDialogHost><HomeContent /></WalletDialogHost>;
+}
+
+function HomeContent() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();

@@ -179,6 +179,7 @@ export function SwapComposer({
     };
   }, [inWallet, active, surfaceKey, c.wallet.sessionKey, c.wallet.address, onAmountEntryChange, onSearchChange]);
   const actionHeadingRef = useRef<View>(null);
+  const rateRef = useRef<View>(null);
   const restorePayFocus = useRef(false);
   const gesture = useRef<ReverseGestureController | null>(null);
   const { phase } = c;
@@ -252,7 +253,7 @@ export function SwapComposer({
       if (restorePayFocus.current) payInputRef.current?.focus();
       // findNodeHandle is native-only; web has no accessibility-focus API to call.
       else if (Platform.OS !== 'web') {
-        const handle = findNodeHandle(actionHeadingRef.current);
+        const handle = findNodeHandle(inWallet ? rateRef.current : actionHeadingRef.current);
         if (handle !== null) AccessibilityInfo.setAccessibilityFocus(handle);
       }
       restorePayFocus.current = false;
@@ -484,6 +485,7 @@ export function SwapComposer({
       >
         <Pressable
           accessibilityRole="button"
+          ref={rateRef}
           accessibilityLabel={(c.quoteCurrent && order ? rateText : 'Rate unavailable') + ' · Swap details and slippage settings'}
           disabled={c.interactionBusy}
           style={{ flex:1, minHeight:height<=760?32:39,alignItems:'center',justifyContent:'center' }}
@@ -831,6 +833,7 @@ export function SwapComposer({
       {c.phase === 'confirmed' && c.resultMessage ? <Text accessibilityLiveRegion="polite" style={styles.srStatus}>{c.resultMessage}</Text> : null}
       {comingSoon ? <Text accessibilityLiveRegion="polite" style={styles.feedback}>{comingSoon}</Text> : null}
       <WalletSecondarySheet
+        inWindow={inWallet && surface === 'details'}
         visible={active && (surface !== null || (!inWallet && pickerOpen))}
         title={
           pickerOpen

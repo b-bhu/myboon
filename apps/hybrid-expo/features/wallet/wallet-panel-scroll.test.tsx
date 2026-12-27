@@ -1548,7 +1548,7 @@ test("Home keeps protected Move across deposit resolution and retires it on owne
     "@/features/home/components/HomeFeedOverview": {HomeFeedOverview: "Feed"},
     "@/features/home/components/HomeNavigation": {HomeNavigation: "Navigation"},
     "@/features/wallet/HomeWalletOverview": { HomeWalletOverview: l.Overview },
-    "@/features/wallet/WalletSecondarySheet": {WalletSecondarySheet: "Sheet"},
+    "@/features/wallet/WalletSecondarySheet": {WalletDialogHost: React.Fragment, WalletSecondarySheet: "Sheet"},
     "@/features/wallet/wallet-visibility": {useBalancePrivacy: () => [false, () => {}]},
     "@/features/wallet/dormantBalance": {findFundedDormantChains: () => [], observeChains: () => []},
     "@/features/wallet/wallet-summary-evm": require("./wallet-summary-evm"),
