@@ -14,7 +14,7 @@ import {
 } from 'react-native';
 import { useState, useRef, useEffect } from 'react';
 import { useWindowDimensions } from 'react-native';
-import { AmountInput, AmountKeypad, WalletDigits, type AmountInputHandle } from '@/components/ui/AmountInput';
+import { AmountInput, WalletDigits, type AmountInputHandle } from '@/components/ui/AmountInput';
 import Motion, {
   Easing,
   type EntryAnimationsValues,
@@ -25,6 +25,7 @@ import Motion, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { WalletAmountForm, walletRowHeight } from '@/features/wallet/components/WalletAmountForm';
 import StretchSlider from '@/components/ui/StretchSlider';
 import { parseUiAmountToAtomic, sanitizeAmountInput } from '@/features/swap/swap.math';
 import { amountFontSize, formatBalance } from '@/features/swap/swap.display';
@@ -194,7 +195,7 @@ export function AssetSwap({
   const scope = JSON.stringify([sizingSession, inputToken.address, outputToken.address, eligibleBalanceAtomic]);
   const rotation = useSharedValue(0);
   const offset = useSharedValue(0);
-  const rowHeight = amountFocused && height <= 610 ? 74 : height <= 760 ? 80 : 93;
+  const rowHeight = walletRowHeight(height, amountFocused);
   const pillNodes = useRef<Partial<Record<SwapSide, View | null>>>({});
   const up = useAnimatedStyle(() => {
     const arc = 4 * offset.value * (1 - offset.value);
@@ -333,16 +334,7 @@ export function AssetSwap({
       const equivalent =
         isPay && dollars !== undefined ? (amount || '0') + ' SOL' : fiatText || (!amount ? '$0.00' : '—');
       return (
-        <View
-          style={{
-            minHeight: rowHeight,
-            paddingHorizontal: narrow ? 10 : short ? 12 : 15,
-            paddingVertical: short ? 5 : 9,
-            flexDirection: 'row',
-            gap: 12,
-            alignItems: 'center',
-          }}
-        >
+        <>
           <View style={{ flex: 1 }}>
             <Text style={{ fontSize: 12, color: color.dim, includeFontPadding: false }}>
               {isPay ? (dollars !== undefined ? 'Pay · USD' : 'Pay') : 'Receive'} {isPay ? payTag : null}
@@ -470,7 +462,7 @@ export function AssetSwap({
               {receiveWait ? 'Balance updating' : maskBalance ? '••••' : projectedBalance || '—'}
             </Text>
           </View>
-        </View>
+        </>
       );
     }
     return (
@@ -588,45 +580,42 @@ export function AssetSwap({
 
   if (fixed)
     return (
-      <>
-        <View
-          onLayout={(e) => {
-            const form = e.nativeEvent.layout.width;
-            setContainerWidth(form + (windowWidth <= 355 ? 22 : 34));
-          }}
-          style={{ backgroundColor: color.navy, borderRadius: 17 }}
-        >
-          {renderCard('input', inputToken, inputUsd, inputBalance, inputLocked)}
-          {renderCard('output', outputToken, outputUsd, outputBalance, outputLocked)}
-          <View
-            pointerEvents="box-none"
-            style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center' }}
+      <WalletAmountForm
+        onPairLayout={(e) => {
+          const form = e.nativeEvent.layout.width;
+          setContainerWidth(form + (windowWidth <= 355 ? 22 : 34));
+        }}
+        rowStyle={{
+          minHeight: rowHeight,
+          gap: 12,
+          paddingVertical: height <= 760 ? 5 : 9,
+          ...(width <= 355 && { paddingHorizontal: 10 }),
+        }}
+        first={renderCard('input', inputToken, inputUsd, inputBalance, inputLocked)}
+        second={renderCard('output', outputToken, outputUsd, outputBalance, outputLocked)}
+        divider={
+          <Pressable
+            disabled={busy || !canReverse || drag}
+            onPress={onReverse}
+            accessibilityRole="button"
+            accessibilityLabel="Reverse pair"
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: 24,
+              borderWidth: 4,
+              borderColor: color.navy,
+              backgroundColor: '#0A4A60',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
           >
-            <View style={{ height: 1, backgroundColor: color.border, width: '100%' }} />
-            <Pressable
-              disabled={busy || !canReverse || drag}
-              onPress={onReverse}
-              accessibilityRole="button"
-              accessibilityLabel="Reverse pair"
-              style={{
-                position: 'absolute',
-                width: 48,
-                height: 48,
-                borderRadius: 24,
-                borderWidth: 4,
-                borderColor: color.navy,
-                backgroundColor: '#0A4A60',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Motion.View style={spin}>
-                <MaterialIcons name="swap-vert" size={22} color={color.gold} />
-              </Motion.View>
-            </Pressable>
-          </View>
-        </View>
-        <View style={{ marginTop: height <= 760 ? 3 : 5 }}>
+            <Motion.View style={spin}>
+              <MaterialIcons name="swap-vert" size={22} color={color.gold} />
+            </Motion.View>
+          </Pressable>
+        }
+        sizing={
           <StretchSlider
             integrated
             maskValue={hidden && !requested}
@@ -663,23 +652,20 @@ export function AssetSwap({
               else onAmount(before.current.amount);
             }}
           />
-        </View>
-        {children}
-        {amountFocused && (
-          <AmountKeypad
-            walletHeight={height}
-            disabled={busy}
-            onKey={(key) => {
-              if (!replaceOnKey.current) return editor.current?.pressKey(key);
-              replaceOnKey.current = false;
-              setSettled('');
-              setChoice(null);
-              onAmount(key === 'backspace' ? '' : key === 'decimal' ? (inputToken.decimals ? '0.' : '') : key);
-            }}
-          />
-        )}
-        {footer}
-      </>
+        }
+        facts={children}
+        editing={amountFocused}
+        disabled={busy}
+        onKey={(key) => {
+          if (busy) return;
+          if (!replaceOnKey.current) return editor.current?.pressKey(key);
+          replaceOnKey.current = false;
+          setSettled('');
+          setChoice(null);
+          onAmount(key === 'backspace' ? '' : key === 'decimal' ? (inputToken.decimals ? '0.' : '') : key);
+        }}
+        primary={footer ? () => footer : undefined}
+      />
     );
   return (
     <View style={[styles.stack]}>
