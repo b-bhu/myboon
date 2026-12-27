@@ -8,15 +8,18 @@ type Visit = {
   link?: RefObject<View | null>;
   pinned: boolean;
   distance?: number;
+  // External position routes leave Portfolio selected while Home is blurred.
+  positionId?: number;
 };
 
 // The scroll view and its content stay mounted behind the venue. Measure the
 // actual button in content coordinates, independent of the drawer's height.
 export function useVenueReturn({
-  controller, venue, pending, scroll, heading, viewport, scrollTo,
+  controller, venue, liquidityExpanded, pending, scroll, heading, viewport, scrollTo,
 }: {
   controller: ReturnType<typeof useWalletController>;
   venue: string | null;
+  liquidityExpanded: boolean;
   pending: boolean;
   scroll: { value: number };
   heading: { value: number };
@@ -26,15 +29,30 @@ export function useVenueReturn({
   const content = useRef<View>(null!);
   const geometry = useRef({ header: 0, height: 0 });
   const visit = useRef<Visit | null>(null);
+  const openingPosition = useRef(false);
   const remeasure = useRef<(() => void) | null>(null);
 
   function open(app: string, tab?: 'orders', link?: Visit['link']) {
     if (!controller.openApp(app, tab)) return;
     visit.current = null;
     if (!link && !tab) return; // Ordinary app entry, including By asset.
+    rememberOrigin(app, link);
+  }
+
+  function openLiquidity(link: RefObject<View | null>, push: () => void) {
+    if (!liquidityExpanded || !controller.current() || controller.routePending ||
+        controller.surface.kind !== 'portfolio') return;
+    controller.profile.openLiquidity(() => {
+      push(); // A rejected push must not install a return target.
+      openingPosition.current = true;
+      rememberOrigin('meteora', link, controller.id);
+    });
+  }
+
+  function rememberOrigin(app: string, link?: Visit['link'], positionId?: number) {
     const offset = scroll.value;
     const pinned = offset >= heading.value - 1;
-    const origin: Visit = { app, pinned, link };
+    const origin: Visit = { app, pinned, link, positionId };
     visit.current = origin;
     const top = offset + (pinned ? geometry.current.header : 0);
     const button = link?.current;
@@ -47,7 +65,7 @@ export function useVenueReturn({
       }
       remeasure.current?.();
     }
-    if (button && content.current) {
+    if (button?.measureLayout && content.current) {
       button.measureLayout(content.current, (_, y, _width, h) => remember(y, h), () => remember(0, 0));
     } else {
       origin.link = undefined;
@@ -55,11 +73,29 @@ export function useVenueReturn({
   }
 
   useLayoutEffect(() => {
+    const { profile, foreground } = controller;
+    // Even if the user dropped the target, cancel the launcher's raw-offset
+    // restore on this pop. Only the measured card owns scrolling and focus.
+    if (openingPosition.current && (!profile.preserve || (foreground && !profile.isOpening()))) {
+      openingPosition.current = false;
+      profile.release();
+      if (!profile.preserve) visit.current = null;
+    }
     const origin = visit.current;
     if (!origin) return;
     const returning = controller.surface.kind === 'portfolio';
-    if (!controller.foreground || controller.replaced || controller.routePending ||
-        (!returning && controller.app !== origin.app)) {
+    if (origin.positionId !== undefined) {
+      if (!liquidityExpanded || controller.id !== origin.positionId || !returning ||
+          (!foreground && !openingPosition.current) ||
+          controller.routePending || controller.replaced || profile.abandoned) {
+        visit.current = null;
+        return;
+      }
+      if (openingPosition.current || pending) return;
+      // A failed or missing first result cannot become a later retry's target.
+      if (!origin.link?.current) origin.link = undefined;
+    } else if (!controller.foreground || controller.replaced || controller.routePending ||
+               (!returning && controller.app !== origin.app)) {
       visit.current = null;
       return;
     }
@@ -80,10 +116,13 @@ export function useVenueReturn({
           focusOrigin(node ?? controller.profile.heading.current);
         }
         const button = origin.link?.current;
-        if (!button || !content.current) return finish(null);
+        if (!button?.measureLayout || !content.current) return finish(null);
         const { header, height } = geometry.current;
         const distance = origin.distance;
-        if (distance === undefined || !height || !header || !viewport) return;
+        if (distance === undefined || !height || !header || !viewport) {
+          if (origin.positionId !== undefined) finish(null);
+          return;
+        }
         button.measureLayout(content.current, (_, y, _width, h) => {
           if (!current() || button !== origin.link?.current) return;
           if (![y, h, header, height, viewport, scroll.value].every(Number.isFinite) ||
@@ -110,7 +149,8 @@ export function useVenueReturn({
   });
 
   return {
-    content, open,
+    content, open, openLiquidity,
+    restoringPosition: () => visit.current?.positionId !== undefined,
     release: useCallback(() => { visit.current = null; }, []),
     layout: (key: 'header' | 'height', size: number) => {
       if (!Number.isFinite(size) || size <= 0) return;
