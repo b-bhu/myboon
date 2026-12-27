@@ -259,6 +259,7 @@ export function AssetSwap({
     token: typeof idle;
     controller?: SwapSizing;
     choice: Choice | null;
+    replaceOnKey: boolean;
     preview?: string;
   } | null>(null);
   const gesture = active.current;
@@ -268,12 +269,17 @@ export function AssetSwap({
   useLayoutEffect(() => {
     live.current = token;
     if (!drag && active.current) {
+      active.current.controller?.finish();
       active.current = null;
       onSizing?.(false);
     }
     return () => { live.current = null; };
   }, [token, drag, onSizing]);
-  useLayoutEffect(() => () => { if (active.current) onSizing?.(false); }, [onSizing]);
+  useLayoutEffect(() => () => {
+    if (!active.current) return;
+    active.current.controller?.finish();
+    onSizing?.(false);
+  }, [onSizing]);
   function validSizing(dragging: boolean) {
     if (disabled || live.current !== token) return false;
     const run = active.current;
@@ -281,6 +287,7 @@ export function AssetSwap({
     return !run && (sizing?.canStart() ?? true);
   }
   function finishSizing() {
+    active.current?.controller?.finish();
     live.current = null;
     active.current = null;
     nextGesture((n) => n + 1);
@@ -690,14 +697,16 @@ export function AssetSwap({
             }))}
             onStart={() => {
               if (!validSizing(false)) return;
-              active.current = { token, controller: sizing?.begin(), choice: requested };
-              replaceOnKey.current = false;
+              active.current = {
+                token, controller: sizing?.begin(), choice: requested, replaceOnKey: replaceOnKey.current,
+              };
               nextGesture((n) => n + 1);
               onSizing?.(true);
             }}
             onChange={(percent) => {
               const run = active.current;
               if (!validSizing(!!run) || !Number.isInteger(percent) || percent < 0 || percent > 100) return;
+              replaceOnKey.current = false;
               if (run?.controller) run.preview = run.controller.preview(percent);
               else onBalancePercent(percent);
               if (hidden) setChoice({ scope, percent });
@@ -711,6 +720,7 @@ export function AssetSwap({
             onCancel={() => {
               const run = active.current;
               if (!run || !validSizing(true)) return;
+              replaceOnKey.current = run.replaceOnKey;
               setChoice(run.choice);
               if (!run.controller) onAmount(run.token.amount);
               else if (run.preview !== undefined) run.controller.restore();

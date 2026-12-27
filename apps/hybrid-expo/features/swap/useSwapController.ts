@@ -252,6 +252,7 @@ function snapshotOrder<T extends SwapOrderResponse>(order: T): T {
 
 export interface SwapSizing {
   current: () => boolean;
+  finish: () => void;
   preview: (percent: number) => string | undefined;
   restore: () => void;
 }
@@ -499,6 +500,7 @@ export function useSwapController({
   // Even an edit to the same text must retire the previous sizing handlers.
   const [, refreshSizing] = useState(0);
   const liveSizing = useRef<object | null>(null);
+  const sizingTurn = useRef<{ owner?: object; revision?: number }>({});
   const focusEpoch = useRef(0);
   const sessionRef = useRef(createSwapSession());
   const preparedWalletRef = useRef<{ address: string; sessionKey?: string } | null>(null);
@@ -2148,18 +2150,29 @@ export function useSwapController({
   const sizingCurrent = (revision: number) => available && mountedRef.current &&
     liveSizing.current === sizingOwner && revision === preparationSequenceRef.current &&
     !tradeInteractionBusy() && !preparingReviewRef.current;
-  const canStart = () => sizingCurrent(draftRevision) && canEdit() && (!usd || fresh());
+  // Claim this draft synchronously, before any preview. Releasing an
+  // untouched drag must not revive the callbacks from before it started.
+  const turn = sizingTurn.current;
+  const claimed = turn.owner === sizingOwner && turn.revision === draftRevision;
+  const canStart = () => !claimed && sizingTurn.current === turn &&
+    sizingCurrent(draftRevision) && canEdit() && (!usd || fresh());
   const begin = (): SwapSizing => {
-    let revision = canStart() ? draftRevision : -1;
-    const current = () => sizingCurrent(revision);
+    const claim = { owner: sizingOwner, revision: draftRevision };
+    if (canStart()) sizingTurn.current = claim;
+    const current = () => sizingTurn.current === claim && sizingCurrent(claim.revision);
     const before = reversal.current;
     return {
       current,
+      finish: () => {
+        if (!current()) return;
+        sizingTurn.current = {};
+        refreshSizing((n) => n + 1);
+      },
       preview: (percent) => {
         if (!current()) return;
         const text = applyPercent(percent);
         // Only previews from this gesture may advance its accepted revision.
-        revision = preparationSequenceRef.current;
+        claim.revision = preparationSequenceRef.current;
         return text;
       },
       restore: () => {

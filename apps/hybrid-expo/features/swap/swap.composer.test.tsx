@@ -586,6 +586,7 @@ test('Wallet sizing retires buttons, controller aliases and adjustments without 
   const s = mountedWallet({ ...h.current });
   t.after(() => s.close());
   const sync = () => s.update({ ...h.current });
+  act(() => s.track().findAllByType('View' as never)[0].props.onLayout({ nativeEvent: { layout: { width: 356 } } }));
   const button = (label: string) => s.track().findByProps({ accessibilityLabel: label }).props.onPress;
   const half = button('50%');
   const usdc = h.current;
@@ -635,6 +636,71 @@ test('Wallet sizing retires buttons, controller aliases and adjustments without 
   await h.run(() => { quarter(); old.onChange(25); sol.balancePercent(25); });
   assert.equal(h.current.quote, quote);
   assert.equal(h.current.amount, '0.24875');
+  assert.equal(h.fixture.calls.sign, 0);
+  assert.equal(h.fixture.calls.execute, 0);
+});
+
+test('Wallet sizing claims the draft before the first preview and releases an untouched drag once', async (t) => {
+  const h = await createControllerFixture({ walletTray: true });
+  t.after(() => h.dispose());
+  const s = mountedWallet({ ...h.current });
+  t.after(() => s.close());
+  const sync = () => s.update({ ...h.current });
+  for (const finish of ['onEnd', 'onCancel']) {
+    const stale = h.current;
+    const drag = s.track().props;
+    await h.run(() => drag.onStart());
+    sync();
+    await h.run((c) => {
+      stale.setBalancePercent(50);
+      stale.balancePercent(75);
+      assert.equal(stale.sizing!.begin().current(), false);
+      assert.equal(c.sizing!.begin().current(), false);
+      c.setBalancePercent(25);
+    });
+    sync();
+    assert.equal(h.current.amount, '');
+    assert.equal(s.find('Reverse pair').props.disabled, true);
+    await h.run(() => { drag[finish](); drag.onChange(75); });
+    sync();
+    assert.equal(h.current.sizing!.canStart(), true);
+    await h.run(() => stale.setBalancePercent(50));
+    assert.equal(h.current.amount, '');
+  }
+  const drag = s.track().props;
+  const old = h.current;
+  await h.run(() => drag.onStart());
+  sync();
+  await h.run(() => old.setBalancePercent(50));
+  await h.run(() => { drag.onChange(25); drag.onEnd(); });
+  sync();
+  assert.equal(h.current.amount, '250');
+  assert.equal(h.current.sizing!.canStart(), true);
+  assert.equal(h.fixture.calls.sign, 0);
+  assert.equal(h.fixture.calls.execute, 0);
+});
+
+test('Wallet sizing cancellation keeps the first keypad key replacing a focused reverse quote', async (t) => {
+  const h = await createControllerFixture({ walletTray: true });
+  t.after(() => h.dispose());
+  await h.run((c) => c.setManualAmount('1.23000'));
+  await h.settle(400);
+  const s = mountedWallet({ ...h.current });
+  t.after(() => s.close());
+  const sync = () => s.update({ ...h.current });
+  act(() => s.pay().props.onFocus());
+  await h.run(() => s.find('Reverse pair').props.onPress());
+  sync();
+  assert.equal(h.current.amount, '0.15');
+  const drag = s.track().props;
+  await h.run(() => { drag.onStart(); drag.onChange(75); });
+  sync();
+  assert.equal(h.current.amount, '2.24625');
+  await h.run(() => drag.onCancel());
+  sync();
+  assert.equal(h.current.amount, '0.15');
+  await h.run(() => s.find('2').props.onPress());
+  assert.equal(h.current.amount, '2');
   assert.equal(h.fixture.calls.sign, 0);
   assert.equal(h.fixture.calls.execute, 0);
 });
@@ -727,6 +793,7 @@ test('Wallet sizing cannot resume across a picker, unavailable balance, blur or 
   sync();
   await account();
   assert.equal(h.current.amount, '');
+  act(() => s.track().findAllByType('View' as never)[0].props.onLayout({ nativeEvent: { layout: { width: 356 } } }));
   const dismissed = s.track().findByProps({ accessibilityLabel: 'Max' }).props.onPress;
   s.close();
   await h.run(() => dismissed());

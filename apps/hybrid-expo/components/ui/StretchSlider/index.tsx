@@ -121,6 +121,7 @@ export default function StretchSlider({
     [integrated, preset, current, disabled, max, min, onEnd, onStart, progress, sendChange, step, swapSizing],
   );
   const swap = !!swapSizing;
+  const landmarks = swap && !travel ? [] : shortcuts;
   const lastStep = useRef<number | undefined>(undefined);
   // Check ownership on JS before changing even the private fill or haptics.
   const swapPan = (event: 'start' | 'move' | 'end' | 'cancel', next?: number) => {
@@ -330,7 +331,7 @@ export default function StretchSlider({
               importantForAccessibility="no-hide-descendants"
               style={{ position: 'absolute', inset: 0 }}
             >
-              {shortcuts.map(({ value: stop, label }) => (
+              {landmarks.map(({ value: stop, label }) => (
                 <View
                   key={label}
                   style={{
@@ -373,7 +374,7 @@ export default function StretchSlider({
             onAccessibilityAction={onAccessibilityAction}
             style={{ width: 76, height: 36 }}
           />
-          {shortcuts.map(({ value: stop, label }) => {
+          {landmarks.map(({ value: stop, label }) => {
             const center = 76 + (travel * stop) / 100;
             return (
               <Pressable

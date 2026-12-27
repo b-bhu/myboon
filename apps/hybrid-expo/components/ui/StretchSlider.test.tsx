@@ -249,7 +249,12 @@ test('Swap preserves precise grip taps, rounds before snapping and leaves zero o
   let tree!: ReturnType<typeof create>;
   act(() => { tree = create(render(14.23)); });
   const detector = () => tree.root.findByType('GestureDetector' as never);
+  // Neither layer of labels may stack at the zero-width origin before layout.
+  assert.equal(tree.root.findAllByType('Pressable' as never).length, 0);
+  assert.equal(tree.root.findAllByType('Text' as never).length, 1);
   act(() => detector().props.children.props.onLayout({ nativeEvent: { layout: { width: 356 } } }));
+  assert.equal(tree.root.findAllByType('Pressable' as never).length, 4);
+  assert.equal(tree.root.findAllByType('Text' as never).length, 9);
   const [pan, tap] = detector().props.gesture;
   const at = (p: number) => ({ x: 76 + (252 * p) / 100 });
   tap.onEnd(at(14), true);
