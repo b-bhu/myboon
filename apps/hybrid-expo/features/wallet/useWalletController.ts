@@ -243,10 +243,12 @@ export function useWalletController({
   }
   function dismiss(assetClose?: () => void, back = false) {
     if (!currentFrame()) return false;
-    if (live.current.surface.kind === 'portfolio') return back && profile.abandonOpening();
-    // A replacement has been accepted, but its handlers have not committed.
-    // Consume hardware Back without forwarding the retired panel's callbacks.
-    if (live.current.id !== id) return back;
+    const atPortfolio = live.current.surface.kind === 'portfolio';
+    // A replacement has been accepted but its handlers have not committed.
+    // LP management clears its asset first. Only a pending push on focused
+    // Home still owns Back after that close. Don't cancel it mid-handoff.
+    if (live.current.id !== id) return back && (!atPortfolio || profile.openingOnHome());
+    if (atPortfolio) return back && profile.abandonOpening();
     const { picker, entry, busy } = live.current;
     if (Keyboard.isVisible() && (back || picker)) Keyboard.dismiss();
     else if (picker || (back && entry)) dismissEntry();

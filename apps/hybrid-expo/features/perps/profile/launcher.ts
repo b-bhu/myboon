@@ -73,6 +73,7 @@ export function useWalletProfileLauncher({
   }, []);
   // A successful push takes ownership immediately, before navigation blurs Home.
   const isOpening = () => pending.current !== null && !blurred.current;
+  const openingOnHome = () => isOpening() && navigation.isFocused();
   const valid = selected && !blocked && (!handoff || (active && isOpening()));
   const preserve = valid && visit?.identity === identity;
 
@@ -152,12 +153,13 @@ export function useWalletProfileLauncher({
     // or refresh on the still-focused Home screen can abandon a pending visit.
     // Never expire a slow push, clear a newer visit, or interrupt a return.
     abandonOpening: () => {
-      if (current.current !== open || !isOpening() || !navigation.isFocused()) return false;
+      if (current.current !== open || !openingOnHome()) return false;
       if (visit && pending.current === visit) setVisit(null);
       return true;
     },
     preserve,
     isOpening,
+    openingOnHome,
     abandoned: !!visit && !preserve,
     release,
     // Late holdings/summary reads can change the scrollable height on return.

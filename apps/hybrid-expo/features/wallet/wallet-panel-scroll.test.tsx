@@ -1452,6 +1452,45 @@ for (const origin of ["profile", "liquidity"]) {
   });
 }
 
+test("Back during LP management handoff belongs to a pending push on focused Home only", () => {
+  const l = mountWallet();
+  const latest = () => l.holdingsRenders.at(-1)!;
+  const asset = () => latest().assetActions as {
+    select: (next: object | null) => void;
+    openLiquidity: (push: () => void) => void;
+  };
+  const opening = () => (latest().profile as { isOpening: () => boolean }).isOpening();
+  l.sourcePanel.tray = {
+    title: "LP", body: null, footer: null, dismiss: () => assert.fail("retired asset dismissed"),
+  };
+  for (const result of ["closed", "rejected", "pending", "navigated"]) {
+    act(() => asset().select({ venue: "meteora", liquidity: true }));
+    assert.equal(l.tray().title, "LP");
+    act(() => {
+      asset().select(null);
+      if (result !== "closed") asset().openLiquidity(() => {
+        if (result === "rejected") throw new Error("navigation unavailable");
+        l.navigation.routes.push({ pathname: "/markets/meteora/positions", params: {} });
+        if (result === "navigated") l.navigation.focused = false;
+      });
+      assert.equal(l.pressBack(), result === "pending", result);
+    });
+    assert.equal(opening(), result === "pending" || result === "navigated");
+    if (result === "pending") l.back();
+    if (result === "navigated") {
+      l.update({ active: false });
+      l.navigation.focused = true;
+      l.update();
+      act(l.flush);
+    }
+    assert.equal(opening(), false);
+    l.back(false);
+  }
+  assert.equal(l.navigation.routes.length, 2);
+  assert.equal(l.scrollCalls.length, 1);
+  l.close();
+});
+
 test("hardware Back during a switch consumes the press without closing the successor", () => {
   const l = mountWallet();
   l.back(false);
