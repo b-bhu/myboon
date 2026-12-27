@@ -1,7 +1,7 @@
 import type { Snapshot } from '../trade/review';
 type Capabilities = { capabilities: { withdrawCollateral?: { immediate: boolean } } };
 type Amount = { ui: string };
-type Trigger = {
+export type Trigger = {
   status: string;
   takeProfitId?: string;
   stopLossId?: string;
@@ -12,6 +12,8 @@ type Trigger = {
     side: string;
     attachedOrderSequenceNumber?: string;
     usePercent?: boolean;
+    percent?: number;
+    maxSizeLots?: string;
     fillableSizeLots?: string;
     filledSizeLots?: string;
   };
@@ -58,6 +60,7 @@ export type Child = Omit<Snapshot['accounts'][number], 'orders' | 'positions'> &
 };
 export type Account = Pick<Snapshot, 'version' | 'authority' | 'head' | 'traderPdaIndex' | 'pending'> & {
   slot?: number;
+  slotIndex?: number;
   status: 'ready' | 'restricted' | 'activation_required' | 'unregistered';
   accounts?: Child[];
   equityUsd?: number | null;

@@ -7,13 +7,17 @@ import { validMint } from '../coingecko/market-reads.js';
 import { readLedger, mergeEvents } from './wallet-history.js';
 import { asset, native, trader } from './value-history.js';
 import { helius, json, iso, type Query } from './source-history.js';
+import { phoenixCollateral } from './phoenix-collateral.js';
 
 type Row = Record<string, any>;
+type PhoenixStream = 'cash' | 'trades';
 type Cursor = {
   history?: string | null;
   transfers?: string | null;
   trades?: string | null;
   cash?: string | null;
+  checkpoints?: Partial<Record<PhoenixStream, { page: number; token: string }>>;
+  gaps?: string[];
   pool?: number;
   page?: number;
   position?: number;
@@ -55,7 +59,34 @@ function pagination(p: Row, prior: string | undefined | null, gaps: string[]) {
   }
   return next;
 }
-export function spotEvents(r: Row, wallet: string, transfer: boolean, gaps: string[]): Event[] {
+
+// Helius history returns integer lamports, unlike balanceChanges.amount.
+// Its documented fractional SOL example is valid only down to whole lamports.
+function historyFeeLamports(value: unknown): bigint | null {
+  if (typeof value === 'number') {
+    if (Number.isSafeInteger(value)) return value >= 0 ? BigInt(value) : null;
+    if (!(value >= 1e-9 && value < 1)) return null;
+    // JS stringifies small numbers such as one lamport as 1e-9. Expand
+    // that decimal exactly, without accepting exponents in provider strings.
+    const [digits, exponent] = String(value).split('e-');
+    value = exponent ? '0.' + '0'.repeat(Number(exponent) - 1) + digits.replace('.', '') : digits;
+  }
+  if (typeof value !== 'string' || value.length > 64) return null;
+  if (/^\d+$/.test(value)) {
+    const lamports = BigInt(value);
+    return lamports <= 0xffff_ffff_ffff_ffffn ? lamports : null;
+  }
+  const fraction = /^0+\.(\d{1,9})0*$/.exec(value);
+  return fraction ? BigInt(fraction[1].padEnd(9, '0')) : null;
+}
+
+export function spotEvents(
+  r: Row,
+  wallet: string,
+  transfer: boolean,
+  gaps: string[],
+  feeEvidence?: Map<string, bigint | null>,
+): Event[] {
   const tx = id(r.signature);
   if (
     !tx ||
@@ -105,12 +136,24 @@ export function spotEvents(r: Row, wallet: string, transfer: boolean, gaps: stri
   }
   if (legs.length) events.push({ ...base, id: tx + ':net', kind: 'unknown', legs });
   else gaps.push('Incomplete balance changes');
-  const fee = r.feePayer === wallet && r.fee > 0 && leg(asset(native), r.fee, 9, true);
-  if (fee) events.push({ ...base, id: tx + ':fee', kind: 'fee', legs: [fee] });
+  if (r.feePayer) {
+    const feeId = tx + ':fee';
+    const lamports = r.feePayer === wallet ? historyFeeLamports(r.fee) : 0n;
+    const prior = feeEvidence?.get(feeId);
+    // Once observations disagree, no later duplicate can restore the charge.
+    const agreed = prior === undefined || prior === lamports ? lamports : null;
+    feeEvidence?.set(feeId, agreed);
+    if (agreed === null) gaps.push('Network fee unavailable');
+    else if (agreed > 0n) {
+      const fee = { assetKey: asset(native), deltaRaw: String(-agreed), decimals: 9 };
+      events.push({ ...base, id: feeId, kind: 'fee', legs: [fee] });
+    }
+  }
   return events;
 }
 async function spot(q: Query, pos: Cursor, gaps: string[]) {
   const rows: Event[] = [];
+  const feeEvidence = new Map<string, bigint | null>();
   const next: Cursor = {};
   for (const key of ['history', 'transfers'] as const) {
     const cursor = pos[key];
@@ -123,7 +166,7 @@ async function spot(q: Query, pos: Cursor, gaps: string[]) {
     });
     if (!Array.isArray(data.data)) throw new Error();
     for (const r of data.data) {
-      const parsed = spotEvents(r, q.wallet, key === 'transfers', gaps);
+      const parsed = spotEvents(r, q.wallet, key === 'transfers', gaps, feeEvidence);
       if (!parsed.length) gaps.push('Unverified changes omitted');
       rows.push(...parsed);
     }
@@ -145,7 +188,9 @@ async function spot(q: Query, pos: Cursor, gaps: string[]) {
   const evidence = (ledger?.events ?? []).flatMap((e) =>
     e.tx && (e.kind === 'swap' || e.kind === 'transfer') ? [{ ...e, tx: e.tx, kind: e.kind }] : [],
   );
-  const verified = mergeEvents(rows, evidence).filter((e) => e.status === 'confirmed');
+  const verified = mergeEvents(rows, evidence).filter(
+    (e) => e.status === 'confirmed' && (e.kind !== 'fee' || feeEvidence.get(e.id) !== null),
+  );
   const events = verified.filter(
     (e) =>
       !e.id.endsWith(':net') ||
@@ -163,7 +208,7 @@ async function spot(q: Query, pos: Cursor, gaps: string[]) {
   return { events, next: next.history || next.transfers ? next : null };
 }
 
-export function venueEvent(q: Query, r: Row, key?: string, cash = false): Event | null {
+export function venueEvent(q: Query, r: Row, key?: string): Event | null {
   const { source, wallet } = q;
   const t = stamp(r);
   if (
@@ -210,26 +255,16 @@ export function venueEvent(q: Query, r: Row, key?: string, cash = false): Event 
         Number(r.subaccountIndex ?? r.traderSubaccountIndex ?? 0) !== 0
       )
         return null;
-      if (cash) {
-        const coords = [r.slot, r.slotIndex, r.eventIndex];
-        if (!coords.every((n) => Number.isSafeInteger(n) && n >= 0)) return null;
-        const op = String(r.eventType ?? r.type ?? r.action).toLowerCase();
-        if (!['deposit', 'withdraw', 'withdrawal'].includes(op)) return null;
-        executionId = 'collateral:' + coords.join(':');
-        action = 'Collateral · ' + op;
-        change = leg('USDC', r.amountUsd ?? r.amount, undefined, op !== 'deposit');
-      } else {
-        executionId = id(r.fillId);
-        action = 'Trade · ' + (r.marketSymbol ?? r.symbol ?? 'Phoenix');
-        trade = true;
-        if (['buy', 'sell', 'bid', 'ask'].includes(r.side))
-          change = leg(
-            (r.marketSymbol ?? r.symbol) + ' perp',
-            r.baseAmount ?? r.size,
-            undefined,
-            ['sell', 'ask'].includes(r.side),
-          );
-      }
+      executionId = id(r.fillId);
+      action = 'Trade · ' + (r.marketSymbol ?? r.symbol ?? 'Phoenix');
+      trade = true;
+      if (['buy', 'sell', 'bid', 'ask'].includes(r.side))
+        change = leg(
+          (r.marketSymbol ?? r.symbol) + ' perp',
+          r.baseAmount ?? r.size,
+          undefined,
+          ['sell', 'ask'].includes(r.side),
+        );
     } else if (source === 'meteora') {
       if (!tx || !id(r.instructionIndex) || !r.positionAddress || !r.eventType || r.eventType === 'unknown')
         return null;
@@ -313,48 +348,88 @@ async function meteora(q: Query, pos: Cursor, gaps: string[]) {
   return { events, next };
 }
 
-async function venue(q: Query, pos: Cursor, gaps: string[]) {
+async function trades(q: Query, key: string | undefined, prior: string | undefined, gaps: string[]) {
   const events: Event[] = [];
-  const next: Cursor = {};
-  const key = q.source === 'phoenix' ? await trader(q) : undefined;
-  for (const stream of (key ? ['trades', 'cash'] : ['trades']) as ('trades' | 'cash')[]) {
-    next[stream] = null;
-    const prior = pos[stream];
-    if (prior === null) continue;
-    const params = new URLSearchParams({ limit: '100', ...(prior ? { cursor: prior } : {}) });
-    const page = key
-      ? await q.phoenix.fetchJson<Row>(
-          '/trader/' +
+  const params = new URLSearchParams({ limit: '100', ...(prior ? { cursor: prior } : {}) });
+  const page = key
+    ? await q.phoenix.fetchJson<Row>('/trader/' + q.wallet + '/trades-history?pdaIndex=0&' + params)
+    : q.source === 'pacifica'
+      ? await json(
+          q,
+          DEFAULT_PACIFICA_API_BASE +
+            '/trades/history?account=' +
             q.wallet +
-            '/' +
-            (stream === 'cash' ? 'collateral' : 'trades') +
-            '-history?pdaIndex=0&' +
+            '&start_time=' +
+            q.from +
+            '&end_time=' +
+            (q.to - 1) +
+            '&' +
             params,
         )
-      : q.source === 'pacifica'
-        ? await json(
-            q,
-            DEFAULT_PACIFICA_API_BASE +
-              '/trades/history?account=' +
-              q.wallet +
-              '&start_time=' +
-              q.from +
-              '&end_time=' +
-              (q.to - 1) +
-              '&' +
-              params,
-          )
-        : await json(q, DATA_API_V2_HOST + '/v2/activity?user=' + q.wallet + '&' + params);
-    if (!Array.isArray(page.data) || page.success === false) throw new Error();
-    for (const r of page.data) {
-      const event = venueEvent(q, r, key, stream === 'cash');
-      if (event) events.push(event);
-      else gaps.push('Unverified events omitted');
-    }
-    if (!page.data.length || page.data.some((r: Row) => stamp(r) >= q.from))
-      next[stream] = pagination(page, prior, gaps);
+      : await json(q, DATA_API_V2_HOST + '/v2/activity?user=' + q.wallet + '&' + params);
+  if (!Array.isArray(page.data) || page.success === false) throw new Error();
+  for (const r of page.data) {
+    const event = venueEvent(q, r, key);
+    if (event) events.push(event);
+    else gaps.push('Unverified events omitted');
   }
-  return { events, next: next.trades || next.cash ? next : null };
+  const next = !page.data.length || page.data.some((r: Row) => stamp(r) >= q.from)
+    ? pagination(page, prior, gaps) : null;
+  return { events, next };
+}
+
+async function venue(q: Query, pos: Cursor, gaps: string[]) {
+  const key = q.source === 'phoenix' ? await trader(q) : undefined;
+  const events: Event[] = [];
+  const next: Cursor = { ...pos };
+  const streams = key ? ['trades', 'cash'] as const : ['trades'] as const;
+  // Wallet merges the events but replaces the coverage on every page.
+  // Preserve gaps from completed reads, never the transient failure of a
+  // stream whose offset is still pending or the "More history" notice.
+  const permanent = new Set(pos.gaps);
+  gaps.push(...permanent);
+  let failed = false;
+  for (const stream of streams) {
+    const prior = pos[stream];
+    if (prior === null) continue;
+    const notes: string[] = [];
+    try {
+      const page = stream === 'cash' && key
+        ? await phoenixCollateral(q, key, prior, notes)
+        : await trades(q, key, prior, notes);
+      events.push(...page.events);
+      if ('retry' in page && page.retry) {
+        failed = true;
+        continue;
+      }
+      next[stream] = page.next;
+      if (key && page.next) {
+        // Keep one checkpoint at pages 1, 2, 4, 8... to catch longer
+        // cycles independently for each stream, in constant space.
+        const priorCheck = pos.checkpoints?.[stream];
+        if (page.next === priorCheck?.token) {
+          notes.push('Incomplete provider pagination');
+          next[stream] = null;
+        } else {
+          const count = (priorCheck?.page ?? 0) + 1;
+          const token = !priorCheck || Number.isInteger(Math.log2(count)) ? page.next : priorCheck.token;
+          next.checkpoints = { ...next.checkpoints, [stream]: { page: count, token } };
+        }
+      }
+      if (key) for (const gap of notes) permanent.add(gap);
+    } catch {
+      failed = true;
+      gaps.push('Source unavailable. Retry later.');
+    } finally {
+      gaps.push(...notes);
+    }
+  }
+  if (permanent.size) next.gaps = [...permanent];
+  // Keep an interrupted stream at its previous offset while the other can
+  // advance. Otherwise let Retry repeat this page, without issuing a new cursor.
+  const advanced = streams.some((stream) => next[stream] && next[stream] !== pos[stream]);
+  if (failed && !events.length && !advanced) throw new Error('Source unavailable');
+  return { events, next: advanced ? next : null };
 }
 
 export async function readActivity(q: Query, cursor?: string) {

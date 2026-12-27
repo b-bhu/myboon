@@ -120,6 +120,70 @@ async function testThrowsTypedErrorWithNoCacheToFallBackOn(): Promise<void> {
   )
 }
 
+const swapRow = { ...rawBalances.tokens[0], kind: 'spl' }
+const swap = { wallet: WALLET, tokens: [swapRow] }
+
+async function testSwapValidation(): Promise<void> {
+  const invalid = [
+    { kind: 'native' }, { kind: undefined }, { mint: 'fake' }, { mint: rawBalances.tokens[1].mint },
+    { amount: '0' }, { amount: '1.5' }, { amount: -1 }, { amount: '18446744073709551616' },
+    { decimals: 19 }, { decimals: 1.5 }, { uiAmount: 1 }, { icon: undefined },
+    { priceUsd: -1 }, { valueUsd: undefined }, { symbol: 0 }, { name: false },
+    { ...rawBalances.tokens[1], decimals: 8, kind: 'native' },
+  ].map((bad) => ({ ...swap, tokens: [{ ...swapRow, ...bad }] }))
+  for (const response of [
+    ...invalid, null, {}, { wallet: MINT, tokens: [] }, { ...swap, tokens: [swapRow, swapRow] },
+    { ...swap, tokens: [swapRow, null] }, { ...swap, tokens: 'tokens' },
+  ]) {
+    const client = new SpotDataApiClient({ fetch: async () => response === null
+      ? new Response(null, { status: 404 }) : Response.json(response) })
+    await assert.rejects(client.getSwapBalances(WALLET), (e) =>
+      e instanceof SpotClientError && e.code === 'UPSTREAM_RESPONSE_INVALID')
+  }
+}
+
+async function testSwapCacheAndRefresh(): Promise<void> {
+  const urls: string[] = []
+  let respond = () => Promise.resolve(Response.json(swap))
+  const client = new SpotDataApiClient({ maxRetries: 0, fetch: async (input) => {
+    urls.push(String(input))
+    if (String(input).endsWith('/balances')) return Response.json(rawBalances)
+    return respond()
+  } })
+  await assert.rejects(client.getSwapBalances('bad'))
+  await client.getWalletBalances(WALLET)
+  respond = async () => Response.json({ wallet: 'wrong', tokens: [] })
+  await assert.rejects(client.getSwapBalances(WALLET))
+  respond = async () => Response.json(swap)
+  const result = await client.getSwapBalances(WALLET)
+  assert.equal(result.data.tokens[0].iconUrl, 'https://example.com/usdc.png')
+  assert.equal(result.freshness.state, 'live')
+  assert.equal((await client.getSwapBalances(WALLET)).freshness.state, 'fresh')
+  assert.equal(urls.length, 3)
+  assert.ok(urls[2].endsWith('/spot/' + WALLET + '/swap-balances'))
+
+  const now = Date.now
+  try {
+    Date.now = () => now() + 20_000
+    respond = async () => new Response(null, { status: 502 })
+    assert.equal((await client.getSwapBalances(WALLET)).freshness.state, 'stale')
+  } finally {
+    Date.now = now
+  }
+  client.clearCache()
+  let resolve!: (value: Response) => void
+  respond = () => new Promise((done) => { resolve = done })
+  const old = client.getSwapBalances(WALLET)
+  client.clearCache()
+  respond = async () => Response.json({ ...swap, tokens: [] })
+  assert.deepEqual((await client.getSwapBalances(WALLET)).data.tokens, [])
+  resolve(Response.json(swap))
+  await old
+  assert.deepEqual((await client.getSwapBalances(WALLET)).data.tokens, [])
+}
+
+await testSwapValidation()
+await testSwapCacheAndRefresh()
 await testGetWalletBalancesNormalizesAndCaches()
 await testGetMintBalanceReturnsSingleToken()
 await testGetMintBalanceReturnsNullWhenNotHeld()

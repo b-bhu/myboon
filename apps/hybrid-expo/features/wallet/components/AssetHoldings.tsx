@@ -5,6 +5,7 @@ import type { WalletProfileLauncher } from '@/features/perps/profile/launcher';
 import type { WalletProtocolId } from '../wallet.types';
 import { swapTheme as c } from '@/features/swap/swap.theme';
 import type { assetOwnership } from '../asset-ownership';
+import type { PoolDetailStatus } from '../app-view/useMeteoraPoolsMeta';
 import { Link, h, usd } from '../app-view/HoldingCards';
 
 const sourceLabel: Record<WalletProtocolId, string> = {
@@ -18,6 +19,7 @@ type Props = {
   profile: WalletProfileLauncher;
   summary: WalletSummary | null;
   model: ReturnType<typeof assetOwnership> | null;
+  poolDetails?: PoolDetailStatus;
   focus?: string | null;
   toggle?: (id: string) => void;
   truncated: boolean;
@@ -33,6 +35,7 @@ export function AssetHoldings({
   profile,
   summary,
   model,
+  poolDetails,
   focus,
   toggle,
   truncated,
@@ -46,8 +49,10 @@ export function AssetHoldings({
   const loading = refreshing.size > 0;
   const positionResiduals =
     model?.residuals.filter((residual) => residual.id === 'phoenix' || residual.id === 'polymarket') ?? [];
-  const otherResiduals =
-    model?.residuals.filter((residual) => residual.id !== 'phoenix' && residual.id !== 'polymarket') ?? [];
+  const pool = !hidden && poolDetails && model?.residuals.find((row) => row.id === 'meteora');
+  const otherResiduals = model?.residuals.filter(
+    (row) => row !== pool && row.id !== 'phoenix' && row.id !== 'polymarket',
+  ) ?? [];
 
   if (!summary) {
     return (
@@ -103,6 +108,30 @@ export function AssetHoldings({
               </Pressable>
             </View>
           ))}
+        </View>
+      )}
+      {pool && poolDetails && (
+        <View>
+          <Pressable
+            accessibilityRole="button"
+            disabled={!pool.usd}
+            onPress={() => toggle?.('meteora')}
+          >
+            <Text accessibilityLiveRegion="polite" style={[h.note, focus === 'meteora' && { color: c.gold }]}>
+              {poolDetails.state === 'loading' ? 'Loading Meteora token details…' : 'Meteora token details unavailable'}
+              {' · '}{usd(pool.usd)}
+            </Text>
+          </Pressable>
+          {poolDetails.state === 'failed' && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Retry pool details"
+              style={{ minHeight: 44, justifyContent: 'center' }}
+              onPress={poolDetails.retry}
+            >
+              <Text style={h.link}>Retry pool details</Text>
+            </Pressable>
+          )}
         </View>
       )}
       {otherResiduals.length > 0 && (

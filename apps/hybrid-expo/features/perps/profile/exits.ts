@@ -1,5 +1,5 @@
 import { decimal, units, trigger, percent, indicative, type Exit } from '../trade/draft';
-import type { Position } from './model';
+import { canEditPosition, type Position } from './model';
 
 export type ExitFields = { tp: string; sl: string };
 export function existing(p: Position) {
@@ -16,15 +16,32 @@ export function levels(fields: ExitFields) {
   };
 }
 export function matches(p: Position, other: Position | undefined, expected: ExitFields) {
+  return !!other && other.key === p.key && sameTerms(p, other, expected);
+}
+function sameTerms(p: Position, other: Position, expected: ExitFields) {
   return (
-    !!other &&
-    other.key === p.key &&
     other.positionLots === p.positionLots &&
     other.tick === p.tick &&
     !other.left.ambiguous &&
     !other.right.ambiguous &&
     JSON.stringify(levels(existing(other))) === JSON.stringify(levels(expected))
   );
+}
+// A sequence change can also mean a close and reopen. Only offer a fresh
+// review for one equivalent position. Never bind an existing hold to it.
+export function reviewCandidate(previous: Position, positions: Position[]) {
+  const candidates = positions.filter((p) => p.child === previous.child && p.symbol === previous.symbol);
+  const next = candidates[0];
+  if (
+    candidates.length !== 1 ||
+    next.sequence === previous.sequence ||
+    next.long !== previous.long ||
+    !next.entry ||
+    next.entry !== previous.entry ||
+    !canEditPosition(next)
+  )
+    return;
+  return sameTerms(previous, next, existing(previous)) ? next : undefined;
 }
 export function validate(p: Position, fields: ExitFields, mark: number | null) {
   if (!p.tick || p.tick <= 0n) return 'Price precision unavailable.';

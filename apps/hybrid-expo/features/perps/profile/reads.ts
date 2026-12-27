@@ -5,8 +5,9 @@ import { PHOENIX_API_PATH, fetchPhoenixMarket } from '../phoenix.api';
 import { parseDiscovery } from '../discovery/model';
 import { requestCatalog } from '../discovery/useDiscovery';
 import { verifyListing } from '../detail';
+import type { Snapshot } from '../trade/review';
 import type { Account, Page, EventRow } from './contract';
-import type { Markets } from './model';
+import { validatePositions, type Markets } from './model';
 
 class Expired extends Error {}
 async function read<T>(owner: string, suffix: string, signal: AbortSignal): Promise<T> {
@@ -21,6 +22,10 @@ async function read<T>(owner: string, suffix: string, signal: AbortSignal): Prom
 }
 export async function account(owner: string, signal: AbortSignal) {
   const data = await read<Account>(owner, '', signal);
+  return validateAccount(owner, data);
+}
+function validateAccount(owner: string, raw: unknown) {
+  const data = raw as Account;
   const children = data.accounts;
   if (
     data.authority !== owner ||
@@ -29,7 +34,7 @@ export async function account(owner: string, signal: AbortSignal) {
     !Number.isSafeInteger(data.head) ||
     data.head <= 0 ||
     !['ready', 'restricted', 'activation_required', 'unregistered'].includes(data.status) ||
-    (data.status === 'ready' && !children) ||
+    (data.status === 'ready' && !Array.isArray(children)) ||
     (children &&
       (!Number.isSafeInteger(data.slot) ||
         !data.slot ||
@@ -45,34 +50,74 @@ export async function account(owner: string, signal: AbortSignal) {
   const cross = children?.find((c) => c.subaccountIndex === 0);
   if (cross) {
     const micros = phoenixWithdrawalMicros(cross.margin?.withdrawableQuoteCollateral?.ui);
-    cross.withdrawableUsdc = micros === null || cross.withdrawableUsdc == null || !Number.isFinite(cross.withdrawableUsdc)
-      ? null : Math.min(cross.withdrawableUsdc, Number(micros) / 1e6);
+    cross.withdrawableUsdc =
+      micros === null || cross.withdrawableUsdc == null || !Number.isFinite(cross.withdrawableUsdc)
+        ? null
+        : Math.min(cross.withdrawableUsdc, Number(micros) / 1e6);
   }
   return data;
 }
 type Result<T> = { background?: boolean; value?: T; failed?: boolean; loading?: boolean; at?: number };
-export function useRead<T>(enabled: boolean, epoch: number, load: (signal: AbortSignal) => Promise<T>) {
-  const [result, set] = useState<Result<T>>({});
-  const [attempt, bump] = useState(0);
+export function useRead(enabled: boolean, epoch: number, load: (signal: AbortSignal) => Promise<Account>) {
+  const [result, set] = useState<Result<Account>>({});
+  const latest = useRef<Account | undefined>(undefined);
+  const older = useCallback((value: Account) => {
+    const last = latest.current;
+    if (!last?.slot || last.authority !== value.authority) return false;
+    // An access restriction or loss of registration must block actions immediately.
+    if (value.status !== 'ready') return false;
+    if (!value.slot) return true;
+    return (
+      value.slot < last.slot || (value.slot === last.slot && (value.slotIndex ?? -1) < (last.slotIndex ?? -1))
+    );
+  }, []);
   const silent = useRef(false);
+  const applyClose = useCallback(
+    (owner: string, snapshot: Snapshot) => {
+      if (snapshot.confirmation !== 'finalized' || snapshot.pending || snapshot.status !== 'ready') return;
+      try {
+        const value = validatePositions(validateAccount(owner, snapshot));
+        if (!value.accounts?.every((child) => Array.isArray(child.triggers))) return;
+        if (older(value)) return;
+        latest.current = value;
+        silent.current = true;
+        set({ value, at: Date.now() });
+      } catch {
+        // Resume the normal account read if the confirmation lacks a valid profile.
+      }
+    },
+    [older],
+  );
+  const [attempt, bump] = useState(0);
   useLayoutEffect(() => {
     if (!enabled) return;
     const ctrl = new AbortController();
     const background = silent.current;
     silent.current = false;
     set((prev) => ({ ...prev, background, loading: true, failed: false }));
-    void load(ctrl.signal).then(
+    void load(ctrl.signal).then(validatePositions).then(
       (value) => {
-        if (!ctrl.signal.aborted) set({ value, at: Date.now() });
+        if (ctrl.signal.aborted) return;
+        if (older(value)) {
+          set((prev) => ({
+            ...prev,
+            loading: false,
+            failed: !value.slot || !prev.at || Date.now() - prev.at >= 20000,
+          }));
+          return;
+        }
+        latest.current = value;
+        set({ value, at: Date.now() });
       },
       () => {
         if (!ctrl.signal.aborted) set((prev) => ({ ...prev, loading: false, failed: true }));
       },
     );
     return () => ctrl.abort();
-  }, [load, enabled, epoch, attempt]);
+  }, [load, enabled, epoch, attempt, older]);
   return {
     ...result,
+    applyClose,
     retry: useCallback(() => bump((n) => n + 1), []),
     renew: useCallback(() => {
       silent.current = true;
