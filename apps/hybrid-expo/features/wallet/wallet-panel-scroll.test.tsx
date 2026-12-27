@@ -8,6 +8,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { walletSummaryFixture } from "@myboon/shared/wallet-summary";
 import ts from "typescript";
+import { loadReceivePanel } from "./components/receive-panel.fixture";
 import { useBalancePrivacy } from "./wallet-visibility";
 
 (
@@ -114,6 +115,7 @@ function loadChart() {
 function loadOverview(
   TokenChartNode: React.ElementType = host("TokenChart"),
   realPosition = false,
+  ReceivePanel: React.ComponentType<RenderProps> = () => null,
 ) {
   const source = ts.transpileModule(
     readFileSync(new URL("./HomeWalletOverview.tsx", import.meta.url), "utf8"),
@@ -378,7 +380,7 @@ function loadOverview(
     },
     "@/features/wallet/WalletActionPanel": { WalletActionPanel },
     "./wallet-layout": require("./wallet-layout"),
-    "@/features/wallet/components/ReceivePanel": { ReceivePanel: () => null },
+    "@/features/wallet/components/ReceivePanel": { ReceivePanel },
     "@/features/wallet/components/WalletNotConnectedPanel": {
       WalletNotConnectedPanel: () => null,
     },
@@ -730,6 +732,49 @@ test("the native action dock boundary stays mounted while Receive opens in its o
   assert.equal(dock.props.pointerEvents, "none");
   assert.equal(dock.props.accessibilityElementsHidden, true);
   await act(async () => renderer.unmount());
+});
+
+test("Receive uses the current owner and retires Copy across cover, dismissal and session changes", async () => {
+  const writes: string[] = [];
+  const Panel = loadReceivePanel({
+    setStringAsync: async (value: string) => { writes.push(value); return true; },
+  });
+  const l = loadOverview(undefined, false, Panel);
+  const owner = "0x1234567890abcdef1234567890abcdef12345678";
+  const sol = "11111111111111111111111111111111";
+  const view = (changes: RenderProps = {}) => React.createElement(l.Overview, overviewProps(1, {
+    chains: ["solana", "evm"],
+    chainAddress: (chain: string) => chain === "evm" ? owner : sol,
+    summaryEvm: "0x9876543210abcdef1234567890abcdef12345678",
+    ...changes,
+  }));
+  let tree!: ReactTestRenderer;
+  act(() => { tree = create(view()); });
+  const receive = () => tree.root.findAllByType(l.ModeSwitchHost)[0].props.onSelect("receive");
+  const copy = (label: string) => tree.root.findByProps({ accessibilityLabel: label }).props.onPress;
+  const copyEvm = () => copy("Copy EVM address");
+  act(receive);
+  act(() => tree.root.findByType("Segments" as never).props.onValueChange("evm"));
+  const beforeCover = copyEvm();
+  assert.equal(tree.root.findByType("QRCode" as never).props.value, owner);
+  act(() => tree.update(view({ walletSelected: false })));
+  await act(async () => beforeCover());
+  act(() => tree.update(view()));
+  await act(async () => beforeCover());
+  const beforeClose = copyEvm();
+  await act(async () => beforeClose());
+  assert.deepEqual(writes, [owner]);
+  await act(async () => {
+    l.pressBack();
+    await beforeClose();
+  });
+  await act(async () => beforeClose());
+  act(receive);
+  const previous = copy("Copy Solana address");
+  act(() => tree.update(view({ walletSessionKey: "second" })));
+  await act(async () => previous());
+  assert.deepEqual(writes, [owner]);
+  act(() => tree.unmount());
 });
 
 test("closing the tray preserves the same Portfolio scroller and its position", async () => {

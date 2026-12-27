@@ -1,122 +1,17 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { URL } from 'node:url';
-import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import ts from 'typescript';
+import { loadReceivePanel } from './receive-panel.fixture';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const require = createRequire(import.meta.url);
 const sol = '11111111111111111111111111111111';
 const evm = '0x1234567890abcdef1234567890abcdef12345678';
 
-function host(name: string) {
-  const Component = React.forwardRef((props: Record<string, unknown>, ref: React.Ref<unknown>) => {
-    React.useImperativeHandle(ref, () => ({}));
-    return React.createElement(name, props, props.children as React.ReactNode);
-  });
-  Component.displayName = name;
-  return Component;
-}
-
+const replacement = 'So11111111111111111111111111111111111111112';
+const defaults = { solanaAddress: sol, evmAddress: evm, chains: ['solana', 'evm'] };
 function loadPanel(setStringAsync: (value: string) => Promise<boolean>) {
-  const source = ts.transpileModule(readFileSync(new URL('./ReceivePanel.tsx', import.meta.url), 'utf8'), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.React,
-      esModuleInterop: true,
-    },
-  }).outputText;
-  const exports: { ReceivePanel?: React.ComponentType<Record<string, unknown>> } = {};
-  const View = host('View'),
-    Text = host('Text'),
-    Pressable = host('Pressable');
-  const QRCode = host('QRCode'),
-    SegmentedControl = host('Segments'),
-    ChainMark = host('ChainMark');
-  const mocks: Record<string, unknown> = {
-    react: React,
-    'react-native': { Pressable, StyleSheet: { create: (value: unknown) => value }, Text, View },
-    '@expo/vector-icons/MaterialIcons': { __esModule: true, default: host('Icon') },
-    'react-native-qrcode-svg': { __esModule: true, default: QRCode },
-    'expo-clipboard': { setStringAsync },
-    'expo-haptics': { notificationAsync: async () => {}, NotificationFeedbackType: { Success: 'success' } },
-    '@/features/chain/chain.contract': {},
-    '@/theme': {
-      tokens: {
-        colors: {
-          walletCore: '#123',
-          viridian: '#0f0',
-          accent: '#fa0',
-          borderMuted: '#345',
-          ground: '#234',
-          lift: '#456',
-          bone: '#fff',
-          textDim: '#888',
-        },
-      },
-    },
-    '@/components/ui/SegmentedControl': { __esModule: true, default: SegmentedControl },
-    '@/features/wallet/WalletSheetProvider': { useWalletSheet: () => ({ open: () => {} }) },
-    '@/features/swap/swap.theme': {
-      swapTheme: {
-        composerRadius: 12,
-        navy: '#123',
-        border: '#345',
-        card: '#234',
-        dim: '#888',
-        positive: '#0f0',
-      },
-    },
-    '../send-address': { SOLANA_ADDRESS_PATTERN: /^[1-9A-HJ-NP-Za-km-z]{32,44}$/ },
-    '@/features/wallet/components/ChainMarks': { ChainMark },
-    '@/features/wallet/components/receive-panel-state': {
-      receivePanelState: ({
-        chain,
-        solanaAddress,
-        evmAddress,
-        activeChains,
-      }: {
-        chain: string;
-        solanaAddress: string | null;
-        evmAddress: string | null;
-        activeChains: string[];
-      }) => {
-        const address = chain === 'solana' ? solanaAddress : evmAddress;
-        return address && activeChains.includes(chain)
-          ? 'connected'
-          : chain === 'evm' && activeChains.includes(chain)
-            ? 'dormant-evm'
-            : 'not-connected';
-      },
-      receivePanelCopy: (chain: string) =>
-        chain === 'solana'
-          ? {
-              strip: ['Solana address · SOL and SPL tokens', 'Send only Solana tokens to this address'],
-              copyLabel: 'Copy Solana address',
-            }
-          : {
-              strip: ['One address for all EVM chains', 'Send only EVM tokens to this address'],
-              copyLabel: 'Copy EVM address',
-            },
-    },
-  };
-  runInNewContext(
-    source,
-    {
-      exports,
-      React,
-      require: (name: string) => (name in mocks ? mocks[name] : require(name)),
-      setTimeout,
-      clearTimeout,
-    },
-    { filename: 'ReceivePanel.fixture.js' },
-  );
-  return exports.ReceivePanel!;
+  return loadReceivePanel({ setStringAsync });
 }
 
 function qrValue(tree: ReactTestRenderer) {
@@ -149,6 +44,7 @@ test('Solana and EVM show and copy the exact address encoded by their QR', async
     tree = create(React.createElement(Panel, props));
   });
   assert.equal(qrValue(tree), sol);
+  assert.ok(text(tree, sol));
   await act(async () => {
     await button(tree, 'Copy Solana address').props.onPress();
   });
@@ -157,6 +53,7 @@ test('Solana and EVM show and copy the exact address encoded by their QR', async
     tree.root.findByType('Segments' as never).props.onValueChange('evm');
   });
   assert.equal(qrValue(tree), evm);
+  assert.ok(text(tree, evm));
   await act(async () => {
     await button(tree, 'Copy EVM address').props.onPress();
   });
@@ -189,7 +86,7 @@ test('a pending old-address copy cannot mark the new network as copied', async (
     await Promise.resolve();
   });
   assert.equal(qrValue(tree), evm);
-  assert.equal(tree.root.findAllByProps({ accessibilityLabel: 'Address copied' }).length, 0);
+  assert.equal(text(tree, 'Address copied'), false);
   assert.ok(button(tree, 'Copy EVM address'));
   await act(async () => tree.unmount());
 });
@@ -210,7 +107,6 @@ test('a pending copy cannot mark a replacement account address as copied', async
   await act(async () => {
     button(tree, 'Copy Solana address').props.onPress();
   });
-  const replacement = '22222222222222222222222222222222';
   await act(async () => {
     tree.update(React.createElement(Panel, { ...props, solanaAddress: replacement }));
   });
@@ -220,7 +116,7 @@ test('a pending copy cannot mark a replacement account address as copied', async
     await Promise.resolve();
   });
   assert.equal(qrValue(tree), replacement);
-  assert.equal(tree.root.findAllByProps({ accessibilityLabel: 'Address copied' }).length, 0);
+  assert.equal(text(tree, 'Address copied'), false);
   await act(async () => tree.unmount());
 });
 
@@ -260,4 +156,127 @@ test('dormant EVM clears copy feedback and exposes no QR or copy action', async 
   assert.equal(tree.root.findAllByProps({ accessibilityLabel: 'Copy EVM address' }).length, 0);
   assert.ok(text(tree, 'EVM is not set up yet'));
   await act(async () => tree.unmount());
+});
+
+test('replaced targets and their retained callbacks cannot write or retarget a press', async () => {
+  const writes: string[] = [];
+  let haptics = 0;
+  const subscribers = new Map<string, (state: string) => void>();
+  const Panel = loadReceivePanel(
+    { setStringAsync: async (value: string) => { writes.push(value); return true; } },
+    async () => { haptics++; },
+    { currentState: 'active', addEventListener: (name, fn) => {
+      subscribers.set(name, fn);
+      return { remove: () => subscribers.delete(name) };
+    } },
+  );
+  const render = (props = {}) => React.createElement(Panel, { ...defaults, ...props });
+  let tree!: ReactTestRenderer;
+  act(() => { tree = create(render()); });
+  const select = (name: string) => tree.root.findByType('Segments' as never).props.onValueChange(name);
+  const target = () => tree.root.findByType('Pressable' as never);
+  const original = target();
+  const retired = original.props.onPress;
+  act(() => { select('solana'); tree.update(render({ chains: ['solana', 'evm'] })); });
+  assert.equal(target(), original);
+  await act(async () => retired());
+  assert.ok(text(tree, 'Address copied'));
+  act(() => select('evm'));
+  assert.ok(target() !== original, 'a held press must retire when switching networks');
+  await act(async () => retired());
+  assert.equal(text(tree, 'Address copied'), false);
+  assert.deepEqual(writes, [sol]);
+  const oldEvm = target().props.onPress;
+  act(() => tree.update(render({ evmAddress: null })));
+  await act(async () => oldEvm());
+  act(() => tree.update(render()));
+  act(() => select('solana'));
+  await act(async () => retired());
+  for (const change of [
+    { solanaAddress: replacement }, { solanaAddress: null }, { chains: ['evm'] }, { foreground: false },
+  ]) {
+    const stale = target().props.onPress;
+    act(() => tree.update(render(change)));
+    await act(async () => stale());
+    act(() => tree.update(render()));
+    await act(async () => stale());
+  }
+  for (const [away, back] of [['blur', 'focus'], ['change', 'change']]) {
+    const stale = target().props.onPress;
+    act(() => subscribers.get(away)!('background'));
+    await act(async () => stale());
+    act(() => subscribers.get(back)!('active'));
+    await act(async () => stale());
+  }
+  const beforeRoundTrip = target().props.onPress;
+  act(() => { select('evm'); select('solana'); });
+  assert.equal(qrValue(tree), sol);
+  await act(async () => beforeRoundTrip());
+  const beforeInterruption = target().props.onPress;
+  act(() => {
+    subscribers.get('blur')!('');
+    subscribers.get('change')!('background');
+    subscribers.get('focus')!('');
+  });
+  await act(async () => target().props.onPress());
+  act(() => subscribers.get('change')!('active'));
+  await act(async () => beforeInterruption());
+  const fresh = target().props.onPress;
+  await act(async () => fresh());
+  assert.ok(text(tree, 'Address copied'));
+  act(() => tree.unmount());
+  await act(async () => fresh());
+  assert.deepEqual(writes, [sol, sol]);
+  assert.equal(haptics, 2);
+});
+
+test('invalid raw keys never expose a QR or copy affordance', () => {
+  const Panel = loadPanel(async () => assert.fail('no clipboard writes'));
+  let tree!: ReactTestRenderer;
+  for (const address of ['22222222222222222222222222222222', ' ' + sol, sol + ' ', '']) {
+    act(() => { tree = create(React.createElement(Panel, { ...defaults, solanaAddress: address, evmAddress: evm + ' ' })); });
+    assert.equal(qrValue(tree), undefined);
+    assert.equal(text(tree, address), false);
+    assert.ok(button(tree, 'Connect Solana wallet'));
+    act(() => tree.root.findByType('Segments' as never).props.onValueChange('evm'));
+    assert.equal(qrValue(tree), undefined);
+    assert.ok(button(tree, 'Connect EVM wallet'));
+    act(() => tree.unmount());
+  }
+});
+
+test('only the newest eligible copy owns feedback, timers and haptics', async () => {
+  const timers: (() => void)[] = [];
+  const pending: { done: (ok: boolean) => void; fail: () => void }[] = [];
+  let haptics = 0;
+  const Panel = loadReceivePanel({
+    setStringAsync: () => new Promise<boolean>((done, fail) => pending.push({ done, fail })),
+  }, async () => { haptics++; }, undefined, {
+    setTimeout: (fn: () => void) => timers.push(fn),
+    clearTimeout: () => {}, // Exercise already-queued callbacks even after cancellation.
+  });
+  let tree!: ReactTestRenderer;
+  act(() => { tree = create(React.createElement(Panel, defaults)); });
+  const press = () => button(tree, 'Copy Solana address').props.onPress();
+  act(() => { press(); press(); });
+  await act(async () => pending[1].done(false));
+  await act(async () => pending[0].done(true));
+  assert.ok(text(tree, 'Copy failed · Retry'));
+  assert.equal(haptics, 0);
+  act(() => { press(); press(); });
+  await act(async () => pending[3].done(true));
+  await act(async () => pending[2].fail());
+  act(timers[0]);
+  assert.ok(text(tree, 'Address copied'));
+  act(() => { press(); });
+  await act(async () => pending[4].fail());
+  assert.ok(text(tree, 'Copy failed · Retry'));
+  act(() => { press(); });
+  await act(async () => pending[5].done(true));
+  act(timers[2]);
+  assert.ok(text(tree, 'Address copied'));
+  act(timers[3]);
+  assert.equal(text(tree, 'Address copied'), false);
+  assert.equal(haptics, 2);
+  act(() => tree.unmount());
 });
