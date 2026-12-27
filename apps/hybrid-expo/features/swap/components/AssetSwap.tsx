@@ -12,7 +12,7 @@ import {
   View,
   type TextStyle,
 } from 'react-native';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { useWindowDimensions } from 'react-native';
 import { AmountInput, WalletDigits, type AmountInputHandle } from '@/components/ui/AmountInput';
 import Motion, {
@@ -94,6 +94,9 @@ export function AssetSwap({
   returningSide,
   returnFrom,
   dollars,
+  usdTyped,
+  priceIssue,
+  onRefreshPrice,
   onCurrency,
   onSizing,
   onRestoreSizing,
@@ -135,8 +138,11 @@ export function AssetSwap({
   returnFrom?: PillBounds;
   returningSide?: SwapSide;
   dollars?: string;
+  usdTyped?: boolean;
+  priceIssue?: 'expired' | 'loading' | 'unavailable';
+  onRefreshPrice?: () => void;
   onCurrency?: () => void;
-  onRestoreSizing?: (text: string, usd?: string) => void;
+  onRestoreSizing?: (text: string, usd?: string, typed?: boolean) => void;
   onSizing?: (drag: boolean) => void;
   inputToken: SwapToken;
   outputToken: SwapToken;
@@ -162,7 +168,7 @@ export function AssetSwap({
   hidden?: boolean;
   sizingSession?: string;
   onAmount: (amount: string) => void;
-  onAmountFocus: () => void;
+  onAmountFocus: (dismiss?: () => void) => void;
   onAmountBlur: () => void;
   onPicker: (side: SwapSide, bounds?: PillBounds) => void;
   onReverse: () => void;
@@ -188,11 +194,18 @@ export function AssetSwap({
   // disclose the available balance even when both projected balances are hidden.
   type Choice = { scope: string; percent: number };
   const [choice, setChoice] = useState<Choice | null>(null);
-  const before = useRef<{ amount: string; dollars?: string; choice: Choice | null }>({
+  const before = useRef<{ amount: string; dollars?: string; typed?: boolean; choice: Choice | null }>({
     amount: '',
     choice: null,
   });
   const scope = JSON.stringify([sizingSession, inputToken.address, outputToken.address, eligibleBalanceAtomic]);
+  const usdMode = dollars !== undefined;
+  const frozen = usdMode && !!priceIssue;
+  // A retained keypad callback points at the current editor ref. Ignore it
+  // after a pair, unit or availability transition instead of rerouting a key.
+  const session = useMemo(() => ({ scope, usdMode, frozen, busy }), [scope, usdMode, frozen, busy]);
+  const current = useRef(session);
+  current.current = session;
   const rotation = useSharedValue(0);
   const offset = useSharedValue(0);
   const rowHeight = walletRowHeight(height, amountFocused);
@@ -331,8 +344,11 @@ export function AssetSwap({
         after !== null && after >= 0n
           ? balanceText + ' → ' + formatBalance(after.toString(), token.decimals)
           : balanceText && balanceText + (isPay ? ' available' : ' balance');
-      const equivalent =
-        isPay && dollars !== undefined ? (amount || '0') + ' SOL' : fiatText || (!amount ? '$0.00' : '—');
+      const refresh = isPay && !!priceIssue && !usdMode;
+      const exchange = isPay && !frozen && (refresh ? onRefreshPrice : onCurrency);
+      const equivalent = isPay && priceIssue
+        ? frozen ? '—' : priceIssue === 'loading' ? 'Refreshing SOL price…' : 'Refresh price'
+        : isPay && usdMode ? (amount || '0') + ' SOL' : fiatText || (!amount ? '$0.00' : '—');
       return (
         <>
           <View style={{ flex: 1 }}>
@@ -349,8 +365,10 @@ export function AssetSwap({
                 precision={dollars === undefined ? token.decimals : 2}
                 customKeypad
                 disabled={busy}
+                readOnly={frozen}
                 accessibilityLabel={'You pay amount in ' + (dollars === undefined ? token.symbol : 'USD')}
                 onChangeText={(next) => {
+                  if (frozen || current.current !== session) return;
                   replaceOnKey.current = false;
                   setSettled('');
                   setChoice(null);
@@ -358,7 +376,7 @@ export function AssetSwap({
                 }}
                 onFocus={() => {
                   setAmountFocused(true);
-                  onAmountFocus();
+                  onAmountFocus(() => editor.current?.dismiss());
                 }}
                 onBlur={() => {
                   replaceOnKey.current = false;
@@ -380,15 +398,17 @@ export function AssetSwap({
               />
             )}
             <Pressable
-              disabled={!isPay || !onCurrency || busy}
-              accessibilityRole={isPay && onCurrency ? 'button' : undefined}
+              disabled={!exchange || busy}
+              accessibilityRole={exchange ? 'button' : undefined}
               onPress={() => {
+                if (!exchange || busy || current.current !== session) return;
+                exchange();
+                if (refresh) return;
                 replaceOnKey.current = false;
                 setChoice(null);
-                onCurrency?.();
                 editor.current?.focus();
               }}
-              accessibilityLabel={isPay && onCurrency ? 'Change Pay currency' : undefined}
+              accessibilityLabel={exchange ? (refresh ? 'Refresh price' : 'Change Pay currency') : undefined}
             >
               <Motion.Text
                 key={String(dollars !== undefined)}
@@ -399,11 +419,11 @@ export function AssetSwap({
                 style={{
                   fontSize: narrow ? 11 : 13,
                   lineHeight: 19,
-                  color: isPay && onCurrency ? color.gold : color.dim,
+                  color: exchange ? color.gold : color.dim,
                 }}
               >
                 {equivalent}
-                {isPay && onCurrency ? ' ⇄' : ''}
+                {exchange && !refresh ? ' ⇄' : ''}
               </Motion.Text>
             </Pressable>
           </View>
@@ -495,7 +515,7 @@ export function AssetSwap({
                 editable={!busy}
                 keyboardType="decimal-pad"
                 returnKeyType="done"
-                onFocus={onAmountFocus}
+                onFocus={() => onAmountFocus()}
                 onBlur={onAmountBlur}
                 onSubmitEditing={() => {
                   onAmountBlur();
@@ -631,7 +651,7 @@ export function AssetSwap({
             }))}
             onStart={() => {
               replaceOnKey.current = false;
-              before.current = { amount, dollars, choice: requested };
+              before.current = { amount, dollars, typed: usdTyped, choice: requested };
               setDrag(true);
               onSizing?.(true);
             }}
@@ -648,16 +668,16 @@ export function AssetSwap({
               setDrag(false);
               onSizing?.(false);
               setChoice(before.current.choice);
-              if (onRestoreSizing) onRestoreSizing(before.current.amount, before.current.dollars);
+              if (onRestoreSizing) onRestoreSizing(before.current.amount, before.current.dollars, before.current.typed);
               else onAmount(before.current.amount);
             }}
           />
         }
         facts={children}
         editing={amountFocused}
-        disabled={busy}
+        disabled={busy || frozen}
         onKey={(key) => {
-          if (busy) return;
+          if (busy || frozen || current.current !== session) return;
           if (!replaceOnKey.current) return editor.current?.pressKey(key);
           replaceOnKey.current = false;
           setSettled('');

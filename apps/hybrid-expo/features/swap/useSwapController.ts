@@ -1,3 +1,4 @@
+import { dollarsToSol, useSwapPrices, type DollarDraft, type PriceIssue } from './swap.usd';
 import { disclosedNetworkCost, routeReady, termsChanged, validateWalletFees, walletFeeNotice, type WalletFeeNotice } from '@/features/swap/swap.checks';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
@@ -209,6 +210,7 @@ export type SwapFormDraft = {
   inputToken: SwapToken;
   outputToken: SwapToken;
   amount: string;
+  usd?: DollarDraft;
   /** The slippage control's choice, remembered with the pair and amount (#1081). */
   slippageMode: SlippageMode;
   customSlippage: string;
@@ -280,7 +282,10 @@ export interface SwapController {
   quoteRevision?: number;
   feeReview?: { prepared: boolean; notice: WalletFeeNotice };
   solDollars?: string;
-  restoreSizing?: (amount: string, dollars?: string) => void;
+  usdTyped?: boolean;
+  priceIssue?: PriceIssue;
+  refreshPrice?: () => void;
+  restoreSizing?: (amount: string, dollars?: string, typed?: boolean) => void;
   toggleDollars?: () => void;
   editDollars?: (value: string) => void;
   quoteRefreshing: boolean;
@@ -406,7 +411,7 @@ export function useSwapController({
       (() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)),
     [controllerOptions?.notifySuccess],
   );
-  const reversal = useRef<{ amount: string; dollars?: string } | null>(null);
+  const reversal = useRef<{ amount: string; usd?: DollarDraft } | null>(null);
   const formWalletKey = walletTray ? JSON.stringify([wallet.address, wallet.sessionKey]) : wallet.sessionKey ?? wallet.address ?? 'disconnected';
   const walletName = (wallet as { walletName?: string | null }).walletName ?? null;
   // Only the plain Wallet Swap form (no Spot prefill) is remembered across a mode switch.
@@ -422,7 +427,25 @@ export function useSwapController({
   const [outputToken, setOutputToken] = useState<SwapToken>(
     rememberedForm?.outputToken ?? (walletTray && !solPrefill ? SOL : USDC),
   );
-  const [amount, setAmount] = useState(rememberedForm?.amount ?? '');
+  const [savedAmount, setAmount] = useState(rememberedForm?.amount ?? '');
+  const solPay = walletTray && inputToken.address === SOL.address;
+  const { prices, issue: priceIssue, fresh, refresh } = useSwapPrices(
+    requestTokenPrices, active, JSON.stringify([formWalletKey, requestedMint, mode]),
+    inputToken.address, outputToken.address, solPay, QUOTE_STALE_MS, !!controllerOptions?.fetchTokenPrices,
+  );
+  const solPrice = prices[SOL.address];
+  const [savedUsd, setUsd] = useState(solPay ? rememberedForm?.usd : undefined);
+  // A unit switch is only a display choice until the user actually types.
+  // Keep the last converted amount for an explicit exit from an expired price.
+  const usd = solPay ? savedUsd : undefined;
+  const frozen = !!usd && !!priceIssue;
+  const amount = usd?.typed && solPrice ? dollarsToSol(usd.text, solPrice) : savedAmount;
+  const dollars = usd && !usd.typed && solPrice
+    ? (amount ? (Number(amount) * solPrice).toFixed(2) : '') : usd?.text;
+  useEffect(() => {
+    if (amount !== savedAmount) setAmount(amount);
+    if (usd && dollars !== undefined && dollars !== usd.text) setUsd({ ...usd, text: dollars });
+  }, [amount, savedAmount, dollars, usd]);
   const [phase, setPhase] = useState<SwapExecutionPhase>('compose');
   const [pickerSide, setPickerSide] = useState<SwapSide>('input');
   const [tokenQuery, setTokenQueryState] = useState('');
@@ -437,9 +460,6 @@ export function useSwapController({
   const [balancesError, setBalancesError] = useState<string | null>(null);
   const [pendingReady, setPendingReady] = useState(false);
   const [pendingError, setPendingError] = useState<string | null>(null);
-  const [dollars, setDollars] = useState<string>();
-  const [priceTime, setPriceTime] = useState(0);
-  const [prices, setPrices] = useState<Record<string, number | null>>({});
   const [quote, setQuote] = useState<SwapOrderResponse | null>(null);
   const [quoteRefreshing, setQuoteRefreshing] = useState(false);
   const [quoteError, setQuoteError] = useState<PlainSwapError | null>(null);
@@ -778,41 +798,12 @@ export function useSwapController({
       setOutputToken(SOL);
     }
   }, [mode, selectedToken]);
-  useEffect(() => {
-    if (!active) return;
-    let cancelled = false;
-    // A new price request temporarily disables conversion. Preserve the editable
-    // USD string across a pivot round trip; account and Pay changes clear it.
-    setPriceTime(0);
-    const requestedAt = Date.now();
-    void requestTokenPrices([inputToken.address, outputToken.address])
-      .then((response) => {
-        if (!cancelled) {
-          setPriceTime('asOf' in response ? Date.parse(String(response.asOf)) : requestedAt);
-          setPrices(Object.fromEntries(response.prices.map((price) => [price.mint, price.usdPrice])));
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setPrices({});
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [active, inputToken.address, outputToken.address, requestTokenPrices, formWalletKey]);
-  useEffect(() => {
-    if (!walletTray || !priceTime) return;
-    const timer = setTimeout(() => {
-      setPriceTime(0);
-      setDollars(undefined);
-    }, Math.max(0, priceTime + QUOTE_STALE_MS - Date.now()));
-    return () => clearTimeout(timer);
-  }, [priceTime, walletTray]);
-  const quoteContext = JSON.stringify([wallet.address, wallet.sessionKey, slippageMode, slippageBps]);
+  const quoteContext = JSON.stringify([wallet.address, wallet.sessionKey, slippageMode, slippageBps, dollars]);
   // Quote while typing (spec 3.2): follows the amount after a short pause, keeps
   // the previous quote on screen until the new one lands, and never builds a
   // transaction. Only a Swap press builds one.
   useEffect(() => {
-    if (!active || phase !== 'compose' || (walletTray && (!foreground || reviewing))) return;
+    if (!active || frozen || phase !== 'compose' || (walletTray && (!foreground || reviewing))) return;
     let amountAtomic: string;
     try {
       amountAtomic = parseUiAmountToAtomic(amount, inputToken.decimals);
@@ -891,6 +882,7 @@ export function useSwapController({
     outputToken.address,
     phase,
     quoteRefreshKey,
+    frozen,
     quoteContext,
     walletTray,
     foreground,
@@ -909,6 +901,7 @@ export function useSwapController({
     }
   }, [amount, inputToken.decimals]);
   const quoteCurrent =
+    !frozen &&
     (!walletTray || (foreground && Date.now() - quoteAtRef.current < QUOTE_STALE_MS)) &&
     routeReady(quote, Date.now()) &&
     quoteOwner.current === quoteContext &&
@@ -917,7 +910,7 @@ export function useSwapController({
     quote.inAmountAtomic === amountAtomic &&
     (slippageBps === undefined || quote.slippageBps === slippageBps);
   const inputBalanceAtomic = balances[inputToken.address];
-  const balanceError = wallet.connected && balancesResolved && amountAtomic
+  const balanceError = !frozen && wallet.connected && balancesResolved && amountAtomic
     ? spendError(inputToken, inputBalanceAtomic, amountAtomic)
     : null;
   const quoteRevision = quoteSequence.current;
@@ -958,6 +951,14 @@ export function useSwapController({
     discardReview();
     if (phaseRef.current === 'preparing') clearPrepared('compose', true, true);
   }, [clearPrepared, discardReview]);
+  useEffect(() => {
+    if (!frozen) return;
+    quoteSequence.current += 1;
+    interruptReview();
+    setQuote(null);
+    setQuoteError(null);
+    setQuoteRefreshing(false);
+  }, [frozen, interruptReview]);
   useEffect(() => {
     if (walletTray && !walletAvailable) interruptReview();
   }, [walletTray, walletAvailable, interruptReview]);
@@ -1160,7 +1161,7 @@ export function useSwapController({
       setQuote(null);
       setQuoteError(null);
       setPhase('compose');
-      setDollars(undefined);
+      setUsd(undefined);
       setTokenResults([]);
       setTokenResultsFor(null);
       tokenResultsForRef.current = null;
@@ -1219,6 +1220,7 @@ export function useSwapController({
     if (!remembersForm || !formMemory) return;
     formMemory.current = {
       walletKey: formWalletKey,
+      ...(usd && { usd }),
       inputToken,
       outputToken,
       amount,
@@ -1227,6 +1229,7 @@ export function useSwapController({
     };
   }, [
     remembersForm,
+    usd,
     walletTray,
     requestedMint,
     formMemory,
@@ -1244,7 +1247,7 @@ export function useSwapController({
   const draftRevision = preparationSequenceRef.current;
   const swap = useCallback(async () => {
     if (!active || !mountedRef.current) return;
-    if (walletTray && (!quote || quote !== eligibleQuote.current || quoteRevision !== quoteSequence.current ||
+    if (walletTray && ((usd && !fresh()) || !quote || quote !== eligibleQuote.current || quoteRevision !== quoteSequence.current ||
       draftRevision !== preparationSequenceRef.current || wallet.address !== walletAddressRef.current ||
       wallet.sessionKey !== walletSessionRef.current)) return;
     if (!wallet.connected || !wallet.address) {
@@ -1466,7 +1469,7 @@ export function useSwapController({
         amountAtomic: amountAtomicNow,
         ...(slippageBps === undefined ? {} : { slippageBps }),
       };
-      const expired = () => !routeReady(onScreen, Date.now()) || Date.now() - approvedAt >= QUOTE_STALE_MS;
+      const expired = () => (!!usd && !fresh()) || !routeReady(onScreen, Date.now()) || Date.now() - approvedAt >= QUOTE_STALE_MS;
       if (expired()) {
         throw new SwapOrderExpiredError('Review a fresh route.');
       }
@@ -1516,6 +1519,7 @@ export function useSwapController({
         }
         // The order asks for the tolerance the quote on screen used: on that quote's
         // floor, the built order and its simulation use 0.5% too.
+        if (usd && !fresh()) throw new SwapOrderExpiredError();
         const builtWithFloor =
           slippageBps === undefined && autoFloorQuoteRef.current ? { slippageBps: AUTO_SLIPPAGE_FLOOR_BPS } : {};
         const result = candidate && !prepareRetried ? candidate :
@@ -1798,6 +1802,8 @@ export function useSwapController({
     wallet.sessionKey,
     wallet.signTransaction,
     draftRevision,
+    usd,
+    fresh,
     quoteRevision,
     discardReview,
     quote,
@@ -1813,7 +1819,7 @@ export function useSwapController({
         // An edit ends the confirmed swap's balance catch-up.
         stopBalanceWait();
         reversal.current = null;
-        setDollars(undefined);
+        setUsd(undefined);
         if (walletTray && value !== draftRef.current.amount) {
           setQuote(null);
           setQuoteError(null);
@@ -1826,7 +1832,7 @@ export function useSwapController({
   useEffect(() => {
     if (walletTray && phase === 'confirmed') {
       reversal.current = null;
-      setDollars(undefined);
+      setUsd(undefined);
       setAmount('');
     }
   }, [phase, walletTray]);
@@ -1893,7 +1899,7 @@ export function useSwapController({
       const nextOutput =
         pickerSide === 'output' ? token : token.address === outputToken.address ? inputToken : outputToken;
       pairTouchedRef.current = true;
-      if (nextInput.address !== inputToken.address) setDollars(undefined);
+      if (nextInput.address !== inputToken.address) setUsd(undefined);
       setInputToken(nextInput);
       setOutputToken(nextOutput);
       reversal.current = null;
@@ -1915,10 +1921,10 @@ export function useSwapController({
     stopBalanceWait();
     // A reversal remembers only the editable text, never the route.
     if (walletTray) {
-      setDollars(reversal.current?.dollars);
+      setUsd(outputToken.address === SOL.address ? reversal.current?.usd : undefined);
       const current = quoteRef.current;
       const valid =
-        quoteCurrent &&
+        quoteCurrent && (!usd || fresh()) &&
         current === quote &&
         routeReady(current, Date.now()) &&
         Date.now() - quoteAtRef.current <= QUOTE_STALE_MS;
@@ -1928,7 +1934,7 @@ export function useSwapController({
             ? formatAtomicAmount(current.outAmountAtomic, outputToken.decimals, outputToken.decimals)
             : ''),
       );
-      reversal.current = { amount, dollars };
+      reversal.current = { amount, usd };
     } else {
       setAmount((typed) => sanitizeAmountInput(typed, outputToken.decimals));
     }
@@ -1944,7 +1950,8 @@ export function useSwapController({
     stopBalanceWait,
     walletTray,
     amount,
-    dollars,
+    usd,
+    fresh,
     quoteCurrent,
     quote,
   ]);
@@ -2103,21 +2110,27 @@ export function useSwapController({
         (prices[inputToken.address] ?? 0)
       : null;
   const quoteForPair =
-    quote && quote.inputMint === inputToken.address && quote.outputMint === outputToken.address
+    !frozen && quote && quote.inputMint === inputToken.address && quote.outputMint === outputToken.address
       ? quote
       : null;
   const outputUi = quoteForPair ? formatTokenAtomic(quoteForPair.outAmountAtomic, outputToken.decimals) : '—';
   const outputUsd = quoteForPair?.outUsdValue ?? null;
-  const solPrice = prices[SOL.address];
-  const canConvert = () =>
-    walletTray &&
-    inputToken.address === SOL.address &&
-    !!solPrice &&
-    Number.isFinite(solPrice) &&
-    solPrice > 0 &&
-    priceTime > 0 &&
-    Date.now() >= priceTime &&
-    Date.now() - priceTime < QUOTE_STALE_MS;
+  // Retired editors must not interpret a queued key in a different unit or account.
+  const usdMode = !!usd;
+  const sizingScope = useMemo(() => ({
+    active, foreground, formWalletKey, requestedMint, pay: inputToken.address, receive: outputToken.address, phase,
+  }), [active, foreground, formWalletKey, requestedMint, inputToken.address, outputToken.address, phase]);
+  const editor = useMemo(() => ({ sizingScope, usdMode, priceIssue }), [sizingScope, usdMode, priceIssue]);
+  const liveEditor = useRef(editor);
+  liveEditor.current = editor;
+  const sameForm = () => mountedRef.current && active && foreground && phase !== 'picker' &&
+    liveEditor.current.sizingScope === sizingScope;
+  const canEdit = () => sameForm() && liveEditor.current === editor;
+  const exitDollars = () => {
+    if (!canEdit() || !invalidatePreparedTrade()) return;
+    setUsd(undefined);
+    setQuote(null);
+  };
   const receiveAtLeast = quoteForPair
     ? formatTokenAtomic(quoteForPair.minimumOutAmountAtomic, outputToken.decimals)
     : '0';
@@ -2143,38 +2156,35 @@ export function useSwapController({
     balancesError,
     pendingReady,
     pendingError,
-    restoreSizing: (text, usd) => {
-      if (!invalidatePreparedTrade()) return;
+    restoreSizing: (text, value, typed = true) => {
+      // The gesture may retain its original callback while its previews switch
+      // to token units. Restore only within the same owner and pair.
+      if (!sameForm() || !invalidatePreparedTrade()) return;
       setManualAmount(text);
-      if (canConvert()) setDollars(usd);
+      if (solPay && value !== undefined) setUsd({ text: value, typed });
     },
-    solDollars: canConvert() ? dollars : undefined,
-    toggleDollars: canConvert()
-      ? () => {
-          if (!canConvert() || !invalidatePreparedTrade()) return;
-          setDollars(
-            dollars === undefined ? (amount && inputUsd != null ? inputUsd.toFixed(2) : '') : undefined,
-          );
-        }
-      : undefined,
+    solDollars: dollars,
+    usdTyped: usd?.typed,
+    priceIssue,
+    refreshPrice: priceIssue && priceIssue !== 'loading' ? () => {
+      if (!canEdit() || !invalidatePreparedTrade()) return;
+      refresh();
+    } : undefined,
+    toggleDollars: usd ? exitDollars : solPay && !priceIssue ? () => {
+      if (!canEdit() || !fresh() || !invalidatePreparedTrade()) return;
+      setUsd({ text: inputUsd?.toFixed(2) ?? '', typed: false });
+      setQuote(null);
+    } : undefined,
     editDollars: (draft) => {
-      if (!/^\d*(?:\.\d{0,2})?$/.test(draft) || !canConvert() || !solPrice || !invalidatePreparedTrade())
-        return;
-      // Divide the exact decimal price into cents before truncating to lamports.
-      const [whole, fraction = ''] = draft.split('.');
-      const cents = BigInt((whole || '0') + fraction.padEnd(2, '0'));
-      const [base, exponent = '0'] = String(solPrice).split('e');
-      const scale = (base.split('.')[1]?.length ?? 0) - Number(exponent);
-      const units =
-        (cents * 10n ** BigInt(7 + Math.max(0, scale))) /
-        (BigInt(base.replace('.', '')) * 10n ** BigInt(Math.max(0, -scale)));
-      setManualAmount(draft ? formatAtomicAmount(units.toString(), 9, 9) : '');
-      setDollars(draft);
+      if (!usd || !canEdit() || !fresh() || !solPrice || !/^\d*(?:\.\d{0,2})?$/.test(draft) ||
+          !invalidatePreparedTrade()) return;
+      setManualAmount(dollarsToSol(draft, solPrice));
+      setUsd({ text: draft, typed: true });
     },
     prices,
     quote: quoteForPair,
     quoteRevision,
-    feeReview: reviewing && reviewRef.current
+    feeReview: !frozen && reviewing && reviewRef.current
       ? { prepared: !!reviewRef.current.prepared, notice: reviewRef.current.notice }
       : undefined,
     quoteCurrent,
@@ -2205,7 +2215,9 @@ export function useSwapController({
     tradeInteractionBusy: tradeInteractionBusy(),
     swap,
     invalidatePreparedTrade,
-    setManualAmount,
+    setManualAmount: walletTray ? (value) => {
+      if (canEdit() && !usd) setManualAmount(value);
+    } : setManualAmount,
     openPicker,
     selectToken,
     cancelPicker,

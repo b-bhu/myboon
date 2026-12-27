@@ -2046,6 +2046,11 @@ test("Repeated mint handoffs, busy Move and layered Swap Back are independent",a
  await act(async()=>{assert.equal(l.pressBack(),true)});
  assert.equal(mode(),"swap");
  assert.equal(tree.root.findByType(l.ActionTrayHost).props.entering,false);
+ let dismissed=0;
+ await act(async()=>{(action().onAmountEntryChange as (active:boolean,dismiss:()=>void)=>void)(true,()=>dismissed++)});
+ await act(async()=>{tree.root.findByType(l.ActionTrayHost).props.dismissEntry()});
+ assert.equal(dismissed,1);
+ assert.equal(tree.root.findByType(l.ActionTrayHost).props.entering,false);
  let picker=0;
  await act(async()=>{(action().onPickerDismiss as (fn:()=>void)=>void)(()=>picker++)});
  await act(async()=>{l.pressBack()});

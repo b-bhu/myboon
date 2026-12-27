@@ -118,6 +118,8 @@ export function useWalletController({
   // Reports belong to a mounted panel, not a render. The same instance must be
   // able to release its lock after blur. A reopened panel gets a different id.
   const panel = useMemo(() => {
+    // A read-only Swap editor can still own its keypad after native blur.
+    let dismissAmount: (() => void) | undefined;
     function report<K extends keyof Panel>(key: K, value: Panel[K]) {
       const current = live.current;
       if (previewing || current.id !== id || current.surface.kind !== 'action' || current[key] === value) return;
@@ -126,12 +128,19 @@ export function useWalletController({
     return {
       onBusyChange: (value: boolean) => report('busy', value),
       onEntryChange: (value: Entry) => report('entry', value),
-      onAmountEntryChange: (value: boolean) => report('entry', value ? 'amount' : null),
+      onAmountEntryChange: (value: boolean, dismiss?: () => void) => {
+        dismissAmount = value ? dismiss : undefined;
+        report('entry', value ? 'amount' : null);
+      },
+      dismissField: () => {
+        if (dismissAmount) dismissAmount();
+        else amountFieldRef.current?.blur();
+      },
       onSearchChange: (value: boolean) => report('searching', value),
       onPickerDismiss: (close: Panel['picker']) => report('picker', close),
       onChartTokenChange: (token: Panel['chart']) => report('chart', token),
     };
-  }, [id, previewing, publish]);
+  }, [amountFieldRef, id, previewing, publish]);
 
   useEffect(() => {
     if (!state.searching) return;
@@ -246,7 +255,7 @@ export function useWalletController({
     const { picker, busy } = live.current;
     if (picker) picker();
     else if (!busy) {
-      amountFieldRef.current?.blur();
+      panel.dismissField();
       panel.onEntryChange(null);
     }
   }

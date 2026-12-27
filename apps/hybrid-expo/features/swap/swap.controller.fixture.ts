@@ -214,6 +214,7 @@ export async function createControllerFixture(
       fixture.searchRequest ? fixture.searchRequest(query) : tokens,
     sameOriginIconUrl: () => undefined,
     fetchTokenPrices: async () => ({
+      asOf: new Date(Date.now()).toISOString(),
       prices: [
         { mint: fixtureSol, usdPrice: 150 },
         { mint: fixtureUsdc, usdPrice: 1 },

@@ -62,7 +62,7 @@ export function WalletActionPanel({
   amountFieldRef?: RefObject<TextInput | null>;
   searching?: boolean;
   onSearchChange?: (value: boolean) => void;
-  onAmountEntryChange?: (active: boolean) => void;
+  onAmountEntryChange?: (active: boolean, dismiss?: () => void) => void;
 }) {
   const compactSearch = useContext(TrayCompactSearch);
   const prefillMint = swapPrefill?.mint ?? null;

@@ -8,7 +8,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import { walletFormFixture } from '../wallet/wallet-form.fixture';
-import { createControllerFixture } from './swap.controller.fixture';
+import { createControllerFixture, deferred, fixtureSol } from './swap.controller.fixture';
 import * as math from './swap.math';
 import * as confirmIntent from './swap.confirm-intent';
 
@@ -333,19 +333,27 @@ function mountedWallet(overrides: Record<string, unknown> = {}) {
   const { default: StretchSlider } = frame.load('@/components/ui/StretchSlider') as typeof import('@/components/ui/StretchSlider');
   const { c, calls } = controller(overrides);
   const entry: boolean[] = [];
-  const report = (value: boolean) => entry.push(value);
+  let dismissEntry: (() => void) | undefined;
+  const report = (value: boolean, dismiss?: () => void) => {
+    entry.push(value);
+    dismissEntry = dismiss;
+  };
+  const nativePay = { focuses: 0, focus() { nativePay.focuses++; }, blur() {}, isFocused: () => false };
   let tree!: ReactTestRenderer;
   function update(props: Record<string, unknown> = {}) {
     Object.assign(c, props);
     const node = (
-      <ActionTray swap visible entering={entry.at(-1)} title="Swap" onDismiss={() => {}}>
+      <ActionTray swap visible entering={entry.at(-1)} dismissEntry={() => dismissEntry?.()} title="Swap" onDismiss={() => {}}>
         <SwapComposer active inWallet surfaceKey="swap" controller={{ ...c }}
           onBusyChange={() => {}} onAmountEntryChange={report} />
       </ActionTray>
     );
     act(() => {
       if (tree) tree.update(node);
-      else tree = create(node);
+      else tree = create(node, { createNodeMock: ({ type, props }) => {
+        const { accessibilityLabel } = props as { accessibilityLabel?: string };
+        return type === 'TextInput' && accessibilityLabel?.startsWith('You pay amount') ? nativePay : null;
+      } });
     });
   }
   update();
@@ -354,7 +362,7 @@ function mountedWallet(overrides: Record<string, unknown> = {}) {
     .find((node) => node.props.accessibilityLabel.startsWith('You pay amount'))!;
   const pads = () => tree.root.findAllByProps({ accessibilityLabel: 'Amount keypad' }).length;
   const track = () => tree.root.findByType(StretchSlider);
-  return { ...frame, c, calls, tree, entry, update, pay, find, pads, track, close: () => act(() => tree.unmount()) };
+  return { ...frame, c, calls, tree, entry, nativePay, update, pay, find, pads, track, close: () => act(() => tree.unmount()) };
 }
 
 test('Wallet search keeps its native editor, then Pay waits for hide and survives quote refresh only', () => {
@@ -1076,4 +1084,332 @@ test('Android Wallet Details stays in the activity window, restores focus and re
   assert.ok(!screenText(tree).includes('Prepared network fee'));
   await render(false);
   assert.equal(frame.back.size, backCount);
+});
+
+
+function priceClock(t: import('node:test').TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const original = Date.now;
+  let now = original();
+  Date.now = () => now;
+  t.after(() => { Date.now = original; });
+  return (ms: number, tick = true) => {
+    now += ms;
+    if (tick) t.mock.timers.tick(ms);
+  };
+}
+
+const priceResult = (price: number, at = Date.now()) => ({
+  asOf: new Date(at).toISOString(),
+  prices: [{ mint: fixtureSol, usdPrice: price }],
+});
+
+test('USD expiry freezes the focused keypad, cancels the hold and resumes the same cents', async (t) => {
+  const advance = priceClock(t);
+  const h = await createControllerFixture({ walletTray: true, requestedMint: fixtureSol });
+  t.after(() => h.dispose());
+  await h.run((c) => c.toggleDollars!());
+  await h.run((c) => c.editDollars!('1.2'));
+  await h.run(() => advance(350));
+  const s = mountedWallet({ ...h.current });
+  t.after(() => s.close());
+  const update = () => s.update({ ...h.current });
+  act(() => s.pay().props.onFocus());
+  assert.equal(s.pay().props.value, '1.2');
+  assert.equal(s.pay().props.accessibilityLabel, 'You pay amount in USD');
+  assert.equal(h.current.amount, '0.008');
+  const focused = s.pay();
+  const oldKey = s.find('7').props.onPress;
+  const oldPaste = s.pay().props.onChangeText;
+  await h.run(() => advance(14649));
+  update();
+  assert.equal(s.find('7').props.disabled, false);
+  act(() => s.find('Hold to swap').props.onPressIn());
+  await h.run(() => advance(1));
+  update();
+  // Android blurs an already focused native field when editable becomes false.
+  act(() => s.pay().props.onBlur());
+  assert.equal(s.pads(), 1);
+  assert.equal(s.pay().props.value, '1.2');
+  assert.equal(s.pay().props.accessibilityLabel, 'You pay amount in USD');
+  assert.equal(s.find('7').props.disabled, true);
+  assert.equal(s.pay(), focused);
+  assert.equal(s.pay().props.editable, false);
+  assert.equal(s.pay().props.caretHidden, true);
+  assert.equal(s.pay().props.contextMenuHidden, true);
+  assert.equal(s.pay().props.accessibilityState.disabled, true);
+  assert.equal(s.pay().props.accessibilityElementsHidden, false);
+  assert.equal(s.entry.at(-1), true);
+  assert.match(screenText(s.tree), /SOL price expired/);
+  assert.doesNotMatch(screenText(s.tree), /Hold to swap|Confirm swap|→/);
+  assert.equal(h.current.quote, null);
+  assert.equal(h.current.inputUsd, null);
+  await h.run(() => {
+    oldKey();
+    oldPaste('99');
+    s.pay().props.onChangeText('45');
+    s.find('7').props.onPress();
+    s.find('Delete previous digit').props.onPressIn();
+    advance(1600);
+    s.find('Delete previous digit').props.onPressOut();
+  });
+  assert.equal(h.current.solDollars, '1.2');
+  assert.equal(s.nativePay.focuses, 0);
+  await h.run(() => s.find('Refresh price').props.onPress());
+  update();
+  assert.equal(s.nativePay.focuses, 1);
+  assert.equal(s.pay().props.caretHidden, false);
+  assert.equal(s.find('7').props.disabled, false);
+  assert.equal(s.pay(), focused);
+  assert.equal(s.pads(), 1);
+  assert.equal(s.pay().props.editable, true);
+  assert.equal(s.pay().props.accessibilityState.disabled, false);
+  await h.run(() => { oldKey(); oldPaste('50'); });
+  assert.equal(h.current.solDollars, '1.2');
+  await h.run(() => s.find('7').props.onPress());
+  update();
+  assert.equal(h.current.solDollars, '1.27');
+  assert.equal(h.current.amount, '0.008466666');
+  await h.run(() => s.pay().props.onChangeText('1.278'));
+  assert.equal(h.current.solDollars, '1.27');
+  await h.run(() => advance(15000));
+  update();
+  act(() => s.pay().props.onBlur());
+  assert.equal(s.pads(), 1);
+  await h.run(() => s.find('Use SOL').props.onPress());
+  update();
+  assert.equal(s.nativePay.focuses, 2);
+  assert.equal(s.pay().props.caretHidden, false);
+  assert.equal(s.pay(), focused);
+  assert.equal(s.pay().props.accessibilityLabel, 'You pay amount in SOL');
+  assert.equal(s.pay().props.editable, true);
+  assert.equal(s.pay().props.accessibilityState.disabled, false);
+  assert.equal(s.pay().props.value, '0.008466666');
+  assert.equal(s.pads(), 1);
+  assert.equal(s.find('Refresh price').props.disabled, false);
+  act(() => s.pay().props.onBlur());
+  assert.equal(s.pads(), 0);
+  assert.equal(h.fixture.calls.orders.length + h.fixture.calls.sign + h.fixture.calls.execute, 0);
+});
+
+test('USD expiry still allows explicit dismissal and Android Back after native blur', async (t) => {
+  const advance = priceClock(t);
+  const h = await createControllerFixture({ walletTray: true, requestedMint: fixtureSol });
+  t.after(() => h.dispose());
+  await h.run((c) => c.toggleDollars!());
+  await h.run((c) => c.editDollars!('0.10'));
+  const s = mountedWallet({ ...h.current });
+  t.after(() => s.close());
+  for (const back of [false, true]) {
+    act(() => s.pay().props.onFocus());
+    await h.run(() => advance(15000));
+    s.update({ ...h.current });
+    act(() => s.pay().props.onBlur());
+    assert.equal(s.pads(), 1);
+    act(() => {
+      if (back) assert.equal([...s.back].at(-1)!(), true);
+      else s.find('Dismiss keypad').props.onPress();
+    });
+    assert.equal(s.entry.at(-1), false);
+    assert.equal(s.pads(), 0);
+    await h.run(() => s.find('Refresh price').props.onPress());
+    s.update({ ...h.current });
+    assert.equal(s.nativePay.focuses, 0);
+    assert.equal(s.pads(), 0);
+    assert.equal(s.pay().props.value, '0.10');
+  }
+});
+
+test('USD expiry checks the clock before retained edits or accessible approval, even with a fresh quote', async (t) => {
+  const advance = priceClock(t);
+  const h = await createControllerFixture({ walletTray: true, requestedMint: fixtureSol });
+  t.after(() => h.dispose());
+  await h.run((c) => c.toggleDollars!());
+  await h.run((c) => c.editDollars!('1.'));
+  await h.run(() => advance(14000));
+  assert.equal(h.current.quoteCurrent, true);
+  const s = mountedWallet({ ...h.current });
+  t.after(() => s.close());
+  const activate = { nativeEvent: { actionName: 'activate' } };
+  act(() => s.find('Hold to swap').props.onAccessibilityAction(activate));
+  const confirm = s.find('Confirm swap').props.onAccessibilityAction;
+  const retained = h.current;
+  advance(1000, false);
+  await h.run(async () => {
+    retained.editDollars!('1.5');
+    confirm(activate);
+    await retained.swap();
+  });
+  assert.equal(h.current.solDollars, '1.');
+  assert.equal(h.current.amount, '0.006666666');
+  assert.equal(h.fixture.calls.orders.length + h.fixture.calls.sign + h.fixture.calls.execute, 0);
+  await h.run(() => t.mock.timers.tick(1000));
+  s.update({ ...h.current });
+  assert.doesNotMatch(screenText(s.tree), /Confirm swap/);
+  await h.run((c) => c.refreshPrice!());
+  await h.run(() => advance(350));
+  await h.run(async () => { await retained.swap(); confirm(activate); });
+  assert.equal(h.fixture.calls.orders.length, 0);
+});
+
+test('USD expiry uses the original timestamp, retries once and reprices typed cents but not exact SOL', async (t) => {
+  const advance = priceClock(t);
+  let response = Promise.resolve(priceResult(150, Date.now() - 14900));
+  let calls = 0;
+  const h = await createControllerFixture({
+    walletTray: true, requestedMint: fixtureSol,
+    controllerOptions: { fetchTokenPrices: () => { calls++; return response; } },
+  });
+  t.after(() => h.dispose());
+  await h.run((c) => c.toggleDollars!());
+  await h.run((c) => c.editDollars!('1.27'));
+  await h.run(() => advance(100));
+  assert.equal(h.current.priceIssue, 'expired');
+  const delayed = deferred<ReturnType<typeof priceResult>>();
+  response = delayed.promise;
+  const refresh = h.current.refreshPrice!;
+  await h.run(() => { refresh(); refresh(); });
+  assert.equal(calls, 2);
+  assert.equal(h.current.priceIssue, 'loading');
+  assert.equal(h.current.refreshPrice, undefined);
+  await h.run(() => delayed.reject(new Error('offline')));
+  assert.equal(h.current.priceIssue, 'unavailable');
+  assert.equal(h.current.solDollars, '1.27');
+  assert.equal(h.current.amount, '0.008466666');
+  for (const bad of [
+    priceResult(200, Date.now() + 1), priceResult(200, Date.now() - 15000),
+    { ...priceResult(200), asOf: 'invalid' }, priceResult(NaN), priceResult(0),
+    { ...priceResult(200), prices: [] },
+    { ...priceResult(200), prices: [...priceResult(200).prices, ...priceResult(200).prices] },
+  ]) {
+    response = Promise.resolve(bad);
+    await h.run((c) => c.refreshPrice!());
+    assert.equal(h.current.priceIssue, 'unavailable');
+    assert.equal(h.current.solDollars, '1.27');
+    assert.equal(h.current.quote, null);
+  }
+  response = Promise.resolve(priceResult(200));
+  await h.run((c) => c.refreshPrice!());
+  assert.equal(h.current.amount, '0.00635');
+  assert.equal(h.current.solDollars, '1.27');
+  await h.run((c) => c.toggleDollars!());
+  await h.run((c) => c.setManualAmount('0.123456789'));
+  await h.run((c) => c.toggleDollars!());
+  assert.equal(h.current.solDollars, '24.69');
+  await h.run(() => advance(15000));
+  response = Promise.resolve(priceResult(150));
+  await h.run((c) => c.refreshPrice!());
+  assert.equal(h.current.solDollars, '18.52');
+  assert.equal(h.current.amount, '0.123456789');
+  await h.run((c) => c.toggleDollars!());
+  assert.equal(h.current.amount, '0.123456789');
+});
+
+test('USD expiry preserves canceled sizing and form memory but rejects superseded reads', async (t) => {
+  const advance = priceClock(t);
+  const memory: import('./useSwapController').SwapFormMemory = { current: null };
+  let response = Promise.resolve(priceResult(150));
+  const options = { walletTray: true, formMemory: memory, controllerOptions: { fetchTokenPrices: () => response } };
+  const h = await createControllerFixture(options);
+  t.after(() => h.dispose());
+  await h.run((c) => c.reversePair());
+  await h.run((c) => c.toggleDollars!());
+  await h.run((c) => c.editDollars!('1.20'));
+  const s = mountedWallet({ ...h.current });
+  t.after(() => s.close());
+  const slider = s.track().props;
+  await h.run(() => { slider.onStart(); slider.onChange(25); });
+  s.update({ ...h.current });
+  assert.equal(h.current.solDollars, undefined);
+  await h.run(() => advance(15000));
+  s.update({ ...h.current });
+  await h.run(() => slider.onCancel());
+  assert.equal(h.current.priceIssue, 'expired');
+  assert.equal(h.current.solDollars, '1.20');
+  const stale = deferred<ReturnType<typeof priceResult>>();
+  response = stale.promise;
+  await h.run((c) => c.refreshPrice!());
+  response = Promise.resolve(priceResult(200));
+  await h.run((c) => c.reversePair());
+  assert.equal(h.current.solDollars, undefined);
+  await h.run((c) => c.reversePair());
+  await h.run(() => stale.resolve(priceResult(100)));
+  assert.equal(h.current.amount, '0.006');
+  assert.equal(h.current.solDollars, '1.20');
+  assert.deepEqual({ ...memory.current?.usd }, { text: '1.20', typed: true });
+  await h.update({ ...options, active: false });
+  response = Promise.resolve(priceResult(150));
+  await h.update(options);
+  assert.equal(h.current.solDollars, '1.20');
+  assert.equal(h.current.amount, '0.008');
+  const abandoned = deferred<ReturnType<typeof priceResult>>();
+  response = abandoned.promise;
+  await h.run(() => advance(15000));
+  await h.run((c) => c.refreshPrice!());
+  const old = h.current;
+  h.fixture.wallet.sessionKey = 'replacement';
+  response = Promise.resolve(priceResult(300));
+  await h.update(options);
+  await h.run(() => { abandoned.resolve(priceResult(1)); old.editDollars!('20'); old.toggleDollars!(); });
+  assert.equal(h.current.solDollars, undefined);
+  assert.equal(h.current.amount, '');
+  assert.equal(memory.current?.usd, undefined);
+  assert.equal(h.fixture.calls.orders.length, 0);
+});
+
+test('USD expiry stops repeating deletion and keeps ordinary SOL quoting independent on resume', async (t) => {
+  const advance = priceClock(t);
+  const h = await createControllerFixture({ walletTray: true, requestedMint: fixtureSol });
+  t.after(() => h.dispose());
+  await h.run((c) => c.toggleDollars!());
+  await h.run((c) => c.editDollars!('1.20'));
+  const s = mountedWallet({ ...h.current });
+  t.after(() => s.close());
+  act(() => s.pay().props.onFocus());
+  await h.run(() => advance(14950));
+  await h.run(() => s.find('Delete previous digit').props.onPressIn());
+  assert.equal(h.current.solDollars, '1.2');
+  s.update({ ...h.current });
+  await h.appState('background');
+  await h.run(() => advance(50));
+  await h.resume();
+  s.update({ ...h.current });
+  await h.run(() => advance(800));
+  assert.equal(s.pads(), 1);
+  assert.equal(h.current.solDollars, '1.2');
+  assert.equal(h.current.amount, '0.008');
+  assert.equal(h.current.quote, null);
+  await h.run(() => s.find('Use SOL').props.onPress());
+  await h.run(() => advance(350));
+  assert.equal(h.current.solDollars, undefined);
+  assert.equal(h.current.inputUsd, null);
+  assert.equal(h.current.quoteCurrent, true);
+  assert.equal(h.fixture.calls.orders.length, 0);
+});
+
+test('USD expiry locks the unfocused edit button until retry or an explicit return to SOL', async (t) => {
+  const advance = priceClock(t);
+  const h = await createControllerFixture({ walletTray: true, requestedMint: fixtureSol });
+  t.after(() => h.dispose());
+  await h.run((c) => c.toggleDollars!());
+  const s = mountedWallet({ ...h.current });
+  t.after(() => s.close());
+  const check = (unit: string, disabled: boolean) => {
+    const button = s.find('Edit You pay amount in ' + unit);
+    assert.equal(button.props.disabled, disabled);
+    assert.equal(button.props.accessibilityState.disabled, disabled);
+    assert.equal(s.pay().props.editable, !disabled);
+    assert.equal(s.pay().props.caretHidden, disabled);
+    assert.equal(s.pay().props.contextMenuHidden, disabled);
+    assert.equal(s.pads(), 0);
+  };
+  check('USD', false);
+  for (const recovery of ['Refresh price', 'Use SOL']) {
+    await h.run(() => advance(15000));
+    s.update({ ...h.current });
+    check('USD', true);
+    await h.run(() => s.find(recovery).props.onPress());
+    s.update({ ...h.current });
+    check(recovery === 'Use SOL' ? 'SOL' : 'USD', false);
+  }
 });
