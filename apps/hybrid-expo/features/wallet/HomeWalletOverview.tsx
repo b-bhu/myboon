@@ -1,9 +1,11 @@
+import { balanceRevealFor } from "./wallet-visibility";
 import { useWalletBack, useWalletController } from "./useWalletController";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Pressable,
   RefreshControl,
   StyleSheet,
+  type TextInput,
   Text,
   View,
 } from "react-native";
@@ -18,14 +20,14 @@ import { swapTheme as color } from "@/features/swap/swap.theme";
 import { WalletModeSwitch } from "@/features/wallet/components/WalletModeSwitch";
 import { ActionTray } from "@/components/ui/ActionTray";
 import { WalletActionPanel } from "@/features/wallet/WalletActionPanel";
-import { useWalletKeyboardLift } from "@/features/wallet/useWalletKeyboardLift";
+import { walletLayout, type WalletEntry } from "./wallet-layout";
 import { AppView } from "@/features/wallet/app-view/AppView";
 import { ReceivePanel } from "@/features/wallet/components/ReceivePanel";
 import { WalletNotConnectedPanel } from "@/features/wallet/components/WalletNotConnectedPanel";
 import { SendPanel } from "@/features/wallet/components/SendPanel";
 import { MovePanel } from "@/features/wallet/components/MovePanel";
-import type { PortfolioBalance } from "./value-history";
-import { PortfolioOverview } from "@/features/wallet/components/PortfolioOverview";
+import { balanceCoverage, type PortfolioBalance } from "./value-history";
+import { PortfolioOverview, UnpricedHoldings } from "@/features/wallet/components/PortfolioOverview";
 import { useHoldings } from "@/features/wallet/components/Holdings";
 
 import { useWalletRead } from "@/features/wallet/components/WalletRead";
@@ -131,7 +133,7 @@ export function HomeWalletOverview({
   scrollToTopRef,
   onCompactValue,
 }: {
-  onWalletEntry?: (entry: "amount" | "search" | null) => void;
+  onWalletEntry?: (entry: WalletEntry) => void;
   active: boolean;
   surfaceVersion: number;
   walletSelected: boolean;
@@ -183,18 +185,24 @@ export function HomeWalletOverview({
   const accountScrollRef = useRef<Animated.ScrollView>(null);
   const portfolioScroll = useSharedValue(0);
   const holdingsOffset = useSharedValue(0);
+  const aligningHoldings = useSharedValue(false);
   const [viewport, setViewport] = useState(0);
   const [overviewHeight, setOverviewHeight] = useState(0);
   const [contracted, setContracted] = useState(false);
   const [holdingsInView, setHoldingsInView] = useState(false);
 
   const [compactThreshold, setCompactThreshold] = useState(Infinity);
-  const { sliderRowRef, onSliderRowLayout, amountFieldRef } = useWalletKeyboardLift();
+  const sliderRowRef = useRef<View>(null);
+  const amountFieldRef = useRef<TextInput>(null);
   const solanaAddress = chainAddress("solana");
   const holdingsRead = useWalletRead<WalletHoldings>(
     `${solanaAddress ?? ""}|${summaryEvm ?? ""}`,
     active && solanaAddress ? "/wallet/holdings?" + new URLSearchParams({ solana: solanaAddress }) : null,
   );
+  const coverage = balanceCoverage(walletTotals.totalUsd, walletSources, holdingsRead.data, {
+    summary: portfolioSummary,
+    detailError: holdingsRead.error,
+  });
 
   const owner = JSON.stringify([solanaAddress, chainAddress("evm"), walletSessionKey]);
   const account = JSON.stringify([owner, summaryEvm]);
@@ -210,7 +218,7 @@ export function HomeWalletOverview({
     id, mode, previewing, app, asset, panel, entry, searching, busy: tradeBusy,
     selectedHolding, profile, gripRef, selectMode, openHolding, openMove, foreground,
   } = controller;
-  const entering = entry === "amount";
+  const layout = walletLayout({ foreground, mode, entry, searching });
   const actionCovered = !!mode || !!app || !!selectedHolding;
   const finishPreview = useRef<ReturnType<typeof controller.beginPreview>>(undefined);
   const measuredMode = useRef(mode);
@@ -225,10 +233,9 @@ export function HomeWalletOverview({
       measuredFit.current = 0;
     }
   }, [previewing, mode, asset, pull, expanded]);
-  useEffect(() => {
-    const nativeKeyboard = entry === "recipient" || (mode === "swap" && searching);
-    onWalletEntry?.(!foreground ? null : entering ? "amount" : nativeKeyboard ? "search" : null);
-  }, [foreground, mode, entering, entry, searching, onWalletEntry]);
+  useLayoutEffect(() => {
+    onWalletEntry?.(layout.homeEntry);
+  }, [layout.homeEntry, onWalletEntry]);
 
   const previewScope = useMemo(() => ({ account, hidden }), [account, hidden]);
   const [savedPreview, setPreview] = useState<{ scope: typeof previewScope; node: ReactNode } | null>(null);
@@ -240,9 +247,21 @@ export function HomeWalletOverview({
   const setHoldingsPosition = useCallback((atHoldings: boolean) => {
     setHoldingsInView((current) => (current === atHoldings ? current : atHoldings));
   }, []);
-  const onAccountScroll = useAnimatedScrollHandler(
+  const onAccountScroll = useAnimatedScrollHandler<{ lastTimestamp?: number }>(
     {
-      onScroll: (event) => {
+      onScroll: (event, context) => {
+        // Android can deliver old momentum after the scroll command has landed.
+        // Its uptime timestamp is optional and multiple events can share a tick.
+        const timestamp = "timestamp" in event ? event.timestamp : undefined;
+        if (typeof timestamp === "number" && Number.isFinite(timestamp)) {
+          if (context.lastTimestamp !== undefined && timestamp < context.lastTimestamp) return;
+          context.lastTimestamp = timestamp;
+        }
+        // Ignore queued momentum from the old list until native scroll catches up.
+        if (aligningHoldings.value) {
+          if (Math.abs(event.contentOffset.y - holdingsOffset.value) > 1) return;
+          aligningHoldings.value = false;
+        }
         portfolioScroll.value = event.contentOffset.y;
         if (compactProgress)
           compactProgress.value = reduced
@@ -260,6 +279,8 @@ export function HomeWalletOverview({
     [
       setRefreshAtTop,
       setHoldingsPosition,
+      aligningHoldings,
+      holdingsOffset,
       portfolioScroll,
       onWalletScroll,
       compactThreshold,
@@ -284,8 +305,9 @@ export function HomeWalletOverview({
   const releaseAnchor = profile.release;
   const jumpTo = useCallback((y: number) => {
     releaseAnchor();
+    aligningHoldings.value = false;
     accountScrollRef.current?.scrollTo({ y, animated: !reduced });
-  }, [releaseAnchor, reduced]);
+  }, [releaseAnchor, aligningHoldings, reduced]);
   const toggleHoldingsView = useCallback(() => {
     const nextIsHoldings = !holdingsInView;
     setHoldingsInView(nextIsHoldings);
@@ -303,6 +325,16 @@ export function HomeWalletOverview({
     viewport,
     scroll: portfolioScroll,
     headingTop: holdingsOffset,
+    isCurrent: () => controller.current() && !controller.routePending && !actionCovered && !asset,
+    onLensChange: () => {
+      const top = holdingsOffset.value;
+      if (top <= 0 || portfolioScroll.value < top - 1) return;
+      // A second switch may already see the optimistic offset. Only the
+      // native scroll event can confirm the first correction has arrived.
+      if (Math.abs(portfolioScroll.value - top) > 1) aligningHoldings.value = true;
+      portfolioScroll.value = top;
+      scrollToHolding(0);
+    },
     revealRow: (y) => jumpTo(holdingsOffset.value + y),
     reset: controller.replaced || profile.abandoned || (!active && !tradeBusy && !profile.preserve),
     resolving,
@@ -351,8 +383,30 @@ export function HomeWalletOverview({
 
     holdingsInView,
   });
-  const assetTray = holdingsPanel.assetTray;
+  const { assetTray, cancelReveal } = holdingsPanel;
   const covered = actionCovered || !!assetTray;
+  const releaseScroll = (beginDrag: boolean) => {
+    if (!controller.currentFrame() || covered) return;
+    releaseAnchor();
+    if (beginDrag) aligningHoldings.value = false;
+    cancelReveal();
+  };
+  useLayoutEffect(() => () => {
+    aligningHoldings.value = false;
+    cancelReveal();
+  }, [account, foreground, id, covered, aligningHoldings, cancelReveal]);
+  // Profile can cover Wallet during a resize. Record the new geometry for
+  // return, but reject layout callbacks captured by an earlier render.
+  const layoutFrame = useRef<typeof controller | null>(null);
+  useLayoutEffect(() => {
+    layoutFrame.current = controller;
+    return () => { layoutFrame.current = null; };
+  }, [controller]);
+  // A short destination can only reach a taller heading after the minimum
+  // content height has been committed. Never follow ordinary row updates.
+  useLayoutEffect(() => {
+    if (aligningHoldings.value) scrollToHolding(0);
+  }, [overviewHeight, viewport, aligningHoldings, scrollToHolding]);
   const assetBack = assetTray?.back ?? assetTray?.dismiss;
   useWalletBack(foreground, () => controller.dismiss(assetBack, true));
   useEffect(() => {
@@ -362,12 +416,14 @@ export function HomeWalletOverview({
   useEffect(() => {
     if (!scrollToTopRef) return;
     scrollToTopRef.current = !foreground || covered ? null : () => {
-      if (controller.current()) jumpTo(0);
+      if (!controller.current()) return;
+      cancelReveal();
+      jumpTo(0);
     };
     return () => {
       scrollToTopRef.current = null;
     };
-  }, [scrollToTopRef, foreground, controller, covered, jumpTo]);
+  }, [scrollToTopRef, foreground, controller, covered, jumpTo, cancelReveal]);
   return (
     <View
       style={styles.wallet}
@@ -385,11 +441,13 @@ export function HomeWalletOverview({
       >
         <Animated.ScrollView
           ref={accountScrollRef}
-          onTouchStart={profile.release}
-          onScrollBeginDrag={profile.release}
+          onTouchStart={() => releaseScroll(false)}
+          onScrollBeginDrag={() => releaseScroll(true)}
           onContentSizeChange={profile.restore}
           style={styles.panelScroll}
-          onLayout={(e) => setViewport(e.nativeEvent.layout.height)}
+          onLayout={(e) => {
+            if (layoutFrame.current === controller) setViewport(e.nativeEvent.layout.height);
+          }}
           aria-hidden={covered}
           scrollEnabled={active && !tradeBusy && !covered}
           stickyHeaderIndices={[1]}
@@ -423,11 +481,10 @@ export function HomeWalletOverview({
             active={active}
             hidden={hidden}
             toggle={onToggleHidden}
-            summary={portfolioSummary}
+            coverage={coverage}
             scroll={portfolioScroll}
             legacyFunded={legacyFunded}
             resolving={resolving}
-            totals={walletTotals}
             walletSources={walletSources}
             summaryLoading={walletSummary.loading}
             holdings={holdingsRead}
@@ -441,9 +498,12 @@ export function HomeWalletOverview({
             aria-hidden={covered}
             importantForAccessibility={covered ? "no-hide-descendants" : "auto"}
             onLayout={(event) => {
+              if (layoutFrame.current !== controller) return;
               const old = holdingsOffset.value;
               const next = event.nativeEvent.layout.y;
-              if (old > 0 && old !== next && portfolioScroll.value >= old - 1) {
+              if (aligningHoldings.value) {
+                portfolioScroll.value = next;
+              } else if (foreground && old > 0 && old !== next && portfolioScroll.value >= old - 1) {
                 accountScrollRef.current?.scrollTo({
                   y: portfolioScroll.value + next - old,
                   animated: false,
@@ -457,6 +517,7 @@ export function HomeWalletOverview({
           </View>
           <View aria-hidden={covered} style={{ paddingBottom: 16 }}>
             {holdingsPanel.body}
+            {!hidden && coverage.hasUnpriced && <UnpricedHoldings coverage={coverage} />}
           </View>
           {chainAddress("solana") ? (
             <Pressable
@@ -481,11 +542,9 @@ export function HomeWalletOverview({
       <View
         collapsable={false}
         style={[styles.actionDock, !active && styles.actionDockInactive, covered && { opacity: 0 }]}
-        pointerEvents={previewing || !covered ? "auto" : "none"}
-        accessibilityElementsHidden={covered}
-        importantForAccessibility={
-          covered ? "no-hide-descendants" : "auto"
-        }
+        pointerEvents={foreground && (previewing || !covered) ? "auto" : "none"}
+        accessibilityElementsHidden={covered || !foreground}
+        importantForAccessibility={covered || !foreground ? "no-hide-descendants" : "auto"}
       >
         <Pressable
           ref={gripRef}
@@ -539,7 +598,7 @@ export function HomeWalletOverview({
           <View style={{ width: 48, height: 5, borderRadius: 4, backgroundColor: "#6B95A1" }} />
         </Pressable>
 
-        <MemoModeSwitch rememberTarget={controller.rememberTarget} mode={mode} locked={tradeBusy} onSelect={selectMode} />
+        <MemoModeSwitch rememberTarget={controller.rememberTarget} mode={mode} locked={tradeBusy || previewing} onSelect={selectMode} />
       </View>
       <ActionTray
         backHandledByParent
@@ -561,9 +620,8 @@ export function HomeWalletOverview({
         }
         restoreFocusRef={restoreTarget}
         swap={mode === "swap"}
-        entering={entering}
-        recipient={entry === "recipient"}
-        searching={searching}
+        foreground={foreground}
+        {...layout.tray}
         dismissEntry={controller.dismissEntry}
         visible={(mode !== null || selectedHolding !== null || !!assetTray) && (active || tradeBusy)}
         title={
@@ -584,7 +642,7 @@ export function HomeWalletOverview({
           ) : null
         }
         footer={
-          assetTray ? assetTray.footer : selectedHolding || entry ? undefined : (
+          assetTray ? assetTray.footer : selectedHolding || !layout.showActions ? undefined : (
             <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={selectMode} />
           )
         }
@@ -645,7 +703,6 @@ export function HomeWalletOverview({
             holdingsError={holdingsRead.error ?? null}
             holdingsRetry={holdingsRead.retry}
             sliderRowRef={sliderRowRef}
-            onSliderRowLayout={onSliderRowLayout}
             amountFieldRef={amountFieldRef}
           />
         ) : (
@@ -658,12 +715,11 @@ export function HomeWalletOverview({
             onBusyChange={panel.onBusyChange}
             onPickerDismiss={panel.onPickerDismiss}
             onChartTokenChange={panel.onChartTokenChange}
-            searching={searching}
+            searching={layout.tray.searching}
             onSearchChange={panel.onSearchChange}
             onAmountEntryChange={panel.onAmountEntryChange}
             swapPrefill={controller.swapPrefill}
             sliderRowRef={sliderRowRef}
-            onSliderRowLayout={onSliderRowLayout}
             amountFieldRef={amountFieldRef}
           />
         )}
@@ -674,6 +730,7 @@ export function HomeWalletOverview({
           solana={chainAddress("solana")}
           evm={summaryEvm}
           onBack={controller.pop}
+          onShowBalances={balanceRevealFor(controller.current)}
           onSwapFromSpot={controller.openSwap}
           onOpenMove={openMove}
           holdings={holdingsRead.data ?? null}

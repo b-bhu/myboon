@@ -40,7 +40,7 @@ function load(path: string, mocks: Record<string, unknown>) {
   return exports;
 }
 function loadPortfolio(feed: unknown, dimensions = { width: 390, height: 844, fontScale: 1 }) {
-  return load('./PortfolioOverview.tsx', {
+  const { PortfolioOverview, UnpricedHoldings } = load('./PortfolioOverview.tsx', {
     '../../feed/use-replay': feed,
     '@/components/MarketCredit': load('../../../components/MarketCredit.tsx',{'react-native':{Text:'Text',View:'View'}}),
     '../value-history': history,
@@ -57,7 +57,7 @@ function loadPortfolio(feed: unknown, dimensions = { width: 390, height: 844, fo
     'react-native-reanimated': {
       default: { View: 'View' },
       useAnimatedStyle: (fn: () => unknown) => fn(),
-      useReducedMotion: () => false,
+      useReducedMotion: () => 'reducedMotion' in dimensions && dimensions.reducedMotion,
     },
     'react-native-svg': { SvgXml: 'Mark' },
     './ChainMarks': {},
@@ -66,7 +66,18 @@ function loadPortfolio(feed: unknown, dimensions = { width: 390, height: 844, fo
     './WalletRead': { s: {}, Coverage: 'Coverage', Action: 'Action' },
     '@/features/swap/swap.theme': { swapTheme: {} },
     '../app-view/phoenix-top': { usd: (n: number) => '$' + n.toFixed(2) },
-  }).PortfolioOverview;
+  });
+  return function Portfolio({ totals, summary, ...props }: React.ComponentProps<typeof PortfolioOverview>) {
+    const coverage = history.balanceCoverage(totals.totalUsd, props.walletSources, props.holdings.data, {
+      summary, detailError: props.holdings.error,
+    });
+    return (
+      <>
+        <PortfolioOverview {...props} coverage={coverage} />
+        {!props.hidden && <UnpricedHoldings coverage={coverage} />}
+      </>
+    );
+  };
 }
 
 test('zero SOL, disconnected Polymarket, stale private subtotal and public close stay independent through scrub, mask, errors and late reads', async () => {
@@ -78,7 +89,7 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
         new Promise((finish) => pending.push({ url, signal, finish })),
     },
   });
-  const dimensions = { width: 390, height: 844, fontScale: 1 };
+  const dimensions = { width: 390, height: 844, fontScale: 1, reducedMotion: false };
   const PortfolioOverview = loadPortfolio(feed, dimensions);
   let tree!: ReactTestRenderer;
   let preview!: React.ReactElement;
@@ -117,6 +128,8 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
     tree = create(React.createElement(PortfolioOverview, props));
   });
   const text = () => JSON.stringify(tree.toJSON());
+  const headlineAndMarket = () => tree.root.findAllByType('View' as never)[0]
+    .findAllByType('Text' as never).map((n) => React.Children.toArray(n.props.children).join(''));
   const trace = () => tree.root.findByType('Trace' as never).props;
   const retry = () => tree.root.findByProps({ label: 'Retry' }).props;
   const checkPreview = async (balance: string, price?: string, chart = !!price) => {
@@ -137,6 +150,7 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   assert.equal(pending.length, 1);
   assert.equal(pending[0].url, history.solWindow('1D', now).path);
   assert.match(text(), /Loading SOL price/);
+  assert.doesNotMatch(headlineAndMarket().join(' '), /123\.45|units · Unpriced/);
   const sample = {
     instrument: 'coin:solana',
     currency: 'USD',
@@ -156,12 +170,36 @@ test('zero SOL, disconnected Polymarket, stale private subtotal and public close
   assert.equal(compact.text, '$1470.28');
   assert.equal(compact.cue, 'Stale');
   assert.match(text(), /123.45/);
+  assert.doesNotMatch(headlineAndMarket().join(' '), /123\.45|units · Unpriced/);
   assert.match(text(), /Some assets unpriced/);
   assert.match(text(), /Stale/);
   const labels = () =>
     tree.root.findAllByType('Text' as never).map((n) => React.Children.toArray(n.props.children).join(''));
   assert.ok(labels().includes('+5.00%'));
   assert.equal(labels().filter(l=>l==='Powered by CoinGecko API').length,1);
+  // Sample the same mounted plot in both directions through the measured overview.
+  const plot = async (y: number) => {
+    props.scroll.value = y;
+    await act(async () => tree.update(React.createElement(PortfolioOverview, props)));
+    const { opacity, transform } = tree.root.findByType('Trace' as never).parent!.props.style[1];
+    return { opacity, ...Object.assign({}, ...transform) };
+  };
+  await act(async () => tree.root.findAllByType('View' as never)[0].props.onLayout({
+    nativeEvent: { layout: { y: 0, height: 390 } },
+  }));
+  const start = await plot(0);
+  const halfway = await plot(117);
+  const sparkline = await plot(234);
+  assert.ok(start.translateX === 0 && halfway.translateX > 0 && sparkline.translateX > halfway.translateX);
+  assert.ok(start.scaleX === 1 && halfway.scaleX < 1 && sparkline.scaleX === 0.4);
+  assert.ok(halfway.scaleY > sparkline.scaleY);
+  assert.ok(Math.abs((await plot(390)).opacity) <= Number.EPSILON);
+  assert.deepEqual(await plot(117), halfway);
+  assert.deepEqual(await plot(0), start);
+  dimensions.reducedMotion = true;
+  assert.deepEqual(await plot(234), start);
+  dimensions.reducedMotion = false;
+  await plot(0);
   await act(async () => trace().begin(50, 100));
   assert.ok(labels().includes('Gap'));
   assert.ok(!labels().some(l=>l.includes('%')));
@@ -396,6 +434,40 @@ test('constant equity carries its coverage through compact return, action layout
   assert.match(main(), /Excludes Pacifica/);
   assert.doesNotMatch(main(), /Invalid Date|Partial balance|Stale/);
 
+  const unpricedRows = () => tree.root.findAllByType('Text' as never)
+    .map((n) => React.Children.toArray(n.props.children).join('')).filter((row) => row.endsWith('units · Unpriced'));
+  const inventory = Array.from({ length: 50 }, (_, i) => ({
+    ...walletSummaryFixture.apps.spot.summary!.tokens[0], symbol: 'SPL' + i,
+    mint: '1'.repeat(31) + '23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'[i],
+    balance: 1.25, priceUsd: null, valueUsd: null,
+  }));
+  for (const matched of [true, false]) {
+    let opening: string[] | undefined;
+    for (const count of [1, 50]) {
+      const tokens = inventory.slice(0, count);
+      const input = structuredClone(summary);
+      input.apps.spot.summary = { tokens, tokenCount: count };
+      const items = tokens.map(({ mint, symbol }) => ({
+        symbol, mint, kind: 'spl', assetKey: 'solana:spl:' + mint,
+        valueUsd: null, quantityRaw: matched ? '125' : '876', decimals: 2,
+      }));
+      const holdings = { ...common.holdings, data: { ...holding, items } };
+      await render({ ...state(input), legacyFunded: false, holdings });
+      const measured = tree.root.findAllByType('View' as never)[0]
+        .findAllByType('Text' as never).map((n) => React.Children.toArray(n.props.children).join(''));
+      assert.equal(compact.text, '$12.00');
+      assert.match(compact.status, /Some assets unpriced/);
+      assert.ok(measured.includes('SOL price'));
+      assert.doesNotMatch(measured.join(' ') + previewText(), /units · Unpriced|SPL0|8\.76/);
+      if (opening) assert.deepEqual(measured, opening);
+      opening = measured;
+      assert.deepEqual(unpricedRows(), tokens.map(({ symbol }) => symbol + ' · 1.25 units · Unpriced'));
+      await render({ ...state(input), hidden: true, holdings });
+      assert.doesNotMatch(main() + previewText(), /SPL0|units · Unpriced|Some assets unpriced/);
+      assert.match(main(), /SOL price/);
+    }
+  }
+
   const failed = structuredClone(summary);
   failed.apps.phoenix = { status: 'unavailable', summary: null, valueUsd: null };
   const stale = state(failed, mapWalletSummaryApps(summary));
@@ -461,8 +533,6 @@ test('constant equity carries its coverage through compact return, action layout
     return { kind, symbol: token.symbol, mint: token.mint, assetKey: 'solana:' + kind + ':' + token.mint,
       quantityRaw: '1000000000', decimals: 9, valueUsd: price, priceUsd: price };
   };
-  const unpricedRows = () => tree.root.findAllByType('Text' as never)
-    .map((n) => React.Children.toArray(n.props.children).join('')).filter((row) => row.endsWith('units · Unpriced'));
   for (const [priced, unpriced] of [[sol, wrapped], [wrapped, sol]]) {
     const items = [details(unpriced, '2.01'), details(priced, '2')];
     const holdings = { ...common.holdings, data: { ...holding, items } };

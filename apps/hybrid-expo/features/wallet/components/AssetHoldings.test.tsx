@@ -7,6 +7,7 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import ts from 'typescript';
 import type { Holding, WalletMeteoraPosition, WalletSummary } from '@myboon/shared/wallet-summary';
+import * as projection from './holding-allocation';
 import * as ownership from '../asset-ownership';
 import * as sources from '../asset-sources';
 import * as positionsView from '../app-view/meteora-positions-view';
@@ -136,6 +137,7 @@ function load(initial: Input = {}, protocol = false) {
     '@/features/swap/swap.theme': { swapTheme: {} },
     '@/features/swap/useSwapController': { SOL: { address: market.SOL_ADDRESS }, USDC: { address: mint } },
     '@/features/wallet/wallet-mode': mode,
+    './holding-allocation': projection,
     '../asset-ownership': ownership,
     '../asset-sources': sources,
     '../app-view/meteora-positions-view': positionsView,
@@ -202,6 +204,14 @@ function load(initial: Input = {}, protocol = false) {
     const refreshing = new Set(input.refreshing);
     const data = { ...holdings, items };
     const model = ownership.assetOwnership(snapshot, data, rows, pools, false, stale);
+    const allocation = {
+      ...projection.assetSegments(model, projection.initialPage),
+      page: projection.initialPage,
+      focus: null,
+      pinned: null,
+      toggle: (id: string) => pins.push(id),
+      pressKey: (id: string) => id,
+    };
     const [selection, select] = React.useState<AssetSelection | null>(null);
     const panel = useTray({
       actions: {
@@ -251,7 +261,7 @@ function load(initial: Input = {}, protocol = false) {
       null,
       React.createElement(AssetHoldings as React.ComponentType<Record<string, unknown>>, {
         poolDetails: input.poolDetails,
-        toggle: (id: string) => pins.push(id),
+        allocation,
         summary: snapshot,
         model,
         profile: { open: (origin: string) => opened.push(origin) },
@@ -265,7 +275,7 @@ function load(initial: Input = {}, protocol = false) {
             open,
             hidden,
             summary: snapshot,
-            allocation: { focus: null, toggle: (k: string) => pins.push(k) },
+            allocation,
           }),
       }),
       tray && React.createElement('Tray', { title: tray.title }, tray.body, tray.footer),

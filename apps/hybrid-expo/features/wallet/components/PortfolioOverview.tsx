@@ -6,10 +6,10 @@ import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, Text, View, StyleSheet, useWindowDimensions } from 'react-native';
 import Animated, { useAnimatedStyle, useReducedMotion, type SharedValue } from 'react-native-reanimated';
-import type { WalletHoldings, WalletSummary } from '@myboon/shared/wallet-summary';
+import type { WalletHoldings } from '@myboon/shared/wallet-summary';
 import { swapTheme as c } from '@/features/swap/swap.theme';
-import { type WalletSourcesState, type WalletTotals } from '../wallet.types';
-import { balanceCoverage, solWindow, solSeries, type PortfolioBalance } from '../value-history';
+import type { WalletSourcesState } from '../wallet.types';
+import { type balanceCoverage, solWindow, solSeries, type PortfolioBalance } from '../value-history';
 import { type Period, type Sample } from '../token-history';
 import { MarketCredit } from '@/components/MarketCredit';
 import { Action, s } from './WalletRead';
@@ -20,12 +20,29 @@ import RollingNumber from '@/components/ui/RollingNumber';
 
 function holdingQuantity(raw: string, decimals: number): string {
   if (!/^\d+$/.test(raw) || !Number.isInteger(decimals) || decimals < 0 || decimals > 255)
-    return 'Unknown units';
+    return 'Unknown';
   const scale = 10n ** BigInt(decimals);
   const amount = BigInt(raw);
   const whole = amount / scale;
   const fractional = (amount % scale).toString().padStart(decimals, '0').replace(/0+$/, '');
   return fractional ? `${whole}.${fractional}` : whole.toString();
+}
+
+type Coverage = ReturnType<typeof balanceCoverage>;
+
+/** Keep token quantities below Holdings, outside the measured overview. */
+export function UnpricedHoldings({ coverage }: { coverage: Coverage }) {
+  const rows = coverage.unpricedItems.length ? coverage.unpricedItems : coverage.missingMarks;
+  return rows.map((item, index) => {
+    const quantity = 'quantityRaw' in item
+      ? holdingQuantity(item.quantityRaw, item.decimals)
+      : item.balance ?? 'Unknown';
+    return (
+      <Text key={item.mint + ':' + index} style={s.note}>
+        {item.symbol?.trim() || item.mint} · {quantity} units · Unpriced
+      </Text>
+    );
+  });
 }
 
 type Props = {
@@ -34,11 +51,10 @@ type Props = {
   active: boolean;
   hidden: boolean;
   toggle: () => void;
-  summary?: WalletSummary | null;
+  coverage: Coverage;
   scroll: SharedValue<number>;
   legacyFunded?: boolean;
   resolving?: boolean;
-  totals: WalletTotals;
   walletSources: WalletSourcesState;
   summaryLoading: boolean;
   holdings: { data?: WalletHoldings; loading: boolean; error?: string; retry: () => void };
@@ -56,11 +72,10 @@ export function PortfolioOverview({
   active,
   hidden,
   toggle,
-  summary,
+  coverage: current,
   scroll,
   legacyFunded,
   resolving,
-  totals,
   walletSources,
   summaryLoading,
   holdings,
@@ -183,10 +198,6 @@ export function PortfolioOverview({
     incomplete && size ? 'Incomplete coverage' : '',
     ...(!hidden ? (holdings.data?.gaps ?? []) : []),
   ].filter(Boolean);
-  const current = balanceCoverage(totals.totalUsd, walletSources, holdings.data, {
-    summary,
-    detailError: holdings.error,
-  });
   const pending = summaryLoading || resolving ||
     Object.values(walletSources).some((source) => source.status === 'loading');
   const headline = hidden
@@ -267,20 +278,6 @@ export function PortfolioOverview({
           />
         )}
         {!!status && <Text style={s.note}>{status}</Text>}
-      </Animated.View>
-      <Animated.View style={fade}>
-        {!hidden &&
-          current.unpricedItems.map((item, index) => (
-            <Text key={item.mint + index} style={s.note}>
-              {item.symbol ?? item.mint} · {holdingQuantity(item.quantityRaw, item.decimals)} units · Unpriced
-            </Text>
-          ))}
-        {!hidden &&
-          current.missingMarks.map((item, index) => (
-            <Text key={item.mint + index} style={s.note}>
-              {item.symbol ?? item.mint} · {item.balance ?? 'Unknown'} units · Unpriced
-            </Text>
-          ))}
       </Animated.View>
       <Animated.View
         onLayout={(e) => measureQuote(e.nativeEvent.layout.y)}

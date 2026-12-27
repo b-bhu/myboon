@@ -79,16 +79,12 @@ export type SwapComposerProps = {
   chartToken?: SwapToken;
   /** Pay token came from a Spot row (#906): tag it "From Spot" and lock the pay pill. */
   payFromSpot?: boolean;
-  /**
-   * #805: the Wallet's keyboard lift reads the composer at run time — the
-   * slider row's window box (this row, all slide states) and the amount
-   * field's top edge. Only the Wallet passes these; every other surface is
-   * unchanged.
-   */
+  /** Wallet keeps stable focus and measurement targets while the tray handles the keyboard. */
   sliderRowRef?: RefObject<View | null>;
   onSliderRowLayout?: () => void;
   amountFieldRef?: RefObject<TextInput | null>;
   searching?: boolean;
+  compactSearch?: boolean;
   onSearchChange?: (value: boolean) => void;
   onAmountEntryChange?: (active: boolean) => void;
 };
@@ -129,7 +125,7 @@ export function SwapComposer({
   sliderRowRef,
   onSliderRowLayout,
   amountFieldRef,
-  searching, onSearchChange, onAmountEntryChange,
+  searching, compactSearch = false, onSearchChange, onAmountEntryChange,
 }: SwapComposerProps) {
   const { height } = useWindowDimensions();
   const [sourcePill, setSourcePill] = useState<PillBounds>();
@@ -138,21 +134,7 @@ export function SwapComposer({
   const [typing, setTyping] = useState(false);
   const [sizing, setSizing] = useState(false);
   const primaryHeight = walletPrimaryHeight(height);
-  const [keyboardTop, setKeyboardTop] = useState<number>();
-  useEffect(() => {
-    if (!searching) {
-      setKeyboardTop(undefined);
-      return;
-    }
-    const show = Keyboard.addListener('keyboardDidShow', (e) => setKeyboardTop(e.endCoordinates.screenY));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardTop(undefined));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, [searching]);
-  const hideSecondary =
-    (searching && Math.min(height, keyboardTop ?? height) < 485) || (typing && height <= 610);
+  const hideSecondary = searching ? compactSearch : typing && height <= 610;
   const runtimeWalletSheet = useWalletSheet();
   const walletSheet = walletSheetOverride ?? runtimeWalletSheet;
   const [surface, setSurface] = useState<Surface>(null);
@@ -578,8 +560,7 @@ export function SwapComposer({
       <Text style={styles.feeText}>Details ⌄</Text>
     </Pressable>
   ) : null;
-  // #805: this row is the slider the Wallet's keyboard lift measures; it covers
-  // every slider state (swipe, statuses, typing).
+  // Keep the same measurement target through swipe, status and entry states.
   const slider = (
     <View
       ref={sliderRowRef}

@@ -1,4 +1,5 @@
-import { useEffect, useState, useRef } from 'react';
+import { TrayCompactSearch } from '@/components/ui/ActionTray';
+import { useContext, useEffect, useState, useRef } from 'react';
 import type { RefObject } from 'react';
 import { Text, View, type TextInput } from 'react-native';
 import { swapTheme as color } from '@/features/swap/swap.theme';
@@ -63,6 +64,7 @@ export function WalletActionPanel({
   onSearchChange?: (value: boolean) => void;
   onAmountEntryChange?: (active: boolean) => void;
 }) {
+  const compactSearch = useContext(TrayCompactSearch);
   const prefillMint = swapPrefill?.mint ?? null;
   const [consumedPrefill, setConsumedPrefill] = useState<SwapPrefill | null>(null);
   const activePrefillMint = isSwapPrefillPending(swapPrefill, consumedPrefill) ? prefillMint : null;
@@ -189,6 +191,7 @@ export function WalletActionPanel({
       onSliderRowLayout={onSliderRowLayout}
       amountFieldRef={amountFieldRef}
       searching={searching}
+      compactSearch={compactSearch}
       onSearchChange={onSearchChange}
       onAmountEntryChange={onAmountEntryChange}
     />
