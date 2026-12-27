@@ -35,15 +35,9 @@ import type { AssetAllocation } from './HeldTokens';
 import { AssetHoldings } from './AssetHoldings';
 import { Link, h, usd, LiquidityCards } from '../app-view/HoldingCards';
 import { PhoenixHoldingCards } from '../app-view/PhoenixHoldingCards';
+import { assetSegments, colors, initialPage, names, protocolSegments, valueTarget } from './holding-allocation';
+import { useAllocation } from './useAllocation';
 
-const initialPage = { dust: false, count: 6 };
-const names = {
-  spot: 'Solana',
-  phoenix: 'Phoenix',
-  meteora: 'Meteora',
-  pacifica: 'Pacifica',
-  polymarket: 'Polymarket',
-};
 const marks = {
   spot: SOLANA_MARK_SVG,
   phoenix: PHOENIX_MARK_SVG,
@@ -51,24 +45,6 @@ const marks = {
   pacifica: PACIFICA_MARK_SVG,
   polymarket: POLYMARKET_MARK_SVG,
 };
-const colors = {
-  spot: '#06D6A0',
-  phoenix: '#ff995b',
-  meteora: '#9d89ff',
-  pacifica: c.positive,
-  polymarket: '#5b9aff',
-};
-const assetColors: Record<string, string> = {
-  SOL: '#a991ff',
-  USDC: '#58aaff',
-  pUSD: '#55d8ef',
-  JUP: '#00d6ad',
-};
-function assetColor(symbol: string | null, key: string) {
-  const hash = [...key].reduce((h, c) => (31 * h + c.charCodeAt(0)) >>> 0, 0);
-  return assetColors[symbol ?? ''] ?? ['#f78ead', '#77d6be', '#ebaa62'][hash % 3];
-}
-
 function staleLabel(at: number | null) {
   const date = typeof at === 'number' && at > 0 ? new Date(at) : null;
   return date && date.getTime() > 0 ? 'Stale · ' + date.toLocaleString() : 'Stale';
@@ -176,11 +152,6 @@ export function useHoldings(props: Props) {
   const [expanded, expand] = useState<Id | null>(null);
   const [lens, setLens] = useState<'protocol' | 'asset'>('protocol');
   const [page, setPage] = useState(initialPage);
-  const [pinned, pin] = useState<string | null>(null);
-  const [preview, glide] = useState<string | null>(null);
-  const focus = hidden ? null : (preview ?? pinned);
-  const longPress = useRef(false);
-  const barLayouts = useRef(new Map<string, { x: number; width: number }>());
   const lp = useMeteoraPositions(
     active && !hidden && (expanded === 'meteora' || lens === 'asset') ? solana : null,
     true,
@@ -194,23 +165,14 @@ export function useHoldings(props: Props) {
     expand(null);
     setLens('protocol');
     setPage(initialPage);
-    pin(null);
-    glide(null);
   }, [identity]);
   useEffect(() => {
     if (props.reset) {
       expand(null);
       setLens('protocol');
       setPage(initialPage);
-      pin(null);
-      glide(null);
     }
   }, [props.reset]);
-  const event = useRef(onFocus);
-  event.current = onFocus;
-  useEffect(() => {
-    event.current?.(lens === 'protocol' ? (focus as Id | null) : null);
-  }, [focus, lens]);
   const apps = summary?.apps;
   const lines = summary ? appSummaryLines(summary) : {};
   const spot = lens === 'protocol' ? spotProjection(apps?.spot, holdings) : null;
@@ -354,31 +316,20 @@ export function useHoldings(props: Props) {
       retryPositions();
     }
   }, [active, lens, hidden, solana, identity, mismatch, loading, lp.loading, retry, retryPositions]);
-  const segments = (
-    model
-      ? [
-          ...model.assets.map(({ item }) => ({
-            id: item.assetKey,
-            name: item.symbol ?? item.mint,
-            value: Number(item.valueUsd),
-            color: assetColor(item.symbol, item.assetKey),
-          })),
-          ...model.residuals.map((r) => ({
-            id: r.id,
-            name: names[r.id],
-            value: r.usd,
-            // LP equity without a token split is a position in this lens.
-            color: r.id === 'meteora' ? '#ff995b' : colors[r.id],
-          })),
-        ]
-      : rows.map((r) => ({ ...r, name: names[r.id], color: colors[r.id] }))
-  ).filter((r) => (r.value ?? 0) > 0);
-  const highlight = segments.find((s) => s.id === focus);
-  const total = segments.reduce((s, r) => s + (r.value ?? 0), 0);
-  const toggle = (id: string) => pin(pinned === id ? null : id);
-  const origin = useRef(0);
-  const start = useRef({ x: 0, y: 0 });
-  const width = useRef(0);
+  const projected = lens === 'asset' ? assetSegments(model, page) : null;
+  const segments = projected?.segments ?? protocolSegments(rows);
+  const { bar, allocation, clearPin, isCurrent } = useAllocation({
+    scope: JSON.stringify([identity, props.assetActions.owner, lens]),
+    segments, hidden, active, reset: props.reset,
+    loading: loading || (lens === 'asset' && (holdingsLoading || lp.loading || split.status?.state === 'loading')),
+  });
+  const { focus } = allocation;
+  const event = useRef(onFocus);
+  event.current = onFocus;
+  useEffect(() => {
+    event.current?.(lens === 'protocol' ? (focus as Id | null) : null);
+  }, [focus, lens]);
+
   const header = (
     <View style={{ backgroundColor: c.navy }}>
       <View style={h.row}>
@@ -415,8 +366,6 @@ export function useHoldings(props: Props) {
               profile.release();
               setLens(value);
               setPage(initialPage);
-              pin(null);
-              glide(null);
               expand(null);
             }
           }}
@@ -426,108 +375,7 @@ export function useHoldings(props: Props) {
           ]}
         />
       </View>
-      {!!total && !hidden && (
-        <View
-          style={{ flexDirection: 'row', height: 32 }}
-          onLayout={(e) => {
-            width.current = e.nativeEvent.layout.width;
-          }}
-          onStartShouldSetResponderCapture={(e) => {
-            longPress.current = false;
-            start.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
-            return false;
-          }}
-          onMoveShouldSetResponderCapture={(e) =>
-            Math.abs(e.nativeEvent.pageX - start.current.x) >
-            Math.max(5, Math.abs(e.nativeEvent.pageY - start.current.y))
-          }
-          onResponderMove={(e) => {
-            const position = Math.max(
-              0,
-              Math.min(width.current, e.nativeEvent.pageX - start.current.x + origin.current),
-            );
-            if (segments.every(({ id }) => barLayouts.current.has(id))) {
-              glide(
-                segments.find(({ id }) => {
-                  const box = barLayouts.current.get(id)!;
-                  return position <= box.x + box.width;
-                })?.id ?? null,
-              );
-              return;
-            }
-            let x = (position / width.current) * total;
-            glide(segments.find((s) => (x -= s.value ?? 0) <= 0)?.id ?? null);
-          }}
-          onResponderRelease={() => glide(null)}
-          onResponderTerminate={() => glide(null)}
-        >
-          {segments.map(({ id, value, name, color }) => (
-            <Pressable
-              key={id}
-              accessibilityRole="button"
-              accessibilityLabel={name + ' ' + (((value ?? 0) / total) * 100).toFixed(1) + '% of known value'}
-              accessibilityState={{ selected: id === pinned }}
-              onLayout={({ nativeEvent: { layout } }) => barLayouts.current.set(id, layout)}
-              delayLongPress={230}
-              onLongPress={() => {
-                longPress.current = true;
-                glide(id);
-              }}
-              onPressOut={() => {
-                if (longPress.current) glide(null);
-              }}
-              onPress={() => {
-                if (!longPress.current) toggle(id);
-                longPress.current = false;
-              }}
-              onPressIn={(e) => {
-                longPress.current = false;
-                const layout = barLayouts.current.get(id);
-                if (layout) {
-                  origin.current = e.nativeEvent.locationX + layout.x;
-                  return;
-                }
-                origin.current =
-                  e.nativeEvent.locationX +
-                  (segments
-                    .slice(
-                      0,
-                      segments.findIndex((s) => s.id === id),
-                    )
-                    .reduce((sum, s) => sum + (s.value ?? 0), 0) /
-                    total) *
-                    width.current;
-              }}
-              style={{ flex: value ?? 0, minWidth: 9, justifyContent: 'center' }}
-            >
-              <View
-                pointerEvents="none"
-                style={{
-                  marginHorizontal: 1,
-                  height: focus === id ? 17 : 12,
-                  borderRadius: 4,
-                  backgroundColor: color,
-                  opacity: focus && focus !== id ? 0.42 : 1,
-                }}
-              />
-              {focus === id && (
-                <View
-                  pointerEvents="none"
-                  style={{
-                    position: 'absolute',
-                    top: 2,
-                    alignSelf: 'center',
-                    width: 6,
-                    height: 6,
-                    backgroundColor: color,
-                    transform: [{ rotate: '45deg' }],
-                  }}
-                />
-              )}
-            </Pressable>
-          ))}
-        </View>
-      )}
+      {bar}
     </View>
   );
   function profileLinks(orderCount?: number) {
@@ -644,12 +492,14 @@ export function useHoldings(props: Props) {
           summary={summary}
           model={model}
           poolDetails={canSplit && lp.loading && !lp.positions ? { state: 'loading' } : split.status}
-          focus={focus}
-          toggle={toggle}
+          allocation={allocation}
           truncated={lp.hasMore}
           refreshing={refreshing}
           hidden={hidden}
-          renderTokens={(items, open) => renderTokens?.(items, open, { focus, toggle, page, setPage })}
+          renderTokens={(items, open) => renderTokens?.(items, open, {
+            ...allocation, page, tokens: projected!.tokens,
+            setPage: (next) => { if (isCurrent()) setPage(next); },
+          })}
           onAsset={open}
           onOpenApp={onSelectApp}
           onRetry={retrySources}
@@ -659,6 +509,8 @@ export function useHoldings(props: Props) {
           // Profile can establish its own connection and read V2 even when
           // the entire Wallet summary is unavailable.
           if (!summary && id !== 'phoenix') return null;
+          const segment = segments.get(id);
+          const pin = !hidden && valueTarget(allocation, id, 'Explore ' + names[id] + ', ' + usd(value));
           const open = expanded === id;
           const previews = open ? [] : previewRows(id);
           const toggleRow = () => {
@@ -678,7 +530,7 @@ export function useHoldings(props: Props) {
               style={[
                 styles.group,
                 open && { backgroundColor: c.card },
-                focus === id && { backgroundColor: colors[id] + '22' },
+                focus === id && segment && { backgroundColor: segment.color + '22' },
               ]}
             >
               <View style={[h.row, { flexWrap: 'nowrap' }]}>
@@ -692,24 +544,23 @@ export function useHoldings(props: Props) {
                     <SvgXml xml={marks[id]} width={25} height={25} />
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={[h.label, focus === id && { color: colors[id] }]}>{names[id]}</Text>
+                    <Text style={[h.label, focus === id && segment && { color: segment.color }]}>{names[id]}</Text>
                     {!hidden && <Text style={h.note}>{text}</Text>}
                   </View>
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityState={{ selected: pinned === id }}
-                  disabled={hidden || !total || !value}
-                  onPress={() => toggle(id)}
-                  style={{ alignItems: 'flex-end', maxWidth: '45%', paddingVertical: 6 }}
+                  {...(pin || {})}
+                  disabled={!pin}
+                  style={{ alignItems: 'flex-end', minWidth: 44, minHeight: 44, maxWidth: '45%', paddingVertical: 6 }}
                 >
                   <Text style={h.label}>{hidden ? '••••' : unknown ? 'Unpriced' : usd(value)}</Text>
-                  {!hidden && total > 0 && value != null && value > 0 && (
+                  {!hidden && segment && (
                     <Text
-                      accessibilityLabel={((value / total) * 100).toFixed(1) + '% of known value'}
-                      style={[h.note, { color: colors[id] }]}
+                      accessibilityLabel={segment.share + ' of known value'}
+                      style={[h.note, { color: segment.color }]}
                     >
-                      ● {((value / total) * 100).toFixed(1)}%
+                      ● {segment.share}
                     </Text>
                   )}
                 </Pressable>
@@ -741,7 +592,7 @@ export function useHoldings(props: Props) {
     header, body, assetTray,
     spotValues: spot?.values,
     spotLocked: stale.has('spot') || refreshing.has('spot') || !!spot?.mismatch || apps?.spot.status !== 'ok',
-    clearPin: pinned && highlight && !hidden ? () => pin(null) : undefined,
+    clearPin,
   };
 }
 const styles = StyleSheet.create({

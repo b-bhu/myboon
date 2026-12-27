@@ -1,3 +1,8 @@
+import * as projection from './holding-allocation';
+import * as history from '../wallet-history';
+import * as market from '../token-history';
+import * as sources from '../asset-sources';
+import * as spot from '../app-view/spot-token-list';
 import { phoenixCash } from '../phoenix-cash';
 import {assetOwnership, spotProjection} from '../asset-ownership';
 import assert from 'node:assert/strict';
@@ -43,6 +48,7 @@ const sampleHolding: Holding = {
 };
 
 type Props = {
+  session?: string;
   sources?: WalletSourcesState;
   resolving?: boolean;
   holdingsLoading?: boolean;
@@ -70,6 +76,7 @@ type PoolReads = {
 };
 
 function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = false) {
+  let clearPin: (() => void) | undefined;
   let positionRetries = 0;
   let tokenRows: Holding[] = [];
   let values: ReadonlyMap<Holding, string | null> | undefined;
@@ -95,6 +102,7 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
     StyleSheet: { hairlineWidth: 1, create: (value: unknown) => value },
   };
   const mocks: Record<string, unknown> = {
+    './holding-allocation': projection,
     '../phoenix-cash': { phoenixCash },
     '../asset-ownership': { assetOwnership: reconcile, spotProjection }, react: React,
     'react-native': native,
@@ -183,6 +191,32 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
       useMeteoraSplitDetails: () => ({ meta: new Map() }),
     },
   };
+  function localComponent(path: string) {
+    const code = ts.transpileModule(readFileSync(new URL(path + '.tsx', import.meta.url), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+    }).outputText;
+    const exports: Record<string, unknown> = {};
+    runInNewContext(code, { exports, React, require: (id: string) => mocks[id] });
+    mocks[path] = exports;
+    return exports;
+  }
+  localComponent('./useAllocation');
+  let HeldTokens: React.ComponentType<Record<string, unknown>> | undefined;
+  if (renderAssetList) {
+    Object.assign(mocks, {
+      '../wallet-history': history,
+      '../token-history': market,
+      '../asset-sources': sources,
+      '../app-view/spot-token-list': spot,
+      '../app-view/phoenix-top': mocks['../app-view/HoldingCards'],
+      '@/components/MarketCredit': { MarketCredit: 'Credit' },
+      '@/components/ui/useTimeScrubber': { useTimeScrubber: () => ({ selectedTime: null }) },
+      '@/components/ui/RollingNumber': { default: 'RollingNumber' },
+      './WalletChart': { useMarket: () => ({}) },
+    });
+    localComponent('./WalletRead');
+    HeldTokens = localComponent('./HeldTokens').HeldTokens as typeof HeldTokens;
+  }
   if (pools) {
     // Use the real client and its URL cache for both the shared and retry reads.
     class Client extends MeteoraDataApiClient {
@@ -206,16 +240,11 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
       mocks[file.replace(/\.tsx?$/, '')] = exports;
     }
   } else if (renderAssetList) {
-    const code = ts.transpileModule(readFileSync(new URL('./AssetHoldings.tsx', import.meta.url), 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
-    }).outputText;
-    const list = {};
-    runInNewContext(code, { exports: list, React, require: (id: string) => mocks[id] });
-    mocks['./AssetHoldings'] = list;
+    localComponent('./AssetHoldings');
   }
   const loaded = {} as {
     useHoldings: (props: Record<string, unknown>) => {
-      header: React.ReactNode; body: React.ReactNode;
+      header: React.ReactNode; body: React.ReactNode; clearPin?: () => void;
       spotValues?: ReadonlyMap<Holding, string | null>; spotLocked: boolean;
     };
   };
@@ -224,7 +253,7 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
   function Harness(props: Props) {
     orderCount = props.orderCount;
     const result = loaded.useHoldings({
-      assetActions: { solanaConnected: true, owner: 'session', active: props.active ?? true },
+      assetActions: { solanaConnected: true, owner: props.session ?? 'session', active: props.active ?? true },
       active: props.active ?? true,
       reset: props.reset,
       profile: {
@@ -257,11 +286,15 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
         tokenRows = items;
         if (allocation) calls.pages.push(allocation);
         calls.tokens++;
+        if (HeldTokens && allocation) return React.createElement(HeldTokens, {
+          items, open: () => calls.opened.push('token'), allocation, hidden: props.hidden, summary: props.summary,
+        });
         return React.createElement('Text', null, 'Token list');
       },
       onToken: () => {},
       onFocus: (id: string | null) => calls.selected.push(id ?? ''),
     });
+    clearPin = result.clearPin;
     values = result.spotValues;
     locked = result.spotLocked;
     return React.createElement('View', null, result.header, result.body);
@@ -273,7 +306,7 @@ function load(reconcile = assetOwnership, pools?: PoolReads, renderAssetList = f
       tree = create(React.createElement(Harness, props));
     });
     const update = (next: Props) => act(() => tree.update(React.createElement(Harness, next)));
-    return { tree, update, calls };
+    return { tree, update, calls, clear: () => clearPin };
   }
   return { mount, calls, positionRetries: () => positionRetries, spot: () => ({ tokenRows, values, locked }) };
 }
@@ -376,7 +409,7 @@ test('both lenses distinguish a cold failure from a retained zero and preserve t
   second.apps.phoenix = walletSummaryFixture.apps.phoenix;
   update(scopedRead(second, previous));
   assert.deepEqual(messages(), warning.slice(1));
-  assert.ok(textNodes(tree).includes('Token list'), 'recovery keeps the asset view');
+  assert.ok(textNodes(tree).includes('No tokens reported'), 'recovery keeps the asset view');
   assert.equal(retry().props.disabled, false);
   const oldRetry = retry().props.onPress;
   update(scopedRead({ ...second, evm: null }));
@@ -455,6 +488,269 @@ test('summary failure labels skip resolving and disconnected accounts without hi
   update(scopedRead(summary));
   assert.ok(textNodes(tree).includes('Not connected'));
   assert.doesNotMatch(textNodes(tree).join('|'), /Polymarket unavailable|Polymarket stale/);
+});
+
+function allocationFixture(spotUsd = 25, positionsUsd = 75) {
+  const summary = structuredClone(walletSummaryFixture);
+  summary.apps.spot.valueUsd = spotUsd;
+  summary.apps.phoenix.valueUsd = positionsUsd;
+  summary.apps.pacifica.valueUsd = 5_000;
+  for (const id of ['meteora', 'polymarket'] as const) {
+    summary.apps[id] = { status: 'not_connected', valueUsd: null, summary: null };
+  }
+  return summary;
+}
+
+function controls(tree: ReactTestRenderer) {
+  const segments = () => tree.root.findAllByType('Pressable' as never).filter(n => n.props.onLongPress);
+  const bar = () => segments()[0].parent!.props;
+  const measure = (width: number) => act(() => bar().onLayout({ nativeEvent: { layout: { width } } }));
+  const move = (pageX: number) => act(() => {
+    bar().onStartShouldSetResponderCapture({ nativeEvent: { pageX: 0, pageY: 0, locationX: 0 } });
+    bar().onResponderMove({ nativeEvent: { pageX } });
+  });
+  const labels = () => segments().map(n => n.props.accessibilityLabel);
+  const style = (index: number) => segments()[index].findAllByType('View' as never)[0].props.style;
+  const press = (label: string) => act(() => tree.root.findByProps({ accessibilityLabel: label }).props.onPress());
+  const selected = () => tree.root.findAllByType('Pressable' as never).filter(n => n.props.accessibilityState?.selected);
+  return { bar, segments, labels, measure, move, style, press, selected };
+}
+
+test('allocation retires unavailable marks, keeps stale ones and restores pins after glide and repricing', () => {
+  const summary = allocationFixture();
+  const { tree, update, clear, calls } = load().mount(scopedRead(summary));
+  const a = controls(tree);
+  a.measure(320);
+  assert.deepEqual(a.labels(), ['Phoenix 75.0% of known value', 'Solana 25.0% of known value']);
+  a.press('Explore Phoenix, $75.00, 75.0% of known value');
+  assert.equal(a.selected().length, 2);
+  const oldClear = clear()!;
+  const oldBar = a.bar();
+  const oldPress = a.segments()[0].props;
+  a.move(240);
+  assert.equal(calls.selected.at(-1), 'phoenix');
+  assert.equal(clear(), undefined);
+  a.move(241);
+  assert.equal(calls.selected.at(-1), 'spot');
+  assert.equal(a.style(0).opacity, 0.42);
+  act(() => oldClear());
+  act(() => a.bar().onResponderTerminate());
+  assert.equal(calls.selected.at(-1), 'phoenix');
+  assert.equal(a.style(0).opacity, 1);
+  a.move(315);
+  update(scopedRead(allocationFixture(90, 10)));
+  // The mounted bar can receive the tail of the previous touch through its new handlers.
+  act(() => a.bar().onResponderMove({ nativeEvent: { pageX: 1 } }));
+  assert.equal(calls.selected.at(-1), 'phoenix');
+  assert.equal(a.selected()[0].props.accessibilityLabel, 'Phoenix 10.0% of known value');
+  assert.equal(a.style(1).backgroundColor, '#ff995b');
+  act(() => { oldClear(); oldPress.onLongPress(); oldPress.onPress(); });
+  a.move(288);
+  assert.equal(calls.selected.at(-1), 'spot');
+  act(() => oldBar.onResponderRelease());
+  assert.equal(calls.selected.at(-1), 'spot');
+  act(() => a.bar().onResponderRelease());
+  assert.equal(calls.selected.at(-1), 'phoenix');
+
+  const failed = structuredClone(summary);
+  failed.apps.phoenix = { status: 'unavailable', valueUsd: null, summary: null };
+  update(scopedRead(failed, mapWalletSummaryApps(summary)));
+  assert.ok(textNodes(tree).some(s => s.startsWith('Phoenix stale')));
+  assert.equal(a.selected().length, 2);
+  a.move(315);
+  update(scopedRead(failed));
+  assert.deepEqual(a.labels(), ['Solana 100.0% of known value']);
+  assert.equal(a.style(0).opacity, 1);
+  assert.equal(a.selected().length, 0);
+  assert.equal(clear(), undefined);
+  update(scopedRead(summary));
+  assert.equal(a.selected().length, 0);
+  update(scopedRead(allocationFixture(0, NaN)));
+  assert.equal(a.segments().length, 0);
+  act(() => tree.unmount());
+});
+
+test('allocation ignores delayed layout, hold, release, press and clear after resize, masking, lens or owner change', () => {
+  const data = scopedRead(allocationFixture());
+  const { tree, update, clear, calls } = load().mount(data);
+  const a = controls(tree);
+  a.measure(320);
+  for (const replacement of ['width', 'mask', 'lens', 'session', 'owner', 'departure']) {
+    act(() => a.segments()[0].props.onPress());
+    const oldBar = a.bar();
+    const oldPress = a.segments()[1].props;
+    const oldClear = clear()!;
+    act(() => oldPress.onLongPress());
+    assert.equal(clear(), undefined);
+    if (replacement === 'width') {
+      a.measure(480);
+      assert.equal(a.selected().length, 2);
+      act(() => clear()!());
+    } else if (replacement === 'lens') {
+      a.press('By asset');
+      act(() => oldPress.onLongPress());
+      assert.equal(a.style(0).opacity, 1);
+      a.press('By protocol');
+    } else {
+      if (replacement === 'mask') update({ ...data, hidden: true });
+      if (replacement === 'owner') update({ ...data, solana: 'other' });
+      if (replacement === 'session') update({ ...data, session: 'new' });
+      if (replacement === 'departure') update({ ...data, active: false, reset: true });
+      assert.equal(a.selected().length, 0);
+      assert.equal(clear(), undefined);
+      update(data);
+    }
+    assert.equal(calls.selected.at(-1), '');
+    assert.equal(a.selected().length, 0);
+    act(() => a.segments()[0].props.onPress());
+    act(() => {
+      oldPress.onLongPress();
+      oldPress.onPress();
+      oldClear();
+      oldBar.onLayout({ nativeEvent: { layout: { width: 120 } } });
+    });
+    assert.equal(a.selected()[0].props.accessibilityLabel, 'Phoenix 75.0% of known value');
+    assert.equal(calls.selected.at(-1), 'phoenix');
+    a.move(300);
+    assert.equal(calls.selected.at(-1), 'phoenix');
+    a.move(400);
+    act(() => { oldBar.onResponderRelease(); oldPress.onPressOut(); });
+    assert.equal(calls.selected.at(-1), 'spot');
+    act(() => a.bar().onResponderRelease());
+    act(() => clear()!());
+    assert.equal(a.selected().length, 0);
+  }
+  act(() => tree.unmount());
+});
+
+function inventory(values: number[]) {
+  const items = values.map((value, i) => {
+    const mint = 'mint-' + String(i).padStart(4, '0');
+    return { ...sampleHolding, assetKey: 'solana:spl:' + mint, mint, symbol: 'SAME', valueUsd: String(value) };
+  });
+  const summary = allocationFixture(100, 0);
+  summary.apps.phoenix = { status: 'not_connected', valueUsd: null, summary: null };
+  summary.apps.spot.summary = {
+    tokenCount: items.length,
+    tokens: items.map(({ mint, symbol }, i) => ({
+      mint, symbol, balance: 1, valueUsd: values[i], priceUsd: values[i], iconUrl: null,
+    })),
+  };
+  return { ...scopedRead(summary), holdings: { items, asOf: '', partial: false, gaps: [] } };
+}
+
+test('allocation counts the 41 token page once, with small and unpaged values pinned independently of reveal', () => {
+  const data = inventory([80, ...Array(40).fill(0.5)]);
+  const { tree, calls, clear, update } = load(assetOwnership, undefined, true).mount(data);
+  const a = controls(tree);
+  const reveal = (label: string) =>
+    act(() => tree.root.findByProps({ children: label }).parent!.props.onPress());
+  a.press('By asset');
+  a.measure(320);
+  assert.deepEqual(a.labels(), ['SAME · mint…0000 80.0% of known value', 'Tokens under $1 20.0% of known value']);
+  const small = a.segments()[1].props;
+  act(() => small.onPress());
+  assert.equal(a.selected().length, 2);
+  assert.equal(a.selected()[1].props.accessibilityLabel, 'Explore Tokens under $1, 20.0% of known value');
+  assert.equal(a.labels().length, 2);
+  reveal('Show tokens under $1');
+  assert.equal(clear(), undefined);
+  assert.equal(a.labels().length, 7);
+  assert.equal(a.labels().at(-1), 'More tokens 17.5% of known value');
+  assert.equal(new Set(a.labels()).size, 7);
+  assert.equal(a.labels().filter(l => l.includes(' 0.5%')).length, 5);
+  a.move(300);
+  assert.equal(a.style(6).height, 19);
+  act(() => a.bar().onResponderRelease());
+  a.press('Explore More tokens, 17.5% of known value');
+  assert.equal(a.selected().length, 2);
+  for (let i = 0; i < 4; i++) reveal('More tokens');
+  assert.equal(clear(), undefined);
+  assert.equal(a.labels().length, 41);
+  assert.equal(a.labels().filter(l => l.includes(' 0.5%')).length, 40);
+  for (const width of [320, 480]) {
+    a.measure(width);
+    for (const [index, node] of a.segments().entries()) {
+      const { left, right, minWidth } = node.props.style;
+      assert.equal(minWidth, undefined);
+      const start = index === 0 ? 0 : 80 + (index - 1) * 0.5;
+      const end = 80 + index * 0.5;
+      assert.ok(Math.abs(parseFloat(left) - start) < 1e-8);
+      assert.ok(Math.abs(parseFloat(right) - (100 - end)) < 1e-8);
+    }
+    a.move(width * 0.8);
+    assert.equal(a.style(0).height, 19);
+    a.move(width * 0.801);
+    assert.equal(a.style(1).height, 19);
+    a.move(width);
+    assert.equal(a.style(40).height, 19);
+    act(() => a.bar().onResponderRelease());
+  }
+  const last = 'Explore SAME · mint…0040, $0.50, 0.5% of known value';
+  a.press(last);
+  assert.equal(a.selected().length, 2);
+  const color = a.style(40).backgroundColor;
+  assert.equal(a.selected()[1].props.style.minHeight, 44);
+  assert.equal(calls.opened.length, 0);
+  const reordered = { ...data, holdings: { ...data.holdings, items: [...data.holdings.items].reverse() } };
+  update(reordered);
+  assert.equal(a.style(1).backgroundColor, color);
+  assert.equal(a.selected()[1].props.accessibilityLabel, last);
+  update({ ...data, active: false, summary: null, holdings: null });
+  update({ ...data, holdingsLoading: true, holdings: null });
+  update(data);
+  assert.equal(a.selected()[1].props.accessibilityLabel, last);
+  reveal('Hide dust');
+  act(() => small.onLongPress());
+  assert.equal(clear(), undefined);
+  assert.equal(a.selected().length, 0);
+  assert.equal(a.style(0).opacity, 1);
+  reveal('Show tokens under $1');
+  assert.equal(a.selected().length, 0);
+  a.press(last);
+  update({ ...data, hidden: true });
+  assert.equal(a.selected().length, 0);
+  assert.equal(a.segments().length, 0);
+  assert.doesNotMatch(textNodes(tree).join('|'), /%|\$/);
+  act(() => tree.unmount());
+});
+
+test('allocation separates unpaged, hidden and subpixel marks, leaving details independent', () => {
+  const data = inventory([50, 10, 10, 10, 10, 5, 4.99, 0.01]);
+  const { tree, calls } = load(assetOwnership, undefined, true).mount(data);
+  const a = controls(tree);
+  a.press('By asset');
+  a.measure(320);
+  assert.deepEqual(a.labels().slice(-2), ['More tokens 5.0% of known value', 'Tokens under $1 <0.1% of known value']);
+  a.press('Explore Tokens under $1, <0.1% of known value');
+  assert.equal(a.selected().length, 2);
+  const details = tree.root.findAllByType('Pressable' as never)
+    .find(n => n.props.accessibilityLabel?.startsWith('SAME · mint…0000 · '))!;
+  act(() => details.props.onPress());
+  assert.deepEqual(calls.opened, ['token']);
+  assert.equal(a.selected().length, 2);
+  act(() => tree.unmount());
+});
+
+test('allocation gives native and wrapped SOL distinct speech, tones and row targets', () => {
+  const data = inventory([60, 40]);
+  const [native, wrapped] = data.holdings.items;
+  Object.assign(native, { kind: 'native', mint: market.SOL_ADDRESS, symbol: 'SOL', assetKey: 'solana:native:' + market.SOL_ADDRESS });
+  Object.assign(wrapped, { mint: market.SOL_ADDRESS, symbol: 'SOL', assetKey: 'solana:spl:' + market.SOL_ADDRESS });
+  for (const token of data.summary!.apps.spot.summary!.tokens) token.mint = market.SOL_ADDRESS;
+  const { tree, clear, calls } = load(assetOwnership, undefined, true).mount(data);
+  const a = controls(tree);
+  a.press('By asset');
+  assert.deepEqual(a.labels(), ['SOL 60.0% of known value', 'Wrapped SOL · So11…1112 40.0% of known value']);
+  assert.equal(a.style(0).backgroundColor, '#a991ff');
+  assert.notEqual(a.style(0).backgroundColor, a.style(1).backgroundColor);
+  a.press(a.labels()[1]);
+  const target = a.selected()[1];
+  assert.equal(target.props.accessibilityLabel, 'Explore Wrapped SOL · So11…1112, $40.00, 40.0% of known value');
+  act(() => target.props.onPress());
+  assert.equal(clear(), undefined);
+  assert.equal(calls.opened.length, 0);
+  act(() => tree.unmount());
 });
 
 test('value sorting stays aligned with allocation segment identities', () => {
@@ -703,7 +999,8 @@ test('Profile return keeps the asset lens and pin until a real departure', () =>
   const { tree, update } = mount();
   act(() => tree.root.findByProps({ accessibilityLabel: 'By asset' }).props.onPress());
   const last = () => calls.assetProps.at(-1)!;
-  act(() => (last().toggle as (id: string) => void)('phoenix'));
+  const allocation = () => last().allocation as projection.Allocation;
+  act(() => allocation().toggle('phoenix'));
   act(() => (last().profile as { open: (source: string) => void }).open('asset'));
   assert.equal(calls.releases, 1);
   assert.deepEqual(calls.opened, ['profile:asset']);
@@ -711,7 +1008,7 @@ test('Profile return keeps the asset lens and pin until a real departure', () =>
   assert.ok(!textNodes(tree).includes('Asset source lens'));
   update({});
   assert.ok(textNodes(tree).includes('Asset source lens'));
-  assert.equal(last().focus, 'phoenix');
+  assert.equal(allocation().focus, 'phoenix');
   update({ active: false, reset: true });
   update({});
   assert.ok(!textNodes(tree).includes('Asset source lens'));
@@ -858,7 +1155,7 @@ function poolFixture(twoPools = false, loading = false) {
     act(() => tree.root.findByProps({ accessibilityLabel: label }).props.onPress());
   select();
   return {
-    requests, pools, positions, summary, select, calls, positionRetries,
+    requests, pools, positions, summary, select, calls, positionRetries, tree,
     update: (patch: Props = {}) => update({ ...props, ...patch }),
     output: () => textNodes(tree).join(''),
     asset: () => (calls.trayProps.at(-1)!.assets as ReturnType<typeof assetOwnership>['assets'])[0],
@@ -872,6 +1169,12 @@ function poolFixture(twoPools = false, loading = false) {
 
 test('delay, wrong cached address and repeated retry retain the aggregate until both positions reconcile', async () => {
   const l = poolFixture(false, true);
+  const a = controls(l.tree);
+  assert.equal(a.labels().length, 2);
+  assert.ok(a.labels()[0].includes('68.6%'));
+  assert.ok(a.labels()[1].includes('Meteora · Liquidity · token split unavailable 31.4%'));
+  act(() => a.segments()[1].props.onPress());
+  assert.equal(a.selected().length, 2);
   assert.equal(l.requests.length, 0);
   assert.match(l.output(), /Loading Meteora token details… · \$140.00/);
   assert.doesNotMatch(l.output(), /Unmatched coverage|unavailable|Retry pool/);
@@ -890,6 +1193,9 @@ test('delay, wrong cached address and repeated retry retain the aggregate until 
   assert.equal(l.requests.length, 2);
   act(l.retry());
   await l.reply(2, rawPool(poolA));
+  assert.equal(a.selected().length, 0);
+  assert.equal(a.labels().length, 1);
+  assert.ok(a.labels()[0].includes('100.0%'));
   assert.equal(l.asset().item.valueUsd, '445.28');
   assert.equal(l.asset().item.quantityRaw, '445280000');
   assert.equal(l.asset().sources[0].availableRaw, '125280000');
