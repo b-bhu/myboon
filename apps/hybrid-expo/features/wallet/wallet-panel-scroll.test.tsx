@@ -1147,6 +1147,24 @@ test("switching pinned Holdings discards list depth in both directions, even dur
   act(() => h.tree.unmount());
 });
 
+for (const interaction of ["second switch", "touch without drag"]) {
+  test("pending Holdings alignment survives a " + interaction, () => {
+    const h = measuredHoldings();
+    h.move(471);
+    h.press("By asset");
+    if (interaction === "second switch") h.press("By protocol");
+    else act(() => h.scroll.props.onTouchStart());
+    h.move(483); // old momentum before the native acknowledgement
+    h.measure(415);
+    assert.deepEqual(h.targets().at(-1), { y: 415, animated: false });
+    act(() => h.scroll.props.onScrollBeginDrag());
+    h.move(452);
+    h.measure(400);
+    assert.equal(h.targets().at(-1)?.y, 437, "drag takes over the pending correction");
+    act(() => h.tree.unmount());
+  });
+}
+
 test("obsolete row measurements and selectors cannot move a replacement list", () => {
   const h = measuredHoldings();
   const { scroll, press, move, measure, button, targets } = h;

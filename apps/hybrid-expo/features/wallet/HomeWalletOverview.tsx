@@ -316,7 +316,9 @@ export function HomeWalletOverview({
     onLensChange: () => {
       const top = holdingsOffset.value;
       if (top <= 0 || portfolioScroll.value < top - 1) return;
-      aligningHoldings.value = Math.abs(portfolioScroll.value - top) > 1;
+      // A second switch may already see the optimistic offset. Only the
+      // native scroll event can confirm the first correction has arrived.
+      if (Math.abs(portfolioScroll.value - top) > 1) aligningHoldings.value = true;
       portfolioScroll.value = top;
       scrollToHolding(0);
     },
@@ -370,10 +372,10 @@ export function HomeWalletOverview({
   });
   const { assetTray, cancelReveal } = holdingsPanel;
   const covered = actionCovered || !!assetTray;
-  const releaseScroll = () => {
+  const releaseScroll = (beginDrag: boolean) => {
     if (!controller.currentFrame() || covered) return;
     releaseAnchor();
-    aligningHoldings.value = false;
+    if (beginDrag) aligningHoldings.value = false;
     cancelReveal();
   };
   useLayoutEffect(() => () => {
@@ -426,8 +428,8 @@ export function HomeWalletOverview({
       >
         <Animated.ScrollView
           ref={accountScrollRef}
-          onTouchStart={releaseScroll}
-          onScrollBeginDrag={releaseScroll}
+          onTouchStart={() => releaseScroll(false)}
+          onScrollBeginDrag={() => releaseScroll(true)}
           onContentSizeChange={profile.restore}
           style={styles.panelScroll}
           onLayout={(e) => {
