@@ -199,6 +199,7 @@ test('the input token may go down by less than the amount but not by more', () =
   });
   assert.equal(spend('150').ok, true); // spent 50 of 100
   assert.equal(spend('100').ok, true); // spent exactly 100
+  assert.equal(spend('99').ok, false); // spent 101
   const over = spend('0'); // spent 200
   assert.equal(over.ok, false);
   if (!over.ok) assert.equal(over.code, CODES.SIMULATED_INPUT_OUTSIDE_BOUNDS);
@@ -213,6 +214,7 @@ test('SOL in: the spend may include the disclosed network cost, no more', () => 
     postTokenBalances: [tokenRow(1, outputMint, '95')],
   }, { inputMint: SOL, maximumInputAmountAtomic: '100', maximumNetworkCostLamports: '30' });
   assert.equal(swap(9_870).ok, true); // 130 = 100 + 30
+  assert.equal(swap(9_869).ok, false); // spent 131
   const over = swap(9_860); // 140
   assert.equal(over.ok, false);
   if (!over.ok) assert.equal(over.code, CODES.SIMULATED_INPUT_OUTSIDE_BOUNDS);
@@ -227,19 +229,24 @@ test('SOL out: the minimum is checked against the wallet balance plus the networ
     postTokenBalances: [tokenRow(1, inputMint, '0')],
   }, { outputMint: SOL, maximumNetworkCostLamports: '20' });
   assert.equal(swap(580).ok, true); // +80 + 20 >= 90
+  assert.equal(swap(570).ok, true); // +70 + 20 = 90
+  assert.equal(swap(569).ok, false); // +69 + 20 = 89
   const low = swap(560); // +60 + 20 < 90
   assert.equal(low.ok, false);
   if (!low.ok) assert.equal(low.code, CODES.SIMULATED_OUTPUT_BELOW_MINIMUM);
 });
 
 test('token in: SOL may leave the wallet only up to the disclosed network cost', () => {
-  const result = run({
+  const spend = (postNative: number) => run({
     err: null,
     preBalances: [20_000_000_000],
-    postBalances: [10_000_000_000],
+    postBalances: [postNative],
     preTokenBalances: [tokenRow(1, inputMint, '100'), tokenRow(2, outputMint, '0')],
     postTokenBalances: [tokenRow(1, inputMint, '0'), tokenRow(2, outputMint, '100')],
   }, { maximumNetworkCostLamports: '5000' });
+  assert.equal(spend(19_999_995_000).ok, true);
+  assert.equal(spend(19_999_994_999).ok, false);
+  const result = spend(10_000_000_000);
   assert.equal(result.ok, false);
   if (!result.ok) assert.equal(result.code, CODES.SIMULATED_NETWORK_COST_OUTSIDE_BOUNDS);
 });
