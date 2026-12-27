@@ -363,6 +363,7 @@ export function HomeWalletOverview({
     hidden,
     onSelectApp: (app, tab, link) => { venueReturn.open(app, tab, link); },
     onLiquidity: (link, push) => venueReturn.openLiquidity(link, push),
+    onCashMove: (move, link) => venueReturn.openCashMove(move, link),
     onOpenMove: openMove,
     onToggle: () => {
       venueReturn.release();

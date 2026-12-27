@@ -92,6 +92,9 @@ export function useWalletController({
   const foreground = active && walletSelected;
   const previewing = surface.kind === 'preview';
   const origin = useRef<{ row?: RefObject<View | null>; node?: View | null }>({});
+  // ActionTray reads its restore ref a frame after dismissal. Reserve just
+  // that closing id for the measured return, even if it has already finished.
+  const cashCloseId = useRef<number | null>(null);
   const gripRef = useRef<View>(null);
   const priorAccount = useRef(account);
   const frame = {};
@@ -233,6 +236,14 @@ export function useWalletController({
   function openMove(move: MovePrefill) {
     open({ kind: 'action', mode: 'move', move });
   }
+  function openCashMove(move: MovePrefill) {
+    if (surface.kind !== 'portfolio' || routePending || hidden || !depositKey ||
+        !open({ kind: 'action', mode: 'move', move })) return;
+    origin.current = {};
+    const openingId = live.current.id;
+    cashCloseId.current = openingId + 1;
+    return { openingId, deposit: depositKey };
+  }
   function moveHolding({ assetKey, kind, mint, quantityRaw, decimals }: Holding) {
     openMove({ fromWalletToken: { source: 'solana', assetKey, kind, mint, quantityRaw, decimals } });
   }
@@ -291,6 +302,7 @@ export function useWalletController({
     movePrefill: surface.kind === 'action' && surface.mode === 'move' ? surface.move : undefined,
     selectMode, beginPreview, openMove, moveHolding, openHolding, openSpotMint, dismissEntry, dismiss, pop,
     openApp: launchApp,
+    openCashMove, cashDeposit: hidden ? undefined : depositKey,
     // Re-revealing a masked body must not replay this opening's link.
     polymarketTab: surface.kind === 'app' && !opening ? surface.polymarketTab : undefined,
     openSwap: (mint: string) => open(swap(mint)),
@@ -302,7 +314,8 @@ export function useWalletController({
       if (current() && !live.current.busy) origin.current = { row };
     },
     restoreTarget: useCallback((heading: RefObject<View | null>) => {
-      if (!foreground || live.current.id !== id || !mounted.current || live.current.surface.kind === 'app') return null;
+      if (!foreground || live.current.id !== id || !mounted.current || live.current.surface.kind === 'app' ||
+          cashCloseId.current === id) return null;
       const { row, node } = origin.current;
       return row ? row.current ?? heading.current : node ?? gripRef.current;
     }, [id, foreground]),

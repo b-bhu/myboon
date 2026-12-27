@@ -34,6 +34,7 @@ runInNewContext(ts.transpileModule(
 type RenderProps = Record<string, unknown>;
 type DrawerReads = {
   polymarket?: ReturnType<typeof polymarketView>;
+  cashNode?: object;
   getPool?: (address: string) => Promise<unknown>;
   liquidity?: {
     read: (owner: string | null) => RenderProps;
@@ -45,7 +46,10 @@ type DrawerReads = {
 function host(name: string) {
   const Component = React.forwardRef(
     (props: RenderProps, ref: React.Ref<unknown>) => {
-      React.useImperativeHandle(ref, () => ({ scrollTo: () => {} }));
+      React.useImperativeHandle(ref, () => ({
+        tag: ["Return to portfolio overview", "Show holdings list"].includes(String(props.accessibilityLabel)) ? 9 : undefined,
+        scrollTo: () => {},
+      }));
       return React.createElement(
         name,
         props,
@@ -1363,7 +1367,14 @@ function measuredHoldings(initial: RenderProps = {}, reads?: DrawerReads) {
     ...changes,
   }));
   let tree!: ReactTestRenderer;
-  act(() => { tree = create(render()); });
+  act(() => {
+    tree = create(render(), {
+      createNodeMock: (node) => {
+        const { children } = node.props as { children?: React.ReactElement<{ children: string }> };
+        return node.type === "Pressable" && children?.props?.children === "Move" ? reads?.cashNode : null;
+      },
+    });
+  });
   const update = (changes: RenderProps = {}) => act(() => tree.update(render(changes)));
   const scroller = () => tree.root.findByType(l.AnimatedScrollView);
   const scroll = scroller();
@@ -1414,6 +1425,219 @@ function venueVisit(name = "Polymarket", offset = 714, deposit: string | null = 
   const close = () => act(() => h.tree.unmount());
   return { ...h, layout, queue, header, resize, app, open, back, flush, close };
 }
+
+function cashVisit(offset = 714) {
+  const poly = polymarketView(false, true);
+  const layout = { top: 814, height: 44, defer: false };
+  const queue: (() => void)[] = [];
+  const cashNode = {
+    tag: 53,
+    measureLayout(parent: unknown, callback: (...values: number[]) => void) {
+      assert.equal(parent, h.scroll.props.innerViewRef.current);
+      const { top, height } = layout;
+      const send = () => callback(0, top, 70, height);
+      if (layout.defer) queue.push(send);
+      else send();
+    },
+  };
+  const h = venueVisit("Polymarket", offset, "deposit", { polymarket: poly, cashNode });
+  const cash = () => h.tree.root.findAllByType("Pressable" as never)
+    .find(node => node.props.children?.props?.children === "Move")!.props;
+  const tray = () => h.tree.root.findByType(h.ActionTrayHost).props;
+  const dock = () => h.tree.root.findAllByType(h.ModeSwitchHost)[0].props;
+  const launch = () => act(() => cash().onPress());
+  const closeMove = (back = true) => {
+    if (back) h.back();
+    else act(() => tray().onDismiss());
+    assert.equal(tray().visible, false);
+    // ActionTray captures this getter on closing, then reads it next frame.
+    const target = tray().restoreFocusRef;
+    h.flush();
+    assert.equal(target.current, null, "the tray cannot restore an older row or the grip");
+  };
+  return { ...h, poly, cash, cashLayout: layout, pendingCash: queue, launch, tray, dock, closeMove };
+}
+
+test("compact Move follows cash from last to first after a partial summary recovers", () => {
+  const h = cashVisit();
+  const summary = structuredClone(walletSummaryFixture);
+  summary.apps.polymarket = { status: "unavailable", summary: null, valueUsd: null, error: "offline" };
+  const update = () => h.update({ walletSummary: { summary, loading: false } });
+  update();
+  const order = () => h.tree.root.findAllByType(h.Pressable)
+    .map(row => row.props.accessibilityLabel).filter(label => /^(Expand |Collapse )/.test(label) && !label.includes("wallet"));
+  assert.equal(order().at(-1), "Collapse Polymarket");
+  act(() => h.dock().rememberTarget({ tag: 90 }));
+  const press = h.cash().onPress;
+  act(() => { press(); press(); });
+  assert.deepEqual({ ...(h.moveRenders.at(-1)!.prefill as object) }, { from: "polymarket" });
+  assert.equal(h.tray().selectionId, 1);
+  summary.apps.polymarket = { ...walletSummaryFixture.apps.polymarket, valueUsd: 60000 };
+  h.cashLayout.top = 614;
+  update();
+  assert.equal(order()[0], "Collapse Polymarket");
+  h.flush();
+  assert.deepEqual(h.targets(), []);
+  h.closeMove();
+  assert.deepEqual(h.targets(), [{ y: 514, animated: false }]);
+  assert.deepEqual(h.navigation.focus, [53]);
+  h.cashLayout.top = 830;
+  h.resize(1760);
+  act(() => press());
+  h.flush();
+  assert.equal(h.tray().visible, false);
+  assert.equal(h.targets().length, 1);
+  assert.deepEqual(h.navigation.focus, [53]);
+  h.close();
+});
+
+test("cash returns once on final dismissal, preserving stable, reflowed and clamped positions", () => {
+  for (const offset of [714, 280]) {
+    const h = cashVisit(offset);
+    h.launch();
+    const panel = h.moveRenders.at(-1)!;
+    const picker = panel.onPickerDismiss as (fn: (() => void) | null) => void;
+    const busy = panel.onBusyChange as (locked: boolean) => void;
+    act(() => {
+      (panel.onEntryChange as (entry: string) => void)("amount");
+      picker(() => picker(null));
+      h.keyboard.visible = true;
+    });
+    h.back();
+    assert.equal(h.keyboard.visible, false);
+    h.back();
+    h.back();
+    act(() => busy(true));
+    h.back();
+    act(() => h.tray().onDismiss());
+    h.flush();
+    assert.equal(h.tray().visible, true);
+    assert.deepEqual(h.navigation.focus, []);
+    act(() => busy(false));
+    h.closeMove(false);
+    assert.deepEqual(h.targets(), []);
+    h.launch();
+    h.header(120);
+    h.cashLayout.top = 780;
+    h.closeMove();
+    assert.deepEqual(h.targets(), [{ y: offset === 714 ? 650 : 246, animated: false }]);
+    h.move(h.targets()[0].y);
+    h.launch();
+    h.cashLayout.height = 180;
+    h.cashLayout.top = 890;
+    if (offset === 714) h.resize(1160);
+    h.closeMove(false);
+    assert.equal(h.targets().at(-1)!.y, offset === 714 ? 520 : 430);
+    assert.deepEqual(h.navigation.focus, [53, 53, 53]);
+    h.close();
+  }
+});
+
+test("cash waits for compact and summary reads and only honors the newest layout", () => {
+  const h = cashVisit();
+  h.launch();
+  h.poly.data.refreshing = true;
+  h.update({ walletRefreshing: true });
+  h.closeMove();
+  h.update();
+  h.flush();
+  assert.deepEqual(h.navigation.focus, []);
+  h.cashLayout.defer = true;
+  h.poly.data.refreshing = false;
+  h.update();
+  h.flush();
+  h.cashLayout.top = 670;
+  h.header(110);
+  h.flush();
+  assert.equal(h.pendingCash.length, 2);
+  h.pendingCash.pop()!();
+  h.pendingCash.pop()!();
+  h.flush();
+  assert.deepEqual(h.targets(), [{ y: 550, animated: false }]);
+  assert.deepEqual(h.navigation.focus, [53]);
+  h.close();
+});
+
+test("missing, disabled or unmeasurable cash focuses Holdings without a late retry jump", () => {
+  for (const failure of ["missing", "disabled", "invalid"]) {
+    const h = cashVisit();
+    h.launch();
+    h.poly.data.refreshing = true;
+    h.update();
+    h.closeMove();
+    assert.deepEqual(h.navigation.focus, []);
+    if (failure === "missing") h.update({ walletSummary: { summary: null, loading: false, error: "offline" } });
+    else {
+      h.poly.data.refreshing = false;
+      if (failure === "disabled") h.poly.data.error = "offline";
+      else h.cashLayout.top = NaN;
+      h.update();
+    }
+    h.flush();
+    assert.deepEqual(h.navigation.focus, [9], failure);
+    h.poly.data.error = null;
+    h.poly.data.refreshing = false;
+    h.cashLayout.top = 600;
+    h.update();
+    h.flush();
+    assert.deepEqual(h.targets(), []);
+    assert.deepEqual(h.navigation.focus, [9]);
+    h.close();
+  }
+});
+
+test("replaced, masked, blurred or interrupted cash visits never regain scroll or focus", () => {
+  for (const change of [
+    { walletSessionKey: "next" }, { summaryEvm: "other" }, { hidden: true }, { active: false }, { walletSelected: false },
+  ]) {
+    const h = cashVisit();
+    h.launch();
+    h.cashLayout.top = 655;
+    h.update(change);
+    h.update();
+    if (h.tray().visible) h.closeMove();
+    h.flush();
+    assert.deepEqual(h.targets(), []);
+    assert.deepEqual(h.navigation.focus, []);
+    h.close();
+  }
+  const h = cashVisit();
+  h.launch();
+  h.cashLayout.defer = true;
+  h.cashLayout.top = 700;
+  h.closeMove();
+  act(() => h.scroll.props.onScrollBeginDrag());
+  h.pendingCash.pop()!();
+  h.flush();
+  h.cashLayout.defer = false;
+  h.launch();
+  act(() => h.dock().onSelect("send"));
+  h.back();
+  h.flush();
+  assert.deepEqual(h.targets(), []);
+  assert.deepEqual(h.navigation.focus, []);
+  h.close();
+});
+
+test("full Withdraw and dock Move do not inherit a compact cash visit or suppress dock focus", () => {
+  const h = cashVisit();
+  const old = h.cash().onPress;
+  h.open();
+  act(() => old());
+  assert.equal(h.tray().visible, false);
+  act(() => h.app().onOpenMove({ from: "polymarket" }));
+  h.cashLayout.top = 640;
+  h.back();
+  h.flush();
+  const node = { tag: 87 };
+  act(() => { h.dock().rememberTarget(node); h.dock().onSelect("move"); });
+  h.back();
+  h.flush();
+  assert.equal(h.tray().restoreFocusRef.current, node);
+  assert.deepEqual(h.navigation.focus, []);
+  assert.deepEqual(h.targets(), []);
+  h.close();
+});
 
 function positionVisit() {
   const a = {
