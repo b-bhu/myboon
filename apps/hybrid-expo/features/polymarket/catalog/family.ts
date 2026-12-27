@@ -1,0 +1,39 @@
+import { client, protocolVersions } from './client';
+import { groupMarkets, type EventFamily, type Match } from './model';
+
+type EventReference = string | { id: string } | { slug: string };
+
+function eventLookup(ref: EventReference) {
+  if (typeof ref !== 'string') return ref;
+  return /^\d+$/.test(ref) ? { id: ref } : { slug: ref };
+}
+
+/** Child links open the full event family while retaining the requested event.
+ * A game ID misses entire groups such as corners. A default child query misses
+ * every closed sibling, including the entire history of a finished fixture.
+ */
+export async function matchDetails(
+  ref: EventReference,
+  sdk: Pick<typeof client, 'fetchEvent' | 'listEvents'> = client,
+): Promise<EventFamily> {
+  const requested = await sdk.fetchEvent(eventLookup(ref));
+  const root = requested.parentEventId
+    ? await sdk.fetchEvent({ id: requested.parentEventId })
+    : requested;
+  const parentEventId = Number(root.id);
+  if (!Number.isSafeInteger(parentEventId) || parentEventId <= 0) throw new Error('Invalid event ID');
+
+  const children = new Map<string, Match>();
+  const pages = sdk.listEvents({ parentEventId, closed: 'any', version: protocolVersions(), pageSize: 20 });
+  for await (const page of pages) {
+    for (const event of page.items) {
+      if (event.parentEventId === root.id && event.id !== root.id) children.set(event.id, event);
+    }
+  }
+  // A newly listed child may be available by ID before the list catches up.
+  if (requested.parentEventId === root.id && !children.has(requested.id)) {
+    children.set(requested.id, requested);
+  }
+  const siblings = Array.from(children.values());
+  return { root, children: siblings, requestedEventId: requested.id, groups: groupMarkets(root, siblings) };
+}
