@@ -54,11 +54,11 @@ function Positions({ walletAddress, opened }: { walletAddress: string | null; op
   }, [syncingTarget, positionAddress]);
   const expanded = selected === undefined ? target?.address : selected;
   useEffect(() => {
-    if (recovery.blocked || opened.current || !target || target.syncing || !positionAddress || !walletAddress || loading || error || hasMore) return;
+    if (opened.current || !target || target.syncing || !positionAddress || !walletAddress || loading || error || hasMore) return;
     if (action !== 'manage' && action !== 'add') return;
     opened.current = true;
     setManage({ position: target, option: action === 'add' ? 'add' : 'close' });
-  }, [target, positionAddress, walletAddress, action, loading, error, hasMore, recovery.blocked, opened]);
+  }, [target, positionAddress, walletAddress, action, loading, error, hasMore, opened]);
   const current = manage && rows.find(row => !row.syncing && row.address === manage.position.address &&
     row.poolAddress === manage.position.poolAddress && row.lowerBinId === manage.position.lowerBinId &&
     row.upperBinId === manage.position.upperBinId);
@@ -89,7 +89,7 @@ function Positions({ walletAddress, opened }: { walletAddress: string | null; op
       ListEmptyComponent={((positions && showMissing) || updating) ? null : <Text style={styles.retry}>{!walletAddress ? 'Connect a Solana wallet to view positions.' :
         loading ? 'Loading positions…' : incomplete ? 'Positions unavailable' : 'No open positions'}</Text>}
       renderItem={({ item }) => <PositionCard position={item} walletAddress={walletAddress!} onRefresh={retry}
-        stale={recovery.blocked || loading || incomplete} expanded={item.address === expanded}
+        stale={loading || incomplete} expanded={item.address === expanded}
         onManage={option => { opened.current = true; setManage({ position: item, option }); }}
         toggle={() => setSelected(item.address === expanded ? null : item.address)} />}
     />

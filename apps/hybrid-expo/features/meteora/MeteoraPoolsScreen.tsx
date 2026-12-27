@@ -1,5 +1,5 @@
 import type { MeteoraPoolSummary, MeteoraWindow } from '@myboon/shared/meteora';
-import { METEORA_MAX_PAGE_SIZE, MeteoraClientError } from '@myboon/shared/meteora';
+import { MeteoraClientError } from '@myboon/shared/meteora';
 import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -51,7 +51,7 @@ import {
 } from '@/features/meteora/meteora.window';
 import { resolveTokenIdentities, useTokenIdentities } from '@/lib/token-identity';
 import { mintRef } from '@/lib/token-identity.core';
-import { useMeteoraPositionCount } from '@/features/meteora/useMeteoraPositionCount';
+import { useMeteoraPositions } from '@/features/wallet/app-view/useMeteoraPositions';
 import { useWallet } from '@/hooks/useWallet';
 
 const METEORA = METEORA_COLORS;
@@ -97,9 +97,6 @@ export function MeteoraPoolsScreen() {
   // set from the API's count, cleared as soon as the state leaves the
   // empty-search-with-a-floor case.
   const [hiddenByFloorCount, setHiddenByFloorCount] = useState<number | null>(null);
-  // Pool addresses the connected wallet has an open position in (the hint dot).
-  const [positionPools, setPositionPools] = useState<Set<string>>(() => new Set());
-
   // #1093: the favourite pools — one device-local store shared with the
   // pool detail header, so a star flips in both places at once.
   const { favorites, hydrated, isFavorite, toggleFavorite, removeFavorite } =
@@ -301,9 +298,6 @@ export function MeteoraPoolsScreen() {
   const wallet = useWallet();
   const walletAddress = wallet.connected ? wallet.address : null;
 
-  // The header badge's count (#1090): the wallet's open Meteora positions,
-  // read from the wallet's existing Meteora positions summary (#867) — no
-  // new API. A null or unreadable count shows no badge on the icon.
   const ownedMode = segment === 'owned';
   const [balanceAttempt, setBalanceAttempt] = useState(0);
   const [balances, setBalances] = useState<{ wallet: string; mints: Set<string> | null }>();
@@ -319,33 +313,10 @@ export function MeteoraPoolsScreen() {
     return () => { active = false; };
   }, [ownedMode, walletAddress, balanceAttempt]);
 
-  const positionCount = useMeteoraPositionCount(walletAddress);
-
-  useEffect(() => {
-    if (!walletAddress) {
-      setPositionPools(new Set());
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const result = await meteoraClient.getOpenPortfolio(walletAddress, {
-          pageSize: METEORA_MAX_PAGE_SIZE.portfolio,
-        });
-        if (cancelled) return;
-        setPositionPools(new Set(
-          result.data.pools
-            .map((pool) => pool.poolAddress)
-            .filter((address): address is string => address.length > 0),
-        ));
-      } catch {
-        if (!cancelled) setPositionPools(new Set());
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [walletAddress]);
+  const { positions, error: positionsError, hasMore, retry: refreshPositions } = useMeteoraPositions(walletAddress);
+  // A partial list proves membership, but cannot give an exact count.
+  const positionCount = positionsError || hasMore ? null : positions?.length ?? null;
+  const positionPools = useMemo(() => new Set((positions ?? []).map(row => row.poolAddress)), [positions]);
 
   const rows: MeteoraPoolRow[] = useMemo(
     () =>
@@ -364,6 +335,7 @@ export function MeteoraPoolsScreen() {
   );
 
   const onRefresh = useCallback(async () => {
+    refreshPositions();
     if (segmentRef.current === 'owned') setBalanceAttempt(n => n + 1);
     setRefreshing(true);
     if (segmentRef.current === 'favorites') {
@@ -372,7 +344,7 @@ export function MeteoraPoolsScreen() {
       await loadFirstPage({ showLoading: false, clearCache: true });
     }
     setRefreshing(false);
-  }, [loadFirstPage]);
+  }, [loadFirstPage, refreshPositions]);
 
   const loadMore = useCallback(async () => {
     if (!hasNext || favoriteMode || loading || loadingMore || errorMessage

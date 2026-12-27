@@ -85,7 +85,7 @@ export interface MeteoraPositionActionsAdapter {
   prepareAdd(
     context: MeteoraPrepareContext,
     position: MeteoraPositionSummary,
-    amounts: { tokenXAtomic: string; tokenYAtomic: string; quoteCosts?: boolean },
+    amounts: { tokenXAtomic: string; tokenYAtomic: string },
   ): Promise<MeteoraAddLiquidityPreview>;
   executeAdd(
     context: MeteoraPrepareContext,

@@ -7,6 +7,7 @@ import {
   type SignatureStatus,
 } from '@solana/web3.js';
 import { mock } from 'node:test';
+import { executionUpdate, normalizeExecutionResult } from './meteora.execution-adapter';
 import { confirmedMutation, confirmedPosition, openingStep } from './meteora.create-progress';
 import {
   confirmationPollDelay,
@@ -381,11 +382,11 @@ async function testAdaptivePollingAndEarlyReceipt(): Promise<void> {
     mock.timers.tick(1);
     await flush();
     assert.deepEqual(receipts, ['signature-default']);
-    assert.equal((await store.list())[0].status, 'confirmed_syncing');
-    assert.ok(execution.activeIntentId());
+    assert.equal((await store.list(walletKeypair.publicKey.toBase58(), 'mainnet-beta'))[0].status, 'confirmed_syncing');
+    assert.equal(execution.activeIntentId(), null);
     release(true);
     assert.equal((await task).status, 'complete');
-    assert.deepEqual(await store.list(), []);
+    assert.deepEqual(await store.list(walletKeypair.publicKey.toBase58(), 'mainnet-beta'), []);
     assert.deepEqual(connection.polled, Array(3).fill('signature-default'));
     assert.equal(connection.simulateCalls, 1);
   } finally {
@@ -459,7 +460,7 @@ async function testUnknownConfirmationNeverResendsAndCanRecover(): Promise<void>
   assert.equal(walletCalls, 1);
   assert.equal(first.explorerUrls[0]?.endsWith('?cluster=devnet'), true);
 
-  const saved = await store.get('unknown-intent');
+  const saved = await store.findActive(walletKeypair.publicKey.toBase58(), 'devnet');
   assert.ok(saved);
   const recovered = await execution.recover(saved, {
     walletAddress: walletKeypair.publicKey.toBase58(),
@@ -570,7 +571,7 @@ async function testCrossControllerMutexAndPreparedPersistence(): Promise<void> {
       connected: true,
       address: walletKeypair.publicKey.toBase58(),
       signAndSendTransaction: async () => {
-        const saved = await preparedStore.get('prepared-before-wallet');
+        const saved = await preparedStore.findActive(walletKeypair.publicKey.toBase58(), 'mainnet-beta');
         sawPrepared = saved?.status === 'prepared'
           && saved.steps.length === 0
           && !!saved.resourceAddress;
@@ -580,7 +581,7 @@ async function testCrossControllerMutexAndPreparedPersistence(): Promise<void> {
   }));
   assert.equal(sawPrepared, true);
   assert.equal(preparedResult.status, 'wallet_rejected');
-  assert.equal(await preparedStore.get('prepared-before-wallet'), null);
+  assert.equal(await preparedStore.findActive(walletKeypair.publicKey.toBase58(), 'mainnet-beta'), null);
 }
 
 async function testPreparedRecoveryUsesResourceReconciliation(): Promise<void> {
@@ -616,7 +617,7 @@ async function testPreparedRecoveryUsesResourceReconciliation(): Promise<void> {
     reconcile: async () => true,
   });
   assert.equal(found.status, 'complete');
-  assert.equal(await store.get(prepared.intentId), null);
+  assert.equal(await store.get(prepared), null);
 
   const lateConnection = new FakeConnection();
   lateConnection.blockHeight = 101;
@@ -629,8 +630,8 @@ async function testPreparedRecoveryUsesResourceReconciliation(): Promise<void> {
       reconcile: async () => action !== 'close_position',
     });
     assert.equal(outcome.status, 'confirmation_unknown');
-    assert.equal((await store.get(record.intentId))?.status, 'confirmation_unknown');
-    await store.remove(record.intentId);
+    assert.equal((await store.get(record))?.status, 'confirmation_unknown');
+    await store.remove(record);
   }
 
   for (const inspectCreate of [
@@ -641,14 +642,14 @@ async function testPreparedRecoveryUsesResourceReconciliation(): Promise<void> {
     await store.save(prepared);
     const outcome = await uncertain.recover(prepared, { inspectCreate, reconcile: async () => false });
     assert.equal(outcome.status, 'confirmation_unknown');
-    assert.equal((await store.get(prepared.intentId))?.status, 'confirmation_unknown');
+    assert.equal((await store.get(prepared))?.status, 'confirmation_unknown');
     assert.equal((await uncertain.execute(request())).error?.code, 'DUPLICATE_ACTIVE_INTENT');
-    await store.remove(prepared.intentId);
+    await store.remove(prepared);
   }
   const multi = { ...prepared, totalSteps: 2 };
   await store.save(multi);
   assert.equal((await uncertain.recover(multi, { reconcile: async () => true })).status, 'confirmation_unknown');
-  await store.remove(prepared.intentId);
+  await store.remove(prepared);
 
   const expiredPrepared = {
     ...prepared,
@@ -669,7 +670,7 @@ async function testPreparedRecoveryUsesResourceReconciliation(): Promise<void> {
   });
   assert.equal(expired.status, 'expired_before_submit');
   assert.equal(expired.error?.code, 'BLOCKHASH_EXPIRED');
-  assert.equal(await store.get(expiredPrepared.intentId), null);
+  assert.equal(await store.get(expiredPrepared), null);
 }
 
 async function testLostHandoff() {
@@ -752,6 +753,56 @@ async function testReviewedHandoffRelease() {
   }
 }
 
+async function testSyncIsPositionScopedDuringReconciliation() {
+  const storage = createMemoryMeteoraPendingStorage();
+  const store = createMeteoraPendingStore(storage);
+  const connection = new FakeConnection();
+  const engine = createMeteoraExecutionController({ connection, pendingStore: store });
+  const other = createMeteoraExecutionController({ connection, pendingStorage: storage });
+  const target = Keypair.generate().publicKey.toBase58();
+  const address = walletKeypair.publicKey.toBase58();
+  const samePosition = () => request({
+    action: 'remove_liquidity',
+    build: async () => ({ action: 'remove_liquidity', poolAddress, resourceAddress: target,
+      transactions: [transaction()], additionalSigners: [] }),
+  });
+  let entered!: () => void;
+  let release!: (ok: boolean) => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<boolean>(resolve => { release = resolve; });
+  const first = engine.execute({ ...samePosition(), reconcile: () => { entered(); return gate; } });
+  await started;
+  try {
+    const receipt = await store.findActive(address, 'mainnet-beta');
+    assert.ok(receipt);
+    assert.equal((await other.recover(receipt)).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+    assert.equal((await other.execute(samePosition())).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+    assert.equal(connection.simulateCalls, 1);
+    const next = await other.execute(request({ reconcile: () => false }));
+    assert.equal(next.status, 'confirmed_syncing');
+    assert.equal((await store.list(address, 'mainnet-beta')).length, 2);
+    assert.equal((await other.execute(samePosition())).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+  } finally {
+    release(true);
+  }
+  assert.equal((await first).status, 'complete');
+  assert.equal((await store.list(address, 'mainnet-beta')).length, 1);
+  assert.equal((await other.execute(samePosition())).status, 'complete');
+}
+
+async function testConfirmationSurvivesCleanupFailure() {
+  const storage = createMemoryMeteoraPendingStorage();
+  const store = createMeteoraPendingStore({
+    ...storage, removeItem: async () => { throw new Error('Disk unavailable'); },
+  });
+  const engine = createMeteoraExecutionController({ connection: new FakeConnection(), pendingStore: store });
+  const receipt = await engine.execute(request());
+  assert.equal(receipt.status, 'confirmed_syncing');
+  assert.equal(normalizeExecutionResult(receipt).state, 'syncing');
+  assert.ok(receipt.pending);
+  assert.deepEqual(await store.get(receipt.pending), receipt.pending);
+}
+
 async function testStalledReconciliation() {
   const store = createMeteoraPendingStore();
   const engine = createMeteoraExecutionController({
@@ -764,7 +815,7 @@ async function testStalledReconciliation() {
   const saved = await store.findActive(walletKeypair.publicKey.toBase58(), 'mainnet-beta');
   assert.ok(saved);
   assert.equal((await engine.recover(saved, { reconcile: async () => true })).status, 'complete');
-  assert.equal(await store.get(saved.intentId), null);
+  assert.equal(await store.get(saved), null);
 }
 
 async function testReviewFinalizedWithoutPosition() {
@@ -793,7 +844,16 @@ async function testReviewFinalizedWithoutPosition() {
   }
   connection.statuses = [status('finalized'), status('finalized')];
   assert.equal(await engine.canReviewHandoff(pending), true);
-  assert.equal((await engine.execute(request())).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+  const same = request({
+    build: async () => ({ action: 'create_position', poolAddress, resourceAddress: pending.resourceAddress,
+      transactions: [transaction()], additionalSigners: [] }),
+  });
+  assert.equal((await engine.execute(same)).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+  assert.equal((await engine.execute(request({ intentId: pending.intentId }))).error?.code, 'DUPLICATE_ACTIVE_INTENT');
+  assert.equal((await engine.execute(request())).status, 'complete');
+  connection.statuses = [new Error('offline')];
+  assert.equal((await engine.recover(pending)).status, 'confirmed_syncing');
+  assert.deepEqual(await store.get(pending), pending);
   // Finality is verified again at release, even after a successful precheck.
   assert.equal(await engine.releaseReviewedHandoff(pending, () => true), false);
   assert.ok(await store.findActive(address, 'mainnet-beta'));
@@ -960,6 +1020,8 @@ async function main(): Promise<void> {
   await testReviewFinalizedWithoutPosition();
   await testReviewedHandoffRelease();
   await testStalledReconciliation();
+  await testSyncIsPositionScopedDuringReconciliation();
+  await testConfirmationSurvivesCleanupFailure();
   testReadinessBoundaries();
   await testSequentialHappyPathAndRequiredSigner();
   await testSimulationFailureBlocksWallet();
@@ -974,10 +1036,15 @@ async function main(): Promise<void> {
     abort.abort();
     return new Promise<never>(() => {});
   };
+  const progress: MeteoraExecutionProgress[] = [];
   const interrupted = await createMeteoraExecutionController({
     connection: cancelled, confirmationSignal: abort.signal,
     pendingStorage: createMemoryMeteoraPendingStorage(),
-  }).execute(request());
+  }).execute(request({ onProgress: update => progress.push(update) }));
+  assert.equal(executionUpdate(progress.at(-1)!).state, 'submitted');
+  assert.equal(normalizeExecutionResult(interrupted).state, 'submitted');
+  assert.equal(executionUpdate({ ...progress.at(-1)!, stage: 'failed' }).state, 'submitted');
+  assert.equal(normalizeExecutionResult({ ...interrupted, status: 'failed' }).state, 'submitted');
   assert.equal(interrupted.status, 'confirmation_unknown');
   assert.deepEqual(interrupted.signatures, ['signature-default']);
   await testExpiryAfterSubmissionRechecksHistory();

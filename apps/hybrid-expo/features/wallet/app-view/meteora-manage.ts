@@ -424,7 +424,7 @@ export async function reviewDeposit(
     }
   }
   const preview = await adapter.prepareAdd(context, toMeteoraPositionSummary(position), {
-    tokenXAtomic, tokenYAtomic, quoteCosts: true,
+    tokenXAtomic, tokenYAtomic,
   });
   const { estimate } = preview;
   if (!estimate) throw new Error('A deposit estimate is unavailable on this platform.');

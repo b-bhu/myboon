@@ -33,3 +33,5 @@ export function createWebMeteoraPendingStorage(): MeteoraPendingStorage {
     },
   };
 }
+
+export { createWebMeteoraPendingStorage as createMeteoraPendingStorage };

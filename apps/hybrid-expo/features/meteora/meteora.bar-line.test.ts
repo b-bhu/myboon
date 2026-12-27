@@ -127,13 +127,14 @@ describe('#1164 updatedCaption: the while-refreshing caption', () => {
 
 describe('Pool CTA and deposit footer', () => {
   const screen = readFileSync(join(dir, 'MeteoraPoolPhaseTwoScreen.tsx'), 'utf8');
+  const sheet = readFileSync(join(dir, 'use-create-position-sheet.tsx'), 'utf8');
   const vmSource = readFileSync(join(dir, '../markets/detail-view-model.ts'), 'utf8');
   const sections = readFileSync(join(dir, '../markets/detail-sections.tsx'), 'utf8');
 
   it('keeps cost estimates in the open editor and leaves the pool CTA clear', () => {
     assert.doesNotMatch(screen, /actionBarLine|<MeteoraCostBanner/);
-    assert.match(screen, /<MeteoraDepositFooter[\s\S]*comesBack=\{inlineReview \? meteoraRefundableNativeSum/);
-    assert.equal((screen.match(/adapter\.getPositionCostEstimate!/g) ?? []).length, 1);
+    assert.match(sheet, /<MeteoraDepositFooter[\s\S]*comesBack=\{inlineReview \? meteoraRefundableNativeSum/);
+    assert.equal((sheet.match(/adapter\.getPositionCostEstimate!/g) ?? []).length, 1);
   });
 
   it('the bar vm carries the optional line fields, and other venues are untouched', () => {

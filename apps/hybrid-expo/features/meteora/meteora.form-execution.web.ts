@@ -1,5 +1,4 @@
-import { describeRecoveredExecution } from './meteora.recovery';
-import { confirmedPosition } from './meteora.create-progress';
+import { executionWallet, isExecutionConnection, executionUpdate, normalizeExecutionResult } from './meteora.execution-adapter';
 import { presetBounds } from './meteora.position-range';
 import { readPoolDepth } from './meteora.pool-depth';
 import {
@@ -15,7 +14,7 @@ import {
   type MeteoraTransactionBundle,
   type MeteoraZapInPreview,
 } from '@myboon/shared/meteora';
-import { PublicKey, type Connection, type Transaction } from '@solana/web3.js';
+import { PublicKey } from '@solana/web3.js';
 import { walletBalanceClient } from '@/features/wallet/wallet.balance-client';
 import { formatWalletAtomicAmount as formatAtomic, readMeteoraWalletBalances } from './meteora.wallet-balances';
 import { prepareAutoFillPosition } from './meteora.auto-fill';
@@ -35,12 +34,8 @@ import {
   createMeteoraExecutionController,
   createMeteoraPendingStore,
   createWebMeteoraPendingStorage,
-  type MeteoraExecutionResult,
-  type MeteoraExecutionProgress,
-  type MeteoraExecutionStage,
 } from './meteora.execution.web';
 import type {
-  MeteoraExecutionUpdate,
   MeteoraPhaseTwoAdapter,
   MeteoraPhaseTwoPreview,
   MeteoraPositionDraft,
@@ -116,44 +111,6 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
     return formatAtomic((await sdk.connection.getBalance(new PublicKey(walletAddress), 'confirmed')).toString(), 9);
   },
 
-  async recoverPending(context, onProgress) {
-    if (!context.walletAddress) return null;
-    const pending = await pendingStore.findActive(context.walletAddress, 'mainnet-beta');
-    if (!pending) return null;
-    const connection = isExecutionConnection(context.connection)
-      ? context.connection
-      : sdk.connection;
-    const controller = createMeteoraExecutionController({
-      connection,
-      pendingStore,
-      getWalletSnapshot: () => {
-        const current = context.getWalletSnapshot?.() ?? context.wallet;
-        return {
-          connected: current.connected,
-          address: current.address,
-          source: 'web',
-          isPreparing: current.isPreparing,
-          signAndSendTransaction: undefined,
-        };
-      },
-    });
-    const result = await controller.recover(pending, {
-      walletAddress: context.walletAddress,
-      network: 'mainnet-beta',
-      inspectCreate: (record) => sdk.inspectPreparedCreate(record),
-      reconcile: (reconcileContext) => sdk.isExecutionResourceVisible({
-        action: reconcileContext.action,
-        poolAddress: reconcileContext.poolAddress,
-        resourceAddress: reconcileContext.resourceAddress,
-      }),
-      onProgress: (progress) => onProgress?.(executionUpdate(progress)),
-    });
-    const outcome = result.status === 'expired_before_submit'
-      ? { state: 'cancelled' as const, message: result.error!.message }
-      : normalizeExecutionResult(result);
-    return describeRecoveredExecution(pending, context.pool.address, outcome);
-  },
-
   async preparePosition(context, draft, onAutoFillQuote) {
     if (context.signal?.aborted) throw context.signal.reason ?? new Error('Preview cancelled');
     const validation = validateMeteoraPositionDraft({ draft, tokenX: context.pool.tokenX, tokenY: context.pool.tokenY });
@@ -217,37 +174,14 @@ export const meteoraPhaseTwoAdapter: MeteoraPhaseTwoAdapter = {
     }
     assertPreviewUsable(sourcePreview);
 
-    const wallet = {
-      connected: context.wallet.connected,
-      address: context.wallet.address,
-      source: 'web' as const,
-      isPreparing: context.wallet.isPreparing,
-      signAndSendTransaction: context.wallet.signAndSendTransaction
-        ? async (transaction: Transaction) => normalizeWalletResult(
-          await context.wallet.signAndSendTransaction?.(transaction),
-        )
-        : undefined,
-    };
-    const connection = isExecutionConnection(context.connection)
-      ? context.connection
-      : sdk.connection;
+    const connection = isExecutionConnection(context.connection) ? context.connection : sdk.connection;
+    const wallet = executionWallet({ ...context.wallet, source: 'web' }, connection);
     const controller = createMeteoraExecutionController({
       connection,
       pendingStore,
-      getWalletSnapshot: () => {
-        const current = context.getWalletSnapshot?.() ?? context.wallet;
-        return {
-          connected: current.connected,
-          address: current.address,
-          source: 'web',
-          isPreparing: current.isPreparing,
-          signAndSendTransaction: current.signAndSendTransaction
-            ? async (transaction: Transaction) => normalizeWalletResult(
-              await current.signAndSendTransaction?.(transaction),
-            )
-            : undefined,
-        };
-      },
+      getWalletSnapshot: () => executionWallet({
+        ...(context.getWalletSnapshot?.() ?? context.wallet), source: 'web',
+      }, connection),
     });
     const action = actionFor(sourcePreview);
     const result = await controller.execute({
@@ -534,97 +468,4 @@ function actionFor(source: SharedPreview) {
   if (source.kind === 'create_position') return 'create_position';
   if (source.kind === 'limit_order') return 'place_limit_order';
   return 'zap_in';
-}
-
-function normalizeWalletResult(value: unknown): string | { signature?: string | null } {
-  if (typeof value === 'string') return value;
-  if (value && typeof value === 'object' && 'signature' in value) {
-    return value as { signature?: string | null };
-  }
-  throw new Error('The wallet did not return a transaction signature.');
-}
-
-function executionUpdate(progress: MeteoraExecutionProgress): MeteoraExecutionUpdate {
-  return {
-    confirmedPosition: confirmedPosition(progress),
-    state: operationState(progress.stage),
-    message: progress.message,
-    currentStep: progress.currentStep,
-    totalSteps: progress.totalSteps,
-    explorerUrl: progress.explorerUrls.at(-1),
-  };
-}
-
-function operationState(stage: MeteoraExecutionStage): MeteoraExecutionUpdate['state'] {
-  if (stage === 'building' || stage === 'validation') return 'building';
-  if (stage === 'simulating') return 'simulating';
-  if (stage === 'awaiting_wallet') return 'awaiting_wallet';
-  if (stage === 'submitted' || stage === 'confirmation_unknown') return 'submitted';
-  if (stage === 'confirming') return 'confirming';
-  if (stage === 'confirmed_syncing') return 'syncing';
-  if (stage === 'complete') return 'success';
-  if (stage === 'partially_complete') return 'partial';
-  return 'error';
-}
-
-function normalizeExecutionResult(
-  result: MeteoraExecutionResult,
-  completeMessage = 'Meteora transaction confirmed and visible.',
-) {
-  if (result.status === 'wallet_rejected') {
-    return {
-      state: 'cancelled' as const,
-      message: 'Wallet approval was cancelled. Your inputs are unchanged.',
-      signature: undefined,
-      explorerUrl: undefined,
-      resourceAddress: result.resourceAddress ?? undefined,
-    };
-  }
-  if (result.status === 'complete') {
-    return {
-      state: 'confirmed' as const,
-      message: completeMessage,
-      signature: result.signatures.at(-1),
-      explorerUrl: result.explorerUrls.at(-1),
-      resourceAddress: result.resourceAddress ?? undefined,
-    };
-  }
-  if (result.status === 'confirmed_syncing') {
-    return {
-      state: 'syncing' as const,
-      message: result.error?.message ?? 'Confirmed on-chain — syncing Meteora state.',
-      signature: result.signatures.at(-1),
-      explorerUrl: result.explorerUrls.at(-1),
-      resourceAddress: result.resourceAddress ?? undefined,
-    };
-  }
-  if (result.status === 'partially_complete') {
-    return {
-      state: 'partial' as const,
-      message: result.error?.message
-        ?? 'An earlier transaction confirmed, but the remaining steps need recovery.',
-      signature: result.signatures.at(-1),
-      explorerUrl: result.explorerUrls.at(-1),
-      resourceAddress: result.resourceAddress ?? undefined,
-    };
-  }
-  if (result.status === 'confirmation_unknown') {
-    return {
-      state: 'submitted' as const,
-      message: result.error?.message
-        ?? 'Transaction submitted; confirmation is still being checked.',
-      signature: result.signatures.at(-1),
-      explorerUrl: result.explorerUrls.at(-1),
-      resourceAddress: result.resourceAddress ?? undefined,
-    };
-  }
-  throw new Error(result.error?.message ?? 'Meteora execution did not complete.');
-}
-
-function isExecutionConnection(value: unknown): value is Connection {
-  return !!value
-    && typeof value === 'object'
-    && 'getLatestBlockhash' in value
-    && 'simulateTransaction' in value
-    && 'getSignatureStatuses' in value;
 }

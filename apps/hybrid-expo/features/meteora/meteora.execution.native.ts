@@ -8,6 +8,7 @@ import {
 } from '@solana/web3.js';
 import {
   createMeteoraPendingStore,
+  isPositionSyncOnly,
   type MeteoraExecutionController,
   type MeteoraExecutionError,
   type MeteoraExecutionErrorCode,
@@ -27,6 +28,7 @@ import {
 } from './meteora.pending';
 
 export * from './meteora.pending';
+export { createNativeMeteoraPendingStorage as createMeteoraPendingStorage };
 
 type SimulationResponse = {
   value: {
@@ -68,6 +70,14 @@ export type NativeMeteoraExecutionController = MeteoraExecutionController<Transa
 };
 
 const activeWalletScopes = new Map<string, string>();
+
+// Once all signatures have confirmed we only need to serialize reconciliation
+// for this receipt. The persisted record still protects its position.
+function recoveryScope(record: MeteoraPendingExecution) {
+  const wallet = walletScope(record.network, record.walletAddress);
+  return isPositionSyncOnly(record) ? wallet + ':sync:' + record.intentId : wallet;
+}
+
 const DEFAULT_CONFIRMATION_TIMEOUT_MS = 45_000;
 const RECONCILE_TIMEOUT_MS = 5_000;
 // First read is immediate. Check recent submissions more often, then back
@@ -490,9 +500,10 @@ function pendingStatusFor(stage: MeteoraExecutionStage): MeteoraPendingStatus {
 async function persistBestEffort(
   store: MeteoraPendingStore,
   pending: MeteoraPendingExecution,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await store.save(pending);
+    return true;
   } catch (error) {
     // Never turn a known submitted signature into a retryable send failure.
     console.error('[meteora][execution][pending-save-failed]', {
@@ -500,6 +511,7 @@ async function persistBestEffort(
       signatures: pending.steps.map((step) => step.signature),
       error: error instanceof Error ? error.message : String(error),
     });
+    return false;
   }
 }
 
@@ -600,8 +612,8 @@ export function createMeteoraExecutionController(
       activeIntent = request.intentId;
       activeWalletScopes.set(scope, request.intentId);
 
-      const persistedActive = await pendingStore.findActive(walletPublicKey.toBase58(), request.network);
-      if (persistedActive) {
+      const receipts = await pendingStore.list(walletPublicKey.toBase58(), request.network);
+      if (receipts.some(record => !isPositionSyncOnly(record) || record.intentId === request.intentId)) {
         throw new MeteoraExecutionFailure(
           'DUPLICATE_ACTIVE_INTENT',
           'A submitted Meteora transaction still needs confirmation or recovery.',
@@ -622,6 +634,13 @@ export function createMeteoraExecutionController(
       }
 
       validateBundle(request, bundle, maxTransactions);
+      if (receipts.length && (!bundle.resourceAddress || receipts.some(record => record.resourceAddress === bundle?.resourceAddress))) {
+        throw new MeteoraExecutionFailure(
+          'DUPLICATE_ACTIVE_INTENT',
+          'This position is still updating after a confirmed transaction.',
+          true,
+        );
+      }
       expiresAt = earliestExpiry(request.expiresAt, bundle.expiresAt);
       assertNotExpired(expiresAt, now());
       await request.validate?.(bundle);
@@ -801,9 +820,8 @@ export function createMeteoraExecutionController(
           pending,
         );
 
+        // Polling adds no durable information to the saved submission.
         pending.status = 'confirming';
-        pending.updatedAt = now();
-        await persistBestEffort(pendingStore, pending);
         emitProgress(
           request,
           'confirming',
@@ -827,8 +845,7 @@ export function createMeteoraExecutionController(
         pendingStep.errorCode = null;
         confirmedSteps += 1;
         pending.updatedAt = now();
-        pending.status = index === totalSteps - 1 ? 'confirmed_syncing' : 'confirming';
-        await persistBestEffort(pendingStore, pending);
+        if (index < totalSteps - 1) await persistBestEffort(pendingStore, pending);
       }
 
       if (!pending || !bundle) {
@@ -838,81 +855,12 @@ export function createMeteoraExecutionController(
         );
       }
 
-      emitProgress(
-        request,
-        'confirmed_syncing',
-        pending.totalSteps,
-        pending.totalSteps,
-        signatures,
-        explorerUrls,
-        'Confirmed on-chain — syncing position or order.',
-        null,
-        pending,
-      );
-
-      if (request.reconcile) {
-        try {
-          const reconciled = await withTimeout(Promise.resolve(request.reconcile(reconcileContext(pending))), reconcileTimeoutMs);
-          if (reconciled === false) {
-            pending.status = 'confirmed_syncing';
-            pending.updatedAt = now();
-            await persistBestEffort(pendingStore, pending);
-            const syncError: MeteoraExecutionError = {
-              code: 'SYNC_PENDING',
-              message: 'Confirmed on-chain. The position or order is still syncing.',
-              retryable: true,
-            };
-            return result(
-              request.intentId,
-              'confirmed_syncing',
-              signatures,
-              explorerUrls,
-              bundle.resourceAddress,
-              pending,
-              syncError,
-            );
-          }
-        } catch (cause) {
-          pending.status = 'confirmed_syncing';
-          pending.updatedAt = now();
-          await persistBestEffort(pendingStore, pending);
-          const syncError: MeteoraExecutionError = {
-            code: 'SYNC_FAILED',
-            message: 'Confirmed on-chain, but position or order sync failed.',
-            retryable: true,
-            cause,
-          };
-          return result(
-            request.intentId,
-            'confirmed_syncing',
-            signatures,
-            explorerUrls,
-            bundle.resourceAddress,
-            pending,
-            syncError,
-          );
-        }
-      }
-
-      await pendingStore.remove(request.intentId);
-      emitProgress(
-        request,
-        'complete',
-        pending.totalSteps,
-        pending.totalSteps,
-        signatures,
-        explorerUrls,
-        'Meteora execution complete.',
-      );
-      return result(
-        request.intentId,
-        'complete',
-        signatures,
-        explorerUrls,
-        bundle.resourceAddress,
-        null,
-        null,
-      );
+      return await finishConfirmed(pending, request, false, record => {
+        if (scope) activeWalletScopes.delete(scope);
+        scope = recoveryScope(record);
+        activeWalletScopes.set(scope, request.intentId);
+        activeIntent = null;
+      });
     } catch (cause) {
       const executionError = toExecutionError(cause);
       let failureStage: MeteoraExecutionStage;
@@ -927,7 +875,7 @@ export function createMeteoraExecutionController(
       const status = terminalStatusFor(failureStage, confirmedSteps);
       if (pending) {
         if (!pending.steps.length && ['WALLET_REJECTED', 'WALLET_CHANGED', 'PREVIEW_EXPIRED'].includes(executionError.code)) {
-          await pendingStore.remove(pending.intentId);
+          await pendingStore.remove(pending);
           pending = null;
         } else {
           pending.status = pending.steps.length === 0
@@ -978,7 +926,7 @@ export function createMeteoraExecutionController(
     pending: MeteoraPendingExecution,
     options: Parameters<NativeMeteoraExecutionController['recover']>[1] = {},
   ): Promise<MeteoraExecutionResult> {
-    const scope = walletScope(pending.network, pending.walletAddress);
+    let scope = recoveryScope(pending);
     // A second screen must never overwrite a newer handoff or submitted signature.
     if (activeWalletScopes.has(scope)) {
       return result(pending.intentId, 'confirmation_unknown', [], [], pending.resourceAddress, pending, {
@@ -987,11 +935,15 @@ export function createMeteoraExecutionController(
     }
     activeWalletScopes.set(scope, pending.intentId);
     try {
-      const current = await pendingStore.get(pending.intentId);
-      if (!current || current.network !== pending.network || current.walletAddress !== pending.walletAddress) {
+      const current = await pendingStore.get(pending);
+      if (!current || recoveryScope(current) !== scope) {
         throw new Error('Pending transaction changed. Recheck wallet activity.');
       }
-      return await recoverSaved(current, options);
+      return await recoverSaved(current, options, record => {
+        activeWalletScopes.delete(scope);
+        scope = recoveryScope(record);
+        activeWalletScopes.set(scope, record.intentId);
+      });
     } finally {
       activeWalletScopes.delete(scope);
     }
@@ -999,7 +951,8 @@ export function createMeteoraExecutionController(
 
   async function recoverSaved(
     pending: MeteoraPendingExecution,
-    options: Parameters<NativeMeteoraExecutionController['recover']>[1] = {},
+    options: NonNullable<Parameters<NativeMeteoraExecutionController['recover']>[1]>,
+    narrow: (record: MeteoraPendingExecution) => void,
   ): Promise<MeteoraExecutionResult> {
     const request = {
       intentId: pending.intentId,
@@ -1071,7 +1024,7 @@ export function createMeteoraExecutionController(
         }
       }
       if (visible) {
-        await pendingStore.remove(pending.intentId);
+        await pendingStore.remove(pending);
         emitProgress(
           request,
           'complete',
@@ -1092,7 +1045,7 @@ export function createMeteoraExecutionController(
         );
       }
       if (expiredAbsent) {
-        await pendingStore.remove(pending.intentId);
+        await pendingStore.remove(pending);
         const error: MeteoraExecutionError = {
           code: 'BLOCKHASH_EXPIRED',
           message: 'The handoff expired. No position or transaction history was found for the generated address.',
@@ -1131,6 +1084,7 @@ export function createMeteoraExecutionController(
       );
     }
 
+    const previouslyConfirmed = isPositionSyncOnly(pending);
     let confirmed = 0;
     for (const step of pending.steps) {
       const inspected = await withTimeout(
@@ -1168,6 +1122,13 @@ export function createMeteoraExecutionController(
           pending,
           executionError,
         );
+      }
+      if (previouslyConfirmed && inspected !== 'confirmed') {
+        // A transient RPC failure cannot erase a recorded confirmation or
+        // turn an indexing delay back into an unresolved wallet handoff.
+        return result(pending.intentId, 'confirmed_syncing', signatures, urls, pending.resourceAddress, pending, {
+          code: 'SYNC_PENDING', message: 'Checking the confirmed position update.', retryable: true,
+        });
       }
       if (inspected !== 'confirmed') {
         step.status = 'confirmation_unknown';
@@ -1239,78 +1200,49 @@ export function createMeteoraExecutionController(
       );
     }
 
-    pending.status = 'confirmed_syncing';
-    pending.updatedAt = now();
-    await persistBestEffort(pendingStore, pending);
-    emitProgress(
-      request,
-      'confirmed_syncing',
-      confirmed,
-      pending.totalSteps,
-      signatures,
-      urls,
-      'Confirmed on-chain — syncing position or order.',
-      null,
-      pending,
-    );
+    return finishConfirmed(pending, options, previouslyConfirmed, narrow);
+  }
 
-    if (options?.reconcile) {
-      try {
-        const reconciled = await withTimeout(Promise.resolve(options.reconcile(reconcileContext(pending))), reconcileTimeoutMs);
-        if (reconciled === false) {
-          const syncError: MeteoraExecutionError = {
-            code: 'SYNC_PENDING',
-            message: 'Confirmed on-chain. The position or order is still syncing.',
-            retryable: true,
-          };
-          return result(
-            pending.intentId,
-            'confirmed_syncing',
-            signatures,
-            urls,
-            pending.resourceAddress,
-            pending,
-            syncError,
-          );
-        }
-      } catch (cause) {
-        const syncError: MeteoraExecutionError = {
-          code: 'SYNC_FAILED',
-          message: 'Confirmed on-chain, but position or order sync failed.',
-          retryable: true,
-          cause,
-        };
-        return result(
-          pending.intentId,
-          'confirmed_syncing',
-          signatures,
-          urls,
-          pending.resourceAddress,
-          pending,
-          syncError,
-        );
-      }
+  // Normal execution and recovery share the same durable transition. Never
+  // classify an already confirmed handoff as a failed send on a cleanup error.
+  async function finishConfirmed(
+    pending: MeteoraPendingExecution,
+    options: Pick<NativeMeteoraExecutionRequest, 'onProgress' | 'reconcile'>,
+    persisted: boolean,
+    narrow: (record: MeteoraPendingExecution) => void,
+  ): Promise<MeteoraExecutionResult> {
+    if (!persisted) {
+      pending.status = 'confirmed_syncing';
+      pending.updatedAt = now();
+      persisted = await persistBestEffort(pendingStore, pending);
+      if (persisted && isPositionSyncOnly(pending)) narrow(pending);
     }
+    const { intentId, totalSteps, resourceAddress } = pending;
+    const request = { intentId, onProgress: options.onProgress };
+    const context = reconcileContext(pending);
+    const { signatures } = context;
+    const urls = pending.steps.map(step => step.explorerUrl);
+    emitProgress(request, 'confirmed_syncing', totalSteps, totalSteps, signatures, urls,
+      'Confirmed on-chain — syncing position or order.', null, pending);
 
-    await pendingStore.remove(pending.intentId);
-    emitProgress(
-      request,
-      'complete',
-      confirmed,
-      pending.totalSteps,
-      signatures,
-      urls,
-      'Meteora execution complete.',
-    );
-    return result(
-      pending.intentId,
-      'complete',
-      signatures,
-      urls,
-      pending.resourceAddress,
-      null,
-      null,
-    );
+    try {
+      const visible = !options.reconcile ||
+        await withTimeout(Promise.resolve(options.reconcile(context)), reconcileTimeoutMs) !== false;
+      if (!visible) {
+        if (!persisted) await persistBestEffort(pendingStore, pending);
+        return result(intentId, 'confirmed_syncing', signatures, urls, resourceAddress, pending, {
+          code: 'SYNC_PENDING', message: 'Confirmed on-chain. The position or order is still syncing.', retryable: true,
+        });
+      }
+      await pendingStore.remove(pending);
+    } catch (cause) {
+      if (!persisted) await persistBestEffort(pendingStore, pending);
+      return result(intentId, 'confirmed_syncing', signatures, urls, resourceAddress, pending, {
+        code: 'SYNC_FAILED', message: 'Confirmed on-chain. Checking the latest position details.', retryable: true, cause,
+      });
+    }
+    emitProgress(request, 'complete', totalSteps, totalSteps, signatures, urls, 'Meteora execution complete.');
+    return result(intentId, 'complete', signatures, urls, resourceAddress, null, null);
   }
 
   // A position can change again after every step finalized (e.g. closed
@@ -1340,15 +1272,15 @@ export function createMeteoraExecutionController(
   }
 
   async function releaseReviewedHandoff(pending: MeteoraPendingExecution, isCurrentWallet: () => boolean) {
-    const scope = walletScope(pending.network, pending.walletAddress);
+    const scope = recoveryScope(pending);
     if (activeWalletScopes.has(scope) || !isCurrentWallet()) return false;
     activeWalletScopes.set(scope, pending.intentId);
     try {
-      const current = await pendingStore.findActive(pending.walletAddress, pending.network);
+      const current = await pendingStore.get(pending);
       if (!current || JSON.stringify(current) !== JSON.stringify(pending) ||
           !await canReviewHandoff(current) || !isCurrentWallet()) return false;
       // Deliberately no receipt, success notification, continuation or replay.
-      await pendingStore.remove(current.intentId);
+      await pendingStore.remove(current);
       return true;
     } finally {
       activeWalletScopes.delete(scope);
