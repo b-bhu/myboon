@@ -623,11 +623,12 @@ test('Wallet sizing retires buttons, controller aliases and adjustments without 
   await h.run(() => quarter());
   sync();
   assert.equal(h.current.amount, '0.24875');
-  assert.equal(h.current.quote, null);
+  const currentQuote = () => h.current.quote;
+  assert.equal(currentQuote(), null);
   assert.doesNotMatch(screenText(s.tree), /\u2192/);
   await h.settle(400);
   sync();
-  const quote = h.current.quote;
+  const quote = currentQuote();
   assert.equal(quote?.inAmountAtomic, '248750000');
   assert.equal(quote?.inputMint, fixtureSol);
   assert.match(screenText(s.tree), /\u2192/);
