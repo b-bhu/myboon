@@ -566,91 +566,13 @@ export async function fetchUpDownHistory(
   };
 }
 
-export interface PolymarketSearchEvent {
-  id: string;
-  slug: string;
-  detailSlug: string;
-  title: string;
-  image: string | null;
-  active: boolean | null;
-  endDate: string | null;
-  volume24h: number | null;
-  marketCount: number;
-  kind: 'sports' | 'prediction';
-  outcomes: Array<{ label: string; price: number | null }>;
-}
-
-export interface PolymarketSearchTag {
-  id: string;
-  slug: string;
-  label: string;
-}
-
-export interface PolymarketSearchTeam {
-  id: string;
-  name: string;
-  league: string | null;
-  logo: string | null;
-  abbreviation: string | null;
-  alias: string | null;
-}
-
-export interface PolymarketSearchResponse {
-  query: string;
-  page: number;
-  hasMore: boolean;
-  events: PolymarketSearchEvent[];
-  tags: PolymarketSearchTag[];
-  teams: PolymarketSearchTeam[];
-}
-
-export async function fetchPolymarketSearch(
-  query: string,
-  signal?: AbortSignal,
-): Promise<PolymarketSearchResponse> {
-  const payload = await getJson(`/polymarket/search?q=${encodeURIComponent(query)}`, signal);
-  if (!payload || typeof payload !== 'object') throw new Error('Invalid search response');
-  const p = payload as PolymarketSearchResponse;
-  const events = Array.isArray(p.events)
-    ? p.events.flatMap((raw): PolymarketSearchEvent[] => {
-        if (!raw || typeof raw !== 'object') return [];
-        const event = raw as unknown as Record<string, unknown>;
-        const id = typeof event.id === 'string' ? event.id : null;
-        const slug = typeof event.slug === 'string' ? event.slug : null;
-        const title = typeof event.title === 'string' ? event.title : null;
-        if (!id || !slug || !title) return [];
-        return [{
-          id,
-          slug,
-          detailSlug: typeof event.detailSlug === 'string' && event.detailSlug ? event.detailSlug : slug,
-          title,
-          image: typeof event.image === 'string' ? event.image : null,
-          active: typeof event.active === 'boolean' ? event.active : null,
-          endDate: typeof event.endDate === 'string' ? event.endDate : null,
-          volume24h: toNumber(event.volume24h),
-          marketCount: toNumber(event.marketCount) ?? 0,
-          kind: event.kind === 'sports' ? 'sports' : 'prediction',
-          outcomes: Array.isArray(event.outcomes)
-            ? event.outcomes.flatMap((rawOutcome): Array<{ label: string; price: number | null }> => {
-                if (!rawOutcome || typeof rawOutcome !== 'object') return [];
-                const outcome = rawOutcome as Record<string, unknown>;
-                return typeof outcome.label === 'string'
-                  ? [{ label: outcome.label, price: toNumber(outcome.price) }]
-                  : [];
-              })
-            : [],
-        }];
-      })
-    : [];
-  return {
-    query: typeof p.query === 'string' ? p.query : query,
-    page: typeof p.page === 'number' ? p.page : 1,
-    hasMore: p.hasMore === true,
-    events,
-    tags: Array.isArray(p.tags) ? p.tags : [],
-    teams: Array.isArray(p.teams) ? p.teams : [],
-  };
-}
+export {
+  fetchPolymarketSearch,
+  type PolymarketSearchEvent,
+  type PolymarketSearchResponse,
+  type PolymarketSearchTag,
+  type PolymarketSearchTeam,
+} from './catalog/search';
 
 export async function fetchCuratedMarketDetail(slug: string): Promise<GeopoliticsMarketDetail> {
   const payload = await getJson(`/polymarket/markets/${encodeURIComponent(slug)}`);

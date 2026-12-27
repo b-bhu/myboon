@@ -1,181 +1,424 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { URL } from 'node:url';
-import { runInNewContext } from 'node:vm';
 import test from 'node:test';
-import React from 'react';
-import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import ts from 'typescript';
-import type { WalletSummary } from '@myboon/shared/wallet-summary';
-import { walletSummaryFixture } from '@myboon/shared/wallet-summary';
-import * as sendPanelState from './send-panel.state';
-import { SEND_USDC_MINT, spotUsdcAtomic } from './send-panel.state';
+import { act, type ReactTestInstance } from 'react-test-renderer';
+import { renderSend, recipient } from './send-render.fixture';
 
-(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-const walletSummary: WalletSummary = {
-  ...structuredClone(walletSummaryFixture),
-  apps: {
-    ...structuredClone(walletSummaryFixture.apps),
-    spot: {
-      status: 'ok', valueUsd: 10,
-      summary: { tokenCount: 1, tokens: [{ mint: SEND_USDC_MINT, symbol: 'USDC', iconUrl: null, balance: 10, priceUsd: 1, valueUsd: 10 }] },
-    },
-  },
-};
-const recipient = '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU';
-
-function host(name: string) {
-  const Component = (props: Record<string, unknown>) => React.createElement(name, props, props.children as React.ReactNode);
-  Component.displayName = name;
-  return Component;
+function style(n: ReactTestInstance) {
+  const s = typeof n.props.style === 'function' ? n.props.style({ pressed: false }) : n.props.style;
+  return Object.assign({}, ...[s].flat(Infinity));
 }
 
-function load() {
-  const source = ts.transpileModule(readFileSync(new URL('./components/SendPanel.tsx', import.meta.url), 'utf8'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
-  }).outputText;
-  const exports: { SendPanel?: React.ComponentType<Record<string, unknown>> } = {};
-  const sendInputs: Record<string, unknown>[] = [];
-  const sliders: Record<string, unknown>[] = [];
-  const sends: Record<string, unknown>[] = [];
-  const View = host('View');
-  const Text = host('Text');
-  const TextInput = host('TextInput');
-  const Pressable = host('Pressable');
-  function AmountInput(props: Record<string, unknown>) {
-    return React.createElement('AmountInputHost', props);
+test('Send places all 12 keys outside the amount row, fitting one tray through the primary action', () => {
+  for (const [w, h, pair, row, pad, primary] of [
+    [390, 844, 356, 93, 185, 58],
+    [360, 740, 326, 80, 159, 58],
+    [320, 640, 298, 80, 145, 54],
+    [430, 932, 396, 93, 202, 58],
+  ]) {
+    const s = renderSend(w, h);
+    const tray = s.tree.root
+      .findAllByType('MotionView' as never)
+      .find((n) => style(n).paddingHorizontal != null)!;
+    act(() => tray.parent!.props.onLayout({ nativeEvent: { layout: { width: w, height: h - 25 } } }));
+    const input = () => s.tree.root.findAllByType('TextInput' as never)[0];
+    act(() => input().props.onFocus());
+    const keypad = s.find('Amount keypad');
+    assert.equal(
+      keypad.findAllByType('Pressable' as never).length,
+      12,
+      'dismiss belongs to tray, never a nested keypad row',
+    );
+    assert.equal(input().props.showSoftInputOnFocus, false);
+    assert.equal(input().props.cursorColor, '#FFD166');
+    assert.equal(input().props.placeholder, '0.00');
+    assert.equal(w - 2 * style(tray).paddingHorizontal, pair);
+    let p = keypad.parent!;
+    while (p.type !== ('ScrollView' as never)) {
+      assert.notEqual(style(p).flexDirection, 'row-reverse');
+      assert.notEqual(style(p).flexDirection, 'row');
+      assert.equal(style(p).paddingHorizontal, undefined);
+      p = p.parent!;
+    }
+    const columns = keypad.findAllByType('View' as never).filter((n) => style(n).flexDirection === 'row');
+    assert.equal(columns.length, 4);
+    const padBox = style(keypad);
+    let total = padBox.paddingBottom + 3 * padBox.gap;
+    for (const [i, line] of columns.entries()) {
+      const keys = line.findAllByType('Pressable' as never);
+      const gap = style(line).gap;
+      const col = (pair - 2 * gap) / 3;
+      assert.ok(col > 90);
+      assert.equal(keys.length, 3);
+      for (const [j, k] of keys.entries()) {
+        assert.equal(
+          k.props.accessibilityLabel,
+          ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Decimal point', '0', 'Delete previous digit'][
+            3 * i + j
+          ],
+        );
+        assert.equal(style(k).flex, 1);
+        assert.ok(j * (col + gap) + col <= pair + 0.01);
+      }
+      total += style(keys[0]).minHeight;
+    }
+    assert.ok(Math.abs(total - pad) < 1, [total, pad].join(' vs '));
+    const rows = s.tree.root.findAllByType('View' as never).filter((n) => style(n).minHeight === row);
+    assert.equal(rows.length, 2);
+    const press = s.find('Enter an amount');
+    assert.equal(style(press).minHeight, primary);
+    const track = s.find('Percentage of spendable balance').parent!;
+    const facts = s.tree.root.findByProps({ testID: 'send-facts' });
+    const beforeKeys =
+      2 * row + style(track).height + style(track.parent!.parent!.parent!).marginTop + style(facts).minHeight;
+    const occupied =
+      style(s.find('Dismiss keypad')).minHeight +
+      beforeKeys +
+      total +
+      primary +
+      style(tray).paddingBottom +
+      style(tray).borderTopWidth;
+    assert.ok(occupied <= h - 25);
+    assert.ok(beforeKeys + primary + 42 + 74 + 4 <= h - 25 - 132);
+    s.press('1');
+    assert.equal(input().props.value, '1');
+    assert.match(s.text(), /Enter a recipient/);
+    s.close();
   }
-  function StretchSlider(props: Record<string, unknown>) {
-    return React.createElement('StretchSliderHost', props,
-      ...((props.shortcuts as { label: string; value: number }[]).map((shortcut) =>
-        React.createElement('Pressable', { key: shortcut.label, accessibilityLabel: `Set ${shortcut.label}`, onPress: () => (props.onChange as (value: number) => void)(shortcut.value) }))));
-  }
-  function SendSlider(props: Record<string, unknown>) {
-    sliders.push(props);
-    return React.createElement('SendSliderHost', props);
-  }
-  const native = { Keyboard: { dismiss() {} }, Pressable, StyleSheet: { create: (value: unknown) => value }, Text, TextInput, View };
-  const mocks: Record<string, unknown> = {
-    react: React,
-    'react-native': native,
-    '@expo/vector-icons/MaterialIcons': { __esModule: true, default: host('Icon') },
-    'expo-clipboard': { getStringAsync: async () => '' },
-    '@myboon/shared/wallet-summary': {},
-    '@/theme': { tokens: { colors: { textFaint: '#888' } } },
-    '@/features/swap/swap.theme': { swapTheme: { positive: '#0f0', dim: '#888', navy: '#123', card: '#234', border: '#345', composerRadius: 12, gold: '#f90', error: '#f00', lift: '#456', text: '#fff' } },
-    '@/features/swap/components/AssetSwap': { SwapTokenAvatar: host('Avatar') },
-    '@/features/swap/useSwapController': { USDC: { address: SEND_USDC_MINT, symbol: 'USDC', decimals: 6 } },
-    '@/features/wallet/useWalletSummary': { useWalletSummary: () => ({ summary: walletSummary, loading: false, error: null, retry() {} }) },
-    '@/features/wallet/send-panel.state': sendPanelState,
-    '@/features/wallet/send-address': { sendAddressError: (value: string) => value === recipient ? null : (value ? 'Invalid recipient' : ''), trimSendAddress: (value: string) => value.trim() },
-    '@/features/wallet/useSendTransfer': {
-      useSendTransfer: (input: Record<string, unknown>) => {
-        sendInputs.push(input);
-        return { stage: 'idle', canSign: true, rentLamports: null, tookSeconds: 1, reset() {}, send() { sends.push(input); }, check() {} };
-      },
-    },
-    '@/features/wallet/components/SendSlider': { SendSlider },
-    '@/features/wallet/components/SendStrip': { SendStrip: host('SendStrip') },
-    '@/components/ui/AmountInput': { AmountInput },
-    '@/components/ui/StretchSlider': { __esModule: true, default: StretchSlider },
-    '@/components/ui/RollingNumber': { __esModule: true, default: host('RollingNumber') },
-  };
-  runInNewContext(source, { exports, React, require: (name: string) => { if (name in mocks) return mocks[name]; throw new Error(`Unexpected import ${name}`); }, setTimeout, clearTimeout }, { filename: 'SendActionControls.fixture.js' });
-  return { Panel: exports.SendPanel!, sendInputs, sliders, sends };
-}
-
-function render(Panel: React.ComponentType<Record<string, unknown>>) {
-  let renderer!: ReactTestRenderer;
-  act(() => { renderer = create(React.createElement(Panel, { solanaAddress: 'sender', evmAddress: null })); });
-  return renderer;
-}
-
-test('Send keeps typed and Max amounts on the same exact USDC controller', () => {
-  const loaded = load();
-  const renderer = render(loaded.Panel);
-  const amount = renderer.root.findByType('AmountInputHost' as never);
-  assert.equal(amount.props.customKeypad, true);
-  assert.equal(amount.props.showKeypad, false);
-  act(() => (amount.props.onFocus as () => void)());
-  assert.equal(renderer.root.findByType('AmountInputHost' as never).props.showKeypad, true);
-  assert.equal(spotUsdcAtomic(walletSummary), '10000000');
-  act(() => (renderer.root.findByType('AmountInputHost' as never).props.onChangeText as (text: string) => void)('2.5'));
-  let input = loaded.sendInputs.at(-1)!;
-  assert.equal(input.amountAtomic, '2500000');
-  assert.equal(input.ready, false, 'recipient is still missing');
-  act(() => (renderer.root.findByType('AmountInputHost' as never).props.onChangeText as (text: string) => void)('12'));
-  assert.match(String(renderer.root.findByType('AmountInputHost' as never).props.projectedText), /amount exceeds balance/);
-  act(() => (renderer.root.findByType('AmountInputHost' as never).props.onChangeText as (text: string) => void)('2.5'));
-  const address = renderer.root.findByProps({ accessibilityLabel: 'Recipient Solana address' });
-  act(() => address.props.onChangeText(recipient));
-  input = loaded.sendInputs.at(-1)!;
-  assert.equal(input.toAddress, recipient);
-  assert.equal(input.ready, true);
-  const firstIntent = loaded.sliders.at(-1)!.intentKey;
-  const percent = renderer.root.findByProps({ accessibilityLabel: 'Set 25%' });
-  act(() => percent.props.onPress());
-  input = loaded.sendInputs.at(-1)!;
-  assert.equal(input.amountAtomic, '2500000');
-  const max = renderer.root.findByProps({ accessibilityLabel: 'Send the full balance' });
-  act(() => max.props.onPress());
-  input = loaded.sendInputs.at(-1)!;
-  assert.equal(input.amountAtomic, '10000000');
-  assert.notEqual(loaded.sliders.at(-1)!.intentKey, firstIntent);
-  const completedAmount = renderer.root.findByType('AmountInputHost' as never);
-  act(() => (completedAmount.props.onDismiss as () => void)());
-  assert.equal(renderer.root.findByType('AmountInputHost' as never).props.showKeypad, false);
-  assert.equal(renderer.root.findByType('AmountInputHost' as never).props.value, '10');
-  const action = loaded.sliders.at(-1)!.onSwipe as () => void;
-  act(() => action());
-  assert.equal(loaded.sends.length, 1);
-  assert.equal(loaded.sends[0]?.amountAtomic, '10000000');
-  act(() => renderer.unmount());
 });
 
-test('changing recipient changes the confirmation intent before the next completion', () => {
-  const loaded = load();
-  const renderer = render(loaded.Panel);
-  act(() => (renderer.root.findByType('AmountInputHost' as never).props.onChangeText as (text: string) => void)('1'));
-  const address = renderer.root.findByProps({ accessibilityLabel: 'Recipient Solana address' });
-  act(() => address.props.onChangeText(recipient));
-  const prior = loaded.sliders.at(-1)!.intentKey;
-  act(() => address.props.onChangeText(recipient.slice(0, -1) + 'V'));
-  const latest = loaded.sliders.at(-1)!;
-  assert.notEqual(latest.intentKey, prior);
-  assert.equal((latest.input as Record<string, unknown>).ready, false);
-  act(() => renderer.unmount());
+test('focus, precise typing and deletion preserve the same controls and trailing decimal', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = renderSend();
+  const input = () => s.tree.root.findAllByType('TextInput' as never)[0];
+  const to = s.find('Recipient Solana address');
+  s.press('Enter an amount');
+  s.press('1');
+  s.press('Dismiss keypad');
+  assert.equal(s.tree.root.findAllByProps({ accessibilityLabel: 'Amount keypad' }).length, 0);
+  assert.equal(s.state.closes, 0);
+  act(() => input().props.onFocus());
+  s.back();
+  assert.equal(s.state.closes, 0);
+  act(() => input().props.onFocus());
+  assert.equal(s.state.input.amountAtomic, '1000000');
+  assert.equal(s.state.input.ready, false);
+  assert.match(s.text(), /<1%/);
+  assert.doesNotMatch(s.text(), /→/);
+  act(() => t.mock.timers.tick(360));
+  assert.match(s.text(), /125\.28 → 124\.28/);
+  s.press('Decimal point');
+  s.press('Decimal point');
+  assert.equal(input().props.value, '1.');
+  s.enter('1.123456');
+  s.press('7');
+  s.enter('2..5');
+  s.enter('125.9999999');
+  assert.equal(input().props.value, '1.123456');
+  const del = s.find('Delete previous digit');
+  act(() => del.props.onPressIn());
+  act(() => t.mock.timers.tick(400));
+  act(() => del.props.onTouchCancel());
+  act(() => t.mock.timers.tick(400));
+  assert.equal(input().props.value, '1.1234');
+  act(() => to.props.onFocus());
+  assert.equal(s.tree.root.findAllByProps({ accessibilityLabel: 'Amount keypad' }).length, 0);
+  assert.equal(s.find('Recipient Solana address'), to);
+  s.to(recipient);
+  s.hideKeyboard();
+  assert.equal(s.state.input.toAddress, recipient);
+  assert.equal(s.state.input.amountAtomic, '1123400');
+  assert.equal(s.state.closes, 0);
+  s.close();
 });
 
-test('SendSlider binds hold and retry controls to the current exact intent', () => {
-  const source = ts.transpileModule(readFileSync(new URL('./components/SendSlider.tsx', import.meta.url), 'utf8'), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
-  }).outputText;
-  const exports: { SendSlider?: React.ComponentType<Record<string, unknown>> } = {};
-  const mocks: Record<string, unknown> = {
-    react: React,
-    'react-native': { Pressable: host('Pressable'), StyleSheet: { create: (value: unknown) => value }, Text: host('Text'), View: host('View') },
-    '@/components/ui/HoldToConfirm': { __esModule: true, default: (props: Record<string, unknown>) => React.createElement('HoldHost', props) },
-    '@/features/swap/swap.theme': { swapTheme: { gold: '#f90', navy: '#123', dim: '#888', text: '#fff', positive: '#0f0', border: '#345' } },
-    '@/features/wallet/send-panel.state': sendPanelState,
+test('shortcut, cancelled drag, Max and exact balance retain the USDC draft independently of USD price', () => {
+  const s = renderSend();
+  s.state.token.balance = 10.000001;
+  s.refresh();
+  s.enter('2.500');
+  s.to(recipient);
+  const stretch = () => s.tree.root.find((n) => n.props.integrated === true);
+  act(() => stretch().props.onStart());
+  act(() => stretch().props.onChange(55));
+  assert.equal(s.tree.root.findAllByType('TextInput' as never)[0].props.value, '5.5');
+  assert.equal(s.state.input.amountAtomic, '2500000');
+  assert.equal(s.state.input.ready, false);
+  act(() => stretch().props.onCancel());
+  assert.equal(s.tree.root.findAllByType('TextInput' as never)[0].props.value, '2.500');
+  s.press('25%');
+  assert.equal(s.state.input.amountAtomic, '2500000');
+  s.press('50%');
+  assert.equal(s.state.input.amountAtomic, '5000000');
+  s.state.token.priceUsd = 0.95;
+  s.refresh();
+  assert.match(s.text(), /\$4\.75/);
+  assert.equal(s.state.input.amountAtomic, '5000000');
+  s.state.token.priceUsd = 0;
+  s.refresh();
+  assert.doesNotMatch(s.text(), /\$/);
+  s.press('Max');
+  assert.equal(s.state.input.amountAtomic, '10000001');
+  assert.equal(s.state.input.ready, true);
+  s.close();
+});
+
+test('zero, hidden, stale, retry, loading and signer failures cannot authorize or leak', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = renderSend();
+  s.state.token.balance = 0;
+  s.refresh();
+  s.enter('1');
+  assert.match(s.text(), /Insufficient USDC/);
+  assert.equal(s.find('Max').props.disabled, true);
+  assert.match(s.text(), /0 available/);
+  assert.doesNotMatch(s.text(), /→/);
+  s.state.token.balance = 125.28;
+  s.state.hidden = true;
+  s.refresh();
+  act(() => t.mock.timers.tick(360));
+  s.enter('234.28');
+  const output = () =>
+    s.text() +
+    ' ' +
+    s.tree.root
+      .findAllByType('Pressable' as never)
+      .map((n) => [n.props.accessibilityLabel, n.props.accessibilityHint].join(' '))
+      .join(' ');
+  assert.doesNotMatch(output(), /125\.28|109 USDC|124\.28|short|→/);
+  assert.match(output(), /••••/);
+  s.to(recipient);
+  s.enter('1');
+  s.state.hidden = false;
+  s.state.error = 'unreachable';
+  s.refresh();
+  assert.equal(s.state.input.ready, false);
+  assert.equal(s.find('Max').props.disabled, true);
+  assert.match(s.text(), /Balance unavailable/);
+  act(() =>
+    s.tree.root
+      .findAllByType('Pressable' as never)
+      .find((n) => n.props.children?.props?.children === 'Balance unavailable · Retry')!
+      .props.onPress(),
+  );
+  assert.equal(s.state.retries, 1);
+  s.state.loading = true;
+  s.state.error = null;
+  s.refresh();
+  assert.match(s.text(), /Loading balance/);
+  assert.equal(s.state.input.ready, false);
+  s.state.loading = false;
+  s.state.summary.solana = 'other-wallet';
+  s.refresh();
+  assert.equal(s.state.input.ready, false);
+  assert.equal(s.find('Max').props.disabled, true);
+  s.state.summary.solana = 'sender';
+  s.state.summary.apps.spot.status = 'unavailable';
+  s.refresh();
+  assert.equal(s.state.input.ready, false);
+  s.state.summary.apps.spot.status = 'ok';
+  s.state.canSign = false;
+  s.refresh();
+  assert.match(s.text(), /Signing unavailable/);
+  s.state.canSign = true;
+  s.refresh();
+  assert.match(s.text(), /Hold to send/);
+  assert.equal(s.state.input.amountAtomic, '1000000');
+  s.close();
+});
+
+test('real hold cancels on interruption or intent change, then submits once on deliberate completion', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const s = renderSend();
+  s.enter('1');
+  s.to(recipient);
+  const start = () => act(() => s.find('Hold to send').props.onPressIn());
+  const finish = () => act(() => t.mock.timers.tick(1400));
+  start();
+  act(() => s.find('Hold to send').props.onPressOut());
+  finish();
+  start();
+  s.enter('1.1234567');
+  finish();
+  assert.match(s.text(), /Invalid amount/);
+  s.enter('1');
+  start();
+  s.to('invalid');
+  finish();
+  s.to(recipient);
+  start();
+  s.state.token.balance = 120;
+  s.refresh();
+  finish();
+  start();
+  s.state.loading = true;
+  s.refresh();
+  s.state.loading = false;
+  s.refresh();
+  finish();
+  start();
+  s.press('50%');
+  finish();
+  start();
+  s.enter('1.');
+  finish();
+  assert.equal(s.state.sent.length, 0);
+  start();
+  finish();
+  finish();
+  assert.equal(s.state.sent.length, 1);
+  assert.equal(s.state.sent[0].amountAtomic, '1000000');
+  assert.equal(s.state.sent[0].toAddress, recipient);
+  s.state.stage = 'pending';
+  s.refresh();
+  assert.equal(s.state.busy, true);
+  s.state.stage = 'idle';
+  s.refresh();
+  assert.equal(s.state.busy, false);
+  s.find('Hold to send');
+  s.close();
+});
+
+test('retry and accessible confirmation share one target, costs have no fake fee, ETA or no-loss claims', () => {
+  const s = renderSend();
+  s.enter('2.5');
+  s.to(recipient);
+  assert.match(s.text(), /Network fee unavailable/);
+  assert.doesNotMatch(s.text(), /rent|~|arrives|Swipe/);
+  s.state.rent = 2039280;
+  s.state.stage = 'failed';
+  s.refresh();
+  assert.match(s.text(), /0.00203928 SOL/);
+  assert.doesNotMatch(s.text(), /safe|Slide/);
+  const activate = (name: string) =>
+    act(() => s.find(name).props.onAccessibilityAction({ nativeEvent: { actionName: 'activate' } }));
+  activate('Hold to retry send');
+  assert.equal(s.state.sent.length, 0);
+  s.enter('3');
+  activate('Hold to send');
+  assert.equal(s.state.sent.length, 0);
+  activate('Confirm send');
+  assert.equal(s.state.sent.length, 1);
+  assert.equal(s.state.sent[0].amountAtomic, '3000000');
+  s.close();
+});
+
+test('a long valid draft survives overflow, account replacement clears fields and focus', () => {
+  const s = renderSend(320, 640);
+  s.press('Enter an amount');
+  s.enter('1234567890.123456');
+  s.to(recipient);
+  assert.equal(s.state.input.amountAtomic, '1234567890123456');
+  assert.match(s.text(), /Insufficient USDC/);
+  s.enter('18446744073709.551616');
+  assert.equal(s.state.input.amountAtomic, '1234567890123456');
+  assert.equal(s.state.input.ready, false);
+  assert.match(s.text(), /Invalid amount/);
+  s.state.owner = 'new-owner';
+  s.refresh();
+  assert.equal(s.state.input.amountAtomic, null);
+  assert.equal(s.state.input.toAddress, null);
+  assert.equal(s.tree.root.findAllByProps({ accessibilityLabel: 'Amount keypad' }).length, 0);
+  s.close();
+});
+
+test('drag previews never rewrite a receipt or redirect saved-send recovery', () => {
+  const s = renderSend();
+  s.enter('1');
+  s.to(recipient);
+  const stretch = () => s.tree.root.find((n) => n.props.integrated === true);
+  const draft = () => s.tree.root.findAllByType('TextInput' as never)[0].props.value;
+  const preview = () => {
+    act(() => stretch().props.onStart());
+    act(() => stretch().props.onChange(75));
+    assert.equal(draft(), '93.96');
+    assert.doesNotMatch(s.text(), /Sent|Confirmed/);
+    assert.equal(s.state.input.amountAtomic, '1000000');
+    assert.equal(s.state.input.ready, false);
   };
-  runInNewContext(source, { exports, React, require: (name: string) => { if (name in mocks) return mocks[name]; throw new Error(`Unexpected import ${name}`); } }, { filename: 'SendSlider.fixture.js' });
-  const Component = exports.SendSlider!;
-  const base = { stage: 'idle', ready: true, amount: '2.5', address: recipient, offReason: 'incomplete' };
-  let renderer!: ReactTestRenderer;
-  act(() => { renderer = create(React.createElement(Component, { input: base, intentKey: 'intent-a', onSwipe() {}, onCheck() {} })); });
-  let hold = renderer.root.findByType('HoldHost' as never);
-  assert.equal(hold.props.intentKey, 'intent-a');
-  assert.equal(hold.props.eligible, true);
-  assert.equal(hold.props.label, 'Hold to send');
-  act(() => renderer.update(React.createElement(Component, { input: { ...base, stage: 'failed' }, intentKey: 'intent-b', onSwipe() {}, onCheck() {} })));
-  hold = renderer.root.findByType('HoldHost' as never);
-  assert.equal(hold.props.intentKey, 'intent-b');
-  assert.equal(hold.props.resetKey, 'failed');
-  assert.equal(hold.props.label, 'Hold to retry send');
-  act(() => renderer.update(React.createElement(Component, { input: { ...base, ready: false }, intentKey: 'intent-c', onSwipe() {}, onCheck() {} })));
-  const idleCopy = renderer.root.findAllByType('Text' as never).map((node) => String(node.props.children));
-  assert.ok(idleCopy.includes('Hold to send'));
-  assert.ok(!idleCopy.includes('Swipe to send'));
-  act(() => renderer.unmount());
+  s.state.stage = 'done';
+  s.refresh();
+  preview();
+  act(() => stretch().props.onCancel());
+  assert.equal(draft(), '1');
+  assert.match(s.text(), /Sent · 1 USDC/);
+  preview();
+  act(() => stretch().props.onEnd(75));
+  assert.equal(s.state.input.amountAtomic, '93960000');
+  assert.doesNotMatch(s.text(), /Sent|Confirmed/);
+  s.enter('1');
+  preview();
+  const staleEnd = stretch().props.onEnd;
+  s.state.stage = 'checking';
+  s.refresh();
+  act(() => staleEnd(75));
+  assert.equal(draft(), '1');
+  s.press('Tap to check again');
+  assert.equal(s.state.checked, '1000000');
+  assert.equal(s.state.sent.length, 0);
+  s.close();
+});
+
+test('hidden sizing adjusts from the explicit shortcut and conceals balance-derived values', () => {
+  const s = renderSend();
+  s.state.hidden = true;
+  s.refresh();
+  const slider = () => s.find('Percentage of spendable balance');
+  const step = (actionName: string) =>
+    act(() => slider().props.onAccessibilityAction({ nativeEvent: { actionName } }));
+  s.press('50%');
+  assert.equal(s.state.input.amountAtomic, '62640000');
+  step('increment');
+  assert.equal(s.state.input.amountAtomic, '63892800');
+  step('increment');
+  assert.equal(s.state.input.amountAtomic, '65145600');
+  step('decrement');
+  assert.equal(s.state.input.amountAtomic, '63892800');
+  assert.doesNotMatch(s.text(), /125\.28|→|short/);
+  s.enter('62.64');
+  assert.equal(slider().props.accessibilityValue.now, undefined);
+  assert.equal(slider().props.accessibilityValue.text, 'Percentage hidden');
+  assert.doesNotMatch(s.text(), /50%/);
+  s.close();
+});
+
+test('changing privacy cancels the preview and retires callbacks even if the original mask returns', () => {
+  for (const hidden of [false, true]) {
+    const s = renderSend();
+    s.state.hidden = hidden;
+    s.refresh();
+    s.enter('1.0');
+    s.to(recipient);
+    const slider = () => s.tree.root.find((n) => n.props.integrated === true).props;
+    const draft = () => s.tree.root.findAllByType('TextInput' as never)[0].props.value;
+    const old = slider();
+    act(() => old.onStart());
+    act(() => old.onChange(75));
+    assert.equal(draft(), '93.96');
+    s.state.hidden = !hidden;
+    s.refresh();
+    assert.equal(draft(), '1.0');
+    assert.doesNotMatch(s.text(), /Adjusting amount/);
+    assert.equal(s.state.input.ready, true);
+    s.enter('2.5');
+    act(() => old.onEnd(75));
+    assert.equal(draft(), '2.5');
+    assert.equal(s.state.input.amountAtomic, '2500000');
+
+    s.state.hidden = hidden;
+    s.refresh();
+    act(() => slider().onStart());
+    act(() => slider().onChange(50));
+    act(() => {
+      old.onStart();
+      old.onChange(75);
+      old.onEnd(75);
+      old.onCancel();
+    });
+    assert.equal(draft(), '62.64');
+    assert.equal(s.state.input.amountAtomic, '2500000');
+    act(() => slider().onEnd(50));
+    assert.equal(s.state.input.amountAtomic, '62640000');
+    assert.equal(s.state.sent.length, 0);
+    s.close();
+  }
 });
