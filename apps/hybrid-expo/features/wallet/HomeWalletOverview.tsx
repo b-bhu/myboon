@@ -1,5 +1,9 @@
+import { walletActions } from "./asset-sources";
+import { tokenInstrument } from "./token-history";
+import { tokenName } from "./components/holding-allocation";
 import { balanceRevealFor } from "./wallet-visibility";
 import { useWalletBack, useWalletController } from "./useWalletController";
+import { useVenueReturn } from "./useVenueReturn";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Pressable,
@@ -227,12 +231,12 @@ export function HomeWalletOverview({
       finishPreview.current = undefined;
       if (pull) setPull(0);
     }
-    if (!mode && !asset && expanded) setExpanded(false);
+    if (!mode && !asset && !selectedHolding && expanded) setExpanded(false);
     if (mode && mode !== measuredMode.current) {
       measuredMode.current = mode;
       measuredFit.current = 0;
     }
-  }, [previewing, mode, asset, pull, expanded]);
+  }, [previewing, mode, asset, selectedHolding, pull, expanded]);
   useLayoutEffect(() => {
     onWalletEntry?.(layout.homeEntry);
   }, [layout.homeEntry, onWalletEntry]);
@@ -317,6 +321,10 @@ export function HomeWalletOverview({
     detailEpoch,
     profile: {
       ...profile,
+      release: () => {
+        profile.release();
+        venueReturn.release();
+      },
       open: (...args) => {
         if (controller.current()) profile.open(...args);
       },
@@ -353,9 +361,12 @@ export function HomeWalletOverview({
     holdingsLoading: holdingsRead.loading,
     holdingsError: holdingsRead.error ?? null,
     hidden,
-    onSelectApp: controller.openApp,
+    onSelectApp: (app, tab, link) => { venueReturn.open(app, tab, link); },
     onOpenMove: openMove,
-    onToggle: toggleHoldingsView,
+    onToggle: () => {
+      venueReturn.release();
+      toggleHoldingsView();
+    },
     onToken: openHolding,
     assetActions: {
       solanaConnected,
@@ -385,9 +396,17 @@ export function HomeWalletOverview({
     holdingsInView,
   });
   const { assetTray, cancelReveal } = holdingsPanel;
+  const venueReturn = useVenueReturn({
+    controller, venue: holdingsPanel.venue,
+    pending: walletRefreshing || holdingsPanel.venueLoading,
+    scroll: portfolioScroll, heading: holdingsOffset, viewport,
+    scrollTo: (y) => accountScrollRef.current?.scrollTo({ y, animated: false }),
+  });
   const covered = actionCovered || !!assetTray;
+  const releaseVenue = venueReturn.release;
   const releaseScroll = (beginDrag: boolean) => {
     if (!controller.currentFrame() || covered) return;
+    releaseVenue();
     releaseAnchor();
     if (beginDrag) aligningHoldings.value = false;
     cancelReveal();
@@ -409,6 +428,26 @@ export function HomeWalletOverview({
     if (aligningHoldings.value) scrollToHolding(0);
   }, [overviewHeight, viewport, aligningHoldings, scrollToHolding]);
   const assetBack = assetTray?.back ?? assetTray?.dismiss;
+  const token = selectedHolding ?? assetTray?.chart?.item;
+  const [marketNote, setMarketNote] = useState<string | null>(null);
+  const chart = token && tokenInstrument(token.mint, token.kind === "native") ? token : null;
+  const icons = chart ? portfolioSummary?.apps.spot.summary?.tokens.filter((t) => t.mint === chart.mint) : null;
+  const actions = selectedHolding ? walletActions(selectedHolding, holdingsRead.data?.items ?? []) : [];
+  const spotLocked = holdingsPanel.spotLocked || !solanaConnected || !solanaAddress ||
+    portfolioSummary?.solana !== solanaAddress || !actions.length;
+  const tokenFooter = actions.length ? (
+    <MemoModeSwitch
+      mode={null}
+      actions={actions}
+      locked={spotLocked || tradeBusy}
+      onSelect={(action) => {
+        if (!selectedHolding || !actions.includes(action) || spotLocked || !controller.current()) return;
+        if (action === "swap") controller.openSwap(selectedHolding.mint);
+        else if (action === "move") controller.moveHolding(selectedHolding);
+        else selectMode(action);
+      }}
+    />
+  ) : null;
   useWalletBack(foreground, () => controller.dismiss(assetBack, true));
   useEffect(() => {
     onCoverChange?.(covered);
@@ -418,13 +457,14 @@ export function HomeWalletOverview({
     if (!scrollToTopRef) return;
     scrollToTopRef.current = !foreground || covered ? null : () => {
       if (!controller.current()) return;
+      releaseVenue();
       cancelReveal();
       jumpTo(0);
     };
     return () => {
       scrollToTopRef.current = null;
     };
-  }, [scrollToTopRef, foreground, controller, covered, jumpTo, cancelReveal]);
+  }, [scrollToTopRef, foreground, controller, covered, jumpTo, cancelReveal, releaseVenue]);
   return (
     <View
       style={styles.wallet}
@@ -442,9 +482,14 @@ export function HomeWalletOverview({
       >
         <Animated.ScrollView
           ref={accountScrollRef}
+          innerViewRef={venueReturn.content}
           onTouchStart={() => releaseScroll(false)}
           onScrollBeginDrag={() => releaseScroll(true)}
-          onContentSizeChange={profile.restore}
+          onContentSizeChange={(_, height) => {
+            if (layoutFrame.current !== controller) return;
+            venueReturn.layout("height", height);
+            profile.restore();
+          }}
           style={styles.panelScroll}
           onLayout={(e) => {
             if (layoutFrame.current === controller) setViewport(e.nativeEvent.layout.height);
@@ -500,6 +545,7 @@ export function HomeWalletOverview({
             importantForAccessibility={covered ? "no-hide-descendants" : "auto"}
             onLayout={(event) => {
               if (layoutFrame.current !== controller) return;
+              venueReturn.layout("header", event.nativeEvent.layout.height);
               const old = holdingsOffset.value;
               const next = event.nativeEvent.layout.y;
               if (aligningHoldings.value) {
@@ -605,10 +651,11 @@ export function HomeWalletOverview({
         backHandledByParent
         selectionId={id}
         walletDock={
-          assetTray ? {
+          assetTray || selectedHolding ? {
             expanded,
             setExpanded,
-            onBack: assetBack,
+            market: !!chart,
+            onBack: assetBack ?? controller.pop,
           } : mode
             ? {
                 expanded,
@@ -626,14 +673,25 @@ export function HomeWalletOverview({
         dismissEntry={controller.dismissEntry}
         visible={(mode !== null || selectedHolding !== null || !!assetTray) && (active || tradeBusy)}
         title={
-          assetTray ? assetTray.title : mode ? `${mode[0].toUpperCase()}${mode.slice(1)}` : (selectedHolding?.symbol ?? "Wallet actions")
+          assetTray ? assetTray.title : mode ? `${mode[0].toUpperCase()}${mode.slice(1)}` : (selectedHolding ? tokenName(selectedHolding) : "Wallet actions")
         }
         onDismiss={() => controller.dismiss(assetTray?.dismiss)}
         locked={tradeBusy && !controller.picker}
         keyboardHandledByParent
         above={
-          assetTray ? (
-            assetTray.chart ? <TokenChart adaptive {...assetTray.chart} /> : assetTray.direct ? null : preview
+          chart ? (
+            <TokenChart
+              key={chart.assetKey}
+              adaptive
+              detail={chart}
+              onOverflow={setMarketNote}
+              address={chart.mint}
+              native={chart.kind === "native"}
+              symbol={tokenName(chart)}
+              logoURI={icons?.length === 1 ? icons[0].iconUrl : null}
+            />
+          ) : assetTray ? (
+            assetTray.direct ? null : preview
           ) : mode === "swap" ? (
             controller.chart ? (
               <TokenChart adaptive {...controller.chart} />
@@ -643,31 +701,41 @@ export function HomeWalletOverview({
           ) : null
         }
         footer={
-          assetTray ? assetTray.footer : selectedHolding || !layout.showActions ? undefined : (
+          assetTray ? assetTray.footer : selectedHolding ? tokenFooter : !layout.showActions ? undefined : (
             <MemoModeSwitch mode={mode} locked={tradeBusy} onSelect={selectMode} />
           )
         }
       >
+        {chart && marketNote && <Text selectable style={{ color: color.text, paddingTop: 8 }}>{marketNote}</Text>}
         {assetTray ? assetTray.body : selectedHolding && mode === null ? (
-          <WalletPosition
-            solana={solanaAddress}
-            mint={selectedHolding.mint}
-            assetKey={selectedHolding.assetKey}
-            onSelectHolding={openHolding}
-            displayValues={holdingsPanel.spotValues}
-            actionsLocked={holdingsPanel.spotLocked}
-            holdings={holdingsRead.data ?? null}
-            holdingsLoading={holdingsRead.loading}
-            holdingsError={holdingsRead.error ?? null}
-            retry={holdingsRead.retry}
-            hidden={hidden}
-            busy={tradeBusy}
-            onClose={controller.pop}
-            onSwap={controller.openSwap}
-            onMove={controller.moveHolding}
-            onSend={() => selectMode("send")}
-            onReceive={() => selectMode("receive")}
-          />
+          <>
+            {spotLocked && !holdingsRead.loading && !holdingsRead.error && (
+              <View style={{ paddingTop: 8 }}>
+                <Text accessibilityLiveRegion="polite" style={{ color: color.dim }}>
+                  {holdingsPanel.spotRefreshing ? "Refreshing Wallet…" : "Wallet balance stale or unavailable"}
+                </Text>
+                {!holdingsPanel.spotRefreshing && (
+                  <Pressable accessibilityRole="button" onPress={retryWalletData} style={{ paddingVertical: 12 }}>
+                    <Text style={{ color: color.gold }}>Retry sources</Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+            <WalletPosition
+              inTray
+              solana={solanaAddress}
+              mint={selectedHolding.mint}
+              assetKey={selectedHolding.assetKey}
+              onSelectHolding={openHolding}
+              displayValues={holdingsPanel.spotValues}
+              holdings={holdingsRead.data ?? null}
+              holdingsLoading={holdingsRead.loading}
+              holdingsError={holdingsRead.error ?? null}
+              retry={retryWalletData}
+              hidden={hidden}
+              busy={tradeBusy}
+            />
+          </>
         ) : !solanaConnected && chains.length === 0 ? (
           <WalletNotConnectedPanel onConnect={onConnect} />
         ) : mode === "send" ? (

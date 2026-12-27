@@ -4,6 +4,7 @@ import { TokenMark } from './TokenMark';
 import type { Holding, WalletSummary, TradingResult } from '@myboon/shared/wallet-summary';
 import { swapTheme as c } from '@/features/swap/swap.theme';
 import { MarketCredit } from '@/components/MarketCredit';
+import { units } from '../asset-ownership';
 import { quantity } from '../wallet-history';
 import { usd } from '../app-view/phoenix-top';
 import { formatSpotPrice, SPOT_DUST_USD } from '../app-view/spot-token-list';
@@ -329,7 +330,47 @@ export function HeldTokens({
   );
 }
 
-export function TokenDetail({ item, solana, hidden }: { item: Holding; solana: string; hidden: boolean }) {
+function WalletBalance({ item, hidden, data }: {
+  item: Holding; hidden: boolean; data: TradingResult | null;
+}) {
+  const average = data?.averageBuyUsd;
+  const pnl = data?.unrealizedUsd;
+  return (
+    <View style={{ backgroundColor: c.navy, borderRadius: 17, padding: 14, gap: 6 }}>
+      <View style={[s.row, { justifyContent: 'space-between' }]}>
+        <Text style={s.note}>Your balance</Text>
+        <Text selectable style={[s.body, { flexShrink: 1, textAlign: 'right' }]}>
+          {hidden ? '••••' : units(item.quantityRaw, item.decimals) + ' ' + tokenName(item)}
+        </Text>
+      </View>
+      <Text
+        selectable
+        style={[s.title, { fontSize: 27, fontWeight: '700' }]}
+        accessibilityLabel={hidden ? 'Hidden value' : tokenName(item) + ' ' + mark(item)}
+      >
+        {hidden ? '••••' : mark(item)}
+      </Text>
+      {!hidden && average?.trim() && Number.isFinite(Number(average)) ? (
+        <View style={[s.row, { justifyContent: 'space-between' }]}>
+          <Text style={s.note}>Average buy</Text>
+          <Text style={[s.body, { flexShrink: 1 }]}>{formatSpotPrice(Number(average))}</Text>
+        </View>
+      ) : null}
+      {!hidden && pnl?.trim() && Number.isFinite(Number(pnl)) ? (
+        <View style={[s.row, { justifyContent: 'space-between' }]}>
+          <Text style={s.note}>Unrealized P&L</Text>
+          <Text style={[s.body, { color: Number(pnl) < 0 ? c.error : c.positive, flexShrink: 1 }]}>
+            {Number(pnl) > 0 ? '+' : ''}{usd(Number(pnl))}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export function TokenDetail({ item, solana, hidden, inTray }: {
+  item: Holding; solana: string; hidden: boolean; inTray?: boolean;
+}) {
   const [tab, set] = useState<string>();
   const read = useWalletRead<TradingResult>(
     solana,
@@ -338,30 +379,39 @@ export function TokenDetail({ item, solana, hidden }: { item: Holding; solana: s
   const data = read.data?.assetKey === item.assetKey ? read.data : null;
   return (
     <View style={s.panel}>
-      <Text selectable style={s.note}>
-        {item.kind === 'native' ? 'Native SOL' : item.mint}
-      </Text>
-      <View style={s.row}>
-        <Text style={s.title}>
-          {hidden ? '••••' : quantity(item.quantityRaw, item.decimals) + ' ' + tokenName(item) + ' · '}
-        </Text>
-        <RollingNumber centerGlyphs
-          value={hidden?'••••':mark(item)}
-          masked={hidden}
-          textStyle={s.title}
-          accessibilityLabel={hidden ? 'Hidden value' : `${tokenName(item)} ${mark(item)}`}
-        />
-      </View>
+      {inTray ? (
+        <>
+          <WalletBalance item={item} hidden={hidden} data={data} />
+          {item.kind === 'spl' && <Text selectable style={s.note}>{item.mint}</Text>}
+        </>
+      ) : (
+        <>
+          <Text selectable style={s.note}>
+            {item.kind === 'native' ? 'Native SOL' : item.mint}
+          </Text>
+          <View style={s.row}>
+            <Text style={s.title}>
+              {hidden ? '••••' : quantity(item.quantityRaw, item.decimals) + ' ' + tokenName(item) + ' · '}
+            </Text>
+            <RollingNumber centerGlyphs
+              value={hidden?'••••':mark(item)}
+              masked={hidden}
+              textStyle={s.title}
+              accessibilityLabel={hidden ? 'Hidden value' : `${tokenName(item)} ${mark(item)}`}
+            />
+          </View>
+        </>
+      )}
       {!hidden && (
         <>
-          <TokenChart address={item.mint} native={item.kind === 'native'} symbol={tokenName(item)} />
+          {!inTray && <TokenChart address={item.mint} native={item.kind === 'native'} symbol={tokenName(item)} />}
           <State read={read} />
           {data && (
             <>
-              {data.averageBuyUsd !== null && (
+              {!inTray && data.averageBuyUsd !== null && (
                 <Text style={s.body}>Average buy {formatSpotPrice(Number(data.averageBuyUsd))}</Text>
               )}
-              {data.unrealizedUsd !== null && (
+              {!inTray && data.unrealizedUsd !== null && (
                 <Text style={s.body}>Unrealized P&L {usd(Number(data.unrealizedUsd))}</Text>
               )}
               <Coverage {...data} />

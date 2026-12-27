@@ -1,7 +1,10 @@
 import { useAnimatedProps, type SharedValue } from 'react-native-reanimated';
 import { Guide, Endpoint } from './MarketMarkers';
-import { useEffect, useState, useRef } from 'react';
-import { Pressable, Image, Text, View } from 'react-native';
+import { useEffect, useLayoutEffect, useState, useRef } from 'react';
+import { Pressable, Image, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import type { Holding } from '@myboon/shared/wallet-summary';
+import { TokenMark } from './TokenMark';
+import { tokenPrice } from '../token-price';
 import Svg, { Path, Line, Circle, Defs, LinearGradient, Stop } from 'react-native-svg';
 import { swapTheme as c } from '@/features/swap/swap.theme';
 import { subscribeHistory } from '../../feed/use-replay';
@@ -296,6 +299,8 @@ export function TokenChart({
   alternate,
   switchAsset,
   adaptive = false,
+  detail,
+  onOverflow,
 }: {
   address: string;
   native: boolean;
@@ -306,6 +311,8 @@ export function TokenChart({
   alternate?: string;
   switchAsset?: () => void;
   adaptive?: boolean;
+  detail?: Holding;
+  onOverflow?: (note: string | null) => void;
 }) {
   const [height, setHeight] = useState(0);
   const [period, choose] = useState<Period>('1D');
@@ -322,6 +329,23 @@ export function TokenChart({
     data?.find((point) => point.time === scrubber.selectedTime) ??
     (scrubber.selectedTime === null ? data?.at(-1) : undefined);
   const available = data?.some((d) => d.value !== null);
+  if (detail) {
+    return (
+      <DetailMarket
+        key={detail.assetKey + '|' + period}
+        item={detail}
+        icon={logoURI}
+        symbol={symbol}
+        sample={sample}
+        data={data}
+        period={period}
+        retry={retry}
+        scrubber={scrubber}
+        choose={(next) => { scrubber.end(); choose(next); }}
+        onOverflow={onOverflow}
+      />
+    );
+  }
   if (adaptive) {
     const tiny = height < 89,
       short = height < 187;
@@ -447,5 +471,96 @@ export function TokenChart({
         </>
       )}
     </View>
+  );
+}
+
+function DetailMarket({
+  item, icon, symbol, sample, data, retry, period, choose, scrubber, onOverflow,
+}: {
+  item: Holding;
+  icon?: string | null;
+  symbol: string;
+  sample?: Sample;
+  data?: Sample[];
+  retry: () => void;
+  period: Period;
+  choose: (next: Period) => void;
+  scrubber: ReturnType<typeof useTimeScrubber>;
+  onOverflow?: (note: string | null) => void;
+}) {
+  const [full, setFull] = useState(false);
+  const [{ height, width }, measure] = useState({ height: 0, width: 0 });
+  const { fontScale } = useWindowDimensions();
+  const compact = height < 205 * fontScale;
+  const first = data?.find((point) => point.value !== null)?.value;
+  const value = sample?.value;
+  const price = value != null ? tokenPrice(item.mint, value, full) : '—';
+  const change = first && value != null ? (value / first - 1) * 100 : null;
+  const delta = change === null ? '' : (change >= 0 ? '+' : '') + change.toFixed(2) + '%';
+  const trend = change === null ? c.dim : change < 0 ? c.error : c.positive;
+  const stamp = sample ? new Date(sample.time).toLocaleString() : '';
+  const spoken = [stamp, value == null ? 'Gap' : price, delta].filter(Boolean).join(' · ');
+  const overflow = full && value != null && (compact || (price.length * 18 + 102) * fontScale > width);
+  const note = overflow ? symbol + ' · ' + spoken : null;
+  useLayoutEffect(() => {
+    onOverflow?.(note);
+    return () => onOverflow?.(null);
+  }, [onOverflow, note]);
+  const priceButton = value == null ? (
+    <Text style={s.title}>—</Text>
+  ) : (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={full ? 'Show compact price' : 'Show full price'}
+      accessibilityValue={{ text: price }}
+      accessibilityState={{ expanded: full }}
+      onPress={() => setFull((previous) => !previous)}
+      style={{ flexShrink: 1, minHeight: 42, justifyContent: 'center' }}
+    >
+      <Text style={[s.title, { fontSize: compact ? 16 : 28 }]}>
+        {overflow ? tokenPrice(item.mint, value) + ' ⌄' : price}
+      </Text>
+    </Pressable>
+  );
+  const changeLabel = delta ? <Text style={{ color: trend, fontWeight: '600' }}>{delta}</Text> : null;
+  return (
+    <ScrollView
+      onLayout={({ nativeEvent: { layout } }) => measure({ height: layout.height, width: layout.width })}
+      contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 18, paddingBottom: 4 }}
+    >
+      <View style={[s.row, { minHeight: 36 }]}>
+        <TokenMark item={item} icon={icon} />
+        <Text style={[s.title, { flexShrink: 1 }]}>{symbol}</Text>
+        {compact ? priceButton : null}
+        {compact ? changeLabel : null}
+        <Text style={[s.note, { marginLeft: 'auto' }]}>{period}</Text>
+      </View>
+      {!compact && <View style={s.row}>{priceButton}{changeLabel}</View>}
+      {compact && <MarketCredit standalone style={s.note} sources="CoinGecko" />}
+      <Text style={s.note}>{stamp}</Text>
+      <View style={{ minHeight: 42, flexGrow: 1, justifyContent: 'center' }}>
+        {first != null && data ? (
+          <Trace
+            label={symbol + ' price'}
+            spokenValue={spoken}
+            trend={trend}
+            data={data}
+            selectedTime={value == null ? sample?.time ?? null : scrubber.selectedTime}
+            begin={scrubber.begin}
+            move={scrubber.move}
+            cancel={scrubber.cancel}
+            end={scrubber.end}
+            previous={scrubber.previous}
+            next={scrubber.next}
+          />
+        ) : data ? (
+          <Action label="Price history unavailable · Retry" onPress={retry} />
+        ) : (
+          <Text style={s.note}>Loading prices…</Text>
+        )}
+      </View>
+      <Periods period={period} choose={choose} />
+      {!compact && <MarketCredit standalone style={s.note} sources="CoinGecko" />}
+    </ScrollView>
   );
 }

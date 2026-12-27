@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type ReactNode, type Ref } from 'react';
 import { Modal, Pressable, View, Text, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import RangeIndicator from '@/components/ui/RangeIndicator';
@@ -43,14 +43,16 @@ export const h = StyleSheet.create({
 export function Link({
   children,
   press,
+  buttonRef,
   disabled = false,
 }: {
   children: string;
   press: () => void;
+  buttonRef?: Ref<View>;
   disabled?: boolean;
 }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={disabled ? undefined : press}>
+    <Pressable ref={buttonRef} accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={disabled ? undefined : press}>
       <Text style={[h.link, disabled && { color: c.dim }]}>{children}</Text>
     </Pressable>
   );

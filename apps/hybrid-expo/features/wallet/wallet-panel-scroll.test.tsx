@@ -32,6 +32,10 @@ runInNewContext(ts.transpileModule(
 });
 
 type RenderProps = Record<string, unknown>;
+type DrawerReads = {
+  polymarket?: ReturnType<typeof polymarketView>;
+  getPool?: (address: string) => Promise<unknown>;
+};
 
 function host(name: string) {
   const Component = React.forwardRef(
@@ -49,7 +53,7 @@ function host(name: string) {
 }
 
 // Render the actual adaptive layout with local history and native drawing stubs.
-function loadChart() {
+function loadChart(subscribe?: (path: string) => { promise: Promise<unknown>; release(): void }) {
   const source = ts.transpileModule(
     readFileSync(
       new URL("./components/WalletChart.tsx", import.meta.url),
@@ -69,7 +73,10 @@ function loadChart() {
   >;
   const mocks: Record<string, unknown> = {
     react: React,
-    "react-native": { View: "View", Text: "Text", Pressable: "Pressable" },
+    "react-native": { View: "View", Text: "Text", Pressable: "Pressable",
+      ScrollView: "ScrollView", useWindowDimensions: () => ({ fontScale: 1 }) },
+    "./TokenMark": { TokenMark: "TokenMark" },
+    "../token-price": require("./token-price"),
     "react-native-reanimated": {useAnimatedProps:(f:()=>unknown)=>f()},
     "./MarketMarkers": {Guide:"Path",Endpoint:"Circle"},
     "react-native-svg": {
@@ -82,13 +89,13 @@ function loadChart() {
     },
     "@/features/swap/swap.theme": { swapTheme: {} },
     "../../feed/use-replay": {
-      subscribeHistory: () => ({
+      subscribeHistory: subscribe ?? (() => ({
         promise: Promise.resolve([
           { time: 1, value: 10 },
           { time: 2, value: 11 },
         ]),
         release() {},
-      }),
+      })),
     },
     "../token-history": {
       periods: ["1D", "1W"],
@@ -99,10 +106,8 @@ function loadChart() {
     },
     "@/components/MarketCredit": { MarketCredit: "MarketCredit" },
     "../app-view/spot-token-list": { formatSpotPrice: String },
-    "./WalletRead": { s: {} },
-    "@/components/ui/useTimeScrubber": {
-      useTimeScrubber: () => ({ selectedTime: null, end() {} }),
-    },
+    "./WalletRead": { s: {}, Action: "Action" },
+    "@/components/ui/useTimeScrubber": require("../../components/ui/useTimeScrubber"),
     "@/components/ui/SegmentedControl": { default: "SegmentedControl" },
   };
   runInNewContext(source, {
@@ -143,7 +148,7 @@ function loadOverview(
       "@react-navigation/native": { useNavigation: () => ({ isFocused: () => navigation.focused }) },
       "expo-router": { useRouter: () => ({ push: (route: typeof navigation.routes[number]) => navigation.routes.push(route) }) },
       "react-native": {
-        Platform: { OS: "android" }, findNodeHandle: (node: number) => node,
+        Platform: { OS: "android" }, findNodeHandle: (node: { tag?: number }) => node.tag ?? node,
         AccessibilityInfo: { setAccessibilityFocus: (node: number) => navigation.focus.push(node) },
       },
     } as RenderProps)[id],
@@ -420,19 +425,20 @@ function loadOverview(
     "@/features/wallet/app-view/AppView": venue,
     "@/features/home/open-app-param": require("../home/open-app-param"),
     "./useWalletController": {},
+    "./useVenueReturn": {},
     "@/features/chain/chain.contract": {},
     "@/features/wallet/wallet.types": {},
   };
-  runInNewContext(ts.transpileModule(
-    readFileSync(new URL("./useWalletController.ts", import.meta.url), "utf8"),
+  for (const file of ["./useWalletController", "./useVenueReturn"]) runInNewContext(ts.transpileModule(
+    readFileSync(new URL(file + ".ts", import.meta.url), "utf8"),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } },
   ).outputText, {
-    exports: mocks["./useWalletController"],
+    exports: mocks[file],
     requestAnimationFrame: (fn: () => void) => { frames.add(fn); return fn; },
     cancelAnimationFrame: (fn: () => void) => frames.delete(fn),
     require: (name: string) => name in mocks ? mocks[name] : require(name),
   });
-  function mountHoldings() {
+  function mountHoldings(reads: DrawerReads = {}) {
     const dependencies: RenderProps = {
       ...mocks,
       "react-native-reanimated": {
@@ -451,12 +457,14 @@ function loadOverview(
       "../asset-ownership": require("./asset-ownership"),
       "../wallet.types": require("./wallet.types"),
       "../wallet-portfolio.rows": { appSummaryLines: () => ({}) },
-      "../app-view/useMeteoraPositions": { useMeteoraPositions: () => ({ positions: [], retry() {} }) },
-      "../app-view/useMeteoraPoolsMeta": {
-        useMeteoraPoolsMeta: () => ({}), useMeteoraSplitDetails: () => ({ meta: {} }),
+      "../app-view/useMeteoraPositions": {
+        useMeteoraPositions: () => ({ positions: reads.getPool ? [{ poolAddress: "pool" }] : [], retry() {} }),
       },
-      "../app-view/HoldingCards": { h: {}, usd: String, Link: "Link" },
-      "../app-view/PolymarketAppView": { PolymarketAppView: "CompactPolymarket" },
+      "../app-view/useMeteoraPoolsMeta": {},
+      "@/features/meteora/meteora.client": { meteoraClient: { getPool: reads.getPool } },
+      "@myboon/shared/meteora/data-api": {},
+      "../app-view/HoldingCards": { h: {}, usd: String, Link: "Link", LiquidityCards: "LiquidityCards" },
+      "../app-view/PolymarketAppView": { PolymarketAppView: reads.polymarket?.PolymarketAppView ?? "CompactPolymarket" },
       "./AssetTray": { useAssetTray: () => ({ tray: null }) },
       "./AssetHoldings": {
         AssetHoldings: ({ profile }: RenderProps) => React.createElement("LongList", { profile, style: { height: 1400 } }),
@@ -466,6 +474,7 @@ function loadOverview(
     for (const [path, name] of [
       ["../../components/ui/SegmentedControl/index.tsx", "@/components/ui/SegmentedControl"],
       ["./components/useAllocation.tsx", "./useAllocation"],
+      ["./app-view/useMeteoraPoolsMeta.ts", "../app-view/useMeteoraPoolsMeta"],
       ["./components/Holdings.tsx", "@/features/wallet/components/Holdings"],
     ]) {
       const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
@@ -856,9 +865,9 @@ test("closing the tray preserves the same Portfolio scroller and its position", 
 test("a held token opens in the existing tray and hands its exact identity to Move", async () => {
   const loaded = loadOverview();
   const holding = {
-    assetKey: "spl:mint-a",
+    assetKey: "solana:spl:" + "a".repeat(32),
     kind: "spl",
-    mint: "mint-a",
+    mint: "a".repeat(32),
     symbol: "AAA",
     quantityRaw: "1234",
     decimals: 3,
@@ -878,6 +887,7 @@ test("a held token opens in the existing tray and hands its exact identity to Mo
         overviewProps(1, {
           chainAddress: (chain: string) =>
             chain === "solana" ? "sol-address" : null,
+          walletSummary: { summary: { ...walletSummaryFixture, solana: "sol-address" }, retry() {} },
           hidden: true,
         }),
       ),
@@ -904,14 +914,15 @@ test("a held token opens in the existing tray and hands its exact identity to Mo
     true,
   );
   assert.equal(loaded.appViewRenders.length, 0);
-  let detail = loaded.positionRenders.at(-1)!;
+  const detail = loaded.positionRenders.at(-1)!;
   assert.equal(detail.mint, holding.mint);
   assert.equal(detail.assetKey, holding.assetKey);
   assert.equal(detail.holdings, loaded.holdingsState.data);
   assert.equal(detail.hidden, true);
   assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
 
-  await act(async () => (detail.onClose as () => void)());
+  assert.equal(detail.onClose, undefined);
+  await act(async () => renderer.root.findByType(loaded.ActionTrayHost).props.onDismiss());
   assert.equal(
     renderer.root.findByType(loaded.ActionTrayHost).props.visible,
     false,
@@ -922,10 +933,9 @@ test("a held token opens in the existing tray and hands its exact identity to Mo
       holding,
     ),
   );
-  detail = loaded.positionRenders.at(-1)!;
-  await act(async () =>
-    (detail.onMove as (item: typeof holding) => void)(holding),
-  );
+  const footer = renderer.root.findByType(loaded.ActionTrayHost).props.footer;
+  assert.ok(footer.props.actions.includes("move"));
+  await act(async () => footer.props.onSelect("move"));
   assert.equal(
     renderer.root.findAllByType(loaded.ModeSwitchHost)[0].props.mode,
     "move",
@@ -1190,14 +1200,15 @@ test("the sticky Holdings header shares one holdings read and toggles the same s
   assert.equal(renderer.root.findByType(loaded.AnimatedScrollView), scroll);
 });
 
-function measuredHoldings() {
+function measuredHoldings(initial: RenderProps = {}, reads?: DrawerReads) {
   const l = loadOverview();
-  l.mountHoldings();
+  l.mountHoldings(reads);
   const scrollToTopRef = { current: null as (() => void) | null };
   const summary = walletSummaryFixture;
   const render = (changes: RenderProps = {}) => React.createElement(l.Overview, overviewProps(1, {
     scrollToTopRef, chains: ["solana"], chainAddress: () => summary.solana,
     walletSummary: { summary, loading: false, retry() {} },
+    ...initial,
     ...changes,
   }));
   let tree!: ReactTestRenderer;
@@ -1221,6 +1232,279 @@ function measuredHoldings() {
   measure(390);
   return { ...l, tree, scroll, scroller, scrollToTopRef, update, move, measure, heading, button, press, expand, targets };
 }
+
+function venueVisit(name = "Polymarket", offset = 714, deposit: string | null = "deposit", reads?: DrawerReads) {
+  const h = measuredHoldings({ summaryEvm: deposit }, reads);
+  const content = {};
+  h.scroll.props.innerViewRef.current = content;
+  const header = (height: number) => act(() => h.heading()({ nativeEvent: { layout: { y: 390, height } } }));
+  const resize = (height: number) => act(() => h.scroll.props.onContentSizeChange(390, height));
+  header(90);
+  resize(1680);
+  h.move(offset);
+  h.press("Expand " + name);
+  const link = () => h.tree.root.findByType("Link" as never).props;
+  const layout = { top: 814, height: 44, defer: false };
+  const queue: (() => void)[] = [];
+  link().buttonRef.current = {
+    tag: 51,
+    measureLayout(parent: unknown, callback: (...values: number[]) => void) {
+      assert.equal(parent, content);
+      const { top, height } = layout;
+      const send = () => callback(0, top, 240, height);
+      if (layout.defer) queue.push(send);
+      else send();
+    },
+  };
+  const app = () => h.tree.root.findByType(h.AppViewHost).props;
+  const back = () => act(() => { assert.ok(h.pressBack()); });
+  const open = () => act(() => link().press());
+  const flush = () => act(h.flush);
+  const close = () => act(() => h.tree.unmount());
+  return { ...h, layout, queue, header, resize, app, open, back, flush, close };
+}
+
+test("venue Back restores the link itself after a warning disappears or content moves within the same height", () => {
+  for (const [name, id] of [["Polymarket", "polymarket"], ["Meteora", "meteora"], ["Solana", "spot"]]) {
+    const h = venueVisit(name);
+    h.open();
+    assert.equal(h.app().app, id);
+    h.layout.top = 768;
+    h.resize(1634);
+    assert.deepEqual(h.targets(), []);
+    h.back();
+    h.flush();
+    assert.deepEqual(h.targets(), [{ y: 668, animated: false }]);
+    assert.deepEqual(h.navigation.focus, [51]);
+    assert.ok(h.button("Collapse " + name));
+    h.move(668);
+    h.open();
+    h.layout.top = 905;
+    h.header(120);
+    act(() => h.app().onBack());
+    h.flush();
+    assert.equal(h.targets().at(-1)?.y, 775); // still ten below the new pinned controls
+    h.move(775);
+    h.open();
+    h.back();
+    h.flush();
+    h.layout.top = 822;
+    h.resize(1700);
+    h.flush();
+    assert.equal(h.targets().length, 2, "stable return and unrelated later read never scroll");
+    assert.deepEqual(h.navigation.focus, [51, 51, 51]);
+    h.close();
+  }
+});
+
+test("venue return respects viewport, content limits and an unpinned opening", () => {
+  const h = venueVisit("Solana", 280);
+  h.open();
+  h.layout.top = 762;
+  h.back();
+  h.flush();
+  assert.equal(h.targets().at(-1)?.y, 228); // retain the original screen y of 534
+  h.move(228);
+  h.open();
+  h.layout.height = 160;
+  h.back();
+  h.flush();
+  assert.equal(h.targets().at(-1)?.y, 282); // 480 + 160 fits above the dock
+  h.move(282);
+  h.open();
+  h.layout.height = 620;
+  h.back();
+  h.flush();
+  assert.equal(h.targets().at(-1)?.y, 672); // prioritize the start
+  h.move(672);
+  h.open();
+  h.layout.height = 44;
+  h.resize(1030);
+  h.back();
+  h.flush();
+  assert.equal(h.targets().at(-1)?.y, 390);
+  h.close();
+});
+
+test("hydrated Orders waits for the real compact warning to settle before restoring its link", () => {
+  const poly = polymarketView();
+  poly.data.error = "Could not refresh";
+  const h = venueVisit("Polymarket", 714, "deposit", { polymarket: poly });
+  h.venue.AppView = poly.AppView;
+  const warning = () => h.tree.root.findByType("Compact" as never).props.warning;
+  assert.equal(warning(), "Could not refresh");
+  h.open();
+  poly.data.error = null;
+  poly.data.refreshing = true; // Shared read. The first-load flag stays false.
+  h.update();
+  h.back();
+  h.flush();
+  assert.equal(warning(), "Positions may be stale");
+  assert.deepEqual(h.navigation.focus, []);
+  h.layout.top = 768;
+  poly.data.refreshing = false;
+  h.update();
+  h.flush();
+  assert.equal(warning(), null);
+  assert.deepEqual(h.targets(), [{ y: 668, animated: false }]);
+  assert.deepEqual(h.navigation.focus, [51]);
+  h.close();
+});
+
+test("Meteora waits for the drawer's existing pool read, including failure, after positions settle", async () => {
+  for (const valid of [true, false]) {
+    let finish!: (data: unknown) => void;
+    const calls: string[] = [];
+    const h = venueVisit("Meteora", 714, "deposit", {
+      getPool: (address) => {
+        calls.push(address);
+        return new Promise(resolve => { finish = resolve; });
+      },
+    });
+    h.open();
+    h.back();
+    h.flush();
+    assert.deepEqual(h.navigation.focus, []);
+    if (valid) h.layout.top = 836;
+    await act(async () => finish({
+      data: { address: "pool", approvedByMeteora: valid, tokenX: { address: "A" }, tokenY: { address: "B" } },
+      freshness: { state: "live" },
+    }));
+    h.flush();
+    const cards = h.tree.root.findByType("LiquidityCards" as never);
+    assert.equal(cards.props.meta.has("pool"), valid);
+    assert.deepEqual(calls, ["pool"]);
+    assert.deepEqual(h.targets(), valid ? [{ y: 736, animated: false }] : []);
+    assert.deepEqual(h.navigation.focus, [51]);
+    h.close();
+  }
+});
+
+test("pending venue data can fail and settle once, with only the last measurement allowed to restore", () => {
+  const h = venueVisit();
+  const compact = () => h.tree.root.findByType("CompactPolymarket" as never).props;
+  h.open();
+  act(() => compact().onCompactLoading(true));
+  h.back();
+  h.flush();
+  assert.deepEqual(h.navigation.focus, []);
+  h.layout.defer = true;
+  act(() => compact().onCompactLoading(false));
+  h.flush();
+  h.layout.top = 860;
+  h.resize(1726);
+  h.flush();
+  assert.equal(h.queue.length, 2);
+  h.queue.pop()!();
+  h.queue.pop()!();
+  h.flush();
+  assert.deepEqual(h.targets(), [{ y: 760, animated: false }]);
+  assert.deepEqual(h.navigation.focus, [51]);
+  h.layout.defer = false;
+  h.move(760);
+  h.open();
+  h.update({ walletSummary: { summary: walletSummaryFixture, loading: true } });
+  h.back();
+  h.flush();
+  h.layout.top = 765;
+  h.update({ walletSummary: { summary: walletSummaryFixture, loading: false, error: "offline" } });
+  h.flush();
+  assert.equal(h.targets().at(-1)?.y, 665);
+  assert.deepEqual(h.navigation.focus, [51, 51]);
+  h.close();
+});
+
+test("a delayed measurement cannot steal focus after a drag, later visit or grouping switch", () => {
+  const h = venueVisit();
+  h.open();
+  h.layout.defer = true;
+  h.back();
+  h.flush();
+  act(() => h.scroll.props.onScrollBeginDrag());
+  h.queue.pop()!();
+  h.flush();
+  h.layout.defer = false;
+  h.open();
+  h.layout.defer = true;
+  h.back();
+  h.flush();
+  h.layout.defer = false;
+  h.open();
+  h.queue.pop()!();
+  h.flush();
+  h.back();
+  h.press("By asset");
+  h.flush();
+  assert.deepEqual(h.targets(), [{ y: 390, animated: false }]);
+  assert.deepEqual(h.navigation.focus, []);
+  h.close();
+});
+
+test("an unresolved deposit can complete setup before a late anchor measurement", () => {
+  const h = venueVisit("Polymarket", 714, null);
+  h.layout.defer = true;
+  h.open();
+  h.update({ summaryEvm: "deposit" });
+  h.back();
+  h.flush();
+  assert.equal(h.queue.length, 1);
+  h.layout.top = 878;
+  h.layout.defer = false;
+  h.queue.pop()!();
+  h.flush();
+  assert.deepEqual(h.targets(), [{ y: 778, animated: false }]);
+  assert.deepEqual(h.navigation.focus, [51]);
+  h.close();
+});
+
+test("Spot waits for the final pop and relinquishes a handoff or a direct venue launch", () => {
+  const h = venueVisit("Solana");
+  const item = { mint: "usdc", assetKey: "spl:usdc", kind: "spl", decimals: 6, quantityRaw: "42" };
+  h.holdingsState.data.items = [item];
+  h.open();
+  act(() => h.app().onOpenSpotMint(item.mint));
+  h.layout.top = 768;
+  h.back();
+  h.flush();
+  assert.deepEqual(h.targets(), []);
+  assert.deepEqual(h.navigation.focus, []);
+  assert.equal(h.app().selectedSpotMint, undefined);
+  h.back();
+  h.flush();
+  assert.equal(h.targets().at(-1)?.y, 668);
+  h.move(668);
+  h.open();
+  h.layout.top = 880;
+  act(() => h.app().onMoveFromSpot(item));
+  h.back();
+  h.flush();
+  h.update({ openApp: "spot" });
+  h.back();
+  h.flush();
+  assert.equal(h.targets().length, 1);
+  assert.deepEqual(h.navigation.focus, [51]);
+  h.close();
+});
+
+test("a lost link, invalid measurement, privacy or account change cannot restore a private target", () => {
+  for (const changes of [
+    { hidden: true }, { walletSummary: { summary: null, loading: false } },
+    { summaryEvm: "replacement" }, { walletSessionKey: "next" }, {},
+  ]) {
+    const h = venueVisit();
+    h.open();
+    h.layout.top = Object.keys(changes).length ? 700 : NaN;
+    h.update(changes);
+    if (h.tree.root.findAllByType(h.AppViewHost).length) {
+      h.update();
+      h.back();
+    }
+    h.flush();
+    assert.deepEqual(h.targets(), []);
+    assert.ok(!h.navigation.focus.includes(51));
+    h.close();
+  }
+});
 
 test("switching pinned Holdings discards list depth in both directions, even during remeasurement", () => {
   const h = measuredHoldings();
@@ -2458,7 +2742,7 @@ test("one Wallet Back path yields on coverage and blur, then unwinds keyboard, p
 
 test("Spot Back removes one layer, a handoff replaces both and failed refresh keeps an exact row", () => {
   const l = mountWallet({ chainAddress: () => "owner" });
-  const item = { mint: "usdc", assetKey: "spl:usdc", kind: "spl", decimals: 6, quantityRaw: "42" };
+  const item = { mint: "b".repeat(32), assetKey: "solana:spl:" + "b".repeat(32), kind: "spl", decimals: 6, quantityRaw: "42" };
   l.holdingsState.data.items = [item];
   act(() => l.holdings().onSelectApp("spot"));
   const app = () => l.tree.root.findByType(l.AppViewHost).props;
@@ -2482,6 +2766,7 @@ test("Spot Back removes one layer, a handoff replaces both and failed refresh ke
   l.holdingsState.error = "failed read";
   l.update();
   const detail = l.positionRenders.at(-1)!;
+  const retained = l.tray().footer.props.onSelect;
   assert.equal(detail.holdingsError, "failed read");
   act(() => (detail.retry as () => void)());
   assert.equal(retries, 1);
@@ -2490,7 +2775,7 @@ test("Spot Back removes one layer, a handoff replaces both and failed refresh ke
   assert.equal(l.tray().visible, false);
   l.holdingsState.data.items = [item];
   l.update();
-  act(() => (detail.onMove as (item: object) => void)(item));
+  act(() => retained("move"));
   assert.equal(l.tray().visible, false);
   assert.equal(l.tree.root.findByType(l.AnimatedScrollView), scroll);
   l.close();
@@ -2705,7 +2990,9 @@ test("By asset keeps the scroller, replaces the dock and restores the row or Hol
   };
   l.sourcePanel.tray = {
     title: "Meteora",
-    chart: {address: "mint", symbol: "USDC", native: false},
+    chart: {
+      item: { mint: "a".repeat(32), kind: "spl", symbol: "USDC", assetKey: "solana:spl:" + "a".repeat(32) },
+    },
     body: React.createElement("Positions"),
     footer: null,
     dismiss: () => { dismissed++; actions().select(null); },
@@ -2864,7 +3151,9 @@ for (const change of ["removed", "reissued with different decimals"]) {
     act(() => switchToWrapped());
     assert.equal(detail().assetKey, wrapped.assetKey);
     assert.equal(detail().decimals, 9);
-    const move = tree.root.findByProps({ label: "Move" }).props.onPress;
+    const footer = tree.root.findByType(l.ActionTrayHost).props.footer;
+    assert.deepEqual([...footer.props.actions], ["receive"]);
+    const move = () => footer.props.onSelect("move");
     refresh(change === "removed" ? [native] : [native, { ...wrapped, decimals: 6 }]);
     assert.equal(tray(), false);
     refresh([native, wrapped]);
@@ -2874,3 +3163,138 @@ for (const change of ["removed", "reissued with different decimals"]) {
     act(() => tree.unmount());
   });
 }
+
+test("Solana protocol details share one dock and revalidate the entire inventory before handoff", () => {
+  const l = loadOverview(undefined, true);
+  l.mountHoldings();
+  const summary = structuredClone(walletSummaryFixture);
+  const native = { kind: "native", mint: solMint, assetKey: "solana:native:" + solMint,
+    symbol: "SOL", decimals: 9, quantityRaw: "1250000000", valueUsd: "1" };
+  const wrapped = { ...native, kind: "spl", assetKey: "solana:spl:" + solMint, quantityRaw: "2200000000" };
+  const render = (props: RenderProps = {}) => React.createElement(l.Overview, overviewProps(1, {
+    chains: ["solana"], chainAddress: () => summary.solana, walletSummary: { summary, retry() {} }, ...props,
+  }));
+  const setRows = (items: unknown[]) => {
+    l.holdingsState.data.items = items;
+    summary.apps.spot.valueUsd = items.length;
+  };
+  setRows([native]);
+  let tree!: ReactTestRenderer;
+  act(() => { tree = create(render()); });
+  act(() => tree.root.findByProps({ accessibilityLabel: "Expand Solana" }).props.onPress());
+  const open = () => act(() => {
+    const list = tree.root.findByType(l.HeldTokensHost).props;
+    list.open(list.items[0]);
+  });
+  const tray = () => tree.root.findByType(l.ActionTrayHost).props;
+  const footer = () => tray().footer.props;
+  const refresh = (items: unknown[], props?: RenderProps) => {
+    setRows(items);
+    act(() => tree.update(render(props)));
+  };
+  const scroll = tree.root.findByType(l.AnimatedScrollView);
+  open();
+  assert.equal(tray().walletDock.market, true);
+  assert.ok(tray().above.props.native);
+  assert.equal(tray().title, "SOL");
+  assert.deepEqual([...footer().actions], ["swap", "move", "receive"]);
+  assert.equal(footer().locked, false);
+  assert.equal(tree.root.findAllByProps({ label: "Back to tokens" }).length, 0);
+  const old = footer().onSelect;
+  refresh([native, wrapped]);
+  assert.deepEqual([...footer().actions], ["swap", "receive"]);
+  act(() => { old("move"); footer().onSelect("move"); });
+  assert.equal(l.moveRenders.length, 0);
+  act(() => tree.root.findByProps({ label: "Wrapped SOL" }).props.onPress());
+  assert.deepEqual([...footer().actions], ["receive"]);
+  assert.equal(tray().title, "Wrapped SOL");
+  assert.equal(tray().above.props.native, false);
+  const retired = footer().onSelect;
+  refresh([native, wrapped], { walletSelected: false });
+  refresh([native, wrapped]);
+  act(() => retired("receive"));
+  assert.equal(tray().title, "Wrapped SOL");
+  act(() => { assert.ok(l.pressBack()); });
+  assert.equal(tree.root.findByType(l.AnimatedScrollView), scroll);
+  assert.ok(tree.root.findByProps({ accessibilityLabel: "Collapse Solana" }));
+  open();
+  l.holdingsState.loading = true;
+  refresh([native]);
+  assert.equal(footer().locked, true);
+  act(() => footer().onSelect("move"));
+  assert.equal(l.moveRenders.length, 0);
+  l.holdingsState.loading = false;
+  refresh([native]);
+  const launch = footer().onSelect;
+  act(() => { launch("move"); launch("swap"); });
+  assert.deepEqual({ ...(l.moveRenders.at(-1)!.prefill as { fromWalletToken: object }).fromWalletToken },
+    { source: "solana", kind: "native", mint: solMint, assetKey: native.assetKey,
+      decimals: 9, quantityRaw: "1250000000" });
+  assert.equal(l.actionRenders.length, 0);
+  act(() => tree.unmount());
+});
+
+test("detail prices respect mint, precision, gaps, accessibility, compact layout and late results", async () => {
+  const usdc = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const { tokenPrice } = require("./token-price") as typeof import("./token-price");
+  assert.equal(tokenPrice("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", 1), "$1.00000");
+  assert.equal(tokenPrice(solMint, 0.9999998765432101), "$1.00");
+  assert.equal(tokenPrice(solMint, 0.00001599111), "$0.00001599");
+  assert.equal(tokenPrice(solMint, 0.0000000002345), "<$0.00000001");
+  assert.equal(tokenPrice(solMint, 2.345e-10, true), "$0.0000000002345");
+  assert.equal(tokenPrice(solMint, 1.2e21, true), "$1200000000000000000000");
+  const requests: ((samples: unknown) => void)[] = [];
+  const { TokenChart, Periods } = loadChart(() => ({
+    promise: new Promise(resolve => requests.push(resolve)), release() {},
+  }));
+  let tree!: ReactTestRenderer;
+  let note: string | null = null;
+  const read = (value: string | null) => { note = value; };
+  const render = (address: string) => React.createElement(TokenChart, {
+    detail: { mint: address, assetKey: "solana:spl:" + address },
+    adaptive: true, address, native: false, symbol: "USDC", onOverflow: read,
+  });
+  const prices = [{ time: 1, value: 2 }, { time: 2, value: null }, { time: 3, value: 0.9999998765432101 }];
+  await act(async () => { tree = create(render(usdc)); });
+  await act(async () => { requests[0](prices); });
+  const resize = (height: number, width: number) => act(() => tree.root.findByType("ScrollView" as never)
+    .props.onLayout({ nativeEvent: { layout: { height, width } } }));
+  const price = (full = false) => tree.root.findByProps({
+    accessibilityLabel: full ? "Show compact price" : "Show full price",
+  });
+  const graph = () => tree.root.findByProps({ accessibilityRole: "adjustable" });
+  const step = (actionName: string) => act(() => graph().props.onAccessibilityAction({ nativeEvent: { actionName } }));
+  resize(350, 600);
+  assert.equal(price().props.accessibilityValue.text, "$1.00000");
+  act(() => price().props.onPress());
+  assert.equal(price(true).props.accessibilityValue.text, "$0.9999998765432101");
+  assert.equal(note, null);
+  resize(100, 280);
+  assert.match(String(note), /0\.9999998765432101/);
+  assert.ok(tree.root.findByProps({ sources: "CoinGecko" }).props.standalone);
+  step("decrement");
+  assert.match(graph().props.accessibilityValue.text, /Gap$/);
+  assert.equal(note, null);
+  assert.equal(tree.root.findAllByProps({ accessibilityLabel: "Show compact price" }).length, 0);
+  step("decrement");
+  assert.match(graph().props.accessibilityValue.text, /\$2 · \+0\.00%/);
+  step("activate");
+  assert.equal(price(true).props.accessibilityValue.text, "$0.9999998765432101");
+  act(() => graph().props.onLayout({ nativeEvent: { layout: { width: 360 } } }));
+  act(() => graph().props.onResponderGrant({ nativeEvent: { locationX: 4 } }));
+  assert.equal(price(true).props.accessibilityValue.text, "$2");
+  act(() => graph().props.onResponderRelease());
+  assert.equal(price(true).props.accessibilityValue.text, "$0.9999998765432101");
+  act(() => tree.root.findByType(Periods).props.choose("1W"));
+  assert.equal(note, null);
+  await act(async () => { requests[1](prices); });
+  assert.equal(price().props.accessibilityValue.text, "$1.00000");
+  act(() => tree.root.findByType(Periods).props.choose("1D"));
+  act(() => tree.update(render(solMint)));
+  await act(async () => { requests[3]([]); requests[2](prices); });
+  const retry = tree.root.findByProps({ label: "Price history unavailable · Retry" });
+  act(() => retry.props.onPress());
+  await act(async () => { requests[4](prices); });
+  assert.equal(price().props.accessibilityValue.text, "$1.00");
+  act(() => tree.unmount());
+});

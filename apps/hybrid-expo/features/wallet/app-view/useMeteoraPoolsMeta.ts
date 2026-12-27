@@ -23,7 +23,13 @@ export type PoolDetailStatus = { state: 'loading' } | { state: 'failed'; retry: 
 
 /** The Positions tab (#1156) omits unavailable markers and has no retry control. */
 export function useMeteoraPoolsMeta(addresses: readonly string[]) {
-  return usePoolDetails(addresses).meta;
+  return useMeteoraDrawerMeta(addresses).meta;
+}
+
+/** Pool names and fee details can reflow a card even after positions settle. */
+export function useMeteoraDrawerMeta(addresses: readonly string[]) {
+  const { meta, status } = usePoolDetails(addresses);
+  return { meta, loading: status?.state === 'loading' };
 }
 
 /** Only the asset split needs strict token identity and an explicit recovery path. */

@@ -216,7 +216,11 @@ function load(initial: Input = {}, protocol = false, withCharts = false, fontSca
     mocks[path] = exports;
     return exports;
   }
-  const read = { ...moduleAt('./WalletRead'), useWalletRead: () => ({ loading: false }) };
+  const analytics = { result: null as Record<string, unknown> | null, paths: [] as (string | null)[] };
+  const read = { ...moduleAt('./WalletRead'), useWalletRead: (_owner: string, path: string | null) => {
+    analytics.paths.push(path);
+    return { loading: false, data: path ? analytics.result : undefined };
+  } };
   mocks['./WalletRead'] = mocks['../components/WalletRead'] = read;
   if (withCharts) {
     Object.assign(mocks, {
@@ -228,9 +232,9 @@ function load(initial: Input = {}, protocol = false, withCharts = false, fontSca
     });
     mocks['@/lib/token-identity'] = moduleAt('../../../lib/token-identity', '.ts');
     mocks['@/components/TokenIcon'] = moduleAt('../../../components/TokenIcon');
-    moduleAt('./WalletChart');
   }
   moduleAt('./TokenMark');
+  if (withCharts) moduleAt('./WalletChart');
   moduleAt('../app-view/HoldingCards');
   moduleAt('./WalletModeSwitch');
   const { HeldTokens } = (mocks['../components/HeldTokens'] = moduleAt('./HeldTokens'));
@@ -366,6 +370,7 @@ function load(initial: Input = {}, protocol = false, withCharts = false, fontSca
   const bar = () => tree.root.findAllByProps({ accessibilityLabel: '3 asset sources' })[0];
   return {
     tree,
+    analytics,
     press,
     button,
     find,
@@ -536,7 +541,11 @@ test('Polymarket cash never takes a mint, market, scrub, allocation or transfer 
 test('sole Wallet preserves real detail and guards retained actions when reads fail', () => {
   const l = load({ snapshot: only('spot'), rows: [] });
   l.press('USDC');
-  assert.match(l.output(), /Your position.*History/);
+  assert.match(l.output(), /Your balance.*125.28 USDC.*History/);
+  assert.doesNotMatch(l.output(), /Your position|Back to tokens/);
+  assert.equal(l.tray()?.chart?.address, mint);
+  assert.equal(l.tree.root.findAllByType('TokenChart' as never).length, 0);
+  assert.equal(l.button('Move').props.accessibilityRole, 'button');
   const old = l.button('Move').props.onPress;
   l.update({ stale: ['spot'] });
   act(() => {
@@ -901,8 +910,11 @@ test('a replaced instrument cannot contribute a chart or guide through a late hi
 test('one current Wallet mark survives detail and refresh', () => {
   const h = load({snapshot: markedSnapshot(), items: [{...wallet, valueUsd: '125.26'}]});
   h.press('USDC');
-  const values = () => h.tree.root.findAllByType('RollingNumber' as never)
-    .map(n => [n.props.value, n.props.accessibilityLabel]);
+  const values = () => [
+    ...h.tree.root.findAllByType('RollingNumber' as never).map(n => [n.props.value, n.props.accessibilityLabel]),
+    ...h.tree.root.findAllByType('Text' as never).filter(n => n.props.accessibilityLabel?.startsWith('USDC '))
+      .map(n => [n.props.children, n.props.accessibilityLabel]),
+  ];
   const both = (mark: string) => [[mark, 'USDC '+mark], [mark, 'USDC '+mark]];
   assert.deepEqual(values(), both('$125.28'));
   h.update({snapshot: markedSnapshot(null)});
@@ -960,4 +972,64 @@ test('a grouped token keeps its Wallet mark and raw prefill separate from the wh
   h.press('Move');
   assert.equal(h.wallets[0], item);
   act(() => h.tree.unmount());
+});
+
+test('direct detail keeps matching analytics independent and masking stops private reads', () => {
+  const l = load({ snapshot: markedSnapshot(), rows: [] });
+  const result = {
+    assetKey: wallet.assetKey, averageBuyUsd: '0.95', unrealizedUsd: null,
+    gaps: [], asOf: '2026-01-01T00:00:00Z',
+  };
+  l.analytics.result = result;
+  l.press('USDC');
+  assert.match(l.output(), /Your balance.*125.28 USDC.*Average buy/);
+  assert.ok(l.output().includes(mint));
+  assert.doesNotMatch(l.output(), /Unrealized/);
+  l.analytics.result = { ...result, averageBuyUsd: null, unrealizedUsd: '-2.5' };
+  l.update({});
+  assert.match(l.output(), /Unrealized P&L/);
+  assert.doesNotMatch(l.output(), /Average buy/);
+  l.analytics.result = { ...result, assetKey: 'other' };
+  l.update({});
+  assert.doesNotMatch(l.output(), /Unrealized|Average buy/);
+  l.analytics.result = result;
+  l.analytics.paths.length = 0;
+  l.update({ hidden: true });
+  assert.ok(l.analytics.paths.length && l.analytics.paths.every(path => path === null));
+  assert.doesNotMatch(l.output(), /Unrealized|Average buy|History|125\.28/);
+  assert.equal(l.tray()?.chart?.address, mint);
+  l.update({ snapshot: summary, rows: positions });
+  assert.equal(l.tray()?.direct, false);
+  assert.ok(l.find('Meteora'));
+  assert.doesNotMatch(l.output(), /History/);
+  act(() => l.tree.unmount());
+});
+
+test('a stale direct detail recovers without reopening, duplicates retire it and tickers cannot enable Send', () => {
+  const l = load({ snapshot: markedSnapshot(), rows: [] });
+  l.update({ refreshing: ['spot'] });
+  l.press('USDC');
+  assert.equal(l.tray()?.direct, true);
+  assert.match(l.output(), /Refreshing/);
+  assert.ok(l.button('Send').props.disabled);
+  l.update({ stale: ['spot'] });
+  l.press('Retry sources');
+  assert.equal(l.retries(), 1);
+  l.update({});
+  const press = l.button('Send').props.onPress;
+  act(() => { press(); press(); });
+  assert.deepEqual(l.transfers, ['send']);
+  l.press('USDC');
+  const prior = l.button('Swap').props.onPress;
+  l.update({ items: [wallet, wallet] });
+  assert.equal(l.tray(), null);
+  const another = 'a'.repeat(32);
+  l.update({ items: [{ ...wallet, mint: another, assetKey: 'solana:spl:' + another }] });
+  act(() => prior());
+  assert.deepEqual(l.swaps, []);
+  l.press('USDC');
+  assert.ok(!l.find('Send') && l.find('Move') && l.find('Swap'));
+  l.press('Swap');
+  assert.deepEqual(l.swaps, [another]);
+  act(() => l.tree.unmount());
 });
