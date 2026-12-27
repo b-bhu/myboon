@@ -56,6 +56,61 @@ test('user cancellation events remove the matching open order', () => {
   }), []);
 });
 
+test('cumulative order and REST sizes never add the same trade twice without associate_trades', () => {
+  const update = {
+    topic: 'user', type: 'order',
+    payload: {
+      id: order.id, assetId: 'position', conditionId: 'market-id',
+      originalSize: '10', sizeMatched: '6', price: '0.52', side: 'BUY',
+    },
+  };
+  const taker = {
+    topic: 'user', type: 'trade',
+    payload: { id: 't1', takerOrderId: order.id, size: '6', status: 'MATCHED' },
+  };
+  const partial = applyPolymarketUserEvent([], update);
+  assert.equal(partial[0]?.asset_id, 'position');
+  assert.equal(partial[0]?.market, 'market-id');
+  assert.equal(applyPolymarketUserEvent(partial, taker)[0]?.size_matched, '6');
+  const restored = applyPolymarketUserEvent([{ ...order, size_matched: '6' }], taker);
+  assert.equal(restored[0]?.size_matched, '6');
+  const stale = applyPolymarketUserEvent(restored, { ...update, payload: { ...update.payload, sizeMatched: '2' } });
+  assert.equal(stale[0]?.size_matched, '6');
+  const maker = {
+    topic: 'user', type: 'trade',
+    payload: { id: 't2', makerOrders: [{ orderId: order.id, matchedAmount: '4' }] },
+  };
+  assert.deepEqual(applyPolymarketUserEvent(stale, maker), []);
+});
+
+test('failed or unidentifiable fill updates cannot close an order', () => {
+  for (const payload of [{ status: 'FAILED', id: 't1' }, { status: 'MATCHED' }]) {
+    assert.deepEqual(applyPolymarketUserEvent([order], {
+      type: 'trade', payload: { ...payload, size: '10', takerOrderId: order.id },
+    }), [order]);
+  }
+});
+
+test('terminal order updates remove a partial and a delayed update cannot put it back', () => {
+  const payload = {
+    id: order.id, assetId: 'position', conditionId: 'condition',
+    originalSize: '10', sizeMatched: '3', side: 'BUY', price: '0.5',
+  };
+  const live = applyPolymarketUserEvent([], {
+    type: 'order', payload: { ...payload, orderEventType: 'PLACEMENT', status: 'LIVE' },
+  });
+  assert.equal(live.length, 1);
+  for (const status of ['CANCELED', 'CANCELED_MARKET_RESOLVED', 'INVALID', 'MATCHED']) {
+    const closed = applyPolymarketUserEvent(live, {
+      type: 'order', payload: { ...payload, orderEventType: 'UPDATE', status },
+    });
+    assert.deepEqual(closed, []);
+    assert.deepEqual(applyPolymarketUserEvent(closed, {
+      type: 'order', payload: { ...payload, orderEventType: 'UPDATE', status: 'LIVE' },
+    }), []);
+  }
+});
+
 test('user stream retries use capped exponential backoff with jitter', () => {
   const midpoint = () => 0.5;
   assert.deepEqual(
