@@ -1,6 +1,6 @@
 import { useAnimatedProps, type SharedValue } from 'react-native-reanimated';
 import { Guide, Endpoint } from './MarketMarkers';
-import { useEffect, useLayoutEffect, useState, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react';
 import { Pressable, Image, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import type { Holding } from '@myboon/shared/wallet-summary';
 import { TokenMark } from './TokenMark';
@@ -9,9 +9,11 @@ import Svg, { Path, Line, Circle, Defs, LinearGradient, Stop } from 'react-nativ
 import { swapTheme as c } from '@/features/swap/swap.theme';
 import { subscribeHistory } from '../../feed/use-replay';
 import {
+  comparisonWindow,
   historyWindow,
   marketGrid,
   marketPath,
+  periodChange,
   periods,
   tokenInstrument,
   type Period,
@@ -257,10 +259,11 @@ export function Trace({
   );
 }
 
-export function useMarket(address: string, native: boolean, period: Period, end: number) {
+export function useMarket(address: string, native: boolean, period: Period, end: number, scope: 'row' | 'chart' = 'row') {
   const [retry, set] = useState(0);
   const instrument = tokenInstrument(address, native);
-  const window = historyWindow(period, end);
+  const window = useMemo(() => scope === 'chart' ? comparisonWindow(period, end) : historyWindow(period, end),
+    [scope, period, end]);
   const path = instrument ? marketPath(instrument, window) : null;
   const [result, save] = useState<{ path: string; data: Sample[] }>();
   useEffect(() => {
@@ -271,7 +274,7 @@ export function useMarket(address: string, native: boolean, period: Period, end:
       if (current)
         save({
           path,
-          data: marketGrid(data, instrument, historyWindow(period, end)),
+          data: marketGrid(data, instrument, window),
         });
     };
     void read.promise.then(receive, () => receive(null));
@@ -279,7 +282,7 @@ export function useMarket(address: string, native: boolean, period: Period, end:
       current = false;
       read.release();
     };
-  }, [path, instrument, period, end, retry]);
+  }, [path, instrument, window, retry]);
   return {
     data: path === result?.path ? result?.data : path ? undefined : [],
     retry: () => {
@@ -287,6 +290,15 @@ export function useMarket(address: string, native: boolean, period: Period, end:
       set((n) => n + 1);
     },
   };
+}
+
+function chartReading(data: Sample[] | undefined, sample: Sample | undefined, price: string) {
+  const change = periodChange(data, sample);
+  const delta = change === null ? '' : (change >= 0 ? '+' : '') + change.toFixed(2) + '%';
+  const trend = change === null || change === 0 ? c.dim : change < 0 ? c.error : c.positive;
+  const stamp = sample ? new Date(sample.time).toLocaleString() : '';
+  const spoken = [stamp, sample?.value == null ? 'Gap' : price, delta].filter(Boolean).join(' · ');
+  return { delta, trend, stamp, spoken };
 }
 
 export function TokenChart({
@@ -317,13 +329,13 @@ export function TokenChart({
   const [height, setHeight] = useState(0);
   const [period, choose] = useState<Period>('1D');
   const [end] = useState(Date.now);
-  const { data, retry } = useMarket(address, native, period, end);
+  const { data, retry } = useMarket(address, native, period, end, 'chart');
   const times = data?.map((point) => point.time) ?? [];
   const scrubber = useTimeScrubber({
     times,
     bounds: { start: times[0] ?? 0, end: times.at(-1) ?? 0 },
     width: 1,
-    resetKey: address + '|' + period,
+    resetKey: [address, native, period, !!preview].join('|'),
   });
   const sample =
     data?.find((point) => point.time === scrubber.selectedTime) ??
@@ -346,20 +358,20 @@ export function TokenChart({
       />
     );
   }
+  const price = sample?.value != null ? formatSpotPrice(sample.value) : '—';
+  const { delta, trend, stamp, spoken } = chartReading(data, sample, price);
   if (adaptive) {
     const tiny = height < 89,
       short = height < 187;
-    const first = data?.find((d) => d.value != null)?.value;
-    const change = first && sample?.value != null ? (sample.value / first - 1) * 100 : null;
-    const trend = (change ?? 0) < 0 ? c.error : c.positive;
     const graph =
       available && data ? (
         <Trace
           label={symbol + ' price'}
           trend={trend}
+          spokenValue={spoken}
           small={tiny}
           data={data}
-          selectedTime={scrubber.selectedTime}
+          selectedTime={sample?.value == null ? sample?.time ?? null : scrubber.selectedTime}
           begin={scrubber.begin}
           move={scrubber.move}
           cancel={scrubber.cancel}
@@ -396,24 +408,17 @@ export function TokenChart({
           </Pressable>
           {!short && <Text style={s.note}>{period}</Text>}
           {tiny && graph}
-          {short && (
-            <Text style={s.title}>{sample?.value != null ? formatSpotPrice(sample.value) : '—'}</Text>
-          )}
+          {short && <Text style={s.title}>{price}</Text>}
         </View>
         {!short && (
           <>
             <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
               <Text style={[s.title, { fontSize: 28, flexShrink: 1 }]}>
-                {sample?.value != null ? formatSpotPrice(sample.value) : '—'}
+                {price}
               </Text>
-              {change !== null && (
-                <Text style={{ color: trend, fontWeight: '600' }}>
-                  {change >= 0 ? '+' : ''}
-                  {change.toFixed(2)}%
-                </Text>
-              )}
+              {!!delta && <Text style={{ color: trend, fontWeight: '600' }}>{delta}</Text>}
             </View>
-            <Text style={s.note}>{sample ? new Date(sample.time).toLocaleString() : ''}</Text>
+            <Text style={s.note}>{stamp}</Text>
           </>
         )}
         {!tiny && <View style={{ flex: 1 }}>{graph}</View>}
@@ -433,19 +438,21 @@ export function TokenChart({
   return (
     <View style={{ paddingHorizontal: 14, paddingVertical: 4 }}>
       <Text style={s.title}>
-        {symbol} · Market price {sample?.value != null ? formatSpotPrice(sample.value) : '—'}
+        {symbol} · Market price {price}
       </Text>
       {!compact && (
         <>
-          <Text style={s.note}>{sample ? new Date(sample.time).toLocaleString() : ''}</Text>
+          <Text style={s.note}>{stamp}</Text>
           {!data ? (
             <Text style={s.note}>Loading prices…</Text>
           ) : available ? (
             <View style={{ height: 96 }}>
               <Trace
                 label={symbol + ' price'}
+                spokenValue={spoken}
+                trend={trend}
                 data={data}
-                selectedTime={scrubber.selectedTime}
+                selectedTime={sample?.value == null ? sample?.time ?? null : scrubber.selectedTime}
                 begin={scrubber.begin}
                 move={scrubber.move}
                 cancel={scrubber.cancel}
@@ -492,14 +499,10 @@ function DetailMarket({
   const [{ height, width }, measure] = useState({ height: 0, width: 0 });
   const { fontScale } = useWindowDimensions();
   const compact = height < 205 * fontScale;
-  const first = data?.find((point) => point.value !== null)?.value;
+  const available = data?.some((point) => point.value !== null);
   const value = sample?.value;
   const price = value != null ? tokenPrice(item.mint, value, full) : '—';
-  const change = first && value != null ? (value / first - 1) * 100 : null;
-  const delta = change === null ? '' : (change >= 0 ? '+' : '') + change.toFixed(2) + '%';
-  const trend = change === null ? c.dim : change < 0 ? c.error : c.positive;
-  const stamp = sample ? new Date(sample.time).toLocaleString() : '';
-  const spoken = [stamp, value == null ? 'Gap' : price, delta].filter(Boolean).join(' · ');
+  const { delta, trend, stamp, spoken } = chartReading(data, sample, price);
   const overflow = full && value != null && (compact || (price.length * 18 + 102) * fontScale > width);
   const note = overflow ? symbol + ' · ' + spoken : null;
   useLayoutEffect(() => {
@@ -539,7 +542,7 @@ function DetailMarket({
       {compact && <MarketCredit standalone style={s.note} sources="CoinGecko" />}
       <Text style={s.note}>{stamp}</Text>
       <View style={{ minHeight: 42, flexGrow: 1, justifyContent: 'center' }}>
-        {first != null && data ? (
+        {available && data ? (
           <Trace
             label={symbol + ' price'}
             spokenValue={spoken}

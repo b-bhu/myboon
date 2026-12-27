@@ -14,6 +14,27 @@ export function historyWindow(period: Period, now: number, page = 0) {
   return { interval, step, count, end, start: end - count * step } as const;
 }
 
+// Market history excludes the lower bound. A period return needs the close
+// at the start of the period as well as the closes inside it.
+export function comparisonWindow(period: Period, now: number) {
+  const window = historyWindow(period, now);
+  return { ...window, start: window.start - window.step, count: window.count + 1 };
+}
+
+function validClose(value?: number | null): value is number {
+  return value != null && Number.isFinite(value) && value > 0;
+}
+
+export function periodChange(data: Sample[] | undefined, sample: Sample | undefined) {
+  const base = data?.[0]?.value;
+  const target = sample?.value;
+  if (!data || !validClose(base) || !validClose(target)) return null;
+  // The baseline alone does not establish a flat return.
+  if (!data.some((point, i) => i > 0 && validClose(point.value))) return null;
+  const percent = (target / base - 1) * 100;
+  return Number.isFinite(percent) ? percent : null;
+}
+
 export function tokenInstrument(address: string, native: boolean) {
   if (native && address === SOL_ADDRESS) return 'coin:solana';
   // SPL mints are base58 public keys. A native row with a mismatched address
@@ -43,7 +64,7 @@ export function marketGrid(
   const prices = new Map<number, number>();
   if (data?.instrument === instrument && data.currency === 'USD' && data.interval === window.interval) {
     for (const point of data.points)
-      if (Number.isFinite(point.close) && point.close > 0) prices.set(Date.parse(point.time), point.close);
+      if (validClose(point.close)) prices.set(Date.parse(point.time), point.close);
   }
   return Array.from({ length: window.count }, (_, i) => {
     const time = window.start + (i + 1) * window.step;
