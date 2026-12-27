@@ -2,7 +2,7 @@
  * Pure test for the Phoenix app view top-block figures (issue #848).
  *
  * Covers the cases the issue names — an ok slot formats both cells, a null
- * collateral gives the no-data glyph, no summary gives null — plus the
+ * withdrawable amount gives the no-data glyph, no summary gives null — plus the
  * acceptance scenario ($1,751.00 / $1,250.00, no Deposit | Withdraw), a null
  * balance, the unavailable slot, and the `usd` formatter #849 imports.
  *
@@ -42,13 +42,14 @@ function summaryWithPhoenix(phoenix: AppSummary<PhoenixSummary>): WalletSummary 
   };
 }
 
-function phoenixWith(input: { valueUsd: number | null; collateralUsd: number | null }): AppSummary<PhoenixSummary> {
+function phoenixWith(input: { valueUsd: number | null; withdrawableUsdc: number | null }): AppSummary<PhoenixSummary> {
   return {
     status: 'ok',
     valueUsd: input.valueUsd,
     summary: {
       equityUsd: input.valueUsd,
-      collateralUsd: input.collateralUsd,
+      collateralUsd: null,
+      withdrawableUsdc: input.withdrawableUsdc,
       unrealizedPnlUsd: null,
       positionCount: 0,
       positions: [],
@@ -57,9 +58,18 @@ function phoenixWith(input: { valueUsd: number | null; collateralUsd: number | n
 }
 
 describe('phoenixTopFigures', () => {
+  it('keeps a loss signed, including on legacy responses, and separates unknown from zero', () => {
+    const slot = phoenixWith({ valueUsd: -2, withdrawableUsdc: 0 });
+    const summary = summaryWithPhoenix(slot);
+    assert.deepEqual(phoenixTopFigures(summary), { balance: '-$2.00', cashAvailable: '$0.00' });
+    delete slot.summary!.withdrawableUsdc;
+    slot.summary!.collateralUsd = 11;
+    assert.deepEqual(phoenixTopFigures(summary), { balance: '-$2.00', cashAvailable: NO_DATA });
+  });
+
   it('formats the acceptance scenario: $1,751.00 balance and $1,250.00 cash available', () => {
     const figures = phoenixTopFigures(
-      summaryWithPhoenix(phoenixWith({ valueUsd: 1751, collateralUsd: 1250 })),
+      summaryWithPhoenix(phoenixWith({ valueUsd: 1751, withdrawableUsdc: 1250 })),
     );
     assert.deepEqual(figures, {
       balance: '$1,751.00',
@@ -67,9 +77,9 @@ describe('phoenixTopFigures', () => {
     });
   });
 
-  it('shows the no-data glyph when collateralUsd is null, never $0.00', () => {
+  it('shows the no-data glyph when withdrawableUsdc is null, never $0.00', () => {
     const figures = phoenixTopFigures(
-      summaryWithPhoenix(phoenixWith({ valueUsd: 1751, collateralUsd: null })),
+      summaryWithPhoenix(phoenixWith({ valueUsd: 1751, withdrawableUsdc: null })),
     );
     assert.deepEqual(figures, {
       balance: '$1,751.00',
@@ -79,7 +89,7 @@ describe('phoenixTopFigures', () => {
 
   it('shows the no-data glyph for a null balance', () => {
     const figures = phoenixTopFigures(
-      summaryWithPhoenix(phoenixWith({ valueUsd: null, collateralUsd: 1250 })),
+      summaryWithPhoenix(phoenixWith({ valueUsd: null, withdrawableUsdc: 1250 })),
     );
     assert.deepEqual(figures, {
       balance: NO_DATA,

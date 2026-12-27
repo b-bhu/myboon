@@ -24,7 +24,7 @@ const summary = {
     phoenix: {
       status: 'ok',
       valueUsd: 180,
-      summary: { collateralUsd: 180, unrealizedPnlUsd: 0, positionCount: 1 },
+      summary: { collateralUsd: null, quoteCollateralUsdc: 180, withdrawableUsdc: 2.5, unrealizedPnlUsd: 0, positionCount: 1 },
     },
     polymarket: skip,
     pacifica: skip,
@@ -233,6 +233,27 @@ test('single-source wallet opens exact wallet holding, never the aggregate quant
   pressText(renderer, 'Wallet');
   pressText(renderer, 'Open Wallet token actions');
   assert.equal(loaded.walletOpens[0]?.quantityRaw, '125280000');
+});
+
+test('Phoenix distinguishes owned cash from availability, gates Move and dismisses on selection', () => {
+  for (const limit of [2.5, 0, null, undefined]) {
+    const snapshot = structuredClone(summary);
+    snapshot.apps.phoenix.summary!.withdrawableUsdc = limit;
+    const loaded = load();
+    const renderer = loaded.render(false, new Set(), new Set(), snapshot);
+    press(renderer, 'USDC');
+    pressText(renderer, 'Phoenix');
+    const labels = () => renderer.root.findAllByType('Text' as never).map((node) => String(node.props.children));
+    assert.ok(labels().includes('180 · $180.00'));
+    assert.ok(labels().includes('Available · ' + (limit == null ? '—' : limit + ' USDC')));
+    pressText(renderer, 'Move from Phoenix');
+    assert.equal(loaded.moves.length, limit ? 1 : 0);
+    if (limit) {
+      assert.equal(loaded.moves[0].from, 'phoenix');
+      assert.ok(!labels().includes('Sources'));
+    }
+    act(() => renderer.unmount());
+  }
 });
 
 test('Phoenix collateral is not labelled spendable and privacy hides source proportions', () => {

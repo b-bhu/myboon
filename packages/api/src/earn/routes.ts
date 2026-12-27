@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { assertSolanaAddress } from '@myboon/shared/meteora/data-validation'
 import type { EarnListing, EarnResult, EarnToken, EarnVenue } from '@myboon/shared/earn'
-import { createRaydiumRoutes } from '../raydium/discovery.js'
+import { createRaydiumRoutes, type RaydiumDependencies } from '../raydium/discovery.js'
 import { numericListing, parseEarnPools } from '../raydium/pools.js'
 
 // Public discovery only. A listing is never proof of ownership, eligibility or execution terms.
@@ -66,9 +66,9 @@ export function parseListings(venue: EarnVenue, payload: unknown): EarnListing[]
   return items
 }
 
-export function createEarnRoutes(request: typeof fetch = fetch, clock = Date.now) {
+export function createEarnRoutes(request: typeof fetch = fetch, clock = Date.now, raydium: RaydiumDependencies = {}) {
   const app = new Hono()
-  app.route('/', createRaydiumRoutes(request, clock, tokens))
+  app.route('/', createRaydiumRoutes(request, clock, tokens, raydium))
   const cache = new Map<EarnVenue, EarnResult>()
   const flights = new Map<EarnVenue, Promise<EarnResult>>()
   async function read(venue: keyof typeof urls): Promise<EarnResult> {

@@ -6,7 +6,7 @@
  * display strings the top block shows:
  *
  * - "Balance"        ← summary.apps.phoenix.valueUsd (equity)
- * - "Cash available" ← summary.apps.phoenix.summary.collateralUsd, as served
+ * - "Cash available" ← eligible cross USDC only
  *
  * Money format follows the design helpers exactly: `usd` = '$' + en-US money
  * at 2 decimals ("$1,250.00"), the same format meteora-top.ts uses. A `null`
@@ -18,6 +18,7 @@
  * Positions tab (#849).
  */
 
+import { phoenixCash } from '../phoenix-cash';
 import { NO_DATA } from '@/lib/format';
 import type { WalletSummary } from '@myboon/shared/wallet-summary';
 import type { PerpVenue } from './perp-positions';
@@ -50,15 +51,15 @@ export function phoenixTopFigures(
   venue: PerpVenue = 'phoenix',
 ): PhoenixTopFigures | null {
   // Pacifica reuses the view (#857): same two cells, "Cash available" is
-  // the slot's availableToSpendUsd instead of collateralUsd.
+  // the slot's availableToSpendUsd instead of Phoenix cash.
   const slot = venue === 'pacifica' ? summary?.apps.pacifica : summary?.apps.phoenix;
   if (!slot) return null;
   const cash =
     venue === 'pacifica'
       ? summary?.apps.pacifica.summary?.availableToSpendUsd ?? null
-      : summary?.apps.phoenix.summary?.collateralUsd ?? null;
+      : phoenixCash(summary);
   return {
-    balance: slot.valueUsd === null ? NO_DATA : usd(slot.valueUsd),
+    balance: slot.valueUsd === null ? NO_DATA : (venue === 'phoenix' && slot.valueUsd < 0 ? '-' : '') + usd(slot.valueUsd),
     cashAvailable: cash === null ? NO_DATA : usd(cash),
   };
 }

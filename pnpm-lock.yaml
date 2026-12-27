@@ -59,8 +59,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/shared
       '@polymarket/client':
-        specifier: 0.12.0
-        version: 0.12.0(typescript@5.9.3)(viem@2.47.12(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7))
+        specifier: 0.24.0
+        version: 0.24.0(typescript@5.9.3)(viem@2.47.12(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7))
       '@privy-io/expo':
         specifier: ^0.65.1
         version: 0.65.1(c25f70172a6baf5b32e98130d64c7735)
@@ -436,8 +436,8 @@ importers:
         specifier: 0.6.3
         version: 0.6.3
       '@polymarket/client':
-        specifier: 0.12.0
-        version: 0.12.0(typescript@5.9.3)(viem@2.47.12(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.3.6))
+        specifier: 0.24.0
+        version: 0.24.0(typescript@5.9.3)(viem@2.47.12(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.3.6))
       '@types/node':
         specifier: ^25.3.5
         version: 25.3.5
@@ -604,8 +604,8 @@ importers:
         version: 4.3.5
     devDependencies:
       '@polymarket/client':
-        specifier: 0.12.0
-        version: 0.12.0(typescript@5.9.3)(viem@2.58.8(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.3.5))
+        specifier: 0.24.0
+        version: 0.24.0(typescript@5.9.3)(viem@2.58.8(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.3.5))
       '@types/bn.js':
         specifier: 5.2.0
         version: 5.2.0
@@ -2581,12 +2581,12 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  '@polymarket/bindings@0.12.0':
-    resolution: {integrity: sha512-x/7CA6+n20joFvjk0GpUYn01XNbARAe4UwnUsGp/LnE+xaCM1DJjAq6dhI/ZiMmVdgbyVn1ukNeXPrhQ8GhTIQ==}
+  '@polymarket/bindings@0.22.0':
+    resolution: {integrity: sha512-V3qriT+396FsPEpgu8QYOpFW/oZ6TsjHuuAEo5mtJ8/nZ02C6hVljAf4aKU4Yz5i8IQkCehHTzxStWI3JoB65w==}
     engines: {node: '>=24'}
 
-  '@polymarket/client@0.12.0':
-    resolution: {integrity: sha512-ZciRp/j0bLQYB3ownLtQDarBTgT3WwXuk/Gp+Ppt7bz/9U4X5EL6DlrLUMBKcYyvFJfK17dKUhe/YPZSngMhqw==}
+  '@polymarket/client@0.24.0':
+    resolution: {integrity: sha512-ZNzG0HJu6Wq1YEV5r1o1JRF4go19O/BjVL5o2d8WV75B8tMRZxdcbzveWQJ0Db2q+jidLMHPP3zi/KhKzVPKjg==}
     engines: {node: '>=24'}
     peerDependencies:
       '@privy-io/node': ^0.15.0
@@ -2600,8 +2600,8 @@ packages:
       viem:
         optional: true
 
-  '@polymarket/types@0.2.0':
-    resolution: {integrity: sha512-j+cr9vZ6ICq88KyTmQMBG1dTtejpruSJntv9TWuGeb3f0inFQFKv+Q/Xc5H0lYUBehBkax3GjcqFTkVTNejMJQ==}
+  '@polymarket/types@0.3.0':
+    resolution: {integrity: sha512-N65FDYq7C8UnN9e7D2/BsMAmknX11jxfb1lb2Cb//TJaMZ6y0ak69xVh0ORrwM4+IU9YFieCLK6MdkbZTEiJtw==}
     engines: {node: '>=24'}
 
   '@privy-io/api-base@1.9.0':
@@ -8307,10 +8307,6 @@ packages:
   nested-error-stacks@2.0.1:
     resolution: {integrity: sha512-SrQrok4CATudVzBS7coSz26QRSmlK9TzzoFbeKfcPBUFPjcQM9Rqvr/DlJkOrwI/0KcgvMub1n1g5Jt9EgRn4A==}
 
-  neverthrow@8.2.0:
-    resolution: {integrity: sha512-kOCT/1MCPAxY5iUV3wytNFUMUolzuwd/VF/1KCx7kf6CutrOsTie+84zTGTpgQycjvfLdBBdvBvFLqFD2c0wkQ==}
-    engines: {node: '>=18'}
-
   next@16.2.1:
     resolution: {integrity: sha512-VaChzNL7o9rbfdt60HUj8tev4m6d7iC1igAy157526+cJlXOQu5LzsBXNT+xaJnTP/k+utSX5vMv7m0G+zKH+Q==}
     engines: {node: '>=20.9.0'}
@@ -8503,14 +8499,6 @@ packages:
 
   ox@0.14.13:
     resolution: {integrity: sha512-N3slDyEUq3qGw/53Xd8YZPZD7NUbbiOJDeWKvQ1ElNo2mFjjz6cV2TIbGenHw7k5ATcefDQh42dwUWoGtxU9Hg==}
-    peerDependencies:
-      typescript: '>=5.4.0'
-    peerDependenciesMeta:
-      typescript:
-        optional: true
-
-  ox@0.14.33:
-    resolution: {integrity: sha512-rooA/4o7bBof4Ge2VH/eovfNPb/AEEYyrNj03wggc55g5HZD8Pjs/OeWhttgjic3dDcqn0r29bDuvQEdTiUemQ==}
     peerDependencies:
       typescript: '>=5.4.0'
     peerDependenciesMeta:
@@ -12440,7 +12428,7 @@ snapshots:
       '@expo/logger': 1.0.221
       joi: 17.13.8
       semver: 7.7.3
-      zod: 4.3.6
+      zod: 4.6.7
 
   '@expo/eas-build-job@1.0.243':
     dependencies:
@@ -13398,59 +13386,58 @@ snapshots:
     dependencies:
       playwright: 1.60.0
 
-  '@polymarket/bindings@0.12.0':
+  '@polymarket/bindings@0.22.0':
     dependencies:
-      '@polymarket/types': 0.2.0
-      zod: 4.3.6
+      '@polymarket/types': 0.3.0
+      zod: 4.6.7
 
-  '@polymarket/client@0.12.0(typescript@5.9.3)(viem@2.47.12(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.3.6))':
+  '@polymarket/client@0.24.0(typescript@5.9.3)(viem@2.47.12(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.3.6))':
     dependencies:
       '@msgpack/msgpack': 3.1.3
-      '@polymarket/bindings': 0.12.0
-      '@polymarket/types': 0.2.0
+      '@polymarket/bindings': 0.22.0
+      '@polymarket/types': 0.3.0
       it-merge: 3.0.14
       it-pushable: 3.2.4
       ky: 1.14.3
-      ox: 0.14.33(typescript@5.9.3)(zod@4.3.6)
-      zod: 4.3.6
+      ox: 0.14.67(typescript@5.9.3)(zod@4.6.7)
+      zod: 4.6.7
     optionalDependencies:
       viem: 2.47.12(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.3.6)
     transitivePeerDependencies:
       - typescript
 
-  '@polymarket/client@0.12.0(typescript@5.9.3)(viem@2.47.12(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7))':
+  '@polymarket/client@0.24.0(typescript@5.9.3)(viem@2.47.12(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7))':
     dependencies:
       '@msgpack/msgpack': 3.1.3
-      '@polymarket/bindings': 0.12.0
-      '@polymarket/types': 0.2.0
+      '@polymarket/bindings': 0.22.0
+      '@polymarket/types': 0.3.0
       it-merge: 3.0.14
       it-pushable: 3.2.4
       ky: 1.14.3
-      ox: 0.14.33(typescript@5.9.3)(zod@4.3.6)
-      zod: 4.3.6
+      ox: 0.14.67(typescript@5.9.3)(zod@4.6.7)
+      zod: 4.6.7
     optionalDependencies:
       viem: 2.47.12(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.6.7)
     transitivePeerDependencies:
       - typescript
 
-  '@polymarket/client@0.12.0(typescript@5.9.3)(viem@2.58.8(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.3.5))':
+  '@polymarket/client@0.24.0(typescript@5.9.3)(viem@2.58.8(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.3.5))':
     dependencies:
       '@msgpack/msgpack': 3.1.3
-      '@polymarket/bindings': 0.12.0
-      '@polymarket/types': 0.2.0
+      '@polymarket/bindings': 0.22.0
+      '@polymarket/types': 0.3.0
       it-merge: 3.0.14
       it-pushable: 3.2.4
       ky: 1.14.3
-      ox: 0.14.33(typescript@5.9.3)(zod@4.3.6)
-      zod: 4.3.6
+      ox: 0.14.67(typescript@5.9.3)(zod@4.6.7)
+      zod: 4.6.7
     optionalDependencies:
       viem: 2.58.8(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@5.0.10)(zod@4.3.5)
     transitivePeerDependencies:
       - typescript
 
-  '@polymarket/types@0.2.0':
+  '@polymarket/types@0.3.0':
     dependencies:
-      neverthrow: 8.2.0
       type-fest: 5.8.0
 
   '@privy-io/api-base@1.9.0':
@@ -17725,11 +17712,21 @@ snapshots:
       typescript: 5.9.3
       zod: 4.6.7
 
+  abitype@1.3.0(typescript@5.9.3)(zod@3.22.4):
+    optionalDependencies:
+      typescript: 5.9.3
+      zod: 3.22.4
+
+  abitype@1.3.0(typescript@5.9.3)(zod@4.3.5):
+    optionalDependencies:
+      typescript: 5.9.3
+      zod: 4.3.5
+    optional: true
+
   abitype@1.3.0(typescript@5.9.3)(zod@4.6.7):
     optionalDependencies:
       typescript: 5.9.3
       zod: 4.6.7
-    optional: true
 
   abort-controller@3.0.0:
     dependencies:
@@ -21186,10 +21183,6 @@ snapshots:
 
   nested-error-stacks@2.0.1: {}
 
-  neverthrow@8.2.0:
-    optionalDependencies:
-      '@rollup/rollup-linux-x64-gnu': 4.57.1
-
   next@16.2.1(@playwright/test@1.60.0)(babel-plugin-react-compiler@1.0.0)(react-dom@19.1.0(react@19.1.0))(react@19.1.0):
     dependencies:
       '@next/env': 16.2.1
@@ -21425,21 +21418,6 @@ snapshots:
     transitivePeerDependencies:
       - zod
 
-  ox@0.14.33(typescript@5.9.3)(zod@4.3.6):
-    dependencies:
-      '@adraffy/ens-normalize': 1.11.1
-      '@noble/ciphers': 1.3.0
-      '@noble/curves': 1.9.1
-      '@noble/hashes': 1.8.0
-      '@scure/bip32': 1.7.0
-      '@scure/bip39': 1.6.0
-      abitype: 1.2.3(typescript@5.9.3)(zod@4.3.6)
-      eventemitter3: 5.0.1
-    optionalDependencies:
-      typescript: 5.9.3
-    transitivePeerDependencies:
-      - zod
-
   ox@0.14.63(typescript@5.9.3)(zod@4.6.7):
     dependencies:
       '@adraffy/ens-normalize': 1.11.1
@@ -21448,7 +21426,7 @@ snapshots:
       '@noble/hashes': 1.8.0
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
-      abitype: 1.2.3(typescript@5.9.3)(zod@4.6.7)
+      abitype: 1.3.0(typescript@5.9.3)(zod@4.6.7)
       eventemitter3: 5.0.1
     optionalDependencies:
       typescript: 5.9.3
@@ -21463,7 +21441,7 @@ snapshots:
       '@noble/hashes': 1.8.0
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
-      abitype: 1.2.3(typescript@5.9.3)(zod@3.22.4)
+      abitype: 1.3.0(typescript@5.9.3)(zod@3.22.4)
       eventemitter3: 5.0.1
     optionalDependencies:
       typescript: 5.9.3
@@ -21478,7 +21456,7 @@ snapshots:
       '@noble/hashes': 1.8.0
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
-      abitype: 1.2.3(typescript@5.9.3)(zod@4.3.5)
+      abitype: 1.3.0(typescript@5.9.3)(zod@4.3.5)
       eventemitter3: 5.0.1
     optionalDependencies:
       typescript: 5.9.3
@@ -21494,7 +21472,7 @@ snapshots:
       '@noble/hashes': 1.8.0
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
-      abitype: 1.2.3(typescript@5.9.3)(zod@4.6.7)
+      abitype: 1.3.0(typescript@5.9.3)(zod@4.6.7)
       eventemitter3: 5.0.1
     optionalDependencies:
       typescript: 5.9.3
@@ -21508,7 +21486,7 @@ snapshots:
       '@noble/hashes': 1.8.0
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
-      abitype: 1.2.3(typescript@5.9.3)(zod@4.6.7)
+      abitype: 1.3.0(typescript@5.9.3)(zod@4.6.7)
       eventemitter3: 5.0.1
     optionalDependencies:
       typescript: 5.9.3
@@ -21523,7 +21501,7 @@ snapshots:
       '@noble/hashes': 1.8.0
       '@scure/bip32': 1.7.0
       '@scure/bip39': 1.6.0
-      abitype: 1.2.3(typescript@5.9.3)(zod@4.6.7)
+      abitype: 1.3.0(typescript@5.9.3)(zod@4.6.7)
       eventemitter3: 5.0.1
     optionalDependencies:
       typescript: 5.9.3
