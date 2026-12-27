@@ -276,7 +276,7 @@ export function HomeWalletOverview({
   const [swapChartSelection, setSwapChartSelection] = useState<WalletChartSelection | null>(null);
   const [swapKeyboardVisible, setSwapKeyboardVisible] = useState(false);
   const [formEntry, setFormEntry] = useState<"amount" | "recipient" | null>(null);
-  const entry = mode === "send" ? formEntry : mode === "swap" && swapKeyboardVisible ? "amount" : null;
+  const entry = mode === "send" || mode === "move" ? formEntry : mode === "swap" && swapKeyboardVisible ? "amount" : null;
   const entering = entry === "amount";
   const [dismissPicker, setDismissPicker] = useState<(() => void) | null>(null);
   const registerDismiss = useCallback((close: (() => void) | null) => setDismissPicker(() => close), []);
@@ -386,6 +386,10 @@ export function HomeWalletOverview({
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (Keyboard.isVisible()) {
         Keyboard.dismiss();
+        return true;
+      }
+      if (mode === "move" && dismissPicker) {
+        dismissPicker();
         return true;
       }
       if (entering) {
@@ -792,7 +796,7 @@ export function HomeWalletOverview({
             ? {
                 expanded,
                 setExpanded,
-                amountForm: mode === "send",
+                amountForm: mode === "send" || mode === "move",
                 pulledHeight: pull ? 105 + pull : undefined,
                 measuredFit,
               }
@@ -804,6 +808,7 @@ export function HomeWalletOverview({
         recipient={entry === "recipient"}
         searching={searching}
         dismissEntry={() => {
+          if (mode === "move" && dismissPicker) return dismissPicker();
           amountFieldRef.current?.blur();
           setFormEntry(null);
           setSwapKeyboardVisible(false);
@@ -813,7 +818,7 @@ export function HomeWalletOverview({
           mode ? `${mode[0].toUpperCase()}${mode.slice(1)}` : (selectedHolding?.symbol ?? "Wallet actions")
         }
         onDismiss={() => {
-          if (mode === "swap" && dismissPicker) {
+          if ((mode === "swap" || mode === "move") && dismissPicker) {
             if (Keyboard.isVisible()) Keyboard.dismiss();
             else dismissPicker();
             return;
@@ -823,7 +828,7 @@ export function HomeWalletOverview({
             setSelectedHoldingKey(null);
           }
         }}
-        locked={tradeBusy && !(mode === "swap" && dismissPicker)}
+        locked={tradeBusy && !((mode === "swap" || mode === "move") && dismissPicker)}
         keyboardHandledByParent
         above={
           mode === "swap" ? (
@@ -884,6 +889,10 @@ export function HomeWalletOverview({
         ) : mode === "move" ? (
           <MovePanel
             key={moveHandoff}
+            active={active}
+            hidden={hidden}
+            onEntryChange={setFormEntry}
+            onPickerDismiss={registerDismiss}
             solanaAddress={chainAddress("solana")}
             evmAddress={summaryEvm}
             onConnect={onConnect}
