@@ -549,6 +549,7 @@ export function useHoldings(props: Props) {
                   </View>
                 </Pressable>
                 <Pressable
+                  key={allocation.pressKey(id)}
                   accessibilityRole="button"
                   {...(pin || {})}
                   disabled={!pin}

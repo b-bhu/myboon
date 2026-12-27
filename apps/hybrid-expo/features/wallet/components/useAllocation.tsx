@@ -47,6 +47,14 @@ export function useAllocation({ scope, segments, hidden, active, reset, loading 
     }
   }, [scope, active, reset, hidden, loading, pin, pinned]);
 
+  // RN Pressability delivers a pending release to the latest props of a
+  // surviving Pressable. Replace only the touch target when its geometry,
+  // value or identity changes. The pin and the rest of the row retain source identity.
+  function pressKey(id: string) {
+    const segment = segments.get(id);
+    return JSON.stringify([scope, visible, width, id, segment?.value, segment?.index, segment?.start, segment?.end]);
+  }
+
   function toggle(id: string) {
     if (!visible || !isCurrent() || !segments.has(id)) return;
     setPin((previous) => previous?.id === id && previous.scope === scope ? null : { scope, id });
@@ -93,7 +101,7 @@ export function useAllocation({ scope, segments, hidden, active, reset, loading 
     >
       {list.map(({ id, name, share, color, start: left, end }) => (
         <Pressable
-          key={id}
+          key={pressKey(id)}
           accessibilityRole="button"
           accessibilityLabel={name + ' ' + share + ' of known value'}
           accessibilityState={{ selected: pinned === id }}
@@ -136,7 +144,7 @@ export function useAllocation({ scope, segments, hidden, active, reset, loading 
   return {
     bar,
     isCurrent,
-    allocation: { segments, focus, pinned, toggle },
+    allocation: { segments, focus, pinned, toggle, pressKey },
     clearPin,
   };
 }

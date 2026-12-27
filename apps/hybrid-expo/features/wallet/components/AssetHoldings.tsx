@@ -3,7 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 import type { Holding, WalletSummary } from '@myboon/shared/wallet-summary';
 import type { WalletProfileLauncher } from '@/features/perps/profile/launcher';
 import type { WalletProtocolId } from '../wallet.types';
-import { valueTarget, type Allocation } from './holding-allocation';
+import { residualId, valueTarget, type Allocation } from './holding-allocation';
 import type { assetOwnership } from '../asset-ownership';
 import type { PoolDetailStatus } from '../app-view/useMeteoraPoolsMeta';
 import { Link, h, usd } from '../app-view/HoldingCards';
@@ -32,7 +32,7 @@ type Props = {
 
 function ResidualValue({ allocation, id, label, note, live }: {
   allocation?: Allocation;
-  id: WalletProtocolId;
+  id: string;
   label: string;
   note?: boolean;
   live?: boolean;
@@ -42,6 +42,7 @@ function ResidualValue({ allocation, id, label, note, live }: {
   const tint = segment && allocation?.focus === id ? segment.color : null;
   return (
     <Pressable
+      key={allocation?.pressKey(id)}
       accessibilityRole="button"
       {...pin}
       disabled={!pin}
@@ -71,12 +72,14 @@ export function AssetHoldings({
 }: Props) {
   const loading = refreshing.size > 0;
   const visible = hidden ? undefined : allocation;
-  function highlight(id: WalletProtocolId) {
+  function highlight(id: string) {
     const tone = visible?.segments.get(id)?.color;
     return tone && visible?.focus === id ? { backgroundColor: tone + '22', borderRadius: 12 } : undefined;
   }
   const positionResiduals =
-    model?.residuals.filter((residual) => residual.id === 'phoenix' || residual.id === 'polymarket') ?? [];
+    model?.residuals
+      .filter((row) => row.id === 'phoenix' || row.id === 'polymarket')
+      .map((row) => ({ ...row, key: residualId(model, row.id) })) ?? [];
   const pool = !hidden && poolDetails && model?.residuals.find((row) => row.id === 'meteora');
   const otherResiduals = model?.residuals.filter(
     (row) => row !== pool && row.id !== 'phoenix' && row.id !== 'polymarket',
@@ -107,7 +110,7 @@ export function AssetHoldings({
         <View accessibilityRole="summary" accessibilityLabel="Open positions" style={{ gap: 5 }}>
           <Text style={h.label}>Open positions</Text>
           {positionResiduals.map((residual) => (
-            <View key={residual.id} style={[h.row, highlight(residual.id)]}>
+            <View key={residual.key} style={[h.row, highlight(residual.key)]}>
               {residual.id === 'phoenix' ? (
                 <Pressable
                   ref={profile.asset}
@@ -125,7 +128,7 @@ export function AssetHoldings({
                   {sourceLabel[residual.id] + ' · ' + residual.reason + ' ↗'}
                 </Link>
               )}
-              <ResidualValue allocation={visible} id={residual.id} label={hidden ? '••••' : usd(residual.usd)} />
+              <ResidualValue allocation={visible} id={residual.key} label={hidden ? '••••' : usd(residual.usd)} />
             </View>
           ))}
         </View>

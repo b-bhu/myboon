@@ -127,6 +127,7 @@ function TokenRow({
           <Text style={s.note}>…</Text>
         ))}
       <Pressable
+        key={allocation?.pressKey(item.assetKey)}
         accessibilityRole="button"
         {...(pin || { onPress: showDetails })}
         style={{ alignItems: 'flex-end', justifyContent: 'center', minHeight: 44, minWidth: 44, maxWidth: '36%' }}
@@ -164,6 +165,7 @@ function PageControl({ id, label, allocation, onPress }: {
     <View style={[s.row, allocation?.focus === id && { backgroundColor: segment.color + '22', borderRadius: 12 }]}>
       <View style={{ flex: 1 }}>{action}</View>
       <Pressable
+        key={allocation?.pressKey(id)}
         accessibilityRole="button"
         {...pin}
         style={{ minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'flex-end' }}

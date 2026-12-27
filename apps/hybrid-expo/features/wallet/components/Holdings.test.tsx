@@ -570,6 +570,85 @@ test('allocation retires unavailable marks, keeps stale ones and restores pins a
   act(() => tree.unmount());
 });
 
+test('allocation retires pins in both directions when position components replace whole account equity', () => {
+  const summary = allocationFixture(25, 0);
+  summary.apps.polymarket = {
+    status: 'ok', valueUsd: 75,
+    summary: { cashUsd: 60, openPositionsValueUsd: 15, readyToCollectUsd: 0, openPositionCount: 1, totalPnlUsd: 0 },
+  };
+  const failed = structuredClone(summary);
+  failed.apps.polymarket = { status: 'unavailable', valueUsd: null, summary: null };
+  const stale = scopedRead(failed, mapWalletSummaryApps(summary));
+  const { tree, update, clear } = load(assetOwnership, undefined, true).mount(scopedRead(summary));
+  const a = controls(tree);
+  a.press('By asset');
+  const split = 'Polymarket · Outcomes and winnings 15.0% of known value';
+  const whole = 'Polymarket · Account equity 75.0% of known value';
+  a.press(split);
+  assert.equal(a.selected().length, 2);
+  const repriced = structuredClone(summary);
+  repriced.apps.polymarket.valueUsd = 100;
+  repriced.apps.polymarket.summary!.openPositionsValueUsd = 40;
+  update(scopedRead(repriced));
+  assert.equal(a.selected()[0].props.accessibilityLabel, 'Polymarket · Outcomes and winnings 32.0% of known value');
+  update(stale);
+  assert.ok(a.labels().includes(whole));
+  assert.equal(a.selected().length, 0);
+  assert.equal(clear(), undefined);
+  assert.equal(a.style(0).opacity, 1);
+  a.press('Polymarket · Account equity, $75.00, 75.0% of known value');
+  update({ ...stale, loading: true });
+  assert.equal(a.selected().length, 2);
+  // The ownership model reports a whole account when no cash can split out.
+  const noCash = structuredClone(summary);
+  noCash.apps.polymarket.summary!.cashUsd = 0;
+  noCash.apps.polymarket.summary!.openPositionsValueUsd = 75;
+  update(scopedRead(noCash));
+  assert.equal(a.selected()[0].props.accessibilityLabel, whole);
+  update(scopedRead(summary));
+  assert.ok(a.labels().includes(split));
+  assert.equal(a.selected().length, 0);
+  assert.equal(clear(), undefined);
+  update(stale);
+  assert.equal(a.selected().length, 0);
+  act(() => tree.unmount());
+});
+
+test('allocation cancels a mounted segment or row press when resizing, reordering or repricing before release', () => {
+  for (const kind of ['segment', 'value']) {
+    for (const change of ['resize', 'reorder', 'reprice']) {
+      const { tree, update, clear } = load().mount(scopedRead(allocationFixture()));
+      const a = controls(tree);
+      a.measure(320);
+      const prefix = kind === 'segment' ? 'Solana ' : 'Explore Solana,';
+      const find = () => tree.root.find(node =>
+        String(node.type) === 'Pressable' && node.props.accessibilityLabel?.startsWith(prefix),
+      );
+      const original = find();
+      const down = { nativeEvent: { pageX: 292, pageY: 100, locationX: 52 } };
+      act(() => {
+        if (kind === 'segment') a.bar().onStartShouldSetResponderCapture(down);
+        original.props.onPressIn?.(down);
+      });
+      update(scopedRead(allocationFixture()));
+      assert.equal(original === find(), true, 'an unrelated render keeps the pressable');
+      if (change === 'resize') a.measure(480);
+      else if (change === 'reprice') update(scopedRead(allocationFixture(50, 150)));
+      else update(scopedRead(allocationFixture(90, 10)));
+      // RN Pressability reconfigures a surviving pressable with its latest props on release.
+      // Unmounting instead cancels its responder and pending long-press timer.
+      const current = find();
+      if (original === current) act(() => current.props.onPress(down));
+      assert.equal(clear(), undefined);
+      assert.equal(a.selected().length, 0);
+      assert.equal(current === original, false);
+      act(() => current.props.onPress());
+      assert.equal(a.selected().length, 2, 'direct accessibility activation still works');
+      act(() => tree.unmount());
+    }
+  }
+});
+
 test('allocation ignores delayed layout, hold, release, press and clear after resize, masking, lens or owner change', () => {
   const data = scopedRead(allocationFixture());
   const { tree, update, clear, calls } = load().mount(data);

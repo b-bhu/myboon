@@ -57,11 +57,12 @@ export function tokenPage(items: Holding[], { dust, count }: AssetPage) {
 }
 
 type Mark = { id: string; name: string; color: string; value: number };
-export type Segment = Mark & { start: number; end: number; share: string };
+export type Segment = Mark & { index: number; start: number; end: number; share: string };
 export type Allocation = {
   focus: string | null;
   pinned: string | null;
   toggle: (id: string) => void;
+  pressKey: (id: string) => string;
   segments: ReadonlyMap<string, Segment>;
 };
 const positive = (value: number | null): value is number =>
@@ -76,7 +77,7 @@ function project(marks: Mark[]) {
     cumulative += mark.value;
     const percent = (mark.value / total) * 100;
     const share = percent < 0.05 ? '<0.1%' : percent.toFixed(1) + '%';
-    segments.set(mark.id, { ...mark, share, start, end: cumulative / total });
+    segments.set(mark.id, { ...mark, index: segments.size, share, start, end: cumulative / total });
   }
   return segments;
 }
@@ -85,6 +86,14 @@ export function protocolSegments(rows: { id: WalletProtocolId; value: number | n
   return project(rows.flatMap(({ id, value }) =>
     id !== 'pacifica' && positive(value) ? [{ id, name: names[id], color: colors[id], value }] : [],
   ));
+}
+
+// Splitting out cash changes what the remaining position represents, even
+// when the venue and its marked total are unchanged. Don't key on display copy.
+export function residualId(model: ReturnType<typeof assetOwnership> | null, id: WalletProtocolId) {
+  const split = (id === 'phoenix' || id === 'polymarket') &&
+    model?.assets.some((asset) => asset.sources.some((source) => source.id === id));
+  return split ? id + ':positions' : id;
 }
 
 export function assetSegments(model: ReturnType<typeof assetOwnership> | null, page: AssetPage) {
@@ -107,7 +116,7 @@ export function assetSegments(model: ReturnType<typeof assetOwnership> | null, p
   for (const { id, usd, reason } of model?.residuals ?? []) {
     if (id === 'pacifica' || !positive(usd)) continue;
     const color = id === 'meteora' ? '#ff995b' : colors[id];
-    marks.push({ id, name: names[id] + ' · ' + reason, value: usd, color });
+    marks.push({ id: residualId(model, id), name: names[id] + ' · ' + reason, value: usd, color });
   }
   return { tokens, segments: project(marks) };
 }

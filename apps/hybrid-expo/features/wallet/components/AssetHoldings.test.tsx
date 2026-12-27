@@ -210,6 +210,7 @@ function load(initial: Input = {}, protocol = false) {
       focus: null,
       pinned: null,
       toggle: (id: string) => pins.push(id),
+      pressKey: (id: string) => id,
     };
     const [selection, select] = React.useState<AssetSelection | null>(null);
     const panel = useTray({
