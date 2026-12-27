@@ -97,6 +97,9 @@ export function portfolioScope(
     if (id === 'pacifica' || !(id === 'polymarket' ? deposit : solana)) {
       sources[id] = { status: 'idle', valueUsd: null, resolvedAt: null, error: null, detail: null };
       if (apps) apps[id] = { status: 'not_connected', summary: null, valueUsd: null };
+    } else if (sources[id].valueUsd !== null && !Number.isFinite(sources[id].valueUsd)) {
+      sources[id] = { ...sources[id], valueUsd: null };
+      if (apps) Object.assign(apps, { [id]: { ...apps[id], valueUsd: null } });
     } else if (apps && mapped?.[id].status === 'stale') {
       // Retain the last value for display. The matching source stays stale and cannot fund actions.
       Object.assign(apps, {

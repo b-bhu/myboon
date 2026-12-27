@@ -19,7 +19,7 @@ import type { AppSummary, PolymarketSummary } from '@myboon/shared/wallet-summar
 import { polymarketValueUsd } from '@myboon/shared/wallet-summary'
 import { dataApiV2List } from '../../polymarket/read/data-api-v2.js'
 import { fetchCashUsd } from '../../polymarket/read/cash-balance.js'
-import { notConnectedApp, type WalletFetchContext, type WalletVenue } from '../service.js'
+import { APP_FAILED_ERROR, notConnectedApp, type WalletFetchContext, type WalletVenue } from '../service.js'
 
 export interface PolymarketVenueOptions {
   /** Polygon JSON-RPC endpoint for the cash read; create-app passes config.polygonRpcUrl. */
@@ -44,24 +44,16 @@ export function createPolymarketVenue(options: PolymarketVenueOptions = {}): Pol
           fetchCashUsd(evm, { rpcUrl: options.polygonRpcUrl ?? '', fetch: venueFetch, signal }),
           dataApiV2List(evm, { fetch: venueFetch, signal }),
         ])
-        return {
-          status: 'ok',
-          valueUsd: polymarketValueUsd({
-            cashUsd,
-            openPositionsValueUsd: held.openPositionsValueUsd,
-            readyToCollectUsd: held.readyToCollectUsd,
-          }),
-          summary: {
-            cashUsd,
-            openPositionsValueUsd: held.openPositionsValueUsd,
-            readyToCollectUsd: held.readyToCollectUsd,
-            totalPnlUsd: held.totalPnlUsd,
-            openPositionCount: held.openPositionCount,
-          },
-        }
+        const summary = { cashUsd, ...held }
+        const valueUsd = polymarketValueUsd(summary)
+        if (valueUsd !== null && valueUsd > Number.MAX_SAFE_INTEGER) throw new Error('Account value overflow')
+        return { status: 'ok', valueUsd, summary }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        return { status: 'unavailable', valueUsd: null, summary: null, error: message }
+        // Transport and validation messages can contain the owner or raw data.
+        const reason = error instanceof Error && /^data-api HTTP [45]\d{2}$/.test(error.message)
+          ? error.message
+          : APP_FAILED_ERROR
+        return { status: 'unavailable', valueUsd: null, summary: null, error: reason }
       }
     },
   } satisfies PolymarketVenue

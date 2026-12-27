@@ -1,3 +1,4 @@
+import { SOL_MINT } from '../latest-updates/identity.js'
 import { SPOT_API_BASE_URL, SPOT_CACHE_POLICY } from './config.js'
 import { assertSolanaAddress } from './data-validation.js'
 import { SpotClientError } from './errors.js'
@@ -7,6 +8,7 @@ import type {
   SpotResult,
   SpotTokenBalance,
   SpotWalletBalances,
+  SwapBalances,
 } from './types.js'
 
 interface CachePolicy {
@@ -37,6 +39,44 @@ interface RawSpotWalletBalances {
   wallet: string
   totalValueUsd: number | null
   tokens: RawSpotTokenBalance[]
+}
+
+type RawSwapBalance = RawSpotTokenBalance & { kind: 'native' | 'spl' }
+
+const nullableText = (value: unknown) => value === null || typeof value === 'string'
+const nullableUsd = (value: unknown) =>
+  value === null || (typeof value === 'number' && Number.isFinite(value) && value >= 0)
+
+/** Swap's amount parser supports 0–18 decimals. Display numbers are never the source of atomic units. */
+export function isSwapBalanceRow(value: unknown): value is RawSwapBalance {
+  if (!value || typeof value !== 'object') return false
+  const row = value as RawSwapBalance
+  if (typeof row.mint !== 'string' || row.mint.length > 44) return false
+  try {
+    assertSolanaAddress(row.mint, 'mint')
+  } catch {
+    return false
+  }
+  return (row.mint === SOL_MINT ? row.kind === 'native' && row.decimals === 9 : row.kind === 'spl') &&
+    Number.isInteger(row.decimals) && row.decimals >= 0 && row.decimals <= 18 &&
+    typeof row.amount === 'string' && /^[1-9]\d{0,19}$/.test(row.amount) &&
+    BigInt(row.amount) <= 18_446_744_073_709_551_615n &&
+    row.uiAmount === Number(row.amount) / 10 ** row.decimals &&
+    nullableText(row.symbol) && nullableText(row.name) && nullableText(row.icon) &&
+    nullableUsd(row.priceUsd) && nullableUsd(row.valueUsd)
+}
+
+function normalizeSwapBalances(raw: unknown, wallet: string): SwapBalances {
+  const result = raw as { wallet?: unknown; tokens?: unknown }
+  const invalid = () => new SpotClientError('UPSTREAM_RESPONSE_INVALID', 'Invalid Swap balances')
+  if (result?.wallet !== wallet || !Array.isArray(result.tokens)) throw invalid()
+  const seen = new Set<string>()
+  const tokens = result.tokens.map((row: unknown) => {
+    if (!isSwapBalanceRow(row) || seen.has(row.mint)) throw invalid()
+    seen.add(row.mint)
+    return { ...normalizeToken(row), kind: row.kind }
+  })
+  return { wallet, tokens }
 }
 
 function normalizeToken(raw: RawSpotTokenBalance): SpotTokenBalance {
@@ -90,6 +130,7 @@ export class SpotDataApiClient {
 
   clearCache(): void {
     this.cache.clear()
+    this.inFlight.clear()
   }
 
   /** All token balances for the wallet, each priced in USD. */
@@ -103,6 +144,16 @@ export class SpotDataApiClient {
       data: normalizeWalletBalances(result.data),
       freshness: result.freshness,
     }
+  }
+
+  /** Exact, owner-bound units for Swap. A legacy 404 cannot mean a funded wallet is empty. */
+  async getSwapBalances(walletAddress: string): Promise<SpotResult<SwapBalances>> {
+    assertSolanaAddress(walletAddress, 'walletAddress')
+    return this.request<SwapBalances>(
+      `/spot/${encodeURIComponent(walletAddress)}/swap-balances`,
+      SPOT_CACHE_POLICY.balances,
+      (raw) => normalizeSwapBalances(raw, walletAddress),
+    )
   }
 
   /** Balance for a single mint held by the wallet (null if not held). */
@@ -122,7 +173,11 @@ export class SpotDataApiClient {
     }
   }
 
-  private async request<T>(path: string, policy: CachePolicy): Promise<SpotResult<T>> {
+  private async request<T>(
+    path: string,
+    policy: CachePolicy,
+    decode: (raw: unknown) => T = (raw) => raw as T,
+  ): Promise<SpotResult<T>> {
     const url = `${this.baseUrl}${path}`
     const now = Date.now()
     const cached = this.cache.get(url)
@@ -143,8 +198,11 @@ export class SpotDataApiClient {
       }
     }
 
-    const request = this.fetchWithRetry<T>(url)
+    const request: Promise<T> = this.fetchWithRetry<unknown>(url)
+      .then(decode)
       .then((value) => {
+        // A forced refresh may have retired this request while it was in flight.
+        if (this.inFlight.get(url) !== request) return value
         const fetchedAt = Date.now()
         this.cache.set(url, {
           value,
@@ -154,7 +212,9 @@ export class SpotDataApiClient {
         })
         return value
       })
-      .finally(() => this.inFlight.delete(url))
+      .finally(() => {
+        if (this.inFlight.get(url) === request) this.inFlight.delete(url)
+      })
 
     this.inFlight.set(url, request)
 

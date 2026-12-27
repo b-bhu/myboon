@@ -126,3 +126,117 @@ describe('balance coverage', () => {
     assert.equal(result.partial, true);
   });
 });
+
+describe('scoped portfolio evidence', () => {
+  const holdings: WalletHoldings = { asOf: 'invalid', items: [], gaps: [], partial: false };
+  const base = () => {
+    const summary = structuredClone(walletSummaryFixture);
+    summary.apps.spot = { status: 'ok', valueUsd: 0, summary: { tokens: [], tokenCount: 0 } };
+    summary.apps.meteora = { status: 'ok', valueUsd: 0,
+      summary: { ...summary.apps.meteora.summary!, pools: [], poolCount: 0, totalPools: 0 } };
+    summary.apps.phoenix = { status: 'ok', valueUsd: 0,
+      summary: { ...summary.apps.phoenix.summary!, positions: [], positionCount: 0 } };
+    return summary;
+  };
+  const scoped = (summary: typeof walletSummaryFixture) => {
+    const mapped = mapWalletSummaryApps(summary);
+    return portfolioScope(summary.solana, null, summary, walletSourcesFromSummary(mapped, 'idle'), mapped);
+  };
+  it('separates actual inventory gaps from public enrichment, even with an empty zero', () => {
+    const { totals, sources } = scoped(base());
+    const result = (gaps: string[]) => balanceCoverage(totals.totalUsd, sources, { ...holdings, partial: true, gaps });
+    for (const gap of [
+      'Market enrichment unavailable', 'Market page unavailable', 'Market page limit reached',
+      'Some holdings have no public asset mapping', 'Some market changes are unavailable or stale',
+      'Provider quantity differs from confirmed holdings',
+    ]) {
+      assert.equal(result([gap]).value, 0);
+      assert.equal(result([gap]).partial, false);
+    }
+    for (const gap of ['Spot page limit reached', 'Unconfirmed holding identity or quantity',
+      'Duplicate holding excluded', 'Unrecognized upstream problem']) {
+      assert.equal(result(['Market page unavailable', gap]).partial, true);
+    }
+    assert.equal(result([]).partial, true);
+    assert.equal(balanceCoverage(0, sources).partial, true);
+    assert.equal(balanceCoverage(0, sources, holdings, { detailError: 'offline' }).partial, true);
+  });
+  it('distinguishes a zero mark, zero-valued position and wholly unmarked holdings through the real mapper', () => {
+    const summary = base();
+    const token = { ...walletSummaryFixture.apps.spot.summary!.tokens[0], balance: 0.5, valueUsd: null, priceUsd: null };
+    summary.apps.spot.summary = { tokenCount: 1, tokens: [token] };
+    const check = (valueUsd: string | null) => {
+      const p = scoped(summary);
+      return balanceCoverage(p.totals.totalUsd, p.sources, {
+        ...holdings, items: [{ assetKey: 'solana:spl:' + token.mint, kind: 'spl', mint: token.mint, symbol: token.symbol,
+          decimals: 6, quantityRaw: '500000', valueUsd, priceUsd: valueUsd, move24hPct: null,
+          quoteAt: null, freshness: 'stale', source: 'Helius' }],
+      }, { summary: p.summary });
+    };
+    assert.equal(check(null).value, null);
+    assert.equal(check(null).hasUnpriced, true);
+    summary.apps.phoenix.summary!.positionCount = 1;
+    assert.equal(check(null).value, 0);
+    summary.apps.phoenix.summary!.positionCount = 0;
+    summary.apps.spot.summary.tokens[0] = { ...token, valueUsd: 0, priceUsd: 0 };
+    assert.equal(check('0').value, 0);
+    assert.equal(check('0').partial, false);
+    assert.equal(check('0').staleLabel, '');
+    summary.apps.spot.summary.tokens[0].balance = null;
+    assert.equal(check('0').partial, true);
+    summary.apps.spot.summary.tokens[0].balance = token.balance;
+    summary.apps.phoenix.valueUsd = -12;
+    summary.apps.meteora.valueUsd = Number.NaN;
+    assert.equal(check('0').value, -12);
+    assert.equal(check('0').partial, true);
+    summary.apps.meteora.valueUsd = 12;
+    assert.equal(check('0').value, 0);
+  });
+  it('checks one exact quantity per mint, including native and wrapped SOL with the same mint', () => {
+    const summary = base();
+    const x = { ...walletSummaryFixture.apps.spot.summary!.tokens[0], balance: 5, valueUsd: 10 };
+    const native: WalletHoldings['items'][number] = {
+      assetKey: 'solana:native:' + x.mint, kind: 'native', mint: x.mint, symbol: x.symbol,
+      decimals: 9, quantityRaw: '5000000000', valueUsd: '10', priceUsd: '2', move24hPct: null,
+      quoteAt: null, freshness: 'missing', source: 'Helius',
+    };
+    const wrapped = { ...native, assetKey: 'solana:spl:' + x.mint, kind: 'spl' as const, quantityRaw: '1' };
+    const dust = { ...x, balance: 1e-9 };
+    const check = (tokens: typeof x[], ...items: typeof native[]) => {
+      summary.apps.spot = { status: 'ok', valueUsd: 10, summary: { tokenCount: tokens.length, tokens } };
+      const p = scoped(summary);
+      return balanceCoverage(p.totals.totalUsd, p.sources, { ...holdings, items }, { summary: p.summary });
+    };
+    assert.equal(check([x], native).partial, false);
+    assert.equal(check([x, dust], wrapped, native).partial, false);
+    assert.equal(check([x, x], native, { ...wrapped, quantityRaw: native.quantityRaw }).partial, false);
+    assert.equal(check([x, x], native, native).partial, true);
+    assert.equal(check([x], { ...wrapped, quantityRaw: '5', decimals: 0 }).partial, false);
+    assert.equal(check([x, x], native, { ...wrapped, mint: 'Y', assetKey: 'solana:spl:Y' }).partial, true);
+    assert.equal(check([x, x], native, wrapped).partial, true);
+    for (const quantityRaw of ['20', '', '-1', '5.0', ' 5', '5e0', undefined]) {
+      const result = check([x], { ...wrapped, quantityRaw: quantityRaw as string, decimals: 0, valueUsd: '40' });
+      assert.equal(result.partial, true, String(quantityRaw));
+      assert.equal(result.value, 10);
+    }
+    assert.equal(check([{ ...x, balance: 9007199254740992 }], {
+      ...wrapped, decimals: 0, quantityRaw: '9007199254740993',
+    }).partial, true);
+  });
+  it('dates retained zero only by contributing summary times and omits uncertain timestamps', () => {
+    const { sources } = scoped(base());
+    sources.meteora.status = 'stale';
+    sources.phoenix.status = 'stale';
+    sources.meteora.resolvedAt = now;
+    sources.phoenix.resolvedAt = now - 86400000;
+    const check = () => balanceCoverage(0, sources, holdings, { detailError: 'offline' });
+    assert.equal(check().value, 0);
+    assert.equal(check().staleLabel, 'Stale · ' + new Date(now - 86400000).toLocaleString());
+    for (const bad of [0, -1, NaN, 1e99, null]) {
+      sources.phoenix.resolvedAt = bad;
+      assert.equal(check().staleLabel, 'Stale');
+    }
+    sources.phoenix.valueUsd = null;
+    assert.equal(check().staleLabel, 'Stale · ' + new Date(now).toLocaleString());
+  });
+});

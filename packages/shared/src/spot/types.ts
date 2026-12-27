@@ -30,6 +30,15 @@ export interface SpotTokenBalance {
   valueUsd: number | null
 }
 
+export interface SwapBalance extends SpotTokenBalance {
+  kind: 'native' | 'spl'
+}
+
+export interface SwapBalances {
+  wallet: string
+  tokens: SwapBalance[]
+}
+
 export interface SpotWalletBalances {
   wallet: string
   totalValueUsd: number | null

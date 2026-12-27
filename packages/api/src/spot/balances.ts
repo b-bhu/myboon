@@ -1,3 +1,5 @@
+import { isSwapBalanceRow } from '@myboon/shared/spot'
+
 // Helius DAS API (getAssetsByOwner) — same JSON-RPC endpoint as HELIUS_RPC_URL
 // used elsewhere in this repo. The Helius key is
 // metered/paid, unlike the free public RPC Meteora/Pacifica fall back to, so
@@ -21,6 +23,7 @@ interface HeliusTokenInfo {
 interface HeliusAsset {
   id: string
   interface?: string
+  ownership?: { owner?: string }
   content?: {
     metadata?: { name?: string; symbol?: string }
     links?: { image?: string }
@@ -30,6 +33,10 @@ interface HeliusAsset {
 
 interface HeliusGetAssetsByOwnerResult {
   items?: HeliusAsset[]
+  total?: number
+  page?: number
+  limit?: number
+  errors?: unknown[]
   nativeBalance?: {
     lamports?: number
     price_per_sol?: number
@@ -41,11 +48,14 @@ interface HeliusGetAssetsByOwnerResult {
 // Helius emits integer balances as JSON numbers. Capture original digits before
 // the JS number conversion loses precision, keeping the existing wire response.
 const preciseAmounts = new WeakMap<object,string>()
+// A fractional/exponential JSON literal may round to an apparently safe integer.
+const invalidUnits = new WeakSet<object>()
 export function balanceRaw(row:SpotTokenBalance) {
   return preciseAmounts.get(row) ?? (Number.isSafeInteger(Number(row.amount)) ? row.amount : null)
 }
 function rememberOrigin(row:SpotTokenBalance,kind:'native'|'spl',source?:object){
   origins.set(row,kind)
+  if (source && invalidUnits.has(source)) invalidUnits.add(row)
   const raw=source && preciseAmounts.get(source)
   if(raw)preciseAmounts.set(row,raw)
 }
@@ -73,6 +83,34 @@ export interface SpotWalletBalances {
   wallet: string
   totalValueUsd: number | null
   tokens: SpotTokenBalance[]
+}
+
+// Only a complete DAS page can back an actionable read. Keep this evidence
+// off the legacy wire, including duplicates rejected before row conversion.
+const swapPages = new WeakMap<SpotWalletBalances, Set<string>>()
+
+// A full first page is still useful to legacy readers within the TTL,
+// but cannot establish that the spendable token list is complete.
+function pageCoverage(result: HeliusGetAssetsByOwnerResult): 'complete' | 'limited' | 'invalid' {
+  const { items, page, limit = 1000, total, errors } = result
+  if (!Array.isArray(items) || (page !== undefined && page !== 1) ||
+      !Number.isInteger(limit) || limit < 1 || limit > 1000 || items.length > limit ||
+      (total !== undefined && (!Number.isInteger(total) || total < items.length)) ||
+      (errors !== undefined && (!Array.isArray(errors) || errors.length > 0))) return 'invalid'
+  if (items.length === limit) return 'limited'
+  return total === undefined || total === items.length ? 'complete' : 'invalid'
+}
+
+export function swapBalances(wallet: string, balances: SpotWalletBalances) {
+  const excluded = swapPages.get(balances)
+  if (!excluded || balances.wallet !== wallet) throw new Error('Unverified Swap balance page')
+  const tokens = balances.tokens.flatMap((token) => {
+    if (excluded.has(token.mint) || invalidUnits.has(token)) return []
+    const row = { ...token, kind: balanceOrigin(token), amount: balanceRaw(token) }
+    // The wrapped SPL mint aliases the native route. Only nativeBalance can fund it.
+    return isSwapBalanceRow(row) ? [row] : []
+  })
+  return { wallet, tokens }
 }
 
 const NATIVE_SOL_MINT = 'So11111111111111111111111111111111111111112'
@@ -143,6 +181,7 @@ export interface SpotBalances {
 
 export function createSpotBalances(options: SpotBalancesOptions = {}): SpotBalances {
   const heliusRpcUrl = options.heliusRpcUrl || ''
+  const inFlight = new Map<string, Promise<SpotWalletBalances>>()
   const balancesCache = new Map<string, { data: SpotWalletBalances; expiresAt: number }>()
 
   async function heliusRpc<T>(method: string, params: unknown): Promise<T> {
@@ -159,8 +198,12 @@ export function createSpotBalances(options: SpotBalancesOptions = {}): SpotBalan
     }
 
     const json = JSON.parse(await res.text(),function(this:object,key:string,value:unknown,context?:{source?:string}){
-      if((key==='balance'||key==='lamports') && context?.source && /^\d{1,20}$/.test(context.source)){
-        preciseAmounts.set(this,context.source)
+      if (key === 'balance' || key === 'lamports') {
+        if (preciseAmounts.has(this) || (context?.source && !/^\d{1,20}$/.test(context.source))) {
+          invalidUnits.add(this)
+        } else if (context?.source) {
+          preciseAmounts.set(this, context.source)
+        }
       }
       return value
     }) as { result?: T; error?: { message?: string } }
@@ -174,6 +217,14 @@ export function createSpotBalances(options: SpotBalancesOptions = {}): SpotBalan
     const now = Date.now()
     if (cached && cached.expiresAt > now) return cached.data
 
+    const pending = inFlight.get(wallet)
+    if (pending) return pending
+    const request = loadWalletBalances(wallet, now).finally(() => inFlight.delete(wallet))
+    inFlight.set(wallet, request)
+    return request
+  }
+
+  async function loadWalletBalances(wallet: string, now: number): Promise<SpotWalletBalances> {
     const result = await heliusRpc<HeliusGetAssetsByOwnerResult>('getAssetsByOwner', {
       ownerAddress: wallet,
       page: 1,
@@ -189,8 +240,15 @@ export function createSpotBalances(options: SpotBalancesOptions = {}): SpotBalan
     const sol = nativeSolBalance(result)
     if (sol) { rememberOrigin(sol,'native',result.nativeBalance); tokens.push(sol) }
 
+    const seen = new Set<string>()
+    const excluded = new Set<string>()
     for (const asset of result.items ?? []) {
-      if (asset.interface !== 'FungibleToken' && asset.interface !== 'FungibleAsset') continue
+      if (asset?.interface !== 'FungibleToken' && asset?.interface !== 'FungibleAsset') continue
+      const owner = asset.ownership?.owner
+      if (asset.id !== NATIVE_SOL_MINT && (seen.has(asset.id) || (owner !== undefined && owner !== wallet))) {
+        excluded.add(asset.id)
+      }
+      seen.add(asset.id)
       const token = fungibleTokenBalance(asset)
       if (token) { rememberOrigin(token,'spl',asset.token_info); tokens.push(token) }
     }
@@ -206,7 +264,9 @@ export function createSpotBalances(options: SpotBalancesOptions = {}): SpotBalan
 
     const data: SpotWalletBalances = { wallet, totalValueUsd, tokens }
     if ((result.items?.length ?? 0) >= 1000) limitedPages.add(data)
-    balancesCache.set(wallet, { data, expiresAt: now + BALANCES_CACHE_TTL_MS })
+    const coverage = pageCoverage(result)
+    if (coverage === 'complete') swapPages.set(data, excluded)
+    if (coverage !== 'invalid') balancesCache.set(wallet, { data, expiresAt: now + BALANCES_CACHE_TTL_MS })
     return data
   }
 
