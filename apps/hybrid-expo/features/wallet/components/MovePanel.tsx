@@ -230,8 +230,18 @@ function MoveComposer({
     return { from: pre.from, to: pre.to };
   });
 
+  const [foreground, setForeground] = useState(
+    AppState.currentState !== 'background' && AppState.currentState !== 'inactive',
+  );
+  // A native press can arrive between a background event and React's next commit.
+  const visit = useRef(0);
+  const opening = visit.current;
+  const canRecover = useCallback(
+    () => active && foreground && opening === visit.current,
+    [active, foreground, opening],
+  );
   // The store outlives the editor. A saved or active run replaces the entire form.
-  const mover = useMoveRun({ solanaAddress, wallet, poly, newMoveOnly: profileEntry?.valid });
+  const mover = useMoveRun({ solanaAddress, wallet, poly, canRecover, newMoveOnly: profileEntry?.valid });
   const run = mover.run;
   const moveHeld = run !== null;
 
@@ -243,9 +253,6 @@ function MoveComposer({
   const [search, setSearch] = useState(false);
   const [paused, setPaused] = useState(false);
   const [route, setRoute] = useState(false);
-  const [foreground, setForeground] = useState(
-    AppState.currentState !== 'background' && AppState.currentState !== 'inactive',
-  );
   const [revision, bump] = useState(0);
   const liveIntent = useRef<{ key: string } | null>(null);
   const interrupt = useCallback(() => {
@@ -254,7 +261,10 @@ function MoveComposer({
   }, []);
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') interrupt();
+      if (state !== 'active') {
+        visit.current++;
+        interrupt();
+      }
       setForeground(state === 'active');
     });
     const hide = Keyboard.addListener('keyboardDidHide', () => setSearch(false));
@@ -686,11 +696,11 @@ function MoveComposer({
   // The Done phase resets to ready after 3 s, same as Swap; the timer lives
   // here, so returning to a done panel past its deadline dismisses at once.
   useEffect(() => {
-    if (mover.phase !== 'done') return;
+    if (mover.phase !== 'done' || mover.dismissal || !active || !foreground) return;
     const elapsed = mover.doneAt != null ? Date.now() - mover.doneAt : 0;
     const timer = setTimeout(mover.dismiss, Math.max(0, MOVE_DONE_RESET_MS - elapsed));
     return () => clearTimeout(timer);
-  }, [mover.phase, mover.doneAt, mover.dismiss]);
+  }, [mover.phase, mover.doneAt, mover.dismiss, mover.dismissal, active, foreground]);
 
   // The done → ready handover clears the typed amount (the reset rule).
   const previousPhase = useRef(mover.phase);

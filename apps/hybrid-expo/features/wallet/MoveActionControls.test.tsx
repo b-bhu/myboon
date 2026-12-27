@@ -73,7 +73,11 @@ function loadModule(file: string, imports: Record<string, unknown>, globals = {}
 
 function renderMovePanel(
   phoenixWithdrawable?: number,
-  integration?: { hook: unknown; store: unknown; recover: () => void; valid: () => boolean },
+  integration?: {
+    hook: unknown; store: unknown; recover: () => void; valid: () => boolean;
+    onBusyChange?: (busy: boolean) => void;
+    timer?: (callback: () => void) => void;
+  },
   withdraw = false,
   loadAccount = async () => accountRow(),
   displayed: number | null = 2.5,
@@ -352,7 +356,7 @@ function renderMovePanel(
       exports,
       React,
       require: form.load,
-      setTimeout,
+      setTimeout: integration?.timer ?? setTimeout,
       clearTimeout,
       requestAnimationFrame: (fn: () => void) => fn(),
     },
@@ -372,6 +376,7 @@ function renderMovePanel(
     }, []);
     const panel = React.createElement(MovePanel, {
       onPickerDismiss: register,
+      onBusyChange: integration?.onBusyChange,
       hidden: screen?.hidden,
       onEntryChange: setEntry,
       amountFieldRef: amountRef,
@@ -453,7 +458,10 @@ function renderMovePanel(
 
 // Real MovePanel + useMoveRun + move-run-store + storage parser. Only the
 // environment, disk, quoting and execution boundaries are synthetic.
-function profileHarness(records: unknown[]) {
+function profileHarness(records: unknown[], options: {
+  beforeWrite?: () => Promise<void>;
+  check?: () => Promise<string>;
+} = {}) {
   let disk = JSON.stringify(records);
   let writes = 0,
     recoveries = 0,
@@ -486,6 +494,7 @@ function profileHarness(records: unknown[]) {
       getItem: async () => disk,
       setItem: async (_: string, value: string) => {
         writes++;
+        await options.beforeWrite?.();
         disk = value;
       },
     },
@@ -493,6 +502,8 @@ function profileHarness(records: unknown[]) {
   const store = load('move-run-store', {
     './move-runs': persistence,
     './move-plan': planModule,
+    './move-errors': load('move-errors', {}),
+    './legs/polymarket': { checkPolymarketDeposit: options.check, depositSolanaToPolymarket: forbidden },
     './legs/perps': { withdrawFromPhoenix: forbidden, depositToPhoenix: forbidden },
   }) as typeof import('./move/move-run-store');
   const hook = load('useMoveRun', {
@@ -510,12 +521,128 @@ function profileHarness(records: unknown[]) {
   return {
     integration,
     store,
+    records: () => JSON.parse(disk) as planModule.MoveRun[],
     counts: () => [calls, writes, recoveries],
     save: (rows: unknown[]) => {
       disk = JSON.stringify(rows);
     },
   };
 }
+function stoppedMove() {
+  return {
+    solanaOwner: owner, id: 'stopped', createdAt: 900, amountUi: 10,
+    from: { kind: 'app', app: 'polymarket' },
+    to: { kind: 'token', token: { symbol: 'SOL', address: 'native', decimals: 9 } },
+    steps: [
+      { kind: 'withdraw', app: 'polymarket', name: 'Withdraw' },
+      { kind: 'swap', fromSymbol: 'USDC', toSymbol: 'SOL', name: 'Swap' },
+    ],
+    completed: 1, runningStep: 1, cancelledAt: 1, failedAt: null, unknownAt: null,
+    stepResults: ['tx', ''], heldAmountUi: 9.9, heldSymbol: 'USDC',
+  };
+}
+
+test('Wallet Back retains stopped work, failed dismissal recovers and stale controls have no authority', async () => {
+  const other = { ...stoppedMove(), solanaOwner: 'other', id: 'sibling' };
+  const busy: boolean[] = [];
+  let fail = true;
+  let release!: () => void;
+  const h = profileHarness([stoppedMove(), other], {
+    beforeWrite: async () => {
+      if (fail) throw Error('private disk message');
+      await new Promise<void>(resolve => { release = resolve; });
+    },
+  });
+  const open = () => renderMovePanel(undefined, {
+    ...h.integration, onBusyChange: value => busy.push(value),
+  }, false, undefined, 2.5, true);
+  let f = open();
+  const text = () => JSON.stringify(f.renderer.toJSON());
+  const dismiss = () => f.renderer.root.findByProps({ accessibilityLabel: 'Dismiss this move' }).props.onPress;
+  const retry = () => f.renderer.root.findByProps({ accessibilityLabel: 'Step 2 of 2 stopped Tap to retry step 2' }).props;
+  await act(async () => {});
+  assert.match(text(), /9\.9 USDC.*your Solana wallet.*You cancelled/);
+  assert.equal(busy.includes(true), false);
+  const old = dismiss();
+  act(() => f.renderer.unmount());
+  f = open();
+  await act(async () => {});
+  const priorSession = dismiss();
+  await act(async () => { f.wallet.sessionKey = 'reconnected'; f.rerender(); });
+  const priorOwner = dismiss();
+  await act(async () => { f.wallet.address = 'other'; f.rerender(); });
+  await act(async () => { old(); priorSession(); priorOwner(); });
+  assert.equal(h.store.moveRunSnapshot().run?.id, 'sibling');
+  const foreign = dismiss();
+  await act(async () => { f.wallet.address = owner; f.rerender(); });
+  const background = dismiss();
+  await act(async () => { f.form.host.AppState.change('background'); background(); });
+  await act(async () => { background(); dismiss(); });
+  await act(async () => { f.form.host.AppState.change('active'); });
+  await act(async () => { background(); foreign(); old(); priorSession(); priorOwner(); });
+  const beforeSwitch = dismiss();
+  await act(async () => { f.form.host.AppState.change('background'); f.form.host.AppState.change('active'); });
+  await act(async () => beforeSwitch());
+  assert.deepEqual(h.counts(), [0, 0, 0]);
+  let refreshed = 0;
+  f.summary.retry = () => { refreshed++; };
+  await act(async () => dismiss()());
+  assert.match(text(), /Could not dismiss this move/);
+  assert.doesNotMatch(text(), /private disk message/);
+  assert.equal(h.store.moveRunSnapshot().run?.id, 'stopped');
+  fail = false;
+  const remove = dismiss(), compete = retry().onPress;
+  await act(async () => { remove(); remove(); compete(); });
+  assert.equal(retry().accessibilityState.disabled, true);
+  assert.deepEqual(h.counts(), [0, 2, 0]);
+  await act(async () => { release(); });
+  assert.equal(h.store.moveRunSnapshot().phase, 'ready');
+  assert.deepEqual(h.records().map(row => row.id), ['sibling']);
+  assert.equal(refreshed, 1);
+  assert.deepEqual(h.counts(), [0, 2, 0]);
+  act(() => f.renderer.unmount());
+});
+
+test('Wallet binds status checks and the done reset to their displayed outcomes', async () => {
+  for (const outcome of ['failed', 'confirmed']) {
+    let checks = 0;
+    let timer: (() => void) | undefined;
+    const h = profileHarness([{
+      ...stoppedMove(), cancelledAt: null, unknownAt: 1, stepResults: ['swap', 'deposit'],
+      steps: [{ kind: 'swap', name: 'Swap' }, { kind: 'deposit', app: 'polymarket', name: 'Deposit' }],
+      to: { kind: 'app', app: 'polymarket' },
+    }], { check: async () => ++checks === 1 ? 'pending' : outcome });
+    const busy: boolean[] = [];
+    const f = renderMovePanel(undefined, {
+      ...h.integration, onBusyChange: value => busy.push(value), timer: callback => { timer = callback; },
+    }, false, undefined, 2.5, true);
+    await act(async () => {});
+    const check = f.renderer.root.findByProps({ accessibilityLabel: 'Step 2 of 2 · checking Tap to check again' }).props.onPress;
+    assert.equal(busy.at(-1), true);
+    await act(async () => { check(); check(); });
+    assert.equal(checks, 1);
+    assert.doesNotMatch(JSON.stringify(f.renderer.toJSON()), /Dismiss this move|Tap to retry/);
+    await act(async () => check());
+    assert.equal(busy.at(-1), false);
+    const phase = outcome === 'failed' ? 'failed' : 'done';
+    assert.equal(h.store.moveRunSnapshot().phase, phase);
+    await act(async () => check());
+    assert.equal(checks, 2);
+    assert.equal(h.store.moveRunSnapshot().phase, phase);
+    if (outcome === 'confirmed') {
+      assert.ok(timer);
+      await act(async () => timer!());
+      assert.equal(h.store.moveRunSnapshot().phase, 'ready');
+      h.save([{ ...stoppedMove(), id: 'replacement', solanaOwner: 'next' }]);
+      await act(async () => { f.wallet.address = 'next'; f.rerender(); });
+      await act(async () => timer!());
+      assert.equal(h.store.moveRunSnapshot().run?.id, 'replacement');
+    }
+    assert.equal(h.counts()[0], 0);
+    act(() => f.renderer.unmount());
+  }
+});
+
 test('Profile Deposit never adopts or retries a saved withdrawal at a step boundary or after failure', async () => {
   for (const [failedAt, cap] of [
     [undefined, 0],
