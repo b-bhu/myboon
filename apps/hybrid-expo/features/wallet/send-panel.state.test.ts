@@ -8,6 +8,8 @@ import {
   balanceText,
   rentLineText,
   sendAmountAtomic,
+  sendEquivalent,
+  sendShare,
   sendInputsLocked,
   sendAmountLabel,
   sendOffReason,
@@ -89,27 +91,37 @@ test('send balance: token units at 0.9999 are not dollars', () => {
   assert.equal(spotUsdcAtomic(summaryWithUsdc(0.1)), '100000');
 });
 
-// Issue #1120: why the slider is off, for the big line.
-test('send off reason: wallet, address and amount, then the balance rules', () => {
-  const base = { hasWallet: true, hasAddress: true, amountAtomic: '12500000', balanceAtomic: '20000000', loading: false };
+test('Send guides by amount, balance and recipient in that order', () => {
+  const base = {
+    hasWallet: true,
+    hasAddress: true,
+    amountAtomic: '12500000',
+    balanceAtomic: '20000000',
+    loading: false,
+  };
+  assert.equal(sendOffReason(base), null);
   assert.equal(sendOffReason({ ...base, hasWallet: false }), 'no-wallet');
-  assert.equal(sendOffReason({ ...base, hasAddress: false }), 'incomplete');
-  assert.equal(sendOffReason({ ...base, amountAtomic: null }), 'incomplete');
-  assert.equal(sendOffReason({ ...base, amountAtomic: '25000000' }), 'over-balance');
+  assert.equal(sendOffReason({ ...base, hasAddress: false }), 'no-recipient');
+  assert.equal(sendOffReason({ ...base, amountAtomic: null }), 'no-amount');
+  assert.equal(sendOffReason({ ...base, hasAddress: false, amountAtomic: '25000000' }), 'over-balance');
   assert.equal(sendOffReason({ ...base, amountAtomic: '1', balanceAtomic: '0' }), 'over-balance');
   assert.equal(sendOffReason({ ...base, balanceAtomic: null }), 'balance-unknown');
-  // While the summary is still loading, the balance reads as "enter" copy.
-  assert.equal(sendOffReason({ ...base, balanceAtomic: null, loading: true }), 'incomplete');
+  assert.equal(sendOffReason({ ...base, loading: true }), 'loading');
+  assert.equal(sendOffReason({ ...base, canSign: false }), 'signer');
 });
 
-test('send slider copy: each off reason, and the default', () => {
-  const base = { stage: 'idle' as const, ready: false, amount: '12.5', address: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU' };
-  assert.equal(sendSliderCopy({ ...base, offReason: 'no-wallet' }).strong, 'Connect a Solana wallet');
-  assert.equal(sendSliderCopy({ ...base, offReason: 'over-balance' }).strong, 'Not enough USDC');
-  assert.equal(sendSliderCopy({ ...base, offReason: 'balance-unknown' }).strong, 'Balance unavailable');
-  assert.equal(sendSliderCopy({ ...base, offReason: 'incomplete' }).strong, 'Enter an address and amount');
-  assert.equal(sendSliderCopy(base).strong, 'Enter an address and amount');
-  assert.equal(sendSliderCopy({ ...base, offReason: 'over-balance' }).small, 'Swipe to send');
+test('sizing and price stay independent, including exact Max and floor', () => {
+  const fixture = summaryWithUsdc(10.000001);
+  assert.equal(chipAmountText(spotUsdcAtomic(fixture)!, 50), '5');
+  assert.equal(chipAmountText(spotUsdcAtomic(fixture)!, 100), '10.000001');
+  assert.equal(sendEquivalent(fixture, '100000000'), '$99.99');
+  assert.equal(sendEquivalent(null, '1000000'), '—');
+  assert.equal(sendShare('1000000', '125280000').label, '<1%');
+  assert.equal(sendShare('9999999', '10000000').label, '>99%');
+  assert.equal(sendShare('100', '99').label, 'Over');
+  assert.equal(sendShare('10', '30').label, '≈33%');
+  assert.equal(sendShare('10', '30', 50).label, '50%');
+  assert.equal(sendShare('1', '0').label, '0%');
 });
 
 // Issue #1132: the balance after a confirmed send is the balance minus the amount, never below 0.
@@ -128,9 +140,15 @@ test('send balance pick: old cached balance ignored, different balance wins, no 
   // A failed refetch or no new answer keeps the local figure.
   assert.equal(pickSendBalance({ localAtomic: local, staleAtomics: stale, latestAtomic: null }), local);
   // A balance different from before the send replaces the local figure.
-  assert.equal(pickSendBalance({ localAtomic: local, staleAtomics: stale, latestAtomic: '5279500' }), '5279500');
+  assert.equal(
+    pickSendBalance({ localAtomic: local, staleAtomics: stale, latestAtomic: '5279500' }),
+    '5279500',
+  );
   // No local figure: the summary balance, or unknown.
-  assert.equal(pickSendBalance({ localAtomic: null, staleAtomics: stale, latestAtomic: '3000000' }), '3000000');
+  assert.equal(
+    pickSendBalance({ localAtomic: null, staleAtomics: stale, latestAtomic: '3000000' }),
+    '3000000',
+  );
   assert.equal(pickSendBalance({ localAtomic: null, staleAtomics: stale, latestAtomic: null }), null);
 });
 
@@ -144,7 +162,10 @@ test('send balance pick: two sends, the old balance stays ignored, the true new 
   // The cache answers L1 (the balance before send 2): also a known-stale value, ignored.
   assert.equal(pickSendBalance({ localAtomic: local, staleAtomics: stale, latestAtomic: '5279500' }), local);
   // The server answers the true new balance: it wins.
-  assert.equal(pickSendBalance({ localAtomic: local, staleAtomics: stale, latestAtomic: '4279500' }), '4279500');
+  assert.equal(
+    pickSendBalance({ localAtomic: local, staleAtomics: stale, latestAtomic: '4279500' }),
+    '4279500',
+  );
 });
 
 test('send amount text: digits and one point, six decimals at most', () => {
@@ -155,26 +176,31 @@ test('send amount text: digits and one point, six decimals at most', () => {
   assert.equal(sanitizeAmountText(''), '');
 });
 
-// Issue #825: slider copy for every state, wording from the frames.
-test('send slider copy: off, ready, pending, done, failed', () => {
-  const base = { ready: true, amount: '12.5', address: '7xKXtgAbcdefghijkmnopqrstuvwxyz123TZRuJosgAsU' };
-  assert.deepEqual(sendSliderCopy({ ...base, ready: false, stage: 'idle' }), {
-    small: 'Swipe to send',
-    strong: 'Enter an address and amount',
-  });
+test('one primary area for entry, hold, check and receipt', () => {
+  const base = {
+    amount: '12.5',
+    address: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU',
+    detail: 'Solana only',
+    offReason: null,
+  };
+  assert.equal(sendSliderCopy({ ...base, stage: 'idle', offReason: 'no-amount' }).strong, 'Enter an amount');
+  assert.equal(
+    sendSliderCopy({ ...base, stage: 'idle', offReason: 'over-balance' }).strong,
+    'Insufficient USDC',
+  );
   assert.deepEqual(sendSliderCopy({ ...base, stage: 'idle' }), {
-    small: 'Swipe to send',
-    strong: '12.5 USDC to 7xKX…gAsU',
+    strong: 'Hold to send',
+    small: '12.5 USDC to 7xKX…gAsU',
   });
-  assert.deepEqual(sendSliderCopy({ ...base, stage: 'pending' }), { small: 'Step 1 of 1', strong: 'Sending...' });
+  assert.equal(sendSliderCopy({ ...base, stage: 'pending' }).strong, 'Sending…');
   assert.deepEqual(sendSliderCopy({ ...base, stage: 'done', tookSeconds: 2 }), {
-    small: 'Done · ~$0.001 fees · took 2s',
+    small: 'Confirmed in 2s',
     strong: 'Sent · 12.5 USDC',
   });
-  assert.deepEqual(sendSliderCopy({ ...base, stage: 'failed' }), {
-    small: 'Send failed · money is safe',
-    strong: 'Slide to retry',
-  });
+  assert.equal(sendSliderCopy({ ...base, stage: 'done' }).small, 'Confirmed');
+  assert.equal(sendSliderCopy({ ...base, stage: 'failed' }).strong, 'Hold to retry send');
+  assert.equal(sendSliderCopy({ ...base, stage: 'checking' }).strong, 'Tap to check again');
+  assert.equal(SEND_CHECKING_STRIP, 'Checking your send. It may still arrive.');
 });
 
 test('send helpers: amount to atomic, rent line', () => {
@@ -182,26 +208,11 @@ test('send helpers: amount to atomic, rent line', () => {
   assert.equal(sendAmountAtomic(''), null);
   assert.equal(sendAmountAtomic('0'), null);
   assert.equal(sendAmountLabel('12500000'), '12.5');
-  assert.equal(rentLineText(2039280), 'Includes ~0.002 SOL to create their USDC account');
+  assert.equal(rentLineText(2039280), 'Estimated rent to create their USDC account · 0.00203928 SOL');
 });
 
 test('send inputs lock while a send is pending or being checked', () => {
   assert.equal(sendInputsLocked('pending'), true);
   assert.equal(sendInputsLocked('checking'), true);
   for (const stage of ['idle', 'done', 'failed'] as const) assert.equal(sendInputsLocked(stage), false);
-});
-
-// Issue #1122: the checking state uses Move's wording and the strip line.
-test('send slider copy: checking, with the Move wording', () => {
-  const base = { ready: true, amount: '12.5', address: '7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU' };
-  assert.deepEqual(sendSliderCopy({ ...base, stage: 'checking' }), {
-    small: 'Step 1 of 1 · checking',
-    strong: 'Tap to check again',
-  });
-  assert.equal(SEND_CHECKING_STRIP, 'Checking your send. It may still arrive.');
-  assert.equal(
-    sendSliderCopy({ ...base, stage: 'failed' }).small,
-    'Send failed · money is safe',
-    'a failure before the network accepted the send keeps the money-is-safe line',
-  );
 });
