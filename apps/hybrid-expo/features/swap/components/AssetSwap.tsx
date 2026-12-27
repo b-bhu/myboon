@@ -168,7 +168,7 @@ export function AssetSwap({
   hidden?: boolean;
   sizingSession?: string;
   onAmount: (amount: string) => void;
-  onAmountFocus: () => void;
+  onAmountFocus: (dismiss?: () => void) => void;
   onAmountBlur: () => void;
   onPicker: (side: SwapSide, bounds?: PillBounds) => void;
   onReverse: () => void;
@@ -376,7 +376,7 @@ export function AssetSwap({
                 }}
                 onFocus={() => {
                   setAmountFocused(true);
-                  onAmountFocus();
+                  onAmountFocus(() => editor.current?.dismiss());
                 }}
                 onBlur={() => {
                   replaceOnKey.current = false;
@@ -515,7 +515,7 @@ export function AssetSwap({
                 editable={!busy}
                 keyboardType="decimal-pad"
                 returnKeyType="done"
-                onFocus={onAmountFocus}
+                onFocus={() => onAmountFocus()}
                 onBlur={onAmountBlur}
                 onSubmitEditing={() => {
                   onAmountBlur();

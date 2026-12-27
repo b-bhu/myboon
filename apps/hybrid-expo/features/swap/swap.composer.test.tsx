@@ -333,19 +333,27 @@ function mountedWallet(overrides: Record<string, unknown> = {}) {
   const { default: StretchSlider } = frame.load('@/components/ui/StretchSlider') as typeof import('@/components/ui/StretchSlider');
   const { c, calls } = controller(overrides);
   const entry: boolean[] = [];
-  const report = (value: boolean) => entry.push(value);
+  let dismissEntry: (() => void) | undefined;
+  const report = (value: boolean, dismiss?: () => void) => {
+    entry.push(value);
+    dismissEntry = dismiss;
+  };
+  const nativePay = { focuses: 0, focus() { nativePay.focuses++; }, blur() {}, isFocused: () => false };
   let tree!: ReactTestRenderer;
   function update(props: Record<string, unknown> = {}) {
     Object.assign(c, props);
     const node = (
-      <ActionTray swap visible entering={entry.at(-1)} title="Swap" onDismiss={() => {}}>
+      <ActionTray swap visible entering={entry.at(-1)} dismissEntry={() => dismissEntry?.()} title="Swap" onDismiss={() => {}}>
         <SwapComposer active inWallet surfaceKey="swap" controller={{ ...c }}
           onBusyChange={() => {}} onAmountEntryChange={report} />
       </ActionTray>
     );
     act(() => {
       if (tree) tree.update(node);
-      else tree = create(node);
+      else tree = create(node, { createNodeMock: ({ type, props }) => {
+        const { accessibilityLabel } = props as { accessibilityLabel?: string };
+        return type === 'TextInput' && accessibilityLabel?.startsWith('You pay amount') ? nativePay : null;
+      } });
     });
   }
   update();
@@ -354,7 +362,7 @@ function mountedWallet(overrides: Record<string, unknown> = {}) {
     .find((node) => node.props.accessibilityLabel.startsWith('You pay amount'))!;
   const pads = () => tree.root.findAllByProps({ accessibilityLabel: 'Amount keypad' }).length;
   const track = () => tree.root.findByType(StretchSlider);
-  return { ...frame, c, calls, tree, entry, update, pay, find, pads, track, close: () => act(() => tree.unmount()) };
+  return { ...frame, c, calls, tree, entry, nativePay, update, pay, find, pads, track, close: () => act(() => tree.unmount()) };
 }
 
 test('Wallet search keeps its native editor, then Pay waits for hide and survives quote refresh only', () => {
@@ -1119,6 +1127,8 @@ test('USD expiry freezes the focused keypad, cancels the hold and resumes the sa
   act(() => s.find('Hold to swap').props.onPressIn());
   await h.run(() => advance(1));
   update();
+  // Android blurs an already focused native field when editable becomes false.
+  act(() => s.pay().props.onBlur());
   assert.equal(s.pads(), 1);
   assert.equal(s.pay().props.value, '1.2');
   assert.equal(s.pay().props.accessibilityLabel, 'You pay amount in USD');
@@ -1144,8 +1154,11 @@ test('USD expiry freezes the focused keypad, cancels the hold and resumes the sa
     s.find('Delete previous digit').props.onPressOut();
   });
   assert.equal(h.current.solDollars, '1.2');
+  assert.equal(s.nativePay.focuses, 0);
   await h.run(() => s.find('Refresh price').props.onPress());
   update();
+  assert.equal(s.nativePay.focuses, 1);
+  assert.equal(s.pay().props.caretHidden, false);
   assert.equal(s.find('7').props.disabled, false);
   assert.equal(s.pay(), focused);
   assert.equal(s.pads(), 1);
@@ -1161,8 +1174,12 @@ test('USD expiry freezes the focused keypad, cancels the hold and resumes the sa
   assert.equal(h.current.solDollars, '1.27');
   await h.run(() => advance(15000));
   update();
+  act(() => s.pay().props.onBlur());
+  assert.equal(s.pads(), 1);
   await h.run(() => s.find('Use SOL').props.onPress());
   update();
+  assert.equal(s.nativePay.focuses, 2);
+  assert.equal(s.pay().props.caretHidden, false);
   assert.equal(s.pay(), focused);
   assert.equal(s.pay().props.accessibilityLabel, 'You pay amount in SOL');
   assert.equal(s.pay().props.editable, true);
@@ -1173,6 +1190,34 @@ test('USD expiry freezes the focused keypad, cancels the hold and resumes the sa
   act(() => s.pay().props.onBlur());
   assert.equal(s.pads(), 0);
   assert.equal(h.fixture.calls.orders.length + h.fixture.calls.sign + h.fixture.calls.execute, 0);
+});
+
+test('USD expiry still allows explicit dismissal and Android Back after native blur', async (t) => {
+  const advance = priceClock(t);
+  const h = await createControllerFixture({ walletTray: true, requestedMint: fixtureSol });
+  t.after(() => h.dispose());
+  await h.run((c) => c.toggleDollars!());
+  await h.run((c) => c.editDollars!('0.10'));
+  const s = mountedWallet({ ...h.current });
+  t.after(() => s.close());
+  for (const back of [false, true]) {
+    act(() => s.pay().props.onFocus());
+    await h.run(() => advance(15000));
+    s.update({ ...h.current });
+    act(() => s.pay().props.onBlur());
+    assert.equal(s.pads(), 1);
+    act(() => {
+      if (back) assert.equal([...s.back].at(-1)!(), true);
+      else s.find('Dismiss keypad').props.onPress();
+    });
+    assert.equal(s.entry.at(-1), false);
+    assert.equal(s.pads(), 0);
+    await h.run(() => s.find('Refresh price').props.onPress());
+    s.update({ ...h.current });
+    assert.equal(s.nativePay.focuses, 0);
+    assert.equal(s.pads(), 0);
+    assert.equal(s.pay().props.value, '0.10');
+  }
 });
 
 test('USD expiry checks the clock before retained edits or accessible approval, even with a fresh quote', async (t) => {

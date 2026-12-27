@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react';
 import { BackHandler, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { semantic, tokens } from '@/theme';
 import Motion, { FadeInUp, Easing, ReduceMotion, useReducedMotion } from 'react-native-reanimated';
@@ -115,24 +115,35 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
   const [invalid, setInvalid] = useState(false);
   const [focused, setFocused] = useState(false);
   const input = useRef<TextInput>(null);
+  const editable = !disabled && !readOnly;
+  // Android blurs the native field when editable switches off. A temporary
+  // read-only state must not dismiss a custom keypad under the user's finger.
+  const resumeFocus = useRef(false);
+  useEffect(() => {
+    if (editable && focused && resumeFocus.current) {
+      resumeFocus.current = false;
+      input.current?.focus();
+    }
+  }, [editable, focused]);
+  const dismiss = useCallback(() => {
+    resumeFocus.current = false;
+    setFocused(false);
+    input.current?.blur();
+    onDismiss?.();
+  }, [onDismiss]);
   useEffect(() => {
     if (!focused || !customKeypad) return;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      input.current?.blur();
-      onDismiss?.();
+      dismiss();
       return true;
     });
     return () => subscription.remove();
-  }, [customKeypad, focused, onDismiss]);
+  }, [customKeypad, focused, dismiss]);
   useImperativeHandle(forwardedRef, () => ({
     pressKey: (key) => pressKey(key),
     focus: () => input.current?.focus(),
-    dismiss: () => {
-      input.current?.blur();
-      onDismiss?.();
-    },
+    dismiss,
   }));
-  const editable = !disabled && !readOnly;
   const commit = (candidate: string) => {
     if (!editable) return;
     // Wallet accepts grouped English amounts without interpreting a thousands
@@ -153,11 +164,7 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
       onChangeText(inlineSize && valid.startsWith('.') ? '0' + valid : valid);
   };
   const pressKey = (key: string) => {
-    if (key === 'dismiss') {
-      input.current?.blur();
-      onDismiss?.();
-      return;
-    }
+    if (key === 'dismiss') return dismiss();
     if (key === 'backspace') {
       commit(value.slice(0, -1));
       return;
@@ -226,6 +233,11 @@ export const AmountInput = forwardRef<AmountInputHandle, AmountInputProps>(funct
               onFocus?.(event);
             }}
             onBlur={(event) => {
+              if (customKeypad && focused && readOnly) {
+                resumeFocus.current = true;
+                return;
+              }
+              resumeFocus.current = false;
               setFocused(false);
               onBlur?.(event);
             }}

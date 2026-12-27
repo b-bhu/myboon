@@ -86,7 +86,7 @@ export type SwapComposerProps = {
   searching?: boolean;
   compactSearch?: boolean;
   onSearchChange?: (value: boolean) => void;
-  onAmountEntryChange?: (active: boolean) => void;
+  onAmountEntryChange?: (active: boolean, dismiss?: () => void) => void;
 };
 
 // One mounted control per eligible Wallet intent. Native accessibility events
@@ -760,9 +760,9 @@ export function SwapComposer({
         else c.setManualAmount(value);
       }}
       // The next tap on the amount after a finished swap starts a fresh one.
-      onAmountFocus={() => {
+      onAmountFocus={(dismiss) => {
         setTyping(true);
-        onAmountEntryChange?.(true);
+        onAmountEntryChange?.(true, dismiss);
         if (c.phase === 'confirmed') c.invalidatePreparedTrade();
       }}
       onAmountBlur={() => {
