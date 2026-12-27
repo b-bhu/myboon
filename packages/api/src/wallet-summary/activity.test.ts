@@ -408,3 +408,78 @@ test('Phoenix rejects unsafe symbols without treating the registry as display co
   assert.deepEqual(result.events[0].legs, []);
   assert.ok(!JSON.stringify(result.events[0]).includes('BTC'));
 });
+
+test('Phoenix retries the failed registry offset before loading the next collateral page', async t => {
+  const { handlers, read, urls } = phoenixRig(t);
+  handlers['collateral-history-v2'] = u => u.searchParams.has('nextCursor')
+    ? page([{ ...deposit, eventIndex: 1 }])
+    : page([deposit], 'older');
+  handlers.assets = () => new Response(null, { status: 503 });
+  const first = await read();
+  assert.equal(first.coverage, 'partial');
+  assert.deepEqual(first.events[0].legs, []);
+  assert.equal(first.nextCursor, null);
+  handlers.assets = () => ({ assets: [usdc] });
+  const retry = await read();
+  assert.equal(retry.events[0].id, first.events[0].id);
+  assert.equal(retry.events[0].legs[0].decimals, 6);
+  assert.ok(retry.nextCursor);
+  const last = await read(retry.nextCursor);
+  assert.equal(last.coverage, 'complete');
+  assert.deepEqual(last.gaps, []);
+  assert.deepEqual(urls.filter(u => u.pathname.endsWith('history-v2')).map(u => u.search),
+    ['?limit=100', '?limit=100', '?limit=100&nextCursor=older']);
+});
+
+test('Phoenix retries the same cash offset while independent fills advance', async t => {
+  const { handlers, read, urls } = phoenixRig(t);
+  handlers['collateral-history-v2'] = u => u.searchParams.has('nextCursor')
+    ? page([deposit], 'third')
+    : page([], 'second');
+  handlers['trades-history'] = u => page([], u.searchParams.has('cursor') ? 'trade-3' : 'trade-2');
+  const first = await read();
+  assert.ok(first.nextCursor);
+  handlers.assets = () => new Response(null, { status: 503 });
+  const failed = await read(first.nextCursor);
+  assert.ok(failed.nextCursor);
+  assert.deepEqual(failed.events[0].legs, []);
+  handlers.assets = () => ({ assets: [usdc] });
+  handlers['trades-history'] = () => page([]);
+  const recovered = await read(failed.nextCursor);
+  assert.equal(recovered.events[0].id, failed.events[0].id);
+  assert.equal(recovered.events[0].legs[0].decimals, 6);
+  assert.deepEqual(recovered.gaps, ['More history available']);
+  assert.deepEqual(urls.filter(u => u.pathname.endsWith('history-v2')).map(u => u.searchParams.get('nextCursor')),
+    [null, 'second', 'second']);
+  assert.deepEqual(urls.filter(u => u.pathname.endsWith('trades-history')).map(u => u.searchParams.get('cursor')),
+    [null, 'trade-2', 'trade-3']);
+});
+
+test('Phoenix keeps permanent gaps after loading later complete pages', async t => {
+  const { handlers, read } = phoenixRig(t);
+  handlers['collateral-history-v2'] = u => u.searchParams.has('nextCursor')
+    ? page([{ ...deposit, eventIndex: 2 }])
+    : page([{ ...deposit, assetIndex: 4 }, { ...deposit, eventIndex: 1, amount: -1 }], 'second');
+  const first = await read();
+  assert.ok(first.nextCursor);
+  assert.deepEqual(first.events[0].legs, []);
+  const last = await read(first.nextCursor);
+  assert.equal(last.nextCursor, null);
+  assert.equal(last.events[0].legs[0].decimals, 6);
+  assert.equal(last.coverage, 'partial');
+  assert.deepEqual(last.gaps, ['Unverified collateral omitted', 'Collateral units unavailable']);
+});
+
+test('Phoenix detects a trade cursor cycle without replaying exhausted cash', async t => {
+  const { read, handlers, urls } = phoenixRig(t);
+  handlers['trades-history'] = u => page([], u.searchParams.get('cursor') === 'a' ? 'b' : 'a');
+  let result = await read();
+  for (let i = 0; i < 3; i++) {
+    assert.ok(result.nextCursor);
+    result = await read(result.nextCursor);
+  }
+  assert.equal(result.nextCursor, null);
+  assert.equal(result.coverage, 'partial');
+  assert.deepEqual(result.gaps, ['Incomplete provider pagination']);
+  assert.equal(urls.filter(u => u.pathname.endsWith('history-v2')).length, 1);
+});

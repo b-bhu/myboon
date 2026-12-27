@@ -10,13 +10,14 @@ import { helius, json, iso, type Query } from './source-history.js';
 import { phoenixCollateral } from './phoenix-collateral.js';
 
 type Row = Record<string, any>;
+type PhoenixStream = 'cash' | 'trades';
 type Cursor = {
   history?: string | null;
   transfers?: string | null;
   trades?: string | null;
   cash?: string | null;
-  cashPage?: number;
-  cashCheckpoint?: string;
+  checkpoints?: Partial<Record<PhoenixStream, { page: number; token: string }>>;
+  gaps?: string[];
   pool?: number;
   page?: number;
   position?: number;
@@ -382,30 +383,48 @@ async function venue(q: Query, pos: Cursor, gaps: string[]) {
   const events: Event[] = [];
   const next: Cursor = { ...pos };
   const streams = key ? ['trades', 'cash'] as const : ['trades'] as const;
+  // Wallet merges the events but replaces the coverage on every page.
+  // Preserve gaps from completed reads, never the transient failure of a
+  // stream whose offset is still pending or the "More history" notice.
+  const permanent = new Set(pos.gaps);
+  gaps.push(...permanent);
   let failed = false;
   for (const stream of streams) {
     const prior = pos[stream];
     if (prior === null) continue;
+    const notes: string[] = [];
     try {
       const page = stream === 'cash' && key
-        ? await phoenixCollateral(q, key, prior, gaps)
-        : await trades(q, key, prior, gaps);
+        ? await phoenixCollateral(q, key, prior, notes)
+        : await trades(q, key, prior, notes);
       events.push(...page.events);
-      next[stream] = page.next;
-      if (stream === 'cash' && page.next) {
-        // Keep one checkpoint at pages 1, 2, 4, 8... to catch longer
-        // cursor cycles without retaining the full provider history.
-        next.cashPage = (pos.cashPage ?? 0) + 1;
-        if (page.next === pos.cashCheckpoint) {
-          gaps.push('Incomplete provider pagination');
-          next.cash = null;
-        } else if (Number.isInteger(Math.log2(next.cashPage))) next.cashCheckpoint = page.next;
+      if ('retry' in page && page.retry) {
+        failed = true;
+        continue;
       }
+      next[stream] = page.next;
+      if (key && page.next) {
+        // Keep one checkpoint at pages 1, 2, 4, 8... to catch longer
+        // cycles independently for each stream, in constant space.
+        const priorCheck = pos.checkpoints?.[stream];
+        if (page.next === priorCheck?.token) {
+          notes.push('Incomplete provider pagination');
+          next[stream] = null;
+        } else {
+          const count = (priorCheck?.page ?? 0) + 1;
+          const token = !priorCheck || Number.isInteger(Math.log2(count)) ? page.next : priorCheck.token;
+          next.checkpoints = { ...next.checkpoints, [stream]: { page: count, token } };
+        }
+      }
+      if (key) for (const gap of notes) permanent.add(gap);
     } catch {
       failed = true;
       gaps.push('Source unavailable. Retry later.');
+    } finally {
+      gaps.push(...notes);
     }
   }
+  if (permanent.size) next.gaps = [...permanent];
   // Keep an interrupted stream at its previous offset while the other can
   // advance. Otherwise let Retry repeat this page, without issuing a new cursor.
   const advanced = streams.some((stream) => next[stream] && next[stream] !== pos[stream]);

@@ -156,5 +156,7 @@ export async function phoenixCollateral(
       next = page.nextCursor;
     else gaps.push('Incomplete provider pagination');
   }
-  return { events, next };
+  // A failed lookup can recover by rereading this page. A successful
+  // registry with no unique scale permanently leaves that event unpriced.
+  return { events, next, retry: relevant.length > 0 && scales === null };
 }
